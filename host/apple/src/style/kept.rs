@@ -38,6 +38,18 @@ pub(super) fn kept_geometry(node: &NodeRef<'_>) -> StyleMask {
                 .intersect(StyleMask::of(StyleId::MaxHeight)),
         );
     }
+    if node.is_bar_badge_box() {
+        let constraints = [
+            StyleId::MinWidth,
+            StyleId::MinHeight,
+            StyleId::MaxWidth,
+            StyleId::MaxHeight,
+            StyleId::AspectRatio,
+        ]
+        .into_iter()
+        .fold(size, |rows, id| rows.union(StyleMask::of(id)));
+        return authored.union(node.style.written.intersect(constraints));
+    }
     // A drawn box: filled, its size literal points, nothing in it. A size
     // that changes with the layout (a percentage, an env length) is no dot's.
     let points = |d: &exact_kernel::Dimension| matches!(d, exact_kernel::Dimension::Points(_));

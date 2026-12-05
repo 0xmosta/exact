@@ -415,6 +415,10 @@ pub struct ButtonRasterImage {
 /// its box's fill and any explicitly authored text foreground color.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ButtonBadge {
+    /// The badge box's view id, so hosts can read its authored box style.
+    pub view: ViewId,
+    /// The badge's spoken text (`None` when `aria-hidden` or an unlabelled dot).
+    pub accessibility_text: Option<String>,
     /// The badge's text, or `None` for an indicator dot.
     pub text: Option<String>,
     /// The badge box's `background-color` (always visible when present).

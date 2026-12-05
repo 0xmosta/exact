@@ -34,6 +34,13 @@ struct HatchSource: Equatable {
 /// to the page; the title, items and scrolled material keep theirs.
 final class RouteNavigationBar: UINavigationBar {
     #if os(iOS)
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let hasBadge = ((topItem?.leftBarButtonItems ?? []) + (topItem?.rightBarButtonItems ?? []))
+            .contains { ($0 as? BadgeBarItem)?.paintBadge != nil }
+        BarBadgeOverlay.invalidate(in: self, prepare: hasBadge)
+    }
+
     var appearanceChanged: (() -> Void)?
     override var standardAppearance: UINavigationBarAppearance { didSet { appearanceChanged?() } }
     override var compactAppearance: UINavigationBarAppearance? { didSet { appearanceChanged?() } }
@@ -200,6 +207,9 @@ final class NavigationStack {
     weak var controller: UINavigationController?
     let proxy = NavigationDelegateProxy()
     let faceTint = BarFaceTintView()
+    #if os(iOS)
+    var toolbarBadges: UIView?
+    #endif
     var showingRouteToolbar = false
     var showsBar: Bool
     /// Exact hid this stack's bar for a bar-less route or opt-out (distinct from UIKit's search presentation hiding).
@@ -216,6 +226,14 @@ final class NavigationStack {
     var laidOutInWindow = false
     #endif
     init(showsBar: Bool, order: Int) { (self.showsBar, self.order, label) = (showsBar, order, "#\(order)") }
+
+    func retire() {
+        #if os(iOS)
+        toolbarBadges?.removeFromSuperview()
+        #endif
+        proxy.host = nil
+        proxy.retire()
+    }
 }
 
 extension NavigationHost {
@@ -1245,10 +1263,14 @@ extension NavigationHost {
         let button = i.menu ? presenter.views[i.id] : nil
         if let made = c.barItemsMade[i.id], made.item == i, button?.incarnation == made.menuFrom {
             c.barPresses.append(made.press)
+            #if os(iOS)
+            if (made.bar as? BadgeBarItem)?.paintBadge != nil { ensureBadgeOverlay(for: c, prepare: true) }
+            #endif
             return made.bar
         }
         let dimmed = c.navigationController?.navigationBar.tintAdjustmentMode == .dimmed
         let image = i.image(dimmed: dimmed)
+        let accent = presenter.views[i.id]?.ownAccent
         // The same control as last time, still a menu or not and still a
         // picture or words: its item is kept and changed, as a hand-built
         // bar's is, so the glass animates what changed (a heart filling).
@@ -1269,8 +1291,14 @@ extension NavigationHost {
                 made.bar.action = nil
             }
             c.barItemsMade[i.id] = (i, made.bar, made.press, button?.incarnation)
+            #if os(iOS)
+            updateBadgeOverlay(made.bar, for: i, in: c, accent: accent)
+            #endif
             return configure(made.bar, i, image: image, press: made.press)
         }
+        #if os(iOS)
+        let hadOverlayBadge = (c.barItemsMade[i.id]?.bar as? BadgeBarItem)?.paintBadge != nil
+        #endif
         let press = BarPress(i.id, self)
         c.barPresses.append(press)
         let action = #selector(BarPress.press)
@@ -1278,12 +1306,16 @@ extension NavigationHost {
         if let button {
             // A pull-down: UIKit opens it on tap (`MenuHost.pullDown`).
             let menu = presenter.menus.pullDown(of: button, titled: i.menuTitle, bar: { [weak self, weak c] in c?.navigationController.flatMap { self?.shownBar(of: $0) } })
-            item = image.map { UIBarButtonItem(image: $0, menu: menu) } ?? UIBarButtonItem(title: i.title, menu: menu)
+            item = image.map { BadgeBarItem(image: $0, menu: menu) } ?? BadgeBarItem(title: i.title, menu: menu)
         } else {
-            item = image.map { UIBarButtonItem(image: $0, style: .plain, target: press, action: action) }
-                ?? UIBarButtonItem(title: i.title, style: .plain, target: press, action: action)
+            item = image.map { BadgeBarItem(image: $0, style: .plain, target: press, action: action) }
+                ?? BadgeBarItem(title: i.title, style: .plain, target: press, action: action)
         }
         c.barItemsMade[i.id] = (i, item, press, button?.incarnation)
+        #if os(iOS)
+        updateBadgeOverlay(item, for: i, in: c, accent: accent)
+        if hadOverlayBadge, !i.paintsAuthoredBadge { ensureBadgeOverlay(for: c, prepare: false) }
+        #endif
         return configure(item, i, image: image, press: press)
     }
 
@@ -1292,7 +1324,6 @@ extension NavigationHost {
         // `aria-hidden` on a button is not followed (LLP 1141.004 D3): UIKit takes an item's control from VoiceOver
         // only by `accessibilityElementsHidden` on the control's view, which the item does not give, and an item
         // that is no accessibility element leaves its symbol or title a stop under UIKit's name for it.
-        item.accessibilityLabel = i.label ?? (i.title.isEmpty ? nil : i.title)
         item.accessibilityIdentifier = i.testId
         item.isEnabled = !i.disabled
         #if os(iOS)
@@ -1303,12 +1334,18 @@ extension NavigationHost {
         if i.disabled || i.accessibilityDisabled { item.accessibilityTraits.insert(.notEnabled) }
         else { item.accessibilityTraits.remove(.notEnabled) }
         // `aria-pressed` on a bar item maps to accessibility state only, never `isSelected` (which forces capsule chrome; #2489).
+        // A painted authored-geometry badge without `UIBarButtonItem.Badge` supplies its spoken count via `accessibilityValue`
+        // (or appends to `accessibilityLabel` when `aria-pressed` owns the value) unless the item's content name already includes it.
+        let paintedBadgeText = i.paintsAuthoredBadge && !i.nameIncludesBadge ? i.itemBadge?.accessibilityText : nil
+        let baseLabel = i.label ?? (i.title.isEmpty ? nil : i.title)
         if let pressed = i.pressed {
             item.accessibilityTraits.insert(.toggleButton)
             item.accessibilityValue = pressed == "mixed" ? "2" : pressed == "true" ? "1" : "0"
+            item.accessibilityLabel = paintedBadgeText.map { text in baseLabel.map { "\($0), \(text)" } ?? text } ?? baseLabel
         } else {
             item.accessibilityTraits.remove(.toggleButton)
-            item.accessibilityValue = nil
+            item.accessibilityValue = paintedBadgeText
+            item.accessibilityLabel = baseLabel
         }
         // A plain item's face in its authored `color`, else in its own accent; a prominent item's
         // tint is its fill, which `color` is not and its accent is. A painted face keeps the bar's.
@@ -1345,7 +1382,7 @@ extension NavigationHost {
             item.hidesSharedBackground = i.badge != nil && !i.ownGlass
             item.sharesBackground = !i.ownGlass
             let badgeAccent = i.accent ?? presenter.views[i.id]?.ownAccent
-            item.badge = i.itemBadge?.nativeBadge(accent: badgeAccent)
+            item.badge = i.usesSystemBadge ? i.itemBadge?.nativeBadge(accent: badgeAccent) : nil
             #endif
         }
         return item

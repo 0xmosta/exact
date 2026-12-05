@@ -36,6 +36,7 @@ component ToolbarProbe
                   row role="toolbar" toolbarPlacement="bottom" height=48 testId="tools"
                     button aria-label="Favorite" testId="favorite" popovertarget=(adds > 0 ? "favorites-menu" : "") press=favorite
                       image "symbol:star"
+                      box width=6 height="50%" background-color="#ff00ff"
                     spacer
                     button testId="add" disabled=(adds > 0) press=add
                       text "Add"

@@ -25,6 +25,7 @@ extension NavigationHost {
         guard let row = rows.first else {
             c.bottomToolbar = nil
             c.setToolbarItems(nil, animated: false)
+            if let nav { layoutToolbarBadges(in: nav) }
             presenter.controls.syncShown()
             return
         }
@@ -59,6 +60,7 @@ extension NavigationHost {
             return space
         }
         if !Self.same(c.toolbarItems, items) { c.setToolbarItems(items, animated: false) }
+        if let nav { layoutToolbarBadges(in: nav) }
     }
 
     func showBottomToolbar(_ nav: UINavigationController, for route: RouteController?, animated: Bool) {
@@ -67,6 +69,7 @@ extension NavigationHost {
         guard shows || stack.showingRouteToolbar else { return }
         stack.showingRouteToolbar = shows
         if shows == nav.isToolbarHidden { nav.setToolbarHidden(!shows, animated: animated) }
+        layoutToolbarBadges(in: nav)
     }
 
     /// UIKit can put these controls beside the tab bar while its toolbar is detached.

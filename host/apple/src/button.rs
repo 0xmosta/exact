@@ -12,17 +12,17 @@ pub(crate) fn face_json(
     rows: Option<&ButtonFaceStyle>,
     style: Option<&str>,
 ) -> String {
-    face_json_named(face, rows, style, None)
+    face_json_named(face, rows, style, None, None)
 }
 
-/// `face_json`, and the icon token's name as its author wrote it
-/// (`icon.reply`, `icon_path::icon_name`) as `symbolIcon` where the face's
-/// symbol is an SVG icon: the agent's name for it.
+/// `face_json`, with the SVG icon's token name (`symbolIcon`) and the badge
+/// box's resolved style dictionary (`itemBadge.style`) when present.
 pub(crate) fn face_json_named(
     face: Option<&PressFace>,
     rows: Option<&ButtonFaceStyle>,
     style: Option<&str>,
     icon: Option<&str>,
+    badge_style: Option<&str>,
 ) -> String {
     let quote = exact_runner::json::quote;
     let button = face.is_some();
@@ -80,9 +80,20 @@ pub(crate) fn face_json_named(
         }
         json.push_str(",\"background\":");
         crate::style::push_color_value(&mut json, item_badge.background);
+        if item_badge.accessibility_text != item_badge.text {
+            json.push_str(",\"accessibilityText\":");
+            match &item_badge.accessibility_text {
+                Some(t) => quote(t, &mut json),
+                None => json.push_str("null"),
+            }
+        }
         if let Some(fg) = item_badge.foreground {
             json.push_str(",\"foreground\":");
             crate::style::push_color_value(&mut json, fg);
+        }
+        if let Some(s) = badge_style {
+            json.push_str(",\"style\":");
+            json.push_str(s);
         }
         json.push('}');
     }
@@ -483,8 +494,14 @@ mod tests {
                 fits: true,
                 ..Default::default()
             };
-            serde_json::from_str(&face_json_named(Some(&face), None, None, Some("icon.tri")))
-                .unwrap()
+            serde_json::from_str(&face_json_named(
+                Some(&face),
+                None,
+                None,
+                Some("icon.tri"),
+                None,
+            ))
+            .unwrap()
         };
         assert_eq!(
             named("icon||0 0 24 24|M2 2 L22 2 L12 20 Z|icons/tri.svg")["symbolIcon"],
@@ -564,6 +581,8 @@ mod tests {
             symbol: Some("sf/line.3.horizontal.decrease.circle".into()),
             fits: true,
             item_badge: Some(exact_kernel::ButtonBadge {
+                view: 0,
+                accessibility_text: None,
                 text: None,
                 background: exact_kernel::style::ColorValue::Fixed(exact_kernel::Color(
                     0x007A_FFFF,
@@ -587,6 +606,8 @@ mod tests {
             fits: true,
             badge: Some("100".into()),
             item_badge: Some(exact_kernel::ButtonBadge {
+                view: 0,
+                accessibility_text: Some("100".into()),
                 text: Some("100".into()),
                 background: exact_kernel::style::ColorValue::Fixed(exact_kernel::Color(
                     0xFF3B_30FF,

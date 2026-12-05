@@ -595,6 +595,23 @@ extension NavigationHost: NavigationHosting {
         }
         return nil
     }
+
+    /// The displayed control can sit beside the tab bar, outside `nav.toolbar`.
+    func bottomToolbarControl(_ item: UIBarButtonItem, in nav: UINavigationController) -> (UIView, CGRect)? {
+        guard !nav.isToolbarHidden, !item.isHidden, let window = nav.viewIfLoaded?.window,
+              let frame = item.frame(in: window), !frame.isEmpty,
+              let hit = window.hitTest(CGPoint(x: frame.midX, y: frame.midY), with: nil),
+              hit.isDescendant(of: nav.tabBarController?.view ?? nav.view),
+              barTop(nav).map({ !hit.isDescendant(of: $0.view) }) == true else { return nil }
+        let control = sequence(first: hit, next: \.superview).first { view in
+            guard view is UIControl else { return false }
+            if let id = view.accessibilityIdentifier, !id.isEmpty { return id == item.accessibilityIdentifier }
+            let rect = view.convert(view.bounds, to: window)
+            return abs(rect.midX - frame.midX) < 1 && abs(rect.midY - frame.midY) < 1
+                && abs(rect.width - frame.width) < 1 && abs(rect.height - frame.height) < 1
+        }
+        return control.map { ($0, window.convert(frame, to: $0)) }
+    }
     #elseif EXACT_AGENT
     func barButtonItem(_ node: NodeView) -> (bar: UINavigationBar, item: UIBarButtonItem, of: UINavigationItem)? { nil }
     #endif
@@ -614,21 +631,9 @@ extension NavigationHost: NavigationHosting {
     /// its overflow menu.
     func barItem(_ node: NodeView) -> Result<(bar: UIView, item: CGRect), BarItemMissing>? {
         #if os(iOS)
-        if let (item, nav) = bottomItem(node.id), let window = nav.viewIfLoaded?.window {
-            guard !item.isHidden,
-                  let frame = item.frame(in: window), !frame.isEmpty,
-                  let hit = window.hitTest(CGPoint(x: frame.midX, y: frame.midY), with: nil),
-                  hit.isDescendant(of: nav.tabBarController?.view ?? nav.view),
-                  barTop(nav).map({ !hit.isDescendant(of: $0.view) }) == true else { return .failure(BarItemMissing()) }
-            let control = sequence(first: hit, next: \.superview).first { view in
-                guard view is UIControl else { return false }
-                if let id = view.accessibilityIdentifier, !id.isEmpty { return id == item.accessibilityIdentifier }
-                let rect = view.convert(view.bounds, to: window)
-                return abs(rect.midX - frame.midX) < 1 && abs(rect.midY - frame.midY) < 1
-                    && abs(rect.width - frame.width) < 1 && abs(rect.height - frame.height) < 1
-            }
-            guard let control else { return .failure(BarItemMissing()) }
-            return .success((control, window.convert(frame, to: control)))
+        if let (item, nav) = bottomItem(node.id) {
+            guard let (control, frame) = bottomToolbarControl(item, in: nav) else { return .failure(BarItemMissing()) }
+            return .success((control, frame))
         }
         guard let (bar, item, navigationItem) = barButtonItem(node) else { return nil }
         // UIKit gives an item in the menu the button's frame, but none where it places a vertical bar (the iPhone Duo)

@@ -167,5 +167,49 @@ final class DialogBarIOSTests: XCTestCase {
         XCTAssertTrue(controller.presentedViewController is DialogSheetController, "no navigation controller: the dialog's sheet as before")
         XCTAssertFalse(try XCTUnwrap(p.views[30]).isHidden, "the header with its field is the dialog's content")
     }
+
+    func testDialogBarBadgeUpdatesOnAppearanceChange() throws {
+        guard let scene = Self.scene else { throw missing("scene", "a sheet presents only in a scene's window") }
+        let (p, controller) = try page(in: scene)
+        let original = p.buttonFace
+        let face = ButtonFace(json: try JSONSerialization.data(withJSONObject: [
+            "button": true, "symbol": "bell", "leading": true, "fits": true, "known": true,
+            "itemBadge": [
+                "text": NSNull(),
+                "background": [[255, 0, 0, 255], [0, 0, 255, 255]],
+                "style": ["width": 6, "height": 6, "border_radius_top_left": 3, "border_radius_top_right": 3,
+                          "border_radius_bottom_right": 3, "border_radius_bottom_left": 3],
+            ],
+        ]))
+        p.buttonFace = { $0 == 33 ? face : (original?($0) ?? ButtonFace()) }
+        p.controls.facesChanged()
+        p.dialogCommand("showModal", "invite")
+        spin { controller.presentedViewController?.viewIfLoaded?.window != nil && !p.menus.inTransition }
+        let nav = try XCTUnwrap(controller.presentedViewController as? UINavigationController)
+        let bar = nav.navigationBar
+        let window = try XCTUnwrap(bar.window)
+        window.traitOverrides.userInterfaceStyle = .light
+        window.updateTraitsIfNeeded()
+        nav.view.layoutIfNeeded()
+        waitForMainQueue()
+        let item = try XCTUnwrap(nav.topViewController?.navigationItem.rightBarButtonItems?.first as? BadgeBarItem)
+        waitFor("dialog badge painted in light mode") { item.badgeView.image != nil }
+        func centerPixel() throws -> (UInt8, UInt8, UInt8, UInt8) {
+            let cg = try XCTUnwrap(item.badgeView.image?.cgImage)
+            return try XCTUnwrap(SharePictureCase.rgba(cg, x: cg.width / 2, y: cg.height / 2))
+        }
+        let lightPx = try centerPixel()
+        XCTAssertGreaterThan(lightPx.0, 200, "light badge is red, got \(lightPx)")
+        XCTAssertLessThan(lightPx.2, 50)
+        window.traitOverrides.userInterfaceStyle = .dark
+        window.updateTraitsIfNeeded()
+        nav.view.layoutIfNeeded()
+        waitFor("dialog badge repainted blue in dark mode") {
+            guard let cg = item.badgeView.image?.cgImage,
+                  let px = SharePictureCase.rgba(cg, x: cg.width / 2, y: cg.height / 2) else { return false }
+            return px.2 > 200 && px.0 < 50
+        }
+        XCTAssertTrue(nav.topViewController?.navigationItem.rightBarButtonItems?.first === item)
+    }
 }
 #endif

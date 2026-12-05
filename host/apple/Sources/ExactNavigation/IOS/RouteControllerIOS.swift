@@ -361,6 +361,7 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         if scrollEdgesOwed { host?.settleScrollEdges() }
         #if os(iOS)
         if #unavailable(iOS 27.0) { finishInitialTitleLayout() }
+        if bottomToolbar != nil, let nav = navigationController { host?.layoutToolbarBadges(in: nav) }
         search?.bindEditor()
         search?.labelScopes()
         // A fold or a width class can move where a filter the bar projects belongs (LLP 1134 and 1135, amended)

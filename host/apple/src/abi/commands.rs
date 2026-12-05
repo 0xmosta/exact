@@ -476,7 +476,18 @@ impl<D: DataSource> Bridge<D> {
                     .as_ref()
                     .and_then(|f| f.symbol.as_deref())
                     .and_then(|s| crate::icon_path::icon_name(h.runner().plan(), s));
-                crate::button::face_json_named(face.as_ref(), rows.as_ref(), style, icon)
+                let badge_style = face
+                    .as_ref()
+                    .and_then(|f| f.item_badge.as_ref())
+                    .and_then(|b| kernel.node(b.view))
+                    .map(|n| crate::style::style_json_for(&n, &kernel.env_of(n.id)).0);
+                crate::button::face_json_named(
+                    face.as_ref(),
+                    rows.as_ref(),
+                    style,
+                    icon,
+                    badge_style.as_deref(),
+                )
             },
         );
         self.output = json.into_bytes();

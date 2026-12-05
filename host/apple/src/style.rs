@@ -220,7 +220,14 @@ fn style_json_rows_into(
                 });
                 false
             }
-            // Layout only (LLP 1053 G1): the kernel sizes the box.
+            // Layout only (LLP 1053 G1): the kernel sizes the box, except
+            // projected bar badge boxes whose host reads their aspect ratio.
+            RowValue::AspectRatio(v) if keep.has(id) => v.preferred().is_some_and(|ratio| {
+                out.push('[');
+                push_num(out, ratio);
+                out.push_str(if v.content_box() { ",1]" } else { ",0]" });
+                true
+            }),
             RowValue::AspectRatio(_) => false,
             // The host claims the window's guide at it (LLP 1123 D16)
             RowValue::AspectFit(v) => {

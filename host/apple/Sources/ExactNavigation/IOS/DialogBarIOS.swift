@@ -144,6 +144,7 @@ extension NavigationHost {
                 let animated = controller.viewIfLoaded?.window != nil && !ExactEnv.agentFreezes
                 if !Self.same(item.leftBarButtonItems, leading) { item.setLeftBarButtonItems(leading, animated: animated) }
                 if !Self.same(item.rightBarButtonItems, trailing) { item.setRightBarButtonItems(trailing, animated: animated) }
+                BarBadgeOverlay.invalidate(in: nav.navigationBar, prepare: (leading + trailing).contains { ($0 as? BadgeBarItem)?.paintBadge != nil })
             }
         }
         if #available(iOS 26.0, *) {
@@ -184,6 +185,7 @@ extension NavigationHost {
             let item = controller.navigationItem
             item.leftBarButtonItems = nil
             item.rightBarButtonItems = nil
+            if let nav = controller.navigationController { BarBadgeOverlay.invalidate(in: nav.navigationBar) }
             item.title = nil
             if #available(iOS 26.0, *), item.subtitle == bar.subtitle { item.subtitle = nil }
             bar.titleInk.update(nil, item: item, bar: controller.navigationController?.navigationBar, transparent: false)

@@ -297,18 +297,10 @@ impl NodeArena {
         // One badge box beside a face, or none: a box alone is a drawn face
         // (avatar/monogram), and two badge boxes make none.
         let has_face = face.title.is_some() || face.symbol.is_some() || face.raster;
-        if has_face {
-            if let [only] = badges.as_mut_slice() {
-                face.badge = only.text.clone();
-                face.item_badge = Some(std::mem::replace(
-                    only,
-                    crate::ButtonBadge {
-                        text: None,
-                        background: crate::style::ColorValue::Fixed(crate::Color::TRANSPARENT),
-                        foreground: None,
-                    },
-                ));
-            }
+        if has_face && badges.len() == 1 {
+            let only = badges.pop().expect("len checked");
+            face.badge = only.text.clone();
+            face.item_badge = Some(only);
         }
         face.placement = match (self.style(slot).flex_direction, face.leading) {
             (crate::FlexDirection::Column | crate::FlexDirection::ColumnReverse, true) => {
@@ -375,8 +367,20 @@ impl NodeArena {
         {
             return None;
         }
+        let badge_hidden =
+            self.props(badge).bool(PropId::AccessibilityElementsHidden) == Some(true);
+        let non_empty_label = |slot: u32| {
+            self.props(slot)
+                .str(PropId::AccessibilityLabel)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        let badge_label = (!badge_hidden).then(|| non_empty_label(badge)).flatten();
         match self.children(badge) {
             [] => Some(crate::ButtonBadge {
+                view: self.local_id(badge),
+                accessibility_text: badge_label,
                 text: None,
                 background: fill,
                 foreground: None,
@@ -401,7 +405,19 @@ impl NodeArena {
                 } else {
                     None
                 };
+                let accessibility_text = if badge_hidden {
+                    None
+                } else if let Some(label) = badge_label {
+                    Some(label)
+                } else if self.props(*text).bool(PropId::AccessibilityElementsHidden) == Some(true)
+                {
+                    None
+                } else {
+                    Some(non_empty_label(*text).unwrap_or_else(|| words.to_owned()))
+                };
                 Some(crate::ButtonBadge {
+                    view: self.local_id(badge),
+                    accessibility_text,
                     text: Some(words.to_owned()),
                     background: fill,
                     foreground,
@@ -572,6 +588,17 @@ impl NodeArena {
 }
 
 impl crate::NodeRef<'_> {
+    /// A direct badge box beside a bar button or link's face carries its
+    /// authored sizing rows because the bar projects it without a layout frame.
+    pub fn is_bar_badge_box(&self) -> bool {
+        self.arena.parent(self.slot).is_some_and(|parent| {
+            (self.arena.is_native_button(parent)
+                || self.arena.node_type(parent) == NodeType::Pressable)
+                && self.arena.is_badge_box(parent, self.slot)
+                && self.arena.inside_bar(parent)
+        })
+    }
+
     /// Whether a reader of what a button shows reads this node, as
     /// `Kernel::press_face` reads a button's children: it has a box, and it
     /// is not a text or an image that `visibility` hides inside a custom

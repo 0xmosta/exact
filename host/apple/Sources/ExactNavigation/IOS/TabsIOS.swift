@@ -72,6 +72,7 @@ final class TabController: UITabBarController {
         // The accessory's place can move with no change to its size, which its content view's layout would report
         #if os(iOS)
         if #available(iOS 26.0, *) { (bottomAccessory?.contentView as? TabAccessoryContent)?.layoutChanged?() }
+        for view in view.subviews where view is BarBadgeOverlay { view.setNeedsLayout() }
         #endif
     }
 

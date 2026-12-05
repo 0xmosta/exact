@@ -253,11 +253,13 @@ package struct ButtonFace: Equatable {
     /// A tab's text badge (LLP 1075.003 §9.9): the text of the filled box beside
     /// its face, which the kernel reads from the tab's children.
     var badge: String?
-    /// A tab or bar button's badge metadata (dot or text + authored colors, #2489).
+    /// A tab or bar button's badge metadata (dot or text + authored colors/style, #2489, #3417).
     package struct ItemBadge: Equatable {
         package var text: String?
+        package var accessibilityText: String?
         package var background: BatchValue
         package var foreground: BatchValue?
+        package var style: NodeStyle = [:]
     }
     package var itemBadge: ItemBadge?
     package var style: String?
@@ -288,10 +290,14 @@ package struct ButtonFace: Equatable {
         fits = o["fits"] as? Bool ?? true
         badge = o["badge"] as? String
         if let ib = o["itemBadge"] as? [String: Any], let bg = ib["background"] {
+            let text = ib["text"] as? String
+            let spoken: String? = ib.keys.contains("accessibilityText") ? ib["accessibilityText"] as? String : text
             itemBadge = ItemBadge(
-                text: ib["text"] as? String,
+                text: text,
+                accessibilityText: spoken,
                 background: ButtonFaceRows.decode(bg),
-                foreground: ib["foreground"].map(ButtonFaceRows.decode)
+                foreground: ib["foreground"].map(ButtonFaceRows.decode),
+                style: (ib["style"] as? [String: Any] ?? [:]).mapValues(ButtonFaceRows.decode)
             )
         }
         style = o["style"] as? String

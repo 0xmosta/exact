@@ -1428,8 +1428,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         exhaustedStackWrites.removeValue(forKey: id)
         unwatchPops(nav)
         guard let stack = stacks.removeValue(forKey: id) else { return }
-        stack.proxy.host = nil
-        stack.proxy.retire()
+        stack.retire()
         guard stack.hatched else { return }
         _ = presenter.session?.natives.navigationHatch(nav, built: false, showsBar: stack.showsBar, label: stack.label)
     }

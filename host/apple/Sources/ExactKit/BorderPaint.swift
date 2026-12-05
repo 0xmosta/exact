@@ -24,6 +24,11 @@ package enum BorderPaint {
         "border_radius_bottom_left",
     ]
 
+    /// Whether `style` states any corner radius.
+    package static func hasRadius(_ style: NodeStyle) -> Bool {
+        style["border_radius"] != nil || cornerKeys.contains { style[$0] != nil }
+    }
+
     /// Percentages use the border box's width and height independently.
     package static func radii(_ style: NodeStyle, in rect: CGRect, inset: CGFloat = 0) -> [CGSize] {
         let fallback = style["border_radius"]

@@ -23,8 +23,20 @@ struct HeaderShape: Equatable {
         /// one: the item's image, in the box's own colours and corners.
         let badge: BadgeFace?
         /// A dot or string badge beside the item's face (`UIBarButtonItem.badge`
-        /// on iOS 26+, composited onto the icon image on earlier OS versions; #2489).
+        /// on iOS 26+ and `composite(onto:)` before 26 when size and full-round shape
+        /// are unsaid; overlay at `frame(in:)` on iOS when authored; #2489, #3417).
         let itemBadge: BarItemBadge?
+        let usesNativeBadge: Bool
+        let nameIncludesBadge: Bool
+        var paintsAuthoredBadge: Bool {
+            #if os(iOS)
+            itemBadge?.usesAuthoredGeometry(usesSystemBadge: usesNativeBadge) == true
+            #else
+            false
+            #endif
+        }
+        var usesSystemBadge: Bool { usesNativeBadge && itemBadge != nil && !paintsAuthoredBadge }
+        var usesCompositedBadge: Bool { !usesNativeBadge && itemBadge != nil && !paintsAuthoredBadge }
         /// ARIA `aria-pressed` tri-state (`"true"`, `"false"`, `"mixed"`),
         /// exposed via accessibility traits/value without setting `isSelected`.
         let pressed: String?
@@ -105,21 +117,23 @@ struct HeaderShape: Equatable {
         }
         #endif
 
-        init(_ button: NodeView, hosted: Bool = false, actionable: Bool = true) {
+        init(_ button: NodeView, hosted: Bool = false, actionable: Bool = true, usesNativeBadge: Bool = Self.usesNativeBarBadge) {
             var symbol: String?, text = "", ink: (NodeView, String)?
             // A native button's children are its face, not views (LLP 1069.011.000 D1).
             let face = button.isNativeButton ? button.face : nil
-            var customBadge: BarItemBadge?
-            var badgeChildId: UInt32?
+            var customBadge: (UInt32, BarItemBadge)?
             if let face {
                 symbol = face.symbol
                 text = face.title ?? ""
             } else {
-                // Scan direct shown children first so a sibling badge box's text never leaks into `title`.
-                let direct = Self.shown(button)
+                // Scan direct shown children (including flat-leaf dot boxes) first so a sibling badge's text never leaks into `title`.
+                let flats = button.presenter?.flats
                 var found: [(UInt32, BarItemBadge)] = []
-                for child in direct {
+                for child in Self.shown(button) {
                     if let parsed = BarItemBadge(custom: child, on: button) { found.append((child.id, parsed)) }
+                }
+                for cid in flats?.children(of: button.id) ?? [] {
+                    if let leaf = flats?.leaves[cid], let parsed = BarItemBadge(leaf: leaf, on: button) { found.append((cid, parsed)) }
                 }
                 func walk(_ node: NodeView, skip: UInt32?) {
                     for child in Self.shown(node) where child.id != skip {
@@ -134,14 +148,12 @@ struct HeaderShape: Equatable {
                 let candidate = found.count == 1 ? found[0] : nil
                 walk(button, skip: candidate?.0)
                 if let candidate, symbol != nil || !text.isEmpty {
-                    badgeChildId = candidate.0
-                    customBadge = candidate.1
+                    customBadge = candidate
                 } else if candidate != nil {
                     // Single filled box with no sibling face: leave it to `BadgeFace` / `BarDotFace`.
                     walk(button, skip: nil)
                 }
             }
-            _ = badgeChildId
             // Up the authored tree: a hosted element the bar lifted keeps its group.
             var grouped: UInt32?, header: NodeView?
             if let presenter = button.presenter {
@@ -163,7 +175,8 @@ struct HeaderShape: Equatable {
             self.actionable = actionable
             self.springload = button.props["springload"] == "true"
             badge = button.isNativeButton || hosted ? nil : BadgeFace(button)
-            itemBadge = hosted || badge != nil ? nil : face?.itemBadge.flatMap { BarItemBadge(native: $0, on: button) } ?? customBadge
+            itemBadge = hosted || badge != nil ? nil : face?.itemBadge.flatMap { BarItemBadge(native: $0, on: button) } ?? customBadge?.1
+            self.usesNativeBadge = usesNativeBadge
             pressed = hosted ? nil : button.props["accessibilityPressed"].flatMap { ["true", "false", "mixed"].contains($0) ? $0 : nil }
             darkScheme = button.drawsDark
             #if os(tvOS)
@@ -180,6 +193,7 @@ struct HeaderShape: Equatable {
             title = text
             let readoutOnly = hosted && !actionable
             let contentName = readoutOnly || face != nil ? "" : button.exposedContent(naming: true)
+            nameIncludesBadge = !hosted && face == nil && button.authoredLabel == nil && customBadge != nil
             label = readoutOnly ? nil : button.authoredLabel ?? face?.label ?? (contentName.isEmpty ? nil : contentName)
             // An inert button is no enabled item, as in the page.
             disabled = button.disabled || button.inert
@@ -253,13 +267,14 @@ struct HeaderShape: Equatable {
             #else
             let paintedFace = badge?.source ?? ""
             #endif
-            return "\(toolbarGroup.map(String.init) ?? ""):\(id):\(title):\(symbol ?? ""):\(label ?? ""):\(prominent):\(ownGlass):\(paintedFace):\(itemBadge?.source ?? ""):\(pressed ?? ""):\(menu):\(menuTitle):\(menuOrder):\(tint ?? []):\(followsTint):\(accent.map { "\(ObjectIdentifier($0))" } ?? ""):\(font.map { "\($0.fontName) \($0.pointSize) \(TextEngine.controlWeight($0))" } ?? ""):\(testId ?? ""):\(activeSignature)"
+            return "\(toolbarGroup.map(String.init) ?? ""):\(id):\(title):\(symbol ?? ""):\(label ?? ""):\(nameIncludesBadge):\(prominent):\(ownGlass):\(paintedFace):\(itemBadge?.source ?? ""):\(pressed ?? ""):\(menu):\(menuTitle):\(menuOrder):\(tint ?? []):\(followsTint):\(accent.map { "\(ObjectIdentifier($0))" } ?? ""):\(font.map { "\($0.fontName) \($0.pointSize) \(TextEngine.controlWeight($0))" } ?? ""):\(testId ?? ""):\(activeSignature)"
         }
         func hasSameImage(as other: Item) -> Bool {
             #if os(tvOS)
             guard dot == other.dot else { return false }
             #endif
-            if !Self.usesNativeBarBadge, itemBadge != other.itemBadge || (itemBadge != nil && darkScheme != other.darkScheme) {
+            if usesCompositedBadge != other.usesCompositedBadge
+                || (usesCompositedBadge && (itemBadge != other.itemBadge || darkScheme != other.darkScheme)) {
                 return false
             }
             return symbol == other.symbol && badge == other.badge
@@ -270,12 +285,33 @@ struct HeaderShape: Equatable {
             #endif
             if let badge { return badge.image(dimmed: dimmed) }
             guard let base = symbol.flatMap({ FaceSymbol.image($0, points: FaceSymbol.barItemPoints) }) else { return nil }
-            if !Self.usesNativeBarBadge, let itemBadge {
+            if usesCompositedBadge, let itemBadge {
                 let iconTint = accent ?? SystemColor.tint(1)
                 return itemBadge.composite(onto: base, tint: iconTint, dimmed: dimmed, dark: darkScheme)
             }
             return base
         }
+        #if os(iOS)
+        func paintBadge(for frame: CGRect, visibleBounds: CGRect, traits: UITraitCollection,
+                        dimmed: Bool, rtl: Bool, barTint: UIColor?, buttonAccent: UIColor?,
+                        restingBarTint: UIColor? = nil) -> (image: UIImage, frame: CGRect)? {
+            guard paintsAuthoredBadge, let itemBadge else { return nil }
+            let dark = traits.userInterfaceStyle == .dark
+            let tintSource = accent ?? buttonAccent ?? (usesNativeBadge || !dimmed ? barTint : restingBarTint)
+            // Before iOS 26, full `@tint` matches `composite(onto:)` by staying undimmed:
+            // resolve against appearance/contrast/level traits without the bar's dimmed tint trait,
+            // and fall back in `paint` to `bgLight`/`bgDark` (already resolved from `carriedTint`) when nil.
+            let resolveTraits = usesNativeBadge ? traits : UITraitCollection(traitsFrom: [
+                UITraitCollection(userInterfaceStyle: traits.userInterfaceStyle),
+                UITraitCollection(accessibilityContrast: traits.accessibilityContrast),
+                UITraitCollection(userInterfaceLevel: traits.userInterfaceLevel),
+            ])
+            let badgeTint = tintSource?.resolvedColor(with: resolveTraits)
+            return itemBadge.paint(for: frame, visibleBounds: visibleBounds, tint: badgeTint,
+                                   dimmed: dimmed, dark: dark, rtl: rtl, scale: traits.displayScale,
+                                   usesSystemBadge: usesNativeBadge)
+        }
+        #endif
         private var activeSignature: String {
             let values = active.style.mapValues(\.any)
             guard !values.isEmpty, let data = try? JSONSerialization.data(withJSONObject: values, options: [.sortedKeys]) else { return "" }

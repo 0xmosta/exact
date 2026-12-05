@@ -5780,11 +5780,20 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   picture's `alt`. A symbol button may also hold one badge as a direct child, a
   filled box that is empty (a dot) or holds one text (a count). The box writes its fill,
   `color`, corners, size, position and layout. Its text writes `color`, `font-size` and
-  `font-weight`. UIKit draws the badge in its own shape and type (`UIBarButtonItem.badge`
-  on iOS 26 and later) with the box's fill and the text's `color`, falling back to the
-  box's `color` when the text writes none. A custom button named from its content speaks
-  the count. Before iOS 26 the bar draws a badge only onto a symbol, so the compiler
-  refuses a badge beside a title alone. On iOS `aria-pressed` on the button gives
+  `font-weight`. When size is unsaid and corners are unsaid or full-round for the
+  platform's indicator, iOS 26 and later draws `UIBarButtonItem.badge` with the box's
+  fill and the text's `color` (falling back to the box's `color` when the text writes
+  none), and earlier iOS versions composite an 8 pt dot or 14 pt pill onto the symbol.
+  When `width`, `height`, `min-*`, `max-*`, `aspect-ratio`, or a non-round
+  `border-radius` is declared, iOS paints the badge at the displayed item's frame over
+  UIKit's symbol, title, and glass (clipped to the displayed bar or toolbar band).
+  Percentage dimensions resolve against the unbadged item's displayed width and height,
+  intrinsic keywords (`min-content`, `max-content`, `fit-content`) resolve against the
+  badge's content, and `box-sizing` determines whether padding adds to definite sizes. A painted count is exposed
+  through `accessibilityValue` (or appended to `accessibilityLabel` when `aria-pressed`
+  owns the value) unless the button's accessible name already comes from its content or
+  the badge's box or text is `aria-hidden`. Header bars require a symbol beside the
+  badge. On iOS `aria-pressed` on the button gives
   its item the toggle button trait and the accessibility value 1 (true), 0 (false)
   or 2 (mixed). It never selects the item, so the bar draws no selected capsule. Write the item's colour on the
   button (`color`, the item's tint), and on a native button its `font-size` or
