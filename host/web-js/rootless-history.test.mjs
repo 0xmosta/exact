@@ -1,7 +1,8 @@
 // Links and the browser's Back and Forward in an app with no navigation root, so no Back control and no `navigate`
 // handler. Its page is a document (LLP 1115.000 D4.3): a link is a new visit and a new entry, as a browser's is,
 // however often its address was visited (router.js `hostGo`); a Back or Forward returns to the entry's own visit where
-// the router still holds it, and is a new visit at the entry's address where the app has left it (routes.js `popped`).
+// the router still holds it, and is a new visit at the entry's address where the app has left it (routes.js `popped`);
+// and a move to another page closes the popovers a light dismiss would.
 import { test, expect, beforeAll, afterAll } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -34,6 +35,23 @@ component App
         text "Home"
       link href="/about" testId="to-about"
         text "About"
+      button popovertarget="drawer" testId="open-drawer"
+        text "Drawer"
+      column id="drawer" popover="auto" testId="drawer"
+        link href="/list?q=a" testId="drawer-a"
+          text "A"
+        link href="/about" testId="drawer-about"
+          text "About"
+      button popovertarget="menu" testId="open-menu"
+        text "Menu"
+      column id="menu" popover="auto" role="menu" testId="menu"
+        link href="/" testId="menu-home"
+          text "Home"
+      button popovertarget="kept" testId="open-kept"
+        text "Kept"
+      column id="kept" popover="manual" testId="kept"
+        link href="/list" testId="kept-list"
+          text "List"
       button "Home" press=home testId="home"
       button "Up" press=up testId="up"
       button "Renamed" press=renamed testId="renamed"
@@ -117,6 +135,41 @@ for (const engine of ['chromium', 'webkit']) test(`a link to the address the pag
     await p.evaluate(() => history.back());
     await until('about q=', '/about');
     expect([errors, await refusals()]).toEqual([[], []]);
+  } finally { await close(); }
+}, 60_000);
+
+// A browser's load of another page shows no open popover (menu-rows.js).
+for (const engine of ['chromium', 'webkit']) test(`a move to another page closes an open auto popover and a menu, and a manual popover stays (${engine})`, async () => {
+  const { p, errors, until, close } = await page('/list', engine);
+  const open = id => p.evaluate(id => document.querySelector(`[data-testid=${id}]`).matches(':popover-open'), id);
+  const closed = id => p.waitForFunction(id => !document.querySelector(`[data-testid=${id}]`).matches(':popover-open'), id, { timeout: 10_000 });
+  // The popovers are looked at once a frame.
+  const frames = () => p.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  try {
+    await until('list q=', '/list');
+    await p.click('[data-testid=open-drawer]');
+    // Another query is the same page.
+    await p.click('[data-testid=drawer-a]');
+    await until('list q=a', '/list?q=a');
+    await frames();
+    expect(await open('drawer')).toBe(true);
+    await p.click('[data-testid=drawer-about]');
+    await until('about q=', '/about');
+    await closed('drawer');
+    await p.click('[data-testid=open-menu]');
+    await p.click('[data-testid=menu-home]');
+    await until('home q=', '/');
+    await closed('menu');
+    // The browser's Back to another page closes one too.
+    await p.click('[data-testid=open-drawer]');
+    await p.evaluate(() => history.back());
+    await until('about q=', '/about');
+    await closed('drawer');
+    await p.click('[data-testid=open-kept]');
+    await p.click('[data-testid=kept-list]');
+    await until('list q=', '/list');
+    await frames();
+    expect([await open('kept'), errors]).toEqual([true, []]);
   } finally { await close(); }
 }, 60_000);
 
