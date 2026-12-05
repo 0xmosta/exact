@@ -260,14 +260,8 @@ fn write(
     let admitted = exact_data::storage::scope(grants, scope).map_err(denied)?;
     let grants = ibex2::grant::GrantSet::parse(&exact_runner::io_grants(admitted))
         .map_err(|e| denied(format!("the app's grants did not parse: {e}")))?;
-    for root in roots {
-        std::fs::create_dir_all(root).map_err(|e| ("EncodingError", e.to_string()))?;
-    }
-    let directories = ibex2::stdlib::app_fs::AppDirectories::new(&roots[0], &roots[1], &roots[2])
-        .map_err(failed)?;
-    let mut staged = directories.stage(&grants, path).map_err(failed)?;
-    staged.write_all(image).map_err(failed)?;
     let guard = if path.starts_with("app:/") {
+        crate::snapshot::ensure_storage_observer();
         Some(
             exact_data::storage::WriteGuard::begin()
                 .map_err(|e| ("EncodingError", e.to_string()))?,
@@ -275,7 +269,17 @@ fn write(
     } else {
         None
     };
-    let res = staged.publish().map_err(failed);
+    let res = (|| -> Result<(), (&'static str, String)> {
+        for root in roots {
+            std::fs::create_dir_all(root).map_err(|e| ("EncodingError", e.to_string()))?;
+        }
+        let directories =
+            ibex2::stdlib::app_fs::AppDirectories::new(&roots[0], &roots[1], &roots[2])
+                .map_err(failed)?;
+        let mut staged = directories.stage(&grants, path).map_err(failed)?;
+        staged.write_all(image).map_err(failed)?;
+        staged.publish().map_err(failed)
+    })();
     if let Some(g) = guard {
         g.finish(true);
     }

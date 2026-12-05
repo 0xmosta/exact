@@ -93,20 +93,27 @@ internal object Setup {
         // The logcat tag of the app's `console` lines, in every build (`host/painted/src/android.rs`, `console`): the
         // package name, as Apple's subsystem is the bundle identifier. A label can be localized and hold spaces.
         android.system.Os.setenv("EXACT_PACKAGE", app.packageName, true)
-        val hasWidgets = android.os.Build.VERSION.SDK_INT >= 31 && runCatching {
-            app.getSystemService(android.appwidget.AppWidgetManager::class.java)
-                ?.getInstalledProvidersForPackage(app.packageName, null)
-                ?.isNotEmpty() == true
-        }.getOrDefault(true)
-        if (hasWidgets) {
-            val widgetDir = java.io.File(app.noBackupFilesDir, "exact-widgets")
-            runCatching { widgetDir.mkdirs() }
-            android.system.Os.setenv("EXACT_WIDGET_STATE_DIR", widgetDir.absolutePath, true)
-            WidgetStateWatch.start(app)
-        }
+        widgetState(app)
         // A box's filter runs as a RenderEffect (LLP 1172.023.001 D1), which Android 12 brought; before it, exact2 runs
         // the chain on the CPU.
         if (android.os.Build.VERSION.SDK_INT < 31) android.system.Os.setenv("EXACT_FILTERS", "0", true)
+    }
+
+    /** Configure `EXACT_WIDGET_STATE_DIR` and start `WidgetStateWatch` for APKs with widgets. Idempotent and safe to
+     * invoke from cold background-transfer workers before any Activity or Headless session boots. */
+    fun widgetState(app: Context) {
+        val ctx = app.applicationContext
+        val hasWidgets = android.os.Build.VERSION.SDK_INT >= 31 && runCatching {
+            ctx.getSystemService(android.appwidget.AppWidgetManager::class.java)
+                ?.getInstalledProvidersForPackage(ctx.packageName, null)
+                ?.isNotEmpty() == true
+        }.getOrDefault(true)
+        if (hasWidgets) {
+            val widgetDir = java.io.File(ctx.noBackupFilesDir, "exact-widgets")
+            runCatching { widgetDir.mkdirs() }
+            android.system.Os.setenv("EXACT_WIDGET_STATE_DIR", widgetDir.absolutePath, true)
+            WidgetStateWatch.start(ctx)
+        }
     }
 
     /** Capture the launch environment without triggering JNI or loading the native library. */
@@ -130,6 +137,7 @@ internal object WidgetStateWatch {
     private const val IMMEDIATE_THROTTLE_MS = 250L
     private const val SETTLE_DEBOUNCE_MS = 500L
     private const val SETTLE_MAX_WAIT_MS = 1_500L
+    private const val IN_IGNORED = 0x00008000
     private const val EVENTS =
         android.os.FileObserver.MOVED_TO or
             android.os.FileObserver.CLOSE_WRITE or
@@ -224,7 +232,7 @@ internal object WidgetStateWatch {
         val obs = object : android.os.FileObserver(dir, EVENTS) {
             override fun onEvent(event: Int, path: String?) {
                 val masked = event and android.os.FileObserver.ALL_EVENTS
-                if ((masked and (DELETE_SELF or MOVE_SELF)) != 0) {
+                if ((masked and (DELETE_SELF or MOVE_SELF)) != 0 || (event and IN_IGNORED) != 0) {
                     synchronized(lock) {
                         observer?.stopWatching()
                         observer = null

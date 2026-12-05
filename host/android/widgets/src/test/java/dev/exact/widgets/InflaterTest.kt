@@ -826,13 +826,27 @@ class InflaterTest {
         val alpha = android.graphics.Color.alpha(bmp.getPixel(20, 20))
         assertTrue("layered background at opacity 0.5 must have alpha ~128, got $alpha", alpha in 120..136)
 
-        // 2. Overflow-visible child expanding a composited link's bitmap keeps click target on the link's own box.
+        // 2. Overflow-visible child overlapping and expanding a composited link's bitmap keeps click target on link's own box.
         val expandedLink = apply(root("""{"x":10,"y":10,"w":30,"h":20,"opacity":0.8,"href":"/item",
             "background":{"l":-16777216,"d":-16777216},
-            "children":[{"x":80,"y":0,"w":20,"h":20,"background":{"l":-65536,"d":-65536}}]}"""))
-        val clickable = all(expandedLink.findViewById(R.id.exact_widget_content)).filter { it.hasOnClickListeners() }
+            "children":[{"x":20,"y":0,"w":20,"h":20,"background":{"l":-65536,"d":-65536}}]}"""))
+        val expandedContent = all(expandedLink.findViewById(R.id.exact_widget_content))
+        val expandedBitmaps = expandedContent.filterIsInstance<android.widget.ImageView>().filter { it.drawable != null }
+        assertEquals("composited expanded bitmap must span full 40dp overflow bounds", 40, expandedBitmaps.single().layoutParams.width)
+        val clickable = expandedContent.filter { it.hasOnClickListeners() }
         assertEquals("overflow-expanded composited link should attach one click overlay", 1, clickable.size)
-        assertEquals("link click target width stays on the link's own box, not expanded bitmap", 30, clickable[0].layoutParams.width)
+        assertEquals("link click target width stays on the link's own 30dp box, not expanded 40dp bitmap", 30, clickable[0].layoutParams.width)
+
+        // 2b. aria-hidden rounded root link uses importantForAccessibility=NO on both box and click overlay.
+        val hiddenRootLink = apply(root("""{"x":0,"y":0,"w":80,"h":40,"clip":true,"radius":8,"hidden":true,"href":"/root",
+            "background":{"l":-16777216,"d":-16777216}}"""))
+        val rootClicks = all(hiddenRootLink.findViewById(R.id.exact_widget_content)).filter { it.hasOnClickListeners() }
+        assertEquals(1, rootClicks.size)
+        assertEquals(
+            "aria-hidden rounded root link must not be important for accessibility",
+            View.IMPORTANT_FOR_ACCESSIBILITY_NO,
+            rootClicks[0].importantForAccessibility,
+        )
 
         // 3. aria-hidden composited link uses importantForAccessibility=NO so TalkBack sees no unlabeled action.
         val hiddenLink = apply(root("""{"x":0,"y":0,"w":60,"h":30,"opacity":0.8,"hidden":true,"href":"/hidden",

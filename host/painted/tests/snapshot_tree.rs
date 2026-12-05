@@ -309,3 +309,42 @@ component Card
         );
     }
 }
+
+#[test]
+fn cross_run_arabic_ligature_excludes_aria_hidden_from_spoken() {
+    let src = r#"shape Props
+  hiddenChar: string
+component Card
+  props
+    hiddenChar: string
+  view
+    column data-privacy="public"
+      text data-privacy="public"
+        text "ل"
+        text hiddenChar aria-hidden=true
+"#;
+    let plan = compile_widget("lighid", src, json!({"hiddenChar": "ا"}));
+    let envelope = render_envelope(&plan, "lighid", (200.0, 200.0));
+    let line = &envelope["sizes"][0]["root"]["children"][0]["lines"][0];
+    assert_eq!(line["text"], "لا", "{line}");
+    let runs = line["runs"].as_array().unwrap();
+    let mut spoken = String::new();
+    for r in runs {
+        if r.get("hidden").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        if let Some(s) = r.get("spoken").and_then(Value::as_str) {
+            spoken.push_str(s);
+        } else {
+            let text = line["text"].as_str().unwrap();
+            let u16s: Vec<u16> = text.encode_utf16().collect();
+            let a = r["start"].as_u64().unwrap() as usize;
+            let b = r["end"].as_u64().unwrap() as usize;
+            spoken.push_str(&String::from_utf16_lossy(&u16s[a..b]));
+        }
+    }
+    assert_eq!(
+        spoken, "ل",
+        "TalkBack spoken text must omit aria-hidden alef even across a lam-alef ligature: {line}"
+    );
+}

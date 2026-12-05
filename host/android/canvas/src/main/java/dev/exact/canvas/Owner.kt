@@ -771,13 +771,27 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
 
     /** The store's writes on disk ([Native.storeDrain]), behind what was sent to the exact thread before it: at most
      * [ms] in all, the main thread waiting (the activity going to the background). Runs an empty barrier on the exact
-     * thread first, then drains on the caller's thread so the exact thread stays free to deliver JS storage completions
-     * that release pre-mutation widget guards. Whether they were. */
+     * thread first, then drains on a bounded daemon worker (when called from the main thread) so neither JS storage
+     * completions nor slow filesystem `sync_all()` can deadlock or overrun the UI lifecycle budget. Whether they were. */
     fun drainStore(ms: Long): Boolean {
         val until = System.nanoTime() + ms * 1_000_000
         if (Looper.myLooper() != handler.looper && !tryOwner(ms) { true }) return false
-        val remaining = ((until - System.nanoTime()) / 1_000_000).coerceAtLeast(0).toInt()
-        return Native.storeDrain(remaining)
+        val remaining = ((until - System.nanoTime()) / 1_000_000).coerceAtLeast(0)
+        if (Looper.myLooper() != main.looper) return Native.storeDrain(remaining.toInt())
+        val task = storeDrainPool.submit(java.util.concurrent.Callable { Native.storeDrain(remaining.toInt()) })
+        return try {
+            task.get(remaining, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (_: java.util.concurrent.TimeoutException) {
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private val storeDrainPool by lazy {
+        java.util.concurrent.Executors.newCachedThreadPool { r ->
+            Thread(r, "exact-store-drain").apply { isDaemon = true }
+        }
     }
 
     private fun tryOwner(waitMs: Long, work: () -> Boolean): Boolean = try { waitForOwner(waitMs, work) }

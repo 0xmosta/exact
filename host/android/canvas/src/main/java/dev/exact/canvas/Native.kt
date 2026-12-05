@@ -436,18 +436,65 @@ object Native {
         }
     /** [openAppDir]'s descriptor as `fd + 1`, or `0` on refusal. */
     @JvmStatic external fun appDirDescriptor(path: String, create: Boolean, replace: Boolean): Int
-    /** Open an `app:/` regular file for writing relative to its app root (`picker::open_write`), or null on refusal. */
-    @JvmStatic fun openAppWrite(path: String, mode: Int): android.os.ParcelFileDescriptor? =
-        appWriteDescriptor(path, mode).takeIf { it > 0 }?.let {
-            android.os.ParcelFileDescriptor.adoptFd(it - 1)
+    /** Arm pre-mutation widget invalidation before opening an `app:/` file descriptor for writing; false refuses. */
+    @JvmStatic external fun beginWidgetStorageWrite(): Boolean
+    /** Release an armed descriptor-write widget guard asynchronously via `store_writer`. */
+    @JvmStatic external fun endWidgetStorageWrite()
+
+    private fun tryBeginWidgetStorageWrite(): Int = try {
+        if (beginWidgetStorageWrite()) 1 else -1
+    } catch (_: UnsatisfiedLinkError) {
+        0 // Native library absent (JVM unit tests).
+    }
+
+    private class GuardedPfd(raw: android.os.ParcelFileDescriptor) : android.os.ParcelFileDescriptor(raw) {
+        private val released = java.util.concurrent.atomic.AtomicBoolean(false)
+        private fun release() {
+            if (released.compareAndSet(false, true)) runCatching { endWidgetStorageWrite() }
         }
+        override fun close() {
+            try { super.close() } finally { release() }
+        }
+        override fun closeWithError(msg: String?) {
+            try { super.closeWithError(msg) } finally { release() }
+        }
+        override fun detachFd(): Int = try { super.detachFd() } finally { release() }
+    }
+
+    /** Open an `app:/` regular file for writing relative to its app root (`picker::open_write`), or null on refusal. */
+    @JvmStatic fun openAppWrite(path: String, mode: Int): android.os.ParcelFileDescriptor? {
+        val guardState = tryBeginWidgetStorageWrite()
+        if (guardState < 0) return null
+        var handedOff = false
+        try {
+            val fd = appWriteDescriptor(path, mode)
+            if (fd <= 0) return null
+            val raw = android.os.ParcelFileDescriptor.adoptFd(fd - 1)
+            if (guardState == 0) return raw
+            handedOff = true
+            return GuardedPfd(raw)
+        } finally {
+            if (guardState > 0 && !handedOff) runCatching { endWidgetStorageWrite() }
+        }
+    }
     /** [openAppWrite]'s descriptor as `fd + 1`, or `0` on refusal. */
     @JvmStatic external fun appWriteDescriptor(path: String, mode: Int): Int
     /** Open a regular file named [name] directly inside open directory [dirFd] (`picker::open_at`), or null. */
-    @JvmStatic fun openAtFd(dirFd: Int, name: String, mode: Int): android.os.ParcelFileDescriptor? =
-        openAt(dirFd, name, mode).takeIf { it > 0 }?.let {
-            android.os.ParcelFileDescriptor.adoptFd(it - 1)
+    @JvmStatic fun openAtFd(dirFd: Int, name: String, mode: Int): android.os.ParcelFileDescriptor? {
+        val guardState = if (mode != AppFiles.READ) tryBeginWidgetStorageWrite() else 0
+        if (guardState < 0) return null
+        var handedOff = false
+        try {
+            val fd = openAt(dirFd, name, mode)
+            if (fd <= 0) return null
+            val raw = android.os.ParcelFileDescriptor.adoptFd(fd - 1)
+            if (guardState == 0) return raw
+            handedOff = true
+            return GuardedPfd(raw)
+        } finally {
+            if (guardState > 0 && !handedOff) runCatching { endWidgetStorageWrite() }
         }
+    }
     /** [openAtFd]'s descriptor as `fd + 1`, or `0` on refusal. */
     @JvmStatic external fun openAt(dirFd: Int, name: String, mode: Int): Int
     /** Rename [from] to [to] inside open directory [dirFd], refusing a symbolic link or directory at [to]. */

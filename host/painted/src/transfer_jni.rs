@@ -6,6 +6,7 @@ use jni_sys::{jbyteArray, JNIEnv};
 /// # Safety
 /// `env` and `request` belong to this JNI call.
 pub unsafe fn call(env: *mut JNIEnv, request: jbyteArray, compat: &str) -> jbyteArray {
+    crate::snapshot::ensure_storage_observer();
     crate::canvas::secrets::attach(env);
     let text = crate::canvas::jni::utf8(env, request);
     let result = serde_json::from_str::<serde_json::Value>(&text)

@@ -274,6 +274,27 @@ macro_rules! canvas_jni_extensions {
             }
         }
 
+        /// Arm pre-mutation widget invalidation before opening an `app:/` file
+        /// descriptor for writing from Kotlin extensions.
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_beginWidgetStorageWrite(
+            _env: *mut JNIEnv,
+            _class: jclass,
+        ) -> jboolean {
+            $crate::snapshot::ensure_storage_observer();
+            flag($crate::snapshot::begin_widget_store_write())
+        }
+
+        /// Release an armed descriptor-write widget guard asynchronously on
+        /// `store_writer` so closing a descriptor never blocks the UI thread on fsync.
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_endWidgetStorageWrite(
+            _env: *mut JNIEnv,
+            _class: jclass,
+        ) {
+            $crate::host::store_writer::queue_widget_storage_end(true);
+        }
+
         /// Open an `app:/` regular file for writing relative to its app root
         /// (`picker::open_write`), returning `fd + 1` on success or `0`.
         #[no_mangle]

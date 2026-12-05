@@ -173,63 +173,65 @@ fn write(
     {
         return Err(("NotAllowedError", "capture path is not writable".into()));
     }
-    for root in roots {
-        std::fs::create_dir_all(root).map_err(failed)?;
-    }
-    let directories = AppDirectories::new(&roots[0], &roots[1], &roots[2]).map_err(file_error)?;
-    // The runner admitted this directory against the caller's fs.write
-    // before dispatch. Each child is resolved again through held directories.
-    let prefix = PathPrefix::new(directory)
-        .ok_or_else(|| ("NotAllowedError", "capture path is not writable".into()))?;
-    let grants = GrantSet::none().with(Grant::FsWrite(prefix));
-    fs::run(
-        &grants,
-        Some(&directories),
-        fs::FsOp::Mkdir,
-        directory,
-        None,
-        None,
-    )
-    .map_err(file_error)?;
-    let staged = std::thread::scope(|scope| {
-        let jobs: Vec<_> = displays
-            .into_iter()
-            .zip(paths)
-            .map(|(display, path)| {
-                let (directories, grants) = (&directories, &grants);
-                scope.spawn(move || encode_file(directories, grants, &path, display, encoding))
-            })
-            .collect();
-        jobs.into_iter()
-            .map(|job| {
-                job.join()
-                    .unwrap_or_else(|_| Err(failed("capture worker failed")))
-            })
-            .collect::<Result<Vec<_>, Failure>>()
-    })?;
-    let held = held.lock().unwrap();
-    if !*held {
-        return Err(("AbortError", "capture cancelled".into()));
-    }
-    let mut captures = Vec::with_capacity(staged.len());
-    for (file, answer, image) in staged {
-        let is_app = answer["path"]
-            .as_str()
-            .is_some_and(|p| p.starts_with("app:/"));
-        let guard = if is_app {
-            Some(exact_data::storage::WriteGuard::begin().map_err(|e| failed(&e))?)
-        } else {
-            None
-        };
-        let res = file.publish().map_err(file_error);
-        if let Some(g) = guard {
-            g.finish(true);
+    let is_app = directory.starts_with("app:/") || paths.iter().any(|p| p.starts_with("app:/"));
+    let guard = if is_app {
+        crate::snapshot::ensure_storage_observer();
+        Some(exact_data::storage::WriteGuard::begin().map_err(|e| failed(&e))?)
+    } else {
+        None
+    };
+    let res = (|| -> Result<Json, Failure> {
+        for root in roots {
+            std::fs::create_dir_all(root).map_err(failed)?;
         }
-        res?;
-        published(answer["path"].as_str().unwrap(), image);
-        captures.push(answer);
+        let directories =
+            AppDirectories::new(&roots[0], &roots[1], &roots[2]).map_err(file_error)?;
+        // The runner admitted this directory against the caller's fs.write
+        // before dispatch. Each child is resolved again through held directories.
+        let prefix = PathPrefix::new(directory)
+            .ok_or_else(|| ("NotAllowedError", "capture path is not writable".into()))?;
+        let grants = GrantSet::none().with(Grant::FsWrite(prefix));
+        fs::run(
+            &grants,
+            Some(&directories),
+            fs::FsOp::Mkdir,
+            directory,
+            None,
+            None,
+        )
+        .map_err(file_error)?;
+        let staged = std::thread::scope(|scope| {
+            let jobs: Vec<_> = displays
+                .into_iter()
+                .zip(paths)
+                .map(|(display, path)| {
+                    let (directories, grants) = (&directories, &grants);
+                    scope.spawn(move || encode_file(directories, grants, &path, display, encoding))
+                })
+                .collect();
+            jobs.into_iter()
+                .map(|job| {
+                    job.join()
+                        .unwrap_or_else(|_| Err(failed("capture worker failed")))
+                })
+                .collect::<Result<Vec<_>, Failure>>()
+        })?;
+        let held = held.lock().unwrap();
+        if !*held {
+            return Err(("AbortError", "capture cancelled".into()));
+        }
+        let mut captures = Vec::with_capacity(staged.len());
+        for (file, answer, image) in staged {
+            file.publish().map_err(file_error)?;
+            published(answer["path"].as_str().unwrap(), image);
+            captures.push(answer);
+        }
+        Ok(json!({"captures": captures}))
+    })();
+    if let Some(g) = guard {
+        g.finish(true);
     }
-    Ok(json!({"captures": captures}))
+    res
 }
 
 fn encode_file(

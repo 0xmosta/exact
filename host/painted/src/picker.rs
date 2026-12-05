@@ -548,6 +548,7 @@ pub(crate) fn publish_from(path: &str, source: &std::path::Path, roots: [PathBuf
     // The destination's root stands for all three, as `open_from` takes it,
     // and is the host's to make: another may not exist yet.
     let root = roots[index].clone();
+    crate::snapshot::ensure_storage_observer();
     let Ok(guard) = exact_data::storage::WriteGuard::begin() else {
         return false;
     };
@@ -572,7 +573,17 @@ pub(crate) fn publish_from(path: &str, source: &std::path::Path, roots: [PathBuf
 #[cfg(unix)]
 pub fn open_dir(path: &str, create: bool, replace: bool) -> Option<std::fs::File> {
     let roots = ROOTS.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
-    unix::open_dir_from(path, create, replace, roots)
+    let guard = if create || replace {
+        crate::snapshot::ensure_storage_observer();
+        Some(exact_data::storage::WriteGuard::begin().ok()?)
+    } else {
+        None
+    };
+    let res = unix::open_dir_from(path, create, replace, roots);
+    if let Some(g) = guard {
+        g.finish(true);
+    }
+    res
 }
 
 /// Open an `app:/` regular file for writing (`mode`: 1 truncate, 2 append,
@@ -596,14 +607,26 @@ pub fn open_at(dir_fd: libc::c_int, name: &str, mode: i32) -> Option<std::fs::Fi
 /// `dir_fd`, refusing to replace an existing symbolic link or directory.
 #[cfg(unix)]
 pub fn rename_at(dir_fd: libc::c_int, from: &str, to: &str) -> bool {
-    unix::rename_at_fd(dir_fd, from, to)
+    crate::snapshot::ensure_storage_observer();
+    let Ok(guard) = exact_data::storage::WriteGuard::begin() else {
+        return false;
+    };
+    let ok = unix::rename_at_fd(dir_fd, from, to);
+    guard.finish(true);
+    ok
 }
 
 /// Remove a non-directory entry (file or symbolic link) named `name` inside
 /// `dir_fd`, never following symbolic links.
 #[cfg(unix)]
 pub fn unlink_at(dir_fd: libc::c_int, name: &str) -> bool {
-    unix::unlink_at_fd(dir_fd, name)
+    crate::snapshot::ensure_storage_observer();
+    let Ok(guard) = exact_data::storage::WriteGuard::begin() else {
+        return false;
+    };
+    let ok = unix::unlink_at_fd(dir_fd, name);
+    guard.finish(true);
+    ok
 }
 
 /// Remove a file, symbolic link, or directory tree beneath an `app:/` root
@@ -611,7 +634,16 @@ pub fn unlink_at(dir_fd: libc::c_int, name: &str) -> bool {
 #[cfg(unix)]
 pub fn remove_tree(path: &str) -> bool {
     let roots = ROOTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    roots.is_some_and(|roots| unix::remove_tree_from(path, roots))
+    let Some(roots) = roots else {
+        return false;
+    };
+    crate::snapshot::ensure_storage_observer();
+    let Ok(guard) = exact_data::storage::WriteGuard::begin() else {
+        return false;
+    };
+    let ok = unix::remove_tree_from(path, roots);
+    guard.finish(true);
+    ok
 }
 
 /// The place of the file [`open`] finds, for a reader that needs a path (a

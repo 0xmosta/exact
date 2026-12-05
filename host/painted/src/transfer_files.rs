@@ -74,6 +74,7 @@ pub(super) fn dispatch(v: &Value, ceiling: &str) -> Result<Value, &'static str> 
     // pinned roots and never traverses symlinks, including on a later retry.
     let parent = path.rsplit_once('/').ok_or("TypeError")?.0;
     let parents = write_grant(parent)?;
+    crate::snapshot::ensure_storage_observer();
     let guard = exact_data::storage::WriteGuard::begin().map_err(|_| "UnknownError")?;
     let res = (|| -> Result<Value, &'static str> {
         fs::run(&parents, Some(&roots), FsOp::Mkdir, parent, None, None).map_err(error)?;

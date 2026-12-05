@@ -438,12 +438,14 @@ fn link_grammars() {
 
 struct WidgetMarkerState {
     inflight: usize,
+    retry_held: usize,
     dirty: bool,
 }
 
 static WIDGET_STATE_LOCK: std::sync::Mutex<WidgetMarkerState> =
     std::sync::Mutex::new(WidgetMarkerState {
         inflight: 0,
+        retry_held: 0,
         dirty: false,
     });
 static WIDGET_STATE_CV: std::sync::Condvar = std::sync::Condvar::new();
@@ -640,10 +642,32 @@ pub(crate) fn begin_widget_store_write() -> bool {
     }
 }
 
+/// Move an armed store write from active `inflight` into idle `retry_held`
+/// when `store_writer` parks a failed write for later retry: keeps
+/// `store-write-pending` on disk and marks `dirty`, without blocking
+/// `wait_widget_inflight_zero` on an idle parked retry.
+pub(crate) fn park_widget_store_write() {
+    let mut state = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    state.inflight = state.inflight.saturating_sub(1);
+    state.retry_held = state.retry_held.saturating_add(1);
+    state.dirty = true;
+    if state.inflight == 0 {
+        WIDGET_STATE_CV.notify_all();
+    }
+}
+
+/// Move a previously parked store write back from `retry_held` into active
+/// `inflight` when `store_writer` begins retrying that app's pending writes.
+pub(crate) fn resume_parked_widget_store_write() {
+    let mut state = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    state.retry_held = state.retry_held.saturating_sub(1);
+    state.inflight = state.inflight.saturating_add(1);
+}
+
 /// Complete one in-flight store, secret, or `storage.fs` mutation paired with
-/// [`begin_widget_store_write`]. Only once all in-flight writes finish cleanly
-/// does this advance `app-revision` and remove `store-write-pending`; failures
-/// keep `store-write-pending` on disk (fail-closed) and mark dirty for drain retry.
+/// [`begin_widget_store_write`]. Only once all in-flight and parked retry writes
+/// finish cleanly does this advance `app-revision` and remove `store-write-pending`;
+/// failures keep `store-write-pending` on disk (fail-closed) and mark dirty.
 pub(crate) fn end_widget_store_write(succeeded: bool) -> bool {
     let dir_opt = widget_state_dir();
     let token = unique_revision_token();
@@ -666,7 +690,7 @@ pub(crate) fn end_widget_store_write(succeeded: bool) -> bool {
             state.dirty = true;
             return false;
         }
-        if state.inflight == 0 {
+        if state.inflight == 0 && state.retry_held == 0 {
             state.dirty = false;
         }
         return true;
@@ -679,7 +703,7 @@ pub(crate) fn end_widget_store_write(succeeded: bool) -> bool {
         ensure_pending_marker_fail_closed(&dir);
         return false;
     }
-    if state.inflight > 0 {
+    if state.inflight > 0 || state.retry_held > 0 {
         if let Some(Ok(tmp)) = staged {
             let _ = std::fs::remove_file(&tmp);
         }
@@ -764,7 +788,7 @@ pub(crate) fn wait_widget_inflight_zero(deadline: Instant) -> bool {
 /// Non-mutating cleanliness check called under `writer.queue` in `store_writer::drain_clean`.
 pub(crate) fn is_widget_state_clean() -> bool {
     let state = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if state.inflight > 0 || state.dirty {
+    if state.inflight > 0 || state.retry_held > 0 || state.dirty {
         return false;
     }
     let Some(dir) = widget_state_dir() else {
@@ -780,20 +804,23 @@ pub(crate) enum WidgetFinish {
     Clean,
     /// Another store/secret/`storage.fs` write guard is currently active.
     InFlight,
-    /// Advancing `app-revision` or removing `store-write-pending` failed on disk.
+    /// Advancing `app-revision` or removing `store-write-pending` failed on disk (or a retry is parked).
     Failed,
 }
 
 /// Called by `store_writer::drain_clean` and empty retry commits: returns
-/// [`WidgetFinish::Clean`] only when no store or secret writes remain in flight,
-/// no dirty marker retry is owed, no leftover `store-write-pending` remains, and
-/// `app-revision` is not a stranded 0-byte file (advancing `app-revision` before
-/// clearing pending).
+/// [`WidgetFinish::Clean`] only when no store or secret writes remain in flight
+/// or parked for retry, no dirty marker retry is owed, no leftover
+/// `store-write-pending` remains, and `app-revision` is not a stranded 0-byte
+/// file (advancing `app-revision` before clearing pending).
 pub(crate) fn finish_widget_store_writes_state() -> WidgetFinish {
     let dir = {
         let mut state = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         if state.inflight > 0 {
             return WidgetFinish::InFlight;
+        }
+        if state.retry_held > 0 {
+            return WidgetFinish::Failed;
         }
         let Some(dir) = widget_state_dir() else {
             state.dirty = false;
@@ -813,6 +840,12 @@ pub(crate) fn finish_widget_store_writes_state() -> WidgetFinish {
         }
         return WidgetFinish::InFlight;
     }
+    if state.retry_held > 0 {
+        if let Ok(tmp) = staged {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        return WidgetFinish::Failed;
+    }
     if commit_widget_staged(&dir, WIDGET_REVISION_FILE, staged) && remove_write_pending(&dir) {
         state.dirty = false;
         WidgetFinish::Clean
@@ -821,11 +854,6 @@ pub(crate) fn finish_widget_store_writes_state() -> WidgetFinish {
         ensure_pending_marker_fail_closed(&dir);
         WidgetFinish::Failed
     }
-}
-
-/// Boolean shorthand for [`finish_widget_store_writes_state`].
-pub(crate) fn finish_widget_store_writes() -> bool {
-    finish_widget_store_writes_state() == WidgetFinish::Clean
 }
 
 /// Record a store/storage/secret persistence event in `dir`: writes a fresh,

@@ -67,8 +67,9 @@ internal class Jobs(private val app: Context) : Platform {
         @Volatile var installed: Transfers? = null
         fun transfers(context: Context): Transfers = installed ?: synchronized(this) {
             installed ?: context.applicationContext.let { app ->
-                // A scheduler can start this process without an activity to initialize TLS.
+                // A scheduler can start this process without an activity to initialize TLS or widget invalidation state.
                 dev.exact.canvas.Native.trust(app)
+                dev.exact.canvas.Setup.widgetState(app)
                 Sessions.application = app
                 Transfers(Registrations(File(app.noBackupFilesDir, "exact-transfers")), NativeTransfer::exchange, Jobs(app), Sessions,
                     Executors.newSingleThreadExecutor { work -> Thread(work, "exact-transfer-control") }).also { installed = it }

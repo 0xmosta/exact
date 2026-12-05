@@ -118,13 +118,13 @@ internal class Inflater(
                 )
             }
         } else if (root.clip) {
-            val box = RemoteViews(pkg, R.layout.exact_widget_box)
+            val box = RemoteViews(pkg, if (root.hidden) R.layout.exact_widget_box_silent else R.layout.exact_widget_box)
             place(box, R.id.exact_widget_view, inset, inset, root.width, root.height)
             box.setViewOutlinePreferredRadius(R.id.exact_widget_view, root.radius, COMPLEX_UNIT_DIP)
             if (rootClippedHref && (!keyguard || rootPublic)) {
                 val ownPaths = appendRoundedClip(emptyList(), root, redact = keyguard && !rootPublic, 0f, 0f)
                 clipHitRect(0f, 0f, root.width, root.height, null, ownPaths)?.let { hitRect ->
-                    val hit = RemoteViews(pkg, R.layout.exact_widget_link)
+                    val hit = RemoteViews(pkg, if (root.hidden) R.layout.exact_widget_link_silent else R.layout.exact_widget_link)
                     place(hit, R.id.exact_widget_view, hitRect[0], hitRect[1], hitRect[2] - hitRect[0], hitRect[3] - hitRect[1])
                     hit.setOnClickPendingIntent(R.id.exact_widget_view, links.link(root.href, linkIndex++))
                     box.addView(R.id.exact_widget_view, hit)

@@ -127,7 +127,13 @@ fn write_all(writer: &'static Writer) {
         let mutating = commit.writes.iter().any(|w| !w.durable) || store.pending();
         let mut armed_this = false;
         let mut arm_failed = false;
-        if mutating && !armed_pending.contains(&commit.app) {
+        let resumed_parked = if mutating && armed_pending.contains(&commit.app) {
+            crate::snapshot::resume_parked_widget_store_write();
+            true
+        } else {
+            false
+        };
+        if mutating && !resumed_parked {
             // Arm store-write-pending on the writer thread strictly BEFORE flushing to disk
             // (never on the commit thread, so frames never wait on widget marker I/O).
             if crate::snapshot::begin_widget_store_write() {
@@ -151,16 +157,22 @@ fn write_all(writer: &'static Writer) {
                 if any_written {
                     let _ = crate::snapshot::bump_widget_revision_keep_pending();
                 }
-                if armed_this {
+                if armed_this || resumed_parked {
                     armed_pending.insert(commit.app.clone());
+                    crate::snapshot::park_widget_store_write();
                 }
             } else {
-                let was_armed = armed_this || armed_pending.remove(&commit.app);
+                let was_armed = armed_this || resumed_parked;
+                if resumed_parked {
+                    armed_pending.remove(&commit.app);
+                }
                 if was_armed {
                     if !crate::snapshot::end_widget_store_write(true) {
                         pending = true;
                     }
-                } else if commit.writes.is_empty() && !crate::snapshot::finish_widget_store_writes()
+                } else if commit.writes.is_empty()
+                    && crate::snapshot::finish_widget_store_writes_state()
+                        == crate::snapshot::WidgetFinish::Failed
                 {
                     pending = true;
                 }
@@ -256,29 +268,29 @@ pub fn drain(timeout: Duration) -> bool {
 
 /// Like [`drain`], returning `true` only when every queued commit has finished
 /// AND no failed store writes or widget revision updates remain pending after
-/// the retry pass. Used by Android `Native.storeDrain` so a failed write or
-/// failed revision-marker update stays fail-closed rather than reporting clean.
+/// each failing app's retry pass. Used by Android `Native.storeDrain` so a
+/// failed write or failed revision-marker update stays fail-closed without
+/// blocking on idle parked retries.
 pub fn drain_clean(timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
-    let mut retried = false;
-    let failed_after_retry = |retried: bool| -> bool {
-        if !retried {
-            return false;
-        }
+    let mut retried_apps = std::collections::BTreeSet::new();
+    let all_pending_retried = |retried: &std::collections::BTreeSet<String>| -> bool {
         let writer = writer();
         let queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
-        queue.idle() && !queue.pending.is_empty()
+        queue.idle()
+            && !queue.pending.is_empty()
+            && queue.pending.iter().all(|a| retried.contains(a))
     };
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
-        if !drain_retrying(left, &mut retried) || failed_after_retry(retried) {
+        if !drain_retrying_apps(left, &mut retried_apps) || all_pending_retried(&retried_apps) {
             return false;
         }
         if !crate::snapshot::wait_widget_inflight_zero(deadline) {
             return false;
         }
         let left = deadline.saturating_duration_since(Instant::now());
-        if !drain_retrying(left, &mut retried) || failed_after_retry(retried) {
+        if !drain_retrying_apps(left, &mut retried_apps) || all_pending_retried(&retried_apps) {
             return false;
         }
         match crate::snapshot::finish_widget_store_writes_state() {
@@ -296,7 +308,10 @@ pub fn drain_clean(timeout: Duration) -> bool {
         if queue.idle() && queue.pending.is_empty() && crate::snapshot::is_widget_state_clean() {
             return true;
         }
-        if queue.idle() && !queue.pending.is_empty() && retried {
+        if queue.idle()
+            && !queue.pending.is_empty()
+            && queue.pending.iter().all(|a| retried_apps.contains(a))
+        {
             return false;
         }
         if Instant::now() >= deadline {
@@ -316,9 +331,47 @@ fn drain_retrying(timeout: Duration, retried: &mut bool) -> bool {
                 return true;
             }
             *retried = true;
-            // Each to where its app's last commit went.
             let apps: Vec<String> = queue.pending.iter().cloned().collect();
             for app in apps {
+                if let Some(roots) = queue.roots.get(&app).cloned() {
+                    queue_commit(&mut queue, &app, roots, Vec::new());
+                }
+            }
+            writer.work.notify_one();
+            continue;
+        }
+        let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+            return false;
+        };
+        queue = writer
+            .written
+            .wait_timeout(queue, left)
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
+    }
+}
+
+/// [`drain`], retrying each failed app at most once in `retried_apps`.
+fn drain_retrying_apps(
+    timeout: Duration,
+    retried_apps: &mut std::collections::BTreeSet<String>,
+) -> bool {
+    let writer = writer();
+    let deadline = Instant::now() + timeout;
+    let mut queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        if queue.idle() {
+            let apps: Vec<String> = queue
+                .pending
+                .iter()
+                .filter(|app| !retried_apps.contains(*app))
+                .cloned()
+                .collect();
+            if apps.is_empty() {
+                return true;
+            }
+            for app in apps {
+                retried_apps.insert(app.clone());
                 if let Some(roots) = queue.roots.get(&app).cloned() {
                     queue_commit(&mut queue, &app, roots, Vec::new());
                 }
