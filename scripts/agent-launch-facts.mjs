@@ -1,5 +1,6 @@
 // Launch facts shared by the agent CLI, programmatic driver and test runner.
 import { faultPayloadKind, faultPrefixPayload, faultSpecOf, fixtureResponse, fixtureStream, parseFaults } from '../host/web/faults.js';
+import { equalJson } from '../host/web-js/declared-values.js';
 import { editQuery } from '../host/web/agent-parameters.js';
 
 export const AGENT_EPOCH = '2026-01-01T00:00:00Z';
@@ -280,4 +281,114 @@ export async function runFaultStep(st, { s, n, leading, beforeData, loaded, host
       if (r?.dropped !== true) throw new Error(`drop stream is unavailable on ${host}`);
     }
   }
+}
+
+const CREDENTIAL_HEADERS = new Set(['authorization', 'proxy-authorization', 'cookie']);
+const COMPARISON_SYMBOLS = { equal: '==', 'not-equal': '!=', 'at-least': '>=', 'at-most': '<=', in: 'in' };
+
+function compareFetchValue(got, comparison, expected, equal = equalJson) {
+  if (comparison === 'equal') return equal(got, expected);
+  if (comparison === 'not-equal') return !equal(got, expected);
+  if (comparison === 'at-least') return typeof got === 'number' && typeof expected === 'number' && got >= expected;
+  if (comparison === 'at-most') return typeof got === 'number' && typeof expected === 'number' && got <= expected;
+  if (comparison === 'in') return Array.isArray(expected) && expected.some(v => equal(got, v));
+  throw new Error(`unknown fetch comparison ${comparison}`);
+}
+
+const counted = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+
+// How a failure describes a recorded value: its JSON type and size. A request may carry a secret in any header, field
+// name or value, so nothing it carried is printed.
+function shapeOf(value) {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return `an array of length ${value.length}`;
+  if (typeof value === 'object') return `an object with ${counted(Object.keys(value).length, 'field')}`;
+  return `a ${typeof value}`;
+}
+
+/** Compare the requests a declared `answer fetch` fixture matched (`state.fetches`, #3518) in one revealed `state`
+ * read. A failure names the step's own prefix, path and comparison and the recorded value's shape (`shapeOf`) or
+ * count, and never the expected operand, which may be a live password's text (LLP 1156.001 D6). */
+export function fetchExpectation(state, step) {
+  const method = step.method?.toUpperCase();
+  const entry = (state?.fetches ?? []).find(f => f.prefix === step.prefix && f.method?.toUpperCase() === method);
+  const label = `fetch ${JSON.stringify(step.prefix)}${method ? ` method ${method}` : ''}`;
+  const opSym = COMPARISON_SYMBOLS[step.comparison] ?? step.comparison;
+  if (step.kind === 'times') {
+    const got = entry?.times ?? 0;
+    if (compareFetchValue(got, step.comparison, step.value)) return;
+    return { message: `${label} times failed ${opSym} (got ${got})` };
+  }
+  if (!entry?.times) return { message: `${label}: no matching request` };
+  if (!entry.last) throw new Error(`state.fetches for ${label} has no last request: the read was not revealed`);
+  if (entry.last.unreadable) return { message: `${label}: the last request could not be read` };
+  const { headers, body } = entry.last;
+  if (step.kind === 'method') {
+    if (compareFetchValue(entry.last.method, step.comparison, step.value)) return;
+    return { message: `${label} method failed ${opSym}` };
+  }
+  if (step.kind === 'header-presence' || step.kind === 'header') {
+    const name = step.header.toLowerCase();
+    const present = Object.hasOwn(headers, name);
+    const count = `the request has ${counted(Object.keys(headers).length, 'header')}`;
+    if (step.kind === 'header-presence') {
+      if (present === step.present) return;
+      return { message: step.present ? `${label} is missing header ${JSON.stringify(name)} (${count})` : `${label} has header ${JSON.stringify(name)}, expected missing` };
+    }
+    if (CREDENTIAL_HEADERS.has(name)) return { message: `${label} header ${JSON.stringify(name)}: credential headers allow presence checks only` };
+    if (!present) return { message: `${label} has no header ${JSON.stringify(name)} (${count})` };
+    if (compareFetchValue(headers[name], step.comparison, step.value)) return;
+    return { message: `${label} header ${JSON.stringify(name)} failed ${opSym} (got ${shapeOf(headers[name])})` };
+  }
+  if (step.kind !== 'body') throw new Error(`unknown expect-fetch kind ${step.kind}`);
+  const { bodyOverLimit, bodyBinary, bodyUnreadable, bodyBytes } = entry.last;
+  if (bodyOverLimit) return { message: `${label} body exceeds 64 KiB${typeof bodyBytes === 'number' ? ` (${bodyBytes} bytes)` : ''}` };
+  if (bodyBinary) return { message: `${label} body is not UTF-8 text (${bodyBytes} bytes)` };
+  if (bodyUnreadable) return { message: `${label} body could not be read (${bodyUnreadable})` };
+  let value, json = true;
+  try { value = JSON.parse(body); } catch { json = false; }
+  let at = `${label} body`;
+  if (step.path && !json) return { message: `${at} is not JSON` };
+  for (const seg of step.path ? step.path.split('.') : []) {
+    if (Array.isArray(value)) {
+      if (!/^(0|[1-9]\d*)$/.test(seg) || Number(seg) >= value.length) return { message: `${at} has no index ${seg} (length ${value.length})` };
+      value = value[Number(seg)];
+    } else if (value !== null && typeof value === 'object' && Object.hasOwn(value, seg)) {
+      value = value[seg];
+    } else {
+      return { message: `${at} has no field ${JSON.stringify(seg)} (it is ${shapeOf(value)})` };
+    }
+    at += `.${seg}`;
+  }
+  // At the whole body a quoted string compares the text, and any other operand the JSON; `in` compares each alternative as it would alone.
+  const raw = alt => !step.path && typeof alt === 'string';
+  const equal = (got, alt) => raw(alt) ? body === alt : json && equalJson(got, alt);
+  const alternatives = step.comparison === 'in' ? step.value : [step.value];
+  const readable = json || alternatives.every(raw);
+  if (compareFetchValue(value, step.comparison, step.value, equal) && (readable || step.comparison === 'in')) return;
+  if (!readable) return { message: `${at} is not JSON` };
+  return { message: `${at} failed ${opSym} (got ${shapeOf(json ? value : body)})` };
+}
+
+/** Run an `expect-fetch` step against session `s`: one revealed read, which only the comparison sees. */
+export async function evaluateFetchExpectation(s, st) {
+  return fetchExpectation(await s.state(undefined, undefined, false, false, { reveal: true }), st);
+}
+
+/** Resolve a package `substitute.list` entry's runtime `ref` from `state.<state>` (#2454). */
+export function listedEntry(state, st) {
+  const list = state?.[st.state];
+  if (!Array.isArray(list)) return { message: `tap listed ${st.state}: state reports no "${st.state}" list` };
+  const keyOf = e => (st.keyField ? e?.[st.keyField] : (e?.id ?? e?.tag ?? e?.name));
+  const matched = list.filter(e => keyOf(e) === st.key && (st.kind == null || e?.kind === st.kind));
+  if (matched.length === 0) {
+    const live = list.map(e => `${JSON.stringify(keyOf(e))}${e?.kind ? ` (kind ${e.kind})` : ''}`);
+    return { message: `tap listed ${st.state} ${JSON.stringify(st.key)}${st.kind ? ` kind ${st.kind}` : ''}: no matching entry is listed (listed: ${live.length ? live.join(', ') : 'none'})` };
+  }
+  if (matched.length > 1) {
+    const kinds = matched.map(e => e?.kind).filter(Boolean);
+    return { message: `tap listed ${st.state} ${JSON.stringify(st.key)}: ${matched.length} entries match${kinds.length ? `; disambiguate with \`kind ${kinds[0]}\`` : ''}` };
+  }
+  const ref = matched[0]?.ref;
+  return Number.isInteger(ref) && ref > 0 ? { ref } : { message: `tap listed ${st.state} ${JSON.stringify(st.key)}: matched entry carries no numeric ref` };
 }

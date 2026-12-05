@@ -1112,7 +1112,7 @@ impl Parser {
                         return self.err(
                             "syntax-expected-step",
                             format!(
-                                "`expect` reads `tree`, `text`, `state`, `sent`, `disabled`, `enabled`, `focused`, `layout`, `refusal`, `sound`, `midi`, `wakelock`, `mediasession`, `drag`, `perf`, or `no failures`, found {}",
+                                "`expect` reads `tree`, `text`, `state`, `sent`, `fetch`, `disabled`, `enabled`, `focused`, `layout`, `refusal`, `sound`, `midi`, `wakelock`, `mediasession`, `drag`, `perf`, or `no failures`, found {}",
                                 describe(&other)
                             ),
                         )
@@ -1225,6 +1225,7 @@ impl Parser {
                     }
                     "state" => self.expect_state(span)?,
                     "sent" => self.expect_sent(span)?,
+                    "fetch" => self.expect_fetch(span)?,
                     other => {
                         // r32 t1 tried `expect value` for a field.
                         let hint = if other == "value" || other == "checked" {
@@ -1236,7 +1237,7 @@ impl Parser {
                         };
                         return self.err(
                             "syntax-expected-step",
-                            format!("`expect` reads `tree`, `text`, `state`, `sent`, `disabled`, `enabled`, `focused`, `layout`, `refusal`, `sound`, `midi`, `wakelock`, `mediasession`, `drag`, `perf`, or `no failures`, not `{other}`{hint}"),
+                            format!("`expect` reads `tree`, `text`, `state`, `sent`, `fetch`, `disabled`, `enabled`, `focused`, `layout`, `refusal`, `sound`, `midi`, `wakelock`, `mediasession`, `drag`, `perf`, or `no failures`, not `{other}`{hint}"),
                         );
                     }
                 }

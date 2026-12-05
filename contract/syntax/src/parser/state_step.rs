@@ -6,16 +6,23 @@ impl Parser {
     /// `.` (`gateway.state`, `rows.0`: feed F10, drums R7).
     pub(super) fn state_path(&mut self) -> R<String> {
         let (mut name, _) = self.ident()?;
+        self.dotted_segments(&mut name)?;
+        Ok(name)
+    }
+
+    fn dotted_segments(&mut self, out: &mut String) -> R<()> {
         while self.eat_punct(".") {
-            name.push('.');
+            if !out.is_empty() {
+                out.push('.');
+            }
             match self.peek_kind().clone() {
                 TokenKind::Number(n)
                     if n.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&n) =>
                 {
                     self.next();
-                    name.push_str(&format!("{}", n as u64));
+                    out.push_str(&format!("{}", n as u64));
                 }
-                TokenKind::Ident(_) => name.push_str(&self.ident()?.0),
+                TokenKind::Ident(_) => out.push_str(&self.ident()?.0),
                 other => {
                     return self.err(
                         "syntax-expected-name",
@@ -27,27 +34,38 @@ impl Parser {
                 }
             }
         }
-        Ok(name)
+        Ok(())
+    }
+
+    fn comparison_op(&mut self, verb: &str) -> R<StateComparison> {
+        if self.eat_punct("==") {
+            Ok(StateComparison::Equal)
+        } else if self.eat_punct("!=") {
+            Ok(StateComparison::NotEqual)
+        } else if self.eat_punct(">=") {
+            Ok(StateComparison::AtLeast)
+        } else if self.eat_punct("<=") {
+            Ok(StateComparison::AtMost)
+        } else if self.at_ident("in") {
+            self.next();
+            Ok(StateComparison::In)
+        } else {
+            self.err(
+                "syntax-expected-step",
+                format!("`{verb}` takes `==`, `!=`, `>=`, `<=`, or `in`"),
+            )
+        }
+    }
+
+    fn at_step_end(&self) -> bool {
+        matches!(
+            self.peek_kind(),
+            TokenKind::Newline | TokenKind::Dedent | TokenKind::Eof
+        )
     }
 
     fn state_comparison(&mut self, verb: &str, span: Span) -> R<(StateComparison, StateOperand)> {
-        let comparison = if self.eat_punct("==") {
-            StateComparison::Equal
-        } else if self.eat_punct("!=") {
-            StateComparison::NotEqual
-        } else if self.eat_punct(">=") {
-            StateComparison::AtLeast
-        } else if self.eat_punct("<=") {
-            StateComparison::AtMost
-        } else if self.at_ident("in") {
-            self.next();
-            StateComparison::In
-        } else {
-            return self.err(
-                "syntax-expected-step",
-                format!("`{verb}` takes `==`, `!=`, `>=`, `<=`, or `in`"),
-            );
-        };
+        let comparison = self.comparison_op(verb)?;
         let value = if self.at_ident("state") && matches!(self.peek2(), TokenKind::Ident(_)) {
             self.next();
             StateOperand::State(self.state_path()?)
@@ -58,10 +76,7 @@ impl Parser {
                 }
                 StateComparison::In => {
                     let mut values = vec![self.state_literal()?];
-                    while !matches!(
-                        self.peek_kind(),
-                        TokenKind::Newline | TokenKind::Dedent | TokenKind::Eof
-                    ) {
+                    while !self.at_step_end() {
                         values.push(self.state_literal()?);
                     }
                     Expr::List(values, span)
@@ -69,10 +84,7 @@ impl Parser {
                 StateComparison::Equal | StateComparison::NotEqual => self.state_literal()?,
             })
         };
-        if !matches!(
-            self.peek_kind(),
-            TokenKind::Newline | TokenKind::Dedent | TokenKind::Eof
-        ) {
+        if !self.at_step_end() {
             return self.err(
                 "syntax-expected-step",
                 format!("`{verb}` compares literals or `state <path>`, not expressions"),
@@ -176,6 +188,185 @@ impl Parser {
         })
     }
 
+    pub(super) fn expect_fetch(&mut self, span: Span) -> R<Step> {
+        let prefix = self.launch_str("expect fetch", "a URL prefix")?;
+        if prefix.contains(['\t', '\r', '\n']) {
+            return self.err(
+                "syntax-expected-step",
+                "expect fetch: URL prefix cannot contain tabs or newlines",
+            );
+        }
+        // `method` names the fixture's method, unless a comparison follows it: `method == "POST"`, `method in "PUT" …`.
+        let compared = match self.peek2() {
+            TokenKind::Punct(op) => matches!(*op, "==" | "!=" | ">=" | "<="),
+            TokenKind::Ident(word) => {
+                let third = &self.tokens[(self.pos + 2).min(self.tokens.len() - 1)].kind;
+                word == "in" && matches!(third, TokenKind::Str(_))
+            }
+            _ => false,
+        };
+        let method = if self.at_ident("method") && !compared {
+            self.next();
+            let (name, mspan) = self.ident()?;
+            if !is_http_token(&name) {
+                return Err(SyntaxError {
+                    id: "syntax-expected-step",
+                    message: "expect fetch: method must be an HTTP token".into(),
+                    span: mspan,
+                });
+            }
+            Some(name.to_ascii_uppercase())
+        } else {
+            None
+        };
+        let (clause, cspan) = self.ident()?;
+        let check = match clause.as_str() {
+            "times" => {
+                let comparison = self.comparison_op("expect fetch … times")?;
+                let uint = |p: &mut Self| -> R<u32> {
+                    let n = p.step_number("a nonnegative whole number")?;
+                    if n.fract() != 0.0 || !(0.0..=u32::MAX as f64).contains(&n) {
+                        return p.err(
+                            "syntax-expected-step",
+                            "`expect fetch … times` takes a nonnegative whole number",
+                        );
+                    }
+                    Ok(n as u32)
+                };
+                let mut values = vec![uint(self)?];
+                if comparison == StateComparison::In {
+                    while !self.at_step_end() {
+                        values.push(uint(self)?);
+                    }
+                }
+                FetchCheck::Times { comparison, values }
+            }
+            "method" => {
+                let (comparison, values) = self.fetch_strings("method", "an HTTP method")?;
+                if let Some(bad) = values.iter().find(|m| !is_http_token(m)) {
+                    return self.err(
+                        "syntax-expected-step",
+                        format!("expect fetch: method {bad:?} is not an HTTP token"),
+                    );
+                }
+                let values = values.iter().map(|m| m.to_ascii_uppercase()).collect();
+                FetchCheck::Method { comparison, values }
+            }
+            "body" => {
+                let mut path = String::new();
+                self.dotted_segments(&mut path)?;
+                let comparison = self.comparison_op("expect fetch … body")?;
+                let json = match comparison {
+                    StateComparison::AtLeast | StateComparison::AtMost => {
+                        let n = self.step_number("a numeric bound")?;
+                        if n == 0.0 {
+                            "0".into()
+                        } else {
+                            format!("{n}")
+                        }
+                    }
+                    StateComparison::In => {
+                        let mut items = vec![self.json_value()?];
+                        while !self.at_step_end() {
+                            items.push(self.json_value()?);
+                        }
+                        format!("[{}]", items.join(","))
+                    }
+                    StateComparison::Equal | StateComparison::NotEqual => self.json_value()?,
+                };
+                FetchCheck::Body {
+                    path,
+                    comparison,
+                    json,
+                }
+            }
+            "has" | "missing" => {
+                self.expect_word("header")?;
+                FetchCheck::HeaderPresence {
+                    name: self.header_name()?,
+                    present: clause == "has",
+                }
+            }
+            "header" => {
+                let name = self.header_name()?;
+                if matches!(
+                    name.as_str(),
+                    "authorization" | "proxy-authorization" | "cookie"
+                ) {
+                    return Err(SyntaxError {
+                        id: "syntax-expected-step",
+                        message: format!(
+                            "`expect fetch … header \"{name}\"`: credential headers (`authorization`, `proxy-authorization`, `cookie`) allow presence checks only (`has header \"{name}\"` or `missing header \"{name}\"`)"
+                        ),
+                        span,
+                    });
+                }
+                let (comparison, values) = self.fetch_strings("header", "a header value")?;
+                FetchCheck::HeaderValue {
+                    name,
+                    comparison,
+                    values,
+                }
+            }
+            _ => {
+                return Err(SyntaxError {
+                    id: "syntax-expected-step",
+                    message: format!(
+                        "`expect fetch` takes `times`, `method`, `body`, `has header`, `missing header`, or `header`, not `{clause}`"
+                    ),
+                    span: cspan,
+                });
+            }
+        };
+        if !self.at_step_end() {
+            return self.err(
+                "syntax-expected-step",
+                format!(
+                    "`expect fetch` has unexpected trailing {}",
+                    describe(self.peek_kind())
+                ),
+            );
+        }
+        Ok(Step::ExpectFetch {
+            prefix,
+            method,
+            check,
+            span,
+        })
+    }
+
+    fn header_name(&mut self) -> R<String> {
+        let raw_name = self.str_lit("a header name")?;
+        if !is_http_token(&raw_name) {
+            return self.err(
+                "syntax-expected-step",
+                "expect fetch: header name must be an HTTP token",
+            );
+        }
+        Ok(raw_name.to_ascii_lowercase())
+    }
+
+    /// `== "<string>"`, `!= "<string>"` or `in "<string>" …` after `expect fetch … <clause>`.
+    fn fetch_strings(&mut self, clause: &str, what: &str) -> R<(StateComparison, Vec<String>)> {
+        let comparison = self.comparison_op(&format!("expect fetch … {clause}"))?;
+        if matches!(
+            comparison,
+            StateComparison::AtLeast | StateComparison::AtMost
+        ) {
+            return self.err(
+                "syntax-expected-step",
+                format!("`expect fetch … {clause}` takes `==`, `!=`, or `in` with string values"),
+            );
+        }
+        let mut values = vec![self.str_lit(what)?];
+        if comparison == StateComparison::In {
+            while !self.at_step_end() {
+                values.push(self.str_lit(what)?);
+            }
+        }
+        Ok((comparison, values))
+    }
+
     /// A JSON value from its tokens, as JSON text. Its brackets may span lines.
     pub(super) fn json_value(&mut self) -> R<String> {
         let mut out = String::new();
@@ -236,5 +427,92 @@ impl Parser {
             }
         }
         Ok(())
+    }
+}
+
+/// An HTTP token (RFC 9110 §5.6.2), as a method or a header name is.
+fn is_http_token(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+}
+
+/// Verify every `expect fetch` names an `answer fetch` fixture declared in the
+/// test's effective steps after applying file-level launch defaults and overrides
+/// (`hold fetch` / `fail fetch` are not recorded in this slice and are refused by name).
+pub(super) fn check_expect_fetches(file: &File, errors: &mut Vec<SyntaxError>) {
+    fn walk<'a>(steps: &'a [Step], f: &mut impl FnMut(&'a Step)) {
+        for step in steps {
+            if let Step::Perf { steps, .. } = step {
+                walk(steps, f);
+            } else {
+                f(step);
+            }
+        }
+    }
+    let fmt_key = |p: &str, m: Option<&str>| match m {
+        Some(m) => format!("\"{p}\" method {m}"),
+        None => format!("\"{p}\""),
+    };
+    let record = |step: &Step,
+                  answers: &mut Vec<String>,
+                  others: &mut Vec<(String, &'static str)>| match step {
+        Step::AnswerFetch { prefix, method, .. } => {
+            let key = fmt_key(
+                prefix,
+                method.as_deref().map(str::to_ascii_uppercase).as_deref(),
+            );
+            if !answers.contains(&key) {
+                answers.push(key);
+            }
+        }
+        Step::HoldFetch { prefix, method, .. } => {
+            let m = method.as_deref().map(str::to_ascii_uppercase);
+            others.push((fmt_key(prefix, m.as_deref()), "hold fetch"));
+        }
+        Step::FailFetch { prefix, .. } => others.push((fmt_key(prefix, None), "fail fetch")),
+        _ => {}
+    };
+    for test in &file.tests {
+        let mut expects = Vec::new();
+        walk(&test.steps, &mut |step| {
+            if let Step::ExpectFetch {
+                prefix,
+                method,
+                span,
+                ..
+            } = step
+            {
+                let m = method.as_deref().map(str::to_ascii_uppercase);
+                expects.push((fmt_key(prefix, m.as_deref()), *span));
+            }
+        });
+        if expects.is_empty() {
+            continue;
+        }
+        let (mut answers, mut others) = (Vec::new(), Vec::new());
+        for step in inherited_launch(&file.launch, &test.steps) {
+            record(step, &mut answers, &mut others);
+        }
+        walk(&test.steps, &mut |step| {
+            record(step, &mut answers, &mut others)
+        });
+        for (target, span) in expects {
+            if answers.contains(&target) {
+                continue;
+            }
+            let message = if let Some((_, kind)) = others.iter().find(|(k, _)| *k == target) {
+                format!("`expect fetch {target}`: no `answer fetch` fixture at this prefix (only `{kind}` is declared; `expect fetch` inspects `answer fetch` fixtures only)")
+            } else if answers.is_empty() {
+                format!("`expect fetch {target}`: no `answer fetch` fixture at this prefix")
+            } else {
+                format!("`expect fetch {target}`: no `answer fetch` fixture at this prefix; declared `answer fetch` fixtures: {}", answers.join(", "))
+            };
+            errors.push(SyntaxError {
+                id: "syntax-expected-step",
+                message,
+                span,
+            });
+        }
     }
 }

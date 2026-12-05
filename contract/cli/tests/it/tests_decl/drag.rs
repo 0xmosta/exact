@@ -128,6 +128,7 @@ fn drag_during_admits_single_reply_expectations_and_refuses_others_by_name() {
         ("expect focused \\\"a\\\"", "expect focused"),
         ("expect refusal \\\"save\\\"", "expect refusal"),
         ("expect sent save times == 1", "expect sent"),
+        ("expect fetch \\\"/items\\\" times == 1", "expect fetch"),
         ("expect sound has \\\"a.wav\\\"", "expect sound"),
         (
             "expect mediasession owner == \\\"v\\\"",

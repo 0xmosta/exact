@@ -1761,6 +1761,55 @@ It takes the same comparisons (`==`, `!=`, `>=`, `<=`, `in`) and literal or
 is called as an action statement (such as `setAppBadge(contents=3)`) or from
 data code (such as `@exact/serial`'s `write`) and leaves no `state.sent` entry,
 so naming its plan source in `expect sent` fails compilation.
+`expect fetch "<prefix>" [method METHOD]` inspects HTTP requests matched by an
+`answer fetch` fixture this test declared, naming the fixture's exact prefix and
+optional method (naming no declared `answer fetch` fails compilation; `hold fetch`
+and `fail fetch` are not recorded yet):
+- `expect fetch "<prefix>" [method METHOD] times <op> <uint>` counts validated,
+  granted requests that reached the `answer fetch` substitute (`0` when none did).
+- `expect fetch "<prefix>" [method METHOD] method <op> "<METHOD>"` compares the
+  last matching request's method, uppercased (`==`, `!=`, `in`): with a fixture
+  that names no method, it tells a `GET` from a `POST`.
+- `expect fetch "<prefix>" [method METHOD] body[.<path>] <op> <json>` reads the
+  last matching request's body (up to 64 KiB) as JSON, with `.<path>` selecting
+  object fields and zero-based array indexes. At the whole body, a quoted string
+  compares the raw UTF-8 text and any other operand the JSON; `in` compares each
+  alternative as it would alone. A non-JSON body compared as JSON, a missing
+  path, a non-UTF-8 body or a body over 64 KiB fails saying so.
+- `expect fetch "<prefix>" [method METHOD] has header "<name>"` and
+  `missing header "<name>"` check header presence case-insensitively.
+- `expect fetch "<prefix>" [method METHOD] header "<name>" <op> <string>`
+  compares a header's value (`==`, `!=`, `in`). Header checks inspect the
+  request's own headers (`Request.headers` on the web, `Request::headers` minus
+  forbidden transport headers natively), not transport-synthesized cache headers
+  (`cache: "no-store"` or forced refresh) or browser wire headers. Credential
+  headers (`authorization`, `proxy-authorization`, `cookie`, any case) allow
+  presence checks only: value comparisons are refused at compile time, and their
+  values are never recorded.
+
+A body is recorded only from what the host holds in memory when the request is
+answered; nothing is read or awaited to record one. A string, bytes or
+`URLSearchParams` body is recorded on every host, and an `exactBodyFrom` file
+body on none. A `Blob`, `File`, `FormData` or `Request` body is recorded
+natively, where the runtime has already turned it into bytes, and not on the
+web, where a browser reads one only asynchronously: there a `body` step on it
+fails with `body could not be read`, naming the kind.
+
+Every form other than `times` reads the last request in issue order (even when
+an earlier delayed `after <ms>` reply finishes later or a held request releases
+after a newer one) and fails with `no matching request` when none matched (`!=`
+does not pass on nothing). The record is development-only, bounded to one count
+and the last request per fixture, and cleared on launch and `reload` like
+`expect sent`. Requests that no `answer fetch` matched are never recorded.
+
+A request can carry a kept secret or a password in any header or field, so its
+contents are compared and never shown. `state.fetches` gives each fixture's
+`times`; only the revealed read the test runner compares with, which an attached
+session refuses, adds the last request. A failed step names its own path and
+comparison and the recorded value's JSON type and size (`got an object with 2
+fields`) or count (`times failed == (got 2)`), never a method, header name,
+field name or value from the request, nor the expected operand. As after any
+failed step, the runner then adds why a resource failed, in the app's own words.
 `expect wakelock held` and `expect wakelock released` compare `state.wakelock.held`.
 This is the runner's holder record: displayed elements requesting the lock, not
 whether the OS or browser granted it. A failure names the holding view ids and

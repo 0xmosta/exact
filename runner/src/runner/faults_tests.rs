@@ -728,3 +728,457 @@ fn hold_fetch_rules_are_orthogonal_to_fetch_rules_and_round_trip_tsv() {
     let carried = Faults::parse(&faults.spec()).unwrap();
     assert_eq!(carried.json(), faults.json());
 }
+
+#[test]
+fn fetch_log_records_answer_fetch_in_issue_order_and_clears_on_share_faults() {
+    use crate::{HttpScheduling, Request, RequestClass, RequestOut, Runner};
+
+    struct Granted;
+    impl DataSource for Granted {
+        fn query(
+            &mut self,
+            source: &str,
+            _: &[exact_plan::Value],
+        ) -> Result<exact_plan::Value, crate::DataError> {
+            Err(crate::DataError::UnknownSource(source.into()))
+        }
+        fn grants(&self) -> &str {
+            "net.fetch https://api.test\nfs.read app:/data"
+        }
+    }
+
+    let plan = contract::compile("component App\n  view\n    text \"hi\"\n").unwrap();
+    let mut runner = Runner::boot(
+        plan.clone(),
+        Granted,
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    runner
+        .faults()
+        .answer_method(
+            "https://api.test/v1/items",
+            Some("POST"),
+            &serde_json::json!({"status": 204, "headers": {}, "body": ""}),
+        )
+        .unwrap();
+    runner
+        .faults()
+        .answer_method(
+            "https://api.test/api",
+            Some("POST"),
+            &serde_json::json!({"status": 200, "headers": {}, "body": "ok"}),
+        )
+        .unwrap();
+    runner
+        .faults()
+        .hold_method("https://api.test/api/first", Some("POST"))
+        .unwrap();
+    runner.faults().arm("https://api.test/down", None).unwrap();
+
+    let post = |url: &str, body: Vec<u8>| {
+        let mut r = Request::get(url);
+        r.method = "POST".into();
+        r.body = body;
+        r
+    };
+    let mk = |ticket: u64, request: Request| RequestOut {
+        completion: None,
+        ticket,
+        target: "m".into(),
+        class: RequestClass::Ordered,
+        request,
+        forced: false,
+    };
+    let run_answer = |runner: &mut Runner<_>, out: &RequestOut| {
+        let Some(Dispatch::Run(Work::HttpResponse(f))) = runner.fault_dispatch(out) else {
+            panic!("expected answer fetch Work::HttpResponse");
+        };
+        f()
+    };
+
+    // 1. Out-of-order completion preserves issue order via `r.ticket`, strips forbidden
+    //    ibex headers, and redacts credential headers to null.
+    let mut r1 = post("https://api.test/v1/items", b"{\"seq\":1}".to_vec());
+    r1.headers = vec![
+        ("Content-Type".into(), "application/json".into()),
+        ("Authorization".into(), "Bearer secret-tok".into()),
+        ("Cookie".into(), "sid=abc".into()),
+        ("Proxy-Authorization".into(), "Basic xyz".into()),
+        ("Host".into(), "evil.test".into()),
+        ("X-Custom".into(), " first ".into()),
+        ("x-custom".into(), "second".into()),
+    ];
+    let mut r2 = post("https://api.test/v1/items", b"{\"seq\":2}".to_vec());
+    r2.headers = vec![("Content-Type".into(), "application/json".into())];
+    let Some(Dispatch::Run(Work::HttpResponse(f1))) = runner.fault_dispatch(&mk(10, r1)) else {
+        panic!("expected f1");
+    };
+    let Some(Dispatch::Run(Work::HttpResponse(f2))) = runner.fault_dispatch(&mk(11, r2)) else {
+        panic!("expected f2");
+    };
+    // Complete ticket 11 BEFORE ticket 10: ticket 11 must remain `last`.
+    assert!(matches!(f2(), Outcome::Response(_)));
+    assert!(matches!(f1(), Outcome::Response(_)));
+    let log: serde_json::Value = serde_json::from_str(&runner.faults().fetches_json(true)).unwrap();
+    let rec = log
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["prefix"] == "https://api.test/v1/items")
+        .unwrap();
+    assert_eq!(rec["times"], 2);
+    assert_eq!(rec["method"], "POST");
+    assert_eq!(rec["last"]["body"], "{\"seq\":2}");
+
+    // Verify credential redaction and forbidden-header stripping on a third ticket (ticket 12).
+    let mut r3 = post("https://api.test/v1/items", b"{\"seq\":3}".to_vec());
+    r3.headers = vec![
+        ("Authorization".into(), "Bearer secret-tok".into()),
+        ("Cookie".into(), "sid=abc".into()),
+        ("Proxy-Authorization".into(), "Basic xyz".into()),
+        ("Host".into(), "evil.test".into()),
+        ("X-Tag".into(), " a ".into()),
+        ("x-tag".into(), "b".into()),
+    ];
+    assert!(matches!(
+        run_answer(&mut runner, &mk(12, r3)),
+        Outcome::Response(_)
+    ));
+    let raw_log = runner.faults().fetches_json(true);
+    assert!(!raw_log.contains("secret-tok"), "{raw_log}");
+    assert!(!raw_log.contains("sid=abc"), "{raw_log}");
+    assert!(!raw_log.contains("Basic xyz"), "{raw_log}");
+    let log: serde_json::Value = serde_json::from_str(&raw_log).unwrap();
+    let rec = log
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["prefix"] == "https://api.test/v1/items")
+        .unwrap();
+    assert_eq!(rec["times"], 3);
+    assert_eq!(
+        rec["last"]["headers"]["authorization"],
+        serde_json::Value::Null
+    );
+    assert_eq!(rec["last"]["headers"]["cookie"], serde_json::Value::Null);
+    assert_eq!(
+        rec["last"]["headers"]["proxy-authorization"],
+        serde_json::Value::Null
+    );
+    assert!(rec["last"]["headers"].get("host").is_none());
+    assert_eq!(rec["last"]["headers"]["x-tag"], "a, b");
+
+    // 2. Astra R3 #5: hold ticket 20 at /api/first, send ticket 21 to /api/second,
+    //    then release ticket 20 -> /api records times == 2 and keeps ticket 21 as last!
+    let held_out = mk(
+        20,
+        post("https://api.test/api/first", b"{\"id\":1}".to_vec()),
+    );
+    assert!(matches!(
+        runner.fault_dispatch(&held_out),
+        Some(Dispatch::Held)
+    ));
+    let second_out = mk(
+        21,
+        post("https://api.test/api/second", b"{\"id\":2}".to_vec()),
+    );
+    assert!(matches!(
+        run_answer(&mut runner, &second_out),
+        Outcome::Response(_)
+    ));
+    // Releasing ticket 20 re-dispatches with its original ticket 20 into /api.
+    assert!(runner
+        .faults()
+        .disarm_hold("https://api.test/api/first", Some("POST")));
+    assert!(matches!(
+        run_answer(&mut runner, &held_out),
+        Outcome::Response(_)
+    ));
+    let log: serde_json::Value = serde_json::from_str(&runner.faults().fetches_json(true)).unwrap();
+    let api_rec = log
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["prefix"] == "https://api.test/api")
+        .unwrap();
+    assert_eq!(api_rec["times"], 2);
+    assert_eq!(api_rec["last"]["body"], "{\"id\":2}");
+
+    // 3. `fail fetch` and unmatched/ungranted requests record nothing.
+    let fail_out = mk(30, post("https://api.test/down", b"{}".to_vec()));
+    assert!(matches!(
+        runner.fault_dispatch(&fail_out),
+        Some(Dispatch::Run(Work::Now(_)))
+    ));
+    let unmatched_out = mk(31, Request::get("https://api.test/unmatched"));
+    assert!(runner.fault_dispatch(&unmatched_out).is_none());
+    let ungranted_out = mk(32, post("https://evil.test/v1/items", b"{}".to_vec()));
+    assert!(runner.fault_dispatch(&ungranted_out).is_none());
+    let log: serde_json::Value = serde_json::from_str(&runner.faults().fetches_json(true)).unwrap();
+    assert!(log
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["prefix"] != "https://api.test/down"));
+
+    // 4. Special body classifications: >64 KiB, non-UTF-8, exactBodyFrom (no file I/O),
+    //    and maxResponseBytes refusal still increments times.
+    let over = mk(40, post("https://api.test/v1/items", vec![b'a'; 65 * 1024]));
+    assert!(matches!(
+        run_answer(&mut runner, &over),
+        Outcome::Response(_)
+    ));
+    let log: serde_json::Value = serde_json::from_str(&runner.faults().fetches_json(true)).unwrap();
+    let rec = log
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["prefix"] == "https://api.test/v1/items")
+        .unwrap();
+    assert_eq!(rec["last"]["bodyOverLimit"], true);
+    assert_eq!(rec["last"]["bodyBytes"], 65 * 1024);
+
+    let bin = mk(41, post("https://api.test/v1/items", vec![0xff, 0xfe]));
+    assert!(matches!(
+        run_answer(&mut runner, &bin),
+        Outcome::Response(_)
+    ));
+    let log: serde_json::Value = serde_json::from_str(&runner.faults().fetches_json(true)).unwrap();
+    let rec = log
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["prefix"] == "https://api.test/v1/items")
+        .unwrap();
+    assert_eq!(rec["last"]["bodyBinary"], true);
+
+    let mut file_req = post("https://api.test/v1/items", Vec::new());
+    file_req.body_from = Some("app:/data/never-opened.json".into());
+    assert!(matches!(
+        run_answer(&mut runner, &mk(42, file_req)),
+        Outcome::Response(_)
+    ));
+    let log: serde_json::Value = serde_json::from_str(&runner.faults().fetches_json(true)).unwrap();
+    let rec = log
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["prefix"] == "https://api.test/v1/items")
+        .unwrap();
+    assert!(rec["last"]["bodyUnreadable"]
+        .as_str()
+        .unwrap()
+        .contains("exactBodyFrom"));
+
+    let mut tiny = post("https://api.test/api", b"{\"tiny\":true}".to_vec());
+    tiny.http = HttpScheduling::Independent {
+        max_response_bytes: 1,
+    };
+    assert!(matches!(
+        run_answer(&mut runner, &mk(43, tiny)),
+        Outcome::Failed { .. }
+    ));
+    let log: serde_json::Value = serde_json::from_str(&runner.faults().fetches_json(true)).unwrap();
+    let api_rec = log
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["prefix"] == "https://api.test/api")
+        .unwrap();
+    assert_eq!(api_rec["times"], 3);
+
+    // 5. Leading UTF-8 BOM is preserved on raw text capture (matching web `ignoreBOM: true`).
+    let bom_req = post(
+        "https://api.test/v1/items",
+        "\u{FEFF}sample".as_bytes().to_vec(),
+    );
+    assert!(matches!(
+        run_answer(&mut runner, &mk(51, bom_req)),
+        Outcome::Response(_)
+    ));
+    let bom_log: serde_json::Value =
+        serde_json::from_str(&runner.faults().fetches_json(true)).unwrap();
+    let bom_rec = bom_log
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["prefix"] == "https://api.test/v1/items")
+        .unwrap();
+    assert_eq!(bom_rec["last"]["body"], "\u{FEFF}sample");
+
+    // A methodless fixture keeps the method of its last request in issue order,
+    // uppercased: `GET, PATCH` and `PATCH, GET` read differently.
+    runner
+        .faults()
+        .answer_method(
+            "https://api.test/any",
+            None,
+            &serde_json::json!({"status": 204, "headers": {}, "body": ""}),
+        )
+        .unwrap();
+    let last_method = |runner: &mut Runner<_>, first: u64, then: u64| {
+        let get = Request::get("https://api.test/any");
+        let mut patch = post("https://api.test/any", Vec::new());
+        patch.method = "patch".into();
+        assert!(matches!(
+            run_answer(runner, &mk(first, get)),
+            Outcome::Response(_)
+        ));
+        assert!(matches!(
+            run_answer(runner, &mk(then, patch)),
+            Outcome::Response(_)
+        ));
+        let log: serde_json::Value =
+            serde_json::from_str(&runner.faults().fetches_json(true)).unwrap();
+        let rec = log
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["prefix"] == "https://api.test/any")
+            .unwrap();
+        assert!(rec.get("method").is_none());
+        rec["last"]["method"].as_str().unwrap().to_string()
+    };
+    assert_eq!(last_method(&mut runner, 70, 71), "PATCH");
+    // The PATCH issued first (ticket 72) completes after the GET (73): the GET stays last.
+    assert_eq!(last_method(&mut runner, 73, 72), "GET");
+
+    // 6. `share_faults` on in-process reload clears `state.fetches`, keeps fault entries,
+    //    and isolates from late completions of the replaced runner.
+    let old_faults = runner.faults().clone();
+    let mut reloaded = Runner::boot(
+        plan,
+        Granted,
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    reloaded.share_faults(&old_faults);
+    assert!(reloaded.faults().fetches_empty());
+    assert!(!reloaded.faults().is_empty());
+    // Retiring request recording into old_faults does not leak into reloaded.
+    assert!(matches!(
+        run_answer(
+            &mut runner,
+            &mk(60, post("https://api.test/api", b"{}".to_vec()))
+        ),
+        Outcome::Response(_)
+    ));
+    assert!(reloaded.faults().fetches_empty());
+}
+
+/// A request may carry a secret in any header name or value, its body or its
+/// URL (#3518). A plain `state` read shows each fixture's count alone, whatever
+/// the request held; a revealed read adds its headers and body, never the URL,
+/// and never a credential header's value. Each request puts the sentinel in one
+/// more place, including where earlier redaction missed it: a header a source
+/// filled from the store, padded with whitespace, a body field, a JSON key, a
+/// query and a fragment.
+#[test]
+fn a_plain_state_read_shows_nothing_a_matched_request_carried() {
+    use crate::{agent, Request, RequestClass, RequestOut, Runner};
+    const SENTINEL: &str = "sentinel-7f3a";
+    struct Kept;
+    impl DataSource for Kept {
+        fn query(
+            &mut self,
+            source: &str,
+            _: &[exact_plan::Value],
+        ) -> Result<exact_plan::Value, crate::DataError> {
+            Err(crate::DataError::UnknownSource(source.into()))
+        }
+        fn grants(&self) -> &str {
+            "net.fetch https://api.test\nsecret.keep api.key"
+        }
+    }
+    let plan = contract::compile("component App\n  view\n    text \"hi\"\n").unwrap();
+    let mut runner = Runner::boot_stored(
+        plan,
+        Kept,
+        exact_kernel::Kernel::with_monospace(),
+        vec![("api.key".into(), SENTINEL.as_bytes().to_vec())],
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let fixture = serde_json::json!({"status": 204, "headers": {}, "body": ""});
+    (runner.faults())
+        .answer_method("https://api.test/v1/items", Some("POST"), &fixture)
+        .unwrap();
+    let header = |name: &str, value: &str| vec![(name.to_string(), value.to_string())];
+    let carriers = [
+        (String::new(), header("X-API-Key", SENTINEL), String::new()),
+        (
+            String::new(),
+            header("X-Signed", &format!(" Bearer {SENTINEL} ")),
+            String::new(),
+        ),
+        (
+            String::new(),
+            header(&format!("x-{SENTINEL}"), "name"),
+            String::new(),
+        ),
+        (
+            String::new(),
+            header("Authorization", SENTINEL),
+            String::new(),
+        ),
+        (
+            String::new(),
+            Vec::new(),
+            format!("{{\"refresh_token\":\"{SENTINEL}\"}}"),
+        ),
+        (String::new(), Vec::new(), format!("{{\"{SENTINEL}\":1}}")),
+        (
+            format!("?key={SENTINEL}#access_token={SENTINEL}"),
+            Vec::new(),
+            "q".into(),
+        ),
+    ];
+    for (ticket, (suffix, headers, body)) in carriers.into_iter().enumerate() {
+        let mut request = Request::get(&format!("https://api.test/v1/items{suffix}"));
+        request.method = "POST".into();
+        request.headers = headers.clone();
+        request.body = body.clone().into_bytes();
+        let out = RequestOut {
+            completion: None,
+            ticket: ticket as u64 + 1,
+            target: "m".into(),
+            class: RequestClass::Ordered,
+            request,
+            forced: false,
+        };
+        let Some(Dispatch::Run(Work::HttpResponse(answer))) = runner.fault_dispatch(&out) else {
+            panic!("expected answer fetch Work::HttpResponse");
+        };
+        assert!(matches!(answer(), Outcome::Response(_)));
+        let plain = agent::state_masking(&runner, r#"{"op":"state"}"#, 0.0, vec![]);
+        assert!(!plain.contains(SENTINEL), "{plain}");
+        let fetches = &serde_json::from_str::<serde_json::Value>(&plain).unwrap()["fetches"];
+        let times = ticket as u64 + 1;
+        assert_eq!(
+            fetches,
+            &serde_json::json!([{"prefix": "https://api.test/v1/items", "method": "POST", "times": times}])
+        );
+        let revealed =
+            agent::state_masking(&runner, r#"{"op":"state","reveal":true}"#, 0.0, vec![]);
+        let last =
+            &serde_json::from_str::<serde_json::Value>(&revealed).unwrap()["fetches"][0]["last"];
+        assert_eq!(last["body"], body.as_str());
+        for (name, value) in &headers {
+            let lower = name.to_ascii_lowercase();
+            let kept = if lower == "authorization" {
+                serde_json::Value::Null
+            } else {
+                value.trim().into()
+            };
+            assert_eq!(last["headers"][&lower], kept, "{revealed}");
+        }
+        assert!(!last.to_string().contains("access_token"), "{revealed}");
+        assert!(!last.to_string().contains("key="), "{revealed}");
+    }
+}

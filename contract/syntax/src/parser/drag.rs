@@ -26,6 +26,7 @@ fn refused_during_expect_name(step: &Step) -> &'static str {
         Step::ExpectFocused { .. } => "expect focused",
         Step::ExpectRefusal { .. } => "expect refusal",
         Step::ExpectSent { .. } => "expect sent",
+        Step::ExpectFetch { .. } => "expect fetch",
         Step::ExpectSound { .. } => "expect sound",
         Step::ExpectMediaSession { .. } | Step::ExpectMediaSessionAction { .. } => {
             "expect mediasession"

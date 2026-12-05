@@ -660,3 +660,126 @@ component App
         serde_json::json!({"times": 1, "last": [{"path": "screenshots:/shot.png", "quality": 90}]})
     );
 }
+
+#[test]
+fn expect_fetch_parses_emits_json_and_refuses_undeclared_non_answer_and_credential_values() {
+    let valid = "\
+answer fetch \"https://api.example.test/v1/launch\" with 200 \"ok\"
+
+test \"inspect answer fetch\"
+  answer fetch \"https://api.example.test/v1/items\" method POST with 204
+  expect fetch \"https://api.example.test/v1/items\" method POST times == 1
+  expect fetch \"https://api.example.test/v1/items\" method POST times in 1 2
+  expect fetch \"https://api.example.test/v1/items\" method POST body == {\"confirm\":\"DELETE\"}
+  expect fetch \"https://api.example.test/v1/items\" method POST body.items.0.id >= 2
+  expect fetch \"https://api.example.test/v1/items\" method POST body == \"raw=ok\"
+  expect fetch \"https://api.example.test/v1/items\" method POST has header \"Authorization\"
+  expect fetch \"https://api.example.test/v1/items\" method POST missing header \"Cookie\"
+  expect fetch \"https://api.example.test/v1/items\" method POST header \"content-type\" == \"application/json\"
+  expect fetch \"https://api.example.test/v1/items\" method POST header \"x-mode\" in \"a\" \"b\"
+  expect fetch \"https://api.example.test/v1/launch\" times >= 0
+  expect fetch \"https://api.example.test/v1/launch\" method == \"post\"
+  expect fetch \"https://api.example.test/v1/launch\" method in \"PUT\" \"patch\"
+  expect fetch \"https://api.example.test/v1/items\" method POST method != \"GET\"
+  expect fetch \"https://api.example.test/v1/items\" method POST body in \"raw\" null
+";
+    let tests = contract::tests(valid).expect("valid expect fetch test should parse");
+    let json: serde_json::Value = serde_json::from_str(&contract::tests_json(&tests)).unwrap();
+    let steps = json[0]["steps"].as_array().unwrap();
+    assert_eq!(steps[2]["op"], "expect-fetch");
+    assert_eq!(steps[2]["prefix"], "https://api.example.test/v1/items");
+    assert_eq!(steps[2]["method"], "POST");
+    assert_eq!(steps[2]["kind"], "times");
+    assert_eq!(steps[2]["comparison"], "equal");
+    assert_eq!(steps[2]["value"], 1);
+    assert_eq!(steps[4]["kind"], "body");
+    assert_eq!(steps[4]["value"], serde_json::json!({"confirm": "DELETE"}));
+    assert!(steps[4].get("raw").is_none());
+    assert_eq!(steps[5]["path"], "items.0.id");
+    assert_eq!(steps[5]["comparison"], "at-least");
+    assert!(steps[6].get("raw").is_none());
+    assert_eq!(steps[6]["value"], "raw=ok");
+    assert_eq!(steps[7]["kind"], "header-presence");
+    assert_eq!(steps[7]["header"], "authorization");
+    assert_eq!(steps[7]["present"], true);
+    assert_eq!(steps[8]["header"], "cookie");
+    assert_eq!(steps[8]["present"], false);
+    assert_eq!(steps[9]["kind"], "header");
+    assert_eq!(steps[9]["header"], "content-type");
+    assert_eq!(steps[9]["value"], "application/json");
+    assert_eq!(steps[10]["comparison"], "in");
+    assert_eq!(steps[10]["value"], serde_json::json!(["a", "b"]));
+    // `method` followed by a comparison reads the last request's method; followed by a token it keys the fixture.
+    assert!(steps[12].get("method").is_none());
+    assert_eq!(steps[12]["kind"], "method");
+    assert_eq!(steps[12]["value"], "POST");
+    assert_eq!(steps[13]["comparison"], "in");
+    assert_eq!(steps[13]["value"], serde_json::json!(["PUT", "PATCH"]));
+    assert_eq!(steps[14]["method"], "POST");
+    assert_eq!(steps[14]["kind"], "method");
+    assert_eq!(steps[14]["comparison"], "not-equal");
+    assert_eq!(steps[15]["value"], serde_json::json!(["raw", null]));
+
+    // File-level fail fetch overridden by test-local answer fetch (or launch fail re-armed later) passes.
+    for ok_src in [
+        "fail fetch \"https://api.example.test/v1/items\"\n\ntest \"override fail with answer\"\n  answer fetch \"https://api.example.test/v1/items\" with 204\n  expect fetch \"https://api.example.test/v1/items\" times == 0\n",
+        "answer fetch \"https://api.example.test/v1/items\" with 204\n\ntest \"override launch then arm answer later\"\n  fail fetch \"https://api.example.test/v1/items\"\n  tap \"go\"\n  answer fetch \"https://api.example.test/v1/items\" with 204\n  expect fetch \"https://api.example.test/v1/items\" times == 0\n",
+    ] {
+        contract::tests(ok_src).expect(ok_src);
+    }
+
+    // Refusals: undeclared prefix, mismatched method, hold/fail-only prefixes, overridden file defaults, and credential values.
+    let refused = [
+        (
+            "test \"no fixture\"\n  expect fetch \"https://api.example.test/x\" times == 0\n",
+            "no `answer fetch` fixture at this prefix",
+        ),
+        (
+            "test \"method mismatch\"\n  answer fetch \"https://api.example.test/x\" method POST with 204\n  expect fetch \"https://api.example.test/x\" times == 1\n",
+            "declared `answer fetch` fixtures: \"https://api.example.test/x\" method POST",
+        ),
+        (
+            "test \"fail only\"\n  fail fetch \"https://api.example.test/down\"\n  expect fetch \"https://api.example.test/down\" times == 1\n",
+            "only `fail fetch` is declared",
+        ),
+        (
+            "answer fetch \"https://api.example.test/v1/items\" with 204\n\ntest \"override file answer with local fail\"\n  fail fetch \"https://api.example.test/v1/items\"\n  expect fetch \"https://api.example.test/v1/items\" times == 0\n",
+            "only `fail fetch` is declared",
+        ),
+        (
+            "test \"hold only\"\n  hold fetch \"https://api.example.test/held\" method POST\n  expect fetch \"https://api.example.test/held\" method POST times == 1\n",
+            "only `hold fetch` is declared",
+        ),
+        (
+            "test \"auth value\"\n  answer fetch \"https://api.example.test/x\" with 204\n  expect fetch \"https://api.example.test/x\" header \"Authorization\" == \"Bearer x\"\n",
+            "credential headers",
+        ),
+        (
+            "test \"proxy auth value\"\n  answer fetch \"https://api.example.test/x\" with 204\n  expect fetch \"https://api.example.test/x\" header \"Proxy-Authorization\" != \"x\"\n",
+            "credential headers",
+        ),
+        (
+            "test \"cookie value\"\n  answer fetch \"https://api.example.test/x\" with 204\n  expect fetch \"https://api.example.test/x\" header \"COOKIE\" in \"a\" \"b\"\n",
+            "credential headers",
+        ),
+        (
+            "test \"header bound\"\n  answer fetch \"https://api.example.test/x\" with 204\n  expect fetch \"https://api.example.test/x\" header \"x-n\" >= \"1\"\n",
+            "takes `==`, `!=`, or `in`",
+        ),
+        (
+            "test \"method bound\"\n  answer fetch \"https://api.example.test/x\" with 204\n  expect fetch \"https://api.example.test/x\" method <= \"GET\"\n",
+            "takes `==`, `!=`, or `in`",
+        ),
+        (
+            "test \"method token\"\n  answer fetch \"https://api.example.test/x\" with 204\n  expect fetch \"https://api.example.test/x\" method == \"GET POST\"\n",
+            "is not an HTTP token",
+        ),
+    ];
+    for (src, needle) in refused {
+        let err = contract::tests(src).expect_err(src);
+        assert!(
+            err.message.contains(needle),
+            "expected `{needle}` in {err:?} for:\n{src}"
+        );
+    }
+}

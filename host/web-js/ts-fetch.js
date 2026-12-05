@@ -120,10 +120,11 @@ function counting(kind, start, background, wait) {
   try { out = start(); } catch (e) { end(); throw e; }
   return owned(AnswerPromise.resolve(out).finally(end), background);
 }
-function fetchNow(input, options, protocols, wait) {
+function fetchNow(input, options, protocols, wait, seq = 0) {
   if (overlaying.on) return Promise.reject(inOverlay('fetch()'));
   // A mapper makes no fetch (D7), in any turn of its call.
   if (answering.mapper || answering.mapperCall) return Promise.reject(new Error(answering.mapper ? "fetch() is unavailable in a socket's mapper: it answers each frame now" : "fetch() is unavailable in a stream's mapper: fetch in the answer that opens the stream"));
+  const issueSeq = seq || (signalDeadline.seq?.() ?? 0);
   const call = answering.call, lease = (call ?? answering.promiseCall)?.lease;
   if (call?.mutation) {
     // An answer in flight may fetch in a later turn though its source sent, as natively (LLP 1016.000 D7, amended
@@ -154,7 +155,7 @@ function fetchNow(input, options, protocols, wait) {
         } else target = String(input);
       } catch (e) { return Promise.reject(e); }
       return new Promise((go, no) => (call.waiting ??= []).push(Object.assign(go, { refused: why => no(new Error(`fetch(): the commit that asked this answer was refused: ${why}`)) })))
-        .then(() => asCall(call, () => fetchNow(target, init, protocols, wait)));
+        .then(() => asCall(call, () => fetchNow(target, init, protocols, wait, issueSeq)));
     }
     if (!later && (call.socketConflict || call.socketOps?.length)) { call.socketConflict = true; return Promise.reject(new Error(SOCKET_AND_FETCH)); }
     call.fetched = true;
@@ -167,12 +168,12 @@ function fetchNow(input, options, protocols, wait) {
         if (call.socketConflict) throw new Error(SOCKET_AND_FETCH);
         arming(lease, target, init);
         // As the mutation's own, so a deadline its signal gives aborts in its turn
-        return asCall(call, () => fetchWith(tsGrantSet, target, init, null, undefined, undefined, call.origin, false, call.forced, wait));
+        return asCall(call, () => fetchWith(tsGrantSet, target, init, null, undefined, undefined, call.origin, false, call.forced, wait, issueSeq));
       });
     }
-    return armed(lease, input, options) ?? fetchOf(input, options, call, protocols, wait);
+    return armed(lease, input, options) ?? fetchOf(input, options, call, protocols, wait, issueSeq);
   }
-  return armed(lease, input, options) ?? fetchOf(input, options, call, protocols, wait);
+  return armed(lease, input, options) ?? fetchOf(input, options, call, protocols, wait, issueSeq);
 }
 // A request with effects arms its answer's lease's recovery as it goes, once its own options are checked, as the
 // native prelude's `fetch` arms it (LLP 1146 D5); `armed` answers the rejection of a request refused here or of a
@@ -225,8 +226,8 @@ export const fetchOrigin = () => {
   if (dataCause) return dataCause().origin;
   return activeCall()?.origin ?? 'app';
 };
-function fetchOf(input, options, call, protocols, wait) {
-  if (options?.exactStream === undefined && options?.exactBodyFrom === undefined && options?.exactBodyTo === undefined) return fetchWith(tsGrantSet, input, options, null, undefined, undefined, fetchOrigin(), false, !!activeCall()?.forced, wait);
+function fetchOf(input, options, call, protocols, wait, seq = 0) {
+  if (options?.exactStream === undefined && options?.exactBodyFrom === undefined && options?.exactBodyTo === undefined) return fetchWith(tsGrantSet, input, options, null, undefined, undefined, fetchOrigin(), false, !!activeCall()?.forced, wait, seq);
   if (options.exactStream !== undefined && options.exactBodyTo !== undefined) return Promise.reject(new TypeError("exactBodyTo: a stream's body is its messages, not a file"));
   let redirect;
   try { redirect = redirectOf(input, options); } catch (e) { return Promise.reject(e); }
@@ -263,7 +264,7 @@ function fetchOf(input, options, call, protocols, wait) {
     const origin = fetchOrigin(), forced = !!activeCall()?.forced;
     return Promise.race([import('./ts-body-from.js'), ended]).finally(stop).then(m => {
       if (call?.socketConflict) throw new Error(SOCKET_AND_FETCH);
-      return m.fromFile(input, init, redirect, started, origin, armed, forced, wait);
+      return m.fromFile(input, init, redirect, started, origin, armed, forced, wait, seq);
     }).finally(() => armed?.cancel());
   }
   return options.exactTimeout !== undefined && options.exactUploadProgress !== true ? Promise.reject(new TypeError('exactTimeout: a stream has no timeout')) : stream(input, options, redirect, protocols);

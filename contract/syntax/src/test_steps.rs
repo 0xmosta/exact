@@ -53,6 +53,50 @@ pub enum StateComparison {
     In,
 }
 
+/// What an `expect fetch` step checks on requests matched by a declared fixture (#3518).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FetchCheck {
+    /// `times <op> <uint>` (or space-separated unsigned integers for `in`).
+    Times {
+        /// Comparison operator.
+        comparison: StateComparison,
+        /// Expected count(s).
+        values: Vec<u32>,
+    },
+    /// `method <op> <string>`: the last request's method, uppercased (`==`, `!=`, or `in`).
+    Method {
+        /// Comparison operator (`Equal`, `NotEqual`, or `In`).
+        comparison: StateComparison,
+        /// Expected uppercased method(s).
+        values: Vec<String>,
+    },
+    /// `body[.<path>] <op> <json>`: at the whole body (empty `path`), a string operand compares the raw text.
+    Body {
+        /// Dot-separated JSON field/index path; empty for the whole body.
+        path: String,
+        /// Comparison operator.
+        comparison: StateComparison,
+        /// Expected JSON literal (or JSON array of literals for `in`).
+        json: String,
+    },
+    /// `has header "<name>"` or `missing header "<name>"`.
+    HeaderPresence {
+        /// Lowercased HTTP header name.
+        name: String,
+        /// `true` for `has`, `false` for `missing`.
+        present: bool,
+    },
+    /// `header "<name>" <op> <string>` (`authorization`, `proxy-authorization`, `cookie` refused).
+    HeaderValue {
+        /// Lowercased HTTP header name.
+        name: String,
+        /// Comparison operator (`Equal`, `NotEqual`, or `In`).
+        comparison: StateComparison,
+        /// Expected string value(s).
+        values: Vec<String>,
+    },
+}
+
 /// The right operand of an authored state assertion.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StateOperand {
@@ -726,6 +770,18 @@ pub enum Step {
         comparison: StateComparison,
         /// A literal or a state path.
         value: StateOperand,
+        /// Where.
+        span: Span,
+    },
+    /// `expect fetch "<prefix>" [method METHOD] …`: inspect requests matched by
+    /// a declared `answer fetch` fixture (#3518).
+    ExpectFetch {
+        /// URL prefix matching a declared fixture.
+        prefix: String,
+        /// Optional uppercased HTTP method matching a declared fixture.
+        method: Option<String>,
+        /// What to assert on the fixture's recorded requests.
+        check: FetchCheck,
         /// Where.
         span: Span,
     },

@@ -17,8 +17,8 @@ import { perfDelta, readBox } from './agent-inspect.mjs';
 import { compareWithFreshBuild } from './agent-rebuild.mjs';
 import { backendClock, backendClockNote, backendHead } from './agent-backend-clock.mjs';
 import { driveStore, faultSpecOf, launchFacts, unsupportedPlatformView } from './agent-launch.mjs';
-import { NO_FAILURES, failureMark, unarranged, churnLines, leadingFaultStep, runFaultStep } from './agent-launch-facts.mjs';
-export { NO_FAILURES, failureMark, unarranged, churnLines } from './agent-launch-facts.mjs';
+import { NO_FAILURES, failureMark, unarranged, churnLines, leadingFaultStep, runFaultStep, evaluateFetchExpectation, listedEntry } from './agent-launch-facts.mjs';
+export { NO_FAILURES, failureMark, unarranged, churnLines, fetchExpectation, listedEntry } from './agent-launch-facts.mjs';
 import { macAppGroup, macSandboxed } from './agent-build.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
 import { moduleDirectory, moduleRoster } from './launch-modules.mjs';
@@ -657,24 +657,6 @@ export function sentExpectation(state, step) {
   }
 }
 
-/** Resolve a package `substitute.list` entry's runtime `ref` from `state.<state>` (#2454). */
-export function listedEntry(state, st) {
-  const list = state?.[st.state];
-  if (!Array.isArray(list)) return { message: `tap listed ${st.state}: state reports no "${st.state}" list` };
-  const keyOf = e => (st.keyField ? e?.[st.keyField] : (e?.id ?? e?.tag ?? e?.name));
-  const matched = list.filter(e => keyOf(e) === st.key && (st.kind == null || e?.kind === st.kind));
-  if (matched.length === 0) {
-    const live = list.map(e => `${JSON.stringify(keyOf(e))}${e?.kind ? ` (kind ${e.kind})` : ''}`);
-    return { message: `tap listed ${st.state} ${JSON.stringify(st.key)}${st.kind ? ` kind ${st.kind}` : ''}: no matching entry is listed (listed: ${live.length ? live.join(', ') : 'none'})` };
-  }
-  if (matched.length > 1) {
-    const kinds = matched.map(e => e?.kind).filter(Boolean);
-    return { message: `tap listed ${st.state} ${JSON.stringify(st.key)}: ${matched.length} entries match${kinds.length ? `; disambiguate with \`kind ${kinds[0]}\`` : ''}` };
-  }
-  const ref = matched[0]?.ref;
-  return Number.isInteger(ref) && ref > 0 ? { ref } : { message: `tap listed ${st.state} ${JSON.stringify(st.key)}: matched entry carries no numeric ref` };
-}
-
 /** Literal `always` predicates over the driver's JSON values (LLP 1151 D8). */
 export function propertyHolds(line, state, previous) {
   const bag = { ...state.derives, ...state.slots };
@@ -1289,6 +1271,11 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           case 'expect-sent': {
             const state = await s.state(undefined, undefined, false, false, { reveal: true });
             const f = sentExpectation(state, st);
+            if (f) await fail(`${at}: ${f.message}`);
+            break;
+          }
+          case 'expect-fetch': {
+            const f = await evaluateFetchExpectation(s, st);
             if (f) await fail(`${at}: ${f.message}`);
             break;
           }

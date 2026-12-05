@@ -363,6 +363,11 @@ function agentReply(request) {
         if (faults?.length) {
           st.faults = [...(st.faults ?? []), ...faults];
         }
+        // The requests `answer fetch` fixtures matched (#3518), kept here by faults.js.
+        const fetches = globalThis.exact?.faults?.fetchesJson(request.reveal === true);
+        if (fetches?.length) {
+          st.fetches = fetches;
+        }
         // LLP 1103 D3 (faults.js keeps the table there)
         const r2 = (x) => Math.round(x * 100) / 100;
         const idOf = (e) => {

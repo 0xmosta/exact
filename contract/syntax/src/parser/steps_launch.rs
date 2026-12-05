@@ -62,6 +62,19 @@ pub fn is_launch(step: &Step) -> bool {
     !launch_word(step).is_empty()
 }
 
+/// File-level launch lines inherited by a test whose steps are `steps`
+/// (excluding any fact overridden by the test's own leading launch lines).
+pub fn inherited_launch<'a>(
+    launch: &'a [Step],
+    steps: &'a [Step],
+) -> impl Iterator<Item = &'a Step> {
+    let leading_end = steps.iter().take_while(|s| is_launch(s)).count();
+    let leading = &steps[..leading_end];
+    launch
+        .iter()
+        .filter(move |l| !leading.iter().any(|s| same_launch(s, l)))
+}
+
 /// Whether two launch lines set the same fact: `fail fetch` lines, the same
 /// prefix; preferences, the same fact after resolving drive aliases.
 pub fn same_launch(a: &Step, b: &Step) -> bool {

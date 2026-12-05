@@ -2,7 +2,8 @@
 pub use crate::colours::{ColorProfileDecl, DesignSource, ThemeDecl};
 pub use crate::tap::TapForm;
 pub use crate::test_steps::{
-    DragLeg, DuringOp, LayoutOperand, StateComparison, StateOperand, Step, TestDecl, TicketAnswer,
+    DragLeg, DuringOp, FetchCheck, LayoutOperand, StateComparison, StateOperand, Step, TestDecl,
+    TicketAnswer,
 };
 use crate::Span;
 use std::collections::{BTreeMap, BTreeSet};

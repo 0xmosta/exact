@@ -627,7 +627,7 @@ export async function waitForInflight(waiting, deadline) {
 }
 
 import { bundledAsset, admitsNetwork, admittingGrant, admitsFetchHop, isSelfGrant, sameOriginRequest, fetchConnectSrc, selfWithoutPage, coversPath, grantError, scopedGrantSet } from './grant-admission.js';
-import { answeredFetch, countFault, countStreamFailureByPrefix, countStreamFault, decodeBase64, faultMessage, immutableHeaders, matchFault, matchHold, matchStreamFault, takeFault } from './faults.js';
+import { answeredFetch, captureSyncRequest, countFault, countStreamFailureByPrefix, countStreamFault, decodeBase64, faultMessage, immutableHeaders, matchFault, matchHold, matchStreamFault, nextFetchSeq, recordFetch, takeFault } from './faults.js';
 import { reachRefusal, redirectFor, UNATTRIBUTED } from './address-space.js';
 
 // Network and page-module requests share admission and the byte ceiling.
@@ -935,6 +935,7 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
   // `exactBodyFrom` (LLP 1108 D6 R2): the app file, read now under the
   // request's `fs.read` grant into a Blob body (a picked file is its own
   // File, never copied into a string), or refused before anything is sent.
+  const issueSeq = !asset && !op.stream ? nextFetchSeq() : 0;
   let fileBody;
   if (op.bodyFrom != null) {
     // Nothing is sent on any of these ends, and the idle timeout is over with them.
@@ -1008,6 +1009,7 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
     const response = fixture ? answeredFetch(fixture.response, checked) : await (early || (globalThis.__exactRender
       ? fetch(checked, undefined, admits)
       : fetch(checked)));
+    if (fixture) recordFetch(fixture, captureSyncRequest(checked, init.body), issueSeq || nextFetchSeq());
     // A redirect that left the grants names where it led (podcast F5): the
     // browser followed it, and the response's URL is the last hop's.
     if (!response.url && response.type !== 'opaqueredirect') {

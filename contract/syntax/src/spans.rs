@@ -206,7 +206,7 @@ record_variants! {
         Clock { arg, span }, Background { ms, span }, Fold { degrees, span }, Rotate { orientation, span }, KeyboardHeight { points, span }, AwaitKeyboard { overlap, span }, Reload { span }, Close { span }, Back { span }, Session { label, span }, Resize { width, height, span }, Screenshot { path, span }, ExpectRefusal { target, span }, ExpectTree { target, present, span }, ExpectDisabled { target, disabled, span }, ExpectFocused { target, span },
         ExpectSample { target, x, y, color, tolerance, span }, ExpectScreenshot { target, reference, span },
         ExpectLayout { target, dimension, comparison, value, tolerance, span },
-        ExpectText { target, value, span }, ExpectState { name, comparison, value, span }, ExpectSent { source, path, times, comparison, value, span },
+        ExpectText { target, value, span }, ExpectState { name, comparison, value, span }, ExpectSent { source, path, times, comparison, value, span }, ExpectFetch { prefix, method, check, span },
         ExpectSound { src, present, at, gain, ends, playback_rate, pan, by, span },
         ExpectMediaSession { field, value, span }, ExpectMediaSessionAction { action, present, span },
         Midi { step, span }, ExpectWakelock { held, span }, ExpectDrag { target, kind, present, value, name, span },
@@ -215,6 +215,9 @@ record_variants! {
 }
 // MIDI's test steps carry no spans of their own.
 impl VisitSpans for crate::MidiStep {
+    fn visit_spans(&mut self, _: &mut impl FnMut(&mut Span)) {}
+}
+impl VisitSpans for crate::FetchCheck {
     fn visit_spans(&mut self, _: &mut impl FnMut(&mut Span)) {}
 }
 impl VisitSpans for crate::DuringOp {
@@ -403,6 +406,7 @@ impl Step {
             | Step::ExpectText { span, .. }
             | Step::ExpectState { span, .. }
             | Step::ExpectSent { span, .. }
+            | Step::ExpectFetch { span, .. }
             | Step::ExpectWakelock { span, .. }
             | Step::ExpectDrag { span, .. }
             | Step::ExpectSound { span, .. }

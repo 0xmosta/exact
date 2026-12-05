@@ -84,6 +84,18 @@ test('wasm state supplies only live password editors to the runner', () => {
   expect(requests).toEqual([{ op: 'state', passwords: ['draft', 'x\ufffdy'] }]);
 });
 
+// A matched request may carry a secret anywhere, so a plain read shows each fixture's count alone (#3518).
+test('wasm state shows the request an answer fetch matched only to a revealed read', () => {
+  const f = fixture();
+  f.keyboardInset = () => 0;
+  const plain = [{ prefix: 'https://api.test/login', method: 'POST', times: 1 }];
+  const revealed = [{ ...plain[0], last: { headers: { 'x-api-key': 'kept' }, body: '{"password":"typed"}' } }];
+  f.exact.faults = { fetchesJson: reveal => (reveal ? revealed : plain) };
+  f.ask = () => ({ slots: {} });
+  expect(f.exact.agent({ op: 'state' }).fetches).toEqual(plain);
+  expect(f.exact.agent({ op: 'state', reveal: true }).fetches).toEqual(revealed);
+});
+
 test('layout joins a bare reason only to the matching plan site on every carrier', () => {
   const digest = 'a'.repeat(64), reader = sourceMapReader(null);
   const at = { file: '/app/app.contract', line: 4, col: 5, end_col: 11, component: 'App', chain: [], bindings: [] };

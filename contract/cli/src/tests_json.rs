@@ -859,6 +859,81 @@ fn step_json(step: &Step, s: &mut String) {
                 }
             }
         }
+        Step::ExpectFetch {
+            prefix,
+            method,
+            check,
+            ..
+        } => {
+            use contract_syntax::{FetchCheck as F, StateComparison as C};
+            s.push_str("{\"op\":\"expect-fetch\",\"prefix\":");
+            q(prefix, s);
+            if let Some(method) = method {
+                s.push_str(",\"method\":");
+                q(method, s);
+            }
+            match check {
+                F::Times { comparison, values } => {
+                    let val = if *comparison == C::In {
+                        serde_json::to_string(values).unwrap()
+                    } else {
+                        values[0].to_string()
+                    };
+                    s.push_str(&format!(
+                        ",\"kind\":\"times\",\"comparison\":\"{}\",\"value\":{val}",
+                        comparison_name(*comparison)
+                    ));
+                }
+                F::Method { comparison, values } => {
+                    let val = if *comparison == C::In {
+                        serde_json::to_string(values).unwrap()
+                    } else {
+                        serde_json::to_string(&values[0]).unwrap()
+                    };
+                    s.push_str(&format!(
+                        ",\"kind\":\"method\",\"comparison\":\"{}\",\"value\":{val}",
+                        comparison_name(*comparison)
+                    ));
+                }
+                F::Body {
+                    path,
+                    comparison,
+                    json,
+                } => {
+                    s.push_str(",\"kind\":\"body\"");
+                    if !path.is_empty() {
+                        s.push_str(",\"path\":");
+                        q(path, s);
+                    }
+                    s.push_str(&format!(
+                        ",\"comparison\":\"{}\",\"value\":{json}",
+                        comparison_name(*comparison)
+                    ));
+                }
+                F::HeaderPresence { name, present } => {
+                    s.push_str(",\"kind\":\"header-presence\",\"header\":");
+                    q(name, s);
+                    s.push_str(&format!(",\"present\":{present}"));
+                }
+                F::HeaderValue {
+                    name,
+                    comparison,
+                    values,
+                } => {
+                    let val = if *comparison == C::In {
+                        serde_json::to_string(values).unwrap()
+                    } else {
+                        serde_json::to_string(&values[0]).unwrap()
+                    };
+                    s.push_str(",\"kind\":\"header\",\"header\":");
+                    q(name, s);
+                    s.push_str(&format!(
+                        ",\"comparison\":\"{}\",\"value\":{val}",
+                        comparison_name(*comparison)
+                    ));
+                }
+            }
+        }
         Step::Perf { steps, .. } => {
             s.push_str("{\"op\":\"perf\",\"steps\":");
             steps_json(steps, s);

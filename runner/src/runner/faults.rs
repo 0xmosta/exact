@@ -8,6 +8,8 @@
 //! `EXACT_AGENT_FAIL_FETCH` at launch under the agent, or by the agent's
 //! `faults` operation.
 
+#[path = "fetch_log.rs"]
+mod fetch_log;
 use super::stream_fixture_spec::{
     headers_to_json, parse_fixture_headers, parse_stream_fixture, stream_fixture_json,
     StreamFixture,
@@ -17,6 +19,7 @@ use crate::{
     Advanced, DataSource, Dispatch, FailureKind, Outcome, Request, RequestOut, Response, Timed,
     Work,
 };
+use fetch_log::{FetchLog, RecordedRequest};
 use std::sync::{Arc, Mutex};
 
 /// A long poll's check before each HTTP attempt: a matching fault's network error.
@@ -329,6 +332,7 @@ impl Fault {
 pub struct Faults {
     entries: Arc<Mutex<Vec<Fault>>>,
     lines: Arc<Mutex<std::collections::VecDeque<String>>>,
+    fetches: Arc<Mutex<FetchLog>>,
 }
 
 fn counts_as_failure(response: Option<&Response>) -> bool {
@@ -549,6 +553,7 @@ impl Faults {
         Ok(Faults {
             entries: Arc::new(Mutex::new(faults)),
             lines: Default::default(),
+            fetches: Default::default(),
         })
     }
 
@@ -1066,6 +1071,45 @@ impl Faults {
         out.push(']');
         out
     }
+
+    /// Share the live fault table across an in-process reload while starting a
+    /// fresh fetch log isolated from retiring requests of the replaced runner.
+    pub(crate) fn share_table(&self) -> Self {
+        Self {
+            entries: self.entries.clone(),
+            lines: self.lines.clone(),
+            fetches: Default::default(),
+        }
+    }
+
+    pub(crate) fn fetches_empty(&self) -> bool {
+        self.fetches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+    }
+
+    /// `state.fetches` (#3518): each `answer fetch` fixture's count, and with
+    /// `reveal` its last request, which only the test runner's revealed read sees.
+    pub(crate) fn fetches_json(&self, reveal: bool) -> String {
+        self.fetches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .to_json(reveal)
+    }
+
+    fn record_fetch(
+        &self,
+        prefix: &str,
+        method: Option<&str>,
+        seq: u64,
+        request: Arc<RecordedRequest>,
+    ) {
+        self.fetches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .record(prefix, method, seq, request);
+    }
 }
 
 impl<D: DataSource> Runner<D> {
@@ -1152,7 +1196,7 @@ impl<D: DataSource> Runner<D> {
     /// they are let go, so a fault one takes after the reload carried the
     /// table stays spent here.
     pub fn share_faults(&mut self, live: &Faults) {
-        self.faults = live.clone();
+        self.faults = live.share_table();
     }
 
     /// Drain executor fault messages before a pump or an agent inspection.
@@ -1200,14 +1244,22 @@ impl<D: DataSource> Runner<D> {
             self.park_held_fetch(r.clone(), hold_prefix, hold_method);
             return Some(Dispatch::Held);
         }
-        let (prefix, response, after_ms) = self
+        let (prefix, rule_method, response, after_ms) = self
             .faults
             .table()
             .iter()
             .filter(|f| f.matches(&request.url, &request.method, answers))
             .max_by_key(|f| f.priority())
-            .map(|f| (f.prefix.clone(), f.response.clone(), f.after_ms))?;
+            .map(|f| {
+                (
+                    f.prefix.clone(),
+                    f.method.clone(),
+                    f.response.clone(),
+                    f.after_ms,
+                )
+            })?;
         if let Some(fixture) = response {
+            let seq = r.ticket;
             let deferred = after_ms > 0 && self.now_ms.is_finite() && self.holds(r.ticket);
             if deferred {
                 self.delay_fetch_fixture_credit(
@@ -1225,6 +1277,15 @@ impl<D: DataSource> Runner<D> {
             let will_timeout = after_ms > 0 && request.timeout_ms.is_some_and(|ms| ms <= after_ms);
             let (faults, request) = (self.faults.clone(), request.clone());
             return Some(Dispatch::Run(Work::HttpResponse(Arc::new(move || {
+                // Record the validated request when it reaches the substitute, before
+                // checking response limits or parking an `after_ms` reply, using the
+                // issue ticket so held/delayed completions preserve issue order.
+                faults.record_fetch(
+                    &prefix,
+                    rule_method.as_deref(),
+                    seq,
+                    Arc::new(RecordedRequest::from_request(&request)),
+                );
                 let mut response = (*fixture).clone();
                 if request.method.eq_ignore_ascii_case("HEAD") {
                     response.body.clear();

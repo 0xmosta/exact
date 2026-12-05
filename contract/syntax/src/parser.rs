@@ -45,7 +45,7 @@ mod ticket_step;
 mod tool;
 mod value_match;
 mod view;
-pub use steps_launch::{is_launch, same_launch, PLATFORMS, TEST_HOSTS};
+pub use steps_launch::{inherited_launch, is_launch, same_launch, PLATFORMS, TEST_HOSTS};
 use steps_launch::{iso_date, launch_word, prefer_key, LAUNCH};
 pub use value_match::{value_match_cases, value_match_site};
 
@@ -449,6 +449,7 @@ impl Parser {
                             span: p.span,
                         }));
                     }
+                    state_step::check_expect_fetches(&file, &mut errors);
                     file.deferred = deferred;
                     file.names = std::mem::take(&mut self.names);
                     if errors.is_empty() {

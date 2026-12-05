@@ -828,6 +828,7 @@ pub fn state_masking<D: DataSource>(
     observed_ms: f64,
     passwords: Vec<String>,
 ) -> String {
+    let reveal = field_bool(request, "reveal");
     let plan = runner.plan();
     let mut s = String::new();
     let _ = write!(
@@ -927,6 +928,11 @@ pub fn state_masking<D: DataSource>(
     if !runner.faults().is_empty() {
         s.push_str(",\"faults\":");
         s.push_str(&runner.faults_json());
+    }
+    // The requests `answer fetch` fixtures matched (#3518).
+    if !runner.faults().fetches_empty() {
+        s.push_str(",\"fetches\":");
+        s.push_str(&runner.faults().fetches_json(reveal));
     }
     s.push_str(",\"derives\":{");
     for (i, row) in plan
@@ -1157,7 +1163,7 @@ pub fn state_masking<D: DataSource>(
         quote(why, &mut s);
     }
     s.push_str("}}");
-    if field_bool(request, "reveal") {
+    if reveal {
         s
     } else {
         password::mask(runner, passwords, s)

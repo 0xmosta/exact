@@ -1,6 +1,6 @@
 import { rt } from './rt-link.js';
 import { bundledAsset, admittingGrant, admitsFetchHop, isSelfGrant, sameOriginRequest, selfWithoutPage, admitsNetwork, admitsSecret, coversPath, createGrantSet, grantError, grantWords, hasGrant, rawGrantText, scopedGrantSet, unionGrantSets } from '../web/grant-admission.js';
-import { answeredFetch, countFault, countHoldTimeout, delayFixture, faultMessage, matchFault, matchHold, parkFetch } from '../web/faults.js';
+import { answeredFetch, captureSyncRequest, countFault, countHoldTimeout, delayFixture, faultMessage, matchFault, matchHold, nextFetchSeq, parkFetch, recordFetch } from '../web/faults.js';
 import { redirectFor, reachRefusal, UNATTRIBUTED } from '../web/address-space.js';
 import { loadOnce } from '../web/load-once.js';
 
@@ -92,13 +92,13 @@ export function ownWithout(init, skip) {
 /** Where a request takes the deadline of the `AbortSignal.timeout` it carries (ts-fetch.js sets `arm`): called with
  * the signal the request reads and its `exactTimeout`, `arm` answers the function that ends that deadline once the
  * request is done, or nothing when the request has no such deadline. */
-export const signalDeadline = { arm: null, inspect: null };
+export const signalDeadline = { arm: null, inspect: null, seq: () => AGENT_ADMITTED && !globalThis.__exactRender ? nextFetchSeq() : 0 };
 
 // `read`: how the body is taken before the fetch answers, within the deadline (`exactBodyTo`'s writes it to a file).
 // `origin`: who asked it (LLP 1133.036 D6); a tool's, a wake's or the device's reach to a less public space is checked.
 // `decided`: `fetchOf` has already armed the signal's deadline before the file work, or found the request has none
 // (ts-fetch.js), so it is not weighed again.
-export async function fetchWith(set, input, init = {}, expires = null, redirect = redirectOf(input, init), read = within, origin = 'app', decided = false, forced, wait) {
+export async function fetchWith(set, input, init = {}, expires = null, redirect = redirectOf(input, init), read = within, origin = 'app', decided = false, forced, wait, seq = 0) {
   let value, asset, deadline, signal, own, armed, relay;
   init ??= {};
   const rawDeadline = deadlineOf(init);
@@ -159,7 +159,7 @@ export async function fetchWith(set, input, init = {}, expires = null, redirect 
       const t = wait?.call?.ticket, o = t?.owner;
       return !!t && (!(o.parallel ? o.tickets?.includes(t) : o.ticket === t) || !!o.gone);
     };
-    let wasHeld = false;
+    let wasHeld = false, issueSeq = seq || 0, heldSnapshot = null;
     if (AGENT_ADMITTED && !asset) {
       for (;;) {
         const holdRule = matchHold(value, normMethod);
@@ -168,6 +168,10 @@ export async function fetchWith(set, input, init = {}, expires = null, redirect 
           throw Object.assign(new Error('held HTTP fetch'), { renderDeferred: true, unavailable: 'the test clock' });
         }
         wasHeld = true;
+        if (!issueSeq) issueSeq = nextFetchSeq();
+        if (!heldSnapshot && checked.body != null && rest.body != null && typeof rest.body === 'object') {
+          heldSnapshot = captureSyncRequest(checked, rest.body);
+        }
         await parkFetch(
           { clock: rt.clock, drive: rt.drive, LetGo: rt.LetGo },
           wait, holdRule, value, normMethod,
@@ -215,6 +219,9 @@ export async function fetchWith(set, input, init = {}, expires = null, redirect 
     const response = fixture ? answeredFetch(fixture.response, checked) : await (globalThis.__exactRender
       ? browserFetch(checked, liveInit, admits)
       : liveInit ? browserFetch(checked, liveInit) : browserFetch(checked));
+    if (fixture && !(delay && globalThis.__exactRender)) {
+      recordFetch(fixture, heldSnapshot ?? captureSyncRequest(checked, rest.body), issueSeq || nextFetchSeq());
+    }
     // A no-cors response hides its destination; a manual redirect is the browser's opaque-redirect result.
     if (!response.url && response.type !== 'opaqueredirect') {
       response.body?.cancel().catch(() => {});
