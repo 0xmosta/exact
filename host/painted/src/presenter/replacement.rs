@@ -204,7 +204,7 @@ impl<D: DataSource> Presenter<D> {
     /// delivered it, before any routing; the system's predictive Back; a
     /// reader's scroll drag or fling; or a row the keys lifted, which holds no
     /// button (LLP 1094 D9).
-    pub(super) fn interaction_hold(&self) -> Option<&'static str> {
+    pub(crate) fn interaction_hold(&self) -> Option<&'static str> {
         if self.composing_field().is_some() || self.hosted_composing() {
             Some("composition")
         } else if self.pressed != 0 || self.touching || self.surface_pressed() {
@@ -230,6 +230,10 @@ impl<D: DataSource> Presenter<D> {
     /// releases went to another window, and the hardware says so.
     pub fn buttons_released(&mut self, bits: u32) {
         self.pressed &= !bits;
+        self.pointers.cancelled &= !bits;
+        if bits & 1 != 0 {
+            self.agent_contact = crate::agent::contact::AgentContact::None;
+        }
     }
 
     /// A touch as Android's reader says it: 0 down, 1 up, 2 move, 3 its

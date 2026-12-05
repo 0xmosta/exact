@@ -1,8 +1,8 @@
 //! A driver's scroll steps and the reader's touches (LLP 1076 §3.3): a
 //! driver's scroll moves the feed (a finger's is `scroll.rs`), and a touch
 //! is the presenter's pointer at the view's pixels. Each touch says what touched (LLP 1115.001 D7.4): this entry is
-//! where a finger is told from a mouse, which desktop Linux's own inputs
-//! (evdev, VNC) and the agent remain.
+//! where a finger is told from a mouse, while desktop Linux's own inputs
+//! (evdev, VNC) remain a mouse and painted agent contacts default to a finger unless `mouse: true`.
 
 #[cfg(target_os = "android")]
 use super::{CanvasHost, Section};

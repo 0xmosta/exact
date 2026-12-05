@@ -378,6 +378,7 @@ pub struct Presenter<D: DataSource> {
     pub(crate) pads: crate::surfaces::controls::PadRoute,
     pub(crate) control_bindings: BTreeMap<(u32, u32), crate::surfaces::ControlBinding>,
     pub(crate) control_contact: Option<(ViewId, f32, f32)>,
+    pub(crate) agent_contact: crate::agent::contact::AgentContact,
     boxes: Vec<PaintedBox>,
     boxes_page: (f32, f32),
     /// Bumped whenever `boxes` is replaced.
@@ -737,6 +738,7 @@ impl<D: DataSource> Presenter<D> {
             pointer_buttons: 0,
             pointers: pointer::Contacts::default(),
             control_contact: None,
+            agent_contact: crate::agent::contact::AgentContact::None,
             pads: Default::default(),
             control_bindings: BTreeMap::new(),
             boxes: Vec::new(),

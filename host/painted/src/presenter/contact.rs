@@ -1,5 +1,6 @@
 //! One native primary contact; property-specific policy stays in its helper.
 use super::*;
+mod cancel;
 mod candidate;
 pub(super) mod crossing;
 #[cfg(test)]
@@ -429,6 +430,8 @@ impl<D: DataSource> Presenter<D> {
         // Before anything routes it: a scrollbar's, a sheet's or a menu's
         // press makes no contact, and holds a replacement all the same.
         self.pressed |= 1;
+        self.pointers.cancelled &= !1;
+        self.agent_contact.supersede();
         self.brush.ripples.input(now_ms);
         // A finger of an earlier touch whose up never came.
         #[cfg(any(target_os = "android", test))]
@@ -815,8 +818,10 @@ impl<D: DataSource> Presenter<D> {
         if self.contact.is_none() {
             // A canvas under a free pointer sees it move, as the web's
             // pointermove (mouse look, hover aims).
-            if let Some(canvas) = self.hover_canvas(x, y) {
-                self.canvas_pointer(canvas, "move", 0, x, y, now_ms);
+            if self.pointer_can_free_move() {
+                if let Some(canvas) = self.hover_canvas(x, y) {
+                    self.canvas_pointer(canvas, "move", 0, x, y, now_ms);
+                }
             }
             return Ok(false);
         }
@@ -914,7 +919,9 @@ impl<D: DataSource> Presenter<D> {
                 if self.contact_live(&contact) {
                     self.contact = Some(contact);
                 } else {
-                    self.set_collection_interaction(None);
+                    self.contact = Some(contact);
+                    let cancel = self.abandon_primary(self.pointer_now()).err();
+                    return error.or(cancel).map_or(Ok(true), Err);
                 }
                 return error.map_or(Ok(true), Err);
             }
@@ -927,7 +934,8 @@ impl<D: DataSource> Presenter<D> {
             if self.group_live() {
                 self.contact = Some(contact);
             } else {
-                let _ = self.end_group(false, now_ms);
+                self.contact = Some(contact);
+                let _ = self.abandon_primary(self.pointer_now());
             }
             return moved;
         }
@@ -1079,10 +1087,9 @@ impl<D: DataSource> Presenter<D> {
         if self.contact_live(&contact) {
             self.contact = Some(contact);
         } else {
-            let _ = self.end_contact(contact.hold.as_ref().unwrap(), HoldEnd::Cancel, now_ms);
-            if !matches!(contact.hold.as_ref().unwrap().kind, HeldKind::Arrange(_)) {
-                self.set_collection_interaction(None);
-            }
+            self.contact = Some(contact);
+            let cancel = self.abandon_primary(self.pointer_now()).err();
+            return result.and_then(|moved| cancel.map_or(Ok(moved), Err));
         }
         result
     }
@@ -1099,6 +1106,8 @@ impl<D: DataSource> Presenter<D> {
         event_ms: f64,
     ) -> Result<bool, String> {
         self.pressed &= !1;
+        self.pointers.cancelled &= !1;
+        self.agent_contact = crate::agent::contact::AgentContact::None;
         self.brush.ripples.input(now_ms);
         if self.stage_up(x, y, now_ms, event_ms) {
             return Ok(true);
@@ -1126,13 +1135,20 @@ impl<D: DataSource> Presenter<D> {
             return Err(error);
         }
         self.retire_pointer();
-        if self.contact.is_some() {
-            self.pointer_sample(x, y, now_ms)?;
+        if self.contact.is_none() {
+            self.end_range_drag();
+            return self
+                .hover_at((!self.direct()).then_some((x, y)), now_ms)
+                .map_or(Ok(false), Err);
         }
+        self.pointer_sample(x, y, now_ms)?;
         if let Some(held) = self.contact.as_mut().and_then(|c| c.hold.as_mut()) {
             held.lifting = true;
         }
-        let accepted = match self.pointer_move_at(x, y, now_ms, event_ms) {
+        self.handler_tap_moved((x, y), event_ms);
+        let moved = self.pointer_moved(x, y, now_ms, event_ms);
+        self.clear_raw_motion();
+        let accepted = match moved {
             Ok(accepted) => accepted,
             Err(error) => {
                 let _ = self.pointer_cancel(now_ms);
@@ -1361,48 +1377,6 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    fn end_contact(&mut self, held: &Hold, end: HoldEnd, now_ms: f64) -> Result<(), String> {
-        match held.kind {
-            HeldKind::Arrange(token) => self.end_arrange(token, None, now_ms).map(|_| ()),
-            HeldKind::Transform { pair, .. } => self.end_transform_drag(pair, None, now_ms),
-            HeldKind::Height { .. } => self.cancel_height_drag(held, end, now_ms),
-            HeldKind::Swipe { .. } => self.end_swipe(held, end, now_ms),
-        }
-    }
-    /// The device's pointer is gone (a lost device, a dropped report, a
-    /// refused mapping, a window without the focus): its contact and every
-    /// button, none of which is down any more.
-    pub fn pointer_lost(&mut self, now_ms: f64) -> Result<(), String> {
-        self.pressed = 0;
-        self.pointer_abandoned(now_ms)
-    }
-    /// Escape abandons the contact and what each button holds. The buttons
-    /// stay down: their releases are still to come.
-    pub fn pointer_abandoned(&mut self, now_ms: f64) -> Result<(), String> {
-        self.cancel_aux(self.contact_canvas(), now_ms);
-        self.pointer_cancel(now_ms)
-    }
-    /// Escape, wheel takeover, disconnection, or an invalidated binding sends
-    /// pointercancel before a pan that began releases at rest. The
-    /// button may still be down: its release is the shell's to say.
-    pub fn pointer_cancel(&mut self, now_ms: f64) -> Result<(), String> {
-        self.brush.ripples.input(now_ms);
-        self.stage_cancel(now_ms);
-        self.overlay_pointer_cancel();
-        self.field_drag = None;
-        self.mouse_selection.release();
-        self.end_range_drag();
-        self.forget_range_drag();
-        self.brush.scrollbars.drag = None;
-        self.brush.scrollbars.pressed = false;
-        let at = self.contact_position().or(self.pointer).unwrap_or((0., 0.));
-        let mark = self.hatch_pointer_mark(crate::hatches::Phase::Cancel, at.0, at.1);
-        let result = self.pointer_abandon(now_ms);
-        self.cancel_ripple();
-        self.refresh_feedback();
-        self.hatch_pointer(mark, crate::hatches::Phase::Cancel, at.0, at.1);
-        result
-    }
     /// Record an intermediate historical or coalesced touch sample for pan release
     /// velocity without dispatching a redundant `Event::Pan` commit. Returns `false`
     /// before a pan is recognized or when a canvas, pinch, hold, group, or drag
@@ -1425,58 +1399,6 @@ impl<D: DataSource> Presenter<D> {
         c.pan_velocity
             .push(at_ms / 1000., Value::new(x as f64, y as f64));
         true
-    }
-
-    fn pointer_abandon(&mut self, now_ms: f64) -> Result<(), String> {
-        #[cfg(any(target_os = "android", test))]
-        self.cancel_fingers(now_ms);
-        super::pointer::cancel_all(self, now_ms);
-        let contact = if self.contact.is_some() {
-            self.pointer_sample(0., 0., now_ms)?;
-            self.contact.take()
-        } else {
-            None
-        };
-        let at = contact.as_ref().map(|contact| contact.position);
-        let mut result = self
-            .pointer_lifted_by(at, None, now_ms)
-            .0
-            .map_or(Ok(()), Err);
-        let Some(contact) = contact else {
-            return result;
-        };
-        if let Some(canvas) = contact.canvas {
-            let (x, y) = contact.position;
-            self.cancel_canvas(canvas, x, y, now_ms);
-        }
-        if let Some(key) = contact.feedback {
-            self.press_feedback(key, Edge::Cancel, now_ms);
-            self.dirty = true;
-        }
-        let ended = contact.hold.as_ref().map_or(Ok(()), |held| {
-            self.end_contact(held, HoldEnd::Cancel, now_ms)
-        });
-        result = result.and(ended);
-        if contact.group {
-            result = result.and(self.end_group(false, now_ms).map(|_| ()));
-        }
-        if let (true, Some(Candidate::Pan(key))) = (contact.panning, contact.candidate) {
-            if let Some(error) = self.release_pan(key, (0., 0.), now_ms) {
-                result = result.and(Err(error));
-            }
-        }
-        if !contact.group
-            && !contact
-                .hold
-                .as_ref()
-                .is_some_and(|h| matches!(h.kind, HeldKind::Arrange(_)))
-        {
-            self.set_collection_interaction(None);
-        }
-        if self.host.end_drag_layers() {
-            self.dirty = true;
-        }
-        result
     }
 }
 

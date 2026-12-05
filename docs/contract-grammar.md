@@ -1568,14 +1568,15 @@ milliseconds; each once; `modifiers "Shift"` held throughout). `then dx dy`, up 
 seven times, moves on from where the drag before it ended, with its own `over`,
 `hold` and `during`: `tap "stage" drag 100 0 from 50 50 press 500 over 200 then 0 80
 over 200 hold 100` presses for half a second, drags right, then down, holds and
-lifts (not after `drag to`). It is a finger where the carrier has one (the web,
-iOS: on a simulator the touch runner's real gesture, LLP 1080.000 §11, which a
-test with a drag starts for its session; a phone has none yet and fails the
-step); `mouse` makes it the left button on the web, with the page's pointer
-`fine`, so a desktop path is what runs (iOS refuses it; macOS and Linux drag
-with the mouse anyway). A finger's drag the browser takes to scroll an
-ancestor ends in `panrelease` and a `pan cancelled` journal line naming the
-`touch-action` that keeps it. `during "op" …`: each quoted op is a read
+lifts (not after `drag to`). It is a finger where the carrier has one (the web;
+the Android emulator and Android devices; Linux and Windows; and iOS, where a
+simulator uses the touch runner's real gesture, LLP 1080.000 §11, which a test
+with a drag starts for its session, while an iOS phone has none yet and fails
+the step); `mouse` makes it the left button on the web (with the page's pointer
+`fine`, so a desktop path is what runs) and on Android, Linux and Windows (iOS
+refuses it; macOS drags with the mouse anyway). A finger's drag the browser
+takes to scroll an ancestor ends in `panrelease` and a `pan cancelled` journal
+line naming the `touch-action` that keeps it. `during "op" …`: each quoted op is a read
 (`tree`, `layout`, `state`, `logs`, `screenshot`), `clock`, or — on a leg that
 moves — a single-reply expectation (`expect state …`, `expect tree has|missing
 "…"`, `expect text "…" == "…"`), run while the contact is down, after its leg's

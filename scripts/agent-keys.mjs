@@ -385,7 +385,7 @@ export function heldTicket(pending, target) {
 export const pickedPaths = (value) => { const text = String(value); return text.split(text.includes('\n') ? '\n' : /\s+/).map((p) => p.trim()).filter(Boolean); };
 
 /** A native carrier's held contact: one that went down with `mouse` (a drag's, review A1) says `mouse` on each phase
- * until it lifts, is cancelled, or its down fails, an error reply or a thrown request alike. `send(button)` asks. */
+ * until it lifts, is cancelled, the carrier retires it, or its down fails, an error reply or a thrown request alike. `send(button)` asks. */
 export function mouseContact() {
   let held = false;
   return {
@@ -395,7 +395,7 @@ export function mouseContact() {
       let r;
       try { r = await send(held ? { mouse: true } : {}); }
       catch (error) { if (kind === 'down') held = false; throw error; }
-      if (kind === 'up' || kind === 'cancel' || (kind === 'down' && r?.error)) held = false;
+      if (kind === 'up' || kind === 'cancel' || r?.contact === false || (kind === 'down' && r?.error)) held = false;
       return r;
     },
   };

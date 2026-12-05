@@ -596,6 +596,7 @@ impl<D: DataSource> Presenter<D> {
     pub(in crate::presenter) fn cancel_before_down(&mut self, now: f64) -> Result<(), String> {
         let gesture = self.stage.gesture.take();
         let result = self.pointer_cancel(now);
+        self.pointers.cancelled &= !1;
         self.stage.gesture = gesture;
         result
     }

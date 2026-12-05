@@ -8,6 +8,7 @@ struct TestWork;
 impl exact_runner::HostWork for TestWork {}
 
 // The clipboard, keys, modifiers and mouse contacts.
+mod contact;
 mod input;
 // Drops from outside the app, as the driver's `drop` makes them.
 mod drops;

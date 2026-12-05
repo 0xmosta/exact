@@ -867,11 +867,11 @@ impl<D: DataSource> Presenter<D> {
                 self.hatches.capture = Some(chain.clone());
                 chain
             }
-            (None, Phase::Cancel) => Vec::new(),
-            (None, _) => {
+            (None, Phase::Move) if self.pointer_can_free_move() => {
                 let hit = self.hit(x, y);
                 self.hatch_chain(hit)
             }
+            (None, _) => Vec::new(),
         };
         self.hatch_mark(chain)
     }

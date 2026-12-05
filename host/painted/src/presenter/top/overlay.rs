@@ -76,6 +76,10 @@ impl<D: DataSource> Presenter<D> {
         self.top.overlay.painted_menu = None;
     }
 
+    pub(crate) fn overlay_pointer_held(&self) -> bool {
+        self.top.overlay.pressed || self.top.overlay.painted_menu.is_some()
+    }
+
     pub(crate) fn select_mouse_back(&mut self, down: bool) -> bool {
         if down && self.live_select_list_owner().is_some() {
             self.top.overlay.select_back_held = true;

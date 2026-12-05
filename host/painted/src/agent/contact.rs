@@ -5,6 +5,58 @@
 use super::*;
 use serde_json::Value;
 
+/// Synthetic contact tracked across agent phases when the page contact clears
+/// before the scripted lift.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum AgentContact {
+    #[default]
+    None,
+    Held(f32, f32),
+    /// A physical primary press took over while `Held` was active; later
+    /// scripted terminal phases acknowledge retirement without touching it.
+    Superseded,
+}
+
+impl AgentContact {
+    pub(crate) fn is_held(self) -> bool {
+        matches!(self, Self::Held(..))
+    }
+
+    pub(crate) fn is_superseded(self) -> bool {
+        matches!(self, Self::Superseded)
+    }
+
+    pub(crate) fn position(self) -> Option<(f32, f32)> {
+        match self {
+            Self::Held(x, y) => Some((x, y)),
+            Self::None | Self::Superseded => None,
+        }
+    }
+
+    pub(crate) fn move_to(&mut self, at: (f32, f32)) {
+        if let Self::Held(x, y) = self {
+            *x = at.0;
+            *y = at.1;
+        }
+    }
+
+    pub(crate) fn take_held(&mut self) -> Option<(f32, f32)> {
+        match *self {
+            Self::Held(x, y) => {
+                *self = Self::None;
+                Some((x, y))
+            }
+            Self::None | Self::Superseded => None,
+        }
+    }
+
+    pub(crate) fn supersede(&mut self) {
+        if matches!(self, Self::Held(..)) {
+            *self = Self::Superseded;
+        }
+    }
+}
+
 struct InputError(String);
 // A String is a host refusal; malformed input goes through InputError::malformed.
 impl From<String> for InputError {
@@ -53,8 +105,20 @@ pub(crate) fn duration(request: &Value) -> Result<f64, &'static str> {
     Ok(ms)
 }
 
+fn chrome_held<D: DataSource>(p: &Presenter<D>) -> bool {
+    p.overlay_pointer_held() || p.brush.scrollbars.pressed || p.brush.scrollbars.drag.is_some()
+}
+
 pub(crate) fn answer<D: DataSource>(p: &mut Presenter<D>, request: &Value) -> String {
-    perform(p, request).unwrap_or_else(|e| e.0)
+    let previous = p.pointer_kind();
+    p.set_pointer_kind(if request["mouse"].as_bool() == Some(true) {
+        crate::presenter::PointerKind::Mouse
+    } else {
+        crate::presenter::PointerKind::Touch
+    });
+    let out = perform(p, request).unwrap_or_else(|e| e.0);
+    p.set_pointer_kind(previous);
+    out
 }
 fn perform<D: DataSource>(p: &mut Presenter<D>, request: &Value) -> Result<String, InputError> {
     let phase = request["phase"]
@@ -78,18 +142,21 @@ fn perform<D: DataSource>(p: &mut Presenter<D>, request: &Value) -> Result<Strin
     {
         return Err(InputError::malformed("unexpected field for contact phase"));
     }
-    // An accepted receipt can retire native contact before the shared driver
-    // hears it. Terminal phases acknowledge that state without dispatch/time.
-    if matches!(phase, "up" | "cancel") && p.contact_position().is_none() {
-        p.pointer_released();
-        return Ok(reply(p, phase, None, None));
+    // An accepted receipt or a superseding physical press can retire native
+    // contact before the shared driver hears it. Terminal phases acknowledge
+    // that state without dispatching to the new owner or advancing time.
+    if matches!(phase, "up" | "cancel")
+        && (p.agent_contact.is_superseded()
+            || (!p.agent_contact.is_held() && p.contact_position().is_none()))
+    {
+        return Ok(reply(p, phase, false, None, None));
     }
     let from = p.host().now();
     let live = p.live_time().is_some();
     let mut at;
     let mut wait_ms = None;
     if phase == "down" {
-        if p.contact_position().is_some() {
+        if p.agent_contact.is_held() || p.contact_position().is_some() || chrome_held(p) {
             return Err("a contact is already down".into());
         }
         let id = request["id"]
@@ -112,17 +179,27 @@ fn perform<D: DataSource>(p: &mut Presenter<D>, request: &Value) -> Result<Strin
         }
         let (x, y, w, h) = p.rect_of(id).ok_or("contact target has no painted box")?;
         let (x, y) = xy.unwrap_or((x + w / 2., y + h / 2.));
+        let had_press = p.pressed & 1 != 0;
+        p.agent_contact = AgentContact::None;
         let taken = p.pointer_down(x, y, from);
-        if !matches!(taken, Ok(true)) {
-            p.pointer_released(); // the driver holds no contact it cannot lift
+        if matches!(taken, Ok(true)) {
+            p.agent_contact = AgentContact::Held(x, y);
+        } else if !had_press {
+            p.pointer_released(); // release only the press this down began
         }
         if !taken? {
             return Err("contact down did not hit eligible input".into());
         }
         at = (x, y);
     } else {
-        let (x, y) = p.contact_position().ok_or("no contact is down")?;
-        let event_from = p.contact_event_ms(live.then_some(from)).unwrap();
+        if p.agent_contact.is_superseded() {
+            return Err("no contact is down".into());
+        }
+        let (x, y) = p
+            .contact_position()
+            .or_else(|| p.agent_contact.position())
+            .ok_or("no contact is down")?;
+        let event_from = p.contact_event_ms(live.then_some(from)).unwrap_or(from);
         at = (x, y);
         match phase {
             "move" => {
@@ -151,9 +228,13 @@ fn perform<D: DataSource>(p: &mut Presenter<D>, request: &Value) -> Result<Strin
                         (x as f64 + (tx as f64 - x as f64) * f) as f32,
                         (y as f64 + (ty as f64 - y as f64) * f) as f32,
                     );
+                    debug_assert!(sample.0.is_finite() && sample.1.is_finite());
+                    p.agent_contact.move_to(sample);
                     p.pointer_move_at(sample.0, sample.1, from, event_from + ms * f)?;
                     at = sample;
-                    if p.contact_position().is_none() {
+                    if p.agent_contact.is_superseded()
+                        || (!p.agent_contact.is_held() && p.contact_position().is_none())
+                    {
                         break;
                     }
                 }
@@ -176,6 +257,7 @@ fn perform<D: DataSource>(p: &mut Presenter<D>, request: &Value) -> Result<Strin
                 }
             }
             "up" => {
+                p.agent_contact = AgentContact::None;
                 let event_ms = if live { event_from } else { event_from + 8. };
                 p.pointer_up_at(x, y, from, event_ms)?;
             }
@@ -186,11 +268,13 @@ fn perform<D: DataSource>(p: &mut Presenter<D>, request: &Value) -> Result<Strin
     if !live {
         p.land_presses();
     }
-    Ok(reply(p, phase, Some(at), wait_ms))
+    let contact = p.agent_contact.is_held() || p.contact_position().is_some();
+    Ok(reply(p, phase, contact, Some(at), wait_ms))
 }
 fn reply<D: DataSource>(
     p: &Presenter<D>,
     phase: &str,
+    contact: bool,
     at: Option<(f32, f32)>,
     wait_ms: Option<f64>,
 ) -> String {
@@ -206,7 +290,9 @@ fn reply<D: DataSource>(
         )
     };
     let mut reply = serde_json::json!({
-        "phase": phase, "contact": p.contact_position().is_some(), "at": at,
+        "phase": phase,
+        "contact": contact,
+        "at": at,
         "clock": p.host().now(),
         "delivery": "presenter", "carrier": std::env::consts::OS, "mode": mode,
         "native": "Presenter.pointer_*", "timing": timing

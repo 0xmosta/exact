@@ -5,11 +5,11 @@
 //! three also hears its moves; a free pointer's moves go to the innermost
 //! node under it that hears them. Each carries the
 //! `PointerEvent` record from the node's content box. The pointer is a mouse
-//! (evdev, VNC, the agent: id 1) unless the device's shell says what touched
-//! the screen ([`Presenter::set_pointer_kind`]: Android's reader names a
-//! finger or a pen with each touch, id 2 as on iOS); DOM's 0.5 of pressure
-//! while down either way. A wheel over a node is DOM's `wheel` first (studio
-//! diary R3).
+//! (evdev, VNC: id 1) unless the shell says what touched the screen
+//! ([`Presenter::set_pointer_kind`]: Android's reader names a finger or a pen
+//! with each touch, and painted agent contacts are fingers unless `mouse: true`,
+//! id 2 as on iOS); DOM's 0.5 of pressure while down either way. A wheel over a
+//! node is DOM's `wheel` first (studio diary R3).
 use super::*;
 use exact_runner::PointerEvent;
 
@@ -46,11 +46,18 @@ pub(super) struct Finger {
     at: (f32, f32),
 }
 
+/// Pointer button bits on `Presenter.pressed` (primary 1 + aux 2, 4, 8, 16),
+/// excluding shell bar touch bits (32, 64).
+pub(super) const POINTER_BUTTONS: u32 = 0x1f;
+
 /// Presenter-scoped touch ID counter and secondary multi-touch contacts (LLP 1005 §Events, #3002).
 pub(super) struct Contacts {
     next_id: u32,
     primary_id: u32,
     primary_kind: PointerKind,
+    pub(super) primary_at: Option<(f32, f32)>,
+    /// Held pointer button bits whose contact was cancelled while still down.
+    pub(super) cancelled: u32,
     pub(super) fingers: BTreeMap<i32, Finger>,
 }
 
@@ -60,6 +67,8 @@ impl Default for Contacts {
             next_id: 1,
             primary_id: 1,
             primary_kind: PointerKind::Mouse,
+            primary_at: None,
+            cancelled: 0,
             fingers: BTreeMap::new(),
         }
     }
@@ -288,6 +297,10 @@ impl<D: DataSource> Presenter<D> {
         self.pointer_kind = kind;
     }
 
+    pub(crate) fn pointer_kind(&self) -> PointerKind {
+        self.pointer_kind
+    }
+
     /// Whether the pointer touches the screen itself (a finger, a pen): it
     /// is nowhere between contacts, so nothing is hovered.
     pub(crate) fn direct(&self) -> bool {
@@ -425,6 +438,7 @@ impl<D: DataSource> Presenter<D> {
         };
         self.pointers.primary_kind = kind;
         self.pointers.primary_id = id;
+        self.pointers.primary_at = self.pointer_held.map(|_| (x, y));
         let mut error = None;
         let outer = std::mem::replace(&mut self.pointer_walking, true);
         self.stopped();
@@ -484,15 +498,37 @@ impl<D: DataSource> Presenter<D> {
         self.commands.len() != queued
     }
 
+    pub(crate) fn clear_cancelled_buttons(&mut self, bits: u32) {
+        self.pointers.cancelled &= !bits;
+    }
+
+    /// Whether the pointer can emit free (uncaptured) move events: a mouse can
+    /// unless a held button's contact was cancelled; a pen can while hovering
+    /// with no pointer button held; touch never emits free moves.
+    pub(super) fn pointer_can_free_move(&self) -> bool {
+        debug_assert_eq!(self.pointers.cancelled & !self.pressed, 0);
+        if self.pointers.cancelled != 0 {
+            return false;
+        }
+        if self.contact_is_direct() {
+            self.pointer_kind == PointerKind::Pen && self.pressed & POINTER_BUTTONS == 0
+        } else {
+            true
+        }
+    }
+
     /// The pointer moved: the held node's move, or a free pointer's over
     /// the innermost node hearing one.
     pub(super) fn pointer_moved_over(&mut self, x: f32, y: f32, now_ms: f64) -> Option<String> {
         let (view, buttons) = match self.pointer_held {
-            Some(key) => (
-                self.host.kernel().node_by_key(key)?.id,
-                self.pointer_buttons,
-            ),
-            None if self.contact.is_none() => {
+            Some(key) => {
+                self.pointers.primary_at = Some((x, y));
+                (
+                    self.host.kernel().node_by_key(key)?.id,
+                    self.pointer_buttons,
+                )
+            }
+            None if self.contact.is_none() && self.pointer_can_free_move() => {
                 let hit = self.hit(x, y)?;
                 (self.pointer_node(hit, &[EventKind::Pointermove])?, 0)
             }
@@ -563,12 +599,18 @@ impl<D: DataSource> Presenter<D> {
         now_ms: f64,
     ) -> (Option<String>, bool) {
         if self.pointer_held.take().is_none() {
+            debug_assert!(self.pointers.primary_at.is_none());
             return (None, false);
         }
         let (kind, id) = (self.pointers.primary_kind, self.pointers.primary_id);
+        let primary_at = self.pointers.primary_at.take();
         self.pointer_buttons = 0;
         let path = std::mem::take(&mut self.pointer_path);
-        let Some(at) = at.or(self.contact_position()).or(self.pointer) else {
+        let Some(at) = at
+            .or(self.contact_position())
+            .or(primary_at)
+            .or(self.pointer)
+        else {
             return (None, false);
         };
         let mut error = None;

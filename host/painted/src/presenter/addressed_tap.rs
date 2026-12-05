@@ -234,8 +234,15 @@ impl<D: DataSource> Presenter<D> {
                 num(r2(y))
             ));
         }
+        let had_contact = self.contact_position().is_some();
         let activated = self.press_at(x, y, now);
         self.hatch_tapped(mark, x, y);
+        if had_contact
+            && self.contact_position().is_none()
+            && self.agent_contact.take_held().is_some()
+        {
+            self.pointer_released();
+        }
         if actual.is_some() && activated.is_none() {
             return Err(format!("view {id} did not accept activation"));
         }

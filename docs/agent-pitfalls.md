@@ -1598,11 +1598,11 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   (Round 23's and round 32's chat-rooms.)
 
 - **A test `drag` is a touch unless `mouse` is set.** `tap "chart" drag 20 0`
-  is a finger (`pointerType` `touch`) on the web, so a `pointerup` that treats
-  a touch as the finger leaving clears the hover the next assertion still wants.
-  Fix: on touch-up, end the drag and leave the hover, or write `mouse` for the
-  left button. iOS refuses `mouse`; macOS and Linux drag with the mouse anyway
-  ([authored tests](contract-grammar.md#authored-tests)). (Stocks diary: the chart
+  is a finger (`pointerType` `touch`) on the web, Android, Linux and Windows, so
+  a `pointerup` that treats a touch as the finger leaving clears the hover the
+  next assertion still wants. Fix: on touch-up, end the drag and leave the hover,
+  or write `mouse` for the left button. iOS refuses `mouse`; macOS drags with
+  the mouse anyway ([authored tests](contract-grammar.md#authored-tests)). (Stocks diary: the chart
   readout unmounted, about 10 minutes, 2026-10-04.)
   A finger on a box with its own pointer handlers also needs
   `touch-action="none"` when that box should own the drag: otherwise the browser

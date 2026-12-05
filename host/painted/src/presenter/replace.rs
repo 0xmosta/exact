@@ -51,6 +51,7 @@ impl<D: DataSource> Presenter<D> {
             pads,
             control_bindings,
             control_contact,
+            agent_contact,
             parked,
             collection,
             contact,
@@ -128,7 +129,7 @@ impl<D: DataSource> Presenter<D> {
             timer_observations: _,
             dev: _,
             waiting: _,
-            pressed: _,
+            pressed,
             touching: _,
             package_holds: _,
             surface_press: _,
@@ -223,9 +224,15 @@ impl<D: DataSource> Presenter<D> {
         *pointer_held = None;
         pointer_path.clear();
         pointers.fingers.clear();
+        pointers.primary_at = None;
+        pointers.cancelled = 0;
         pads.replaced();
         control_bindings.clear();
         *control_contact = None;
+        if agent_contact.take_held().is_some() {
+            *pressed &= !1;
+        }
+        *agent_contact = crate::agent::contact::AgentContact::None;
         parked.clear();
         *collection = Default::default();
         *contact = None;

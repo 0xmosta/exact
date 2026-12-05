@@ -206,7 +206,7 @@ export async function dragTap({ s, carrier, node, target, host, timing, tapRefus
   const legs = dragLegs(opts);
   const { dx, dy, from, into, mouse = false, modifiers, press = 0, over = 250, hold = 0, during = [] } = opts, drag = { dx, dy, press, over, hold, during, ...(into ? { into } : {}) }, said = { dx, dy, press, over, hold, ...(mouse ? { mouse } : {}), ...(modifiers ? { modifiers } : {}), ...(opts.to !== undefined ? { to: opts.to } : {}), ...(opts.path ? { path: legs.slice(1).map(({ during: _, press: __, ...leg }) => leg) } : {}) };
   // `mouse` (files diary F10): the left button, where the carrier's contact
-  // is otherwise a finger (the web's); a desktop host's contact is the mouse.
+  // is otherwise a finger (web, Android, Linux and Windows); macOS's is the mouse.
   if (mouse && (carrier.touches || ['ios', 'host-ios'].includes(host))) throw new Error('drag: mouse is a desktop pointer\'s; an iOS contact is a finger');
   const moves = legs.some(l => l.dx !== 0 || l.dy !== 0);
   // The touch runner lifts at the end of its scripted hold, and its ops start after the press and the move: without a hold they would find the finger lifted.

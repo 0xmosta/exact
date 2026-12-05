@@ -3,7 +3,7 @@
 import { test, expect } from 'bun:test';
 import { resolve } from 'node:path';
 import { chordKeys } from './agent-playwright.mjs';
-import { KEY_REPEAT, validateKey, typeFor, cdpKey, withHeldModifiers, browserKey, nativeKey, typeArguments, typeCommand, tapWords, tapArguments, swipeDrag, pointerGap, intoArguments, MalformedOperation, clockSlices, padOp, postCommand, postInto, resizeArguments } from './agent-keys.mjs';
+import { KEY_REPEAT, validateKey, typeFor, cdpKey, withHeldModifiers, browserKey, nativeKey, typeArguments, typeCommand, tapWords, tapArguments, swipeDrag, pointerGap, intoArguments, MalformedOperation, clockSlices, padOp, postCommand, postInto, resizeArguments, mouseContact } from './agent-keys.mjs';
 import { open } from './agent.mjs';
 import { helpText } from './help.mjs';
 import { launchFacts } from './agent-launch.mjs';
@@ -284,4 +284,12 @@ test('dblclick touch is a finger\'s double tap, carried on iOS, Chrome, Android 
   expect(pointerGap('web', 'firefox', { dblclick: true, touch: true })).toContain('touch double tap');
   for (const host of ['android', 'windows']) expect(pointerGap(host, undefined, { dblclick: true, touch: true, at: [4, 5] })).toBeNull();
   for (const host of ['macos', 'linux']) expect(pointerGap(host, undefined, { dblclick: true, touch: true })).toContain('touch double tap');
+});
+
+test('mouseContact clears its held button when a phase reply retires the contact', async () => {
+  const held = mouseContact();
+  await held.ask('down', { mouse: true }, async button => { expect(button).toEqual({ mouse: true }); return { contact: true }; });
+  expect(held.held).toBe(true);
+  await held.ask('move', {}, async button => { expect(button).toEqual({ mouse: true }); return { contact: false }; });
+  expect(held.held).toBe(false);
 });
