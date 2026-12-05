@@ -49,6 +49,8 @@ internal object Widgets {
     private val worker = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
     private var warm = false
+    /** Kinds whose empty-timeline cache clear/persist failed transiently at a revision; require a fresh refresh. */
+    private val failedEmptyClear = HashSet<String>()
 
     /** Refresh [kind] (when [refresh]) and render [ids] of it (every placement when null), then finish [pending]. */
     fun request(context: Context, kind: String, refresh: Boolean, ids: IntArray?, pending: BroadcastReceiver.PendingResult?) {
@@ -77,8 +79,9 @@ internal object Widgets {
         val store = Store(context, kind)
         val rev = store.currentRevision()
         val expectedToken = rev?.let { Store.publishedToken(context, it) }
-        val cacheStale = rev == null || store.isRevisionStale(rev)
-        val unavailableAtRev = rev != null && store.isUnavailable(rev)
+        val dirtyEmpty = rev != null && "$kind|$rev" in failedEmptyClear
+        val cacheStale = rev == null || dirtyEmpty || store.isRevisionStale(rev)
+        val unavailableAtRev = rev != null && (dirtyEmpty || store.isUnavailable(rev))
         val manager = AppWidgetManager.getInstance(context)
         val provider = providerOf(context, kind)
         val allPlaced = provider?.let { manager.getAppWidgetIds(ComponentName(context, it)) } ?: IntArray(0)
@@ -91,11 +94,25 @@ internal object Widgets {
         }
         if (!cacheStale && stalePlaced.isEmpty()) return
         if (cacheStale) store.clear()
+        val staleSet = stalePlaced.toHashSet()
         for (id in stalePlaced) {
             publishUnavailable(context, manager, kind, id)
             Store.saveInstant(context, id, null)
         }
-        alarm(context, kind, System.currentTimeMillis().toDouble() + Timeline.RETRY)
+        val now = System.currentTimeMillis().toDouble()
+        var earliestDue = now + Timeline.RETRY
+        var earliestInstant = Double.POSITIVE_INFINITY
+        if (!cacheStale) {
+            store.due(rev).takeIf { it > now && it.isFinite() }?.let { earliestDue = minOf(earliestDue, it) }
+            store.timeline(rev)?.next(now)?.let { earliestDue = minOf(earliestDue, it) }
+        }
+        for (id in allPlaced) {
+            if (id in staleSet) continue
+            Store.instant(context, id)?.takeIf { it.isFinite() }?.let {
+                earliestInstant = minOf(earliestInstant, maxOf(now, it))
+            }
+        }
+        alarm(context, kind, minOf(earliestDue, approach(earliestInstant, now)))
     }
 
     private fun run(context: Context, kind: String, refresh: Boolean, ids: IntArray?) {
@@ -111,10 +128,11 @@ internal object Widgets {
         try {
             val revisionAtStart = store.currentRevision()
             val pendingOrCorrupt = revisionAtStart == null
-            val invalidated = pendingOrCorrupt || store.isRevisionStale(revisionAtStart)
+            val dirtyEmpty = revisionAtStart != null && "$kind|$revisionAtStart" in failedEmptyClear
+            val invalidated = pendingOrCorrupt || dirtyEmpty || store.isRevisionStale(revisionAtStart)
             if (invalidated) store.clear()
-            timeline = if (pendingOrCorrupt) null else store.timeline(revisionAtStart)
-            val wasUnavailable = if (pendingOrCorrupt) false else store.isUnavailable(revisionAtStart)
+            timeline = if (pendingOrCorrupt || dirtyEmpty) null else store.timeline(revisionAtStart)
+            val wasUnavailable = if (pendingOrCorrupt) false else (dirtyEmpty || store.isUnavailable(revisionAtStart))
             var showUnavailable = pendingOrCorrupt || wasUnavailable
             var refreshed = false
             if (!pendingOrCorrupt && (refresh || invalidated || (timeline == null && !showUnavailable) || store.due(revisionAtStart) <= now)) {
@@ -211,13 +229,16 @@ internal object Widgets {
         }
         if (Timeline.isEmptyArray(answer)) {
             Log.w(TAG, "widget $kind: refresh returned empty timeline")
-            store.clear()
-            store.retry(now + Timeline.RETRY, revision = revisionAtStart, unavailable = true)
+            val cleared = store.clear()
+            val marked = store.retry(now + Timeline.RETRY, revision = revisionAtStart, unavailable = true)
+            val dirtyKey = "$kind|$revisionAtStart"
+            if (cleared && marked) failedEmptyClear.remove(dirtyKey) else failedEmptyClear.add(dirtyKey)
             return RefreshOutcome(null, showUnavailable = true)
         }
         return try {
             val admitted = Timeline.admit(answer)
             store.keep(admitted, admitted.refreshDue(now), revision = revisionAtStart)
+            failedEmptyClear.remove("$kind|$revisionAtStart")
             RefreshOutcome(admitted, showUnavailable = false)
         } catch (e: IllegalArgumentException) {
             Log.w(TAG, "widget $kind: refresh: ${e.message}")
@@ -532,8 +553,8 @@ internal class Store(private val context: Context, private val kind: String) {
         )
     }
 
-    fun retry(due: Double, revision: String = currentRevision() ?: "", unavailable: Boolean = false) {
-        if (revision.isEmpty()) return
+    fun retry(due: Double, revision: String = currentRevision() ?: "", unavailable: Boolean = false): Boolean {
+        if (revision.isEmpty()) return false
         val current = readRaw()?.takeIf {
             it.optString("cohort") == cohort(context) && it.has("revision") && it.optString("revision") == revision
         }
@@ -546,21 +567,25 @@ internal class Store(private val context: Context, private val kind: String) {
         } else {
             (current ?: JSONObject().put("cohort", cohort(context)).put("revision", revision)).put("due", due)
         }
-        write(next)
+        return write(next)
     }
 
-    fun clear() { file.delete() }
+    fun clear(): Boolean {
+        if (!file.exists() || file.delete()) return true
+        // Fall back to truncating so corrupt 0-byte JSON cannot be parsed back as a cached timeline.
+        runCatching { java.io.FileOutputStream(file, false).close() }
+        return !file.exists() || file.length() == 0L
+    }
 
-    private fun write(o: JSONObject) {
-        runCatching {
-            val temporary = File(file.parentFile, ".${file.name}.tmp")
-            temporary.writeText(o.toString())
-            if (!temporary.renameTo(file)) {
-                file.writeText(o.toString())
-                temporary.delete()
-            }
+    private fun write(o: JSONObject): Boolean = runCatching {
+        val temporary = File(file.parentFile, ".${file.name}.tmp")
+        temporary.writeText(o.toString())
+        if (!temporary.renameTo(file)) {
+            file.writeText(o.toString())
+            temporary.delete()
         }
-    }
+        true
+    }.getOrDefault(false)
 
     companion object {
         private fun root(context: Context) = File(context.noBackupFilesDir, "exact-widgets").apply { mkdirs() }

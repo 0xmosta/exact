@@ -781,8 +781,16 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         return Exact.drainNativeBounded(remaining)
     }
 
-    private fun tryOwner(waitMs: Long, work: () -> Boolean): Boolean = try { waitForOwner(waitMs, work) }
-        catch (_: java.util.concurrent.TimeoutException) { false } catch (_: IllegalStateException) { false }
+    private fun tryOwner(waitMs: Long, work: () -> Boolean): Boolean = try {
+        waitForOwner(waitMs, work)
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        false
+    } catch (_: java.util.concurrent.TimeoutException) {
+        false
+    } catch (_: IllegalStateException) {
+        false
+    }
 
     /** Run [f] on the exact thread and wait for it (Back, a surface's window): rare, and the answer is needed now. */
     fun <T> sync(publish: Boolean = true, f: () -> T): T {
@@ -971,7 +979,7 @@ internal object Exact {
     var owner: Owner? = null
     /** Whether an activity or [Headless] has set this process up for a host (its environment is written, its host
      * may run). */
-    var live = false
+    @Volatile var live = false
     /** Whether [Headless] set the process up and no activity has been made in it since: the first one's launching
      * intent is the launch's ([launch], [launchShare]). */
     var unshown = false
@@ -1299,6 +1307,7 @@ internal object Exact {
     internal fun drainNativeBounded(ms: Long): Boolean {
         val budget = ms.coerceIn(0L, Int.MAX_VALUE.toLong())
         if (Looper.myLooper() != Looper.getMainLooper()) return Native.storeDrain(budget.toInt())
+        if (budget == 0L) return false
         val task = synchronized(drainLock) {
             val existing = queuedDrain
             if (existing != null) {

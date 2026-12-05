@@ -288,13 +288,14 @@ macro_rules! canvas_jni_extensions {
         }
 
         /// Arm pre-mutation widget invalidation before opening an `app:/` file
-        /// descriptor for writing from Kotlin extensions.
+        /// descriptor for writing from Kotlin extensions. Returns `1` when armed,
+        /// `0` when this APK has no widgets configured, or `-1` on refusal.
         #[no_mangle]
         pub unsafe extern "system" fn Java_dev_exact_canvas_Native_beginWidgetStorageWrite(
             _env: *mut JNIEnv,
             _class: jclass,
-        ) -> jboolean {
-            flag($crate::snapshot::widget_storage_write_begin())
+        ) -> jint {
+            $crate::snapshot::widget_storage_write_begin()
         }
 
         /// Release an armed descriptor-write widget guard asynchronously on

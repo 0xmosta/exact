@@ -448,13 +448,14 @@ object Native {
         }
         WidgetStateWatch.start(context)
     }
-    /** Arm pre-mutation widget invalidation before opening an `app:/` file descriptor for writing; false refuses. */
-    @JvmStatic external fun beginWidgetStorageWrite(): Boolean
+    /** Arm pre-mutation widget invalidation before opening an `app:/` file descriptor for writing:
+     * returns `1` when armed, `0` when this APK has no widgets configured, or `-1` when arming failed. */
+    @JvmStatic external fun beginWidgetStorageWrite(): Int
     /** Release an armed descriptor-write widget guard asynchronously via `store_writer`. */
     @JvmStatic external fun endWidgetStorageWrite()
 
     private fun tryBeginWidgetStorageWrite(): Int = try {
-        if (beginWidgetStorageWrite()) 1 else -1
+        beginWidgetStorageWrite()
     } catch (_: UnsatisfiedLinkError) {
         0 // Native library absent (JVM unit tests).
     }
@@ -472,6 +473,25 @@ object Native {
         }
         override fun detachFd(): Int {
             throw UnsupportedOperationException("cannot detach guarded app:/ write descriptor")
+        }
+        override fun dup(): android.os.ParcelFileDescriptor {
+            val guardState = tryBeginWidgetStorageWrite()
+            if (guardState < 0) throw java.io.IOException("cannot arm widget guard for duplicated descriptor")
+            var handedOff = false
+            try {
+                val raw = super.dup()
+                if (guardState == 0) return raw
+                val guarded = try {
+                    GuardedPfd(raw)
+                } catch (t: Throwable) {
+                    runCatching { raw.close() }
+                    throw t
+                }
+                handedOff = true
+                return guarded
+            } finally {
+                if (guardState > 0 && !handedOff) runCatching { endWidgetStorageWrite() }
+            }
         }
         @Suppress("DEPRECATION")
         protected override fun finalize() {

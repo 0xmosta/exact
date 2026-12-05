@@ -159,10 +159,10 @@ internal object WidgetStateWatch {
     private var firstDirtyAt = 0L
     private var lastImmediateAt = 0L
     private var lastSettledAt = 0L
+    private val reconcilingDrain = java.util.concurrent.atomic.AtomicBoolean(false)
     private val settledBroadcast = Runnable {
         val ctx = synchronized(lock) {
             firstDirtyAt = 0L
-            lastImmediateAt = android.os.SystemClock.elapsedRealtime()
             appContext
         } ?: return@Runnable
         sendWidgetBroadcasts(ctx)
@@ -193,9 +193,11 @@ internal object WidgetStateWatch {
     fun broadcastNow(context: Context) {
         if (android.os.Build.VERSION.SDK_INT < 31) return
         val app = context.applicationContext
+        val now = android.os.SystemClock.elapsedRealtime()
         synchronized(lock) {
             firstDirtyAt = 0L
-            lastImmediateAt = android.os.SystemClock.elapsedRealtime()
+            lastImmediateAt = now
+            lastSettledAt = now
             watchHandler?.removeCallbacks(settledBroadcast)
         }
         sendWidgetBroadcasts(app)
@@ -205,10 +207,24 @@ internal object WidgetStateWatch {
     private fun dispatchBroadcastNow(app: Context) {
         synchronized(lock) {
             firstDirtyAt = 0L
-            lastImmediateAt = android.os.SystemClock.elapsedRealtime()
             val handler = ensureWatchHandlerLocked()
             handler.removeCallbacks(settledBroadcast)
             handler.post { sendWidgetBroadcasts(app) }
+        }
+    }
+
+    /** If a prior stop-time drain gave up leaving `store-drain-pending` on disk while a background descriptor or
+     * write was open, reconcile that marker once a subsequent write settles cleanly without needing another Activity stop. */
+    private fun triggerDrainReconcileIfNeeded(app: Context, dir: java.io.File) {
+        if (!java.io.File(dir, "store-drain-pending").exists()) return
+        if (!reconcilingDrain.compareAndSet(false, true)) return
+        val handler = synchronized(lock) { ensureWatchHandlerLocked() }
+        handler.post {
+            try {
+                ExactActivity.reconcileDrainPending(app)
+            } finally {
+                reconcilingDrain.set(false)
+            }
         }
     }
 
@@ -277,6 +293,9 @@ internal object WidgetStateWatch {
                         scheduleSettled(SETTLE_DEBOUNCE_MS)
                     }
                 } else if ((isPending && isDelete) || (name == "app-revision" && isWrite)) {
+                    if (name == "store-write-pending" || name == "app-revision") {
+                        triggerDrainReconcileIfNeeded(app, dir)
+                    }
                     if (background) {
                         val now = android.os.SystemClock.elapsedRealtime()
                         val fireNow = synchronized(lock) {

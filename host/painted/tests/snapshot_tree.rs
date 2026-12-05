@@ -328,12 +328,15 @@ component Card
     let line = &envelope["sizes"][0]["root"]["children"][0]["lines"][0];
     assert_eq!(line["text"], "لا", "{line}");
     let runs = line["runs"].as_array().unwrap();
-    let ligature = runs
-        .iter()
-        .find(|r| r["start"].as_u64() == Some(0) && r["end"].as_u64() == Some(2))
-        .unwrap_or_else(|| panic!("expected a single joined lam-alef ligature run 0..2: {line}"));
     assert_eq!(
-        ligature.get("spoken").and_then(Value::as_str),
+        runs.len(),
+        1,
+        "expected a single joined lam-alef ligature run 0..2: {line}"
+    );
+    assert_eq!(runs[0]["start"], 0, "{line}");
+    assert_eq!(runs[0]["end"], 2, "{line}");
+    assert_eq!(
+        runs[0].get("spoken").and_then(Value::as_str),
         Some("ل"),
         "joined lam-alef ligature run must emit spoken=\"ل\" omitting aria-hidden alef: {line}"
     );

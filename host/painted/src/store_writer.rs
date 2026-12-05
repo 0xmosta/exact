@@ -306,8 +306,12 @@ pub fn drain_clean(timeout: Duration) -> bool {
         }
         match crate::snapshot::finish_widget_store_writes_state() {
             crate::snapshot::WidgetFinish::Clean => {}
-            crate::snapshot::WidgetFinish::Failed | crate::snapshot::WidgetFinish::RetryHeld => {
-                return false
+            crate::snapshot::WidgetFinish::Failed => return false,
+            crate::snapshot::WidgetFinish::RetryHeld => {
+                if all_pending_retried(&retried_gens) || Instant::now() >= deadline {
+                    return false;
+                }
+                continue;
             }
             crate::snapshot::WidgetFinish::InFlight => {
                 if Instant::now() >= deadline {

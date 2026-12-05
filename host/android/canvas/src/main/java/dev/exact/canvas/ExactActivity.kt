@@ -1267,10 +1267,48 @@ open class ExactActivity : Activity() {
         intent.getStringExtra("kinds")?.let { android.system.Os.setenv("BENCH_KINDS", it, true) }
     }
 
-    private companion object {
+    internal companion object {
         val widgetStateLock = Any()
         var activeWidgetDrainToken: String? = null
         var hatchesLooked = false
         var hatchReader: HatchReader? = null
+
+        /** Reconcile a leftover `store-drain-pending` marker once a background descriptor or store write settles
+         * cleanly after `onStop`'s bounded retry loop exited, without requiring another Activity stop. */
+        internal fun reconcileDrainPending(app: Context) {
+            if (Build.VERSION.SDK_INT < 31) return
+            val dir = java.io.File(app.noBackupFilesDir, "exact-widgets")
+            val pendingFile = java.io.File(dir, "store-drain-pending")
+            val rev = java.io.File(dir, "app-revision")
+            val snapshot = synchronized(widgetStateLock) {
+                if (!pendingFile.exists()) return
+                val onDisk = runCatching { pendingFile.readText().trim() }.getOrNull() ?: return
+                activeWidgetDrainToken to onDisk
+            }
+            if (!runCatching { Exact.drainStore(2_000L) }.getOrDefault(false)) return
+            var cleared = false
+            synchronized(widgetStateLock) {
+                if (!pendingFile.exists()) return
+                val currentOnDisk = runCatching { pendingFile.readText().trim() }.getOrNull() ?: return
+                if (activeWidgetDrainToken == snapshot.first && currentOnDisk == snapshot.second) {
+                    val wroteRev = runCatching {
+                        dir.mkdirs()
+                        val token = java.util.UUID.randomUUID().toString()
+                        val tmp = java.io.File(dir, ".app-revision.$token.tmp")
+                        tmp.writeText(token)
+                        if (!tmp.renameTo(rev)) {
+                            rev.writeText(token)
+                            tmp.delete()
+                        }
+                        true
+                    }.getOrDefault(false)
+                    if (wroteRev && pendingFile.delete()) {
+                        activeWidgetDrainToken = null
+                        cleared = true
+                    }
+                }
+            }
+            if (cleared) WidgetStateWatch.broadcastNow(app)
+        }
     }
 }

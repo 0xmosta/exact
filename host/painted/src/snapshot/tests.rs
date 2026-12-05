@@ -320,3 +320,59 @@ fn noto_arabic_cross_run_ligature_marks_joined_glyph_private() {
         "joined lam-alef ligature spanning a private run must emit as private: {line}"
     );
 }
+
+#[test]
+fn noto_arabic_cross_run_ligature_excludes_aria_hidden_from_spoken() {
+    let widget = contract::Widget {
+        requires_secrets: false,
+        kind: "lighid".into(),
+        title: None,
+        description: None,
+        families: vec!["systemMedium".into()],
+        watch_families: vec![],
+        component: "Card".into(),
+        props: "Props".into(),
+        refresh: "refresh".into(),
+        preview: serde_json::json!({"hiddenChar": "ا"}),
+        configuration: None,
+    };
+    let src = "shape Props\n  hiddenChar: string\ncomponent Card\n  props\n    hiddenChar: string\n  view\n    column data-privacy=\"public\"\n      text data-privacy=\"public\"\n        text \"ل\"\n        text hiddenChar aria-hidden=true\n";
+    let encoded = contract::snapshot::compile(src, &widget).unwrap().encode();
+    let plan = Plan::decode_snapshot(&encoded, "lighid").unwrap();
+    let carried = exact_runner::entry::slots(&plan, None, None).unwrap();
+    let text = TextEngine::shared_from_bytes(
+        &[include_bytes!("../../tests/fonts/NotoSansArabic.ttf").as_slice()],
+        "Noto Sans Arabic",
+    );
+    let kernel = Kernel::new(Box::new(Measurer(text.clone())));
+    let mut runner = Runner::boot_carrying(
+        plan,
+        (),
+        kernel,
+        &carried,
+        exact_runner::Viewport::sized(200.0, 200.0),
+        "/",
+    )
+    .unwrap();
+    for root in runner.roots() {
+        runner
+            .kernel_mut()
+            .compute_layout(root, Offer::definite(200.0, 200.0))
+            .unwrap();
+    }
+    let root = tree::walk(runner.kernel(), runner.plan(), &runner.roots(), &text);
+    let line = &root["children"][0]["lines"][0];
+    assert_eq!(line["text"], "لا", "{line}");
+    let runs = line["runs"].as_array().unwrap();
+    assert_eq!(
+        runs.len(),
+        1,
+        "NotoSansArabic must join lam+alef into one ligature glyph: {line}"
+    );
+    assert_eq!(runs[0]["start"], 0, "{line}");
+    assert_eq!(runs[0]["end"], 2, "{line}");
+    assert_eq!(
+        runs[0]["spoken"], "ل",
+        "joined lam-alef ligature spanning aria-hidden alef must emit spoken=\"ل\": {line}"
+    );
+}

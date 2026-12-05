@@ -469,10 +469,19 @@ pub fn set_widget_state_dir(dir: &str) {
 
 /// Public macro support for `canvas_jni_extensions!`: arm pre-mutation widget
 /// invalidation before opening a writable `app:/` descriptor in Kotlin.
+/// Returns `1` when armed, `0` when widget state is unconfigured (widgetless APK),
+/// or `-1` when arming failed and the write must be refused.
 #[doc(hidden)]
-pub fn widget_storage_write_begin() -> bool {
+pub fn widget_storage_write_begin() -> i32 {
+    if widget_state_dir().is_none() {
+        return 0;
+    }
     ensure_storage_observer();
-    begin_widget_store_write()
+    if begin_widget_store_write() {
+        1
+    } else {
+        -1
+    }
 }
 
 /// Public macro support for `canvas_jni_extensions!`: release an armed
@@ -642,8 +651,6 @@ pub(crate) fn ensure_storage_observer() {
 /// could be established on disk; callers MUST refuse to mutate disk on `false`.
 pub(crate) fn begin_widget_store_write() -> bool {
     let Some(dir) = widget_state_dir() else {
-        let mut state = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        state.inflight = state.inflight.saturating_add(1);
         return true;
     };
     let token = unique_revision_token();
