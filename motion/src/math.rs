@@ -66,8 +66,7 @@ mod tests {
 
     #[test]
     fn cargo_lock_matches_the_pinned_libm() {
-        let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../Cargo.lock"))
-            .expect("read workspace Cargo.lock");
+        let lock = include_str!("../../Cargo.lock");
         let mut versions = Vec::new();
         let mut name = None;
         for line in lock.lines() {
