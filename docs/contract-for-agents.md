@@ -7113,6 +7113,11 @@ size, the screen's included, with `frame`, and size a sheet as a share of the
 screen with `navigationDetent="45%"`. Before the first layout both answer
 `unavailable` with zeros, as on the web until the page's geometry code loads after
 first paint; natively a mount task's `after(1, …)` runs after that layout.
+An inline `text` run's `frame` answers its line fragments' viewport bounding box
+on the web, Apple, Android, Linux and Windows (on Android, Linux and Windows,
+its accepted border-box line rectangles mapped through its paragraph's `frame`
+mapping, with `provisional` true while an unrepainted paragraph layout change is
+pending; the terminal answers `unavailable`).
 `measure` is also `unavailable` for a box with no single size (an inline run, or
 one under `display: none`); on the web while a `keyframes` animation of a font's
 weight, stretch or variation settings plays in the box or above it, with no
