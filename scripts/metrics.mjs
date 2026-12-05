@@ -200,12 +200,17 @@ if (process.argv.includes('--stress-url')) {
 // holds stay (fixes expo/exact#3485; tree.js `P`): the starter's two were raised by 24 and 22 B, RealWorld's by 120 and
 // 109 B and Caltrain's by 39 and 48 B. The video player's two measured smaller and do not move, and hello links none.
 // These six moved by that change's own difference.
+// In a page with no navigation root a link is a new visit, and a traversal returns to its entry's visit by id
+// (expo/exact#3491; router.js `visit_`, routes.js `popped`: 231 B before compression in the starter's and Caltrain's
+// entries and 235 B in RealWorld's): the starter's two were raised by 36 and 39 B, RealWorld's by 184 and 186 B and
+// Caltrain's by 154 and 154 B. Hello and the video player link no router and do not move, and none of the five loads
+// menu-rows.js, which closes such a page's popovers (expo/exact#3492). These six moved by that change's own difference.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 58385, eager: 72301 },
-  realworld: { target: 45 * 1024, entry: 78886, eager: 101741 },
+  starter: { target: 45 * 1024, entry: 58421, eager: 72340 },
+  realworld: { target: 45 * 1024, entry: 79070, eager: 101927 },
   'video-player': { target: 17 * 1024, entry: 35236, eager: 44073 },
-  caltrain: { target: 25 * 1024, entry: 73534, eager: 111271 },
+  caltrain: { target: 25 * 1024, entry: 73688, eager: 111425 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
