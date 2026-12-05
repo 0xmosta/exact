@@ -22,6 +22,7 @@ open class Provider : AppWidgetProvider() {
         val kind = kind(context) ?: return
         when (intent.action) {
             ACTION_TICK -> Widgets.request(context, kind, false, null, goAsync())
+            ACTION_APP_REFRESH -> Widgets.request(context, kind, true, null, goAsync(), fromApp = true)
             Intent.ACTION_LOCALE_CHANGED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED ->
                 Widgets.request(context, kind, true, null, goAsync())
             else -> super.onReceive(context, intent)
@@ -48,6 +49,10 @@ open class Provider : AppWidgetProvider() {
     companion object {
         /** The provider's own alarm (D5): render, and refresh when due. */
         const val ACTION_TICK = "dev.exact.widgets.TICK"
+
+        /** The app's request as it leaves the foreground (D5): its store may have changed, a sign-out among the
+         * changes, so the kept timeline is dropped before every placement refreshes. */
+        const val ACTION_APP_REFRESH = "dev.exact.widgets.APP_REFRESH"
 
         internal fun kindOf(context: Context, provider: String): String? = runCatching {
             context.packageManager.getReceiverInfo(ComponentName(context, provider), PackageManager.GET_META_DATA)

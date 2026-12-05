@@ -999,16 +999,15 @@ open class ExactActivity : Activity() {
     }
 
     /** Ask the app's own home-screen widgets to refresh, now that what it wrote is on disk (LLP 1126.003 D5): an
-     * explicit update to each provider of this package, by name, so the reader links nothing of the widgets module. An
-     * app without widgets has no providers. */
+     * explicit request to each placed provider of this package, by name, so the reader links nothing of the widgets
+     * module. Its action (the widgets' `Provider.ACTION_APP_REFRESH`) drops the kept timeline first, so a sign-out
+     * whose refresh then fails shows no account. An app without widgets has no providers. */
     private fun updateWidgets() {
         if (Build.VERSION.SDK_INT < 31) return
         val manager = getSystemService(android.appwidget.AppWidgetManager::class.java) ?: return
         for (info in manager.getInstalledProvidersForPackage(packageName, null)) {
-            val ids = manager.getAppWidgetIds(info.provider)
-            if (ids.isEmpty()) continue
-            sendBroadcast(android.content.Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE).setComponent(info.provider)
-                .putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_IDS, ids))
+            if (manager.getAppWidgetIds(info.provider).isEmpty()) continue
+            sendBroadcast(android.content.Intent("dev.exact.widgets.APP_REFRESH").setComponent(info.provider))
         }
     }
 

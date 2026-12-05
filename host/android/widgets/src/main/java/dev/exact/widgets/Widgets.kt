@@ -49,8 +49,10 @@ internal object Widgets {
     private val main = Handler(Looper.getMainLooper())
     private var warm = false
 
-    /** Refresh [kind] (when [refresh]) and render [ids] of it (every placement when null), then finish [pending]. */
-    fun request(context: Context, kind: String, refresh: Boolean, ids: IntArray?, pending: BroadcastReceiver.PendingResult?) {
+    /** Refresh [kind] (when [refresh]) and render [ids] of it (every placement when null), then finish [pending]. On the
+     * app's own request ([fromApp]), the kept timeline goes first, even past the deadline: it may hold an account the
+     * store no longer has, and a failed refresh would otherwise render it (D5). */
+    fun request(context: Context, kind: String, refresh: Boolean, ids: IntArray?, pending: BroadcastReceiver.PendingResult?, fromApp: Boolean = false) {
         val app = context.applicationContext
         val done = AtomicBoolean(false)
         val finish = Runnable { if (done.compareAndSet(false, true)) pending?.finish() }
@@ -58,6 +60,7 @@ internal object Widgets {
         val received = SystemClock.elapsedRealtime()
         worker.post {
             try {
+                if (fromApp) Store(app, kind).drop()
                 if (SystemClock.elapsedRealtime() - received < DEADLINE) run(app, kind, refresh, ids)
             } catch (e: Throwable) {
                 Log.e(TAG, "widget $kind", e)
@@ -75,7 +78,7 @@ internal object Widgets {
         if (refresh || timeline == null || store.due() <= now) {
             val budget = if (warm) WARM else COLD
             warm = true
-            val answer = Native.timeline(dir(context), kind.toByteArray(), now, budget).decodeToString()
+            val answer = answer(context, kind, now, budget)
             timeline = try {
                 Timeline.admit(answer).also { store.keep(it, it.refreshDue(now)) }
             } catch (e: IllegalArgumentException) {
@@ -91,6 +94,11 @@ internal object Widgets {
         var instant = Double.POSITIVE_INFINITY
         for (id in placed) render(context, manager, kind, id, timeline, now)?.let { instant = minOf(instant, it) }
         alarm(context, kind, minOf(due, approach(instant, now)))
+    }
+
+    /** The refresh's answer, JSON: its timeline or `{"error": …}`. */
+    internal var answer: (Context, String, Double, Long) -> String = { context, kind, now, budget ->
+        Native.timeline(dir(context), kind.toByteArray(), now, budget).decodeToString()
     }
 
     /** When to wake for a render due at [instant]. Android lets an inexact alarm run up to three quarters of its lead
@@ -212,6 +220,9 @@ internal class Store(private val context: Context, private val kind: String) {
     fun keep(timeline: Timeline, due: Double) = write(JSONObject().put("cohort", cohort(context)).put("timeline", org.json.JSONArray(timeline.json())).put("due", due))
 
     fun retry(due: Double) = write((read() ?: JSONObject().put("cohort", cohort(context))).put("due", due))
+
+    /** Forget the kept timeline; the next run refreshes. */
+    fun drop() { file.delete() }
 
     private fun write(o: JSONObject) {
         val temporary = File(file.parentFile, ".${file.name}.tmp")

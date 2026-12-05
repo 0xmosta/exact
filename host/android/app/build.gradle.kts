@@ -237,7 +237,7 @@ android {
         val dir = layout.buildDirectory.dir("widgets").get().asFile
         dir.deleteRecursively()
         val res = dir.resolve("res")
-        listOf("xml", "layout", "values", "raw").forEach { res.resolve(it).mkdirs() }
+        listOf("xml", "xml-v36", "layout", "values", "raw").forEach { res.resolve(it).mkdirs() }
         val kotlin = dir.resolve("java/dev/exact/app").apply { mkdirs() }
         val attr = { v: String -> v.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;") }
         val text = { v: String -> attr(v).replace("\\", "\\\\").replace("'", "\\'").replace(Regex("^([@?])"), "\\\\$1") }
@@ -262,14 +262,18 @@ android {
             val configured = row["configuration"] != null
             strings.append("    <string name=\"exact_widget_${i}_title\">${text(title)}</string>\n")
             strings.append("    <string name=\"exact_widget_${i}_description\">${text(description)}</string>\n")
-            res.resolve("xml/exact_widget_$i.xml").writeText("<appwidget-provider xmlns:android=\"http://schemas.android.com/apk/res/android\"\n" +
+            // From API 36, `not_keyguard` keeps a lock-screen surface from offering the widget (D1): its timeline can hold
+            // account content. Earlier releases read the plain directory.
+            val provider = { category: String -> "<appwidget-provider xmlns:android=\"http://schemas.android.com/apk/res/android\"\n" +
                 "    android:minWidth=\"${dp(w)}\" android:minHeight=\"${dp(h)}\" android:targetCellWidth=\"$w\" android:targetCellHeight=\"$h\"\n" +
                 "    android:minResizeWidth=\"${dp(w)}\" android:minResizeHeight=\"${dp(h)}\" android:resizeMode=\"horizontal|vertical\"\n" +
-                "    android:updatePeriodMillis=\"1800000\" android:widgetCategory=\"home_screen\"\n" +
+                "    android:updatePeriodMillis=\"1800000\" android:widgetCategory=\"$category\"\n" +
                 "    android:description=\"@string/exact_widget_${i}_description\"\n" +
                 "    android:initialLayout=\"@layout/exact_widget_${i}_initial\" android:previewLayout=\"@layout/exact_widget_${i}_initial\"" +
                 (if (configured) "\n    android:configure=\"dev.exact.widgets.Configure\" android:widgetFeatures=\"reconfigurable|configuration_optional\"" else "") +
-                " />\n")
+                " />\n" }
+            res.resolve("xml/exact_widget_$i.xml").writeText(provider("home_screen"))
+            res.resolve("xml-v36/exact_widget_$i.xml").writeText(provider("home_screen|not_keyguard"))
             // Until the first render: the widget's background in the system's colours, with the row's title (D9).
             res.resolve("layout/exact_widget_${i}_initial.xml").writeText("<FrameLayout xmlns:android=\"http://schemas.android.com/apk/res/android\"\n" +
                 "    android:id=\"@android:id/background\" android:layout_width=\"match_parent\" android:layout_height=\"match_parent\"\n" +

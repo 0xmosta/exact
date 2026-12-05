@@ -2,6 +2,8 @@ package dev.exact.widgets
 
 import android.content.Context
 import java.io.File
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -43,6 +45,30 @@ class WidgetsTest {
         }
         assertEquals(instant, Widgets.approach(instant, instant - 30_000.0), 0.0)
         assertEquals(Double.POSITIVE_INFINITY, Widgets.approach(Double.POSITIVE_INFINITY, 0.0), 0.0)
+    }
+
+    @Test
+    fun the_apps_request_drops_the_kept_timeline_before_a_refresh_that_fails() {
+        // Account A's timeline is kept; then the app signs out, offline, and asks its widgets to refresh.
+        val shown = """[{"date":0.0,"props":{"name":"account A"}}]"""
+        val asked = Widgets.answer
+        try {
+            for (fromApp in listOf(true, false)) {
+                // A kind each: the first request's worker still writes its retry while the second keeps.
+                val kind = "account-$fromApp"
+                Store(context, kind).keep(Timeline.admit(shown), Double.MAX_VALUE)
+                val kept = ArrayBlockingQueue<String>(1)
+                Widgets.answer = { c, k, _, _ ->
+                    kept.put(Store(c, k).timeline()?.current(0.0)?.props ?: "none")
+                    """{"error":"offline"}"""
+                }
+                Widgets.request(context, kind, true, null, null, fromApp)
+                // What a failed refresh falls back to: nothing after the app's request, the last good copy otherwise.
+                assertEquals("fromApp=$fromApp", if (fromApp) "none" else """{"name":"account A"}""", kept.poll(10, TimeUnit.SECONDS))
+            }
+        } finally {
+            Widgets.answer = asked
+        }
     }
 
     @Test

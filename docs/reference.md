@@ -1018,7 +1018,11 @@ counterpart. What the launcher's views cannot draw yet (a gradient, a rounded or
 styled border, `clip-path`, an `image`, letter spacing) fails
 the widget's render, which then shows its last good entry. A tap follows the
 entry's `link` (one at the root takes the whole widget), else opens the app, and
-the app asks its widgets to refresh whenever it leaves the foreground.
+the app asks its widgets to refresh whenever it leaves the foreground. That
+request drops the kept timeline first, so if its refresh fails (offline, say)
+the widget shows the `preview` until a refresh succeeds, never what an account
+signed out of left behind. From Android 16 the widget is not offered on the lock
+screen.
 
 On iOS and macOS, an optional `configuration` lets the person choose in Edit Widget
 (LLP 1126; LLP 1133.023). The
