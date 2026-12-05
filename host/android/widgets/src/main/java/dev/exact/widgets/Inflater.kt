@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Matrix
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Region
 import android.graphics.drawable.Icon
 import android.text.SpannableString
@@ -13,6 +14,7 @@ import android.text.style.AbsoluteSizeSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.TextAppearanceSpan
 import android.text.style.UnderlineSpan
+import android.util.SizeF
 import android.util.TypedValue.COMPLEX_UNIT_DIP
 import android.view.Gravity
 import android.view.View
@@ -59,13 +61,19 @@ internal class Inflater(
     private var redactedAny = false
 
     /** The widget: [root] laid out at the launcher's size less [inset] a side, the system's content margin. */
-    fun widget(root: Node, inset: Float): RemoteViews {
+    fun widget(root: Node, inset: Float, fullSize: SizeF? = null): RemoteViews {
         val views = RemoteViews(pkg, R.layout.exact_widget_root)
         val rootPublic = root.privacy == "public"
         val rootRedact = keyguard && !rootPublic
-        val rootComposites = shouldCompositeSubtree(root, depth = 1, isRoot = true, rootInset = inset)
+        val fullW = maxOf(root.width + 2f * inset, fullSize?.width ?: 0f)
+        val fullH = maxOf(root.height + 2f * inset, fullSize?.height ?: 0f)
+        val rootFullBleedRect = if (inset > 0f || fullW > root.width || fullH > root.height) {
+            RectF(-inset, -inset, fullW - inset, fullH - inset)
+        } else null
+        val rootComposites = shouldCompositeSubtree(root, depth = 1, isRoot = true, rootFullBleed = rootFullBleedRect)
         val rootFullBleedComposite = rootComposites && root.clipPath == null &&
-            !(root.clip && !root.hasUniformRoundCorners()) && root.opacity < 1f && overlaps(root, isRoot = true, rootInset = inset)
+            !(root.clip && !root.hasUniformRoundCorners()) && root.opacity < 1f &&
+            overlaps(root, isRoot = true, rootFullBleed = rootFullBleedRect)
 
         if (rootComposites) {
             // Root background paints inside the single composited bitmap so clip-path, elliptical clip, or group opacity is atomic.
@@ -80,8 +88,6 @@ internal class Inflater(
         } else {
             // The entry's root background (solid or gradient) fills the widget edge-to-edge under its system clip.
             val rootGradient = if (root.gradients.isNotEmpty()) {
-                val fullW = root.width + 2f * inset
-                val fullH = root.height + 2f * inset
                 painter.renderBackground(
                     fullW, fullH, root.background, root.gradients,
                     List(4) { Radius(0f, 0f) }, null, root.opacity, offsetX = inset, offsetY = inset,
@@ -112,7 +118,7 @@ internal class Inflater(
                 compositeSubtree(
                     views, R.id.exact_widget_content, root, inset, inset,
                     alpha = root.opacity, hidden = root.hidden, isPublic = rootPublic,
-                    fullBleedInset = if (rootFullBleedComposite) inset else 0f,
+                    fullBleedRect = if (rootFullBleedComposite) rootFullBleedRect else null,
                     depth = 1,
                 )
             }
@@ -189,8 +195,8 @@ internal class Inflater(
     }
 
     /** Whether [node] must render offscreen into one composited layer rather than separate child views. */
-    private fun shouldCompositeSubtree(node: Node, depth: Int, isRoot: Boolean, rootInset: Float = 0f): Boolean {
-        if (node.opacity < 1f && overlaps(node, isRoot, rootInset)) return true
+    private fun shouldCompositeSubtree(node: Node, depth: Int, isRoot: Boolean, rootFullBleed: RectF? = null): Boolean {
+        if (node.opacity < 1f && overlaps(node, isRoot, rootFullBleed)) return true
         val hasContent = node.children.isNotEmpty() || node.lines.isNotEmpty() || node.progress != null || node.image != null
         if (node.clipPath != null && (hasContent || isRoot)) return true
         if (node.clip && !node.hasUniformRoundCorners() && hasContent) return true
@@ -232,7 +238,7 @@ internal class Inflater(
         alpha: Float,
         hidden: Boolean,
         isPublic: Boolean,
-        fullBleedInset: Float = 0f,
+        fullBleedRect: RectF? = null,
         depth: Int = 1,
     ) {
         val overlays = ArrayList<NativeOverlay>()
@@ -243,7 +249,7 @@ internal class Inflater(
             node, x, y, alpha, hidden, isPublic,
             clipRect = null, clipPaths = emptyList(), isRoot = true,
             out = overlays, skipNodes = skipNodes, painted = painted, nextOrder = { order++ },
-            fullBleedInset = fullBleedInset,
+            fullBleedRect = fullBleedRect,
         )
         // Drop any lifted overlay occluded by a later-painted sibling/node. For translucent groups with
         // overlapping painted backgrounds, keep chronometers in the saveLayerAlpha bitmap, and either apply
@@ -289,7 +295,7 @@ internal class Inflater(
         val rendered = painter.renderSubtree(
             node, parentAlpha, nowMs,
             keyguard = keyguard, inheritedPublic = isPublic,
-            skipOverlayNodes = skipNodes, fullBleedInset = fullBleedInset,
+            skipOverlayNodes = skipNodes, fullBleedRect = fullBleedRect,
             skipRootAlpha = useGroupAlpha,
         ) ?: return
         if (rendered.redactedAny) redactedAny = true
@@ -413,7 +419,7 @@ internal class Inflater(
         painted: MutableList<PaintedArea>,
         nextOrder: () -> Int,
         inHeading: Boolean = false,
-        fullBleedInset: Float = 0f,
+        fullBleedRect: RectF? = null,
     ) {
         if (node.clipPath?.empty == true) return
         val x = if (isRoot) ox else ox + node.x
@@ -435,7 +441,7 @@ internal class Inflater(
         val contentPaths = appendRoundedClip(nextPaths, node, redact, x, y)
         val myOrder = nextOrder()
         if (alpha > 0f && node.width > 0f && node.height > 0f) {
-            val isFullBleedRoot = isRoot && fullBleedInset > 0f
+            val isFullBleedRoot = isRoot && fullBleedRect != null
             val paintsDefaultRootBg = isFullBleedRoot && node.background == null && node.gradients.isEmpty()
             val paintsBg = paintsDefaultRootBg || if (redact) {
                 node.background != null || node.gradients.isNotEmpty()
@@ -456,7 +462,8 @@ internal class Inflater(
             if (paintsFill) {
                 val isFullBleedFill = isFullBleedRoot && paintsBg
                 val rawRect = if (isFullBleedFill) {
-                    floatArrayOf(x - fullBleedInset, y - fullBleedInset, x + node.width + fullBleedInset, y + node.height + fullBleedInset)
+                    val fb = fullBleedRect!!
+                    floatArrayOf(x + fb.left, y + fb.top, x + fb.right, y + fb.bottom)
                 } else {
                     floatArrayOf(x, y, x + node.width, y + node.height)
                 }
@@ -1151,7 +1158,7 @@ internal class Inflater(
     }
 
     /** Whether any two of the boxes [node] paints overlap: its own background and each descendant's paint or text. */
-    private fun overlaps(node: Node, isRoot: Boolean = false, rootInset: Float = 0f): Boolean {
+    private fun overlaps(node: Node, isRoot: Boolean = false, rootFullBleed: RectF? = null): Boolean {
         val boxes = mutableListOf<FloatArray>()
         fun collect(n: Node, ox: Float, oy: Float, rootNode: Boolean): Boolean {
             val x = ox + n.x
@@ -1165,10 +1172,14 @@ internal class Inflater(
             if (n.image != null) layers++
             if (layers >= 2) return true
             if (layers == 1) {
-                val expand = if (rootNode && rootInset > 0f && n.clipPath == null &&
+                val fb = if (rootNode && rootFullBleed != null && n.clipPath == null &&
                     !(n.clip && !n.hasUniformRoundCorners())
-                ) rootInset else 0f
-                boxes.add(floatArrayOf(x - expand, y - expand, x + n.width + expand, y + n.height + expand))
+                ) rootFullBleed else null
+                if (fb != null) {
+                    boxes.add(floatArrayOf(x + fb.left, y + fb.top, x + fb.right, y + fb.bottom))
+                } else {
+                    boxes.add(floatArrayOf(x, y, x + n.width, y + n.height))
+                }
             }
             for (c in n.children) if (collect(c, x, y, false)) return true
             return false

@@ -510,13 +510,28 @@ internal object WidgetAssets {
         val byLine = Array(lines.size) { mutableListOf<Pair<Node, String>>() }
         val betweenLines = Array(lines.size + 1) { mutableListOf<Pair<Node, String>>() }
         val allLinesHaveRuns = lines.all { l -> l.runs.any { it.runIndex != null } }
+        val lineMinRun = if (allLinesHaveRuns) IntArray(lines.size) { i -> lines[i].runs.minOf { it.runIndex!! } } else null
+        val lineMaxRun = if (allLinesHaveRuns) IntArray(lines.size) { i -> lines[i].runs.maxOf { it.runIndex!! } } else null
         for (pair in inlineImages) {
             val img = pair.first
+            val targetRun = img.inlineRun
+            val bracketedIdx = if (targetRun != null && lineMinRun != null && lineMaxRun != null) {
+                lines.indices.firstOrNull { i -> targetRun > lineMinRun[i] && targetRun < lineMaxRun[i] } ?: -1
+            } else -1
+            if (bracketedIdx >= 0) {
+                byLine[bracketedIdx].add(pair)
+                consumed?.add(img)
+                continue
+            }
             val top = img.y
             val bottom = img.y + img.height
             var bestIdx = -1
             var bestOverlap = minOf(0.5f, img.height * 0.5f)
             for (i in lines.indices) {
+                if (targetRun != null && lineMinRun != null && lineMaxRun != null) {
+                    if (i > 0 && targetRun < lineMaxRun[i - 1]) continue
+                    if (i < lines.lastIndex && targetRun > lineMinRun[i + 1]) continue
+                }
                 val l = lines[i]
                 val overlap = minOf(bottom, l.top + l.height) - maxOf(top, l.top)
                 if (overlap > bestOverlap) {
@@ -527,8 +542,7 @@ internal object WidgetAssets {
             if (bestIdx >= 0) {
                 byLine[bestIdx].add(pair)
             } else {
-                val slot = if (img.inlineRun != null && allLinesHaveRuns) {
-                    val targetRun = img.inlineRun
+                val slot = if (targetRun != null && lineMinRun != null) {
                     lines.indexOfFirst { l -> l.runs.any { it.runIndex != null && it.runIndex > targetRun } }
                         .let { if (it >= 0) it else lines.size }
                 } else {

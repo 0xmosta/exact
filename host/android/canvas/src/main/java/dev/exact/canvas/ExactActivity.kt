@@ -1299,6 +1299,7 @@ open class ExactActivity : Activity() {
             if (snapshot == null && !orphanWriteRepair) return true
             if (!runCatching { Exact.drainStore(2_000L) }.getOrDefault(false)) return false
             var cleared = orphanWriteRepair
+            var snapshotFailed = false
             if (snapshot != null) {
                 synchronized(widgetStateLock) {
                     if (pendingFile.exists()) {
@@ -1318,13 +1319,15 @@ open class ExactActivity : Activity() {
                             if (wroteRev && pendingFile.delete()) {
                                 activeWidgetDrainToken = null
                                 cleared = true
+                            } else {
+                                snapshotFailed = true
                             }
                         }
                     }
                 }
             }
             if (cleared) WidgetStateWatch.broadcastNow(app)
-            return true
+            return !snapshotFailed
         }
     }
 }

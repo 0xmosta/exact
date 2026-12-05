@@ -1023,13 +1023,15 @@ class InflaterTest {
         val cornerBar = cornerAll.filterIsInstance<android.widget.ProgressBar>().single()
         assertEquals("corner indeterminate bar inside group wrapper keeps alpha=1.0", 1.0f, cornerBar.alpha, 0.01f)
 
-        // 8. Child confined to the 16dp full-bleed margin still overlaps the translucent root fill and triggers compositing.
+        // 8. Child confined to the 16dp full-bleed margin overlaps the translucent root fill across the full launcher
+        //    variant size (232dp wide even when root is 100dp wide) so the composited bitmap never cuts off the root fill.
         val marginChildRoot = Inflater(context, links, now, elapsed, bitmapScale = 1f).widget(
             Node.parse(JSONObject("""{"x":0,"y":0,"w":100,"h":100,"opacity":0.5,"background":{"l":-65536,"d":-65536},
                 "children":[
                     {"x":-12,"y":4,"w":8,"h":8,"background":{"l":-16776961,"d":-16776961}}
                 ]}""")),
             inset = 16f,
+            fullSize = android.util.SizeF(232f, 132f),
         ).apply(context, FrameLayout(context))
         val fillView = marginChildRoot.findViewById<android.widget.ImageView>(R.id.exact_widget_fill)
         assertEquals(
@@ -1042,8 +1044,8 @@ class InflaterTest {
             .filterIsInstance<android.widget.ImageView>().single()
         assertNull("composited bitmap view must not use a flat tint fill", compositedMarginImg.imageTintList)
         assertEquals(
-            "composited bitmap spans root plus both 16dp full-bleed margins",
-            (132f * context.resources.displayMetrics.density).toInt(),
+            "composited bitmap spans full 232dp launcher variant width without cutting off root background",
+            (232f * context.resources.displayMetrics.density).toInt(),
             compositedMarginImg.layoutParams.width,
         )
 
@@ -1065,5 +1067,21 @@ class InflaterTest {
         val wrappedDescs = all(wrappedImgOnly.findViewById(R.id.exact_widget_content))
             .mapNotNull { it.contentDescription?.toString() }
         assertEquals(listOf("Banner Top Chart Bottom Right arrow"), wrappedDescs)
+
+        // 10. Vertically offset (negative top margin) inline image bracketed by runs on the same line stays between them.
+        val negMarginInline = apply(root("""{"x":0,"y":0,"w":200,"h":50,"lines":[
+            {"text":"Gate B","x":0,"top":20,"height":24,"baseline":38,"width":100,"rtl":false,
+             "runs":[
+                 {"run":0,"start":0,"end":4,"x":0,"width":36,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,"color":{"l":-16777216,"d":-16777216}},
+                 {"run":2,"start":5,"end":6,"x":64,"width":14,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,"color":{"l":-16777216,"d":-16777216}}
+             ]}
+        ],"children":[
+            {"inlineRun":1,"x":38,"y":0,"w":24,"h":16,"label":"left","image":{"src":"symbol:star","contentBox":[0,0,24,16],
+             "symbol":{"paths":[[["M",0,0],["L",10,10],["Z"]]],"viewBox":[0,0,24,24],"filled":true,"evenOdd":false,"mirror":false,"weight":400,"rect":[0,0,24,16]}}}
+        ]}"""))
+        val negMarginDescs = all(negMarginInline.findViewById(R.id.exact_widget_content))
+            .filter { it.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+            .mapNotNull { it.contentDescription?.toString() }
+        assertEquals(listOf("Gate left B"), negMarginDescs)
     }
 }

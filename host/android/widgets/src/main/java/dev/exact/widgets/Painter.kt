@@ -1175,23 +1175,23 @@ internal class Painter(
         keyguard: Boolean = false,
         inheritedPublic: Boolean = true,
         skipOverlayNodes: Set<Node> = emptySet(),
-        fullBleedInset: Float = 0f,
+        fullBleedRect: RectF? = null,
         skipRootAlpha: Boolean = false,
     ): RenderedSubtree? {
-        val bounds = if (fullBleedInset > 0f) {
-            RectF(-fullBleedInset, -fullBleedInset, node.width + fullBleedInset, node.height + fullBleedInset).also { r ->
+        val bounds = if (fullBleedRect != null) {
+            RectF(fullBleedRect).also { r ->
                 if (!node.clip && node.clipPath == null) r.union(visualBounds(node))
             }
         } else {
             visualBounds(node)
         }
         if (bounds.width() <= 0f || bounds.height() <= 0f) return null
-        val schemeAware = (fullBleedInset > 0f && node.background == null) || isSubtreeSchemeAware(node, keyguard, inheritedPublic)
+        val schemeAware = (fullBleedRect != null && node.background == null) || isSubtreeSchemeAware(node, keyguard, inheritedPublic)
         var redactedAny = false
         val bitmaps = dual(bounds.width(), bounds.height(), schemeAware) { canvas, dark ->
             val outer = canvas.save()
             canvas.translate(-bounds.left, -bounds.top)
-            if (fullBleedInset > 0f) {
+            if (fullBleedRect != null) {
                 val rootPublic = node.privacy == "public"
                 val rootRedact = keyguard && !rootPublic
                 if (rootRedact && (node.background != null || node.gradients.isNotEmpty())) redactedAny = true
@@ -1202,11 +1202,11 @@ internal class Painter(
                 val bg = if (rootRedact) Color(3, 100, 0, 0) else (node.background ?: Color(3, 100, 0, 0))
                 val grads = if (rootRedact) emptyList() else node.gradients
                 canvas.save()
-                canvas.translate(-fullBleedInset, -fullBleedInset)
+                canvas.translate(fullBleedRect.left, fullBleedRect.top)
                 drawBackground(
-                    canvas, node.width + 2f * fullBleedInset, node.height + 2f * fullBleedInset,
+                    canvas, fullBleedRect.width(), fullBleedRect.height(),
                     bg, grads, List(4) { Radius(0f, 0f) }, null, 1f, dark,
-                    offsetX = fullBleedInset, offsetY = fullBleedInset,
+                    offsetX = -fullBleedRect.left, offsetY = -fullBleedRect.top,
                 )
                 canvas.restore()
                 if (drawSubtreeNode(

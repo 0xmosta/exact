@@ -725,6 +725,63 @@ class HeadlessLaunchTest {
             assertEquals("in-process retry must resend unbroadcast startup revision", 2, sendAttempts)
             assertEquals("rev-retry-broadcast", lastBroadcastRev.readText().trim())
             assertTrue(shadowApp.broadcastIntents.any { it.action == android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE })
+
+            // 7. Null AppWidgetManager during Native.setupWidgetState still installs watcher and retries once manager recovers.
+            WidgetStateWatch.resetForTests()
+            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            writePending.delete(); drainPending.delete()
+            appRev.writeText("rev-after-null-awm")
+            lastBroadcastRev.writeText("rev-before-null-awm")
+            var awmAvailable = false
+            val flakyAwmCtx = object : android.content.ContextWrapper(app) {
+                override fun getApplicationContext(): android.content.Context = this
+                override fun getSystemService(name: String): Any? =
+                    if (name == android.content.Context.APPWIDGET_SERVICE && !awmAvailable) null else super.getSystemService(name)
+            }
+            shadowApp.clearBroadcastIntents()
+            Native.setupWidgetState(flakyAwmCtx)
+            main.idle()
+            assertEquals("last-broadcast-revision stays unchanged while AppWidgetManager is null", "rev-before-null-awm", lastBroadcastRev.readText().trim())
+            awmAvailable = true
+            main.idleFor(java.time.Duration.ofSeconds(3))
+            assertEquals("watcher retry delivers unbroadcast revision once AppWidgetManager recovers", "rev-after-null-awm", lastBroadcastRev.readText().trim())
+            assertTrue(shadowApp.broadcastIntents.any { it.action == android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE })
+
+            // 8. Failed store-drain-pending revision write returns false so orphan repair retries cleanly once disk recovers.
+            WidgetStateWatch.resetForTests()
+            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            drainPending.writeText("drain-tok-1")
+            appRev.delete()
+            appRev.mkdirs() // Block writing replacement app-revision file.
+            try {
+                assertFalse("failed replacement revision write must report retryable false", ExactActivity.reconcileDrainPending(app, includeOrphanWriteRepair = true))
+                assertTrue("store-drain-pending stays on disk while write failed", drainPending.exists())
+            } finally {
+                appRev.deleteRecursively()
+            }
+            assertTrue("once unblocked, reconcileDrainPending succeeds and clears store-drain-pending", ExactActivity.reconcileDrainPending(app, includeOrphanWriteRepair = true))
+            assertFalse(drainPending.exists())
+
+            // 9. Fast-boot race where onOwnerReady fires mid-drain still clears orphanRepairNeeded once repair finishes.
+            WidgetStateWatch.resetForTests()
+            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            writePending.writeText("fast-boot-orphan")
+            Host.storeDrainResult = {
+                WidgetStateWatch.onOwnerReady(app)
+                writePending.delete()
+                appRev.writeText("rev-fast-boot-repaired")
+                true
+            }
+            WidgetStateWatch.start(app)
+            main.idle()
+            assertFalse(writePending.exists())
+            // Subsequent live write + onOwnerReady must not treat the new live write as an orphan.
+            writePending.writeText("live-write")
+            Host.widgetEvents.clear()
+            Host.storeDrainResult = { true }
+            WidgetStateWatch.onOwnerReady(app)
+            main.idle()
+            assertFalse("cleared orphanRepairNeeded must not re-drain later live store-write-pending", "storeDrain" in Host.widgetEvents)
         } finally {
             WidgetStateWatch.resetForTests()
             writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()

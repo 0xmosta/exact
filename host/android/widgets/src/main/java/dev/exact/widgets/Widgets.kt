@@ -433,7 +433,7 @@ internal object Widgets {
                     bitmapScale = scale, appId = appId, bitmapBudget = budget,
                     keyguard = keyguard, allowAppStorage = allowAppStorage,
                     confinedReader = confinedReader,
-                ).widget(roots[i], INSET)
+                ).widget(roots[i], INSET, sizes[i])
                 if (budget.overflowed) break
             }
             if (!budget.overflowed && variants.size == roots.size) {

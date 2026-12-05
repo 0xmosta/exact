@@ -107,9 +107,9 @@ internal object Setup {
     fun widgetStateDir(app: Context): String? {
         val ctx = app.applicationContext
         val hasWidgets = android.os.Build.VERSION.SDK_INT >= 31 && runCatching {
-            ctx.getSystemService(android.appwidget.AppWidgetManager::class.java)
-                ?.getInstalledProvidersForPackage(ctx.packageName, null)
-                ?.isNotEmpty() == true
+            val manager = ctx.getSystemService(android.appwidget.AppWidgetManager::class.java)
+                ?: return@runCatching true
+            manager.getInstalledProvidersForPackage(ctx.packageName, null).isNotEmpty()
         }.getOrDefault(true)
         if (!hasWidgets) return null
         val widgetDir = java.io.File(ctx.noBackupFilesDir, "exact-widgets")
@@ -193,6 +193,7 @@ internal object WidgetStateWatch {
     private val settledBroadcast = Runnable {
         val ctx = synchronized(lock) {
             firstDirtyAt = 0L
+            if (!broadcastRetryPending) broadcastRetryAttempts = 0
             appContext
         } ?: return@Runnable
         val dir = java.io.File(ctx.noBackupFilesDir, "exact-widgets")
@@ -385,7 +386,7 @@ internal object WidgetStateWatch {
                 try {
                     settled = ExactActivity.reconcileDrainPending(app, includeOrphanWriteRepair = repairOrphans)
                 } finally {
-                    val delayMs = synchronized(lock) {
+                    synchronized(lock) {
                         if (settled && repairOrphans && !reconcileOrphanWrites) {
                             orphanRepairNeeded = false
                         }
@@ -394,21 +395,22 @@ internal object WidgetStateWatch {
                             reconcileRetryAttempts++
                             reconcilePending = false
                             reconcileWaitingRetry = this
-                            2_000L shl (reconcileRetryAttempts - 1).coerceAtMost(3)
+                            val delayMs = 2_000L shl (reconcileRetryAttempts - 1).coerceAtMost(3)
+                            handler.postDelayed(this, delayMs)
                         } else if (reconcilePending && needsReconcile(dir, reconcileOrphanWrites)) {
                             reconcilePending = false
                             reconcileRetryAttempts = 0
-                            0L
+                            handler.post(this)
                         } else {
+                            if (settled && (repairOrphans || reconcileOrphanWrites)) {
+                                orphanRepairNeeded = false
+                            }
                             reconcilingDrain = false
                             reconcilePending = false
                             reconcileOrphanWrites = false
                             reconcileRetryAttempts = 0
-                            -1L
                         }
                     }
-                    if (delayMs == 0L) handler.post(this)
-                    else if (delayMs > 0L) handler.postDelayed(this, delayMs)
                 }
             }
         })
