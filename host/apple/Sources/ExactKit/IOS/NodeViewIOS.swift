@@ -1349,15 +1349,17 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         else if !sv.scrollsY { sv.alwaysBounceHorizontal = true }
     }
 
-    // Giving the route's bottom cover to its scroller can extend the frame under
-    // the bar. With automatic adjustment off, only the safe area changes.
-    package override func safeAreaInsetsDidChange() {
-        super.safeAreaInsetsDidChange()
-        guard scrollView?.contentInsetAdjustmentBehavior == .never,
+    // Moving an unbanded route scroller into or out of the safe area (or changing an
+    // unadjusted edge scroller's safe area) changes its reported bottom inset.
+    package func notifyRouteCoversForSafeArea() {
+        guard let sv = scrollView,
               let route = ViewPresentation.controllers(for: self, layout: true).lazy.compactMap({ $0 as? any RouteSurface }).first,
-              route.edgeScroll === self else { return }
+              (sv.contentInsetAdjustmentBehavior == .never && route.edgeScroll === self)
+                  || (route.ridingBars.isEmpty && pageBand == .zero && (route.edgeScroll === self || route.collapseScroll === self)) else { return }
         SafeAreaSteps.react(self) { [weak route] in route?.hosting?.coversChanged() }
     }
+
+    package override func safeAreaInsetsDidChange() { super.safeAreaInsetsDidChange(); notifyRouteCoversForSafeArea() }
 
     /// Its parts move with its frame: in an animation UIKit has open only if the last frame showed it (`Presenter.moveOrPlace`).
     package override func layoutSubviews() {

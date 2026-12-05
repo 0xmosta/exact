@@ -91,6 +91,7 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
         safeIndicators.sync(self)
+        owner?.notifyRouteCoversForSafeArea()
         // UIKit moved the band over it: D14's writer measures it anew in its layout, as a plain scroller's does
         if writtenWhole, rewrite != nil, !rewriteOwed { rewriteOwed = true; setNeedsLayout() }
         // Once Exact's own writes to a controller above settle (LLP 1123 D11), so the list reads the settled band

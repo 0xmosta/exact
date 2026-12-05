@@ -122,7 +122,7 @@ package final class Presenter {
     var pendingScrolls: Set<UInt32> = []; package var scrollAskCount: UInt64 = 0 // every ask of a scroller to move (`NodeView.lastScrollAsk`)
     var snapOwed: Set<UInt32> = [] // scrollers that may owe a re-snap (`settleOwedSnaps`)
     /// The batch's suppression triggers for scroll anchoring (`ScrollAnchoring.swift`).
-    var anchorChanges = ScrollAnchoring.Changes()
+    package var anchorChanges = ScrollAnchoring.Changes()
     var materialNodes: Set<UInt32> = [], oneAxisClips: Set<ObjectIdentifier> = []
     let glassGroups = GlassGroups()
     var contextNodes: Set<UInt32> = []

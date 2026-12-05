@@ -91,6 +91,44 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     /// The scroller that is the route's last in-flow child, which reaches
     /// the screen's bottom edge (LLP 1116 D2).
     weak var edgeScroll: NodeView?
+    /// Fresh-build bottom-edge replay state for a covered route (#3324).
+    struct BottomEdgeState {
+        enum Probe: Equatable { case idle, needed, waiting(Int), choosing }
+        /// Snapshot of the inputs that determined an unpadded rejection, so a later
+        /// cover response re-probes only when an eligibility input improves or changes.
+        struct Rejection: Equatable {
+            struct Step: Equatable {
+                let parentID: UInt32
+                let childID: UInt32
+                let blockers: [UInt32]
+                let wrapperPadsBottom: Bool
+                let flexGrows: Bool
+                let transform: NodeView.VerticalTransform
+            }
+            let candidateID: UInt32
+            let steps: [Step]
+            let top: CGFloat, right: CGFloat, bottomClearance: CGFloat, left: CGFloat
+            let safeArea: UIEdgeInsets
+            let surfaceSize: CGSize
+            let minY: CGFloat
+            let maxY: CGFloat
+            let contentHeight: CGFloat
+        }
+        var probe: Probe = .idle, ownerID: UInt32?, candidateID: UInt32?
+        var rejection: Rejection?
+        var rejectedID: UInt32? { rejection?.candidateID }
+        var refreshBandsAfterRestore = false, mutated = false, contentChanged = false
+        var isProbing: Bool { probe == .needed || { if case .waiting = probe { return true }; return false }() }
+        mutating func record(_ owner: UInt32?, _ candidate: UInt32?) { ownerID = owner; candidateID = candidate }
+        mutating func arm(_ candidate: UInt32) { probe = .needed; ownerID = nil; candidateID = candidate; rejection = nil }
+        mutating func finish(_ owner: UInt32?, _ candidate: UInt32?, rejection: Rejection?) {
+            record(owner, candidate)
+            self.rejection = owner == nil ? rejection : nil
+            refreshBandsAfterRestore = owner == nil
+            probe = .idle
+        }
+    }
+    var bottomEdge = BottomEdgeState()
     /// The bottom cover the route has with no such scroller (`reportCovers`).
     var bottomClearance: CGFloat = 0
     /// The targets of the bar items projected from its header.

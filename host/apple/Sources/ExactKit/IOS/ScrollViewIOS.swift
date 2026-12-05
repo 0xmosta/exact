@@ -308,6 +308,8 @@ package class ScrollView: UIScrollView, SafeIndicators {
     package override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
         safeIndicators.sync(self)
+        // Safe-area updates propagate top-down, so `NodeView` hears them before this scroll view does.
+        scrollingNode?.notifyRouteCoversForSafeArea()
         // UIKit moved the band over it: the writer measures it anew with the same terms in its layout, once UIKit has
         // settled the adjustment that follows the band, not while UIKit is still handing the band down
         scheduleRewrite()

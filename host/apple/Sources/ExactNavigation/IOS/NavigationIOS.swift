@@ -54,7 +54,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// Child lists, commands and the greatest published sequence held for the next projection.
     private var heldSync: Batch?
     /// The queued continuation owns `heldSync` after the synchronous pass limit.
-    private var syncContinuation: DispatchWorkItem?
+    private(set) var syncContinuation: DispatchWorkItem?
     private var syncYieldReported = false
     /// A pop UIKit committed with no call Exact heard is followed in the next turn (`followPopsNextTurn`).
     var followOwed = false
@@ -220,7 +220,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     private(set) var bootCoverSeen = false
     var reportedDiagnostics: Set<String> = []
     var replayingHatches = false
-    private var coversPending = false
+    var coversPending = false
     /// Whether the session's view last took the whole of its own for a bar.
     var tookWholeView = false
     /// A visible projection waits for a transition or a cover answer.
@@ -563,9 +563,10 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         presenter.session?.view?.setNeedsLayout()
     }
 
-    func sync(_ batch: Batch) {
+    func sync(_ batch: Batch, recorded: Bool = false) {
         presenter.listRowDependencies = nil
         syncCalls += 1
+        if !recorded { recordBottomEdgeBatch(batch) }
         // Keep child lists for lifted nodes, commands for boot ownership and sequences for press attribution.
         // The next pass reads everything else from the tree.
         if syncing || syncContinuation != nil {
@@ -609,7 +610,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             syncContinuation = nil
             guard let held = heldSync else { return }
             heldSync = nil
-            sync(held)
+            sync(held, recorded: true)
         }
         syncContinuation = continuation
         DispatchQueue.main.async(execute: continuation)
@@ -724,7 +725,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             if let transition = split?.controller.transitionCoordinator { runHeld(after: transition) }
             owePress()
             refreshScrollEdgesInTransition()
-            reportCovers()
+            reportCoversAfterCommit()
             return
         }
         projectionHeld = false
@@ -880,7 +881,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         if p.tabs != nil { replayTabs() }
         // Before the covers, run the edge passes owed (a route hatch's selection may owe some), unless a transition holds them
         runOwedScrollEdges()
-        reportCovers()
+        reportCoversAfterCommit()
         refitForBars()
         // A route that left every stack gives its block back (LLP 1123 D2)
         if !left {

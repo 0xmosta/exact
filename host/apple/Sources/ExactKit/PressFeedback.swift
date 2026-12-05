@@ -300,9 +300,19 @@ extension NodeView {
 
     #if os(iOS) || os(tvOS)
     package func applyTransform() {
+        let before = layer.transform
+        defer {
+            if !CATransform3DEqualToTransform(before, layer.transform),
+               let presenter, !presenter.applying, superview != nil, presenter.views[id] === self,
+               !presenter.navigation.routeSurfaces.isEmpty {
+                let s = presenter.gridScale
+                if footState(for: layer.transform, scale: s).mayAffectFoot(from: footState(for: before, scale: s)) {
+                    presenter.navigation.presentFootChanged([id])
+                }
+            }
+        }
         defer { refreshPressTranslation() }
         defer { overflowClipGeometryChanged() }
-        let before = layer.transform
         defer { if !CATransform3DEqualToTransform(before, layer.transform) { ImageLink.pixelated?.refresh(under: self) } }
         // Flying scaled whole in its clip (LLP 1013.000 D4.4): the flight's
         // scale only, so its layer's transform animations come off until it
@@ -378,6 +388,97 @@ extension NodeView {
             .applying(hostPlacement).offsetBy(dx: center.x, dy: center.y)
         return NativeGeometry.convert(box, from: parent, to: viewport).offsetBy(dx: -viewport.pageOrigin.x, dy: -viewport.pageOrigin.y)
     }
+
+    /// Vertical foot-alignment snapshot before and after transform changes (#3324).
+    package struct FootState: Equatable {
+        package let kept: Bool
+        package let dependsOnHeight: Bool
+        package let affineValid: Bool
+        package let d: CGFloat
+        package let ty: CGFloat
+        package let pctY: CGFloat
+
+        /// Whether transitioning from `before` to `self` can change bottom-edge
+        /// reach at either the current or unpadded height. Compares vertical
+        /// coefficients exactly; pixel tolerance applies only to `kept`.
+        package func mayAffectFoot(from before: FootState) -> Bool {
+            if kept != before.kept { return true }
+            guard dependsOnHeight || (before.dependsOnHeight && kept) else { return false }
+            return affineValid != before.affineValid
+                || d != before.d
+                || ty != before.ty
+                || pctY != before.pctY
+        }
+    }
+
+    /// Height-independent vertical transform inputs for bottom-edge rejection comparison (#3324).
+    package struct VerticalTransform: Equatable {
+        let flight: CGFloat?
+        let affineValid: Bool
+        let d: CGFloat
+        let pxY: CGFloat
+        let pctY: CGFloat
+        let offsetY: CGFloat
+        let originY: BatchValue?
+    }
+
+    private static func uprightAffine(_ m: CATransform3D) -> CGAffineTransform? {
+        guard CATransform3DIsAffine(m) else { return nil }
+        let t = CATransform3DGetAffineTransform(m)
+        guard abs(t.b) < 0.00001, abs(t.c) < 0.00001, t.d > 0 else { return nil }
+        return t
+    }
+
+    /// Whether `m`'s vertical foot alignment depends on this view's laid-out height
+    /// (so a padded route cannot rule out unpadded foot alignment from `keepsFoot` alone).
+    private func footDependsOnHeight(for m: CATransform3D) -> Bool {
+        guard let t = Self.uprightAffine(m) else { return false }
+        if translatePercent.y != 0 || zoomFactor != 1 || !contextTransform.isIdentity { return true }
+        guard t.d != 1 else { return false }
+        // Scaling about `transform-origin-y: 100%` pins the bottom edge at any height.
+        let axes = style["transform_origin"]?.array ?? []
+        if flightLook == nil, layer.anchorPoint.y == 0.5, axes.count == 2,
+           case .object(let o) = axes[1], let pct = o["pct"]?.number, pct == 100 {
+            return false
+        }
+        return true
+    }
+
+    package var footDependsOnHeight: Bool { footDependsOnHeight(for: layer.transform) }
+
+    /// Captures height-independent vertical transform inputs unaffected by route padding.
+    package var verticalTransform: VerticalTransform {
+        let t = Self.uprightAffine(layer.transform)
+        let originY = style["transform_origin"]?.array.flatMap { $0.count == 2 ? $0[1] : nil }
+        let offsetY = layoutOffset.y - keyboardLift + stickyOffset.y + controlRide + zoomShift.y + contextTransform.ty
+        return VerticalTransform(flight: flightLook?.scale, affineValid: t != nil, d: t?.d ?? 0,
+                                 pxY: translatePx.y, pctY: translatePercent.y, offsetY: offsetY, originY: originY)
+    }
+
+    /// Captures foot alignment and vertical transform coefficients for `m`.
+    package func footState(for m: CATransform3D, scale: CGFloat) -> FootState {
+        let t = Self.uprightAffine(m)
+        return FootState(kept: keepsFoot(for: m, scale: scale),
+                         dependsOnHeight: footDependsOnHeight(for: m),
+                         affineValid: t != nil, d: t?.d ?? 0, ty: t?.ty ?? 0, pctY: translatePercent.y)
+    }
+
+    package func footState(scale: CGFloat) -> FootState { footState(for: layer.transform, scale: scale) }
+
+    /// Whether `m` keeps this view's drawn bottom edge at its laid-out foot: a
+    /// transform that scales, rotates, flips vertically or translates it off
+    /// the foot draws a native scroller away from the edge whose band it takes.
+    private func keepsFoot(for m: CATransform3D, scale: CGFloat) -> Bool {
+        guard superview != nil, let t = Self.uprightAffine(m) else { return false }
+        let half = 0.5 / max(scale, 1), a = layer.anchorPoint
+        // Bottom corners `(minX/maxX, maxY)` transform about `anchorPoint` around `center`,
+        // while `ControlBars.laid(self).maxY` is `center.y + bounds.height / 2`.
+        let baseY = t.d * (1 - a.y) * bounds.height + t.ty - bounds.height / 2
+        return abs(baseY - t.b * a.x * bounds.width) <= half
+            && abs(baseY + t.b * (1 - a.x) * bounds.width) <= half
+    }
+
+    package func keepsFoot(scale: CGFloat) -> Bool { keepsFoot(for: layer.transform, scale: scale) }
     /// Whether a touch is inside the hit area as it stands unpressed. The pressed
     /// box is smaller, so testing against it would release a finger resting
     /// between the two edges, which re-grows the box under it, which presses

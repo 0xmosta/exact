@@ -153,7 +153,11 @@ extension Presenter {
         if !flightHost.isEmpty { flightHost.batchApplied() }
         glassGroups.reconcile()
         if !contextNodes.isEmpty { positionContexts() }
+        let footMoved: Set<UInt32> = anchorChanges.footBefore.isEmpty ? [] : Set(anchorChanges.footBefore.compactMap { id, before in
+            views[id].flatMap { $0.footState(scale: gridScale).mayAffectFoot(from: before) ? id : nil }
+        })
         applying = false
+        if !footMoved.isEmpty { navigation.presentFootChanged(footMoved) }
         if spatial, !fixedGradients.allObjects.isEmpty { reaimFixedGradients() }
         if let boxFilters, !boxFilters.isEmpty { boxFilters.render() }
         if spatial { videoVisibility?.changed() }

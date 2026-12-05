@@ -291,6 +291,24 @@ extension NavigationHost {
         }
     }
 
+    /// Flushes pending UIKit layout along `node`'s ancestor chain inside `route` so
+    /// `scrollView.safeAreaInsets` matches the current frame before `reportCovers`
+    /// reads it, without reentrantly firing `coversChanged()`.
+    private func flushSafeArea(of node: NodeView, in route: NodeView) {
+        let held = coversPending
+        coversPending = true
+        defer { coversPending = held }
+        var chain: [UIView] = []
+        var at: UIView? = node.scrollView ?? node
+        while let v = at, v !== route {
+            chain.append(v)
+            at = v.superview
+        }
+        guard at === route else { node.layoutIfNeeded(); node.scrollView?.layoutIfNeeded(); return }
+        if route.layer.needsLayout() { chain.append(route) }
+        for v in chain.reversed() { v.layoutIfNeeded() }
+    }
+
     /// What Exact's containers cover of each route — its controller's safe
     /// area past the insets the kernel already has as `env()`: a shown bar's
     /// top, and every edge while the containers take the whole view for a
@@ -314,6 +332,7 @@ extension NavigationHost {
         wanted.merge(dialogBarCovers) { a, _ in a }
         #endif
         var extras: [ObjectIdentifier: ClearanceInset] = [:]
+        var startingProbes: [RouteController] = []
         let ownerLayout = presenter.session?.ownerLayout == true
         for c in controllers.values where presenter.views[c.node.id] === c.node {
             // A lifted header takes no room, on a stack yet or not (`coverLifted`).
@@ -363,8 +382,8 @@ extension NavigationHost {
                 #else
                 let inline = c.navigationItem.largeTitleDisplayMode != .always || barless
                 #endif
-                if !inline, nav?.transitionCoordinator == nil, Self.restsAtTop(sv) {
-                    // A large title's inset, where CSS `scrollTop` 0 lays its content out: the one its scroller has at
+                if nav?.transitionCoordinator == nil, Self.restsAtTop(sv) {
+                    // A bar's inset, where CSS `scrollTop` 0 lays its content out: the one its scroller has at
                     // rest at its top, the latest such, larger or smaller (UIKit lays the bar out anew at launch, on a
                     // fold, as a filter moves into it, and a widest kept from before held the layout to a bar that
                     // was gone). Before it first rests there, the one it has.
@@ -397,11 +416,19 @@ extension NavigationHost {
                                                reached: reached)
                 // Measurements can feed the frame that produced them. Snap before comparing covers.
                 let scale = c.surface.traitCollection.displayScale
-                edges = .init(top: PixelGrid.round(measured.top, scale: scale), right: PixelGrid.round(measured.right, scale: scale),
-                              bottom: PixelGrid.round(measured.bottom, scale: scale), left: PixelGrid.round(measured.left, scale: scale))
+                var measuredEdges = HostCover.Edges(top: PixelGrid.round(measured.top, scale: scale), right: PixelGrid.round(measured.right, scale: scale),
+                                                    bottom: PixelGrid.round(measured.bottom, scale: scale), left: PixelGrid.round(measured.left, scale: scale))
                 // Keep the potential cover for discovery: restoring clearance can pad
                 // the route before its bottom scroller is selected again.
-                c.bottomClearance = edges?.bottom ?? 0
+                c.bottomClearance = measuredEdges.bottom
+                if applyBottomEdgeProbe(for: c, edges: &measuredEdges, presented: presented) { startingProbes.append(c) }
+                edges = measuredEdges
+                if let node = c.collapseScroll, node !== c.edgeScroll, !c.bottomEdge.isProbing,
+                   !RouteGeometry.insetsNoTop(c.node),
+                   !topPeers.contains(where: { $0 === node }), !bottomPeers.contains(where: { $0 === node }),
+                   RouteGeometry.clearanceOff(c.node) & 4 != 0 || !(covered && !presented && c.tabBarController != nil) {
+                    flushSafeArea(of: node, in: c.node)
+                }
                 if let node = c.collapseScroll, let sv = node.scrollView, !RouteGeometry.insetsNoTop(c.node) {
                     let top = clearanceExtra(c, scroller: node, top: true)
                     extras[ObjectIdentifier(sv), default: ClearanceInset(scroll: sv)].top = top
@@ -465,7 +492,7 @@ extension NavigationHost {
                     // edge and must not leak its scroll view's safe area into the kernel's bottom-inset walk.
                     let keepsBottom = node !== c.edgeScroll && !peerBottom
                         && (peerTop || (!bottomOff && covered && !presented && c.tabBarController != nil))
-                    let bottom = keepsBottom || (noTop && node !== c.edgeScroll) ? 0 : max(0, max(safe.bottom, bottomOff ? 0 : reach) + back - node.pageBand.bottom)
+                    let bottom = c.bottomEdge.isProbing || keepsBottom || (noTop && node !== c.edgeScroll) ? 0 : max(0, max(safe.bottom, bottomOff ? 0 : reach) + back - node.pageBand.bottom)
                     if top > 0 || bottom > 0 { wanted[node.id] = .inset(top: top, bottom: bottom) }
                 } else if case .inset? = covers[node.id] { wanted[node.id] = covers[node.id] }
             }
@@ -503,11 +530,15 @@ extension NavigationHost {
         for id in covers.keys where wanted[id] == nil && presenter.uncovers(id) { changes.append((id, nil)) }
         covers = wanted
         let locals = reportLocalInsets()
-        guard !changes.isEmpty || locals else { return writeCarriedScrollsWhenAnswered() }
+        guard !changes.isEmpty || locals else {
+            for c in startingProbes { c.bottomEdge.probe = coversAnswerOwed ? .waiting(coversReported) : .idle }
+            return writeCarriedScrollsWhenAnswered()
+        }
         // A scroller's least content height is the port its cover leaves
         // (`scrollFloor`); the kernel sends no new content size when only that changed.
         for (id, _) in changes { presenter.views[id]?.fitScroll() }
         countReport()
+        for c in startingProbes { c.bottomEdge.probe = .waiting(coversReported) }
         // Under Q3 (c) a cold launch's first frame runs no app code: a hatch
         // that changes a bar the plan already showed moves the content once.
         if replayingHatches, changes.contains(where: { presenter.views[$0.0]?.props["navigationKey"] != nil }) {
@@ -642,6 +673,7 @@ extension NavigationHost {
         let write = { [weak self, weak presenter = livePresenter] in
             answered()
             guard let self, let presenter, !coversAnswerOwed, !presenter.applying else { return }
+            if finishBottomEdgeProbes() { return }
             presenter.writeCarriedScrolls()
         }
         // Covers that changed nothing, with no answer owed, have nothing to wait for: written now, before work waiting
