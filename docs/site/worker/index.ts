@@ -1,6 +1,7 @@
 import { site } from '../constants/site.ts';
 import { type AnalyticsEnv, collect, EVENT_PATH } from './analytics.ts';
 import { ask, ASK_PATH } from './ask.ts';
+import { MCP_PATH, SERVER_CARD_PATH, serveMcp, serveServerCard } from './mcp.ts';
 
 // The Pages worker (dist.pages/_worker.js, which tools/pages.ts bundles from this file with the build's page
 // paths). It serves a page's Markdown when requested, as `bun exact.mjs serve` does, and also offers it at
@@ -131,6 +132,8 @@ export default function createWorker(pagePaths: readonly string[]) {
       const url = new URL(request.url);
       const response = url.pathname === EVENT_PATH ? await collect(request, env, url, HOST, ctx)
         : url.pathname === ASK_PATH ? await ask(request, url, ctx)
+        : url.pathname === MCP_PATH ? await serveMcp(request, url, env.ASSETS, paths, ctx)
+        : url.pathname === SERVER_CARD_PATH ? await serveServerCard(request, url)
         : await answer(request, env, url, paths);
       // Preview deployments and the project's pages.dev address stay out of search indexes.
       return url.host === HOST ? response : withHeaders(response, response.status, { 'X-Robots-Tag': 'noindex' });

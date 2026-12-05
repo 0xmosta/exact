@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { releaseStatePrefix } from '../../../host/web-js/glue.mjs';
 import { nonPageRules, redirects } from '../constants/redirects.ts';
 import { site } from '../constants/site.ts';
+import { SERVER, SERVER_CARD_PATH } from '../worker/mcp.ts';
 import { bySection } from './page-lists.ts';
 
 const SITE = resolve(import.meta.dir, '..');
@@ -270,6 +271,10 @@ if (ORIGIN) {
       entry('llms-txt', `${site.name} index`, 'text/plain', `${ORIGIN}/llms.txt`, site.description, ['How do I build a website with Exact?', 'What is Contract?', 'Which platforms does Exact run on?']),
       entry('sitemap', `${site.name} sitemap`, 'text/markdown', `${ORIGIN}/sitemap.md`, SITEMAP_SUMMARY, ['Which page do I read before writing the data module?', 'Which docs pages changed recently?']),
       ...(agents ? [entry('agents', agents.title, 'text/markdown', mdUrl(agents), agents.description, ['How do I give my coding agent the Exact docs?', 'How can an agent read a docs page as Markdown?'])] : []),
+      {
+        ...entry('docs', `${site.name} MCP server`, 'application/mcp-server-card+json', `${ORIGIN}${SERVER_CARD_PATH}`, SERVER.description, ['Which Exact docs page answers my question?', 'How do I read an Exact docs page as Markdown?']),
+        identifier: `urn:air:${host}:mcp:docs`,
+      },
     ],
   };
   mkdirSync(join(DIST, '.well-known'), { recursive: true });

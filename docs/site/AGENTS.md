@@ -81,6 +81,25 @@ search error an `INTERNAL_ERROR` failure. A failure never repeats the question. 
 in Cloudflare's cache (the Cache API) for five minutes under its normalized question; a failed search is
 not kept. Every response carries `X-Robots-Tag: noindex`, and any origin can call it.
 
+The worker also answers `/mcp`, a read-only MCP server over Streamable HTTP (`worker/mcp.ts`), with the tools
+`search_docs` (the search index, see Search), `get_page_markdown` (a page's `.md`) and `get_site_overview`
+(`llms.txt`). `search_docs` asks the index as the site's WebMCP `search_docs` does (`removeWordsIfNoResults:
+"lastWords"`, English stop words removed), so a query that matches no page returns an empty list. It searches
+through `/ask`'s code (`searchIndex` in `worker/ask.ts`), so it spends the same key's hourly limit as `/ask` and
+stays out of the analytics, and its sections for a query stay in the Cache API for five minutes. The server keeps
+no session. A request whose `_meta` names protocol version `2026-07-28` needs no handshake, and its
+`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers must match its body. An `initialize` request selects
+an earlier version: `2025-11-25`, `2025-06-18` or `2025-03-26`. A `2025-03-26` client may batch up to 10 requests
+and notifications, never `initialize`, and gets the answers as server-sent events. A request whose `Content-Type`
+is not `application/json` gets a 415, so an HTML form elsewhere cannot have a browser show an answer, and no error
+message repeats what the caller sent. A body over 16384 bytes gets a 413, as at `/ask`. A GET or DELETE gets a
+405, and every response carries `X-Robots-Tag: noindex`. Any origin can call it; an `Origin` header that is not an
+origin gets a 403. `/mcp/server-card` is its [Server
+Card](https://github.com/modelcontextprotocol/ext-server-card), which names the server at the host that serves it
+and carries an `ETag`, and `tools/postbuild.ts` lists the card in the agent catalog. The server's version is the
+date and commit the site was built from, which `tools/pages.ts` sets (`0.0.0` in the unit tests); its name and
+tools are in `worker/mcp.ts`, and `pages/agents.md` describes them for readers.
+
 `constants/redirects.ts` holds the redirects. A moved page goes in `redirects`. A page split from a
 guide takes its path from its heading, so renaming the heading moves the page. The routes block in
 `app.contract` records the paths: `tools/gen.ts` stops the build when a route there has no page and

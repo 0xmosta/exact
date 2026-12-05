@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
@@ -53,14 +54,21 @@ if (missing.length) throw new Error(`no page file for ${missing.map(p => p.path)
 const dotted = pages.filter(p => p.path.includes('.'));
 if (dotted.length) throw new Error(`the worker reads a path with a "." as a file's: ${dotted.map(p => p.path).join(', ')}`);
 
+// The MCP server's version (worker/mcp.ts): the date and commit the site was built from, as semantic versioning
+// reads it (2026.12.5+<commit>).
+const [day, commit] = execFileSync('git', ['log', '-1', '--format=%cs %H'], { cwd: SITE, encoding: 'utf8' }).trim().split(' ');
+const version = `${day.split('-').map(Number).join('.')}+${commit.slice(0, 12)}`;
 const entry = join(SITE, 'worker/entry.ts');
-// process is not a worker's, so the one variable constants/site.ts reads becomes its value.
+// process is not a worker's, so the variables constants/site.ts and worker/mcp.ts read become their values.
 const worker = await Bun.build({
   entrypoints: [entry],
   files: { [entry]: `import createWorker from './index.ts';\nexport default createWorker(${JSON.stringify([...paths])});` },
   target: 'browser',
   format: 'esm',
-  define: { 'process.env.SITE_ORIGIN': process.env.SITE_ORIGIN ? JSON.stringify(process.env.SITE_ORIGIN) : 'undefined' },
+  define: {
+    'process.env.SITE_ORIGIN': process.env.SITE_ORIGIN ? JSON.stringify(process.env.SITE_ORIGIN) : 'undefined',
+    'process.env.SITE_VERSION': JSON.stringify(version),
+  },
 });
 writeFileSync(join(OUT, '_worker.js'), await worker.outputs[0].text());
 const jsonFiles = readdirSync(OUT, { recursive: true, encoding: 'utf8' }).map(f => f.split('\\').join('/')).filter(f => f.endsWith('.json') && !f.startsWith('assets/')).map(f => `/${f}`);

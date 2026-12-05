@@ -42,7 +42,7 @@ A path with no page or file returns a 404 that names `/llms.txt`: as Markdown to
 
 ## Agent catalog
 
-`/.well-known/ard.json` is a catalog in the format of the [Agentic Resource Discovery](https://agenticresourcediscovery.org/spec/) specification. It lists the files an agent can start from: `/llms.txt`, `/sitemap.md` and this page's Markdown. Each entry has a URL, a media type, a description and sample questions. `/.well-known/ai-catalog.json`, the path of the specification's predecessor, serves the same file.
+`/.well-known/ard.json` is a catalog in the format of the [Agentic Resource Discovery](https://agenticresourcediscovery.org/spec/) specification. It lists the files an agent can start from: `/llms.txt`, `/sitemap.md` and this page's Markdown. Each of these entries has a URL, a media type, a description and sample questions. The last entry is the card of the [MCP server](#mcp-server), with the media type `application/mcp-server-card+json`. `/.well-known/ai-catalog.json`, the path of the specification's predecessor, serves the same file.
 
 ## robots.txt
 
@@ -59,7 +59,7 @@ Each page except the home page has a menu beside its title. The arrow next to **
 
 ## WebMCP tools
 
-Each page offers six tools to an agent that controls the browser, through [WebMCP](https://webmachinelearning.github.io/webmcp/) (`document.modelContext`). The site has no MCP server: an agent without a browser reads the Markdown pages and `llms.txt`.
+Each page offers six tools to an agent that controls the browser, through [WebMCP](https://webmachinelearning.github.io/webmcp/) (`document.modelContext`). An agent without a browser can use the [MCP server](#mcp-server), the Markdown pages or `llms.txt`.
 
 | Tool | Input | Result |
 | --- | --- | --- |
@@ -75,6 +75,26 @@ Every input is required. An empty `path` means the current page, an empty `secti
 A call answers with an object. When `outcome` is `ok`, `value` holds the result as a string. For input the tool cannot answer, such as a path with no page, `outcome` is `failed` and `value` says why. Only `navigate_page` changes what the tab shows.
 
 The site declares these tools as any Exact app does: [Recipe: tools an agent or the system calls](../../recipes/tools.md).
+
+## MCP server
+
+`https://exact.expo.dev/mcp` is a read-only [MCP](https://modelcontextprotocol.io) server for these docs. It uses the Streamable HTTP transport, needs no sign-in and keeps no session. It answers protocol version `2026-07-28` on every request, and `2025-11-25`, `2025-06-18` and `2025-03-26` after an `initialize` request.
+
+Add it to an agent as a remote server. For Claude Code:
+
+```sh
+claude mcp add --transport http exact-docs https://exact.expo.dev/mcp
+```
+
+| Tool | Input | Result |
+| --- | --- | --- |
+| `search_docs` | `query`, and `limit` (1 to 20, 10 when left out) | The matching sections as JSON, each with a `title`, a `path` and a `url`; an empty list when no page matches |
+| `get_page_markdown` | `path` | The page as Markdown, as its `.md` URL gives it |
+| `get_site_overview` | None | The content of `/llms.txt` |
+
+`path` is a path that starts with `/`, as in `/recipes/money`, or a URL of these docs. For input a tool cannot answer, such as a path with no page, the result has `isError: true` and says why. An unknown tool name gets a JSON-RPC error.
+
+The server's card at `https://exact.expo.dev/mcp/server-card` gives its name, address and protocol versions, in the format of the [MCP Server Card](https://github.com/modelcontextprotocol/ext-server-card) extension. The [agent catalog](#agent-catalog) lists the card.
 
 ## Terminal lookups
 

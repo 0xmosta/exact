@@ -4,8 +4,8 @@ export const ASK_PATH = '/ask';
 export const NLWEB_VERSION = '0.55';
 const SEARCH_URL = `https://${search.appId}-dsn.algolia.net/1/indexes/${search.index}/query`;
 const RESULT_LIMIT = 10;
-const MAX_QUERY_LENGTH = 512;
-const MAX_BODY_BYTES = 16384;
+export const MAX_QUERY_LENGTH = 512;
+export const MAX_BODY_BYTES = 16384;
 const CACHED_SECONDS = 300;
 const LASTING = `public, max-age=${CACHED_SECONDS}`;
 const UNSTORED = 'no-store';
@@ -19,16 +19,16 @@ const HEADERS = {
   'Access-Control-Allow-Headers': 'Content-Type, Accept',
 };
 
-type Hit = { url: string; hierarchy: Record<string, string | null>; description?: string; content?: string | null };
+export type Hit = { url: string; hierarchy: Record<string, string | null>; description?: string; content?: string | null };
 type Question = { text: string; streaming: boolean };
 type FailureCode = 'INVALID_QUERY' | 'NO_RESULTS' | 'INTERNAL_ERROR';
 type Item = Record<string, string>;
-type Wait = { waitUntil(promise: Promise<unknown>): void };
+export type Wait = { waitUntil(promise: Promise<unknown>): void };
 type EdgeCache = { match(key: Request): Promise<Response | undefined>; put(key: Request, response: Response): Promise<void> };
 
 const answerMeta = { response_type: 'answer', response_format: 'conversational_search', version: NLWEB_VERSION };
 const failureBody = (code: FailureCode, message: string) => ({ _meta: { response_type: 'failure', version: NLWEB_VERSION }, error: { code, message } });
-const edgeCache = () => (caches as unknown as { default: EdgeCache }).default;
+export const edgeCache = () => (caches as unknown as { default: EdgeCache }).default;
 
 function respond(status: number, body: string | null, headers: Record<string, string>) {
   return new Response(body, { status, headers: { 'Cache-Control': UNSTORED, ...HEADERS, ...headers } });
@@ -50,7 +50,7 @@ function eventStream(results: Item[], cacheControl: string, failure?: ReturnType
   return respond(200, body, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': cacheControl });
 }
 
-async function bodyWithin(request: Request, limit: number): Promise<string | null> {
+export async function bodyWithin(request: Request, limit: number): Promise<string | null> {
   if (Number(request.headers.get('Content-Length')) > limit) return null;
   if (!request.body) return '';
   const reader = request.body.getReader();
@@ -90,35 +90,43 @@ async function questionIn(request: Request, url: URL): Promise<Question | Respon
   return { text, streaming: typeof preferred === 'boolean' ? preferred : acceptsEvents };
 }
 
+export const hitTitle = (hit: Hit) => LEVELS.map(level => hit.hierarchy[level]).filter(Boolean).join(' > ');
+
 function itemFrom(hit: Hit): Item {
   return {
     '@type': 'TechArticle',
-    name: LEVELS.map(level => hit.hierarchy[level]).filter(Boolean).join(' > '),
+    name: hitTitle(hit),
     url: hit.url,
     ...(hit.description && { description: hit.description }),
     ...(hit.content && { text: hit.content }),
   };
 }
 
-async function searchDocs(text: string): Promise<Item[]> {
+// The worker's searches, for /ask and the MCP server's search_docs (mcp.ts). Both use the worker's key and stay
+// out of the index's analytics; English stop words are optional, and `removeWords` says which others are.
+export async function searchIndex(query: string, hitsPerPage: number, removeWords: 'none' | 'lastWords', attributes: string[]): Promise<Hit[]> {
   const response = await fetch(SEARCH_URL, {
     method: 'POST',
     headers: { 'X-Algolia-Application-Id': search.appId, 'X-Algolia-API-Key': search.workerKey },
     body: JSON.stringify({
-      query: text,
-      hitsPerPage: RESULT_LIMIT,
-      removeWordsIfNoResults: 'none',
+      query,
+      hitsPerPage,
+      removeWordsIfNoResults: removeWords,
       removeStopWords: ['en'],
       queryLanguages: ['en'],
       analytics: false,
-      attributesToRetrieve: ['hierarchy', 'url', 'description', 'content'],
+      attributesToRetrieve: attributes,
       attributesToHighlight: [],
       attributesToSnippet: [],
     }),
   });
   if (!response.ok) throw new Error(`Search answered ${response.status}.`);
-  return ((await response.json()) as { hits: Hit[] }).hits.map(itemFrom);
+  return ((await response.json()) as { hits: Hit[] }).hits;
 }
+
+const searchDocs = async (text: string) => (await searchIndex(text, RESULT_LIMIT, 'none', ['hierarchy', 'url', 'description', 'content'])).map(itemFrom);
+
+export const normalized = (query: string) => query.replace(/\s+/g, ' ').trim().toLowerCase();
 
 async function answer({ text, streaming }: Question): Promise<Response> {
   let results: Item[];
@@ -153,7 +161,7 @@ export async function ask(request: Request, url: URL, wait?: Wait): Promise<Resp
   }
   const asked = await questionIn(request, url);
   if (asked instanceof Response) return asked;
-  const question = { ...asked, text: asked.text.replace(/\s+/g, ' ').trim().toLowerCase() };
+  const question = { ...asked, text: normalized(asked.text) };
   if (!question.text) return invalid(400, 'The query is empty.');
   if (question.text.length > MAX_QUERY_LENGTH) return invalid(400, `The query is longer than ${MAX_QUERY_LENGTH} characters.`);
   return request.method === 'GET' ? cachedAnswer(question, url, wait) : answer(question);

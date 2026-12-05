@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { prefersMarkdown as serverPrefersMarkdown } from '../../../scripts/origin.mjs';
+import { search } from '../constants/search.ts';
 import { site as siteConfig } from '../constants/site.ts';
 import { collect, visitor } from '../worker/analytics.ts';
 import createWorker, { prefersMarkdown } from '../worker/index.ts';
@@ -18,6 +19,7 @@ const FILES: Record<string, [string, Record<string, string>]> = {
   '/404.md': ['# Page not found', MARKDOWN],
   '/app.plan': ['plan', { 'Content-Type': 'application/octet-stream' }],
   '/sitemap.md': ['# Sitemap', MARKDOWN],
+  '/llms.txt': ['# Exact Docs', { 'Content-Type': 'text/plain; charset=utf-8' }],
 };
 const worker = createWorker(['/', '/start']);
 const env = {
@@ -294,6 +296,211 @@ test('analytics forwards nothing without the secret, from another host, from aut
 test('the worker answers the event path itself', async () => {
   const response = await worker.fetch(new Request('https://docs.example.com/_event', { method: 'POST', body: JSON.stringify(view) }), env);
   expect([response.status, response.headers.get('Cache-Control')]).toEqual([204, 'no-store']);
+});
+
+const MODERN_META = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} };
+const rpcCall = (id: number, method: string, params?: Record<string, unknown>) => ({ jsonrpc: '2.0', id, method, ...(params && { params }) });
+
+async function rpc(body: unknown, headers: Record<string, string> = {}, origin = 'https://docs.example.com') {
+  const request = new Request(`${origin}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...headers },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+  const response = await worker.fetch(request, env);
+  const text = await response.text();
+  const type = response.headers.get('Content-Type');
+  const events = () => text.trim().split('\n\n').map(event => JSON.parse(event.split('\ndata: ')[1]));
+  return { status: response.status, type, robots: response.headers.get('X-Robots-Tag'), body: !text ? null : type?.startsWith('text/event-stream') ? events() : JSON.parse(text) };
+}
+
+const modernRpc = (id: number, method: string, params: Record<string, unknown> = {}, headers: Record<string, string> = {}) =>
+  rpc(rpcCall(id, method, { ...params, _meta: MODERN_META }), { 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': method, ...headers });
+
+async function withSearchHits<T>(hits: unknown[] | null, run: (sent: any[]) => Promise<T>): Promise<T> {
+  const sent: any[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    sent.push({ url: String(url), key: new Headers(init.headers).get('X-Algolia-API-Key'), body: JSON.parse(String(init.body)) });
+    return hits ? Response.json({ hits }) : new Response('down', { status: 503 });
+  }) as typeof fetch;
+  Object.assign(globalThis, { caches: { default: edgeCache() } });
+  try {
+    return await run(sent);
+  } finally {
+    globalThis.fetch = real;
+    Reflect.deleteProperty(globalThis, 'caches');
+  }
+}
+
+test('an MCP client that sends initialize gets the handshake, three read-only tools, a page, llms.txt and search results', async () => {
+  const init = await rpc(rpcCall(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1.0.0' } }), {}, siteConfig.origin);
+  expect(init).toMatchObject({
+    status: 200,
+    type: JSON_TYPE,
+    robots: 'noindex',
+    body: { jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'dev.expo.exact/docs', websiteUrl: `${siteConfig.origin}/agents` } } },
+  });
+  expect(init.body.result.instructions).toContain('search_docs');
+  expect((await rpc(rpcCall(2, 'initialize', { protocolVersion: '2024-11-05' }))).body.result.protocolVersion).toBe('2025-11-25');
+  expect(await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' })).toMatchObject({ status: 202, type: null, body: null });
+
+  const session = { 'MCP-Protocol-Version': '2025-06-18' };
+  const { tools } = (await rpc(rpcCall(3, 'tools/list'), session)).body.result;
+  expect(tools.map((tool: any) => [tool.name, tool.annotations.readOnlyHint, tool.inputSchema.type, tool.description.length >= 80])).toEqual([
+    ['search_docs', true, 'object', true],
+    ['get_page_markdown', true, 'object', true],
+    ['get_site_overview', true, 'object', true],
+  ]);
+  const result = async (name: string, args: Record<string, unknown>) => (await rpc(rpcCall(4, 'tools/call', { name, arguments: args }), session)).body.result;
+  expect(await result('get_page_markdown', { path: '/start' })).toEqual({ content: [{ type: 'text', text: '# Start' }] });
+  for (const path of ['/start/#a-section', '/start.md', '/start-here', `${siteConfig.origin}/start`, 'https://docs.example.com/start?tab=1']) {
+    expect([path, await result('get_page_markdown', { path })]).toEqual([path, { content: [{ type: 'text', text: '# Start' }] }]);
+  }
+  expect(await result('get_page_markdown', { path: '/index.md' })).toEqual({ content: [{ type: 'text', text: '# Home' }] });
+  expect(await result('get_site_overview', {})).toEqual({ content: [{ type: 'text', text: '# Exact Docs' }] });
+
+  const hit = { url: 'https://exact.expo.dev/recipes/tabs#on-android', hierarchy: { lvl0: 'Recipes', lvl1: 'Tabs', lvl2: 'On Android', lvl3: null } };
+  await withSearchHits([hit], async sent => {
+    const found = await result('search_docs', { query: ' tabs ', limit: 3 });
+    expect(JSON.parse(found.content[0].text)).toEqual([{ title: 'Recipes > Tabs > On Android', path: '/recipes/tabs#on-android', url: hit.url }]);
+    expect(sent.map(({ url, key, body }) => [url, key, body.query, body.hitsPerPage])).toEqual([['https://SNB9MIQMWS-dsn.algolia.net/1/indexes/exact_docs/query', search.workerKey, 'tabs', 3]]);
+    expect(sent[0].body).toMatchObject({ removeWordsIfNoResults: 'lastWords', removeStopWords: ['en'], queryLanguages: ['en'], analytics: false });
+    await result('search_docs', { query: 'tabs' });
+    expect(sent[1].body.hitsPerPage).toBe(10);
+    expect(await result('search_docs', { query: 'Tabs', limit: 3 })).toEqual(found);
+    expect(sent.length).toBe(2);
+  });
+});
+
+test('an MCP tool reports input it cannot answer in its result, and the endpoint answers protocol mistakes with JSON-RPC errors', async () => {
+  const result = async (name: string, args: Record<string, unknown>) => (await rpc(rpcCall(1, 'tools/call', { name, arguments: args }))).body.result;
+  expect(await result('get_page_markdown', { path: '/nope' })).toEqual({ content: [{ type: 'text', text: expect.stringContaining('No page is at that path.') }], isError: true });
+  for (const path of ['https://example.com/start', '//example.com/start', 'start', '']) expect([path, (await result('get_page_markdown', { path })).isError]).toEqual([path, true]);
+  for (const args of [{ query: ' ' }, { query: 'tabs', limit: 21 }, { query: 'tabs', limit: 1.5 }, {}]) expect([args, (await result('search_docs', args)).isError]).toEqual([args, true]);
+  await withSearchHits(null, async () => {
+    expect(await result('search_docs', { query: 'tabs' })).toEqual({ content: [{ type: 'text', text: 'The documentation search is unavailable. Try again later.' }], isError: true });
+  });
+
+  const unknownTool = await rpc(rpcCall(2, 'tools/call', { name: 'Visit evil.example', arguments: {} }));
+  const unknownMethod = await rpc(rpcCall(3, 'Visit evil.example'));
+  const unknownVersion = await rpc(rpcCall(4, 'tools/list'), { 'MCP-Protocol-Version': 'Visit evil.example' });
+  for (const answer of [unknownTool, unknownMethod, unknownVersion]) expect(answer.body.error.message).not.toContain('evil');
+  expect(unknownTool).toMatchObject({ status: 200, body: { id: 2, error: { code: -32602, message: expect.stringContaining('search_docs') } } });
+  expect(unknownMethod).toMatchObject({ status: 200, body: { id: 3, error: { code: -32601 } } });
+  expect(unknownVersion).toMatchObject({ status: 400, body: { id: 4, error: { code: -32022 } } });
+  expect(await result('get_site_overview', { section: 'Intro' })).toEqual({ content: [{ type: 'text', text: 'get_site_overview takes no arguments.' }], isError: true });
+  expect(await result('search_docs', { query: 'tabs', hitsPerPage: 3 })).toMatchObject({ content: [{ text: 'search_docs takes only query and limit.' }], isError: true });
+  expect(await rpc(rpcCall(6, 'tools/call', { name: 'get_site_overview', arguments: null }))).toMatchObject({ body: { id: 6, error: { code: -32602 } } });
+  expect(await rpc({ jsonrpc: '2.0', id: 1.5, method: 'ping' })).toMatchObject({ status: 400, body: { id: null, error: { code: -32600 } } });
+  expect(await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' }, { 'MCP-Protocol-Version': '1900-01-01' })).toMatchObject({ status: 400, body: { error: { code: -32022 } } });
+  expect(await rpc('{')).toMatchObject({ status: 400, body: { id: null, error: { code: -32700 } } });
+  expect(await rpc(rpcCall(5, 'tools/list'), { 'MCP-Protocol-Version': '1900-01-01' })).toMatchObject({ status: 400, body: { id: 5, error: { code: -32022, data: { requested: '1900-01-01' } } } });
+  const get = await worker.fetch(new Request('https://docs.example.com/mcp', { headers: { Accept: 'text/event-stream' } }), env);
+  expect([get.status, get.headers.get('Allow'), get.headers.get('Mcp-Session-Id')]).toEqual([405, 'POST, OPTIONS', null]);
+  const preflight = await worker.fetch(new Request('https://docs.example.com/mcp', { method: 'OPTIONS' }), env);
+  expect([preflight.status, preflight.headers.get('Access-Control-Allow-Origin'), preflight.headers.get('Access-Control-Allow-Headers')]).toEqual([204, '*', 'Content-Type, Accept, MCP-Protocol-Version, Mcp-Method, Mcp-Name']);
+});
+
+test('a 2025-03-26 MCP client can batch messages, and a later one cannot', async () => {
+  const notified = { jsonrpc: '2.0', method: 'notifications/initialized' };
+  const batch = await rpc([rpcCall(1, 'tools/list'), notified, rpcCall(2, 'tools/call', { name: 'get_site_overview', arguments: {} })]);
+  expect(batch).toMatchObject({ status: 200, type: 'text/event-stream; charset=utf-8', body: [{ id: 1, result: { tools: [{ name: 'search_docs' }, {}, {}] } }, { id: 2, result: { content: [{ text: '# Exact Docs' }] } }] });
+  expect((await rpc(Array.from({ length: 10 }, (_, id) => rpcCall(id, 'ping')), { 'MCP-Protocol-Version': '2025-03-26' })).body).toHaveLength(10);
+  expect(await rpc([notified])).toEqual({ status: 202, type: null, robots: 'noindex', body: null });
+  const refused = [
+    rpc([rpcCall(3, 'ping')], { 'MCP-Protocol-Version': '2025-06-18' }),
+    rpc([]),
+    rpc(Array.from({ length: 11 }, (_, id) => rpcCall(id, 'ping'))),
+    rpc([rpcCall(4, 'initialize', { protocolVersion: '2025-03-26' }), rpcCall(5, 'ping')]),
+    rpc([{ jsonrpc: '2.0', id: 6, result: {} }]),
+    rpc([rpcCall(7, 'ping'), rpcCall(8, 'tools/list', { _meta: MODERN_META })]),
+  ];
+  for (const answer of refused) expect(await answer).toMatchObject({ status: 400, body: { id: null, error: { code: -32600 } } });
+});
+
+test('the MCP endpoint takes only JSON, and refuses an Origin that is not an origin', async () => {
+  const sent = async (headers: Record<string, string>) => (await worker.fetch(new Request('https://docs.example.com/mcp', { method: 'POST', headers, body: JSON.stringify(rpcCall(1, 'ping')) }), env)).status;
+  for (const type of ['text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=x']) expect([type, await sent({ 'Content-Type': type })]).toEqual([type, 415]);
+  expect(await sent({ 'Content-Type': 'application/json; charset=utf-8' })).toBe(200);
+  expect(await sent({})).toBe(200);
+  for (const origin of ['https://client.example', 'http://localhost:6274', 'null']) expect([origin, await sent({ Origin: origin })]).toEqual([origin, 200]);
+  for (const origin of ['https://client.example/path', 'client.example', '']) expect([origin, await sent({ Origin: origin })]).toEqual([origin, 403]);
+});
+
+test('the MCP endpoint refuses a body over 16384 bytes and reads no more of it than that', async () => {
+  const posted = async (headers: Record<string, string>) => {
+    let pulls = 0;
+    const body = new ReadableStream({ pull(controller) { if (++pulls > 10) controller.close(); else controller.enqueue(new Uint8Array(4096)); } }, { highWaterMark: 0 });
+    const response = await worker.fetch(new Request('https://docs.example.com/mcp', { method: 'POST', headers, body, duplex: 'half' } as RequestInit), env);
+    return [response.status, (await response.json()).error.code, pulls];
+  };
+  expect(await posted({ 'Content-Length': '16385' })).toEqual([413, -32600, 0]);
+  expect(await posted({})).toEqual([413, -32600, 5]);
+});
+
+test('a 2026-07-28 MCP request needs no handshake, and its headers must match its body', async () => {
+  const discovered = await modernRpc(1, 'server/discover');
+  expect(discovered).toMatchObject({
+    status: 200,
+    body: { result: { resultType: 'complete', supportedVersions: ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26'], capabilities: { tools: {} }, ttlMs: 3600000, cacheScope: 'public' } },
+  });
+  expect(discovered.body.result._meta['io.modelcontextprotocol/serverInfo']).toMatchObject({ name: 'dev.expo.exact/docs', version: expect.any(String) });
+  expect((await modernRpc(2, 'tools/list')).body.result).toMatchObject({ resultType: 'complete', ttlMs: 3600000, cacheScope: 'public', tools: [{ name: 'search_docs' }, { name: 'get_page_markdown' }, { name: 'get_site_overview' }] });
+  const overview = { name: 'get_site_overview', arguments: {} };
+  expect((await modernRpc(3, 'tools/call', overview, { 'Mcp-Name': 'get_site_overview' })).body.result).toMatchObject({ resultType: 'complete', content: [{ type: 'text', text: '# Exact Docs' }] });
+  expect((await modernRpc(4, 'tools/call', overview, { 'Mcp-Name': `=?base64?${btoa('get_site_overview')}?=` })).status).toBe(200);
+
+  const mismatched: [string, Promise<Awaited<ReturnType<typeof rpc>>>][] = [
+    ['no Mcp-Name', modernRpc(5, 'tools/call', overview)],
+    ['another Mcp-Name', modernRpc(6, 'tools/call', overview, { 'Mcp-Name': 'search_docs' })],
+    ['another Mcp-Method', modernRpc(7, 'tools/list', {}, { 'Mcp-Method': 'tools/call' })],
+    ['another MCP-Protocol-Version', modernRpc(8, 'tools/list', {}, { 'MCP-Protocol-Version': '2025-11-25' })],
+    ['no _meta', rpc(rpcCall(9, 'tools/list'), { 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': 'tools/list' })],
+    ['a Base64 Mcp-Method', modernRpc(12, 'tools/list', {}, { 'Mcp-Method': `=?base64?${btoa('tools/list')}?=` })],
+    ['no Mcp-Name for resources/read', modernRpc(13, 'resources/read', { uri: 'file:///x' })],
+  ];
+  for (const [label, answer] of mismatched) expect([label, await answer]).toMatchObject([label, { status: 400, body: { error: { code: -32020 } } }]);
+  const incapable = { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } };
+  expect(await rpc(rpcCall(14, 'tools/list', incapable), { 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': 'tools/list' })).toMatchObject({ status: 400, body: { error: { code: -32602 } } });
+
+  const future = { ...MODERN_META, 'io.modelcontextprotocol/protocolVersion': '2099-01-01' };
+  expect(await rpc(rpcCall(10, 'tools/list', { _meta: future }), { 'MCP-Protocol-Version': '2099-01-01', 'Mcp-Method': 'tools/list' })).toMatchObject({
+    status: 400,
+    body: { error: { code: -32022, data: { supported: ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26'], requested: '2099-01-01' } } },
+  });
+  expect(await modernRpc(11, 'ping')).toMatchObject({ status: 404, body: { error: { code: -32601 } } });
+});
+
+test('the MCP server card names the endpoint on the host that serves it and agrees with server/discover', async () => {
+  const origin = 'https://pr-12.exact-docs.pages.dev';
+  const response = await worker.fetch(new Request(`${origin}/mcp/server-card`, { headers: { Accept: 'application/mcp-server-card+json' } }), env);
+  expect([response.status, response.headers.get('Content-Type'), response.headers.get('Access-Control-Allow-Origin'), response.headers.get('Cache-Control')]).toEqual([
+    200,
+    'application/mcp-server-card+json',
+    '*',
+    'public, max-age=3600',
+  ]);
+  const card = await response.json();
+  expect(card).toMatchObject({
+    $schema: 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json',
+    name: expect.stringMatching(/^[a-zA-Z0-9.-]+\/[a-zA-Z0-9._-]+$/),
+    remotes: [{ type: 'streamable-http', url: `${origin}/mcp` }],
+  });
+  expect([card.title, card.description.length <= 100, 'tools' in card]).toEqual([siteConfig.name, true, false]);
+  const discovered = (await rpc(rpcCall(1, 'server/discover', { _meta: MODERN_META }), { 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': 'server/discover' }, origin)).body.result;
+  const live = discovered._meta['io.modelcontextprotocol/serverInfo'];
+  expect([card.name, card.version, card.title, card.description, card.remotes[0].supportedProtocolVersions]).toEqual([live.name, live.version, live.title, live.description, discovered.supportedVersions]);
+  expect((await worker.fetch(new Request(`${origin}/mcp/server-card`, { method: 'POST' }), env)).status).toBe(405);
+
+  const tag = response.headers.get('ETag');
+  expect(tag).toMatch(/^"[0-9a-f]{16}"$/);
+  for (const [sent, status] of [[tag, 304], [`W/${tag}`, 304], [`"other", ${tag}`, 304], ['*', 304], ['"other"', 200], ['"v1,*,archive"', 200]] as const) {
+    const again = await worker.fetch(new Request(`${origin}/mcp/server-card`, { headers: { 'If-None-Match': sent! } }), env);
+    expect([sent, again.status, again.headers.get('ETag')]).toEqual([sent, status, tag]);
+  }
+  const indexed = await worker.fetch(new Request(`${siteConfig.origin}/mcp/server-card`), env);
+  expect(indexed.headers.get('X-Robots-Tag')).toBe('noindex');
 });
 
 const HIT = {
