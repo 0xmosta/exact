@@ -304,8 +304,8 @@ test('clock held counts each target\'s replies rising; a target let go is no rep
   expect(await attachedClock(none, 'held')).toMatchObject({ settled: true, diagnostic: 'clock held: no held request was in flight, so it waited for none' });
 });
 
-test('clock replies reports the first read with no data request in flight, not counting held, timer or device ones', async () => {
-  const waiting = [{ name: 'held', ticket: 1, held: true }, { name: 'later', ticket: 2, timer: 9000 }, { name: 'mic', ticket: 3, device: { capability: 'audio' } }];
+test('clock replies reports the first read with no data request in flight, not counting held, kept, timer or device ones', async () => {
+  const waiting = [{ name: 'held', ticket: 1, held: true }, { name: 'later', ticket: 2, timer: 9000 }, { name: 'mic', ticket: 3, device: { capability: 'audio' } }, { name: 'window', ticket: 5, hold: 'source' }];
   const { s } = attached((ms) => ({ clock: 100 + ms, pending: ms < 100 ? [{ name: 'board', ticket: 4 }, ...waiting] : waiting }));
   const r = await attachedClock(s, 'replies');
   expect(r).toMatchObject({ settled: true, pending: [] });

@@ -23,6 +23,9 @@ pub(super) fn launch(request: &Request, shared: &Shared) -> Result<Option<Faults
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .map(|spec| Faults::parse(&spec));
     let message = match parsed {
+        Some(Ok(faults)) if faults.has_source_hold() => {
+            "hold source is unavailable in a render\n".into()
+        }
         Some(Ok(faults)) => return Ok(Some(faults)),
         Some(Err(error)) if error.starts_with("fault entry kind ") => error + " on the web\n",
         _ => "Invalid fetch fixtures.\n".into(),

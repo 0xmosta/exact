@@ -268,6 +268,16 @@ impl<D: DataSource> Runner<D> {
             .collect()
     }
 
+    /// The results kept while their source is held (LLP 1103 D5a): pending,
+    /// but no clock waits on them, nor are they a server's held requests.
+    pub(crate) fn kept_requests(&self) -> Vec<(String, u64)> {
+        self.pending
+            .iter()
+            .filter(|p| p.kept.is_some())
+            .map(|p| (self.target_name(p.target), p.ticket))
+            .collect()
+    }
+
     /// A request held for the agent: a device's, or a module's (LLP 1133.002 §6).
     fn held_for_agent(&self, p: &PendingReq) -> bool {
         self.device_holds.iter().any(|h| h.ticket == p.ticket)

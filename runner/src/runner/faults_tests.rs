@@ -1182,3 +1182,46 @@ fn a_plain_state_read_shows_nothing_a_matched_request_carried() {
         assert!(!last.to_string().contains("key="), "{revealed}");
     }
 }
+
+#[test]
+fn hold_source_refuses_runner_and_geometry_facts_and_round_trips() {
+    let f = Faults::default();
+    for blocked in [
+        "exactTime",
+        "exactGeometry",
+        "exactNativeChain",
+        "exactSafeAreaUnsettled",
+    ] {
+        assert!(f.hold_source(blocked).unwrap_err().contains(blocked));
+        let line = format!("{blocked}\t-\t-\t0\t1\t{{\"holdSource\":true}}\t0");
+        assert!(Faults::parse(&line).unwrap_err().contains(blocked));
+    }
+    for bad in [
+        "feed\t2\t2\t0\t1\t{\"holdSource\":true}\t0",
+        "feed\t-\t-\t0\t1\t{\"holdSource\":true}\t0\tGET",
+        "feed\t-\t-\t0\t1\t{\"holdSource\":false}\t0",
+        "feed\t-\t-\t0\t1\t{\"hold\":true,\"holdSource\":true}\t0",
+    ] {
+        assert!(Faults::parse(bad).is_err(), "{bad}");
+    }
+    f.hold_source("feedWindow").unwrap();
+    assert!(f.source_held("feedWindow") && f.has_source_hold());
+    f.count_hold_source_hit("feedWindow");
+    // Re-arming an armed hold changes nothing and keeps its hit count.
+    f.hold_source("feedWindow").unwrap();
+    let carried = Faults::parse(&f.spec()).unwrap();
+    assert_eq!(carried.json(), f.json());
+    assert!(f.json().contains("\"family\":\"holdSource\""));
+    assert!(f.json().contains("\"hits\":1,\"armed\":true"));
+    // Release removes the entry, so the carried table holds nothing.
+    assert!(f.release_source_hold("feedWindow"));
+    assert!(!f.release_source_hold("feedWindow") && !f.json().contains("holdSource"));
+    assert!(!Faults::parse(&f.spec()).unwrap().has_source_hold());
+    // Arming again after release starts a fresh entry with hits 0.
+    f.hold_source("feedWindow").unwrap();
+    assert!(f.json().contains("\"hits\":0,\"armed\":true"));
+    // A carried count at its largest stays there.
+    let full = Faults::parse("feed\t-\t-\t4294967295\t1\t{\"holdSource\":true}\t0").unwrap();
+    full.count_hold_source_hit("feed");
+    assert!(full.json().contains("\"hits\":4294967295,\"armed\":true"));
+}

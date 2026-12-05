@@ -360,20 +360,27 @@ impl<D: DataSource> Runner<D> {
         target: Target,
         why: Failure,
     ) -> Result<Option<CommitReceipt>, RunnerError> {
-        let failed = self
-            .pending
-            .iter()
-            .find(|p| p.ticket == ticket)
-            .map(|p| {
-                // A sent upload's failure stands at the arguments its resource asks (its
-                // mark's); any other is recorded at those its source was asked at.
-                let args = if p.sent { &p.args } else { p.source_args() };
-                (Some(args.to_vec()), p.ask_again, p.write, p.upload, p.sent)
-            })
-            .unwrap_or_default();
-        self.pending.retain(|p| p.ticket != ticket);
+        let ended = (self.pending.iter().position(|p| p.ticket == ticket))
+            .map(|pos| self.pending.remove(pos));
         self.forget_ticket(target);
         self.forgot = true;
+        let failed = match ended {
+            // While its source is held, the failure is kept, and the request's
+            // end commits without it (LLP 1103 D5a).
+            Some(p) if self.should_keep(&p) => {
+                let kept = self.keep_end(p, super::advance::kept::Kept::Failure(why));
+                // Kept outside the commit, it stands whatever the commit does.
+                self.kept_stands(kept, target, None);
+                return self.commit_again(Vec::new(), "a kept failure").map(Some);
+            }
+            // A sent upload's failure stands at the arguments its resource asks (its
+            // mark's); any other is recorded at those its source was asked at.
+            Some(p) => {
+                let args = if p.sent { &p.args } else { p.source_args() };
+                (Some(args.to_vec()), p.ask_again, p.write, p.upload, p.sent)
+            }
+            None => Default::default(),
+        };
         self.sync_pending_flags();
         self.fail_target(ticket, target, why, failed)
     }

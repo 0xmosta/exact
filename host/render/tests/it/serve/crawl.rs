@@ -183,3 +183,19 @@ fn fixture_documents_keep_not_found_status() {
         ]
     );
 }
+
+#[test]
+fn render_refuses_a_fault_table_with_hold_source() {
+    let served = start("hold-source-render", 1, 8, 120);
+    let table = "posts\t-\t-\t0\t1\t{\"holdSource\":true}\t0";
+    let encoded = exact_data::envelope::base64(table.as_bytes());
+    let (status, headers, body) = fetch(
+        served.addr,
+        &format!(
+            "GET /?agent=1&failFetch=1 HTTP/1.1\r\nHost: localhost\r\nX-Exact-Faults: {encoded}\r\n\r\n"
+        ),
+    );
+    assert_eq!(status, 400);
+    assert_eq!(header(&headers, "cache-control"), Some("no-store"));
+    assert_eq!(body, "hold source is unavailable in a render\n");
+}

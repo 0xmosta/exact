@@ -1176,6 +1176,15 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
+    /// Kept ask `to` holds the result of request `from` (LLP 1103 D5a): its
+    /// cause, which no invocation owns, since the request has ended.
+    pub(in crate::runner) fn restamp_kept(&mut self, from: u64, to: u64) {
+        let o = &mut self.origins;
+        if let Some(cause) = o.tickets.remove(&from) {
+            o.tickets.insert(to, cause.unowned());
+        }
+    }
+
     /// Forget the causes of requests no longer in flight.
     pub(in crate::runner) fn prune_origins(&mut self) {
         let pending = &self.pending;

@@ -303,8 +303,9 @@ struct PendingReq {
     grant: Option<String>,
     /// Changes owed one ask when this answer lands (LLP 1054.000.000 D3).
     ask_again: resources::AskAgain,
-    /// Module work wrote the store while it was in flight, leaving this store
-    /// revision: until another write, its answer stands (LLP 1146 §2.3).
+    /// The store revision its answer stands at until another write: module
+    /// work left it while it was in flight (LLP 1146 §2.3), or its own turn
+    /// did before its result was kept (LLP 1103 D5a).
     module_again: Option<u64>,
     /// May change its server ([`crate::Request::has_effects`]): kept when let go (LLP 1146 D2).
     effects: bool,
@@ -327,6 +328,8 @@ struct PendingReq {
     stream_meta: Option<Box<advance::stream_fixtures::StreamReqMeta>>,
     /// Never sent: when a resource an overrun refused is asked again (`overrun.rs`).
     reask_at: Option<f64>,
+    /// Never sent: the result kept while its source is held (`advance/kept.rs`).
+    kept: Option<advance::kept::Kept>,
     /// The launch's own ask (its target was in `Runner::launch` when asked),
     /// and what its replies ask for next: a wait for it, at the ask or after
     /// its reply's turn over its budget, asks again as the launch's. A refresh
@@ -356,7 +359,7 @@ impl PendingReq {
     }
 
     fn unsent(&self) -> bool {
-        self.reask_at.is_some()
+        self.reask_at.is_some() || self.kept.is_some()
     }
 
     /// Waited on by a clock (a jump, `clock settle`, `clock data`): sent and in
@@ -494,6 +497,12 @@ pub struct Runner<D: DataSource> {
     uploads: uploads::Uploads,
     /// The re-ask being committed, and the reply being landed (`overrun.rs`).
     overrun: overrun::Overrun,
+    /// The kept ask the reply being landed made: its hold counts it, and it
+    /// takes the reply's handles, only once the commit stands (`advance/kept.rs`).
+    kept_landing: Option<u64>,
+    /// The handles a reply carried whose result is kept, by kept ticket, until
+    /// it is published or let go: at most one per resource row.
+    kept_handles: Vec<(u64, (String, Vec<String>))>,
     pending_mut: Vec<bool>,
     failed_mut: Vec<Option<crate::failure::Failure>>,
     /// Mutations whose answer landed in the commit being made; their `then` actions are armed once it stands (LLP 1016.001).
@@ -976,6 +985,8 @@ impl<D: DataSource> Runner<D> {
             retired_fetches: Vec::new(),
             uploads: Default::default(),
             overrun: Default::default(),
+            kept_landing: None,
+            kept_handles: Vec::new(),
             deferred_edges: Vec::new(),
             held_edges: Vec::new(),
             requests: Vec::new(),

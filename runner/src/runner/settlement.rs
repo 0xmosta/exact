@@ -1060,6 +1060,7 @@ impl<D: DataSource> Runner<D> {
                                         )
                                         && states[i].is_some() =>
                                 {
+                                    self.refuse_held_at_once(i)?;
                                     let failure = crate::failure::Failure::of(&e);
                                     self.count_failure(i);
                                     self.source_alert(
@@ -1165,6 +1166,7 @@ impl<D: DataSource> Runner<D> {
                                             error: DataError::Failed(code, why, reason),
                                         });
                                     };
+                                    self.refuse_held_at_once(i)?;
                                     effects[i] = RequestEffect::Answered;
                                     pending_res[i] = false;
                                     self.count_failure(i);
@@ -1208,6 +1210,7 @@ impl<D: DataSource> Runner<D> {
                                         };
                                         pending_res[i] = true;
                                     } else {
+                                        self.refuse_held_at_once(i)?;
                                         effects[i] = RequestEffect::Answered;
                                         pending_res[i] = false;
                                         self.count_failure(i);
@@ -1225,6 +1228,7 @@ impl<D: DataSource> Runner<D> {
                                 }
                                 Err(error) => return Err(error),
                                 Ok(Answer::Now(v)) => {
+                                    self.refuse_held_at_once(i)?;
                                     generation = self.inspected_request(i);
                                     if pending_res[i] || self.streaming(i) {
                                         // Newer arguments answered now: the older
@@ -1469,26 +1473,6 @@ impl<D: DataSource> Runner<D> {
             // that can ask it (LLP 1054.000.000 D2).
             self.refresh_next = force;
             return Ok(());
-        }
-    }
-
-    /// Hand each source the compiled value its resource just took, with the
-    /// arguments the bake answered it for (LLP 1027 D11): the one decoded
-    /// copy, shared.
-    fn adopt(&mut self, adopted: &[bool]) {
-        for (i, _) in adopted.iter().enumerate().filter(|(_, a)| **a) {
-            let row = self.resource_row(i);
-            let (Ok(Value::List(args)), Some(state)) = (
-                Value::from_bytes(self.plan.bytes(row.initial_args)),
-                self.resources[i].state.as_ref(),
-            ) else {
-                continue;
-            };
-            self.data.adopt(
-                self.plan.str(row.source),
-                &args,
-                state.value.get(&self.plan),
-            );
         }
     }
 }

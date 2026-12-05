@@ -309,4 +309,42 @@ impl<D: DataSource> Runner<D> {
             }
         }
     }
+
+    /// Hand each source the compiled value its resource just took, with the
+    /// arguments the bake answered it for (LLP 1027 D11): the one decoded
+    /// copy, shared.
+    pub(super) fn adopt(&mut self, adopted: &[bool]) {
+        for (i, _) in adopted.iter().enumerate().filter(|(_, a)| **a) {
+            let row = self.resource_row(i);
+            let (Ok(Value::List(args)), Some(state)) = (
+                Value::from_bytes(self.plan.bytes(row.initial_args)),
+                self.resources[i].state.as_ref(),
+            ) else {
+                continue;
+            };
+            self.data.adopt(
+                self.plan.str(row.source),
+                &args,
+                state.value.get(&self.plan),
+            );
+        }
+    }
+
+    /// Resource `i`'s answer now. Outside its shape it fails the resource
+    /// with `shape`, as a TypeScript source's answer does: the commit that
+    /// asked stands, and the resource keeps what it showed, whose shape was
+    /// checked when it was taken. A runner-owned source's answer outside its
+    /// shape is the runner's own fault and refuses the commit.
+    pub(super) fn shaped_answer(&self, i: usize, value: Value) -> Result<Answer, RunnerError> {
+        let Err(refusal) = self.check_shape(i, &value) else {
+            return Ok(Answer::Now(value));
+        };
+        if exact_plan::runner_owned_source(self.plan.str(self.resource_row(i).source)) {
+            return Err(refusal);
+        }
+        Err(RunnerError::Data {
+            resource: self.plan.str(self.resource_row(i).name).to_string(),
+            error: crate::failure::Failure::of(&refusal).into(),
+        })
+    }
 }

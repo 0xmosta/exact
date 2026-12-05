@@ -104,12 +104,14 @@ pub enum FaultFamily {
     Stream,
     /// Source-boundary failures (`fail source`, `pass source`).
     Source,
+    /// Source result holds (`hold source`, `release source`; LLP 1103 D5a).
+    HoldSource,
 }
 
 /// One armed prefix (D3): how many matching fetches it fails yet (`None`:
 /// every one until `pass`), whether it still matches, and how many it has
 /// failed since it was armed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Fault {
     /// Request family (`fetch`, `stream`, or `source`).
     pub family: FaultFamily,
@@ -175,6 +177,22 @@ pub(super) fn check_hold_method(method: &str) -> Result<String, String> {
     Ok(method.to_ascii_uppercase())
 }
 
+fn check_hold_source(source: &str) -> Result<(), String> {
+    if source.is_empty() || source.contains(['\t', '\r', '\n']) {
+        return Err("hold source needs a source name without tabs or newlines".into());
+    }
+    let fact = if exact_plan::runner_owned_source(source) {
+        "a runner-owned source"
+    } else if crate::native_geometry::is_geometry(source) {
+        "a geometry fact"
+    } else {
+        return Ok(());
+    };
+    Err(format!(
+        "hold source {source}: `{source}` is {fact} and cannot be held"
+    ))
+}
+
 fn parse_response(value: &serde_json::Value) -> Result<(Response, u32), String> {
     let bad = || {
         "answer fetch needs a status (200–599, excluding redirects), string headers and a text body of at most 64 KiB".to_string()
@@ -208,7 +226,16 @@ fn parse_response(value: &serde_json::Value) -> Result<(Response, u32), String> 
 }
 
 const PAYLOAD_KEYS: &[&str] = &[
-    "status", "headers", "body", "afterMs", "hold", "source", "answer", "message", "stream",
+    "status",
+    "headers",
+    "body",
+    "afterMs",
+    "hold",
+    "holdSource",
+    "source",
+    "answer",
+    "message",
+    "stream",
 ];
 
 fn table_spec(entries: &[Fault]) -> String {
@@ -221,6 +248,8 @@ fn table_spec(entries: &[Fault]) -> String {
                 serde_json::json!({ "prefix": f.prefix }).to_string()
             } else if f.family == FaultFamily::Hold {
                 r#"{"hold":true}"#.to_string()
+            } else if f.family == FaultFamily::HoldSource {
+                r#"{"holdSource":true}"#.to_string()
             } else if f.family == FaultFamily::Source {
                 if let Some(answer) = &f.source_value {
                     serde_json::json!({ "source": true, "answer": answer }).to_string()
@@ -280,6 +309,7 @@ impl Fault {
 
     fn has_payload(&self) -> bool {
         self.family == FaultFamily::Hold
+            || self.family == FaultFamily::HoldSource
             || self.response.is_some()
             || self.stream.is_some()
             || self.source_value.is_some()
@@ -295,6 +325,10 @@ impl Fault {
                 .method
                 .as_deref()
                 .is_none_or(|m| m.eq_ignore_ascii_case(method))
+    }
+
+    fn is_source_hold(&self, source: &str) -> bool {
+        self.family == FaultFamily::HoldSource && self.armed && self.prefix == source
     }
 
     fn matches_hold(&self, url: &str, method: &str) -> bool {
@@ -438,6 +472,15 @@ impl Faults {
             }
             let (family, response, after_ms, stream, message, source_value) = match payload {
                 None => (FaultFamily::Fetch, None, 0, None, None, None),
+                Some(v) if v.get("holdSource").is_some() => {
+                    if v.get("holdSource") != Some(&serde_json::Value::Bool(true))
+                        || v.as_object().is_none_or(|o| o.len() != 1)
+                    {
+                        return Err("hold source: invalid launch fixture".into());
+                    }
+                    check_hold_source(&prefix)?;
+                    (FaultFamily::HoldSource, None, 0, None, None, None)
+                }
                 Some(v) if v.get("hold") == Some(&serde_json::Value::Bool(true)) => {
                     (FaultFamily::Hold, None, 0, None, None, None)
                 }
@@ -484,7 +527,7 @@ impl Faults {
                         0
                     }
                 }
-                FaultFamily::Hold => 0,
+                FaultFamily::Hold | FaultFamily::HoldSource => 0,
                 FaultFamily::Stream => {
                     if stream
                         .as_deref()
@@ -516,10 +559,13 @@ impl Faults {
                 .transpose()?;
             if fields.next().is_some()
                 || (method.is_some()
-                    && (family == FaultFamily::Source
+                    && (matches!(family, FaultFamily::Source | FaultFamily::HoldSource)
                         || (family != FaultFamily::Hold && response.is_none() && stream.is_none())))
             {
                 return Err("answer fetch: invalid method in launch fixture".into());
+            }
+            if family == FaultFamily::HoldSource && (times.is_some() || left.is_some()) {
+                return Err("hold source does not take a count".into());
             }
             if family == FaultFamily::Stream
                 && method
@@ -906,6 +952,58 @@ impl Faults {
         Ok(())
     }
 
+    /// Arms `hold source <source>` (LLP 1103 D5a). Arming an armed hold
+    /// changes nothing.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the agent wire arms it (#3073)")
+    )]
+    pub(crate) fn hold_source(&self, source: &str) -> Result<(), String> {
+        check_hold_source(source)?;
+        let mut table = self.table();
+        if table.iter().any(|f| f.is_source_hold(source)) {
+            return Ok(());
+        }
+        let mut next = table.clone();
+        next.retain(|f| f.family != FaultFamily::HoldSource || f.prefix != source);
+        next.push(Fault {
+            family: FaultFamily::HoldSource,
+            prefix: source.into(),
+            armed: true,
+            ..Default::default()
+        });
+        table_fits(&next)?;
+        *table = next;
+        Ok(())
+    }
+
+    /// Whether `source` is held (LLP 1103 D5a).
+    pub(super) fn source_held(&self, source: &str) -> bool {
+        self.table().iter().any(|f| f.is_source_hold(source))
+    }
+
+    /// Whether the table holds a source: a render, which cannot keep a
+    /// result, refuses such a table.
+    pub fn has_source_hold(&self) -> bool {
+        (self.table().iter()).any(|f| f.family == FaultFamily::HoldSource && f.armed)
+    }
+
+    /// Removes `source`'s hold; whether one was armed.
+    pub(super) fn release_source_hold(&self, source: &str) -> bool {
+        let mut table = self.table();
+        let before = table.len();
+        table.retain(|f| !f.is_source_hold(source));
+        table.len() < before
+    }
+
+    /// One more result kept under `source`'s hold. A carried table may
+    /// already hold the largest count, which then stays.
+    pub(super) fn count_hold_source_hit(&self, source: &str) {
+        if let Some(f) = self.table().iter_mut().find(|f| f.is_source_hold(source)) {
+            f.hits = f.hits.saturating_add(1);
+        }
+    }
+
     /// Stops failing `source`; its hits stay for the test's check.
     pub(crate) fn pass_source(&self, source: &str) -> bool {
         let mut table = self.table();
@@ -1030,6 +1128,8 @@ impl Faults {
                 out.push_str(",\"family\":\"stream\"");
             } else if f.family == FaultFamily::Source {
                 out.push_str(",\"family\":\"source\"");
+            } else if f.family == FaultFamily::HoldSource {
+                out.push_str(",\"family\":\"holdSource\"");
             }
             if let Some(message) = &f.message {
                 out.push_str(",\"message\":");

@@ -9,6 +9,7 @@ mod data_timers;
 pub(in crate::runner) mod fixture_replies;
 mod held_fetches;
 mod inputs;
+pub(in crate::runner) mod kept;
 pub(in crate::runner) mod stream_fixtures;
 
 /// Navigation a native host delivers to the root at the input's time.

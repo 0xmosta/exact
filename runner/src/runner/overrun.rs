@@ -130,6 +130,7 @@ impl<D: DataSource> Runner<D> {
             fixture_opened: false,
             stream_meta: None,
             reask_at: Some(at),
+            kept: None,
             launch: self.launch.contains(&i),
             reasks,
             module_again: None,

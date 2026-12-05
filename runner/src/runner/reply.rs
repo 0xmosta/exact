@@ -136,7 +136,9 @@ impl<D: DataSource> Runner<D> {
                 );
             }
         }
-        let Some(pos) = self.pending.iter().position(|p| p.ticket == ticket) else {
+        // A kept ask was never sent (`advance/kept.rs`): no reply is its.
+        let Some(pos) = (self.pending.iter()).position(|p| p.ticket == ticket && p.kept.is_none())
+        else {
             self.log(super::lines::dropped(ticket, &summary));
             self.data.dropped_reply(&mut self.store, &outcome);
             // A module's reply carrying handles that is not delivered
@@ -185,32 +187,46 @@ impl<D: DataSource> Runner<D> {
         if self.pending[pos].reask_at.is_some() {
             return self.reask_answered(ticket, outcome, &summary);
         }
-        self.overrun.replied = false;
-        let was_poisoned = self.poisoned;
         // An upload's reply says it reached the network too (D10), which a
         // refused commit of it does not undo.
         let p = &mut self.pending[pos];
         p.sent |= p.upload && !matches!(outcome, Outcome::Failed { .. });
+        self.land_reply(pos, &summary, handles, |r, p| r.fulfill_inner(p, outcome))
+    }
+
+    /// The reply of the request at `pos`, landed by `inner` as one commit.
+    /// A kept result is published through it too (`advance/kept.rs`).
+    pub(super) fn land_reply(
+        &mut self,
+        pos: usize,
+        summary: &str,
+        handles: Option<(String, Vec<String>)>,
+        inner: impl FnOnce(&mut Self, PendingReq) -> Result<CommitReceipt, RunnerError>,
+    ) -> Result<Option<CommitReceipt>, RunnerError> {
+        self.overrun.replied = false;
+        debug_assert!(self.kept_landing.is_none());
+        let was_poisoned = self.poisoned;
         let checkpoint = self.checkpoint();
         let p = self.pending.remove(pos);
         self.sync_pending_flags();
         if p.held || p.long_poll {
             self.count_held_reply(p.target);
         }
-        let what = super::lines::fulfilling(ticket, &self.target_name(p.target), &summary);
-        let target = p.target;
-        let again = p.ask_again;
+        let what = super::lines::fulfilling(p.ticket, &self.target_name(p.target), summary);
+        let (ticket, target, again) = (p.ticket, p.target, p.ask_again);
         // An answer lands as a commit of its request's origin (LLP 1133.002
         // D12), with every cause the request has (LLP 1133.035 D16 item 6).
         let cause = self.ticket_cause(ticket);
-        let result = self.as_cause(cause, |r| r.fulfill_inner(p, outcome));
+        let result = self.as_cause(cause, |r| inner(r, p));
         self.conclude(checkpoint, &result, was_poisoned);
         // Its `then` is armed under the same origin, invocation and causes.
         self.as_cause(cause, |r| r.arm_then(result.is_ok()));
         self.arm_next(result.is_ok());
         self.log_outcome(&what, &result, was_poisoned);
-        if let (Some(handles), Err(_)) = (handles, &result) {
-            self.dispose(handles, "its commit was refused");
+        match (self.kept_landing.take(), handles, &result) {
+            (Some(kept), handles, Ok(_)) => self.kept_stands(kept, target, handles),
+            (_, Some(handles), Err(_)) => self.dispose(handles, "its commit was refused"),
+            _ => {}
         }
         if let Err(e) = &result {
             // A one-shot reply is spent whatever refused its commit: the host
@@ -497,7 +513,7 @@ impl<D: DataSource> Runner<D> {
         self.land_answer(p, value, (name, ty), message, turn, messages)
     }
 
-    fn land_answer(
+    pub(super) fn land_answer(
         &mut self,
         p: PendingReq,
         value: Value,
@@ -512,6 +528,14 @@ impl<D: DataSource> Runner<D> {
         }
         if !self.conforms(&value, ty) {
             return Err(self.shape(name, &value, ty));
+        }
+        // While its source is held, the result is kept, and this commit
+        // publishes the rest of its turn (LLP 1103 D5a).
+        if self.should_keep(&p) {
+            debug_assert!(!message && !turn, "a stream is never held");
+            let kept = super::advance::kept::Kept::Value(crate::held::Held::new(value));
+            self.kept_landing = Some(self.keep_end(p, kept));
+            return self.settle_landed();
         }
         // Its replies go out once this frame's commit stands (D7).
         if message {
@@ -594,11 +618,17 @@ impl<D: DataSource> Runner<D> {
                 }
             }
         }
+        self.settle_landed()
+    }
+
+    /// The rest of a landing's commit: what it changed settles, then the frame.
+    fn settle_landed(&mut self) -> Result<CommitReceipt, RunnerError> {
         self.router_change()
             .and_then(|_| self.settle(false))
             .and_then(|_| self.gate_step())?;
         self.update()
     }
+
     /// Messages that waited together, parsed in arrival order (LLP
     /// 1016.000 D4): the last one's answer is the batch's, and the values
     /// before it are the mapper's to fold. One answered otherwise than now
