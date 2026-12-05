@@ -676,15 +676,19 @@ for (const path of ['/start?from=https%3A%2F%2Fevil.example%2Flogin', '/recipes/
   }));
 }
 
-test('a page whose module fails to download offers to try again, not a 404', () => withPage({}, async page => {
+test('a page module is fetched when opened, and a failed download offers to try again, not a 404', () => withPage({}, async page => {
   await visit(page, '/no-such-page');
   await page.getByTestId('not-found').waitFor();
-  // Every page preloads every page's module, so the request fails from the start.
-  const chunk = /\/recipeWebsite-[\w-]+\.js$/;
-  await page.route(chunk, route => route.abort('internetdisconnected'));
+  const chunk = /\/recipeWebsite-[\w-]+\.js$/, requested = [];
+  page.on('request', request => { if (chunk.test(request.url())) requested.push(request.url()); });
+  // A page's authored `import()` module is fetched when opened, not prepared on visit.
   await visit(page, '/start');
+  expect(await page.evaluate(() => [...document.querySelectorAll('link[rel=modulepreload]')].some(l => /\/recipeWebsite-[\w-]+\.js$/.test(l.href)))).toBe(false);
+  expect(requested).toEqual([]);
+  await page.route(chunk, route => route.abort('internetdisconnected'));
   await page.getByTestId('nav-recipeWebsite').click();
   await page.getByTestId('load-failed').waitFor();
+  expect(requested.length).toBeGreaterThan(0);
   expect(await page.getByTestId('not-found').count()).toBe(0);
   expect(new URL(page.url()).pathname).toBe('/recipes/website');
   await page.unroute(chunk);

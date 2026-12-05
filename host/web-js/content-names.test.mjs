@@ -2,10 +2,10 @@ import { test, expect, spyOn } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { webCompiler } from './module.mjs';
-import { contentNames, languageHead, safeInlineScript } from './content-names.mjs';
+import { contentNames, deferredChunks, languageHead, reachableChunks, safeInlineScript } from './content-names.mjs';
 import { open } from '../../scripts/agent.mjs';
 import { chromium } from '../../scripts/agent-launch.mjs';
 import { need } from '../../scripts/coverage.mjs';
@@ -216,5 +216,157 @@ test('packageOrigin caches stage package maps across repeated lookups and invali
     writeFileSync(pkgMap, JSON.stringify({ packages: [['pkg-a', null]] }));
     invalidatePackageOriginCache(pkgMap);
     expect(packageOrigin(stage, fileA)).toBe(resolve(app, 'node_modules/.packages/pkg-a/index.js'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('deferredChunks prepares build splits (including merged cyclic splits) and their static imports, never authored-only chunks', () => {
+  const own = id => id.startsWith('/gen/') && !id.startsWith('/gen/typescript/');
+  const dynamic = {
+    '/gen/main.js': ['/gen/ts-data.js', '/gen/ext-demo.js', '/gen/hatches.js', '/gen/cyc-a.js', '/gen/cyc-b.js', '/gen/typescript/dead-link.ts'],
+    '/gen/hatches.js': ['/gen/native.js', '/gen/rt.js'],
+    '/gen/ts-data.js': ['/gen/ts-stream.js'],
+    '/gen/typescript/app.ts': ['/gen/typescript/lang-en.ts', '/gen/typescript/lang-ja.ts', '/gen/typescript/x.ts', '/gen/typescript/y.ts'],
+    '/repo/packages/recording/web/index.js': ['/repo/packages/recording/web/clip.js'],
+  };
+  const moduleInfo = id => ({ dynamicallyImportedIds: dynamic[id] ?? [] });
+  const chunks = {
+    'app-1.js': { isEntry: true, isDynamicEntry: false, facadeModuleId: '/gen/main.js', imports: ['rt-1.js'], dynamicImports: ['ts-data-1.js', 'ext-demo-1.js', 'hatches-1.js', 'cyc-build-1.js'], moduleIds: ['/gen/main.js'] },
+    'rt-1.js': { isEntry: false, isDynamicEntry: false, facadeModuleId: null, imports: ['app-1.js', 'node:external'], dynamicImports: [], moduleIds: ['/gen/rt.js'] },
+    'ts-data-1.js': { isEntry: false, isDynamicEntry: true, facadeModuleId: '/gen/ts-data.js', imports: ['shared-1.js', 'rt-1.js'], dynamicImports: ['ts-stream-1.js', 'lang-en-1.js', 'lang-ja-1.js', 'cyc-auth-1.js'], moduleIds: ['/gen/typescript/app.ts', '/gen/ts-data.js'] },
+    'ts-stream-1.js': { isEntry: false, isDynamicEntry: true, facadeModuleId: '/gen/ts-stream.js', imports: [], dynamicImports: [], moduleIds: ['/gen/ts-stream.js'] },
+    'ext-demo-1.js': { isEntry: false, isDynamicEntry: true, facadeModuleId: '/gen/ext-demo.js', imports: ['shared-1.js'], dynamicImports: ['pkg-clip-1.js'], moduleIds: ['/repo/packages/recording/web/index.js', '/gen/ext-demo.js'] },
+    'hatches-1.js': { isEntry: false, isDynamicEntry: true, facadeModuleId: '/gen/hatches.js', imports: ['deep-a-1.js'], dynamicImports: ['native-1.js', 'rt-facade-1.js'], moduleIds: ['/gen/hatches.js'] },
+    'native-1.js': { isEntry: false, isDynamicEntry: true, facadeModuleId: '/gen/native.js', imports: [], dynamicImports: [], moduleIds: ['/gen/native.js'] },
+    'rt-facade-1.js': { isEntry: false, isDynamicEntry: true, facadeModuleId: '/gen/rt.js', imports: ['rt-1.js'], dynamicImports: [], moduleIds: [] },
+    'cyc-build-1.js': { isEntry: false, isDynamicEntry: false, facadeModuleId: null, imports: ['rolldown-rt-1.js'], dynamicImports: [], moduleIds: ['\0rolldown/runtime.js', '/gen/cyc-b.js', '/gen/cyc-a.js'] },
+    'rolldown-rt-1.js': { isEntry: false, isDynamicEntry: false, facadeModuleId: null, imports: [], dynamicImports: [], moduleIds: ['\0rolldown/runtime.js'] },
+    'shared-1.js': { isEntry: false, isDynamicEntry: false, facadeModuleId: null, imports: [], dynamicImports: [], moduleIds: ['/gen/shared.js'] },
+    'deep-a-1.js': { isEntry: false, isDynamicEntry: false, facadeModuleId: null, imports: ['deep-b-1.js'], dynamicImports: [], moduleIds: ['/gen/deep-a.js'] },
+    'deep-b-1.js': { isEntry: false, isDynamicEntry: false, facadeModuleId: null, imports: ['deep-a-1.js', 'app-1.js'], dynamicImports: [], moduleIds: ['/gen/deep-b.js'] },
+    'lang-en-1.js': { isEntry: false, isDynamicEntry: true, facadeModuleId: '/gen/typescript/lang-en.ts', imports: ['authored-only-1.js', 'shared-1.js'], dynamicImports: [], moduleIds: ['/gen/typescript/lang-en.ts'] },
+    'lang-ja-1.js': { isEntry: false, isDynamicEntry: true, facadeModuleId: '/gen/typescript/lang-ja.ts', imports: ['authored-only-1.js'], dynamicImports: [], moduleIds: ['/gen/typescript/lang-ja.ts'] },
+    'cyc-auth-1.js': { isEntry: false, isDynamicEntry: false, facadeModuleId: null, imports: ['rolldown-rt-1.js'], dynamicImports: [], moduleIds: ['/gen/typescript/y.ts', '/gen/typescript/x.ts'] },
+    'authored-only-1.js': { isEntry: false, isDynamicEntry: false, facadeModuleId: null, imports: ['authored-leaf-1.js'], dynamicImports: [], moduleIds: ['/gen/typescript/authored-only.ts'] },
+    'authored-leaf-1.js': { isEntry: false, isDynamicEntry: false, facadeModuleId: null, imports: [], dynamicImports: [], moduleIds: ['/gen/typescript/authored-leaf.ts'] },
+    'pkg-clip-1.js': { isEntry: false, isDynamicEntry: true, facadeModuleId: '/repo/packages/recording/web/clip.js', imports: [], dynamicImports: [], moduleIds: ['/repo/packages/recording/web/clip.js'] },
+    'dead-link-1.js': { isEntry: false, isDynamicEntry: true, facadeModuleId: '/gen/typescript/dead-link.ts', imports: [], dynamicImports: [], moduleIds: ['/gen/typescript/dead-link.ts'] },
+  };
+  expect(reachableChunks(['app-1.js'], name => chunks[name]?.imports)).toEqual(['app-1.js', 'rt-1.js']);
+  expect(deferredChunks('app-1.js', chunks, own, moduleInfo)).toEqual([
+    'cyc-build-1.js', 'deep-a-1.js', 'deep-b-1.js', 'ext-demo-1.js', 'hatches-1.js', 'native-1.js', 'rolldown-rt-1.js', 'rt-facade-1.js', 'shared-1.js', 'ts-data-1.js', 'ts-stream-1.js',
+  ]);
+  expect(() => deferredChunks('missing.js', chunks, own, moduleInfo)).toThrow('missing entry chunk');
+  expect(() => deferredChunks('app-1.js', chunks, own, null)).toThrow('missing moduleInfo');
+});
+
+const insidePath = (path, root) => { const child = relative(root, path); return child === '' || !isAbsolute(child) && child !== '..' && !child.startsWith('..' + sep); };
+
+async function probeDeferred(dir, name, files) {
+  const { rolldown } = await import('rolldown');
+  const gen = resolve(dir, name), tsStage = resolve(gen, 'typescript');
+  mkdirSync(tsStage, { recursive: true });
+  for (const [file, code] of Object.entries(files)) writeFileSync(resolve(gen, file), code);
+  const own = id => typeof id === 'string' && isAbsolute(id) && insidePath(id, gen) && !insidePath(id, tsStage);
+  let renderDeferred, bundleDeferred, chunks;
+  const bundle = await rolldown({
+    input: resolve(gen, 'main.js'),
+    plugins: [{
+      name: 'probe-deferred',
+      renderChunk(_code, chunk, _opts, meta) {
+        if (!chunk.isEntry) return null;
+        renderDeferred = deferredChunks(chunk.fileName, meta.chunks, own, id => this.getModuleInfo(id));
+        return null;
+      },
+      generateBundle(_opts, out) {
+        chunks = Object.fromEntries(Object.entries(out).filter(([, f]) => f.type === 'chunk'));
+        const entry = Object.values(chunks).find(c => c.isEntry);
+        bundleDeferred = deferredChunks(entry.fileName, chunks, own, id => this.getModuleInfo(id));
+      },
+    }],
+  });
+  try { await bundle.generate({ format: 'esm', minify: true, entryFileNames: 'app-[hash].js', chunkFileNames: '[name]-[hash].js' }); }
+  finally { await bundle.close(); }
+  return { gen, tsStage, renderDeferred, bundleDeferred, chunks };
+}
+
+test('deferredChunks keeps a Rolldown-merged cyclic build split prepared while omitting merged cyclic authored splits', async () => {
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-rolldown-cyclic-split-')));
+  try {
+    const { gen, tsStage, renderDeferred, bundleDeferred, chunks } = await probeDeferred(dir, 'gen', {
+      'a.js': 'import { bv } from "./b.js"; export const av = "A"; export const a = () => av + bv;\n',
+      'b.js': 'import { av } from "./a.js"; export const bv = "B"; export const b = () => bv + av;\n',
+      'ts-stream.js': 'export const stream = () => "STREAM";\n',
+      'ts-data.js': 'import { runApp } from "./typescript/app.js"; export const ts = k => k === "s" ? import("./ts-stream.js") : runApp(k);\n',
+      'typescript/x.js': 'import { yv } from "./y.js"; export const xv = "X"; export const x = () => xv + yv;\n',
+      'typescript/y.js': 'import { xv } from "./x.js"; export const yv = "Y"; export const y = () => yv + xv;\n',
+      'typescript/lang-en.js': 'export const en = () => "EN";\n',
+      'typescript/app.js': 'export const runApp = k => k === "x" ? import("./x.js") : k === "y" ? import("./y.js") : import("./lang-en.js");\n',
+      'main.js': [
+        'function dead() { return import("./typescript/lang-en.js"); }',
+        'export const go = k => k === "a" ? import("./a.js") : k === "b" ? import("./b.js") : import("./ts-data.js");', '',
+      ].join('\n'),
+    });
+    const mergedBuild = Object.values(chunks).find(c => c.moduleIds.includes(resolve(gen, 'a.js')) && c.moduleIds.includes(resolve(gen, 'b.js')));
+    const mergedAuthored = Object.values(chunks).find(c => c.moduleIds.includes(resolve(tsStage, 'x.js')) && c.moduleIds.includes(resolve(tsStage, 'y.js')));
+    const langEn = Object.values(chunks).find(c => c.moduleIds.includes(resolve(tsStage, 'lang-en.js')));
+    const tsData = Object.values(chunks).find(c => c.moduleIds.includes(resolve(gen, 'ts-data.js')));
+    const tsStream = Object.values(chunks).find(c => c.moduleIds.includes(resolve(gen, 'ts-stream.js')));
+    // Confirm Rolldown actually merged both cyclic pairs without dynamic-entry facades.
+    expect([mergedBuild?.isDynamicEntry, mergedBuild?.facadeModuleId]).toEqual([false, null]);
+    expect([mergedAuthored?.isDynamicEntry, mergedAuthored?.facadeModuleId]).toEqual([false, null]);
+    expect(renderDeferred.length).toBe(bundleDeferred.length);
+    for (const kept of [mergedBuild.fileName, ...mergedBuild.imports, tsData.fileName, tsStream.fileName]) {
+      expect(bundleDeferred).toContain(kept);
+    }
+    for (const omitted of [mergedAuthored.fileName, langEn.fileName]) {
+      expect(bundleDeferred).not.toContain(omitted);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('deferredChunks prepares empty-moduleIds build facades and preserves byte identity on build-only graphs', async () => {
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-rolldown-facade-identity-')));
+  try {
+    // Empty-`moduleIds` facade chunk for a build module statically folded into the entry, alongside an authored `import()`.
+    const facade = await probeDeferred(dir, 'facade', {
+      'x.js': 'export const x = () => import("./main.js");\n',
+      'other.js': 'export const load = () => import("./x.js");\n',
+      'typescript/lang.js': 'export const lang = "en";\n',
+      'typescript/app.js': 'export const loadLang = () => import("./lang.js");\n',
+      'main.js': 'import { x } from "./x.js"; import { loadLang } from "./typescript/app.js"; export const run = () => [x(), loadLang(), import("./other.js")];\n',
+    });
+    const xChunk = Object.values(facade.chunks).find(c => c.facadeModuleId === resolve(facade.gen, 'x.js'));
+    const otherChunk = Object.values(facade.chunks).find(c => c.facadeModuleId === resolve(facade.gen, 'other.js'));
+    const langChunk = Object.values(facade.chunks).find(c => c.facadeModuleId === resolve(facade.tsStage, 'lang.js'));
+    expect(xChunk?.moduleIds).toEqual([]);
+    expect(facade.renderDeferred.length).toBe(facade.bundleDeferred.length);
+    expect(facade.bundleDeferred).toEqual([otherChunk.fileName, xChunk.fileName].sort());
+    expect(facade.bundleDeferred).not.toContain(langChunk.fileName);
+
+    // Build-only graph with a tree-shaken bridge to a dynamic cycle still emitted by Rolldown keeps the original non-eager list.
+    const buildCycle = await probeDeferred(dir, 'build-cycle', {
+      'a.js': 'export const a = () => import("./b.js");\n',
+      'b.js': 'export const b = () => import("./a.js");\n',
+      'bridge.js': 'import { a } from "./a.js"; export const unused = () => a();\n',
+      'main.js': 'import "./bridge.js"; export const ok = 1;\n',
+    });
+    const buildEntry = Object.values(buildCycle.chunks).find(c => c.isEntry);
+    const buildAllNonEager = Object.keys(buildCycle.chunks).filter(name => name !== buildEntry.fileName).sort();
+    expect(buildEntry.dynamicImports).toEqual([]);
+    expect(buildAllNonEager.length).toBe(2);
+    expect(buildCycle.renderDeferred.length).toBe(buildAllNonEager.length);
+    expect(buildCycle.bundleDeferred).toEqual(buildAllNonEager);
+
+    // The same emitted dead dynamic cycle in authored modules stays omitted.
+    const authoredCycle = await probeDeferred(dir, 'authored-cycle', {
+      'typescript/a.js': 'export const a = () => import("./b.js");\n',
+      'typescript/b.js': 'export const b = () => import("./a.js");\n',
+      'typescript/bridge.js': 'import { a } from "./a.js"; export const unused = () => a();\n',
+      'typescript/app.js': 'import "./bridge.js"; export const ok = 1;\n',
+      'main.js': 'import { ok } from "./typescript/app.js"; export const run = () => ok;\n',
+    });
+    expect(Object.keys(authoredCycle.chunks).length).toBe(3);
+    expect(authoredCycle.renderDeferred).toEqual([]);
+    expect(authoredCycle.bundleDeferred).toEqual([]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

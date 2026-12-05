@@ -30,7 +30,7 @@ import { writers } from './writers.mjs';
 import { namesStream } from './stream-names.mjs';
 import { bindRuntimeConstants, bundleHostModule, copyBytes, developmentStatePrefix, localImports, releaseStatePrefix, stageHostGlue, writeFalse } from './glue.mjs';
 import { gateAgent } from './agent-gate.mjs';
-import { collectMediaAssetHashes, contentName, contentNames, createAssetHasher, inlineScript, languageHead, noopAssetHasher, rewriteCssAssets, rewriteHtmlHrefAssets, rewriteManifestAssets, rewriteSoundTable, splitLanguages } from './content-names.mjs';
+import { collectMediaAssetHashes, contentName, contentNames, createAssetHasher, deferredChunks, inlineScript, languageHead, noopAssetHasher, reachableChunks, rewriteCssAssets, rewriteHtmlHrefAssets, rewriteManifestAssets, rewriteSoundTable, splitLanguages } from './content-names.mjs';
 import { buildEditor, buildFlow, buildMarkdown, buildModule, buildMotion, moduleSources, undeclaredRustData, fresh, recordFrameAssets, frameAnswer, frameFixture, frameURL, leafTaken, givenModule, moduleGrants, moduleHostImports, webCompiler, inspectHooked, withInspectHooks, withoutDev, withRuntimeStamp, sizeWarning, entrySizeReport } from './module.mjs';
 import { appDigest, developmentStore } from '../../scripts/agent-launch.mjs';
 import { productionManifestImports, settingLines } from '../../js/bake/src/__exact_env.mjs';
@@ -739,11 +739,10 @@ writeFileSync(resolve(gen, 'main.js'), [
   ] : [seamLazy ? `if (typeof document === 'object' && !document.querySelector('script[type="application/vnd.exact.checkpoint"]')) ${languages ? "go(start, loadSeam());" : "loadSeam().then(() => go(start));"} else go(start);` : 'go(start);']),
   // After the first render, which a font wait may defer (`containers()` reads the runtime's `globalThis.exact`).
   ...(containerHatches && !languages ? ["go(() => requestAnimationFrame(() => requestAnimationFrame(() => import('./hatches.js').then(m => m.containers()))));"] : []),
-  // The chunks no head preloads run when a piece is first used, which may be offline. The entry prepares them as it
-  // starts: a `modulepreload` each, not run, at low priority behind the sheet and the fonts its first render waits
-  // for (asked for above). So none competes with the entry for the link, and one the first render needs is already
-  // being fetched when it asks. A document that waited for the reader (no preload in its head) prepares them the same
-  // way.
+  // Build-split chunks no head preloads run when a piece is first used, which may be offline. The entry prepares them
+  // as it starts: a `modulepreload` each, not run, at low priority behind the sheet and the fonts its first render
+  // waits for (asked for above), leaving authored `import()` chunks to load on demand (LLP 1047.003 D3, expo/exact#2314).
+  // A document that waited for the reader (no preload in its head) prepares them the same way.
   // `prepareChunks`, below, writes their names here as Rolldown renders the entry.
   `for (const name of __EXACT_DEFERRED_CHUNKS__) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', fetchPriority: 'low', href: new URL(name, import.meta.url).href }));`,
 ].join('\n'));
@@ -1003,9 +1002,9 @@ if (how === 'rust' && hasForget) { console.error('--render rust: `forget` requir
 if (siteBase !== '/' && how === 'rust') throw new Error('host.web.base: the Rust renderer requires /; use --render js or --render none');
 // Inject only into the app's module graph (the capture, under gen), never the copied host runtime. Oxc resolves
 // lexical bindings, so an authored local `fetch` stays local.
-const generatedRoots = [gen, realpathSync(gen)];
+const generatedRoots = [...new Set([gen, realpathSync(gen)])];
 const inside = (path, root) => { const child = relative(root, path); return child === '' || !isAbsolute(child) && child !== '..' && !child.startsWith('..' + sep); };
-const ownGeneratedModule = id => isAbsolute(id) && !inside(id, tsStage) && generatedRoots.some(root => inside(id, root));
+const ownGeneratedModule = id => typeof id === 'string' && isAbsolute(id) && generatedRoots.some(root => inside(id, root) && !inside(id, resolve(root, 'typescript')));
 // Both bundles lower `async` so an answer's context survives its awaits (`asyncContext`, LLP 1133.002 D14). Rolldown supplies
 // every helper the lowering emits. A native module's web implementation is the page's, as an app's own page module is.
 const implementationRoots = [...webImplementations(appDir, moduleFlag.extensions).values()].map(at => dirname(realpathSync(at)));
@@ -1200,25 +1199,15 @@ if (languages) {
 // 25.8 → 23.6 KB, the feed bench's 30.9 → 27.9, the grid's 19.3 → 18.1),
 // bytes a page downloads before its runtime is up.
 const preloadModules = [];
-let seamChunk = null, storeKeyChunk = null, symbolsChunk = null;
-// What a page preloads from its head: the entry and the chunks it imports statically, which run as it starts.
-const eagerChunks = (entry, imports) => {
-  const eager = [];
-  for (const queue = [entry]; queue.length;) {
-    const name = queue.pop();
-    if (eager.includes(name) || !imports(name)) continue;
-    eager.push(name);
-    queue.push(...imports(name));
-  }
-  return eager;
-};
-// The chunks the entry prepares as it starts (main.js, above): every chunk its head does not preload. Their names, and
+let seamChunk = null, storeKeyChunk = null, symbolsChunk = null, preparedChunks = [], deferredCount = 0;
+// The chunks the entry prepares as it starts (main.js, above): non-eager build splits and the chunks they statically
+// import, never chunks reached only from authored `import()`s (LLP 1047.003 D3, expo/exact#2314). Their names, and
 // the sheet's, are written into the entry as Rolldown renders it, before it is minified and named, so the entry's
 // bytes, and any name made from them, cover them. Rolldown has rendered every chunk's modules by then.
 const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _options, meta) {
   if (!chunk.isEntry) return null;
-  const eager = eagerChunks(chunk.fileName, name => meta.chunks[name]?.imports);
-  const deferred = Object.keys(meta.chunks).filter(name => !eager.includes(name)).sort();
+  const deferred = deferredChunks(chunk.fileName, meta.chunks, ownGeneratedModule, id => this.getModuleInfo(id));
+  deferredCount = deferred.length;
   const edits = new RolldownMagicString(code), sheetName = cutSheet(Object.values(meta.chunks)); // cut either way; named only by a rendered page's entry
   for (const [place, value] of [['__EXACT_DEFERRED_CHUNKS__', JSON.stringify(deferred)], ...(documents ? [['__EXACT_SHEET__', sheetName]] : [])]) {
     const at = code.indexOf(place);
@@ -1226,6 +1215,11 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
     edits.overwrite(at, at + place.length, value);
   }
   return sizes ? { code: edits.toString(), map: edits.generateMap({ source: chunk.fileName, hires: 'boundary', includeContent: false }).toString() } : edits.toString();
+}, generateBundle(_, bundle) {
+  if (!production) return;
+  const emitted = Object.fromEntries(Object.entries(bundle).filter(([, file]) => file.type === 'chunk'));
+  const entry = Object.values(emitted).find(chunk => chunk.isEntry);
+  preparedChunks = entry ? deferredChunks(entry.fileName, emitted, ownGeneratedModule, id => this.getModuleInfo(id)) : [];
 } };
 {
   const b = await rolldown({ ...bundleOptions, input: resolve(gen, 'main.js'), tsconfig: ts ? resolve(tsStage, '__exact_tsconfig.json') : false, transform: { ...bundleOptions.transform, define: { ...bundleOptions.transform.define, ...versionDefines, 'import.meta.exactPageAdmits': 'undefined', 'globalThis.__exactRender': 'false' } },
@@ -1260,7 +1254,7 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
   }
   const chunks = new Map(built.output.filter(file => file.type === 'chunk').map(file => [file.fileName, file]));
   const entry = built.output.find(file => file.type === 'chunk' && file.isEntry);
-  preloadModules.push(...eagerChunks(entry.fileName, name => chunks.get(name)?.imports));
+  preloadModules.push(...reachableChunks([entry.fileName], name => chunks.get(name)?.imports));
   // The shell, which cannot paint before the seam answers, preloads it too, marked so a page made from the shell does not (LLP 1047.003 D6,
   // page.rs `ASKS`), and symbols.js alike, fetched for a source that names a symbol and run when one does (`symbolsFirst`). The store's key is in a chunk of its own, which a file grant's head names.
   [seamChunk, storeKeyChunk, symbolsChunk] = ['ts-data.js', 'storage-environment.js', 'symbols.js'].map(f => built.output.find(file => file.type === 'chunk' && !file.isEntry && file.moduleIds.includes(resolve(gen, f)))?.fileName ?? null);
@@ -1270,11 +1264,12 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
   // `scripts/metrics.mjs --web-bytes` (LLP 1047.002 D5): what of the runtime an app's plan reached.
   const moduleName = (id) => { const name = relative(gen, id); return name.startsWith('..') ? basename(id) : name; };
   writeFileSync(resolve(gen, 'modules.json'), JSON.stringify(Object.fromEntries(Object.entries(entry.modules).map(([id, m]) => [moduleName(id), m.renderedLength]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]))));
-  // Compress each tree-shaken module alone for attribution (LLP 1172.011 E1). These shares do not add up to a chunk:
-  // its minifier and compressor also share names and strings across modules.
+  // Compress each tree-shaken module in the launch closure alone for attribution (LLP 1172.011 E1). These shares do
+  // not add up to a chunk: its minifier and compressor also share names and strings across modules.
   if (production) {
-    const moduleBytes = {};
-    for (const chunk of built.output.filter(file => file.type === 'chunk')) {
+    if (preparedChunks.length !== deferredCount) throw new Error(`host/web-js/build.mjs: prepared chunk count changed (${deferredCount} -> ${preparedChunks.length})`);
+    const launch = new Set([...preloadModules, ...preparedChunks]), moduleBytes = {};
+    for (const chunk of built.output.filter(file => file.type === 'chunk' && launch.has(file.fileName))) {
       moduleBytes[chunk.fileName] = Object.fromEntries(Object.entries(chunk.modules).filter(([, m]) => m.renderedLength > 0).map(([id, m]) => {
         const code = Buffer.from(transformSync('module.js', m.code, { minify: true }).code);
         return [moduleName(id), brotliCompressSync(code, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: code.length } }).length];

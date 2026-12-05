@@ -450,3 +450,46 @@ export function inlineScript() {
     }
   } };
 }
+
+/** Every chunk reachable from `seeds` through `edges`, in DFS order. */
+export function reachableChunks(seeds, edges) {
+  const seen = new Set(), out = [];
+  for (const queue = [...seeds]; queue.length;) {
+    const name = queue.pop();
+    const next = seen.has(name) ? null : edges(name);
+    if (!next) continue;
+    seen.add(name);
+    out.push(name);
+    queue.push(...next);
+  }
+  return out;
+}
+
+/** Chunks the entry prepares at low priority (LLP 1047.003 D3, amended expo/exact#2314): non-eager chunks reachable
+ * from `entry` through static `imports` and build-owned (`own`) `import()`s. Indexing `facadeModuleId` and `moduleIds`
+ * covers empty facade and merged cyclic chunks; graphs with no authored dynamic import keep all non-eager chunks. */
+export function deferredChunks(entry, chunks, own, moduleInfo) {
+  if (!Object.hasOwn(chunks, entry)) throw new Error(`deferredChunks: missing entry chunk ${entry}`);
+  if (typeof moduleInfo !== 'function') throw new Error('deferredChunks: missing moduleInfo lookup');
+  const eager = new Set(reachableChunks([entry], name => Object.hasOwn(chunks, name) ? chunks[name]?.imports : null));
+  const chunksOf = new Map();
+  for (const [name, { facadeModuleId, moduleIds }] of Object.entries(chunks)) {
+    for (const id of facadeModuleId ? [facadeModuleId, ...(moduleIds ?? [])] : moduleIds ?? []) {
+      const set = chunksOf.get(id);
+      if (set) set.add(name); else chunksOf.set(id, new Set([name]));
+    }
+  }
+  const dynamicTargets = (chunk, owned) => {
+    const dynamic = new Set(chunk.dynamicImports ?? []), out = [];
+    if (dynamic.size) for (const id of chunk.moduleIds ?? []) if (Boolean(own(id)) === owned) {
+      for (const target of moduleInfo(id)?.dynamicallyImportedIds ?? []) {
+        for (const to of chunksOf.get(target) ?? []) if (dynamic.has(to)) out.push(to);
+      }
+    }
+    return out;
+  };
+  const kept = Object.values(chunks).some(chunk => dynamicTargets(chunk, false).length)
+    ? reachableChunks([entry], name => Object.hasOwn(chunks, name) ? [...(chunks[name].imports ?? []), ...dynamicTargets(chunks[name], true)] : null)
+    : Object.keys(chunks);
+  return kept.filter(name => !eager.has(name)).sort();
+}

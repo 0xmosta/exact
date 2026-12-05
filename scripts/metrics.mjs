@@ -273,7 +273,8 @@ const jsTargetBytes = (name, target) => {
   if (p.status !== 0 || !existsSync(entry)) return { ...measured, js: { failed: p.status !== 0 ? failure(p) : 'no production app.js' } };
   measured.js = sizesOf(entry);
   measured.module_brotli = JSON.parse(readFileSync(resolve(shipped, '.gen/module-bytes.json'), 'utf8'));
-  // The entry prepares every emitted chunk even when an interaction-activated document omits its head's preloads.
+  // `.gen/module-bytes.json` covers the launch closure (entry, static imports, and prepared build splits, excluding
+  // on-demand authored `import()` chunks), even when an interaction-activated document omits its head's preloads.
   const preloads = Object.keys(measured.module_brotli);
   measured.closure = preloads.map((f) => sizesOf(resolve(shipped, f))).reduce((sum, s) => ({ files: sum.files + 1, raw: sum.raw + s.raw, gzip: sum.gzip + s.gzip, brotli: sum.brotli + s.brotli }), { files: 0, raw: 0, gzip: 0, brotli: 0 });
   const modules = resolve(shipped, '.gen/modules.json');

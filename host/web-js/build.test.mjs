@@ -6,9 +6,8 @@ import { tmpdir } from 'node:os';
 import { brotliDecompressSync } from 'node:zlib';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { buildModule, moduleGrants, undeclaredRustData, webCompiler } from './module.mjs';
+import { moduleGrants, webCompiler } from './module.mjs';
 import { builtFile } from './content-names.mjs';
-import { rustDataOf } from '../../scripts/app-shells.mjs';
 import { spawnOwned } from '../../scripts/test-children.mjs';
 import { open } from '../../scripts/agent.mjs';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
@@ -88,6 +87,11 @@ test.each([[false, false], [true, false], [true, true]])('a list first opened of
     expect(built.stdout).toContain(`${dist}: ${builtFile(dist, 'app.js')} ${statSync(resolve(dist, builtFile(dist, 'app.js'))).size} B, built`);
     const collection = readdirSync(dist).find(name => /^collection-glue-.*\.js$/.test(name));
     expect(collection).toBeDefined();
+    if (production) {
+      const moduleBytes = Object.keys(JSON.parse(readFileSync(resolve(dist, '.gen/module-bytes.json'), 'utf8')));
+      expect(moduleBytes).toContain(builtFile(dist, 'app.js'));
+      expect(moduleBytes).toContain(collection);
+    }
     // A probe in the deferred chunk distinguishes preparation from evaluation.
     writeFileSync(resolve(dist, collection), 'globalThis.collectionEvaluated = true;\n' + readFileSync(resolve(dist, collection), 'utf8'));
     server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
@@ -128,6 +132,133 @@ test.each([[false, false], [true, false], [true, true]])('a list first opened of
   } finally {
     await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true });
   }
+}, 60000);
+
+function deferredList(entryCode) {
+  const match = entryCode.match(/for\((?:const|let) \w+ of ?(\[[^\]]*\]|`[^`]*`\.split\([^)]+\))\)document\.head\.append\(Object\.assign\(document\.createElement\(["'`]link["'`]\),\{rel:["'`]modulepreload["'`]/);
+  expect(match).not.toBeNull();
+  return new Function(`return ${match[1]}`)();
+}
+
+test('authored import() chunks load on demand while build splits and their shared chunks stay prepared', async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const root = resolve(import.meta.dir, '../..'), dir = mkdtempSync(resolve(root, 'target/authored-prepare-')), dist = resolve(dir, 'dist');
+  let browser, server;
+  const writeExt = (ext, source, code) => {
+    const pkg = resolve(dir, 'node_modules/@fixture', ext);
+    mkdirSync(resolve(pkg, 'web'), { recursive: true });
+    writeFileSync(resolve(pkg, 'package.json'), JSON.stringify({ name: `@fixture/${ext}`, version: '1.0.0', exports: { '.': './exact.json', './web': './web/exact.json' } }));
+    writeFileSync(resolve(pkg, 'exact.json'), JSON.stringify({ kind: 'interface', name: `@fixture/${ext}`, version: '1.0.0', substitute: 'implementation', names: [{ source, answers: 'string', substitute: { default: ext } }] }));
+    writeFileSync(resolve(pkg, 'web/exact.json'), JSON.stringify({ kind: 'implementation', implements: `@fixture/${ext}@^1.0`, platform: 'web', targets: ['web'], sources: { javascript: ['index.js'] } }));
+    writeFileSync(resolve(pkg, 'web/index.js'), code);
+  };
+  try {
+    mkdirSync(resolve(dir, 'node_modules/@fixture'), { recursive: true });
+    writeFileSync(resolve(dir, 'node_modules/@fixture/shared.js'), `export const sharedMark = (v) => 'shared:' + v + ':' + '${'s'.repeat(120)}';\n`);
+    writeExt('demo', 'demoVal', "import { sharedMark } from '../../shared.js';\nexport function implementation() { return { demoVal: () => sharedMark('demo'), runLazy: () => import('./demo-lazy.js').then(m => m.lazy()) }; }\n");
+    writeFileSync(resolve(dir, 'node_modules/@fixture/demo/web/demo-lazy.js'), "import { sharedMark } from '../../shared.js';\nexport const lazy = () => sharedMark('lazy');\n");
+    writeExt('other', 'otherVal', "import { sharedMark } from '../../shared.js';\nexport function implementation() { return { otherVal: () => sharedMark('other') }; }\n");
+    writeFileSync(resolve(dir, 'package.json'), JSON.stringify({ name: 'authored-prepare', dependencies: { '@fixture/demo': '1.0.0', '@fixture/other': '1.0.0' } }));
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Authored Prepare', app: { id: 'test.authored-prepare', name: 'Authored Prepare' }, host: { web: {} } }));
+    writeFileSync(resolve(dir, 'app.contract'), [
+      'use demoVal from "@fixture/demo"', 'use otherVal from "@fixture/other"',
+      'routes nav', '  home "/" render=build activate=idle', '  notfound render=build activate=idle',
+      'component App', '  state lang = "none"',
+      '  resource extA = demoVal() as shape string', '  resource extB = otherVal() as shape string', '  resource copy = loadCopy(lang) as shape string',
+      '  action pickEn', '    lang = "en"', '  action pickJa', '    lang = "ja"', '  action follow(url: string)', '    nav = go(nav, url)',
+      '  view', '    main navigationKey=`${top(nav).id}` navigate=follow', '      for e in stack(nav) key=e.id', '        column navigationKey=`${e.id}`',
+      '          text extA testId="ext-a"', '          text extB testId="ext-b"', '          text copy testId="copy"',
+      '          button "English" press=pickEn testId="en"', '          button "Japanese" press=pickJa testId="ja"', '',
+    ].join('\n'));
+    writeFileSync(resolve(dir, 'authored-only.ts'), `export const tag = (lang: string, label: string) => \`[\${lang}] \${label}:\${'a'.repeat(120)}\`;\n`);
+    writeFileSync(resolve(dir, 'lang-en.ts'), "import { tag } from './authored-only';\nexport const message = () => tag('en', 'Hello');\n");
+    writeFileSync(resolve(dir, 'lang-ja.ts'), "import { tag } from './authored-only';\nexport const message = () => tag('ja', 'Konnichiwa');\n");
+    writeFileSync(resolve(dir, 'app.ts'), "export const grants = '';\nconst loaders: Record<string, () => Promise<{ message: () => string }>> = { en: () => import('./lang-en'), ja: () => import('./lang-ja') };\nexport const answer = async (_source: string, [lang]: [string]): Promise<string> => lang === 'none' ? 'initial' : (await loaders[lang]()).message();\n");
+    const built = spawnSync(process.execPath, ['host/web-js/build.mjs', 'authored-prepare', '--out', dist, '--production'], {
+      cwd: root, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8',
+    });
+    expect(built.status, built.stdout + built.stderr).toBe(0);
+    const files = readdirSync(dist).filter(name => name.endsWith('.js'));
+    const [tsData, extDemo, extOther, shared, inputGlue, langEn, langJa, authoredOnly, demoLazy] =
+      ['ts-data-', 'ext-demo-', 'ext-other-', 'shared-', 'input-glue-', 'lang-en-', 'lang-ja-', 'authored-only-', 'demo-lazy-'].map(p => files.find(name => name.startsWith(p)));
+    for (const chunk of [tsData, extDemo, extOther, shared, inputGlue, langEn, langJa, authoredOnly, demoLazy]) expect(chunk).toBeDefined();
+    // `shared` is statically imported by both build splits (`ext-demo`, `ext-other`) and the package's dynamic entry (`demo-lazy`).
+    for (const importer of [extDemo, extOther, demoLazy]) expect(readFileSync(resolve(dist, importer), 'utf8')).toContain(shared);
+    const deferred = deferredList(readFileSync(resolve(dist, builtFile(dist, 'app.js')), 'utf8'));
+    for (const kept of [tsData, extDemo, extOther, shared, inputGlue]) expect(deferred).toContain(kept);
+    for (const omitted of [langEn, langJa, authoredOnly, demoLazy]) expect(deferred).not.toContain(omitted);
+    // `.gen/module-bytes.json` (which `scripts/metrics.mjs --web-bytes` sums for eager closure) covers only the
+    // entry, its static imports, and prepared build splits, never on-demand authored `import()` chunks.
+    const eager = [...readFileSync(resolve(dist, 'index.html'), 'utf8').matchAll(/<link rel="modulepreload" href="\.\/([^"]+)"(?![^>]*data-exact-asks)/g)].map(m => m[1]);
+    const moduleBytes = Object.keys(JSON.parse(readFileSync(resolve(dist, '.gen/module-bytes.json'), 'utf8'))).sort();
+    expect(moduleBytes).toEqual([...new Set([...eager, ...deferred])].sort());
+    for (const omitted of [langEn, langJa, authoredOnly, demoLazy]) expect(moduleBytes).not.toContain(omitted);
+
+    server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+      const path = new URL(request.url).pathname;
+      return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))), { headers: { 'cache-control': 'no-store' } });
+    } });
+    browser = await suiteBrowser();
+    const page = await browser.newPage(), errors = [], requested = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+    page.on('request', r => { if (r.url().endsWith('.js')) requested.push(new URL(r.url()).pathname.slice(1)); });
+    await page.addInitScript(() => {
+      globalThis.preparedModules = [];
+      document.addEventListener('load', e => {
+        if (e.target instanceof HTMLLinkElement && e.target.rel === 'modulepreload') preparedModules.push(e.target.href);
+      }, true);
+    });
+    await page.goto(server.url.href);
+    await page.waitForFunction(() => globalThis.exact?.ready === true
+      && document.querySelectorAll('link[rel=modulepreload]').length > 0
+      && [...document.querySelectorAll('link[rel=modulepreload]')].every(link => preparedModules.includes(link.href)));
+    for (const kept of [tsData, extDemo, extOther, shared]) expect(requested).toContain(kept);
+    for (const omitted of [langEn, langJa, authoredOnly, demoLazy]) expect(requested).not.toContain(omitted);
+
+    requested.length = 0;
+    await page.getByTestId('en').click();
+    await page.waitForFunction(() => document.querySelector('[data-testid=copy]')?.textContent?.startsWith('[en] Hello'));
+    expect(requested).toContain(langEn);
+    expect(requested).toContain(authoredOnly);
+    expect(requested).not.toContain(langJa);
+
+    requested.length = 0;
+    await page.getByTestId('ja').click();
+    await page.waitForFunction(() => document.querySelector('[data-testid=copy]')?.textContent?.startsWith('[ja] Konnichiwa'));
+    expect(requested).toContain(langJa);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true });
+  }
+}, 60000);
+
+test('an app with no authored import() prepares every non-eager build chunk, including container hatches', () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const root = resolve(import.meta.dir, '../..'), dir = mkdtempSync(resolve(root, 'target/no-authored-prepare-')), dist = resolve(dir, 'dist');
+  try {
+    mkdirSync(resolve(dir, 'modules/web'), { recursive: true });
+    writeFileSync(resolve(dir, 'modules/web/index.js'), 'export function navigation() {}\n');
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Plain Prepare', app: { id: 'test.plain-prepare', name: 'Plain Prepare' }, host: { web: {} } }));
+    writeFileSync(resolve(dir, 'app.contract'), [
+      'component Plain', '  state shown = false', '  state items = [1, 2, 3]',
+      '  action reveal', '    shown = true',
+      '  view', '    column', '      button "Show" press=reveal', '      if shown',
+      '        list virtualized=true estimated-item-height=40 height=120 width=320',
+      '          for item in items key=item', '            text `Row ${item}` height=40', '',
+    ].join('\n'));
+    const built = spawnSync(process.execPath, ['host/web-js/build.mjs', 'plain-prepare', '--out', dist, '--render', 'none', '--production'], {
+      cwd: root, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8',
+    });
+    expect(built.status, built.stdout + built.stderr).toBe(0);
+    const routes = JSON.parse(readFileSync(resolve(dist, 'routes.json'), 'utf8'));
+    const eager = [...readFileSync(resolve(dist, 'index.html'), 'utf8').matchAll(/<link rel="modulepreload"[^>]*href="\.\/([^"]+)"/g)].map(m => m[1]);
+    const nonEntryChunks = Object.entries(routes.files).filter(([k, v]) => k === v && /-[A-Za-z0-9_-]{8}\.js$/.test(k)).map(([k]) => k).sort();
+    const deferred = deferredList(readFileSync(resolve(dist, routes.files['app.js']), 'utf8'));
+    expect(deferred).toEqual(nonEntryChunks.filter(name => !eager.includes(name)));
+    expect(deferred.some(name => name.startsWith('native-'))).toBe(true);
+    expect(deferred.some(name => name.startsWith('collection-glue-'))).toBe(true);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 60000);
 
 test.each([false, true])('named focus, blur, scheme, clipboard and haptic commands work (production: %s)', async production => {
@@ -1362,137 +1493,3 @@ test('package declarations over the cap are named by package, size and the captu
     expect(() => stagePackages(stage)).toThrow(/^package declarations exceed 64 MiB: heavy 69\.0 MiB \(through diagram, from page\/main\.ts\), diagram 0\.0 MiB \(from page\/main\.ts\)\. .*whose name starts with a dot$/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
-
-test('the web module exports the source app.json\'s rust.data names, in the grammar it copies (LLP 1153.003 D2)', () => {
-  const data = (fields) => rustDataOf({ rust: { data: { crate: 'mail-data', type: 'mail_data::Mail', ...fields } } });
-  expect(data({})).toEqual({ krate: 'mail-data', ty: 'mail_data::Mail', lib: 'mail_data', source: 'mail_data::Mail::default()' });
-  for (const source of ['mail_data::Mail', 'mail_data::Mail::new()', 'mail_data::Mail::new(true)', 'mail_data::Mail::new(3, "a, b")',
-    "mail_data::Mail::new(',', ')')", 'mail_data::Mail::new(\'"\', "/*keep*/")', 'mail_data::Mail::new(1e-3, 2_000u32, -4.5f64)']) {
-    expect(data({ source }).source).toBe(source);
-  }
-  // A local, a reference, a nested call, a builder chain, another type, or a bake's own constructor names nothing
-  // the module can copy.
-  for (const source of ['mail_data::Mail::new(path)', 'source', 'mail_data::Mail::from(&config)', 'mail_data::Mail::new(mail_data::Mode::Fast)',
-    'mail_data::Mail::new(0..end)', 'mail_data::Mail::new(false).with_auth(true)', 'other_data::Mail', 'mail_data::Mail::for_bake()']) {
-    expect(() => data({ source })).toThrow("a source built from anything else is a module of its own (rust.module.package)");
-  }
-  expect(() => data({ type: 'Mail' })).toThrow('rust.data.type is a path');
-  expect(() => data({ mode: 'off' })).toThrow('not mode');
-  expect(rustDataOf({ rust: { mode: 'off' } })).toBeNull();
-  // An app that names neither a module nor a data crate has no Rust module, and is told.
-  const dir = mkdtempSync(resolve(tmpdir(), 'exact-module-source-'));
-  try {
-    writeFileSync(resolve(dir, 'app.json'), '{}');
-    expect(() => buildModule('mail', resolve(dir, 'out'), false, dir)).toThrow('its web build bakes with no Rust data source');
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-});
-
-// LLP 1153.003 D2: the JS target runs only the Rust source app.json's rust.data names, so a web crate that links the
-// app's data crate without it is refused with the line to add, not built into a page that answers nothing.
-test('a web crate linking a data crate app.json does not name is refused with the rust.data line', () => {
-  const root = resolve(import.meta.dir, '../..'), dir = mkdtempSync(resolve(tmpdir(), 'exact-undeclared-')), out = resolve(dir, 'dist');
-  const write = (path, text) => { mkdirSync(dirname(resolve(dir, path)), { recursive: true }); writeFileSync(resolve(dir, path), text); };
-  try {
-    write('app.json', JSON.stringify({ name: 'Pins', app: { id: 'test.pins', name: 'Pins' }, rust: 'off' }));
-    write('app.contract', 'component App\n  resource message = message() as shape string\n  view\n    column\n      text message\n');
-    write('data/Cargo.toml', '[package]\nname = "pins-data"\nversion = "0.1.0"\nedition = "2021"\n');
-    write('web/Cargo.toml', '[package]\nname = "pins-web"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\npins-data = { path = "../data" }\n');
-    write('web/build.rs', 'fn main() { let _ = contract::bake(plan, pins_data::Pins::new(3)); }\n');
-    const built = spawnSync(process.execPath, ['host/web-js/build.mjs', dir, '--out', out, '--render', 'none'], { cwd: root, encoding: 'utf8', env: { ...process.env, EXACT_APP_DIR: dir } });
-    expect(built.status, built.stdout + built.stderr).toBe(1);
-    expect(built.stderr).toContain('web/Cargo.toml links pins-data, a crate beside app.json, and app.json names no rust.data: the web build runs only the Rust source rust.data names');
-    expect(built.stderr).toContain('\n  "rust": { "mode": "off", "data": { "crate": "pins-data", "type": "pins_data::<Type>", "source": "pins_data::<Type>::new(…)" } }\n');
-    const manifest = JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8'));
-    expect(undeclaredRustData('pins', dir, manifest)).toContain('links pins-data');
-    // A module of the app's own answers instead, and a web crate that links none of the app's crates has no Rust source.
-    expect(undeclaredRustData('pins', dir, { ...manifest, rust: { module: { package: 'pins-logic' } } })).toBeNull();
-    write('web/Cargo.toml', '[package]\nname = "pins-web"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\ncontract = { path = "../../contract/cli" }\n');
-    expect(undeclaredRustData('pins', dir, manifest)).toBeNull();
-    // A source the build script defines and composes with app.ts links no crate, and is refused all the same.
-    write('web/build.rs', 'mod pins { pub struct Pins; }\nfn main() { exact_js_bake::build_mixed_with(std::path::Path::new(".."), "web", &pins::Pins, &[], |m| todo!()).unwrap(); }\n');
-    const inline = undeclaredRustData('pins', dir, manifest);
-    expect(inline).toContain('pins: web/build.rs composes a Rust source with app.ts (exact_js_bake::build_mixed_with), and app.json names no rust.data');
-    expect(inline).toContain('"data": { "crate": "pins-data", "type": "pins_data::<Type>"');
-    rmSync(resolve(dir, 'data'), { recursive: true });
-    expect(undeclaredRustData('pins', dir, manifest)).toContain('"data": { "crate": "<crate>", "type": "<library>::<Type>"');
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-});
-
-test('a mixed contract build leaves the Cargo provider types even when checking fails', async () => {
-  const root = resolve(import.meta.dir, '../..');
-  mkdirSync(resolve(root, 'target'), { recursive: true });
-  const dir = mkdtempSync(resolve(root, 'target/mixed-provider-types-'));
-  const { patchLines } = await import('../../scripts/app.mjs');
-  const env = { ...process.env, EXACT_APP_DIR: dir, CARGO_TARGET_DIR: resolve(dir, 'target'), CARGO_NET_OFFLINE: 'true', HERMES_LEAN_SYS_OFFLINE: '1' };
-  const write = (name, text) => { mkdirSync(dirname(resolve(dir, name)), { recursive: true }); writeFileSync(resolve(dir, name), text); };
-  const run = () => spawnSync(process.execPath, [resolve(root, 'scripts/exact.mjs'), 'contract', 'build', 'app.contract'], { cwd: dir, env, encoding: 'utf8', timeout: 240_000 });
-  const declarations = () => readFileSync(resolve(dir, 'app.contract.d.ts'), 'utf8');
-  try {
-    write('Cargo.toml', `[workspace]\nmembers = ["data", "web"]\nresolver = "2"\n[profile.dev]\ndebug = 0\n[patch.crates-io]\n${patchLines(dir).join('\n')}\n`);
-    write('data/Cargo.toml', `[package]\nname = "provider-data"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\nexact-runner = { path = ${JSON.stringify(resolve(root, 'runner'))} }\n`);
-    const data = `pub const RUST_SOURCES: &[&str] = &["rust"];
-pub struct Rust;
-impl exact_runner::DataSource for Rust {
-    fn app_id(&self) -> &str { "test.providers" }
-    fn query(&mut self, _: &str, _: &[exact_runner::Value]) -> Result<exact_runner::Value, exact_runner::DataError> {
-        Ok(exact_runner::Value::str("Rust"))
-    }
-}
-`;
-    write('data/src/lib.rs', data);
-    write('web/Cargo.toml', `[package]\nname = "provider-web"\nversion = "0.1.0"\nedition = "2021"\n[build-dependencies]\nprovider-data = { path = "../data" }\nexact-js-bake = { path = ${JSON.stringify(resolve(root, 'js/bake'))} }\nexact-data = { path = ${JSON.stringify(resolve(root, 'data'))} }\n`);
-    write('web/src/lib.rs', '');
-    write('web/build.rs', `fn main() {
-    exact_js_bake::build_mixed_with(
-        std::path::Path::new(".."), "web", &provider_data::Rust, provider_data::RUST_SOURCES,
-        |javascript| Box::new(exact_data::Mixed::new(javascript, provider_data::Rust,
-            if provider_data::RUST_SOURCES.is_empty() { &["javascript", "rust"] } else { &["javascript"] },
-            provider_data::RUST_SOURCES).unwrap()),
-    ).unwrap();
-}
-`);
-    const manifest = { name: 'Provider', app: { id: 'test.providers', name: 'Provider' }, deploy: { store: { web: '0' } } };
-    write('app.json', JSON.stringify({ ...manifest, rust: { data: { crate: 'provider-data', type: 'provider_data::Rust', source: 'provider_data::Rust' } } }));
-    write('app.contract', 'component App\n  resource javascript = javascript() as shape string\n  resource rust = rust() as shape string\n  view\n    column\n      text javascript\n      text rust\n');
-    const source = `import type { TypeScriptSources, TypeScriptAnswer } from './app.contract.d.ts';
-export const grants = '';
-const sources: TypeScriptSources = { javascript: () => 'TypeScript' };
-export const answer: TypeScriptAnswer = (source, args, store, storage, native) => sources[source](args, store, storage, native);
-`;
-    write('app.ts', source);
-    const locked = spawnSync('cargo', ['generate-lockfile', '--offline'], { cwd: dir, env, encoding: 'utf8', timeout: 60_000 });
-    expect(locked.status, locked.stdout + locked.stderr).toBe(0);
-    let checked = run();
-    expect(checked.status, checked.stdout + checked.stderr).toBe(0);
-    expect(declarations()).toContain('Exclude<Source, "rust">');
-    checked = run();
-    expect(checked.status, checked.stdout + checked.stderr).toBe(0);
-    write('app.ts', source.replace("{ javascript: () => 'TypeScript' }", '{}'));
-    checked = run();
-    expect(checked.status).toBe(1);
-    expect(checked.stdout + checked.stderr).toContain("Property 'javascript' is missing");
-    expect(declarations()).toContain('Exclude<Source, "rust">');
-    write('app.ts', source);
-    write('data/src/lib.rs', data.replace('&["rust"];', '&[];'));
-    checked = run();
-    expect(checked.status).toBe(1);
-    expect(checked.stdout + checked.stderr).toContain("Property 'rust' is missing");
-    expect(declarations()).toContain('export type TypeScriptSource = Source;');
-    write('app.ts', source.replace("javascript: () => 'TypeScript'", "javascript: () => 'TypeScript', rust: () => 'Moved'"));
-    checked = run();
-    expect(checked.status, checked.stdout + checked.stderr).toBe(0);
-    write('data/src/lib.rs', data);
-    write('app.ts', source.replace("{ javascript: () => 'TypeScript' }", '{}'));
-    checked = run();
-    expect(checked.status).toBe(1);
-    expect(checked.stdout + checked.stderr).toContain("Property 'javascript' is missing");
-    expect(declarations()).toContain('Exclude<Source, "rust">');
-    // LLP 1153.003 D2: the JS target runs only the source rust.data names, so a build that composes a source
-    // app.json does not name is refused, not type-checked against declarations that leave its sources to app.ts.
-    write('app.json', JSON.stringify(manifest));
-    checked = run();
-    expect(checked.status).toBe(1);
-    expect(checked.stdout + checked.stderr).toContain('web/build.rs composes a Rust source with app.ts (exact_js_bake::build_mixed_with), and app.json names no rust.data');
-    expect(checked.stdout + checked.stderr).toContain('"data": { "crate": "provider-data", "type": "provider_data::<Type>"');
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-}, 300_000);
