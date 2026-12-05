@@ -2302,3 +2302,31 @@ component A
       button id="slot"
         text "Not a place"
       box portal="slot"
+---
+== lower-media-class
+# LLP 1048.003 D3: a conditional class expands differing rows as computed values.
+style PaneMain
+  width="60%"
+  @media (max-width: 899px)
+    width="44%"
+style Pane
+  width="40%"
+component A
+  state main = true
+  view
+    box class=(main ? PaneMain : Pane)
+      text "a"
+---
+== lower-media-class
+# LLP 1048.003 D3: an `@media` row absent from another arm becomes computed even without a base row.
+style PaneMain
+  opacity=1
+  @media (max-width: 899px)
+    padding=8
+style Pane
+  opacity=0.8
+component A
+  state main = true
+  view
+    box class=(main ? PaneMain : Pane)
+      text "a"

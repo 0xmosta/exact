@@ -671,7 +671,7 @@ impl Lowerer<'_> {
             );
         }
         let (non_media, media_blocks, class_len) =
-            crate::media_rules::extract(expanded, class_len)?;
+            crate::media_rules::extract(expanded, class_len, &class_spans)?;
         let expanded = non_media.as_slice();
         let states =
             self.fold_states(expanded, target, &class_fallbacks, class_len, scope, locals)?;

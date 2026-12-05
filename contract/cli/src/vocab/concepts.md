@@ -2056,7 +2056,9 @@ properties by viewport width (`min-width`, `max-width`, `width`, or Level 4 rang
 `width >= 640px` and `600px <= width < 1200px`, in `px` — LLP 1048.003 D3). Rows inside `@media`
 must be literal CSS style values, so static `render=build` pages emit pure CSS `@media` rules
 with zero JavaScript and no mobile-to-desktop flash, while native hosts evaluate them on viewport
-resize. For fluid columns without breakpoints, use a grid of
+resize. With a conditional `class=`, put the breakpoint in the condition using `exactViewport()`
+in app components or the injected `snapshot_viewport.width` in snapshots.
+For fluid columns without breakpoints, use a grid of
 `repeat(auto-fill, minmax(min(100%, 12rem), 1fr))` or wrapping flex items; for structural
 branching (mounting different subtrees or reading preferences), read `exactViewport()`.
 

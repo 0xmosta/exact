@@ -1,5 +1,6 @@
 //! Lowering's refusals.
 
+use crate::media_rules::{AUTHORED_VALUE_DETAIL, CLASS_VALUE_DETAIL};
 use contract_syntax::Span;
 
 /// A typed rejection.
@@ -57,25 +58,27 @@ impl<S: Eq + std::hash::Hash> DistinctSet<S> {
 
 type SiteKey = (&'static str, u32, u32, u32);
 
-fn site_key(error: &LowerError) -> SiteKey {
-    (
-        error.id,
-        error.span.source_id,
-        error.span.line,
-        error.span.col,
-    )
-}
-
-/// Deduplicates [`LowerError`]s by displayed `(id, file, line, column, message)`
-/// without allocating a key string on duplicate hits.
+/// Deduplicates displayed refusals in first-occurrence order.
 #[derive(Default)]
 pub(crate) struct ShownSet(DistinctSet<SiteKey>);
 
 impl ShownSet {
     pub(crate) fn admit(&mut self, error: &LowerError) -> bool {
-        crate::theme::with_shown_message(&error.message, |message| {
-            self.0.admit(site_key(error), message)
-        })
+        crate::theme::with_shown_message(&error.message, |message| self.admit_shown(error, message))
+    }
+
+    fn admit_shown(&mut self, error: &LowerError, message: &str) -> bool {
+        // Different class expansions can refuse the same property and query at one style row.
+        let (id, detail) = match error.id {
+            "lower-media-class" => ("lower-media-value", CLASS_VALUE_DETAIL),
+            "lower-media-value" => ("lower-media-value", AUTHORED_VALUE_DETAIL),
+            id => (id, ""),
+        };
+        let key = message
+            .strip_suffix(detail)
+            .expect("refusal has its detail");
+        let span = error.span;
+        self.0.admit((id, span.source_id, span.line, span.col), key)
     }
 
     fn len(&self) -> usize {
@@ -93,11 +96,11 @@ pub(crate) fn shown_distinct(
     if limit == 0 {
         return Vec::new();
     }
-    let mut seen = DistinctSet::default();
+    let mut seen = ShownSet::default();
     let mut out = Vec::with_capacity(errors.len().min(limit));
     for mut error in errors {
         rewrite(&mut error.message);
-        if seen.admit(site_key(&error), &error.message) {
+        if seen.admit_shown(&error, &error.message) {
             out.push(error);
             if out.len() >= limit {
                 break;

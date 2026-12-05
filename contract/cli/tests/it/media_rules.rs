@@ -229,3 +229,382 @@ fn refuses_computed_base_colliding_with_media_same_style_id() {
     let plan = compile(disjoint).expect("disjoint dynamic base and @media must compile");
     assert_eq!(plan.media.len(), 1);
 }
+
+#[test]
+fn refuses_conditional_class_with_differing_media_rows() {
+    let cases = [
+        (
+            "width",
+            "(max-width:899px)",
+            r#"style PaneMain
+  width="60%"
+  @media (max-width: 899px)
+    width="44%"
+
+style Pane
+  width="40%"
+
+component App
+  state main = true
+  view
+    box class=(main ? PaneMain : Pane)
+      text "a"
+"#,
+        ),
+        (
+            "padding",
+            "(max-width:899px)",
+            r#"style PaneMain
+  opacity=1
+  @media (max-width: 899px)
+    padding=8
+
+style Pane
+  opacity=0.8
+
+component App
+  state main = true
+  view
+    box class=(main ? PaneMain : Pane)
+      text "a"
+"#,
+        ),
+        (
+            "padding",
+            "(max-width:899px)",
+            r#"style Narrow
+  @media (max-width: 899px)
+    padding=8
+
+style Wide
+  padding=16
+
+component App
+  state on = true
+  view
+    list appearance="auto" class=(on ? Narrow : Wide)
+      section
+        text "a"
+"#,
+        ),
+        (
+            "width",
+            "(max-width:899px)",
+            r#"style PaneMain
+  @media (max-width: 899px)
+    width="44%"
+
+style PaneMid
+  @media (max-width: 899px)
+    width="50%"
+
+style Pane
+  width="40%"
+
+component App
+  state a = true
+  state b = false
+  view
+    box class=(a ? PaneMain : b ? PaneMid : Pane)
+      text "a"
+"#,
+        ),
+    ];
+    for (prop, query, src) in cases {
+        let err = contract::compile(src).expect_err("conditional class with @media must fail");
+        assert_eq!(err.id, "lower-media-class", "{err}");
+        assert!(
+            err.message.contains(&format!("`{prop}`")),
+            "{}",
+            err.message
+        );
+        assert!(
+            err.message.contains(&format!("@media {query}")),
+            "{}",
+            err.message
+        );
+        assert!(
+            err.message.contains("conditional `class=`"),
+            "{}",
+            err.message
+        );
+        assert!(err.message.contains("class=Name"), "{}", err.message);
+        assert!(err.message.contains("exactViewport()"), "{}", err.message);
+        assert!(!err.message.contains("literal constant"), "{}", err.message);
+    }
+}
+
+#[test]
+fn keeps_lower_media_value_for_authored_computed_media_row() {
+    let expected = "`animation-timeline` inside `@media (min-width:900px)` must be a literal constant so static pages (`render=build`) can emit CSS `@media` rules without JavaScript";
+    let plain = r#"component App
+  state tl = "auto"
+  view
+    box
+      @media (min-width: 900px)
+        animation-timeline=tl
+      text "a"
+"#;
+    // Also verify when `compose_animation` shortens the class rows ahead of `extract`.
+    let with_anim_class = r#"keyframes fade
+  to opacity=0
+
+style S
+  animation-name="fade"
+  animation-duration="1s"
+
+component App
+  state tl = "auto"
+  view
+    box class=S
+      @media (min-width: 900px)
+        animation-timeline=tl
+      text "a"
+"#;
+    for src in [plain, with_anim_class] {
+        let err = contract::compile(src).expect_err("computed own @media row must fail");
+        assert_eq!(err.id, "lower-media-value", "{err}");
+        assert_eq!(err.message, expected);
+    }
+    // Authored computed expressions inside `@media` are rejected at parse time.
+    let authored_expr = r#"component App
+  state wide = true
+  view
+    box
+      @media (min-width: 900px)
+        width=(wide ? "44%" : "60%")
+      text "a"
+"#;
+    let err = contract::compile(authored_expr).expect_err("computed expression in @media fails");
+    assert_eq!(err.id, "contract-style-literal", "{err}");
+}
+
+#[test]
+fn allows_conditional_class_with_equal_media_rows() {
+    let equal_static_base = r#"style PaneMain
+  opacity=1
+  @media (max-width: 899px)
+    width="44%"
+
+style Pane
+  opacity=0.8
+  @media (max-width: 899px)
+    width="44%"
+
+component App
+  state main = true
+  view
+    box class=(main ? PaneMain : Pane)
+      text "hi"
+"#;
+    let plan = contract::compile(equal_static_base)
+        .expect("conditional class with identical @media rows must compile");
+    assert_eq!(plan.media.len(), 1);
+    assert_eq!(plan.media[0].to_css(), "(max-width:899px)");
+
+    // Equal `@media` rows still collide with a computed base on the same property.
+    let equal_computed_base = r#"style PaneMain
+  width="60%"
+  @media (max-width: 899px)
+    width="44%"
+
+style Pane
+  width="40%"
+  @media (max-width: 899px)
+    width="44%"
+
+component App
+  state main = true
+  view
+    box class=(main ? PaneMain : Pane)
+      text "hi"
+"#;
+    let err = contract::compile(equal_computed_base)
+        .expect_err("equal @media rows beside computed base must fail");
+    assert_eq!(err.id, "lower-media-dynamic", "{err}");
+}
+
+fn media_widget() -> contract::Widget {
+    contract::Widget {
+        requires_secrets: false,
+        kind: "media-check".into(),
+        title: None,
+        description: None,
+        families: vec!["systemSmall".into()],
+        watch_families: vec![],
+        component: "Card".into(),
+        props: "Props".into(),
+        refresh: "refreshCard".into(),
+        preview: serde_json::json!({"on": true}),
+        configuration: None,
+    }
+}
+
+#[test]
+fn snapshot_non_literal_media_rows_keep_lower_media_value() {
+    let widget = media_widget();
+    let expected = "`animation-timeline` inside `@media (min-width:900px)` must be a literal constant so static pages (`render=build`) can emit CSS `@media` rules without JavaScript";
+    let plain = r#"shape Props
+  on: bool
+
+timeline TL
+
+style S
+  @media (min-width: 900px)
+    animation-timeline=TL
+
+component Card
+  props
+    on: bool
+  view
+    box class=S
+      text "a"
+"#;
+    let conditional_none = r#"shape Props
+  on: bool
+
+timeline TL
+
+style S
+  @media (min-width: 900px)
+    animation-timeline=TL
+
+component Card
+  props
+    on: bool
+  view
+    box class=(on ? S : none)
+      text "a"
+"#;
+    let conditional_mixed = r#"shape Props
+  on: bool
+
+timeline TL
+
+style S
+  @media (min-width: 900px)
+    animation-timeline=TL
+
+style Other
+  @media (min-width: 900px)
+    animation-timeline="auto"
+
+component Card
+  props
+    on: bool
+  view
+    box class=(on ? S : Other)
+      text "a"
+"#;
+    for (label, src) in [
+        ("plain class=S", plain),
+        ("conditional class=(on ? S : none)", conditional_none),
+        ("conditional class=(on ? S : Other)", conditional_mixed),
+    ] {
+        let errs = contract::snapshot::compile(src, &widget).expect_err(&format!(
+            "{label}: non-literal animation-timeline in @media must fail"
+        ));
+        assert_eq!(errs.len(), 1, "{label}: {errs:?}");
+        assert_eq!(errs[0].id, "lower-media-value", "{label}: {}", errs[0]);
+        assert_eq!(errs[0].message, expected, "{label}");
+    }
+}
+
+#[test]
+fn deduplicates_lower_media_class_across_distinct_arm_sets() {
+    let mut src = String::from(
+        "style Panel\n  width=\"60%\"\n  @media (max-width: 899px)\n    width=\"44%\"\n\n",
+    );
+    for i in 0..contract::MAX_DIAGNOSTICS {
+        src.push_str(&format!("style Other{i}\n  width=\"40%\"\n\n"));
+    }
+    src.push_str("component App\n  state main = true\n  view\n    column\n");
+    for i in 0..contract::MAX_DIAGNOSTICS {
+        src.push_str(&format!(
+            "      box class=(main ? Panel : Other{i})\n        text \"{i}\"\n"
+        ));
+    }
+    src.push_str(
+        "      box\n        @media (max-width: 899px)\n          testId=\"x\"\n        text \"tail\"\n",
+    );
+    let errs = contract::compile_path_source_all(std::path::Path::new("app.contract"), &src, false)
+        .err()
+        .expect("must report lower-media-class and trailing lower-media-attr");
+    let ids: Vec<&str> = errs.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec!["lower-media-class", "lower-media-attr"],
+        "{errs:?}"
+    );
+    assert_eq!(errs[0].span.line, 4);
+}
+
+#[test]
+fn snapshot_media_value_and_class_share_a_diagnostic_slot() {
+    let mut src = String::from(
+        "shape Props\n  on: bool\n\ntimeline TL\n\nstyle Other\n  @media (min-width: 900px)\n    animation-timeline=TL\n\n",
+    );
+    let row_count = contract::MAX_DIAGNOSTICS / 2;
+    for i in 0..row_count {
+        src.push_str(&format!(
+            "style S{i}\n  @media (min-width: 900px)\n    animation-timeline=\"auto\"\n\n"
+        ));
+    }
+    src.push_str("component Card\n  props\n    on: bool\n  view\n    column\n");
+    let mut expected = Vec::new();
+    for i in 0..row_count {
+        let arms = if i % 2 == 0 {
+            expected.push("lower-media-class");
+            ["none", "Other"]
+        } else {
+            expected.push("lower-media-value");
+            ["Other", "none"]
+        };
+        for arm in arms {
+            src.push_str(&format!("      box class=(on ? S{i} : {arm})\n"));
+        }
+    }
+    src.push_str("      box\n        @media (min-width: 900px)\n          testId=\"tail\"\n");
+    expected.push("lower-media-attr");
+    let errors = contract::snapshot::compile(&src, &media_widget()).unwrap_err();
+    let ids: Vec<_> = errors.iter().map(|error| error.id.as_str()).collect();
+    assert_eq!(ids, expected);
+}
+
+#[test]
+fn snapshot_conditional_class_suggests_the_viewport_inject() {
+    let src = r#"shape Props
+  on: bool
+
+shape V
+  width: number
+
+style Wide
+  width="60%"
+  @media (max-width: 899px)
+    width="44%"
+
+style Narrow
+  width="44%"
+
+component Card
+  props
+    on: bool
+  view
+    box class=(on ? Wide : Narrow)
+      text "a"
+"#;
+    let widget = media_widget();
+    let errors = contract::snapshot::compile(src, &widget).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].id, "lower-media-class");
+    let message = &errors[0].message;
+    assert!(message.contains("`snapshot_viewport: V`"), "{message}");
+    assert!(message.contains("`snapshot_viewport.width`"), "{message}");
+
+    let with_inject = src
+        .replace("  @media (max-width: 899px)\n    width=\"44%\"\n", "")
+        .replace("  view\n", "  inject\n    snapshot_viewport: V\n  view\n")
+        .replace("on ? Wide", "on and snapshot_viewport.width >= 900 ? Wide");
+    contract::snapshot::compile(&with_inject, &widget).expect("viewport inject compiles");
+}

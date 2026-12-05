@@ -236,9 +236,15 @@ element before its children (never nested, and never inside a `:state` part):
 `@media (min-width: 900px)`, `@media (max-width: 899px)`, `@media (min-width: 600px) and (max-width: 1199px)`,
 or Media Queries Level 4 ranges (`@media (width >= 900px)`, `@media (600px <= width < 1200px)`).
 Widths are non-negative `px` (or unitless `0`). Only literal style rows (theme
-tokens and `unset` included) are admitted; a non-style attribute, a computed
-value, or a `@media` row that collides with a computed base binding for the same
-style property is refused (`lower-media-dynamic`). Matching blocks compose in
+tokens and `unset` included) are admitted. A non-style attribute raises
+`lower-media-attr`. An authored computed expression raises `contract-style-literal`,
+and a non-literal row that reaches lowering raises `lower-media-value`. A row that
+differs across the arms of a conditional `class=` raises `lower-media-class`. Use a
+plain `class=Name` or move the breakpoint into the class condition. App components
+read the width from `exactViewport()`. Snapshot components inject `snapshot_viewport`
+and read `snapshot_viewport.width`.
+A media row that collides with a computed base binding for the same style property
+raises `lower-media-dynamic`. Matching blocks compose in
 source order (`class=` before the node's own), over static base rows and under
 `:hover`, `:focus-visible`, and `:active`. On the web JS target they emit
 static `@media` CSS rules with zero hydration flash; native hosts re-evaluate
