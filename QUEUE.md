@@ -15,6 +15,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+- **`docs/contract-grammar.md` does not describe `dropAccept` or a hover `DragEvent`'s `types`, and still says `dragenter` and `dragleave` carry "no data"** (the "Drag and drop" paragraph beside `files` `[]`; landed with #3521, noted on #2790). State the `types` list a hover event carries (`"files"`, a file's media type where the host knows it), what `dropAccept` takes, and which hosts answer today; `contract vocab DragEvent` already prints the field.
 - **A run's `frame()` width can change with scroll in a paragraph rotated 90 degrees that holds a cross-run ligature** (#3145, 2026-12-05; `runner/src/geometry/inline_frame.rs:104`). The positive-area test compares translated, rounded viewport endpoints, so a zero-width ligature tail can gain height and pull in another line (width 18.625 becomes 38.625). Classify fragments by the transform's linear part before translation, exactly for quarter turns, and add the scroll case to the ligature test.
 - **Grouped rows with conditional alignment** (#3245). Honour bound `justify-content` live, including media and state rules, while retaining the platform's cell controls and accessibility.
 - **Grouped rows with a grid or `align-items`** (#3245, LLP 1084 D4). iOS can still draw these as standard cells, and the sheet can box a column title and its value into one grid item.
