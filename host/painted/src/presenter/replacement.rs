@@ -445,6 +445,7 @@ impl<D: DataSource> Presenter<D> {
         self.content_region_refuses()?;
         let module = module.or_else(|| self.module.clone());
         let decoded = Plan::decode(plan).map_err(HostError::Plan)?;
+        crate::delivery::within_ceiling(&decoded, &self.compat).map_err(HostError::Asset)?;
         // Preserve live font state until the candidate runner boots successfully.
         let candidate_text = (self.make_text)(&decoded, &self.assets);
         if let Some(reason) = self.assets.take_refusal() {

@@ -563,6 +563,13 @@ impl<D: DataSource> Host<D> {
             _ => None,
         };
         let plan = plan_bytes.decode().map_err(HostError::Plan)?;
+        if let Some(json) = compat.filter(|j| exact_runner::delivery::production(j)) {
+            exact_runner::grants::check_plan_against_ceiling(
+                &plan,
+                exact_runner::delivery::grant_ceiling(json).as_deref(),
+            )
+            .map_err(HostError::Delivery)?;
+        }
         let entry_props = match entry_meta {
             Some((props, configuration)) => {
                 Some(snapshot::slots(&plan, props, configuration).map_err(HostError::Layout)?)

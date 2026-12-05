@@ -1011,8 +1011,10 @@ fn development_variable(name: &str) -> bool {
         name,
         "EXACT_AGENT"
             | "EXACT_HATCHES"
+            | "EXACT_MODULES"
             | "EXACT_PLAN"
             | "EXACT_DEV_PLAN"
+            | "EXACT_STORE"
             | "EXACT_VNC"
             | "EXACT_VNC_PASSWORD"
             | "EXACT_SMOKE"

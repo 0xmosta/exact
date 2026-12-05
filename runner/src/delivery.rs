@@ -48,6 +48,16 @@ pub fn production(json: &str) -> bool {
         == Some("\"production\"")
 }
 
+/// The binary's baked `inputs.grantCeiling` string from `compat.json`, if present.
+pub fn grant_ceiling(json: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    value
+        .get("inputs")?
+        .get("grantCeiling")?
+        .as_str()
+        .map(str::to_owned)
+}
+
 /// Every field the runner can fill, by the name a declared shape gives it.
 /// A shape that names anything else is refused at bake (`bake-delivery-field`).
 pub const FIELDS: [&str; 12] = [
@@ -323,6 +333,12 @@ mod tests {
         assert!(production(
             r#"{"id":"a","inputs":{"app":"x","trust":"production"},"embedded":{"trust":"production"}}"#
         ));
+        assert_eq!(
+            grant_ceiling(COMPAT),
+            Some("net.fetch https://a/\"x\"".into())
+        );
+        assert_eq!(grant_ceiling(r#"{"inputs":{"grantCeiling":null}}"#), None);
+        assert_eq!(grant_ceiling("not json"), None);
         // An updater-free (L=0) production binary: no trust in its cohort.
         assert!(production(
             r#"{"id":"a","inputs":{"store":{"L":"0"},"trust":null},"embedded":{"seq":0,"trust":"production"}}"#

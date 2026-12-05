@@ -135,12 +135,13 @@ final class BuildChannelTests: XCTestCase {
             "EXACT_AGENT_SOCKET": "/tmp/a.sock",
             "EXACT_HATCHES": "off",
             "EXACT_MODULES": "/tmp/mod.dylib",
+            "EXACT_STORE": "memory",
             "KEEP": "yes",
         ]
         var unset: [String] = []
         let prodEnv = ExactEnv.sanitize(raw, production: true) { unset.append($0) }
         XCTAssertEqual(prodEnv, ["KEEP": "yes"])
-        XCTAssertEqual(Set(unset), ["EXACT_PLAN", "EXACT_DEV_PLAN", "EXACT_AGENT", "EXACT_AGENT_SOCKET", "EXACT_HATCHES", "EXACT_MODULES"])
+        XCTAssertEqual(Set(unset), ["EXACT_PLAN", "EXACT_DEV_PLAN", "EXACT_AGENT", "EXACT_AGENT_SOCKET", "EXACT_HATCHES", "EXACT_MODULES", "EXACT_STORE"])
         let devEnv = ExactEnv.sanitize(raw, production: false) { _ in XCTFail("development keeps overrides") }
         XCTAssertEqual(devEnv, raw)
     }

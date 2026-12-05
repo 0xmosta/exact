@@ -12,14 +12,14 @@ public enum ExactEnv {
     /// The process's environment. A production bake never enters agent mode
     /// (LLP 1069.007 D2, ruled) and takes no module or plan override (LLP 1024
     /// D5, LLP 1047.001 §9.13): its `EXACT_AGENT`, `EXACT_AGENT_*`,
-    /// `EXACT_HATCHES`, `EXACT_MODULES`, `EXACT_PLAN` and `EXACT_DEV_PLAN`
-    /// variables are dropped here, from the process too, before this host or
-    /// its library reads one.
+    /// `EXACT_HATCHES`, `EXACT_MODULES`, `EXACT_PLAN`, `EXACT_DEV_PLAN` and
+    /// `EXACT_STORE` variables are dropped here, from the process too, before
+    /// this host or its library reads one.
     public static let environment: [String: String] = sanitize(ProcessInfo.processInfo.environment, production: productionBake)
     static package func sanitize(_ raw: [String: String], production: Bool, unset: (String) -> Void = { unsetenv($0) }) -> [String: String] {
         var environment = raw
         let dropped = environment.keys.filter {
-            ["EXACT_AGENT", "EXACT_HATCHES", "EXACT_MODULES", "EXACT_PLAN", "EXACT_DEV_PLAN"].contains($0)
+            ["EXACT_AGENT", "EXACT_HATCHES", "EXACT_MODULES", "EXACT_PLAN", "EXACT_DEV_PLAN", "EXACT_STORE"].contains($0)
                 || $0.hasPrefix("EXACT_AGENT_")
         }.sorted()
         guard !dropped.isEmpty, production else { return environment }

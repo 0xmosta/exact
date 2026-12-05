@@ -750,7 +750,7 @@ export function helperEntitlements(bundle, manifest, compat, order) {
  *  (widgets, share) the entitlements its build signed. A Mac App Store build (`store`, LLP 1030.005 D1) signs the app
  *  with the bake's sandbox entitlements too, and every other executable with `app-sandbox` and `inherit` alone (Apple,
  *  "Embedding a helper tool in a sandboxed app"). The plists are written into `scratch`. Returns the signing order. */
-export function signRelease(bundle, { compat, manifest, identity, id, scratch, timestamp = ['--timestamp'], store = false, hardened = true }) {
+export function signRelease(bundle, { compat, manifest, identity, id, scratch, timestamp = ['--timestamp'], store = false, sandbox = false, hardened = true }) {
   const order = signingOrder(bundle, compat, identity);
   const plists = helperEntitlements(bundle, manifest, compat, order);
   const info = JSON.parse(run('plutil', ['-convert', 'json', '-o', '-', resolve(bundle, 'Contents/Info.plist')], { encoding: 'utf8', stdio: 'pipe' }).stdout);
@@ -772,7 +772,7 @@ export function signRelease(bundle, { compat, manifest, identity, id, scratch, t
   }
   // What the build signed under its embedded macOS profile (LLP 1133.010 D7), kept as the build chose it.
   if (existsSync(resolve(bundle, 'Contents/embedded.provisionprofile'))) Object.assign(widgets, profileEntitlements(bundle));
-  if (store) {
+  if (store || sandbox) {
     Object.assign(widgets, Object.fromEntries((compat?.reach?.sandboxEntitlements ?? []).map((key) => [key, true])));
     const helper = plistFile({ 'com.apple.security.app-sandbox': true, 'com.apple.security.inherit': true });
     for (const path of order) {

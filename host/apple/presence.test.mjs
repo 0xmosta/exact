@@ -566,3 +566,12 @@ test('unsigned Mac production artifacts are isolated from signed production arti
   expect(shipped.requiresResigning).toBeUndefined();
   expect(shipped.build.compat).toEqual({ reach: {} });
 });
+
+test('sandboxed Developer ID release derives only grant sandbox entitlements without dev network.client', () => {
+  const offline = bake('');
+  offline.reach.sandboxEntitlements = ['com.apple.security.app-sandbox'];
+  const dev = macSigning(app, offline, { current: '-', sandboxed: true, find: none, log: () => {} });
+  expect(dev.sandbox).toEqual({ 'com.apple.security.app-sandbox': true, 'com.apple.security.network.client': true });
+  const dist = macSigning(app, offline, { current: 'A'.repeat(40), release: true, distribution: true, sandboxed: true, teamOf: () => 'TEAM1', find: none, log: () => {} });
+  expect(dist.sandbox).toEqual({ 'com.apple.security.app-sandbox': true });
+});

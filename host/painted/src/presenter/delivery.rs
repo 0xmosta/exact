@@ -517,6 +517,7 @@ impl<D: DataSource> Presenter<D> {
                 crate::delivery::Module::prepare(&candidate.assets, &candidate.names, &self.compat)
                     .map_err(HostError::Asset)?;
             let decoded = Plan::decode(&candidate.plan).map_err(HostError::Plan)?;
+            crate::delivery::within_ceiling(&decoded, &self.compat).map_err(HostError::Asset)?;
             crate::delivery::within_linked(
                 &candidate.plan,
                 pair.as_ref().map(|pair| pair.receipt.as_str()),

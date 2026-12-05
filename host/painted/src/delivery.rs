@@ -294,6 +294,18 @@ impl Module {
     }
 }
 
+/// Refuse a plan whose declared `source` fetch origins exceed the binary's
+/// baked `grantCeiling` in a production build.
+pub fn within_ceiling(plan: &exact_plan::Plan, compat: &str) -> Result<(), String> {
+    if !exact_runner::delivery::production(compat) {
+        return Ok(());
+    }
+    exact_runner::grants::check_plan_against_ceiling(
+        plan,
+        exact_runner::delivery::grant_ceiling(compat).as_deref(),
+    )
+}
+
 /// Refuse a delivered generation that needs more than the binary was
 /// composed from (LLP 1030.006 D4a): an Android binary's `androidLinked`
 /// names the capabilities, package extensions and permissions its APK
@@ -535,5 +547,28 @@ mod tests {
             within_linked(&plan, Some(&module(&[calendar]).receipt), "{}"),
             Ok(())
         );
+    }
+
+    #[test]
+    fn production_ceiling_refuses_undeclared_plan_origin() {
+        let mut builder = exact_plan::builder::PlanBuilder::new(0, 0);
+        builder.fetch(
+            exact_plan::SourcesId(0),
+            "GET",
+            "https://api.example.com/items",
+            "https://api.example.com",
+            &[],
+            &[],
+            "",
+            "",
+            "",
+        );
+        let plan = builder.plan();
+        let prod_allowed = r#"{"embedded":{"trust":"production"},"inputs":{"grantCeiling":"net.fetch https://api.example.com"}}"#;
+        let prod_denied = r#"{"embedded":{"trust":"production"},"inputs":{"grantCeiling":"net.fetch https://other.example.com"}}"#;
+        let dev_denied = r#"{"embedded":{"trust":"development"},"inputs":{"grantCeiling":"net.fetch https://other.example.com"}}"#;
+        assert_eq!(within_ceiling(plan, prod_allowed), Ok(()));
+        assert!(within_ceiling(plan, prod_denied).is_err());
+        assert_eq!(within_ceiling(plan, dev_denied), Ok(()));
     }
 }

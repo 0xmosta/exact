@@ -27,18 +27,29 @@ function appleSourceFiles(dir, exts) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? appleSourceFiles(join(dir, e.name), exts) : exts.some((ext) => e.name.endsWith(ext)) ? [join(dir, e.name)] : []);
 }
 
-test('Package.swift defines EXACT_INSPECT for development and not for production', () => {
+test('Package.swift defines EXACT_INSPECT and EXACT_AGENT only for explicit development trust', () => {
   const defines = (trust) => {
-    const out = appleSpawnSync('swift', ['package', 'dump-package'], { cwd: resolve(root, 'host/apple'), env: { ...process.env, EXACT_UPDATE_TRUST: trust }, encoding: 'utf8' });
+    const env = { ...process.env };
+    delete env.EXACT_TESTS;
+    if (trust === undefined) delete env.EXACT_UPDATE_TRUST;
+    else env.EXACT_UPDATE_TRUST = trust;
+    const out = appleSpawnSync('swift', ['package', 'dump-package'], { cwd: resolve(root, 'host/apple'), env, encoding: 'utf8' });
     expect(out.status).toBe(0);
-    return out.stdout.includes('"EXACT_INSPECT"');
+    return { inspect: out.stdout.includes('"EXACT_INSPECT"'), agent: out.stdout.includes('"EXACT_AGENT"') };
   };
-  expect(defines('development')).toBe(true);
-  expect(defines('production')).toBe(false);
-});
+  expect(defines('development')).toEqual({ inspect: true, agent: true });
+  expect(defines('production')).toEqual({ inspect: false, agent: false });
+  expect(defines(undefined)).toEqual({ inspect: false, agent: false });
+}, 30000);
 
 test('Package.swift compiles agent attach only for a local development build (LLP 1012.000 D2)', () => {
-  const dump = (env) => appleSpawnSync('swift', ['package', 'dump-package'], { cwd: resolve(root, 'host/apple'), env: { ...process.env, ...env }, encoding: 'utf8' });
+  const dump = (overrides) => {
+    const env = { ...process.env };
+    delete env.EXACT_TESTS;
+    delete env.EXACT_UPDATE_TRUST;
+    Object.assign(env, overrides);
+    return appleSpawnSync('swift', ['package', 'dump-package'], { cwd: resolve(root, 'host/apple'), env, encoding: 'utf8' });
+  };
   const attach = (env) => {
     const out = dump(env);
     expect(out.status).toBe(0);
@@ -51,7 +62,8 @@ test('Package.swift compiles agent attach only for a local development build (LL
   expect(attach({ EXACT_UPDATE_TRUST: 'development', EXACT_ATTACH: '1' })).toEqual({ defined: true, compiled: true });
   expect(attach({ EXACT_UPDATE_TRUST: 'development', EXACT_ATTACH: '0' })).toEqual({ defined: false, compiled: false });
   expect(attach({ EXACT_UPDATE_TRUST: 'production', EXACT_ATTACH: '1' })).toEqual({ defined: false, compiled: false });
-});
+  expect(attach({ EXACT_ATTACH: '1' })).toEqual({ defined: false, compiled: false });
+}, 30000);
 
 /** Whether an `#if` or `#elseif` condition holds only where one of `flags`
  * is defined: a conjunction with one of them as a bare term. A condition with

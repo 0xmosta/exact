@@ -63,6 +63,37 @@ pub fn with_declared(grants: &str, plan: &exact_plan::Plan) -> String {
     out
 }
 
+/// Refuse a plan whose declared `source` fetch origins exceed the binary's baked
+/// `grantCeiling`. Production hosts call this before activating a downloaded or
+/// booted plan so an update cannot widen network egress beyond the signed binary.
+pub fn check_plan_against_ceiling(
+    plan: &exact_plan::Plan,
+    ceiling: Option<&str>,
+) -> Result<(), String> {
+    if plan.fetches.is_empty() {
+        return Ok(());
+    }
+    let Some(spec) = ceiling else {
+        let first = plan.str(plan.fetches[0].origin);
+        return Err(format!(
+            "plan declares source origin `{first}`, but the binary has no baked grantCeiling"
+        ));
+    };
+    let set = exact_grants::GrantSet::parse(&crate::io_grants(spec))
+        .map_err(|error| format!("binary baked grantCeiling is invalid: {error}"))?;
+    for row in &plan.fetches {
+        let raw = plan.str(row.origin);
+        let origin = exact_grants::origin_of(raw)
+            .map_err(|why| format!("plan declares invalid source origin `{raw}`: {why}"))?;
+        if !set.permits(&exact_grants::Operation::Fetch { origin }) {
+            return Err(format!(
+                "plan declares source origin `{raw}` outside the binary's baked grantCeiling"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// How the runner reads I/O grants (`net.fetch …`, `secret.keep …`) and
 /// what they admit, when an archive links I/O (LLP 1047.001): its own lines
 /// (devices, auth) it reads itself. An archive without I/O names no grant
@@ -827,5 +858,42 @@ fs.read doc:/";
         assert!(json.contains("# back\\bspace"), "{json}");
         assert!(json.contains("# line\\u2028separator"), "{json}");
         assert!(json.contains("# paragraph\\u2029separator"), "{json}");
+    }
+
+    #[test]
+    fn plan_declared_sources_must_stay_within_baked_grant_ceiling() {
+        let mut builder = exact_plan::builder::PlanBuilder::new(0, 0);
+        assert_eq!(
+            super::check_plan_against_ceiling(builder.plan(), None),
+            Ok(())
+        );
+        builder.fetch(
+            exact_plan::SourcesId(0),
+            "GET",
+            "https://api.example.com/items",
+            "https://api.example.com",
+            &[],
+            &[],
+            "",
+            "",
+            "",
+        );
+        let plan = builder.plan();
+        assert_eq!(
+            super::check_plan_against_ceiling(plan, Some("net.fetch https://api.example.com")),
+            Ok(())
+        );
+        assert_eq!(
+            super::check_plan_against_ceiling(plan, Some("net.fetch https://*.example.com")),
+            Ok(())
+        );
+        assert!(super::check_plan_against_ceiling(
+            plan,
+            Some("net.fetch https://other.example.com")
+        )
+        .unwrap_err()
+        .contains("https://api.example.com"));
+        assert!(super::check_plan_against_ceiling(plan, Some("")).is_err());
+        assert!(super::check_plan_against_ceiling(plan, None).is_err());
     }
 }
