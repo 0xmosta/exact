@@ -1,6 +1,6 @@
 // A `text` that holds runs, a slot or no value. Its `view` line says its own
-// value, and `-` with none; `expect text` reads what it draws, its value and
-// then its runs.
+// value, and `-` with none. `expect text` reads what the runner's hosts draw:
+// a text with a value draws the value alone, and one with none its runs.
 component App
   state s = "x"
   state e = ""
@@ -71,23 +71,24 @@ component Bare
       children
 
 test "a value beside its runs"
-  expect text "bound-run" == "xrun"
-  expect text "empty-run" == "run"
+  expect text "bound-run" == "x"
+  expect text "empty-run" == ""
+  expect text "literal-if" == "x"
+  expect text "none" == ""
+  expect text "none-slot" == ""
+  tap "show"
   expect text "empty-if" == ""
   expect text "literal-if" == "x"
-  tap "show"
-  expect text "empty-if" == "run"
-  expect text "literal-if" == "xrun"
   expect text "none-if" == "run"
   tap "change"
-  expect text "bound-run" == "yrun"
-  expect text "empty-if" == "zrun"
-  expect text "bound-if" == "zrun"
+  expect text "bound-run" == "y"
+  expect text "empty-if" == "z"
+  expect text "bound-if" == "z"
   expect text "bound-empty" == "z"
 
 test "a value that changes before its run shows"
   tap "change"
   expect text "empty-if" == "z"
   tap "show"
-  expect text "empty-if" == "zrun"
-  expect text "bound-if" == "zrun"
+  expect text "empty-if" == "z"
+  expect text "none-if" == "run"

@@ -139,7 +139,9 @@ function adopt(p, tag, cls, attrs) {
 // A region's anchor or a head's place while adopting: the served comment at the cursor, or one made there for a page
 // served without.
 export function mark(p) {
-  const n = at(p);
+  let n = at(p);
+  // A served text's own value comes before the regions it holds.
+  while (n?.nodeType === 3) n = n.nextSibling;
   if (n?.nodeType === 8) {
     p.$n = n.nextSibling;
     return n;

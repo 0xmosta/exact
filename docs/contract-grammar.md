@@ -1679,11 +1679,14 @@ answer's storage is in flight, LLP 1097). Use `clock data` to land pending
 replies and run their `then` actions at the current virtual time. `clock settle`
 can advance virtual time for motion and can reach a task due within 1 ms even
 without motion. Use `clock +N` to advance to a timer's due time directly.
-`expect text` reads the node's text, and for a `text` that holds runs its own
-value followed by theirs, as it is drawn; else a control's value (a `select`'s chosen
+`expect text` reads the node's text, else a control's value (a `select`'s chosen
 value, not its options), else its descendants' text in order (a button's label),
 else a field's value: the text in its editor, which is not its bound `value`
-after an edit its `input` action did not assign.
+after an edit its `input` action did not assign. A `text` with nothing to draw
+reads as `""`. A `text` that has a value and holds runs reads as the host draws
+it: the web draws the value and then the runs, and the other hosts draw the
+value alone, so write such a line as a `text` with no value whose runs carry
+every word.
 `expect state name.field` reads a field of a record at any
 depth, and `name.0` a list index (a whole number from 0); a missing field fails
 naming the fields there. The expected value uses the expression grammar's literals:

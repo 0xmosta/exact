@@ -164,15 +164,17 @@ export function install(exact, { passive = false } = {}) {
     if (el.tagName === 'BUTTON' && (!el.hasAttribute('role') || hostRole)) props.accessibilityRole = 'button';
     if (el.hasAttribute('aria-label')) props.accessibilityLabel = el.getAttribute('aria-label');
     else if (el.tagName === 'IMG' && el.getAttribute('alt')) props.accessibilityLabel = el.getAttribute('alt');
-    // A text's own value, as the runner's tree gives it: beside runs, the text nodes it holds itself (below).
+    // A text's `text` is what it draws.
     const texts = /^(Text|SvgText|SvgTSpan)$/.test(type(el));
     if (texts && (el.$source != null || !kids(el).length)) props.text = el.$source ?? (flowed(el) ? el.$flow.text : el.textContent);
     // A formatted live time's text is the node before its hidden fallback children (live-time.js), as the runner's tree has it.
     else if (el.localName === 'time' && el.hasAttribute('data-time-shown')) props.text = el.firstChild?.nodeType === Node.TEXT_NODE ? el.firstChild.data : '';
-    // A paragraph of runs with no value has no text of its own: its runs carry its words. A bound `""` is a value.
-    else if (texts && !flowed(el)) {
-      const own = [...el.childNodes].filter(c => c.nodeType === Node.TEXT_NODE).map(c => c.data).join('');
-      if (own || el.$unset === false) props.text = own;
+    // A paragraph of runs with no value has no text of its own: its runs carry its words. One with a value (a bound
+    // `""` is one) draws the value and then its shown runs here, where the kernel's hosts draw the value alone, so
+    // `expect text` reads each host's own (agent-test.mjs `textOf`).
+    else if (texts && !flowed(el) && (el.$unset === false || [...el.childNodes].some(c => c.nodeType === Node.TEXT_NODE && c.data))) {
+      const drawn = n => n.nodeType === Node.TEXT_NODE ? n.data : n.nodeType === 1 && getComputedStyle(n).display !== 'none' ? [...n.childNodes].map(drawn).join('') : '';
+      props.text = [...el.childNodes].map(drawn).join('');
     }
     // An option's, a checkbox's and a radio's value is its authored `value` (the DOM's falls back to its label, or `on`), as the runner's tree gives it.
     // A determinate progress's `value` and `max` as written (LLP 1116 D8): the DOM's `value` is a number.

@@ -26,13 +26,16 @@ test('A name under a hidden box is left out of the live pass', () => {
   expect(nodeNamed(nodes, 'Favorite')?.id).toBe(6);
 });
 
-test('A text that holds runs reads as it is drawn, its own value then its runs; Markdown reads as its source', () => {
+// The runner's tree for `row` > `text "x"` > `text "run"`: the kernel's hosts draw `x` alone (text_runs.rs).
+test('A text with a value speaks for what it holds, and a text that draws nothing reads as empty', () => {
   const nodes = [
-    { id: 1, depth: 0, type: 'Text', props: { text: 'x' } },
-    { id: 2, depth: 1, type: 'Text', props: { text: 'run' } },
-    { id: 3, depth: 0, type: 'Text', props: { text: 'See **this**', markup: 'markdown' } },
-    { id: 4, depth: 1, type: 'Text', props: { text: 'this' } },
+    { id: 1, depth: 0, type: 'View', props: {} },
+    { id: 2, depth: 1, type: 'Text', props: { text: 'x' } },
+    { id: 3, depth: 2, type: 'Text', props: { text: 'run' } },
+    { id: 4, depth: 1, type: 'Text', props: { text: '!' } },
+    { id: 5, depth: 0, type: 'Text', props: {} },
+    { id: 6, depth: 0, type: 'View', props: {} },
   ];
-  expect([textOf(nodes, nodes[0]), textOf(nodes, nodes[2])]).toEqual(['xrun', 'See **this**']);
-  expect(nodeNamed(nodes, 'xrun')?.id).toBe(1);
+  expect([1, 2, 5, 6].map(id => textOf(nodes, nodes[id - 1]))).toEqual(['x!', 'x', '', undefined]);
+  expect(nodeNamed(nodes, 'run')?.id).toBe(3);
 });

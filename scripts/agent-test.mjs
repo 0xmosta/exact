@@ -47,21 +47,27 @@ export {
   resolveFaultPrefix,
 } from './agent-origins.mjs';
 
-/** The text `expect text` reads (kanban F19, shop F15): the node's own `text`, and for a paragraph its runs' after it, as it is drawn;
- * else a checkbox's `checked` as `true` or `false`, else a control's value (a select's options
- * are its choices, not its text; LLP 1087 wizard trials), else its descendants' in order — the web's `textContent`, a button's
- * label — else a field's value. `nodes` is a `tree` reply's, in preorder. */
+/** The text `expect text` reads (kanban F19, shop F15): the node's own `text`, which is what it draws, else a checkbox's
+ * `checked` as `true` or `false`, else a control's value (a select's options are its choices, not its text; LLP 1087
+ * wizard trials), else its descendants' in order — the web's `textContent`, a button's label — else a field's value.
+ * A descendant with a `text` speaks for what it holds: the kernel's hosts draw no run of a text that has a value, and
+ * the web's tree gives such a text its runs' words too (agent.js). A `text` that draws nothing reads as "".
+ * `nodes` is a `tree` reply's, in preorder. */
 export function textOf(nodes, node, live = false) {
-  // A Markdown text reads as its source alone: the web's tree lists nothing under one (agent.js `kids`).
-  const paragraph = /^(Text|SvgText|SvgTSpan)$/.test(node.type) && node.props.markup !== 'markdown';
-  if (node.props.text != null && !paragraph) return node.props.text;
-  const at = nodes.indexOf(node), runs = node.props.text != null ? [node.props.text] : [];
+  if (node.props.text != null) return node.props.text;
+  const at = nodes.indexOf(node), runs = [];
   // A checkbox or switch (only those take `checked`): `true` or `false`.
   if (node.type === 'Control' && node.props.checked != null) return String(node.props.checked);
   if (node.type === 'Control' && node.props.value != null) return node.props.value;
   // `live`: only what an active screen shows (a covered descendant's text is not this node's name).
-  for (let i = at + 1; i < nodes.length && nodes[i].depth > node.depth; i++) if (nodes[i].props.text != null && !(live && nodes[i].inactive)) runs.push(nodes[i].props.text);
-  return runs.length ? runs.join('') : node.props.value;
+  for (let i = at + 1, under = Infinity; i < nodes.length && nodes[i].depth > node.depth; i++) {
+    if (nodes[i].depth > under) continue;
+    under = Infinity;
+    if (nodes[i].props.text == null || live && nodes[i].inactive) continue;
+    runs.push(nodes[i].props.text);
+    under = nodes[i].depth;
+  }
+  return runs.length ? runs.join('') : node.props.value ?? (/^(Text|SvgText|SvgTSpan)$/.test(node.type) ? '' : undefined);
 }
 
 /** For a target no view carries: the tab panels never opened, whose contents do not exist until their tab is first

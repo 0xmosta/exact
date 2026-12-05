@@ -970,8 +970,10 @@ component App
       text \"\" testId=\"blank\"
       row testId=\"empty-row\"
         text \"\"
-      text \"x\" testId=\"paragraph\"
-        text \"run\"
+      row testId=\"around\"
+        text \"x\" testId=\"paragraph\"
+          text \"run\"
+      text testId=\"bare\"
 
 test \"reads text, values, checked, and descendants like agent-test\"
   expect text \"field\" == \"hello\"
@@ -982,7 +984,9 @@ test \"reads text, values, checked, and descendants like agent-test\"
   expect text \"btn\" == \"Toggle\"
   expect text \"blank\" == \"\"
   expect text \"empty-row\" == \"\"
-  expect text \"paragraph\" == \"xrun\"
+  expect text \"paragraph\" == \"x\"
+  expect text \"around\" == \"x\"
+  expect text \"bare\" == \"\"
   type \"field\" \"world\"
   tap \"btn\"
   expect text \"field\" == \"world\"
@@ -1002,11 +1006,12 @@ test \"reads text, values, checked, and descendants like agent-test\"
     );
     assert!(lines.iter().any(|l| l == "view \"field\" -"), "{lines:?}");
     assert!(lines.iter().any(|l| l == "view \"row-1\" -"), "{lines:?}");
-    // A paragraph's line is its own value: its runs are other nodes.
+    // A paragraph's line is its own value, and a text with none has `-`.
     assert!(
         lines.iter().any(|l| l == "view \"paragraph\" \"x\""),
         "{lines:?}"
     );
+    assert!(lines.iter().any(|l| l == "view \"bare\" -"), "{lines:?}");
 
     // Mismatched field value or descendant text still fails and retains `; the runner shows`.
     let bad = format!("{source}\ntest \"wrong field\"\n  expect text \"field\" == \"nope\"\n");
