@@ -63,6 +63,17 @@ test("a plan's sheet leaves out the rules that need, inside the root, a tag or a
   expect(select(planRules(rules, without), page)).toBe(select(rules, page));
 });
 
+// A value the kernel keeps as written can hold a comment (an `env()` fallback's), and a brace in a comment opens or
+// closes no rule: the rules beside it are the sheet's, and what the comment holds is no rule.
+test('a brace in a comment is no rule boundary', () => {
+  for (const comment of ['@font-face{', '}}@font-face{}', '"']) {
+    const padded = `.c1{padding-left:env(safe-area-inset-left, 8px /* ${comment} */)}`;
+    const rules = analyze(`#exact-root#exact-root{${padded}.c2{x:1}}p{x:2}`);
+    expect([comment, rules.map(([wrap, rule]) => wrap + rule)]).toEqual([comment, [`#exact-root#exact-root{${padded}`, '#exact-root#exact-root{.c2{x:1}', 'p{x:2}']]);
+    expect(written(rules)).toBe(`#exact-root#exact-root{${padded}.c2{x:1}}p{x:2}`);
+  }
+});
+
 // A site that renders its pages holds the build's analyzed sheet. Without it a page would carry the whole sheet, so
 // no page renders, and the error names the file.
 test('a renderer needs the analyzed sheet', async () => {

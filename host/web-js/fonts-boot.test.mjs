@@ -171,15 +171,16 @@ test('a page with no declared fonts loads none', async () => {
 // after the page has loaded (`activate=idle`). The faces are in neither sheet (build.mjs `faces`): a face the plan's
 // sheet declared would be a new one at the swap, and Chromium would ask for its file again. Text painted in the font
 // would then fall back where a host revalidates the file or sends it uncached, and text painted in the fallback, its
-// file late, would turn to the font where the file is cached. The column's padding keeps a comment that reads as a
-// face's rule and is none: the build takes only the sheet's `@font-face` rules for faces.
+// file late, would turn to the font where the file is cached. Two of the column's paddings keep comments whose
+// braces open and close no rule, one of which reads as a face's rule: the build takes only the sheet's `@font-face`
+// rules for faces, and the plan's sheet holds the column's rule, the third padding with it.
 const SWAPPED = [
   'font "Inter" = "assets/InterVariable.ttf"',
   'routes nav',
   '  home "/" render=build activate=idle',
   'component App',
   '  view',
-  '    column font-family="Inter" padding-left="env(safe-area-inset-left, 8px /* @font-face{} */)"',
+  '    column font-family="Inter" padding-top="8px" padding-left="env(safe-area-inset-left, 8px /* @font-face{ */)" padding-right="env(safe-area-inset-right, 8px /* }}@font-face{} */)"',
   '      text "Find a name" role="heading" aria-level=1',
   '      text "below" testId="below"',
   '',
@@ -234,9 +235,10 @@ for (const how of ['js', 'rust']) test(`the sheet swap of a page ${how === 'js' 
           await loading;
           await page.waitForFunction(() => globalThis.exact?.views); // the first render stands, after the swap
           await frames();
-          const { loaded, after, sheet, faced } = await page.evaluate(() => ({ loaded: __loaded, after: __laid(), sheet: !!document.querySelector('style[data-exact-page]'), faced: __faced }));
+          const { loaded, after, sheet, faced, padding } = await page.evaluate(() => ({ loaded: __loaded, after: __laid(), sheet: !!document.querySelector('style[data-exact-page]'), faced: __faced,
+            padding: getComputedStyle(document.querySelector('h1').parentElement).paddingTop }));
           // The page's sheet stood at the load and is gone: the swap fell between the two readings.
-          expect({ engine, policy, loaded: loaded.sheet, after: sheet, asked }).toEqual({ engine, policy, loaded: true, after: false, asked: [200] });
+          expect({ engine, policy, loaded: loaded.sheet, after: sheet, asked, padding }).toEqual({ engine, policy, loaded: true, after: false, asked: [200], padding: '8px' });
           delete loaded.sheet;
           expect({ engine, policy, ...after }).toEqual({ engine, policy, ...loaded });
           // The heading is as wide as in a face the test loads itself where the file came at once, and not where a

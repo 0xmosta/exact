@@ -148,7 +148,8 @@ function closing(s, at, open, close) {
   return s.length;
 }
 
-// The sheet's top-level blocks, each `prelude{body}`.
+// The sheet's top-level blocks, each `prelude{body}`. A string or a comment opens and closes none: a value kept as
+// its author wrote it can hold a comment.
 function blocks(css) {
   const out = []; let depth = 0, at = 0, quote = null, open = -1;
   for (let i = 0; i < css.length; i++) {
@@ -156,6 +157,7 @@ function blocks(css) {
     if (quote) { if (ch === '\\') i++; else if (ch === quote) quote = null; continue; }
     if (ch === '"' || ch === "'") quote = ch;
     else if (ch === '\\') i++;
+    else if (ch === '/' && css[i + 1] === '*') i = (css.indexOf('*/', i + 2) + 1 || css.length);
     else if (ch === '{') { if (depth++ === 0) open = i; }
     else if (ch === '}' && --depth === 0) { out.push([css.slice(at, open).trim(), css.slice(open + 1, i)]); at = i + 1; }
     else if (ch === ';' && depth === 0) { out.push([css.slice(at, i + 1).trim(), null]); at = i + 1; }
