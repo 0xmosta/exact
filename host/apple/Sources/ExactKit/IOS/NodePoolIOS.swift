@@ -195,7 +195,11 @@ final class NodePool {
         parkedLayers.remove(ObjectIdentifier(root.layer))
         if tree.list != nil { innerCount -= 1 } else { count -= 1 }
         #if os(iOS)
-        for case let view? in tree.views { presenter.menus.context.dropped(view); presenter.dragOut?.dropped(view) }
+        for case let view? in tree.views {
+            presenter.menus.context.dropped(view)
+            presenter.dragOut?.dropped(view)
+            presenter.dragIn?.dropped(view)
+        }
         #endif
         for view in tree.views { view?.forget() }
         root.removeFromSuperview()
@@ -357,6 +361,7 @@ final class NodePool {
             #if os(iOS)
             presenter.menus.context.parked(view)
             presenter.dragOut?.parked(view)
+            presenter.dragIn?.parked(view)
             #endif
             presenter.release(view.id, recycling: true) { $0.recycle() }
         }
@@ -465,7 +470,7 @@ final class NodePool {
         // waiting out its duration): at rest means no touch as well.
         guard recognizer.state == .possible, recognizer.numberOfTouches == 0 else { return false }
         #if os(iOS)
-        if presenter.menus.context.owns(recognizer, on: v) || presenter.dragOut?.owns(recognizer, on: v) == true { return true }
+        if presenter.menus.context.owns(recognizer, on: v) || presenter.dragOut?.owns(recognizer, on: v) == true || presenter.dragIn?.owns(recognizer, on: v) == true { return true }
         #endif
         return recognizer === v.contextRecognizer
     }
@@ -473,6 +478,7 @@ final class NodePool {
         #if os(iOS)
         return presenter.menus.context.owns(interaction, on: v) && presenter.menus.context.open?.source !== v
             || presenter.dragOut?.owns(interaction, on: v) == true
+            || presenter.dragIn?.owns(interaction, on: v) == true
         #else
         return false
         #endif

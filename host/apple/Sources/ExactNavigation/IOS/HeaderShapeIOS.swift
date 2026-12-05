@@ -71,9 +71,14 @@ struct HeaderShape: Equatable {
         let active: NativeButtonState
         let activeTitleColor: BatchValue?
         var supportsActiveColor: Bool { symbol == nil && !hasPaintedFace && !hosted }
-        /// A readout (LLP 1141.004 D1): an item nothing presses, whose
-        /// custom view holds the element's own views (BarHostedIOS.swift).
+        /// A readout (LLP 1141.004 D1), which nothing presses, or a bar button
+        /// that declares `drop` (LLP 1094.002 D5): an item whose custom view
+        /// holds the element's own views (`BarHostedIOS.swift`).
         let hosted: Bool
+        /// Whether pressing the item acts: false only for a readout
+        let actionable: Bool
+        /// Whether the button declares `springload="true"` (LLP 1094.002 D5)
+        let springload: Bool
         /// The font UIKit draws a plain bar item's title in at `traits`, which
         /// it does not publish: the system font at the body style's size, the
         /// text size held between Large and extra-extra-large
@@ -100,7 +105,7 @@ struct HeaderShape: Equatable {
         }
         #endif
 
-        init(_ button: NodeView, hosted: Bool = false) {
+        init(_ button: NodeView, hosted: Bool = false, actionable: Bool = true) {
             var symbol: String?, text = "", ink: (NodeView, String)?
             // A native button's children are its face, not views (LLP 1069.011.000 D1).
             let face = button.isNativeButton ? button.face : nil
@@ -155,6 +160,8 @@ struct HeaderShape: Equatable {
             id = button.id
             testId = button.props["testId"]
             self.hosted = hosted
+            self.actionable = actionable
+            self.springload = button.props["springload"] == "true"
             badge = button.isNativeButton || hosted ? nil : BadgeFace(button)
             itemBadge = hosted || badge != nil ? nil : face?.itemBadge.flatMap { BarItemBadge(native: $0, on: button) } ?? customBadge
             pressed = hosted ? nil : button.props["accessibilityPressed"].flatMap { ["true", "false", "mixed"].contains($0) ? $0 : nil }
@@ -171,8 +178,9 @@ struct HeaderShape: Equatable {
             menuOrder = menu ? button.props["menuOrder"] ?? "" : ""
             self.symbol = symbol
             title = text
-            let contentName = hosted || face != nil ? "" : button.exposedContent(naming: true)
-            label = hosted ? nil : button.authoredLabel ?? face?.label ?? (contentName.isEmpty ? nil : contentName)
+            let readoutOnly = hosted && !actionable
+            let contentName = readoutOnly || face != nil ? "" : button.exposedContent(naming: true)
+            label = readoutOnly ? nil : button.authoredLabel ?? face?.label ?? (contentName.isEmpty ? nil : contentName)
             // An inert button is no enabled item, as in the page.
             disabled = button.disabled || button.inert
             accessibilityDisabled = button.ariaUnavailable
@@ -223,8 +231,13 @@ struct HeaderShape: Equatable {
         /// Everything a bar item is made from. A hosted element is not: its
         /// views follow it in place (`BarHosted.show`).
         var source: String {
-            if hosted { return "hosted:\(toolbarGroup.map(String.init) ?? ""):\(id):\(testId ?? "")" }
-            return "\(face):\(disabled):\(accessibilityDisabled)"
+            if hosted {
+                if actionable {
+                    return "hosted-action:\(toolbarGroup.map(String.init) ?? ""):\(id):\(testId ?? ""):\(disabled):\(accessibilityDisabled):\(springload):\(menu):\(menuTitle):\(menuOrder):\(label ?? ""):\(title)"
+                }
+                return "hosted:\(toolbarGroup.map(String.init) ?? ""):\(id):\(testId ?? "")"
+            }
+            return "\(face):\(disabled):\(accessibilityDisabled):\(springload)"
         }
         static var usesNativeBarBadge: Bool {
             #if os(iOS)
@@ -309,7 +322,17 @@ struct HeaderShape: Equatable {
         // particular the title's tap target is not one of its bar items.
         let buttons = rule.items + rule.unseen
         let roles = buttons + rule.hosted + [rule.heading, rule.tap, rule.search, rule.segments].compactMap { $0 }
-        let keeps = { (node: NodeView) in node.wrote("appearance") && node.style["appearance"]?.string == "none" }
+        let dragEvents: Set<String> = ["drop", "dragenter", "dragover", "dragleave"]
+        let interactiveSegments: Bool = rule.segments.map { seg in
+            guard !seg.hiddenWhole else { return false }
+            let tabs = HeaderShape.titleTabs(seg)
+            return (!seg.cssVisibilityHidden && (seg.props["springload"] != nil || !seg.handlers.isDisjoint(with: dragEvents)))
+                || tabs.contains { !$0.hiddenWhole && !$0.cssVisibilityHidden && ($0.props["springload"] != nil || !$0.handlers.isDisjoint(with: dragEvents)) }
+        } ?? false
+        let keeps = { (node: NodeView) in
+            (node.wrote("appearance") && node.style["appearance"]?.string == "none")
+                || (interactiveSegments && node === rule.segments)
+        }
         // Any other element its author keeps (a text, a box) stays in the page
         // too, and is not the title's: the outermost such in the header,
         // outside the bar's own parts (a tab that keeps its look is still
@@ -334,6 +357,7 @@ struct HeaderShape: Equatable {
         #else
         let search = rule.search.flatMap { projects($0) ? $0 : nil }
         #endif
+        // `keeps` holds the tablist authored when it or a tab declares `springload` or a drag event handler (LLP 1094.002 D5)
         let segments = rule.segments.flatMap { projects($0) ? $0 : nil }
         let tap = rule.tap.flatMap { projects($0) ? $0 : nil }
         header = rule.header
@@ -356,17 +380,26 @@ struct HeaderShape: Equatable {
         let group = heading.flatMap { HeaderTitle(header: rule.header, heading: $0, tap: tap, apart: apart, kept: authored, family: family) }
         #if os(tvOS)
         // tvOS's bar has no item that focus passes by undimmed: none hosted.
+        let dropButtons: [NodeView] = []
         let hosted: [NodeView] = []
         #else
-        // The readouts are the bar's hosted items (D1); every button is
+        // The readouts (D1) and the bar buttons that declare `drop`
+        // (LLP 1094.002 D5) are the bar's hosted items, so that a drag over
+        // one hit-tests to its authored `NodeView`; every other button is
         // UIKit's own item, drawn from its symbol and words.
-        let hosted = readouts
+        let dropButtons = (rule.leading + rule.trailing).filter { node in
+            projects(node) && !readouts.contains(where: { $0 === node }) && node.handlers.contains("drop")
+        }
+        let hosted = readouts + dropButtons
         #endif
         self.hosted = hosted
+        let hostedSet = Set(hosted.map(ObjectIdentifier.init))
         let item = { (node: NodeView) -> Item? in
-            if hosted.contains(where: { $0 === node }) { return Item(node, hosted: true) }
+            if hostedSet.contains(ObjectIdentifier(node)) {
+                return Item(node, hosted: true, actionable: !readouts.contains(where: { $0 === node }))
+            }
             guard !rule.hosted.contains(where: { $0 === node }) else { return nil }
-            return Item(node)
+            return Item(node, hosted: false, actionable: true)
         }
         leading = rule.leading.filter(projects).compactMap(item)
         trailing = rule.trailing.filter(projects).compactMap(item)
@@ -378,7 +411,8 @@ struct HeaderShape: Equatable {
         // The title's pressable wrapper goes with the title it holds, unless
         // it holds an opted-out node, which stays where it is.
         let wrapper = titleProjects ? tap.flatMap { tap in authored.contains { Self.inside($0, tap) } ? nil : tap } : nil
-        placed = ([rule.heading].compactMap { $0 } + buttons + [search, tablist, wrapper].compactMap { $0 }
+        let hostedIds = Set(hosted.map(ObjectIdentifier.init))
+        placed = ([rule.heading].compactMap { $0 } + buttons.filter { !hostedIds.contains(ObjectIdentifier($0)) } + [search, tablist, wrapper].compactMap { $0 }
                   + (HeaderShape.presented(group, segments: segments)?.placed ?? [])).filter(projects)
     }
 

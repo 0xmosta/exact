@@ -114,6 +114,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'scripts/fixtures/prose-list.contract'), '-o', env[`${prefix}_PROSE_LIST_PLAN`] = resolve(dir, 'prose-list.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/body-leading.contract'), '-o', env[`${prefix}_BODY_LEADING_PLAN`] = resolve(dir, 'body-leading.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/keyboard-geometry.contract'), '-o', env[`${prefix}_KEYBOARD_GEOMETRY_PLAN`] = resolve(dir, 'keyboard-geometry.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/drag-wire.contract'), '-o', env[`${prefix}_DRAG_WIRE_PLAN`] = resolve(dir, 'drag-wire.plan')]);
   if (prefix === 'TEST_RUNNER_EXACT') {
     contract([resolve(root, 'host/apple/tests/fixtures/media-cover.contract'), '-o', env[`${prefix}_MEDIA_COVER_PLAN`] = resolve(dir, 'media-cover.plan')]);
     contract([resolve(root, 'host/apple/tests/fixtures/header-family.contract'), '-o', env[`${prefix}_HEADER_FAMILY_PLAN`] = resolve(dir, 'header-family.plan')]);

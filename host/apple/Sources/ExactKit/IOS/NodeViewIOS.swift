@@ -682,6 +682,11 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         clearSymbol()
         image = nil
         video?.invalidate(); video = nil
+        #if os(iOS)
+        if let field { presenter?.dragIn?.fieldInvalidated(field) }
+        if let textArea { presenter?.dragIn?.fieldInvalidated(textArea) }
+        presenter?.dragIn?.dropped(self)
+        #endif
         destroyEmbedded()
         web = nil
         presenter = nil

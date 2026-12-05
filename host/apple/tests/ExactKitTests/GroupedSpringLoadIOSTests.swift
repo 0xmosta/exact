@@ -1,0 +1,198 @@
+// @ref LLP 1094.002 D5 — UIKit's spring loading on grouped-list cells: the
+// collection view itself does not spring-load, a spring press pushes as a tap
+// does and keeps the selection, and the route controller clears it on return.
+#if os(iOS)
+import UIKit
+import XCTest
+@testable import ExactDragIn
+@testable import ExactGroupedLists
+@testable import ExactKit
+@testable import ExactNavigation
+
+final class GroupedSpringLoadIOSTests: GroupedListFixture {
+    private func until(_ what: String, _ seconds: Double = 5, _ done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !done(), Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+        XCTAssertTrue(done(), what)
+    }
+
+    func testGroupedCellSpringLoadAndOrdinaryTapDuringActiveDrag() throws {
+        ExactNavigation.install()
+        let p = presenter { self.model(custom: true) }
+        defer { window.isHidden = true }
+        let l = try list(p)
+        XCTAssertFalse(l.collection.isSpringLoaded, "the collection view does not spring-load, so didSelectItemAt means a tap only")
+
+        // Row 20, a standard row, declares `springload` and `dropAccept`; row 21, a custom row, declares `springload`
+        var pressed: [UInt32] = []
+        p.onPress = { pressed.append($0) }
+        p.apply(wireBatch([
+            ["op": "props", "id": 20, "set": ["springload": "true", "dropAccept": "x-exact/landmark"]],
+            ["op": "props", "id": 21, "set": ["springload": "true"]],
+        ]))
+        try XCTUnwrap(p.views[20]).handlers.insert("drop")
+        p.dragIn?.sync()
+        var snapshot = l.source.snapshot()
+        snapshot.reconfigureItems([20, 21])
+        l.source.apply(snapshot, animatingDifferences: false)
+
+        let cell20 = try XCTUnwrap(try cell(p, 20) as? GroupedCell)
+        let cell21 = try XCTUnwrap(try cell(p, 21) as? GroupedCell)
+        XCTAssertEqual(cell20.interactions.compactMap { $0 as? UISpringLoadedInteraction }.count, 1)
+        XCTAssertEqual(cell21.interactions.compactMap { $0 as? UISpringLoadedInteraction }.count, 1)
+        // The carried custom row's root carries no `UISpringLoadedInteraction` of its own
+        XCTAssertTrue(try XCTUnwrap(p.views[21]).interactions.compactMap { $0 as? UISpringLoadedInteraction }.isEmpty)
+
+        // A drag over the standard row 20: the `WindowDrops` proposal, `performDrop` and the
+        // `GroupedCell`'s spring callbacks agree on the row
+        let drag = try XCTUnwrap(p.dragIn as? DropTarget)
+        let drops = try XCTUnwrap(drag.drops)
+        let quiet = QuietDropDelegate()
+        let inter = UIDropInteraction(delegate: quiet)
+        let cell20Point = cell20.convert(CGPoint(x: cell20.bounds.midX, y: cell20.bounds.midY), to: nil)
+        let cell20Ctx = MockSpringContext(point: cell20Point)
+        let matchingProv = NSItemProvider()
+        matchingProv.registerDataRepresentation(forTypeIdentifier: "dev.exact.type.landmark", visibility: .all) { done in done(Data("1".utf8), nil); return nil }
+        let activeSession = MockDropSession([matchingProv], at: cell20Point)
+        XCTAssertEqual(drops.dropInteraction(inter, sessionDidUpdate: activeSession).operation, .copy,
+                       "the standard cell stands for row 20 in WindowDrops's copy verdict")
+        XCTAssertTrue(cell20.shouldAllowSpringLoad(cell20Ctx), "the standard cell springs where WindowDrops accepts the drag")
+
+        // A tap on row 21 while the drag is active
+        if let path21 = l.source.indexPath(for: 21) {
+            l.collectionView(l.collection, didSelectItemAt: path21)
+            XCTAssertEqual(pressed, [21], "a tap on row 21 still presses it during the drag")
+        }
+
+        // Springing row 20 selects it before `pressSelected` and presses it; a press that pushes nothing
+        // clears the selection after, and one that pushes keeps it (the next test)
+        pressed = []
+        var selectedDuringSpringPress = false
+        let path20 = try XCTUnwrap(l.source.indexPath(for: 20))
+        p.onPress = { id in
+            pressed.append(id)
+            if id == 20 { selectedDuringSpringPress = l.collection.indexPathsForSelectedItems?.contains(path20) == true }
+        }
+        cell20.activateSpringLoad(cell20Ctx)
+        XCTAssertEqual(pressed, [20], "springing row 20 presses it while the drag matches")
+        XCTAssertTrue(selectedDuringSpringPress, "cell is selected before pressSelected runs")
+        XCTAssertFalse(l.collection.indexPathsForSelectedItems?.contains(path20) == true, "a press that pushes nothing clears the selection after")
+
+        // A drop on the standard row 20 reaches row 20's `drop`
+        var droppedOnRow20 = false
+        p.onClipboard = { id, kind, _ in if id == 20 && kind == 38 { droppedOnRow20 = true } }
+        drops.dropInteraction(inter, performDrop: activeSession)
+        until("performDrop on the standard cell delivers row 20's drop") { droppedOnRow20 }
+
+        // A drag row 20 refuses: `WindowDrops` forbids it, and `activateSpringLoad` does nothing
+        let wrongProv = NSItemProvider()
+        wrongProv.registerDataRepresentation(forTypeIdentifier: "dev.exact.type.other", visibility: .all) { done in done(Data("9".utf8), nil); return nil }
+        let wrongSession = MockDropSession([wrongProv], at: cell20Point)
+        drops.dropInteraction(inter, sessionDidEnd: activeSession)
+        XCTAssertEqual(drops.dropInteraction(inter, sessionDidUpdate: wrongSession).operation, .forbidden,
+                       "the standard cell stands for row 20 in WindowDrops's forbidden verdict")
+        XCTAssertFalse(cell20.shouldAllowSpringLoad(cell20Ctx))
+        pressed = []
+        cell20.activateSpringLoad(cell20Ctx)
+        XCTAssertTrue(pressed.isEmpty, "row 20 does not spring for a drag it refuses")
+        // A tap after the refused spring hover still presses
+        l.collectionView(l.collection, didSelectItemAt: path20)
+        XCTAssertEqual(pressed, [20], "a tap right after the refused spring hover presses")
+
+        // A new incarnation of the row, then a rebind, gets a new interaction, and a late callback from the old one does nothing
+        drops.dropInteraction(inter, sessionDidEnd: wrongSession)
+        XCTAssertEqual(drops.dropInteraction(inter, sessionDidUpdate: activeSession).operation, .copy)
+        let oldCell20Spring = try XCTUnwrap(cell20.interactions.compactMap { $0 as? UISpringLoadedInteraction }.first)
+        let row20Node = try XCTUnwrap(p.views[20])
+        row20Node.incarnation &+= 1
+        pressed = []
+        cell20.activateSpringLoad(cell20Ctx, interaction: oldCell20Spring)
+        XCTAssertTrue(pressed.isEmpty, "an old incarnation springs nothing")
+        // Reconfiguring cell20 installs a new interaction; a late callback from `oldCell20Spring` still presses nothing
+        var snapRebind = l.source.snapshot()
+        snapRebind.reconfigureItems([20])
+        l.source.apply(snapRebind, animatingDifferences: false)
+        let newCell20Spring = try XCTUnwrap(cell20.interactions.compactMap { $0 as? UISpringLoadedInteraction }.first)
+        XCTAssertFalse(newCell20Spring === oldCell20Spring, "reconfiguring after a new incarnation makes a new spring interaction")
+        XCTAssertFalse(cell20.shouldAllowSpringLoad(cell20Ctx, interaction: oldCell20Spring))
+        cell20.activateSpringLoad(cell20Ctx, interaction: oldCell20Spring)
+        XCTAssertTrue(pressed.isEmpty, "the old spring interaction does not activate the new incarnation")
+
+        // A control nested in the carried custom row 21 that declares `springload`: the `GroupedCell` yields to it
+        p.apply(wireBatch([
+            ["op": "create", "id": 210, "kind": "button", "handlers": ["press"], "props": ["springload": "true"]],
+            ["op": "children", "id": 21, "ids": [210]],
+            ["op": "frame", "id": 210, "x": 10.0, "y": 4.0, "w": 60.0, "h": 32.0],
+        ]))
+        let nestedBtn = try XCTUnwrap(p.views[210])
+        XCTAssertEqual(nestedBtn.interactions.compactMap { $0 as? UISpringLoadedInteraction }.count, 1, "nested control keeps its own interaction")
+        let nestedCtx = MockSpringContext(point: nestedBtn.convert(CGPoint(x: 30, y: 16), to: nil))
+        XCTAssertFalse(cell21.shouldAllowSpringLoad(nestedCtx), "the GroupedCell yields where the point falls on the nested control")
+
+        // `prepareForReuse()` takes the spring interaction off
+        cell20.prepareForReuse()
+        XCTAssertTrue(cell20.interactions.compactMap { $0 as? UISpringLoadedInteraction }.isEmpty)
+        drops.dropInteraction(inter, sessionDidEnd: activeSession)
+    }
+
+    /// A grouped row whose spring press pushes onto a `UINavigationController` stays
+    /// selected through the push, and Exact's `RouteController.viewWillAppear`, through
+    /// `groupedLists.appearing`, clears the selection on return.
+    func testGroupedCellSpringPushPersistsSelectionAndRouteControllerPopClearsIt() throws {
+        ExactNavigation.install()
+        let p = presenter { self.model(custom: true) }
+        defer { window.rootViewController = nil; window.isHidden = true }
+        let l = try list(p)
+        p.apply(wireBatch([["op": "props", "id": 20, "set": ["springload": "true", "dropAccept": "x-exact/landmark"]]]))
+        try XCTUnwrap(p.views[20]).handlers.insert("drop")
+        p.dragIn?.sync()
+        var snapshot = l.source.snapshot()
+        snapshot.reconfigureItems([20])
+        l.source.apply(snapshot, animatingDifferences: false)
+
+        let listNode = try XCTUnwrap(p.views[1])
+        let route = RouteController(listNode)
+        route.host = p.navigationHost
+        let nav = UINavigationController(rootViewController: route)
+        window.rootViewController = nav
+        route.view.insertSubview(p.viewport, at: 0)
+        p.viewport.frame = route.view.bounds
+        window.layoutIfNeeded()
+        until("row 20 shows in the pushed route") { (try? self.cell(p, 20)) is GroupedCell }
+
+        let cell20 = try XCTUnwrap(try cell(p, 20) as? GroupedCell)
+        let path20 = try XCTUnwrap(l.source.indexPath(for: 20))
+        let drag = try XCTUnwrap(p.dragIn as? DropTarget)
+        let drops = try XCTUnwrap(drag.drops)
+        let quiet = QuietDropDelegate()
+        let inter = UIDropInteraction(delegate: quiet)
+        let matchingProv = NSItemProvider()
+        matchingProv.registerDataRepresentation(forTypeIdentifier: "dev.exact.type.landmark", visibility: .all) { done in done(Data("1".utf8), nil); return nil }
+        let pushedPoint = cell20.convert(CGPoint(x: cell20.bounds.midX, y: cell20.bounds.midY), to: nil)
+        let activeSession = MockDropSession([matchingProv], at: pushedPoint)
+        XCTAssertEqual(drops.dropInteraction(inter, sessionDidUpdate: activeSession).operation, .copy)
+
+        var pressed: [UInt32] = []
+        let detail = UIViewController()
+        p.onPress = { id in
+            pressed.append(id)
+            if id == 20 { nav.pushViewController(detail, animated: false) }
+        }
+        cell20.activateSpringLoad(MockSpringContext(point: pushedPoint))
+        window.layoutIfNeeded()
+        until("the spring press pushes the detail") { nav.topViewController === detail }
+        XCTAssertEqual(pressed, [20])
+        XCTAssertTrue(nav.topViewController === detail, "the spring press pushed the detail controller")
+        XCTAssertTrue(l.collection.indexPathsForSelectedItems?.contains(path20) == true, "the row stays selected through the push")
+
+        nav.popViewController(animated: false)
+        window.layoutIfNeeded()
+        until("the route controller clears row 20's selection on return") {
+            nav.topViewController === route && l.collection.indexPathsForSelectedItems?.contains(path20) != true
+        }
+        XCTAssertTrue(nav.topViewController === route, "back on the route controller")
+        XCTAssertFalse(l.collection.indexPathsForSelectedItems?.contains(path20) == true, "RouteController.viewWillAppear clears the selection on return")
+        drops.dropInteraction(inter, sessionDidEnd: activeSession)
+    }
+}
+#endif

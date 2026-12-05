@@ -150,7 +150,13 @@ extension NavigationHost {
         let made = makeTabs(navs, tabs)
         builtTabs = made
         // The faces `syncItems` already wrote on each stack's item
-        for (index, nav) in navs.enumerated() { writeBuiltTab(index, item: nav.tabBarItem, title: nav.title ?? "") }
+        for (index, nav) in navs.enumerated() {
+            let spring = tabs.tabs.indices.contains(index) && TabFace(tabs.tabs[index]).springload
+            #if os(iOS)
+            nav.tabBarItem.isSpringLoaded = false
+            #endif
+            writeBuiltTab(index, item: nav.tabBarItem, title: nav.title ?? "", springload: spring)
+        }
         #if os(iOS)
         container.mode = sidebarAdapts(tabs, unsaid: unsaid) ? .tabSidebar : .tabBar
         #endif
@@ -215,7 +221,13 @@ extension NavigationHost {
         presenter.session?.log("hatch: tabContainer took the tabs' stacks but returned no container; Exact's has them back")
         let made = makeTabs(navs, tabs)
         builtTabs = made
-        for (index, nav) in navs.enumerated() { writeBuiltTab(index, item: nav.tabBarItem, title: nav.title ?? "") }
+        for (index, nav) in navs.enumerated() {
+            let spring = tabs.tabs.indices.contains(index) && TabFace(tabs.tabs[index]).springload
+            #if os(iOS)
+            nav.tabBarItem.isSpringLoaded = false
+            #endif
+            writeBuiltTab(index, item: nav.tabBarItem, title: nav.title ?? "", springload: spring)
+        }
         container.setTabs(made, animated: false)
         if made.indices.contains(routerTab) { container.selectedTab = made[routerTab] }
         return true
@@ -226,7 +238,7 @@ extension NavigationHost {
     /// and its test id. A search tab with no symbol or label has UIKit's
     /// magnifying glass and "Search" (LLP 1141.002 D1), again once the
     /// author's are gone: those of a search tab nobody has customized.
-    func writeBuiltTab(_ index: Int, item: UITabBarItem, title: String) {
+    func writeBuiltTab(_ index: Int, item: UITabBarItem, title: String, springload: Bool = false) {
         guard #available(iOS 18.0, tvOS 18.0, *), builtTabs.indices.contains(index), let tab = builtTabs[index] as? UITab else { return }
         let platform = tab is UISearchTab && (title.isEmpty || item.image == nil) ? UISearchTab(viewControllerProvider: nil) : nil
         let wanted = title.isEmpty ? platform?.title ?? title : title
@@ -235,6 +247,9 @@ extension NavigationHost {
         if #available(iOS 26.1, tvOS 26.1, *) { tab.selectedImage = item.image == nil ? platform?.selectedImage : item.selectedImage }
         if tab.badgeValue != item.badgeValue { tab.badgeValue = item.badgeValue }
         if #available(iOS 18.4, tvOS 18.4, *), tab.isEnabled != item.isEnabled { tab.isEnabled = item.isEnabled }
+        #if os(iOS)
+        if tab.isSpringLoaded != springload { tab.isSpringLoaded = springload }
+        #endif
         tab.accessibilityIdentifier = item.accessibilityIdentifier
     }
 

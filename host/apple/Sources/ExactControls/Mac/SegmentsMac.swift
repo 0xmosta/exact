@@ -247,6 +247,14 @@ final class SegmentHost: SegmentHosting {
             // segmented control (LLP 1115.002 D3), nor a header's that the window's toolbar shows as its own group (D2).
             let tabs = group.members.compactMap { presenter.views[$0] }
             guard !presenter.chromeAdopts(tablist: owner), tabs.count == group.members.count else { continue }
+            // Keep the group authored when it or a tab declares `springload` or a drag event handler,
+            // so that `NSSegmentedControl` does not hide the nodes that declare them (LLP 1094.002 D5)
+            let dragEvents: Set<String> = ["drop", "dragenter", "dragover", "dragleave"]
+            if owner.props["springload"] != nil
+                || !owner.handlers.isDisjoint(with: dragEvents)
+                || tabs.contains(where: { $0.props["springload"] != nil || !$0.handlers.isDisjoint(with: dragEvents) }) {
+                continue
+            }
             drawn.insert(owner.id)
             for tab in tabs { tab.rejectNativeActiveProperties(on: "NSSegmentedControl") }
             decide(owner, "projected to NSSegmentedControl (\(tabs.count) segments)")

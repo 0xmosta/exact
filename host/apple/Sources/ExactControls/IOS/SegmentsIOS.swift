@@ -453,6 +453,10 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
         }
         for ((item, tab), face) in zip(zip(bar.items ?? [], tabs), faces) {
             assign(item, \.isEnabled, !tab.disabled)
+            #if os(iOS)
+            let spring = tab.props["springload"] == "true" && !tab.disabled && !tab.formDisabled && !tab.inert
+            if item.isSpringLoaded != spring { item.isSpringLoaded = spring }
+            #endif
             if tab.disabled || tab.ariaUnavailable { item.accessibilityTraits.insert(.notEnabled) }
             else { item.accessibilityTraits.remove(.notEnabled) }
             // Its test id is the tab's (LLP 1116 D2).
@@ -512,10 +516,24 @@ final class SegmentHost: NSObject, UIGestureRecognizerDelegate, UITabBarDelegate
             guard !claimed, tabs.count == group.members.count else { continue }
             drawn.insert(owner.id)
             owner.accessibilityTraits.remove(.tabBar)
+            let dragEvents: Set<String> = ["drop", "dragenter", "dragover", "dragleave"]
+            let hearsDrags = !owner.handlers.isDisjoint(with: dragEvents) || tabs.contains { !$0.handlers.isDisjoint(with: dragEvents) }
             if group.kind == .tabBar {
+                // Keep the group authored when it or a tab hears a drag, as a drop over `UITabBar` reaches no tab
+                // (LLP 1094.002 D5); a tab that only springs keeps its item
+                guard !hearsDrags else {
+                    drawn.remove(owner.id)
+                    continue
+                }
                 decide(owner, "projected to UITabBar (\(tabs.count) items)")
                 for tab in tabs { tab.rejectNativeActiveProperties(on: "UITabBarItem") }
                 project(owner, tabs, tabs.map(TabBarFace.of))
+                continue
+            }
+            // Keep the group authored when it or a tab declares `springload` or a drag event handler,
+            // so that `UISegmentedControl` does not hide the nodes that declare them (LLP 1094.002 D5)
+            if hearsDrags || owner.props["springload"] != nil || tabs.contains(where: { $0.props["springload"] != nil }) {
+                drawn.remove(owner.id)
                 continue
             }
             removeBar(owner: owner.id)

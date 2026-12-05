@@ -31,6 +31,12 @@ package final class Presenter {
     package let viewport = PageScrollView(frame: .zero)
     /// Whether the scrollers' clip views are a drag's destinations (`syncDragDestinations`).
     var dragDestinations = false
+    /// The pasteboard types this presenter's destinations register (`syncDragDestinations`, LLP 1094.002 D4, D5)
+    package var registeredDragTypes: [NSPasteboard.PasteboardType] = []
+    /// The running plan's `x-exact/*` types, read once with `command("dragTypes")`
+    var planDragTypes: [String]?
+    /// Each node's `dropAccept` and `dropReject` as last logged, so that a bound refusal is logged once per change (LLP 1094.002 D2)
+    var loggedDropRuleProps: [UInt32: (String?, String?)] = [:]
     package var views: [UInt32: NodeView] = [:]
     /// The page viewport's programmatic element reveal, while AppKit owns its interpolation.
     var pageElementAnimation: UUID?

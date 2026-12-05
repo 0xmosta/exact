@@ -460,6 +460,23 @@ final class SearchScopeIOSTests: XCTestCase {
         XCTAssertNotEqual(rgb(), [0, 200.0 / 255, 0], "the bar's again")
     }
 
+    /// LLP 1094.002 D5: a filter with a tab that takes drops stays the page's, authored, as neither the scope bar nor
+    /// a segmented control would reach that tab
+    func testAFilterWithATabThatTakesDropsStaysThePagesAndAuthored() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "the bar is a scene window's") }
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the scope bar is the iPhone's (D5)") }
+        let (session, route) = try fixture()
+        guard !route.inVerticalBar else { throw XCTSkip("under a vertical bar the filter is the page's or a bar item (LLP 1134, 1135, amended)") }
+        let p = session.presenter, filter = try node(session, "filter"), bar = try XCTUnwrap(route.search).controller.searchBar
+        until("the scope bar first") { bar.scopeButtonTitles?.count == 3 }
+        try node(session, "filter-done").handlers.insert("drop")
+        p.navigationHost.resync()
+        p.segments.sync()
+        until("the scope bar goes") { bar.scopeButtonTitles == nil && !bar.showsScopeBar }
+        until("the tablist is the page's again") { !filter.isHidden }
+        XCTAssertFalse(p.segments.projects(filter.id), "and keeps its authored tabs")
+    }
+
     func testAFilterThatIsNotAScopeKeepsItsSegmentedControl() throws {
         guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "the bar is a scene window's") }
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the scope bar is the iPhone's (D5)") }

@@ -327,7 +327,7 @@ final class DragOutMacTests: XCTestCase {
         let card = try XCTUnwrap(p.views[10]), drag = try XCTUnwrap(p.mouseDragOut as? MouseDragOut)
         let at = card.convert(NSPoint(x: 150, y: 20), to: nil)
         let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-        let settle = { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        let settle = { self.waitForMainQueue("the drag's start or end, queued after AppKit's callback") }
         for (operation, effect) in [(NSDragOperation.copy, "copy"), ([], "none")] {
             heard = []
             drag.arm(card, event: down)
@@ -454,9 +454,9 @@ final class DragOutMacTests: XCTestCase {
         return failure
     }
 
-    func testACopyOutsideTheAppAndNothingInside() throws {
+    func testACopyOutsideAndInsideTheApp() throws {
         XCTAssertEqual(MouseDragOut.operations(.outsideApplication), .copy)
-        XCTAssertEqual(MouseDragOut.operations(.withinApplication), [])
+        XCTAssertEqual(MouseDragOut.operations(.withinApplication), .copy)
     }
 
     /// The promise writes the shipped file where the destination asks, from

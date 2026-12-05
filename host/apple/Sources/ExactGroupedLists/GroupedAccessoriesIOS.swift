@@ -238,6 +238,7 @@ extension GroupedListView {
         if let cell = cell as? GroupedCell {
             cell.menuSource = row?.custom == false ? node : nil
             host.presenter.syncGroupedMenu(on: cell)
+            syncSpringLoad(cell, id)
             cell.speaksForRow = speaksForRow
             cell.checkRadio = radio == nil ? nil : { [weak self] in
                 guard let self, let row = rows[id], self.radio(row) != nil else { return false }

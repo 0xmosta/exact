@@ -33,9 +33,9 @@ class ExactCheckbox: UIControl {
         get { super.accessibilityDragSourceDescriptors ?? owner?.presenter?.dragOut?.descriptors(of: self, isElement: true) }
         set { super.accessibilityDragSourceDescriptors = newValue }
     }
-    // Its node's drop point (DragInLink.swift)
+    // Its node's drop point ahead of UIKit's own (DragInLink.swift, LLP 1094.002 D3)
     override var accessibilityDropPointDescriptors: [UIAccessibilityLocationDescriptor]? {
-        get { super.accessibilityDropPointDescriptors ?? owner.flatMap { $0.presenter?.dragIn?.dropPoints(of: $0) } }
+        get { owner.flatMap { $0.presenter?.dragIn?.dropPoints(of: $0) } ?? super.accessibilityDropPointDescriptors }
         set { super.accessibilityDropPointDescriptors = newValue }
     }
     #endif
@@ -148,6 +148,7 @@ class ExactCheckbox: UIControl {
 #if os(iOS)
 /// UIKit's switch, whose frame follows a placement.
 final class ExactSwitch: UISwitch {
+    weak var owner: NodeView?
     override var accessibilityFrame: CGRect {
         get { placedAccessibilityFrame ?? super.accessibilityFrame }
         set { super.accessibilityFrame = newValue }
@@ -155,6 +156,11 @@ final class ExactSwitch: UISwitch {
     override var accessibilityActivationPoint: CGPoint {
         get { placedActivationPoint(from: super.accessibilityActivationPoint) ?? super.accessibilityActivationPoint }
         set { super.accessibilityActivationPoint = newValue }
+    }
+    // Its node's drop point ahead of UIKit's own (DragInLink.swift, LLP 1094.002 D3)
+    override var accessibilityDropPointDescriptors: [UIAccessibilityLocationDescriptor]? {
+        get { owner.flatMap { $0.presenter?.dragIn?.dropPoints(of: $0) } ?? super.accessibilityDropPointDescriptors }
+        set { super.accessibilityDropPointDescriptors = newValue }
     }
 }
 #endif
@@ -172,7 +178,10 @@ final class BuiltInControlKinds: ControlKinding {
         // tvOS has no UISwitch; a checkbox stands in.
         case "switch": made = ExactCheckbox(frame: .zero)
         #else
-        case "switch": made = ExactSwitch()
+        case "switch":
+            let sw = ExactSwitch()
+            sw.owner = node
+            made = sw
         #endif
         case "checkbox": made = ExactCheckbox(frame: .zero)
         case "radio":
@@ -190,6 +199,7 @@ final class BuiltInControlKinds: ControlKinding {
     func configure(_ control: UIControl, _ owner: NodeView, checked on: Bool?) {
         #if !os(tvOS)
         if let s = control as? UISwitch {
+            (s as? ExactSwitch)?.owner = owner
             if let on, s.isOn != on { s.setOn(on, animated: s.window != nil) }
             assign(s, \.onTintColor, owner.accentUIColor())
             return

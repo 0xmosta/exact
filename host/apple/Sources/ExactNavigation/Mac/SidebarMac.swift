@@ -244,6 +244,21 @@ final class SidebarHost {
         return true
     }
 
+    func tabNode(at row: Int) -> NodeView? {
+        guard let shown, shown.rows.indices.contains(row) else { return nil }
+        return presenter.views[shown.rows[row].tab]
+    }
+
+    func syncDragTypes(_ types: [NSPasteboard.PasteboardType]) {
+        controller?.syncSidebarDragTypes(types)
+    }
+
+    var presenterDragTypes: [NSPasteboard.PasteboardType] { presenter.registeredDragTypes }
+
+    func acceptsDrag(_ node: NodeView, _ info: NSDraggingInfo) -> Bool {
+        presenter.acceptsDrag(node, info)
+    }
+
     // MARK: The agent
 
     /// The driver's tap on an authored tab the sidebar stands for: pressed

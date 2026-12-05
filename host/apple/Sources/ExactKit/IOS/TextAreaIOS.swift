@@ -66,6 +66,12 @@ final class TextField: UITextField {
         set { super.accessibilityActivationPoint = newValue }
     }
     weak var owner: NodeView?
+    #if os(iOS)
+    override var accessibilityDropPointDescriptors: [UIAccessibilityLocationDescriptor]? {
+        get { owner.flatMap { $0.presenter?.dragIn?.dropPoints(of: $0) } ?? super.accessibilityDropPointDescriptors }
+        set { super.accessibilityDropPointDescriptors = newValue }
+    }
+    #endif
     // A commit that changes no text sends no editing change: a `direction`
     // that came while it was marked applies here (LLP 1001 §1).
     override func unmarkText() {
@@ -239,6 +245,12 @@ package final class TextArea: UITextView {
     }
 
     weak var owner: NodeView?
+    #if os(iOS)
+    package override var accessibilityDropPointDescriptors: [UIAccessibilityLocationDescriptor]? {
+        get { owner.flatMap { $0.presenter?.dragIn?.dropPoints(of: $0) } ?? super.accessibilityDropPointDescriptors }
+        set { super.accessibilityDropPointDescriptors = newValue }
+    }
+    #endif
     /// Whether the text fits its box, as a browser's textarea scrolls only
     /// text that overflows: its laid-out height and vertical inset, within
     /// half a device pixel of the box, which absorbs the arithmetic between

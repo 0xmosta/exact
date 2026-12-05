@@ -46,6 +46,9 @@ final class DragSources: NSObject, DragOutSources, UIDragInteractionDelegate {
     /// The node a tap adds to a drag, and where in its box, from UIKit's
     /// question until it adds the node's items.
     private var adding: (node: DragItems.Lifted, line: String)?
+    /// This presenter's nodes added to another presenter's drag, by its `OwnDrag`:
+    /// kept until that drag ends, so that their interactions stay attached.
+    private var contributed: [ObjectIdentifier: [DragItems.Lifted]] = [:]
 
     init(_ presenter: Presenter) { self.presenter = presenter }
 
@@ -66,6 +69,9 @@ final class DragSources: NSObject, DragOutSources, UIDragInteractionDelegate {
         // longer lifts (`lifts`)
         for source in drags.values.flatMap(\.sources) where wanted[source.node.id] == nil {
             if let view = live(source.node), interactions[view.id]?.view === view { wanted[view.id] = view }
+        }
+        for node in contributed.values.flatMap({ $0 }) where wanted[node.id] == nil {
+            if let view = live(node), interactions[view.id]?.view === view { wanted[view.id] = view }
         }
         for (id, interaction) in interactions where wanted[id] == nil || interaction.view !== wanted[id] {
             if let view = interaction.view { detach(interaction, from: view) } else { companions[ObjectIdentifier(interaction)] = nil }
@@ -101,6 +107,7 @@ final class DragSources: NSObject, DragOutSources, UIDragInteractionDelegate {
     func reset() {
         unreadable.removeAll()
         drags.removeAll()
+        contributed.removeAll()
         adding = nil
         for (_, interaction) in interactions {
             if let view = interaction.view { detach(interaction, from: view) } else { companions[ObjectIdentifier(interaction)] = nil }
@@ -196,12 +203,23 @@ final class DragSources: NSObject, DragOutSources, UIDragInteractionDelegate {
     func dragInteraction(_ interaction: UIDragInteraction, itemsForAddingTo session: UIDragSession, withTouchAt point: CGPoint) -> [UIDragItem] {
         guard let view = interaction.view, let window = view.window,
               let node = lifted(by: interaction, atWindowPoint: view.convert(point, to: window)) else { return [] }
+        let presenterId = presenter.map(ObjectIdentifier.init)
         let carried = session.items.contains { item in
-            (item.localObject as? DragItems.Lifted).map { $0.id == node.id && $0.incarnation == node.incarnation } ?? false
+            (item.localObject as? DragItems.Lifted).map {
+                $0.presenterId == presenterId && $0.id == node.id && $0.incarnation == node.incarnation
+            } ?? false
         }
         guard !carried else { return [] }
-        adding = (DragItems.Lifted(node), Self.line(node, at: view.convert(point, to: node)))
-        return DragItems.items(of: node, in: presenter?.session)
+        let line = Self.line(node, at: view.convert(point, to: node))
+        let built = DragItems.items(of: node, in: presenter?.session)
+        for item in built {
+            if let lifted = item.localObject as? DragItems.Lifted {
+                lifted.addedBy = self
+                lifted.addedLine = line
+            }
+        }
+        adding = (DragItems.Lifted(node, snapshot: OwnDrag.LiftedItem.capture(node)), line)
+        return built
     }
 
     // MARK: The drag's start and end (D16)
@@ -216,8 +234,13 @@ final class DragSources: NSObject, DragOutSources, UIDragInteractionDelegate {
         for case let node as DragItems.Lifted in session.items.map(\.localObject)
         where !nodes.contains(where: { $0.id == node.id && $0.incarnation == node.incarnation }) { nodes.append(node) }
         let lifted = nodes.compactMap { node in live(node).map { (node, Self.line($0, at: session.location(in: $0))) } }
+        let providerPairs: [(AnyObject, OwnDrag.LiftedItem)] = session.items.compactMap { item in
+            guard let snap = (item.localObject as? DragItems.Lifted)?.snapshot else { return nil }
+            return (item.itemProvider, snap)
+        }
+        let snapshots = providerPairs.map(\.1)
         drag.sources = lifted
-        let own = OwnDrag { [weak self] in
+        let own = OwnDrag(items: snapshots, providers: providerPairs) { [weak self] in
             for source in lifted { self?.tell(source.0, 69, source.1) }
         }
         drag.own = own
@@ -225,17 +248,66 @@ final class DragSources: NSObject, DragOutSources, UIDragInteractionDelegate {
         session.localContext = own
     }
 
-    /// A tapped node joins the drag: it hears its `dragstart` once this
-    /// returns, after the drag's own.
+    /// A tapped node, this presenter's or another's, joins the drag: its items'
+    /// snapshots join the drag's `OwnDrag` once, the window's offers gain its
+    /// items, and the `DragSources` that added it tells it its `dragstart` once
+    /// this returns, after the drag's own, and its `dragend` (LLP 1094.002 D2).
     func dragInteraction(_ interaction: UIDragInteraction, session: UIDragSession, willAdd items: [UIDragItem], for addingInteraction: UIDragInteraction) {
-        guard let drag = drags[ObjectIdentifier(session)], let adding,
-              items.contains(where: { ($0.localObject as? DragItems.Lifted).map { $0.id == adding.node.id && $0.incarnation == adding.node.incarnation } ?? false })
-        else { return }
-        self.adding = nil
-        drag.sources.append(adding)
-        DispatchQueue.main.async { [weak self] in
-            drag.own?.starting()
-            self?.tell(adding.node, 69, adding.line)
+        let drag = drags[ObjectIdentifier(session)]
+        guard let own = drag?.own ?? (session.localContext as? OwnDrag) else { return }
+        let fresh = items.filter { own.claimAddedItem($0) }
+        guard !fresh.isEmpty else { return }
+
+        var addedSnapshots: [OwnDrag.LiftedItem] = []
+        var addedProviderPairs: [(AnyObject, OwnDrag.LiftedItem)] = []
+        var addedSources: [(sources: DragSources, node: DragItems.Lifted, line: String)] = []
+        var seenSources: Set<String> = []
+        for item in fresh {
+            guard let lifted = item.localObject as? DragItems.Lifted else { continue }
+            if let snap = lifted.snapshot {
+                addedSnapshots.append(snap)
+                addedProviderPairs.append((item.itemProvider, snap))
+            }
+            let ownerSources = lifted.addedBy ?? self
+            let line = lifted.addedLine ?? (ownerSources === self ? adding?.line : nil) ?? "0,0,0,0"
+            let key = "\(ObjectIdentifier(ownerSources))|\(lifted.id)|\(lifted.incarnation)"
+            if seenSources.insert(key).inserted {
+                addedSources.append((ownerSources, lifted, line))
+            }
+        }
+        if let adding, fresh.contains(where: { ($0.localObject as? DragItems.Lifted).map { $0.id == adding.node.id && $0.incarnation == adding.node.incarnation } ?? false }) {
+            self.adding = nil
+        }
+
+        if !addedSnapshots.isEmpty { own.add(addedSnapshots, providers: addedProviderPairs) }
+        let providers = fresh.map(\.itemProvider)
+        if let dragIn = presenter?.dragIn {
+            dragIn.localItemsAdded(providers, for: own)
+        } else if let otherDragIn = addedSources.first?.sources.presenter?.dragIn {
+            otherDragIn.localItemsAdded(providers, for: own)
+        }
+
+        let ownKey = ObjectIdentifier(own)
+        for entry in addedSources {
+            if let drag, entry.sources === self {
+                drag.sources.append((entry.node, entry.line))
+            } else {
+                entry.sources.registerContributed(entry.node, line: entry.line, for: own, key: ownKey)
+            }
+            DispatchQueue.main.async {
+                own.starting()
+                entry.sources.tell(entry.node, 69, entry.line)
+            }
+        }
+    }
+
+    private func registerContributed(_ node: DragItems.Lifted, line: String, for own: OwnDrag, key: ObjectIdentifier) {
+        contributed[key, default: []].append(node)
+        own.onEnd { [weak self] taken in
+            guard let self else { return }
+            self.contributed.removeValue(forKey: key)
+            self.tell(node, 70, line + "\n" + (taken ? "copy" : "none"))
+            self.sync()
         }
     }
 

@@ -1,0 +1,17 @@
+component App
+  state fired = 0
+  action hitDrop(e: DragEvent)
+    fired = fired + 1
+  action hitEnter(e: DragEvent)
+    fired = fired + 1
+  action hitLeave(e: DragEvent)
+    fired = fired + 1
+  action hitStart(e: DragEvent)
+    fired = fired + 1
+  action hitEnd(e: DragEvent)
+    fired = fired + 1
+  action hitOver(e: DragEvent)
+    fired = fired + 1
+  view
+    box testId="target" width=200 height=120 draggable=true dataTransfer=DataTransfer(text="a") drop=hitDrop dragenter=hitEnter dragleave=hitLeave dragstart=hitStart dragend=hitEnd dragover=hitOver
+      text "Target"

@@ -106,11 +106,61 @@ package enum NodeItem {
 }
 
 /// A drag a node of the app began, as the app's own drop side meets it
-/// (LLP 1094.000 D16): the source's `dragstart` goes before the drop side's
-/// first event of the drag, and its `dragend` after the drop side's last,
-/// each of its drops delivered or failed and every leave it owes sent. UIKit
-/// carries it as the drag session's `localContext`, AppKit as its source.
+/// (LLP 1094.000 D16, LLP 1094.002 D2): the source's `dragstart` goes before
+/// the drop side's first event of the drag, and its `dragend` after the drop
+/// side's last, each of its drops delivered or failed and every leave it owes
+/// sent. It holds a snapshot of each item the drag lifted, which outlives the
+/// source's route when spring loading navigates away. UIKit carries it as the
+/// drag session's `localContext`, AppKit as its source and in
+/// `activeBySequence`.
 package final class OwnDrag {
+    /// One item the drag lifted, as its source node stood: which node, and its custom data (LLP 1094.002 D2)
+    package struct LiftedItem: Equatable {
+        package let presenterId: ObjectIdentifier
+        package let nodeId: UInt32
+        package let incarnation: UInt64
+        package let customType: String?
+        package let customData: String?
+
+        package init(presenterId: ObjectIdentifier, nodeId: UInt32, incarnation: UInt64, customType: String? = nil, customData: String? = nil) {
+            self.presenterId = presenterId
+            self.nodeId = nodeId
+            self.incarnation = incarnation
+            self.customType = customType
+            self.customData = customData
+        }
+
+        package static func == (lhs: LiftedItem, rhs: LiftedItem) -> Bool {
+            lhs.presenterId == rhs.presenterId
+                && lhs.nodeId == rhs.nodeId
+                && lhs.incarnation == rhs.incarnation
+                && lhs.customType == rhs.customType
+                && ((lhs.customData == nil && rhs.customData == nil)
+                    || (lhs.customData != nil && rhs.customData != nil
+                        && DragAccept.utf8Equal(lhs.customData!, rhs.customData!)))
+        }
+
+        #if os(iOS) || os(macOS)
+        /// `node`'s identity and its custom type and data where both are valid; nil for a node with no presenter
+        package static func capture(_ node: NodeView) -> LiftedItem? {
+            guard let presenter = node.presenter else { return nil }
+            let rawType = node.props["dataTransferType"]
+            let rawData = node.props["dataTransferData"]
+            let custom: (String, String)? = rawType.flatMap { ty in
+                guard DragAccept.isValidCustomType(ty), let data = rawData, DragAccept.isValidCustomData(data) else { return nil }
+                return (ty, data)
+            }
+            return LiftedItem(
+                presenterId: ObjectIdentifier(presenter),
+                nodeId: node.id,
+                incarnation: node.incarnation,
+                customType: custom?.0,
+                customData: custom?.1
+            )
+        }
+        #endif
+    }
+
     private var start: (() -> Void)?
     private var end: ((Bool) -> Void)?
     /// The drops of the drag still loading, which hold its `dragend`.
@@ -122,13 +172,77 @@ package final class OwnDrag {
     /// over what the platform reports, as the platform's comes before the
     /// drop's items arrive.
     private var delivered: Bool?
+    /// The lifted items' snapshots in the drag's item order; on iOS, `willAdd`
+    /// appends those of the items a tap adds
+    package private(set) var items: [LiftedItem] = []
+    /// The snapshots by item provider, so that each finds its own item when a
+    /// drag on iOS also gathers items that are not Exact's (LLP 1094.002 D2)
+    private var itemsByProvider: [ObjectIdentifier: LiftedItem] = [:]
+    /// The added items one presenter has already claimed, and the `dragend`s owed to nodes other presenters added (iOS `willAdd`)
+    private var claimedAddedItems: Set<ObjectIdentifier> = []
+    private var contributorEnds: [(Bool) -> Void] = []
 
     /// `start` runs on the main queue, after the platform's callback that
     /// began the drag returns, unless the drop side runs it first.
-    package init(start: @escaping () -> Void) {
+    package init(items: [LiftedItem] = [], providers: [(AnyObject, LiftedItem)] = [], start: @escaping () -> Void) {
+        self.items = items
+        for (provider, item) in providers { itemsByProvider[ObjectIdentifier(provider)] = item }
         self.start = start
         DispatchQueue.main.async { [weak self] in self?.starting() }
     }
+
+    /// Appends the snapshots of items added to the drag (iOS `willAdd`, LLP 1094.002 D2)
+    package func add(_ added: [LiftedItem], providers: [(AnyObject, LiftedItem)] = []) {
+        items.append(contentsOf: added)
+        for (provider, item) in providers { itemsByProvider[ObjectIdentifier(provider)] = item }
+    }
+
+    /// The snapshot of `provider`'s item; the one at `index` only when no
+    /// snapshot was registered by provider
+    package func snapshot(for provider: AnyObject, at index: Int) -> LiftedItem? {
+        if let mapped = itemsByProvider[ObjectIdentifier(provider)] { return mapped }
+        guard itemsByProvider.isEmpty, items.indices.contains(index) else { return nil }
+        return items[index]
+    }
+
+    /// Whether this call is the first to claim `item`: UIKit tells each
+    /// presenter's `UIDragInteractionDelegate` of an item added to the drag,
+    /// and only the first handles it.
+    package func claimAddedItem(_ item: AnyObject) -> Bool {
+        claimedAddedItems.insert(ObjectIdentifier(item)).inserted
+    }
+
+    /// Runs `body` with the drag's outcome after the drag's own `dragend`: the
+    /// `dragend` of a node another presenter added to the drag
+    package func onEnd(_ body: @escaping (Bool) -> Void) {
+        contributorEnds.append(body)
+    }
+
+    /// Whether the drag lifted node `nodeId` of presenter `presenterId` at `incarnation`
+    package func containsSource(presenterId: ObjectIdentifier, nodeId: UInt32, incarnation: UInt64) -> Bool {
+        items.contains { $0.presenterId == presenterId && $0.nodeId == nodeId && $0.incarnation == incarnation }
+    }
+
+    #if os(macOS)
+    /// The process's drags in flight by `NSDraggingInfo.draggingSequenceNumber` (LLP 1094.002 D2)
+    nonisolated(unsafe) private static var activeBySequence: [Int: OwnDrag] = [:]
+
+    package static func register(sequence: Int, drag: OwnDrag) {
+        activeBySequence[sequence] = drag
+    }
+
+    package static func active(sequence: Int) -> OwnDrag? {
+        activeBySequence[sequence]
+    }
+
+    package static func retire(sequence: Int) {
+        activeBySequence.removeValue(forKey: sequence)
+    }
+
+    package static func clearActiveTableForTesting() {
+        activeBySequence.removeAll()
+    }
+    #endif
 
     /// The source's `dragstart`, once: the drop side runs it before its own
     /// first event of the drag, after answering the platform's question.
@@ -148,7 +262,13 @@ package final class OwnDrag {
     package func landed(delivered: Bool) {
         self.delivered = delivered
         loading -= 1
-        if loading == 0, let end { self.end = nil; end(delivered) }
+        if loading == 0, let end {
+            self.end = nil
+            let extras = contributorEnds
+            contributorEnds = []
+            end(delivered)
+            extras.forEach { $0(delivered) }
+        }
     }
 
     /// The app's own drop of the drag resolved at once.
@@ -163,6 +283,14 @@ package final class OwnDrag {
         let owed = self.owed.values
         self.owed = [:]
         owed.forEach { $0() }
-        if loading == 0 { end(delivered ?? taken) } else { self.end = end }
+        if loading == 0 {
+            let outcome = delivered ?? taken
+            let extras = contributorEnds
+            contributorEnds = []
+            end(outcome)
+            extras.forEach { $0(outcome) }
+        } else {
+            self.end = end
+        }
     }
 }

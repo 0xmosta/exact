@@ -126,6 +126,9 @@ extension NavigationHost {
         }
         if list.cssVisibilityHidden || list.alpha < 1 { return nil }
         let members = list.container.subviews.compactMap { $0 as? NodeView }.filter { $0.style["display"]?.string != "none" }
+        // One that hears a drag or springs stays the page's: a scope bar or subtitle segments reach no single tab (LLP 1094.002 D5)
+        let dragEvents: Set<String> = ["drop", "dragenter", "dragover", "dragleave"]
+        guard ([list] + members).allSatisfy({ $0.handlers.isDisjoint(with: dragEvents) && $0.props["springload"] == nil }) else { return nil }
         guard (2...5).contains(members.count), members.filter({ $0.props["accessibilitySelected"] == "true" }).count == 1,
               members.allSatisfy({ tab in
                   guard tab.isButton, tab.props["accessibilityRole"] == "tab", tab.handlers.contains("press"), !tab.handlers.contains("contextmenu"), !tab.disabled, !tab.ariaUnavailable,

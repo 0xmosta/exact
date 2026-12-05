@@ -8,6 +8,9 @@ extension MenuHost {
     /// Whether a bar item opening `target` is its pull-down (LLP 1021 D3):
     /// a menu-shaped popover, or a confirmation (which its rows present).
     package func pullsDown(_ target: NodeView) -> Bool { target.menuShaped || isConfirmation(target) }
+    /// Whether a bar item opening `target` opens a menu of rows, which UIKit opens only from a touch on the item,
+    /// rather than a confirmation that its rows present
+    package func opensMenu(_ target: NodeView) -> Bool { target.menuShaped && !isConfirmation(target) }
     #if os(iOS)
     /// Whether `source` opens `pop` as UIKit's menu when the agent does not
     /// paint it (`sync`): a native button in the page its `role="menu"`
@@ -91,6 +94,17 @@ extension MenuHost {
         lightDismiss(node)
         if open { drop(name) } else { agentShow(invocation.target, named: name, from: node.id, invoked: true) }
         return true
+    }
+
+    /// Opens a hosted bar button's popover or confirmation when UIKit's spring loading activates a hosted button
+    /// that only opens one (LLP 1094.002 D5). A pull-down never springs (`BarHosted.springsOpen`).
+    package func openHostedBarMenu(_ node: NodeView) -> Bool {
+        guard let presenter, eligible(node, inBar: true), let invocation = presenter.invocation(of: node), invocation.opens else { return false }
+        let target = invocation.target
+        if isConfirmation(target) {
+            return openConfirmation(from: node, popover: target, modal: invocation.action == .showModal, dispatchPress: false)
+        }
+        return openFromBar(node)
     }
     /// Under the agent's painted popovers and UIKit's bars (`--chrome
     /// platform`), the tap of a bar item whose button opens a menu: what a

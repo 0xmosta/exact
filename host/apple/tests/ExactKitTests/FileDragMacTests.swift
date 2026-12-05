@@ -87,6 +87,27 @@ final class FileDragMacTests: XCTestCase {
         XCTAssertEqual(heard, ["1:55", "1:56"])
     }
 
+    /// A field keeps only a drag it can insert (LLP 1094.002 D2, D5): custom data alone is no field's, and a field
+    /// that is not editable keeps nothing
+    func testAFieldKeepsOnlyADragItCanInsert() throws {
+        let p = presenter(column: ["dragenter", "dragleave"])
+        let editor = try XCTUnwrap(p.views[2]?.textArea)
+        func board(_ type: NSPasteboard.PasteboardType, _ data: Data) -> DraggingInfo {
+            let board = NSPasteboard(name: .init("exact-test-\(UUID().uuidString)"))
+            board.clearContents()
+            let item = NSPasteboardItem()
+            item.setData(data, forType: type)
+            board.writeObjects([item])
+            return DraggingInfo(board: board, location: middle(editor), window: window, operations: .copy)
+        }
+        let text = drag([], at: middle(editor), text: "words")
+        XCTAssertTrue(FileDrag.fieldKeepsNative(editor, text), "an editable field keeps a text drag")
+        XCTAssertTrue(FileDrag.fieldKeepsNative(editor, board(.rtf, Data("{\\rtf1 words}".utf8))), "and rich text Exact does not read")
+        XCTAssertFalse(FileDrag.fieldKeepsNative(editor, board(.init("dev.exact.type.landmark"), Data("7".utf8))), "custom data alone is no field's")
+        editor.isEditable = false
+        XCTAssertFalse(FileDrag.fieldKeepsNative(editor, text), "a field that is not editable keeps nothing")
+    }
+
     func testAFileDragWithNoDropAboveAndATextDragAreTheFieldsOwn() throws {
         let p = presenter(column: ["dragenter", "dragleave"])
         let editor = try XCTUnwrap(p.views[2]?.textArea)
@@ -232,7 +253,7 @@ final class FileDragMacTests: XCTestCase {
         XCTAssertEqual(heard.count, 1)
         let first = try XCTUnwrap(heard.first)
         XCTAssertTrue(first.hasPrefix("1:71:150.0,120.0,"), first)
-        XCTAssertTrue(first.hasSuffix("\ncopy\n[]"), first)
+        XCTAssertTrue(first.hasSuffix("\ncopy\n[\"files\",\"text/plain\"]"), first)
         XCTAssertFalse(FileDrag.frameForTesting(), "nothing asks while nothing moves")
         // Nothing changed: no more
         _ = column.draggingUpdated(drag([file], at: middle(box)))
@@ -242,12 +263,12 @@ final class FileDragMacTests: XCTestCase {
         _ = column.draggingUpdated(drag([], at: middle(editor), text: "Fuji"))
         XCTAssertTrue(FileDrag.frameForTesting())
         XCTAssertEqual(heard.count, 2)
-        XCTAssertTrue(heard[1].hasSuffix("\nnone\n[]"), heard[1])
+        XCTAssertTrue(heard[1].hasSuffix("\nnone\n[\"text/plain\"]"), heard[1])
         // A source that allows no copy: none
         _ = column.draggingUpdated(drag([file], at: middle(box), operations: .move))
         XCTAssertTrue(FileDrag.frameForTesting())
         XCTAssertEqual(heard.count, 3)
-        XCTAssertTrue(heard[2].hasPrefix("1:71:150.0,120.0,") && heard[2].hasSuffix("\nnone\n[]"), heard[2])
+        XCTAssertTrue(heard[2].hasPrefix("1:71:150.0,120.0,") && heard[2].hasSuffix("\nnone\n[\"files\",\"text/plain\"]"), heard[2])
         // The release owes no look, and sends none
         _ = column.draggingUpdated(drag([file], at: middle(box)))
         _ = column.performDragOperation(drag([file], at: middle(box)))
@@ -483,7 +504,7 @@ final class FileDragMacTests: XCTestCase {
         let b = presenter(column: ["drop"])
         defer { windowA.close() }
         XCTAssertEqual(FileDrag.moved(try XCTUnwrap(b.views[1]), drag([file], at: NSPoint(x: 5, y: 5))), .copy)
-        XCTAssertEqual(lines, ["1:\(column.dragLine(inA))\n[]"], "the column's leave, at the point it last had in its window")
+        XCTAssertEqual(lines, ["1:\(column.dragLine(inA))\n[\"files\",\"text/plain\"]"], "the column's leave, at the point it last had in its window")
     }
 
     /// An enter whose handler makes a node further out inert skips that
@@ -540,7 +561,7 @@ final class FileDragMacTests: XCTestCase {
         XCTAssertEqual(FileDrag.moved(column, drag([file], at: inA)), .copy)
         let b = presenter(column: [])
         XCTAssertNil(FileDrag.perform(try XCTUnwrap(b.views[1]), drag([file], at: NSPoint(x: 5, y: 5))), "nothing in this window takes it")
-        XCTAssertEqual(lines, ["1:\(column.dragLine(inA))\n[]"], "the column's leave, at the point it last had in its window")
+        XCTAssertEqual(lines, ["1:\(column.dragLine(inA))\n[\"files\",\"text/plain\"]"], "the column's leave, at the point it last had in its window")
     }
 
     func testOnlyADeclaredTypeIsKept() {

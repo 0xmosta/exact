@@ -244,6 +244,10 @@ public final class ExactSidebarController: NSSplitViewController {
         }
     }
 
+    func syncSidebarDragTypes(_ types: [NSPasteboard.PasteboardType]) {
+        list?.syncDragTypes(types)
+    }
+
     /// The accessory owns the footer's view. Its width lays out the authored subtree, whose
     /// measured height in turn leaves that much space below the last sidebar row.
     func showFooter(_ node: NodeView?) {
@@ -628,6 +632,9 @@ final class SidebarList: NSViewController, NSTableViewDataSource, NSTableViewDel
     /// The row a mouse-down pressed, and that click's number: its mouse-up
     /// is the same click, not a second press.
     private var pressed: (row: Int, click: Int)?
+    private var springActive: (sequence: Int, row: Int, id: UInt32, incarnation: UInt64, renewals: Int)?
+    private weak var highlightedCell: SidebarCell?
+    private var registeredTypes: [NSPasteboard.PasteboardType] = []
 
     init(host: SidebarHost) {
         self.host = host
@@ -651,6 +658,7 @@ final class SidebarList: NSViewController, NSTableViewDataSource, NSTableViewDel
         table.delegate = self
         table.target = self
         table.action = #selector(clicked(_:))
+        table.springList = self
         scroll.documentView = table
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -691,6 +699,85 @@ final class SidebarList: NSViewController, NSTableViewDataSource, NSTableViewDel
         let selection = shown.selected.map { IndexSet(integer: $0) } ?? IndexSet()
         if table.selectedRowIndexes != selection { table.selectRowIndexes(selection, byExtendingSelection: false) }
         if table.accessibilityLabel() != shown.label { table.setAccessibilityLabel(shown.label) }
+        syncDragTypes(host.presenterDragTypes)
+    }
+
+    func syncDragTypes(_ types: [NSPasteboard.PasteboardType]) {
+        let wants = !types.isEmpty && rows.indices.contains { host.tabNode(at: $0)?.props["springload"] != nil }
+        let desired = wants ? types : []
+        guard desired != registeredTypes else { return }
+        registeredTypes = desired
+        if desired.isEmpty { table.unregisterDraggedTypes() } else { table.registerForDraggedTypes(desired) }
+    }
+
+    // MARK: AppKit's spring loading on sidebar rows (LLP 1094.002 D5)
+
+    private func eligibleRow(for info: NSDraggingInfo) -> (row: Int, node: NodeView)? {
+        guard !table.covered else { return nil }
+        let local = table.convert(info.draggingLocation, from: nil)
+        let row = table.row(at: local)
+        guard row >= 0, let node = host.tabNode(at: row),
+              node.props["springload"] == "true",
+              !node.disabled, !node.formDisabled, !node.inert else { return nil }
+        if node.handlers.contains("drop"), !host.acceptsDrag(node, info) { return nil }
+        return (row, node)
+    }
+
+    private func applySpringHighlight(_ level: NSSpringLoadingHighlight, row: Int? = nil) {
+        if highlightedCell != nil {
+            highlightedCell?.springLoadingHighlight = .none
+            highlightedCell = nil
+        }
+        guard level != .none, let row,
+              let cell = table.rowView(atRow: row, makeIfNecessary: false)?.view(atColumn: 0) as? SidebarCell else { return }
+        cell.springLoadingHighlight = level
+        highlightedCell = cell
+    }
+
+    func springLoadingUpdate(_ info: NSDraggingInfo) -> NSSpringLoadingOptions {
+        let next = eligibleRow(for: info)
+        let seq = info.draggingSequenceNumber
+        if let prev = springActive, prev.sequence == seq,
+           (prev.row != next?.row || prev.id != next?.node.id || prev.incarnation != next?.node.incarnation || prev.renewals != next?.node.renewals) {
+            applySpringHighlight(.none)
+            info.resetSpringLoading()
+        }
+        guard let next else {
+            applySpringHighlight(.none)
+            springActive = nil
+            return []
+        }
+        springActive = (seq, next.row, next.node.id, next.node.incarnation, next.node.renewals)
+        return .enabled
+    }
+
+    func springLoadingHighlightChanged(_ info: NSDraggingInfo) {
+        guard let current = springActive, current.sequence == info.draggingSequenceNumber else {
+            applySpringHighlight(.none)
+            return
+        }
+        applySpringHighlight(info.springLoadingHighlight, row: current.row)
+    }
+
+    func springLoadingActivated(_ activated: Bool, _ info: NSDraggingInfo) {
+        applySpringHighlight(.none)
+        guard activated, let current = springActive, current.sequence == info.draggingSequenceNumber,
+              let live = eligibleRow(for: info),
+              live.row == current.row, live.node.id == current.id,
+              live.node.incarnation == current.incarnation, live.node.renewals == current.renewals else { return }
+        _ = host.press(row: live.row)
+    }
+
+    func springLoadingExited(_ info: NSDraggingInfo) {
+        guard springActive?.sequence == info.draggingSequenceNumber else { return }
+        applySpringHighlight(.none)
+        springActive = nil
+    }
+
+    func springLoadingEnded(_ info: NSDraggingInfo) {
+        guard springActive?.sequence == info.draggingSequenceNumber else { return }
+        applySpringHighlight(.none)
+        springActive = nil
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
@@ -736,12 +823,33 @@ private final class SidebarSplitView: NSSplitView {
     }
 }
 
-/// The source list's table, which takes no keyboard while a full-screen route covers it.
-private final class SidebarTable: NSTableView {
+/// The source list's table, which takes no keyboard while a full-screen route covers it
+/// and passes AppKit's spring-loading callbacks to `SidebarList` (LLP 1094.002 D5).
+private final class SidebarTable: NSTableView, NSSpringLoadingDestination {
     var covered = false
+    weak var springList: SidebarList?
 
     override var acceptsFirstResponder: Bool { !covered && super.acceptsFirstResponder }
     override func becomeFirstResponder() -> Bool { !covered && super.becomeFirstResponder() }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { [] }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { [] }
+    override func draggingEnded(_ sender: NSDraggingInfo) { springList?.springLoadingEnded(sender) }
+
+    func springLoadingEntered(_ draggingInfo: NSDraggingInfo) -> NSSpringLoadingOptions {
+        springList?.springLoadingUpdate(draggingInfo) ?? []
+    }
+    func springLoadingUpdated(_ draggingInfo: NSDraggingInfo) -> NSSpringLoadingOptions {
+        springList?.springLoadingUpdate(draggingInfo) ?? []
+    }
+    func springLoadingHighlightChanged(_ draggingInfo: NSDraggingInfo) {
+        springList?.springLoadingHighlightChanged(draggingInfo)
+    }
+    func springLoadingActivated(_ activated: Bool, draggingInfo: NSDraggingInfo) {
+        springList?.springLoadingActivated(activated, draggingInfo)
+    }
+    func springLoadingExited(_ draggingInfo: NSDraggingInfo) {
+        springList?.springLoadingExited(draggingInfo)
+    }
 }
 
 /// A row's badge: AppKit's own badge button, which draws a count in a
@@ -756,6 +864,37 @@ private final class SidebarBadge: NSButton {
 /// at the trailing edge that the title stops before.
 final class SidebarCell: NSTableCellView {
     private var badge: NSButton?
+    var springLoadingHighlight: NSSpringLoadingHighlight = .none {
+        didSet {
+            guard springLoadingHighlight != oldValue else { return }
+            updateSpringHighlight()
+        }
+    }
+    private var springHighlightLayer: CALayer?
+    private func updateSpringHighlight() {
+        switch springLoadingHighlight {
+        case .none:
+            springHighlightLayer?.removeFromSuperlayer()
+            springHighlightLayer = nil
+        case .standard, .emphasized:
+            wantsLayer = true
+            guard let layer else { return }
+            let h = springHighlightLayer ?? {
+                let l = CALayer()
+                l.cornerRadius = 6
+                layer.insertSublayer(l, at: 0)
+                springHighlightLayer = l
+                return l
+            }()
+            h.frame = bounds
+            let alpha: CGFloat = springLoadingHighlight == .emphasized ? 0.24 : 0.12
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                h.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(alpha).cgColor
+            }
+        @unknown default:
+            break
+        }
+    }
 
     init(_ row: SidebarRow) {
         super.init(frame: .zero)

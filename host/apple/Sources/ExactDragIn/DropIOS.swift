@@ -1,6 +1,8 @@
-// The drag-in capability on UIKit (LLP 1094.001 D4, the roster's `drag_in`):
-// a drag from another app, or from this one, dropped on a node that declares
-// `drop`. The core reaches it only through `DragInLink`.
+// The drag-in capability on UIKit (LLP 1094.001 D4, LLP 1094.002 D1–D5, the
+// roster's `drag_in`): a drag from another app, or from this one, dropped on a
+// node that declares `drop`, and UIKit's spring loading (`UISpringLoadedInteraction`)
+// on a control that declares `springload`. The core reaches it only through
+// `DragInLink`.
 //
 // UIKit offers a drag only to the drop interactions on the views under it,
 // and a route's, a sheet's or a popover's views are not under their
@@ -8,10 +10,9 @@
 // interaction, which every presenter in it shares (`WindowDrops`), and each
 // callback goes to the tracker of the presenter whose node is under the drag
 // (`DropTarget`). A text field keeps UIKit's own text drop, which is deeper,
-// so it takes the drags its text view takes (text, links, text files, and the
-// text of a drag that also carries files); its `textDropDelegate` reports the
-// drag's location to the tracker. While a field's own node declares `drop`,
-// its text drop is taken off, so every drag over it reaches the node (D2).
+// unless its own node declares `drop`, which parks its text drop, or an
+// enclosing node's written `dropAccept` claims files or `x-exact/*`, which takes
+// the drop as the `UITextDropProposal`'s `.delegate` performer (LLP 1094.002 D2).
 #if os(iOS)
 import ExactKit
 import UIKit
@@ -26,13 +27,24 @@ final class DragInHost: DragInCapability {
 }
 
 /// A window's one drop interaction, while a presenter in it hears a drag's
-/// events. Each callback goes to the tracker that follows its session, so a
-/// callback for another drag reaches none.
+/// events or declares `springload`, or a drop session is active on it, since a
+/// route that spring loading replaces may leave no presenter for a moment
+/// (LLP 1094.002 D5). Each callback goes to the tracker that follows its
+/// session, so a callback for another drag reaches none.
 final class WindowDrops: NSObject, UIDropInteractionDelegate {
     private static let windows = NSMapTable<UIWindow, WindowDrops>.weakToStrongObjects()
     private weak var window: UIWindow?
     private let trackers = NSHashTable<DropTarget>.weakObjects()
     private lazy var interaction = UIDropInteraction(delegate: self)
+    /// The drop session active over this window
+    private(set) weak var currentActiveSession: UIDropSession?
+    /// Whether `currentActiveSession` is inside the window: false once it exits, ends or drops, so that a route swap never revives it
+    private var inWindow = false
+
+    static func broadcastLocalItemsAdded(_ providers: [NSItemProvider], for own: OwnDrag) {
+        let all = windows.objectEnumerator()?.allObjects as? [WindowDrops] ?? []
+        for drops in all { drops.localItemsAdded(providers, for: own) }
+    }
 
     static func of(_ window: UIWindow) -> WindowDrops {
         if let drops = windows.object(forKey: window) { return drops }
@@ -45,36 +57,75 @@ final class WindowDrops: NSObject, UIDropInteractionDelegate {
     func join(_ tracker: DropTarget) {
         trackers.add(tracker)
         if let window, !window.interactions.contains(where: { $0 === interaction }) { window.addInteraction(interaction) }
+        // Hand a drag still in the window after a route swap to the tracker that joins, at the next frame (LLP 1094.002 D5)
+        if inWindow, let active = currentActiveSession, idle == nil, followers(of: active).isEmpty {
+            (idle, idlePoint, idleOffer) = (active, lastPoint, lastOffer)
+        }
+        if idle != nil { moved() }
+    }
+
+    /// Hands a drag held in the window back to it before the tracker following it leaves
+    /// in a route swap, so that the new route's tracker takes it up.
+    func handoffIfFollowing(_ tracker: DropTarget) {
+        guard inWindow, let active = currentActiveSession, tracker.follows(active) else { return }
+        (idle, idlePoint, idleOffer) = (active, lastPoint, lastOffer)
     }
 
     func leave(_ tracker: DropTarget) {
+        handoffIfFollowing(tracker)
         trackers.remove(tracker)
-        if trackers.allObjects.isEmpty { window?.removeInteraction(interaction) }
+        // Keep the window's drop interaction while a drop session is active, through a route swap (LLP 1094.002 D5)
+        if trackers.allObjects.isEmpty, currentActiveSession == nil { window?.removeInteraction(self.interaction) }
     }
 
-    func dropInteraction(_ interaction: UIDropInteraction, canHandle session: UIDropSession) -> Bool { !session.items.isEmpty }
+    func dropInteraction(_ interaction: UIDropInteraction, canHandle session: UIDropSession) -> Bool {
+        let handles = !session.items.isEmpty
+        if handles { currentActiveSession = session }
+        return handles
+    }
 
-    func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnter session: UIDropSession) { _ = report(session) }
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnter session: UIDropSession) {
+        currentActiveSession = session
+        _ = report(session)
+    }
 
     func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: UIDropSession) -> UIDropProposal {
-        UIDropProposal(operation: report(session) ? .copy : .forbidden)
+        currentActiveSession = session
+        switch report(session) {
+        case .copy: return UIDropProposal(operation: .copy)
+        case .forbidden: return UIDropProposal(operation: .forbidden)
+        case .cancel: return UIDropProposal(operation: .cancel)
+        }
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, sessionDidExit session: UIDropSession) {
+        if currentActiveSession === session { inWindow = false }
         if idle === session { idle = nil }
         for tracker in followers(of: session) { tracker.exited(session, from: self) }
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnd session: UIDropSession) {
         if idle === session { idle = nil }
+        if currentActiveSession === session {
+            currentActiveSession = nil
+            inWindow = false
+            lastOffer = DropTarget.Offer()
+        }
         for tracker in followers(of: session) { tracker.ended(session) }
+        if trackers.allObjects.isEmpty, currentActiveSession == nil { window?.removeInteraction(self.interaction) }
+    }
+
+    /// Marks a drag as dropped, so that a route swap before `sessionDidEnd` cannot revive its last hover point
+    func willPerform(_ session: UIDropSession) {
+        if currentActiveSession === session { inWindow = false }
+        if idle === session { idle = nil }
     }
 
     /// The presenter under the drop is found again at its point, with no
     /// handler run first, and takes it; only then does a tracker the drag
     /// left let it go, so no leave runs before the drop's target is taken.
     func dropInteraction(_ interaction: UIDropInteraction, performDrop session: UIDropSession) {
-        if idle === session { idle = nil }
+        willPerform(session)
         guard let window else { return }
         let point = session.location(in: window), under = tracker(at: point), departed = departing(session, to: under, at: point)
         if let under { under.perform(session, at: point) } else {
@@ -85,21 +136,22 @@ final class WindowDrops: NSObject, UIDropInteractionDelegate {
     }
 
     /// The drag is over the window: the tracker of the presenter under it
-    /// follows it, and one it left lets it go after its enters, as HTML
-    /// sends the new target's enter before the old one's leave (HTML
-    /// §6.11.5). Whether a node there takes it: none does while its
-    /// tracker follows another drag.
-    func report(_ session: UIDropSession) -> Bool {
-        guard let window else { return false }
+    /// follows it, and one it left lets it go after its enters (HTML §6.11.5).
+    /// It returns the drag's verdict there (LLP 1094.002 D3).
+    func report(_ session: UIDropSession) -> DragAccept.Verdict {
+        guard let window else { return .cancel }
+        currentActiveSession = session
+        inWindow = true
         let point = session.location(in: window), under = tracker(at: point), offer = DropTarget.Offer(session)
-        // The answer and every record, of the presenter under the drag and of those it left, are taken before any
-        // handler runs (LLP 1094.000 D16, D18)
-        let takes = under.map { $0.canFollow(session) && $0.answer(at: point, offer) } ?? false
+        // The verdict and every record, of the presenter under the drag and of those it left, are taken before any
+        // handler runs (LLP 1094.000 D16, D18, LLP 1094.002 D3)
+        let verdict: DragAccept.Verdict = under.map { $0.canFollow(session) ? $0.answer(at: point, offer) : .cancel } ?? .cancel
         let departed = departing(session, to: under, at: point)
+        (lastPoint, lastOffer) = (point, offer)
         (idle, idlePoint, idleOffer) = (under == nil ? session : nil, point, offer)
         _ = under?.moved(session, at: point, from: self, offer: offer)
         departed()
-        return takes
+        return verdict
     }
 
     /// A drag reported over no presenter of the window, kept until it leaves
@@ -109,8 +161,10 @@ final class WindowDrops: NSObject, UIDropInteractionDelegate {
     private weak var idle: UIDropSession?
     private var idlePoint = CGPoint.zero
     private var idleOffer = DropTarget.Offer()
+    private var lastPoint = CGPoint.zero
+    private var lastOffer = DropTarget.Offer()
 
-    /// Whether a presenter of the window hears `dragover`.
+    /// Whether a presenter of the window looks again each frame at a drag held still (`DropTarget.hovers`)
     var hovers: Bool { trackers.allObjects.contains { $0.hovers } }
 
     /// A presenter of the window passed or scrolled: whichever tracker
@@ -127,8 +181,17 @@ final class WindowDrops: NSObject, UIDropInteractionDelegate {
 
     private var idleLink: CADisplayLink?
 
+    /// Runs a scheduled look for a drag over no presenter at once, for tests
+    @discardableResult
+    func refindForTesting() -> Bool {
+        guard idleLink != nil else { return false }
+        refind()
+        return true
+    }
+
     /// The frame's look for a drag over no presenter: the one now under it
-    /// follows it from this frame, with what its last report offered.
+    /// follows it from this frame, with its cached offer, since nothing reads
+    /// `UIDropSession.items` outside UIKit's callbacks.
     private func refind() {
         idleLink?.invalidate()
         idleLink = nil
@@ -139,19 +202,31 @@ final class WindowDrops: NSObject, UIDropInteractionDelegate {
 
     /// A tracker's look found another presenter under its still drag, which
     /// can follow it: that one follows it from this frame, with the
-    /// tracker's offer and reporter, and the tracker lets it go after the
+    /// tracker's cached offer and reporter, and the tracker lets it go after the
     /// new presenter's enters.
     func lookHandOff(_ session: UIDropSession, from tracker: DropTarget, to next: DropTarget, at point: CGPoint) {
         next.takeUp(session, at: point, offer: tracker.offer, reporter: tracker.reporterID, departed: departing(session, to: next, at: point))
     }
 
+    func localItemsAdded(_ providers: [NSItemProvider], for own: OwnDrag) {
+        if lastOffer.own === own { lastOffer.append(providers: providers, own: own) }
+        if idleOffer.own === own { idleOffer.append(providers: providers, own: own) }
+        for tracker in trackers.allObjects {
+            tracker.appendLocalItems(providers, for: own)
+        }
+        moved()
+    }
+
     /// A field's own text drop reports the drag to `tracker`, which follows
     /// it alone, as a report through the window's interaction does.
-    func field(_ session: UIDropSession, to tracker: DropTarget, at point: CGPoint, from field: AnyObject) {
-        // A gap's look still owed for the drag is older than this report
+    func field(_ session: UIDropSession, to tracker: DropTarget, at point: CGPoint, from field: AnyObject, offer: DropTarget.Offer? = nil) {
+        currentActiveSession = session
+        inWindow = true
         if idle === session { idle = nil }
+        let liveOffer = offer ?? DropTarget.Offer(session)
+        (lastPoint, lastOffer) = (point, liveOffer)
         let departed = departing(session, to: tracker, at: point)
-        _ = tracker.moved(session, at: point, from: field, offer: DropTarget.Offer(session))
+        _ = tracker.moved(session, at: point, from: field, offer: liveOffer)
         departed()
     }
 
@@ -163,6 +238,11 @@ final class WindowDrops: NSObject, UIDropInteractionDelegate {
     func fieldDropped(_ session: UIDropSession, at point: CGPoint) {
         let under = tracker(at: point), departed = departing(session, to: under, at: point)
         if let under, under.canFollow(session) { under.untaken(session, at: point, departed: departed) } else { departed() }
+    }
+
+    /// `departing(_:to:at:)` for a field's drop that an enclosing node takes or that is invalidated
+    func departOthers(_ session: UIDropSession, keeping tracker: DropTarget?, at point: CGPoint) -> () -> Void {
+        departing(session, to: tracker, at: point)
     }
 
     /// The trackers but `tracker` that follow `session`, each with the
@@ -183,10 +263,12 @@ final class WindowDrops: NSObject, UIDropInteractionDelegate {
 }
 
 /// A presenter's drag tracker: the one drag it follows at a time, the nodes
-/// under it, their events, and its drop.
+/// under it, their events, its drop, its fields' `UITextDropDelegate`, and the
+/// spring loading of its nodes outside grouped lists and bars (`SpringLoadIOS`).
 final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
     private weak var presenter: Presenter?
     private(set) weak var drops: WindowDrops?
+    lazy var springLoad: SpringLoadIOS? = presenter.map { SpringLoadIOS($0, target: self) }
     private static let events: Set<String> = ["drop", "dragenter", "dragover", "dragleave"]
     /// The agent's drag, a session of its own.
     private static let agent = NSObject()
@@ -203,15 +285,17 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
     /// and its `dragend` after the leaves this tracker owes it.
     private var own: OwnDrag?
     /// The nodes the drag is over that hear `dragenter` or `dragleave`,
-    /// innermost first, and its last window point. A node is kept by its id
-    /// and incarnation, not its view, which the pool lends to other nodes.
+    /// innermost first, and its last window point.
     private var entered: [Node] = []
+    /// The `types` JSON of each entered node's visit, so that its `dragleave` carries them (LLP 1094.002 D7)
+    private var visitTypes: [Node: String] = [:]
     private var last = CGPoint.zero
     /// Bumped by every report: an exit's clear is stale once the drag is
     /// reported again.
     private var turn = 0
-    /// The nodes a drop still loading its items was over, each to its count
-    /// of such drops. A newer drag's `dragenter` there is held (`held`) until
+    /// The nodes that took a drop still loading its items, each to its count of
+    /// such drops; the drop's other nodes hear their leaves as it is taken
+    /// (LLP 1094.002 D3). A newer drag's `dragenter` there is held (`held`) until
     /// those drops land, or until the newer drag drops, so a waiting drop's
     /// action cannot clear what the newer drag drew; the newer drag's leave
     /// cancels its held enter.
@@ -221,10 +305,10 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
     /// it and kept here: UIKit answers `textDropInteraction` only while the
     /// interaction is on the field.
     private let parked = NSMapTable<UIView, UIInteraction>.weakToStrongObjects()
-    /// LLP 1094.000 D18: what each node in the chain last heard of the drag
-    /// on this visit, its `dragover` line; the frame that looks again; what
-    /// the drag offers, saved from the last report; whether a node here
-    /// hears `dragover` (`sync`); and whether the drag's exit was reported,
+    /// LLP 1094.000 D18, LLP 1094.002 D2: what each node in the chain last heard of
+    /// the drag on this visit, its `dragover` line with its `types`; the frame that
+    /// looks again; what the drag offers, saved from the last report; whether a node
+    /// here asks for that look (`sync`); and whether the drag's exit was reported,
     /// after which no look runs until it is reported again.
     private var heard: [Node: String] = [:]
     private var lookLink: CADisplayLink?
@@ -232,35 +316,112 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
     private(set) var offer = Offer()
     private(set) var hovers = false
     private var exiting = false
-    /// The paths, text and link of the agent's drag held over the window,
-    /// which a `dragenter` of the same moves (LLP 1094.000 D18).
+    /// The paths, text, link and custom items of the agent's drag held over the window
     private var agentPayload: [String]?
+
+    /// What a field's text drop proposed for a drag: UIKit's own insertion, an enclosing node's drop, or one whose node is gone (LLP 1094.002 D2)
+    private struct FieldDropKey: Hashable {
+        let session: ObjectIdentifier
+        let field: ObjectIdentifier
+    }
+    private enum FieldProposal {
+        case nativeField
+        case ancestor(expectedId: UInt32, expectedIncarnation: UInt64, fieldNodeId: UInt32, fieldIncarnation: UInt64)
+        case invalidatedDelegate
+    }
+    private final class WeakField {
+        weak var view: UIView?
+        init(_ view: UIView) { self.view = view }
+    }
+    private var fieldProposals: [FieldDropKey: FieldProposal] = [:]
+    private var fieldRefs: [ObjectIdentifier: WeakField] = [:]
+    private var loggedDropRuleProps: [UInt32: (String?, String?)] = [:]
 
     /// A node as it is now: a view the pool lends to another node is another.
     struct Node: Hashable {
         let id: UInt32, incarnation: UInt64
+        init(id: UInt32, incarnation: UInt64) { self.id = id; self.incarnation = incarnation }
         init(_ view: NodeView) { id = view.id; incarnation = view.incarnation }
     }
 
-    /// What a drag offers, read from its items in UIKit's report of it, as
-    /// a frame's look runs outside one: whether it carries what a node
-    /// takes, and whether text a field's own text drop keeps.
+    /// A leave owed, with the `typesJSON` of its node's visit
+    struct LeaveRecord {
+        let node: Node
+        let line: String
+        let typesJSON: String
+    }
+
+    /// What a drag offers, read from its items in UIKit's report of it, as a frame's look runs outside one
     struct Offer {
-        var carries = false, textual = false
+        var items: [DragAccept.OfferItem] = []
+        var types: [String] = []
+        var typesJSON: String = "[]"
+        var omittedCarries = false
+        var textual = false
+        var localProvenance = false
+        var sourceAllowsCopy = true
+        weak var own: OwnDrag?
 
-        init(carries: Bool = false, textual: Bool = false) { (self.carries, self.textual) = (carries, textual) }
-
-        init(_ session: UIDropSession) {
-            let providers = session.items.map(\.itemProvider)
-            carries = providers.contains { DropItems.kind(of: $0) != .none }
-            textual = providers.contains(where: Self.textual)
+        init(
+            items: [DragAccept.OfferItem] = [],
+            omittedCarries: Bool = false,
+            textual: Bool = false,
+            localProvenance: Bool = false,
+            sourceAllowsCopy: Bool = true,
+            own: OwnDrag? = nil
+        ) {
+            self.items = items
+            self.types = DragAccept.offerTypes(items)
+            self.typesJSON = DragAccept.typesJSON(self.types)
+            self.omittedCarries = omittedCarries
+            self.textual = textual
+            self.localProvenance = localProvenance
+            self.sourceAllowsCopy = sourceAllowsCopy
+            self.own = own
         }
 
-        /// Whether a field's own text drop takes `provider`: text and links,
-        /// a text file's included, and not a file's URL, which a file offers
-        /// (a file URL lists itself as `public.url` too).
+        init(_ session: UIDropSession, sourceAllowsCopy: Bool = true) {
+            let providers = session.items.map(\.itemProvider)
+            let own = session.localDragSession?.localContext as? OwnDrag
+            let items = DropItems.offerItems(of: providers, own: own)
+            self.items = items
+            self.types = DragAccept.offerTypes(items)
+            self.typesJSON = DragAccept.typesJSON(self.types)
+            self.omittedCarries = providers.contains { DropItems.kind(of: $0) != .none }
+            self.textual = providers.contains(where: Self.textual)
+            self.localProvenance = own != nil
+            self.sourceAllowsCopy = sourceAllowsCopy
+            self.own = own
+        }
+
+        mutating func append(providers: [NSItemProvider], own: OwnDrag) {
+            items += DropItems.offerItems(of: providers, own: own, start: items.count)
+            if providers.contains(where: { DropItems.kind(of: $0) != .none }) { omittedCarries = true }
+            if providers.contains(where: Self.textual) { textual = true }
+            types = DragAccept.offerTypes(items)
+            typesJSON = DragAccept.typesJSON(types)
+        }
+
+        func accepts(rule: DragAccept.DropAcceptRule, reject: [String]) -> Bool {
+            if rule == .omitted { return omittedCarries }
+            return DragAccept.offerAccepts(items, rule: rule, reject: reject, localProvenance: localProvenance)
+        }
+
+        /// Whether `rule`, an enclosing node's written `dropAccept`, claims files or
+        /// `x-exact/*` in this offer, which then takes the drop from a field (LLP 1094.002 D2)
+        func matchesFilesOrCustom(rule: DragAccept.DropAcceptRule, reject: [String]) -> Bool {
+            guard case .tokens(let tokens) = rule else { return false }
+            let filtered = tokens.filter { $0.isFilePredicate || $0.isCustom }
+            guard !filtered.isEmpty else { return false }
+            return DragAccept.offerAccepts(items, rule: .tokens(filtered), reject: reject, localProvenance: localProvenance)
+        }
+
+        /// Whether UIKit's text drop takes `provider`: text, or a link that is not a
+        /// file, by its types outside `dev.exact.type.*`
         private static func textual(_ provider: NSItemProvider) -> Bool {
-            let types = provider.registeredTypeIdentifiers.compactMap(UTType.init)
+            let types = provider.registeredTypeIdentifiers
+                .filter { !DragAccept.isReservedAppleCustomType($0) }
+                .compactMap(UTType.init)
             return types.contains { $0.conforms(to: .text) }
                 || types.contains { $0.conforms(to: .url) } && !types.contains { $0.conforms(to: .fileURL) }
         }
@@ -276,36 +437,55 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
     func reset() {
         lookEnded()
         entered = []
+        visitTypes = [:]
         waiting = [:]
         held = []
         session = nil
         reporter = nil
+        followedSession = nil
+        // Invalidate each `.ancestor` proposal rather than drop it: the field's release, exit or end consumes it (LLP 1094.002 D2)
+        for (key, state) in fieldProposals {
+            if case .ancestor = state { fieldProposals[key] = .invalidatedDelegate }
+        }
+        springLoad?.reset()
+        loggedDropRuleProps.removeAll()
         unfollowOwn()
     }
 
     /// The window's interaction follows the drag while a node here hears its
-    /// events; with none, the window and the fields stay as UIKit makes them.
+    /// events or declares `springload`; with none, the window takes it off
+    /// only once no drop session is active there (LLP 1094.002 D5).
     func sync() {
         guard let presenter else { return }
-        let listens = presenter.views.values.contains { !$0.handlers.isDisjoint(with: Self.events) }
-        hovers = listens && presenter.views.values.contains { $0.handlers.contains("dragover") }
+        logDropRuleRefusals(in: presenter)
+        validateFieldProposals(in: presenter)
+        springLoad?.sync()
+        let listens = presenter.views.values.contains {
+            !$0.handlers.isDisjoint(with: Self.events) || $0.props["springload"] != nil
+        }
+        // Look again at a drag held still while a node hears `dragover` or its answer to the drag can change (LLP 1094.002 D2)
+        hovers = listens && presenter.views.values.contains {
+            $0.handlers.contains("dragover")
+                || $0.props["dropAccept"] != nil
+                || $0.props["dropReject"] != nil
+                || $0.props["springload"] != nil
+        }
         let window = listens ? presenter.viewport.window.map(WindowDrops.of) : nil
         if window !== drops {
-            // A drag over the window it leaves ends here, as that window's end no longer reaches it
+            drops?.handoffIfFollowing(self)
             if drops != nil { finish() }
             drops?.leave(self)
             drops = window
             window?.join(self)
         }
         guard listens else { return }
-        // A pass may have moved what is under a drag held still, in this presenter or over it: the window's follower
-        // looks again at the next frame, and a drag over no presenter may now be over this one (LLP 1094.000 D18)
         owe()
         drops?.moved()
         for view in presenter.views.values {
             for field in [view.field as (UIView & UITextDroppable)?, view.textArea].compactMap({ $0 }) {
                 field.textDropDelegate = self
                 if view.handlers.contains("drop"), let own = field.textDropInteraction {
+                    fieldInvalidated(field)
                     field.removeInteraction(own)
                     parked.setObject(own, forKey: field)
                 } else if !view.handlers.contains("drop"), let own = parked.object(forKey: field) {
@@ -316,6 +496,57 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
         }
     }
 
+    func owns(_ interaction: UIInteraction, on view: UIView) -> Bool {
+        springLoad?.owns(interaction, on: view) == true
+    }
+
+    func owns(_ recognizer: UIGestureRecognizer, on view: UIView) -> Bool {
+        springLoad?.owns(recognizer, on: view) == true
+    }
+
+    func parked(_ view: NodeView) {
+        springLoad?.parked(view)
+        if let field = view.field { fieldInvalidated(field) }
+        if let textArea = view.textArea { fieldInvalidated(textArea) }
+    }
+
+    func dropped(_ view: NodeView) {
+        springLoad?.dropped(view)
+        if let field = view.field { fieldInvalidated(field) }
+        if let textArea = view.textArea { fieldInvalidated(textArea) }
+    }
+
+    func fieldInvalidated(_ field: UIView) {
+        let fieldId = ObjectIdentifier(field)
+        for (key, state) in fieldProposals where key.field == fieldId {
+            if case .ancestor = state { fieldProposals[key] = .invalidatedDelegate }
+        }
+    }
+
+    private func logDropRuleRefusals(in presenter: Presenter) {
+        let liveIds = Set(presenter.views.keys)
+        loggedDropRuleProps = loggedDropRuleProps.filter { liveIds.contains($0.key) }
+        for view in presenter.views.values {
+            let pair = (view.props["dropAccept"], view.props["dropReject"])
+            guard pair.0 != nil || pair.1 != nil else { loggedDropRuleProps[view.id] = nil; continue }
+            let prev = loggedDropRuleProps[view.id]
+            guard prev?.0 != pair.0 || prev?.1 != pair.1 else { continue }
+            loggedDropRuleProps[view.id] = pair
+            for refusal in DragAccept.rule(of: view.props).refusals { presenter.session?.log(refusal) }
+        }
+    }
+
+    private func validateFieldProposals(in presenter: Presenter) {
+        for (key, state) in fieldProposals {
+            guard case .ancestor(_, _, let fieldNodeId, let fieldIncarnation) = state else { continue }
+            let fieldView = fieldRefs[key.field]?.view
+            let owner = presenter.views[fieldNodeId]
+            let valid = fieldView != nil && owner != nil && owner!.incarnation == fieldIncarnation
+                && (owner!.field === fieldView || owner!.textArea === fieldView)
+            if !valid { fieldProposals[key] = .invalidatedDelegate }
+        }
+    }
+
     /// A scroll moved what may be under a drag held still: each of its
     /// frames looks again (LLP 1094.000 D18).
     func scrolled() {
@@ -323,60 +554,167 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
         drops?.moved()
     }
 
+    func localItemsAdded(_ providers: [NSItemProvider], for own: OwnDrag) {
+        WindowDrops.broadcastLocalItemsAdded(providers, for: own)
+        if drops == nil { appendLocalItems(providers, for: own) }
+    }
+
+    func appendLocalItems(_ providers: [NSItemProvider], for own: OwnDrag) {
+        guard offer.own === own else { return }
+        offer.append(providers: providers, own: own)
+        // Give the visits under way the `types` of the gathered items
+        for node in entered { visitTypes[node] = offer.typesJSON }
+        owe()
+    }
+
+    /// Whether the active drag's live verdict on `node` is copy, or `node` declares no `drop` (LLP 1094.002 D5, D7)
+    func acceptsActiveDrag(on node: NodeView) -> Bool {
+        guard let presenter, presenter.views[node.id] === node else { return false }
+        guard node.handlers.contains("drop") else { return true }
+        guard !node.inert, !node.disabled else { return false }
+        let liveOffer: Offer
+        if let active = drops?.currentActiveSession ?? followedSession {
+            liveOffer = Offer(active)
+        } else if session != nil {
+            liveOffer = offer
+        } else {
+            return false
+        }
+        let (rule, reject, _) = DragAccept.rule(of: node.props)
+        let accepts = liveOffer.accepts(rule: rule, reject: reject)
+        let selfHover = liveOffer.own?.containsSource(
+            presenterId: ObjectIdentifier(presenter),
+            nodeId: node.id,
+            incarnation: node.incarnation
+        ) == true
+        return DragAccept.computeVerdict(
+            hasDrop: true,
+            sourceAllowsCopy: liveOffer.sourceAllowsCopy,
+            fieldKeepsNative: false,
+            isOwnSourceSelfHover: selfHover,
+            accepts: accepts
+        ) == .copy
+    }
+
+    /// Whether `node` may spring-load at `windowPoint` (`DragInTarget`, LLP 1094.002 D5)
+    func canSpringLoad(_ node: NodeView, at windowPoint: CGPoint) -> Bool {
+        guard let presenter, presenter.views[node.id] === node,
+              node.props["springload"] == "true", !node.disabled, !node.inert,
+              let hit = presenter.viewport.window?.hitTest(windowPoint, with: nil) else { return false }
+        let authored = authoredForDrag(from: hit).filter { $0.presenter === presenter }
+        guard let idx = authored.firstIndex(where: { $0 === node }) else { return false }
+        for closer in authored[..<idx] where !closer.disabled && !closer.inert {
+            if closer.props["springload"] == "true" || closer.handlers.contains("drop") { return false }
+        }
+        let liveOffer: Offer?
+        if let active = drops?.currentActiveSession ?? followedSession {
+            liveOffer = Offer(active)
+        } else if session != nil {
+            liveOffer = offer
+        } else {
+            liveOffer = nil
+        }
+        if node.handlers.contains("drop") {
+            guard let liveOffer else { return false }
+            let resolved = resolve(at: windowPoint, offer: liveOffer)
+            return resolved.verdict == .copy && resolved.winner === node
+        }
+        if let liveOffer, resolve(at: windowPoint, offer: liveOffer).fieldKeepsNative { return false }
+        return true
+    }
+
+    private func authoredForDrag(from hit: UIView) -> [NodeView] {
+        guard let presenter else { return [] }
+        if let rowNode = presenter.groupedLists?.rowNode(at: hit) {
+            return [rowNode] + presenter.authoredNodes(from: rowNode).dropFirst()
+        }
+        return presenter.authoredNodes(from: hit)
+    }
+
     /// Whether the view a drag is over is this presenter's.
-    func owns(_ hit: UIView) -> Bool { presenter.map { $0.authoredNodes(from: hit).first?.presenter === $0 } ?? false }
+    func owns(_ hit: UIView) -> Bool { presenter.map { authoredForDrag(from: hit).first?.presenter === $0 } ?? false }
 
     func follows(_ session: UIDropSession) -> Bool { self.session == ObjectIdentifier(session) }
 
     /// Whether this tracker would follow `session`: it follows no other drag.
     func canFollow(_ session: UIDropSession) -> Bool { self.session == nil || follows(session) }
 
-    /// The zone's drop point is one where a drop reaches the zone itself:
-    /// its middle, else the middle of the first of a 4 × 4 grid of its parts
-    /// that a nested zone, a field or another view does not take; none when
-    /// every part's middle is taken, though a strip narrower than a part
-    /// may still take a drop.
+    // MARK: VoiceOver drop point descriptors (LLP 1094.002 D3)
+
+    /// The drop point VoiceOver offers on `view` (LLP 1094.002 D3): the first of the node's center and
+    /// a 4×4 grid over it that takes the drop; `nil` leaves UIKit's own, and an empty list hides it.
     func dropPoints(of view: NodeView) -> [UIAccessibilityLocationDescriptor]? {
-        guard let presenter, let node = presenter.authoredNodes(from: view).first(where: { $0.handlers.contains("drop") }) else { return nil }
-        guard !node.inert, !node.formDisabled else { return [] }
-        let box = node.bounds, parts = 4
-        let points = [CGPoint(x: box.midX, y: box.midY)] + (0..<parts * parts).map { i in
-            CGPoint(x: box.minX + box.width * (CGFloat(i % parts) + 0.5) / CGFloat(parts), y: box.minY + box.height * (CGFloat(i / parts) + 0.5) / CGFloat(parts))
+        guard let presenter else { return nil }
+        let authored = presenter.authoredNodes(from: view)
+        guard let node = authored.first(where: { !$0.inert && !$0.disabled && $0.handlers.contains("drop") }) else {
+            if Self.editable(view) != nil && !view.handlers.contains("drop") { return nil }
+            return authored.contains(where: { $0.handlers.contains("drop") }) ? [] : nil
         }
-        guard let point = points.first(where: { reaches(node, at: node.convert($0, to: nil)) }) else { return [] }
+        let isDescendantField = Self.editable(view) != nil && view !== node
+        let activeSession = drops?.currentActiveSession ?? followedSession
+
+        if let activeSession {
+            let liveOffer = Offer(activeSession)
+            if isDescendantField {
+                let center = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+                if resolve(at: center, offer: liveOffer).fieldKeepsNative { return nil }
+            }
+            guard let point = candidatePoints(in: node).first(where: { local in
+                let resolved = resolve(at: node.convert(local, to: nil), offer: liveOffer)
+                return resolved.verdict == .copy && resolved.winner === node
+            }) else { return [] }
+            return [UIAccessibilityLocationDescriptor(name: node.accessibleName, point: point, in: node)]
+        }
+
+        let (rule, _, _) = DragAccept.rule(of: node.props)
+        if isDescendantField, !rule.explicitTakesFilesOrCustom { return nil }
+        guard rule != .none else { return [] }
+        guard let point = candidatePoints(in: node).first(where: { local in
+            reachesPreSession(node, rule: rule, at: node.convert(local, to: nil))
+        }) else { return [] }
         return [UIAccessibilityLocationDescriptor(name: node.accessibleName, point: point, in: node)]
     }
 
-    /// Whether a drop at window point `point` reaches `node` and no field takes it first.
-    private func reaches(_ node: NodeView, at point: CGPoint) -> Bool {
+    private func candidatePoints(in node: NodeView) -> [CGPoint] {
+        let box = node.bounds, parts = 4
+        return [CGPoint(x: box.midX, y: box.midY)] + (0..<(parts * parts)).map { i in
+            CGPoint(
+                x: box.minX + box.width * (CGFloat(i % parts) + 0.5) / CGFloat(parts),
+                y: box.minY + box.height * (CGFloat(i / parts) + 0.5) / CGFloat(parts)
+            )
+        }
+    }
+
+    private func reachesPreSession(_ node: NodeView, rule: DragAccept.DropAcceptRule, at point: CGPoint) -> Bool {
         let found = nodes(at: point)
-        return found.target === node && (found.fieldOwner == nil || found.fieldOwner === node)
+        guard found.target === node else { return false }
+        if found.fieldOwner == nil || found.fieldOwner === node { return true }
+        return rule.explicitTakesFilesOrCustom
     }
 
     // MARK: Reports of the drag (the window's interaction, a field's text drop)
 
     /// `session` is at window point `point`, as `source` reports, offering
-    /// `offer`: followed if no other drag is. Whether a node there takes
-    /// what it carries.
-    func moved(_ session: UIDropSession, at point: CGPoint, from source: AnyObject, offer: Offer) -> Bool {
-        guard canFollow(session) else { return false }
+    /// `offer`: followed if no other drag is. Returns its verdict there.
+    @discardableResult
+    func moved(_ session: UIDropSession, at point: CGPoint, from source: AnyObject, offer: Offer) -> DragAccept.Verdict {
+        guard canFollow(session) else { return .cancel }
         follow(session, offer: offer, reporter: ObjectIdentifier(source))
-        // The answer and the records are taken before any handler runs, the source's `dragstart` among them
-        let found = nodes(at: point), chain = Self.records(found.chain, at: point)
-        let takes = found.target != nil && offer.carries
+        // The verdict and records are taken before any handler runs, the source's `dragstart` among them.
+        let resolved = resolve(at: point, offer: offer)
+        let chain = Self.records(resolved.chain, at: point)
         followOwn(session)
         update(records: chain, at: point)
-        // An enter a drop held, which landed while the drag's exit paused it, is heard now the report found its chain
+        for node in entered { visitTypes[node] = offer.typesJSON }
         heardLanded(at: point, records: Dictionary(chain, uniquingKeysWith: { first, _ in first }))
         owe()
-        return takes
+        return resolved.verdict
     }
 
     /// A frame's look found `session`, which this tracker can follow, under
-    /// it at `point`: followed from here with the offer and reporter of its
-    /// last report, its enters and its `dragover`s heard at this frame,
-    /// and `departed`, the leaves of the tracker it came from, between
-    /// them, as a look of one presenter sends them.
+    /// it at `point`: followed from here with its fresh offer and reporter,
+    /// its enters and its `dragover`s heard at this frame, and `departed`
+    /// between them.
     func takeUp(_ session: UIDropSession, at point: CGPoint, offer: Offer, reporter: ObjectIdentifier?, departed: () -> Void = {}) {
         follow(session, offer: offer, reporter: reporter)
         followOwn(session)
@@ -392,14 +730,19 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
         exiting = false
     }
 
-    /// Whether a node at `point` takes what a drag offering `offer` carries,
-    /// asking nothing of the app.
-    func answer(at point: CGPoint, _ offer: Offer) -> Bool { nodes(at: point).target != nil && offer.carries }
+    /// The verdict at `point` for `offer`, asking nothing of the app
+    func answer(at point: CGPoint, _ offer: Offer) -> DragAccept.Verdict {
+        resolve(at: point, offer: offer).verdict
+    }
 
     /// The leave records this tracker owes the drag it follows, taken now at
     /// window point `point`.
-    func leaving(at point: CGPoint) -> [Node: String] {
-        Dictionary(entered.compactMap { node in view(node).map { (node, Self.line($0, point)) } }, uniquingKeysWith: { first, _ in first })
+    func leaving(at point: CGPoint) -> [Node: LeaveRecord] {
+        Dictionary(entered.compactMap { node in
+            view(node).map {
+                (node, LeaveRecord(node: node, line: Self.line($0, point), typesJSON: visitTypes[node] ?? offer.typesJSON))
+            }
+        }, uniquingKeysWith: { first, _ in first })
     }
 
     /// The window the drag is over asks for a look: something moved under it
@@ -411,13 +754,10 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
     var reporterID: ObjectIdentifier? { reporter }
 
     /// The drag left `source`'s view: what is under its last point lets go on
-    /// the next turn, unless it is reported first (it moved onto a field, or
-    /// back). An exit from a source that no longer reports it is late.
+    /// the next turn, unless it is reported first.
     func exited(_ session: UIDropSession, from source: AnyObject) {
         guard self.session == ObjectIdentifier(session), reporter == ObjectIdentifier(source) else { return }
         turn &+= 1
-        // Finding the drag again is no report of it: after an exit no look runs, unless the drag is reported again.
-        // The visits go on until the chain lets go, so a node still under the drag hears no record twice.
         exiting = true
         lookLink?.invalidate()
         lookLink = nil
@@ -430,46 +770,72 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
 
     /// The drag ended without dropping here: every node it was over leaves,
     /// with its record as `records` took it.
-    func ended(_ session: UIDropSession, records: [Node: String] = [:]) {
+    func ended(_ session: UIDropSession, records: [Node: LeaveRecord] = [:]) {
         guard follows(session) else { return }
         finish(records: records)
     }
 
-    /// The drop of `session` at `point`, which this tracker follows, or takes
-    /// up as the drop lands here.
+    /// The drop of `session` at `point` through `WindowDrops.performDrop:`.
     func perform(_ session: UIDropSession, at point: CGPoint) {
-        // The app's own drag ends once its drop is delivered or fails
+        performClaimed(session, at: point, expected: nil)
+    }
+
+    /// The release that `WindowDrops.performDrop:` and a field's `willPerformDrop:` for an
+    /// enclosing node share. For the field, `expected` is the node its `.ancestor` proposal
+    /// named, and the drop is delivered only while that incarnation of it still wins.
+    private func performClaimed(_ session: UIDropSession, at point: CGPoint, expected: Node?) {
         let own = session.localDragSession?.localContext as? OwnDrag
         guard self.session == nil || self.session == ObjectIdentifier(session), let presenter else {
             own?.dropped(delivered: false)
             return
         }
+        let liveOffer = Offer(session)
         self.session = ObjectIdentifier(session)
-        guard let release = release(at: point, first: { self.followOwn(session) }) else {
+        self.followedSession = session
+        self.offer = liveOffer
+        guard let release = release(at: point, offer: liveOffer, expected: expected, first: { self.followOwn(session) }) else {
             own?.dropped(delivered: false)
             return
         }
+        // Hold the taker in `waiting` and start every admitted load before any other node's `dragleave` runs (LLP 1094.002 D3)
+        waits([release.target])
         own?.loads()
-        // Every item loads before the action runs (UIKit starts each load here)
-        DropItems.read(session.items.map(\.itemProvider), log: { [weak presenter] in presenter?.session?.log($0) }) { [weak self] files, text, url, folder in
+        DropItems.read(
+            session.items.map(\.itemProvider),
+            rule: release.rule,
+            reject: release.reject,
+            log: { [weak presenter] in presenter?.session?.log($0) }
+        ) { [weak self] files, text, url, items, folder in
             var delivered = false
             defer { own?.landed(delivered: delivered) }
             own?.starting()
             guard let self else { return }
-            // A node gone, lent to another, disabled, no longer hearing `drop`, or removed by a staged batch while its items loaded takes nothing
-            let session = presenter.session, live = self.takes(release.target)
-            // The copies become the session's only as they are delivered
-            if live, let session, !files.isEmpty { PastedImages.held(folder, by: session) } else { try? FileManager.default.removeItem(at: folder) }
-            let docs = live ? files.compactMap { session?.mintDocument($0) } : []
-            delivered = live && self.deliver(docs, text, url, to: release.target, line: release.line)
-            if !delivered { self.leave(release.leaves) }
-            self.lands(release.over)
+            // Check again that the taker lives as the loads settle (LLP 1094.002 D3)
+            let appSession = presenter.session
+            let stillMounted = self.view(release.target) != nil
+            let live = self.takes(release.target)
+            if live, let appSession, !files.isEmpty { PastedImages.held(folder, by: appSession) }
+            else { try? FileManager.default.removeItem(at: folder) }
+            let docs = live ? files.compactMap { appSession?.mintDocument($0) } : []
+            delivered = live && self.deliver(
+                docs, text, url,
+                types: release.types,
+                items: items,
+                to: release.target,
+                line: release.line
+            )
+            // Send the taker its `dragleave` when the drop failed and its incarnation is still mounted
+            if !delivered, stillMounted, let takerLeave = release.takerLeave {
+                self.leave([takerLeave])
+            }
+            self.lands([release.target])
+        }
+        // Send the other entered nodes still in the tree their `dragleave` on this turn, after the loads started
+        if !release.nonOwnerLeaves.isEmpty {
+            leave(release.nonOwnerLeaves)
         }
     }
 
-    /// The followed drag is the app's own: its source's `dragstart` goes
-    /// before this tracker's first event of it (`hear`), and what this tracker
-    /// owes it when it ends is the leaves of what it is over, sent then.
     private func followOwn(_ session: UIDropSession) {
         guard let own = session.localDragSession?.localContext as? OwnDrag else { return }
         guard self.own !== own else { return }
@@ -484,7 +850,48 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
         own = nil
     }
 
-    // MARK: A field's own text drop
+    // MARK: A field's own text drop (`UITextDropDelegate`, LLP 1094.002 D2)
+
+    private func fieldOwnerNode(of field: UIView) -> NodeView? {
+        presenter?.views.values.first { $0.field === field || $0.textArea === field }
+    }
+
+    func textDroppableView(_ textDroppableView: UIView & UITextDroppable, proposalForDrop drop: UITextDropRequest) -> UITextDropProposal {
+        let dropSession = drop.dropSession
+        let key = FieldDropKey(session: ObjectIdentifier(dropSession), field: ObjectIdentifier(textDroppableView))
+        // Keep an invalidated proposal until the field's release, exit or end consumes it (LLP 1094.002 D2)
+        if case .invalidatedDelegate = fieldProposals[key] {
+            let refused = UITextDropProposal(operation: .cancel)
+            refused.dropPerformer = .delegate
+            refused.useFastSameViewOperations = false
+            refused.isPrecise = false
+            return refused
+        }
+        let point = location(dropSession)
+        let liveOffer = Offer(dropSession)
+        let resolved = resolve(at: point, offer: liveOffer)
+        if let fieldNode = fieldOwnerNode(of: textDroppableView),
+           let winner = resolved.winner,
+           winner !== fieldNode {
+            let (rule, reject, _) = DragAccept.rule(of: winner.props)
+            if liveOffer.matchesFilesOrCustom(rule: rule, reject: reject) {
+                fieldProposals[key] = .ancestor(
+                    expectedId: winner.id,
+                    expectedIncarnation: winner.incarnation,
+                    fieldNodeId: fieldNode.id,
+                    fieldIncarnation: fieldNode.incarnation
+                )
+                fieldRefs[ObjectIdentifier(textDroppableView)] = WeakField(textDroppableView)
+                let proposal = UITextDropProposal(operation: .copy)
+                proposal.dropPerformer = .delegate
+                proposal.useFastSameViewOperations = false
+                proposal.isPrecise = false
+                return proposal
+            }
+        }
+        fieldProposals[key] = .nativeField
+        return drop.suggestedProposal
+    }
 
     func textDroppableView(_ textDroppableView: UIView & UITextDroppable, dropSessionDidEnter session: UIDropSession) {
         fieldMoved(session, textDroppableView)
@@ -495,50 +902,88 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
     }
 
     private func fieldMoved(_ session: UIDropSession, _ field: UIView) {
-        if let drops { drops.field(session, to: self, at: location(session), from: field) } else {
-            _ = moved(session, at: location(session), from: field, offer: Offer(session))
+        let liveOffer = Offer(session)
+        if let drops { drops.field(session, to: self, at: location(session), from: field, offer: liveOffer) } else {
+            _ = moved(session, at: location(session), from: field, offer: liveOffer)
         }
     }
 
-    // A field's callbacks go to the window's followers of the drag, which a look may have handed it to
-
     func textDroppableView(_ textDroppableView: UIView & UITextDroppable, dropSessionDidExit session: UIDropSession) {
+        removeFieldProposal(session: session, field: textDroppableView)
         for tracker in drops?.followers(of: session) ?? [self] { tracker.exited(session, from: textDroppableView) }
     }
 
     func textDroppableView(_ textDroppableView: UIView & UITextDroppable, dropSessionDidEnd session: UIDropSession) {
+        removeFieldProposal(session: session, field: textDroppableView)
         for tracker in drops?.followers(of: session) ?? [self] { tracker.ended(session) }
     }
 
-    /// A drop the field takes is a leave at the nodes under it, its held
-    /// enters heard first, found at the release's point (`fieldDropped`).
-    func textDroppableView(_ textDroppableView: UIView & UITextDroppable, willPerformDrop drop: UITextDropRequest) {
-        let dropped = drop.dropSession
-        if let drops { drops.fieldDropped(dropped, at: location(dropped)) } else if follows(dropped) { untaken(at: location(dropped)) }
+    private func removeFieldProposal(session: UIDropSession, field: UIView) {
+        let fieldId = ObjectIdentifier(field)
+        fieldProposals.removeValue(forKey: FieldDropKey(session: ObjectIdentifier(session), field: fieldId))
+        if !fieldProposals.keys.contains(where: { $0.field == fieldId }) {
+            fieldRefs.removeValue(forKey: fieldId)
+        }
     }
 
-    /// A field's own text drop took `session`'s drop at `point`, over this
-    /// presenter: the release here, as `untaken` sends it, with `departed`,
-    /// the leaves of the trackers it came from, after its enters.
+    /// UIKit calls this for the `.view` and the `.delegate` performer alike (LLP 1094.002 D2). Under a native
+    /// proposal, or none, UIKit inserts the text once and `fieldDropped` or `untaken` ends the drag. Under an
+    /// invalidated proposal, or one whose field's node changed, nothing is delivered and only the leaves owed
+    /// are sent. Under a live `.ancestor` proposal, `performClaimed` delivers to the node it named, every
+    /// admitted load started before this returns.
+    func textDroppableView(_ textDroppableView: UIView & UITextDroppable, willPerformDrop drop: UITextDropRequest) {
+        let dropped = drop.dropSession
+        drops?.willPerform(dropped)
+        let point = location(dropped)
+        let fieldId = ObjectIdentifier(textDroppableView)
+        let state = fieldProposals.removeValue(forKey: FieldDropKey(session: ObjectIdentifier(dropped), field: fieldId))
+        if !fieldProposals.keys.contains(where: { $0.field == fieldId }) {
+            fieldRefs.removeValue(forKey: fieldId)
+        }
+
+        switch state {
+        case nil, .nativeField:
+            if let drops { drops.fieldDropped(dropped, at: point) } else if follows(dropped) { untaken(at: point) }
+        case .invalidatedDelegate:
+            let departed = drops?.departOthers(dropped, keeping: self, at: point) ?? {}
+            if follows(dropped) { finish() }
+            departed()
+            (dropped.localDragSession?.localContext as? OwnDrag)?.dropped(delivered: false)
+        case .ancestor(let expectedId, let expectedIncarnation, let fieldNodeId, let fieldIncarnation):
+            let currentOwner = presenter?.views[fieldNodeId]
+            let fieldValid = currentOwner != nil && currentOwner!.incarnation == fieldIncarnation
+                && (currentOwner!.field === textDroppableView || currentOwner!.textArea === textDroppableView)
+            guard fieldValid else {
+                let departed = drops?.departOthers(dropped, keeping: self, at: point) ?? {}
+                if follows(dropped) { finish() }
+                departed()
+                (dropped.localDragSession?.localContext as? OwnDrag)?.dropped(delivered: false)
+                return
+            }
+            let departed = drops?.departOthers(dropped, keeping: self, at: point) ?? {}
+            performClaimed(dropped, at: point, expected: Node(id: expectedId, incarnation: expectedIncarnation))
+            departed()
+        }
+    }
+
     func untaken(_ session: UIDropSession, at point: CGPoint, departed: () -> Void) {
-        follow(session, offer: offer, reporter: reporter)
+        follow(session, offer: Offer(session), reporter: reporter)
         followOwn(session)
         untaken(at: point, departed: departed)
     }
 
-    /// A release nothing here takes (a field's own, or the agent's refused):
-    /// no look from here on, the chain at its own point, the enters drops
-    /// held, each record taken before any handler runs, then every node's
-    /// leave (LLP 1094.000 D18, LLP 1094.001 D2).
     private func untaken(at point: CGPoint, departed: () -> Void = {}) {
         lookEnded()
         exiting = true
-        let chain = Self.records(nodes(at: point).chain, at: point)
-        let records = Dictionary(chain, uniquingKeysWith: { first, _ in first })
+        let resolved = resolve(at: point, offer: offer)
+        let chain = Self.records(resolved.chain, at: point)
+        let leaveRecords = Dictionary(chain.map { node, line in
+            (node, LeaveRecord(node: node, line: line, typesJSON: visitTypes[node] ?? offer.typesJSON))
+        }, uniquingKeysWith: { first, _ in first })
         update(records: chain, at: point)
-        heardHeld(at: point, records: records)
+        heardHeld(at: point, records: Dictionary(chain, uniquingKeysWith: { first, _ in first }))
         departed()
-        finish(records: records)
+        finish(records: leaveRecords)
     }
 
     private func location(_ session: UIDropSession) -> CGPoint {
@@ -555,121 +1000,265 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
             if session == agent { finish() }
             return ["tapped": Int(view.id), "dragleave": true, "delivery": "presenter"]
         }
-        // The same paths, text and link move the held drag; another payload ends it first (LLP 1094.000 D18)
-        let payloadKind = req["drop"] != nil ? "drop" : "dragenter"
-        let payload = (req[payloadKind] as? [String] ?? []) + [req["text"] as? String ?? "", req["url"] as? String ?? ""]
+        let kind = req["drop"] != nil ? "drop" : "dragenter"
+        let paths = req[kind] as? [String] ?? []
+        let text = req["text"] as? String ?? ""
+        let url = req["url"] as? String ?? ""
+        // Keep each entry in its place, valid or not, as a native item whose value fails
+        // validation keeps its index (LLP 1094.002 D1)
+        var customEntries: [(type: String, data: String)] = []
+        guard let rawItems = (req["items"] ?? [[String: Any]]()) as? [[String: Any]] else {
+            return ["malformed": true, "error": "\(kind): items is a list of type and value pairs"]
+        }
+        for entry in rawItems {
+            guard let ty = entry["type"] as? String, let data = entry["data"] as? String else {
+                return ["malformed": true, "error": "\(kind): each --item needs a type and a value"]
+            }
+            customEntries.append((ty, data))
+        }
+        let payload = paths + [text, url] + customEntries.flatMap { [$0.type, $0.data] }
         if session == agent, agentPayload != payload { finish() }
         guard let window = view.window else { return ["error": "view \(view.id) is not on screen"] }
         let at = (req["at"] as? [Double]).flatMap { $0.count == 2 ? CGPoint(x: $0[0], y: $0[1]) : nil }
         let point = view.convert(at ?? CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
-        let kind = req["drop"] != nil ? "drop" : "dragenter"
-        let paths = req[kind] as? [String] ?? [], text = req["text"] as? String ?? "", url = req["url"] as? String ?? ""
-        guard !paths.isEmpty || !text.isEmpty || !url.isEmpty else { return ["malformed": true, "error": "\(kind): expected the dropped paths, --text or --url"] }
-        // A file a person drags is one that exists, and not a folder (D4)
+        guard !paths.isEmpty || !text.isEmpty || !url.isEmpty || !customEntries.isEmpty else {
+            return ["malformed": true, "error": "\(kind): expected the dropped paths, --item, --text or --url"]
+        }
         for path in paths {
             var folder: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: path, isDirectory: &folder), !folder.boolValue else { return ["error": "\(kind): \(path) is not a file; iOS drops files, not folders"] }
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &folder), !folder.boolValue else {
+                return ["error": "\(kind): \(path) is not a file; iOS drops files, not folders"]
+            }
         }
-        // The point must reach the view aimed at, not one over it
-        guard let hit = window.hitTest(point, with: nil), presenter?.authoredNodes(from: hit).contains(where: { $0 === view }) == true else {
+        guard let hit = window.hitTest(point, with: nil), authoredForDrag(from: hit).contains(where: { $0 === view }) else {
             return ["error": "view \(view.id) is covered at that point: a drag there reaches what is over it"]
         }
-        let found = nodes(at: point)
+
+        // Offer what another app's drag of these files, words and custom entries would
+        var offerItems: [DragAccept.OfferItem] = []
+        for path in paths {
+            let ext = (path as NSString).pathExtension
+            let mimes = ext.isEmpty ? [] : (UTType(filenameExtension: ext).map { DropItems.mimes(for: $0.identifier) } ?? [])
+            offerItems.append(DragAccept.OfferItem(hasFile: true, fileMimes: mimes))
+        }
+        if !text.isEmpty || !url.isEmpty {
+            offerItems.append(DragAccept.OfferItem(hasText: !text.isEmpty, hasUrl: !url.isEmpty))
+        }
+        let customBase = offerItems.count
+        for (idx, entry) in customEntries.enumerated() {
+            let physical = customBase + idx
+            let advertised = physical < DragAccept.maxDropCustomItems && DragAccept.isValidCustomType(entry.type)
+            offerItems.append(DragAccept.OfferItem(customTypes: advertised ? [entry.type] : []))
+        }
+        let agentOffer = Offer(
+            items: offerItems,
+            omittedCarries: !paths.isEmpty || !text.isEmpty || !url.isEmpty,
+            textual: !text.isEmpty || !url.isEmpty,
+            localProvenance: false,
+            sourceAllowsCopy: true
+        )
+
         session = agent
         agentPayload = payload
+        offer = agentOffer
         turn &+= 1
         exiting = false
+        let resolved = resolve(at: point, offer: agentOffer)
         if kind == "dragenter" {
-            update(found.chain, at: point)
-            // The step runs one hover frame of its own, so the next step reads what its `dragover`s did (LLP 1094.000 D18)
-            offer = Offer(carries: true, textual: !text.isEmpty || !url.isEmpty)
+            update(resolved.chain, at: point)
             look()
             return ["tapped": Int(view.id), "dragenter": paths.count, "delivery": "presenter"]
         }
-        // UIKit's field takes a drag's text and links itself, files or not, which the agent's drop does not
-        let byField = (!text.isEmpty || !url.isEmpty) && found.fieldOwner.map { $0 !== found.target } == true
-        // A drop that reaches its target is resolved, its records taken, before any handler runs (`release`)
-        guard found.target != nil, !byField else {
+        let byField = resolved.fieldKeepsNative
+        guard resolved.verdict == .copy, resolved.winner != nil, !byField else {
             untaken(at: point)
-            if byField { return ["error": "drop: the field under the point inserts the drag's text and links itself (LLP 1094.001 D2, D4), which the agent's drop does not: drop on the node's own box, or declare `drop` on the field"] }
-            return ["error": "view \(view.id) takes no drop: nothing under it declares `drop`"]
+            if byField {
+                return ["error": "drop: the field under the point inserts the drag's text and links itself (LLP 1094.001 D2, D4), which the agent's drop does not: drop on the node's own box, or declare `drop` on the field"]
+            }
+            if resolved.target == nil {
+                return ["error": "view \(view.id) takes no drop: nothing under it declares `drop`"]
+            }
+            return ["error": "drop: refused: target view \(resolved.target!.id) refused the drag", "refused": true]
         }
-        guard let release = release(at: point) else { return ["error": "view \(view.id) takes no drop: nothing under it declares `drop`"] }
-        defer { lands(release.over) }
-        // As a person's drop: a target its enter made inert, disabled or deaf to `drop` takes nothing
-        guard takes(release.target) else {
-            leave(release.leaves)
-            return ["error": "drop: refused: view \(release.target.id) no longer takes a drop once its `dragenter` ran"]
+        guard let release = release(at: point, offer: agentOffer, expected: nil) else {
+            return ["error": "drop: refused: target refused the drag", "refused": true]
         }
-        let docs = paths.compactMap { presenter?.session?.mintDocument(URL(fileURLWithPath: $0)) }
-        guard deliver(docs, text, url, to: release.target, line: release.line) else {
-            leave(release.leaves)
-            return ["error": "drop: refused: no file could be opened, and it carried no text or link"]
+        // Deliver to the taker at once, then send the other nodes their leaves (LLP 1094.002 D3)
+        let live = takes(release.target)
+        var docs: [String] = []
+        if live, release.rule.allowsAnyFile {
+            for path in paths {
+                let ext = (path as NSString).pathExtension
+                let mimes = ext.isEmpty ? [] : (UTType(filenameExtension: ext).map { DropItems.mimes(for: $0.identifier) } ?? [])
+                let permitted: Bool
+                if release.rule == .omitted { permitted = true }
+                else if case .tokens(let toks) = release.rule, toks.contains(.files) { permitted = true }
+                else { permitted = mimes.contains { release.rule.allowsFileMime($0) } }
+                if permitted, let minted = presenter?.session?.mintDocument(URL(fileURLWithPath: path)) { docs.append(minted) }
+            }
+        }
+        let outText = (live && release.rule.allowsText) ? text : ""
+        let outUrl = (live && release.rule.allowsUrl) ? url : ""
+        let decoded: [DragAccept.DecodedCustomItem] = (live && release.rule.acceptsCustom)
+            ? customEntries.enumerated().compactMap { idx, entry in
+                let physical = customBase + idx
+                guard physical < DragAccept.maxDropCustomItems, DragAccept.isValidCustomType(entry.type),
+                      let winner = release.rule.winningCustomType(from: [entry.type]) else { return nil }
+                guard DragAccept.isValidCustomData(entry.data) else {
+                    presenter?.session?.log("drop: custom item \(physical) (\(winner)) exceeds 64 KiB")
+                    return nil
+                }
+                return DragAccept.DecodedCustomItem(index: physical, customType: winner, data: entry.data)
+            }
+            : []
+        if live, release.rule.acceptsCustom, offerItems.count > DragAccept.maxDropCustomItems {
+            presenter?.session?.log("drop: skipped \(offerItems.count - DragAccept.maxDropCustomItems) custom items past the \(DragAccept.maxDropCustomItems)-item limit")
+        }
+        let (admittedItems, skippedBudget) = DragAccept.filterAndBudgetCustomItems(decoded, reject: release.reject)
+        if skippedBudget > 0 { presenter?.session?.log("drop: skipped \(skippedBudget) custom items past the 1 MiB limit") }
+        let delivered = live && deliver(
+            docs, outText, outUrl,
+            types: release.types,
+            items: admittedItems,
+            to: release.target,
+            line: release.line
+        )
+        if !release.nonOwnerLeaves.isEmpty { leave(release.nonOwnerLeaves) }
+        if !delivered {
+            if self.view(release.target) != nil, let takerLeave = release.takerLeave { leave([takerLeave]) }
+            if !live { return ["error": "drop: refused: view \(release.target.id) no longer takes a drop once its `dragenter` ran", "refused": true] }
+            return ["error": "drop: refused: no accepted items survived filtering", "refused": true]
         }
         return ["tapped": Int(release.target.id), "drop": paths.count, "delivery": "presenter"]
     }
 
-    // MARK: The tracker
+    // MARK: Resolution and tracking
 
-    /// The presenter's nodes under a window point, up the authored tree: the
-    /// chain that hears `dragenter`, `dragover` or `dragleave`, innermost first; the
-    /// innermost enabled node with `drop`; and the node whose editable text
-    /// field the point is over, when that field is at or below the target.
+    private struct Resolved {
+        let verdict: DragAccept.Verdict
+        let target: NodeView?
+        let winner: NodeView?
+        let chain: [NodeView]
+        let fieldOwner: NodeView?
+        let fieldKeepsNative: Bool
+    }
+
+    /// The drop owner at window point `point`, its verdict, whether a field there keeps
+    /// the drag, and the hover chain as `dropAccept` filters it (LLP 1094.002 D2, D3)
+    private func resolve(at point: CGPoint, offer: Offer) -> Resolved {
+        let found = nodes(at: point)
+        let fieldKeepsNative: Bool
+        if let fieldOwner = found.fieldOwner, fieldOwner !== found.target {
+            if let target = found.target {
+                let (rule, reject, _) = DragAccept.rule(of: target.props)
+                if case .tokens = rule, offer.matchesFilesOrCustom(rule: rule, reject: reject) {
+                    fieldKeepsNative = false
+                } else {
+                    fieldKeepsNative = offer.textual
+                }
+            } else {
+                fieldKeepsNative = offer.textual
+            }
+        } else {
+            fieldKeepsNative = false
+        }
+
+        let verdict: DragAccept.Verdict
+        if let target = found.target, !fieldKeepsNative, let presenter {
+            let (rule, reject, _) = DragAccept.rule(of: target.props)
+            let accepts = offer.accepts(rule: rule, reject: reject)
+            let selfHover = offer.own?.containsSource(
+                presenterId: ObjectIdentifier(presenter),
+                nodeId: target.id,
+                incarnation: target.incarnation
+            ) == true
+            verdict = DragAccept.computeVerdict(
+                hasDrop: true,
+                sourceAllowsCopy: offer.sourceAllowsCopy,
+                fieldKeepsNative: false,
+                isOwnSourceSelfHover: selfHover,
+                accepts: accepts
+            )
+        } else {
+            verdict = .cancel
+        }
+
+        let winner: NodeView? = (verdict == .copy) ? found.target : nil
+        // A node that declares `dropAccept` joins the hover chain only as the drop owner with a copy
+        // verdict; one without joins it as LLP 1094.000 D18 has it (LLP 1094.002 D3)
+        let filteredChain = found.chain.filter { node in
+            node.props["dropAccept"] == nil || node === winner
+        }
+        return Resolved(
+            verdict: verdict,
+            target: found.target,
+            winner: winner,
+            chain: filteredChain,
+            fieldOwner: found.fieldOwner,
+            fieldKeepsNative: fieldKeepsNative
+        )
+    }
+
     private func nodes(at point: CGPoint) -> (chain: [NodeView], target: NodeView?, fieldOwner: NodeView?) {
         guard let presenter, let hit = presenter.viewport.window?.hitTest(point, with: nil) else { return ([], nil, nil) }
         var chain: [NodeView] = [], target: NodeView?, fieldOwner: NodeView?
-        for node in presenter.authoredNodes(from: hit) where node.presenter === presenter {
+        for node in authoredForDrag(from: hit) where node.presenter === presenter {
             if target == nil, fieldOwner == nil, Self.editable(node).map({ hit.isDescendant(of: $0) }) == true { fieldOwner = node }
-            guard !node.inert, !node.formDisabled else { continue }
+            guard !node.inert, !node.disabled else { continue }
             if node.handlers.contains("dragenter") || node.handlers.contains("dragover") || node.handlers.contains("dragleave") { chain.append(node) }
             if target == nil, node.handlers.contains("drop") { target = node }
         }
         return (chain, target, fieldOwner)
     }
 
-    /// A node's text field while it can take text.
     private static func editable(_ node: NodeView) -> UIView? {
         if let area = node.textArea, area.isEditable { return area }
         if let field = node.field, field.isEnabled { return field }
         return nil
     }
 
-    /// The drag is over `next` at `point`: each node it came over hears
-    /// `dragenter`, unless a waiting drop holds it, and each it left
-    /// `dragleave`. Every record is taken before any is heard, since a
-    /// handler may change what a view shows, and each node is checked to be
-    /// the same one before it hears its own.
     private func update(_ next: [NodeView], at point: CGPoint) { update(records: Self.records(next, at: point), at: point) }
 
-    /// `update` with the nodes and their records as they were taken, before
-    /// a handler (the source's `dragstart`) could lend a view to another node.
-    private func update(records next: [(Node, String)], at point: CGPoint, leaving taken: [Node: String] = [:]) {
+    @discardableResult
+    private func update(records next: [(Node, String)], at point: CGPoint, leaving taken: [Node: LeaveRecord] = [:], deferLeaves: Bool = false) -> [LeaveRecord] {
         let before = entered, now = next.map(\.0)
+        let currentTypesJSON = offer.typesJSON
         entered = now
         last = point
-        // A node's visit begins as it joins the chain and ends as it leaves it (LLP 1094.000 D18)
         for node in before where !now.contains(node) { heard[node] = nil }
         for node in now where !before.contains(node) { heard[node] = nil }
         let enters = next.filter { node, _ in view(node)?.handlers.contains("dragenter") == true && !before.contains(node) }
-        let leaves = before.filter { !now.contains($0) && held.remove($0) == nil }.compactMap { node in
-            view(node).flatMap { $0.handlers.contains("dragleave") ? (node, taken[node] ?? Self.line($0, point)) : nil }
+        let leaves: [LeaveRecord] = before.filter { !now.contains($0) && held.remove($0) == nil }.compactMap { node in
+            let capturedTypes = visitTypes.removeValue(forKey: node) ?? currentTypesJSON
+            if let existing = taken[node] {
+                return view(node)?.handlers.contains("dragleave") == true ? existing : nil
+            }
+            return view(node).flatMap {
+                $0.handlers.contains("dragleave") ? LeaveRecord(node: node, line: Self.line($0, point), typesJSON: capturedTypes) : nil
+            }
         }
+        // Forget the visit `types` of the nodes that left without a `dragleave` handler too
+        for node in before where !now.contains(node) { visitTypes[node] = nil }
         for (node, line) in enters {
-            if waiting[node] != nil { held.insert(node) } else { hear(node, 55, line + "\n[]") }
+            visitTypes[node] = currentTypesJSON
+            if waiting[node] != nil { held.insert(node) } else { hear(node, 55, line + "\n" + currentTypesJSON) }
         }
-        // A node that hears `dragover` alone, where a waiting drop is, holds its point as an enter would be held
-        for node in now where !before.contains(node) && waiting[node] != nil && view(node).map({ !$0.handlers.contains("dragenter") && $0.handlers.contains("dragover") }) == true {
-            held.insert(node)
+        for node in now where !before.contains(node) {
+            if visitTypes[node] == nil { visitTypes[node] = currentTypesJSON }
+            if waiting[node] != nil, view(node).map({ !$0.handlers.contains("dragenter") && $0.handlers.contains("dragover") }) == true {
+                held.insert(node)
+            }
         }
-        for (node, line) in leaves { hear(node, 56, line + "\n[]") }
+        if deferLeaves { return leaves }
+        for record in leaves { hear(record.node, 56, record.line + "\n" + record.typesJSON) }
+        return []
     }
 
-    /// The drag ends here without a drop: every node it was over leaves,
-    /// with its record as a release took it (`records`).
-    private func finish(records: [Node: String] = [:]) {
+    private func finish(records: [Node: LeaveRecord] = [:]) {
         turn &+= 1
         lookEnded()
         if !entered.isEmpty { update(records: [], at: last, leaving: records) }
+        visitTypes = [:]
         session = nil
         reporter = nil
         followedSession = nil
@@ -678,44 +1267,81 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
         unfollowOwn()
     }
 
-    /// A drop at `point`: the nodes under it and its target, resolved
-    /// together, with the records as it dropped (the point in each box),
-    /// taken before any handler runs. Its held enters are heard first. With
-    /// no target, the nodes it was over leave now; with one, they are kept
-    /// for a delivery that fails, and hold a newer drag's enters until
-    /// `lands`.
-    /// `first` runs once the records are taken and before any is heard.
-    private func release(at point: CGPoint, first: () -> Void = {}) -> (target: Node, line: String, over: [Node], leaves: [(Node, String)])? {
-        // The release sends no waiting `dragover`, and no pass its handlers make asks for a look (LLP 1094.000 D18)
+    private struct Release {
+        let target: Node
+        let line: String
+        let rule: DragAccept.DropAcceptRule
+        let reject: [String]
+        let types: [String]
+        let takerLeave: LeaveRecord?
+        let nonOwnerLeaves: [LeaveRecord]
+    }
+
+    private func release(at point: CGPoint, offer: Offer, expected: Node?, first: () -> Void = {}) -> Release? {
         lookEnded()
         exiting = true
-        let found = nodes(at: point), chain = Self.records(found.chain, at: point)
-        let target = found.target.map { (Node($0), Self.line($0, point)) }
-        let leaves = found.chain.filter { $0.handlers.contains("dragleave") }.map { (Node($0), Self.line($0, point)) }
+        let resolved = resolve(at: point, offer: offer)
+        let chain = Self.records(resolved.chain, at: point)
+        let winnerMatch: NodeView?
+        if let expected {
+            winnerMatch = resolved.winner.flatMap { Node($0) == expected ? $0 : nil }
+        } else {
+            winnerMatch = resolved.winner
+        }
+        let targetSnap = winnerMatch.map { view -> (Node, String, DragAccept.DropAcceptRule, [String]) in
+            let parsed = DragAccept.rule(of: view.props)
+            return (Node(view), Self.line(view, point), parsed.rule, parsed.reject)
+        }
+        let chainLines = Dictionary(chain, uniquingKeysWith: { first, _ in first })
         first()
-        update(records: chain, at: point)
-        heardHeld(at: point, records: Dictionary(chain, uniquingKeysWith: { first, _ in first }))
-        guard let target else {
-            finish(records: Dictionary(chain, uniquingKeysWith: { first, _ in first }))
+        if expected != nil, targetSnap == nil {
+            // Enter no other node when the `.ancestor` proposal's node does not win the release: the
+            // leaves owed are sent, and the drop is not delivered
+            finish()
             return nil
         }
+        // Hold the leaves of the nodes the release crossed, such as a sibling's, until the reads start (LLP 1094.002 D3)
+        let crossingLeaves = update(records: chain, at: point, deferLeaves: targetSnap != nil)
+        heardHeld(at: point, records: chainLines)
+        guard let (targetNode, targetLine, rule, reject) = targetSnap else {
+            let leaveRecords = Dictionary(chain.map { node, line in
+                (node, LeaveRecord(node: node, line: line, typesJSON: visitTypes[node] ?? offer.typesJSON))
+            }, uniquingKeysWith: { first, _ in first })
+            finish(records: leaveRecords)
+            return nil
+        }
+        // Take the leave records after the enters ran: the held crossing leaves and the other nodes'
+        // leaves in the release chain, so that none runs before the reads start
         let over = entered
+        var nonOwnerLeaves: [LeaveRecord] = crossingLeaves.filter { $0.node != targetNode }
+        var seenNonOwners = Set(nonOwnerLeaves.map(\.node))
+        var takerLeave: LeaveRecord?
+        for node in over {
+            guard let v = view(node), v.handlers.contains("dragleave") else { continue }
+            let rec = LeaveRecord(node: node, line: chainLines[node] ?? Self.line(v, point), typesJSON: visitTypes[node] ?? offer.typesJSON)
+            if node == targetNode { takerLeave = rec }
+            else if seenNonOwners.insert(node).inserted { nonOwnerLeaves.append(rec) }
+        }
         turn &+= 1
         entered = []
+        visitTypes = [:]
         session = nil
         reporter = nil
         followedSession = nil
         exiting = false
         agentPayload = nil
         unfollowOwn()
-        waits(over)
-        return (target.0, target.1, over, leaves.filter { over.contains($0.0) })
+        return Release(
+            target: targetNode,
+            line: targetLine,
+            rule: rule,
+            reject: reject,
+            types: offer.types,
+            takerLeave: takerLeave,
+            nonOwnerLeaves: nonOwnerLeaves
+        )
     }
 
-    /// The next display frame's look is owed (LLP 1094.000 D18): the drag was
-    /// reported, or a pass or a scroll may have moved what is under it.
-    /// Nothing asks while no drag is followed, after its exit, or while no
-    /// node here hears `dragover`.
     private func owe() {
         guard lookLink == nil, session != nil, !exiting, hovers || drops?.hovers == true else { return }
         let target = LookTarget { [weak self] in self?.look() }
@@ -724,152 +1350,129 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
         (lookLink, lookTarget) = (link, target)
     }
 
-    /// Runs the look a display link was scheduled for, as its frame does; false when none is owed.
     func frameForTesting() -> Bool {
         guard let link = lookLink, let lookTarget else { return false }
         lookTarget.tick(link)
         return true
     }
 
-    /// The frame's look (LLP 1094.000 D18): the drag found again at its last
-    /// point, then each node in the chain that hears `dragover` and holds no
-    /// enter hears its line there and the host's answer for it, `copy` when
-    /// a drop there reaches that node, when they differ from the last it
-    /// heard on this visit. Every record is taken before any handler runs,
-    /// and each node is checked again before it hears its own.
     func look() {
         lookLink?.invalidate()
         lookLink = nil
         guard session != nil, !exiting else { return }
-        // Another presenter of the window now under the still drag takes it up at this frame, unless it follows another
-        // drag; then this one's chain there is empty
         if let drops, let followed = followedSession, let under = drops.tracker(at: last), under !== self, under.canFollow(followed) {
             return drops.lookHandOff(followed, from: self, to: under, at: last)
         }
         hover(at: last)
     }
 
-    /// The look at `point`; `departed` runs after its enters and leaves.
     private func hover(at point: CGPoint, departed: () -> Void = {}) {
-        // Every record of the frame, its enters', its leaves' and its `dragover`s', is taken from one hit before any
-        // handler runs, the source's `dragstart` among them; a handler's change is a later frame's
-        let found = nodes(at: point), crossings = Self.records(found.chain, at: point)
-        // A field's own text drop keeps a drag of text or a link unless the field's node takes the drop (LLP 1094.001 D4)
-        let kept = offer.textual && found.fieldOwner.map { $0 !== found.target } == true
-        let target = offer.carries && !kept ? found.target.map(Node.init) : nil
-        let records = found.chain.filter { $0.handlers.contains("dragover") }
-            .map { (Node($0), Self.line($0, point) + "\n" + (target == Node($0) ? "copy" : "none")) }
-        update(records: crossings, at: point)
-        departed()
-        // Send none of the frame's `dragover`s once an enter's handler led to the drag's exit (a field's, say)
-        let hears = { [unowned self] (node: Node, view: NodeView) in
-            !exiting && entered.contains(node) && !held.contains(node) && !view.inert && !view.formDisabled && view.handlers.contains("dragover")
+        let resolved = resolve(at: point, offer: offer)
+        let crossings = Self.records(resolved.chain, at: point)
+        let winnerNode = resolved.winner.map(Node.init)
+        let typesJSON = offer.typesJSON
+        let records = resolved.chain.filter { $0.handlers.contains("dragover") }.map { node -> (Node, String) in
+            let n = Node(node)
+            let payload = Self.line(node, point) + "\n" + (winnerNode == n ? "copy" : "none") + "\n" + typesJSON
+            return (n, payload)
         }
-        for (node, line) in records where heard[node] != line {
-            if hear(node, 71, line + "\n[]", still: { hears(node, $0) }) { heard[node] = line }
+        update(records: crossings, at: point)
+        // Give the nodes still in the chain the offer's `types`, which `willAdd` may have changed
+        for node in entered { visitTypes[node] = typesJSON }
+        departed()
+        let hears = { [unowned self] (node: Node, view: NodeView) in
+            !exiting && entered.contains(node) && !held.contains(node) && !view.inert && !view.disabled && view.handlers.contains("dragover")
+        }
+        for (node, payload) in records where heard[node] != payload {
+            if hear(node, 71, payload, still: { hears(node, $0) }) { heard[node] = payload }
         }
     }
 
-    /// No look is owed: the drag left, dropped or ended here.
     private func lookEnded() {
         lookLink?.invalidate()
         lookLink = nil
         heard = [:]
     }
 
-    /// A drop over `nodes` waits for its items.
     func waits(_ nodes: [Node]) {
         for node in nodes { waiting[node, default: 0] += 1 }
     }
 
-    /// A drop over `nodes` landed: a newer drag's enter held at one of them
-    /// is heard once no other waiting drop holds it.
     func lands(_ landed: [Node]) {
         for node in landed {
             guard let count = waiting[node] else { continue }
             waiting[node] = count > 1 ? count - 1 : nil
         }
-        // The newer drag's chain is found again at its latest point first, as it may have moved off a node meanwhile;
-        // after its exit the next report finds it (`moved`)
         guard session != nil, !exiting else { return }
-        let chain = Self.records(nodes(at: last).chain, at: last)
+        let resolved = resolve(at: last, offer: offer)
+        let chain = Self.records(resolved.chain, at: last)
         update(records: chain, at: last)
         heardLanded(at: last, records: Dictionary(chain, uniquingKeysWith: { first, _ in first }))
     }
 
-    /// Each enter no drop holds any more is heard, in the chain's order, with
-    /// its record as taken with the rest.
     private func heardLanded(at point: CGPoint, records: [Node: String]) {
         for node in entered where waiting[node] == nil && held.remove(node) != nil { release(node, at: point, record: records[node]) }
     }
 
-    /// The drop's own held enters, each with its record as the release took it.
     private func heardHeld(at point: CGPoint, records: [Node: String] = [:]) {
         for node in entered where held.remove(node) != nil { release(node, at: point, record: records[node]) }
     }
 
-    /// A held enter is heard, unless the node is gone or has since stopped
-    /// hearing it (the waiting drop's action disabled it or made it inert):
-    /// then the drag is over it no longer, with no leave for an enter it
-    /// never heard. A node that hears `dragover` alone has no enter, and its
-    /// hold ends here too; either way the next frame looks again.
     private func release(_ node: Node, at point: CGPoint, record: String? = nil) {
-        guard let view = view(node), !view.inert, !view.formDisabled,
-              view.handlers.contains("dragenter") || view.handlers.contains("dragover") else { return entered.removeAll { $0 == node } }
-        if view.handlers.contains("dragenter") { hear(node, 55, (record ?? Self.line(view, point)) + "\n[]") }
+        guard let view = view(node), !view.inert, !view.disabled,
+              view.handlers.contains("dragenter") || view.handlers.contains("dragover") else {
+            visitTypes[node] = nil
+            return entered.removeAll { $0 == node }
+        }
+        let typesJSON = visitTypes[node] ?? offer.typesJSON
+        visitTypes[node] = typesJSON
+        if view.handlers.contains("dragenter") { hear(node, 55, (record ?? Self.line(view, point)) + "\n" + typesJSON) }
         if session != nil { owe() }
     }
 
-    /// Each node still the one it was hears its `dragleave` record.
-    private func leave(_ records: [(Node, String)]) {
-        for (node, line) in records { hear(node, 56, line + "\n[]") }
+    private func leave(_ records: [LeaveRecord]) {
+        for record in records { hear(record.node, 56, record.line + "\n" + record.typesJSON) }
     }
 
-    /// The drop's record (LLP 1094.001 D1, LLP 1094.002 D7): its point line,
-    /// then `[files, text, url, types, items]` as JSON. False, and nothing
-    /// heard, when it carried nothing that arrived, its node is gone or
-    /// another's, or a staged batch removed it.
-    private func deliver(_ files: [String], _ text: String, _ url: String, to node: Node, line: String) -> Bool {
-        guard !files.isEmpty || !text.isEmpty || !url.isEmpty, takes(node),
-              let data = try? JSONSerialization.data(withJSONObject: [files, text, url, [] as [String], [] as [Any]]) else { return false }
-        return hear(node, 38, line + "\n" + String(decoding: data, as: UTF8.self))
+    /// Delivers kind 38 (`drop`) with `[files, text, url, types, items]` (LLP 1094.002 D7)
+    private func deliver(
+        _ files: [String],
+        _ text: String,
+        _ url: String,
+        types: [String],
+        items: [DragAccept.DecodedCustomItem],
+        to node: Node,
+        line: String
+    ) -> Bool {
+        guard !files.isEmpty || !text.isEmpty || !url.isEmpty || !items.isEmpty, takes(node),
+              let json = DragAccept.dropJSON(files: files, text: text, url: url, types: types, items: items) else { return false }
+        return hear(node, 38, line + "\n" + json)
     }
 
-    /// Node `node` hears an event of `kind`, if its view is still the one it
-    /// was: the app's own drag's source heard its `dragstart` first (LLP
-    /// 1094.000 D16).
-    @discardableResult private func hear(_ node: Node, _ kind: UInt32, _ line: String, still: (NodeView) -> Bool = { _ in true }) -> Bool {
+    @discardableResult
+    private func hear(_ node: Node, _ kind: UInt32, _ line: String, still: (NodeView) -> Bool = { _ in true }) -> Bool {
         guard view(node).map(still) == true else { return false }
         own?.starting()
-        // The start's handler may have lent the view to another node, or made it stop hearing
         return view(node).map(still) == true && presenter?.clipboard(node.id, kind, line) == true
     }
 
-    /// Whether `node` takes a drop now: the same node, enabled, not inert,
-    /// hearing `drop`, and not removed by a staged batch.
     private func takes(_ node: Node) -> Bool {
-        guard let view = view(node), view.handlers.contains("drop"), !view.inert, !view.formDisabled else { return false }
+        guard let view = view(node), view.handlers.contains("drop"), !view.inert, !view.disabled else { return false }
         return presenter?.session?.admits(node.id) != false
     }
 
-    /// The view of `node`, while the pool has not lent it to another.
     private func view(_ node: Node) -> NodeView? { presenter?.views[node.id].flatMap { Node($0) == node ? $0 : nil } }
 
-    /// Each node and its record at window point `point`.
     private static func records(_ nodes: [NodeView], at point: CGPoint) -> [(Node, String)] {
         nodes.map { (Node($0), line($0, point)) }
     }
 
-    /// A `DragEvent`'s point line at a window point: from the node's content
-    /// box, then from the viewport (LLP 1094.000 D18), with no modifier
-    /// keys, which a drop session does not report.
     static func line(_ node: NodeView, _ point: CGPoint) -> String {
         let at = node.convert(point, from: nil), box = node.contentBox(), client = node.presenter?.client(point) ?? point
         return "\(Double(at.x - box.minX)),\(Double(at.y - box.minY)),\(Double(client.x)),\(Double(client.y))"
     }
 }
-/// A display link's target, which keeps no window's interaction alive, and
-/// fires once.
+
 private final class IdleTarget: NSObject {
     let fire: () -> Void
     init(_ fire: @escaping () -> Void) { self.fire = fire }
@@ -879,8 +1482,6 @@ private final class IdleTarget: NSObject {
     }
 }
 
-/// A display link's target, which keeps no tracker alive, and fires once:
-/// the link ends at its first frame, so one whose tracker went ends too.
 private final class LookTarget: NSObject {
     let fire: () -> Void
     init(_ fire: @escaping () -> Void) { self.fire = fire }

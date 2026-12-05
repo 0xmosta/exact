@@ -14,17 +14,39 @@ enum DragItems {
     /// the node pool lends a view to the next node.
     final class Lifted {
         let id: UInt32, incarnation: UInt64
+        let presenterId: ObjectIdentifier?
+        let snapshot: OwnDrag.LiftedItem?
         weak var view: NodeView?
-        init(_ view: NodeView) { id = view.id; incarnation = view.incarnation; self.view = view }
+        /// For an item added to a drag in flight (`itemsForAddingTo`): the `DragSources` that added it, and the touch's point line
+        weak var addedBy: DragSources?
+        var addedLine: String?
+        init(_ view: NodeView, snapshot: OwnDrag.LiftedItem?) {
+            id = view.id
+            incarnation = view.incarnation
+            presenterId = view.presenter.map(ObjectIdentifier.init)
+            self.snapshot = snapshot
+            self.view = view
+        }
+    }
+
+    /// The node's custom data as `x-exact/<name>`, `dev.exact.type.<name>` and its `data`; nil when the type or the data is not valid
+    static func custom(of node: NodeView) -> (type: String, appleType: String, data: String)? {
+        guard let ty = node.props["dataTransferType"],
+              let apple = DragAccept.appleCustomType(ty),
+              let data = node.props["dataTransferData"],
+              DragAccept.isValidCustomData(data) else { return nil }
+        return (ty, apple, data)
     }
 
     /// What `node` carries, named as a person would know it: its text, else
-    /// its first file's name, else its URL; nil when it carries nothing, as
-    /// `items` reads it, which UIKit lifts nothing without.
+    /// its first file's name, else its URL, else its custom type name (never
+    /// raw `data=`, LLP 1094.002 D1); nil when it carries nothing, which UIKit
+    /// lifts nothing without.
     static func name(of node: NodeView) -> String? {
         if let text = node.props["dataTransferText"], !text.isEmpty { return text }
         if let first = DragFiles.files(of: node).first { return first.name }
-        return url(of: node)?.absoluteString
+        if let link = url(of: node)?.absoluteString { return link }
+        return custom(of: node)?.type
     }
 
     /// One item per file, its type read from its own extension and its
@@ -46,6 +68,7 @@ enum DragItems {
         let files = DragFiles.files(of: node)
         let url = url(of: node)
         let text = node.props["dataTransferText"].flatMap { $0.isEmpty ? nil : $0 }
+        let custom = custom(of: node)
         let journal = DragFiles.Journal(session: session)
         let scratch = Scratch()
         let html = node.props["dataTransferHtml"].flatMap { $0.isEmpty ? nil : $0 }
@@ -78,10 +101,27 @@ enum DragItems {
             let named = Data(type(file.entry).identifier.utf8)
             provider.registerDataRepresentation(forTypeIdentifier: NodeItem.type, visibility: .all) { done in done(named, nil); return nil }
         }
-        let lifted = Lifted(node)
-        return providers.map { provider in
+        // @ref LLP 1094.002 D1 — the custom type `dev.exact.type.<name>` goes last on the first item,
+        // so that a card or a custom-only drag still lifts one item and a `files=` drag one per file.
+        if let custom {
+            // A node with custom data and no file or words still lifts its formatted text on its one item
+            if providers.isEmpty {
+                providers.append(NSItemProvider())
+                formatted(providers[0], 0)
+            }
+            let payload = Data(custom.data.utf8)
+            providers[0].registerDataRepresentation(forTypeIdentifier: custom.appleType, visibility: .all) { done in
+                done(payload, nil)
+                return nil
+            }
+        }
+        let baseSnapshot = OwnDrag.LiftedItem.capture(node)
+        let customlessSnapshot = baseSnapshot.map {
+            OwnDrag.LiftedItem(presenterId: $0.presenterId, nodeId: $0.nodeId, incarnation: $0.incarnation)
+        }
+        return providers.enumerated().map { at, provider in
             let item = UIDragItem(itemProvider: provider)
-            item.localObject = lifted
+            item.localObject = Lifted(node, snapshot: at == 0 ? baseSnapshot : customlessSnapshot)
             return item
         }
     }

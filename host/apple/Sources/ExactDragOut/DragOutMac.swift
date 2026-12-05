@@ -48,6 +48,8 @@ final class MouseDragOut: NSObject, MouseRecognizer, NSDraggingSource, OwnDragSo
     /// The session under way, as the app's own drop side meets it, and its
     /// source node with the point in its box where the drag began (D16).
     private(set) var own: OwnDrag?
+    private var activeSequence: Int?
+    private var draggedItemCount = 1
     private var source: Source?
     /// The node, its renewals as the drag began (a list renewing it for
     /// another item, LLP 1078, ends what it hears of the drag), and the
@@ -101,6 +103,7 @@ final class MouseDragOut: NSObject, MouseRecognizer, NSDraggingSource, OwnDragSo
         }
         let items = DragItemsMac.items(of: armed, in: presenter.session)
         guard !items.isEmpty else { self.armed = nil; return false }
+        draggedItemCount = items.count
         // A drag from a window that was not key leaves it where it was, and the app inactive (D5)
         if fromBackground { NSApp.preventWindowOrdering() }
         began(in: downWindow)
@@ -130,7 +133,7 @@ final class MouseDragOut: NSObject, MouseRecognizer, NSDraggingSource, OwnDragSo
     /// or a height handle, any of which rule 4 may rank first (D5's first
     /// click); it reads the nodes and arms nothing.
     static func source(from node: NodeView, in presenter: Presenter, alone: Bool = false) -> NodeView? {
-        let draggable = presenter.carrying("draggable").filter { v in v.props["draggable"] == "true" && carried(v).contains { !($0 ?? "").isEmpty } }
+        let draggable = presenter.carrying("draggable").filter { v in v.props["draggable"] == "true" && hasCarry(v) }
         guard draggable.contains(where: { node.isDescendant(of: $0) }) else { return nil }
         let sources = Set(draggable.map(ObjectIdentifier.init))
         let nodes = Dictionary(presenter.views.values.map { (ObjectIdentifier($0), $0) }, uniquingKeysWith: { first, _ in first })
@@ -150,7 +153,15 @@ final class MouseDragOut: NSObject, MouseRecognizer, NSDraggingSource, OwnDragSo
 
     /// What `node` carries, as its props say it.
     static func carried(_ node: NodeView) -> [String?] {
-        ["dataTransferFiles", "dataTransferNames", "dataTransferUrl", "dataTransferText"].map { node.props[$0] }
+        ["dataTransferFiles", "dataTransferNames", "dataTransferUrl", "dataTransferText", "dataTransferType", "dataTransferData"].map { node.props[$0] }
+    }
+
+    /// Whether `node` carries anything a drag lifts: files, a link, text, or valid custom data, which may be empty (`data=""`)
+    static func hasCarry(_ node: NodeView) -> Bool {
+        if !(node.props["dataTransferFiles"] ?? "").isEmpty { return true }
+        if !(node.props["dataTransferUrl"] ?? "").isEmpty { return true }
+        if !(node.props["dataTransferText"] ?? "").isEmpty { return true }
+        return DragItemsMac.custom(of: node) != nil
     }
 
     // MARK: NSDraggingSource
@@ -159,33 +170,48 @@ final class MouseDragOut: NSObject, MouseRecognizer, NSDraggingSource, OwnDragSo
         Self.operations(context)
     }
 
-    /// A copy outside the app; nothing inside it, which takes no drop (D5).
+    /// A copy, inside the app and outside it (LLP 1094.002 D4)
     static func operations(_ context: NSDraggingContext) -> NSDragOperation {
-        context == .outsideApplication ? .copy : []
+        .copy
     }
 
-    func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) { willBegin() }
+    func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
+        willBegin(sequence: session.draggingSequenceNumber)
+    }
 
     /// The node hears `dragstart` once AppKit's callback returns, or as the
     /// app's own drop side first hears the drag (D16).
-    func willBegin() {
+    func willBegin(sequence: Int? = nil) {
         guard let armed else { return }
         let source = Source(armed, armed.dragLine(origin))
         self.source = source
-        own = OwnDrag { [weak self] in self?.tell(source, 69, source.line) }
+        var snapshots: [OwnDrag.LiftedItem] = []
+        if let first = OwnDrag.LiftedItem.capture(armed) {
+            snapshots.append(first)
+            if draggedItemCount > 1 {
+                let extra = OwnDrag.LiftedItem(presenterId: first.presenterId, nodeId: first.nodeId, incarnation: first.incarnation)
+                snapshots.append(contentsOf: repeatElement(extra, count: draggedItemCount - 1))
+            }
+        }
+        let drag = OwnDrag(items: snapshots) { [weak self] in self?.tell(source, 69, source.line) }
+        own = drag
+        activeSequence = sequence
+        if let sequence { OwnDrag.register(sequence: sequence, drag: drag) }
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        didEnd(operation)
+        didEnd(operation, sequence: session.draggingSequenceNumber)
         ended(at: screenPoint)
     }
 
     /// The node, still mounted, hears `dragend` once AppKit's callback
     /// returns, after the leaves the app's own drop side owes the drag: a
-    /// copy, or none for a cancelled or refused drag, and for a drop in the
-    /// app, which takes none (D5). The session's record goes first, so a
-    /// `dragend` action that drags again begins another.
-    func didEnd(_ operation: NSDragOperation) {
+    /// copy, or none for a cancelled or refused drag (LLP 1094.002 D4). The
+    /// session's record goes first, so a `dragend` action that drags again
+    /// begins another.
+    func didEnd(_ operation: NSDragOperation, sequence: Int? = nil) {
+        if let seq = sequence ?? activeSequence { OwnDrag.retire(sequence: seq) }
+        activeSequence = nil
         if let own, let source {
             self.own = nil
             self.source = nil

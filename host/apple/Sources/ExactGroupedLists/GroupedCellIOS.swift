@@ -187,6 +187,10 @@ final class GroupedCell: UICollectionViewListCell {
         if !rest.isEmpty { super.pressesBegan(Set(rest), with: event) }
     }
     weak var menuSource: NodeView?
+    weak var ownerList: GroupedListView?
+    var springLoadInteraction: UISpringLoadedInteraction?
+    var springLoadOwner: (id: UInt32, incarnation: UInt64)?
+    weak var springLoadList: GroupedListView?
     private var detailButton: UIButton?
     private var detailAction: (() -> Void)?
 
@@ -326,6 +330,14 @@ final class GroupedCell: UICollectionViewListCell {
         NodeView.cellField(in: self, hit: super.hitTest(point, with: event))
     }
     #endif
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        ownerList = nil
+        #if os(iOS)
+        detachSpringLoad()
+        #endif
+    }
+
     override func preferredLayoutAttributesFitting(_ attributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
         if let height {
             let fitted = attributes.copy() as! UICollectionViewLayoutAttributes

@@ -92,6 +92,10 @@ package protocol GroupedLists: AnyObject {
     /// The authored parent of a row carried into a cell.
     func logicalParent(of view: UIView) -> UIView?
     #if os(iOS)
+    /// The authored row that the standard (not carried) grouped cell holding
+    /// `view` draws; nil when `view` is itself a `NodeView` or is outside a
+    /// standard grouped cell (LLP 1094.002 D5).
+    func rowNode(at view: UIView) -> NodeView?
     /// The grouped list that projects this authored reorder grip into a UIKit accessory.
     func reorderList(for grip: NodeView) -> UInt32?
     func reorderResponder(for grip: NodeView, accessibility: Bool) -> UIView?

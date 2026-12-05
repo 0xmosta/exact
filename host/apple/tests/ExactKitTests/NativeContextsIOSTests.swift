@@ -394,6 +394,11 @@ final class NativeContextsIOSTests: XCTestCase {
         XCTAssertEqual(bar.items?.map(\.title), ["Inbox", "Sent", "Trash"])
         XCTAssertEqual(bar.items?.map(\.accessibilityLabel), ["Inbox, three unread", "Sent", "Trash"], "a tab's label names its item")
         XCTAssertTrue(bar.selectedItem === bar.items?.first)
+        // A tab that takes drops keeps the tablist authored, as a drop over the bar would reach no tab (LLP 1094.002 D5)
+        try XCTUnwrap(p.views[3]).handlers.insert("drop")
+        p.segments.sync()
+        XCTAssertNil(p.views[1]?.subviews.compactMap { $0 as? UITabBar }.first)
+        XCTAssertFalse(try XCTUnwrap(p.views[3]).isHidden, "the tab that takes drops shows")
         // Titles alone: segments with those titles.
         p = tablist([2: face("Day"), 3: face("Week"), 4: face("Month")])
         var segments = try XCTUnwrap(p.views[1]?.subviews.compactMap { $0 as? UISegmentedControl }.first)

@@ -26,6 +26,8 @@ package struct TabFace: Equatable {
     /// An svg-only icon's token name (`icon.reply`) where the face says it:
     /// the agent's name for a path `base`.
     package let icon: String?
+    /// Whether the tab spring-loads: it declares `springload="true"` and is neither disabled nor inert (LLP 1094.002 D5).
+    package let springload: Bool
     package init(_ tab: NodeView) {
         var icon: String?, raster: String?
         var symbol: String?, label = tab.props["accessibilityLabel"] ?? "", badges: [String] = []
@@ -51,6 +53,7 @@ package struct TabFace: Equatable {
         title = label
         disabled = tab.disabled
         accessibilityDisabled = tab.ariaUnavailable
+        springload = tab.props["springload"] == "true" && !tab.disabled && !tab.inert
     }
     /// `symbol` without a `.fill` ending (`base`); a path token as it is.
     package static func base(_ symbol: String) -> String {

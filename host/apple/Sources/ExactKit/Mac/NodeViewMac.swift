@@ -242,6 +242,49 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// How often a list renewed the view for another item (LLP 1078), by
     /// which a drag from it knows it still shows the item it lifted.
     package internal(set) var renewals = 0
+    /// Which incarnation of its node the view is, as `NodeView.incarnation` is on
+    /// iOS: a new, increasing number at creation and at each renewal for another
+    /// list item (LLP 1094.002 D2).
+    nonisolated(unsafe) private static var nextIncarnation: UInt64 = 1
+    static func issueIncarnation() -> UInt64 {
+        let issued = nextIncarnation
+        nextIncarnation &+= 1
+        return issued
+    }
+    package internal(set) var incarnation: UInt64 = NodeView.issueIncarnation()
+    /// The spring-loading highlight AppKit asks for (`SpringLoadMac.swift`, LLP 1094.002 D5)
+    package var springLoadingHighlight: NSSpringLoadingHighlight = .none {
+        didSet {
+            guard springLoadingHighlight != oldValue else { return }
+            updateSpringLoadingHighlight()
+        }
+    }
+    private var springHighlightLayer: CALayer?
+    private func updateSpringLoadingHighlight() {
+        switch springLoadingHighlight {
+        case .none:
+            springHighlightLayer?.removeFromSuperlayer()
+            springHighlightLayer = nil
+        case .standard, .emphasized:
+            wantsLayer = true
+            guard let layer else { return }
+            let highlight = springHighlightLayer ?? {
+                let h = CALayer()
+                h.cornerRadius = layer.cornerRadius
+                layer.addSublayer(h)
+                springHighlightLayer = h
+                return h
+            }()
+            highlight.frame = bounds
+            highlight.cornerRadius = layer.cornerRadius
+            let alpha: CGFloat = springLoadingHighlight == .emphasized ? 0.24 : 0.12
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                highlight.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(alpha).cgColor
+            }
+        @unknown default:
+            break
+        }
+    }
     var keyboardPressed = false
     var press = PressFeedback() // LLP 1061: the feedback `pressed` drives
     var pressPaint = PressPaint() // LLP 1061 D7: the author's pressed paint
@@ -523,6 +566,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
 
     /// The view is gone: no load in flight may report for it.
     func forget() {
+        springLoadingHighlight = .none
         scroll?.snap = ScrollSnap.State()
         holdGone() // out of the map: a hold on it is let go (HeldState.swift)
         presenter?.forgetParagraph(self)
@@ -1205,8 +1249,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         glassFollower?.follow() // its display link runs only in a window (`GlassGeometryMac.swift`)
         presenter?.transformGeometry.changed()
         presenter?.videoVisibility?.changed()
-        // A node moved into or out of a scroller's clip view registers as it now stands (LLP 1094.000 D15)
-        if !handlers.isDisjoint(with: FileDrag.events) { syncDropTypes() }
+        // A node moved into or out of a scroller's clip view registers as it now stands (LLP 1094.000 D15, LLP 1094.002 D5)
+        if !handlers.isDisjoint(with: FileDrag.events) || props["springload"] != nil { syncDropTypes() }
     }
 
     package override func viewDidChangeBackingProperties() {

@@ -73,6 +73,38 @@ final class TableRowCell: NSTableCellView {
         return !node.authorsPress || !node.pressed
     }
     private var paintedSelection = true
+    /// The spring-loading highlight AppKit asks for on this row (`SpringLoadMac.swift`, LLP 1094.002 D5)
+    package var springLoadingHighlight: NSSpringLoadingHighlight = .none {
+        didSet {
+            guard springLoadingHighlight != oldValue else { return }
+            updateSpringLoadingHighlight()
+        }
+    }
+    private var springHighlightLayer: CALayer?
+    private func updateSpringLoadingHighlight() {
+        switch springLoadingHighlight {
+        case .none:
+            springHighlightLayer?.removeFromSuperlayer()
+            springHighlightLayer = nil
+        case .standard, .emphasized:
+            wantsLayer = true
+            guard let layer else { return }
+            let highlight = springHighlightLayer ?? {
+                let h = CALayer()
+                h.cornerRadius = 6
+                layer.insertSublayer(h, at: 0)
+                springHighlightLayer = h
+                return h
+            }()
+            highlight.frame = bounds
+            let alpha: CGFloat = springLoadingHighlight == .emphasized ? 0.24 : 0.12
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                highlight.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(alpha).cgColor
+            }
+        @unknown default:
+            break
+        }
+    }
     func syncSelectionPaint() {
         let paints = paintsSelection
         guard paints != paintedSelection else { return }
@@ -100,7 +132,7 @@ final class TableRowCell: NSTableCellView {
     /// Take `node` in. It is placed when the cell is in its row's view
     /// (`place`): a cell the table is still making has no place yet.
     func adopt(_ node: NodeView) {
-        if row !== node { sendHome(); textMoved = true }
+        if row !== node { springLoadingHighlight = .none; sendHome(); textMoved = true }
         row = node
         sectionParent = feed?.sectionParent(of: node)
         if sectionParent != nil { node.hideGroupedSeparator(true) }
@@ -157,6 +189,7 @@ final class TableRowCell: NSTableCellView {
     /// or one whose item moved goes from cell to cell), or in the document
     /// when the table has no cell for it.
     func sendHome() {
+        springLoadingHighlight = .none
         defer { row = nil; sectionParent = nil }
         guard let row, row.superview === self else { return }
         guard let feed, let home = sectionParent?.container ?? feed.home,

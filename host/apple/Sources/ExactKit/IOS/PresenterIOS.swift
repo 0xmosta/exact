@@ -1239,7 +1239,6 @@ package final class Presenter {
         menusNeedSync = menus.runBatchPass(needed: menusNeedSync, empty: emptyForMenus, outermost: outermost)
         #if os(iOS)
         ApplyProfile.time("pass.dragOut") { dragOut?.sync() }
-        ApplyProfile.time("pass.dragIn") { dragIn?.sync() }
         #endif
         glassGroups.reconcile()
         positionContexts()
@@ -1257,6 +1256,7 @@ package final class Presenter {
         if navigation.syncOwed { rowFill = false; listRowDependencies = nil; menus.kept.syncOwed = true }
         ApplyProfile.time("pass.nav") { navigation.batchApplied(batch, rowsOnly: rowsOnly) }
         #if os(iOS)
+        ApplyProfile.time("pass.dragIn") { dragIn?.sync() }
         if #available(iOS 27.1, *) { arrangements.sync() }
         owners.writeScrollers() // and what the batch's later passes asked for
         #endif

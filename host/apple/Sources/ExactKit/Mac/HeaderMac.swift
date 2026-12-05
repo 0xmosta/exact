@@ -89,6 +89,27 @@ struct WindowHeader {
     /// this route. `shown`: whether a node is shown as authored.
     static func read(route: NodeView, back: String?, pushed: Bool, shown: (NodeView) -> Bool) -> Read {
         guard let rule = HeaderRule(route: route, back: back, backIsPlatforms: pushed, projected: true) else { return .none }
+        // @ref LLP 1094.002 D5 — a header in which any visible node, the `<header>` itself, a
+        // readout, a button or a tab in `rule.segments` included, declares a drag event handler or
+        // `springload` stays painted in `contentView`: toolbar items lie outside it, and neither
+        // `NSToolbarItem` nor `NSToolbarItemGroup` is an `NSDraggingDestination` or an
+        // `NSSpringLoadingDestination`. This walk visits every visible node, where
+        // `refusal(in:kept:)` below skips the children of the parts the bar projects.
+        func dragOrSpringloadRefusal(in node: NodeView) -> String? {
+            if !node.cssVisibilityHidden {
+                if !node.handlers.isDisjoint(with: FileDrag.events) {
+                    return "its subtree holds #\(node.id) with drag/drop handlers, which a toolbar cannot receive"
+                }
+                if node.props["springload"] != nil {
+                    return "its subtree holds #\(node.id) with `springload`, which a toolbar cannot spring-load"
+                }
+            }
+            for child in node.childNodes where child.style["display"]?.string != "none" && !child.hiddenWhole {
+                if let why = dragOrSpringloadRefusal(in: child) { return why }
+            }
+            return nil
+        }
+        if !rule.header.hiddenWhole, let why = dragOrSpringloadRefusal(in: rule.header) { return .kept(why) }
         let children = { (node: NodeView) in node.childNodes }
         let items = Set(rule.items.map(ObjectIdentifier.init))
         let unseen = Set(rule.unseen.map(ObjectIdentifier.init))

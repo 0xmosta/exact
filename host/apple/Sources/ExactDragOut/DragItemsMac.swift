@@ -15,11 +15,21 @@ import ExactKit
 import UniformTypeIdentifiers
 
 enum DragItemsMac {
+    /// The node's custom data as `x-exact/<name>`, its pasteboard type, its UTF-8 bytes and its text; nil when the type or the data is not valid
+    static func custom(of node: NodeView) -> (type: String, pasteboardType: NSPasteboard.PasteboardType, data: Data, rawData: String)? {
+        guard let ty = node.props["dataTransferType"],
+              let apple = DragAccept.appleCustomType(ty),
+              let raw = node.props["dataTransferData"],
+              DragAccept.isValidCustomData(raw) else { return nil }
+        return (ty, NSPasteboard.PasteboardType(apple), Data(raw.utf8), raw)
+    }
+
     /// Each `app:/` file is opened when a destination asks, through `open`.
     static func items(of node: NodeView, in session: ExactSession?, open: @escaping DragFiles.Opener = DragFiles.open) -> [NSDraggingItem] {
         let files = DragFiles.files(of: node)
         let url = node.props["dataTransferUrl"].flatMap { $0.isEmpty ? nil : $0 }
         let text = node.props["dataTransferText"].flatMap { $0.isEmpty ? nil : $0 }
+        let custom = custom(of: node)
         let journal = DragFiles.Journal(session: session)
         // The roles the text names, as the app shows them now, in the node's appearance
         let dark = node.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
@@ -43,13 +53,17 @@ enum DragItemsMac {
         let words = [(url, NSPasteboard.PasteboardType.URL), (text, .string)].compactMap { word, type in word.map { ($0, type) } }
         if let first = writers.first as? FormsPromiseProvider {
             first.forms.insert(contentsOf: words.map { ($0.1, $0.0) }, at: 0)
+            if let custom { first.forms.append((custom.pasteboardType, custom.data)) }
         }
-        if writers.isEmpty, !words.isEmpty {
+        if writers.isEmpty, !words.isEmpty || custom != nil {
             if let formatted, !formatted.parts[0].isEmpty {
-                writers = [FormattedItem((formatted, 0), words: words.map { ($0.1, $0.0) })]
+                var entries: [(NSPasteboard.PasteboardType, Any)] = words.map { ($0.1, $0.0) }
+                if let custom { entries.append((custom.pasteboardType, custom.data)) }
+                writers = [FormattedItem((formatted, 0), words: entries)]
             } else {
                 let item = NSPasteboardItem()
                 words.forEach { item.setString($0.0, forType: $0.1) }
+                if let custom { item.setData(custom.data, forType: custom.pasteboardType) }
                 writers = [item]
             }
         }
@@ -167,12 +181,12 @@ final class FormsPromiseProvider: NSFilePromiseProvider {
 }
 
 /// The one item of a drag with no file: its formatted text first, promised,
-/// then its link and text (LLP 1094.000 D5, D19).
+/// then its link, text and custom `dev.exact.type.<name>` bytes (LLP 1094.000 D5, D19, LLP 1094.002 D1).
 final class FormattedItem: NSObject, NSPasteboardWriting {
     let formatted: (Formatted, Int)?
-    let words: [(NSPasteboard.PasteboardType, String)]
+    let words: [(NSPasteboard.PasteboardType, Any)]
 
-    init(_ formatted: (Formatted, Int)?, words: [(NSPasteboard.PasteboardType, String)]) {
+    init(_ formatted: (Formatted, Int)?, words: [(NSPasteboard.PasteboardType, Any)]) {
         self.formatted = formatted
         self.words = words
     }

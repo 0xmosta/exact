@@ -56,6 +56,13 @@ extension Presenter {
             autofocusProcessed.removeAll()
             menus.reset()
             dialogs.reset()
+            (viewport.contentView as? DropClipView)?.registeredTypes = []
+            sidebar.syncDragTypes([])
+            dragDestinations = false
+            registeredDragTypes = []
+            planDragTypes = nil
+            loggedDropRuleProps.removeAll()
+            SpringLoadMac.reset(of: self)
             toolbar.reset() // its header's cover goes with `covers.reset()` below, untold
             navigation.reset()
             inputGates.reset()

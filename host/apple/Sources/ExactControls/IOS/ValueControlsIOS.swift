@@ -19,9 +19,9 @@ private final class SelectButtonIOS: UIButton {
         get { super.accessibilityDragSourceDescriptors ?? owner?.presenter?.dragOut?.descriptors(of: self, isElement: true) }
         set { super.accessibilityDragSourceDescriptors = newValue }
     }
-    // Its node's drop point (DragInLink.swift)
+    // Its node's drop point ahead of UIKit's own (DragInLink.swift, LLP 1094.002 D3)
     override var accessibilityDropPointDescriptors: [UIAccessibilityLocationDescriptor]? {
-        get { super.accessibilityDropPointDescriptors ?? owner.flatMap { $0.presenter?.dragIn?.dropPoints(of: $0) } }
+        get { owner.flatMap { $0.presenter?.dragIn?.dropPoints(of: $0) } ?? super.accessibilityDropPointDescriptors }
         set { super.accessibilityDropPointDescriptors = newValue }
     }
     /// Where the surface draws it, inside a placed canvas child (PlacedAccessibilityIOS.swift).

@@ -1206,9 +1206,19 @@ extension NavigationHost {
     func enable(_ shape: HeaderShape, in c: any BarItemStore) -> Bool {
         let items = shape.leading + shape.trailing
         guard items.allSatisfy({ $0.hosted || c.barItemsMade[$0.id] != nil }) else { return false }
-        for i in items where !i.hosted {
+        for i in items {
+            if i.hosted {
+                #if os(iOS)
+                if i.actionable { barHosted.style(i) }
+                #endif
+                continue
+            }
             guard let item = c.barItemsMade[i.id]?.bar else { continue }
             item.isEnabled = !i.disabled
+            #if os(iOS)
+            let spring = i.springload && !i.disabled
+            if item.isSpringLoaded != spring { item.isSpringLoaded = spring }
+            #endif
             if i.disabled || i.accessibilityDisabled { item.accessibilityTraits.insert(.notEnabled) }
             else { item.accessibilityTraits.remove(.notEnabled) }
             // The kept item now shows `i`, so a later projection that finds it unchanged keeps it as it is.
@@ -1285,6 +1295,10 @@ extension NavigationHost {
         item.accessibilityLabel = i.label ?? (i.title.isEmpty ? nil : i.title)
         item.accessibilityIdentifier = i.testId
         item.isEnabled = !i.disabled
+        #if os(iOS)
+        let spring = i.springload && !i.disabled
+        if item.isSpringLoaded != spring { item.isSpringLoaded = spring }
+        #endif
         if i.menu { item.preferredMenuElementOrder = MenuHost.order(i.menuOrder) }
         if i.disabled || i.accessibilityDisabled { item.accessibilityTraits.insert(.notEnabled) }
         else { item.accessibilityTraits.remove(.notEnabled) }

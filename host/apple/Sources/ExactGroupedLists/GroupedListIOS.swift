@@ -631,6 +631,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
             view.dequeueConfiguredReusableCell(using: cell, for: path, item: id)
         }
         #if os(iOS)
+        collection.isSpringLoaded = false
         collection.reorderList = self
         installReordering()
         #endif
@@ -1085,6 +1086,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         #endif
         if cell.row != id { cell.restorePressPresentation() }
         cell.row = id
+        cell.ownerList = self
         cell.listInsets = GroupedCell.listInsets(of: host.presenter.views[id], rtl: direction == .forceRightToLeft)
         cell.sideReach = plainReach
         cell.target = rows[id]?.target

@@ -567,20 +567,31 @@ extension NodeView {
         return "\(Double(point.x - box.minX)),\(Double(point.y - box.minY)),\(dx),\(dy),0,\(KeyCodes.held(held))"
     }
 
-    /// A node that hears `drop`, `dragenter` or `dragleave` is a destination
-    /// for files, text and links dragged over it (FileDragMac.swift), unless
-    /// a scroller's clip view that is a destination holds it, which is then
-    /// the drag's one destination there (LLP 1094.000 D15); one that no
-    /// longer does gives them back to whatever is under it.
-    func syncDropTypes() {
+    /// A node that hears `drop`, `dragenter`, `dragover` or `dragleave`, or
+    /// declares `springload`, is a destination for the presenter's drag types
+    /// (FileDragMac.swift, LLP 1094.002 D4, D5), unless a scroller's clip view
+    /// that is a destination holds it, which is then the drag's one
+    /// destination there (LLP 1094.000 D15); one that no longer does gives
+    /// them back to whatever is under it.
+    func syncDropTypes(types: [NSPasteboard.PasteboardType]? = nil) {
         let clipped = (enclosingScrollView?.contentView as? DropClipView)?.isDestination == true
-        if !handlers.isDisjoint(with: FileDrag.events), !clipped { registerForDraggedTypes(FileDrag.types) } else { unregisterDraggedTypes() }
+        let wants = !handlers.isDisjoint(with: FileDrag.events) || props["springload"] != nil
+        let wanted = types ?? (presenter?.registeredDragTypes.isEmpty == false ? presenter!.registeredDragTypes : FileDrag.baseTypes)
+        if wants, !clipped {
+            if registeredDraggedTypes != wanted { registerForDraggedTypes(wanted) }
+        } else if !registeredDraggedTypes.isEmpty {
+            unregisterDraggedTypes()
+        }
     }
 
     package override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { held ? [] : FileDrag.moved(self, sender) ?? [] }
     package override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { FileDrag.moved(self, sender) ?? [] }
     package override func draggingExited(_ sender: NSDraggingInfo?) { FileDrag.exited(self, sender) }
-    package override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { FileDrag.perform(self, sender) ?? false }
+    package override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if let result = FileDrag.perform(self, sender) { return result }
+        FileDrag.unclaimedDrop(sender)
+        return false
+    }
     package override func draggingEnded(_ sender: NSDraggingInfo) { FileDrag.ended(sender) }
 
     /// The innermost node from `view` up that hears `drop`: what a drag
@@ -589,27 +600,34 @@ extension NodeView {
         var next: NSView? = view
         while let view = next {
             let node = view as? NodeView
-            if let node, node.handlers.contains("drop"), !node.formDisabled, !node.inert { return node }
+            if let node, node.handlers.contains("drop"), !node.disabled, !node.inert { return node }
             next = FileDrag.parent(of: view, node: node)
         }
         return nil
     }
 
-    /// What a drag drops (LLP 1094.001 D1): its files and folders, of any
-    /// type, each minted for this session, its plain text and its link,
-    /// delivered with the `DragEvent`'s point line (`dragLine`, taken as it
-    /// dropped) and the line `[files, text, url]`. A promised file's copy is
-    /// minted, never kept. False, and nothing heard, when nothing it carried
-    /// arrived.
-    func drop(_ urls: [URL], text: String = "", url: String = "", line: String) -> Bool {
+    /// What a drag drops (LLP 1094.001 D1, LLP 1094.002 D1, D7): its admitted
+    /// files and folders, each kept or minted for this session, its plain
+    /// text, its link, its canonical `types` and its decoded custom `items`,
+    /// delivered after the point line `line` as
+    /// `[files, text, url, types, items]` (kind 38). False, and nothing heard,
+    /// when nothing admitted arrived.
+    func drop(
+        _ urls: [URL],
+        text: String = "",
+        url: String = "",
+        types: [String] = [],
+        items: [DragAccept.DecodedCustomItem] = [],
+        line: String
+    ) -> Bool {
         guard let presenter, let session = presenter.session else { return false }
         let staged = FileDrag.stagingRoot.standardizedFileURL.path + "/"
         let docs = Self.droppedDocuments(urls, accepts: { ExactDocuments.accepts($0) && !$0.standardizedFileURL.path.hasPrefix(staged) },
                                          keep: { session.keepDocument($0, noting: true) }, mint: session.mintDocument)
         if docs.isEmpty, !urls.isEmpty { session.log("drop: no file could be opened") }
-        guard !docs.isEmpty || !text.isEmpty || !url.isEmpty,
-              let data = try? JSONSerialization.data(withJSONObject: [docs, text, url, [] as [String], [] as [Any]]) else { return false }
-        presenter.mouseEvent(id, 38, line + "\n" + String(decoding: data, as: UTF8.self))
+        guard !docs.isEmpty || !text.isEmpty || !url.isEmpty || !items.isEmpty,
+              let json = DragAccept.dropJSON(files: docs, text: text, url: url, types: types, items: items) else { return false }
+        presenter.mouseEvent(id, 38, line + "\n" + json)
         return true
     }
 
@@ -627,6 +645,24 @@ extension NodeView {
     package func dragLine(_ windowPoint: NSPoint, held: NSEvent.ModifierFlags = NSEvent.modifierFlags) -> String {
         let point = local(windowPoint), box = contentBox(), client = presenter?.client(windowPoint) ?? windowPoint
         return "\(Double(point.x - box.minX)),\(Double(point.y - box.minY)),\(Double(client.x)),\(Double(client.y)),\(KeyCodes.held(held))"
+    }
+}
+
+extension NodeView: NSSpringLoadingDestination {
+    package func springLoadingEntered(_ draggingInfo: NSDraggingInfo) -> NSSpringLoadingOptions {
+        held ? [] : SpringLoadMac.entered(self, draggingInfo)
+    }
+    package func springLoadingUpdated(_ draggingInfo: NSDraggingInfo) -> NSSpringLoadingOptions {
+        held ? [] : SpringLoadMac.updated(self, draggingInfo)
+    }
+    package func springLoadingHighlightChanged(_ draggingInfo: NSDraggingInfo) {
+        SpringLoadMac.highlightChanged(draggingInfo)
+    }
+    package func springLoadingActivated(_ activated: Bool, draggingInfo: NSDraggingInfo) {
+        SpringLoadMac.activated(activated, draggingInfo)
+    }
+    package func springLoadingExited(_ draggingInfo: NSDraggingInfo) {
+        SpringLoadMac.exited(draggingInfo)
     }
 }
 
