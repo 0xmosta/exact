@@ -460,8 +460,7 @@ internal class Inflater(
             }
             val paintsProgress = hasNodeBox && node.progress != null && (redact || node.progress.color.isVisible())
             val paintsRedactedImage = hasNodeBox && node.image != null && redact
-            val paintsFill = (if (hasNodeBox) paintsBg else (hasFullBleedBox && paintsBg)) ||
-                paintsRedactedImage || paintsProgress || paintsText
+            val paintsFill = paintsBg || paintsRedactedImage || paintsProgress || paintsText
             if (paintsFill) {
                 val isFullBleedFill = isFullBleedRoot && paintsBg
                 val rawRect = if (isFullBleedFill) {

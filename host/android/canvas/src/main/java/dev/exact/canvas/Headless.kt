@@ -111,12 +111,27 @@ internal object Setup {
             val manager = ctx.getSystemService(android.appwidget.AppWidgetManager::class.java)
             if (manager == null) {
                 val pm = ctx.packageManager
-                return@runCatching pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_APP_WIDGETS) &&
+                if (!pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_APP_WIDGETS)) {
+                    return@runCatching false
+                }
+                val intent = android.content.Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+                    .setPackage(ctx.packageName)
+                val receivers = if (android.os.Build.VERSION.SDK_INT >= 33) {
                     pm.queryBroadcastReceivers(
-                        android.content.Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE)
-                            .setPackage(ctx.packageName),
-                        0,
-                    ).isNotEmpty()
+                        intent,
+                        android.content.pm.PackageManager.ResolveInfoFlags.of(
+                            android.content.pm.PackageManager.GET_META_DATA.toLong(),
+                        ),
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.queryBroadcastReceivers(intent, android.content.pm.PackageManager.GET_META_DATA)
+                }
+                return@runCatching receivers.any {
+                    it.activityInfo?.metaData?.containsKey(
+                        android.appwidget.AppWidgetManager.META_DATA_APPWIDGET_PROVIDER,
+                    ) == true
+                }
             }
             manager.getInstalledProvidersForPackage(ctx.packageName, null).isNotEmpty()
         }.getOrDefault(true)
@@ -173,7 +188,39 @@ internal object WidgetStateWatch {
     private var reconcileWaitingRetry: Runnable? = null
     private var broadcastRetryPending = false
     private var broadcastRetryAttempts = 0
+    private val selfReconcileRevTokens = java.util.LinkedHashSet<String>()
+    private var selfReconcileWriteDepth = 0
     @Volatile internal var testHandlerOverride: Handler? = null
+
+    /** Record a self-generated `app-revision` write performed by [ExactActivity.reconcileDrainPending] so
+     * inotify events from our own reconcile write do not restart the retry cycle or emit duplicate broadcasts. */
+    internal fun <T> withSelfReconcileRevisionWrite(token: String, block: () -> T): T {
+        synchronized(lock) {
+            selfReconcileRevTokens.add(token)
+            while (selfReconcileRevTokens.size > 16) {
+                selfReconcileRevTokens.iterator().let { it.next(); it.remove() }
+            }
+            selfReconcileWriteDepth++
+        }
+        return try {
+            block()
+        } finally {
+            synchronized(lock) {
+                selfReconcileWriteDepth = (selfReconcileWriteDepth - 1).coerceAtLeast(0)
+            }
+        }
+    }
+
+    private fun isSelfReconcileRevisionEvent(dir: java.io.File): Boolean {
+        val current = readNonEmptyToken(java.io.File(dir, "app-revision"))
+        return synchronized(lock) {
+            if (current != null) {
+                current in selfReconcileRevTokens
+            } else {
+                selfReconcileWriteDepth > 0
+            }
+        }
+    }
 
     /** Block until currently queued watch handler messages finish (unit tests only). */
     internal fun awaitWatchIdleForTests(timeoutMs: Long = 5_000L) {
@@ -201,6 +248,8 @@ internal object WidgetStateWatch {
             reconcileWaitingRetry = null
             broadcastRetryPending = false
             broadcastRetryAttempts = 0
+            selfReconcileRevTokens.clear()
+            selfReconcileWriteDepth = 0
         }
         testHandlerOverride = null
     }
@@ -504,50 +553,59 @@ internal object WidgetStateWatch {
                     return
                 }
                 val name = path ?: return
-                val isPending = name == "store-write-pending" || name == "store-drain-pending"
-                val isWrite = (masked and (CREATE or MOVED_TO or CLOSE_WRITE)) != 0
-                val isDelete = (masked and DELETE) != 0
-                val background = !Exact.live || Exact.isHidden()
-                if (isPending && isWrite) {
-                    if (background) {
-                        val now = android.os.SystemClock.elapsedRealtime()
-                        val fireNow = synchronized(lock) {
-                            if (now - lastImmediateAt >= IMMEDIATE_THROTTLE_MS) {
-                                lastImmediateAt = now
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                        if (fireNow) dispatchBroadcastNow(app) else scheduleSettled(IMMEDIATE_THROTTLE_MS)
-                    } else {
-                        // Foreground commits settle within milliseconds and emit `app-revision` / DELETE;
-                        // coalescing avoids flashing unavailable on every active foreground write, while
-                        // still waking `:widgets` within the debounce window if a write stays stuck.
-                        scheduleSettled(SETTLE_DEBOUNCE_MS)
-                    }
-                } else if ((isPending && isDelete) || (name == "app-revision" && isWrite)) {
-                    if (name == "store-write-pending" || name == "app-revision") {
-                        triggerDrainReconcileIfNeeded(app, dir)
-                    }
-                    if (background) {
-                        val now = android.os.SystemClock.elapsedRealtime()
-                        val fireNow = synchronized(lock) {
-                            if (now - lastSettledAt >= IMMEDIATE_THROTTLE_MS) {
-                                lastSettledAt = now
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                        if (fireNow) dispatchBroadcastNow(app) else scheduleSettled(IMMEDIATE_THROTTLE_MS)
-                    } else {
-                        scheduleSettled(SETTLE_DEBOUNCE_MS)
-                    }
-                }
+                handleFileEvent(app, dir, masked, name)
             }
         }
         runCatching { obs.startWatching() }.onSuccess { observer = obs }
+    }
+
+    internal fun handleFileEvent(app: Context, dir: java.io.File, masked: Int, name: String) {
+        val isPending = name == "store-write-pending" || name == "store-drain-pending"
+        val isWrite = (masked and (
+            android.os.FileObserver.CREATE or
+                android.os.FileObserver.MOVED_TO or
+                android.os.FileObserver.CLOSE_WRITE
+            )) != 0
+        val isDelete = (masked and android.os.FileObserver.DELETE) != 0
+        val background = !Exact.live || Exact.isHidden()
+        if (isPending && isWrite) {
+            if (background) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                val fireNow = synchronized(lock) {
+                    if (now - lastImmediateAt >= IMMEDIATE_THROTTLE_MS) {
+                        lastImmediateAt = now
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (fireNow) dispatchBroadcastNow(app) else scheduleSettled(IMMEDIATE_THROTTLE_MS)
+            } else {
+                // Foreground commits settle within milliseconds and emit `app-revision` / DELETE;
+                // coalescing avoids flashing unavailable on every active foreground write, while
+                // still waking `:widgets` within the debounce window if a write stays stuck.
+                scheduleSettled(SETTLE_DEBOUNCE_MS)
+            }
+        } else if ((isPending && isDelete) || (name == "app-revision" && isWrite)) {
+            if (name == "app-revision" && isSelfReconcileRevisionEvent(dir)) return
+            if (name == "store-write-pending" || name == "app-revision") {
+                triggerDrainReconcileIfNeeded(app, dir)
+            }
+            if (background) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                val fireNow = synchronized(lock) {
+                    if (now - lastSettledAt >= IMMEDIATE_THROTTLE_MS) {
+                        lastSettledAt = now
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (fireNow) dispatchBroadcastNow(app) else scheduleSettled(IMMEDIATE_THROTTLE_MS)
+            } else {
+                scheduleSettled(SETTLE_DEBOUNCE_MS)
+            }
+        }
     }
 
     private fun scheduleSettled(delayMs: Long) {

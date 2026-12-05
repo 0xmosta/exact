@@ -1270,6 +1270,7 @@ open class ExactActivity : Activity() {
     internal companion object {
         val widgetStateLock = Any()
         var activeWidgetDrainToken: String? = null
+        @Volatile internal var deleteDrainPendingOverride: ((java.io.File) -> Boolean)? = null
         var hatchesLooked = false
         var hatchReader: HatchReader? = null
 
@@ -1305,13 +1306,16 @@ open class ExactActivity : Activity() {
                                 val token = java.util.UUID.randomUUID().toString()
                                 val tmp = java.io.File(dir, ".app-revision.$token.tmp")
                                 tmp.writeText(token)
-                                if (!tmp.renameTo(rev)) {
-                                    rev.writeText(token)
-                                    tmp.delete()
+                                WidgetStateWatch.withSelfReconcileRevisionWrite(token) {
+                                    if (!tmp.renameTo(rev)) {
+                                        rev.writeText(token)
+                                        tmp.delete()
+                                    }
                                 }
                                 true
                             }.getOrDefault(false)
-                            if (wroteRev && pendingFile.delete()) {
+                            val deleted = wroteRev && (deleteDrainPendingOverride?.invoke(pendingFile) ?: pendingFile.delete())
+                            if (deleted) {
                                 activeWidgetDrainToken = null
                                 cleared = true
                             } else {

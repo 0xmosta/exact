@@ -1121,7 +1121,7 @@ class InflaterTest {
         // 13. Oversized 200dp gradient root inside a 132dp launcher variant renders its gradient at the exact 132dp variant size.
         val oversizedGrad = Inflater(context, links, now, elapsed, bitmapScale = 1f).widget(
             Node.parse(JSONObject("""{"x":0,"y":0,"w":200,"h":100,"gradients":[
-                {"kind":"linear","angle":90,"stops":[{"at":0,"color":{"l":-65536,"d":-65536}},{"at":1,"color":{"l":-16776961,"d":-16776961}}]}
+                {"kind":"linear","x0":0,"y0":0,"x1":1,"y1":0,"stops":[{"at":0,"color":{"l":-65536,"d":-65536}},{"at":1,"color":{"l":-16776961,"d":-16776961}}]}
             ]}""")),
             inset = 16f,
             fullSize = android.util.SizeF(132f, 132f),

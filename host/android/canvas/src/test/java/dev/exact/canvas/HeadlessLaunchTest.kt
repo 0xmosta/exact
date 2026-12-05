@@ -742,15 +742,32 @@ class HeadlessLaunchTest {
             shadowOf(app.packageManager).setSystemFeature(android.content.pm.PackageManager.FEATURE_APP_WIDGETS, false)
             assertFalse("device without FEATURE_APP_WIDGETS must not enable widgets when AppWidgetManager is null", Setup.hasWidgets(flakyAwmCtx))
             shadowOf(app.packageManager).setSystemFeature(android.content.pm.PackageManager.FEATURE_APP_WIDGETS, true)
+            assertFalse("widgetless APK with no provider receiver must not enable widgets when AppWidgetManager is null", Setup.hasWidgets(flakyAwmCtx))
+            val updateIntent = android.content.Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+                .setPackage(app.packageName)
             shadowOf(app.packageManager).addResolveInfoForIntent(
-                android.content.Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE).setPackage(app.packageName),
+                updateIntent,
+                android.content.pm.ResolveInfo().apply {
+                    activityInfo = android.content.pm.ActivityInfo().apply {
+                        packageName = app.packageName
+                        name = "dev.exact.app.NonWidgetReceiver"
+                    }
+                },
+            )
+            assertFalse("receiver without android.appwidget.provider metadata must not enable widgets", Setup.hasWidgets(flakyAwmCtx))
+            shadowOf(app.packageManager).addResolveInfoForIntent(
+                updateIntent,
                 android.content.pm.ResolveInfo().apply {
                     activityInfo = android.content.pm.ActivityInfo().apply {
                         packageName = app.packageName
                         name = "dev.exact.app.ExactWidget0"
+                        metaData = android.os.Bundle().apply {
+                            putInt(android.appwidget.AppWidgetManager.META_DATA_APPWIDGET_PROVIDER, 1)
+                        }
                     }
                 },
             )
+            assertTrue("receiver with android.appwidget.provider metadata enables widgets fail-safe", Setup.hasWidgets(flakyAwmCtx))
             shadowApp.clearBroadcastIntents()
             Native.setupWidgetState(flakyAwmCtx)
             main.idle()
@@ -798,7 +815,47 @@ class HeadlessLaunchTest {
             WidgetStateWatch.onOwnerReady(app)
             main.idle()
             assertFalse("cleared orphanRepairNeeded must not re-drain later live store-write-pending", "storeDrain" in Host.widgetEvents)
+            // 10. Persistent store-drain-pending delete failure must stay bounded across self-generated app-revision
+            //     events (both mid-attempt before finally and post-exhaustion after finally), while genuine external
+            //     app-revision writes still wake widgets.
+            WidgetStateWatch.resetForTests()
+            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
+            drainPending.writeText("stuck-drain-tok")
+            var stuckAttempts = 0
+            Host.storeDrainResult = {
+                stuckAttempts++
+                true
+            }
+            ExactActivity.deleteDrainPendingOverride = {
+                // Timing A: self-generated MOVED_TO app-revision arrives while reconcileDrainPending is still running.
+                WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "app-revision")
+                false
+            }
+            shadowApp.clearBroadcastIntents()
+            WidgetStateWatch.start(app)
+            main.idle()
+            assertEquals("initial attempt runs", 1, stuckAttempts)
+            val initialBroadcasts = shadowApp.broadcastIntents.size
+            // Exhaust all 4 retries (2 + 4 + 8 + 16 = 30s) and verify no 6th attempt or spurious broadcasts occur.
+            main.idleFor(java.time.Duration.ofSeconds(60))
+            assertEquals("self-generated app-revision events must not restart exhausted retry cycle (Timing A)", 5, stuckAttempts)
+            assertEquals("self-generated app-revision writes must not emit spurious broadcasts", initialBroadcasts, shadowApp.broadcastIntents.size)
+            // Timing B: late self-generated MOVED_TO app-revision arriving after finally cleared reconcilingDrain.
+            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "app-revision")
+            main.idleFor(java.time.Duration.ofSeconds(35))
+            assertEquals("late self-generated app-revision event must not start a new cycle (Timing B)", 5, stuckAttempts)
+            assertEquals(initialBroadcasts, shadowApp.broadcastIntents.size)
+            // Genuine external app-revision write with a new token still wakes widgets.
+            ExactActivity.deleteDrainPendingOverride = null
+            drainPending.delete()
+            appRev.writeText("external-rev-after-stuck")
+            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "app-revision")
+            main.idle()
+            assertTrue("genuine external app-revision must still broadcast", shadowApp.broadcastIntents.size > initialBroadcasts)
+            assertEquals("external-rev-after-stuck", lastBroadcastRev.readText().trim())
         } finally {
+            ExactActivity.deleteDrainPendingOverride = null
             WidgetStateWatch.resetForTests()
             writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
         }
