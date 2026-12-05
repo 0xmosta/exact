@@ -102,11 +102,9 @@ object Activities {
     private class Pending(
         val mark: Long,
         val extras: Bundle?,
-        var ticket: Long? = null,
         val stateJson: String? = null,
         val commitMeta: ActivityMeta? = null,
         val summaryUpdate: (() -> Unit)? = null,
-        var retry: Runnable? = null,
     )
     private val pending = HashMap<String, Pending>()
 
@@ -271,7 +269,6 @@ object Activities {
                 else -> throw Refused("unknown activity send $command")
             }
             val op = pending.getValue(id)
-            op.ticket = ticket
             settle(context, ticket, id, op, SHOWN_TRIES)
         } catch (e: Exception) {
             // A refusal of ours, or the platform's: a permission revoked or a channel deleted mid-call.
@@ -545,9 +542,7 @@ object Activities {
         val posted = if (own?.extras == null) rawActive(context, id) else active(context, id)
         val shown = own == null || if (own.extras == null) posted == null else posted?.notification?.extras?.getLong(POST) == op.mark
         if (!shown && tries > 0) {
-            val next = Runnable { settle(context, ticket, id, op, tries - 1) }
-            op.retry = next
-            main.postDelayed(next, SHOWN_MS)
+            main.postDelayed({ settle(context, ticket, id, op, tries - 1) }, SHOWN_MS)
             return
         }
         if (own != null) {
@@ -583,9 +578,7 @@ object Activities {
         val posted = if (own?.extras == null) rawActive(context, id) else active(context, id)
         val shown = own == null || if (own.extras == null) posted == null else posted?.notification?.extras?.getLong(POST) == op.mark
         if (!shown && tries > 0) {
-            val next = Runnable { settlePush(context, id, op, tries - 1) }
-            op.retry = next
-            main.postDelayed(next, SHOWN_MS)
+            main.postDelayed({ settlePush(context, id, op, tries - 1) }, SHOWN_MS)
             return
         }
         if (own != null) {
@@ -899,7 +892,7 @@ object Activities {
         allowAppStorage: Boolean = true,
         schema: JSONObject? = null,
         commitMeta: ActivityMeta? = null,
-        syncPendingPost: Boolean = false,
+        syncPendingPost: Boolean = true,
     ): String {
         val (row, extras) = existing(context, id)
         val effectiveSchema = schema ?: loadSchema(context, row.kind, assetRoot)
@@ -907,6 +900,11 @@ object Activities {
         if (extras.getLong(ENDED, 0) != 0L) throw Refused("activity $id has ended")
         val instance = extras.getString(INSTANCE)?.takeIf { it.isNotEmpty() }
             ?: throw Refused("activity $id has no instance token")
+        // Reconcile any crash-persisted PendingPost currently shown in the shade before superseding it
+        // so a local update after process death never drops a higher FCM seq watermark.
+        active(context, id)?.takeIf { it.notification.extras.getString(INSTANCE) == instance }?.let { live ->
+            reconcileDisplayedPost(context, id, instance, live.notification.extras.getLong(POST, 0L))
+        }
         // Preserve any uncommitted push metadata (e.g., seq) if this local update supersedes an in-flight push settle.
         val effectiveCommitMeta = commitMeta ?: pendingFor(id, instance)?.commitMeta
         post(
@@ -939,11 +937,9 @@ object Activities {
         allowAppStorage: Boolean = true,
         schema: JSONObject? = null,
         commitMeta: ActivityMeta? = null,
-        syncPendingPost: Boolean = false,
+        syncPendingPost: Boolean = true,
     ): String {
         val (row, extras) = existing(context, id)
-        val effectiveSchema = schema ?: loadSchema(context, row.kind, assetRoot)
-        check(row, state, effectiveSchema)
         val now = System.currentTimeMillis()
         val until = when {
             policy == "immediate" -> now
@@ -954,6 +950,12 @@ object Activities {
         val inst = extras.getString(INSTANCE)?.takeIf { it.isNotEmpty() }
             ?: throw Refused("activity $id has no instance token")
         if (until > now) {
+            val effectiveSchema = schema ?: loadSchema(context, row.kind, assetRoot)
+            check(row, state, effectiveSchema)
+            // Reconcile any crash-persisted PendingPost before constructing kept-end metadata so seq is preserved.
+            active(context, id)?.takeIf { it.notification.extras.getString(INSTANCE) == inst }?.let { live ->
+                reconcileDisplayedPost(context, id, inst, live.notification.extras.getLong(POST, 0L))
+            }
             val baseMeta = commitMeta ?: pendingFor(id, inst)?.commitMeta ?: readMeta(context, id, inst)
             val nextMeta = baseMeta?.copy(token = null, ended = true, endedUntil = until)
             post(

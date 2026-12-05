@@ -676,12 +676,14 @@ test('Android backup rules use tools:replace and compose host.android.backupExcl
     const out = resolve(dir, 'build');
     assert.deepEqual(backupExcludeArgs([], [], out), []);
     assert.deepEqual(backupExcludeArgs([], [{ domain: 'file', path: 'exact-presence/' }], out), []);
+    assert.deepEqual(backupExcludeArgs([], [{ domain: 'sharedpref', path: 'exact.activities.xml' }], out), []);
     assert.deepEqual(backupExcludeArgs([], [{ domain: 'sharedpref', path: 'exact.activities.meta.xml' }], out), []);
 
     const args = backupExcludeArgs(bound, [
       { domain: 'database', path: 'local.db' },
       { domain: 'sharedpref', path: 'appsflyer-data.xml' },
       { domain: 'file', path: 'exact-presence/' },
+      { domain: 'sharedpref', path: 'exact.activities.xml' },
       { domain: 'sharedpref', path: 'exact.activities.meta.xml' },
       { domain: 'root', path: '.' },
     ], out);
@@ -692,6 +694,7 @@ test('Android backup rules use tools:replace and compose host.android.backupExcl
       '<?xml version="1.0" encoding="utf-8"?>',
       '<full-backup-content>',
       '    <exclude domain="file" path="exact-presence/" />',
+      '    <exclude domain="sharedpref" path="exact.activities.xml" />',
       '    <exclude domain="sharedpref" path="exact.activities.meta.xml" />',
       '    <exclude domain="database" path="local.db" />',
       '    <exclude domain="root" path="." />',
@@ -704,6 +707,7 @@ test('Android backup rules use tools:replace and compose host.android.backupExcl
       '<data-extraction-rules>',
       '    <cloud-backup>',
       '        <exclude domain="file" path="exact-presence/" />',
+      '        <exclude domain="sharedpref" path="exact.activities.xml" />',
       '        <exclude domain="sharedpref" path="exact.activities.meta.xml" />',
       '        <exclude domain="database" path="local.db" />',
       '        <exclude domain="root" path="." />',
@@ -711,6 +715,7 @@ test('Android backup rules use tools:replace and compose host.android.backupExcl
       '    </cloud-backup>',
       '    <device-transfer>',
       '        <exclude domain="file" path="exact-presence/" />',
+      '        <exclude domain="sharedpref" path="exact.activities.xml" />',
       '        <exclude domain="sharedpref" path="exact.activities.meta.xml" />',
       '        <exclude domain="database" path="local.db" />',
       '        <exclude domain="root" path="." />',
@@ -722,6 +727,7 @@ test('Android backup rules use tools:replace and compose host.android.backupExcl
     // Removing exclusions clears stale generated resources.
     assert.deepEqual(backupExcludeArgs([], [], out), []);
     assert.equal(backupRulesXml([]).backup.includes('path="exact-presence/"'), true);
+    assert.equal(backupRulesXml([]).backup.includes('path="exact.activities.xml"'), true);
     assert.equal(backupRulesXml([]).backup.includes('path="exact.activities.meta.xml"'), true);
 
     assert.deepEqual(

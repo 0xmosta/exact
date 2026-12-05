@@ -900,7 +900,7 @@ class ActivitiesTest {
         }
     }
 
-    @Test fun keptEndedTapRemainsAcceptedUntilDismissedOrSignedOutAndInFlightSeqAndSanitizationEnforced() {
+    @Test fun keptEndedTapRemainsAcceptedUntilDismissedAndInFlightSeqAndSanitizationEnforced() {
         Activities.rows = mapOf(
             "remote" to Activities.Row(
                 kind = "remote", channel = "trips", title = "title", text = "detail",
@@ -1122,6 +1122,63 @@ class ActivitiesTest {
             markMethod.invoke(Activities, context, "extra-dismiss", "extra-inst")
             val persistedAfter = metaPrefs.getString("_dismissed_instances", "")!!
             assertTrue("active dismissed notification tombstone must survive 65+ tombstone eviction", persistedAfter.contains("$id4:$inst4"))
+
+            // 5. Local updateActivity after process death (without prior resumed()) must reconcile shade-displayed
+            // PendingPost.seq=7 so a delayed FCM seq=6 push is still rejected.
+            val id5 = send("startActivity", "remote", JSONObject().put("title", "Init 5").put("detail", "Start")).getJSONObject("body").getString("id")
+            val token5 = Host.reports.last { it.has("activities") }.getJSONArray("activities")
+                .let { arr -> (0 until arr.length()).map { arr.getJSONObject(it) }.first { it.getString("id") == id5 }.getString("token") }
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to id5, "token" to token5, "shape" to digest, "seq" to "7",
+                "state" to """{"title":"Push 7","detail":"Accepted"}""",
+            )))
+            val shadeMark5 = posts(id5).single { !it.summary() }.notification.extras.getLong("dev.exact.activity.post")
+            val preCrash5 = JSONObject(metaPrefs.getString(id5, null)!!)
+            preCrash5.put("seq", 5L)
+            preCrash5.put(
+                "pendingPosts",
+                JSONArray().put(
+                    JSONObject().put("mark", shadeMark5).put("state", """{"title":"Push 7","detail":"Accepted"}""").put("seq", 7L),
+                ),
+            )
+            metaPrefs.edit().putString(id5, preCrash5.toString()).commit()
+            statesPrefs.edit().putString(id5, """{"title":"Push 5","detail":"Old"}""").commit()
+            Activities.resetForTests()
+            Activities.rows = mapOf(
+                "remote" to Activities.Row(kind = "remote", channel = "trips", title = "title", text = "detail", push = true),
+            )
+            // Directly invoke local updateActivity BEFORE any resumed() call.
+            val localReply = send("updateActivity", id5, JSONObject().put("title", "Local 8").put("detail", "Fresh"))
+            assertEquals(200, localReply.getInt("status"))
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to id5, "token" to token5, "shape" to digest, "seq" to "6",
+                "state" to """{"title":"Delayed 6","detail":"Stale"}""",
+            )))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(
+                "local update after crash must preserve reconciled seq=7 watermark against delayed seq=6",
+                "Local 8",
+                posts(id5).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE),
+            )
+
+            // 6. Immediate endActivity succeeds even if the current schema changed to reject the passed state.
+            File(root, "activities/remote.schema.json").writeText(
+                """{"type":"object","required":["title","detail","newRequired"],"additionalProperties":false,
+                    "properties":{"title":{"type":"string"},"detail":{"type":"string"},"newRequired":{"type":"number"}}}""",
+            )
+            val immEnd = send("endActivity", id5, JSONObject().put("title", "Local 8").put("detail", "Fresh"), "immediate")
+            assertEquals("immediate endActivity must not be blocked by schema drift", 200, immEnd.getInt("status"))
+            assertTrue("immediate endActivity cancels notification", posts(id5).isEmpty())
+
+            // 7. Pinned push schema over 256 KiB is refused on startActivity.
+            val hugePad = "x".repeat(260 * 1024)
+            File(root, "activities/remote.schema.json").writeText(
+                """{"type":"object","description":"$hugePad","required":["title","detail"],
+                    "properties":{"title":{"type":"string"},"detail":{"type":"string"}}}""",
+            )
+            val hugeReply = send("startActivity", "remote", JSONObject().put("title", "Big").put("detail", "Schema"))
+            assertEquals("push activity schema >256 KiB must be refused", 400, hugeReply.getInt("status"))
+            assertTrue(hugeReply.getString("error").contains("256 KiB"))
         } finally {
             File(root, "plans/activities.json").delete()
             File(root, "activities/remote.schema.json").delete()

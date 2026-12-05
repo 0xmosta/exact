@@ -4,10 +4,12 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="exact-presence/" />
+        <exclude domain="sharedpref" path="exact.activities.xml" />
         <exclude domain="sharedpref" path="exact.activities.meta.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="exact-presence/" />
+        <exclude domain="sharedpref" path="exact.activities.xml" />
         <exclude domain="sharedpref" path="exact.activities.meta.xml" />
     </device-transfer>
 </data-extraction-rules>

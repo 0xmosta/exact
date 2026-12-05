@@ -174,7 +174,9 @@ object AssetRoot {
 
     private fun hasValidStreamIdentity(record: JSONObject): Boolean {
         val stream = record.optJSONObject("stream") ?: return false
-        return stream.optString("channel", "").isNotEmpty() && stream.optString("compatibilityId", "").isNotEmpty()
+        val channel = stream.opt("channel") as? String
+        val compat = stream.opt("compatibilityId") as? String
+        return !channel.isNullOrEmpty() && !compat.isNullOrEmpty()
     }
 
     private fun verifiedOtaEntryAssets(app: Context, updateDir: File, entryId: String): File? {

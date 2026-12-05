@@ -273,6 +273,7 @@ export const BACKUP_DOMAINS = new Set(['root', 'file', 'database', 'sharedpref',
 const FQCN = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$/;
 const BUILTIN_BACKUP_EXCLUDES = [
   { domain: 'file', path: 'exact-presence/' },
+  { domain: 'sharedpref', path: 'exact.activities.xml' },
   { domain: 'sharedpref', path: 'exact.activities.meta.xml' },
 ];
 const isBuiltinBackupExclude = e =>
