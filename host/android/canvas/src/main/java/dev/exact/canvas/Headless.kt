@@ -102,17 +102,31 @@ internal object Setup {
         if (android.os.Build.VERSION.SDK_INT < 31) android.system.Os.setenv("EXACT_FILTERS", "0", true)
     }
 
+    /** Whether this APK declares Android widgets on a widget-capable device (API 31+), staying fail-safe when
+     * `AppWidgetManager` is transiently null on phones without enabling widget state on widgetless APKs or TV/Wear. */
+    fun hasWidgets(app: Context): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 31) return false
+        val ctx = app.applicationContext
+        return runCatching {
+            val manager = ctx.getSystemService(android.appwidget.AppWidgetManager::class.java)
+            if (manager == null) {
+                val pm = ctx.packageManager
+                return@runCatching pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_APP_WIDGETS) &&
+                    pm.queryBroadcastReceivers(
+                        android.content.Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+                            .setPackage(ctx.packageName),
+                        0,
+                    ).isNotEmpty()
+            }
+            manager.getInstalledProvidersForPackage(ctx.packageName, null).isNotEmpty()
+        }.getOrDefault(true)
+    }
+
     /** Resolve and create `noBackupFilesDir/exact-widgets` when this APK declares Android widgets (API 31+);
      * does NOT touch `Os.setenv` or load `Native`, so both pre-load [environment] and post-load JNI paths are safe. */
     fun widgetStateDir(app: Context): String? {
-        val ctx = app.applicationContext
-        val hasWidgets = android.os.Build.VERSION.SDK_INT >= 31 && runCatching {
-            val manager = ctx.getSystemService(android.appwidget.AppWidgetManager::class.java)
-                ?: return@runCatching true
-            manager.getInstalledProvidersForPackage(ctx.packageName, null).isNotEmpty()
-        }.getOrDefault(true)
-        if (!hasWidgets) return null
-        val widgetDir = java.io.File(ctx.noBackupFilesDir, "exact-widgets")
+        if (!hasWidgets(app)) return null
+        val widgetDir = java.io.File(app.applicationContext.noBackupFilesDir, "exact-widgets")
         runCatching { widgetDir.mkdirs() }
         return widgetDir.absolutePath
     }
@@ -258,7 +272,7 @@ internal object WidgetStateWatch {
             orphanRepairNeeded
         }
         if (retryOrphans) {
-            triggerDrainReconcileIfNeeded(app, dir, includeOrphanWriteRepair = true)
+            triggerDrainReconcileIfNeeded(app, dir, includeOrphanWriteRepair = true, wakeWaiting = true)
         }
         if (needsStartupBroadcast(dir)) {
             dispatchBroadcastNow(app)
@@ -347,6 +361,7 @@ internal object WidgetStateWatch {
         app: Context,
         dir: java.io.File,
         includeOrphanWriteRepair: Boolean = false,
+        wakeWaiting: Boolean = false,
     ) {
         if (!needsReconcile(dir, includeOrphanWriteRepair)) {
             if (includeOrphanWriteRepair) synchronized(lock) { orphanRepairNeeded = false }
@@ -358,13 +373,17 @@ internal object WidgetStateWatch {
                 orphanRepairNeeded = true
             }
             if (reconcilingDrain) {
-                reconcilePending = true
-                reconcileWaitingRetry?.let { waiting ->
-                    reconcileWaitingRetry = null
-                    reconcileRetryAttempts = 0
-                    val h = ensureWatchHandlerLocked()
-                    h.removeCallbacks(waiting)
-                    h.post(waiting)
+                if (wakeWaiting) {
+                    reconcilePending = true
+                    reconcileWaitingRetry?.let { waiting ->
+                        reconcileWaitingRetry = null
+                        reconcileRetryAttempts = 0
+                        val h = ensureWatchHandlerLocked()
+                        h.removeCallbacks(waiting)
+                        h.post(waiting)
+                    }
+                } else if (reconcileWaitingRetry == null) {
+                    reconcilePending = true
                 }
                 return
             }

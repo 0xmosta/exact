@@ -1001,12 +1001,7 @@ open class ExactActivity : Activity() {
     private fun updateWidgets(drained: Boolean) {
         if (Build.VERSION.SDK_INT < 31) return
         val app = applicationContext
-        val hasProviders = runCatching {
-            app.getSystemService(android.appwidget.AppWidgetManager::class.java)
-                ?.getInstalledProvidersForPackage(app.packageName, null)
-                ?.isNotEmpty() == true
-        }.getOrDefault(true)
-        if (!hasProviders) return
+        if (!Setup.hasWidgets(app)) return
         val dir = java.io.File(app.noBackupFilesDir, "exact-widgets")
         val rev = java.io.File(dir, "app-revision")
         val pendingFile = java.io.File(dir, "store-drain-pending")

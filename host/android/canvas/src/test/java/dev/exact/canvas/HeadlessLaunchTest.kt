@@ -726,7 +726,8 @@ class HeadlessLaunchTest {
             assertEquals("rev-retry-broadcast", lastBroadcastRev.readText().trim())
             assertTrue(shadowApp.broadcastIntents.any { it.action == android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE })
 
-            // 7. Null AppWidgetManager during Native.setupWidgetState still installs watcher and retries once manager recovers.
+            // 7. Null AppWidgetManager stays disabled on non-widget devices / widgetless APKs, while widget APKs on
+            //    widget-capable devices still install the watcher and retry once AppWidgetManager recovers.
             WidgetStateWatch.resetForTests()
             WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
             writePending.delete(); drainPending.delete()
@@ -738,6 +739,18 @@ class HeadlessLaunchTest {
                 override fun getSystemService(name: String): Any? =
                     if (name == android.content.Context.APPWIDGET_SERVICE && !awmAvailable) null else super.getSystemService(name)
             }
+            shadowOf(app.packageManager).setSystemFeature(android.content.pm.PackageManager.FEATURE_APP_WIDGETS, false)
+            assertFalse("device without FEATURE_APP_WIDGETS must not enable widgets when AppWidgetManager is null", Setup.hasWidgets(flakyAwmCtx))
+            shadowOf(app.packageManager).setSystemFeature(android.content.pm.PackageManager.FEATURE_APP_WIDGETS, true)
+            shadowOf(app.packageManager).addResolveInfoForIntent(
+                android.content.Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE).setPackage(app.packageName),
+                android.content.pm.ResolveInfo().apply {
+                    activityInfo = android.content.pm.ActivityInfo().apply {
+                        packageName = app.packageName
+                        name = "dev.exact.app.ExactWidget0"
+                    }
+                },
+            )
             shadowApp.clearBroadcastIntents()
             Native.setupWidgetState(flakyAwmCtx)
             main.idle()
@@ -747,14 +760,17 @@ class HeadlessLaunchTest {
             assertEquals("watcher retry delivers unbroadcast revision once AppWidgetManager recovers", "rev-after-null-awm", lastBroadcastRev.readText().trim())
             assertTrue(shadowApp.broadcastIntents.any { it.action == android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE })
 
-            // 8. Failed store-drain-pending revision write returns false so orphan repair retries cleanly once disk recovers.
+            // 8. Failed store-drain-pending revision write returns false (with drainStore returning true) so orphan repair retries cleanly.
             WidgetStateWatch.resetForTests()
             WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            Host.storeDrainResult = { true }
+            Host.widgetEvents.clear()
             drainPending.writeText("drain-tok-1")
             appRev.delete()
             appRev.mkdirs() // Block writing replacement app-revision file.
             try {
                 assertFalse("failed replacement revision write must report retryable false", ExactActivity.reconcileDrainPending(app, includeOrphanWriteRepair = true))
+                assertTrue("storeDrain must have run and returned true before snapshotFailed triggered", "storeDrain" in Host.widgetEvents)
                 assertTrue("store-drain-pending stays on disk while write failed", drainPending.exists())
             } finally {
                 appRev.deleteRecursively()

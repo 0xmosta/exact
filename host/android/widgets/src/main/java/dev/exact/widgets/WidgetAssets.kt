@@ -507,9 +507,57 @@ internal object WidgetAssets {
         consumed: MutableSet<Node>? = null,
     ): String? {
         if (lines.isEmpty()) return null
+        val allLinesHaveRuns = lines.all { l -> l.runs.isNotEmpty() && l.runs.all { it.runIndex != null } }
+        if (inlineImages.isNotEmpty() && allLinesHaveRuns && inlineImages.all { it.first.inlineRun != null }) {
+            // Every run and inline box carries its logical source index: merge globally in run-index order so
+            // mixed bidi, negative margins, and consecutive wrapped inline boxes never reorder out of source order.
+            val sortedImgs = inlineImages.sortedBy { it.first.inlineRun!! }
+            sortedImgs.forEach { (img, _) -> consumed?.add(img) }
+            val sb = StringBuilder()
+            var imgIdx = 0
+            for (line in lines) {
+                var prevRun: Run? = null
+                var lastWasImage = false
+                for (run in line.runs) {
+                    while (imgIdx < sortedImgs.size && sortedImgs[imgIdx].first.inlineRun!! < run.runIndex!!) {
+                        val desc = sortedImgs[imgIdx++].second.trim()
+                        if (desc.isNotEmpty()) {
+                            if (sb.isNotEmpty() && !sb.last().isWhitespace()) sb.append(' ')
+                            sb.append(desc)
+                            lastWasImage = true
+                        }
+                    }
+                    if (run.hidden || run.isRedacted(keyguard, nodePublic)) continue
+                    val chunk = if (run.spoken != null) run.spoken else {
+                        val a = run.start.coerceIn(0, line.text.length)
+                        val b = run.end.coerceIn(a, line.text.length)
+                        if (a < b) line.text.substring(a, b) else ""
+                    }
+                    if (chunk.isNotEmpty()) {
+                        val needsSpace = lastWasImage ||
+                            prevRun == null ||
+                            run.start > prevRun.end ||
+                            hasInlineGap(prevRun, run)
+                        if (needsSpace && sb.isNotEmpty() && !sb.last().isWhitespace() && !chunk.first().isWhitespace()) {
+                            sb.append(' ')
+                        }
+                        sb.append(chunk)
+                        lastWasImage = false
+                    }
+                    prevRun = run
+                }
+            }
+            while (imgIdx < sortedImgs.size) {
+                val desc = sortedImgs[imgIdx++].second.trim()
+                if (desc.isNotEmpty()) {
+                    if (sb.isNotEmpty() && !sb.last().isWhitespace()) sb.append(' ')
+                    sb.append(desc)
+                }
+            }
+            return sb.toString().replace(Regex("\\s+"), " ").trim().ifEmpty { null }
+        }
         val byLine = Array(lines.size) { mutableListOf<Pair<Node, String>>() }
         val betweenLines = Array(lines.size + 1) { mutableListOf<Pair<Node, String>>() }
-        val allLinesHaveRuns = lines.all { l -> l.runs.any { it.runIndex != null } }
         val lineMinRun = if (allLinesHaveRuns) IntArray(lines.size) { i -> lines[i].runs.minOf { it.runIndex!! } } else null
         val lineMaxRun = if (allLinesHaveRuns) IntArray(lines.size) { i -> lines[i].runs.maxOf { it.runIndex!! } } else null
         for (pair in inlineImages) {

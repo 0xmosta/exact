@@ -1083,5 +1083,55 @@ class InflaterTest {
             .filter { it.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO }
             .mapNotNull { it.contentDescription?.toString() }
         assertEquals(listOf("Gate left B"), negMarginDescs)
+
+        // 11. Two consecutive inline images across a wrap with reversed vertical offsets still stay in logical run order (0, 1, 2, 3).
+        val reversedWrapInline = apply(root("""{"x":0,"y":0,"w":200,"h":60,"lines":[
+            {"text":"Start","x":0,"top":0,"height":24,"baseline":18,"width":50,"rtl":false,
+             "runs":[{"run":0,"start":0,"end":5,"x":0,"width":50,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,"color":{"l":-16777216,"d":-16777216}}]},
+            {"text":"End","x":0,"top":30,"height":24,"baseline":48,"width":40,"rtl":false,
+             "runs":[{"run":3,"start":0,"end":3,"x":0,"width":40,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,"color":{"l":-16777216,"d":-16777216}}]}
+        ],"children":[
+            {"inlineRun":1,"x":60,"y":32,"w":20,"h":20,"label":"First","image":{"src":"symbol:star","contentBox":[0,0,20,20],
+             "symbol":{"paths":[[["M",0,0],["L",10,10],["Z"]]],"viewBox":[0,0,24,24],"filled":true,"evenOdd":false,"mirror":false,"weight":400,"rect":[0,0,20,20]}}},
+            {"inlineRun":2,"x":60,"y":2,"w":20,"h":20,"label":"Second","image":{"src":"symbol:star","contentBox":[0,0,20,20],
+             "symbol":{"paths":[[["M",0,0],["L",10,10],["Z"]]],"viewBox":[0,0,24,24],"filled":true,"evenOdd":false,"mirror":false,"weight":400,"rect":[0,0,20,20]}}}
+        ]}"""))
+        val reversedWrapDescs = all(reversedWrapInline.findViewById(R.id.exact_widget_content))
+            .filter { it.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+            .mapNotNull { it.contentDescription?.toString() }
+        assertEquals(listOf("Start First Second End"), reversedWrapDescs)
+
+        // 12. Zero-height translucent full-bleed root still records its full-bleed background fill so an absolutely
+        //     positioned indeterminate bar uses group alpha instead of blending twice.
+        val zeroHeightRoot = Inflater(context, links, now, elapsed, bitmapScale = 1f).widget(
+            Node.parse(JSONObject("""{"x":0,"y":0,"w":100,"h":0,"opacity":0.5,"background":{"l":-16777216,"d":-16777216},
+                "children":[
+                    {"x":10,"y":4,"w":20,"h":20,"progress":{"value":0,"max":1,"indeterminate":true,"color":{"l":-65536,"d":-65536}}}
+                ]}""")),
+            inset = 16f,
+            fullSize = android.util.SizeF(132f, 132f),
+        ).apply(context, FrameLayout(context))
+        val zeroContent = zeroHeightRoot.findViewById<ViewGroup>(R.id.exact_widget_content)
+        val zeroAll = all(zeroContent)
+        val zeroGroup = zeroAll.filterIsInstance<FrameLayout>().single { it !== zeroContent }
+        assertEquals(0.5f, zeroGroup.alpha, 0.01f)
+        val zeroBar = zeroAll.filterIsInstance<android.widget.ProgressBar>().single()
+        assertEquals("indeterminate bar over zero-height full-bleed root keeps alpha=1.0 inside group", 1.0f, zeroBar.alpha, 0.01f)
+
+        // 13. Oversized 200dp gradient root inside a 132dp launcher variant renders its gradient at the exact 132dp variant size.
+        val oversizedGrad = Inflater(context, links, now, elapsed, bitmapScale = 1f).widget(
+            Node.parse(JSONObject("""{"x":0,"y":0,"w":200,"h":100,"gradients":[
+                {"kind":"linear","angle":90,"stops":[{"at":0,"color":{"l":-65536,"d":-65536}},{"at":1,"color":{"l":-16776961,"d":-16776961}}]}
+            ]}""")),
+            inset = 16f,
+            fullSize = android.util.SizeF(132f, 132f),
+        ).apply(context, FrameLayout(context))
+        val gradFillPic = oversizedGrad.findViewById<android.widget.ImageView>(R.id.exact_widget_fill_picture)
+        assertEquals(View.VISIBLE, gradFillPic.visibility)
+        assertEquals(
+            "non-composited root gradient bitmap must use launcher variant width (132dp), not oversized root width",
+            132,
+            gradFillPic.drawable.intrinsicWidth,
+        )
     }
 }

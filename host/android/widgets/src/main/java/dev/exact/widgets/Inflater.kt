@@ -65,9 +65,9 @@ internal class Inflater(
         val views = RemoteViews(pkg, R.layout.exact_widget_root)
         val rootPublic = root.privacy == "public"
         val rootRedact = keyguard && !rootPublic
-        val fullW = maxOf(root.width + 2f * inset, fullSize?.width ?: 0f)
-        val fullH = maxOf(root.height + 2f * inset, fullSize?.height ?: 0f)
-        val rootFullBleedRect = if (inset > 0f || fullW > root.width || fullH > root.height) {
+        val fullW = if (fullSize != null && fullSize.width > 0f) fullSize.width else root.width + 2f * inset
+        val fullH = if (fullSize != null && fullSize.height > 0f) fullSize.height else root.height + 2f * inset
+        val rootFullBleedRect = if ((inset > 0f || fullSize != null) && fullW > 0f && fullH > 0f) {
             RectF(-inset, -inset, fullW - inset, fullH - inset)
         } else null
         val rootComposites = shouldCompositeSubtree(root, depth = 1, isRoot = true, rootFullBleed = rootFullBleedRect)
@@ -440,15 +440,17 @@ internal class Inflater(
         )
         val contentPaths = appendRoundedClip(nextPaths, node, redact, x, y)
         val myOrder = nextOrder()
-        if (alpha > 0f && node.width > 0f && node.height > 0f) {
-            val isFullBleedRoot = isRoot && fullBleedRect != null
+        val isFullBleedRoot = isRoot && fullBleedRect != null
+        val hasNodeBox = node.width > 0f && node.height > 0f
+        val hasFullBleedBox = isFullBleedRoot && fullBleedRect.width() > 0f && fullBleedRect.height() > 0f
+        if (alpha > 0f && (hasNodeBox || hasFullBleedBox)) {
             val paintsDefaultRootBg = isFullBleedRoot && node.background == null && node.gradients.isEmpty()
             val paintsBg = paintsDefaultRootBg || if (redact) {
                 node.background != null || node.gradients.isNotEmpty()
             } else {
                 node.background?.isVisible() == true || node.gradients.any { it.isVisible() }
             }
-            val paintsText = node.lines.any { line ->
+            val paintsText = hasNodeBox && node.lines.any { line ->
                 if (line.runs.isEmpty()) redact
                 else line.runs.any { run ->
                     run.isRedacted(keyguard, publicNode) ||
@@ -456,13 +458,14 @@ internal class Inflater(
                             run.start < run.end && run.start < line.text.length)
                 }
             }
-            val paintsProgress = node.progress != null && (redact || node.progress.color.isVisible())
-            val paintsRedactedImage = node.image != null && redact
-            val paintsFill = paintsBg || paintsRedactedImage || paintsProgress || paintsText
+            val paintsProgress = hasNodeBox && node.progress != null && (redact || node.progress.color.isVisible())
+            val paintsRedactedImage = hasNodeBox && node.image != null && redact
+            val paintsFill = (if (hasNodeBox) paintsBg else (hasFullBleedBox && paintsBg)) ||
+                paintsRedactedImage || paintsProgress || paintsText
             if (paintsFill) {
                 val isFullBleedFill = isFullBleedRoot && paintsBg
                 val rawRect = if (isFullBleedFill) {
-                    val fb = fullBleedRect!!
+                    val fb = fullBleedRect
                     floatArrayOf(x + fb.left, y + fb.top, x + fb.right, y + fb.bottom)
                 } else {
                     floatArrayOf(x, y, x + node.width, y + node.height)
