@@ -163,10 +163,9 @@ impl<D: DataSource> Host<D> {
             }
         }
         let told = size.map(|(w, h)| (f64::from(w), f64::from(h)));
-        let receipt = match self
-            .runner
-            .set_view(told, keyboard.map(f64::from), fold, None)
-        {
+        let receipt = match self.commit_viewport_basis(size, |r| {
+            r.set_view(told, keyboard.map(f64::from), fold, None)
+        }) {
             Ok(receipt) => receipt,
             Err(e) => {
                 let _ = self.runner.kernel_mut().set_env(before.clone());
@@ -241,6 +240,9 @@ impl<D: DataSource> Host<D> {
                 }
             }
             self.observe_layout();
+            if self.restated_motion {
+                self.present();
+            }
             return laid_out.map_or(Ok(true), Err);
         }
         match restyled {
@@ -273,12 +275,15 @@ impl<D: DataSource> Host<D> {
                 return Some(format!("title bar: {error:?}"));
             }
         }
-        let receipt = self.runner.set_view(
-            Some((f64::from(width), f64::from(height))),
-            None,
-            None,
-            Some((mode, scale)),
-        );
+        let size = (scale.is_finite() && scale > 0.0).then_some((width, height));
+        let receipt = self.commit_viewport_basis(size, |r| {
+            r.set_view(
+                Some((f64::from(width), f64::from(height))),
+                None,
+                None,
+                Some((mode, scale)),
+            )
+        });
         if receipt.is_err() && before != area {
             let kernel = self.runner.kernel_mut();
             kernel
@@ -287,6 +292,38 @@ impl<D: DataSource> Host<D> {
             let _ = self.layout_unauthored();
         }
         self.fit_viewport(width, height, receipt)
+    }
+
+    pub(super) fn commit_viewport_basis<R, E>(
+        &mut self,
+        size: Option<(f32, f32)>,
+        commit: impl FnOnce(&mut Runner<D>) -> Result<R, E>,
+    ) -> Result<R, E> {
+        let before = self.runner.kernel().viewport_basis();
+        let had_restated = !self.runner.kernel().restated_is_empty();
+        let next = size.filter(|&(w, h)| {
+            w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 && before != (w, h)
+        });
+        if let Some((w, h)) = next {
+            let owed = self
+                .runner
+                .kernel_mut()
+                .set_viewport_basis(w, h)
+                .expect("finite positive viewport basis is valid");
+            debug_assert!(!owed, "set_viewport_basis must not owe layout");
+        }
+        let out = commit(&mut self.runner);
+        if out.is_err() && next.is_some() {
+            let k = self.runner.kernel_mut();
+            let owed = k
+                .set_viewport_basis(before.0, before.1)
+                .expect("the previous viewport basis was valid");
+            debug_assert!(!owed, "set_viewport_basis rollback must not owe layout");
+            if !had_restated {
+                let _ = k.take_restated();
+            }
+        }
+        out
     }
 
     pub(super) fn fit_viewport(
@@ -314,6 +351,9 @@ impl<D: DataSource> Host<D> {
         }
         let error = self.layout().err();
         self.observe_layout();
+        if self.restated_motion {
+            self.present();
+        }
         error
     }
 

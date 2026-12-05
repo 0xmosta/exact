@@ -688,6 +688,10 @@ impl Painter {
         replay: Option<&region::Replay<'_>>,
         target: FrameTarget,
     ) -> Result<Frame<Option<Arc<Pixmap>>>, String> {
+        debug_assert!(
+            scene.kernel.restated_is_empty(),
+            "viewport translate restates must be drained before paint"
+        );
         #[cfg(target_os = "macos")]
         let _trace = exact_ink::device::apple::Trace::new(c"paint walk");
         let started = std::time::Instant::now();

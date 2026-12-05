@@ -72,6 +72,11 @@ impl<D: DataSource> Host<D> {
             .is_some_and(|latest| self.carried.is_none_or(|c| latest > c))
     }
 
+    /// Whether this host has not yet shown its first picture (LLP 1001 §1; LLP 1003.001 D9).
+    pub(super) fn before_first_present(&self) -> bool {
+        !self.booted || (!self.runner.presented().seen && !self.picture_acknowledged)
+    }
+
     /// The present at `at_ms` (the host's clock) of a picture that carried
     /// `carried`: what it carried starts there, and the page's first present
     /// sets `presented`. Returns whether anything changed to paint, and the
@@ -81,6 +86,7 @@ impl<D: DataSource> Host<D> {
         carried: PictureMotion,
         at_ms: f64,
     ) -> (bool, Option<String>) {
+        self.picture_acknowledged = true;
         let mut paint = false;
         if self.engine.starts_on_frame() {
             let at = at_ms / 1000.0;
@@ -106,6 +112,7 @@ impl<D: DataSource> Host<D> {
     /// The page's first picture was presented: `presented` from this commit,
     /// once a runner.
     pub(crate) fn page_presented(&mut self) -> Option<String> {
+        self.picture_acknowledged = true;
         if self.runner.presented().seen {
             return None;
         }

@@ -991,3 +991,347 @@ component App
         json!([[0, 0, 400, 270], [0, 370, 400, 0]])
     );
 }
+
+fn fnv1a_bytes(seed: u64, bytes: &[u8]) -> u64 {
+    let mut hash = seed;
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn fnv1a_frame(frame: &Pixmap) -> u64 {
+    let hash = fnv1a_bytes(0xcbf29ce484222325, &frame.width().to_le_bytes());
+    let hash = fnv1a_bytes(hash, &frame.height().to_le_bytes());
+    fnv1a_bytes(hash, frame.data())
+}
+
+fn differential_trace() -> (Vec<String>, Vec<String>, (u32, u32, u64)) {
+    let src = r##"shape Viewport
+  width: number
+  height: number
+  keyboardHeight: number
+  devicePixelRatio: option<number>
+component App
+  resource v = exactViewport() as shape Viewport
+  state overlay = false
+  state ticks = 0
+  state taps = 0
+  derive guard = 1 / (v.height - 500)
+  action toggle_overlay
+    overlay = not overlay
+    taps = taps + 1
+  action tick_once
+    ticks = ticks + 1
+  task schedule mount
+    after(100, tick_once)
+  view
+    column width="100%" height="100%" background-color="#ffffff" viewport-fit="cover" interactive-widget=(overlay ? "overlays-content" : "resizes-content")
+      button "Toggle" testId="btn" appearance="none" background-color="#e0e0e0" color="#111111" font-family="DejaVu Sans" font-size=16 press=toggle_overlay width=80 height=40
+      box testId="card" width=40 height=40 background-color="#204060" opacity=(v.height > 600 ? 0.25 : 1) transition="opacity 1s linear"
+      text `${ticks}:${taps}:${guard}` color="#111111" font-family="DejaVu Sans" font-size=16
+"##;
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(src),
+        (),
+        (400., 800.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    let boot_journal: Vec<String> = p.host.runner().journal().map(str::to_owned).collect();
+    assert!(
+        boot_journal.len() >= 2
+            && boot_journal[0] == "t=0 boot: 5 nodes, epoch 1"
+            && boot_journal[1] == "t=0 display scale (1 asked again) → epoch 1 (+0 −0 ~0)",
+        "unexpected boot journal prefix: {boot_journal:?}"
+    );
+    let boot_journal_len = boot_journal.len();
+    let find = |p: &Presenter<()>, id: &str| {
+        let k = p.host.kernel();
+        k.node_by_key(k.find_by_test_id(id)[0]).unwrap().id
+    };
+    let mut out = Vec::new();
+    let mut seen_journal = 0usize;
+    let mut record = |label: &str, p: &mut Presenter<()>, err: Option<String>| {
+        let card = find(p, "card");
+        let root = p.host.roots()[0];
+        let rf = p.host.kernel().node(root).unwrap().frame;
+        let cf = p.chrome().frame;
+        let journal: Vec<String> = p
+            .host
+            .runner()
+            .journal()
+            .skip(boot_journal_len)
+            .map(str::to_owned)
+            .collect();
+        let added = journal[seen_journal..].join(" ;; ");
+        seen_journal = journal.len();
+        out.push(format!(
+            "{label}|vp={:?}|sc={}|now={}|rnow={}|op={:.4}|rf=({:.1},{:.1},{:.1},{:.1})|cf=({:.1},{:.1},{:.1},{:.1})|j={}|added=[{added}]|err={:?}",
+            p.viewport(),
+            p.brush.scale,
+            p.host.now(),
+            p.host.runner().now_ms(),
+            p.host.presented(card).opacity,
+            rf.x,
+            rf.y,
+            rf.width,
+            rf.height,
+            cf[0],
+            cf[1],
+            cf[2],
+            cf[3],
+            journal.len(),
+            err,
+        ));
+    };
+    record("boot", &mut p, None);
+    let e = p.set_window(phone());
+    record("set_window_phone", &mut p, e);
+    let mut typing = phone();
+    typing.keyboard = [0., 0., 200., 0.];
+    let e = p.set_window(typing);
+    record("set_window_kbd", &mut p, e);
+    let (_, e) = p.clock(120.);
+    record("clock_120", &mut p, e);
+    let btn = find(&p, "btn");
+    p.tap(btn).unwrap();
+    record("tap_overlay", &mut p, None);
+    let e = p.set_window(typing);
+    record("set_window_kbd_overlay", &mut p, e);
+    let e = p.set_window(Window {
+        size: (0., 600.),
+        ..phone()
+    });
+    record("set_window_zero", &mut p, e);
+    let e = p.resize(400., 500.);
+    record("resize_refused_derive", &mut p, e);
+    let e = p.resize_scaled(480., 720., 2.);
+    record("resize_scaled_ok", &mut p, e);
+    let (_, e) = p.clock(620.);
+    record("clock_620", &mut p, e);
+    let e = p.person_resized(800., (480., 720.), 0.);
+    record("person_resized_bad_scale", &mut p, e);
+    let e = p.person_resized(800., (420., 550.), 1.5);
+    record("person_resized_ok", &mut p, e);
+    let e = p.set_window_display(
+        (640., 700.),
+        1.25,
+        exact_runner::viewport::DisplayMode::Fullscreen,
+        None,
+    );
+    record("set_window_display_ok", &mut p, e);
+    let e = p.person_window_display(
+        1100.,
+        (640., 580.),
+        1.25,
+        exact_runner::viewport::DisplayMode::Browser,
+        None,
+    );
+    record("person_window_display_ok", &mut p, e);
+    let frame = p.frame();
+    record("frame", &mut p, None);
+    let digest = (frame.width(), frame.height(), fnv1a_frame(&frame));
+    let journal: Vec<String> = p
+        .host
+        .runner()
+        .journal()
+        .skip(boot_journal_len)
+        .map(str::to_owned)
+        .collect();
+    (out, journal, digest)
+}
+
+fn differential_generated(marked: bool) -> (u64, u64, (u32, u32, u64)) {
+    let src = r##"shape Viewport
+  width: number
+  height: number
+  keyboardHeight: number
+  devicePixelRatio: option<number>
+component App
+  resource v = exactViewport() as shape Viewport
+  state overlay = false
+  state ticks = 0
+  state taps = 0
+  derive guard = 1 / (v.height - 500)
+  action toggle_overlay
+    overlay = not overlay
+    taps = taps + 1
+  action tick_once
+    ticks = ticks + 1
+  task schedule mount
+    after(100, tick_once)
+  task schedule_late mount
+    after(450, tick_once)
+  view
+    column width="100%" height="100%" background-color="#ffffff" viewport-fit="cover" interactive-widget=(overlay ? "overlays-content" : "resizes-content")
+      button "Toggle" testId="btn" appearance="none" background-color="#e0e0e0" color="#111111" font-family="DejaVu Sans" font-size=16 press=toggle_overlay width=80 height=40
+      box testId="card" width=40 height=40 background-color="#204060" opacity=(v.height > 600 ? 0.25 : 1) transition="opacity 1s linear"
+      box testId="timed" width=40 height=40 background-color="#604020" opacity=(ticks > 0 ? 0.2 : 1) transition="opacity 1s linear"
+      text `${ticks}:${taps}:${guard}` color="#111111" font-family="DejaVu Sans" font-size=16
+"##;
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(src),
+        (),
+        (400., 800.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    if marked {
+        p.host.mark_inputs();
+    }
+    let boot_journal_len = p.host.runner().journal().count();
+    let find = |p: &Presenter<()>, id: &str| {
+        let k = p.host.kernel();
+        k.node_by_key(k.find_by_test_id(id)[0]).unwrap().id
+    };
+    let mut rng: u64 = if marked {
+        0x9e37_79b9_7f4a_7c15
+    } else {
+        0xd1b5_4a32_d192_ed03
+    };
+    let mut next = || {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng
+    };
+    let widths = [320., 400., 480., 640., 0.];
+    let heights = [420., 500., 580., 720., 840.];
+    let scales = [1., 1.25, 1.5, 2., 0.];
+    let modes = [
+        exact_runner::viewport::DisplayMode::Browser,
+        exact_runner::viewport::DisplayMode::Fullscreen,
+    ];
+    let mut t_ms = 0.0_f64;
+    let mut step_hash: u64 = 0xcbf29ce484222325;
+    for step in 0..40 {
+        let op = next() % 7;
+        let w = widths[(next() as usize) % widths.len()];
+        let h = heights[(next() as usize) % heights.len()];
+        let sc = scales[(next() as usize) % scales.len()];
+        let mode = modes[(next() as usize) % modes.len()];
+        let err = match op {
+            0 => p.resize(w, h),
+            1 => p.resize_scaled(w, h, sc),
+            2 => {
+                let kbd = if next() % 2 == 0 { 180. } else { 0. };
+                let mut win = phone();
+                win.size = (w, h);
+                win.keyboard = [0., 0., kbd, 0.];
+                p.set_window(win)
+            }
+            3 => {
+                t_ms += ((next() % 180) + 20) as f64;
+                p.clock(t_ms).1
+            }
+            4 => {
+                let btn = find(&p, "btn");
+                p.tap(btn).err()
+            }
+            5 => {
+                t_ms += ((next() % 250) + 50) as f64;
+                p.person_resized(t_ms, (w, h), sc)
+            }
+            _ => {
+                t_ms += ((next() % 250) + 50) as f64;
+                p.person_window_display(t_ms, (w, h), sc, mode, None)
+            }
+        };
+        t_ms = t_ms.max(p.host.now());
+        let card = find(&p, "card");
+        let timed = find(&p, "timed");
+        let root = p.host.roots()[0];
+        let rf = p.host.kernel().node(root).unwrap().frame;
+        let line = format!(
+            "{step}|vp={:?}|sc={}|now={}|rnow={}|op={:.4}|top={:.4}|rf=({:.1},{:.1},{:.1},{:.1})|err={:?}",
+            p.viewport(),
+            p.brush.scale,
+            p.host.now(),
+            p.host.runner().now_ms(),
+            p.host.presented(card).opacity,
+            p.host.presented(timed).opacity,
+            rf.x,
+            rf.y,
+            rf.width,
+            rf.height,
+            err,
+        );
+        step_hash = fnv1a_bytes(step_hash, line.as_bytes());
+    }
+    let mut journal_hash: u64 = 0xcbf29ce484222325;
+    for entry in p.host.runner().journal().skip(boot_journal_len) {
+        journal_hash = fnv1a_bytes(journal_hash, entry.as_bytes());
+        journal_hash = fnv1a_bytes(journal_hash, b"\n");
+    }
+    let frame = p.frame();
+    let digest = (frame.width(), frame.height(), fnv1a_frame(&frame));
+    (step_hash, journal_hash, digest)
+}
+
+#[test]
+fn differential_no_viewport_translate_matches_main() {
+    // Exact ordered step trace, post-boot journal entries (from a captured boot
+    // baseline so OS trust-store lines cannot skew the check), rendered CPU
+    // frame digest, and 40-step generated unmarked & marked sequences captured
+    // on origin/main with zero exceptions.
+    let expected_steps = [
+        r#"boot|vp=(400.0, 800.0)|sc=1|now=0|rnow=0|op=0.2500|rf=(0.0,0.0,400.0,800.0)|cf=(0.0,0.0,400.0,800.0)|j=0|added=[]|err=None"#,
+        r#"set_window_phone|vp=(400.0, 800.0)|sc=1|now=0|rnow=0|op=0.2500|rf=(0.0,0.0,400.0,800.0)|cf=(0.0,0.0,400.0,800.0)|j=1|added=[t=0 viewport (1 asked again) → epoch 1 (+0 −0 ~0)]|err=None"#,
+        r#"set_window_kbd|vp=(400.0, 600.0)|sc=1|now=0|rnow=0|op=0.2500|rf=(0.0,0.0,400.0,600.0)|cf=(0.0,0.0,400.0,600.0)|j=2|added=[t=0 viewport (1 asked again) → epoch 2 (+0 −0 ~2)]|err=None"#,
+        r#"clock_120|vp=(400.0, 600.0)|sc=1|now=120|rnow=120|op=0.3400|rf=(0.0,0.0,400.0,600.0)|cf=(0.0,0.0,400.0,600.0)|j=4|added=[t=100 timer row=0 kind=0 nominal_ms=100.000 cutoff_ms=100.000 commit_ms=100.000 ;; t=120 advance → 1 timer fired, epoch 3]|err=None"#,
+        r#"tap_overlay|vp=(400.0, 600.0)|sc=1|now=120|rnow=120|op=0.3400|rf=(0.0,0.0,400.0,600.0)|cf=(0.0,0.0,400.0,600.0)|j=5|added=[t=120 press view 2 (toggle_overlay) → epoch 4 (+0 −0 ~2)]|err=None"#,
+        r#"set_window_kbd_overlay|vp=(400.0, 800.0)|sc=1|now=120|rnow=120|op=0.3400|rf=(0.0,0.0,400.0,800.0)|cf=(0.0,0.0,400.0,800.0)|j=6|added=[t=120 viewport (1 asked again) → epoch 5 (+0 −0 ~2)]|err=None"#,
+        r#"set_window_zero|vp=(400.0, 800.0)|sc=1|now=120|rnow=120|op=0.3400|rf=(0.0,0.0,400.0,800.0)|cf=(0.0,0.0,400.0,800.0)|j=6|added=[]|err=Some("window refused: Window { size: (0.0, 600.0), bars: [24.0, 0.0, 16.0, 0.0], cutout: [30.0, 0.0, 0.0, 0.0], keyboard: [0.0, 0.0, 0.0, 0.0], gestures: [30.0, 12.0, 16.0, 12.0] }")"#,
+        r#"resize_refused_derive|vp=(400.0, 800.0)|sc=1|now=120|rnow=120|op=0.3400|rf=(0.0,0.0,400.0,800.0)|cf=(0.0,0.0,400.0,800.0)|j=7|added=[t=120 viewport (1 asked again) refused: NonFiniteValue { name: "guard" }]|err=Some("viewport: NonFiniteValue { name: \"guard\" }")"#,
+        r#"resize_scaled_ok|vp=(480.0, 720.0)|sc=2|now=120|rnow=120|op=0.3400|rf=(0.0,0.0,480.0,720.0)|cf=(0.0,0.0,400.0,800.0)|j=9|added=[t=120 display scale (1 asked again) → epoch 5 (+0 −0 ~0) ;; t=120 viewport (1 asked again) → epoch 6 (+0 −0 ~1)]|err=None"#,
+        r#"clock_620|vp=(480.0, 720.0)|sc=2|now=620|rnow=620|op=0.2500|rf=(0.0,0.0,480.0,720.0)|cf=(0.0,0.0,400.0,800.0)|j=9|added=[]|err=None"#,
+        r#"person_resized_bad_scale|vp=(480.0, 720.0)|sc=2|now=620|rnow=620|op=0.2500|rf=(0.0,0.0,480.0,720.0)|cf=(0.0,0.0,400.0,800.0)|j=9|added=[]|err=Some("display scale must be finite and positive")"#,
+        r#"person_resized_ok|vp=(420.0, 550.0)|sc=1.5|now=620|rnow=620|op=0.2500|rf=(0.0,0.0,420.0,550.0)|cf=(0.0,0.0,400.0,800.0)|j=11|added=[t=620 display scale (1 asked again) → epoch 6 (+0 −0 ~0) ;; t=620 viewport (1 asked again) → epoch 7 (+0 −0 ~2)]|err=None"#,
+        r#"set_window_display_ok|vp=(640.0, 700.0)|sc=1.25|now=620|rnow=620|op=0.2500|rf=(0.0,0.0,640.0,700.0)|cf=(0.0,0.0,400.0,800.0)|j=12|added=[t=620 viewport (1 asked again) → epoch 8 (+0 −0 ~2)]|err=None"#,
+        r#"person_window_display_ok|vp=(640.0, 580.0)|sc=1.25|now=620|rnow=620|op=0.2500|rf=(0.0,0.0,640.0,580.0)|cf=(0.0,0.0,400.0,800.0)|j=13|added=[t=620 viewport (1 asked again) → epoch 9 (+0 −0 ~2)]|err=None"#,
+        r#"frame|vp=(640.0, 580.0)|sc=1.25|now=620|rnow=620|op=0.2500|rf=(0.0,0.0,640.0,580.0)|cf=(0.0,0.0,400.0,800.0)|j=13|added=[]|err=None"#,
+    ];
+    let expected_journal = [
+        "t=0 viewport (1 asked again) → epoch 1 (+0 −0 ~0)",
+        "t=0 viewport (1 asked again) → epoch 2 (+0 −0 ~2)",
+        "t=100 timer row=0 kind=0 nominal_ms=100.000 cutoff_ms=100.000 commit_ms=100.000",
+        "t=120 advance → 1 timer fired, epoch 3",
+        "t=120 press view 2 (toggle_overlay) → epoch 4 (+0 −0 ~2)",
+        "t=120 viewport (1 asked again) → epoch 5 (+0 −0 ~2)",
+        "t=120 viewport (1 asked again) refused: NonFiniteValue { name: \"guard\" }",
+        "t=120 display scale (1 asked again) → epoch 5 (+0 −0 ~0)",
+        "t=120 viewport (1 asked again) → epoch 6 (+0 −0 ~1)",
+        "t=620 display scale (1 asked again) → epoch 6 (+0 −0 ~0)",
+        "t=620 viewport (1 asked again) → epoch 7 (+0 −0 ~2)",
+        "t=620 viewport (1 asked again) → epoch 8 (+0 −0 ~2)",
+        "t=620 viewport (1 asked again) → epoch 9 (+0 −0 ~2)",
+    ];
+    let (actual_steps, actual_journal, actual_digest) = differential_trace();
+    assert_eq!(actual_steps, expected_steps);
+    assert_eq!(actual_journal, expected_journal);
+    assert_eq!(actual_digest, (800, 725, 9390716140746203398));
+    assert_eq!(
+        differential_generated(false),
+        (
+            12490064260672546293,
+            667272042567056844,
+            (600, 630, 15104291650546358757)
+        )
+    );
+    assert_eq!(
+        differential_generated(true),
+        (
+            7307105710235132440,
+            3559737152429328615,
+            (600, 725, 13122795842023282022)
+        )
+    );
+}

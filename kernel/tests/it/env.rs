@@ -1084,4 +1084,214 @@ mod viewport_translate {
         assert_eq!(k.take_restated(), vec![(k2, tr_only), (k5, tr_only)]);
         assert!(k.restated_is_empty());
     }
+
+    #[test]
+    fn set_viewport_basis_touches_only_retained_translates_and_preserves_region() {
+        use exact_kernel::{
+            ContentRegion, Overflow, PositionType, PropId, PropValue, RegionInputs, TextMetrics,
+        };
+        use std::rc::Rc;
+
+        let mut k = Kernel::with_monospace();
+        let sized = |w: f32, h: f32| {
+            let mut s = StyleProps::default();
+            s.width = Dimension::Points(w);
+            s.height = Dimension::Points(h);
+            s.mask.set(StyleId::Width);
+            s.mask.set(StyleId::Height);
+            s
+        };
+        let mut owner_style = sized(300.0, 200.0);
+        owner_style.position_type = PositionType::Relative;
+        owner_style.overflow_x = Overflow::Hidden;
+        owner_style.overflow_y = Overflow::Hidden;
+        owner_style.mask.set(StyleId::PositionType);
+        owner_style.mask.set(StyleId::OverflowX);
+        owner_style.mask.set(StyleId::OverflowY);
+        let mut pending_style = StyleProps::default();
+        pending_style.position_type = PositionType::Absolute;
+        pending_style.mask.set(StyleId::PositionType);
+        let mut text_style = StyleProps::default();
+        text_style
+            .set_dynamic(StyleId::FontSize, &StyleValue::Text("10vh".into()))
+            .unwrap();
+        let mut em_panel = StyleProps::default();
+        em_panel
+            .set_dynamic(StyleId::FontSize, &StyleValue::Text("10vh".into()))
+            .unwrap();
+        em_panel
+            .set_dynamic(StyleId::Height, &StyleValue::Text("1em".into()))
+            .unwrap();
+        em_panel
+            .set_viewport_translate(StyleId::Translate, vh(50.0))
+            .unwrap();
+        let ops = vec![
+            Op::CreateView {
+                id: 1,
+                node_type: NodeType::View,
+            },
+            Op::CreateView {
+                id: 2,
+                node_type: NodeType::View,
+            },
+            Op::CreateView {
+                id: 3,
+                node_type: NodeType::View,
+            },
+            Op::CreateView {
+                id: 4,
+                node_type: NodeType::Text,
+            },
+            Op::CreateView {
+                id: 5,
+                node_type: NodeType::Text,
+            },
+            Op::CreateView {
+                id: 6,
+                node_type: NodeType::View,
+            },
+            style_op(1, sized(400.0, 200.0)),
+            style_op(2, owner_style),
+            style_op(3, sized(300.0, 200.0)),
+            style_op(4, text_style),
+            style_op(5, pending_style),
+            style_op(6, em_panel),
+            Op::SetProp {
+                id: 4,
+                prop: PropId::Text,
+                value: PropValue::Str("hello region".into()),
+            },
+            Op::SetProp {
+                id: 5,
+                prop: PropId::Text,
+                value: PropValue::Str("pending".into()),
+            },
+            Op::SetChildren {
+                id: 3,
+                children: vec![4],
+            },
+            Op::SetChildren {
+                id: 2,
+                children: vec![3, 5],
+            },
+            Op::SetChildren {
+                id: 1,
+                children: vec![2, 6],
+            },
+            Op::AttachRoot { id: 1 },
+        ];
+        k.apply(1, 1, &ops).unwrap();
+        let binding = ContentRegion {
+            owner: k.node(2).unwrap().key,
+            content: k.node(3).unwrap().key,
+            pending: k.node(5).unwrap().key,
+        };
+        k.set_content_region(Some(binding)).unwrap();
+        let inputs = RegionInputs {
+            catalog: 1,
+            consumer_revision: 0,
+        };
+        k.compute_region_layout(1, Offer::definite(400.0, 200.0), inputs)
+            .unwrap();
+        let _ = k.take_restated();
+        assert_eq!(k.node(4).unwrap().style.font_size, 20.0);
+        assert_eq!(k.node(6).unwrap().style.font_size, 20.0);
+        assert_eq!(k.node(6).unwrap().style.height, Dimension::Points(20.0));
+        assert_eq!(k.node(6).unwrap().style.translate, v2(0.0, 100.0));
+        let first = k.region_text_request().cloned().expect("pending request");
+        let rev_before = first.stamp().metric_revision();
+
+        // Speculative basis change touches only retained translate rows;
+        // font-size, em height, paragraph metric revision and pending region
+        // request all wait for layout.
+        assert!(!k.set_viewport_basis(400.0, 600.0).unwrap());
+        assert_eq!(k.node(6).unwrap().style.translate, v2(0.0, 300.0));
+        assert_eq!(k.node(4).unwrap().style.font_size, 20.0);
+        assert_eq!(k.node(6).unwrap().style.font_size, 20.0);
+        assert_eq!(k.node(6).unwrap().style.height, Dimension::Points(20.0));
+        assert!(!k.set_viewport_basis(400.0, 200.0).unwrap());
+        let _ = k.take_restated();
+        assert_eq!(k.node(6).unwrap().style.translate, v2(0.0, 100.0));
+        assert!(k.region_text_request() == Some(&first));
+        assert_eq!(
+            k.node(4)
+                .unwrap()
+                .paragraph_stamp()
+                .unwrap()
+                .metric_revision(),
+            rev_before,
+            "refused resize rollback must not bump paragraph metric_revision"
+        );
+        // The original in-flight answer resolves and publishes in one pass.
+        let metrics = TextMetrics {
+            width: 80.0,
+            height: 20.0,
+            first_baseline: Some(16.0),
+            pending: false,
+        };
+        assert!(k.resolve_region_text(&first, metrics, Rc::new(())).unwrap());
+        let pub_receipt = k
+            .compute_region_layout(1, Offer::definite(400.0, 200.0), inputs)
+            .unwrap();
+        assert!(pub_receipt.current);
+        assert!(k.region_text_request().is_none());
+
+        // Committed basis change updates translate immediately, then layout
+        // resolves font-size/em-height and invalidates the region.
+        assert!(!k.set_viewport_basis(400.0, 600.0).unwrap());
+        assert_eq!(k.node(6).unwrap().style.translate, v2(0.0, 300.0));
+        assert_eq!(k.node(6).unwrap().style.height, Dimension::Points(20.0));
+        k.compute_region_layout(1, Offer::definite(400.0, 600.0), inputs)
+            .unwrap();
+        assert_eq!(k.node(4).unwrap().style.font_size, 60.0);
+        assert_eq!(k.node(6).unwrap().style.font_size, 60.0);
+        assert_eq!(k.node(6).unwrap().style.height, Dimension::Points(60.0));
+        assert_eq!(k.node(6).unwrap().style.translate, v2(0.0, 300.0));
+        let second = k.region_text_request().cloned().expect("reissued request");
+        assert!(second != first);
+        assert!(k
+            .resolve_region_text(&second, metrics, Rc::new(()))
+            .unwrap());
+    }
+
+    #[test]
+    fn layout_offer_reconciles_stale_early_translate_basis_and_screen_clear() {
+        let mut k = Kernel::with_monospace();
+        let keys = mount(
+            &mut k,
+            vec![(2, vp_style(StyleId::Translate, vh(50.0), false))],
+        );
+        let k2 = keys[0];
+        k.compute_layout(1, Offer::definite(400.0, 200.0)).unwrap();
+        let _ = k.take_restated();
+        assert_eq!(k.node(2).unwrap().style.translate, v2(0.0, 100.0));
+
+        // Early basis moves translate to 300, then layout at the old offer (400x200)
+        // clears the early basis and restates translate back to 100.
+        k.set_viewport_basis(400.0, 600.0).unwrap();
+        let _ = k.take_restated();
+        assert_eq!(k.node(2).unwrap().style.translate, v2(0.0, 300.0));
+        k.compute_layout(1, Offer::definite(400.0, 200.0)).unwrap();
+        assert_eq!(k.node(2).unwrap().style.translate, v2(0.0, 100.0));
+        assert_eq!(
+            k.take_restated(),
+            vec![(k2, StyleMask::of(StyleId::Translate))]
+        );
+
+        // Clearing env.screen while an early translate basis is set resolves
+        // against that early basis rather than the older layout env.
+        let mut env = Env::default();
+        env.screen = Some((1000.0, 800.0));
+        k.set_env(env).unwrap();
+        let _ = k.take_restated();
+        assert_eq!(k.node(2).unwrap().style.translate, v2(0.0, 400.0));
+        k.set_viewport_basis(400.0, 600.0).unwrap();
+        assert!(k.restated_is_empty());
+        k.set_env(Env::default()).unwrap();
+        assert_eq!(k.node(2).unwrap().style.translate, v2(0.0, 300.0));
+        assert_eq!(
+            k.take_restated(),
+            vec![(k2, StyleMask::of(StyleId::Translate))]
+        );
+    }
 }

@@ -280,3 +280,113 @@ fn a_hold_created_while_painting_ahead_waits_for_the_serial_picture() {
     assert!(p.panel_complete(&e));
     assert!(p.panel_complete(&f), "settled lists admit an ahead frame");
 }
+
+#[test]
+fn viewport_translate_before_first_picture_seeds_and_driver_takeover_transitions() {
+    use exact_kernel::style::relative::TranslateLength::{Points, Viewport};
+    use exact_kernel::{Op, StyleId, StyleProps, StyleValue, ViewportUnit};
+    use std::cell::Cell;
+
+    let src = r#"shape Viewport
+  width: number
+  height: number
+component App
+  resource v = exactViewport() as shape Viewport
+  view
+    box width="100%" height="100%"
+      box testId="mover" width=20 height=20
+      box testId="peer" width=20 height=20 opacity=(v.height >= 900 ? 0 : 1) transition="opacity 1s linear"
+"#;
+    let apply = |p: &mut Presenter<()>, id, patch: StyleProps| {
+        let (root, epoch) = (p.host.roots()[0], p.host.kernel().epoch() + 1);
+        let op = Op::SetStyle {
+            id,
+            patch: Box::new(patch),
+        };
+        let receipt = p
+            .host
+            .runner_mut()
+            .kernel_mut()
+            .apply(root, epoch, &[op])
+            .unwrap();
+        let timed = [exact_runner::Timed {
+            at_ms: p.host.now(),
+            receipt,
+        }];
+        assert_eq!(p.host.commit(&timed, None), None);
+    };
+    let boot_display = |clock: Rc<Cell<f64>>| {
+        let prev = exact_runner::page::set_awaits_present(true);
+        let (mut p, err) = Presenter::boot_with(
+            &crate::test_plan(src),
+            (),
+            (400., 200.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        exact_runner::page::set_awaits_present(prev);
+        assert!(err.is_none(), "{err:?}");
+        p.presents_pictures(true);
+        let c = clock.clone();
+        p.set_live_clock(Some(Rc::new(move || c.get())));
+        let id = named(&p, "mover");
+        let mut vh50 = StyleProps::default();
+        vh50.set_viewport_translate(
+            StyleId::Translate,
+            [Points(0.), Viewport(ViewportUnit::Vh, 50.)],
+        )
+        .unwrap();
+        apply(&mut p, id, vh50);
+        let mut tr = StyleProps::default();
+        tr.set_dynamic(
+            StyleId::Transition,
+            &StyleValue::Text("translate 1s linear".into()),
+        )
+        .unwrap();
+        apply(&mut p, id, tr);
+        (p, id)
+    };
+
+    // Resize before the first picture acknowledgement seeds without motion.
+    let clock = Rc::new(Cell::new(0.));
+    let (mut p, id) = boot_display(clock.clone());
+    assert_eq!(p.host.presented(id).translate, (0., 100.));
+    assert_eq!(p.resize(400., 600.), None);
+    assert!(p.host.kernel().restated_is_empty());
+    assert_eq!(p.host.presented(id).translate, (0., 300.));
+    assert!(
+        !p.host.motion(),
+        "pre-first-picture resize must not animate"
+    );
+
+    // Acknowledge the first picture; a subsequent resize starts a held transition
+    // in lockstep with the sibling opacity transition until picture_presented.
+    let peer = named(&p, "peer");
+    let _ = p.frame();
+    let carried = p.picture_carried();
+    assert_eq!(p.picture_presented(carried, 16.), None);
+    clock.set(1000.);
+    p.tick(1000.);
+    assert_eq!(p.resize(400., 1000.), None);
+    assert_eq!(p.host.presented(id).translate, (0., 300.));
+    assert_eq!(p.host.presented(peer).opacity, 1.);
+    let _ = p.frame();
+    let carried = p.picture_carried();
+    clock.set(1200.);
+    assert_eq!(p.picture_presented(carried, 1200.), None);
+    clock.set(1700.);
+    p.tick(1700.);
+    assert!((p.host.presented(id).translate.1 - 400.).abs() < 1e-2);
+    assert!((p.host.presented(peer).opacity - 0.5).abs() < 1e-2);
+
+    // Driver takeover (`set_live_clock(None)`) before the first display
+    // acknowledgement marks the page presented, so a driven resize transitions.
+    let (mut p2, id2) = boot_display(Rc::new(Cell::new(0.)));
+    p2.set_live_clock(None);
+    assert_eq!(p2.resize(400., 800.), None);
+    assert_eq!(p2.host.presented(id2).translate, (0., 100.));
+    let _ = p2.clock(500.);
+    assert!((p2.host.presented(id2).translate.1 - 250.).abs() < 1e-2);
+}

@@ -183,6 +183,12 @@ pub struct Host<D: DataSource> {
     painted_press_generation: u64,
     /// Bumped when `Host::present` changes any presented value (`paint_motion.rs`).
     pub(crate) presented_generation: u64,
+    /// False until boot's initial presentation finishes, so boot restates seed without motion.
+    pub(super) booted: bool,
+    /// True once a display host acknowledges a picture or takes over presentation.
+    pub(super) picture_acknowledged: bool,
+    /// True when a viewport restate advanced the engine or restated a `Translate` row.
+    pub(super) restated_motion: bool,
     /// The 2D canvases' bitmaps (LLP 1056 D7).
     canvas2d: crate::canvas2d::Canvases,
     /// Views commits renewed (LLP 1078) the presenter has yet to reset.
@@ -422,6 +428,9 @@ impl<D: DataSource> Host<D> {
             press_generation: 0,
             painted_press_generation: 0,
             presented_generation: 0,
+            booted: false,
+            picture_acknowledged: false,
+            restated_motion: false,
             canvas2d: Default::default(),
             renewed: Vec::new(),
             media_mounts: Default::default(),
@@ -493,6 +502,7 @@ impl<D: DataSource> Host<D> {
             error = error.or(host.set_intrinsics(reports));
         }
         host.present();
+        host.booted = true;
         if commit_presence {
             host.install_presence();
         }
@@ -1126,9 +1136,11 @@ impl<D: DataSource> Host<D> {
         }
     }
 
-    /// The viewport changed: lay out again.
+    /// The viewport changed: update the kernel translate basis before committing and lay out once.
     pub fn resize(&mut self, width: f32, height: f32) -> Option<String> {
-        let receipt = self.runner.set_viewport(width as f64, height as f64);
+        let receipt = self.commit_viewport_basis(Some((width, height)), |r| {
+            r.set_viewport(f64::from(width), f64::from(height))
+        });
         self.fit_viewport(width, height, receipt)
     }
 
@@ -1368,6 +1380,10 @@ impl<D: DataSource> Host<D> {
                 .engine
                 .advance((t.at_ms.min(self.now_ms) / 1000.0).max(self.engine.now()));
             debug_assert!(seek.is_ok(), "the clock never runs backwards here");
+            let first_frame = self.before_first_present();
+            self.runner
+                .kernel_mut()
+                .coalesce_restated(&t.receipt, &mut self.engine, first_frame);
             let mut sync = self.runner.kernel().motion_sync(&t.receipt);
             self.looks_shown
                 .motion

@@ -50,7 +50,7 @@ impl Kernel {
         }
         // The offer's viewport, as the layout that follows will have it: a
         // popover's block is that viewport (`imply_blocks`).
-        self.replace_env(self.arena.env().with_viewport(offer))?;
+        self.apply_layout_viewport(offer)?;
         self.imply_blocks();
         if !self.arena.readers.observers.is_empty() || !self.arena.ignoring.is_empty() {
             return self.measure_heights_solved(root, offer, owners);

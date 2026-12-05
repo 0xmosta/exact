@@ -188,6 +188,9 @@ pub struct NodeArena {
     /// The page's environment (LLP 1001 §2): what `env()` lengths resolve
     /// to. The host's, not the tree's — a reset keeps it.
     env: Env,
+    /// Early layout viewport basis for retained `Translate` and `PressTranslate`
+    /// rows (`Kernel::set_viewport_basis`), cleared when layout updates `env`.
+    pub(crate) translate_viewport: Option<(f32, f32)>,
     control_styles: Option<Box<[StyleProps; 10]>>,
     /// What a navigation bar gives the readouts it hosts (LLP 1141.004 D3).
     pub(crate) bar_text: bar_text::BarText,
@@ -290,6 +293,7 @@ impl Clone for NodeArena {
             retired_views: self.retired_views.clone(),
             live_count: self.live_count,
             env: self.env.clone(),
+            translate_viewport: self.translate_viewport,
             control_styles: self.control_styles.clone(),
             bar_text: self.bar_text.clone(),
             field_content: self.field_content.clone(),

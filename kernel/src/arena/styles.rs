@@ -64,6 +64,48 @@ impl NodeArena {
         self.set_shared_style(slot, style);
     }
 
+    /// Current layout viewport basis for retained `Translate` and `PressTranslate` rows.
+    pub(crate) fn translate_viewport_basis(&self) -> (f32, f32) {
+        self.translate_viewport
+            .unwrap_or((self.env.viewport_width, self.env.viewport_height))
+    }
+
+    /// Store or clear the early viewport basis for retained translate rows.
+    pub(crate) fn set_translate_viewport(&mut self, basis: Option<(f32, f32)>) {
+        self.translate_viewport =
+            basis.filter(|&(w, h)| self.env.viewport_width != w || self.env.viewport_height != h);
+    }
+
+    /// Environment used to resolve retained `Translate` and `PressTranslate` rows.
+    pub(crate) fn translate_env(&self) -> std::borrow::Cow<'_, crate::Env> {
+        Self::env_with_translate_basis(&self.env, self.translate_viewport)
+    }
+
+    pub(crate) fn env_with_translate_basis<'a>(
+        env: &'a crate::Env,
+        basis: Option<(f32, f32)>,
+    ) -> std::borrow::Cow<'a, crate::Env> {
+        match basis {
+            Some((w, h)) if env.viewport_width != w || env.viewport_height != h => {
+                std::borrow::Cow::Owned(crate::Env {
+                    viewport_width: w,
+                    viewport_height: h,
+                    ..env.clone()
+                })
+            }
+            _ => std::borrow::Cow::Borrowed(env),
+        }
+    }
+
+    /// Update only resolved `Translate` / `PressTranslate` pixel values on a slot
+    /// that already carries their mask bits and `LengthSpec::Translate` entries.
+    pub(crate) fn set_resolved_translate(&mut self, slot: u32, style: StyleProps) {
+        debug_assert!(self.style(slot).mask == style.mask);
+        debug_assert!(!style.relative.is_empty());
+        self.shared.unshared.remove(slot);
+        self.styles[slot as usize] = self.shared.intern(style);
+    }
+
     /// Patch a slot without copying a style another node already holds.
     pub(crate) fn patch_style(&mut self, slot: u32, patch: &StyleProps) {
         if patch.mask.is_empty() && patch.written.is_empty() {

@@ -269,8 +269,54 @@ impl<D: DataSource> Host<D> {
         self.present()
     }
 
+    pub(super) fn seek_for_restate(&mut self) {
+        let at = (self.now_ms / 1000.0).max(self.engine.now());
+        if at > self.engine.now() {
+            let seek = self.engine.advance(at);
+            debug_assert!(seek.is_ok(), "the clock never runs backwards here");
+            self.restated_motion = true;
+        }
+    }
+
+    /// Drain viewport-relative `Translate` and `PressTranslate` rows restated outside a commit.
+    pub(super) fn restate_translation(&mut self) {
+        let restated = self.runner.kernel_mut().take_restated();
+        if restated.is_empty() {
+            return;
+        }
+        let sync = self.runner.kernel().motion_sync_restated(&restated);
+        if !sync.changes.is_empty() {
+            self.seek_for_restate();
+            let first_frame = self.before_first_present();
+            let applied = sync.apply_restated(&mut self.engine, first_frame);
+            debug_assert!(applied.is_ok(), "kernel rows are always valid engine input");
+            if self.lowering {
+                for change in &sync.changes {
+                    if self.lowered.contains_key(&change.node) {
+                        self.lowered_epoch += 1;
+                        self.lowered_changed.insert(change.node, self.lowered_epoch);
+                    }
+                }
+            }
+            self.restated_motion = true;
+        }
+        let mut press_restated = false;
+        for (key, rows) in restated {
+            self.row_dirty.node(key);
+            press_restated |= rows.has(StyleId::PressTranslate);
+        }
+        if press_restated {
+            self.presented_generation = self.presented_generation.wrapping_add(1);
+        }
+    }
+
     /// Every presentation value the engine changed, kept by node.
     pub(super) fn present(&mut self) -> bool {
+        debug_assert!(
+            self.runner.kernel().restated_is_empty(),
+            "viewport translate restates must be drained before present"
+        );
+        self.restated_motion = false;
         // Holds and commits both reconcile reader tracks before publishing.
         let epoch = self.lowered_epoch;
         self.play_transitions();

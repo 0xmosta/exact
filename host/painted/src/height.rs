@@ -137,6 +137,15 @@ impl<D: DataSource> Host<D> {
     // Mandatory layout entries always reconcile eligibility and use fresh epochs.
     // Failed layout invalidates this cache; unchanged samples must retry recovery.
     pub(crate) fn layout(&mut self) -> Result<bool, String> {
+        if !self.runner.kernel().restated_is_empty() {
+            self.seek_for_restate();
+        }
+        let laid_out = self.layout_rows();
+        self.restate_translation();
+        laid_out
+    }
+
+    fn layout_rows(&mut self) -> Result<bool, String> {
         let changed = self.layout_anchored()?;
         let env = self.runner.kernel().arena().env();
         let safe = self

@@ -98,6 +98,9 @@ impl<D: DataSource> Host<D> {
         self.presence.unauthored = true;
         let laid = self.layout();
         self.observe_layout();
+        if self.restated_motion {
+            self.present();
+        }
         laid
     }
 

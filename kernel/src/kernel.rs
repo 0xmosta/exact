@@ -654,7 +654,7 @@ impl Kernel {
         if !self.arena.is_root(slot) {
             return Err(LayoutError::NotARoot(root).into());
         }
-        self.replace_env(self.arena.env().with_viewport(offer))?;
+        self.apply_layout_viewport(offer)?;
         self.imply_blocks();
         let withheld = self.withhold_observations();
         let mut result = self.region_pass(slot, offer, inputs)?;
@@ -772,7 +772,7 @@ impl Kernel {
                     return Err(LayoutError::DuplicatePresentedHeight(sample.node).into());
                 }
             }
-            self.replace_env(self.arena.env().with_viewport(offer))?;
+            self.apply_layout_viewport(offer)?;
             self.imply_blocks();
             engine(&mut self.layout).present_heights(&self.arena, presented);
             // The root, then each subtree a host gave a block (LLP 1115.002 D8.2) or aspect-fit guide (LLP 1123 D16)

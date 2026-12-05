@@ -927,3 +927,188 @@ fn person_window_display_renews_only_on_an_installed_change() {
         .is_none());
     assert_eq!(hero(&p), spent + 8.);
 }
+
+#[test]
+fn viewport_translate_starts_with_sibling_resize_transition_and_survives_layout_error() {
+    use crate::content_region::{test_service, ContentRegionRegistration};
+    use crate::presenter::PainterChoice;
+    use exact_kernel::style::relative::TranslateLength::{Points, Viewport};
+    use exact_kernel::{Op, StyleId, StyleProps, StyleValue, ViewportUnit};
+    use std::path::PathBuf;
+
+    // 1. Retained 50vh translate starts at the same moment as a sibling transition
+    //    started by the same resize, on both a driven resize and a marked idle
+    //    person_resized, while an unrelated due timer fade keeps main's order.
+    let src = r#"shape Viewport
+  width: number
+  height: number
+component App
+  resource v = exactViewport() as shape Viewport
+  state timer_faded = false
+  action fade_timer
+    timer_faded = true
+  task arm mount
+    after(100, fade_timer)
+  view
+    column width="100%" height="100%"
+      box testId="mover" width=20 height=20
+      box testId="peer" width=20 height=20 opacity=(v.height >= 500 ? 0 : 1) transition="opacity 1s linear"
+      box testId="timed" width=20 height=20 opacity=(timer_faded ? 0 : 1) transition="opacity 1s linear"
+"#;
+    let attach_vh50 = |p: &mut Presenter<()>| {
+        let mover = view(p, "mover");
+        let apply = |p: &mut Presenter<()>, patch: StyleProps| {
+            let (root, epoch) = (p.host.roots()[0], p.host.kernel().epoch() + 1);
+            let receipt = p
+                .host
+                .runner_mut()
+                .kernel_mut()
+                .apply(
+                    root,
+                    epoch,
+                    &[Op::SetStyle {
+                        id: mover,
+                        patch: Box::new(patch),
+                    }],
+                )
+                .unwrap();
+            assert_eq!(
+                p.host.commit(
+                    &[exact_runner::Timed {
+                        at_ms: p.host.now(),
+                        receipt,
+                    }],
+                    None
+                ),
+                None
+            );
+        };
+        let mut vh50 = StyleProps::default();
+        vh50.set_viewport_translate(
+            StyleId::Translate,
+            [Points(0.), Viewport(ViewportUnit::Vh, 50.)],
+        )
+        .unwrap();
+        apply(p, vh50);
+        let mut tr = StyleProps::default();
+        tr.set_dynamic(
+            StyleId::Transition,
+            &StyleValue::Text("translate 1s linear".into()),
+        )
+        .unwrap();
+        apply(p, tr);
+        mover
+    };
+
+    // Driven resize at current clock: both start together and end at restated targets.
+    let boot_200 = || {
+        let (mut p, err) = Presenter::boot_with(
+            &crate::test_plan(src),
+            (),
+            (400., 200.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(err.is_none(), "{err:?}");
+        p.host.mark_inputs();
+        p
+    };
+    let mut driven = boot_200();
+    let mover = attach_vh50(&mut driven);
+    let peer = view(&driven, "peer");
+    let _ = driven.clock(1000.);
+    assert_eq!(driven.host.presented(mover).translate, (0., 100.));
+    assert_eq!(driven.host.presented(peer).opacity, 1.);
+    assert_eq!(driven.resize(400., 600.), None);
+    for t in [1000., 1250., 1500., 1750., 2000.] {
+        let _ = driven.clock(t);
+        let tr_progress = (driven.host.presented(mover).translate.1 - 100.) / 200.;
+        let op_progress = 1. - driven.host.presented(peer).opacity;
+        assert!(
+            (tr_progress - op_progress).abs() < 1e-3,
+            "at {t} ms translate progress {tr_progress} differed from peer opacity progress {op_progress}"
+        );
+    }
+    assert_eq!(driven.host.presented(mover).translate, (0., 300.));
+    assert_eq!(driven.host.presented(peer).opacity, 0.);
+
+    // Marked idle person_resized at 600 ms: translate starts at the exact same moment as
+    // the sibling resize transition, and the 100 ms timer fade is already at 0.5 (main's order).
+    let mut marked = boot_200();
+    let mover = attach_vh50(&mut marked);
+    let peer = view(&marked, "peer");
+    let timed = view(&marked, "timed");
+    assert_eq!(marked.host.presented(mover).translate, (0., 100.));
+    assert_eq!(marked.host.presented(peer).opacity, 1.);
+    assert_eq!(marked.person_resized(600., (400., 600.), 1.), None);
+    assert!(
+        (marked.host.presented(timed).opacity - 0.5).abs() < 1e-2,
+        "unrelated 100 ms fade at 600 ms report must stay at 0.5, got {}",
+        marked.host.presented(timed).opacity
+    );
+    for t in [600., 800., 1000., 1600.] {
+        if t > 600. {
+            let _ = marked.clock(t);
+        }
+        let tr_progress = (marked.host.presented(mover).translate.1 - 100.) / 200.;
+        let op_progress = 1. - marked.host.presented(peer).opacity;
+        assert!(
+            (tr_progress - op_progress).abs() < 1e-3,
+            "at {t} ms marked translate progress {tr_progress} differed from peer opacity progress {op_progress}"
+        );
+    }
+    assert_eq!(marked.host.presented(mover).translate, (0., 300.));
+    assert_eq!(marked.host.presented(peer).opacity, 0.);
+
+    // 2. A layout error after an accepted resize (removing a content-region owner)
+    //    never panics, never rewinds the clock, and leaves restated_is_empty().
+    let _service = test_service();
+    let region_src = r#"shape Viewport
+  width: number
+  height: number
+component App
+  resource v = exactViewport() as shape Viewport
+  view
+    column width="100%" height="100%"
+      box testId="mover" width=20 height=20
+      if v.height < 600
+        view id="owner" width=400 height=200 overflow-x="hidden" overflow-y="hidden"
+          scroll id="content" width=400 height=200
+            view height=300
+              text "Body" font-size=20
+          text "Pending" id="pending" position="absolute"
+"#;
+    let (mut rp, err) = Presenter::boot_region_with_fixture_fonts(
+        &crate::test_plan(region_src),
+        (),
+        (400., 500.),
+        1.,
+        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/caltrain")),
+        PainterChoice::Cpu,
+        ContentRegionRegistration {
+            activate: None,
+            owner: "owner",
+            content: "content",
+            pending: "pending",
+        },
+    )
+    .unwrap();
+    assert!(err.is_none(), "{err:?}");
+    rp.host.mark_inputs();
+    let rmover = attach_vh50(&mut rp);
+    let err = rp.person_resized(600., (400., 600.), 1.);
+    assert!(
+        err.is_some(),
+        "removing content-region owner must return layout error"
+    );
+    assert!(rp.host.kernel().restated_is_empty());
+    assert!(rp.host.now() >= rp.host.engine().now() * 1000. - 1e-6);
+    assert_eq!(
+        rp.host.kernel().node(rmover).unwrap().style.translate.y,
+        300.
+    );
+    assert_eq!(rp.host.presented(rmover).translate.1, 250.);
+    assert!(rp.host.motion());
+}

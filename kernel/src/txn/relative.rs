@@ -54,6 +54,20 @@ impl Slots {
         }
     }
 
+    pub(crate) fn record_restated(&mut self, key: NodeKey, rows: StyleMask, live_count: usize) {
+        let allowed =
+            StyleMask::of(StyleId::Translate).union(StyleMask::of(StyleId::PressTranslate));
+        debug_assert!(!rows.is_empty() && rows.minus(allowed).is_empty());
+        self.restated
+            .entry(key)
+            .and_modify(|m| *m = m.union(rows))
+            .or_insert(rows);
+        debug_assert!(
+            self.restated.len() <= live_count,
+            "restated map must stay bounded by live nodes"
+        );
+    }
+
     fn invalidate_all(&mut self) {
         for slot in self.all.iter() {
             if self.pending.insert(slot) {
@@ -333,13 +347,15 @@ fn queued(
         if next.mask.has(StyleId::FontSize) {
             font = next.font_size;
         }
+        let mut tr_env = None;
         for (id, spec) in relative {
             if id == StyleId::FontSize {
                 continue;
             }
             let row_changed = match spec {
                 LengthSpec::Translate(_) => {
-                    let v = spec.vec2(&env).expect("Translate resolves to Vec2");
+                    let tenv = tr_env.get_or_insert_with(|| arena.translate_env());
+                    let v = spec.vec2(tenv).expect("Translate resolves to Vec2");
                     next.set_resolved_vec2(id, v)
                 }
                 _ => {
@@ -364,17 +380,8 @@ fn queued(
                 StyleMask::of(StyleId::Translate).union(StyleMask::of(StyleId::PressTranslate)),
             );
             if !translate_rows.is_empty() {
-                let key = arena.key(slot);
-                arena
-                    .relative
-                    .restated
-                    .entry(key)
-                    .and_modify(|m| *m = m.union(translate_rows))
-                    .or_insert(translate_rows);
-                debug_assert!(
-                    arena.relative.restated.len() <= arena.live_count(),
-                    "restated map must stay bounded by live nodes"
-                );
+                let (key, live) = (arena.key(slot), arena.live_count());
+                arena.relative.record_restated(key, translate_rows, live);
             }
         }
         style_changed(arena, layout, slot, changed, receipt);

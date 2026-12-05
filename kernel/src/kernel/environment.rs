@@ -169,20 +169,32 @@ impl Kernel {
         self.replace_env(next)
     }
 
+    /// Current layout viewport basis for retained `Translate` and `PressTranslate` rows.
+    pub fn viewport_basis(&self) -> (f32, f32) {
+        self.arena.translate_viewport_basis()
+    }
+
     /// Update the layout viewport basis (`viewport_width`, `viewport_height`)
-    /// before a resize commit, leaving `env.screen` untouched. Returns whether
-    /// layout is owed; `Translate` and `PressTranslate` changes are recorded
-    /// for [`Kernel::take_restated`] without invalidating layout.
+    /// for retained `Translate` and `PressTranslate` rows before a resize commit,
+    /// leaving `env` and all layout-affecting viewport lengths to the next layout
+    /// pass. Returns `Ok(false)` (layout is never owed); `Translate` and
+    /// `PressTranslate` changes are recorded for [`Kernel::take_restated`].
     pub fn set_viewport_basis(&mut self, width: f32, height: f32) -> Result<bool, KernelError> {
         if !width.is_finite() || !height.is_finite() || width < 0.0 || height < 0.0 {
             return Err(LayoutError::InvalidEnv.into());
         }
-        let next = Env {
-            viewport_width: width,
-            viewport_height: height,
-            ..self.arena.env().clone()
-        };
-        self.replace_env(next)
+        if self.arena.translate_viewport_basis() == (width, height) {
+            return Ok(false);
+        }
+        if self.arena.env().screen.is_some() || self.arena.relative.all.is_empty() {
+            self.arena.set_translate_viewport(Some((width, height)));
+            return Ok(false);
+        }
+        let old_env = self.arena.translate_env().into_owned();
+        self.arena.set_translate_viewport(Some((width, height)));
+        let new_env = self.arena.translate_env().into_owned();
+        self.restate_viewport_translates(&old_env, &new_env);
+        Ok(false)
     }
 
     /// Set the viewport segments (LLP 1078 D3): `cols × rows` rects,
@@ -244,26 +256,62 @@ impl Kernel {
         let _ = self.replace_env(next);
     }
 
+    pub(super) fn apply_layout_viewport(&mut self, offer: Offer) -> Result<bool, KernelError> {
+        use crate::AxisOffer::Definite;
+        if !matches!((offer.width, offer.height), (Definite(w), Definite(h)) if w >= 0.0 && h >= 0.0)
+        {
+            return Ok(false);
+        }
+        let next = self.arena.env().with_viewport(offer);
+        if *self.arena.env() == next {
+            if self.arena.translate_viewport.is_some() {
+                let old_tr = self.arena.translate_env().into_owned();
+                self.arena.set_translate_viewport(None);
+                let new_tr = self.arena.env().clone();
+                self.restate_viewport_translates(&old_tr, &new_tr);
+            }
+            return Ok(false);
+        }
+        self.replace_env_inner(next, true)
+    }
+
     pub(super) fn replace_env(&mut self, env: Env) -> Result<bool, KernelError> {
+        self.replace_env_inner(env, false)
+    }
+
+    fn replace_env_inner(&mut self, env: Env, adopt_viewport: bool) -> Result<bool, KernelError> {
         if *self.arena.env() == env {
             return Ok(false);
         }
         let control_changed = self.arena.env().control_text_styles != env.control_text_styles
             || self.arena.env().button_fonts != env.button_fonts
             || self.arena.env().bar_item_font != env.bar_item_font;
-        let viewport_users: Vec<_> = self
-            .arena
-            .relative
-            .all
-            .iter()
-            .filter(|&slot| {
-                self.arena
-                    .style(slot)
-                    .relative
-                    .iter_specs()
-                    .any(|(_, spec)| spec.reads_viewport_change(self.arena.env(), &env))
-            })
-            .collect();
+        let next_tr_basis = (!adopt_viewport)
+            .then_some(self.arena.translate_viewport)
+            .flatten();
+        let viewport_users: Vec<_> = if self.arena.relative.all.is_empty() {
+            Vec::new()
+        } else {
+            let old_tr = self.arena.translate_env();
+            let new_tr = NodeArena::env_with_translate_basis(&env, next_tr_basis);
+            self.arena
+                .relative
+                .all
+                .iter()
+                .filter(|&slot| {
+                    self.arena
+                        .style(slot)
+                        .relative
+                        .iter_specs()
+                        .any(|(_, spec)| match spec {
+                            crate::style::relative::LengthSpec::Translate(_) => {
+                                spec.reads_viewport_change(&old_tr, &new_tr)
+                            }
+                            _ => spec.reads_viewport_change(self.arena.env(), &env),
+                        })
+                })
+                .collect()
+        };
         // Host border and cell rules can change plain px lengths too.
         let box_rules_changed = self.arena.env().cell_spaces != env.cell_spaces
             || self.arena.env().cell_borders != env.cell_borders
@@ -290,6 +338,7 @@ impl Kernel {
             Vec::new()
         };
         self.arena.set_env(env);
+        self.arena.set_translate_viewport(next_tr_basis);
         if let Some(r) = &mut self.region {
             r.invalidate();
         }
@@ -350,11 +399,59 @@ impl Kernel {
         let resolved = (control_changed || !viewport_users.is_empty())
             && txn::relative::resolve_queued(&mut self.arena, layout);
         #[cfg(debug_assertions)]
-        for &slot in &viewport_users {
+        self.assert_viewport_translates_synced(&self.arena.translate_env());
+        Ok(!users.is_empty() || controls_dirty || resolved)
+    }
+
+    fn restate_viewport_translates(&mut self, old_env: &Env, new_env: &Env) {
+        if self.arena.relative.all.is_empty() {
+            return;
+        }
+        let slots: Vec<u32> = self
+            .arena
+            .relative
+            .all
+            .iter()
+            .filter(|&slot| {
+                self.arena
+                    .style(slot)
+                    .relative
+                    .iter_specs()
+                    .any(|(_, spec)| {
+                        matches!(spec, crate::style::relative::LengthSpec::Translate(_))
+                            && spec.reads_viewport_change(old_env, new_env)
+                    })
+            })
+            .collect();
+        for slot in slots {
+            let mut next = StyleProps::clone(self.arena.style(slot));
+            let mut changed = StyleMask::EMPTY;
+            for (id, spec) in self.arena.style(slot).relative.iter_specs() {
+                if let Some(v) = spec.vec2(new_env) {
+                    if next.set_resolved_vec2(id, v) {
+                        changed.set(id);
+                    }
+                }
+            }
+            if changed.is_empty() {
+                continue;
+            }
+            self.arena.set_resolved_translate(slot, next);
+            let (key, live) = (self.arena.key(slot), self.arena.live_count());
+            self.arena.relative.record_restated(key, changed, live);
+            self.arena.mark_export_dirty(slot, NodeFlags::PAINT_DIRTY);
+        }
+        #[cfg(debug_assertions)]
+        self.assert_viewport_translates_synced(new_env);
+    }
+
+    #[cfg(debug_assertions)]
+    fn assert_viewport_translates_synced(&self, env: &Env) {
+        for slot in self.arena.relative.all.iter() {
             if self.arena.is_live(slot) {
                 let s = self.arena.style(slot);
                 for (id, spec) in s.relative.iter_specs() {
-                    if let Some(expected) = spec.vec2(self.arena.env()) {
+                    if let Some(expected) = spec.vec2(env) {
                         let actual = match id {
                             StyleId::Translate => s.translate,
                             StyleId::PressTranslate => s.press_translate,
@@ -365,6 +462,5 @@ impl Kernel {
                 }
             }
         }
-        Ok(!users.is_empty() || controls_dirty || resolved)
     }
 }
