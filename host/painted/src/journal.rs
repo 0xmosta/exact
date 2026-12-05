@@ -61,6 +61,27 @@ fn with<R>(f: impl FnOnce(&mut Journal) -> R) -> R {
     f(j.get_or_insert_with(Journal::default))
 }
 
+type Uncaught = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
+
+static UNCAUGHT: Mutex<Vec<Uncaught>> = Mutex::new(Vec::new());
+
+/// Calls `f` with the type, message and stack of an exception that ends the process outside
+/// Rust, such as an uncaught Kotlin exception on Android, before the process ends.
+pub fn on_uncaught(f: impl Fn(&str, &str, &str) + Send + Sync + 'static) {
+    UNCAUGHT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(Arc::new(f));
+}
+
+/// Tells the [`on_uncaught`] callbacks of an exception that is about to end the process.
+pub fn uncaught(kind: &str, message: &str, stack: &str) {
+    let callbacks = UNCAUGHT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for f in callbacks {
+        f(kind, message, stack);
+    }
+}
+
 /// Unix seconds now.
 pub fn wall() -> f64 {
     std::time::SystemTime::now()

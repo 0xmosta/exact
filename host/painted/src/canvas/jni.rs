@@ -80,6 +80,19 @@ macro_rules! canvas_jni {
                 }
             }
 
+            /// An uncaught Kotlin exception, which the launch parts record before it ends the process.
+            #[no_mangle]
+            pub unsafe extern "system" fn Java_dev_exact_canvas_Native_uncaught(
+                env: *mut JNIEnv,
+                _class: jclass,
+                kind: jstring,
+                message: jstring,
+                stack: jstring,
+            ) {
+                let (kind, message) = (string(env, kind), string(env, message));
+                $crate::journal::uncaught(&kind, &message, &string(env, stack));
+            }
+
             fn pipeline_cache() {
                 use std::hash::{Hash, Hasher};
                 let mut key = std::collections::hash_map::DefaultHasher::new();
