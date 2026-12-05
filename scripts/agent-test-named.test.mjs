@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { nodeNamed, textOf } from './agent-test.mjs';
+import { nodeNamed, textExpectation, textOf } from './agent-test.mjs';
 
 // Two routes' card menus, each a popover holding a "Favorite" button: the closed one is drawn nowhere
 const menus = (firstOpen) => [
@@ -29,7 +29,7 @@ test('A name under a hidden box is left out of the live pass', () => {
 // The runner's tree for `row` > `text "x"` > `text "run"`: the kernel's hosts draw `x` alone (text_runs.rs).
 test('A text with a value speaks for what it holds, and a text that draws nothing reads as empty', () => {
   const nodes = [
-    { id: 1, depth: 0, type: 'View', props: {} },
+    { id: 1, depth: 0, type: 'View', props: { testId: 'row' } },
     { id: 2, depth: 1, type: 'Text', props: { text: 'x' } },
     { id: 3, depth: 2, type: 'Text', props: { text: 'run' } },
     { id: 4, depth: 1, type: 'Text', props: { text: '!' } },
@@ -37,5 +37,7 @@ test('A text with a value speaks for what it holds, and a text that draws nothin
     { id: 6, depth: 0, type: 'View', props: {} },
   ];
   expect([1, 2, 5, 6].map(id => textOf(nodes, nodes[id - 1]))).toEqual(['x!', 'x', '', undefined]);
+  // A failure names the texts that were joined, not the run the valued text holds.
+  expect(textExpectation(nodes, 'row', 'x')?.message).toBe('text of "row" is "x!", expected "x" (joined from its descendants: "x" + "!"; to assert one, give that text its own testId)');
   expect(nodeNamed(nodes, 'run')?.id).toBe(3);
 });

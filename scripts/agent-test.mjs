@@ -54,19 +54,24 @@ export {
  * `nodes` is a `tree` reply's, in preorder. */
 export function textOf(nodes, node, live = false) {
   if (node.props.text != null) return node.props.text;
-  const at = nodes.indexOf(node), runs = [];
   // A checkbox or switch (only those take `checked`): `true` or `false`.
   if (node.type === 'Control' && node.props.checked != null) return String(node.props.checked);
   if (node.type === 'Control' && node.props.value != null) return node.props.value;
-  // `live`: only what an active screen shows (a covered descendant's text is not this node's name).
-  for (let i = at + 1, under = Infinity; i < nodes.length && nodes[i].depth > node.depth; i++) {
+  const runs = runsOf(nodes, node, live);
+  return runs.length ? runs.join('') : node.props.value ?? (/^(Text|SvgText|SvgTSpan)$/.test(node.type) ? '' : undefined);
+}
+// The descendants' texts `textOf` joins. `live`: only what an active screen shows (a covered descendant's text is not
+// this node's name).
+function runsOf(nodes, node, live = false) {
+  const runs = [];
+  for (let i = nodes.indexOf(node) + 1, under = Infinity; i < nodes.length && nodes[i].depth > node.depth; i++) {
     if (nodes[i].depth > under) continue;
     under = Infinity;
     if (nodes[i].props.text == null || live && nodes[i].inactive) continue;
     runs.push(nodes[i].props.text);
     under = nodes[i].depth;
   }
-  return runs.length ? runs.join('') : node.props.value ?? (/^(Text|SvgText|SvgTSpan)$/.test(node.type) ? '' : undefined);
+  return runs;
 }
 
 /** For a target no view carries: the tab panels never opened, whose contents do not exist until their tab is first
@@ -89,8 +94,7 @@ const targetNode = (nodes, target) => { const matches = nodes.filter((n) => n.pr
  * navigation bar leaves out, which the agent's own chrome still paints (LLP 1116 D2). No clock can change that. */
 export function textExpectation(nodes, target, value) {
   const n = targetNode(nodes, target), got = n ? textOf(nodes, n) : undefined;
-  const runs = [];
-  if (n && n.props.text == null && got !== n.props.value) for (let i = nodes.indexOf(n) + 1; i < nodes.length && nodes[i].depth > n.depth; i++) if (nodes[i].props.text != null) runs.push(nodes[i].props.text);
+  const runs = n && n.props.text == null && got !== n.props.value ? runsOf(nodes, n) : [];
   const parts = runs.length > 1 ? ` (joined from its descendants: ${runs.map((r) => JSON.stringify(r)).join(' + ')}; to assert one, give that text its own testId)` : '';
   if (got !== value) return { message: `text of "${target}" is ${n ? JSON.stringify(got) : `absent (no view carries that testId${unopenedHint(nodes)})`}, expected ${JSON.stringify(value)}${parts}` };
   return n.unshown ? { message: `text of "${target}" is ${JSON.stringify(got)}, but ${n.unshown}`, unshown: true } : null;

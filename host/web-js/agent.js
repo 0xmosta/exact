@@ -166,16 +166,16 @@ export function install(exact, { passive = false } = {}) {
     else if (el.tagName === 'IMG' && el.getAttribute('alt')) props.accessibilityLabel = el.getAttribute('alt');
     // A text's `text` is what it draws.
     const texts = /^(Text|SvgText|SvgTSpan)$/.test(type(el));
-    if (texts && (el.$source != null || !kids(el).length)) props.text = el.$source ?? (flowed(el) ? el.$flow.text : el.textContent);
+    // The words under `n` that are drawn: none of a run that is leaving (the tree leaves it out too), nor, with
+    // `shown`, of one that is not displayed.
+    const words = (n, shown) => n.nodeType === Node.TEXT_NODE ? n.data : n.nodeType !== 1 || n.hasAttribute('data-exiting') || shown && getComputedStyle(n).display === 'none' ? '' : [...n.childNodes].map(c => words(c, shown)).join('');
+    if (texts && (el.$source != null || !kids(el).length)) props.text = el.$source ?? (flowed(el) ? el.$flow.text : el.querySelector('[data-exiting]') ? words(el) : el.textContent);
     // A formatted live time's text is the node before its hidden fallback children (live-time.js), as the runner's tree has it.
     else if (el.localName === 'time' && el.hasAttribute('data-time-shown')) props.text = el.firstChild?.nodeType === Node.TEXT_NODE ? el.firstChild.data : '';
     // A paragraph of runs with no value has no text of its own: its runs carry its words. One with a value (a bound
     // `""` is one) draws the value and then its shown runs here, where the kernel's hosts draw the value alone, so
     // `expect text` reads each host's own (agent-test.mjs `textOf`).
-    else if (texts && !flowed(el) && (el.$unset === false || [...el.childNodes].some(c => c.nodeType === Node.TEXT_NODE && c.data))) {
-      const drawn = n => n.nodeType === Node.TEXT_NODE ? n.data : n.nodeType === 1 && getComputedStyle(n).display !== 'none' ? [...n.childNodes].map(drawn).join('') : '';
-      props.text = [...el.childNodes].map(drawn).join('');
-    }
+    else if (texts && !flowed(el) && (el.$unset === false || [...el.childNodes].some(c => c.nodeType === Node.TEXT_NODE && c.data))) props.text = [...el.childNodes].map(c => words(c, true)).join('');
     // An option's, a checkbox's and a radio's value is its authored `value` (the DOM's falls back to its label, or `on`), as the runner's tree gives it.
     // A determinate progress's `value` and `max` as written (LLP 1116 D8): the DOM's `value` is a number.
     if (el.tagName === 'PROGRESS') { for (const k of ['value', 'max']) if (el.hasAttribute(k)) props[k] = el.getAttribute(k); }

@@ -61,17 +61,24 @@ test('an image in a paragraph\'s text is an Image in the agent tree', async () =
 // A text's `text` is what it draws. The web draws a value and then the runs beside it; the kernel's hosts draw the
 // value alone (semantics/corpus/views/text-runs.contract is their side), so `expect text` reads each host's own.
 test('a paragraph with a value reads as its value and then its runs, and a bound one follows its value', async () => {
-  await drive(`component ParagraphAgent
+  await drive(`keyframes leave
+  from opacity=1
+  to opacity=0
+component ParagraphAgent
   state s = ""
   state shown = false
+  state kept = true
   action change
     s = "y"
   action show
     shown = true
+  action drop
+    kept = false
   view
     column
       button "change" press=change testId="change"
       button "show" press=show testId="show"
+      button "drop" press=drop testId="drop"
       text "x" testId="literal"
         text "run"
         text "hidden" display="none"
@@ -83,12 +90,21 @@ test('a paragraph with a value reads as its value and then its runs, and a bound
       text testId="none"
         text "run"
       text testId="bare"
+      text "x" testId="leaving"
+        text "keep"
+        if kept
+          text "gone" -exact-exit-animation="leave 1s linear"
+      text testId="left"
+        if kept
+          text "gone" -exact-exit-animation="leave 1s linear"
 `, async (page, tree) => {
-    const read = async () => { const nodes = await tree(); return Object.fromEntries(['literal', 'bound', 'gated', 'none', 'bare'].map(id => { const n = nodes.find(x => x.props?.testId === id); return [id, [n.props.text, textOf(nodes, n)]]; })); };
-    expect(await read()).toEqual({ literal: ['xrun', 'xrun'], bound: ['run', 'run'], gated: ['', ''], none: [undefined, 'run'], bare: ['', ''] });
+    const read = async () => { const nodes = await tree(); return Object.fromEntries(['literal', 'bound', 'gated', 'none', 'bare', 'leaving', 'left'].map(id => { const n = nodes.find(x => x.props?.testId === id); return [id, [n.props.text, textOf(nodes, n)]]; })); };
+    expect(await read()).toEqual({ literal: ['xrun', 'xrun'], bound: ['run', 'run'], gated: ['', ''], none: [undefined, 'run'], bare: ['', ''], leaving: ['xkeepgone', 'xkeepgone'], left: [undefined, 'gone'] });
     await page.tap('change');
     await page.tap('show');
-    expect(await read()).toEqual({ literal: ['xrun', 'xrun'], bound: ['yrun', 'yrun'], gated: ['yrun', 'yrun'], none: [undefined, 'run'], bare: ['', ''] });
+    // A run that is leaving is out of the tree, and out of its paragraph's text, while its exit plays.
+    await page.tap('drop');
+    expect(await read()).toEqual({ literal: ['xrun', 'xrun'], bound: ['yrun', 'yrun'], gated: ['yrun', 'yrun'], none: [undefined, 'run'], bare: ['', ''], leaving: ['xkeep', 'xkeep'], left: ['', ''] });
   });
 }, 60000);
 
