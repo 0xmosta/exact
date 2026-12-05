@@ -2236,6 +2236,16 @@ browser as the oracle, the same shape layout already has. In exchange, not in v1
   platform's (`touch-action`, `UIGestureRecognizer`); owning them is the
   permanent bug annuity LLP 0559 F1 describes. Scroll wins except at the
   sheet boundary below.
+  **Amended (Charlie, 2026-12-05; LLP 1057.001 §1 rule 2 and §2; #2414):**
+  On the painted hosts, `touch-action` is intersected per axis from the hit
+  node up to and including the nearest ancestor whose effective overflow on
+  that axis is `auto` or `scroll` (continuing through `hidden` and `clip`),
+  producing a four-direction physical pan set (`pan-left`, `pan-right`,
+  `pan-up`, `pan-down`, read from Pointer Events Level 4, WHATWG Compatibility,
+  and Chromium) tested once at the slop crossing; a permitted direction with no
+  scroller on that axis stays with the page and leaves the other axis open. No
+  Contract surface is added; a gesture arena, authorable compositions, and
+  leases stay out.
   **Expanded (Charlie, 2026-11-24, "recs ok"):** A `scroll` or vertical `list`
   may bind `heightDragFor` to an ancestor (Pocket Lab's in-card sheet).
   The host owns the contact. Upward travel grows the target to `max-height`

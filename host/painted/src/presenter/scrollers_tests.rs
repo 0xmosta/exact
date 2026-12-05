@@ -447,8 +447,9 @@ fn the_presenters_own_gestures_claim_their_axes() {
     assert_eq!(claims(&pan("pan-y"), 200., 50.), (true, false));
     assert_eq!(claims(&pan("pan-x"), 200., 50.), (false, true));
     assert_eq!(claims(&pan("auto"), 200., 50.), (false, false));
-    // Any node's `touch-action` keeps its axes, from the one hit out to the
-    // nearest scroll container (Pointer Events 3, §11), not past it.
+    // Any node's `touch-action` keeps its axes, from the one hit up to and
+    // including the nearest ancestor whose effective overflow on that axis is
+    // `auto` or `scroll` (LLP 1057.001 §1 rule 2), not past it.
     let kept = |action: &str| format!(r#"box touch-action="{action}" width=400 height=100"#);
     assert_eq!(claims(&kept("none"), 200., 50.), (true, true));
     assert_eq!(claims(&kept("pan-y"), 200., 50.), (true, false));

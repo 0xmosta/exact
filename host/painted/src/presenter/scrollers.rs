@@ -25,7 +25,7 @@
 //!
 //! A scroll that wins a touch cancels that touch here
 //! ([`Presenter::pointer_cancel`]): no press fires for it.
-use super::contact::Candidate;
+use super::contact::{policy, Candidate};
 use super::*;
 use std::collections::BTreeSet;
 
@@ -195,19 +195,6 @@ fn painted_port(b: &crate::paint::PaintedBox) -> [f32; 4] {
 
 fn scrolls(o: Overflow) -> bool {
     matches!(o, Overflow::Scroll | Overflow::Auto)
-}
-
-/// The axes a `touch-action` gives to the platform's panning, horizontal
-/// and vertical: `auto` and `manipulation` both, else those it names.
-fn gives(action: exact_kernel::TouchAction) -> (bool, bool) {
-    let action = action.pans().name();
-    let names = |axis: &[&str]| {
-        matches!(action, "auto" | "manipulation") || axis.iter().any(|a| action.contains(a))
-    };
-    (
-        names(&["pan-x", "pan-left", "pan-right"]),
-        names(&["pan-y", "pan-up", "pan-down"]),
-    )
 }
 
 impl<D: DataSource> Presenter<D> {
@@ -401,8 +388,7 @@ impl<D: DataSource> Presenter<D> {
                 return ((false, false), (false, false));
             };
             let claims = kernel.node_by_key(pan_key).map_or((false, false), |n| {
-                let gives = gives(n.style.touch_action);
-                (!gives.0, !gives.1)
+                policy::gives(n.style.touch_action).kept_axes()
             });
             return (claims, (false, false));
         }
@@ -434,8 +420,7 @@ impl<D: DataSource> Presenter<D> {
                             ) {
                                 (true, true)
                             } else {
-                                let (x, y) = gives(action);
-                                (!x, !y)
+                                policy::gives(action).kept_axes()
                             }
                         });
                         let (cx, cy) = match b.axis {
@@ -454,8 +439,7 @@ impl<D: DataSource> Presenter<D> {
                 // view's `dragAxes`; a strict ancestor `pan` yields (LLP 1133.008 D8 item 6).
                 Candidate::Pan(pan_key) => (
                     kernel.node_by_key(pan_key).map_or((false, false), |n| {
-                        let gives = gives(n.style.touch_action);
-                        (!gives.0, !gives.1)
+                        policy::gives(n.style.touch_action).kept_axes()
                     }),
                     pan_key == key,
                 ),
@@ -468,29 +452,13 @@ impl<D: DataSource> Presenter<D> {
         (claims, hard)
     }
 
-    /// The axes a finger on `hit` keeps from the platform's panning: those
-    /// the `touch-action` of some node from `hit` out to its nearest scroll
-    /// container, inclusive, does not give to it (Pointer Events 3, §11
-    /// "Determining supported touch behavior"). A browser pans along none
-    /// of them and so cancels no pointer for a move along one: the page goes
-    /// on hearing it.
+    /// The axes a finger on `hit` keeps from the platform's panning, along the
+    /// per-axis [`policy::walk`] (LLP 1057.001 §1 rule 2) with per-node axis
+    /// collapse for the current two-bit wire. A browser pans along none of them
+    /// and so cancels no pointer for a move along one: the page goes on hearing
+    /// it.
     pub(super) fn touch_kept(&self, hit: exact_kernel::NodeKey) -> (bool, bool) {
-        let kernel = self.host.kernel();
-        let mut kept = (false, false);
-        let mut at = kernel.node_by_key(hit);
-        while let Some(node) = at {
-            let gives = gives(node.style.touch_action);
-            kept = (kept.0 || !gives.0, kept.1 || !gives.1);
-            // A scroll container is a box whose overflow is not `visible`
-            // or `clip` (CSS Overflow 3 §3).
-            let (x, y) = crate::paint::effective_overflow(&node);
-            let contains = |o: Overflow| !matches!(o, Overflow::Visible | Overflow::Clip);
-            if contains(x) || contains(y) {
-                break;
-            }
-            at = node.parent.and_then(|id| kernel.node(id));
-        }
-        kept
+        policy::walk(self.host.kernel(), hit).axis_kept()
     }
 
     /// Scroll `id` to `to`, clamped to its travel on the axes it scrolls

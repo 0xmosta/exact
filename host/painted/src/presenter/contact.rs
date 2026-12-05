@@ -8,6 +8,7 @@ mod crossing_tests;
 mod hold;
 mod mouse;
 mod pinch;
+pub(super) mod policy;
 mod time;
 use crate::host::press::Edge;
 pub(super) use candidate::Candidate;
