@@ -99,7 +99,10 @@ package final class SvgFilterMetal {
                   a == (k == 0 ? -1 : Float(k - 1)), b == -3, lin == 0,
                   CGRect(x: CGFloat(sx), y: CGFloat(sy), width: CGFloat(sw), height: CGFloat(sh)).insetBy(dx: -0.5, dy: -0.5).contains(region)
             else { return nil }
-            let px = { (v: Float) in Int32((CGFloat(v) * scale).rounded()) }
+            // An offset past a texture's side moves every pixel out of it, so
+            // it stops at 2^24: `Int32(_:)` traps on a value it cannot hold,
+            // and the shaders' `g - d` must not overflow.
+            let px = { (v: Float) in Int32(min(max((CGFloat(v) * scale).rounded(), -0x100_0000), 0x100_0000)) }
             switch Int(code) {
             case 0:
                 guard let x = f(), let y = f(), x == y, x >= 0 else { return nil }

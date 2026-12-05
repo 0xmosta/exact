@@ -67,6 +67,21 @@ class SvgFilterMetalTests: XCTestCase {
         XCTAssertLessThan(mean, 1.5, "mean |Δ| \(mean)/255")
     }
 
+    /// An offset or a drop shadow's offset longer than any texture (an SVG
+    /// `feOffset dx="-1e30"`) reads as a bounded whole-pixel step; converting
+    /// it unbounded trapped.
+    func testAnOffsetPastAnyTextureIsBounded() throws {
+        let sub: [Float] = [0, 0, 10, 10]
+        var program: [Float] = sub + [2]
+        program += [1, -1, -3] + sub + [0, -1e30, 1e30]
+        program += [6, 0, -3] + sub + [0, 1, 1, 1e30, 0, 0, 0, 0, 1]
+        let steps = try XCTUnwrap(SvgFilterMetal.steps(program, scale: 2))
+        guard steps.count == 2, case .offset(let dx, let dy) = steps[0], case .shadow(_, let sx, let sy, _) = steps[1] else {
+            return XCTFail("\(steps)")
+        }
+        XCTAssertEqual([dx, dy, sx, sy], [-0x100_0000, 0x100_0000, 0x100_0000, 0])
+    }
+
     /// The boot's prewarm (its tiny chain on a background queue) racing a
     /// first picture's chain on the main thread: the working textures and
     /// blur kernels are shared, one encode at a time (run under the Thread
