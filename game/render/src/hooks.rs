@@ -318,6 +318,45 @@ impl<'a> HookGpu<'a> {
             _prepare: PrepareGpu,
         }
     }
+
+    /// Compile WGSL `source`, specialized for this device's optional
+    /// `SHADER_F16` and `SHADER_EARLY_DEPTH_TEST` features via
+    /// [`exact_gpu::shaders::specialize`].
+    ///
+    /// Shaders that declare `alias shading = f32;` must keep `shading` out of
+    /// uniform/storage buffers, stage I/O, and overrides and convert explicitly
+    /// between `shading` and `f32`. Native debug builds verify both the `f32`
+    /// and `SHADER_F16` variants and invariants via
+    /// [`exact_gpu::shaders::interface_digest`]; use
+    /// [`Self::create_registered_shader`] for shaders already checked at build
+    /// time and registration.
+    pub fn create_shader_module(&self, label: Option<&str>, source: &str) -> wgpu::ShaderModule {
+        #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+        if let Err(err) = exact_gpu::shaders::interface_digest(source) {
+            panic!(
+                "hook shader `{}` failed optional-feature validation: {err}",
+                label.unwrap_or("<unnamed>")
+            );
+        }
+        self.device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label,
+                source: wgpu::ShaderSource::Wgsl(exact_gpu::shaders::specialize(
+                    source,
+                    self.device.features(),
+                )),
+            })
+    }
+
+    /// Compile a registered reflected shader by `name`, specialized for this
+    /// device's optional `SHADER_F16` and `SHADER_EARLY_DEPTH_TEST` features.
+    pub fn create_registered_shader(&self, name: &'static str) -> wgpu::ShaderModule {
+        self.device
+            .create_shader_module(exact_gpu::shaders::shader_module_for(
+                name,
+                self.device.features(),
+            ))
+    }
 }
 
 /// Immutable pre-surface inputs. Linear depth is positive view-space Z; zero is sky.

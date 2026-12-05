@@ -453,86 +453,150 @@ mod tests {
         }
     }
 
+    fn has_half(
+        module: &exact_gpu::wgpu::naga::Module,
+        ty: exact_gpu::wgpu::naga::Handle<exact_gpu::wgpu::naga::Type>,
+    ) -> bool {
+        use exact_gpu::wgpu::naga::TypeInner as T;
+        match &module.types[ty].inner {
+            T::Scalar(s) | T::Vector { scalar: s, .. } | T::Matrix { scalar: s, .. } => {
+                s.width == 2
+            }
+            T::Array { base, .. } => has_half(module, *base),
+            T::Struct { members, .. } => members.iter().any(|m| has_half(module, m.ty)),
+            _ => false,
+        }
+    }
+
+    /// Parse and validate `source` under `caps`, verify every buffer and stage
+    /// I/O stays 32-bit, translate to SPIR-V (checking `Float16`,
+    /// `!StorageInputOutput16`, and `EarlyFragmentTests`), and optionally
+    /// translate to MSL (and HLSL on Windows).
+    fn validate_and_translate_shader(
+        label: &str,
+        source: &str,
+        caps: exact_gpu::wgpu::naga::valid::Capabilities,
+        expect_f16: bool,
+        expect_early: bool,
+        translate_non_spv: bool,
+    ) {
+        use exact_gpu::wgpu::naga;
+        let mut opts = naga::front::wgsl::Options::new();
+        opts.capabilities = caps;
+        let module = naga::front::wgsl::Frontend::new_with_options(opts)
+            .parse(source)
+            .unwrap_or_else(|e| panic!("{label}:\n{}", e.emit_to_string(source)));
+        let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), caps)
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{label}:\n{}", e.emit_to_string(source)));
+        let (module, info) = naga::back::pipeline_constants::process_overrides(
+            &module,
+            &info,
+            None,
+            &Default::default(),
+        )
+        .unwrap();
+        for (_, var) in module.global_variables.iter() {
+            assert!(
+                !has_half(&module, var.ty),
+                "{label}: buffer {} contains f16",
+                var.name.as_deref().unwrap_or("?")
+            );
+        }
+        for entry in &module.entry_points {
+            for arg in &entry.function.arguments {
+                assert!(!has_half(&module, arg.ty), "{label}");
+            }
+            if let Some(result) = &entry.function.result {
+                assert!(!has_half(&module, result.ty), "{label}");
+            }
+        }
+        let spv = naga::back::spv::write_vec(
+            &module,
+            &info,
+            &naga::back::spv::Options {
+                use_storage_input_output_16: false,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+        let mut at = 5;
+        let mut spv_caps = Vec::new();
+        let mut has_early_fragment_tests = false;
+        while at < spv.len() {
+            let op = spv[at] & 0xffff;
+            if op == 17 {
+                // OpCapability
+                spv_caps.push(spv[at + 1]);
+            } else if op == 16 && spv[at + 2] == 9 {
+                // OpExecutionMode EarlyFragmentTests (9)
+                has_early_fragment_tests = true;
+            }
+            at += (spv[at] >> 16) as usize;
+        }
+        assert_eq!(
+            spv_caps.contains(&(naga::back::spv::Capability::Float16 as u32)),
+            expect_f16,
+            "{label}"
+        );
+        assert!(
+            !spv_caps.contains(&(naga::back::spv::Capability::StorageInputOutput16 as u32)),
+            "{label}"
+        );
+        assert_eq!(
+            has_early_fragment_tests, expect_early,
+            "{label}: EarlyFragmentTests execution mode"
+        );
+        if translate_non_spv {
+            let msl = naga::back::msl::Options {
+                lang_version: (2, 4),
+                ..Default::default()
+            };
+            naga::back::msl::write_string(&module, &info, &msl, &Default::default()).unwrap();
+
+            #[cfg(target_os = "windows")]
+            {
+                let hlsl_options = naga::back::hlsl::Options {
+                    shader_model: if expect_f16 {
+                        naga::back::hlsl::ShaderModel::V6_2
+                    } else {
+                        naga::back::hlsl::ShaderModel::V6_0
+                    },
+                    ..Default::default()
+                };
+                let mut hlsl = String::new();
+                naga::back::hlsl::Writer::new(&mut hlsl, &hlsl_options, &Default::default())
+                    .write(&module, &info, None)
+                    .unwrap();
+            }
+        }
+    }
+
     /// The half-precision forward modules validate with the capability and
     /// translate to Metal and SPIR-V without 16-bit buffer or interface data.
     #[test]
     fn half_precision_forward_modules_validate_and_translate() {
         use exact_gpu::wgpu::naga;
+        let caps =
+            naga::valid::Capabilities::SHADER_FLOAT16 | naga::valid::Capabilities::EARLY_DEPTH_TEST;
         for early in [false, true] {
-            for source in [
-                super::pipeline::primitive_forward_source(early),
-                super::pipeline::model_sources(false, early),
+            for (kind, source) in [
+                (
+                    "primitive",
+                    super::pipeline::primitive_forward_source(early),
+                ),
+                ("model", super::pipeline::model_sources(false, early)),
             ] {
                 let source = super::pipeline::half_precision(&source);
-                let module = naga::front::wgsl::parse_str(&source)
-                    .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
-                let info = naga::valid::Validator::new(
-                    naga::valid::ValidationFlags::all(),
-                    naga::valid::Capabilities::SHADER_FLOAT16
-                        | naga::valid::Capabilities::EARLY_DEPTH_TEST,
-                )
-                .validate(&module)
-                .unwrap();
-                let (module, info) = naga::back::pipeline_constants::process_overrides(
-                    &module,
-                    &info,
-                    None,
-                    &Default::default(),
-                )
-                .unwrap();
-                fn has_half(module: &naga::Module, ty: naga::Handle<naga::Type>) -> bool {
-                    use naga::TypeInner as T;
-                    match &module.types[ty].inner {
-                        T::Scalar(s)
-                        | T::Vector { scalar: s, .. }
-                        | T::Matrix { scalar: s, .. } => s.width == 2,
-                        T::Array { base, .. } => has_half(module, *base),
-                        T::Struct { members, .. } => members.iter().any(|m| has_half(module, m.ty)),
-                        _ => false,
-                    }
-                }
-                for (_, var) in module.global_variables.iter() {
-                    assert!(
-                        !has_half(&module, var.ty),
-                        "buffer {} contains f16",
-                        var.name.as_deref().unwrap_or("?")
-                    );
-                }
-                for entry in &module.entry_points {
-                    for arg in &entry.function.arguments {
-                        assert!(!has_half(&module, arg.ty));
-                    }
-                    if let Some(result) = &entry.function.result {
-                        assert!(!has_half(&module, result.ty));
-                    }
-                }
-                let spv = naga::back::spv::write_vec(
-                    &module,
-                    &info,
-                    &naga::back::spv::Options {
-                        use_storage_input_output_16: false,
-                        ..Default::default()
-                    },
-                    None,
-                )
-                .unwrap();
-                let mut at = 5;
-                let mut caps = Vec::new();
-                while at < spv.len() {
-                    if spv[at] & 0xffff == 17 {
-                        caps.push(spv[at + 1]);
-                    }
-                    at += (spv[at] >> 16) as usize;
-                }
-                eprintln!("forward early={early} SPIR-V capabilities: {caps:?}");
-                assert!(caps.contains(&(naga::back::spv::Capability::Float16 as u32)));
-                assert!(!caps.contains(&(naga::back::spv::Capability::StorageInputOutput16 as u32)));
-                let options = naga::back::msl::Options {
-                    lang_version: (2, 4),
-                    ..Default::default()
-                };
-                naga::back::msl::write_string(&module, &info, &options, &Default::default())
-                    .unwrap();
+                validate_and_translate_shader(
+                    &format!("forward {kind} early={early}"),
+                    &source,
+                    caps,
+                    true,
+                    early,
+                    true,
+                );
             }
         }
     }
@@ -552,6 +616,106 @@ mod tests {
             )
             .validate(&module)
             .unwrap();
+        }
+    }
+
+    /// Hook shaders over `FRAME_WGSL` and `MATERIAL_WGSL` + `MATERIAL_SHADOWS_WGSL`
+    /// specialize cleanly across all four `(SHADER_F16, SHADER_EARLY_DEPTH_TEST)`
+    /// combinations, validate with only the exact capabilities for each mode, keep
+    /// identical interface digests and `f32` uniform/stage layouts, and translate
+    /// to SPIR-V, MSL, and (on Windows) HLSL.
+    #[test]
+    fn hook_shaders_specialize_validate_and_preserve_layout_across_all_feature_modes() {
+        use exact_gpu::wgpu::{self, naga};
+
+        let frame_hook = format!(
+            "{}\n{}",
+            super::hooks::FRAME_WGSL,
+            r#"
+            struct HookUniform { tint: vec4<f32>, weight: f32 }
+            @group(1) @binding(0) var<uniform> hook: HookUniform;
+            struct VOut { @builtin(position) clip: vec4<f32>, @location(0) world: vec3<f32> }
+            @vertex fn vs(@location(0) p: vec3<f32>) -> VOut {
+                return VOut(frame.view_proj * vec4<f32>(p, 1.0), p);
+            }
+            @fragment @early_depth_test(force)
+            fn fs_opaque(v: VOut) -> @location(0) vec4<f32> {
+                let base = vec3<shading>(hook.tint.rgb) * shading(min(hook.weight, SHADING_LIMIT));
+                let fogged = shaded_fog(base, v.world);
+                return vec4<f32>(vec3<f32>(fogged), 1.0);
+            }
+            @fragment
+            fn fs_cutout(v: VOut) -> @location(0) vec4<f32> {
+                if hook.tint.a < 0.5 { discard; }
+                return vec4<f32>(vec3<f32>(shaded_fog(vec3<shading>(hook.tint.rgb), v.world)), 1.0);
+            }
+            "#
+        );
+
+        let material_hook = format!(
+            "{}\n{}\n{}",
+            super::hooks::MATERIAL_WGSL,
+            super::hooks::MATERIAL_SHADOWS_WGSL,
+            r#"
+            @group(2) @binding(0) var<uniform> tint: vec4<f32>;
+            @vertex fn mat_vs(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @builtin(instance_index) i: u32) -> Varying {
+                return instance_transform(p, n, i, vec4<f32>(1.0));
+            }
+            @fragment @early_depth_test(force)
+            fn mat_fs(v: Varying) -> @location(0) vec4<f32> {
+                let n = normalize(v.normal);
+                let view = view_direction(v.world);
+                let l = -frame.sun_direction_illuminance.xyz;
+                let base = vec3<shading>(tint.rgb);
+                var lit = brdf(n, view, l, base, 0.1, 0.4) * shading(sun_shadow(v.world, n));
+                add_local_lights(&lit, v.clip.xy, v.world, n, view, base, 0.1, 0.4, false);
+                return vec4<f32>(vec3<f32>(shaded_fog(lit, v.world)), 1.0);
+            }
+            "#
+        );
+
+        let base_caps = naga::valid::Capabilities::MULTISAMPLED_SHADING
+            | naga::valid::Capabilities::CUBE_ARRAY_TEXTURES
+            | naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32;
+
+        for (label, source) in [
+            ("frame_hook", &frame_hook),
+            ("material_hook", &material_hook),
+        ] {
+            let expected_digest = exact_gpu::shaders::interface_digest(source).unwrap();
+            for features in [
+                wgpu::Features::empty(),
+                wgpu::Features::SHADER_F16,
+                wgpu::Features::SHADER_EARLY_DEPTH_TEST,
+                wgpu::Features::SHADER_F16 | wgpu::Features::SHADER_EARLY_DEPTH_TEST,
+            ] {
+                let f16 = features.contains(wgpu::Features::SHADER_F16);
+                let early = features.contains(wgpu::Features::SHADER_EARLY_DEPTH_TEST);
+                let specialized = exact_gpu::shaders::specialize(source, features);
+
+                let mut caps = base_caps;
+                if f16 {
+                    caps |= naga::valid::Capabilities::SHADER_FLOAT16;
+                }
+                if early {
+                    caps |= naga::valid::Capabilities::EARLY_DEPTH_TEST;
+                }
+                assert_eq!(
+                    exact_gpu::shaders::interface_digest(&specialized).unwrap(),
+                    expected_digest,
+                    "{label} {features:?}"
+                );
+                // Metal and DX12 do not grant SHADER_EARLY_DEPTH_TEST, so their
+                // runtime variants always strip `@early_depth_test(...)`.
+                validate_and_translate_shader(
+                    &format!("{label} {features:?}"),
+                    &specialized,
+                    caps,
+                    f16,
+                    early,
+                    !early,
+                );
+            }
         }
     }
 }
