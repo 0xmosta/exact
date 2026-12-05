@@ -15,6 +15,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+
 - **Painted hosts: a safe-area change between a keyboard frame's submission and its acknowledgement leaves the old picture current and the caret unrevealed** (#3514 review, 2026-12-05; `host/painted/src/presenter/display_frame.rs:274`). Changing the left cutout by 16 points between keyboard-frame submission and acknowledgement moves an input from `x=16` to `x=32` while leaving the document epoch and viewport unchanged, so `display_frame::State::is_current` accepts the old picture and keeps `scroll.x=0` where `nearest` scrolled 16 points; record `Kernel::layouts()` on `Witness` and compare it in `is_current`.
 - **Painted hosts: an opaque sibling painted over a focused caret suppresses the keyboard-inset reveal that would uncover it** (#3514 review, 2026-12-05; `host/painted/src/presenter/reveal.rs:892`). In a 300-point scroller with a right-aligned RTL input, an opaque sibling covering `x=285..300` hides the caret at `scroll.x=0` while `nearest`'s 16-point scroll exposed 19 caret pixels; fall back to `nearest` when a later-painted sibling covers the painted caret.
 - **Painted hosts: `Presenter::caret_frame()` ignores `shape_clips` (`clip-path` and rounded overflow)** (#3514 review, 2026-12-05; `host/painted/src/presenter/field_scroll.rs:47`). `insertion_frame` intersects the caret rectangle only with `box_.clip` and the viewport, so it reports a visible caret even when a `clip-path` or rounded overflow corner hides every pixel.
