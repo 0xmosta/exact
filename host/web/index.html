@@ -549,6 +549,11 @@
      route's frame is at least the viewport tall itself, and the frames around it, in flow, are as tall as it. */
   html[data-scrolldocument="route"] #exact-root { display: block; }
   html[data-scrolldocument="route"] [data-exact-frame][navigationKey] { min-height: 100vh !important; min-height: 100svh !important; }
+  /* A percentage height under the route resolved against the row, which was the window's height or the content's. No
+     block's height is both definite and its content's, so the route has the window's while its content ends within
+     the window (navigation/page-scroll.js `fit`), and is as tall as its content past that, where a percentage height
+     under it is its box's content's. */
+  html[data-scrolldocument="route"] [data-exact-frame][data-exact-page-fits] { height: 100vh !important; height: 100svh !important; }
   /* A route the window shows alone scrolls the page with its own scroller
      (navigation/page-scroll.js): the other routes of its stack, a sheet over
      it or the route beneath a push while the push plays, are layers of the

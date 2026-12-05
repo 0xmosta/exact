@@ -14,6 +14,10 @@ export const PAGE = "data-exact-page-scroller";
 const HELD = "data-exact-page-held";
 /** Marks the page route whose boxes are held, which keeps their room above the scroller (`--exact-page-room`). */
 const HOLDS = "data-exact-page-holds";
+/** Marks the page route while its scroller's content ends within the window. The shell then gives the route the
+ * window's height as its own, so a percentage height written under it resolves, as it did while the route had its own
+ * scroller; a route taller than the window is as tall as its content, which no percentage follows. */
+const FITS = "data-exact-page-fits";
 /** Each top-level navigation root's offer from its last projection: `{ route, scroller, held, position, clear }`,
  * `held` the boxes to hold (`measure`), null where the route does not lay out as the page's, `position` the route's
  * own (`ownPosition`), `clear` whether its bar is a clear one. */
@@ -24,6 +28,8 @@ let marker = null, changed = false;
 /** The offer whose boxes are held, what places them and keeps their room, the room it keeps, and the observer that
  * places them again as they resize. */
 let holding = null, place = null, room = 0, resized = null;
+/** Marks the route held as its scroller's content now ends, from the document's top. */
+const fit = () => holding?.route.toggleAttribute(FITS, holding.scroller.getBoundingClientRect().bottom + scrollY < document.documentElement.clientHeight + 1);
 /** Each inner scroller's place as it last scrolled, kept once a navigation root is offered for. A resize that ends a
  * split lays the detail column out at the new width before the projection makes its scroller the page's, and the
  * browser moves the column's offset there (WebKit to its end), so the page takes the place the reader left instead. */
@@ -211,7 +217,7 @@ function measure(route, scroller, start, clear, written) {
   for (const box of boxes) {
     box.above = sizes(box.top);
   }
-  return { boxes, ...spot(scroller), above: sizes(Infinity), rtl, bar: bar ? { el: header, margin: shell ? 0 : margin, over: clear ? shell : !margin } : null };
+  return { boxes, ...spot(scroller), above: sizes(Infinity), rtl, fits: scroller.scrollHeight <= scroller.clientHeight + 1, bar: bar ? { el: header, margin: shell ? 0 : margin, over: clear ? shell : !margin } : null };
 }
 
 /** Holds the boxes of `offer` (null for none) fixed to the window, each at its place under the bar (`--exact-page-top`),
@@ -232,15 +238,24 @@ function hold(offer) {
     }
   }
   holding?.route.removeAttribute(HOLDS);
+  holding?.route.removeAttribute(FITS);
   holding?.route.style.removeProperty("--exact-page-room");
   resized?.disconnect();
   holding = offer;
   place = null;
   room = 0;
-  if (!offer?.held.boxes.length) {
+  if (!offer) {
     return;
   }
   const { route, scroller, held } = offer;
+  // As the bounded layout had it, with no layout read here; then as the scroller's content and the window resize
+  route.toggleAttribute(FITS, held.fits);
+  resized ??= typeof ResizeObserver === "function" ? new ResizeObserver(() => { place?.(); fit(); }) : null;
+  resized?.observe(scroller);
+  resized?.observe(route);
+  if (!held.boxes.length) {
+    return;
+  }
   for (const { el, left, right } of held.boxes) {
     const start = el.parentElement === route && el.localName === "header" ? "0px" : "var(--exact-page-start, 0px)";
     el.setAttribute(HELD, "");
@@ -259,7 +274,6 @@ function hold(offer) {
     route.style.setProperty("--exact-page-room", `${room}px`);
   };
   place();
-  resized ??= typeof ResizeObserver === "function" ? new ResizeObserver(() => place?.()) : null;
   for (const { el } of held.boxes) {
     resized?.observe(el);
   }
