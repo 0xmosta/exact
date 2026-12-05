@@ -64,9 +64,10 @@ class HeadlessLaunchTest {
             @JvmStatic @Implementation fun setWidgetStateDir(dir: String) {
                 widgetEvents += "setWidgetStateDir"
             }
+            var storeDrainResult: () -> Boolean = { true }
             @JvmStatic @Implementation fun storeDrain(ms: Int): Boolean {
                 widgetEvents += "storeDrain"
-                return true
+                return storeDrainResult()
             }
             /** The host's boot, what it was told of the page, its turns with no reader and its data module's
              * activation, in the order its thread made them. */
@@ -166,7 +167,8 @@ class HeadlessLaunchTest {
 
     @Before fun setup() {
         savedTimeZone = java.util.TimeZone.getDefault()
-        Host.told.clear(); Host.turns.clear(); Host.windowFolds.clear(); Host.environment.clear(); Host.widgetEvents.clear(); Environment.values.clear()
+        Host.told.clear(); Host.turns.clear(); Host.windowFolds.clear(); Host.environment.clear(); Host.widgetEvents.clear(); Host.storeDrainResult = { true }; Environment.values.clear()
+        WidgetStateWatch.resetForTests()
         Host.pageHidden = false; Host.bootResult = true; Host.bootEntered = null; Host.releaseBoot = null
         Host.paint = null; Host.chrome = null
         Exact.owner = null; Exact.reader = null; Exact.live = false; Exact.unshown = false
@@ -605,11 +607,13 @@ class HeadlessLaunchTest {
         }
         shadowOf(awm).addInstalledProvidersForProfile(null, stubProvider)
         shadowOf(awm).addInstalledProvidersForProfile(android.os.Process.myUserHandle(), stubProvider)
+        shadowOf(awm).addBoundWidget(91, stubProvider)
         val dir = java.io.File(app.noBackupFilesDir, "exact-widgets").apply { mkdirs() }
         val writePending = java.io.File(dir, "store-write-pending")
         val drainPending = java.io.File(dir, "store-drain-pending")
         val appRev = java.io.File(dir, "app-revision")
-        writePending.delete(); drainPending.delete(); appRev.delete()
+        val lastBroadcastRev = java.io.File(dir, "last-broadcast-revision")
+        writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
         try {
             // 1. Setup.environment sets EXACT_WIDGET_STATE_DIR without invoking Native or WidgetStateWatch.
             drainPending.writeText("leftover")
@@ -619,6 +623,7 @@ class HeadlessLaunchTest {
 
             // 2. Cold headless boot runs Native.environment BEFORE Native.setWidgetStateDir (and any storeDrain).
             headless()
+            WidgetStateWatch.awaitWatchIdleForTests()
             val envIdx = Host.widgetEvents.indexOf("environment")
             val dirIdx = Host.widgetEvents.indexOf("setWidgetStateDir")
             assertTrue("Native.environment must run before setWidgetStateDir: ${Host.widgetEvents}", envIdx >= 0 && dirIdx > envIdx)
@@ -637,8 +642,54 @@ class HeadlessLaunchTest {
             Host.widgetEvents.clear()
             ExactActivity.reconcileDrainPending(app, includeOrphanWriteRepair = true)
             assertTrue("cold orphan-write repair drains stranded 0-byte app-revision", "storeDrain" in Host.widgetEvents)
+
+            // 4. Cold watcher startup wakes placed widgets when app-revision was not yet broadcast (post-sign-out crash).
+            WidgetStateWatch.resetForTests()
+            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            writePending.delete(); drainPending.delete()
+            appRev.writeText("rev-after-signout")
+            lastBroadcastRev.writeText("rev-before-signout")
+            val shadowApp = shadowOf(app)
+            shadowApp.clearBroadcastIntents()
+            WidgetStateWatch.start(app)
+            main.idle()
+            assertTrue(
+                "cold watcher startup must wake widgets when app-revision differs from last-broadcast-revision",
+                shadowApp.broadcastIntents.any { it.action == android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE },
+            )
+            assertEquals("rev-after-signout", lastBroadcastRev.readText().trim())
+
+            // 5. Slow cold boot timeout retains orphan-write repair request and retries cleanly after delay.
+            WidgetStateWatch.resetForTests()
+            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            writePending.writeText("orphan-after-slow-boot")
+            appRev.writeText("rev-before-orphan")
+            var drainAttempts = 0
+            Host.storeDrainResult = {
+                drainAttempts++
+                if (drainAttempts == 1) {
+                    false
+                } else {
+                    // Simulate Rust drain_clean removing the orphaned marker and advancing app-revision.
+                    writePending.delete()
+                    appRev.writeText("rev-repaired")
+                    true
+                }
+            }
+            shadowApp.clearBroadcastIntents()
+            WidgetStateWatch.start(app)
+            main.idle()
+            assertEquals("first drain attempt timed out during boot", 1, drainAttempts)
+            assertTrue("orphan marker remains until drain succeeds", writePending.exists())
+            assertTrue("no premature broadcast before drain succeeds", shadowApp.broadcastIntents.isEmpty())
+            main.idleFor(java.time.Duration.ofSeconds(3))
+            assertEquals("delayed retry must retain includeOrphanWriteRepair=true and complete", 2, drainAttempts)
+            assertFalse(writePending.exists())
+            assertEquals("rev-repaired", lastBroadcastRev.readText().trim())
+            assertTrue(shadowApp.broadcastIntents.any { it.action == android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE })
         } finally {
-            writePending.delete(); drainPending.delete(); appRev.delete()
+            WidgetStateWatch.resetForTests()
+            writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
         }
     }
 }

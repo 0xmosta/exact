@@ -981,5 +981,37 @@ class InflaterTest {
         val inlineImgs = all(inlineView.findViewById(R.id.exact_widget_content)).filterIsInstance<android.widget.ImageView>()
         assertEquals(1, inlineImgs.size)
         assertEquals("Star", inlineImgs.single().contentDescription?.toString())
+
+        // 6. Composited paragraph interleaves inline image label in logical sentence order ("Turn left at the station").
+        val compositedInline = apply(root("""{"x":0,"y":0,"w":200,"h":40,"opacity":0.8,"background":{"l":-16777216,"d":-16777216},
+            "children":[{"x":0,"y":0,"w":200,"h":30,"lines":[
+                {"text":"Turnat the station","x":0,"top":0,"height":24,"baseline":18,"width":160,"rtl":false,
+                 "runs":[
+                     {"start":0,"end":4,"x":0,"width":30,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,"color":{"l":-1,"d":-1}},
+                     {"start":4,"end":18,"x":54,"width":106,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,"color":{"l":-1,"d":-1}}
+                 ]}
+            ],"children":[
+                {"x":30,"y":2,"w":24,"h":20,"label":"left","image":{"src":"symbol:star","contentBox":[0,0,24,20],
+                 "symbol":{"paths":[[["M",0,0],["L",10,10],["Z"]]],"viewBox":[0,0,24,24],"filled":true,"evenOdd":false,"mirror":false,"weight":400,"rect":[0,0,24,20]}}}
+            ]}]}"""))
+        val compositedDescs = all(compositedInline.findViewById(R.id.exact_widget_content))
+            .mapNotNull { it.contentDescription?.toString() }
+        assertEquals(listOf("Turn left at the station"), compositedDescs)
+
+        // 7. Full-bleed rounded translucent root records square full-bleed fill bounds so a corner indeterminate bar
+        //    overlaps the root fill and uses group opacity (no double-blending).
+        val cornerBarRoot = Inflater(context, links, now, elapsed, bitmapScale = 1f).widget(
+            Node.parse(JSONObject("""{"x":0,"y":0,"w":100,"h":100,"opacity":0.5,"radius":40,"background":{"l":-16777216,"d":-16777216},
+                "children":[
+                    {"x":0,"y":0,"w":12,"h":12,"progress":{"value":0,"max":1,"indeterminate":true,"color":{"l":-65536,"d":-65536}}}
+                ]}""")),
+            inset = 16f,
+        ).apply(context, FrameLayout(context))
+        val cornerContent = cornerBarRoot.findViewById<ViewGroup>(R.id.exact_widget_content)
+        val cornerAll = all(cornerContent)
+        val cornerGroup = cornerAll.filterIsInstance<FrameLayout>().single { it !== cornerContent }
+        assertEquals(0.5f, cornerGroup.alpha, 0.01f)
+        val cornerBar = cornerAll.filterIsInstance<android.widget.ProgressBar>().single()
+        assertEquals("corner indeterminate bar inside group wrapper keeps alpha=1.0", 1.0f, cornerBar.alpha, 0.01f)
     }
 }

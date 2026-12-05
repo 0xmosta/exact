@@ -491,4 +491,95 @@ internal object WidgetAssets {
         }
         return best
     }
+
+    /** Whether two adjacent runs have a horizontal gap from an inline image box. */
+    fun hasInlineGap(prev: Run, next: Run): Boolean =
+        next.x - (prev.x + prev.width) > 0.5f || prev.x - (next.x + next.width) > 0.5f
+
+    /** Build accessible text for [lines] excluding `aria-hidden` and keyguard-redacted runs, interleaving any
+     * inline box descriptions at their logical position on each line. */
+    fun accessibleLinesText(
+        lines: List<Line>,
+        keyguard: Boolean,
+        nodePublic: Boolean,
+        inlineImages: List<Pair<Node, String>> = emptyList(),
+        consumed: MutableSet<Node>? = null,
+    ): String? {
+        if (lines.isEmpty()) return null
+        val byLine = Array(lines.size) { mutableListOf<Pair<Node, String>>() }
+        for (pair in inlineImages) {
+            val img = pair.first
+            val top = img.y
+            val bottom = img.y + img.height
+            var bestIdx = -1
+            var bestOverlap = 0f
+            for (i in lines.indices) {
+                val l = lines[i]
+                val overlap = minOf(bottom, l.top + l.height + 1f) - maxOf(top, l.top - 1f)
+                if (overlap > bestOverlap) {
+                    bestOverlap = overlap
+                    bestIdx = i
+                }
+            }
+            if (bestIdx >= 0) {
+                byLine[bestIdx].add(pair)
+                consumed?.add(img)
+            }
+        }
+        val lineTexts = ArrayList<String>(lines.size)
+        for (i in lines.indices) {
+            val line = lines[i]
+            val lineImgs = byLine[i].apply {
+                sortBy { (img, _) -> if (line.rtl) -(img.x + img.width / 2f) else img.x + img.width / 2f }
+            }
+            if (line.runs.isEmpty()) {
+                val seg = buildList {
+                    if (!keyguard || nodePublic) line.text.trim().takeIf { it.isNotEmpty() }?.let(::add)
+                    lineImgs.forEach { (_, d) -> add(d) }
+                }.joinToString(" ").trim()
+                if (seg.isNotEmpty()) lineTexts.add(seg)
+                continue
+            }
+            val sb = StringBuilder()
+            var imgIdx = 0
+            var prevRun: Run? = null
+            var lastWasImage = false
+            for (run in line.runs) {
+                val runCx = run.x + run.width / 2f
+                while (imgIdx < lineImgs.size) {
+                    val (img, desc) = lineImgs[imgIdx]
+                    val cx = img.x + img.width / 2f
+                    val before = if (line.rtl) cx > runCx else cx < runCx
+                    if (!before) break
+                    if (sb.isNotEmpty() && !sb.last().isWhitespace()) sb.append(' ')
+                    sb.append(desc)
+                    lastWasImage = true
+                    imgIdx++
+                }
+                if (run.hidden || run.isRedacted(keyguard, nodePublic)) continue
+                val chunk = if (run.spoken != null) run.spoken else {
+                    val a = run.start.coerceIn(0, line.text.length)
+                    val b = run.end.coerceIn(a, line.text.length)
+                    if (a < b) line.text.substring(a, b) else ""
+                }
+                if (chunk.isNotEmpty()) {
+                    val needsSpace = lastWasImage ||
+                        (prevRun != null && (run.start > prevRun.end || hasInlineGap(prevRun, run)))
+                    if (needsSpace && sb.isNotEmpty() && !sb.last().isWhitespace() && !chunk.first().isWhitespace()) {
+                        sb.append(' ')
+                    }
+                    sb.append(chunk)
+                    lastWasImage = false
+                }
+                prevRun = run
+            }
+            while (imgIdx < lineImgs.size) {
+                if (sb.isNotEmpty() && !sb.last().isWhitespace()) sb.append(' ')
+                sb.append(lineImgs[imgIdx++].second)
+            }
+            val t = sb.toString().trim()
+            if (t.isNotEmpty()) lineTexts.add(t)
+        }
+        return lineTexts.joinToString(" ").replace(Regex("\\s+"), " ").trim().ifEmpty { null }
+    }
 }

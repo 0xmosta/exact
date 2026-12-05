@@ -243,7 +243,7 @@ internal class Inflater(
             node, x, y, alpha, hidden, isPublic,
             clipRect = null, clipPaths = emptyList(), isRoot = true,
             out = overlays, skipNodes = skipNodes, painted = painted, nextOrder = { order++ },
-            fullBleedRoot = fullBleedInset > 0f,
+            fullBleedInset = fullBleedInset,
         )
         // Drop any lifted overlay occluded by a later-painted sibling/node. For translucent groups with
         // overlapping painted backgrounds, keep chronometers in the saveLayerAlpha bitmap, and either apply
@@ -413,7 +413,7 @@ internal class Inflater(
         painted: MutableList<PaintedArea>,
         nextOrder: () -> Int,
         inHeading: Boolean = false,
-        fullBleedRoot: Boolean = false,
+        fullBleedInset: Float = 0f,
     ) {
         if (node.clipPath?.empty == true) return
         val x = if (isRoot) ox else ox + node.x
@@ -435,7 +435,8 @@ internal class Inflater(
         val contentPaths = appendRoundedClip(nextPaths, node, redact, x, y)
         val myOrder = nextOrder()
         if (alpha > 0f && node.width > 0f && node.height > 0f) {
-            val paintsDefaultRootBg = isRoot && fullBleedRoot && node.background == null && node.gradients.isEmpty()
+            val isFullBleedRoot = isRoot && fullBleedInset > 0f
+            val paintsDefaultRootBg = isFullBleedRoot && node.background == null && node.gradients.isEmpty()
             val paintsBg = paintsDefaultRootBg || if (redact) {
                 node.background != null || node.gradients.isNotEmpty()
             } else {
@@ -453,9 +454,17 @@ internal class Inflater(
             val paintsRedactedImage = node.image != null && redact
             val paintsFill = paintsBg || paintsRedactedImage || paintsProgress || paintsText
             if (paintsFill) {
-                val rect = intersectRect(clipRect, floatArrayOf(x, y, x + node.width, y + node.height))
+                val isFullBleedFill = isFullBleedRoot && paintsBg
+                val rawRect = if (isFullBleedFill) {
+                    floatArrayOf(x - fullBleedInset, y - fullBleedInset, x + node.width + fullBleedInset, y + node.height + fullBleedInset)
+                } else {
+                    floatArrayOf(x, y, x + node.width, y + node.height)
+                }
+                val rect = intersectRect(clipRect, rawRect)
                 if (rect != null && rect[2] > rect[0] && rect[3] > rect[1]) {
-                    val fillPaths = if (node.isRounded()) {
+                    val fillPaths = if (isFullBleedFill) {
+                        clipPaths
+                    } else if (node.isRounded()) {
                         val p = painter.outerBoxPath(node)
                         val m = Matrix()
                         m.setTranslate(x, y)
@@ -791,40 +800,8 @@ internal class Inflater(
         return true
     }
 
-    /** Build accessible text for [lines] excluding inline `aria-hidden` runs and keyguard-redacted runs. */
-    private fun accessibleLinesText(lines: List<Line>, nodePublic: Boolean): String? {
-        val lineTexts = ArrayList<String>(lines.size)
-        for (line in lines) {
-            if (line.runs.isEmpty()) {
-                if (!keyguard || nodePublic) {
-                    val t = line.text.trim()
-                    if (t.isNotEmpty()) lineTexts.add(t)
-                }
-                continue
-            }
-            val sb = StringBuilder()
-            var prevRun: Run? = null
-            for (run in line.runs) {
-                if (run.hidden || run.isRedacted(keyguard, nodePublic)) continue
-                if (prevRun != null && (run.start > prevRun.end || hasInlineGap(prevRun, run)) &&
-                    sb.isNotEmpty() && !sb.last().isWhitespace()
-                ) {
-                    sb.append(' ')
-                }
-                if (run.spoken != null) {
-                    sb.append(run.spoken)
-                } else {
-                    val a = run.start.coerceIn(0, line.text.length)
-                    val b = run.end.coerceIn(a, line.text.length)
-                    if (a < b) sb.append(line.text, a, b)
-                }
-                prevRun = run
-            }
-            val t = sb.toString().trim()
-            if (t.isNotEmpty()) lineTexts.add(t)
-        }
-        return lineTexts.joinToString(" ").replace(Regex("\\s+"), " ").trim().ifEmpty { null }
-    }
+    private fun accessibleLinesText(lines: List<Line>, nodePublic: Boolean): String? =
+        WidgetAssets.accessibleLinesText(lines, keyguard, nodePublic)
 
     private fun subtreeDescription(
         node: Node,
@@ -845,10 +822,17 @@ internal class Inflater(
             node.label?.let { return it }
         }
         val parts = mutableListOf<String>()
+        val consumed = Collections.newSetFromMap(IdentityHashMap<Node, Boolean>())
         if (node.lines.isNotEmpty()) {
-            accessibleLinesText(node.lines, publicNode)?.let { parts.add(it) }
+            val inlineChildren = node.children.mapNotNull { child ->
+                val desc = subtreeDescription(child, skipChildLinks, isRoot = false, inheritedPublic = publicNode, skipNodes = skipNodes)
+                    ?: return@mapNotNull null
+                child to desc
+            }
+            WidgetAssets.accessibleLinesText(node.lines, keyguard, publicNode, inlineChildren, consumed)?.let { parts.add(it) }
         }
         for (child in node.children) {
+            if (child in consumed) continue
             subtreeDescription(child, skipChildLinks, isRoot = false, inheritedPublic = publicNode, skipNodes = skipNodes)?.let { parts.add(it) }
         }
         return parts.joinToString(" ").ifEmpty { null }

@@ -154,6 +154,34 @@ internal object WidgetStateWatch {
     private var reconcilingDrain = false
     private var reconcilePending = false
     private var reconcileOrphanWrites = false
+    private var reconcileRetryAttempts = 0
+    @Volatile internal var testHandlerOverride: Handler? = null
+
+    /** Block until currently queued watch handler messages finish (unit tests only). */
+    internal fun awaitWatchIdleForTests(timeoutMs: Long = 5_000L) {
+        val h = synchronized(lock) { watchHandler ?: testHandlerOverride } ?: return
+        if (Looper.myLooper() == h.looper) return
+        val latch = java.util.concurrent.CountDownLatch(1)
+        h.post { latch.countDown() }
+        latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    internal fun resetForTests() {
+        synchronized(lock) {
+            observer?.stopWatching()
+            observer = null
+            watchHandler?.removeCallbacksAndMessages(null)
+            testHandlerOverride?.removeCallbacksAndMessages(null)
+            firstDirtyAt = 0L
+            lastImmediateAt = 0L
+            lastSettledAt = 0L
+            reconcilingDrain = false
+            reconcilePending = false
+            reconcileOrphanWrites = false
+            reconcileRetryAttempts = 0
+        }
+        testHandlerOverride = null
+    }
     private val settledBroadcast = Runnable {
         val ctx = synchronized(lock) {
             firstDirtyAt = 0L
@@ -163,6 +191,7 @@ internal object WidgetStateWatch {
     }
 
     private fun ensureWatchHandlerLocked(): Handler {
+        testHandlerOverride?.let { return it }
         watchHandler?.let { return it }
         val thread = android.os.HandlerThread("exact-widget-watch").apply {
             isDaemon = true
@@ -185,12 +214,26 @@ internal object WidgetStateWatch {
             }
         }
         if (installed) {
-            triggerDrainReconcileIfNeeded(
-                app,
-                java.io.File(app.noBackupFilesDir, "exact-widgets"),
-                includeOrphanWriteRepair = true,
-            )
+            val dir = java.io.File(app.noBackupFilesDir, "exact-widgets")
+            triggerDrainReconcileIfNeeded(app, dir, includeOrphanWriteRepair = true)
+            if (needsStartupRevisionBroadcast(dir)) {
+                dispatchBroadcastNow(app)
+            }
         }
+    }
+
+    private fun readNonEmptyToken(file: java.io.File): String? =
+        runCatching { file.takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() } }.getOrNull()
+
+    private fun hasAnyPendingMarker(dir: java.io.File): Boolean =
+        java.io.File(dir, "store-write-pending").exists() ||
+            java.io.File(dir, "store-drain-pending").exists()
+
+    private fun needsStartupRevisionBroadcast(dir: java.io.File): Boolean {
+        if (hasAnyPendingMarker(dir)) return false
+        val rev = readNonEmptyToken(java.io.File(dir, "app-revision")) ?: return false
+        val notified = readNonEmptyToken(java.io.File(dir, "last-broadcast-revision"))
+        return rev != notified
     }
 
     /** Send widget update broadcasts synchronously (used by `ExactActivity.onStop` / drain completion),
@@ -204,6 +247,7 @@ internal object WidgetStateWatch {
             lastImmediateAt = now
             lastSettledAt = now
             watchHandler?.removeCallbacks(settledBroadcast)
+            testHandlerOverride?.removeCallbacks(settledBroadcast)
         }
         sendWidgetBroadcasts(app)
     }
@@ -227,7 +271,8 @@ internal object WidgetStateWatch {
     }
 
     /** Reconcile leftover `store-drain-pending` (and on cold startup, any orphaned `store-write-pending` or 0-byte
-     * `app-revision` left by a crashed background write) once writes settle cleanly, without losing concurrent wakeups. */
+     * `app-revision` left by a crashed background write) once writes settle cleanly, retrying with backoff if a slow
+     * cold boot times out the 2s drain barrier. */
     private fun triggerDrainReconcileIfNeeded(
         app: Context,
         dir: java.io.File,
@@ -242,6 +287,7 @@ internal object WidgetStateWatch {
             }
             reconcilingDrain = true
             reconcilePending = false
+            reconcileRetryAttempts = 0
             ensureWatchHandlerLocked()
         }
         handler.post(object : Runnable {
@@ -251,42 +297,76 @@ internal object WidgetStateWatch {
                     reconcileOrphanWrites = false
                     v
                 }
+                var settled = true
                 try {
-                    ExactActivity.reconcileDrainPending(app, includeOrphanWriteRepair = repairOrphans)
+                    settled = ExactActivity.reconcileDrainPending(app, includeOrphanWriteRepair = repairOrphans)
                 } finally {
-                    val reschedule = synchronized(lock) {
-                        if (reconcilePending && needsReconcile(dir, reconcileOrphanWrites)) {
+                    val delayMs = synchronized(lock) {
+                        if (!settled && reconcileRetryAttempts < 4 && needsReconcile(dir, repairOrphans || reconcileOrphanWrites)) {
+                            if (repairOrphans) reconcileOrphanWrites = true
+                            reconcileRetryAttempts++
                             reconcilePending = false
-                            true
+                            2_000L
+                        } else if (reconcilePending && needsReconcile(dir, reconcileOrphanWrites)) {
+                            reconcilePending = false
+                            reconcileRetryAttempts = 0
+                            0L
                         } else {
                             reconcilingDrain = false
                             reconcilePending = false
                             reconcileOrphanWrites = false
-                            false
+                            reconcileRetryAttempts = 0
+                            -1L
                         }
                     }
-                    if (reschedule) handler.post(this)
+                    if (delayMs == 0L) handler.post(this)
+                    else if (delayMs > 0L) handler.postDelayed(this, delayMs)
                 }
             }
         })
     }
 
     private fun sendWidgetBroadcasts(app: Context) {
+        val dir = java.io.File(app.noBackupFilesDir, "exact-widgets")
+        val revBefore = if (!hasAnyPendingMarker(dir)) readNonEmptyToken(java.io.File(dir, "app-revision")) else null
         val manager = runCatching {
             app.getSystemService(android.appwidget.AppWidgetManager::class.java)
         }.getOrNull() ?: return
         val providers = runCatching {
             manager.getInstalledProvidersForPackage(app.packageName, null)
         }.getOrNull() ?: return
+        var allSent = true
         for (info in providers) {
-            val ids = runCatching { manager.getAppWidgetIds(info.provider) }.getOrNull() ?: continue
+            val ids = runCatching { manager.getAppWidgetIds(info.provider) }.getOrElse {
+                allSent = false
+                continue
+            }
             if (ids.isEmpty()) continue
-            runCatching {
+            val ok = runCatching {
                 app.sendBroadcast(
                     android.content.Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE)
                         .setComponent(info.provider)
                         .putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_IDS, ids),
                 )
+            }.isSuccess
+            if (!ok) allSent = false
+        }
+        if (allSent && revBefore != null) {
+            synchronized(lock) {
+                if (!hasAnyPendingMarker(dir) &&
+                    readNonEmptyToken(java.io.File(dir, "app-revision")) == revBefore
+                ) {
+                    runCatching {
+                        dir.mkdirs()
+                        val target = java.io.File(dir, "last-broadcast-revision")
+                        val tmp = java.io.File(dir, ".last-broadcast-revision.${java.util.UUID.randomUUID()}.tmp")
+                        tmp.writeText(revBefore)
+                        if (!tmp.renameTo(target)) {
+                            target.writeText(revBefore)
+                            tmp.delete()
+                        }
+                    }
+                }
             }
         }
     }
