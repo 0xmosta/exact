@@ -23,6 +23,7 @@ import { macAppGroup, macSandboxed } from './agent-build.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
 import { moduleDirectory, moduleRoster } from './launch-modules.mjs';
 import { requestServer } from './app-server.mjs';
+import { backendOrigin } from '../js/bake/src/typescript.mjs';
 import { cleanRemoteStore, collectAppSecretGrants, validateSecretSteps } from './agent-secrets.mjs';
 import {
   backendFetchPrefixes,
@@ -873,7 +874,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     if (sessions.length || secrets.length) {
       try {
         if (sessions.length && !server) throw new Error('signed-in needs the local OAuth fixture as the app server');
-        const secretGrants = collectAppSecretGrants(selected, { launched, chosen, webDist, host });
+        const secretGrants = collectAppSecretGrants(selected, { launched, chosen: backendOrigin(selected.dir, launched), webDist, host });
         validateSecretSteps({ secrets, sessions, grants: secretGrants, host });
         for (const st of secrets) stored.push(['#secret.' + st.name, st.value]);
         if (sessions.length) {
