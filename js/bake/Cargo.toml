@@ -24,3 +24,6 @@ exact-kernel = { path = "../../kernel" }
 exact-plan = { path = "../../plan" }
 exact-runner = { path = "../../runner" }
 exact-apple = { path = "../../host/apple" }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

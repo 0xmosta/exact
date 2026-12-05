@@ -143,6 +143,7 @@ fn serve() -> Result<(), String> {
     }
 }
 fn main() {
+    contract::output::blocking_output();
     let args: Vec<_> = std::env::args().skip(1).collect();
     let result = if args == ["--serve"] {
         serve()

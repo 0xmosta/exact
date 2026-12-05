@@ -1,6 +1,8 @@
 #[allow(dead_code)]
 #[path = "../../hermes-lean-sys/build_support.rs"]
 mod build_support;
+#[path = "../../../../../contract/cli/src/output.rs"]
+mod output;
 
 // @ref LLP 0057.000#l1--the-bindings-door — L1h keeps acquisition outside
 // offline consumer builds while sharing the resolver's trust implementation.
@@ -26,6 +28,7 @@ install command, if any is missing or invalid.\n\n\
 lean VM, against the cached host compiler. It installs nothing and is offline.";
 
 fn main() {
+    output::blocking_output();
     if let Err(error) = run(env::args_os().skip(1)) {
         eprintln!("Hermes bundle installation or check failed: {error}");
         std::process::exit(1);

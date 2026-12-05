@@ -1134,3 +1134,25 @@ fn an_event_beside_another_session_crosses_under_its_own_roles() {
     assert!(out.contains("\"1\""), "{out}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[cfg(unix)]
+#[path = "../../../../contract/cli/tests/it/nonblocking_output.rs"]
+mod nonblocking_output;
+
+#[cfg(unix)]
+#[test]
+fn exact_dev_delivers_all_refusals_on_a_nonblocking_stderr_pipe() {
+    let dir = super::TestDir::new("exact-dev-nonblocking-stderr");
+    let src = dir.join("app.contract");
+    let out = dir.join("app.plan");
+    std::fs::write(&src, nonblocking_output::many_contract_errors()).unwrap();
+
+    nonblocking_output::assert_nonblocking_matches_blocking(
+        || {
+            let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_exact-dev"));
+            cmd.arg(&src).arg(&out).arg("--once");
+            cmd
+        },
+        nonblocking_output::Stream::Stderr,
+    );
+}

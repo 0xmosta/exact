@@ -1479,3 +1479,17 @@ engineering and compact notation take a decimal number's 0 and 3, so
 as `$1.235E3`, as Chrome does; upstream wrote `$1.23E3`. Exact's
 `pure::a_currency_takes_its_own_fraction_digits_only_in_standard_notation`
 checks it. Replay on a refresh unless upstream adopts the rule.
+
+## Local patch 62, `hermes-lean-sys-installer` clears inherited `O_NONBLOCK`
+
+`crates/hermes-lean-sys-installer/src/main.rs` includes Exact's shared
+`contract/cli/src/output.rs` via `#[path]` (preserving the installer's
+standalone workspace manifest and lockfile, as `build_support.rs` does) and
+calls `output::blocking_output()` at the top of `main()`. When `exact setup`
+launches the installer with inherited stdio from Bun after writing to a pipe,
+the shared pipe file description on Linux can remain nonblocking, causing the
+first write on a full pipe to panic with `EAGAIN` (exit 101).
+`tests/install_offline.rs::help_succeeds_on_a_full_nonblocking_stdout_pipe`
+pins `--help` against a prefilled `O_NONBLOCK` stdout pipe through Exact's
+shared `contract/cli/tests/it/nonblocking_output.rs` helper. Replay on a
+refresh unless upstream clears `O_NONBLOCK` itself (expo/exact#3584).

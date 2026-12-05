@@ -1,34 +1,34 @@
 //! The compiler's own process, as `host/web-js/build.mjs` runs it.
 
-/// A parent that left `O_NONBLOCK` on the stderr pipe it shares gets it back
-/// blocking: on Linux a nonblocking pipe fails a burst of warnings with
-/// `EAGAIN`, and the compiler exits 101 with its message lost (#1337).
+#[cfg(unix)]
+#[path = "../../../contract/cli/tests/it/nonblocking_output.rs"]
+mod nonblocking_output;
+
+/// A parent that left `O_NONBLOCK` on the pipes it shares gets them back
+/// blocking and receives every byte of a > 64 KiB diagnostic burst (#1337, #3584).
 #[cfg(unix)]
 #[test]
-fn a_nonblocking_stderr_pipe_is_made_blocking() {
-    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-    let mut ends = [0; 2];
-    // SAFETY: `pipe` fills both descriptors, which `OwnedFd` then owns.
-    let (read, write) = unsafe {
-        assert_eq!(libc::pipe(ends.as_mut_ptr()), 0);
-        (OwnedFd::from_raw_fd(ends[0]), OwnedFd::from_raw_fd(ends[1]))
-    };
-    let flags = || unsafe { libc::fcntl(write.as_raw_fd(), libc::F_GETFL) };
-    // SAFETY: sets a flag of the descriptor owned above.
-    unsafe { libc::fcntl(write.as_raw_fd(), libc::F_SETFL, flags() | libc::O_NONBLOCK) };
-    let status = std::process::Command::new(env!("CARGO_BIN_EXE_exact-web-js"))
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(write.try_clone().unwrap())
-        .status()
-        .unwrap();
-    drop(read);
-    assert!(!status.success(), "no arguments is a usage error");
-    // The flag belongs to the file description the child shared, so the
-    // child's change shows here.
-    assert_eq!(
-        flags() & libc::O_NONBLOCK,
-        0,
-        "the compiler left its stderr nonblocking"
+fn a_nonblocking_stderr_pipe_is_made_blocking_and_delivers_all_output() {
+    let dir = std::env::temp_dir().join(format!("exact-web-js-nonblocking-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(dir.clone());
+    let source = dir.join("app.contract");
+    let out = dir.join("out");
+    std::fs::write(&source, nonblocking_output::many_contract_errors()).unwrap();
+
+    nonblocking_output::assert_nonblocking_matches_blocking(
+        || {
+            let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_exact-web-js"));
+            cmd.arg("js").arg(&source).arg("-o").arg(&out);
+            cmd
+        },
+        nonblocking_output::Stream::Stderr,
     );
 }

@@ -19,6 +19,7 @@ fn development_map(app: &Path, plan: &[u8]) -> Option<String> {
 
 /// Runs the command with `args` (the arguments after the program name).
 pub fn main(args: &[String]) -> ExitCode {
+    contract::output::blocking_output();
     if let [app, flag] = args {
         if flag == "--serve" {
             return serve(Path::new(app));

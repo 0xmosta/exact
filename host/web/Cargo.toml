@@ -42,3 +42,6 @@ contract-lower = { path = "../../contract/lower" }
 exact-web-capabilities = { path = "../web-capabilities" }
 contract = { path = "../../contract/cli" }
 caltrain-data = { path = "../../apps/caltrain/data" }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

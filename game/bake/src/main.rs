@@ -1,4 +1,8 @@
+#[path = "../../../contract/cli/src/output.rs"]
+mod output;
+
 fn main() {
+    output::blocking_output();
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() != 2 {
         eprintln!(

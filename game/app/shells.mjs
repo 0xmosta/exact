@@ -303,10 +303,16 @@ bench = false
 [dependencies]
 exact-game.workspace = true
 game-logic = { package = "${crate}", path = ${JSON.stringify(relative(carrier, logicDir))} }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 `, false);
   writeChanged(resolve(carrier, 'main.rs'), `#[path = ${JSON.stringify(resolve(source, 'bake/src/files.rs'))}]
 mod bake_files;
+#[path = ${JSON.stringify(resolve(source, '../contract/cli/src/output.rs'))}]
+mod output;
 fn main() {
+    output::blocking_output();
     type Logic = game_logic::${type};
     let app = std::env::args_os().nth(1).expect("game directory");
     bake_files::bake_game_level::<Logic>(&app).expect("bake level");

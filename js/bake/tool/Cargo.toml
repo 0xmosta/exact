@@ -16,4 +16,5 @@ bench = false
 # makes the bake with it before Cargo builds the app, which then finds those
 # units built (scripts/linked-plan.mjs `appleBakeTool`).
 [build-dependencies]
+contract = { path = "../../../contract/cli" }
 exact-js-bake = { path = ".." }

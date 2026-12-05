@@ -4068,6 +4068,7 @@ name = "rivals-bake"
 version = "0.1.0"
 dependencies = [
  "exact-game",
+ "libc",
  "rivals-logic",
 ]
 

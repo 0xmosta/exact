@@ -39,8 +39,7 @@ serde = { version = "1.0", features = ["derive"] }
 sha2 = "0.10"
 
 [target.'cfg(unix)'.dependencies]
-# `contract forma serve`: its journal and temporary files opened with
-# O_NOFOLLOW.
+# `contract forma serve` (O_NOFOLLOW, poll) and `contract::output::blocking_output` (fcntl).
 libc = "0.2"
 
 [dev-dependencies]

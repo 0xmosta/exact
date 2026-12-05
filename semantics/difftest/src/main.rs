@@ -53,6 +53,7 @@ const USAGE: &str = "usage:
   difftest expansion [<dir|file>…] [--seed <u64>] [--count <n>] [--batch <n>]";
 
 fn main() -> ExitCode {
+    contract::output::blocking_output();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("corpus") => run_corpus(&args[1..]),

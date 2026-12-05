@@ -557,3 +557,18 @@ fn output_text(output: &Output) -> String {
         String::from_utf8_lossy(&output.stderr)
     )
 }
+
+#[path = "../../../../../contract/cli/tests/it/nonblocking_output.rs"]
+mod nonblocking_output;
+
+#[test]
+fn help_succeeds_on_a_full_nonblocking_stdout_pipe() {
+    nonblocking_output::assert_nonblocking_matches_blocking(
+        || {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_hermes-lean-sys-installer"));
+            cmd.arg("--help");
+            cmd
+        },
+        nonblocking_output::Stream::Stdout,
+    );
+}

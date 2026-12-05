@@ -696,3 +696,41 @@ fn verify_generated_list_programs(lean: bool) {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[cfg(unix)]
+#[path = "../../../contract/cli/tests/it/nonblocking_output.rs"]
+mod nonblocking_output;
+
+/// Issue #3584: `difftest verify` under an inherited nonblocking stdout pipe
+/// makes stdout and stderr blocking and delivers a > 64 KiB burst of `SKIP`
+/// lines without panicking with `EAGAIN` (exit 101).
+#[cfg(unix)]
+#[test]
+fn verify_delivers_all_skip_lines_on_a_nonblocking_stdout_pipe() {
+    use std::fmt::Write as _;
+
+    let dir = TempDir::new("3584-nonblocking");
+    std::fs::write(
+        dir.join("app.contract"),
+        "component App\n  view\n    text \"hi\"\n",
+    )
+    .unwrap();
+    let mut tests = String::new();
+    for i in 0..400 {
+        let _ = writeln!(tests, "test \"case {i}\"\n  screenshot \"out-{i}.png\"\n");
+    }
+    std::fs::write(dir.join("app.test.contract"), tests).unwrap();
+
+    nonblocking_output::assert_nonblocking_matches_blocking_with(
+        || {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_difftest"));
+            cmd.arg("verify")
+                .arg(dir.join("app.contract"))
+                .args(["--runner-only", "--walks", "0"])
+                .env("CARGO_TARGET_DIR", dir.join("target"));
+            cmd
+        },
+        nonblocking_output::Stream::Stdout,
+        |bytes| stable(&String::from_utf8_lossy(bytes), 0).into_bytes(),
+    );
+}

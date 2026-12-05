@@ -726,6 +726,7 @@ dependencies = [
  "gltf",
  "image",
  "lewton",
+ "libc",
  "serde_json",
  "sha2",
 ]

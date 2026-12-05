@@ -46,6 +46,7 @@ use super::*;
 /// server does not start without them.
 /// It prints `serving http://127.0.0.1:<port>/`, then a line per render.
 pub fn main<D: DataSource + 'static>(baked: &[u8], data: fn() -> D) -> std::process::ExitCode {
+    contract::output::blocking_output();
     main_with(
         baked,
         data,

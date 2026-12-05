@@ -223,10 +223,13 @@ mod navigation_detent;
 mod navigation_popover;
 mod navigation_split;
 mod negative_margin;
+#[cfg(unix)]
+mod nonblocking_output;
 mod notify;
 mod notify_actions;
 mod observe_commands;
 mod orientationlock;
+mod output;
 mod overlay;
 mod overscan;
 mod owner_segments;

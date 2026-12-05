@@ -692,3 +692,125 @@ fn gltf_images_under_art_textures_sample_the_one_standalone_texture() {
     assert!(error.contains("art/textures/"), "{error}");
     fs::remove_dir_all(app).unwrap();
 }
+
+#[cfg(unix)]
+#[path = "../../../contract/cli/tests/it/nonblocking_output.rs"]
+mod nonblocking_output;
+
+#[cfg(unix)]
+#[test]
+fn nonblocking_stdout_and_stderr_deliver_complete_output() {
+    nonblocking_output::assert_nonblocking_matches_blocking(
+        || {
+            let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_exact-game-bake"));
+            cmd.args(["--art", "/dev/null/unused"]);
+            cmd
+        },
+        nonblocking_output::Stream::Stdout,
+    );
+    nonblocking_output::assert_nonblocking_matches_blocking(
+        || std::process::Command::new(env!("CARGO_BIN_EXE_exact-game-bake")),
+        nonblocking_output::Stream::Stderr,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn generated_carrier_baker_delivers_all_output_on_nonblocking_pipes() {
+    let dir = TempDir(std::env::temp_dir().join(format!(
+        "exact-game-carrier-bake-nonblocking-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    )));
+    let _ = fs::remove_dir_all(&*dir);
+    fs::create_dir_all(dir.join("logic/src")).unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        "component App\n  view\n    text \"hi\"\n",
+    )
+    .unwrap();
+    fs::write(dir.join("main.level.json"), r#"{"seed":1}"#).unwrap();
+    fs::write(
+        dir.join("logic/src/lib.rs"),
+        r#"use exact_game::*;
+
+#[derive(Default, Data)]
+pub struct Level {
+    pub seed: u64,
+}
+
+pub struct CarrierFixture;
+impl Game for CarrierFixture {
+    const ID: &'static str = "carrier-fixture";
+    const LEVEL: Option<asset::Level> = Some(asset::Level::of::<Level>("main.level.json"));
+    type Args = ();
+    fn setup(_: &mut World, _: &()) {}
+    fn tick(_: &mut World, _: &Input, _: &()) {}
+}
+"#,
+    )
+    .unwrap();
+
+    let game_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("game/ root");
+    let shells_mjs = game_root.join("app/shells.mjs");
+    let prepare = std::process::Command::new("bun")
+        .arg(&shells_mjs)
+        .arg(&*dir)
+        .arg("--update-lock")
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .output()
+        .expect("run game/app/shells.mjs --update-lock");
+    assert!(
+        prepare.status.success(),
+        "prepareGame failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&prepare.stdout),
+        String::from_utf8_lossy(&prepare.stderr),
+    );
+
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let built = std::process::Command::new(cargo)
+        .args([
+            "build",
+            "--manifest-path",
+            dir.join(".shells/Cargo.toml").to_str().unwrap(),
+            "-p",
+            "carrier-fixture-bake",
+            "--profile",
+            "gpu-dev",
+            "--locked",
+            "--offline",
+        ])
+        .current_dir(dir.join(".shells"))
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .output()
+        .expect("build generated carrier baker");
+    assert!(
+        built.status.success(),
+        "building carrier-fixture-bake failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&built.stdout),
+        String::from_utf8_lossy(&built.stderr),
+    );
+
+    let bin = dir.join("target/gpu-dev/carrier-fixture-bake");
+    assert!(bin.is_file(), "missing built binary {}", bin.display());
+
+    nonblocking_output::assert_nonblocking_matches_blocking(
+        || {
+            let mut cmd = std::process::Command::new(&bin);
+            cmd.arg(&*dir);
+            cmd
+        },
+        nonblocking_output::Stream::Stdout,
+    );
+    nonblocking_output::assert_nonblocking_matches_blocking_with(
+        || {
+            let mut cmd = std::process::Command::new(&bin);
+            cmd.env("RUST_BACKTRACE", "0");
+            cmd
+        },
+        nonblocking_output::Stream::Stderr,
+        nonblocking_output::strip_panic_thread_id,
+    );
+}

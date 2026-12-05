@@ -13,8 +13,6 @@ publish = false
 [[bin]]
 name = "material-specimens"
 path = "src/main.rs"
-test = false
-bench = false
 
 [dependencies]
 contract = { path = "../../../contract/cli" }
@@ -22,3 +20,6 @@ exact-kernel = { path = "../../../kernel" }
 exact-painted = { path = "../../../host/painted" }
 serde_json = "1.0"
 tiny-skia = "0.12"
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

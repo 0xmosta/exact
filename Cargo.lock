@@ -1247,6 +1247,7 @@ dependencies = [
  "exact-motion",
  "exact-plan",
  "exact-runner",
+ "libc",
  "serde_json",
  "sha2 0.10.9",
 ]
@@ -1872,6 +1873,7 @@ dependencies = [
  "exact-ink",
  "exact-painted",
  "exact-runner",
+ "libc",
  "serde_json",
  "winit",
 ]
@@ -1908,6 +1910,7 @@ dependencies = [
  "exact-svg-file",
  "exact-update",
  "ibex2",
+ "libc",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2119,6 +2122,7 @@ dependencies = [
  "exact-plan",
  "exact-runner",
  "hermes-lean-sys",
+ "libc",
  "serde_json",
  "sha2 0.10.9",
 ]
@@ -2127,6 +2131,7 @@ dependencies = [
 name = "exact-js-bake-tool"
 version = "0.1.0"
 dependencies = [
+ "contract",
  "exact-js-bake",
 ]
 
@@ -2312,6 +2317,7 @@ dependencies = [
  "contract",
  "exact-logic",
  "exact-runner",
+ "libc",
  "serde_json",
  "sha2 0.10.9",
 ]
@@ -2618,6 +2624,7 @@ dependencies = [
  "exact-runner",
  "exact-textflow",
  "exact-web-capabilities",
+ "libc",
  "serde_json",
  "sha2 0.10.9",
 ]
@@ -4270,6 +4277,7 @@ dependencies = [
  "contract",
  "exact-kernel",
  "exact-painted",
+ "libc",
  "serde_json",
  "tiny-skia 0.12.0",
 ]

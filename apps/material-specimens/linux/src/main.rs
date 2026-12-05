@@ -90,6 +90,7 @@ impl SurfacePainter for Keep {
 }
 
 fn main() {
+    contract::output::blocking_output();
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let [manifest, specimens, reference, out] = &args[..] else {
         eprintln!(

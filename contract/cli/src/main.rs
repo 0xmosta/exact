@@ -110,6 +110,7 @@ fn main() -> ExitCode {
 }
 
 fn run() -> ExitCode {
+    contract::output::blocking_output();
     if let Err(e) = contract::root::find_for_executable() {
         eprintln!("contract: {e}");
         return ExitCode::from(2);

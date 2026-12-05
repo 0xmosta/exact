@@ -8,7 +8,8 @@
 //! against the app's data source and writes every resource's boot value into
 //! the plan, so the first frame on a device needs no host and no seam. The
 //! compiler is, for one frame, a host.
-#![forbid(unsafe_code)]
+// One audited `#[allow(unsafe_code)]` lives in `output::blocking_output`.
+#![deny(unsafe_code)]
 #![deny(missing_docs)]
 mod build_advice;
 use build_advice::compile_path_all_warned_with;
@@ -49,6 +50,7 @@ mod module_rust;
 mod modules;
 pub mod native;
 mod orientationlock;
+pub mod output;
 pub mod package_gpu;
 mod package_views;
 pub mod picker;

@@ -131,3 +131,40 @@ fn serve_replies_carry_warnings_and_a_clean_edit_clears_them_without_restarting(
     replies.read_to_string(&mut remaining).unwrap();
     assert!(remaining.is_empty(), "{remaining}");
 }
+
+#[cfg(unix)]
+#[path = "../../../../contract/cli/tests/it/nonblocking_output.rs"]
+mod nonblocking_output;
+
+#[cfg(unix)]
+#[test]
+fn nonblocking_stderr_pipe_delivers_all_compile_refusals() {
+    let f = Fixture::new();
+    f.write("app.contract", &nonblocking_output::many_contract_errors());
+    let out = f.0.join("out");
+
+    nonblocking_output::assert_nonblocking_matches_blocking(
+        || {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_exact-js-bake"));
+            cmd.arg(&f.0).arg("--out").arg(&out);
+            cmd
+        },
+        nonblocking_output::Stream::Stderr,
+    );
+
+    // Non-UTF-8 arguments panic during `std::env::args()` before `cli::main`;
+    // `blocking_output` must run first in the executable wrapper so stderr
+    // still delivers the diagnostic on a full nonblocking pipe.
+    nonblocking_output::assert_nonblocking_matches_blocking_with(
+        || {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt as _;
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_exact-js-bake"));
+            cmd.arg(OsStr::from_bytes(b"\xff"));
+            cmd.env("RUST_BACKTRACE", "0");
+            cmd
+        },
+        nonblocking_output::Stream::Stderr,
+        nonblocking_output::strip_panic_thread_id,
+    );
+}

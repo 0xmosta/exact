@@ -561,6 +561,7 @@ fn write_atomic(out: &Path, bytes: &[u8]) -> Result<(), String> {
 /// `build.mjs` uses it so `dist/` carries `app.plan` for a static host
 /// (LLP 1023 D2: the envelope points at a file that must exist).
 pub fn main<D: DataSource + Default>() -> std::process::ExitCode {
+    contract::output::blocking_output();
     use std::io::Write as _;
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (Some(source), Some(out)) = (args.first(), args.get(1)) else {

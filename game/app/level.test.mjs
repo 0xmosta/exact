@@ -40,6 +40,12 @@ test('a level-only game bakes its declared type without an art directory', () =>
     expect(build).toContain('bake_files::bake_game_level::<Logic>');
     expect(build.replaceAll('\\\\', '/')).toContain('bake/src/files.rs');
     expect(build).not.toContain('bake_art(');
+    const bakeMain = readFileSync(resolve(dir, '.shells/bake/main.rs'), 'utf8');
+    expect(bakeMain.replaceAll('\\\\', '/')).toContain('contract/cli/src/output.rs');
+    expect(bakeMain).toContain('output::blocking_output();');
+    expect(bakeMain.indexOf('output::blocking_output();')).toBeLessThan(bakeMain.indexOf('std::env::args_os()'));
+    const bakeManifest = Bun.TOML.parse(readFileSync(resolve(dir, '.shells/bake/Cargo.toml'), 'utf8'));
+    expect(bakeManifest.target['cfg(unix)'].dependencies.libc).toBe('0.2');
     expect(readFileSync(resolve(dir, '.shells/gpu/Cargo.toml'), 'utf8')).not.toContain('exact-game-bake.workspace = true');
     expect(readFileSync(resolve(dir, '.shells/web/Cargo.toml'), 'utf8')).not.toContain('exact-data-host');
     const windows = Bun.TOML.parse(readFileSync(resolve(dir, '.shells/windows/Cargo.toml'), 'utf8'));

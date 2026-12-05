@@ -19,5 +19,8 @@ serde_json = "1"
 exact-ink = { path = "../ink" }
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 contract = { path = "../../contract/cli" }

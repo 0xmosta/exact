@@ -3,11 +3,14 @@
 
 #[cfg(target_os = "macos")]
 mod agent;
+#[path = "../../../contract/cli/src/output.rs"]
+mod output;
 #[cfg(target_os = "macos")]
 mod window;
 
 /// Mark the benchmark executable's entry on the linked probe's clock.
 pub fn main_started() {
+    output::blocking_output();
     #[cfg(target_os = "macos")]
     exact_ink::device::apple::trace_mark(c"boot main", || 0.);
 }

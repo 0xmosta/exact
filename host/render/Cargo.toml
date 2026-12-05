@@ -12,6 +12,8 @@ description = "The async render host: a page's requests run until its document s
 publish = false
 
 [dependencies]
+# `contract::output::blocking_output` for `<app>-render` CLI startup.
+contract = { path = "../../contract/cli" }
 # `exact_data::envelope`'s base64 for the server's hashes.
 exact-data = { path = "../../data" }
 exact-kernel = { path = "../../kernel" }
@@ -48,4 +50,3 @@ test-budget = []
 
 [dev-dependencies]
 exact-render = { path = ".", features = ["test-budget"] }
-contract = { path = "../../contract/cli" }
