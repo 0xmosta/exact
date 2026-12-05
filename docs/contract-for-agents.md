@@ -8843,7 +8843,11 @@ limits.
 To write through the app's own server as another person, `request POST "/items"
 {"title": "Bread"} as grace` is the driver calling it (`Authorization: Bearer grace`,
 under app.ts's local URL; a status outside 2xx fails the step with the status and
-body, unless `… as bob expect 409` says it is the refusal the test wants). The app shows the write when it next reads: `clock +<its poll's ms>`, `clock
+body, unless `… as bob expect 409` says it is the refusal the test wants). Each
+persona also keeps a per-test cookie jar across responses and redirects (surviving
+`reload`, scoped to the setting origin with port, keeping `Secure` over loopback HTTP,
+ignoring `HttpOnly` and `SameSite`, and expiring on wall-clock time; a `request`
+without `as` keeps and sends nothing). The app shows the write when it next reads: `clock +<its poll's ms>`, `clock
 data`, then `expect` ([your own REST server](recipes/rest-backend.md),
 [authored tests](contract-grammar.md#authored-tests)).
 

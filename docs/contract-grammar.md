@@ -1521,7 +1521,12 @@ another person: a method, a path in quotes under the server URL app.ts calls (it
 first local one, `http://127.0.0.1:8787`; or a whole `http://` URL), an optional JSON
 body (sent as `content-type: application/json`), and `as <persona>`, sent as
 `Authorization: Bearer <persona>` (the `rest` pattern's tokens are `ada` and `grace`;
-`as "token-grace"` for a token that is not one word). A status outside 200 through
+`as "token-grace"` for a token that is not one word). Each persona also keeps its own
+per-test cookie jar (empty at start, surviving `reload`, never shared with the app,
+another persona or a `request` without `as`) across responses and redirects using
+wall-clock expiry: cookies go only to the origin that set them (port included; `Domain`
+does not widen it), `Secure` cookies are kept over HTTPS and loopback HTTP
+(`127.0.0.1`, `[::1]`, `localhost`), and `HttpOnly` and `SameSite` change nothing. A status outside 200 through
 299, or no answer, fails the step naming the status and the body's start; `expect 409`
 after the persona (a status from 100 through 599, LLP 1116.010 D3) is the test of a
 refusal: that status passes it, any other (a success too) fails it. The app
