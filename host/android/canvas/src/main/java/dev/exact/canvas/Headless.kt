@@ -185,6 +185,7 @@ internal object WidgetStateWatch {
     private var reconcileOrphanWrites = false
     private var orphanRepairNeeded = false
     private var orphanWriteFileKey: Any? = null
+    private var orphanWriteChannel: java.nio.channels.FileChannel? = null
     private var reconcileRetryAttempts = 0
     private var reconcileWaitingRetry: Runnable? = null
     private var activeReconcileKey: String? = null
@@ -216,7 +217,7 @@ internal object WidgetStateWatch {
             reconcilePending = false
             reconcileOrphanWrites = false
             orphanRepairNeeded = false
-            orphanWriteFileKey = null
+            closeOrphanWritePinLocked()
             reconcileRetryAttempts = 0
             reconcileWaitingRetry = null
             activeReconcileKey = null
@@ -258,9 +259,8 @@ internal object WidgetStateWatch {
                 broadcastRetryAttempts = 0
             } else {
                 installObserverLocked(app)
-                val coldWriteKey = fileKeyOf(java.io.File(dir, "store-write-pending"))
-                orphanWriteFileKey = coldWriteKey
-                orphanRepairNeeded = coldWriteKey != null || hasZeroRev(dir)
+                pinColdWriteOrphanLocked(java.io.File(dir, "store-write-pending"))
+                orphanRepairNeeded = orphanWriteFileKey != null || hasZeroRev(dir)
             }
         }
         if (needsStartupBroadcast(dir)) {
@@ -357,8 +357,35 @@ internal object WidgetStateWatch {
             file.toPath(),
             java.nio.file.attribute.BasicFileAttributes::class.java,
             java.nio.file.LinkOption.NOFOLLOW_LINKS,
-        ).fileKey() ?: Unit
+        ).fileKey()
     }.getOrNull()
+
+    private fun closeOrphanWritePinLocked() {
+        runCatching { orphanWriteChannel?.close() }
+        orphanWriteChannel = null
+        orphanWriteFileKey = null
+    }
+
+    private fun pinColdWriteOrphanLocked(file: java.io.File) {
+        closeOrphanWritePinLocked()
+        if (!file.exists()) return
+        // Hold a read-only fd on the cold-start orphan until revocation so POSIX cannot reuse its inode
+        // after unlink before the observer processes DELETE.
+        val path = file.toPath()
+        repeat(2) {
+            val keyBefore = fileKeyOf(file) ?: return
+            val ch = runCatching {
+                java.nio.channels.FileChannel.open(path, java.nio.file.StandardOpenOption.READ)
+            }.getOrNull() ?: return
+            val keyAfter = fileKeyOf(file)
+            if (keyAfter != null && keyAfter == keyBefore) {
+                orphanWriteChannel = ch
+                orphanWriteFileKey = keyAfter
+                return
+            }
+            runCatching { ch.close() }
+        }
+    }
 
     private fun hasZeroRev(dir: java.io.File): Boolean {
         val rev = java.io.File(dir, "app-revision")
@@ -367,15 +394,29 @@ internal object WidgetStateWatch {
 
     private fun clearOrphanRepairLocked() {
         orphanRepairNeeded = false
-        orphanWriteFileKey = null
+        closeOrphanWritePinLocked()
         reconcileOrphanWrites = false
     }
 
     private fun isColdOrphanStillPresentLocked(dir: java.io.File): Boolean {
         if (!orphanRepairNeeded) return false
-        val curWriteKey = fileKeyOf(java.io.File(dir, "store-write-pending"))
-        val writeMatches = orphanWriteFileKey != null && curWriteKey != null && curWriteKey == orphanWriteFileKey
-        if (writeMatches || hasZeroRev(dir)) return true
+        val writeFile = java.io.File(dir, "store-write-pending")
+        val curWriteKey = fileKeyOf(writeFile)
+        if (curWriteKey != null) {
+            if (orphanWriteFileKey != null && curWriteKey == orphanWriteFileKey) return true
+            // A different (live) write marker is present: never drain a live write. Drop the old orphan pin
+            // and defer any remaining 0-byte app-revision repair until the live write clears.
+            closeOrphanWritePinLocked()
+            if (!hasZeroRev(dir)) clearOrphanRepairLocked()
+            return false
+        }
+        if (writeFile.exists()) {
+            closeOrphanWritePinLocked()
+            if (!hasZeroRev(dir)) clearOrphanRepairLocked()
+            return false
+        }
+        closeOrphanWritePinLocked()
+        if (hasZeroRev(dir)) return true
         clearOrphanRepairLocked()
         return false
     }
@@ -644,11 +685,11 @@ internal object WidgetStateWatch {
             if (name == "store-write-pending" || name == "app-revision") {
                 if (name == "store-write-pending") {
                     synchronized(lock) {
-                        orphanWriteFileKey = null
+                        closeOrphanWritePinLocked()
                         if (!hasZeroRev(dir)) clearOrphanRepairLocked()
                     }
                 }
-                triggerDrainReconcileIfNeeded(app, dir)
+                triggerDrainReconcileIfNeeded(app, dir, useOrphanIfNeeded = name == "store-write-pending")
             } else if (name == "store-drain-pending") {
                 synchronized(lock) {
                     if (reconcileKey(dir) == null) {

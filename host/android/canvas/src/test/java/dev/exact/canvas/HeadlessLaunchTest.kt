@@ -1077,26 +1077,61 @@ class HeadlessLaunchTest {
             assertEquals("waiting retry after 0-byte app-revision cleared must not drain a new live write", 1, zeroRevAttempts)
             writePending.delete()
 
-            // (c) Cold orphan store-write-pending replaced by a new live write (via DELETE+recreate or atomic rename)
-            //     must not be drained by a queued retry, start(), or onOwnerReady().
+            // (c) Cold orphan store-write-pending replaced by a new live write (via atomic rename, unlink+recreate
+            //     before DELETE, or DELETE+recreate) must not be drained — even when app-revision is 0 bytes (zero-rev
+            //     repair defers until the live write clears, then runs cleanly).
             WidgetStateWatch.resetForTests()
             WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
             writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
-            writePending.writeText("old-cold-orphan")
-            appRev.writeText("rev-non-empty")
-            var replacedOrphanAttempts = 0
-            Host.storeDrainResult = { replacedOrphanAttempts++; false }
+            writePending.writeText("old-cold-orphan-zero-rev")
+            appRev.writeText("")
+            var zeroRevReplacedAttempts = 0
+            Host.storeDrainResult = {
+                zeroRevReplacedAttempts++
+                if (zeroRevReplacedAttempts >= 2) {
+                    appRev.writeText("rev-after-deferred-zero-repair")
+                    true
+                } else {
+                    false
+                }
+            }
             WidgetStateWatch.start(app)
             main.idle()
-            assertEquals(1, replacedOrphanAttempts)
-            // Atomic temp-file rename creates a new inode even before DELETE arrives.
+            assertEquals("initial cold orphan attempt runs", 1, zeroRevReplacedAttempts)
+            // Atomically replace writePending while app-revision stays 0 bytes: must NOT drain the live write.
             val replacementTmp = java.io.File(dir, ".store-write-pending.live.tmp").apply { writeText("new-live-write") }
             assertTrue(replacementTmp.renameTo(writePending))
             main.idleFor(java.time.Duration.ofSeconds(35))
             WidgetStateWatch.start(app)
             WidgetStateWatch.onOwnerReady(app)
             main.idle()
-            assertEquals("atomically replaced live store-write-pending must not inherit cold orphan repair", 1, replacedOrphanAttempts)
+            assertEquals("zero-byte app-revision must defer repair while a replacement live write marker is present", 1, zeroRevReplacedAttempts)
+            // Once the live write unlinks while app-revision is still 0 bytes, deferred zero-rev repair runs.
+            writePending.delete()
+            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.DELETE, "store-write-pending")
+            main.idle()
+            assertEquals("deferred zero-byte app-revision repair runs once live write clears", 2, zeroRevReplacedAttempts)
+            assertEquals("rev-after-deferred-zero-repair", appRev.readText().trim())
+
+            // Unlink + immediate recreate BEFORE DELETE callback arrives: pinned fd prevents inode reuse so retry skips live write.
+            WidgetStateWatch.resetForTests()
+            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
+            writePending.writeText("old-cold-orphan-unlink")
+            appRev.writeText("rev-non-empty")
+            var unlinkRecreateAttempts = 0
+            Host.storeDrainResult = { unlinkRecreateAttempts++; false }
+            WidgetStateWatch.start(app)
+            main.idle()
+            assertEquals(1, unlinkRecreateAttempts)
+            writePending.delete()
+            writePending.writeText("live-recreated-before-delete")
+            main.idleFor(java.time.Duration.ofSeconds(35))
+            WidgetStateWatch.start(app)
+            WidgetStateWatch.onOwnerReady(app)
+            main.idle()
+            assertEquals("unlink+recreate before DELETE must not reuse pinned orphan inode or drain live write", 1, unlinkRecreateAttempts)
+
             // Same when DELETE arrives with non-empty app-revision before a live write starts.
             WidgetStateWatch.resetForTests()
             WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
