@@ -109,7 +109,19 @@ export function androidNotificationResources(manifest, dir, res, { channels, loc
   for (const [folder, lines] of strings) write(`${folder}/exact_channels.xml`, `<resources>\n${lines.join('\n')}\n</resources>\n`);
   write('xml/exact_channels.xml', `<channels>\n${items.map((l) => `${l}\n`).join('')}</channels>\n`);
   // The live activities Android shows as ongoing notifications, which the reader's `Activities` reads (LLP 1126 D13).
-  if (Array.isArray(activities) && activities.length) write('raw/exact_activities.json', `${JSON.stringify(activities)}\n`);
+  if (Array.isArray(activities) && activities.length) {
+    write('raw/exact_activities.json', `${JSON.stringify(activities)}\n`);
+    const hasActivitySymbols = activities.some((entry) => {
+      const a = entry?.android;
+      if (!a || typeof a !== 'object') return false;
+      if ([a.icon, a.trackerIcon, a.startIcon, a.endIcon].some((v) => typeof v === 'string' && v.startsWith('symbol:'))) return true;
+      return Array.isArray(a.actions) && a.actions.some((act) => typeof act?.icon === 'string' && act.icon.startsWith('symbol:'));
+    });
+    if (hasActivitySymbols) {
+      write('raw/exact_activity_symbols_keep.xml',
+        '<?xml version="1.0" encoding="utf-8"?>\n<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@xml/exact_shortcut_symbols" />\n');
+    }
+  }
   if (firebase) write('values/exact_google_services.xml', `<resources>\n${Object.entries(firebase)
     .map(([name, text]) => `    <string name="${name}" translatable="false">${resourceText(text)}</string>\n`).join('')}</resources>\n`);
   if (!icon) write('drawable/exact_notification.xml', '<inset xmlns:android="http://schemas.android.com/apk/res/android" android:drawable="@android:drawable/ic_popup_reminder" />\n');

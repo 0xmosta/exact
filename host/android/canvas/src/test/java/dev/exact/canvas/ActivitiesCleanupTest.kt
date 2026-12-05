@@ -18,8 +18,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
+import java.util.UUID
 
-/** Round 10 regressions for durable immediate-end rollback, stranded tombstoned children, reserved keys, and empty-row resume. */
+/** Round 10-11 regressions for immediate-end commits, grace FCM ends, pinned schemas, upgrade summaries, and nullable fields. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34, 35], manifest = Config.NONE, shadows = [ActivitiesTest.Host::class])
 class ActivitiesCleanupTest {
@@ -101,12 +103,12 @@ class ActivitiesCleanupTest {
         Activities.resetForTests()
     }
 
-    @Test fun local_immediate_end_commit_failure_short_circuits_and_rolls_back_durably() {
+    @Test fun local_immediate_end_uses_single_durable_meta_commit_and_recovers_leftover_state() {
         val id = send("startActivity", "remote", JSONObject().put("title", "Live").put("detail", "A")).getJSONObject("body").getString("id")
         val metaBefore = context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).getString(id, null)!!
         val stateBefore = context.getSharedPreferences("exact.activities", Context.MODE_PRIVATE).getString(id, null)!!
 
-        // Case 1: metaPrefs.commit() fails -> states.commit() must not run at all, end returns 400, notification remains.
+        // Case 1: metaPrefs.commit() fails -> single authoritative commit rejects with 400, preserving notification/meta/state.
         var stateCommits = 0
         Activities.application = wrappedContext(
             failMetaCommit = { true },
@@ -115,25 +117,36 @@ class ActivitiesCleanupTest {
         )
         val failMetaReply = send("endActivity", id, JSONObject().put("title", "Done").put("detail", "B"), "immediate")
         assertEquals(400, failMetaReply.getInt("status"))
-        assertEquals("states.commit() must be skipped after meta commit failure", 0, stateCommits)
+        assertEquals("states.commit() must not run", 0, stateCommits)
         assertTrue(manager.activeNotifications.any { it.id == 0x61637476 && it.tag == id })
         assertEquals(metaBefore, context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).getString(id, null))
         assertEquals(stateBefore, context.getSharedPreferences("exact.activities", Context.MODE_PRIVATE).getString(id, null))
+        assertNull(context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).getString("_dismissed_instances", null))
 
-        // Case 2: metaPrefs.commit() succeeds then states.commit() fails -> meta rollback must use synchronous commit().
+        // Case 2: metaPrefs.commit() succeeds; even if states.apply() is lost before restart, end succeeds and report() prunes leftover state.
         var metaCommitCount = 0
         Activities.application = wrappedContext(
             failMetaCommit = { false },
             failStateCommit = { true },
             onMetaCommit = { if (it) metaCommitCount++ },
         )
-        val failStateReply = send("endActivity", id, JSONObject().put("title", "Done").put("detail", "B"), "immediate")
-        assertEquals(400, failStateReply.getInt("status"))
-        assertEquals("expected initial meta commit plus synchronous rollback commit", 2, metaCommitCount)
-        assertTrue(manager.activeNotifications.any { it.id == 0x61637476 && it.tag == id })
-        assertEquals(metaBefore, context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).getString(id, null))
-        assertEquals(stateBefore, context.getSharedPreferences("exact.activities", Context.MODE_PRIVATE).getString(id, null))
-        assertNull(context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).getString("_dismissed_instances", null))
+        val okReply = send("endActivity", id, JSONObject().put("title", "Done").put("detail", "B"), "immediate")
+        assertEquals(200, okReply.getInt("status"))
+        assertEquals("exactly one authoritative meta commit", 1, metaCommitCount)
+        assertFalse(manager.activeNotifications.any { it.id == 0x61637476 && it.tag == id })
+        assertNull(context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).getString(id, null))
+        assertNotNull(context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).getString("_dismissed_instances", null))
+
+        // Simulate states.apply() never reaching disk before restart: report() prunes it without reviving the activity.
+        context.getSharedPreferences("exact.activities", Context.MODE_PRIVATE).edit().putString(id, stateBefore).commit()
+        Activities.resetForTests()
+        Activities.application = context
+        Activities.rows = mapOf("remote" to Activities.Row("remote", "trips", "title", "detail", push = true))
+        ActivitiesTest.Host.reports.clear()
+        Activities.request("""{"enumerate":true}""")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0, ActivitiesTest.Host.reports.last { it.has("activities") }.getJSONArray("activities").length())
+        assertNull("leftover state must be pruned on recovery", context.getSharedPreferences("exact.activities", Context.MODE_PRIVATE).getString(id, null))
     }
 
     @Test fun push_immediate_end_aborts_before_cancel_when_commit_fails() {
@@ -219,5 +232,158 @@ class ActivitiesCleanupTest {
         val listed = ActivitiesTest.Host.reports.last { it.has("activities") }.getJSONArray("activities")
         assertEquals(1, listed.length())
         assertEquals(id, listed.getJSONObject(0).getString("id"))
+    }
+
+    @Test fun push_immediate_end_honors_crash_start_grace_and_enforces_token_and_seq() {
+        val id = "grace-push-1"
+        val inst = UUID.randomUUID().toString()
+        val token = "a".repeat(64)
+        val now = System.currentTimeMillis()
+        context.getSharedPreferences("exact.activities", Context.MODE_PRIVATE).edit()
+            .putString(id, """{"title":"Booting","detail":"Soon"}""").commit()
+        context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).edit()
+            .putString(
+                id,
+                JSONObject()
+                    .put("instance", inst)
+                    .put("token", token)
+                    .put("seq", 5)
+                    .put("startedAt", now - 2_000L)
+                    .put("kind", "remote")
+                    .toString(),
+            )
+            .commit()
+
+        // Wrong token and stale seq are both refused during grace.
+        assertTrue(Activities.handlePush(context, mapOf("exact_activity" to "end", "id" to id, "token" to "b".repeat(64), "seq" to "6", "policy" to "immediate")))
+        assertNotNull(context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).getString(id, null))
+        assertTrue(Activities.handlePush(context, mapOf("exact_activity" to "end", "id" to id, "token" to token, "seq" to "5", "policy" to "immediate")))
+        assertNotNull(context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).getString(id, null))
+
+        // Authenticated immediate end with advancing seq terminates the grace start durably and records tombstone.
+        assertTrue(Activities.handlePush(context, mapOf("exact_activity" to "end", "id" to id, "token" to token, "seq" to "6", "policy" to "immediate")))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).getString(id, null))
+        val dismissed = context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).getString("_dismissed_instances", null)
+        assertTrue("tombstone must record grace instance", dismissed?.contains("$id:$inst") == true)
+        ActivitiesTest.Host.reports.clear()
+        Activities.request("""{"enumerate":true}""")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0, ActivitiesTest.Host.reports.last { it.has("activities") }.getJSONArray("activities").length())
+    }
+
+    @Test fun post_ota_local_update_and_kept_end_validate_against_pinned_schema() {
+        val exactDir = File(context.filesDir, "exact/test-pin-app").apply { deleteRecursively(); mkdirs() }
+        val updateDir = File(exactDir, "update").apply { mkdirs() }
+        val otaA = File(updateDir, "gen/ota_pin_a/assets").apply { mkdirs() }
+        val otaB = File(updateDir, "gen/ota_pin_b/assets").apply { mkdirs() }
+        File(otaA, "plans").mkdirs(); File(otaA, "activities").mkdirs()
+        File(otaB, "plans").mkdirs(); File(otaB, "activities").mkdirs()
+        File(otaA.parentFile!!, "app.plan").writeBytes(byteArrayOf(1))
+        File(otaA.parentFile!!, "exact.json").writeText("{}")
+        File(otaB.parentFile!!, "app.plan").writeBytes(byteArrayOf(1))
+        File(otaB.parentFile!!, "exact.json").writeText("{}")
+        val streamJson = """"stream":{"channel":"production","compatibilityId":"compat-1","seq":1}"""
+        val digestA = "3".repeat(64)
+        val digestB = "4".repeat(64)
+        File(otaA, "plans/activities.json").writeText("""[{"kind":"remote","shape":"$digestA"}]""")
+        File(otaA, "activities/remote.schema.json").writeText(
+            """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"}},"required":["title","detail"],"additionalProperties":false}""",
+        )
+        File(otaB, "plans/activities.json").writeText("""[{"kind":"remote","shape":"$digestB"}]""")
+        File(otaB, "activities/remote.schema.json").writeText(
+            """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"},"eta":{"type":"string"}},"required":["title","detail","eta"],"additionalProperties":false}""",
+        )
+        File(updateDir, "record.json").writeText("""{"codec":2,"selected":"ota_pin_a",$streamJson}""")
+        ActivitiesTest.Host.assetRootOverride = otaA.path
+        AssetRoot.recordActiveRoot(context, otaA.path)
+
+        try {
+            val id = send("startActivity", "remote", JSONObject().put("title", "Gen A").put("detail", "1")).getJSONObject("body").getString("id")
+            val token = JSONObject(context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).getString(id, null)!!).getString("token")
+
+            // Switch active generation to B and delete A (GC) so only pinned schemaJson remains.
+            File(updateDir, "record.json").writeText("""{"codec":2,"selected":"ota_pin_b","lastGood":"ota_pin_a",$streamJson}""")
+            ActivitiesTest.Host.assetRootOverride = otaB.path
+            AssetRoot.recordActiveRoot(context, otaB.path)
+            otaA.parentFile!!.deleteRecursively()
+
+            // Local update with schema-B extra field must be rejected against pinned schema A.
+            val badUpdate = send("updateActivity", id, JSONObject().put("title", "Gen B").put("detail", "2").put("eta", "5m"))
+            assertEquals("post-OTA local update must reject schema-B field", 400, badUpdate.getInt("status"))
+
+            // Local update matching pinned schema A succeeds.
+            val okUpdate = send("updateActivity", id, JSONObject().put("title", "Gen A2").put("detail", "2"))
+            assertEquals(200, okUpdate.getInt("status"))
+
+            // Local kept end with schema-B extra field must also be rejected.
+            val badKeptEnd = send("endActivity", id, JSONObject().put("title", "Done").put("detail", "3").put("eta", "0m"), "default")
+            assertEquals("post-OTA kept end must reject schema-B field", 400, badKeptEnd.getInt("status"))
+
+            // Subsequent stateless FCM kept end still succeeds because saved state conforms to pinned schema A.
+            assertTrue(Activities.handlePush(context, mapOf("exact_activity" to "end", "id" to id, "token" to token, "policy" to "default")))
+            shadowOf(Looper.getMainLooper()).idle()
+            val posted = manager.activeNotifications.single { it.id == 0x61637476 && it.tag == id }
+            assertTrue("stateless FCM kept end must succeed", posted.notification.extras.getLong("dev.exact.activity.ended", 0L) > 0L)
+        } finally {
+            ActivitiesTest.Host.assetRootOverride = null
+            exactDir.deleteRecursively()
+        }
+    }
+
+    @Test fun upgrade_base_version_summary_is_cancelled_while_unrelated_summary_is_preserved() {
+        val legacyId = "legacy-upgrade-1"
+        val unrelatedId = "other-sdk-group"
+        context.getSharedPreferences("exact.activities", Context.MODE_PRIVATE).edit()
+            .putString(legacyId, """{"title":"Old","detail":"PreUpgrade"}""").commit()
+        val legacySummary = Notification.Builder(context, "trips")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Old")
+            .setGroup(legacyId)
+            .setGroupSummary(true)
+            .build()
+        val unrelatedSummary = Notification.Builder(context, "trips")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Other")
+            .setGroup(unrelatedId)
+            .setGroupSummary(true)
+            .build()
+        manager.notify(legacyId, 0x61637476 + 1, legacySummary)
+        manager.notify(unrelatedId, 0x61637476 + 1, unrelatedSummary)
+
+        Activities.request("""{"enumerate":true}""")
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(
+            "base-version orphaned summary matching persisted states key must be cancelled",
+            manager.activeNotifications.any { it.id == 0x61637476 + 1 && it.tag == legacyId },
+        )
+        assertTrue(
+            "unrelated summary not in Exact states must be preserved",
+            manager.activeNotifications.any { it.id == 0x61637476 + 1 && it.tag == unrelatedId },
+        )
+        assertNull(context.getSharedPreferences("exact.activities", Context.MODE_PRIVATE).getString(legacyId, null))
+    }
+
+    @Test fun validate_state_allows_null_segments_points_metrics_without_schema() {
+        val row = Activities.Row(
+            kind = "rich",
+            channel = "trips",
+            title = "title",
+            segments = "segments",
+            points = "points",
+            metrics = "metrics",
+        )
+        val nullState = JSONObject()
+            .put("title", "Live")
+            .put("segments", JSONObject.NULL)
+            .put("points", JSONObject.NULL)
+            .put("metrics", JSONObject.NULL)
+        assertNull("null optional collections must be accepted when schema is absent", ActivityStyles.validateState(row, nullState, null))
+
+        val strictSchema = JSONObject(
+            """{"type":"object","properties":{"title":{"type":"string"},"segments":{"type":"array"},"points":{"type":"array"},"metrics":{"type":"array"}},"required":["title","segments","points","metrics"]}""",
+        )
+        assertNotNull("non-nullable schema must still reject null collections", ActivityStyles.validateState(row, nullState, strictSchema))
     }
 }

@@ -735,8 +735,11 @@ class ActivitiesTest {
             assertEquals(400, badMetrics.getInt("status"))
             val badSub = send("startActivity", "priv", JSONObject().put("title", "T").put("detail", "D").put("sub", JSONObject.NULL).put("at", pickupAt).put("url", "/a").put("metrics", JSONArray()))
             assertEquals(400, badSub.getInt("status"))
-            // Even when schema is unavailable, a mapped list rejects null (fail-closed).
-            val badNoSchemaList = send("startActivity", "noschema", JSONObject().put("title", "T").put("metrics", JSONObject.NULL))
+            // When schema is unavailable, a mapped option<list> accepts null (matching string/number/bool fields)
+            // while still rejecting wrong non-null types.
+            val okNoSchemaNullList = send("startActivity", "noschema", JSONObject().put("title", "T").put("metrics", JSONObject.NULL))
+            assertEquals(200, okNoSchemaNullList.getInt("status"))
+            val badNoSchemaList = send("startActivity", "noschema", JSONObject().put("title", "T").put("metrics", "not-a-list"))
             assertEquals(400, badNoSchemaList.getInt("status"))
 
             // Private countdown supplies an explicit redacted publicVersion omitting `when` and chronometer flags.

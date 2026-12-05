@@ -357,7 +357,46 @@ object Activities {
         pushSeq: Long?,
         parsedState: JSONObject?,
     ) {
-        val (row, extras) = existing(app, id)
+        val now = System.currentTimeMillis()
+        val rawPolicy = data["policy"] ?: "default"
+        val policy: Any = rawPolicy.toLongOrNull() ?: rawPolicy
+        val immediateEndNow = command == "end" &&
+            (policy == "immediate" || (policy is Number && policy.toLong() <= now))
+        val existingPair = runCatching { existing(app, id) }.getOrNull()
+        if (immediateEndNow) {
+            val sent = pending[id]
+            if (sent != null && sent.extras == null) return
+            val extras = existingPair?.second
+            if (extras != null && extras.getLong(ENDED, 0) != 0L) return
+            val meta = if (extras != null) {
+                val inst = extras.getString(INSTANCE)?.takeIf { it.isNotEmpty() } ?: return
+                val live = active(app, id)?.takeIf { it.notification.extras.getString(INSTANCE) == inst }
+                if (live != null) reconcileDisplayedPost(app, id, inst, live.notification.extras.getLong(POST, 0L)).second
+                else readMeta(app, id, inst)
+            } else {
+                // Honor authenticated immediate ends during crash-recovery start grace before Android lists the child.
+                readMeta(app, id, expectedInstance = null)?.takeIf {
+                    it.pendingStartAtMs > 0L && now - it.pendingStartAtMs in 0 until PENDING_POST_TTL_MS &&
+                        !isDismissedInstance(app, id, it.instance)
+                }
+            } ?: return
+            val row = existingPair?.first ?: meta.kind?.let { rows(app)[it] }
+            if (row != null && !row.push) return
+            if (meta.ended) return
+            val expectedToken = meta.token ?: return
+            if (!MessageDigest.isEqual(expectedToken.toByteArray(Charsets.UTF_8), pushToken.toByteArray(Charsets.UTF_8))) return
+            val pendingOp = pendingFor(id, meta.instance)
+            if (pendingOp?.commitMeta?.ended == true || meta.pendingPosts.any { it.ended }) return
+            val effectiveSeq = ActivityStyles.maxSeq(meta, pendingOp?.commitMeta?.seq)
+            if (effectiveSeq != null && (pushSeq == null || pushSeq <= effectiveSeq)) return
+            dismissAndForgetSync(app, id, meta.instance)
+            val op = Pending(nextMark(), null)
+            pending[id] = op
+            cancel(app, id)
+            settlePush(app, id, op, SHOWN_TRIES)
+            return
+        }
+        val (row, extras) = existingPair ?: return
         if (!row.push) return
         if (extras.getLong(ENDED, 0) != 0L) return
         val instance = extras.getString(INSTANCE)?.takeIf { it.isNotEmpty() } ?: return
@@ -372,26 +411,8 @@ object Activities {
         if (!MessageDigest.isEqual(expectedToken.toByteArray(Charsets.UTF_8), pushToken.toByteArray(Charsets.UTF_8))) return
         val pendingOp = pendingFor(id, instance)
         if (pendingOp?.commitMeta?.ended == true || meta.pendingPosts.any { it.ended }) return
-        // Compare against persisted meta.seq, uncommitted in-flight settle seq, and any crash-retained PendingPosts.
-        val effectiveSeq = (
-            listOfNotNull(meta.seq, pendingOp?.commitMeta?.seq) +
-                meta.pendingPosts.mapNotNull { it.seq }
-            ).maxOrNull()
+        val effectiveSeq = ActivityStyles.maxSeq(meta, pendingOp?.commitMeta?.seq)
         if (effectiveSeq != null && (pushSeq == null || pushSeq <= effectiveSeq)) return
-
-        val rawPolicy = data["policy"] ?: "default"
-        val policy: Any = rawPolicy.toLongOrNull() ?: rawPolicy
-        val immediateEndNow = command == "end" &&
-            (policy == "immediate" || (policy is Number && policy.toLong() <= System.currentTimeMillis()))
-        // Immediate end posts no state and uses no assets or schemas; always cancel an authenticated live notification.
-        if (immediateEndNow) {
-            dismissAndForgetSync(app, id, instance)
-            val op = Pending(nextMark(), null)
-            pending[id] = op
-            cancel(app, id)
-            settlePush(app, id, op, SHOWN_TRIES)
-            return
-        }
 
         // Resolve ONE generation (preferring the activity's pinned starting generation) for both digest and schema.
         // If GC already collected the starting OTA generation, fall back to the pinned schema/shape stored at start().
@@ -613,40 +634,12 @@ object Activities {
         postedMark: Long,
     ): Pair<String?, ActivityStyles.ActivityMeta?> {
         val meta = readMeta(context, id, inst) ?: return states(context).getString(id, null) to null
-        if (meta.pendingPosts.isEmpty() && meta.pendingStartAtMs == 0L) return states(context).getString(id, null) to meta
-        val now = System.currentTimeMillis()
-        val hasInFlight = pending[id] != null
-        val keepFresh: (ActivityStyles.PendingPost) -> Boolean = {
-            hasInFlight || (it.wallMs > 0L && now - it.wallMs in 0 until PENDING_POST_TTL_MS)
-        }
-        val idx = if (postedMark != 0L) meta.pendingPosts.indexOfFirst { it.mark == postedMark } else -1
-        if (idx >= 0) {
-            val matched = meta.pendingPosts[idx]
-            val remaining = meta.pendingPosts.subList(idx + 1, meta.pendingPosts.size).filter(keepFresh)
-            val ended = meta.ended || matched.ended
-            val promotedSeq = (
-                listOfNotNull(meta.seq) +
-                    meta.pendingPosts.subList(0, idx + 1).mapNotNull { it.seq }
-                ).maxOrNull()
-            val promoted = meta.copy(
-                seq = promotedSeq,
-                ended = ended,
-                endedUntil = matched.endedUntil ?: meta.endedUntil,
-                token = if (ended) null else meta.token,
-                pendingPosts = remaining,
-                pendingStartAtMs = 0L,
-            )
-            states(context).edit().putString(id, matched.stateJson).apply()
-            writeMeta(context, id, promoted)
-            return matched.stateJson to promoted
-        }
-        val remaining = if (!hasInFlight) meta.pendingPosts.filter(keepFresh) else meta.pendingPosts
-        if (remaining.size != meta.pendingPosts.size || meta.pendingStartAtMs != 0L) {
-            val cleaned = meta.copy(pendingPosts = remaining, pendingStartAtMs = 0L)
-            writeMeta(context, id, cleaned)
-            return states(context).getString(id, null) to cleaned
-        }
-        return states(context).getString(id, null) to meta
+        val (matchedState, nextMeta, dirty) = ActivityStyles.reconcilePendingPosts(
+            meta, postedMark, System.currentTimeMillis(), pending[id] != null, PENDING_POST_TTL_MS,
+        )
+        if (matchedState != null) states(context).edit().putString(id, matchedState).apply()
+        if (dirty) writeMeta(context, id, nextMeta)
+        return (matchedState ?: states(context).getString(id, null)) to nextMeta
     }
 
     private fun resolvePinnedRoot(
@@ -677,13 +670,8 @@ object Activities {
 
     private fun groupKey(id: String, instance: String): String = "$GROUP_PREFIX$id:$instance"
 
-    private fun readDismissedSet(context: Context): LinkedHashSet<String> {
-        val raw = metaPrefs(context).getString(META_DISMISSED, null) ?: return LinkedHashSet()
-        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return LinkedHashSet()
-        return LinkedHashSet<String>(arr.length()).apply {
-            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotEmpty() }?.let(::add)
-        }
-    }
+    private fun readDismissedSet(context: Context): LinkedHashSet<String> =
+        ActivityStyles.decodeDismissedSet(metaPrefs(context).getString(META_DISMISSED, null))
 
     private fun activeInstanceKeys(context: Context): Set<String> = HashSet<String>().apply {
         for (posted in manager(context).activeNotifications) {
@@ -706,33 +694,27 @@ object Activities {
         if (set.add("$id:$instance")) writeDismissedSet(context, set)
     }
 
-    /** Durably record dismissal and remove metadata/state before cancellation; throws [Refused] on commit failure. */
+    /** Durably record dismissal and remove metadata in one authoritative commit before cancellation; cleans up
+     * `states` best-effort (and `report()` prunes any leftover state). Throws [Refused] on commit failure. */
     private fun dismissAndForgetSync(context: Context, id: String, instance: String) {
         val mPrefs = metaPrefs(context)
-        val sPrefs = states(context)
         val metaKey = !id.startsWith("_")
         val prevMeta = if (metaKey) mPrefs.getString(id, null) else null
         val prevDismissed = mPrefs.getString(META_DISMISSED, null)
-        val prevState = sPrefs.getString(id, null)
         val set = readDismissedSet(context)
         val metaEdit = mPrefs.edit().apply { if (metaKey) remove(id) }
         if (instance.isNotEmpty() && set.add("$id:$instance")) {
             val trimmed = ActivityStyles.trimDismissed(set, activeInstanceKeys(context), MAX_PERSISTED_DISMISSED)
             metaEdit.putString(META_DISMISSED, JSONArray(trimmed).toString())
         }
-        val metaOk = metaEdit.commit()
-        val stateOk = metaOk && sPrefs.edit().remove(id).commit()
-        if (!stateOk) {
-            val restoreMeta = mPrefs.edit().apply {
+        if (!metaEdit.commit()) {
+            mPrefs.edit().apply {
                 if (metaKey) { if (prevMeta != null) putString(id, prevMeta) else remove(id) }
                 if (prevDismissed != null) putString(META_DISMISSED, prevDismissed) else remove(META_DISMISSED)
-            }
-            if (metaOk) restoreMeta.commit() else restoreMeta.apply()
-            if (metaOk) {
-                sPrefs.edit().apply { if (prevState != null) putString(id, prevState) else remove(id) }.apply()
-            }
+            }.apply()
             throw Refused("could not persist end of activity $id")
         }
+        states(context).edit().remove(id).apply()
     }
 
     private fun isDismissedInstance(context: Context, id: String, instance: String?): Boolean =
@@ -844,6 +826,19 @@ object Activities {
         return id
     }
 
+    private fun pinnedSchemaFor(
+        context: Context,
+        kind: String,
+        meta: ActivityStyles.ActivityMeta?,
+        storedShape: String?,
+        fallbackRoot: AssetRoot.ResolvedRoot,
+    ): JSONObject? {
+        val pinnedRoot = meta?.let { resolvePinnedRoot(context, kind, it, storedShape) }
+        return pinnedRoot?.let { loadSchema(context, kind, it) }
+            ?: meta?.schemaJson?.let { runCatching { JSONObject(it) }.getOrNull() }
+            ?: loadSchema(context, kind, fallbackRoot)
+    }
+
     private fun update(
         context: Context,
         id: String,
@@ -857,25 +852,21 @@ object Activities {
         syncPendingPost: Boolean = true,
     ): String {
         val (row, extras) = existing(context, id)
-        val effectiveSchema = schema ?: loadSchema(context, row.kind, assetRoot)
-        check(row, state, effectiveSchema)
         if (extras.getLong(ENDED, 0) != 0L) throw Refused("activity $id has ended")
         val instance = extras.getString(INSTANCE)?.takeIf { it.isNotEmpty() }
             ?: throw Refused("activity $id has no instance token")
-        // Reconcile any crash-persisted PendingPost currently shown in the shade before superseding it
-        // so a local update after process death never drops a higher FCM seq watermark or revives a queued kept-end.
+        // Reconcile any crash-persisted PendingPost before validating against the activity's pinned schema so a
+        // post-OTA local update never persists state that breaks a later stateless FCM end.
         val reconciledMeta = active(context, id)?.takeIf { it.notification.extras.getString(INSTANCE) == instance }?.let { live ->
             reconcileDisplayedPost(context, id, instance, live.notification.extras.getLong(POST, 0L)).second
         } ?: readMeta(context, id, instance)
+        val effectiveSchema = schema ?: pinnedSchemaFor(context, row.kind, reconciledMeta, reconciledMeta?.shape ?: extras.getString(SHAPE), assetRoot)
+        check(row, state, effectiveSchema)
         if (reconciledMeta?.ended == true || reconciledMeta?.pendingPosts?.any { it.ended } == true) {
             throw Refused("activity $id has ended")
         }
-        // Preserve any uncommitted push metadata (e.g., seq) if this local update supersedes an in-flight or crash-queued push.
         val pendingMeta = pendingFor(id, instance)?.commitMeta
-        val highSeq = (
-            listOfNotNull(reconciledMeta?.seq, pendingMeta?.seq) +
-                reconciledMeta?.pendingPosts.orEmpty().mapNotNull { it.seq }
-            ).maxOrNull()
+        val highSeq = ActivityStyles.maxSeq(reconciledMeta, pendingMeta?.seq)
         val effectiveCommitMeta = commitMeta ?: pendingMeta?.copy(seq = highSeq) ?: reconciledMeta?.takeIf { highSeq != null }?.copy(seq = highSeq)
         post(
             context, row, id, System.currentTimeMillis(), extras.getLong(STARTED), instance, state,
@@ -923,16 +914,13 @@ object Activities {
         val (row, extras) = existing(context, id)
         val inst = extras.getString(INSTANCE)?.takeIf { it.isNotEmpty() }
             ?: throw Refused("activity $id has no instance token")
-        val effectiveSchema = schema ?: loadSchema(context, row.kind, assetRoot)
-        check(row, state, effectiveSchema)
         val reconciledMeta = active(context, id)?.takeIf { it.notification.extras.getString(INSTANCE) == inst }?.let { live ->
             reconcileDisplayedPost(context, id, inst, live.notification.extras.getLong(POST, 0L)).second
         } ?: readMeta(context, id, inst)
+        val effectiveSchema = schema ?: pinnedSchemaFor(context, row.kind, reconciledMeta, reconciledMeta?.shape ?: extras.getString(SHAPE), assetRoot)
+        check(row, state, effectiveSchema)
         val baseMeta = commitMeta ?: pendingFor(id, inst)?.commitMeta ?: reconciledMeta
-        val highSeq = (
-            listOfNotNull(baseMeta?.seq, reconciledMeta?.seq) +
-                reconciledMeta?.pendingPosts.orEmpty().mapNotNull { it.seq }
-            ).maxOrNull()
+        val highSeq = ActivityStyles.maxSeq(reconciledMeta, baseMeta?.seq)
         val nextMeta = baseMeta?.copy(token = null, ended = true, endedUntil = until, seq = highSeq)
         post(
             context, row, id, now, extras.getLong(STARTED), inst, state,
@@ -1469,6 +1457,8 @@ object Activities {
             }
         }
         val kept = reportedIds + pending.keys + pendingStartGrace
+        // Capture persisted IDs before pruning so base-version summaries (`group == tag`) are also cleaned up on upgrade.
+        val persistedIds = states.all.keys.toSet()
         states.all.keys.filter { it !in kept }.takeIf { it.isNotEmpty() }?.let { gone ->
             states.edit().apply { gone.forEach { remove(it) } }.apply()
         }
@@ -1477,7 +1467,7 @@ object Activities {
         }
         active.filter {
             it.id == SUMMARY && it.tag != null &&
-                it.notification.group?.startsWith(GROUP_PREFIX) == true &&
+                ActivityStyles.isExactSummary(it.notification, it.tag, GROUP_PREFIX, persistedIds) &&
                 it.tag !in kept
         }.forEach { manager(context).cancel(it.tag, SUMMARY) }
         tapIntents.keys.filter { it !in kept }.forEach { cancelTapIntents(it) }

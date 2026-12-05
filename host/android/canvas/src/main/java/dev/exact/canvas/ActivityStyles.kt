@@ -431,7 +431,7 @@ internal object ActivityStyles {
             if (!state.has(field)) return "activity ${row.kind}'s state has no field $field"
             val value = state.optNull(field)
             if (value == null) {
-                if (!schemaFieldAllowsNull(schema, field)) return "activity ${row.kind}'s $field is required and cannot be null"
+                if (schema != null && !schemaFieldAllowsNull(schema, field)) return "activity ${row.kind}'s $field is required and cannot be null"
             } else {
                 if (value !is JSONArray) return "activity ${row.kind}'s $field is not a list"
                 for (i in 0 until value.length()) {
@@ -449,7 +449,7 @@ internal object ActivityStyles {
             if (!state.has(field)) return "activity ${row.kind}'s state has no field $field"
             val value = state.optNull(field)
             if (value == null) {
-                if (!schemaFieldAllowsNull(schema, field)) return "activity ${row.kind}'s $field is required and cannot be null"
+                if (schema != null && !schemaFieldAllowsNull(schema, field)) return "activity ${row.kind}'s $field is required and cannot be null"
             } else {
                 if (value !is JSONArray) return "activity ${row.kind}'s $field is not a list"
                 for (i in 0 until value.length()) {
@@ -467,7 +467,7 @@ internal object ActivityStyles {
             if (!state.has(field)) return "activity ${row.kind}'s state has no field $field"
             val value = state.optNull(field)
             if (value == null) {
-                if (!schemaFieldAllowsNull(schema, field)) return "activity ${row.kind}'s $field is required and cannot be null"
+                if (schema != null && !schemaFieldAllowsNull(schema, field)) return "activity ${row.kind}'s $field is required and cannot be null"
             } else {
                 if (value !is JSONArray) return "activity ${row.kind}'s $field is not a list"
                 for (i in 0 until value.length()) {
@@ -603,6 +603,14 @@ internal object ActivityStyles {
         return sanitized
     }
 
+    internal fun decodeDismissedSet(raw: String?): LinkedHashSet<String> {
+        if (raw == null) return LinkedHashSet()
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return LinkedHashSet()
+        return LinkedHashSet<String>(arr.length()).apply {
+            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotEmpty() }?.let(::add)
+        }
+    }
+
     internal fun trimDismissed(set: Set<String>, activeKeys: Set<String>, maxSize: Int): List<String> =
         if (set.size > maxSize) {
             val pinned = set.filter { it in activeKeys }
@@ -611,6 +619,58 @@ internal object ActivityStyles {
         } else {
             set.toList()
         }
+
+    internal fun reconcilePendingPosts(
+        meta: ActivityMeta,
+        postedMark: Long,
+        now: Long,
+        hasInFlight: Boolean,
+        ttlMs: Long,
+    ): Triple<String?, ActivityMeta, Boolean> {
+        if (meta.pendingPosts.isEmpty() && meta.pendingStartAtMs == 0L) return Triple(null, meta, false)
+        val keepFresh: (PendingPost) -> Boolean = {
+            hasInFlight || (it.wallMs > 0L && now - it.wallMs in 0 until ttlMs)
+        }
+        val idx = if (postedMark != 0L) meta.pendingPosts.indexOfFirst { it.mark == postedMark } else -1
+        if (idx >= 0) {
+            val matched = meta.pendingPosts[idx]
+            val remaining = meta.pendingPosts.subList(idx + 1, meta.pendingPosts.size).filter(keepFresh)
+            val ended = meta.ended || matched.ended
+            val promotedSeq = (
+                listOfNotNull(meta.seq) +
+                    meta.pendingPosts.subList(0, idx + 1).mapNotNull { it.seq }
+                ).maxOrNull()
+            val promoted = meta.copy(
+                seq = promotedSeq,
+                ended = ended,
+                endedUntil = matched.endedUntil ?: meta.endedUntil,
+                token = if (ended) null else meta.token,
+                pendingPosts = remaining,
+                pendingStartAtMs = 0L,
+            )
+            return Triple(matched.stateJson, promoted, true)
+        }
+        val remaining = if (!hasInFlight) meta.pendingPosts.filter(keepFresh) else meta.pendingPosts
+        if (remaining.size != meta.pendingPosts.size || meta.pendingStartAtMs != 0L) {
+            return Triple(null, meta.copy(pendingPosts = remaining, pendingStartAtMs = 0L), true)
+        }
+        return Triple(null, meta, false)
+    }
+
+    internal fun maxSeq(meta: ActivityMeta?, pendingSeq: Long?): Long? =
+        (listOfNotNull(meta?.seq, pendingSeq) + meta?.pendingPosts.orEmpty().mapNotNull { it.seq }).maxOrNull()
+
+    internal fun isExactSummary(
+        notification: Notification,
+        tag: String?,
+        groupPrefix: String,
+        persistedIds: Set<String>,
+    ): Boolean {
+        val group = notification.group ?: return false
+        if (group.startsWith(groupPrefix)) return true
+        return tag != null && group == tag && tag in persistedIds &&
+            (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+    }
 
     internal fun parseRows(text: String): Map<String, Activities.Row> {
         val list = JSONArray(text)

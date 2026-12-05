@@ -425,7 +425,15 @@ android {
         res.resolve("xml/exact_shortcut_symbols.xml").writeText("<symbols>\n" + symbolNames.entries.joinToString("") {
             "    <symbol name=\"${attr(it.key)}\" drawable=\"@drawable/${iconName(it.value)}\" />\n"
         } + "</symbols>\n")
-        if (extensionDirs.any { file(it).resolve("QuickActions.kt").isFile }) {
+        val hasActivitySymbols = (manifest["live_activities"] as? List<*>).orEmpty()
+            .mapNotNull { (it as? Map<*, *>)?.get("android") as? Map<*, *> }
+            .any { a ->
+                listOf(a["icon"], a["trackerIcon"], a["startIcon"], a["endIcon"])
+                    .any { (it as? String)?.startsWith("symbol:") == true } ||
+                    (a["actions"] as? List<*>).orEmpty()
+                        .any { ((it as? Map<*, *>)?.get("icon") as? String)?.startsWith("symbol:") == true }
+            }
+        if (hasActivitySymbols || extensionDirs.any { file(it).resolve("QuickActions.kt").isFile }) {
             res.resolve("raw").mkdirs()
             res.resolve("raw/exact_shortcut_keep.xml").writeText(
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +

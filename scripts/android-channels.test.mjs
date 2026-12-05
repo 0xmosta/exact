@@ -50,8 +50,17 @@ test('the mapped live activities ride as a raw list the reader reads, and none w
   const activities = [{ kind: 'patrol', android: { channel: 'default', title: 'title', progress: 'done' } }];
   androidNotificationResources({}, dir, res, { channels: [], base: 'en', activities });
   assert.deepEqual(JSON.parse(readFileSync(resolve(res, 'raw/exact_activities.json'), 'utf8')), activities);
+  assert.ok(!existsSync(resolve(res, 'raw/exact_activity_symbols_keep.xml')));
+  // Declaring any `symbol:` Live Update icon keeps `@xml/exact_shortcut_symbols` under release resource shrinking.
+  const symbolActivities = [{ kind: 'patrol', android: { channel: 'default', title: 'title', icon: 'symbol:bolt' } }];
+  androidNotificationResources({}, dir, res, { channels: [], base: 'en', activities: symbolActivities });
+  assert.match(readFileSync(resolve(res, 'raw/exact_activity_symbols_keep.xml'), 'utf8'), /tools:keep="@xml\/exact_shortcut_symbols"/);
+  const actionSymbolActivities = [{ kind: 'patrol', android: { channel: 'default', title: 'title', actions: [{ title: 'Go', url: '/', icon: 'symbol:send' }] } }];
+  androidNotificationResources({}, dir, res, { channels: [], base: 'en', activities: actionSymbolActivities });
+  assert.match(readFileSync(resolve(res, 'raw/exact_activity_symbols_keep.xml'), 'utf8'), /tools:keep="@xml\/exact_shortcut_symbols"/);
   androidNotificationResources({}, dir, res, { channels: [], base: 'en' });
   assert.ok(!existsSync(resolve(res, 'raw/exact_activities.json')));
+  assert.ok(!existsSync(resolve(res, 'raw/exact_activity_symbols_keep.xml')));
 }));
 
 test('stageAndroidActivitySchemas stages plans/activities.json and activities/*.schema.json into assets/app and clears stale files', () => inDir((dir) => {
