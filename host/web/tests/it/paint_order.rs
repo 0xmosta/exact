@@ -124,8 +124,12 @@ fn every_chrome_paint_case_writes_the_kernels_isolated_and_policy_sets() {
         agrees(&host, &css, fields[0]);
         let document = host.document().unwrap();
         let tree = host.runner_mut().document_tree().unwrap();
-        let (detached, _) =
-            exact_web::document::project_tree(&tree, host.runner(), Default::default()).unwrap();
+        let (detached, _) = exact_web::document::project_tree(
+            &tree,
+            host.runner(),
+            exact_web::document::Writing::at(host.location()),
+        )
+        .unwrap();
         assert_eq!(detached.root, document.root, "{}: DocTree", fields[0]);
         for (&id, css) in &css {
             let open = document
@@ -167,6 +171,42 @@ fn every_chrome_paint_case_writes_the_kernels_isolated_and_policy_sets() {
         apply(&mut css, &batch);
         agrees(&adopted, &css, fields[0]);
     }
+}
+
+#[test]
+fn a_deep_page_projects_links_at_its_address_and_adopts_its_checkpoint() {
+    let plan = contract::compile(
+        "component App\n  view\n    column\n      link href=\" #help\"\n        text \"Help\"\n      link href=\"?#\"\n        text \"Clear query\"\n",
+    )
+    .unwrap()
+    .encode();
+    let location = "/guide/a|b?tab=a";
+    exact_web::link(exact_web_capabilities::ALL);
+    let (host, _) =
+        Host::boot(&plan, caltrain_data::Caltrain, Default::default(), location).unwrap();
+    let root = host.document().unwrap().root;
+    assert!(
+        root.contains("href=\"/guide/a|b?tab=a#help\" data-exact-href=\" #help\""),
+        "{root}"
+    );
+    assert!(
+        root.contains("href=\"/guide/a|b?#\" data-exact-href=\"?#\""),
+        "{root}"
+    );
+    let page = exact_web::document::checkpoint(host.runner(), location);
+    let digest = exact_web::document::digest(&plan, location, &page, &root);
+    let (_, batch) = Host::boot_checkpoint(
+        &plan,
+        caltrain_data::Caltrain,
+        &page,
+        &digest,
+        vec![],
+        None,
+        Default::default(),
+        location,
+    )
+    .unwrap();
+    assert!(batch.contains("\"adopted\":true"), "{batch}");
 }
 
 fn view(host: &Web, name: &str) -> ViewId {

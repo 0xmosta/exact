@@ -53,17 +53,27 @@ test('an href that turns out empty is not written', async () => {
   const { P, sig, act, W } = await import(resolve(dir, 'rt.js'));
   // The page a URL is resolved against, for this test alone: test files share one process, and another's stand-in
   // document (frames-hatches.test.mjs leaves one) has no `baseURI`, so every `href` would be refused.
-  const had = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const saved = ['document', 'location'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
   globalThis.document = { baseURI: 'https://app.example/' };
+  globalThis.location = new URL('https://app.example/current?view=one');
   try {
     const a = new Link({});
     Object.assign(a, { getAttribute: k => a.attrs.get(k) ?? null, setAttribute: (k, v) => a.attrs.set(k, v), removeAttribute: k => a.attrs.delete(k) });
     const to = sig('');
     P(a, 'href', () => to());
     expect(a.hasAttribute('href')).toBe(false);
+    act(() => W(to, '#help'))();
+    expect(a.attrs.get('href')).toBe('/current?view=one#help');
+    expect(a.attrs.get('data-exact-href')).toBe('#help');
     act(() => W(to, '/about'))();
     expect(a.attrs.get('href')).toBe('/about');
+    expect(a.hasAttribute('data-exact-href')).toBe(false);
     act(() => W(to, ''))();
     expect(a.hasAttribute('href')).toBe(false);
-  } finally { if (had) Object.defineProperty(globalThis, 'document', had); else delete globalThis.document; }
+  } finally {
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  }
 });

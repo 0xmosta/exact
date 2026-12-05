@@ -78,6 +78,7 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
             };
             let rewrite = runtime_style_of(js);
             let writing = Writing {
+                location,
                 js_target: true,
                 style: Some(&rewrite),
                 sink: None,
@@ -228,6 +229,7 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
             &tree,
             runner,
             Writing {
+                location,
                 js_target: true,
                 style: Some(&rewrite),
                 sink: Some(&mut sink),

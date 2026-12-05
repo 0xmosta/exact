@@ -54,7 +54,7 @@ use exact_kernel::Kernel;
 use exact_plan::{Plan, RenderPolicy};
 use exact_runner::{DataSource, Dispatch, FailureKind, Interrupt, Outcome, RequestOut, Runner};
 use exact_web::document::{
-    build_locations, checkpoint, digest, project, read_checkpoint, route_at, Document, Site,
+    build_locations, checkpoint, digest, project_at, read_checkpoint, route_at, Document, Site,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -158,20 +158,6 @@ pub enum Ids {
     /// [`projects_as_booted`] names, saving the second tree (~1.4 ms of
     /// RealWorld's ~4.5 ms CPU a page).
     Any,
-}
-
-/// The document writer for the runtime that adopts the page: JavaScript
-/// uses conditional CSS fills and build-time media/asset tables; wasm uses the
-/// kernel's resolved rows.
-fn project_for<D: DataSource>(
-    ids: Ids,
-    runner: &Runner<D>,
-    tables: Option<&exact_web::document::NodeTables>,
-) -> Result<Document, exact_web::document::DocumentError> {
-    match ids {
-        Ids::Runtime => project(runner),
-        Ids::Any => exact_web::document::project_for_js_with(runner, tables),
-    }
 }
 
 /// Whether the tree a runner settles to projects as the tree one booted from
@@ -330,7 +316,8 @@ pub(crate) fn render_with_faults_at<D: DataSource + 'static, F: Fn() -> D>(
     let program = plan.into();
     let plan = &program;
     let direct = direct_for(plan, ids, projection)?;
-    let defer_media = ids == Ids::Any && tables.is_some_and(|t| !t.media.is_empty());
+    let tables = tables.filter(|_| ids == Ids::Any);
+    let defer_media = tables.is_some_and(|t| !t.media.is_empty());
     let mut page = settle_at(
         plan,
         data,
@@ -355,7 +342,7 @@ pub(crate) fn render_with_faults_at<D: DataSource + 'static, F: Fn() -> D>(
                         js_target: ids == Ids::Any,
                         prioritize_image: true,
                         tables,
-                        ..Default::default()
+                        ..exact_web::document::Writing::at(location)
                     },
                 )
                 .map_err(|e| e.to_string())?;
@@ -374,7 +361,8 @@ pub(crate) fn render_with_faults_at<D: DataSource + 'static, F: Fn() -> D>(
         }
     } else if ids == Ids::Any && projects_as_booted(plan) {
         Some((
-            project_for(ids, &page.runner, tables).map_err(|e| e.to_string())?,
+            project_at(&page.runner, location, ids == Ids::Any, tables)
+                .map_err(|e| e.to_string())?,
             page.runner.handlers(),
         ))
     } else {
@@ -507,7 +495,8 @@ fn written<D: DataSource + 'static, F: Fn() -> D>(
             // An open stream asked again at boot may draw or read the ambient clock
             drew |= ambient_tainted(&mut booted);
             (
-                project_for(ids, &booted, tables).map_err(|e| e.to_string())?,
+                project_at(&booted, location, ids == Ids::Any, tables)
+                    .map_err(|e| e.to_string())?,
                 booted.handlers(),
             )
         }

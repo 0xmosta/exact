@@ -1,7 +1,7 @@
 import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbolFit, tintFits } from "../symbol-geometry.js";
 import { downForDrag, dragPathFrom, elementOf, observeDragInput, pressedAt } from "../drag-input.js";
 import { picker, documentsGlue, track, iframeLoading, localAssetURL, host, agentMode, pageFacts, pageNative, loadAfterPaint, moduleReady, views, writeIn, now, afterNativePaint, log, retiredViews, lists, root, encoder, readOut, imageProbes, inflight, IMAGE_ERROR, CORS_ERROR, heldValues, composing, loadDecorations, markupPending, scrollDocs, followScroll, pendingScrolls, DATA_LIMIT, authoredDisabled, holdWake, holdOrientation } from "../glue.js";
-import { resolveShortcuts, pageGivenFiles, commitGuestOrigin, frameURL, refuseURL, fieldText, replaceFieldText, valuedControl, renderMarkup, editMenu, inertAncestor, contextAt, liveById, navigates, navigableURL, linkHref, dataURL, settleValue, fitVisualViewport } from "../navigation.js";
+import { resolveShortcuts, pageGivenFiles, commitGuestOrigin, frameURL, refuseURL, fieldText, replaceFieldText, valuedControl, renderMarkup, editMenu, inertAncestor, contextAt, liveById, navigates, navigableURL, linkHref, htmlAnchor, writeLinkHref, dataURL, settleValue, fitVisualViewport } from "../navigation.js";
 import { send } from "./commit.js";
 import { attach } from "./input.js";
 import { loadOnce } from '../load-once.js';
@@ -502,6 +502,8 @@ export function applyProps(el, set, clear, adopting = false) {
     } else if (name === "inert") {
       el.authoredInert = false;
       el.inert = false;
+    } else if (name === "href" && htmlAnchor(el)) {
+      writeLinkHref(el, null);
     } else {
       el.removeAttribute(name);
     }
@@ -638,7 +640,10 @@ export function applyProps(el, set, clear, adopting = false) {
       }
       // kept: the sandbox decides a `data:` one
       if (navigates(el, name) && !(name === "src" ? frameURL(value, "sandbox" in set ? set.sandbox : el.getAttribute("sandbox")) : navigableURL(value))) {
+        if (name === "href" && htmlAnchor(el)) writeLinkHref(el, null);
         refuseURL(el, name, value);
+      } else if (name === "href" && htmlAnchor(el)) {
+        writeLinkHref(el, value, v);
       } else if (!same && v !== null) {
         el.setAttribute(name, v);
       }

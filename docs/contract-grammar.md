@@ -2231,8 +2231,12 @@ tap or `Enter` runs `press` and does not follow `href`, on every host;
 out empty supplies no destination, link colour, implicit link role or pointer
 and follows nothing, on every host, so a
 component may write `href=r.href` on every run and leave plain prose's empty.
-A relative path (`note/3`) has no base natively; write it from `/`. One to an absolute URL (`https://…`, `//…`) leaves the
-app: natively it opens in the system browser (the Linux host has none and
+A relative path (`note/3`) starts at the app's mount on the web. Natively,
+write it from `/`. On the web, `#help` keeps the page's path and query,
+including an empty `?`. `?tab=b` keeps the path and replaces the query. When
+the router handles a plain click, these references use the visit shown by the
+app. A link to an absolute URL (`https://…`, `//…`) leaves the app: natively
+it opens in the system browser (the Linux host has none and
 logs it), and on the web in a new
 browsing context (`target="_blank" rel="external noopener"`), so the app is
 still there when the reader comes back. A `rel` you write keeps its tokens; the

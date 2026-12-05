@@ -259,7 +259,7 @@ test('checkpoint replay credits each captured press once', async () => {
     '/page-checkpoint.js': checkpoint,
     '/web/faults.js': 'export const checkpointFaults = () => [];',
     '/mount.js': 'export const documents = d => { globalThis.replay = () => d.early({ at: () => {}, done: () => {} })(); };',
-    '/navigation.js': 'export const clickFromInput = (target, input) => credits.push(input);',
+    '/navigation.js': 'export const clickFromInput = (target, input) => credits.push(input), authoredHref = el => el.getAttribute("href");',
     '/clock.js': 'export const clock = {}, agentMode = () => false;',
     '/route-pattern.js': 'export const canonical = s => s, documentPath = s => s;',
     '/rt.js': 'export const say = () => {};',

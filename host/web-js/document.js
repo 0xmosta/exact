@@ -16,7 +16,7 @@
 // (document-glue.js). Where no head sets a title it is the selected route's
 // header's heading, else the app's name (navigation.js `pageTitle`, both web
 // targets': LLP 1115.000 D4.1).
-import { unselected, unselectedForHead, pageTitle, pageSaid, panelsOf, viewChildren, overPage, fitVisualViewport, onVisualViewport } from "./navigation.js";
+import { unselected, unselectedForHead, pageTitle, pageSaid, panelsOf, viewChildren, overPage, fitVisualViewport, onVisualViewport, refreshPreparedLinkHrefs } from "./navigation.js";
 import { Hooks } from "./tree.js";
 import { rt as Link, probe } from "./rt-link.js";
 import { syncThemeColor } from "./theme-color.js";
@@ -300,6 +300,7 @@ function openDeferred() {
       Waiting.delete(e);
       if (dead(waiting.up)) continue;
       if (waiting.prepared && !dead(waiting.prepared.s)) {
+        refreshPreparedLinkHrefs(waiting.prepared.shell);
         e.append(...waiting.prepared.shell.childNodes);
         mounted(waiting.prepared.s);
       } else scope(() => waiting.build(e), waiting.up);
@@ -313,6 +314,7 @@ function openDeferred() {
     e.removeAttribute('data-exact-unbuilt');
     if (dead(waiting.up)) continue;
     if (waiting.prepared && !dead(waiting.prepared.s)) {
+      refreshPreparedLinkHrefs(waiting.prepared.shell);
       e.append(...waiting.prepared.shell.childNodes);
       mounted(waiting.prepared.s);
     } else unadopted(() => scope(() => waiting.build(e), waiting.up));

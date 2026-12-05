@@ -88,7 +88,8 @@ component App
                         assert_eq!(op["clear"], serde_json::json!([attr]), "{length}: {batch}");
                     }
                 }
-                let document = exact_web::document::project(host.runner()).unwrap();
+                let document =
+                    exact_web::document::project(host.runner(), host.location()).unwrap();
                 assert!(
                     !document.root.contains("env("),
                     "{length}: {}",

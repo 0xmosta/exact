@@ -24,6 +24,7 @@ import { lightDarkHalves } from './theme-color.js';
 import { buildPageFiles, pageRoute, writeCrawlerFiles } from '../web/crawl.mjs';
 import { buildBase, generationOf, treeAt, withGenerationBase } from '../web/generations.mjs';
 import { lockHeld } from '../web/build-lock.mjs';
+import { webPathQuery } from '../web/navigation/urls.js';
 
 const DEADLINE = 3000;
 const requestCredentials = (input, init) => {
@@ -434,12 +435,12 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
       if (explicit && !['https:', 'http:'].includes(explicit.protocol)) throw new TypeError('render needs a page path or an absolute HTTP(S) URL');
       pageOrigin = explicit?.origin ?? published?.origin;
       const trusted = pageOrigin ?? ctx.__exactRenderOrigin;
-      const page = new URL(path, 'http://render.invalid');
+      const page = explicit ?? new URL(typeof path === 'string' && path.startsWith('//') ? '/.' + path : path, 'http://render.invalid');
       // Only a complete URL from the embedder supplies an authority. A request target, even
       // one starting with two slashes, contributes only its path and query.
       document.URL = trusted ? trusted + page.pathname + page.search : undefined;
       const url = new URL(document.URL ?? 'http://render.invalid' + page.pathname + page.search);
-      Object.assign(location, { pathname: page.pathname, search: page.search, href: url.href, origin: url.origin });
+      Object.assign(location, { pathname: page.pathname, search: page.search, href: url.origin + webPathQuery(page), origin: url.origin });
       document.baseURI = new URL(base, url.origin).href;
       return page;
     };

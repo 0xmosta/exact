@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
+import { bundleHostModule } from './glue.mjs';
 
 const chromeTest = need('chrome', chromium().unavailable);
 
@@ -672,8 +673,10 @@ chromeTest('differing visible folded text in a hidden cached panel fails conform
 
 chromeTest('visible painted runs in a hidden cached panel still fail conformance', async () => {
   const modules = new Set(['textflow-glue.js', 'timer-glue.js', 'timer-waits-glue.js', 'timer-observations.js']);
+  const navigation = await bundleHostModule(resolve(import.meta.dir, '../..'), 'navigation.js');
   const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch(request) {
     const name = new URL(request.url).pathname.slice(1);
+    if (name === 'navigation.js') return new Response(navigation, { headers: { 'content-type': 'text/javascript' } });
     return modules.has(name) ? new Response(Bun.file(resolve(import.meta.dir, '../web', name)))
       : new Response(`<div id="context" style="visibility:hidden;position:relative;width:300px">
           <p id="paragraph" style="font:8px/12px monospace;height:24px"><span id="cached">a</span><span id="wrapper"><span

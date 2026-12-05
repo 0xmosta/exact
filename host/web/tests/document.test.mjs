@@ -239,7 +239,7 @@ browserCheck('Markdown adoption keeps every document element and later source ch
       ['citation', 'button', icon, '', 'cite:1', source, 0, source.length, '', '', '', 'Citation 1']]]);
   });
   const content = [
-    '<span style="font-weight:700">Read</span><span> </span><a href="/before">more</a>',
+    '<span style="font-weight:700">Read</span><span> </span><a href="/#more" data-exact-href="#more">more</a>',
     '<span><br></span><span><br></span>',
     '<span style="display:block;padding-left:40px;text-indent:-40px">',
     '<span style="opacity:0.62;display:inline-flex;justify-content:flex-end;width:40px;white-space:pre;text-indent:0">• </span>',
@@ -253,7 +253,7 @@ browserCheck('Markdown adoption keeps every document element and later source ch
     '/web/load-once.js': readFileSync(resolve(ROOT, 'host/web/load-once.js'), 'utf8'),
     '/navigation.js': readFileSync(resolve(ROOT, 'host/web/navigation.js'), 'utf8'),
     '/atoms.js': readFileSync(resolve(ROOT, 'host/web/atoms.js'), 'utf8'),
-    '/glue.js': `import { adoptVirtualRowPosition, renderMarkup } from './navigation.js';
+    '/glue.js': `import { adoptVirtualRowPosition, renderMarkup, refreshLinkHrefs } from './navigation.js';
       import { markdownText } from './markdown.js';
       globalThis.exact = {};
       const root = document.getElementById('exact-root'), el = root.firstElementChild;
@@ -295,7 +295,7 @@ browserCheck('Markdown adoption keeps every document element and later source ch
       globalThis.jsMarkdown = () => {
         let effect, value = ${JSON.stringify(source)};
         globalThis.__exactMarkdownBuilt = [[value, '', '', ${JSON.stringify(pieces)}], ['changed', '', '', ${JSON.stringify(changed)}]];
-        markdownText(el, () => value, null, { effect: f => { effect = f; f(); }, inflight: { n: 0 }, adopting: () => true, renderMarkup });
+        markdownText(el, () => value, null, { effect: f => { effect = f; f(); }, inflight: { n: 0 }, adopting: () => true, renderMarkup, refreshLinkHrefs });
         return () => { value = 'changed'; effect(); };
       };
       globalThis.ready = true;`,
@@ -304,8 +304,11 @@ browserCheck('Markdown adoption keeps every document element and later source ch
     for (const runtime of ['wasm', 'js']) {
       const live = await tab(true);
       await live.until('globalThis.ready', 'the Markdown fixture');
+      await live('history.replaceState(null, "", "/?tab=a")');
       await live(runtime === 'wasm' ? 'createMarkdown()' : 'globalThis.change = jsMarkdown()');
       expect(await live('checkMarkdown()'), runtime).toBe(true);
+      expect(await live('document.querySelector("a").getAttribute("href")'), runtime).toBe('/?tab=a#more');
+      expect(await live('history.replaceState(null, "", "/?tab=b"); document.querySelector("a").getAttribute("href")'), runtime).toBe('/?tab=b#more');
       await live(runtime === 'wasm' ? 'changeMarkdown()' : 'change()');
       expect(await live(`(() => { const el = document.querySelector('[data-view="1"]'); return [el.textContent, el.querySelector('a')?.getAttribute('href'), el.querySelector('span')?.style.fontWeight]; })()`), runtime)
         .toEqual(['Changed link', '/after', '700']);

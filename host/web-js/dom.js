@@ -17,6 +17,12 @@ export const esc = (s, quoted) => String(s).replace(quoted ? /[&"<>\r\0]/g : /[&
 // as `name=""`).
 const attr = (name, value) => (value === null ? '' : value === '' ? ` ${name}` : ` ${name}="${esc(value, true)}"`);
 
+function elementsByTag(node, tag) {
+  return node.childNodes.flatMap(child => child.nodeType === 1
+    ? [...(tag === '*' || child.localName === tag ? [child] : []), ...elementsByTag(child, tag)]
+    : []);
+}
+
 let Trees = 0;
 class Node {
   constructor(type) { this.nodeType = type; this.parentNode = null; this.childNodes = []; }
@@ -77,7 +83,10 @@ class Node {
 class Text extends Node { constructor(t) { super(3); this.data = String(t); } get textContent() { return this.data; } html() { return esc(this.data); } }
 // A comment is a region's anchor (mount.js `range`): served, so adopting the page makes none.
 class Comment extends Node { constructor() { super(8); } get textContent() { return ''; } html() { return '<!---->'; } }
-class Fragment extends Node { constructor() { super(11); } }
+class Fragment extends Node {
+  constructor() { super(11); }
+  querySelectorAll(selector) { return elementsByTag(this, '*').filter(el => el.matches(selector)); }
+}
 // CSS Animations 1 §4.2: extract the `animation-name` list from an `animation` shorthand.
 const ANIM_TIMING = new Set(['ease', 'linear', 'ease-in', 'ease-out', 'ease-in-out', 'step-start', 'step-end']);
 const ANIM_DIR = new Set(['normal', 'reverse', 'alternate', 'alternate-reverse']);
@@ -197,7 +206,7 @@ class Element extends Node {
   toggleAttribute(k, on) { if (on) this.attrs.set(k, ''); else this.attrs.delete(k); }
   get childElementCount() { return this.childNodes.filter(c => c.nodeType === 1).length; }
   get firstElementChild() { return this.childNodes.find(c => c.nodeType === 1) ?? null; }
-  getElementsByTagName(tag) { return this.childNodes.flatMap(c => c.nodeType === 1 ? [...(tag === '*' || c.localName === tag ? [c] : []), ...c.getElementsByTagName(tag)] : []); }
+  getElementsByTagName(tag) { return elementsByTag(this, tag); }
   querySelectorAll() { return []; }
   querySelector(sel) {
     const has = /^\[([\w-]+)\]$/.exec(sel); // navigation.js `routeTitle`: the first navigation root

@@ -145,7 +145,12 @@ fn a_text_with_a_look_keeps_its_box() {
         }
         let doc = host.document().unwrap();
         let tree = host.runner_mut().document_tree().unwrap();
-        let (direct, _) = project_tree(&tree, host.runner(), Default::default()).unwrap();
+        let (direct, _) = project_tree(
+            &tree,
+            host.runner(),
+            exact_web::document::Writing::at(host.location()),
+        )
+        .unwrap();
         for (path, root) in [("kernel", &doc.root), ("direct", &direct.root)] {
             for (id, display) in [(text, "display:contents;"), (parent, "display:block;")] {
                 let at = root.find(&format!(" data-view=\"{id}\"")).unwrap();

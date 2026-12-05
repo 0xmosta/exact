@@ -159,6 +159,16 @@ async function inChrome(test, w = 1280) {
   }
 }
 
+check('fragment and query rows do not make a pushing list', () => inChrome(async evaluate => {
+  expect(await evaluate(`(() => {
+    const route = document.getElementById('nav');
+    route.innerHTML = '<div data-exact-list data-t="local"><a href="/in/current#help" data-exact-href="#help">Help</a><a href="/in/current?tab=b" data-exact-href="?tab=b">Tab</a></div>';
+    const noPush = answeredBy(route);
+    route.insertAdjacentHTML('beforeend', '<div data-exact-list data-t="destination"><a href="/in/other">Other</a></div>');
+    return [noPush, answeredBy(route)?.dataset.t];
+  })()`)).toEqual([null, 'destination']);
+}));
+
 check('section labels do not open a split or own its detail', () => inChrome(async evaluate => {
   const rows = await evaluate(`(() => {
     const route = document.getElementById('nav');

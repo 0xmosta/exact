@@ -167,6 +167,7 @@ function controllerFixture({ trim = false, clamp = false, empty = false, ascent 
     closest() { return null; }
     getBoundingClientRect() { events.push(['read', this.tagName]); return { ...this.box }; }
     getClientRects() { events.push(['read', this.tagName]); return [this.box]; }
+    querySelectorAll() { return []; }
     removeAttribute(name) { delete this.attrs[name]; }
     cloneNode() { const n = new Element(this.tagName); n.attrs = { ...this.attrs }; return n; }
     addEventListener() {}
@@ -790,7 +791,8 @@ browserTest('flowed Enter restores Back focus and Tab normalizes restored stops'
   expect(await inChrome(flowFocusFixture)).toEqual(
     ['link', 'pressable', 'radio', 'tab'].flatMap(kind => [false, true].map(flowed =>
       kind === 'link' || kind === 'pressable'
-        ? { kind, flowed, pushes: 1, pushedFocus: 'detail-title', returnFocus: 'original', connected: true }
+        ? { kind, flowed, pushes: 1, pushedFocus: 'detail-title', returnFocus: 'original', connected: true,
+          ...(kind === 'link' && flowed ? { hrefs: ['/?tab=b#detail', '/?tab=b#detail'] } : {}) }
         : { kind, flowed, paintedStop: 0, stops: [0, -1], connected: true })),
   );
 }, 20000);
@@ -798,6 +800,7 @@ browserTest('flowed Enter restores Back focus and Tab normalizes restored stops'
 async function flowFocusFixture() {
   const { createTextFlow } = await import('/textflow-glue.js');
   const { createInputHandlers } = await import('/input-glue.js');
+  const { writeLinkHref } = await import('/navigation.js');
   const root = document.getElementById('root'), results = [];
   const input = createInputHandlers({ root, views: new Map(), retiredViews: new WeakSet(), ready: () => true,
     inertAncestor: el => el.closest('[inert]'), dispatch() {} });
@@ -810,6 +813,8 @@ async function flowFocusFixture() {
       : kind === 'pressable' ? '<span id="original" tabindex="0" data-exact-on="press">flowed link</span>'
       : `<span role="${kind === 'radio' ? 'radiogroup' : 'tablist'}"><span id="original" role="${kind}" tabindex="0" aria-${kind === 'radio' ? 'checked' : 'selected'}="true">flowed</span><span id="next" role="${kind}" tabindex="0" aria-${kind === 'radio' ? 'checked' : 'selected'}="false"> link</span></span>`;
     const original = paragraph.querySelector('#original'), next = paragraph.querySelector('#next');
+    const pageLink = kind === 'link' && flowed;
+    if (pageLink) writeLinkHref(original, '#detail');
     if (next) {
       const state = kind === 'radio' ? 'aria-checked' : 'aria-selected';
       original.setAttribute(state, 'false'); next.setAttribute(state, 'true');
@@ -849,12 +854,15 @@ async function flowFocusFixture() {
       flow.beforeBatch(batch); ball.remove(); flow.afterBatch(batch);
     }, true);
     input.arrive(); target.focus();
+    if (pageLink) history.replaceState(null, '', '/?tab=b');
+    const paintedHref = target.getAttribute('href');
     const event = new KeyboardEvent('keydown', { key: navigation ? 'Enter' : 'Tab', bubbles: true, cancelable: true });
     target.dispatchEvent(event);
     if (navigation) {
       const pushedFocus = document.activeElement.id;
       detail?.remove(); nav.setAttribute('navigationKey', 'list'); input.arrive();
-      results.push({ kind, flowed, pushes, pushedFocus, returnFocus: document.activeElement.id, connected: original.isConnected });
+      results.push({ kind, flowed, pushes, pushedFocus, returnFocus: document.activeElement.id, connected: original.isConnected,
+        ...(pageLink ? { hrefs: [paintedHref, original.getAttribute('href')] } : {}) });
     } else results.push({ kind, flowed, paintedStop, stops: [original.tabIndex, next.tabIndex], connected: original.isConnected });
     flow.dispose();
   }

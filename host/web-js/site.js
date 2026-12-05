@@ -11,7 +11,7 @@ export const canonical = value => absolute(value) ? value.split('#')[0] : canoni
 export const siteLocation = value => absolute(value) ? value : withBase(value, base);
 export const siteCanonical = value => siteLocation(canonical(appLocation(value)));
 
-/** A link's authored path, including a lowered path() result; fragments and external URLs keep HTML's meaning. */
+/** Mount a link's path, including a lowered path() result. `writeLinkHref` resolves fragment and query references. */
 export const siteHref = value => mountedHref(value, base);
 
 /** Bundled media belongs to the document's asset base, which may pin a generation. */

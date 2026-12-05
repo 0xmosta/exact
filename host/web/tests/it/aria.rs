@@ -333,7 +333,7 @@ fn rust_document_and_checkpoint_omit_empty_attributes_with_no_side_record() {
         "/",
     )
     .unwrap();
-    let doc = exact_web::document::project_for_js(host.runner()).unwrap();
+    let doc = exact_web::document::project_for_js(host.runner(), host.location()).unwrap();
     for attr in [
         "aria-description",
         "aria-current",

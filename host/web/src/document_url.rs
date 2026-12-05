@@ -90,6 +90,25 @@ pub(super) fn parsed(href: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// LLP 1007 §4: an HTML anchor's page-relative reference and its authored value.
+pub(super) fn anchor_href(
+    attrs: &mut Vec<(String, Option<String>)>,
+    authored: &str,
+    location: &str,
+) {
+    let href = parsed(authored);
+    if !href.starts_with(['#', '?']) {
+        attrs.push(("href".into(), Some(authored.into())));
+        return;
+    }
+    let mut resolved = exact_route::web_reference(location, &href);
+    if resolved.starts_with("//") {
+        resolved.insert_str(0, "/.");
+    }
+    attrs.push(("href".into(), Some(resolved)));
+    attrs.push(("data-exact-href".into(), Some(authored.into())));
+}
+
 /// Where a scheme's `:` is: a letter, then letters, digits, `+`, `-` or
 /// `.`, then `:`. `None` when the URL is relative.
 fn scheme_end(url: &str) -> Option<usize> {

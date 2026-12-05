@@ -36,6 +36,7 @@ pub use assets::{rewrite_media_asset, NodeTables};
 
 #[path = "document_url.rs"]
 mod document_url;
+use document_url::anchor_href;
 pub use document_url::{frame_app_source, frame_navigable, navigable};
 
 #[path = "document_bars.rs"]
@@ -115,34 +116,53 @@ impl std::error::Error for DocumentError {}
 impl<D: DataSource> Host<D> {
     /// This page's document: [`project`] over the host's runner.
     pub fn document(&self) -> Result<Document, DocumentError> {
-        project(&self.runner)
+        project(&self.runner, self.location())
     }
 }
 
 /// The document of `runner`'s current tree.
-pub fn project<D: DataSource>(runner: &Runner<D>) -> Result<Document, DocumentError> {
-    walk(runner, None, true, None).map(|(document, _)| document)
+pub fn project<D: DataSource>(
+    runner: &Runner<D>,
+    location: &str,
+) -> Result<Document, DocumentError> {
+    project_at(runner, location, false, None)
 }
 
 /// [`project`], with the JavaScript template's conditional text-style fills
 /// (LLP 1115.000 D12.2), so its static styles can become classes at adoption.
-pub fn project_for_js<D: DataSource>(runner: &Runner<D>) -> Result<Document, DocumentError> {
-    project_for_js_with(runner, None)
+pub fn project_for_js<D: DataSource>(
+    runner: &Runner<D>,
+    location: &str,
+) -> Result<Document, DocumentError> {
+    project_for_js_with(runner, location, None)
 }
 
 /// [`project_for_js`], with build-time `data-exact-media` and media asset hash tables.
 pub fn project_for_js_with<D: DataSource>(
     runner: &Runner<D>,
+    location: &str,
     tables: Option<&NodeTables>,
 ) -> Result<Document, DocumentError> {
-    walk(runner, None, false, tables).map(|(document, _)| document)
+    project_at(runner, location, true, tables)
+}
+
+/// Project the kernel tree for a page rendered at `location`.
+pub fn project_at<D: DataSource>(
+    runner: &Runner<D>,
+    location: &str,
+    js_target: bool,
+    tables: Option<&NodeTables>,
+) -> Result<Document, DocumentError> {
+    let tables = tables.filter(|_| js_target);
+    walk(runner, None, !js_target, tables, location).map(|(document, _)| document)
 }
 
 /// [`project`], and what it computed for each view, for the first batch.
 pub(crate) fn project_keeping<D: DataSource>(
     runner: &Runner<D>,
+    location: &str,
 ) -> Result<(Document, Computed), DocumentError> {
-    walk(runner, Some(Computed::new()), true, None).map(|(document, computed)| {
+    walk(runner, Some(Computed::new()), true, None, location).map(|(document, computed)| {
         let mut computed = computed.unwrap_or_default();
         computed.reverse();
         (document, computed)
@@ -253,8 +273,9 @@ impl Source for DocTree {
 
 /// How a document is written beyond its tree: in which form, and to whom
 /// as it goes.
-#[derive(Default)]
 pub struct Writing<'w> {
+    /// The rendered page's path and query.
+    pub location: &'w str,
     /// Use the JS runtime's served row keys.
     pub js_target: bool,
     /// The runtime's form (`host/render` `page::for_runtime`): only a link
@@ -272,6 +293,21 @@ pub struct Writing<'w> {
     pub tables: Option<&'w NodeTables>,
     /// Region anchors and virtualized wrapper keys for the JavaScript runtime.
     pub anchors: Option<exact_runner::Anchors>,
+}
+
+impl<'w> Writing<'w> {
+    /// The runtime document at its rendered address.
+    pub fn at(location: &'w str) -> Self {
+        Self {
+            location,
+            js_target: false,
+            style: None,
+            sink: None,
+            prioritize_image: false,
+            tables: None,
+            anchors: None,
+        }
+    }
 }
 
 /// How an inline style is written in the runtime's form ([`Writing::style`]).
@@ -384,6 +420,7 @@ fn walk<D: DataSource>(
     computed: Option<Computed>,
     bare: bool,
     tables: Option<&NodeTables>,
+    location: &str,
 ) -> Result<(Document, Option<Computed>), DocumentError> {
     let _roles = runner.bind_roles(); // Its own (LLP 1121 stage 5).
     let src = KernelSource {
@@ -416,7 +453,7 @@ fn walk<D: DataSource>(
             prioritize_image: !bare,
             tables,
             anchors: (!bare).then(|| runner.anchors()),
-            ..Default::default()
+            ..Writing::at(location)
         },
     )?;
     let document = Document {
@@ -504,6 +541,7 @@ fn write<S: Source>(
         sink: writing.sink,
         sent: 0,
         controls: Vec::new(),
+        location: exact_route::web_path_query(writing.location),
     };
     for root in roots {
         walk.element(*root, None, symbol_style, false, None, false)?;
@@ -762,6 +800,7 @@ struct Walk<'r, 'w, S: Source> {
     sent: usize,
     /// [`Document::controls`].
     controls: Vec<ViewId>,
+    location: String,
 }
 
 impl<S: Source> Walk<'_, '_, S> {
@@ -983,6 +1022,7 @@ impl<S: Source> Walk<'_, '_, S> {
                 // `navigates` + `navigableURL`, `frameURL`: a refused link
                 // loses its href; a refused frame shows about:blank.
                 "href" if !navigable(value) => {}
+                "href" if element == "a" => anchor_href(&mut attrs, value, &self.location),
                 "src" if element == "iframe" && frame_app_source(value) => {
                     attrs.push(("data-app-src".into(), Some(value.clone())));
                 }
@@ -1318,7 +1358,7 @@ impl<S: Source> Walk<'_, '_, S> {
                 attrs.push(("style".to_owned(), Some(style)));
             }
             if link {
-                attrs.push(("href".to_owned(), Some(piece.href.clone())));
+                anchor_href(&mut attrs, &piece.href, &self.location);
                 // It leaves the app, as natively: renderMarkup's rule (navigation.js).
                 if super::element::leaves_app(&piece.href) {
                     attrs.push(("target".to_owned(), Some("_blank".to_owned())));

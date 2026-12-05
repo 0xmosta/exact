@@ -6,6 +6,7 @@ import { navigationRoots, History, Navigate, dispatchNavigation, useExternalNavi
 import { sampleBefore, putBack, waitFor, projected, fragmentPlaced } from "./document-scroll.js";
 import { canonical, fragmentOf, cleanURL, dec, matchPattern, segmentOf } from "./route-pattern.js";
 import { loadOnce } from '../web/load-once.js';
+import { linkDestination } from "./navigation.js";
 
 const loads = {};
 export { canonical };
@@ -348,9 +349,8 @@ export function router(slot, history) {
   // route stays in this document, as input-glue.js's rule for the wasm host:
   // a link with its own `press` navigates by it; any other goes to the
   // root's `navigate` handler, as popstate does, and with no handler is the
-  // platform's own (`hostGo`). A link to a fragment is a location
-  // too (LLP 1153 D5): `href="#moves"` is the visit shown, read from the
-  // attribute, since the shell's `<base href="/">` resolves it to `/`. A
+  // platform's own (`hostGo`). A fragment or query refers to the shown
+  // visit (LLP 1153 D5), which may differ from the address bar. A
   // modified click, a `target` or `download`, another origin or an
   // undeclared path (a file) is the browser's alone.
   document.addEventListener("click", ev => {
@@ -358,8 +358,9 @@ export function router(slot, history) {
     if (!a || !root?.contains(a) || ev.defaultPrevented) return;
     const press = (a.dataset.exactOn ?? "").split(" ").includes("press");
     if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || (a.target && a.target !== "_self") || a.hasAttribute("download")) { if (press) ev.stopPropagation(); return; }
-    const r = RouterSlot.n?.v, shown = r && validRouter(r) ? top_(r) : null, href = cleanURL(a.getAttribute("href") ?? "");
-    const url = new URL(href[0] === "#" && shown ? shown[2] + href : a.href, location.href), to = url.pathname + url.search, m = matchRoute(canonical(to));
+    const r = RouterSlot.n?.v, shown = r && validRouter(r) ? top_(r) : null;
+    if (!shown) return;
+    const url = linkDestination(a, shown[2]), to = url.pathname + url.search, m = matchRoute(canonical(to));
     const here = canonical(to) === shown?.[2];
     if (url.origin !== location.origin || !m || Routes[m[0]].notfound) return;
     ev.preventDefault();

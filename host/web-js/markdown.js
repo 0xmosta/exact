@@ -34,7 +34,7 @@ export function readerSources(paths, resources) {
   }
   return out;
 }
-export function markdownText(e, f, prepared, { effect, inflight, adopting, renderMarkup }) {
+export function markdownText(e, f, prepared, { effect, inflight, adopting, renderMarkup, refreshLinkHrefs }) {
   let first = adopting() && e.childElementCount > 0 && !e.querySelector('[data-exact-atom]');
   let rendered = first, generation = 0;
   const draw = (v, pieces, k) => {
@@ -79,7 +79,11 @@ export function markdownText(e, f, prepared, { effect, inflight, adopting, rende
   effect(() => {
     const v = f() ?? '';
     e.$source = v;
-    if (first) { first = false; return; }
+    if (first) {
+      first = false;
+      refreshLinkHrefs(e);
+      return;
+    }
     render(v);
   });
 }

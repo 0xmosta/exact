@@ -75,10 +75,14 @@ fn projected_gradients_and_clips_resolve_within_each_component() {
     let batch: serde_json::Value = serde_json::from_str(&batch).unwrap();
     let document = host.document().unwrap();
     let tree = host.runner_mut().document_tree().unwrap();
-    let (direct, _) =
-        exact_web::document::project_tree(&tree, host.runner(), Default::default()).unwrap();
+    let (direct, _) = exact_web::document::project_tree(
+        &tree,
+        host.runner(),
+        exact_web::document::Writing::at(host.location()),
+    )
+    .unwrap();
     assert_eq!(direct.root, document.root);
-    let js = exact_web::document::project_for_js(host.runner()).unwrap();
+    let js = exact_web::document::project_for_js(host.runner(), host.location()).unwrap();
     for i in 0..2 {
         let op = |name: &str| {
             batch["ops"]

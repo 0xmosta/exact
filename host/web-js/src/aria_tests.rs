@@ -247,7 +247,7 @@ fn empty_aria_and_field_hints_omit_in_js_output_and_rust_document() {
     exact_web::link(exact_web_capabilities::ALL);
     let tables = NodeTables::parse(out.nodes.as_bytes()).unwrap();
     let (mut host, _) = exact_web::Host::boot(&plan.encode(), (), Default::default(), "/").unwrap();
-    let root = project_for_js_with(host.runner(), Some(&tables))
+    let root = project_for_js_with(host.runner(), host.location(), Some(&tables))
         .unwrap()
         .root;
     let tree = host.runner_mut().document_tree().unwrap();
@@ -256,7 +256,7 @@ fn empty_aria_and_field_hints_omit_in_js_output_and_rust_document() {
         host.runner(),
         Writing {
             tables: Some(&tables),
-            ..Default::default()
+            ..Writing::at(host.location())
         },
     )
     .unwrap();

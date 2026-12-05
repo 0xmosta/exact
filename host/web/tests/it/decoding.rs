@@ -32,7 +32,7 @@ fn decoding_hints_precede_src_suppress_lazy_for_sync_and_update_live() {
         Host::boot(&plan.encode(), Empty, Default::default(), "/").unwrap();
 
     // 1. SSR document: decoding (and loading when present) appear before src, and sync omits loading="lazy".
-    let doc = exact_web::document::project_for_js(host.runner()).unwrap();
+    let doc = exact_web::document::project_for_js(host.runner(), host.location()).unwrap();
     let images: Vec<_> = doc
         .root
         .split("<img ")

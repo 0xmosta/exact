@@ -11,6 +11,7 @@ import { routePopover } from "./route-popovers.js";
 import { drop, own } from "./inputs.js";
 import { knowsPopoverOpen } from "./facts.js";
 import { landed, misplaced, placeOf, replaces, restamped } from "./history-replace.js";
+import { authoredHref, linkDestination } from "./urls.js";
 // @ref LLP 1038 D6/D7/D11 — host projection and the last committed URL.
 const AGENT_ADMITTED = true; // false in a release, as the release gate writes it (agent-gate.mjs, LLP 1069.007 D2)
 // @ref LLP 1047.002 D2.1 — the behaviours that act only on what a plan makes: a tablist's panels and the sidebar, a
@@ -53,7 +54,7 @@ function captureLink(event) {
   if (!link || !root.contains(link) || event.defaultPrevented || event.button !== 0 ||
       event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
       link.hasAttribute('download') || link.target && link.target !== '_self') return;
-  const url = new URL(link.href, location.href);
+  const url = linkDestination(link, navigation.entry?.url);
   if (url.origin !== location.origin || !routeMatches(url.pathname + url.search)) return;
   // `url` names the link as clicked; `at` is the router's spelling of it, which a stored visit keeps.
   const press = pressedLink = { event, from: last?.top, url: url.pathname + url.search + url.hash, at: canonicalOf(url.pathname + url.search) };
@@ -243,7 +244,7 @@ export const overPage = (route) => {
 let pressedRow = null, pendingRow = null;
 const excluded = (el) => el.hasAttribute("popover") || leaving(el) || el.getAttribute("navigationSplit") === "placeholder" || getComputedStyle(el).display === "none";
 const rowPress = (el) => el.getAttribute("data-exact-router-press");
-const rowHref = (el) => el.getAttribute("href") || null;
+const rowHref = (el) => authoredHref(el) || null;
 const linked = (href) => href?.startsWith("/") && !href.startsWith("//") && routeMatches(href);
 /** Outermost press owners; unlike candidate discovery, this walk crosses a navigationKey. */
 function listRows(list) {

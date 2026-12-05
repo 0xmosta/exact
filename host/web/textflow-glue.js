@@ -1,4 +1,5 @@
 import { createTimerScheduler } from "./timer-glue.js";
+import { refreshLinkHref, refreshLinkHrefs } from "./navigation.js";
 // @ref LLP 1043.000 §3 D6–D8 — optional browser executor of CSS Exclusions.
 // Loaded by the existing script-module loader only after a textflow batch.
 // The Rust walker owns segmentation, shape resolution and stopping bounds.
@@ -286,6 +287,7 @@ function paintContent(span, fragment, state, lineHeight) {
     let outer = null, inner = null;
     for (const original of run.chain) {
       const clone = original.cloneNode(false);
+      refreshLinkHref(clone);
       // The agent retains detached originals; visibility is checked on their painted copies.
       clone.exactFlowOriginal = original;
       // Capture-phase route handling must see the same press owner as the original.
@@ -419,6 +421,7 @@ export function createTextFlow({ views, request, advance, present, admitTimers =
   function restore(s) {
     if (!s.rendered) return;
     replaceNodes(s.el, s.original);
+    refreshLinkHrefs(s.el);
     s.el.style.position = s.position;
     s.el.style.contain = s.contain;
     s.el.style.height = s.height;

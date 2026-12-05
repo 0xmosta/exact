@@ -22,7 +22,7 @@ import { acceptsHTML, appDocumentPath, hasOriginStreams, prefersMarkdown, reserv
 import { canonical, filePathOf, matchPattern, withoutBase, withBase } from '../web-js/route-pattern.js';
 import { guardFlags } from '../../scripts/help.mjs';
 import { slashRelative, within } from '../../scripts/paths.mjs';
-
+import { webPathQuery } from './navigation/urls.js';
 import { INSTALL_FILES, INSTALL_PUBLIC, installRoute, installNetworkPage } from '../../scripts/install-page.mjs';
 import { compressible, acceptedEncodings, bodyDigest, byteRange, compressionCache, matchesETag } from './compression.mjs';
 import { buildBase, foreignBeside, generationPath, keepGeneration, reapGenerations, servedFile, treeNames } from './generations.mjs';
@@ -950,7 +950,7 @@ export async function serveBuildTree(dist, req, res, { base = buildBase(dist), p
     let page = null;
     // A HEAD has no body to send the head of before the render.
     const header = (name) => (name === 'sec-fetch-dest' && req.method === 'HEAD' ? undefined : req.headers[name]);
-    try { page = await pages(r.id, (r.location ? withBase(r.location, base) : target.pathname) + target.search, header); }
+    try { page = await pages(r.id, webPathQuery({ pathname: r.location ? withBase(r.location, base) : target.pathname, search: target.search, href: target.href }), header); }
     catch (error) { return renderFailed(error); }
     if (page) {
       const headers = { 'content-type': page.contentType ?? 'text/html; charset=utf-8', 'cache-control': page.cacheControl, ...(page.acceptCH ? { 'accept-ch': page.acceptCH } : {}), ...(page.retryAfter ? { 'retry-after': page.retryAfter } : {}) };

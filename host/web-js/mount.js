@@ -3,7 +3,7 @@
 import { rt as Link } from './rt-link.js';
 import { inOrder, rowKey } from './rows.js';
 import { reloadOnGone } from './generation-reload.js';
-import { viewChildren, listRow, listOwner, unwrapListItem, sheetLeaves } from './navigation.js';
+import { viewChildren, listRow, listOwner, unwrapListItem, sheetLeaves, refreshPreparedLinkHrefs } from './navigation.js';
 import { head } from './document.js';
 import { autofocus } from './focus.js';
 import {
@@ -229,6 +229,7 @@ function armRegion(p, subject, a0, a1, matched, sh) {
         s = next.made.s;
         pending.delete(want);
         const resync = Hooks.virtualListsIn?.(next.made.frag);
+        refreshPreparedLinkHrefs(next.made.frag);
         b.before(next.made.frag);
         resync?.();
         mounted(s);
@@ -443,6 +444,7 @@ export function each(p, list, key, row, pure, _region, sh) {
         const flush = () => {
           if (batch) {
             const resync = batchScopes ? Hooks.virtualListsIn?.(batch) : null;
+            if (batchScopes) refreshPreparedLinkHrefs(batch);
             parent.insertBefore(batch, anchor);
             resync?.();
             if (batchScopes) for (let j = batchScopes.length - 1; j >= 0; j--) mounted(batchScopes[j]);

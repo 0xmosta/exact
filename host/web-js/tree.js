@@ -1,7 +1,7 @@
 // The element tree: elements built or adopted from a rendered page, their props and styles, and view ids.
 import { markdownText } from './markdown.js';
 import { oneActivation, suppressedInvocation, releaseAsset as rel, assetUrl } from './elements.js';
-import { listRow, listOwner, fieldText, renderMarkup, adoptVirtualRowPosition, linkHref } from './navigation.js';
+import { listRow, listOwner, fieldText, renderMarkup, adoptVirtualRowPosition, linkHref, htmlAnchor, writeLinkHref, refreshLinkHrefs } from './navigation.js';
 import { Refusal } from './shape.js';
 import { regions } from './regions.js';
 import { declare } from './declarations.js';
@@ -37,6 +37,7 @@ export function h(p, tag, cls, attrs, text, ns) {
     for (const k in attrs)
       if (NOT_DOM.test(k)) e['$' + k] = attrs[k];
       else if (k === 'autofocus') autofocusProp(e, attrs[k] !== 'false');
+      else if (LINK_HREFS && k === 'href' && htmlAnchor(e)) writeLinkHref(e, attrs[k], linkHref(attrs[k]));
       else if ((k === 'draggable' || k === 'data-dropaccept' || k === 'data-dropreject' || k === 'data-springload') && PropHooks[k]) PropHooks[k](e, attrs[k]);
       else {
         e.setAttribute(k, assetUrl(tag, k, propURL(k, attrs[k]), e));
@@ -127,6 +128,7 @@ function adopt(p, tag, cls, attrs) {
       const v = assetUrl(tag, k, propURL(k, attrs[k]), e);
       if (NOT_DOM.test(k)) e['$' + k] = v;
       else if (k === 'autofocus') autofocusProp(e, v !== 'false');
+      else if (LINK_HREFS && k === 'href' && htmlAnchor(e)) writeLinkHref(e, attrs[k], v);
       else if (e.getAttribute(k) !== String(v) && !(link && (k === 'rel' || k === 'target')) && !(symbol && k === 'src') && !(k === 'data-exact-said' && Hooks.said?.(e, v))) e.setAttribute(k, v);
     }
     if (link) Links.made(e, attrs, queueMicrotask);
@@ -261,7 +263,8 @@ export function P(e, name, f, fallback) {
   const fx = effect(() => {
     let v = f();
     if (fallback === 1 && v === '') v = null;
-    const raw = propURL(name, v == null ? null : String(v));
+    const authored = v == null ? null : String(v);
+    const raw = propURL(name, authored);
     v = assetUrl(e.localName, name, raw, e);
     if (name === 'tabindex') {
       e.exactAuthoredTabIndex = v;
@@ -286,7 +289,11 @@ export function P(e, name, f, fallback) {
     if (PropHooks[name]?.(e, v)) return;
     // links.js writes a link's `href`, and its `rel` and `target` with what the three need. `fallback` is the `role`
     // its author wrote, which links.js writes while the link has no `href`.
-    if (Links && e.localName === 'a' && /^(href|rel|target)$/.test(name)) return Links.prop(e, name, v, fallback);
+    if (LINK_HREFS && name === 'href' && htmlAnchor(e)) {
+      if (Links) return Links.prop(e, name, v, fallback, v == null ? null : authored);
+      return writeLinkHref(e, v == null ? null : authored, v);
+    }
+    if (Links && htmlAnchor(e) && /^(rel|target)$/.test(name)) return Links.prop(e, name, v, fallback);
     if (NOT_DOM.test(name)) return void (e['$' + name] = v);
     // media.js: `paused`, `volume`, `currentTime` … are the glue's; an `app:/` source its own
     if (e.$media && Media.mediaProp(e, name, v)) return;
@@ -359,7 +366,7 @@ export function controlValue(e, f) {
 }
 /** A reader uses built pieces; new text loads the parser on demand. */
 export function md(e, f, prepared) {
-  markdownText(e, f, prepared, { effect, inflight, adopting, renderMarkup });
+  markdownText(e, f, prepared, { effect, inflight, adopting, renderMarkup, refreshLinkHrefs });
 }
 /** Views by id, one id space for the agent and the GPU module (the web
  * host's `exact.views`): an element gets an id when either first asks. */

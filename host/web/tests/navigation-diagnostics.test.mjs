@@ -84,7 +84,10 @@ test('a link pop is journaled when the URL serializer leaves the link\'s `|` une
     navigation.apply(home);
     expect(navigation.samePage('/item/a|b')).toBe(true);
     navigation.apply({ op: 'router', top: 2, url: '/item/c', removed: [], visits: [[1, '/item/a%7Cb'], [2, '/item/c']] });
-    const link = { href: 'http://app.test/item/a|b#top', target: '', closest: () => link, hasAttribute: () => false };
+    const link = {
+      href: 'http://app.test/item/a|b#top', target: '', closest: () => link, hasAttribute: () => false,
+      getAttribute: name => name === 'href' ? '/item/a|b#top' : null,
+    };
     for (const capture of clicks) capture({ target: link, button: 0, eventPhase: 1, defaultPrevented: false });
     navigation.apply({ ...home, removed: [2] });
     expect(lines).toEqual(['navigation: link "/item/a|b#top" popped the stack to a retained visit']);

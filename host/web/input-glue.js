@@ -1,4 +1,4 @@
-import { navigation, clickFromInput, suppressPointerClick, focusStack, openLayers, viewChildren, knowsPopoverOpen, withOpenPopovers, cleanURL } from './navigation.js';
+import { navigation, clickFromInput, suppressPointerClick, focusStack, openLayers, viewChildren, knowsPopoverOpen, withOpenPopovers, linkDestination } from './navigation.js';
 import { dragEvent, installPreGlueDropGuard } from './drag-in.js';
 import { performShortcut, replayShortcuts, radioUsable, roveAllowed, rove, radioStops, radioArrow } from './shortcut-keys.js';
 // Input-only glue: loaded after the baked first pixel, independently of data readiness.
@@ -152,9 +152,8 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
   // D4.3), as Back is its own `back`: a link to a route never reloads the page.
   // A modified or other-button click, a `target` or `download`, is the
   // browser's alone — a pressing link's press does not also run — and so are
-  // other origins and undeclared paths (a file). A link to a fragment is a
-  // location too (LLP 1153 D5): `href="#moves"` is the visit shown, read from
-  // the attribute, since the shell's `<base href="/">` resolves it to `/`.
+  // other origins and undeclared paths (a file). A fragment or query refers
+  // to the shown visit (LLP 1153 D5), which may differ from the address bar.
   // The page's own `exact` names the route table and the root's handler.
   if (WASM_HOST) document.addEventListener("click", event => {
     const a = event.target.closest?.("a[href]");
@@ -162,8 +161,8 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     const press = a.exactHandlers?.includes("press");
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
       || (a.target && a.target !== "_self") || a.hasAttribute("download")) { if (press) event.stopPropagation(); return; }
-    const shown = navigation.entry?.url ?? location.pathname + location.search, href = cleanURL(a.getAttribute("href") ?? "");
-    const url = new URL(href[0] === "#" ? shown.split("#")[0] + href : a.href, location.href), to = url.pathname + url.search, here = navigation.entry ? navigation.samePage(to) : to === shown.split("#")[0];
+    const shown = navigation.entry?.url ?? location.pathname + location.search;
+    const url = linkDestination(a, shown), to = url.pathname + url.search, here = navigation.entry ? navigation.samePage(to) : to === shown.split("#")[0];
     // (A JS-target page with no GPU surface writes nothing in: its route table is its own.)
     const { wasm, writeIn = () => 0, navigate, go } = globalThis.exact;
     if (url.origin !== location.origin || wasm.exact_route_match(writeIn(to)) !== 1) return;

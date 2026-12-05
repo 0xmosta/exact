@@ -8,6 +8,7 @@ import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { withoutDev } from './module.mjs';
 
 const root = resolve(import.meta.dir, '../..');
+const compiler = resolve(process.env.CARGO_TARGET_DIR ?? resolve(root, 'target'), `debug/exact-web-js${EXE}`);
 const sourceApp = `keyframes leave
   to opacity=0
 
@@ -27,7 +28,7 @@ beforeAll(async () => {
   dir = mkdtempSync(resolve(root, 'target/modes-commits-'));
   writeFileSync(resolve(dir, 'app.contract'), sourceApp);
   writeFileSync(resolve(dir, 'app.forma'), 'forma t\n\ntheme\n  ink = light-dark(#222222, #eeeeee)\n');
-  const built = spawnSync(resolve(root, `target/debug/exact-web-js${EXE}`), ['js', resolve(dir, 'app.contract'), '-o', dir], { encoding: 'utf8' });
+  const built = spawnSync(compiler, ['js', resolve(dir, 'app.contract'), '-o', dir], { encoding: 'utf8' });
   expect(built.status, built.stderr).toBe(0);
   // Read retention without adding a diagnostic to the shipped runtime.
   const source = readFileSync(new URL('./modes.js', import.meta.url), 'utf8') + '\nexport const retained = () => ({ records: Records.length, bounds: Bounds.size });';
@@ -185,18 +186,33 @@ for (const copy of ['built', 'built-release']) test(`${copy}: an exit completion
   } finally { await page.close(); }
 });
 
-test.each([false, true])('the agent drive boots and commits with modes (token classes: %s)', tokens => {
+test.each([false, true])('the headless driver boots a prepared subtree with modes and links (token classes: %s)', tokens => {
   const appDir = mkdtempSync(resolve(dir, 'drive-'));
   writeFileSync(resolve(appDir, 'app.forma'), 'forma t\n\naxes\n  density = regular | compact\n\ntheme\n  ink = #222222\n    when density=compact: #eeeeee\n');
   writeFileSync(resolve(appDir, 'app.contract'), `component App
   state n = 0
+  state shown = true
   action count
     n = n + 1
   view
     column${tokens ? ' color="ink"' : ''}
       button "Count" press=count testId="count"
-      column -exact-mode="density=compact"
-        text \`\${n}\` testId="n"
+      link href="#count"
+        text "Go to count"
+      if shown
+        Counter(value=n)
+
+component Counter
+  props
+    value: number
+  state ticks = 0
+  action tick
+    ticks = ticks + 1
+  task ticker when true
+    every(1000, tick)
+  view
+    column -exact-mode="density=compact"
+      text \`\${value}\` id="count" testId="n"
 `);
   const file = resolve(appDir, 'app.contract');
   const run = (name, input, ...flag) => {
@@ -205,10 +221,10 @@ test.each([false, true])('the agent drive boots and commits with modes (token cl
     expect(driver.status, driver.stderr).toBe(0);
     return driver;
   };
-  const prepared = run('programs.json', { compiler: resolve(root, `target/debug/exact-web-js${EXE}`), work: appDir, files: [file] }, '--prepare');
+  const prepared = run('programs.json', { compiler, work: appDir, files: [file] }, '--prepare');
   const driven = run('batch.json', { programs: [JSON.parse(prepared.stdout)], cases: [{ file, answers: [], facts: {}, hostSources: [], events: [{ tap: 'count' }, { tap: 'count' }] }] });
   const result = JSON.parse(driven.stdout);
   expect(result.error ?? result.outside).toBeUndefined();
-  expect(result.lines.filter(line => line.startsWith('outcome '))).toEqual(['outcome ok', 'outcome ok', 'outcome ok']);
+  expect(result.lines.filter(line => line.startsWith('outcome ')), result.lines.join('\n')).toEqual(['outcome ok', 'outcome ok', 'outcome ok']);
   expect(result.lines.filter(line => line.startsWith('view "n"'))).toEqual(['view "n" "0"', 'view "n" "1"', 'view "n" "2"']);
 });

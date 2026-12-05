@@ -8,8 +8,11 @@ import { localImports } from '../../web-js/glue.mjs';
 const WEB_JS = resolve(import.meta.dirname, '../../web-js');
 // These pure helpers keep their promise and cache contracts even beside inert modules.
 export const ALWAYS_REAL = ['load-once.js'];
-// Pure URL helpers bundled into navigation.js in builds (glue.mjs `localImports`).
-const NAVIGATION_URL_HELPERS = new Set(['canonical', 'cleanURL', 'dec', 'enc', 'fragmentOf', 'leavesApp', 'locationOf', 'mountedHref', 'withBase', 'linkHref']);
+// URL helpers bundled into navigation.js in builds (glue.mjs `localImports`).
+const NAVIGATION_URL_HELPERS = new Set([
+  'authoredHref', 'canonical', 'cleanURL', 'dec', 'enc', 'fragmentOf', 'htmlAnchor', 'leavesApp', 'linkDestination',
+  'linkHref', 'locationOf', 'mountedHref', 'refreshLinkHref', 'refreshLinkHrefs', 'withBase', 'writeLinkHref',
+]);
 
 export const hostHelperSource = file => readFileSync(resolve(WEB_JS, '../web', file), 'utf8');
 

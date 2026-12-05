@@ -87,7 +87,7 @@ component Version
             Ids::Any,
         )
         .unwrap();
-        let document = exact_web::document::project(&page.runner).unwrap();
+        let document = exact_web::document::project(&page.runner, "/").unwrap();
         assert!(
             document.root.contains(">2.3.4 at 1700000123456<"),
             "{}",

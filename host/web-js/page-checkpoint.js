@@ -2,7 +2,7 @@
 // its adoption slice (LLP 1048.000 D6, LLP 1048.001 D5): linked by a page whose plan renders a document (build.mjs), as
 // only such a page carries any of them.
 import { checkpointFaults } from '../web/faults.js';
-import { clickFromInput } from './navigation.js';
+import { authoredHref, clickFromInput } from './navigation.js';
 import { documents } from './mount.js';
 import { say } from './rt.js';
 import { canonical, documentPath } from './route-pattern.js';
@@ -159,7 +159,7 @@ function select(from, to) {
 // its text, unless the reader edits it.
 const IDS = ['id', 'data-testid', 'href', 'name', 'aria-label'],
   KINDS = ['data-exact-on', 'type', 'role'];
-const named = e => JSON.stringify([e.localName, [...IDS, ...KINDS].map(k => e.getAttribute(k)),
+const named = e => JSON.stringify([e.localName, [...IDS, ...KINDS].map(k => k === 'href' ? authoredHref(e) : e.getAttribute(k)),
   IDS.some(k => e.hasAttribute(k)) || e.matches('input, textarea, select') ? '' : e.textContent]);
 /** Before the waiting row `old` adopts, where its `nodes` are: each one's name, and its place among its parent's
  * children at each step down from the row's element. Adoption writes the plan's attributes over the rendered ones

@@ -769,7 +769,7 @@ impl<D: DataSource> crate::Host<D> {
         // The renderer's location: the runtime's only input of its own is its
         // first tree, so a query the app doesn't read adopts the same document.
         // The projection's per-view results serve the first batch too.
-        let (adopted, computed) = match super::project_keeping(&runner) {
+        let (adopted, computed) = match super::project_keeping(&runner, &checkpoint.location) {
             Ok((doc, computed)) => (
                 digest(plan_bytes, &checkpoint.location, page, &doc.root) == page_digest,
                 computed,

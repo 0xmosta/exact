@@ -14,12 +14,43 @@ use crate::Entry;
 /// A missing leading slash is prefixed before parsing; fragments disappear,
 /// and an empty query contributes no `?`.
 pub fn canonical(location: &str) -> String {
+    absolute_path_query(location, true)
+}
+
+/// The path and query of a web document, including literal pipes in the path
+/// and an empty query delimiter. Both matter to same-document navigation.
+pub fn web_path_query(location: &str) -> String {
+    absolute_path_query(location, false)
+}
+
+/// Resolve a cleaned fragment-only or query-only reference against a
+/// document's serialized [path and query](web_path_query).
+pub fn web_reference(address: &str, reference: &str) -> String {
+    debug_assert!(address.starts_with('/') && !address.contains('#'));
+    debug_assert!(reference.starts_with(['#', '?']));
+    let (query, fragment) = reference
+        .split_once('#')
+        .map_or((reference, None), |(q, f)| (q, Some(f)));
+    let mut href = if let Some(query) = query.strip_prefix('?') {
+        let path = address.split_once('?').map_or(address, |(p, _)| p);
+        format!("{path}?{}", encode_query(query))
+    } else {
+        address.to_owned()
+    };
+    if let Some(fragment) = fragment {
+        href.push('#');
+        href.push_str(&encode_fragment(fragment));
+    }
+    href
+}
+
+fn absolute_path_query(location: &str, route_identity: bool) -> String {
     let absolute = if location.starts_with('/') {
         location.to_owned()
     } else {
         format!("/{location}")
     };
-    path_query(&clean(&absolute))
+    path_query(&clean(&absolute), route_identity)
 }
 
 /// The browser's `hash` without its `#`: what follows the first `#`, with
@@ -28,12 +59,14 @@ pub fn canonical(location: &str) -> String {
 pub fn fragment_of(location: &str) -> String {
     clean(location)
         .split_once('#')
-        .map(|(_, fragment)| {
-            encode(fragment, |b| {
-                !(0x21..=0x7e).contains(&b) || matches!(b, b'"' | b'<' | b'>' | b'`')
-            })
-        })
+        .map(|(_, fragment)| encode_fragment(fragment))
         .unwrap_or_default()
+}
+
+fn encode_fragment(fragment: &str) -> String {
+    encode(fragment, |b| {
+        !(0x21..=0x7e).contains(&b) || matches!(b, b'"' | b'<' | b'>' | b'`')
+    })
 }
 
 /// Derive a location from a host's incoming URL, its fragment kept. For
@@ -50,12 +83,15 @@ pub fn location_of(href: &str) -> String {
             let path = after.strip_prefix("//").unwrap_or(after);
             // `path_query` folds a backslash to `/`, so one leads an empty authority's path too.
             if path.starts_with(['/', '\\']) {
-                path_query(path)
+                path_query(path, true)
             } else {
-                path_query(&format!("/{path}"))
+                path_query(&format!("/{path}"), true)
             }
         }
-        Some((_, after)) => path_query(without_authority(after.trim_start_matches(['/', '\\']))),
+        Some((_, after)) => path_query(
+            without_authority(after.trim_start_matches(['/', '\\'])),
+            true,
+        ),
         None => canonical(&input),
     };
     match fragment_of(&input) {
@@ -109,9 +145,11 @@ fn without_authority(input: &str) -> &str {
     &input[end..]
 }
 
-fn path_query(input: &str) -> String {
+fn path_query(input: &str, route_identity: bool) -> String {
     let input = input.split('#').next().unwrap_or("");
-    let (path, query) = input.split_once('?').unwrap_or((input, ""));
+    let (path, query) = input
+        .split_once('?')
+        .map_or((input, None), |(p, q)| (p, Some(q)));
     let path = path.replace('\\', "/");
     let path = path.strip_prefix('/').unwrap_or(&path);
     let mut segments = Vec::new();
@@ -132,9 +170,10 @@ fn path_query(input: &str) -> String {
             }
             _ => segments.push(encode(segment, |b| {
                 !(0x21..=0x7e).contains(&b)
+                    || route_identity && b == b'|'
                     || matches!(
                         b,
-                        b'"' | b'#' | b'<' | b'>' | b'?' | b'^' | b'`' | b'{' | b'}' | b'|'
+                        b'"' | b'#' | b'<' | b'>' | b'?' | b'^' | b'`' | b'{' | b'}'
                     )
             })),
         }
@@ -146,13 +185,17 @@ fn path_query(input: &str) -> String {
         }
         out.push_str(segment);
     }
-    if !query.is_empty() {
+    if let Some(query) = query.filter(|q| !route_identity || !q.is_empty()) {
         out.push('?');
-        out.push_str(&encode(query, |b| {
-            !(0x21..=0x7e).contains(&b) || matches!(b, b'"' | b'#' | b'<' | b'>' | b'\'')
-        }));
+        out.push_str(&encode_query(query));
     }
     out
+}
+
+fn encode_query(query: &str) -> String {
+    encode(query, |b| {
+        !(0x21..=0x7e).contains(&b) || matches!(b, b'"' | b'#' | b'<' | b'>' | b'\'')
+    })
 }
 
 /// JavaScript's encodeURIComponent for a Rust string (D3's path expansion).
@@ -249,8 +292,17 @@ pub fn search_param(entry: &Entry, name: &str) -> String {
 }
 
 #[cfg(test)]
-mod protocol_tests {
+mod tests {
     use super::*;
+
+    #[test]
+    fn an_empty_query_stays_in_the_document_url() {
+        let address = web_path_query("/guide/7?#old");
+        assert_eq!(address, "/guide/7?");
+        assert_eq!(web_reference(&address, "#help"), "/guide/7?#help");
+        assert_eq!(web_reference(&address, "?tab=b"), "/guide/7?tab=b");
+        assert_eq!(canonical(&address), "/guide/7");
+    }
 
     #[test]
     fn declared_protocol_template_preserves_the_whole_url() {

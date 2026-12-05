@@ -490,8 +490,12 @@ fn write_case(dir: &std::path::Path, plan: &Plan, steps: &[&str]) {
     let emitted = crate::emit::emit(plan, false, false).unwrap();
     let (mut host, _) = exact_web::Host::boot(&plan.encode(), (), Default::default(), "/").unwrap();
     let tree = host.runner_mut().document_tree().unwrap();
-    let (document, _) =
-        exact_web::document::project_tree(&tree, host.runner(), Default::default()).unwrap();
+    let (document, _) = exact_web::document::project_tree(
+        &tree,
+        host.runner(),
+        exact_web::document::Writing::at(host.location()),
+    )
+    .unwrap();
     assert_eq!(document.root, host.document().unwrap().root);
     for (name, value) in [
         ("app.js", emitted.js),

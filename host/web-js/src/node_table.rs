@@ -259,7 +259,7 @@ mod tests {
         exact_web::link(exact_web_capabilities::ALL);
         let (mut host, _) =
             exact_web::Host::boot(&plan.encode(), (), Default::default(), "/").unwrap();
-        let root = project_for_js_with(host.runner(), Some(&tables))
+        let root = project_for_js_with(host.runner(), host.location(), Some(&tables))
             .unwrap()
             .root;
         // The document escapes `<` and `"` in text and values, so each `<` opens a tag and quotes pair up.
@@ -275,7 +275,7 @@ mod tests {
             let writing = Writing {
                 js_target: true,
                 tables: Some(&tables),
-                ..Default::default()
+                ..Writing::at(host.location())
             };
             let (free, _) = project_tree(&tree, host.runner(), writing).unwrap();
             assert_eq!(free.root, root);

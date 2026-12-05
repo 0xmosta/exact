@@ -2,7 +2,9 @@
 //! plans: the live host's DOM as HTML, before browser layout.
 
 use exact_runner::{DataError, DataSource, Value};
-use exact_web::document::DocumentError;
+use exact_web::document::{
+    project_for_js, project_for_js_with, project_tree, DocumentError, NodeTables, Writing,
+};
 use exact_web::Host;
 
 /// A source that answers every call with one string, so a view can bind
@@ -195,7 +197,7 @@ fn images_decode_asynchronously_with_their_loading_and_hero_attributes() {
         Says(""),
         "/",
     );
-    let doc = exact_web::document::project_for_js(host.runner()).unwrap();
+    let doc = project_for_js(host.runner(), host.location()).unwrap();
     let images: Vec<_> = doc
         .root
         .split("<img ")
@@ -471,8 +473,8 @@ component App
         text "Go"
 "#;
     let host = host(src, Says(""), "/");
-    let tables = exact_web::document::NodeTables::default();
-    let js = exact_web::document::project_for_js_with(host.runner(), Some(&tables)).unwrap();
+    let tables = NodeTables::default();
+    let js = project_for_js_with(host.runner(), host.location(), Some(&tables)).unwrap();
     let tag = |name: &str| {
         let at = js.root.find(&format!("<{name}")).unwrap();
         js.root[at..at + js.root[at..].find('>').unwrap() + 1].to_owned()
@@ -576,8 +578,8 @@ fn a_mark_the_node_table_and_the_document_both_give_is_written_once() {
         let table = format!(
             r#"{{"plan":"","sites":false,"media":{{}},"nodes":{{"0":{{"class":0,"attrs":[["{mark}",""]]}}}}}}"#
         );
-        let tables = exact_web::document::NodeTables::parse(table.as_bytes()).unwrap();
-        let root = exact_web::document::project_for_js_with(host.runner(), Some(&tables))
+        let tables = NodeTables::parse(table.as_bytes()).unwrap();
+        let root = project_for_js_with(host.runner(), host.location(), Some(&tables))
             .unwrap()
             .root;
         let first = &root[..root.find('>').unwrap()];
@@ -605,8 +607,8 @@ fn a_javascript_document_carries_a_comment_at_each_heads_place() {
 /// The root of `src`'s document as the JavaScript runtime's renderer writes it.
 fn javascript_root(src: &str) -> String {
     let host = host(src, Says(""), "/");
-    let tables = exact_web::document::NodeTables::default();
-    exact_web::document::project_for_js_with(host.runner(), Some(&tables))
+    let tables = NodeTables::default();
+    project_for_js_with(host.runner(), host.location(), Some(&tables))
         .unwrap()
         .root
 }
@@ -1332,7 +1334,7 @@ component App
         let doc = host.document().unwrap();
         let tree = host.runner_mut().document_tree().unwrap();
         let (detached, _) =
-            exact_web::document::project_tree(&tree, host.runner(), Default::default()).unwrap();
+            project_tree(&tree, host.runner(), Writing::at(host.location())).unwrap();
         assert_eq!(detached.root, doc.root);
         let id = |name| {
             let kernel = host.runner().kernel();
@@ -1409,9 +1411,7 @@ fn bare_text_styles_fill_unsaid_rows_in_the_js_document() {
         doc[open..at].to_string()
     };
     let wasm = h.document().unwrap().root;
-    let js = exact_web::document::project_for_js(h.runner())
-        .unwrap()
-        .root;
+    let js = project_for_js(h.runner(), h.location()).unwrap().root;
     assert!(style(&wasm, "Bare").contains("font-weight:600"), "{wasm}");
     for text in ["Bare", "Inherited", "Heading", "Control"] {
         let tag = style(&js, text);

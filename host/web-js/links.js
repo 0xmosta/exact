@@ -2,6 +2,7 @@
 // `leaves_app`; LLP 1141.002 D1), which rt.js reaches through `useLinks`. The compiler installs it only for a plan
 // with such a binding: a static link's the template wrote whole (element.rs `props_of`), and nothing here would
 // change them (LLP 1047.002 D1).
+import { authoredHref, writeLinkHref } from "../web/navigation/urls.js";
 const relTokens = v => (v ?? "").split(/[ \t\n\f\r]+/).filter(Boolean);
 
 /** A link made or adopted from its template. `attrs` has the author's own `rel` and `target` where the link binds any
@@ -19,9 +20,9 @@ function made(e, attrs, later) {
  * `href` (HTML-AAM), so a link with none is given it where it has no role, and one given an `href` loses only that
  * role: a role the page gave the link is neither written over nor removed. A menu takes back the role it gave a row
  * for its `href` in an observer (menu-rows.js `menuItem`), so the link is read again after the observers. */
-function prop(e, name, v, role) {
+function prop(e, name, v, role, authored = v) {
   if (name === "href") {
-    if (v == null) e.removeAttribute(name); else if (e.getAttribute(name) !== v) e.setAttribute(name, v);
+    writeLinkHref(e, authored, v);
     const give = () => { if (!e.hasAttribute("href") && !e.hasAttribute("role")) e.setAttribute("role", role); };
     if (role && v == null) { give(); queueMicrotask(give); }
     else if (role && e.getAttribute("role") === role) e.removeAttribute("role");
@@ -40,7 +41,7 @@ function written(e) {
   if (e.$adopting) return;
   let target = e.$target, rel = e.$rel, need = [];
   if (target != null) { if (/^_(?!(blank|self|parent|top)$)/i.test(target)) target = "_blank"; if (/^_blank$/i.test(target)) need = ["noopener"]; }
-  else if (/^\s*(https?:|\/\/)/i.test(e.getAttribute("href") ?? "")) { target = "_blank"; need = ["external", "noopener"]; }
+  else if (/^\s*(https?:|\/\/)/i.test(authoredHref(e) ?? "")) { target = "_blank"; need = ["external", "noopener"]; }
   if (need.length) { const own = relTokens(rel); rel = own.concat(need.filter(t => !own.some(o => o.toLowerCase() === t))).join(" "); }
   for (const [name, v] of [["target", target], ["rel", rel]])
     if (v == null) e.removeAttribute(name); else if (e.getAttribute(name) !== v) e.setAttribute(name, v);

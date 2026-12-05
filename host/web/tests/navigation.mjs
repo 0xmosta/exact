@@ -252,9 +252,12 @@ try {
       renderMarkup(document.getElementById('host'), JSON.stringify(links.map((href,i)=>['link '+i,1,0,8,href])));
       for (const el of document.getElementById('host').children) el.style.display = 'block';
     })`);
-    const rendered = await evaluate(`[...document.getElementById('host').children].map(el=>({tag:el.tagName,href:el.getAttribute('href'),destination:el.href}))`);
-    assert.deepEqual(rendered.slice(0, unsafe.length).map(el=>[el.tag,el.href]), unsafe.map(()=>['SPAN',null]));
-    assert.deepEqual(rendered.slice(unsafe.length).map(el=>[el.tag,el.href,el.destination]), safe.map(href=>['A',href==='../sibling'?'/sibling':href,new URL(href,url+'/__test-mirror').href]));
+    const rendered = await evaluate(`[...document.getElementById('host').children].map(el=>({tag:el.tagName,href:el.getAttribute('href'),authored:el.getAttribute('data-exact-href'),destination:el.href}))`);
+    assert.deepEqual(rendered.slice(0, unsafe.length).map(el=>[el.tag,el.href,el.authored]), unsafe.map(()=>['SPAN',null,null]));
+    assert.deepEqual(rendered.slice(unsafe.length).map(el=>[el.tag,el.href,el.authored,el.destination]), safe.map(href=>{
+      const pageRelative = href.startsWith('?') || href.startsWith('#');
+      return ['A', href === '../sibling' ? '/sibling' : pageRelative ? '/__test-mirror' + href : href, pageRelative ? href : null, new URL(href, url + '/__test-mirror').href];
+    }));
     const click = async index => {
       const at = await evaluate(`(()=>{const el=document.getElementById('host').children[${index}];el.scrollIntoView({block:'center'});const r=el.getBoundingClientRect();return {x:r.x+20,y:r.y+r.height/2};})()`);
       await call('Input.dispatchMouseEvent', {type:'mousePressed',button:'left',clickCount:1,...at});
