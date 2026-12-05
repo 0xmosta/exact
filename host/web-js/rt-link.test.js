@@ -24,7 +24,7 @@ for (const dir of [here, resolve(here, '../web')]) for (const f of readdirSync(d
   if (!link) continue;
   const isLink = n => n?.type === 'Identifier' && n.name === link;
   const named = new Set(); // the link's identifiers in a use that says which names it reads or writes
-  const put = new Set(); // the targets of assignments to the link, which read nothing
+  const put = new Set(); // the targets of plain assignments to the link, which read nothing (`??=` and its kind read)
   (function walk(n, inFunction = false) {
     if (!n || typeof n.type !== 'string' || n.type === 'ImportDeclaration') return;
     inFunction ||= /Function/.test(n.type);
@@ -32,7 +32,7 @@ for (const dir of [here, resolve(here, '../web')]) for (const f of readdirSync(d
     if (n.type === 'AssignmentExpression' && n.left.type === 'MemberExpression' && isLink(n.left.object) && !n.left.computed) {
       add(writes, n.left.property.name, f);
       named.add(n.left.object);
-      put.add(n.left);
+      if (n.operator === '=') put.add(n.left);
     } else if (n.type === 'MemberExpression' && isLink(n.object) && !n.computed && !put.has(n)) {
       read(n.property.name);
       named.add(n.object);
@@ -61,9 +61,10 @@ test('every name read off the runtime link is put there, and every name put ther
 
 // The link is filled by the app's chunk as it runs, and a bundler may give a module that reads it a chunk of its own,
 // which the browser runs first (GitHub #3281): a name read as the module loads is then `undefined` for good.
-// symbols.js sets its image hook as it loads, so it reads then. An app that imports it imports symbols-link.js first
-// and no other module imports it statically, so it stays in the app's chunk; image-source.js loads it once the app
-// has run.
+// symbols.js sets its image hook as it loads, so it reads then, after symbols-link.js has filled the link: an app
+// that imports it imports symbols-link.js first and no other module imports it statically, so it stays in the app's
+// chunk; and image-source.js, which starts its import while the app's modules load where a served page shows a
+// symbol, is imported by the app after symbols-link.js.
 test('no module but symbols.js reads a name off the runtime link as it loads', () => {
   expect(atLoad.filter(read => !read.startsWith('symbols.js '))).toEqual([]);
 });

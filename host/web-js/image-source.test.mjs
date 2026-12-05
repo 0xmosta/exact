@@ -492,6 +492,24 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a se
   } finally { late.release(); await browser.close(); server.stop(true); }
 }, 90000);
 
+// A served page that shows a symbol starts symbols.js's import while the app's modules load (image-source.js), so
+// the chunk can run before the first render, here held back by the plan's sheet. symbols.js reads the runtime link as
+// it loads (rt-link.test.js): the app has imported symbols-link.js by then, which filled it.
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: symbols.js runs before the first render of a served page whose sheet is late, and the page draws its symbol`, async () => {
+  const sheet = heldChunk('style-'), server = serve(servedBuild(false), [], sheet), browser = await suiteBrowser(engine);
+  try {
+    const page = await browser.newPage(), errors = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    await page.goto(server.url.href, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => globalThis.symbolsRan);
+    expect([engine, await page.evaluate(() => document.getElementById('exact-root').dataset.bootMs ?? null), errors]).toEqual([engine, null, []]);
+    sheet.release();
+    await booted(page);
+    await page.waitForFunction(() => !!document.querySelector('[data-testid="pic"]').style.getPropertyValue('--exact-symbol-fit'));
+    expect([engine, errors]).toEqual([engine, []]);
+  } finally { sheet.release(); await browser.close(); server.stop(true); }
+}, 90000);
+
 // GitHub #3281's app, as a development build: its plan binds a tinted picture's source and reads `exactTime()`, and
 // Rolldown gives image-pass.js a chunk of its own, which the browser runs before the entry has filled the runtime link.
 const OWN_CHUNK = `shape Now
