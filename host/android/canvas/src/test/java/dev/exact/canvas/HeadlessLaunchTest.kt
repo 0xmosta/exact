@@ -869,79 +869,97 @@ class HeadlessLaunchTest {
             assertEquals("late self-generated app-revision event must not start a new cycle (Timing B)", 5, timingBAttempts)
             assertEquals(timingBBroadcasts, shadowApp.broadcastIntents.size)
 
-            // 11. Queued external app-revision right before attempt 5's self-write (two MOVED_TO events both reading
-            //     attempt 5's self-token on disk while store-drain-pending is still present) triggers both reconcile
-            //     and broadcast, and a distinct external app-revision token also broadcasts cleanly.
+            // 11. Native truncation occurring ONLY on attempt 5 (attempts 1-4 timed out before Rust reached repair)
+            //     must NOT start attempt 6; and clearing store-write-pending right after attempt 5 fails (before or
+            //     after finally) must NOT be mistakenly marked exhausted and must reconcile the remaining drain marker.
             WidgetStateWatch.resetForTests()
             WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            ExactActivity.deleteDrainPendingOverride = null
             writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
-            drainPending.writeText("queued-ext-tok")
-            var queuedExtAttempts = 0
+            drainPending.writeText("native-5th-drain")
+            writePending.writeText("native-5th-write")
+            var native5thAttempts = 0
             Host.storeDrainResult = {
-                queuedExtAttempts++
-                true
-            }
-            ExactActivity.deleteDrainPendingOverride = { pending ->
-                when {
-                    queuedExtAttempts < 5 -> {
+                native5thAttempts++
+                when (native5thAttempts) {
+                    5 -> {
+                        // Simulate Rust finish_widget_store_writes_state on attempt 5: commits app-revision, then
+                        // fails remove_write_pending and truncates store-write-pending + app-revision to 0 bytes.
+                        appRev.writeText("rust-staged-5")
                         WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "app-revision")
+                        writePending.writeText("")
+                        WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.CLOSE_WRITE, "store-write-pending")
+                        appRev.writeText("")
+                        WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.CLOSE_WRITE, "app-revision")
                         false
                     }
-                    queuedExtAttempts == 5 -> false
-                    else -> pending.delete()
+                    6 -> true
+                    else -> false
                 }
             }
-            shadowApp.clearBroadcastIntents()
             WidgetStateWatch.start(app)
             main.idle()
             main.idleFor(java.time.Duration.ofSeconds(60))
-            assertEquals("5 attempts run before queued external + self events arrive", 5, queuedExtAttempts)
-            val beforeQueuedExtBroadcasts = shadowApp.broadcastIntents.size
-            // Event 1 (queued external) reads attempt 5's self-token and consumes attempt 5's single self-write credit;
-            // Event 2 (attempt 5's self-write) must pass through, triggering both follow-up reconcile and broadcast.
-            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "app-revision")
-            assertEquals("first event consumes attempt 5's single self-write credit", 5, queuedExtAttempts)
+            assertEquals("native truncation on attempt 5 must stay bounded at 5 attempts (Timing A)", 5, native5thAttempts)
+            // Timing B: late CLOSE_WRITE app-revision / store-write-pending arriving after exhaustion.
+            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.CLOSE_WRITE, "app-revision")
+            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.CLOSE_WRITE, "store-write-pending")
+            main.idleFor(java.time.Duration.ofSeconds(35))
+            assertEquals("late native-repair events must not restart exhausted cycle (Timing B)", 5, native5thAttempts)
+            // Repeating WidgetStateWatch.start(app) while exhausted must NOT leak reconcileOrphanWrites = true.
+            WidgetStateWatch.start(app)
+            main.idle()
+            assertEquals("repeated start while exhausted must not start attempt 6", 5, native5thAttempts)
+            // Now store-write-pending settles (DELETE): reconcileKey changed from hasWrite=true to hasWrite=false,
+            // so the remaining store-drain-pending must reconcile immediately.
+            writePending.delete()
+            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.DELETE, "store-write-pending")
+            main.idle()
+            assertEquals("clearing store-write-pending after exhaustion reconciles remaining drain marker", 6, native5thAttempts)
+            assertFalse("drain marker cleared once write settled", drainPending.exists())
+            // Verify the repeated start() while exhausted did NOT leak reconcileOrphanWrites=true onto a later live write.
+            writePending.writeText("later-live-write")
             WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "app-revision")
             main.idle()
-            assertEquals("second event triggers follow-up reconcile even while reading self-token", 6, queuedExtAttempts)
-            assertFalse("follow-up reconcile cleared store-drain-pending", drainPending.exists())
-            assertTrue("queued external revision triggers widget broadcast", shadowApp.broadcastIntents.size > beforeQueuedExtBroadcasts)
-            // Distinct external app-revision token also broadcasts immediately.
-            ExactActivity.deleteDrainPendingOverride = null
+            assertEquals("leaked reconcileOrphanWrites must not drain a later live store-write-pending", 6, native5thAttempts)
+            writePending.delete()
+
+            // 12. If store-write-pending disappears right AFTER attempt 5 fails (before finally records exhaustion),
+            //     finally records the pre-attempt key (hasWrite=true), so the delayed DELETE callback still runs attempt 6.
+            WidgetStateWatch.resetForTests()
+            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
+            drainPending.writeText("race-drain")
+            writePending.writeText("race-write")
+            var raceAttempts = 0
+            Host.storeDrainResult = {
+                raceAttempts++
+                if (raceAttempts == 5) {
+                    // Write settles right after drain fails, before finally executes.
+                    writePending.delete()
+                    false
+                } else if (raceAttempts == 6) {
+                    true
+                } else {
+                    false
+                }
+            }
+            WidgetStateWatch.start(app)
+            main.idle()
+            main.idleFor(java.time.Duration.ofSeconds(60))
+            assertEquals("5 attempts run before delayed DELETE arrives", 5, raceAttempts)
+            assertTrue("drain marker still awaits reconciliation", drainPending.exists())
+            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.DELETE, "store-write-pending")
+            main.idle()
+            assertEquals("delayed DELETE after pre-finally write clear must reconcile remaining drain marker", 6, raceAttempts)
+            assertFalse(drainPending.exists())
+            // Distinct settled external app-revision token broadcasts cleanly.
             val beforeDistinctExtBroadcasts = shadowApp.broadcastIntents.size
             appRev.writeText("external-rev-after-stuck")
             WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "app-revision")
             main.idleFor(java.time.Duration.ofMillis(300))
             assertTrue(shadowApp.broadcastIntents.size > beforeDistinctExtBroadcasts)
             assertEquals("external-rev-after-stuck", lastBroadcastRev.readText().trim())
-
-            // 12. Native repair failure with both store-drain-pending and store-write-pending present (Rust truncating
-            //     app-revision to 0 bytes and emitting CLOSE_WRITE before Kotlin writes) must stay bounded at 5 attempts.
-            WidgetStateWatch.resetForTests()
-            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
-            ExactActivity.deleteDrainPendingOverride = null
-            writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
-            drainPending.writeText("native-stuck-drain")
-            writePending.writeText("native-stuck-write")
-            var nativeStuckAttempts = 0
-            Host.storeDrainResult = {
-                nativeStuckAttempts++
-                // Simulate Rust finish_widget_store_writes_state failing remove_write_pending:
-                // commits app-revision, then ensure_pending_marker_fail_closed truncates both files to 0 bytes.
-                writePending.writeText("")
-                appRev.writeText("")
-                // Timing A: CLOSE_WRITE app-revision arrives mid-attempt before finally.
-                WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.CLOSE_WRITE, "app-revision")
-                false
-            }
-            WidgetStateWatch.start(app)
-            main.idle()
-            main.idleFor(java.time.Duration.ofSeconds(60))
-            assertEquals("native repair failure stays strictly bounded at 5 attempts (Timing A)", 5, nativeStuckAttempts)
-            // Timing B: late CLOSE_WRITE app-revision arriving after exhaustion.
-            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.CLOSE_WRITE, "app-revision")
-            main.idleFor(java.time.Duration.ofSeconds(35))
-            assertEquals("late native-repair CLOSE_WRITE must not restart exhausted cycle (Timing B)", 5, nativeStuckAttempts)
         } finally {
             ExactActivity.deleteDrainPendingOverride = null
             WidgetStateWatch.resetForTests()

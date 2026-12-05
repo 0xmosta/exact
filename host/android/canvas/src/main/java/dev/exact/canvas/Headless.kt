@@ -190,62 +190,7 @@ internal object WidgetStateWatch {
     private var reconcileExhaustedKey: String? = null
     private var broadcastRetryPending = false
     private var broadcastRetryAttempts = 0
-    private val selfReconcileRevTokens = java.util.LinkedHashSet<String>()
-    private var selfReconcilePendingEvents = 0
-    private var selfReconcileWriteDepth = 0
     @Volatile internal var testHandlerOverride: Handler? = null
-
-    /** Record a self-generated `app-revision` write performed by [ExactActivity.reconcileDrainPending] so
-     * at most one matching inotify finalize event per self-write is suppressed without hiding a queued external write. */
-    internal fun <T> withSelfReconcileRevisionWrite(token: String, block: () -> T): T {
-        synchronized(lock) {
-            selfReconcileRevTokens.add(token)
-            while (selfReconcileRevTokens.size > 16) {
-                selfReconcileRevTokens.iterator().let { it.next(); it.remove() }
-            }
-            selfReconcilePendingEvents = (selfReconcilePendingEvents + 1).coerceAtMost(selfReconcileRevTokens.size)
-            selfReconcileWriteDepth++
-        }
-        return try {
-            block()
-        } catch (t: Throwable) {
-            synchronized(lock) {
-                selfReconcileRevTokens.remove(token)
-                selfReconcilePendingEvents = (selfReconcilePendingEvents - 1).coerceAtLeast(0)
-            }
-            throw t
-        } finally {
-            synchronized(lock) {
-                selfReconcileWriteDepth = (selfReconcileWriteDepth - 1).coerceAtLeast(0)
-            }
-        }
-    }
-
-    private fun consumeSelfReconcileRevisionEvent(dir: java.io.File, masked: Int): Boolean {
-        val current = readNonEmptyToken(java.io.File(dir, "app-revision"))
-        val isFinalize = (masked and (
-            android.os.FileObserver.MOVED_TO or android.os.FileObserver.CLOSE_WRITE
-            )) != 0
-        return synchronized(lock) {
-            if (current != null) {
-                if (current !in selfReconcileRevTokens) {
-                    selfReconcileRevTokens.clear()
-                    selfReconcilePendingEvents = 0
-                    false
-                } else if (selfReconcilePendingEvents <= 0) {
-                    false
-                } else {
-                    if (isFinalize) {
-                        selfReconcilePendingEvents = (selfReconcilePendingEvents - 1).coerceAtLeast(0)
-                        if (selfReconcilePendingEvents == 0) selfReconcileRevTokens.clear()
-                    }
-                    true
-                }
-            } else {
-                selfReconcileWriteDepth > 0
-            }
-        }
-    }
 
     /** Block until currently queued watch handler messages finish (unit tests only). */
     internal fun awaitWatchIdleForTests(timeoutMs: Long = 5_000L) {
@@ -275,9 +220,6 @@ internal object WidgetStateWatch {
             reconcileExhaustedKey = null
             broadcastRetryPending = false
             broadcastRetryAttempts = 0
-            selfReconcileRevTokens.clear()
-            selfReconcilePendingEvents = 0
-            selfReconcileWriteDepth = 0
         }
         testHandlerOverride = null
     }
@@ -431,8 +373,8 @@ internal object WidgetStateWatch {
         return rev.exists() && rev.length() == 0L
     }
 
-    /** Fingerprint of the pending marker state on disk so retry exhaustion persists across observer events
-     * emitted by failed Kotlin/Rust repair attempts on the exact same stuck markers. */
+    /** Fingerprint of the pending marker state on disk using `hasWrite` presence (not write-marker text) so Rust
+     * fail-closed truncation of `store-write-pending` never looks like a new marker state and restarts retries. */
     private fun reconcileKey(dir: java.io.File): String? {
         val drain = java.io.File(dir, "store-drain-pending")
         val write = java.io.File(dir, "store-write-pending")
@@ -440,8 +382,7 @@ internal object WidgetStateWatch {
         val hasWrite = write.exists()
         if (hasDrain || hasWrite) {
             val d = if (hasDrain) runCatching { drain.readText().trim() }.getOrDefault("") else ""
-            val w = if (hasWrite) runCatching { write.readText().trim() }.getOrDefault("") else ""
-            return "m:$hasDrain:$d|$hasWrite:$w"
+            return "m:$hasDrain:$d|$hasWrite"
         }
         val rev = java.io.File(dir, "app-revision")
         return if (rev.exists() && rev.length() == 0L) "z:0" else null
@@ -465,14 +406,14 @@ internal object WidgetStateWatch {
         }
         val handler = synchronized(lock) {
             val key = reconcileKey(dir)
-            if (includeOrphanWriteRepair) {
-                reconcileOrphanWrites = true
-                orphanRepairNeeded = true
-            }
             if (wakeWaiting) {
                 reconcileExhaustedKey = null
             } else if (key != null && key == reconcileExhaustedKey) {
                 return
+            }
+            if (includeOrphanWriteRepair) {
+                reconcileOrphanWrites = true
+                orphanRepairNeeded = true
             }
             if (reconcilingDrain) {
                 if (wakeWaiting) {
@@ -499,12 +440,13 @@ internal object WidgetStateWatch {
         }
         handler.post(object : Runnable {
             override fun run() {
-                val repairOrphans = synchronized(lock) {
+                val (repairOrphans, attemptKey) = synchronized(lock) {
                     reconcileWaitingRetry = null
-                    activeReconcileKey = reconcileKey(dir)
+                    val key = reconcileKey(dir)
+                    activeReconcileKey = key
                     val v = reconcileOrphanWrites
                     reconcileOrphanWrites = false
-                    v
+                    v to key
                 }
                 var settled = true
                 try {
@@ -531,7 +473,9 @@ internal object WidgetStateWatch {
                             if (settled && (repairOrphans || reconcileOrphanWrites)) {
                                 orphanRepairNeeded = false
                             }
-                            reconcileExhaustedKey = if (!settled && stillNeeds) reconcileKey(dir) else null
+                            // Record pre-attempt key so a marker transition during/after the final failed drain
+                            // (such as store-write-pending clearing) is never marked exhausted before being tried.
+                            reconcileExhaustedKey = if (!settled && stillNeeds) attemptKey else null
                             reconcilingDrain = false
                             reconcilePending = false
                             reconcileOrphanWrites = false
@@ -619,6 +563,11 @@ internal object WidgetStateWatch {
         runCatching { obs.startWatching() }.onSuccess { observer = obs }
     }
 
+    private fun alreadyBroadcastCurrentRev(dir: java.io.File): Boolean {
+        val rev = readNonEmptyToken(java.io.File(dir, "app-revision")) ?: return false
+        return rev == readNonEmptyToken(java.io.File(dir, "last-broadcast-revision"))
+    }
+
     internal fun handleFileEvent(app: Context, dir: java.io.File, masked: Int, name: String) {
         val isPending = name == "store-write-pending" || name == "store-drain-pending"
         val isWrite = (masked and (
@@ -629,6 +578,13 @@ internal object WidgetStateWatch {
         val isDelete = (masked and android.os.FileObserver.DELETE) != 0
         val background = !Exact.live || Exact.isHidden()
         if (isPending && isWrite) {
+            synchronized(lock) {
+                if (reconcileExhaustedKey != null &&
+                    ((masked and android.os.FileObserver.MOVED_TO) != 0 || reconcileKey(dir) != reconcileExhaustedKey)
+                ) {
+                    reconcileExhaustedKey = null
+                }
+            }
             if (background) {
                 val now = android.os.SystemClock.elapsedRealtime()
                 val fireNow = synchronized(lock) {
@@ -647,12 +603,17 @@ internal object WidgetStateWatch {
                 scheduleSettled(SETTLE_DEBOUNCE_MS)
             }
         } else if ((isPending && isDelete) || (name == "app-revision" && isWrite)) {
-            if (name == "app-revision" && consumeSelfReconcileRevisionEvent(dir, masked)) return
             if (name == "store-write-pending" || name == "app-revision") {
-                val externalNonEmptyRev = name == "app-revision" &&
-                    !java.io.File(dir, "store-write-pending").exists() &&
-                    readNonEmptyToken(java.io.File(dir, "app-revision")) != null
-                triggerDrainReconcileIfNeeded(app, dir, wakeWaiting = externalNonEmptyRev)
+                triggerDrainReconcileIfNeeded(app, dir)
+            }
+            // While any pending marker remains on disk, widgets stay fail-closed and were already woken
+            // when the marker appeared; suppress redundant app-revision broadcasts until pending clears.
+            if (name == "app-revision" && hasAnyPendingMarker(dir)) return
+            if (!hasAnyPendingMarker(dir) &&
+                (name == "app-revision" || name == "store-drain-pending") &&
+                alreadyBroadcastCurrentRev(dir)
+            ) {
+                return
             }
             if (background) {
                 val now = android.os.SystemClock.elapsedRealtime()

@@ -1306,11 +1306,9 @@ open class ExactActivity : Activity() {
                                 val token = java.util.UUID.randomUUID().toString()
                                 val tmp = java.io.File(dir, ".app-revision.$token.tmp")
                                 tmp.writeText(token)
-                                WidgetStateWatch.withSelfReconcileRevisionWrite(token) {
-                                    if (!tmp.renameTo(rev)) {
-                                        rev.writeText(token)
-                                        tmp.delete()
-                                    }
+                                if (!tmp.renameTo(rev)) {
+                                    rev.writeText(token)
+                                    tmp.delete()
                                 }
                                 true
                             }.getOrDefault(false)
