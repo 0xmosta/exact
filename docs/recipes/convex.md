@@ -28,7 +28,7 @@ const sources: Sources = {
 use ConvexLive from "@exact/convex"
 
 component Chat
-  resource live = live() as shape ConvexLive else empty(status="connecting") transient
+  resource live = live() as shape ConvexLive else empty(status="connecting")
   resource messages = messages(channel, live.rev) as shape Message[] else empty()
   mutation sent as shape Reply then afterSend
   state waited = 0
@@ -49,10 +49,9 @@ component Chat
     waited = 0
 ```
 
-- **One `transient` root `live` resource:** the socket; `transient` stops native
-  relaunches from showing a kept `ready` status before the socket opens. Show
-  `live.status`: `connecting`, `open`, `ready`, `closed` (`retry` refreshes) or
-  `failed`.
+- **One root `live` resource:** the socket. A stream's answer is not kept
+  without `keep`, so a relaunch starts at `connecting`. Show `live.status`:
+  `connecting`, `open`, `ready`, `closed` (`retry` refreshes) or `failed`.
 - **Pass `live.rev` first** in `cx.query`; changes bump `rev` so queries
   re-answer at once.
 - **No `refreshes` after writes:** replies arrive once queries show what was

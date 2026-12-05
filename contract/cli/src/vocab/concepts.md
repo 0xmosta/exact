@@ -732,12 +732,14 @@ More: docs/recipes/fetch-loading-error.md
 names: keep, no-store, volatile, ephemeral
 
 A resource's answer is kept for the next launch unless the resource says otherwise, with one
-word after its shape:
+word after its shape. A stream's is not: once the host holds a resource's stream, its answers
+are kept only with `keep`, and the answer kept for it before is forgotten.
 
 - `transient`: the answer is never kept.
-- `keep`: in an app whose Health, contacts, calendar or photo-library grant keeps no answers,
-  this one is kept. It is the author's word that the answer holds no data from those stores.
-  Elsewhere it changes nothing.
+- `keep`: a stream's answers are kept as another resource's are, and so is an `exactSurface`
+  reader's record. In an app whose Health, contacts, calendar or photo-library grant keeps no
+  answers, this one is kept: it is the author's word that the answer holds no data from those
+  stores. Elsewhere it changes nothing.
 
 ## source: one HTTP request declared in Contract (a GET, a GraphQL query), with no data module
 names: declared, http, get, rest, endpoint, url, api, graphql, json, pointer

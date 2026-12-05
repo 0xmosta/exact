@@ -73,6 +73,8 @@ pub(crate) struct ResourceRow {
     /// to `exact-native:`), so an app whose grants keep no answers keeps
     /// none for it (LLP 1069.008.000 D7).
     pub(super) native_caller: bool,
+    /// The host has been handed a stream for this resource in this runner.
+    pub(super) streamed: bool,
     /// Its own ask read what the store holds (a secret, a file, a
     /// database), not only randomness.
     pub(super) contents_reader: bool,

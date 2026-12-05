@@ -1170,3 +1170,6 @@ fn baked_resource_survives_failed_refresh_in_document_checkpoint_and_reopen() {
     assert_eq!(client.resource("answer"), Some(&Value::str("baked")));
     assert!(client.resources[0].failed_args.is_some());
 }
+
+#[path = "kept_stream_tests.rs"]
+mod stream;

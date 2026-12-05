@@ -29,8 +29,9 @@ export const answer: Answer = (source) => {
 Replace the endpoint and grant with your service's. Closing the gate lets the
 stream go; the host cancels its request and closes the socket. No cleanup task
 has to finish. The last answer stays visible, and reopening the gate asks again
-and opens a fresh socket. Resources default to kept answers; add `transient`
-for sensitive feed data.
+and opens a fresh socket. A stream's answers are kept for the next launch only
+with `keep`. Mark sensitive feed data `transient` too: a launch then forgets an
+answer kept before, even while the gate stays closed.
 
 On macOS, Linux and Windows desktops `frozen` stays false even with a hidden window.
 Android sets it when the activity is stopped and no promoted foreground service

@@ -950,7 +950,15 @@ state or resource it reads, never an identifying value.
 An answer that must never reach the device's storage (a one-time code, a message
 shown once) ends its line with `transient`: `resource code = otp(request) as shape
 Code transient`. It is never kept, a launch starts from its placeholder, and an
-answer an earlier build kept is forgotten at the next launch. An app with a Health,
+answer an earlier build kept is forgotten at the next launch. A stream's answer
+describes this launch's connection: once the host holds a resource's stream (its
+source answered with a `fetch` that has `exactStream`), none of its answers is
+kept unless the resource ends with `keep`, and the answer kept for it before is
+forgotten, so the next launch starts from its placeholder. The runner learns
+that a resource streams only when its source asks for the stream, so an answer
+kept before then (a one-shot answer, or an earlier build's) can show at a launch
+until that moment. Give a status that starts work at launch an initial value
+that starts none, as `else empty(status="connecting")`. An app with a Health,
 contacts, calendar or photo-library grant keeps only the answers of resources marked
 `keep`, the same last clause: `resource summary = readSummary() as shape Summary
 keep`. The mark says the answer, and its identifying arguments, hold no data from
@@ -958,7 +966,9 @@ those stores; a resource read from a native module cannot take it. In such an ap
 the boot forgets every other kept answer, and one kept before the mark was added,
 and `logs` names each resource whose kept answer the first frame shows. Where a
 marked resource's ask calls native code, nothing is kept for it and `logs` says
-`not kept` once, naming it. Without such a grant, `keep` changes nothing.
+`not kept` once, naming it. Without such a grant, `keep` lets a stream's answers
+be kept as another resource's are, and keeps an `exactSurface` reader's record; it
+changes nothing for other resources.
 Keep a first screen's resources small and move their bulk into a resource the first
 frame does not need. A write the resource does not hear about (a file or database save from
 a mutation without `refreshes saved`, not a `store` write it reads) leaves that
@@ -2541,9 +2551,9 @@ out (LLP 1157).
   first's answers, without running them. Give each launch a new seed: `agent
   macos --seed 7 …`. The tests of one file launch at the file's seed too, on
   every host: give each test that writes its own `seed` line, first in the test.
-- **Hosts.** The web, macOS, iOS, Linux and Windows. A worker-placed source
-  and any other host have no socket to send on. There, and for a read that
-  need not be live, use Convex's HTTP client under `net.fetch`: `new
+- **Hosts.** The web, macOS, iOS, Android, Linux and Windows. A worker-placed
+  source and any other host have no socket to send on. There, and for a read
+  that need not be live, use Convex's HTTP client under `net.fetch`: `new
   ConvexHttpClient(CONVEX, { logger: false })` from `convex/browser` (`{ logger:
   false }` avoids its default logger drawing ambient `Math.random()`, which
   excludes the resource from launch bake and SSR caching), then
@@ -2601,9 +2611,11 @@ signOut: async (_a, store) => {
   a state drawn in data code and written there comes back.
 - **The code is `convexAuthCode`,** not `code`: an empty code is
   `INVALID_CODE`.
-- **Resuming and signing out.** Mark `live` `transient` so native relaunches
-  start at `connecting` rather than the previous launch's kept `ready` status,
-  which would fire a launch resume task before the socket opens. Once
+- **Resuming and signing out.** `live` needs neither `keep` nor
+  `transient`: the runner keeps no stream's answer without `keep`, so a
+  launch starts at `connecting` and a task gated on `ready` waits for this
+  launch's socket. An answer an earlier build kept for `live` can show at one
+  launch, until the socket is asked for, and is then forgotten. Once
   `live.status` is `ready`, a source sends `refreshSession` with the kept
   token, keeps the new refresh token and calls `cx.setAuth`; a reply with no
   new tokens means the session ended, so it forgets the kept one

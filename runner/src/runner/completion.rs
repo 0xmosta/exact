@@ -289,6 +289,9 @@ impl<D: DataSource> Runner<D> {
                 })))
             });
             request.completion = Some(reply.clone());
+            if let (true, Owner::Ui(Target::Resource(i))) = (subscription, owner) {
+                self.stream_handed_off(i);
+            }
         }
     }
 

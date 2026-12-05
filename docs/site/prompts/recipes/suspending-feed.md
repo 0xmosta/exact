@@ -2,7 +2,7 @@
 Make the Exact app in this folder keep its feed's socket while a desktop window is hidden, and release it when the host freezes the page. Use https://github.com/expo/exact/blob/main/docs/recipes/suspending-feed.md as the source for each step. The Exact checkout has the same page at docs/recipes/suspending-feed.md.
 
 1. If this folder is not an Exact app (it has no exact.mjs and app.contract), stop and tell me.
-2. If I did not say which feed, ask me: the resource in app.contract that holds its socket, or my service's WSS endpoint if the app has no feed yet. Ask me whether the feed's data is sensitive: the last answer stays visible unless the resource is `transient`.
+2. If I did not say which feed, ask me: the resource in app.contract that holds its socket, or my service's WSS endpoint if the app has no feed yet. Ask me whether the feed's data is sensitive: unless the resource is `transient`, a launch can show an answer kept before its stream opens.
 3. In app.contract, read `exactPage()` as a resource whose shape has `frozen: bool`, and gate the feed's resource with `when not page.frozen`. Do not gate it on visibility: a hidden desktop window keeps its socket.
 4. In app.ts, grant `net.websocket` for my service's origin, and answer the source with a `fetch` that has `exactStream`, as the recipe shows. Write no cleanup task: when the gate closes, the host cancels the request and closes the socket. When the gate reopens, the resource asks again and opens a fresh socket.
 5. Add `transient` to the resource if I said the data is sensitive. Save the person's changes as they happen, and handle reconnection: a browser promises nothing after hidden, and no lifecycle notification guarantees that a final send finishes.

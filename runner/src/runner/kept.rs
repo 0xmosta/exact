@@ -526,6 +526,25 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
+    /// The host holds a stream for resource `i` (LLP 1016.000 D1), whose
+    /// answers describe this launch's connection. Without `keep`, none is
+    /// kept from now on ([`Runner::keep_answer`]), and the answer kept for it
+    /// before, by this build or an earlier one, is forgotten once: the next
+    /// launch starts from its placeholder. Only a ticket still pending at the
+    /// handoff comes here, so a stream request settlement let go changes
+    /// nothing.
+    pub(super) fn stream_handed_off(&mut self, i: usize) {
+        if std::mem::replace(&mut self.resources[i].streamed, true)
+            || self.resource_row(i).keep
+            || self.member(i).is_some()
+            || self.owned_row(i).is_some()
+        {
+            return;
+        }
+        let name = kept_name(self.plan.str(self.resource_row(i).name));
+        self.store.forget_kept(&name);
+    }
+
     /// Keep a store-reading resource's fresh answer for the next boot's
     /// first frame (LLP 1027 D4), when this source may not be ready then.
     pub(super) fn keep_answer(&mut self, i: usize, args: &[Value], value: &Value) {
@@ -535,6 +554,10 @@ impl<D: DataSource> Runner<D> {
             return;
         }
         self.answered_waiting(i, args, false);
+        // @ref LLP 1016.000 D1 — a stream's answer is kept only with `keep`.
+        if self.resources[i].streamed && !self.resource_row(i).keep {
+            return;
+        }
         let surface = kept_surface(&self.plan, i)
             && crate::surface_record::surface_name(&self.plan, self.resource_row(i))
                 .is_some_and(|name| self.surface_records.contains_key(name));
