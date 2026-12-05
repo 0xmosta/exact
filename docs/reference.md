@@ -211,7 +211,10 @@ macOS, iOS and Linux. A change resolves the new installed or generic family
 and remeasures affected text. Bundled faces are declared at compile time on
 every host; a runtime string does not load a font file. An unquoted
 `-apple-system`, literal or in such a string, reaches the web as written and is
-the system face on a native host, as `system-ui` is.
+the system face on a native host, as `system-ui` is. An enum, or an option of
+one, counts as a string; the compiler checks each value as a literal family
+list and refuses the enum if any value names a declared font, alone or in a
+list (`lower-font-runtime-bundled`).
 
 Contract carries `aria-disabled` on controls and elements with a role, including
 groups and inline links. It is a boolean accessibility state: focusable elements

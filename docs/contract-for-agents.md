@@ -6689,7 +6689,11 @@ row, which is read as the press begins, before the group's `contextmenu` runs. T
 D3): each row its text and at most one `image`, with `aria-checked` for a checkmark (on the web a menu with a row
 that carries `aria-checked` gives each of its own rows a leading column, and a checked row draws a checkmark there);
 a row with anything else beside its label (an icon box) makes macOS open the
-painted popover anchored to the node instead. The node's own `contextmenu` action runs first, so one popover can
+painted popover anchored to the node instead. On iOS, tvOS and macOS a row's
+raster image that sets `-exact-tint-color` is a template: the menu draws it in
+the row's ink, as it draws a symbol (dimmed when the row is disabled, and red
+when it is destructive on iOS and tvOS). A raster image with no tint keeps its
+own colours. The node's own `contextmenu` action runs first, so one popover can
 serve every row of a list. A node inside an open popover opens its menu over
 that popover, which stays open, as HTML nests them. The default agent opens it with
 `tap <node> contextmenu` (LLP 1021 §5.1). On an iOS simulator under `--touch platform`,
