@@ -13,9 +13,8 @@ import UIKit
 /// shape, which a rebuild compares so that a batch that changed none of its
 /// rows leaves the open menu as it is.
 final class KeptMenu {
-    private(set) weak var popover: NodeView?
-    private(set) weak var opener: NodeView?
-    private(set) var incarnation: UInt64 = 0
+    @NodeRef private(set) var popover: NodeView? = nil
+    @NodeRef private(set) var opener: NodeView? = nil
     var keeps = false
     var shape: [String] = []
     var syncOwed = true
@@ -24,7 +23,7 @@ final class KeptMenu {
     package var syncCount = 0
     #endif
     func start(_ pop: NodeView, opener: NodeView?) {
-        popover = pop; self.opener = opener; incarnation = pop.incarnation
+        popover = pop; self.opener = opener
         keeps = false; shape = []
     }
 }
@@ -72,7 +71,7 @@ extension MenuHost {
     private func hasPresentingPullDown() -> Bool {
         #if os(iOS)
         guard let presenter else { return false }
-        if nativeMenus.values.contains(where: { !$0.menuAtRest }) { return true }
+        if nativeMenus.values.contains(where: \.isPresentingMenu) { return true }
         return ["popovertarget", "commandfor"].contains { key in
             presenter.chrome.ids(key).contains { presenter.views[$0]?.subviews.contains { ($0 as? MenuButton)?.isPresentingMenu == true } == true }
         }
@@ -99,7 +98,7 @@ extension MenuHost {
     /// longer opens it leaves it alone, as `sync` has already dismissed it.
     func updateKeptMenu() {
         #if os(iOS)
-        guard kept.keeps, let pop = kept.popover, let opener = kept.opener, live(pop), pop.incarnation == kept.incarnation,
+        guard kept.keeps, let pop = kept.popover, let opener = kept.opener, live(pop),
               let shown = keptPresentation(of: pop, from: opener) else { return }
         let before = kept.shape
         let items = self.shown(items(of: pop, opener: opener), of: pop, heading: shown.heading, headed: shown.headed)

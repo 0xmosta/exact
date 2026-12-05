@@ -15,9 +15,9 @@ import XCTest
 ///   bun host/apple/build.mjs --test --ios
 final class NodePoolIOSTests: XCTestCase {
     override class func setUp() { super.setUp(); ExactSurfaces.install() } // LLP 1047.001 D4
-    private var window: UIWindow!
+    var window: UIWindow!
 
-    private func collections(_ rows: [(view: Int, root: Int)]) -> [String: Any] {
+    func collections(_ rows: [(view: Int, root: Int)]) -> [String: Any] {
         ["op": "collections", "items": [["view": 1, "revision": 1, "scrollSequence": 0, "count": 50, "totalExtent": 2000,
             "rows": rows.map { ["view": $0.view, "root": $0.root, "epoch": 1] }, "correction": NSNull()]]]
     }
@@ -36,7 +36,7 @@ final class NodePoolIOSTests: XCTestCase {
             ["op": "frame", "id": base + 2, "x": 200.0, "y": 0.0, "w": 44.0, "h": 44.0],
         ]
     }
-    private func destroy(_ ids: [Int]) -> [[String: Any]] { ids.map { ["op": "destroy", "id": $0] } }
+    func destroy(_ ids: [Int]) -> [[String: Any]] { ids.map { ["op": "destroy", "id": $0] } }
     private func fixture() -> Presenter {
         let p = Presenter()
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
@@ -614,7 +614,7 @@ final class NodePoolIOSTests: XCTestCase {
             ["op": "frame", "id": base + 3, "x": 200.0, "y": 0.0, "w": 44.0, "h": 44.0],
         ]
     }
-    private func listFixture(_ rows: [[String: Any]], root: Int) -> Presenter {
+    func listFixture(_ rows: [[String: Any]], root: Int) -> Presenter {
         let p = Presenter()
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
         p.viewport.frame = window.bounds; window.addSubview(p.viewport); window.makeKeyAndVisible()

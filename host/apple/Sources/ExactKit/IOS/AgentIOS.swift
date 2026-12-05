@@ -732,9 +732,10 @@ extension Agent {
             if event == "contextmenu", let target = hit as? NodeView,
                presenter.menus.eligible(target, contextMenu: true),
                let run = target.inlineContextTarget(at: target.convert(p, from: nil)) {
+                let targetRef = NodeRef(wrappedValue: target)
                 let handled = run.handlers.contains("contextmenu")
                 if handled { target.deliverContext(at: target.convert(p, from: nil), inline: run.id) }
-                let opened = presenter.menus.agentContext(target, inline: run.id)
+                let opened = targetRef.wrappedValue.map { presenter.menus.agentContext($0, inline: run.id) } ?? false
                 if handled || opened {
                     MainActor.assumeIsolated { HeldState.input(at: hit) }
                     return ["tapped": Int(run.id), "event": event, "injected": true, "at": at]
@@ -755,15 +756,17 @@ extension Agent {
                 // node's own action first, then the popover opens painted.
                 if let target = node as? NodeView, !(event == "contextmenu" ? target.formDisabled : target.disabled), target.handlers.contains(event)
                     || (event == "contextmenu" && target.props["contextPopover"]?.isEmpty == false) {
+                    let targetID = target.id
                     if event == "contextmenu" {
-                        let handled = target.handlers.contains(event)
-                        if handled { presenter.contextmenu(target.id) }
+                        let targetRef = NodeRef(wrappedValue: target), handled = target.handlers.contains(event)
+                        if handled { presenter.contextmenu(targetID) }
                         // A node with only a popover that cannot open it is not the target.
                         // One behind a modal hears it, but its popover would open inert.
-                        if target.inert || !presenter.menus.agentContext(target), !handled { next = presenter.pressParent(of: node); continue }
-                    } else { presenter.dblclick(target.id) }
+                        let opened = targetRef.wrappedValue.map { !$0.inert && presenter.menus.agentContext($0) } ?? false
+                        if !opened, !handled { next = presenter.pressParent(of: node); continue }
+                    } else { presenter.dblclick(targetID) }
                     landed()
-                    return ["tapped": Int(target.id), "event": event, "injected": true, "at": at].merging(selection.map { ["selection": $0] } ?? [:]) { a, _ in a }
+                    return ["tapped": Int(targetID), "event": event, "injected": true, "at": at].merging(selection.map { ["selection": $0] } ?? [:]) { a, _ in a }
                 }
                 // What a finger reaches, out of a sheet or a lifted popover too (`MountRelay`)
                 next = presenter.pressParent(of: node)
@@ -1189,6 +1192,7 @@ extension Agent {
             // A release focuses nothing: a Tab's down has already moved the
             // focus, which its up must not take back.
             let phase = req["phase"] as? String
+            let vRef = NodeRef(wrappedValue: v), typedID = v.id
             let responder = v.projectedReorderResponder() ?? v
             if phase != "up" {
                 if let f = v.textArea { if !f.isFirstResponder { _ = f.becomeFirstResponder() } }
@@ -1196,7 +1200,10 @@ extension Agent {
                 else if responder.canBecomeFirstResponder, !responder.isFirstResponder { _ = responder.becomeFirstResponder() }
             }
             // With nothing focused the first root hears it, as a keyboard's key reaches it (`ExactView`).
-            let focus = v.field != nil || v.textArea != nil || responder.isFirstResponder || v.handlers.contains("press") ? v : presenter.focusedNode == nil ? presenter.keyRoot : nil
+            let focus = vRef.wrappedValue.flatMap { v in
+                v.field != nil || v.textArea != nil || responder.isFirstResponder || v.handlers.contains("press") ? v : presenter.focusedNode == nil ? presenter.keyRoot : nil
+            }
+            let focusRef = NodeRef(wrappedValue: focus), hadFocus = focus != nil
             // The release's `keyup` handlers at the focus: after the
             // down, or when a held key comes up. A modifier's own keydown
             // holds it and its keyup no longer does, as DOM's.
@@ -1209,29 +1216,29 @@ extension Agent {
             let presses = KeyCodes.modifierPresses(key)
             // Tab's release, its modifiers' too, reaches where its down left
             // the focus, as a keyboard's keyup reaches the focused element.
-            let heardUp = { [weak presenter, weak focus] in
-                let at = name == "Tab" ? presenter?.focusedNode : focus
-                _ = presenter?.keyUp(at: at, name, held: upHeld, code: code)
+            let heardUp = { [weak presenter] in
+                let upRef = name == "Tab" ? NodeRef(wrappedValue: presenter?.focusedNode) : focusRef
+                _ = presenter?.keyUp(at: upRef.wrappedValue, name, held: upHeld, code: code)
                 for (i, m) in presses.enumerated().reversed() {
-                    _ = presenter?.keyUp(at: at, m.key, held: i > 0 ? presses[i - 1].held : "", code: KeyCodes.device(m.key)?.code ?? "")
+                    _ = presenter?.keyUp(at: upRef.wrappedValue, m.key, held: i > 0 ? presses[i - 1].held : "", code: KeyCodes.device(m.key)?.code ?? "")
                 }
             }
             defer {
                 if phase != "down" { heardUp() }
                 if phase == "down", let token = req["releaseKey"] as? String { keyReleases[token] = { heardUp(); return ["phase": "up", "delivery": "recognized"] } }
             }
-            if phase != "up" { presenter.heldKey(at: focus) } // before the shortcuts: a key on a held node lets its hold go (HeldState.swift)
-            if phase != "up", req["repeat"] as? Bool != true { for m in presses { _ = presenter.keyDown(at: focus, m.key, held: m.held, code: KeyCodes.device(m.key)?.code ?? "") } }
+            if phase != "up" { presenter.heldKey(at: focusRef.wrappedValue) } // before the shortcuts: a key on a held node lets its hold go (HeldState.swift)
+            if phase != "up", req["repeat"] as? Bool != true { for m in presses { _ = presenter.keyDown(at: focusRef.wrappedValue, m.key, held: m.held, code: KeyCodes.device(m.key)?.code ?? "") } }
             // The page's shortcuts first, as the web's capture listener and
             // macOS's `routeKey` hear them (gallery F18, ShortcutsIOS).
             #if os(iOS)
-            if phase != "up", let node = presenter.shortcut(key: name, code: code, held: held, focus: focus ?? presenter.focusedNode) {
+            if phase != "up", let node = presenter.shortcut(key: name, code: code, held: held, focus: hadFocus ? focusRef.wrappedValue : presenter.focusedNode) {
                 presenter.supersedePress() // a key, as `keyDown` and `performShortcut` take it
                 if req["repeat"] as? Bool != true { presenter.pressShortcut(node) }
-                return ["typed": Int(v.id), "key": key, "shortcut": Int(node.id), "delivery": "recognized"]
+                return ["typed": Int(typedID), "key": key, "shortcut": Int(node.id), "delivery": "recognized"]
             }
             #endif
-            let unprevented = phase != "up" && !presenter.keyDown(at: focus, name, held: downHeld, code: code, repeats: req["repeat"] as? Bool == true)
+            let unprevented = phase != "up" && !presenter.keyDown(at: focusRef.wrappedValue, name, held: downHeld, code: code, repeats: req["repeat"] as? Bool == true)
             // Tab's default moves the focus through the sequential order, as a
             // hardware keyboard's Tab does (`NodeView.tabCommands`), from a field
             // or textarea too, ending its editing (blur, and change if edited);
@@ -1239,7 +1246,7 @@ extension Agent {
             // Linux do the same (LLP 1088 D7.3); bench t9-profile, 2026-10-08.
             if unprevented, name == "Tab", ["Control+", "Meta+", "Alt+"].allSatisfy({ !held.contains($0) }) {
                 presenter.moveFocus(backward: held.contains("Shift+"))
-            } else if unprevented, let focus {
+            } else if unprevented, let focus = focusRef.wrappedValue {
                 if let f = focus.textArea {
                     if name == "Enter" { f.insertText("\n") } else if name == "Backspace" { f.deleteBackward() }
                     else if Agent.caretKey(name, in: f) {} else if types { f.insertText(name) }
@@ -1266,7 +1273,7 @@ extension Agent {
                     #endif
                 }
             }
-            return ["typed": Int(v.id), "key": key, "value": Agent.shownValue(v.fieldText, of: v), "delivery": "recognized"]
+            return ["typed": Int(typedID), "key": key, "value": vRef.wrappedValue.map { Agent.shownValue($0.fieldText, of: $0) } ?? "", "delivery": "recognized"]
         }
         if let f = v.textArea {
             f.becomeFirstResponder()

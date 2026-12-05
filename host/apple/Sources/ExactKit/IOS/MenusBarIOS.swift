@@ -54,7 +54,7 @@ extension MenuHost {
         barMenu = nil
         if recordsGiven { presentedMenu = [:] }
         if dismissing, let bar = menu.bar() { Self.dismissMenus(of: bar) }
-        if let pop = menu.popover, live(pop), pop.incarnation == menu.incarnation { presenter?.popoverEvents.changed(pop, open: false) }
+        if let pop = menu.popover, live(pop) { presenter?.popoverEvents.changed(pop, open: false) }
         return true
     }
     /// After a batch: a pull-down whose button the bar no longer shows as
@@ -88,11 +88,15 @@ extension MenuHost {
     package func openFromBar(_ node: NodeView) -> Bool {
         guard let presenter, eligible(node, inBar: true), let invocation = presenter.invocation(of: node), invocation.opens,
               !isConfirmation(invocation.target), let name = invocation.target.props["id"] else { return false }
+        let targetRef = NodeRef(wrappedValue: invocation.target)
         // Open before the tap's light dismiss, which would close it first.
         let open = isOpen(invocation.target)
         if open, invocation.action == .show { return true }
         lightDismiss(node)
-        if open { drop(name) } else { agentShow(invocation.target, named: name, from: node.id, invoked: true) }
+        if open { drop(name) } else {
+            guard let target = targetRef.wrappedValue, live(target), target.props["id"] == name else { return false }
+            agentShow(target, named: name, from: node.id, invoked: true)
+        }
         return true
     }
 
@@ -123,8 +127,10 @@ extension MenuHost {
             return openConfirmation(from: nil, popover: target, modal: invocation.action == .showModal, dispatchPress: false)
         }
         guard let name = target.props["id"] else { return false }
+        let targetRef = NodeRef(wrappedValue: target)
         lightDismiss(node)
-        if !isOpen(target) { agentShow(target, named: name, from: node.id, invoked: true) } else { drop(name) }
+        guard let current = targetRef.wrappedValue, live(current), current.props["id"] == name else { return false }
+        if !isOpen(current) { agentShow(current, named: name, from: node.id, invoked: true) } else { drop(name) }
         return true
     }
 }
@@ -132,12 +138,11 @@ extension MenuHost {
 /// The popover a bar item's pull-down shows while UIKit shows it, the bar
 /// button that opened it, and the bar it is in.
 final class BarMenu {
-    weak var popover: NodeView?
-    let incarnation: UInt64
-    weak var invoker: NodeView?
+    @NodeRef var popover: NodeView? = nil
+    @NodeRef var invoker: NodeView? = nil
     let bar: () -> UIView?
     init(popover: NodeView, invoker: NodeView, bar: @escaping () -> UIView?) {
-        self.popover = popover; incarnation = popover.incarnation; self.invoker = invoker; self.bar = bar
+        self.popover = popover; self.invoker = invoker; self.bar = bar
     }
 }
 #endif

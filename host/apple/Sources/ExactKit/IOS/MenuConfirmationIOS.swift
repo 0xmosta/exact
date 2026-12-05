@@ -75,19 +75,19 @@ extension MenuHost {
         /// (no cancel) or the screen is regular width.
         enum Style: String { case alert, sheet, popover }
         weak var host: MenuHost?
-        weak var source: NodeView?
+        @NodeRef var source: NodeView? = nil
         let invoked: Bool
         let anchored: Bool
         /// Opened by `show-modal`, not as a popover: HTML's popover commands
         /// leave it open, and its dialog `close` closes only this mode
         let modal: Bool
-        weak var popover: NodeView?
+        @NodeRef var popover: NodeView? = nil
         let route: String?
         let style: Style
         let alert: UIAlertController
         var finishing = false
         var dismissing = false
-        var chosen: NodeView?
+        @NodeRef var chosen: NodeView? = nil
         /// Ended by the person's close request (Escape, Back, a tap
         /// outside), which fires `cancel` at a modal dialog before its
         /// `close`, as HTML's does. The cancel's button is its authored
@@ -96,7 +96,7 @@ extension MenuHost {
         /// An action as presented: the node, the title the sheet shows for
         /// it, and whether it could be chosen.
         final class Presented {
-            weak var node: NodeView?
+            @NodeRef var node: NodeView? = nil
             let title: String
             /// A prompt's follows its action as the fields are typed in
             /// (`followPrompt`), as a hand-built rename's Save does.

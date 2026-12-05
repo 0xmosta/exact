@@ -527,6 +527,92 @@ final class NativeButtonsIOSTests: XCTestCase {
         waitFor("its own press, lifted 6 points past its edge", cap: 5) { pressed == [1, 3] }
     }
 
+    /// A real tap on a pressable row body or native button inside a pooled scrollable list row
+    /// (beside an untouched custom menu) whose list's `pointerdown` replaces the row with a
+    /// same-shaped row must not fire the replacement row's press (even when `UIScrollView`
+    /// delays content touches until lift), while a subsequent tap on the replacement presses normally.
+    func testRealTouchOnReplacedPooledNativeButtonDoesNotPressReplacement() throws {
+        guard ProcessInfo.processInfo.environment["EXACT_TOUCH_PORT"] != nil else {
+            throw missing("touch", "real UIKit touch delivery in a scrollable list must honour cancelled press touches")
+        }
+        func collections(_ rows: [(Int, Int)]) -> [String: Any] {
+            ["op": "collections", "items": [["view": 1, "revision": 1, "scrollSequence": 0, "count": 20, "totalExtent": 800,
+                "rows": rows.map { ["view": $0.0, "root": $0.1, "epoch": 1] }, "correction": NSNull()]]]
+        }
+        func rowOps(_ base: Int) -> [[String: Any]] {
+            [
+                ["op": "create", "id": base, "kind": "view", "handlers": ["press"], "props": ["testId": "row-\(base)"]],
+                ["op": "create", "id": base + 1, "kind": "control", "handlers": ["press"], "props": ["type": "button", "title": "Add \(base)"]],
+                ["op": "create", "id": base + 2, "kind": "button", "handlers": ["press"],
+                 "props": ["popovertarget": "menu-\(base)", "accessibilityLabel": "More \(base)"], "style": ["appearance": "none"]],
+                ["op": "create", "id": base + 3, "kind": "view", "handlers": ["toggle"],
+                 "props": ["popover": "auto", "id": "menu-\(base)", "accessibilityRole": "menu"]],
+                ["op": "create", "id": base + 4, "kind": "button", "handlers": ["press"],
+                 "props": ["popovertarget": "menu-\(base)", "popovertargetaction": "hide", "accessibilityLabel": "Edit \(base)"]],
+                ["op": "create", "id": base + 5, "kind": "text", "props": ["text": "More"]],
+                ["op": "create", "id": base + 6, "kind": "text", "props": ["text": "Edit \(base)"]],
+                ["op": "children", "id": base, "ids": [base + 1, base + 2, base + 3]],
+                ["op": "children", "id": base + 2, "ids": [base + 5]],
+                ["op": "children", "id": base + 3, "ids": [base + 4]],
+                ["op": "children", "id": base + 4, "ids": [base + 6]],
+                ["op": "frame", "id": base, "x": 0.0, "y": 0.0, "w": 300.0, "h": 60.0],
+                ["op": "frame", "id": base + 1, "x": 100.0, "y": 10.0, "w": 80.0, "h": 40.0],
+                ["op": "frame", "id": base + 2, "x": 200.0, "y": 10.0, "w": 44.0, "h": 44.0],
+                ["op": "frame", "id": base + 5, "x": 0.0, "y": 0.0, "w": 44.0, "h": 44.0],
+                ["op": "frame", "id": base + 3, "x": 0.0, "y": 0.0, "w": 160.0, "h": 44.0],
+                ["op": "frame", "id": base + 4, "x": 0.0, "y": 0.0, "w": 160.0, "h": 44.0],
+                ["op": "frame", "id": base + 6, "x": 0.0, "y": 0.0, "w": 160.0, "h": 44.0],
+            ]
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let touch = try TouchRunner(self)
+        defer { touch.connection.cancel() }
+        for targetKind in ["row", "nativeButton"] {
+            let p = Presenter()
+            window = UIWindow(windowScene: scene)
+            p.viewport.frame = window.bounds
+            window.addSubview(p.viewport)
+            window.makeKeyAndVisible()
+            defer { p.menus.reset() }
+            p.apply(wireBatch([collections([(10, 10)]),
+                ["op": "create", "id": 1, "kind": "list", "handlers": ["pointerdown", "pointerup"], "style": ["overflow_y": "scroll"]]]
+                + rowOps(10) + [["op": "children", "id": 1, "ids": [10]], ["op": "roots", "ids": [1]],
+                   ["op": "frame", "id": 1, "x": 0.0, "y": 200.0, "w": 300.0, "h": 200.0],
+                   ["op": "content", "id": 1, "w": 300.0, "h": 800.0]]))
+            let oldRow = try XCTUnwrap(p.views[10]), oldButtonNode = try XCTUnwrap(p.views[11])
+            let oldControl = try button(p, 11)
+            var pressed: [UInt32] = [], ups = 0, replaced = false
+            p.onPress = { pressed.append($0) }
+            p.onPointer = { id, phase, _ in
+                guard id == 1 else { return }
+                if phase == .down, !replaced {
+                    replaced = true
+                    let destroys = (10...16).map { ["op": "destroy", "id": $0] as [String: Any] }
+                    p.apply(wireBatch([collections([(20, 20)])] + destroys + rowOps(20) + [["op": "children", "id": 1, "ids": [20]]]))
+                } else if phase == .up { ups += 1 }
+            }
+            touch.waitForWindow(window)
+            func tap(_ node: NodeView, at local: CGPoint) throws {
+                let req = try TouchRunner.aim(node.convert(local, to: window), in: window).merging(["op": "tap"]) { _, new in new }
+                XCTAssertEqual(try touch.ask(req)["done"] as? Bool, true)
+            }
+            let firstNode = targetKind == "row" ? oldRow : oldButtonNode
+            let local = targetKind == "row" ? CGPoint(x: 40, y: 30) : CGPoint(x: 40, y: 20)
+            try tap(firstNode, at: local)
+            waitFor("\(targetKind): first tap pointerup lands", cap: 5) { ups >= 1 }
+            waitForMainQueue()
+            XCTAssertEqual(p.pool.parks, 1)
+            XCTAssertEqual(p.pool.takes, 1)
+            XCTAssertTrue(p.views[20] === oldRow)
+            XCTAssertTrue(p.views[21] === oldButtonNode)
+            XCTAssertTrue(try button(p, 21) === oldControl)
+            XCTAssertEqual(pressed, [], "\(targetKind): replaced pooled row must not fire row 20's press")
+            let expected: UInt32 = targetKind == "row" ? 20 : 21
+            try tap(try XCTUnwrap(p.views[expected]), at: local)
+            waitFor("\(targetKind): fresh tap on replacement presses", cap: 5) { pressed == [expected] }
+        }
+    }
+
     func testARIAUnavailabilityKeepsNativeButtonEnabledAndPressable() throws {
         let p = presenter(box(1) + native(2, ["accessibilityDisabled": "true", "testId": "update"])
                           + box(3, ["accessibilityRole": "button", "tabIndex": "0", "accessibilityDisabled": "true"], handlers: ["press"])

@@ -17,12 +17,14 @@ extension Presenter {
             let sample = PointerSample(x: Double(point.x - box.minX), y: Double(point.y - box.minY),
                                        buttons: 0, pressure: 0, type: "mouse", id: 1,
                                        clientX: Double(client.x), clientY: Double(client.y))
+            let nodeRef = NodeRef(wrappedValue: node)
             defaultPrevented = false
             let handled = node.handlers.contains("contextmenu")
             if handled { contextmenu(node.id, line: sample.line) }
             let prevented = defaultPrevented
             defaultPrevented = false
             if prevented { return true }
+            guard let node = nodeRef.wrappedValue else { return handled }
             let opened = ExactEnv.agentPaints ? menus.agentContext(node) : menus.context.showKeyboard(node, at: point)
             return opened || handled
         }

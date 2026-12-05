@@ -60,7 +60,7 @@ extension MenuHost {
                 rows.append(GivenRow(row, title: element.title, subtitle: element.subtitle))
                 return true
             } else if row.handlers.contains("press") || row.defaultLink != nil || opensConfirmation(row) || presenter?.invocation(of: row).map({ $0.opens && $0.target.props["accessibilityRole"] != "menu" }) == true {
-                let id = row.id, token = row.incarnation
+                let id = row.id, token = row.incarnation, openerRef = NodeRef(wrappedValue: opener)
                 let image = image(of: row), keeps = keeping && keepsOpen(row, in: pop, path: path), name = row.authoredLabel
                 let action = UIAction(title: face.title, image: image) { [weak self] action in
                     if !keeps { self?.barMenuClosed() } // A pick dismisses the menu.
@@ -83,10 +83,11 @@ extension MenuHost {
                     // Once the menu has gone, what the surviving row opens, from
                     // where UIKit says the menu's presentations come from.
                     guard current() != nil, let invocation = presenter.invocation(of: row), invocation.opens else { return }
-                    let target = invocation.target, targetToken = target.incarnation, from = opener?.id
+                    let target = invocation.target, targetToken = target.incarnation
                     if !self.isConfirmation(target), target.props["accessibilityRole"] != "menu", let name = target.props["id"] {
                         return DispatchQueue.main.async {
-                            guard current() != nil, target.incarnation == targetToken else { return }
+                            guard current() != nil, target.incarnation == targetToken, presenter.views[target.id] === target else { return }
+                            let from = openerRef.wrappedValue.flatMap { presenter.views[$0.id] === $0 ? $0.id : nil }
                             if self.isOpen(target) { if invocation.action == .toggle { self.drop(name) } } else { self.agentShow(target, named: name, from: from) }
                         }
                     }

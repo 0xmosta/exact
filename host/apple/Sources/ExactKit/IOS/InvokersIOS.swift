@@ -4,6 +4,26 @@
 #if os(iOS) || os(tvOS)
 import UIKit
 
+/// A weak reference to one incarnation of a `NodeView` (LLP 1068 §4.9):
+/// resolves to nil once the node pool parks (`incarnation == 0`) or rebinds
+/// the view to another node.
+@propertyWrapper
+package struct NodeRef {
+    private weak var node: NodeView?
+    package private(set) var incarnation: UInt64
+    package init(wrappedValue: NodeView? = nil) {
+        node = wrappedValue
+        incarnation = wrappedValue?.incarnation ?? 0
+    }
+    package var wrappedValue: NodeView? {
+        get { node.flatMap { incarnation != 0 && $0.incarnation == incarnation ? $0 : nil } }
+        set {
+            node = newValue
+            incarnation = newValue?.incarnation ?? 0
+        }
+    }
+}
+
 /// The transparent button `MenuHost` lays over an invoker, above its
 /// children: a touch anywhere in the invoker opens its menu, as on a UIButton
 /// whose subviews are its content. What the invoker's own hit test would
@@ -22,9 +42,9 @@ class InvokerButton: UIButton {
         get { placedActivationPoint(from: super.accessibilityActivationPoint) ?? super.accessibilityActivationPoint }
         set { super.accessibilityActivationPoint = newValue }
     }
-    weak var invoker: NodeView? { didSet { if pressing !== invoker { releasePress() } } }
+    @NodeRef var invoker: NodeView? = nil { didSet { if pressing !== invoker { releasePress() } } }
     /// The node this button's highlight pressed, until it lets go.
-    private(set) weak var pressing: NodeView?
+    @NodeRef private(set) var pressing: NodeView? = nil
     /// Inside the invoker's own hit test, which must not find this button.
     private var resolving = false
     override var isHighlighted: Bool {
@@ -150,5 +170,77 @@ extension MenuHost {
         press()
         return nil
     }
+
+    /// The overlay kept over `v`, if it was made for the same kind: a menu's
+    /// presents its menu as its primary action, a confirmation's runs the
+    /// action that opens the alert. An invoker whose target changes kind
+    /// gets a new one, as `ControlHost.control(for:)` remakes a control.
+    func overlay(of v: NodeView, menu: Bool) -> UIButton? {
+        guard let kept = overlays[v.id] else { return nil }
+        if kept.showsMenuAsPrimaryAction == menu { return kept }
+        dropOverlay(v.id)
+        return nil
+    }
+    func dropOverlay(_ id: UInt32) {
+        guard let b = overlays.removeValue(forKey: id) else { return }
+        #if os(iOS)
+        (b as? MenuButton)?.dismissMenu()
+        #endif
+        b.removeFromSuperview()
+        (b as? InvokerButton)?.invoker = nil
+        #if os(iOS)
+        if let menu = b as? MenuButton {
+            menu.menus = nil
+            menu.popover = nil
+            menu.toggled = nil
+            menu.focus = nil
+            menu.menu = nil
+        }
+        #endif
+        menuShapes[id] = nil
+    }
+
+    #if os(iOS)
+    /// Invokers whose `MenuButton` UIKit or the app ever touched (monotonic, so dropping and
+    /// recreating the overlay never re-enables parking for that row).
+    func noteTouchedMenuInvoker(_ node: NodeView?) {
+        if let node { touchedMenuInvokers.add(node) }
+    }
+    func isTouchedMenuInvoker(_ node: NodeView) -> Bool {
+        touchedMenuInvokers.anyObject != nil && touchedMenuInvokers.contains(node)
+    }
+    /// Toggle callback bound to one incarnation of `pop`, so a parked or rebound
+    /// popover never receives events from an earlier row's menu.
+    func menuToggle(for pop: NodeView) -> (Bool) -> Void {
+        let popID = pop.id, popRef = NodeRef(wrappedValue: pop)
+        return { [weak self, weak presenter] open in
+            if !open, self?.presentedMenu[popID] == popRef.incarnation { self?.presentedMenu = [:] }
+            guard let pop = popRef.wrappedValue else { return }
+            presenter?.popoverEvents.changed(pop, open: open)
+        }
+    }
+    /// A custom menu overlay that UIKit has never asked for anything and that is at rest.
+    func parkableOverlay(of node: NodeView) -> UIView? {
+        guard let b = overlays[node.id] as? MenuButton, b.invoker === node, b.superview === node,
+              b.canPark else { return nil }
+        return b
+    }
+    /// Drop and strip an untouched overlay when its row parks; `sync()` creates a fresh one for the next row.
+    func parkOverlay(of node: NodeView) {
+        guard let b = overlays.removeValue(forKey: node.id) as? MenuButton else { return }
+        assert(b.canPark && !isTouchedMenuInvoker(node), "only an untouched overlay at rest parks")
+        b.menu = nil
+        b.popover = nil
+        b.toggled = nil
+        b.focus = nil
+        b.menus = nil
+        b.invoker = nil
+        b.showsMenuAsPrimaryAction = false
+        b.accessibilityLabel = nil
+        b.accessibilityIdentifier = nil
+        b.removeFromSuperview()
+        menuShapes[node.id] = nil
+    }
+    #endif
 }
 #endif

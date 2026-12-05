@@ -78,7 +78,7 @@ extension NodeView {
                 guard let self, self.id == ownerID, self.canOfferActions(from: run), self.actionRefs(run).contains(ref),
                       let target = self.actionTarget(ref, from: run), !target.name.isEmpty else { return nil }
                 #if !os(macOS)
-                guard self.incarnation == generation else { return nil }
+                guard generation != 0, self.incarnation == generation else { return nil }
                 #endif
                 return target
             }
@@ -96,16 +96,18 @@ extension NodeView {
                     restore = responder == nil || responder === self.window
                 }
                 #endif
-                if restore, presenter.views[self.id] === self {
+                if restore, self.id == ownerID, presenter.views[self.id] === self {
                     #if os(macOS)
                     let source = run.flatMap(presenter.inlineKeyView) ?? presenter.keyView(of: self)
                     self.window?.makeFirstResponder(source.acceptsFirstResponder ? source : nil)
                     let sourceElement: NSAccessibilityProtocol = (offeredBy as? NSAccessibilityProtocol) ?? self
                     sourceElement.setAccessibilityFocused(true)
                     #else
-                    presenter.focusNode(self)
-                    if presenter.focusedNode === node { self.window?.endEditing(true) }
-                    UIAccessibility.post(notification: .layoutChanged, argument: offeredBy ?? self)
+                    if generation != 0, self.incarnation == generation {
+                        presenter.focusNode(self)
+                        if presenter.focusedNode === node { self.window?.endEditing(true) }
+                        UIAccessibility.post(notification: .layoutChanged, argument: offeredBy ?? self)
+                    }
                     #endif
                 }
                 return true

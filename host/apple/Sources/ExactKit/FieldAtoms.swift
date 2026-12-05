@@ -786,11 +786,11 @@ private final class ReaderAtomAccessibility: NSAccessibilityElement, InspectionO
 }
 #else
 private final class ReaderAtomAccessibility: UIAccessibilityElement, InspectionOwned {
-    weak var owner: NodeView?
+    @NodeRef var owner: NodeView?
     let atom: NodeView.ReaderAtomRun
     var inspectionViewId: UInt32? { owner?.id }
     init(owner: NodeView, atom: NodeView.ReaderAtomRun) {
-        self.owner = owner; self.atom = atom
+        _owner = NodeRef(wrappedValue: owner); self.atom = atom
         super.init(accessibilityContainer: owner)
         accessibilityLanguage = owner.presenter?.documentLanguage
         accessibilityLabel = atom.label

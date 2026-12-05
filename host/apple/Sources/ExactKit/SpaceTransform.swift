@@ -13,6 +13,24 @@ import AppKit
 extension NodeView {
     static let zeroAxis: [Double] = [0, 0, 0]
 
+    /// A homography applied to a point (row major, projective).
+    static func map(_ h: [Double], _ p: CGPoint) -> CGPoint {
+        let w = h[6] * p.x + h[7] * p.y + h[8]
+        guard abs(w) > 1e-9 else { return CGPoint(x: CGFloat.infinity, y: CGFloat.infinity) }
+        return CGPoint(x: (h[0] * p.x + h[1] * p.y + h[2]) / w, y: (h[3] * p.x + h[4] * p.y + h[5]) / w)
+    }
+
+    /// The inverse of a 3×3 (row major), or nil when singular.
+    static func invert(_ h: [Double]) -> [Double]? {
+        let (a, b, c, d, e, f, g, hh, i) = (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8])
+        let det = a * (e * i - f * hh) - b * (d * i - f * g) + c * (d * hh - e * g)
+        guard abs(det) > 1e-12 else { return nil }
+        let inv = [e * i - f * hh, c * hh - b * i, b * f - c * e,
+                   f * g - d * i, a * i - c * g, c * d - a * f,
+                   d * hh - e * g, b * g - a * hh, a * e - b * d]
+        return inv.map { $0 / det }
+    }
+
     @inline(__always)
     var isZeroRotationAxis: Bool {
         rotationAxis.count == 3 && rotationAxis[0] == 0 && rotationAxis[1] == 0 && rotationAxis[2] == 0

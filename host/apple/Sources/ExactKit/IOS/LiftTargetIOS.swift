@@ -258,7 +258,7 @@ package enum LiftTarget {
 /// asked for it, and a press let go before its menu shows ends no presentation
 /// at all.
 final class LiftStage: UIView {
-    private weak var parent: UIView?
+    private(set) weak var parent: UIView?
     private weak var node: UIView?
     private var link: CADisplayLink?
     /// The host holds it for a menu that showed, until the presentation ends (`release`): UIKit may take what it drew

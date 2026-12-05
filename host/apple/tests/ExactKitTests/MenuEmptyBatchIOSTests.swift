@@ -400,5 +400,88 @@ final class MenuEmptyBatchIOSTests: XCTestCase {
         actual.apply(wireBatch([]))
         XCTAssertEqual(actual.menus.kept.syncCount, settled)
     }
+
+    /// Cancelling a native pull-down configuration before display (`hidePopover` or
+    /// retargeting `popovertarget`) keeps the button ineligible for pooling without
+    /// disabling empty-batch menu skipping (#3189, #3312).
+    func testCancelledPreDisplayNativePullDownSettlesEmptyBatchSkipping() throws {
+        if ExactEnv.agentPaints { throw XCTSkip("UIKit menus are disabled while agent paints") }
+
+        let (p, window, _) = hostedPresenter()
+        defer {
+            p.reset()
+            window.isHidden = true
+        }
+        p.buttonFace = { _ in var f = ButtonFace(); f.title = "Actions"; return f }
+
+        let ops: [[String: Any]] = [
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "control", "handlers": ["press"],
+             "props": ["type": "button", "accessibilityLabel": "First", "popovertarget": "menu-a"],
+             "style": ["appearance": "auto"]],
+            ["op": "create", "id": 3, "kind": "control", "handlers": ["press"],
+             "props": ["type": "button", "accessibilityLabel": "Second", "popovertarget": "menu-a"],
+             "style": ["appearance": "auto"]],
+            ["op": "create", "id": 10, "kind": "view", "props": ["id": "menu-a", "popover": "auto", "accessibilityRole": "menu"]],
+            ["op": "create", "id": 20, "kind": "view", "props": ["id": "menu-b", "popover": "auto", "accessibilityRole": "menu"]],
+        ] + labelButton(11, textID: 12, "Edit", props: ["popovertarget": "menu-a", "popovertargetaction": "hide"], handlers: ["press"])
+          + labelButton(21, textID: 22, "Share", props: ["popovertarget": "menu-b", "popovertargetaction": "hide"], handlers: ["press"]) + [
+            ["op": "children", "id": 10, "ids": [11]],
+            ["op": "children", "id": 20, "ids": [21]],
+            ["op": "children", "id": 1, "ids": [2, 3, 10, 20]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 390.0, "h": 844.0],
+            ["op": "frame", "id": 2, "x": 16.0, "y": 16.0, "w": 120.0, "h": 44.0],
+            ["op": "frame", "id": 3, "x": 16.0, "y": 72.0, "w": 120.0, "h": 44.0],
+        ]
+        p.apply(wireBatch(ops))
+
+        let nativeA = try XCTUnwrap(p.controls.controls[2] as? NativeButtonIOS)
+        let nativeB = try XCTUnwrap(p.controls.controls[3] as? NativeButtonIOS)
+        let nodeA = try XCTUnwrap(p.views[2])
+        let nodeB = try XCTUnwrap(p.views[3])
+        let ixA = try XCTUnwrap(nativeA.contextMenuInteraction)
+        let ixB = try XCTUnwrap(nativeB.contextMenuInteraction)
+
+        p.apply(wireBatch([]))
+        let initialSettled = p.menus.kept.syncCount
+        p.apply(wireBatch([]))
+        XCTAssertEqual(p.menus.kept.syncCount, initialSettled, "idle native pull-downs skip empty batches")
+
+        // 1. Pre-display configuration kept in flight must continue running empty-batch menu sync.
+        _ = try XCTUnwrap(nativeA.contextMenuInteraction(ixA, configurationForMenuAtLocation: .zero))
+        XCTAssertTrue(nativeA.isPresentingMenu)
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["testId": "pending"]]]))
+        let beforePendingEmpty = p.menus.kept.syncCount
+        p.apply(wireBatch([]))
+        XCTAssertEqual(p.menus.kept.syncCount, beforePendingEmpty + 1)
+        p.apply(wireBatch([]))
+        XCTAssertEqual(p.menus.kept.syncCount, beforePendingEmpty + 2, "active pre-display configuration keeps menu sync owed")
+
+        // Cancelling before display via hidePopover leaves the button unpoolable, while empty batches settle again.
+        p.menus.action("hidePopover", ["menu-a"])
+        XCTAssertFalse(nativeA.isPresentingMenu)
+        XCTAssertFalse(nativeA.menuAtRest, "abandoned native pull-down stays ineligible for pooling")
+        XCTAssertFalse(p.controls.parks(nodeA))
+
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["testId": "after-hide"]]]))
+        p.apply(wireBatch([]))
+        let afterHide = p.menus.kept.syncCount
+        p.apply(wireBatch([]))
+        XCTAssertEqual(p.menus.kept.syncCount, afterHide, "second empty batch after hidePopover skips MenuHost.sync")
+
+        // 2. Retargeting popovertarget before display likewise leaves the button unpoolable without breaking empty-batch skipping.
+        _ = try XCTUnwrap(nativeB.contextMenuInteraction(ixB, configurationForMenuAtLocation: .zero))
+        XCTAssertTrue(nativeB.isPresentingMenu)
+        p.apply(wireBatch([["op": "props", "id": 3, "set": ["popovertarget": "menu-b"]]]))
+        XCTAssertFalse(nativeB.isPresentingMenu)
+        XCTAssertFalse(nativeB.menuAtRest, "retargeted pre-display native pull-down stays ineligible for pooling")
+        XCTAssertFalse(p.controls.parks(nodeB))
+
+        p.apply(wireBatch([]))
+        let afterRetarget = p.menus.kept.syncCount
+        p.apply(wireBatch([]))
+        XCTAssertEqual(p.menus.kept.syncCount, afterRetarget, "second empty batch after retarget skips MenuHost.sync")
+    }
 }
 #endif

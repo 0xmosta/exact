@@ -566,11 +566,19 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         // world's canvas they hear a key before the world, and one that
         // prevents it keeps it, as macOS's `routeKey` and the web order them
         // (the platformer's diary, R8).
+        let nodeRef = NodeRef(wrappedValue: self)
         let name = presses.first?.key.map(NodeView.keyName)
         let held = presses.first?.key.map { KeyCodes.held($0.modifierFlags) } ?? ""
-        if !formDisabled, isFirstResponder, let key = presses.first?.key, let name, hardwareKey(key, down: true) || presenter?.controls.roleKey(self, name, held: held) == true || presenter?.controls.radioKey(self, name, held: held) == true { return }
+        if !formDisabled, isFirstResponder, let key = presses.first?.key, let name {
+            if hardwareKey(key, down: true) { return }
+            guard nodeRef.wrappedValue === self else { return }
+            if presenter?.controls.roleKey(self, name, held: held) == true || presenter?.controls.radioKey(self, name, held: held) == true { return }
+            guard nodeRef.wrappedValue === self else { return }
+        }
         if inputCanvas?.canvasInput?.presses(presses, down: true, source: self) == true { return }
+        guard nodeRef.wrappedValue === self else { return }
         if let name, activateKey(name) { return }
+        guard nodeRef.wrappedValue === self else { return }
         super.pressesBegan(presses, with: event)
     }
     package override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
@@ -580,7 +588,11 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         let presses=pressedControls(presses,down:false)
         if presses.isEmpty {return}
         // The release's `keyup` handlers, as `pressesBegan` the down's.
-        if !formDisabled, isFirstResponder, let key = presses.first?.key { _ = hardwareKey(key, down: false) }
+        let nodeRef = NodeRef(wrappedValue: self)
+        if !formDisabled, isFirstResponder, let key = presses.first?.key {
+            _ = hardwareKey(key, down: false)
+            guard nodeRef.wrappedValue === self else { return }
+        }
         if inputCanvas?.canvasInput?.presses(presses, down: false, source: self) != true { super.pressesEnded(presses, with: event) }
     }
     package override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
@@ -911,24 +923,6 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             self.scrollEventQueued = false
             if self.incarnation == token { self.sendScrollEvent() }
         }
-    }
-
-    /// A homography applied to a point (row major, projective).
-    static func map(_ h: [Double], _ p: CGPoint) -> CGPoint {
-        let w = h[6] * p.x + h[7] * p.y + h[8]
-        guard abs(w) > 1e-9 else { return CGPoint(x: CGFloat.infinity, y: CGFloat.infinity) }
-        return CGPoint(x: (h[0] * p.x + h[1] * p.y + h[2]) / w, y: (h[3] * p.x + h[4] * p.y + h[5]) / w)
-    }
-
-    /// The inverse of a 3×3 (row major), or nil when singular.
-    static func invert(_ h: [Double]) -> [Double]? {
-        let (a, b, c, d, e, f, g, hh, i) = (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8])
-        let det = a * (e * i - f * hh) - b * (d * i - f * g) + c * (d * hh - e * g)
-        guard abs(det) > 1e-12 else { return nil }
-        let inv = [e * i - f * hh, c * hh - b * i, b * f - c * e,
-                   f * g - d * i, a * i - c * g, c * d - a * f,
-                   d * hh - e * g, b * g - a * hh, a * e - b * d]
-        return inv.map { $0 / det }
     }
 
     /// A window point in this node's own coordinates — through the surface's

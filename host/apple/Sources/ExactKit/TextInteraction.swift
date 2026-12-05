@@ -350,11 +350,11 @@ private final class InlineAccessibility: NSAccessibilityElement, InspectionOwned
 }
 #else
 private final class InlineAccessibility: UIAccessibilityElement, InspectionOwned {
-    weak var owner: NodeView?
+    @NodeRef var owner: NodeView?
     package let id: UInt32
     var inspectionViewId: UInt32? { id } // the run's own view (LLP 1080.002 D5)
     init(owner: NodeView, run: InlineText, text: NSString) {
-        self.owner = owner; id = run.id
+        _owner = NodeRef(wrappedValue: owner); id = run.id
         super.init(accessibilityContainer: owner)
         accessibilityIdentifier = run.props["testId"]
         accessibilityLanguage = owner.presenter?.documentLanguage
@@ -396,8 +396,8 @@ final class ParagraphAccessibility: UIAccessibilityElement, InspectionOwned {
         get { owner?.appendingActions(to: super.accessibilityCustomActions, offeredBy: self) }
         set { super.accessibilityCustomActions = newValue }
     }
-    weak var owner: NodeView?
-    init(owner: NodeView) { self.owner = owner; super.init(accessibilityContainer: owner) }
+    @NodeRef var owner: NodeView?
+    init(owner: NodeView) { _owner = NodeRef(wrappedValue: owner); super.init(accessibilityContainer: owner) }
     #if os(iOS)
     /// A draggable node's drag around the paragraph (D9)
     override var accessibilityDragSourceDescriptors: [UIAccessibilityLocationDescriptor]? {

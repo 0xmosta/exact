@@ -595,10 +595,11 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         /// The kernel's frame for the dialog, in its authored parent.
         package var frame: CGRect
         var usedBlock: CGSize?
-        weak var source: NodeView?
-        /// What held the keyboard's focus when it opened.
+        @NodeRef var source: NodeView? = nil
+        /// What held the keyboard's focus when it opened, and its node incarnation.
         weak var previous: UIView?
-        weak var focused: NodeView?
+        @NodeRef var previousNode: NodeView? = nil
+        @NodeRef var focused: NodeView? = nil
         let controller: DialogSheetController
         /// What UIKit presents: a sheet's navigation controller, else the controller.
         var presented: UIViewController
@@ -617,14 +618,15 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         /// The dismissal of a sheet closed while UIKit was still presenting
         /// it, which UIKit would drop: run when the presentation ends.
         var afterPresenting: (() -> Void)?
-        package init(_ dialog: NodeView, source: NodeView?, previous: UIView?, controller: DialogSheetController) {
-            self.dialog = dialog; self.source = source; self.previous = previous; self.controller = controller
+        package init(_ dialog: NodeView, source: NodeView?, previous: UIView?, previousNode: NodeView?, controller: DialogSheetController) {
+            self.dialog = dialog; self.source = source; self.previous = previous; self.previousNode = previousNode; self.controller = controller
             presented = controller
             incarnation = dialog.incarnation
             parent = dialog.superview
             index = parent?.subviews.firstIndex(of: dialog) ?? 0
             frame = dialog.frame
         }
+        func matches(_ node: NodeView) -> Bool { dialog === node && incarnation != 0 && incarnation == node.incarnation }
     }
     var entries: [Entry] = []
     #if os(iOS)
@@ -639,15 +641,15 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
     fileprivate func geometryChanged() { presenter?.nativeGeometry.changed() }
 
     /// Shown, or still on screen while its sheet leaves.
-    func owns(_ node: NodeView) -> Bool { (entries + resuming).contains { $0.dialog === node } }
+    func owns(_ node: NodeView) -> Bool { (entries + resuming).contains { $0.matches(node) } }
     /// A dialog's authored parent while it is in its sheet; nil for any other node.
-    func authoredParent(of node: NodeView) -> UIView? { (entries + resuming).first { $0.dialog === node }?.parent }
+    func authoredParent(of node: NodeView) -> UIView? { (entries + resuming).first { $0.matches(node) }?.parent }
     func preservesFocus(_ id: UInt32) -> Bool { resuming.contains { $0.focused?.id == id && $0.focused === presenter?.views[id] } }
     func isOpen(_ node: NodeView) -> Bool {
-        entries.contains { $0.dialog === node && !$0.closing } || resuming.contains { $0.dialog === node }
+        entries.contains { $0.matches(node) && !$0.closing } || resuming.contains { $0.matches(node) }
     }
     func pressLifetime(of view: UIView) -> (() -> Bool)? {
-        guard let entry = entries.first(where: { $0.dialog === view }) else { return nil }
+        guard let entry = entries.first(where: { $0.dialog === view && $0.matches($0.dialog) }) else { return nil }
         return { [weak self, weak entry] in
             guard let entry, !entry.closing else { return false }
             return self?.entries.contains { $0 === entry } == true
@@ -756,15 +758,17 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         show(dialog, from: source, over: owner, restoring: nil)
     }
     private func show(_ dialog: NodeView, from source: NodeView?, over owner: UIViewController, restoring old: Entry?) -> Bool {
-        guard let presenter, !owns(dialog), live(dialog), dialog.superview != nil else { return false }
+        let dialogRef = NodeRef(wrappedValue: dialog), sourceRef = NodeRef(wrappedValue: source)
+        guard let presenter, !owns(dialog), dialogRef.wrappedValue === dialog, live(dialog), dialog.superview != nil else { return false }
         // Laid out first: a closed dialog has no box (`MenuHost.layOut`).
         presenter.menus.layOut(dialog)
-        guard live(dialog), dialog.superview != nil else { return false }
+        guard !owns(dialog), dialogRef.wrappedValue === dialog, live(dialog), dialog.superview != nil else { return false }
         // The focus moves into the dialog, as `showModal()` moves it: a field
         // editing on the page ends its editing, and takes it back at the close.
-        let previous: UIView? = old == nil ? presenter.focusedNode.map { $0.textArea ?? $0.field ?? $0 } : old?.previous
+        let previousNode: NodeView? = old == nil ? presenter.focusedNode : old?.previousNode
+        let previous: UIView? = old == nil ? previousNode.map { $0.textArea ?? $0.field ?? $0 } : (previousNode != nil ? old?.previous : nil)
         let controller = DialogSheetController(host: self, topLayer: DialogShape.paintsOwnSurface(dialog))
-        let entry = Entry(dialog, source: source, previous: previous, controller: controller)
+        let entry = Entry(dialog, source: sourceRef.wrappedValue, previous: previous, previousNode: previousNode, controller: controller)
         let under: UIView = top?.viewIfLoaded ?? presenter.modals.coordinateView ?? presenter.session?.view ?? presenter.viewport
         entry.under = under
         entry.underHidden = under.accessibilityElementsHidden
@@ -774,6 +778,14 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         if let old { presenter.menus.replacePopoverHost(old.controller, with: controller) }
         presenter.controls.syncShown()
         if old == nil { previous?.resignFirstResponder() }
+        guard entries.contains(where: { $0 === entry }), entry.matches(dialog), live(dialog), dialog.superview != nil else {
+            if let at = entries.firstIndex(where: { $0 === entry }) {
+                entries.remove(at: at)
+                entry.under?.accessibilityElementsHidden = entry.underHidden
+                if entry.matches(dialog) { dialog.accessibilityViewIsModal = false }
+            }
+            return false
+        }
         controller.loadViewIfNeeded()
         #if os(iOS)
         if !controller.topLayer { entry.presented = controller.sheet(barred: presenter.navigation.wantsDialogBar(dialog)) }
@@ -832,13 +844,13 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
     /// `close(id)`, or the dialog's own `command="close"` button: the sheet
     /// leaves as UIKit dismisses one, without sending a `cancel` event.
     func close(_ dialog: NodeView, animated: Bool = !ExactEnv.agentFreezes) {
-        if let at = resuming.firstIndex(where: { $0.dialog === dialog }) {
+        if let at = resuming.firstIndex(where: { $0.matches(dialog) }) {
             let entry = resuming.remove(at: at)
             if entries.contains(where: { $0 === entry }) { entry.notifyClose = true }
             else { dialog.queueDialogClose(); presenter?.menus.coverClosed() }
             return
         }
-        guard let entry = entries.first(where: { $0.dialog === dialog && !$0.closing }) else { return }
+        guard let entry = entries.first(where: { $0.matches(dialog) && !$0.closing }) else { return }
         entry.notifyClose = true
         dismiss(entry, animated: animated, cancelled: false)
     }
@@ -905,25 +917,27 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         if !resetting,
            entry.controller.ownerLayout,
            entry.controller.fitted != nil || entry.controller.clearFittedOnPublish,
-           live(dialog) {
+           live(dialog), entry.matches(dialog) {
             pendingUnsettledClears.insert(dialog.id)
         }
-        presenter?.navigation.endDialogBar(dialog)
+        if entry.matches(dialog) { presenter?.navigation.endDialogBar(dialog) }
         #endif
-        if dialog.pressContact?.responderContact?.routesBubbledPress == true { dialog.cancelPressContact() }
-        dialog.accessibilityViewIsModal = false
         entry.under?.accessibilityElementsHidden = entry.underHidden
-        // A focus or scroll still waiting for the sheet's window has nowhere to go.
-        if !resuming.contains(where: { $0 === entry }), presenter?.pendingFocusNode?.isDescendant(of: dialog) == true { presenter?.cancelPendingFocus() }
-        presenter?.elementScrolls.cancel(inside: dialog)
-        dialog.isHidden = true
-        if live(dialog), let parent = entry.parent {
+        if entry.matches(dialog) {
+            if dialog.pressContact?.responderContact?.routesBubbledPress == true { dialog.cancelPressContact() }
+            dialog.accessibilityViewIsModal = false
+            // A focus or scroll still waiting for the sheet's window has nowhere to go.
+            if !resuming.contains(where: { $0 === entry }), presenter?.pendingFocusNode?.isDescendant(of: dialog) == true { presenter?.cancelPendingFocus() }
+            presenter?.elementScrolls.cancel(inside: dialog)
+            dialog.isHidden = true
+        }
+        if live(dialog), entry.matches(dialog), let parent = entry.parent {
             presenter?.session?.natives.leaving(dialog)
             parent.insertSubview(dialog, at: min(entry.index, parent.subviews.count))
             dialog.frame = entry.frame
             presenter?.regrid(dialog)
             presenter?.session?.natives.moved(dialog)
-        } else {
+        } else if dialog.superview === entry.controller.scroller {
             dialog.removeFromSuperview()
         }
         presenter?.owners.publish()
@@ -932,7 +946,7 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         presenter?.menus.coverClosed()
         guard let presenter else { return }
         // Unless the closing action sent the keyboard somewhere itself.
-        if restoreFocus, let previous = entry.previous, previous.window != nil, presenter.focusedNode == nil {
+        if restoreFocus, let node = entry.previousNode, live(node), let previous = entry.previous, previous.window != nil, presenter.focusedNode == nil {
             previous.becomeFirstResponder()
         }
         presenter.syncAccessibility()
@@ -941,8 +955,8 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
             let element: UIView = source.isNativeButton ? presenter.controls.controls[source.id] ?? source : source
             UIAccessibility.post(notification: .screenChanged, argument: element)
         }
-        if cancelled || entry.notifyClose { dialog.queueDialogClose() }
-        if cancelled, live(dialog), dialog.handlers.contains("cancel") { presenter.onCancel?(dialog.id) }
+        if cancelled || entry.notifyClose, entry.matches(dialog) { dialog.queueDialogClose() }
+        if cancelled, live(dialog), entry.matches(dialog), dialog.handlers.contains("cancel") { presenter.onCancel?(dialog.id) }
     }
 
     /// A tap on the dimmed page closes only a `closedby="any"` dialog.
@@ -1046,7 +1060,7 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
               !entries.contains(where: { $0.closing || $0.presented.isBeingPresented || $0.presented.isBeingDismissed }) else { return false }
         while let entry = resuming.first {
             let dialog = entry.dialog
-            guard live(dialog), dialog.incarnation == entry.incarnation, entry.parent?.window != nil, dialog.props["semanticTag"] == "dialog",
+            guard live(dialog), entry.matches(dialog), entry.parent?.window != nil, dialog.props["semanticTag"] == "dialog",
                   dialog.props["popover"] == nil, !presenter.navigation.isInactiveRoute(containing: dialog),
                   let owner = presenter.menus.controller(for: dialog),
                   owner.viewIfLoaded?.window != nil else {
@@ -1078,7 +1092,7 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
                 if !entry.backdropLeaving { entry.backdropLeaving = true; entry.controller.fadeBackdrop(to: 0) }
                 continue
             }
-            if !live(dialog) || dialog.props["semanticTag"] != "dialog" || dialog.props["popover"] != nil || !shown {
+            if !live(dialog) || !entry.matches(dialog) || dialog.props["semanticTag"] != "dialog" || dialog.props["popover"] != nil || !shown {
                 dismiss(entry, animated: false, cancelled: false)
             } else {
                 assign(entry.controller, \.isModalInPresentation, refuses(dialog))
@@ -1093,7 +1107,7 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
             }
         }
         // A destroyed dialog leaves a closing sheet at once: its view may be reused.
-        for entry in entries where entry.closing && !live(entry.dialog) && entry.dialog.superview === entry.controller.scroller {
+        for entry in entries where entry.closing && (!live(entry.dialog) || !entry.matches(entry.dialog)) && entry.dialog.superview === entry.controller.scroller {
             entry.dialog.removeFromSuperview()
         }
     }
@@ -1118,7 +1132,7 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
     /// which can exceed the authored dialog's border box.
     func applied(_ op: BatchOp) {
         guard op.payload["op"] as? String == "block",
-              let entry = entries.first(where: { $0.dialog.id == op.id && live($0.dialog) }),
+              let entry = entries.first(where: { $0.dialog.id == op.id && live($0.dialog) && $0.matches($0.dialog) }),
               let w = op.payload["w"] as? NSNumber, let h = op.payload["h"] as? NSNumber else { return }
         entry.usedBlock = CGSize(width: w.doubleValue, height: h.doubleValue)
     }
@@ -1126,16 +1140,16 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
     /// A frame op on an open dialog: the box is the sheet's content, its
     /// origin the sheet's to choose.
     func framed(_ node: NodeView) {
-        guard let entry = entries.first(where: { $0.dialog === node }) else { return }
+        guard let entry = entries.first(where: { $0.matches(node) }) else { return }
         entry.frame = node.frame
         if node.superview === entry.controller.scroller { entry.controller.fit(node.bounds.size) }
     }
     /// A children op on a dialog's authored parent: the dialog stays in its
     /// sheet, its index kept for its return; one the op drops closes.
     func children(_ parent: UIView, _ wanted: [NodeView]) {
-        resuming.removeAll { $0.parent === parent && !wanted.contains($0.dialog) }
+        resuming.removeAll { $0.parent === parent && (!wanted.contains($0.dialog) || !$0.matches($0.dialog)) }
         for entry in entries where entry.parent === parent {
-            if let i = wanted.firstIndex(where: { $0 === entry.dialog }) { entry.index = i }
+            if let i = wanted.firstIndex(where: { $0 === entry.dialog && entry.matches($0) }) { entry.index = i }
             else if !entry.closing, !exiting(entry) { dismiss(entry, animated: false, cancelled: false) }
         }
     }

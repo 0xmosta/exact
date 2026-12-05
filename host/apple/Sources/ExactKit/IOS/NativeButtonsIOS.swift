@@ -153,6 +153,7 @@ package final class NativeButtonIOS: UIButton {
         #if EXACT_AGENT
         if TouchLog.recording { TouchLog.reach(touches) }
         #endif
+        if touches.contains(where: { owner?.presenter?.cancelledPressTouches.contains($0) == true }) { return }
         super.touchesBegan(touches, with: event)
     }
     /// Where the touch lifted while UIKit sends the action it ends with (in
@@ -160,6 +161,7 @@ package final class NativeButtonIOS: UIButton {
     /// activation sends the action with no touch, and has none.
     private(set) var lifted: CGPoint?
     package override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if touches.contains(where: { owner?.presenter?.cancelledPressTouches.contains($0) == true }) { return }
         #if os(iOS)
         if let presenter = owner?.presenter, presenter.textSelection.hasActiveSelection,
            let t = touches.first, bounds.contains(t.location(in: self)) {
@@ -277,19 +279,29 @@ package final class NativeButtonIOS: UIButton {
     /// A native invoker of a `role="menu"` popover shows it as its own
     /// pull-down (`MenuHost.nativeMenu`), as `MenuButton` does for a custom one.
     weak var menuFocus: MenuFocus?
-    weak var popover: NodeView?
+    @NodeRef var popover: NodeView? = nil
     var toggled: ((Bool) -> Void)?
     /// The target and heading its menu was built for.
     var menuShape: String?
     private(set) var isMenuOpen = false
     private var menuConfiguration: UIContextMenuConfiguration?
-    /// No menu shows from it, nor is one still leaving.
-    var menuAtRest: Bool { !isMenuOpen && menuConfiguration == nil }
+    /// True once an un-displayed configuration was cancelled by `dismissMenu()` while in a window,
+    /// so the native button retires as a heavy leaf instead of parking into the next row.
+    private var menuAbandoned = false
+    /// Owner incarnation each configuration was issued for, so a late callback cannot reach a
+    /// parked (`incarnation == 0`) or rebound button.
+    private var configurationIncarnations = NSMapTable<UIContextMenuConfiguration, NSNumber>.weakToStrongObjects()
+    /// True from configuration until the menu finishes ending (including while
+    /// UIKit prepares the presentation before `willDisplayMenuFor`).
+    var isPresentingMenu: Bool { isMenuOpen || menuConfiguration != nil }
+    /// No menu shows from it, nor is one still leaving or abandoned before display.
+    var menuAtRest: Bool { !isPresentingMenu && !menuAbandoned }
     func dismissMenu() {
         let wasOpen = isMenuOpen
         guard wasOpen || menuConfiguration != nil else { return }
         isMenuOpen = false
         if !wasOpen || window == nil {
+            if !wasOpen && window != nil { menuAbandoned = true }
             menuConfiguration = nil
             if wasOpen { menuFocus?.restore() }
         }
@@ -307,13 +319,20 @@ package final class NativeButtonIOS: UIButton {
         super.willMove(toWindow: newWindow)
     }
     package override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-        guard window != nil else { return nil }
+        guard window != nil, let incarnation = owner?.incarnation, incarnation != 0 else { return nil }
         guard let configuration = super.contextMenuInteraction(interaction, configurationForMenuAtLocation: location) else { return nil }
         menuConfiguration = configuration
+        configurationIncarnations.setObject(NSNumber(value: incarnation), forKey: configuration)
         return configuration
     }
     package override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
         super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
+        guard window != nil, let incarnation = owner?.incarnation, incarnation != 0 else { return }
+        if let issued = configurationIncarnations.object(forKey: configuration)?.uint64Value {
+            guard issued == incarnation else { return }
+        } else {
+            configurationIncarnations.setObject(NSNumber(value: incarnation), forKey: configuration)
+        }
         menuFocus?.setAside()
         menuConfiguration = configuration
         isMenuOpen = true
@@ -545,10 +564,7 @@ extension MenuHost {
         if button.popover !== pop { button.dismissMenu() }
         button.popover = pop
         button.menuFocus = focus
-        button.toggled = { [weak self, weak presenter, weak pop] open in
-            if let pop { presenter?.popoverEvents.changed(pop, open: open) }
-            if !open, let pop, self?.presentedMenu[pop.id] != nil { self?.presentedMenu = [:] }
-        }
+        button.toggled = menuToggle(for: pop)
         button.showsMenuAsPrimaryAction = true
         button.preferredMenuElementOrder = Self.order(v.props["menuOrder"])
         guard button.menu == nil || shape != button.menuShape else { return }
@@ -557,7 +573,13 @@ extension MenuHost {
     }
     /// `id`'s button parks with its row, its menu kept: the next sync is not
     /// to end it as no longer `id`'s.
-    func parkNativeMenu(_ id: UInt32) { nativeMenus[id] = nil }
+    func parkNativeMenu(_ id: UInt32) {
+        guard let button = nativeMenus.removeValue(forKey: id) else { return }
+        assert(button.menuAtRest, "only a native pull-down at rest parks")
+        button.popover = nil
+        button.toggled = nil
+        button.menuFocus = nil
+    }
     /// A parked button with a menu is `id`'s now. Its menu answers only the
     /// row it was built for (`rows(of:)` checks the incarnation), so the
     /// sync builds `id`'s, or ends it if `id` opens no menu.

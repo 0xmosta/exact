@@ -40,14 +40,15 @@ extension NodeView {
     @objc func openContext(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began, !formDisabled else { return }
         let point = gesture.location(in: self)
+        let nodeRef = NodeRef(wrappedValue: self)
         #if os(iOS)
         let run = inlineContextTarget(at: point)
         guard run != nil || hasOwnContextMenu else { return }
         deliverContext(at: point, inline: run?.id)
-        presenter?.menus.agentContext(self, inline: run?.id)
+        if let node = nodeRef.wrappedValue { presenter?.menus.agentContext(node, inline: run?.id) }
         #else
         deliverContext(at: point)
-        presenter?.menus.agentContext(self)
+        if let node = nodeRef.wrappedValue { presenter?.menus.agentContext(node) }
         #endif
     }
 

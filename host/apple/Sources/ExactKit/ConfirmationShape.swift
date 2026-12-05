@@ -61,18 +61,34 @@ extension NodeView {
     /// dialog open.
     func queueDialogCancel() {
         guard props["semanticTag"] == "dialog", handlers.contains("cancel") else { return }
+        let id = self.id
+        #if os(iOS) || os(tvOS)
+        let incarnation = self.incarnation
+        guard incarnation != 0 else { return }
+        #endif
         DispatchQueue.main.async { [weak self, weak presenter] in
-            guard let self, let presenter, presenter.views[self.id] === self, self.superview != nil else { return }
-            presenter.onCancel?(self.id)
+            guard let self, let presenter, self.id == id, presenter.views[id] === self, self.superview != nil else { return }
+            #if os(iOS) || os(tvOS)
+            guard self.incarnation == incarnation else { return }
+            #endif
+            presenter.onCancel?(id)
         }
     }
 
     /// HTML queues `close` after restoring focus; app code may open it again.
     package func queueDialogClose() {
         guard props["semanticTag"] == "dialog", handlers.contains("close") else { return }
+        let id = self.id
+        #if os(iOS) || os(tvOS)
+        let incarnation = self.incarnation
+        guard incarnation != 0 else { return }
+        #endif
         DispatchQueue.main.async { [weak self, weak presenter] in
-            guard let self, let presenter, presenter.views[self.id] === self, self.superview != nil else { return }
-            presenter.onClose?(self.id)
+            guard let self, let presenter, self.id == id, presenter.views[id] === self, self.superview != nil else { return }
+            #if os(iOS) || os(tvOS)
+            guard self.incarnation == incarnation else { return }
+            #endif
+            presenter.onClose?(id)
         }
     }
 }
