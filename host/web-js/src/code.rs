@@ -696,7 +696,8 @@ impl<'a> TernaryScan<'a> {
                 | Opcode::Command
                 | Opcode::Refresh
                 | Opcode::Return
-                | Opcode::Send => return None,
+                | Opcode::Send
+                | Opcode::CallFn => return None,
             }
             i += 1;
         }
@@ -1287,6 +1288,7 @@ impl Translator<'_> {
                     let np = self.uses.budget("NP");
                     self.push(format!("{np}([{}],{})", f.join(","), x.pc))
                 }
+                Opcode::CallFn => return Err("CallFn is not supported".into()),
             }
             i += 1;
         }
@@ -1491,3 +1493,7 @@ mod tests {
         assert!(js.contains("x_join"), "{js}");
     }
 }
+
+#[cfg(test)]
+#[path = "code_tests.rs"]
+mod call_fn_tests;

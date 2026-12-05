@@ -87,6 +87,50 @@ impl Plan {
     }
 
     pub(crate) fn validate_unsettled(&self) -> Result<(), PlanError> {
+        // Fold the highest unsettled derive each `fns` row or its callees load;
+        // `validate_fns` has already verified callee-first order (`g < k`), so
+        // different-arity rows sharing a physical `Code` share one result.
+        let mut fn_max_unsettled: Vec<Option<u32>> = Vec::with_capacity(self.fns.len());
+        let mut by_code: std::collections::HashMap<crate::Code, Option<u32>> =
+            std::collections::HashMap::new();
+        for (k, fn_row) in self.fns.iter().enumerate() {
+            if let Some(&cached) = by_code.get(&fn_row.body) {
+                fn_max_unsettled.push(cached);
+                continue;
+            }
+            let mut max_dep: Option<u32> = None;
+            let mut reader = crate::bytes::Reader::new(self.shared(fn_row.body));
+            while !reader.is_empty() {
+                let op = Opcode::from_wire(reader.u8()?).expect("validated opcode");
+                for operand in op.operands() {
+                    match operand {
+                        Operand::U8 | Operand::Enum(_) => {
+                            reader.u8()?;
+                        }
+                        Operand::U16 => {
+                            reader.u16()?;
+                        }
+                        Operand::U32 | Operand::Str | Operand::Idx(_) => {
+                            let n = reader.u32()?;
+                            if op == Opcode::LoadDerive && self.unsettled_body(n).is_some() {
+                                max_dep = max_dep.max(Some(n));
+                            } else if op == Opcode::CallFn && matches!(operand, Operand::Idx(_)) {
+                                debug_assert!((n as usize) < k);
+                                if let Some(&dep) = fn_max_unsettled.get(n as usize) {
+                                    max_dep = max_dep.max(dep);
+                                }
+                            }
+                        }
+                        Operand::F64 => {
+                            reader.f64()?;
+                        }
+                    }
+                }
+            }
+            by_code.insert(fn_row.body, max_dep);
+            fn_max_unsettled.push(max_dep);
+        }
+
         for (i, row) in self.derives.iter().enumerate() {
             if !row.unsettled {
                 if row.owner.is_some() {
@@ -98,7 +142,7 @@ impl Plan {
                 }
                 continue;
             }
-            let mut reader = crate::bytes::Reader::new(self.code(row.body));
+            let mut reader = crate::bytes::Reader::new(self.shared(row.body));
             while !reader.is_empty() {
                 let op = Opcode::from_wire(reader.u8()?).expect("validated opcode");
                 for operand in op.operands() {
@@ -119,6 +163,16 @@ impl Plan {
                                     row: i as u32,
                                     dependency: n,
                                 });
+                            }
+                            if op == Opcode::CallFn && matches!(operand, Operand::Idx(_)) {
+                                if let Some(Some(dep)) = fn_max_unsettled.get(n as usize) {
+                                    if *dep as usize >= i {
+                                        return Err(PlanError::DeriveOrder {
+                                            row: i as u32,
+                                            dependency: *dep,
+                                        });
+                                    }
+                                }
                             }
                         }
                         Operand::F64 => {

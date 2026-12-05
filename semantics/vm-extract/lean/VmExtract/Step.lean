@@ -67,6 +67,7 @@ theorem exec_ok : ∀ i, ExecOk i
   | .failedMutation k => exec_failedMutation k
   | .failureMutation k => exec_failureMutation k
   | .currentResource r => exec_currentResource r
+  | .callFn f b => exec_callFn f b
 
 /-- Fetch and run the instruction at `m.pos`: what the model does with the
 code at `M.pc`. -/

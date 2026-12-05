@@ -27,6 +27,7 @@ def opName : Op → String
   | .FailureResource => "FailureResource"
   | .FailedMutation => "FailedMutation" | .FailureMutation => "FailureMutation"
   | .CurrentResource => "CurrentResource"
+  | .CallFn => "CallFn"
 
 /-- A Rust trap and the model's for the same failure (the pc and operands
 the Rust trap carries are not the model's). A roster refusal is

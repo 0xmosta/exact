@@ -1262,6 +1262,24 @@
           "codec": "range:texts"
         }
       ]
+    },
+    {
+      "name": "fns",
+      "_comment": "@ref LLP 1005 §1 (expo/exact#1110): shared function bodies called by `CallFn`. `arity` is the locals window size; `value` is true for a value-producing body (false is currently refused at decode, LLP 1089 §6); `body` ends in its only `Return` and calls only earlier rows. Rows are emitted on first call in callee-first lowering order.",
+      "fields": [
+        {
+          "name": "arity",
+          "codec": "u16"
+        },
+        {
+          "name": "value",
+          "codec": "bool"
+        },
+        {
+          "name": "body",
+          "codec": "code"
+        }
+      ]
     }
   ],
   "_enums": "Wire ordinal is the 0-based index. An unknown ordinal is a typed decode rejection.",
@@ -1696,6 +1714,14 @@
         "idx:resources"
       ],
       "_comment": "@ref LLP 1161.001 D1: `current(x)`: once the resource settled, whether the value it shows answers its current call arguments: not its placeholder, and not an answer kept from other call arguments (`with` values aside)."
+    },
+    {
+      "name": "CallFn",
+      "operands": [
+        "idx:fns",
+        "u16"
+      ],
+      "_comment": "@ref LLP 1005 §1 (expo/exact#1110): call `fns` row `idx` with locals window starting at `base`."
     }
   ],
   "_stdlib": "The enumerated roster (LLP 1004 D2/D4): every callable an expression may name, with its parameter types and return type (`any` = one of number, string, bool, list). The compiler checks calls against this table; the runner's VM implements each entry once; entries are added by fixture, never by speculation. LLP 1038 D3: Router and Entry name reserved record shapes; list<Router>, list<Entry>, and list<string> are typed lists.",

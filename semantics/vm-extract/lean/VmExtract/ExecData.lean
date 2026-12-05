@@ -269,6 +269,12 @@ theorem exec_ret : ExecOk .ret := by
     obtain ⟨rfl, rfl, rfl⟩ := hx
     simp [Out, TrapRel]
 
+theorem exec_callFn (f b : Nat) : ExecOk (.callFn f b) := by
+  vm_intro
+  simp at hx
+  obtain ⟨rfl, rfl, rfl⟩ := hx
+  simp [Contract.Vm.exec, Out, TrapRel]
+
 theorem exec_dropLocal : ExecOk .dropLocal := by
   vm_intro
   simp only [Contract.Vm.exec]

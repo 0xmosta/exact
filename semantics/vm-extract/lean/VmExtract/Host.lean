@@ -91,6 +91,7 @@ def encIns (pc : Usize) : Contract.Vm.Instr → Result machine.Instruction
   | .failedMutation k => mkIns pc .FailedMutation (operand 32 k) zero zero
   | .failureMutation k => mkIns pc .FailureMutation (operand 32 k) zero zero
   | .currentResource r => mkIns pc .CurrentResource (operand 32 r) zero zero
+  | .callFn f b => mkIns pc .CallFn (operand 32 f) (operand 16 b) zero
 
 /-- Entry `i` of a table. -/
 def lookup {α} (xs : List α) (i : U64) : Option α := xs[i.val]?

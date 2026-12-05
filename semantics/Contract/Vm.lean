@@ -73,6 +73,8 @@ inductive Instr where
   /-- `current(x)` (LLP 1161.001 D1): whether resource `r` shows an answer
   to its current call arguments. -/
   | currentResource (r : Nat)
+  /-- Call `fns` row `fn` with locals window starting at `base` (LLP 1005 §1). -/
+  | callFn (fn : Nat) (base : Nat)
   deriving Repr, BEq, Inhabited, DecidableEq
 
 abbrev Code := List Instr
@@ -429,6 +431,7 @@ def exec (size : Nat) (env : Env) (i : Instr) (m : Machine) : Out :=
     if !m.cbs.isEmpty then .error .malformed
     else .ok (.done (m.stack.head?.getD .unit) m.fx)
   | .nativeProps _ => .error (.unsupported "NativeProps")
+  | .callFn _ _ => .error .malformed
   | .map off | .filter off =>
     let stop := m.pc + 1 + off
     if stop > size then .error .badJump else do
@@ -522,7 +525,7 @@ def opcodes : List (String × List Operand) :=
    ("PendingResource", [.idx]), ("PendingMutation", [.idx]), ("FailedResource", [.idx]),
    ("NativeProps", [.u32]), ("LoadIndex", [.u16]), ("Map", [.u32]), ("Filter", [.u32]),
    ("FailureResource", [.idx]), ("FailedMutation", [.idx]), ("FailureMutation", [.idx]),
-   ("CurrentResource", [.idx])]
+   ("CurrentResource", [.idx]), ("CallFn", [.idx, .u16])]
 
 /-- What decoding needs from the plan besides the bytes: its string pool,
 each type's (name, field count), and the roster in wire order with each
@@ -637,6 +640,7 @@ def decode (pool : Pool) (bs : ByteArray) : Except String Code := do
       | "FailedMutation" => pure (.failedMutation a0)
       | "FailureMutation" => pure (.failureMutation a0)
       | "CurrentResource" => pure (.currentResource a0)
+      | "CallFn" => pure (.callFn a0 a1)
       | "NativeProps" => pure (.nativeProps a0)
       | "Map" => do pure (.map (← off a0))
       | "Filter" => do pure (.filter (← off a0))
@@ -673,5 +677,6 @@ def Instr.text : Instr → String
   | .failedMutation m => s!"FailedMutation {m}"
   | .failureMutation m => s!"FailureMutation {m}"
   | .currentResource r => s!"CurrentResource {r}"
+  | .callFn f b => s!"CallFn {f} {b}"
 
 end Contract.Vm

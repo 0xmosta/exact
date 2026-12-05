@@ -14,208 +14,7 @@ use std::path::Path;
 const SCHEMA_PATH: &str = "tables/format.json";
 const LENT_TABLES: &[&str] = &["bindings", "nodes"];
 
-#[derive(Deserialize)]
-struct Schema {
-    #[serde(rename = "formatVersion")]
-    format_version: u32,
-    /// Extra header fields after the four fixed integers, in declaration
-    /// order (LLP 1023 D5: `app_id`; LLP 1038 D2: `router`).
-    #[serde(default)]
-    header: Vec<Field>,
-    tables: Vec<Table>,
-    enums: BTreeMap<String, Vec<String>>,
-    opcodes: Vec<Opcode>,
-    stdlib: Vec<StdlibEntry>,
-}
-
-#[derive(Deserialize)]
-struct Table {
-    name: String,
-    fields: Vec<Field>,
-}
-
-#[derive(Deserialize)]
-struct Field {
-    name: String,
-    codec: String,
-}
-
-#[derive(Deserialize)]
-struct Opcode {
-    name: String,
-    operands: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct StdlibEntry {
-    name: String,
-    params: Vec<String>,
-    /// The trailing parameters a call may omit, as the constant each
-    /// defaults to (LLP 1088 D2), in JavaScript's spelling: for a `number`
-    /// only `Number.MAX_VALUE`, an index past any end, since a plan's
-    /// number constants are finite; for a literal choice only `""`, which
-    /// no call can write (LLP 1116 D8: `formatNumber`'s currency code).
-    #[serde(default)]
-    optional: Vec<String>,
-    /// Whether a call carries the format locale after its parameters, a
-    /// string the compiler fills and no call writes (LLP 1054.000.003 D6).
-    #[serde(default)]
-    locale: bool,
-    returns: String,
-}
-
-#[derive(Clone)]
-enum Codec {
-    U8,
-    U16,
-    U32,
-    I32,
-    F64,
-    Bool,
-    Str,
-    Enum(String),
-    Idx(String),
-    Opt(String),
-    Range(String),
-    Code,
-    Bytes,
-}
-
-fn parse_codec(s: &str) -> Codec {
-    match s {
-        "u8" => Codec::U8,
-        "u16" => Codec::U16,
-        "u32" => Codec::U32,
-        "i32" => Codec::I32,
-        "f64" => Codec::F64,
-        "bool" => Codec::Bool,
-        "str" => Codec::Str,
-        "code" => Codec::Code,
-        "bytes" => Codec::Bytes,
-        other => {
-            if let Some(n) = other.strip_prefix("enum:") {
-                Codec::Enum(n.into())
-            } else if let Some(t) = other.strip_prefix("idx:") {
-                Codec::Idx(t.into())
-            } else if let Some(t) = other.strip_prefix("opt:") {
-                Codec::Opt(t.into())
-            } else if let Some(t) = other.strip_prefix("range:") {
-                Codec::Range(t.into())
-            } else {
-                panic!("format: unknown codec `{other}`")
-            }
-        }
-    }
-}
-
-fn pascal(s: &str) -> String {
-    let mut out = String::new();
-    let mut up = true;
-    for ch in s.chars() {
-        if ch == '_' || ch == '-' {
-            up = true;
-        } else if up {
-            out.extend(ch.to_uppercase());
-            up = false;
-        } else {
-            out.push(ch);
-        }
-    }
-    out
-}
-
-fn rust_type(c: &Codec) -> String {
-    match c {
-        Codec::U8 => "u8".into(),
-        Codec::U16 => "u16".into(),
-        Codec::U32 => "u32".into(),
-        Codec::I32 => "i32".into(),
-        Codec::F64 => "f64".into(),
-        Codec::Bool => "bool".into(),
-        Codec::Str => "StrId".into(),
-        Codec::Enum(n) => n.clone(),
-        Codec::Idx(t) => format!("{}Id", pascal(t)),
-        Codec::Opt(t) => format!("Option<{}Id>", pascal(t)),
-        Codec::Range(t) => format!("{}Range", pascal(t)),
-        Codec::Code => "Code".into(),
-        Codec::Bytes => "Bytes".into(),
-    }
-}
-
-/// The one field whose Rust type is not its codec's (LLP 1121 stage 14 C2,
-/// round 2): the `icons` row's `path`, a `str` on the wire like any other
-/// (format.json, its bytes and FORMAT_DIGEST unchanged), typed
-/// `IconPathId` in Rust so that nothing reads it as a string. An even-odd
-/// icon's path carries its rule's `evenodd:` marker, which only
-/// `exact_kernel::Icon` strips; `IconPathId`'s one method is the way out,
-/// which `exact_runner::icon_of` alone calls (a guard test holds that).
-fn icon_path(table: &str, field: &str) -> bool {
-    table == "icons" && field == "path"
-}
-
-/// A row field's Rust type: its codec's, but [`icon_path`]'s.
-fn field_type(table: &str, field: &Field) -> String {
-    if icon_path(table, &field.name) {
-        return "IconPathId".into();
-    }
-    rust_type(&parse_codec(&field.codec))
-}
-
-fn codec_width(codec: &Codec) -> usize {
-    match codec {
-        Codec::U8 | Codec::Bool | Codec::Enum(_) => 1,
-        Codec::U16 => 2,
-        Codec::U32 | Codec::I32 | Codec::Str | Codec::Idx(_) | Codec::Opt(_) => 4,
-        Codec::F64 | Codec::Range(_) | Codec::Code | Codec::Bytes => 8,
-    }
-}
-
-fn row_width(table: &Table) -> usize {
-    table
-        .fields
-        .iter()
-        .map(|f| codec_width(&parse_codec(&f.codec)))
-        .sum()
-}
-
-fn read_at(codec: &Codec, offset: usize) -> String {
-    let number = |ty: &str, width: usize, at: usize| {
-        let bytes = (at..at + width)
-            .map(|i| format!("bytes[{i}]"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!("{ty}::from_le_bytes([{bytes}])")
-    };
-    let u32_at = |at| number("u32", 4, at);
-    match codec {
-        Codec::U8 => format!("bytes[{offset}]"),
-        Codec::U16 => number("u16", 2, offset),
-        Codec::U32 => u32_at(offset),
-        Codec::I32 => number("i32", 4, offset),
-        Codec::F64 => number("f64", 8, offset),
-        Codec::Bool => format!("bytes[{offset}] == 1"),
-        Codec::Str => format!("StrId({})", u32_at(offset)),
-        Codec::Enum(e) => format!("{e}::from_wire(bytes[{offset}]).unwrap_or({e}::ALL[0])"),
-        Codec::Idx(t) => format!("{}Id({})", pascal(t), u32_at(offset)),
-        Codec::Opt(t) => format!(
-            "{{ let v = {}; (v != u32::MAX).then_some({}Id(v)) }}",
-            u32_at(offset),
-            pascal(t)
-        ),
-        Codec::Range(t) => format!(
-            "{}Range {{ start: {}, len: {} }}",
-            pascal(t),
-            u32_at(offset),
-            u32_at(offset + 4)
-        ),
-        Codec::Code | Codec::Bytes => format!(
-            "{} {{ offset: {}, len: {} }}",
-            rust_type(codec),
-            u32_at(offset),
-            u32_at(offset + 4)
-        ),
-    }
-}
+include!("build/schema.rs");
 
 fn rows(w: &mut String) {
     w.push_str(
@@ -527,6 +326,7 @@ fn digest(canonical: &str) -> u64 {
 fn main() {
     println!("cargo:rerun-if-changed={SCHEMA_PATH}");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=build/schema.rs");
     let text = std::fs::read_to_string(SCHEMA_PATH).expect("read tables/format.json");
     let mut value: serde_json::Value = serde_json::from_str(&text).expect("format.json parses");
     // A host can enable serde_json's preserve_order feature through another build dependency.
@@ -889,9 +689,10 @@ fn main() {
         } else {
             "Vec"
         };
+        let vis = if t.name == "fns" { "pub(crate)" } else { "pub" };
         let _ = writeln!(
             w,
-            "    pub {}: {container}<{}Row>,",
+            "    {vis} {}: {container}<{}Row>,",
             t.name,
             pascal(&t.name)
         );
@@ -906,7 +707,9 @@ fn main() {
         let p = pascal(&t.name);
         let _ = writeln!(w, "    /// One `{}` row by validated id.", t.name);
         let singular = t.name.trim_end_matches('s');
-        let accessor = if matches!(singular, "type" | "match" | "ref" | "fn" | "mod") {
+        let accessor = if t.name == "fns" {
+            "fn_row".to_string()
+        } else if matches!(singular, "type" | "match" | "ref" | "fn" | "mod") {
             format!("{singular}_")
         } else {
             singular.to_string()
@@ -942,9 +745,16 @@ fn main() {
     // one validated body at a time (LLP 1054.000.003 D8). Plain loops and a
     // `dyn` callback: this is in every web core, and an iterator chain or a
     // generic callback is compiled once per table.
-    let _ = writeln!(w, "    /// Call `f` with every code range a table row names, table by table: each one a validated body, so a walk of each is a walk of every instruction a run can reach.");
-    let _ = write!(w, "    pub fn each_code(&self, f: &mut dyn FnMut(Code)) {{");
-    for t in &schema.tables {
+    let _ = writeln!(w, "    /// Call `f` with every root code range a table row names, skipping `fns`: each one a validated body, so a walk of each is a walk of every instruction a run can reach.");
+    let _ = writeln!(
+        w,
+        "    pub fn each_code(&self, f: &mut dyn FnMut(Code)) {{ self.each_root_code(&mut |_, _, _, c| f(c)); }}"
+    );
+    let _ = write!(
+        w,
+        "    pub(crate) fn each_root_code(&self, f: &mut dyn FnMut(&'static str, u32, &'static str, Code)) {{"
+    );
+    for t in schema.tables.iter().filter(|t| t.name != "fns") {
         for fl in t
             .fields
             .iter()
@@ -952,8 +762,8 @@ fn main() {
         {
             let _ = write!(
                 w,
-                " for r in self.{}.iter() {{ f(r.{}); }}",
-                t.name, fl.name
+                " for (i, r) in self.{}.iter().enumerate() {{ f(\"{}\", i as u32, \"{}\", r.{}); }}",
+                t.name, t.name, fl.name, fl.name
             );
         }
     }
@@ -1059,6 +869,23 @@ fn main() {
         "    /// A dev loop compares structures to send value-only edits as batches."
     );
     let _ = writeln!(w, "    pub fn structure(&self) -> Vec<u8> {{");
+    let _ = writeln!(w, "        #[cfg(test)]");
+    let _ = writeln!(w, "        let mut visits = 0usize;");
+    let _ = writeln!(w, "        self.structure_inner(#[cfg(test)] &mut visits)");
+    let _ = writeln!(w, "    }}");
+    let _ = writeln!(w, "    #[cfg(test)]");
+    let _ = writeln!(
+        w,
+        "    pub(crate) fn structure_with_visits(&self) -> (Vec<u8>, usize) {{"
+    );
+    let _ = writeln!(w, "        let mut visits = 0usize;");
+    let _ = writeln!(w, "        let bytes = self.structure_inner(&mut visits);");
+    let _ = writeln!(w, "        (bytes, visits)");
+    let _ = writeln!(w, "    }}");
+    let _ = writeln!(
+        w,
+        "    fn structure_inner(&self, #[cfg(test)] visits: &mut usize) -> Vec<u8> {{"
+    );
     let _ = writeln!(
         w,
         "        let design = |r: &ThemeRow| !self.str(r.value).contains(\"(--\");"
@@ -1071,7 +898,10 @@ fn main() {
         w,
         "        for r in &self.theme {{ if design(r) {{ values[r.value.0 as usize] = true; }} }}"
     );
-    let _ = writeln!(w, "        for r in &self.theme_slices {{ if !self.str(r.value).contains(\"(--\") {{ values[r.value.0 as usize] = true; }} }}");
+    let _ = writeln!(
+        w,
+        "        for r in &self.theme_slices {{ if !self.str(r.value).contains(\"(--\") {{ values[r.value.0 as usize] = true; }} }}"
+    );
     for t in &schema.tables {
         for f in &t.fields {
             if !matches!(parse_codec(&f.codec), Codec::Str)
@@ -1086,7 +916,10 @@ fn main() {
             );
         }
     }
-    let _ = writeln!(w, "        for r in &self.theme {{ if !design(r) {{ values[r.value.0 as usize] = false; }} }}");
+    let _ = writeln!(
+        w,
+        "        for r in &self.theme {{ if !design(r) {{ values[r.value.0 as usize] = false; }} }}"
+    );
     // And every string the bytecode names: code that pushes a design value's
     // text keeps it. Incomplete code keeps every string and its original id.
     w.push_str(
@@ -1094,6 +927,10 @@ fn main() {
         let mut whole = true;
         let mut code_strings = Vec::new();
         'code: while !r.is_empty() {
+            #[cfg(test)]
+            {
+                *visits += 1;
+            }
             let Some(op) = r.u8().ok().and_then(Opcode::from_wire) else {
                 whole = false;
                 break;
@@ -1103,6 +940,7 @@ fn main() {
                 let ok = match operand {
                     Operand::U8 | Operand::Enum(_) => r.u8().is_ok(),
                     Operand::U16 => r.u16().is_ok(),
+                    Operand::Idx("fns") => r.u32().is_ok_and(|v| (v as usize) < self.fns.len()),
                     Operand::U32 | Operand::Idx(_) => r.u32().is_ok(),
                     Operand::F64 => r.f64().is_ok(),
                     Operand::Str => match r.u32() {
@@ -1156,6 +994,7 @@ fn main() {
         let mut code = self.code.to_vec();
         if whole {
             for (at, id) in code_strings {
+                debug_assert!(!values[id]);
                 code[at..at + 4].copy_from_slice(&ids[id].to_le_bytes());
             }
         }
@@ -1353,8 +1192,13 @@ fn main() {
     // validate
     let _ = writeln!(w, "    /// Check every cross-reference. A compiler-built plan must pass this before it is encoded; a decoded plan has passed it.");
     let _ = writeln!(w, "    pub fn validate(&self) -> Result<(), PlanError> {{");
+    let _ = writeln!(w, "        if self.code.len() > crate::bytes::MAX_COUNT {{ return Err(PlanError::BadCount(u32::try_from(self.code.len()).unwrap_or(u32::MAX))); }}");
     let _ = writeln!(w, "        let strings = self.strings.len() as u64; let code_len = self.code.len() as u64; let data_len = self.data.len() as u64;");
     let _ = writeln!(w, "        let _ = (strings, code_len, data_len);");
+    let _ = writeln!(
+        w,
+        "        let mut checked_code = std::collections::HashSet::new();"
+    );
     for f in &schema.header {
         if f.codec != "string" {
             let Codec::Opt(t) = parse_codec(&f.codec) else {
@@ -1376,7 +1220,7 @@ fn main() {
                 Codec::Idx(tt) => format!("if r.{f}.0 as usize >= self.{tt}.len() {{ return Err(at(\"{f}\")); }}", f = f.name),
                 Codec::Opt(tt) => format!("if let Some(v) = r.{f} {{ if v.0 as usize >= self.{tt}.len() {{ return Err(at(\"{f}\")); }} }}", f = f.name),
                 Codec::Range(tt) => format!("if r.{f}.start as u64 + r.{f}.len as u64 > self.{tt}.len() as u64 {{ return Err(at(\"{f}\")); }}", f = f.name),
-                Codec::Code => format!("if r.{f}.offset as u64 + r.{f}.len as u64 > code_len {{ return Err(at(\"{f}\")); }} self.check_code(r.{f}).map_err(|e| e.at(\"{}\", i as u32, \"{f}\"))?;", t.name, f = f.name),
+                Codec::Code => format!("if r.{f}.offset as u64 + r.{f}.len as u64 > code_len {{ return Err(at(\"{f}\")); }} if checked_code.insert(r.{f}) {{ self.check_code(r.{f}).map_err(|e| e.at(\"{}\", i as u32, \"{f}\"))?; }}", t.name, f = f.name),
                 Codec::Bytes => format!("if r.{f}.offset as u64 + r.{f}.len as u64 > data_len {{ return Err(at(\"{f}\")); }}", f = f.name),
                 Codec::F64 => format!("if !r.{f}.is_finite() {{ return Err(at(\"{f}\")); }}", f = f.name),
                 _ => String::new(),

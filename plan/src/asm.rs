@@ -9,7 +9,7 @@
 
 use crate::bytes::Writer;
 use crate::generated::{Opcode, Operand, Stdlib};
-use crate::{DerivesId, MutationsId, ResourcesId, SlotsId, StrId, TypesId};
+use crate::{DerivesId, FnsId, MutationsId, ResourcesId, SlotsId, StrId, TypesId};
 
 /// A forward-jump label.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,6 +152,11 @@ impl Asm {
     /// Call a roster function; its arity's worth of arguments are on the stack.
     pub fn call(&mut self, f: Stdlib) -> &mut Self {
         self.op(Opcode::Call, &[Arg::Enum(f as u8)])
+    }
+
+    /// Call a shared `fns` row with locals window starting at `base`.
+    pub fn call_fn(&mut self, id: FnsId, base: u16) -> &mut Self {
+        self.op(Opcode::CallFn, &[Arg::Idx(id.0), Arg::U16(base)])
     }
 
     /// Pop into a slot.

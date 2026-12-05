@@ -1268,3 +1268,37 @@ fn run_ops(
     }
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exact_plan::asm::Asm;
+    use exact_plan::builder::PlanBuilder;
+    use exact_plan::{Opcode, TypeKind};
+
+    #[test]
+    fn fast_compiler_refuses_call_fn_as_unsupported() {
+        let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+        let num = b.primitive(TypeKind::Number);
+        let mut leaf = Asm::new();
+        leaf.number(7.0);
+        let f0 = b.fn_row(0, true, &leaf.finish());
+        let mut caller = Asm::new();
+        caller.call_fn(f0, 0);
+        let code = b.code(caller);
+        b.derive("d", num, code);
+        let plan = b.finish().unwrap();
+
+        let ins = crate::machine::Instruction {
+            op: Opcode::CallFn,
+            pc: 0,
+            args: [0, 0, 0],
+            number: 0.0,
+        };
+        assert_eq!(
+            FastOp::from_instruction(&ins, &plan).tag,
+            FastTag::Unsupported
+        );
+        assert!(FastProg::compile(plan.shared(code), &plan, MAX_FAST_OPS).is_none());
+    }
+}

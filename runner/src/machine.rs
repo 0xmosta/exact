@@ -812,6 +812,7 @@ pub fn exec<V: Val, H: Host<V>>(
                 None => V::unit(),
             }));
         }
+        Opcode::CallFn => return Err(Trap::Malformed { pc }),
     }
     Ok(None)
 }

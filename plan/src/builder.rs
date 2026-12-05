@@ -6,6 +6,8 @@
 //! is the one gate before encoding.
 
 use crate::asm::Asm;
+pub use crate::fns::PendingFn;
+use crate::fns::{CodeIndex, PendingFns};
 use crate::generated::*;
 use crate::value::Value;
 use crate::{Bytes, Code, Plan, PlanError, StrId};
@@ -31,10 +33,18 @@ pub struct Face<'a> {
 pub struct PlanBuilder {
     plan: Plan,
     interned: HashMap<String, StrId, BuildHasherDefault<BodyHasher>>,
-    /// Every code body appended so far, by content: an identical body is
-    /// shared. Each reference is validated on its own (`check_code`), so a
-    /// shared body is indistinguishable from a copy to every reader.
-    bodies: HashMap<Vec<u8>, Code, BuildHasherDefault<BodyHasher>>,
+    /// Every code body appended during this builder session, indexed by hash
+    /// into `plan.code` without duplicating byte buffers. Starts empty on
+    /// [`from_plan`](Self::from_plan) so ordinary roots added after reopening
+    /// append past existing pool bytes.
+    bodies: CodeIndex,
+    /// Existing root and `fns` bodies from [`from_plan`](Self::from_plan),
+    /// lazily indexed on the first [`fn_row`](Self::fn_row) call.
+    existing_bodies: CodeIndex,
+    existing_indexed: bool,
+    /// Interned `fns` rows by `(arity, value, body)` so equal bytes with
+    /// different arities share pool bytes while occupying distinct rows.
+    fn_rows: HashMap<(u16, bool, Code), FnsId, BuildHasherDefault<BodyHasher>>,
     /// The design's values (`theme` rows' and slices'), interned at
     /// [`finish`](Self::finish) after bytecode strings, so a value-only edit
     /// keeps bytecode string ids stable. [`Plan::structure`] sorts the retained
@@ -44,6 +54,8 @@ pub struct PlanBuilder {
     /// Equal type rows in insertion order, including a resumed plan's duplicates.
     types_by: HashMap<TypeKey, Vec<TypesId>, BuildHasherDefault<BodyHasher>>,
     types_indexed: usize,
+    /// Functions declared outside the plan until their first call is lowered.
+    pub(crate) pending_fns: PendingFns,
 }
 
 /// A `types` row's structure: what makes two rows equal.
@@ -70,7 +82,7 @@ enum ValueAt {
 /// builder assembled and the plan's own strings, so no key is adversarial
 /// and SipHash's cost buys nothing.
 #[derive(Default)]
-struct BodyHasher(u64);
+pub(crate) struct BodyHasher(u64);
 
 impl Hasher for BodyHasher {
     fn write(&mut self, bytes: &[u8]) {
@@ -104,10 +116,14 @@ impl PlanBuilder {
                 ..Plan::default()
             },
             interned: HashMap::default(),
-            bodies: HashMap::with_capacity_and_hasher(256, Default::default()),
+            bodies: CodeIndex::with_capacity(256),
+            existing_bodies: CodeIndex::default(),
+            existing_indexed: true,
+            fn_rows: HashMap::default(),
             values: Vec::new(),
             types_by: HashMap::default(),
             types_indexed: 0,
+            pending_fns: PendingFns::default(),
         };
         // These eight distinct stack ids are part of the plan vocabulary.
         // A host may resolve several of them to one installed face; their
@@ -128,6 +144,10 @@ impl PlanBuilder {
     }
 
     /// Continue building from an existing plan (the bake rewrites resource data).
+    ///
+    /// Existing root and `fns` bodies are indexed lazily on the first
+    /// [`fn_row`](Self::fn_row) call so data-only bakes and ordinary root
+    /// additions do not scan or reuse existing pool slices.
     pub fn from_plan(plan: Plan) -> PlanBuilder {
         let interned = plan
             .strings
@@ -138,11 +158,66 @@ impl PlanBuilder {
         PlanBuilder {
             plan,
             interned,
-            bodies: HashMap::default(),
+            bodies: CodeIndex::default(),
+            existing_bodies: CodeIndex::default(),
+            existing_indexed: false,
+            fn_rows: HashMap::default(),
             values: Vec::new(),
             types_by: HashMap::default(),
             types_indexed: 0,
+            pending_fns: PendingFns::default(),
         }
+    }
+
+    fn ensure_existing_indexed(&mut self) {
+        if self.existing_indexed {
+            return;
+        }
+        self.existing_indexed = true;
+        let plan = &self.plan;
+        let existing_bodies = &mut self.existing_bodies;
+        let fn_rows = &mut self.fn_rows;
+        let pool: &[u8] = &plan.code;
+        let mut by_code: HashMap<Code, Code, BuildHasherDefault<BodyHasher>> = HashMap::default();
+        let mut index_code = |c: Code| -> Option<Code> {
+            if let Some(&canon) = by_code.get(&c) {
+                return Some(canon);
+            }
+            let start = c.offset as usize;
+            let end = start
+                .checked_add(c.len as usize)
+                .filter(|&e| e <= pool.len())?;
+            let slice = &pool[start..end];
+            let hash = CodeIndex::hash_bytes(slice);
+            let canon = if let Some(existing) = existing_bodies.find_with_hash(pool, hash, slice) {
+                existing
+            } else {
+                existing_bodies.insert_with_hash(hash, c);
+                c
+            };
+            by_code.insert(c, canon);
+            Some(canon)
+        };
+        plan.each_code(&mut |c| {
+            let _ = index_code(c);
+        });
+        for (i, row) in plan.fns.iter().enumerate() {
+            if let Some(body) = index_code(row.body) {
+                fn_rows
+                    .entry((row.arity, row.value, body))
+                    .or_insert(FnsId(i as u32));
+            }
+        }
+    }
+
+    fn append_code_bytes(&mut self, hash: u64, bytes: &[u8]) -> Code {
+        let code = Code {
+            offset: u32::try_from(self.plan.code.len()).expect("code pool fits u32"),
+            len: u32::try_from(bytes.len()).expect("code body fits u32"),
+        };
+        self.plan.code.to_mut().extend_from_slice(bytes);
+        self.bodies.insert_with_hash(hash, code);
+        code
     }
 
     /// Intern a string.
@@ -157,19 +232,42 @@ impl PlanBuilder {
     }
 
     /// Append an assembled code body, or return the identical one already
-    /// in the pool.
+    /// appended in this builder session.
     pub fn code(&mut self, asm: Asm) -> Code {
         let bytes = asm.finish();
-        if let Some(code) = self.bodies.get(&bytes) {
-            return *code;
+        let hash = CodeIndex::hash_bytes(&bytes);
+        if let Some(code) = self.bodies.find_with_hash(&self.plan.code, hash, &bytes) {
+            return code;
         }
-        let code = Code {
-            offset: self.plan.code.len() as u32,
-            len: bytes.len() as u32,
-        };
-        self.plan.code.to_mut().extend_from_slice(&bytes);
-        self.bodies.insert(bytes, code);
-        code
+        self.append_code_bytes(hash, &bytes)
+    }
+
+    /// Emit and intern a `fns` row by `(arity, value, Code)` after interning
+    /// `bytes` in the code pool: equal bytes with different arities share pool
+    /// bytes and occupy distinct rows.
+    ///
+    /// Call only when a function's first call is lowered (or through
+    /// [`declare_fn`](Self::declare_fn) / [`emit_fn`](Self::emit_fn), which
+    /// hold uncalled declarations outside the plan). Rows are emitted in
+    /// callee-first, first-call lowering order; [`finish`](Self::finish)
+    /// validates reachability and refuses unreached rows with
+    /// [`PlanError::FnUnreached`].
+    pub fn fn_row(&mut self, arity: u16, value: bool, bytes: &[u8]) -> FnsId {
+        self.ensure_existing_indexed();
+        let hash = CodeIndex::hash_bytes(bytes);
+        let body = self
+            .existing_bodies
+            .find_with_hash(&self.plan.code, hash, bytes)
+            .or_else(|| self.bodies.find_with_hash(&self.plan.code, hash, bytes))
+            .unwrap_or_else(|| self.append_code_bytes(hash, bytes));
+        let key = (arity, value, body);
+        if let Some(&id) = self.fn_rows.get(&key) {
+            return id;
+        }
+        let id = FnsId(self.plan.fns.len() as u32);
+        self.plan.fns.push(FnsRow { arity, value, body });
+        self.fn_rows.insert(key, id);
+        id
     }
 
     /// A one-value code body: the value's literal, then `Return`.
@@ -1345,7 +1443,8 @@ impl PlanBuilder {
         self.plan.actions[id.0 as usize].body = body;
     }
 
-    /// The plan, validated.
+    /// The plan, validated. Any [`declare_fn`](Self::declare_fn) never passed
+    /// to [`emit_fn`](Self::emit_fn) is dropped without having touched the plan.
     pub fn finish(mut self) -> Result<Plan, PlanError> {
         for (at, text) in std::mem::take(&mut self.values) {
             let id = self.str(&text);
@@ -1361,5 +1460,14 @@ impl PlanBuilder {
     /// Read access while building.
     pub fn plan(&self) -> &Plan {
         &self.plan
+    }
+
+    #[cfg(test)]
+    pub(crate) fn body_intern_stats(&self) -> (usize, usize, usize) {
+        (
+            self.bodies.len() + self.existing_bodies.len(),
+            self.bodies.bucket_capacity() + self.existing_bodies.bucket_capacity(),
+            self.fn_rows.capacity(),
+        )
     }
 }
