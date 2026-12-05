@@ -123,6 +123,14 @@ mod tests {
         let root = project_for_js_with(host.runner(), Some(&tables))
             .unwrap()
             .root;
+        // The document escapes `<` and `"` in text and values, so each `<` opens a tag and quotes pair up.
+        for tag in root.split('<').filter(|tag| !tag.starts_with(['/', '!'])) {
+            let tag = tag.split('>').next().unwrap();
+            let names = tag.split('"').step_by(2).flat_map(str::split_whitespace);
+            let names: Vec<&str> = names.skip(1).map(|n| n.trim_end_matches('=')).collect();
+            let once: BTreeSet<&str> = names.iter().copied().collect();
+            assert_eq!(once.len(), names.len(), "a repeated attribute: <{tag}>");
+        }
         // A page the tree cannot hold is rendered with a kernel.
         if let Ok(tree) = host.runner_mut().document_tree() {
             let writing = Writing {
@@ -158,6 +166,22 @@ mod tests {
             !bare.contains("--exact-style-") && !bare.contains("data-exact-top-width"),
             "{bare}"
         );
+    }
+
+    /// An attribute the runtime's template holds and the document writes for itself is served once, as a
+    /// repeated attribute is a parse error: a pressable's `data-exact-on`, a link's `data-view`, a list's policy
+    /// mark and a `tabindex`, on elements that also have a class, a test id and bound rows.
+    #[test]
+    fn a_served_element_repeats_no_attribute() {
+        let (root, _) = served(
+            "component App\n  state hot = false\n  state items = [\"a\"]\n  action heat\n    hot = true\n  view\n    column\n      button \"Go\" press=heat appearance=\"none\" padding=\"8px 12px\" background-color=(hot ? \"red\" : \"blue\") testId=\"go\"\n      button \"Hex\" press=heat padding=\"8px 12px\" background-color=(hot ? \"#ff0000\" : \"#0000ff\") testId=\"hex\"\n      text \"Hi\" press=heat focus=heat tabindex=-1 testId=\"t\"\n      link href=\"/x\" press=heat\n        text \"x\"\n      list virtualized=true height=300 press=heat\n        for item in items key=item\n          text item\n",
+        );
+        assert_eq!(
+            root.matches(" data-exact-on=\"press\"").count(),
+            4,
+            "{root}"
+        );
+        assert_eq!(root.matches(" data-exact-on=").count(), 5, "{root}");
     }
 
     /// A bound `z-index` is served as the runtime writes it for the paint pass (`data-exact-zi`): the integer the

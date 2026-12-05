@@ -263,8 +263,6 @@ component Page
 
 for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound rows ${how === 'js' ? "Bun's renderer" : 'the render host'} served writes nothing`, async () => {
   await renderedPages(BOUND, async (_, html, dist) => {
-    // A link is served its `data-view` once: a repeated attribute is a parse error.
-    expect([how, /<a [^>]*>/.exec(html(''))[0].match(/ data-view\b/g)]).toEqual([how, [' data-view']]);
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
       const path = new URL(req.url).pathname;
       return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
