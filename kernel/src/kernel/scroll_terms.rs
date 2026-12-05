@@ -160,6 +160,17 @@ impl Kernel {
             .collect()
     }
 
+    /// Every live box whose `-exact-safe-area-extend` names at least one edge (D13): a host asks
+    /// [`Self::extension`] of these after each layout, and of no other box.
+    pub fn extending_boxes(&self) -> Vec<NodeKey> {
+        self.arena
+            .reach_slots
+            .2
+            .iter()
+            .map(|slot| self.arena.key(slot))
+            .collect()
+    }
+
     /// Each box, no scroller, that is the parent of a content owner's root, a bar's item aside,
     /// which lies in the bar: the boxes a host could mount an owner's native container in, of
     /// which it asks [`Self::holder_reach`].
@@ -685,15 +696,17 @@ fn plain_style(s: &StyleProps) -> bool {
         && s.box_shadow.0.is_empty()
 }
 
-/// Whether `slot` is a scroller, and whether its type and style let it reach past its border box
-/// (D13), for the arena's sets, which follow its own style alone: a box that can reach is one
-/// [`box_reached`] could find reaching on an edge whatever its direction (inherited), the edges it
-/// extends on and its material (a prop), which [`Kernel::box_reach`] then reads.
-pub(crate) fn reach_sets(arena: &NodeArena, slot: u32) -> (bool, bool) {
-    if area::scroll_view(arena, slot) {
-        return (true, false);
-    }
+/// Whether `slot` is a scroller, whether its type and style let it reach past its border box, and
+/// whether `-exact-safe-area-extend` names any edge (D13), for the arena's sets, which follow its
+/// own style alone: a box that can reach is one [`box_reached`] could find reaching on an edge
+/// whatever its direction (inherited), the edges it extends on and its material (a prop), which
+/// [`Kernel::box_reach`] then reads.
+pub(crate) fn reach_sets(arena: &NodeArena, slot: u32) -> (bool, bool, bool) {
     let style = arena.style(slot);
+    let extends = style.rare.safe_area_extend != 0;
+    if area::scroll_view(arena, slot) {
+        return (true, false, extends);
+    }
     let reaches = arena.node_type(slot) == crate::NodeType::View
         && area::overflow(arena, slot) == (Overflow::Visible, Overflow::Visible)
         && !drawn_through(style)
@@ -701,5 +714,5 @@ pub(crate) fn reach_sets(arena: &NodeArena, slot: u32) -> (bool, bool) {
             true => plain_style(style),
             false => style.rare.safe_area_reach_edges != 0,
         };
-    (false, reaches)
+    (false, reaches, extends)
 }
