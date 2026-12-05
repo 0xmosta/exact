@@ -86,6 +86,24 @@ fn android_identity_words(words: &Json, mode: &str, context: &Json) -> Result<()
 }
 
 impl<D: DataSource> Runner<D> {
+    /// Override the installed bundle or package identity used for
+    /// platform-scoped audiences without changing the baked product family
+    /// (`DataSource::app_id`, LLP 1211.001 D1).
+    pub fn set_install_id(&mut self, id: Option<String>) {
+        self.install_id = id.filter(|s| !s.is_empty());
+    }
+
+    /// The installed bundle or package identity when the host provides one;
+    /// otherwise the baked data-source identity.
+    pub fn install_id(&self) -> &str {
+        if self.data.app_id().is_empty() {
+            return "";
+        }
+        self.install_id
+            .as_deref()
+            .unwrap_or_else(|| self.data.app_id())
+    }
+
     /// Every member bound to `row`'s name: its option and its row.
     pub(super) fn members_of(&self, row: &ModulesRow) -> Vec<(String, ModulesRow)> {
         let owner = self.key(row);
@@ -398,7 +416,7 @@ impl<D: DataSource> Runner<D> {
                         let config = p["configURL"].as_str().unwrap_or_default();
                         let known = &sub["providers"][config];
                         let audience = match known["audience"][target()].as_str() {
-                            Some("app") => json!(self.data.app_id()),
+                            Some("app") => json!(self.install_id()),
                             Some(path) => at(p, path).cloned().unwrap_or(Json::Null),
                             None => Json::Null,
                         };
@@ -539,5 +557,112 @@ mod tests {
                 .0,
             "TypeError"
         );
+    }
+
+    #[test]
+    fn install_id_overrides_app_audience_without_changing_baked_family() {
+        use exact_kernel::{Kernel, NodeType};
+        use exact_plan::{builder::PlanBuilder, TypeKind, Value};
+
+        struct Named(&'static str);
+        impl DataSource for Named {
+            fn app_id(&self) -> &str {
+                self.0
+            }
+            fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, crate::DataError> {
+                Err(crate::DataError::UnknownSource(name.into()))
+            }
+        }
+
+        let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+        let string = b.primitive(TypeKind::String);
+        let owner_src = b.source("owner.get", &[], string);
+        b.module(
+            owner_src,
+            ("owner", "owner"),
+            "get",
+            true,
+            false,
+            "never",
+            "",
+            &json!({"takes": ["publicKey"], "ceremony": {"options": "publicKey"}}).to_string(),
+        );
+        let member_src = b.source("sign-in.identity", &[], string);
+        let audience_map = json!({
+            "ios": "app",
+            "macos": "app",
+            "android": "app",
+            "web": "app",
+            "linux": "app",
+            "windows": "app",
+        });
+        b.module(
+            member_src,
+            ("sign-in", "sign-in"),
+            "identity",
+            true,
+            false,
+            "never",
+            "",
+            &json!({
+                "memberOf": "owner.get",
+                "member": "identity",
+                "providers": {
+                    "https://appleid.apple.com": {
+                        "name": "apple",
+                        "audience": audience_map,
+                    }
+                }
+            })
+            .to_string(),
+        );
+        b.node(NodeType::View as u8, None, None, 0, &[], &[], None);
+        let mut plan = b.finish().unwrap();
+        plan.app_id = "com.owner.neutral".into();
+        let owner_row = plan.modules[0].clone();
+        let args = json!({
+            "identity": {
+                "mode": "active",
+                "providers": [{"configURL": "https://appleid.apple.com", "clientId": "c1", "params": {"nonce": "n1"}}]
+            }
+        });
+
+        let mut runner = Runner::boot(
+            plan.clone(),
+            Named("com.owner.neutral"),
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let ticket: std::collections::BTreeMap<_, _> =
+            runner.members_args(&owner_row, &args).into_iter().collect();
+        assert_eq!(
+            ticket["identity"]["providers"][0]["audience"],
+            "com.owner.neutral"
+        );
+
+        runner.set_install_id(Some("com.owner.joespizza".into()));
+        assert_eq!(runner.data_ref().app_id(), "com.owner.neutral");
+        assert_eq!(runner.install_id(), "com.owner.joespizza");
+        let ticket: std::collections::BTreeMap<_, _> =
+            runner.members_args(&owner_row, &args).into_iter().collect();
+        assert_eq!(
+            ticket["identity"]["providers"][0]["audience"],
+            "com.owner.joespizza"
+        );
+
+        // An empty data-source identity stays empty even with an override.
+        plan.app_id.clear();
+        let mut anon = Runner::boot(
+            plan,
+            Named(""),
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        anon.set_install_id(Some("com.owner.joespizza".into()));
+        assert_eq!(anon.install_id(), "");
     }
 }

@@ -40,8 +40,9 @@ fn app_dirs_in(
     if app_id.is_empty() {
         return Ok(None);
     }
-    if matches!(app_id, "." | "..")
-        || !app_id
+    let id = crate::install_id(app_id);
+    if matches!(id.as_str(), "." | "..")
+        || !id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
     {
@@ -55,9 +56,9 @@ fn app_dirs_in(
         .ok_or_else(|| DataError::Unavailable("app storage needs an absolute HOME".into()))?;
     let mut data = home
         .join("Library/Application Support/exact")
-        .join(app_id)
+        .join(&id)
         .join("data");
-    let mut cache = home.join("Library/Caches/exact").join(app_id);
+    let mut cache = home.join("Library/Caches/exact").join(&id);
     let mut fresh = None;
     if let Some(name) = scratch {
         cache = cache.join("agent").join(name);

@@ -61,9 +61,8 @@ extern "C" {
     fn CFPreferencesSetAppValue(key: CFTypeRef, value: CFTypeRef, app: CFTypeRef);
     fn CFPreferencesCopyKeyList(app: CFTypeRef, user: CFTypeRef, host: CFTypeRef) -> CFTypeRef;
     fn CFPreferencesAppSynchronize(app: CFTypeRef) -> u8;
-    #[cfg(any(target_os = "watchos", test))]
     fn CFBundleGetMainBundle() -> CFTypeRef;
-    #[cfg(any(target_os = "watchos", test))]
+    fn CFBundleGetIdentifier(bundle: CFTypeRef) -> CFTypeRef;
     fn CFBundleGetValueForInfoDictionaryKey(bundle: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
     #[cfg(any(target_os = "watchos", test))]
     fn CFDictionaryGetTypeID() -> usize;
@@ -87,6 +86,34 @@ extern "C" {
     static kSecAttrAccount: CFTypeRef;
     static kSecUseDataProtectionKeychain: CFTypeRef;
     fn SecItemDelete(query: CFTypeRef) -> i32;
+}
+
+/// A non-empty string value from the main bundle's `Info.plist`.
+fn bundle_string(bundle: CFTypeRef, key: &str) -> Option<String> {
+    let key = cf_string(key)?;
+    // SAFETY: `bundle` is the process-lifetime main bundle; `key.0` is a live CFString.
+    let value = unsafe { CFBundleGetValueForInfoDictionaryKey(bundle, key.0) };
+    rust_string(value).filter(|s| !s.is_empty())
+}
+
+/// The signed bundle's install identity (LLP 1211.001 D1): `CFBundleIdentifier`
+/// on an app bundle (`CFBundlePackageType == "APPL"`, non-watch), and
+/// `ExactAppIdentifier` on extensions and watch targets so they resolve to
+/// their containing app. Bare executables (such as `cargo test` and macOS
+/// `xctest`) have no `"APPL"` package type and return `None`.
+pub(crate) fn bundle_install_id() -> Option<String> {
+    // SAFETY: the main bundle lives for the duration of the process.
+    let bundle = unsafe { CFBundleGetMainBundle() };
+    if bundle.is_null() {
+        return None;
+    }
+    if cfg!(target_os = "watchos")
+        || bundle_string(bundle, "CFBundlePackageType").as_deref() != Some("APPL")
+    {
+        return bundle_string(bundle, "ExactAppIdentifier");
+    }
+    // SAFETY: `bundle` is the live main bundle; `CFBundleGetIdentifier` returns a borrowed CFString.
+    rust_string(unsafe { CFBundleGetIdentifier(bundle) }).filter(|s| !s.is_empty())
 }
 
 /// Read the signed main bundle's property, including in a widget process.

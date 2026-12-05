@@ -18,8 +18,7 @@ final class ColorSchemeIOSTests: XCTestCase {
                 if name == "setScheme" { scheme.set(args.first as? String) }
             }
         }
-        let receipt = try XCTUnwrap(try JSONSerialization.jsonObject(with: Runtime.bakedCompat()) as? [String: Any])
-        let appID = try XCTUnwrap((receipt["inputs"] as? [String: Any])?["app"] as? String)
+        let appID = try XCTUnwrap(Bundle.main.bundleIdentifier)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: appID)), key = "exact.state.#scheme"
         let previous = defaults.object(forKey: key)
         let variables = ["EXACT_AGENT", "EXACT_STORE", "EXACT_APP_GROUP_ROOT", "EXACT_APP_GROUP_APP"]

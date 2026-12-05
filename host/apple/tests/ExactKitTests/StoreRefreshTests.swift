@@ -14,8 +14,7 @@ import AppKit
 final class StoreRefreshTests: XCTestCase {
     #if os(iOS)
     func testPersistedSlotsReadAndWriteTheAppsDefaultsAtBoot() throws {
-        let receipt = try XCTUnwrap(try JSONSerialization.jsonObject(with: Runtime.bakedCompat()) as? [String: Any])
-        let appID = try XCTUnwrap((receipt["inputs"] as? [String: Any])?["app"] as? String)
+        let appID = try XCTUnwrap(Bundle.main.bundleIdentifier)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: appID))
         let keys = ["exact.state.favourite", "exact.state.marker", "exact.state.delay"]
         let previous = keys.map { ($0, defaults.object(forKey: $0)) }

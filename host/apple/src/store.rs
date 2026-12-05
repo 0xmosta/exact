@@ -21,10 +21,10 @@ use ibex2::host::{Bindings, Host, Kv, Secrets};
 #[path = "store_secrets.rs"]
 mod shared_secrets;
 pub use shared_secrets::reconcile_presence;
+use shared_secrets::{group_identity, secret_directory, secret_namespace, SecretBackend};
 pub(crate) use shared_secrets::{launch_backend, launch_secrets};
 #[cfg(test)]
 pub(crate) use shared_secrets::{launch_backend_in, read_launch_secrets, DELETE_LOCKED_ITEM};
-use shared_secrets::{secret_directory, secret_namespace, SecretBackend};
 
 /// The kv scope the runner's kept answers live in (LLP 1027 D4): beside the
 /// Keychain, not in it — a cache of settled data, any resource's name a
@@ -52,7 +52,11 @@ impl Prefs {
     /// Where `app_id`'s persisted states live, as [`endow_for`] decides
     /// its other stores.
     pub fn of(app_id: &str) -> Prefs {
-        if cfg!(test)
+        Self::resolve(app_id, !cfg!(test))
+    }
+
+    pub(crate) fn resolve(app_id: &str, allow_defaults: bool) -> Prefs {
+        if !allow_defaults
             || cfg!(not(target_vendor = "apple"))
             || app_id.is_empty()
             || memory_store_requested()
@@ -60,7 +64,7 @@ impl Prefs {
         {
             Prefs::Kv
         } else {
-            Prefs::Defaults(app_id.to_string())
+            Prefs::Defaults(crate::install_id(app_id))
         }
     }
 
@@ -115,11 +119,11 @@ pub fn endow(grants: &str) -> Result<Bindings, String> {
 pub fn endow_for(grants: &str, app_id: &str) -> Result<Bindings, String> {
     let mut host = Host::new();
     let memory = memory_store_requested();
-    if let Some(root) = group_root(app_id) {
+    if let Some((root, group_app)) = group_identity(app_id) {
         host = host.with_kv_store(Box::new(ibex2::kv::FileStore::new(root.join("kv"))));
         #[cfg(target_vendor = "apple")]
         {
-            let secrets = ibex2::secrets::darwin::KeychainStore::new(app_id);
+            let secrets = ibex2::secrets::darwin::KeychainStore::new(group_app);
             let prepared = if cfg!(target_os = "macos") && !memory {
                 secrets.prepare()
             } else {
@@ -927,18 +931,13 @@ fn read_names(
 /// Widget builds share one group, explicitly supplied by their signed host.
 /// Other apps keep every existing path and Keychain service.
 pub(crate) fn group_root(app_id: &str) -> Option<std::path::PathBuf> {
-    if std::env::var("EXACT_APP_GROUP_APP").ok().as_deref() != Some(app_id) {
-        return None;
-    }
-    std::env::var_os("EXACT_APP_GROUP_ROOT")
-        .map(std::path::PathBuf::from)
-        .filter(|p| p.is_absolute())
+    group_identity(app_id).map(|(root, _)| root)
 }
 
 /// Imports must invalidate account timelines before their journal is cleared.
 pub(crate) fn watch_changed(app: &str) -> Result<(), String> {
-    if let Some(root) = group_root(app) {
-        if !publish_widget_change(root, app.to_owned()) {
+    if let Some((root, group_app)) = group_identity(app) {
+        if !publish_widget_change(root, group_app) {
             return Err("watch timeline invalidation failed".into());
         }
     }
@@ -948,12 +947,12 @@ pub(crate) fn watch_changed(app: &str) -> Result<(), String> {
 /// Stage 1 has one writer: the app. Publish only a counter and a Darwin ping;
 /// another process re-reads the store, never a payload in the notification.
 pub(crate) fn widget_changed(app: &str) {
-    if std::env::var("EXACT_WIDGET_WRITER").ok().as_deref() != Some(app) {
-        return;
-    }
-    let Some(root) = group_root(app) else {
+    let Some((root, group_app)) = group_identity(app) else {
         return;
     };
+    if std::env::var("EXACT_WIDGET_WRITER").ok().as_deref() != Some(group_app.as_str()) {
+        return;
+    }
     static WRITER: std::sync::OnceLock<std::sync::mpsc::Sender<(std::path::PathBuf, String)>> =
         std::sync::OnceLock::new();
     let writer = WRITER.get_or_init(|| {
@@ -965,7 +964,7 @@ pub(crate) fn widget_changed(app: &str) {
         });
         send
     });
-    let _ = writer.send((root, app.to_owned()));
+    let _ = writer.send((root, group_app));
 }
 
 #[allow(unsafe_code)]

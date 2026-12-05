@@ -375,10 +375,11 @@ pub fn keychain_snapshot(
     if !lines.iter().any(|(_, p)| p.is_some()) {
         return Vec::new();
     }
+    let id = crate::install_id(app_id);
     let vault = KeychainVault {
         secrets: bindings.secrets.clone(),
         kv: bindings.kv.clone(),
-        service: locked_service(app_id),
+        service: locked_service(&id),
         prune_index: false,
     };
     Backend::preview_snapshot_entries(&vault, &lines, keychain_capable())
@@ -397,8 +398,9 @@ pub fn keychain_backend(
     if app_id.is_empty() {
         return None;
     }
+    let id = crate::install_id(app_id);
     let lines = lines(grants);
-    let service = locked_service(app_id);
+    let service = locked_service(&id);
     if !lines.iter().any(|(_, p)| p.is_some()) {
         let stale = stale_names(&bindings.kv, INDEX);
         if !stale.is_empty() {
@@ -412,7 +414,7 @@ pub fn keychain_backend(
         }
         return None;
     }
-    first_launch(app_id, &service, &bindings.kv);
+    first_launch(&id, &service, &bindings.kv);
     let lines = with_stale_names(lines, &bindings.kv, INDEX);
     let vault = KeychainVault {
         secrets: bindings.secrets.clone(),

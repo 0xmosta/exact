@@ -142,10 +142,30 @@ impl Client {
         compat: &str,
         plan: &[u8],
     ) -> Result<Client, String> {
+        Client::open_for_install(base, assets_root, compat, plan, None)
+    }
+
+    /// [`Client::open`] storing updates under `install_id` when given (such as
+    /// a signed bundle identifier, LLP 1211.001 D1), while verifying streams
+    /// and envelopes against the baked `delivery_family` (`compat.inputs.app`).
+    pub fn open_for_install(
+        base: Option<&Path>,
+        assets_root: &Path,
+        compat: &str,
+        plan: &[u8],
+        install_id: Option<&str>,
+    ) -> Result<Client, String> {
         let origin = std::env::var("EXACT_UPDATE_ORIGIN")
             .ok()
             .filter(|s| !s.is_empty());
-        Client::open_in(base, assets_root, compat, plan, origin.as_deref())
+        Client::open_in(
+            base,
+            assets_root,
+            compat,
+            plan,
+            origin.as_deref(),
+            install_id,
+        )
     }
 
     /// [`Client::open`] with the `EXACT_UPDATE_ORIGIN` override given, not
@@ -157,7 +177,20 @@ impl Client {
         plan: &[u8],
         origin: Option<&str>,
     ) -> Result<Client, String> {
-        Client::open_in(Some(base), assets_root, compat, plan, origin)
+        Client::open_at_for_install(base, assets_root, compat, plan, origin, None)
+    }
+
+    /// [`Client::open_at`] with an explicit install identity for the on-disk
+    /// store directory.
+    pub fn open_at_for_install(
+        base: &Path,
+        assets_root: &Path,
+        compat: &str,
+        plan: &[u8],
+        origin: Option<&str>,
+        install_id: Option<&str>,
+    ) -> Result<Client, String> {
+        Client::open_in(Some(base), assets_root, compat, plan, origin, install_id)
     }
 
     fn open_in(
@@ -166,12 +199,16 @@ impl Client {
         compat: &str,
         plan: &[u8],
         origin: Option<&str>,
+        install_id: Option<&str>,
     ) -> Result<Client, String> {
         let baked = Baked::from_compat(compat, plan)?;
         if !baked.store_linked {
             return Err("this binary links no update store (L = 0)".into());
         }
-        let dir = store_dir(base, &baked.embedded.app_id)?;
+        let store_id = install_id
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&baked.embedded.app_id);
+        let dir = store_dir(base, store_id)?;
         let mut store = Store::open(&dir, baked.embedded.clone())?;
         store.hold_staged(baked.activate == Activate::AppDecides);
         let head_url = baked.head_url(origin);
@@ -480,6 +517,13 @@ fn store_dir(base: Option<&Path>, app_id: &str) -> Result<PathBuf, String> {
     }
     let base = base.ok_or("no data directory for the update store")?;
     let id = if app_id.is_empty() { "app" } else { app_id };
+    if matches!(id, "." | "..")
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
+    {
+        return Err("unsafe update store identity".into());
+    }
     Ok(base.join("exact").join(id).join("update"))
 }
 
@@ -845,7 +889,8 @@ mod tests {
 
     #[test]
     fn no_data_directory_opens_no_store() {
-        let refused = Client::open_in(None, Path::new("."), COMPAT, b"", Some(ORIGIN)).unwrap_err();
+        let refused =
+            Client::open_in(None, Path::new("."), COMPAT, b"", Some(ORIGIN), None).unwrap_err();
         assert_eq!(refused, "no data directory for the update store");
     }
 
@@ -1042,6 +1087,79 @@ mod tests {
             &*relaunch.prepare_selected().unwrap().unwrap().plan,
             b"plan v2"
         );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn install_id_scopes_store_directory_while_envelopes_verify_against_baked_family() {
+        let base = temp("install-id");
+        let assets = base.join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        let mut client = Client::open_at_for_install(
+            &base,
+            &assets,
+            COMPAT,
+            b"embedded",
+            Some(ORIGIN),
+            Some("com.owner.joespizza"),
+        )
+        .unwrap();
+        assert_eq!(client.dir(), base.join("exact/com.owner.joespizza/update"));
+        assert_eq!(client.embedded().app_id, "com.exact.t");
+
+        // An envelope signed for the shared baked family is admitted into the
+        // install-scoped store, while one naming the install id is refused.
+        let plan = b"family plan v1";
+        let shared = serde_json::json!({
+            "exact": 1,
+            "app": { "id": "com.exact.t" },
+            "plan": { "url": "./plan", "sha256": sha256_hex(plan), "bytes": plan.len() },
+            "stream": { "channel": "prod", "compatibilityId": "abc", "seq": 1 },
+        })
+        .to_string()
+        .into_bytes();
+        let wrong_family = serde_json::json!({
+            "exact": 1,
+            "app": { "id": "com.owner.joespizza" },
+            "plan": { "url": "./plan", "sha256": sha256_hex(plan), "bytes": plan.len() },
+            "stream": { "channel": "prod", "compatibilityId": "abc", "seq": 1 },
+        })
+        .to_string()
+        .into_bytes();
+        let refused = client.check(&mut |url| {
+            if url.ends_with("exact.json") {
+                Ok(wrong_family.clone())
+            } else {
+                Ok(plan.to_vec())
+            }
+        });
+        assert!(matches!(refused, Outcome::Refused(_)), "{refused:?}");
+        let staged = client.check(&mut |url| {
+            if url.ends_with("exact.json") {
+                Ok(shared.clone())
+            } else {
+                Ok(plan.to_vec())
+            }
+        });
+        assert!(
+            matches!(staged, Outcome::Staged { seq: 1, .. }),
+            "{staged:?}"
+        );
+
+        for bad in ["..", "../escape", "a/b"] {
+            assert!(
+                Client::open_at_for_install(
+                    &base,
+                    &assets,
+                    COMPAT,
+                    b"embedded",
+                    Some(ORIGIN),
+                    Some(bad)
+                )
+                .is_err(),
+                "{bad} must be refused"
+            );
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 }

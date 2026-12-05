@@ -28,6 +28,22 @@ impl SecretBackend {
     }
 }
 
+/// The shared App Group container and its app identifier when the signed host
+/// supplies one for either the installed bundle identity or the baked `app_id`.
+pub(super) fn group_identity(app_id: &str) -> Option<(std::path::PathBuf, String)> {
+    if app_id.is_empty() {
+        return None;
+    }
+    let group_app = std::env::var("EXACT_APP_GROUP_APP").ok()?;
+    if group_app != app_id && group_app != crate::install_id(app_id) {
+        return None;
+    }
+    let root = std::env::var_os("EXACT_APP_GROUP_ROOT")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())?;
+    Some((root, group_app))
+}
+
 pub(super) fn secret_namespace(app: &str) -> Namespace {
     let agent = std::env::var_os("EXACT_AGENT").is_some();
     let store = std::env::var("EXACT_STORE").unwrap_or_default();
@@ -36,12 +52,11 @@ pub(super) fn secret_namespace(app: &str) -> Namespace {
             .map(|root| Namespace::disk(root.join("secret-leases")))
             .unwrap_or_else(Namespace::memory);
     }
-    let service = if super::group_root(app).is_some() {
-        app.to_owned()
-    } else {
-        ibex2::secrets::app_identity()
-    };
-    if let Some(root) = super::group_root(&service) {
+    if let Some((root, service)) = group_identity(app) {
+        return Namespace::named(root.join("secret-leases"), &service);
+    }
+    let service = ibex2::secrets::app_identity();
+    if let Some((root, service)) = group_identity(&service) {
         return Namespace::named(root.join("secret-leases"), &service);
     }
     // The ordinary Keychain backend uses the bundle's identity, which can
@@ -199,8 +214,9 @@ fn clear_retired_locked_store(bindings: &ibex2::host::Bindings, app_id: &str, pl
 
     let mut blocked = std::collections::BTreeSet::new();
     if !app_id.is_empty() {
+        let id = crate::install_id(app_id);
         if let Ok(accounts) = bindings.kv.keys(INDEX) {
-            let service = format!("{app_id}.presence");
+            let service = format!("{id}.presence");
             for account in accounts {
                 if delete_locked_item(&service, &account)
                     && bindings.kv.delete(INDEX, &account).is_ok()

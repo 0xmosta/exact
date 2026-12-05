@@ -223,7 +223,14 @@ pub fn open(len: usize, compat: &str, plan: &[u8]) -> u32 {
     else {
         return emit(b"exact_update_open: the payload names no base and assets".to_vec());
     };
-    match Client::open(Some(Path::new(&base)), Path::new(&assets), compat, plan) {
+    let install_id = exact_apple::bundle_install_id();
+    match Client::open_for_install(
+        Some(Path::new(&base)),
+        Path::new(&assets),
+        compat,
+        plan,
+        install_id.as_deref(),
+    ) {
         Ok(client) => {
             ibex2::process::wait_at_exit(exact_update::client::remove_agent_store);
             lock(&SNAPSHOT).note = None;

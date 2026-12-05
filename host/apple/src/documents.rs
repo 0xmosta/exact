@@ -99,7 +99,7 @@ fn documents<D: exact_runner::DataSource>(
     // one an earlier launch gave (D4).
     if keeps(data.grants()) && op != "forgetDocuments" {
         if let Some(file) = store_file(data.app_id()) {
-            kept::open(owner, data.app_id(), &file);
+            kept::open(owner, &crate::install_id(data.app_id()), &file);
         }
     }
     let fields: Value = serde_json::from_str(request).unwrap_or(Value::Null);
