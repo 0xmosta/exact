@@ -1196,6 +1196,7 @@ export function settled(inCommit) {
   Paint?.flush();
   Present?.();
   for (const f of After) f();
+  globalThis.exact?.documents?.refreshDrag?.();
   // a list's own mounts (list.js); a commit's scan follows its commands
   if (!inCommit && !Booting) autofocus();
 }

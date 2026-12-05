@@ -16,8 +16,10 @@ const propURL = LINK_HREFS ? (key, value) => key === 'href' ? linkHref(value) : 
 export function h(p, tag, cls, attrs, text, ns) {
   if (Adopt) {
     const e = adopt(p, tag, cls, attrs);
-    // A literal `draggable` is the app's too (drag.js `writeDraggable`)
+    // Literal `draggable` and drop-policy/springload attributes hook into their runtime owners on adoption too.
     if (attrs?.draggable !== undefined) PropHooks.draggable?.(e, attrs.draggable);
+    for (const k of ['data-dropaccept', 'data-dropreject', 'data-springload'])
+      if (attrs?.[k] !== undefined) PropHooks[k]?.(e, attrs[k]);
     if (tag === 'video' || tag === 'audio') Media.media(e, attrs);
     if (tag === 'iframe') Hooks.frame(e, attrs?.['data-app-src']);
     if (tag === 'button') oneActivation(e);
@@ -35,7 +37,7 @@ export function h(p, tag, cls, attrs, text, ns) {
     for (const k in attrs)
       if (NOT_DOM.test(k)) e['$' + k] = attrs[k];
       else if (k === 'autofocus') autofocusProp(e, attrs[k] !== 'false');
-      else if (k === 'draggable' && PropHooks.draggable) PropHooks.draggable(e, attrs[k]);
+      else if ((k === 'draggable' || k === 'data-dropaccept' || k === 'data-dropreject' || k === 'data-springload') && PropHooks[k]) PropHooks[k](e, attrs[k]);
       else {
         e.setAttribute(k, assetUrl(tag, k, propURL(k, attrs[k]), e));
         if (k === 'data-exact-f' || k.startsWith('data-exact-f-')) bits |= Number(attrs[k]);
