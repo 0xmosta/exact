@@ -889,6 +889,11 @@ test('perf deltas match list members through reordering and removal', () => {
   const before = read([member(1, 1), member(2, 5)]);
   expect(perfDelta(before, read([member(2, 5), member(1, 2)])).resources).toEqual([member(1, 1)]);
   expect(perfDelta(before, read([member(1, 2), member(3, 1)])).resources).toEqual([member(1, 1), member(3, 1)]);
+  // Two uses of a child that owns `hit` are two rows of one name with no member key: counted together in each read.
+  const hit = asked => ({ name: 'hit', asked });
+  expect(perfDelta(read([hit(1), hit(2)]), read([hit(2), hit(2)])).resources).toEqual([hit(1)]);
+  // The walk count a truncated difference reports is the truncated read's.
+  expect(perfDelta({ ...before, truncated: true, walked: 513 }, { ...before, walked: 3 }, { partial: true }).walked).toBe(513);
 });
 
 test('layout shows what a pressed paint shows, beside the computed base', () => {

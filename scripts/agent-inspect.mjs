@@ -747,9 +747,12 @@ export function perfDelta(a, b, { partial = false } = {}) {
     counted[key] = {...after, counts};
   }
   // Each resource's asks between the reads (LLP 1146 D3); a host that counts none has no `resources`.
-  const asked = new Map((a.resources ?? []).map(r => [r.member ?? r.name, r.asked]));
-  const resources = b.resources?.map(r => ({ ...r, asked: r.asked - (asked.get(r.member ?? r.name) ?? 0) })).filter(r => r.asked > 0);
-  return { ...b, ...counted, sites, handlers, ...(resources ? { resources } : {}), truncated: !!(a.truncated || b.truncated), from: { seq: a.seq, clock: a.clock } };
+  // Rows of one key, a name two instances own with no member key, are counted together in each read.
+  const rows = read => { const by = new Map(); for (const r of read.resources ?? []) { const k = r.member ?? r.name, was = by.get(k); by.set(k, was ? { ...was, asked: was.asked + r.asked } : r); } return by; };
+  const asked = rows(a);
+  const resources = b.resources && [...rows(b)].map(([k, r]) => ({ ...r, asked: r.asked - (asked.get(k)?.asked ?? 0) })).filter(r => r.asked > 0);
+  // `walked`: the truncated read's, which is the one a refusal names (agent-test.mjs `perfExpectation`).
+  return { ...b, ...counted, sites, handlers, ...(resources ? { resources } : {}), truncated: !!(a.truncated || b.truncated), walked: a.truncated ? a.walked : b.walked, from: { seq: a.seq, clock: a.clock } };
 }
 
 function renderHatchPerf(r) {
