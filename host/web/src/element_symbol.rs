@@ -116,36 +116,28 @@ pub(in crate::host) fn document_symbol(
         let mirror = symbol.rtl && props.contains_key("data-symbol-mirror");
         let paint = if filled {
             let rule = if nonzero { "nonzero" } else { "evenodd" };
-            format!(r#"fill="black" fill-rule="{rule}""#)
+            format!("fill='black' fill-rule='{rule}'")
         } else {
             let stroke =
                 exact_num::js(1.1 + (f64::from(symbol.weight.clamp(100, 900)) - 100.) / 400.);
             format!(
-                r#"fill="none" stroke="black" stroke-width="{stroke}" stroke-linecap="round" stroke-linejoin="round""#
+                "fill='none' stroke='black' stroke-width='{stroke}' stroke-linecap='round' stroke-linejoin='round'"
             )
         };
-        // Match symbolMask in symbol-geometry.js, including Number::toString and encodeURIComponent.
-        let mut svg = String::from(r#"<svg xmlns="http://www.w3.org/2000/svg" "#);
+        // Match symbolMask in symbol-geometry.js, including Number::toString and its escape.
+        let mut svg = String::from("<svg xmlns='http://www.w3.org/2000/svg' ");
         if width == height {
             let size = exact_num::js(width);
-            write!(svg, r#"width="{size}" height="{size}" "#).unwrap();
+            write!(svg, "width='{size}' height='{size}' ").unwrap();
         }
         let [min_x, min_y, box_width, box_height] = [x, y, w, h].map(exact_num::js);
-        write!(
-            svg,
-            r#"viewBox="{min_x} {min_y} {box_width} {box_height}">"#
-        )
-        .unwrap();
+        write!(svg, "viewBox='{min_x} {min_y} {box_width} {box_height}'>").unwrap();
         if mirror {
             let translate = exact_num::js(2. * x + w);
-            write!(
-                svg,
-                r#"<g transform="translate({translate} 0) scale(-1 1)">"#
-            )
-            .unwrap();
+            write!(svg, "<g transform='translate({translate} 0) scale(-1 1)'>").unwrap();
         }
         for d in path.split(';') {
-            write!(svg, r#"<path d="{d}" {paint}/>"#).unwrap();
+            write!(svg, "<path d='{d}' {paint}/>").unwrap();
         }
         if mirror {
             svg.push_str("</g>");
@@ -153,7 +145,7 @@ pub(in crate::host) fn document_symbol(
         svg.push_str("</svg>");
         style.push_str("--exact-symbol-mask:url(\"data:image/svg+xml,");
         for byte in svg.bytes() {
-            if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            if matches!(byte, b' '..=b'~') && !b"%#<>\"\\".contains(&byte) {
                 style.push(char::from(byte));
             } else {
                 write!(style, "%{byte:02X}").unwrap();

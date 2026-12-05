@@ -189,7 +189,7 @@ for (const root of [16, 20, 24]) for (const engine of ['chromium', 'firefox', 'w
     // drawn at it: whatever size is written on it or on its item, as the same symbol with nothing written (its ink to
     // within a pixel, which Chrome rasterizes a little differently at another place).
     const bar = root * parseFloat(barSize), near = (a, b, within) => a.every((v, i) => Math.abs(v - b[i]) <= within);
-    const point = (id) => page.evaluate((id) => parseFloat(decodeURIComponent(document.getElementById(id).symbolMask).match(/width="([\d.]+)"/)[1]), id);
+    const point = (id) => page.evaluate((id) => parseFloat(decodeURIComponent(document.getElementById(id).symbolMask).match(/width='([\d.]+)'/)[1]), id);
     const items = [];
     for (const [id, times, free = `${id}-free-i`] of [['sf', scale], ['own', 1], ['loose', scale], ['fonted', scale, 'loose-free-i'], ['native', scale], ['native-command', scale, 'native-free-i'], ['status', scale, 'loose-free-i'], ['relative', scale, 'loose-free-i']]) {
       const [box, drawn, unwritten, at] = [await size(`${id}-i`), await ink(`${id}-i`), await ink(free), await point(`${id}-i`)];

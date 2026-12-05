@@ -496,7 +496,7 @@ test('adoption draws the static icon selected by the client viewport', async () 
       return [globalThis.reused, e.getAttribute('data-symbol-path'), decodeURIComponent(e.symbolMask)];
     });
     expect(result.slice(0, 2)).toEqual([true, narrow]);
-    expect(result[2]).toContain('d="' + narrow + '"');
+    expect(result[2]).toContain(`d='${narrow}'`);
   } finally { await browser.close(); server.stop(true); }
 }, 15000);
 
@@ -518,7 +518,7 @@ test('a static icon without a viewBox keeps its nonzero fill rule', async () => 
     expect(await page.evaluate(() => {
       const e = document.getElementById('icon');
       return [e.hasAttribute('data-symbol-nonzero'), e.hasAttribute('data-symbol-evenodd'),
-        decodeURIComponent(e.symbolMask).match(/fill-rule="([a-z]+)"/)[1]];
+        decodeURIComponent(e.symbolMask).match(/fill-rule='([a-z]+)'/)[1]];
     })).toEqual([true, false, 'nonzero']);
   } finally { await browser.close(); server.stop(true); }
 }, 15000);

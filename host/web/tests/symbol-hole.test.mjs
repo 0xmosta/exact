@@ -159,7 +159,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const [file, [stand
       await page.evaluate((r) => { globalThis.to(r); globalThis.paint(); }, rule);
       await page.waitForFunction(() => [...document.images].every((e) => e.complete));
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-      const marks = await page.evaluate(() => { const e = document.getElementById('flip'); return [e.hasAttribute('data-symbol-nonzero'), e.hasAttribute('data-symbol-evenodd'), decodeURIComponent(e.symbolMask).match(/fill-rule="([a-z]+)"/)[1]]; });
+      const marks = await page.evaluate(() => { const e = document.getElementById('flip'); return [e.hasAttribute('data-symbol-nonzero'), e.hasAttribute('data-symbol-evenodd'), decodeURIComponent(e.symbolMask).match(/fill-rule='([a-z]+)'/)[1]]; });
       seen.push([rule, ...marks, await red(8, 8), await red(24, 24)]);
     }
     expect(seen).toEqual([

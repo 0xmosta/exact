@@ -21,16 +21,20 @@ export function symbolPlaceholder(width, height) {
 
 // A served symbol's mask is this text (dom.js; element_symbol.rs `document_symbol` spells the SVG and its escape to the
 // byte), so the pass that draws an adopted symbol finds its own mask there wherever the document's tree said what the
-// pass computes.
+// pass computes. A page repeats the mask at each use, and compression shares the repeats: defining each distinct mask
+// once on `:root` made the docs site's pages 2% larger gzipped, not smaller. The SVG quotes with `'` and percent-escapes
+// only `%` and `#`, which the URL reads, `"` and `\`, which the CSS string reads, `<`, `>` and bytes outside printable
+// ASCII: `encodeURIComponent`, which also escapes each space, `=`, `/` and `:`, made the pages 7% larger gzipped.
 export function symbolMask(path, filled, nonzero, box, width, height, weight, mirror) {
   const [minX, minY, w, h] = symbolBox(box);
   const stroke = 1.1 + (Math.max(100, Math.min(900, weight)) - 100) / 400;
   const paint = filled
-    ? `fill="black" fill-rule="${nonzero ? 'nonzero' : 'evenodd'}"`
-    : `fill="none" stroke="black" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round"`;
-  const shapes = path.split(';').map((d) => `<path d="${d}" ${paint}/>`).join('');
-  const body = mirror ? `<g transform="translate(${2 * minX + w} 0) scale(-1 1)">${shapes}</g>` : shapes;
-  return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" ${width === height ? `width="${width}" height="${height}" ` : ''}viewBox="${minX} ${minY} ${w} ${h}">${body}</svg>`)}")`;
+    ? `fill='black' fill-rule='${nonzero ? 'nonzero' : 'evenodd'}'`
+    : `fill='none' stroke='black' stroke-width='${stroke}' stroke-linecap='round' stroke-linejoin='round'`;
+  const shapes = path.split(';').map((d) => `<path d='${d}' ${paint}/>`).join('');
+  const body = mirror ? `<g transform='translate(${2 * minX + w} 0) scale(-1 1)'>${shapes}</g>` : shapes;
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' ${width === height ? `width='${width}' height='${height}' ` : ''}viewBox='${minX} ${minY} ${w} ${h}'>${body}</svg>`;
+  return `url("data:image/svg+xml,${svg.replace(/[%#<>"\\]|[^ -~]+/g, encodeURIComponent)}")`;
 }
 
 const pendingRefits = new Map();
