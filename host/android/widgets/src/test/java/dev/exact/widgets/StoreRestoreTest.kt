@@ -10,6 +10,7 @@ import android.content.pm.ActivityInfo
 import android.os.Bundle
 import java.io.File
 import java.nio.file.Files
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -41,6 +42,7 @@ class StoreRestoreTest {
         Widgets.renderPlacementForTests = null
         Row.testRows = null
         Store.completedTokenGraceMsForTests = Store.DEFAULT_COMPLETED_TOKEN_GRACE_MS
+        Store.restoreClockMsForTests = null
         Store.clearUnpersistedRestoresForTests()
         storeDir.deleteRecursively()
     }
@@ -493,6 +495,154 @@ class StoreRestoreTest {
             assertEquals("Unrelated120", JSONObject(Store.configuration(context, 121)!!).getString("slot"))
         } finally {
             Store.dirSyncer = prevSyncer
+            Store.clearUnpersistedRestoresForTests()
+            Files.deleteIfExists(File(storeDir, "pending-restore.json").toPath())
+            Files.deleteIfExists(File(storeDir, "completed-restores.json").toPath())
+        }
+    }
+
+    @Test
+    fun evictionPersistsCancelPendingBeforeCancellingAndSamplesGraceAfterIpc() {
+        val providerName = TestProvider::class.java.name
+        registerTestProvider(providerName, "evictkind")
+
+        storeDir.mkdirs()
+        val completedFile = File(storeDir, "completed-restores.json")
+        val prevSyncer = Store.dirSyncer
+        try {
+            // (1) Pre-cancel durability: for an aged token WITHOUT "c":true that still has an active retry PI,
+            // eviction must persist "c":true BEFORE cancelling the PI, and abort without cancelling if that write fails.
+            fun seedAgedLedger(firstToken: String) {
+                val arr = JSONArray().apply {
+                    put(JSONObject().put("t", firstToken).put("at", 1L))
+                    for (i in 1 until 64) put(JSONObject().put("t", "tok-aged-$i").put("at", 1L))
+                }
+                completedFile.writeText(arr.toString())
+            }
+            Store.restoreClockMsForTests = { 100_000L }
+            seedAgedLedger("tok-aged-active")
+            WidgetAssets.scheduleRestoreRetry(
+                context,
+                providerName,
+                "tok-aged-active",
+                160_000L,
+                old = intArrayOf(1),
+                new = intArrayOf(2),
+            )
+            assertTrue(Store.enqueueForget(context, intArrayOf(901), token = "tok-trigger-pre"))
+
+            var sawPreCancelFlag = false
+            var piStillActiveAtPreCancelWrite = false
+            var preCancelSnapshot: String? = null
+            var syncCount = 0
+            Store.dirSyncer = { dir ->
+                syncCount++
+                if (syncCount == 2) {
+                    // Call 1 = forget op syncDir; Call 2 = pre-cancel writeCompletedTokensLocked BEFORE cancelRestoreRetryAll.
+                    val raw = completedFile.readText()
+                    val arr = JSONArray(raw)
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(i)
+                        if (obj.getString("t") == "tok-aged-active" && obj.optBoolean("c")) {
+                            sawPreCancelFlag = true
+                        }
+                    }
+                    piStillActiveAtPreCancelWrite =
+                        WidgetAssets.restoreRetryIntent(context, providerName, "tok-aged-active", create = false) != null
+                    preCancelSnapshot = raw
+                    false // Fail pre-cancel write durability
+                } else {
+                    prevSyncer(dir)
+                }
+            }
+            assertFalse(
+                "pre-cancel ledger write failure must fail closed",
+                Store.recoverPendingRestore(context),
+            )
+            assertTrue("pre-cancel write must persist c:true for active aged candidate", sawPreCancelFlag)
+            assertTrue("PI must still be active when pre-cancel write runs", piStillActiveAtPreCancelWrite)
+            assertNotNull(
+                "failed pre-cancel write must NOT cancel the active PendingIntent",
+                WidgetAssets.restoreRetryIntent(context, providerName, "tok-aged-active", create = false),
+            )
+
+            // Now let recovery succeed and simulate a crash immediately after cancellation (before final write)
+            // by restoring the pre-cancel ledger snapshot (c:true, at=100_000 — 400s stale at T=500_000 — with no PI).
+            Store.dirSyncer = prevSyncer
+            seedAgedLedger("tok-aged-active")
+            assertTrue(Store.recoverPendingRestore(context))
+            assertNull(
+                "successful eviction refresh must cancel active PendingIntent",
+                WidgetAssets.restoreRetryIntent(context, providerName, "tok-aged-active", create = false),
+            )
+            completedFile.writeText(preCancelSnapshot!!)
+            Store.restoreClockMsForTests = { 500_000L }
+            for (i in 0 until 65) {
+                assertTrue(Store.enqueueForget(context, intArrayOf(910 + i), token = "tok-post-crash-$i"))
+            }
+            assertTrue(Store.recoverPendingRestore(context))
+            assertTrue(
+                "pre-cancel c:true snapshot must prevent immediate eviction on the next drain after crash",
+                Store.isRestoreTokenPersistedOrDone(context, "tok-aged-active"),
+            )
+
+            // (2) Post-IPC timestamp sampling: time spent before/during cancellation IPC must NOT count against
+            // the 60s grace period, and must NOT be clamped back to a pre-IPC timestamp.
+            seedAgedLedger("tok-ipc-slow")
+            WidgetAssets.scheduleRestoreRetry(
+                context,
+                providerName,
+                "tok-ipc-slow",
+                System.currentTimeMillis() + 60_000L,
+                old = intArrayOf(3),
+                new = intArrayOf(4),
+            )
+            Store.completedTokenGraceMsForTests = 60_000L
+            // Clock starts at 100_000ms and jumps to 130_000ms the instant cancellation IPC removes the PI.
+            Store.restoreClockMsForTests = {
+                if (WidgetAssets.restoreRetryIntent(context, providerName, "tok-ipc-slow", create = false) == null) {
+                    130_000L
+                } else {
+                    100_000L
+                }
+            }
+            assertTrue(Store.enqueueForget(context, intArrayOf(980), token = "tok-trigger-ipc"))
+            assertTrue(Store.recoverPendingRestore(context))
+            assertNull(WidgetAssets.restoreRetryIntent(context, providerName, "tok-ipc-slow", create = false))
+            val ledgerAfterCancel = JSONArray(completedFile.readText())
+            var persistedAt = -1L
+            var persistedCancelPending = true
+            for (i in 0 until ledgerAfterCancel.length()) {
+                val obj = ledgerAfterCancel.getJSONObject(i)
+                if (obj.getString("t") == "tok-ipc-slow") {
+                    persistedAt = obj.getLong("at")
+                    persistedCancelPending = obj.optBoolean("c", false)
+                }
+            }
+            assertEquals("grace timestamp must be sampled AFTER cancellation IPC completes", 130_000L, persistedAt)
+            assertFalse("cancelPending must be cleared after successful IPC + write", persistedCancelPending)
+
+            // At T=170_000ms (70s after pre-IPC 100_000ms, only 40s after post-IPC 130_000ms): MUST retain!
+            Store.restoreClockMsForTests = { 170_000L }
+            assertTrue(Store.enqueueForget(context, intArrayOf(981), token = "tok-check-40s"))
+            assertTrue(Store.recoverPendingRestore(context))
+            assertTrue(
+                "subsequent drain 40s after post-IPC cancel must retain token (70s after pre-IPC would evict early)",
+                Store.isRestoreTokenPersistedOrDone(context, "tok-ipc-slow"),
+            )
+
+            // At T=190_000ms (full 60s after post-IPC 130_000ms): cleanly evicts!
+            Store.restoreClockMsForTests = { 190_000L }
+            assertTrue(Store.enqueueForget(context, intArrayOf(982), token = "tok-check-60s"))
+            assertTrue(Store.recoverPendingRestore(context))
+            assertFalse(
+                "subsequent drain 60s after post-IPC cancel must evict token",
+                Store.isRestoreTokenPersistedOrDone(context, "tok-ipc-slow"),
+            )
+        } finally {
+            Store.dirSyncer = prevSyncer
+            Store.restoreClockMsForTests = null
+            Store.completedTokenGraceMsForTests = Store.DEFAULT_COMPLETED_TOKEN_GRACE_MS
             Store.clearUnpersistedRestoresForTests()
             Files.deleteIfExists(File(storeDir, "pending-restore.json").toPath())
             Files.deleteIfExists(File(storeDir, "completed-restores.json").toPath())

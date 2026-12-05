@@ -699,6 +699,9 @@ internal class Store(private val context: Context, private val kind: String) {
         private const val MAX_COMPLETED_TOKENS = 64
         internal const val DEFAULT_COMPLETED_TOKEN_GRACE_MS = 60_000L
         @Volatile internal var completedTokenGraceMsForTests: Long = DEFAULT_COMPLETED_TOKEN_GRACE_MS
+        @Volatile internal var restoreClockMsForTests: (() -> Long)? = null
+
+        private fun restoreNowMs(): Long = restoreClockMsForTests?.invoke() ?: System.currentTimeMillis()
 
         private data class CompletedToken(
             val token: String,
@@ -752,7 +755,7 @@ internal class Store(private val context: Context, private val kind: String) {
         private fun markCompletedTokenCancelledLocked(dir: File, token: String): Boolean {
             val tokens = readCompletedTokensLocked(dir) ?: return false
             val entry = tokens.firstOrNull { it.token == token } ?: return true
-            entry.safeSinceMs = System.currentTimeMillis()
+            entry.safeSinceMs = restoreNowMs()
             entry.cancelPending = false
             return writeCompletedTokensLocked(dir, tokens)
         }
@@ -765,37 +768,49 @@ internal class Store(private val context: Context, private val kind: String) {
             cancelledDuringDrain: MutableSet<String>,
         ): Boolean {
             val tokens = readCompletedTokensLocked(dir) ?: return false
-            val nowMs = System.currentTimeMillis()
             val existing = tokens.firstOrNull { it.token == token }
             if (existing != null) {
                 // Durably mark cancelPending=true and refresh safeSinceMs before popping so even if the post-pop
                 // timestamp write later fails or crashes, the next drain cannot evict before a full 60s grace period.
-                existing.safeSinceMs = nowMs
+                existing.safeSinceMs = restoreNowMs()
                 existing.cancelPending = true
                 return writeCompletedTokensLocked(dir, tokens)
             }
             val graceMs = completedTokenGraceMsForTests
-            tokens.add(CompletedToken(token, nowMs, cancelPending = true))
+            tokens.add(CompletedToken(token, restoreNowMs(), cancelPending = true))
             // Never evict an older token while its payload retry PendingIntent still exists, IPC fails, a post-pop
             // cancel refresh is still durably owed (cancelPending), it was cancelled during this restoreLock
             // acquisition, or its post-cancellation grace window has not elapsed prior to drainStartMs.
             var i = 0
             while (tokens.size > MAX_COMPLETED_TOKENS && i < tokens.size - 1) {
                 val candidate = tokens[i]
-                val (ipcOk, hadActive) = WidgetAssets.cancelRestoreRetryAll(context, candidate.token)
-                val needsRefresh = hadActive || candidate.cancelPending
+                val (probeOk, hasActive) = WidgetAssets.hasRestoreRetryAll(context, candidate.token)
+                if (!probeOk) break
+                val needsRefresh = hasActive || candidate.cancelPending
                 if (needsRefresh) {
-                    candidate.safeSinceMs = nowMs
+                    if (!candidate.cancelPending) {
+                        // Persist the refresh obligation BEFORE cancelling an active PendingIntent so a crash or
+                        // write failure after cancellation cannot leave an aged token without "c":true on disk.
+                        candidate.cancelPending = true
+                        candidate.safeSinceMs = restoreNowMs()
+                        if (!writeCompletedTokensLocked(dir, tokens)) return false
+                    }
+                    val (cancelOk, _) = WidgetAssets.cancelRestoreRetryAll(context, candidate.token)
+                    val afterCancelMs = restoreNowMs()
+                    candidate.safeSinceMs = afterCancelMs
                     cancelledDuringDrain.add(candidate.token)
-                    if (ipcOk) candidate.cancelPending = false
-                }
-                if (!ipcOk) break
-                val elapsedBeforeDrain = drainStartMs - candidate.safeSinceMs
-                if (candidate.token in cancelledDuringDrain || needsRefresh || elapsedBeforeDrain < graceMs) {
-                    if (candidate.safeSinceMs > nowMs) candidate.safeSinceMs = nowMs
+                    if (!cancelOk) break
+                    candidate.cancelPending = false
                     i++
                 } else {
-                    tokens.removeAt(i)
+                    val elapsedBeforeDrain = drainStartMs - candidate.safeSinceMs
+                    if (candidate.token in cancelledDuringDrain || elapsedBeforeDrain < graceMs) {
+                        val checkNowMs = restoreNowMs()
+                        if (candidate.safeSinceMs > checkNowMs) candidate.safeSinceMs = checkNowMs
+                        i++
+                    } else {
+                        tokens.removeAt(i)
+                    }
                 }
             }
             return writeCompletedTokensLocked(dir, tokens)
@@ -942,7 +957,7 @@ internal class Store(private val context: Context, private val kind: String) {
 
         private fun drainRestoreQueueLocked(context: Context, dir: File, queue: MutableList<RestoreOp>): Boolean {
             if (queue.isNotEmpty() && readCompletedTokensLocked(dir) == null) return false
-            val drainStartMs = System.currentTimeMillis()
+            val drainStartMs = restoreNowMs()
             val cancelledDuringDrain = HashSet<String>()
             while (queue.isNotEmpty()) {
                 val op = queue.first()

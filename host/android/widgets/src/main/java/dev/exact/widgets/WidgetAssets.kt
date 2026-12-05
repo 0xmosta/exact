@@ -1012,52 +1012,48 @@ internal object WidgetAssets {
             if (depth > 16) return false
             skipWs()
             if (i >= n) return false
-            return when (raw[i]) {
+            when (raw[i]) {
                 '[' -> {
                     i++
                     skipWs()
-                    if (i < n && raw[i] == ']') { i++; true } else {
-                        while (true) {
-                            if (!parseValue(depth + 1)) return false
-                            skipWs()
-                            if (i >= n) return false
-                            when (raw[i]) {
-                                ',' -> i++
-                                ']' -> { i++; return true }
-                                else -> return false
-                            }
+                    if (i < n && raw[i] == ']') { i++; return true }
+                    while (true) {
+                        if (!parseValue(depth + 1)) return false
+                        skipWs()
+                        if (i >= n) return false
+                        when (raw[i]) {
+                            ',' -> i++
+                            ']' -> { i++; return true }
+                            else -> return false
                         }
-                        @Suppress("UNREACHABLE_CODE") false
                     }
                 }
                 '{' -> {
                     i++
                     skipWs()
-                    if (i < n && raw[i] == '}') { i++; true } else {
-                        while (true) {
-                            skipWs()
-                            if (!parseString()) return false
-                            skipWs()
-                            if (i >= n || raw[i] != ':') return false
-                            i++
-                            if (!parseValue(depth + 1)) return false
-                            skipWs()
-                            if (i >= n) return false
-                            when (raw[i]) {
-                                ',' -> i++
-                                '}' -> { i++; return true }
-                                else -> return false
-                            }
+                    if (i < n && raw[i] == '}') { i++; return true }
+                    while (true) {
+                        skipWs()
+                        if (!parseString()) return false
+                        skipWs()
+                        if (i >= n || raw[i] != ':') return false
+                        i++
+                        if (!parseValue(depth + 1)) return false
+                        skipWs()
+                        if (i >= n) return false
+                        when (raw[i]) {
+                            ',' -> i++
+                            '}' -> { i++; return true }
+                            else -> return false
                         }
-                        @Suppress("UNREACHABLE_CODE") false
                     }
                 }
-                '"' -> parseString()
-                '-', in '0'..'9' -> parseNumber()
-                't' -> if (raw.startsWith("true", i)) { i += 4; true } else false
-                'f' -> if (raw.startsWith("false", i)) { i += 5; true } else false
-                'n' -> if (raw.startsWith("null", i)) { i += 4; true } else false
-                else -> false
+                '"' -> return parseString()
+                '-', in '0'..'9' -> return parseNumber()
+                't' -> return if (raw.startsWith("true", i)) { i += 4; true } else false
+                'f' -> return if (raw.startsWith("false", i)) { i += 5; true } else false
+                'n' -> return if (raw.startsWith("null", i)) { i += 4; true } else false
+                else -> return false
             }
         }
         skipWs()
@@ -1105,6 +1101,25 @@ internal object WidgetAssets {
         val pi = restoreRetryIntent(context, provider, token, create = false) ?: return
         alarms.cancel(pi)
         pi.cancel()
+    }
+
+    /**
+     * Non-destructively check whether any installed provider in this package currently has an active
+     * `ACTION_RESTORE_RETRY` PendingIntent for [token] using `FLAG_NO_CREATE`. Returns `Pair(ipcOk, hasActive)` so
+     * eviction can durably persist a refresh obligation before cancelling an active candidate.
+     */
+    fun hasRestoreRetryAll(context: Context, token: String): Pair<Boolean, Boolean> {
+        val manager = runCatching { AppWidgetManager.getInstance(context) }.getOrNull() ?: return false to false
+        val providers = runCatching {
+            manager.getInstalledProvidersForPackage(context.packageName, null)
+        }.getOrNull() ?: return false to false
+        for (info in providers) {
+            val pi = runCatching {
+                restoreRetryIntent(context, info.provider.className, token, create = false)
+            }.getOrElse { return false to false }
+            if (pi != null) return true to true
+        }
+        return true to false
     }
 
     /**
