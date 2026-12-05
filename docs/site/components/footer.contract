@@ -27,7 +27,7 @@ component Footer
       row flex-wrap="wrap" gap=16 align-items="center"
         text font-size="var(--text-xs)" font-weight=500 line-height=1.6 color="var(--color-text-secondary)" testId="copyright"
           text `© ${year} `
-          text "Expo" href="https://expo.dev" color="var(--color-text-secondary)" text-decoration="underline" testId="copyright-expo"
+          text "Expo" href="https://expo.dev" color="var(--color-text-secondary)" testId="copyright-expo"
         link href="https://github.com/expo/exact" class=Hit
           row align-items="center" gap=6
             image "symbol:icon.github" aria-hidden=true font-size="var(--text-sm)" color="var(--color-icon-default)"
