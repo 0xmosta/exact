@@ -3926,7 +3926,12 @@ the painted hosts (Android, Linux, Windows) keep one too, up to 64 MiB in an `im
 directory beside the app's `app:/cache`, so a remote image survives a launch, and Android 14
 and later downloads `https` images over one HTTP/2 connection for each origin (older Android
 uses HTTP/1.1);
-the web is the browser's `<img>` (its cookies and `Referer` rules, no size cap). Apple
+the web is the browser's `<img>` (its cookies and `Referer` rules, no size cap). Every
+graphical host draws PNG, JPEG, GIF and WebP. Apple also draws HEIF and AVIF through
+ImageIO; Android draws HEIF (Android 10, API 29, and later) and AVIF (Android 12, API 31,
+and later) through Android's platform decoder (`AImageDecoder` on API 30+, `ImageDecoder`
+on API 29), which supplies natural dimensions, orientation, scaling and primary-item
+selection; Windows also draws BMP and ICO; Linux and Windows do not decode HEIF or AVIF. Apple
 and Linux also draw SVG images, with scripts, external references and animation dropped.
 The compiler checks literal `assets/…svg` and `deck/…svg` image sources with that parser:
 a dropped construct warns at the source; a refused file fails a build that ships a native
