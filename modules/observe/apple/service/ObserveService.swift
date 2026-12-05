@@ -3,7 +3,7 @@
 // sends the rows the way expo-observe does. Event processing, queries and export run
 // on one serial background queue.
 import Foundation
-#if os(iOS)
+#if os(iOS) || os(tvOS)
 import UIKit
 #endif
 
@@ -256,7 +256,12 @@ final class ObserveService {
                 continue
             }
             let start = o["sessionStart"] as? Double ?? 0
-            store.saveSession(crashed, start: start, metadata: metadata)
+            // A record names the build that crashed; one from before it did is this build's.
+            var crashedMetadata = metadata
+            if let build = o["build"] as? [String: Any] {
+                for key in ["appVersion", "appBuildNumber", "easBuildId"] { crashedMetadata[key] = build[key] }
+            }
+            store.saveSession(crashed, start: start, metadata: crashedMetadata)
             let names = [6: "SIGABRT", 11: "SIGSEGV", 10: "SIGBUS", 4: "SIGILL", 8: "SIGFPE", 5: "SIGTRAP"]
             let attrs: [String: Any] = ["exception.type": names[signal] ?? "SIG\(signal)", "exception.message": "fatal signal \(signal)",
                                         "expo.error.source": "nativeCrash", "expo.error.is_fatal": true, "expo.crash.signal_number": signal]
@@ -416,8 +421,12 @@ final class ObserveService {
             "clientVersion": "0.1.0",
             "environment": config["environment"] as? String ?? ((config["fact.development"] as? Bool ?? false) ? "development" : "production"),
         ]
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
+        #if os(tvOS)
+        m["osName"] = "tvOS"
+        #else
         m["osName"] = "iOS"
+        #endif
         #if targetEnvironment(simulator)
         // As expo-observe names a simulator.
         m["deviceName"] = "\(UIDevice.current.model) (Simulator)"

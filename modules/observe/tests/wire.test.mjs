@@ -333,7 +333,8 @@ test.skipIf(process.platform !== 'darwin')('the Apple service sends wire.json\'s
   const work = mkdtempSync(join(tmpdir(), 'observe-wire-'));
   try {
     const exe = join(work, 'harness');
-    const service = ['ObserveService', 'ObserveWire', 'ObserveRules', 'ObserveStore'].map(f => join(dir, `../apple/service/${f}.swift`));
+    const service = ['ObserveService', 'ObserveWire', 'ObserveRules', 'ObserveStore'].map(f => join(dir, `../apple/service/${f}.swift`))
+      .concat(join(dir, '../apple/launch/ObserveCrash.swift'));
     const build = spawnSync('xcrun', ['swiftc', '-parse-as-library', '-swift-version', '5', '-module-cache-path', join(work, 'cache'),
       ...service, join(dir, 'wire.swift'), '-lsqlite3', '-o', exe], { encoding: 'utf8' });
     expect(build.status, build.stderr).toBe(0);
@@ -366,6 +367,12 @@ test.skipIf(process.platform !== 'darwin')('the Apple service sends wire.json\'s
     expect(out.buildIds).toEqual([true, true, false, false]);
     expect(out.outOfSample).toEqual({ requests: ['logs'], names: Array(3).fill('expo.feedback'), delivered: Array(3).fill('expo.feedback'), processed: true });
     // A crash record whose row the store refused stays for the next launch, which stores it once.
-    expect(out.crash).toEqual({ refusedRows: 0, keptAfterRefusal: true, storedRows: 1, keptAfterStore: false });
+    // A record counts against its session and the build that crashed, even a build with no version;
+    // one that names no build, against this one.
+    expect(out.crash).toEqual({ refusedRows: 0, keptAfterRefusal: true, storedRows: 2, keptAfterStore: false,
+      crashedSessions: ['crashed', 'older'], builds: [
+        { appVersion: fixture.app.version },
+        { appBuildNumber: '5', easBuildId: '0b4c5a1e-3f0d-4c62-9d1a-7e2f8b6c4d10' },
+      ] });
   } finally { rmSync(work, { recursive: true, force: true }); }
 }, 120_000);

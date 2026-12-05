@@ -80,6 +80,13 @@ enum WireHarness {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let record = root.appendingPathComponent("exact-observe-pending-crashed.json")
         try JSONSerialization.data(withJSONObject: ["session": "crashed", "sessionStart": 1, "signal": 11]).write(to: record)
+        // The record the launch part writes for a crash of build 5, read by a later build.
+        ObserveCrash.install(directory: root.path, session: "older",
+                             build: ["appBuildNumber": "5", "easBuildId": "0b4c5a1e-3f0d-4c62-9d1a-7e2f8b6c4d10"])
+        for s in ObserveCrash.signals { signal(s, SIG_DFL) }
+        var older = Data(bytes: ObserveCrash.head!, count: ObserveCrash.headLength)
+        older.append(Data("11}\n".utf8))
+        try older.write(to: root.appendingPathComponent("exact-observe-pending-older.json"))
         let clientId = UUID(uuidString: fixture["clientId"] as! String)!
         let crashes = { (service: ObserveService) in
             service.queue.sync { service.store?.rows("SELECT COUNT(*) FROM logs WHERE name = 'native.exception'", []).first?.first as? Int64 ?? -1 }
@@ -91,8 +98,18 @@ enum WireHarness {
         let keptAfterRefusal = FileManager.default.fileExists(atPath: record.path)
         schema.run("DROP TRIGGER refuse", [])
         let stored = ObserveService(config: config, handoff: Data(), root: root, clientId: clientId)
+        let builds = stored.queue.sync {
+            ["crashed", "older"].map { id -> [String: Any] in
+                let json = stored.store?.rows("SELECT metadata FROM sessions WHERE id = ?", [id]).first?.first as? String ?? "{}"
+                let m = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+                return m.filter { ["appVersion", "appBuildNumber", "easBuildId"].contains($0.key) }
+            }
+        }
+        let crashedSessions = stored.queue.sync {
+            stored.store?.rows("SELECT session FROM logs WHERE name = 'native.exception' ORDER BY session", []).compactMap { $0.first as? String } ?? []
+        }
         return ["refusedRows": refusedRows, "keptAfterRefusal": keptAfterRefusal,
-                "storedRows": crashes(stored), "keptAfterStore": FileManager.default.fileExists(atPath: record.path)]
+                "storedRows": crashes(stored), "crashedSessions": crashedSessions, "keptAfterStore": FileManager.default.fileExists(atPath: record.path), "builds": builds]
     }
 
     /// wire.json's events from an install outside the sample: only its feedback is sent and acknowledged.

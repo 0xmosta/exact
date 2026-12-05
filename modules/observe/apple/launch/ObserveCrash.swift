@@ -12,12 +12,15 @@ enum ObserveCrash {
     nonisolated(unsafe) static var tail: UnsafeMutablePointer<UInt8>?
     static let signals: [Int32] = [SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP]
 
-    static func install(directory: String, session: String) {
+    /// `build` is the running build's `appVersion`, `appBuildNumber` and `easBuildId`: the next
+    /// launch may be another build, and the crash belongs to this one.
+    static func install(directory: String, session: String, build: [String: String]) {
         // The app-specific Application Support directory already exists; create the file only on a crash
         path = strdup("\(directory)/exact-observe-pending-\(session).json")
-        let wall = Date().timeIntervalSince1970
-        let text = "{\"session\":\"\(session)\",\"sessionStart\":\(wall),\"signal\":"
-        let bytes = Array(text.utf8)
+        let record: [String: Any] = ["session": session, "sessionStart": Date().timeIntervalSince1970, "build": build]
+        // Strings and a finite number always serialize.
+        let object = try! JSONSerialization.data(withJSONObject: record, options: [.sortedKeys])
+        let bytes = Array(object.dropLast()) + Array(",\"signal\":".utf8)
         head = UnsafeMutablePointer<UInt8>.allocate(capacity: bytes.count)
         head!.initialize(from: bytes, count: bytes.count)
         headLength = bytes.count

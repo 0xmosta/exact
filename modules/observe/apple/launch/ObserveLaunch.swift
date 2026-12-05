@@ -24,7 +24,11 @@ public enum ObserveLaunch: ExactLaunchPart {
         config["session"] = session
         config["sessionStart"] = Date().timeIntervalSince1970
         for (k, v) in context.facts { config["fact." + k] = v }
-        ObserveCrash.install(directory: context.crashDirectory, session: session)
+        let info = Bundle.main.infoDictionary ?? [:]
+        let app = { (k: String) in context.app[k] ?? info[k] }
+        ObserveCrash.install(directory: context.crashDirectory, session: session,
+                             build: ["appVersion": app("CFBundleShortVersionString"), "appBuildNumber": app("CFBundleVersion"),
+                                     "easBuildId": info["ExactEASBuildID"]].compactMapValues { $0 as? String })
         startDeviceCaches()
         context.subscribe { event in
             // Record the device and network state as of the startup event's time.
