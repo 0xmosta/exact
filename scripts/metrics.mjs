@@ -232,12 +232,17 @@ if (process.argv.includes('--stress-url')) {
 // not change. These six moved by that change's own difference.
 // `mark` leaves the adoption cursor after an anchor it makes (tree.js; follows expo/exact#3485): Caltrain's two were
 // raised by 20 and 13 B. The starter's, RealWorld's and the video player's shrank and Hello's did not change.
+// In a page with no navigation root one Back is told its entry and gives the visit the entry's fragment, a visit held
+// beneath the top at another address leaves a new visit, and a popover's served path is compared in the router's
+// form (follows expo/exact#3491 and expo/exact#3492; router.js `hostBack`, `visit_`, routes.js `canonical`): the
+// starter's two were raised by 54 and 59 B and Caltrain's by 148 and 154 B. RealWorld's measured smaller and do not
+// move, and hello's and the video player's did not change. These four moved by that change's own difference.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 58622, eager: 72540 },
+  starter: { target: 45 * 1024, entry: 58676, eager: 72599 },
   realworld: { target: 45 * 1024, entry: 79737, eager: 102663 },
   'video-player': { target: 17 * 1024, entry: 35257, eager: 44091 },
-  caltrain: { target: 25 * 1024, entry: 74184, eager: 111891 },
+  caltrain: { target: 25 * 1024, entry: 74332, eager: 112045 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
