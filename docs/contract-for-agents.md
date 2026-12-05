@@ -6621,7 +6621,9 @@ modifiers; a trackpad pinch is a Control-held wheel) and `preventDefault()` keep
 the scroll from happening; `drop` hands a `DragEvent` whose `files` are `doc:`
 handles of any type, a folder's included, with the drag's `text` and `url`,
 and takes a file drag over a field inside its node (a dropped file is lent:
-copy an attachment the app keeps, [taking a drop](recipes/drag-in.md)); an app can show a drop
+copy an attachment the app keeps, [taking a drop](recipes/drag-in.md)), and says with `dropAccept`
+which drags it takes, the platform showing copy or forbidden as a drag moves
+([dragging between parts of the app](recipes/drag-between.md)); an app can show a drop
 overlay at `dragenter`, which the `drop` action clears when the drop lands
 and `dragleave` clears otherwise, and `dragover` tells a node where the drag is, at most once a frame, to draw where a
 drop would land (it decides nothing); a `paste`'s `ClipboardEvent` carries `files` too. See

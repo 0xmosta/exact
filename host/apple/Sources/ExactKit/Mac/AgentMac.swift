@@ -668,6 +668,17 @@ extension Agent {
         let attached = req["attached"] as? Bool == true
         if attached, presenter.alerts.presented != nil { return ["error": "background: an alert is up in the window", "refused": "background"] }
         if req["holdState"] != nil { return holdTap(req) } // a held state (LLP 1122 D8, HeldState.swift)
+        // A drag from outside the window reaches only what FileDrag routes (LLP 1094.002 D6): never an alert's button, a
+        // status item or a web view's content, which AppKit and WebKit would take it through
+        if req["dragleave"] != nil, let node = view(req) {
+            FileDrag.ended()
+            session.presenter.settlePump()
+            return ["tapped": Int(node.id), "dragleave": true, "delivery": "presenter"]
+        }
+        let externalDrag = req["drop"] != nil || req["dragenter"] != nil
+        if externalDrag, presenter.alerts.presented != nil {
+            return ["error": "unsupported: an alert is up in the window, and the agent's drag reaches nothing while it is", "refused": "unsupported"]
+        }
         // An alert's buttons are AppKit's (LLP 1115.000 D7.6): a tap on an
         // authored button of it presses the alert's, and nothing behind its
         // sheet takes one.
@@ -681,7 +692,7 @@ extension Agent {
             return ["error": "bar item #\(button.id) is hidden by `visibility`: its bar shows no item to tap"]
         }
         // A status item and the menu its tap opened are AppKit's (LLP 1133.025 §11).
-        if !attached, req["phase"] == nil, req["wheel"] == nil, let node = view(req),
+        if !attached, !externalDrag, req["phase"] == nil, req["wheel"] == nil, let node = view(req),
            let clicked = presenter.statusItems.agentClick(node) ?? presenter.statusItems.agentChoose(node) { return clicked }
         if view(req)?.placedAncestor?.placementHidden == true { return ["error": "placed child is hidden"] }
         if req["phase"] == nil, req["wheel"] == nil,
@@ -697,6 +708,7 @@ extension Agent {
         // platform's at the run (X77), as the web's driver sends it, not its activation.
         let secondary = req["contextmenu"] as? Bool == true || Agent.heldModifiers(req)?.contains(.control) == true
         if req["phase"] == nil, req["wheel"] == nil, req["x"] == nil, req["y"] == nil, req["at"] == nil, req["mouse"] == nil, req["auxclick"] == nil, req["clicks"] == nil,
+           ["drop", "dragenter", "dragleave"].allSatisfy({ req[$0] == nil }),
            let id = req["id"] as? UInt32, let run = presenter.inlineText(id), let node = presenter.textHost(id) {
             guard node.window != nil, !node.inert, !(secondary ? node.formDisabled : node.disabled), !run.hidden else { return ["error": "inline node #\(id) is unavailable"] }
             if !attached, req["hover"] as? Bool != true, !secondary {
@@ -709,11 +721,13 @@ extension Agent {
         }
 
         if let phase = req["phase"] as? String { return contact(phase, req) }
+        // A plain press activates a native control; any other form, a drag from outside the window among them (LLP 1094.002 D6), goes to the point below
+        let pressesOnly = ["wheel", "hover", "contextmenu", "dblclick", "mouse", "auxclick", "clicks", "drop", "dragenter", "dragleave"].allSatisfy { req[$0] == nil }
         // `--chrome platform`: a root tab the window's sidebar stands for is
         // pressed as its row presses it (LLP 1115.002 D3), as iOS's tab bar
         // item is. The tablist's own boxes are nowhere to click.
         if !attached, let id = req["id"] as? Int, let node = presenter.views[UInt32(id)],
-           req["wheel"] == nil, req["hover"] == nil, req["contextmenu"] == nil, req["dblclick"] == nil, req["mouse"] == nil, req["auxclick"] == nil, req["clicks"] == nil,
+           pressesOnly,
            let activated = presenter.sidebar.activate(node) {
             return activated ? ["tapped": id, "pressed": id, "delivery": "host-activation", "native": "sidebar-row"]
                 : ["error": "sidebar row #\(id) is unavailable (its tab is disabled or inert, or the sidebar is hidden)"]
@@ -722,7 +736,7 @@ extension Agent {
             return ["error": "view \(node.id) is in the authored tablist AppKit's sidebar stands for; only a tab's host activation is supported"]
         }
         if !attached, let id = req["id"] as? Int, let node = presenter.views[UInt32(id)],
-           req["wheel"] == nil, req["hover"] == nil, req["contextmenu"] == nil, req["dblclick"] == nil, req["mouse"] == nil, req["auxclick"] == nil, req["clicks"] == nil,
+           pressesOnly,
            let activated = presenter.toolbar.activate(node) {
             return activated ? ["tapped": id, "delivery": "host-activation", "native": "NSToolbarItem"]
                 : ["error": "native toolbar item #\(id) is unavailable"]
@@ -732,19 +746,19 @@ extension Agent {
         }
         // A modal route's Cancel or confirming action in its sheet's own row (LLP 1115.002 D7.4): the row's click.
         if !attached, let id = req["id"] as? Int, let node = presenter.views[UInt32(id)],
-           req["wheel"] == nil, req["hover"] == nil, req["contextmenu"] == nil, req["dblclick"] == nil, req["mouse"] == nil, req["auxclick"] == nil, req["clicks"] == nil,
+           pressesOnly,
            let activated = presenter.dialogs.activate(node) {
             return activated ? ["tapped": id, "delivery": "host-activation", "native": "NSButton"]
                 : ["error": "sheet button #\(id) is unavailable (it is disabled, or something stands over its sheet)"]
         }
         if !attached, let id = req["id"] as? Int, let node = presenter.views[UInt32(id)],
-           req["wheel"] == nil, req["hover"] == nil, req["contextmenu"] == nil, req["dblclick"] == nil, req["mouse"] == nil, req["auxclick"] == nil, req["clicks"] == nil,
+           pressesOnly,
            let activated = presenter.controls.activate(node) {
             return activated ? ["tapped": id, "delivery": "host-activation", "native": "control"]
                 : ["error": "control #\(id) is disabled, inert or not shown"]
         }
         if !attached, let id = req["id"] as? Int, let node = presenter.views[UInt32(id)],
-           req["wheel"] == nil, req["hover"] == nil, req["contextmenu"] == nil, req["dblclick"] == nil, req["mouse"] == nil, req["auxclick"] == nil, req["clicks"] == nil,
+           pressesOnly,
            let activated = presenter.segments.activate(node) {
             return activated ? ["tapped": id, "delivery": "host-activation", "native": "segmented-control"]
                 : ["error": "native segment #\(id) is unavailable"]
@@ -875,6 +889,7 @@ extension Agent {
             session.presenter.settlePump()
             return ["tapped": Int(v.id), "pinch": scale, "at": at, "delivery": "platform"]
         }
+        if v.kind == "iframe", externalDrag { return ["error": "unsupported: a web view takes a drag through WebKit, which the agent's drag does not reach", "refused": "unsupported"] }
         if v.kind == "iframe" { return attached ? ["error": "unsupported: a web view's content is not tapped by an attached session", "refused": "unsupported"] : session.webviews.tap(v, request: req, at: at) }
         // Files dragged in from Finder (studio diary R19; FileDragMac.swift).
         if let reply = fileDragTap(req, v, at: p, in: win, reply: at) { return reply }

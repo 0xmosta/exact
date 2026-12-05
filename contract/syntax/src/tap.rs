@@ -48,13 +48,31 @@ pub enum TapForm {
         /// Down, positive toward the content's end.
         dy: f64,
     },
-    /// `drop [file "path"]… [text "…"] [url "…"]`: a drag from outside the
-    /// app dropped at the node's middle, as the driver's `tap <t> drop`
-    /// (LLP 1094.001 D6), carrying at least one of these. A file's path is
-    /// from the test file's folder.
+    /// `drop [file "path"]… [item "type" "value"]… [text "…"] [url "…"] [refused]`:
+    /// a drag from outside the app dropped at the node's middle, as the
+    /// driver's `tap <t> drop` (LLP 1094.001 D6, LLP 1094.002 D6), carrying
+    /// at least one of these. A file's path is from the test file's folder.
+    /// An `item` is custom `x-exact/*` data on an item of its own, after the
+    /// files and the words. `refused` expects the host to refuse the drop.
     Drop {
         /// The dropped files' paths, in their order.
         files: Vec<String>,
+        /// Each custom item's type and value, in their order.
+        items: Vec<(String, String)>,
+        /// The drag's plain text.
+        text: Option<String>,
+        /// The drag's link.
+        url: Option<String>,
+        /// Whether the host is expected to refuse the drop.
+        refused: bool,
+    },
+    /// `dragenter …`: what `drop` carries, brought over the node's middle
+    /// and held over the window until the next drag step (LLP 1094.002 D6).
+    DragEnter {
+        /// The files' paths, in their order.
+        files: Vec<String>,
+        /// Each custom item's type and value, in their order.
+        items: Vec<(String, String)>,
         /// The drag's plain text.
         text: Option<String>,
         /// The drag's link.

@@ -962,6 +962,28 @@ test('wasm earlyDeliverDrop and receive leave claimed false and close visit when
     expect(syncEv.exactDelivered).toBe(false);
     expect(syncLeft).toBe(1);
     expect(syncLanded).toBe(0);
+    expect(syncOutcome.refused).toBeUndefined();
+
+    // A custom value too long to arrive is the page's refusal, marked on the release's record (LLP 1094.002 D6)
+    const longOutcome = { hoverVerdict: 'copy', dropped: true, claimed: false, tracked: true, pending: null };
+    ctx[outcomeKey] = longOutcome;
+    const said = [];
+    let longLeft = 0;
+    earlyDeliverDrop(null, {
+      preventDefault() {},
+      stopPropagation() {},
+      dataTransfer: { types: ['x-exact/landmark'], items: [{ kind: 'string', type: 'x-exact/landmark' }], files: [], getData: () => 'x'.repeat(65_537), dropEffect: 'copy' },
+      exactLeave: () => { longLeft++; },
+      exactRelease: () => {},
+    }, { el: null, line: '1,1', rule: { kind: 'tokens', tokens: ['x-exact/landmark'] }, reject: [], lift: null }, {
+      fire: () => { throw new Error('nothing arrives to fire'); },
+      live: () => true,
+      track: () => {},
+      glue: () => null,
+      say: (line) => said.push(line),
+    });
+    expect(said).toEqual(['drop: custom drag data exceeds 65536 UTF-8 bytes', 'drop: refused: nothing it carried arrived']);
+    expect([longOutcome.claimed, longOutcome.refused, longLeft]).toEqual([false, true, 1]);
 
     // 2. Async file WASM earlyDeliverDrop throw leaves claimed=false, clears pending, and closes visit via exactLeave.
     const asyncOutcome = { hoverVerdict: 'copy', dropped: true, claimed: false, tracked: true, pending: null };
@@ -997,6 +1019,7 @@ test('wasm earlyDeliverDrop and receive leave claimed false and close visit when
     expect(asyncEv.exactDelivered).toBe(false);
     expect(asyncLeft).toBe(1);
     expect(asyncLanded).toBe(0);
+    expect(asyncOutcome.refused).toBeUndefined();
 
     // 3. receive() async delivery throw also leaves claimed=false, clears pending, and invokes exactLeave.
     const rxOutcome = { hoverVerdict: 'copy', dropped: true, claimed: false, tracked: true, pending: null };
@@ -1285,5 +1308,107 @@ test('a throwing release-time dragenter still settles waiting state across start
       globalThis.requestAnimationFrame = prevRaf;
       globalThis.cancelAnimationFrame = prevCancelRaf;
     }
+  }
+});
+
+// LLP 1094.002 D6: a release the page refuses is marked on its record only once its leaves went out, so a driver
+// never counts a refusal whose leave failed
+test('a refused release is marked refused only after its leave went out', () => {
+  const key = Symbol.for('exact.lastDropOutcome'), prev = globalThis[key];
+  try {
+    for (const leaveThrows of [false, true]) {
+      const handlers = new Map(), log = [];
+      const doc = { addEventListener: (name, fn) => handlers.set(name, fn) };
+      installPreGlueDropGuard(doc);
+      try {
+        let accept = 'text/plain';
+        const zone = {
+          isConnected: true,
+          parentNode: null,
+          closest: () => null,
+          contains(el) { return el === this; },
+          hasAttribute: (k) => k === 'data-dropaccept',
+          getAttribute: (k) => (k === 'data-dropaccept' ? accept : null),
+          exactDrop: { allowed: () => true },
+          exactEarlyDrags: {
+            allowed: () => true,
+            kinds: new Map([
+              ['dragenter', () => log.push('enter')],
+              ['dragleave', () => { log.push('leave'); if (leaveThrows) throw new Error('leave failed'); }],
+            ]),
+          },
+        };
+        const dt = { types: ['text/plain'], items: [{ kind: 'string', type: 'text/plain' }], effectAllowed: 'copy', getData: (k) => (k === 'text/plain' ? 'sample' : '') };
+        const send = (type) => {
+          const e = { type, target: zone, dataTransfer: dt, clientX: 1, clientY: 1, preventDefault() {}, stopPropagation() {} };
+          try { handlers.get(type)(e); } catch (err) { log.push(err.message); }
+        };
+        send('dragenter');
+        accept = 'none';
+        send('drop');
+        expect(log).toEqual(leaveThrows ? ['enter', 'leave', 'leave failed'] : ['enter', 'leave']);
+        expect(globalThis[key]).toMatchObject({ hoverVerdict: 'forbidden', dropped: true, claimed: false });
+        expect(globalThis[key].refused).toBe(leaveThrows ? undefined : true);
+      } finally {
+        stopPreGlueDropGuard(doc);
+      }
+    }
+  } finally {
+    globalThis[key] = prev;
+  }
+});
+
+// LLP 1094.002 D6: a drop whose files never arrive is the page's refusal, unless a leave of that release threw on the
+// way, which marks the release faulted, and a driver counts no faulted release as a refusal
+test('a file drop that brings nothing is refused, and faulted when a leave of its release threw', async () => {
+  const key = Symbol.for('exact.lastDropOutcome'), prev = globalThis[key];
+  try {
+    for (const leaveThrows of [false, true]) {
+      const handlers = new Map(), log = [];
+      const doc = { addEventListener: (name, fn) => handlers.set(name, fn) };
+      installPreGlueDropGuard(doc);
+      try {
+        const outer = {
+          localName: 'div', isConnected: true, parentNode: null, closest: () => null,
+          contains(el) { return el === outer || el === zone; },
+          getAttribute: () => null, hasAttribute: () => false,
+          exactEarlyDrags: { allowed: () => true, capture: () => '1,1', kinds: new Map([
+            ['dragenter', () => log.push('outer enter')],
+            ['dragleave', () => { log.push('outer leave'); if (leaveThrows) throw new Error('outer leave failed'); }],
+          ]) },
+        };
+        const zone = {
+          localName: 'div', isConnected: true, parentNode: outer, closest: () => null,
+          contains(el) { return el === zone; },
+          getAttribute: (k) => (k === 'data-dropaccept' ? 'files' : null), hasAttribute: (k) => k === 'data-dropaccept',
+          exactDrop: { allowed: () => true, capture: () => '1,1' },
+          exactEarlyDrags: { allowed: () => true, capture: () => '1,1', kinds: new Map([
+            ['dragenter', () => log.push('zone enter')],
+            ['dragleave', () => log.push('zone leave')],
+          ]) },
+        };
+        const ev = () => ({
+          isTrusted: true, target: zone, clientX: 1, clientY: 1, preventDefault() {}, stopPropagation() {},
+          dataTransfer: { types: ['Files'], items: [{ kind: 'file', type: 'text/plain' }], files: [{ name: 'a.txt', type: 'text/plain' }], effectAllowed: 'copy', dropEffect: 'copy' },
+        });
+        handlers.get('dragenter')(ev());
+        const drop = ev();
+        handlers.get('drop')(drop);
+        drop.exactTaken = true;
+        const said = [];
+        let pending = null;
+        try {
+          receive(drop, async () => ({ dropped: async () => [] }), () => true, (line) => said.push(line), zone, (p) => { pending = p; });
+        } catch (err) { log.push(err.message); }
+        await pending;
+        expect(log).toEqual(['zone enter', 'outer enter', 'outer leave', ...(leaveThrows ? ['outer leave failed'] : []), 'zone leave']);
+        expect(said.at(-1)).toBe('drop: refused: nothing it carried arrived');
+        expect([globalThis[key].refused, globalThis[key].faulted]).toEqual(leaveThrows ? [true, true] : [true, undefined]);
+      } finally {
+        stopPreGlueDropGuard(doc);
+      }
+    }
+  } finally {
+    globalThis[key] = prev;
   }
 });

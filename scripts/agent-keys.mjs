@@ -506,10 +506,11 @@ export function tapWords(args, held = false) {
       return [first, { swipe: rest[0], ...options(rest.slice(1), ['at']) }];
     // Several fingers tapped together, as a window's recognizers read them (the iOS dev menu's four).
     case 'fingers': return [first, { fingers: number(rest[0], 'fingers'), ...options(rest.slice(1), ['at']) }];
-    // A drag from outside dropped on the target (LLP 1094.001 D6): files, each a path, plain text
-    // (`--text "…"`) and a link (`--url "…"`), alone or together. `dragenter` brings the same drag over the target
-    // and holds it there, until a `drop` there or a `dragleave`, which takes it away undropped. `at <x> <y>` is the
-    // point in the target's box, its middle when left out (LLP 1094.000 D18).
+    // A drag from outside dropped on the target (LLP 1094.001 D6, LLP 1094.002 D6): files, each a path (or
+    // `--file <path>`), plain text (`--text "…"`), a link (`--url "…"`) and custom items (`--item <type>=<value>`,
+    // each an item of its own after the files and words), alone or together. `dragenter` brings the same drag over
+    // the target and holds it there, until a `drop` there or a `dragleave`, which takes it away undropped.
+    // `at <x> <y>` is the point in the target's box, its middle when left out (LLP 1094.000 D18).
     case 'drop': case 'dragenter': {
       const drag = { [form]: [] };
       for (let i = 0; i < rest.length; i++) {
@@ -519,11 +520,21 @@ export function tapWords(args, held = false) {
           i += 2;
           continue;
         }
-        if (rest[i] !== '--text' && rest[i] !== '--url') { drag[form].push(resolve(rest[i])); continue; }
+        // An empty path would name the working folder; `.` does that on purpose
+        if (rest[i] === '' || (rest[i] === '--file' && rest[i + 1] === '')) refuse(`${form} takes a path, not an empty word: write . for the working folder`);
+        if (!String(rest[i]).startsWith('--')) { drag[form].push(resolve(rest[i])); continue; }
+        if (!['--text', '--url', '--file', '--item'].includes(rest[i])) refuse(`${form}: no flag ${rest[i]}: --file, --item, --text and --url`);
         if (rest[i + 1] === undefined) refuse(`${form} ${rest[i]} takes a value`);
-        drag[rest[i].slice(2)] = String(rest[++i]);
+        if (rest[i] === '--file' && String(rest[i + 1]).startsWith('--')) refuse(`${form} --file takes a path, not ${rest[i + 1]}; write a path that starts with -- as ./${rest[i + 1]}`);
+        const value = String(rest[++i]);
+        if (rest[i - 1] === '--file') drag[form].push(resolve(value));
+        else if (rest[i - 1] === '--item') {
+          const at = value.indexOf('=');
+          if (at < 1) refuse(`${form} --item takes <type>=<value>, as --item x-exact/landmark=7`);
+          (drag.items ??= []).push({ type: value.slice(0, at), data: value.slice(at + 1) });
+        } else drag[rest[i - 1].slice(2)] = value;
       }
-      if (!drag[form].length && drag.text === undefined && drag.url === undefined) refuse(`${form} takes one or more paths, --text "…" or --url "…"`);
+      if (!drag[form].length && drag.text === undefined && drag.url === undefined && !drag.items) refuse(`${form} takes one or more paths, --item <type>=<value>, --text "…" or --url "…"`);
       return [first, drag];
     }
     case 'dragleave': if (rest.length) refuse('dragleave takes no more words'); return [first, { dragleave: true }];
@@ -559,7 +570,7 @@ export function tapWords(args, held = false) {
       if (!['left', 'right'].includes(rest[0]) || !(rest.length === 3 || (rest.length === 5 && rest[3] === 'for'))) refuse('stick takes left or right, x and y in [-1, 1], and optionally for <ms>');
       return [first, { stick: rest[0], value: [number(rest[1], 'stick'), number(rest[2], 'stick')], ...(rest[3] === 'for' ? { for: number(rest[4], 'for') } : {}) }];
     // Most often a target of several words left unquoted (sb4 farm wave 4, 053: `tap Why are my…`).
-    default: refuse(`unknown word ${JSON.stringify(form)}; a target of several words is quoted inside the op (\`tap "${args.join(' ').replace(/["\\]/g, '\\$&')}"\`), and after a target come only: tap <target> [at <x> <y> [modifiers <M>] | modifiers <M> | down [at <x> <y>] [modifiers <M>] | wheel <dx> <dy> [gesture | fling | paced [plan <dx>,<dy>,<ms>;…] | hold] [at <x> <y>] [modifiers <M>] | wheel 0 0 release | mouse | dblclick [touch] | contextmenu | auxclick | clicks <1-3> (each [at <x> <y>] [modifiers <M>]) | hover | drop [<path…>] [--text "…"] [--url "…"] | dragenter [<path…>] [--text "…"] [--url "…"] | dragleave | into <key> … | pinch <scale> [at <x> <y>] | swipe <left|right|up|down> [at <x> <y>] | fingers <2-5> [at <x> <y>] | history <n> | mediasession <action> [seconds] | pictureinpicture <control> | drag …]`);
+    default: refuse(`unknown word ${JSON.stringify(form)}; a target of several words is quoted inside the op (\`tap "${args.join(' ').replace(/["\\]/g, '\\$&')}"\`), and after a target come only: tap <target> [at <x> <y> [modifiers <M>] | modifiers <M> | down [at <x> <y>] [modifiers <M>] | wheel <dx> <dy> [gesture | fling | paced [plan <dx>,<dy>,<ms>;…] | hold] [at <x> <y>] [modifiers <M>] | wheel 0 0 release | mouse | dblclick [touch] | contextmenu | auxclick | clicks <1-3> (each [at <x> <y>] [modifiers <M>]) | hover | drop [<path…>] [--file <path>] [--item <type>=<value>] [--text "…"] [--url "…"] | dragenter [<path…>] [--file <path>] [--item <type>=<value>] [--text "…"] [--url "…"] | dragleave | into <key> … | pinch <scale> [at <x> <y>] | swipe <left|right|up|down> [at <x> <y>] | fingers <2-5> [at <x> <y>] | history <n> | mediasession <action> [seconds] | pictureinpicture <control> | drag …]`);
   }
 }
 
@@ -601,7 +612,11 @@ export function tapArguments(opts) {
   // A drag in carries something, and a `file:` URL is a file, as each host reads a drop (LLP 1094.001 D1)
   for (const kind of ['drop', 'dragenter']) {
     if (opts[kind] === undefined) continue;
-    if (!opts[kind].length && !opts.text && !opts.url) throw new MalformedOperation(`${kind}: a drag carries a path, text or a link`);
+    if (!opts[kind].length && !opts.text && !opts.url && !opts.items?.length) throw new MalformedOperation(`${kind}: a drag carries a path, text, a link or a custom item`);
+    if (opts.items !== undefined && !(Array.isArray(opts.items) && opts.items.every((item) => typeof item?.type === 'string' && typeof item?.data === 'string'))) throw new MalformedOperation(`${kind}: items is a list of {type, data} strings`);
+    // An item's type is a custom one (LLP 1094.002 D1), so that it reaches no host's text or link channel
+    const plain = opts.items?.find((item) => !/^x-exact\/[a-z0-9][a-z0-9.-]*$/.test(item.type) || item.type.length > 100);
+    if (plain) throw new MalformedOperation(`${kind}: the item type ${plain.type} is no custom type: write x-exact/<name> (lowercase letters, digits, . and -, at most 100 characters), as x-exact/landmark`);
     if (/^file:/i.test(opts.url ?? '')) throw new MalformedOperation(`${kind}: the link ${opts.url} names a file: drop it by its path instead`);
   }
   if (opts.seconds != null && !Number.isFinite(opts.seconds)) throw new MalformedOperation('mediasession: expected finite seconds');

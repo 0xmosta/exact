@@ -369,7 +369,7 @@ final class FileDragMacTests: XCTestCase {
         let column = try XCTUnwrap(p.views[1]), box = try XCTUnwrap(p.views[3])
         p.onClipboard = { [unowned self] id, kind, line in heard.append("\(id):\(kind)" + (kind == 56 ? ":" + line : "")) }
         FileDrag.agentHover(at: middle(box), in: window, files: true)
-        FileDrag.agentPayload = [file.path, "", ""]
+        FileDrag.agentPayload = DragAccept.agentOffer(paths: [file.path], text: "", url: "", items: [])
         XCTAssertEqual(heard, ["1:55", "1:71"])
         _ = column.draggingEntered(drag([file], at: column.convert(NSPoint(x: 350, y: 50), to: nil)))
         XCTAssertEqual(heard.count, 4, "\(heard)")

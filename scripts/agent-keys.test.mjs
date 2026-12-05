@@ -31,10 +31,22 @@ test('a drag in carries its paths, quoted text and link whole, and refuses an em
   const words = dragInWords(`--text "Mount Fuji" --url https://example.com/fuji '/tmp/a b.txt' notes.txt`);
   expect(tapWords(['zone', 'drop', ...words])).toEqual(['zone', { drop: ['/tmp/a b.txt', resolve('notes.txt')], text: 'Mount Fuji', url: 'https://example.com/fuji' }]);
   expect(tapWords(['zone', 'dragenter', ...dragInWords(`--text 'it\\'s here'`)])).toEqual(['zone', { dragenter: [], text: "it's here" }]);
-  expect(() => tapWords(['zone', 'drop'])).toThrow('drop takes one or more paths, --text "…" or --url "…"');
+  expect(() => tapWords(['zone', 'drop'])).toThrow('drop takes one or more paths, --item <type>=<value>, --text "…" or --url "…"');
+  // LLP 1094.002 D6: custom items, each its own, a path by --file, and no unknown flag read as a path
+  expect(tapWords(['zone', 'drop', ...dragInWords('--file a.png --item x-exact/landmark=7 --item "x-exact/landmark=two words"')]))
+    .toEqual(['zone', { drop: [resolve('a.png')], items: [{ type: 'x-exact/landmark', data: '7' }, { type: 'x-exact/landmark', data: 'two words' }] }]);
+  expect(tapWords(['zone', 'dragenter', '--item', 'x-exact/a='])).toEqual(['zone', { dragenter: [], items: [{ type: 'x-exact/a', data: '' }] }]);
+  expect(() => tapWords(['zone', 'drop', '--item', 'x-exact/a'])).toThrow('--item takes <type>=<value>');
+  expect(() => tapWords(['zone', 'drop', '--items', 'x'])).toThrow('no flag --items');
+  expect(() => tapWords(['zone', 'drop', '--file', '--item', 'x-exact/landmark=7'])).toThrow('--file takes a path, not --item; write a path that starts with -- as ./--item');
+  for (const words of [['zone', 'drop', ''], ['zone', 'drop', '--file', '']]) expect(() => tapWords(words)).toThrow('drop takes a path, not an empty word: write . for the working folder');
+  expect(() => tapArguments({ drop: [], items: [{ type: 'x-exact/a' }] })).toThrow('items is a list of {type, data} strings');
+  expect(() => tapArguments({ drop: [], items: [{ type: 'x-exact/a', data: '1' }] })).not.toThrow();
+  expect(() => tapArguments({ drop: [], items: [{ type: 'text/plain', data: 'Fuji' }] })).toThrow('the item type text/plain is no custom type');
+  expect(() => tapArguments({ dragenter: [], items: [{ type: 'x-exact/Landmark', data: '1' }] })).toThrow('no custom type');
   expect(() => tapWords(['zone', 'drop', '--text'])).toThrow('drop --text takes a value');
   expect(() => tapArguments({ drop: [], url: 'file:///tmp/a' })).toThrow('names a file: drop it by its path instead');
-  expect(() => tapArguments({ drop: [], text: '' })).toThrow('drop: a drag carries a path, text or a link');
+  expect(() => tapArguments({ drop: [], text: '' })).toThrow('drop: a drag carries a path, text, a link or a custom item');
   expect(() => tapArguments({ dragenter: [], url: 'https://example.com/' })).not.toThrow();
   // LLP 1094.000 D18: a drag in's dragenter and drop take the point in the target's box; its dragleave has none
   expect(tapWords(['list', 'dragenter', ...dragInWords('--text Fuji at 10 60')])).toEqual(['list', { dragenter: [], text: 'Fuji', at: [10, 60] }]);

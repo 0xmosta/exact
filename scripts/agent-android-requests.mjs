@@ -9,7 +9,9 @@ import { basename, dirname } from 'node:path';
 export function dropPushes(request, base) {
   if (request?.op !== 'tap' || !Array.isArray(request.drop) || !request.drop.length) return { request, pushes: [] };
   const pushes = request.drop.map((path, i) => [path, `${base}/${dropPushes.next++}-${i}/${basename(path)}`]);
-  return { request: { ...request, drop: pushes.map(([, remote]) => remote) }, pushes };
+  // The drop names its files by their copies, and by the paths it was written with as `heldAs`, which the reader compares
+  // with a drag a `dragenter` holds there, so that releasing that drag starts no other (LLP 1094.000 D18)
+  return { request: { ...request, drop: pushes.map(([, remote]) => remote), heldAs: request.drop }, pushes };
 }
 dropPushes.next = 0;
 

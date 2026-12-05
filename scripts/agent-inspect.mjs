@@ -495,6 +495,9 @@ export async function partTap({ s, host, touch }, target, opts = {}) {
   if (!['web', 'macos', 'ios'].includes(host) || (host === 'ios' && touch === 'agent')) {
     return { tapped: node.id, part: name, delivery: 'unsupported', reason: host === 'ios' ? 'a part takes a real touch: open the simulator with --touch platform' : `the ${host} host has no real pointer carrier for a part` };
   }
+  // A drag from outside lands on a view, which a part's landing check does not read: refused before anything is aimed
+  const brought = ['drop', 'dragenter', 'dragleave'].find((k) => opts[k] !== undefined);
+  if (brought) throw new MalformedOperation(`${brought}: ${target} is a part, which takes a pointer; aim the drag at the view that holds it, ${of}`);
   const aim = await s.op({ op: 'tap', id: node.id, part: name, aim: true });
   if (aim.error) throw new Error(aim.error);
   // One real click at the aimed point (`clicks 1 at x y`, the mouse form that takes a point on any node); a touch on iOS.

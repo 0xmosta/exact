@@ -141,6 +141,12 @@ package enum DragAccept {
     }
 
     /// Whether `data` fits the 64 KiB UTF-8 bound of `DataTransfer(data=)`
+    /// The agent's drag from outside the window as one value to compare a held one with: each part's count, then its
+    /// paths, words and custom pairs, byte for byte as `dropReject` compares values (LLP 1094.002 D2, D6)
+    package static func agentOffer(paths: [String], text: String, url: String, items: [(type: String, data: String)]) -> [[UInt8]] {
+        ([String(paths.count)] + paths + [text, url, String(items.count)] + items.flatMap { [$0.type, $0.data] }).map { Array($0.utf8) }
+    }
+
     package static func isValidCustomData(_ data: String) -> Bool {
         data.utf8.count <= maxCustomDataBytes
     }

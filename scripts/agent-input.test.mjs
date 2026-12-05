@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { open } from './agent.mjs';
+import { main, open } from './agent.mjs';
+import { sessionInput } from './agent-input.mjs';
 import { tapWords } from './agent-keys.mjs';
 import { launchFacts } from './agent-launch.mjs';
 
@@ -154,4 +155,45 @@ test('a press at a named point is never pressed again: the point is the author\'
   s.landed = async r => r;
   await assert.rejects(() => s.tap(248, { at: [10, 10] }), /covered or not hit at its projected center/);
   assert.equal(calls.filter(([k]) => k === 'press').length, 1);
+});
+
+test('a drag from outside the app aimed at a world entity is refused before any input', async () => {
+  const calls = [];
+  const carrier = {
+    async input(...args) { calls.push(['input', ...args]); return { delivery: 'platform' }; },
+    async reveal() { calls.push(['reveal']); return { scrolled: false }; },
+  };
+  const s = { host: 'web', now: 0, async target() { return { id: 9, entity: 'box' }; }, async op(req) { calls.push(['op', req.op]); return {}; },
+    async tagged(r) { return r; }, async landed(r) { return r; } };
+  Object.assign(s, sessionInput(s, { carrier, host: 'web', timing: 'agent', touch: 'agent', app: {} }));
+  for (const opts of [{ drop: [], items: [{ type: 'x-exact/landmark', data: '7' }] }, { dragenter: [], text: 'a' }, { dragleave: true }])
+    await assert.rejects(() => s.tap('scene:box', opts), /world entity, which takes no drag; aim it at the view that holds the world, scene/);
+  assert.deepEqual(calls, []);
+});
+
+test('a drag aimed at a held request is refused before the request is answered', async () => {
+  const calls = [];
+  const s = { close() {}, async tap(...args) { calls.push(args); return {}; } };
+  await assert.rejects(() => main(['web', 'tap @7 drop --item x-exact/landmark=7'], { open: async () => s }), (e) => e.malformed === true && /takes one choice/.test(e.message));
+  assert.deepEqual(calls, []);
+  // A choice of several words is quoted, and arrives whole; one word and no word arrive as before
+  for (const op of ['tap @7 "Save a copy"', 'tap @7 cancel', 'tap @7']) await main(['web', op], { open: async () => s });
+  assert.deepEqual(calls, [['@7', { choice: 'Save a copy' }], ['@7', { choice: 'cancel' }], ['@7', { choice: undefined }]]);
+  const asked = [];
+  const session = { host: 'web', now: 0, async op(req) { asked.push(req); return {}; }, async tagged(r) { return r; }, async landed(r) { return r; } };
+  Object.assign(session, sessionInput(session, { carrier: { async input(...args) { asked.push(args); return {}; } }, host: 'web', timing: 'agent', touch: 'agent', app: {} }));
+  for (const opts of [{ drop: [], items: [{ type: 'x-exact/landmark', data: '7' }] }, { dragenter: [], text: 'a' }, { dragleave: true }])
+    await assert.rejects(() => session.tap('@7', opts), (e) => e.malformed === true && /held request, which takes a choice; aim a drag at a view/.test(e.message));
+  assert.deepEqual(asked, []);
+});
+
+test('a drag from outside the app aimed at a part is refused before the part is aimed', async () => {
+  const calls = [];
+  const carrier = { async input(...args) { calls.push(['input', ...args]); return {}; }, async reveal() { calls.push(['reveal']); return { scrolled: false }; } };
+  const s = { host: 'macos', now: 0, async target(name) { if (name === 'badge') return { id: 1 }; throw new Error(`no view ${name}`); },
+    async op(req) { calls.push(['op', req]); return {}; }, async tagged(r) { return r; }, async landed(r) { return r; } };
+  Object.assign(s, sessionInput(s, { carrier, host: 'macos', timing: 'agent', touch: 'agent', app: {} }));
+  for (const opts of [{ drop: [], items: [{ type: 'x-exact/landmark', data: '7' }] }, { dragenter: [], text: 'a' }, { dragleave: true }])
+    await assert.rejects(() => s.tap('badge/seal', opts), (e) => e.malformed === true && /badge\/seal is a part, which takes a pointer; aim the drag at the view that holds it, badge/.test(e.message));
+  assert.deepEqual(calls, []);
 });

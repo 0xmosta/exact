@@ -258,6 +258,52 @@ fn the_agents_new_payload_ends_its_held_drag_first() {
     assert_eq!(log(&p), "enter;leave;enter;");
 }
 
+/// A relayed drop names its files by their copies and by the paths it was written with (`heldAs`), which compare with
+/// the drag a `dragenter` holds there, so its release starts no other drag (LLP 1094.000 D18)
+#[test]
+fn a_relayed_drop_releases_the_drag_held_by_the_paths_it_was_written_with() {
+    let mut p = booted(
+        r#"component App
+  state log = ""
+  action entered(e: DragEvent)
+    log = `${log}enter;`
+  action left(e: DragEvent)
+    log = `${log}leave;`
+  action dropped(e: DragEvent)
+    log = `${log}drop;`
+  view
+    column testId="zone" width=300 height=200 dragenter=entered dragleave=left drop=dropped
+"#,
+    );
+    let zone = {
+        let kernel = p.host.kernel();
+        kernel
+            .node_by_key(kernel.find_by_test_id("zone")[0])
+            .unwrap()
+            .id
+    };
+    p.frame();
+    let staged = std::env::temp_dir().join(format!("exact-relayed-{}.txt", std::process::id()));
+    std::fs::write(&staged, "notes").unwrap();
+    p.agent_drag(
+        Some(zone),
+        &serde_json::json!({"dragenter": ["/mac/notes.txt"]}),
+    )
+    .unwrap();
+    let dropped = p.agent_drag(
+        Some(zone),
+        &serde_json::json!({"drop": [staged], "heldAs": ["/mac/notes.txt"]}),
+    );
+    std::fs::remove_file(&staged).ok();
+    dropped.unwrap();
+    p.frame();
+    assert_eq!(
+        log(&p),
+        "enter;drop;",
+        "the copy's release drops the drag held by the written path"
+    );
+}
+
 #[test]
 fn a_release_sends_no_waiting_dragover() {
     let mut p = hover_list();
@@ -722,4 +768,114 @@ fn a_landing_while_the_drags_exit_is_reported_waits_for_its_next_report() {
     assert_eq!(log(&p), "enter;drop;", "no enter while the exit is pending");
     p.drag_over((150., 80.), held);
     assert_eq!(log(&p), "enter;drop;enter;", "the next report sends it");
+}
+
+/// A drop whose target stops taking drops in its own `dragenter` is the target's refusal, which the agent marks, whatever
+/// the leave it is owed does after: its one leave is sent and no drop is delivered (LLP 1094.002 D6)
+#[test]
+fn a_drop_whose_target_stops_taking_drops_in_its_dragenter_is_a_marked_refusal() {
+    for after_leave in ["", "\n    off = false"] {
+        let mut p = booted(&format!(
+            r#"component App
+  state log = ""
+  state off = false
+  action entered(e: DragEvent)
+    log = `${{log}}enter;`
+    off = true
+  action left(e: DragEvent)
+    log = `${{log}}leave;`{after_leave}
+  action dropped(e: DragEvent)
+    log = `${{log}}drop;`
+  view
+    column testId="zone" width=300 height=200 disabled=off dragenter=entered dragleave=left drop=dropped
+"#
+        ));
+        let zone = test_id(&p, "zone");
+        p.frame();
+        let reply = p
+            .agent_drag(Some(zone), &serde_json::json!({"drop": [], "text": "Fuji"}))
+            .unwrap();
+        p.frame();
+        let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(reply["refused"], true, "{after_leave:?}: {reply}");
+        assert_eq!(log(&p), "enter;leave;");
+    }
+}
+
+/// A file that never arrives leaves a target that takes drops with nothing, which is no refusal though its leave then
+/// stops it taking drops (LLP 1094.002 D6)
+#[test]
+fn a_drop_whose_file_never_arrives_is_no_refusal_whatever_its_leave_does() {
+    let mut p = booted(
+        r#"component App
+  state log = ""
+  state off = false
+  action entered(e: DragEvent)
+    log = `${log}enter;`
+  action left(e: DragEvent)
+    log = `${log}leave;`
+    off = true
+  action dropped(e: DragEvent)
+    log = `${log}drop;`
+  view
+    column testId="zone" width=300 height=200 disabled=off dragenter=entered dragleave=left drop=dropped
+"#,
+    );
+    let zone = test_id(&p, "zone");
+    p.frame();
+    let missing =
+        std::env::temp_dir().join(format!("exact-never-there-{}.txt", std::process::id()));
+    let reply = p.agent_drag(Some(zone), &serde_json::json!({"drop": [missing]}));
+    p.frame();
+    assert!(reply.is_err(), "{reply:?}");
+    assert_eq!(log(&p), "enter;leave;");
+}
+
+/// A drop of another offer than the held one aims again once the held drag's leave ran: a cover that leave mounts over
+/// the target takes nothing, and the drop is refused as covered, which is no refusal (LLP 1094.002 D6)
+#[test]
+fn a_drop_aims_again_after_the_held_drags_leave_covers_its_target() {
+    let mut p = booted(
+        r#"component App
+  state log = ""
+  state covered = false
+  action entered(e: DragEvent)
+    log = `${log}enter;`
+  action left(e: DragEvent)
+    log = `${log}leave;`
+    covered = true
+  action dropped(e: DragEvent)
+    log = `${log}drop;`
+  action coverDropped(e: DragEvent)
+    log = `${log}cover;`
+  view
+    column width=300 height=200
+      column testId="zone" width=300 height=200 dragenter=entered dragleave=left drop=dropped
+      if covered
+        column position="absolute" inset=0 drop=coverDropped
+"#,
+    );
+    let zone = test_id(&p, "zone");
+    p.frame();
+    p.agent_drag(
+        Some(zone),
+        &serde_json::json!({"dragenter": [], "text": "old"}),
+    )
+    .unwrap();
+    p.frame();
+    let reply = p.agent_drag(Some(zone), &serde_json::json!({"drop": [], "text": "new"}));
+    p.frame();
+    assert!(
+        reply.as_ref().is_err_and(|e| e.contains("covered")),
+        "{reply:?}"
+    );
+    assert_eq!(log(&p), "enter;leave;");
+}
+
+fn test_id(p: &Presenter<()>, id: &str) -> ViewId {
+    let kernel = p.host.kernel();
+    kernel
+        .node_by_key(kernel.find_by_test_id(id)[0])
+        .unwrap()
+        .id
 }

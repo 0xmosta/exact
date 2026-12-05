@@ -1022,8 +1022,10 @@ step          = "tap" "midi" STRING ( HEX { HEX } | "clock" NUMBER NUMBER ) NL
                   | "history" [ "-" ] NUMBER
                   | "into" STRING
                   | "modifiers" STRING | "mediasession" STRING [ NUMBER ]
-                  | "drop" ( "file" | "text" | "url" ) STRING
-                      { ( "file" | "text" | "url" ) STRING } ) NL
+                  | "drop" ( ( "file" | "text" | "url" ) STRING | "item" STRING STRING )
+                      { ( "file" | "text" | "url" ) STRING | "item" STRING STRING } [ "refused" ]
+                  | "dragenter" ( ( "file" | "text" | "url" ) STRING | "item" STRING STRING )
+                      { ( "file" | "text" | "url" ) STRING | "item" STRING STRING } ) NL
               | "tap" STRING "drag" ( "to" STRING [ "at" NUMBER NUMBER ]
                   | [ "-" ] NUMBER [ "-" ] NUMBER )
                   { ( "press" | "over" | "hold" ) NUMBER | "modifiers" STRING
@@ -1651,8 +1653,17 @@ report unsupported. Scope these tests with `on web`.
 the driver's drop (the agent's `tap <t> drop`) at the node's middle: a drag
 from another app carrying the files, each `file` once and its path from the
 test file's folder, the plain text and the link, at least one of them
-([Pointer](#pointer), `drop`). It runs where drops do
-([the reference's table](reference.md#files-dropped-or-pasted)).
+([Pointer](#pointer), `drop`). `text` and `url` come once each; `item
+"x-exact/landmark" "7"` is a custom value. On iOS and macOS each is an item of
+its own, after the files and the words; on the web the drag is one item whose
+custom types the target's first listed one wins, at `index` 0, so each `item`
+there needs its own type (LLP 1094.002 D1). `dragenter` brings the same drag over
+the node and holds it there until the next drag step; a final `refused`
+(after `drop` only) expects the host to refuse the drop, which leaves the
+nodes it entered hearing their `dragleave`
+([dragging between parts of the app](recipes/drag-between.md)). It runs where
+drops do ([the reference's table](reference.md#files-dropped-or-pasted));
+custom items run on iOS, macOS and the web.
 `tap "id"`, `tap "id" contextmenu`, and `tap "id" dblclick` accept a final
 `at <x> <y>`. Offsets are in CSS pixels from the target's
 top-left corner. Use Contract numbers, such as `0.05`. A leading minus is
@@ -3165,9 +3176,30 @@ no keys, so a drop's modifiers are those the window holds. In a Flatpak sandbox 
 drag's files from the document portal's file transfer key, else only those the sandbox shares
 with the host. A drop
 waits for a source still copying its files until the source ends or another drop is taken. tvOS and the terminal take no drop. The driver's
-`tap <target> drop [<path…>] [--text "…"] [--url "…"]` drops files,
-folders (not on iOS or Android), text and a link, at least one of them, as a test's
+`tap <target> drop [<path…>] [--item <type>=<value>] [--text "…"] [--url "…"]` drops files,
+folders (not on iOS or Android), custom items, text and a link, at least one of them, as a test's
 `tap "zone" drop …` step does.
+
+What a `drop` node takes is its own to say (LLP 1094.002; [dragging between
+parts of the app](recipes/drag-between.md)). `dropAccept` lists it,
+comma-separated: `files`, `text/plain`, `text/uri-list`, file types such as
+`image/*` and `application/pdf`, and custom types `x-exact/<name>`; left out,
+the node takes files, plain text and links, as above, and `"none"` refuses every
+drag. `dropReject` names custom values the node refuses though `dropAccept`
+takes their type, compared byte for byte. A source carries a custom value with
+`DataTransfer(type="x-exact/<name>", data=…)`, `data` up to 64 KiB, beside what
+other apps read. As a drag moves, the platform shows copy over a node that
+takes it, forbidden over one that refuses it, and nothing elsewhere; only UIKit
+shows forbidden apart from nothing, and AppKit, the web, Android, Linux and
+Windows show the two alike. The node the drag came from takes it as any node
+does, but its refusal shows as nothing. A node that declares `dropAccept` hears
+the drag's events only while it takes the drag. On iOS, macOS and the web, `DragEvent` also
+carries `types`, the drag's offered types sorted, on every drag event but
+`dragstart` and `dragend`, and, at `drop`, `items`: one `DragDataItem` (`index`, `type`, `data`) per item
+of the first 256 that carried an accepted custom value, together at most 1 MiB.
+`springload` on a `link`, a `button` or a `tab` opens it when a drag rests on
+it, through UIKit's and AppKit's own spring loading; with `drop` beside it, only
+for a drag the node takes. Android, Linux and Windows read none of these: a `drop` node there takes what the paragraph above says.
 
 `dragenter` and `dragleave` are DOM's, as a node hears them when it ignores
 moves between its own descendants (the `currentTarget.contains(relatedTarget)`
@@ -3183,13 +3215,20 @@ on the page, including ancestors, hear `dragleave` at the claim. If delivery
 fails, the taker hears `dragleave`. Retirement ends a taker's waiting visit
 before its files can be delivered. After an unclaimed
 release, a newer drag's `dragenter` waits for the earlier `dragleave`
-unless the newer drag drops first. On macOS, iOS, iPadOS, Android, Linux and Windows, a drop
+unless the newer drag drops first. On macOS, iOS and iPadOS too, the other
+entered nodes still on screen, ancestors among them, hear `dragleave` once the
+taker takes the drop: after its delivery when the drop is read at once, and at
+the claim when its files arrive later. On Android, Linux and Windows, a drop
 delivered to a descendant sends no end event to its ancestors. A drop no
 node takes, including one a field keeps, leaves the entered nodes. The `DragEvent` for
-`dragenter` and `dragleave` has the point and the modifiers and
-no data (`files` `[]`, `text` and `url` `""`, `dropEffect` `"none"`), which
-the DOM keeps from a page until the drop. They are heard whether or not a `drop` will take the drag, so
-an overlay can say where it would land:
+`dragenter` and `dragleave` has the point, the modifiers and, on iOS, macOS
+and the web, the drag's `types` (`"files"`, `"text/plain"`, `"text/uri-list"`,
+a file's media type where the host knows it, and `x-exact/<name>`; `[]` on
+Android, Linux and Windows) and no data (`files` `[]`,
+`text` and `url` `""`, `items` `[]`, `dropEffect` `"none"`), which the DOM
+keeps from a page until the drop. A node without `dropAccept` hears them
+whether or not a `drop` will take the drag, so an overlay can say where it
+would land:
 
 ```text
 state over = false

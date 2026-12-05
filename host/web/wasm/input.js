@@ -294,7 +294,7 @@ function earlyDeliverDrop(el, e, info, { fire, live, track: trackFn, glue, say }
       if (dt) dt.dropEffect = "none";
       if (lift) lift.refusedOnDrop = true;
       if (outcome) outcome.claimed = false;
-      e.exactLeave?.();
+      e.exactLeave?.(); if (outcome) outcome.refused = true; // as `drag-in.js` marks the release's record (LLP 1094.002 D6)
       say?.(any ? "drop: refused: the node it dropped on is gone" : "drop: refused: nothing it carried arrived");
     }
     lift = null;
@@ -338,7 +338,7 @@ function earlyDeliverDrop(el, e, info, { fire, live, track: trackFn, glue, say }
       e.exactLands?.();
     } else {
       if (outcome) outcome.claimed = false;
-      e.exactLeave?.();
+      e.exactLeave?.(); if (outcome) outcome.refused = true;
       say?.("drop: refused: nothing it carried arrived");
     }
   }).finally(() => { if (outcome) outcome.pending = null; });
@@ -654,6 +654,7 @@ function guardEarlyRefusal(doc) {
   const handle = (ev) => {
     const isDrop = ev.type === "drop";
     if (isDrop && ev.exactProbe) return;
+    if (isDrop) globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: null, dropped: true, claimed: false, tracked: true, pending: null }; // before any early return, so no hover's verdict stands for a drop (`drag-in.js`)
     const dt = ev.dataTransfer;
     const types = [...(dt?.types ?? [])];
     const items = dt?.items ? [...dt.items] : [];
@@ -735,12 +736,12 @@ function guardEarlyRefusal(doc) {
     state.seen = performance.now();
     if (!hasExactItems) {
       if (res.verdict === "forbidden") {
-        globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: "forbidden", dropped: true, claimed: false, tracked: true, pending: null };
+        const dropRecord = globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: "forbidden", dropped: true, claimed: false, tracked: true, pending: null };
         ev.preventDefault?.();
         if (dt) dt.dropEffect = "none";
         if (lift) { lift.refusedOnDrop = true; earlyEndLift(lift); lift = null; }
         ev.stopPropagation?.();
-        earlyClearOver(state, point, true);
+        earlyClearOver(state, point, true); dropRecord.refused = true;
       } else if (lift) {
         earlyEndLift(lift); lift = null;
       }
@@ -758,7 +759,7 @@ function guardEarlyRefusal(doc) {
     }
     const rawRecords = earlyCrossings(state, t, res, offerTypes, point);
     const nativeFieldKeeps = !taker && res.verdict === "cancel" && Boolean(earlyEditableFieldAt(t)) && hasText;
-    globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: res.verdict, dropped: true, claimed: nativeFieldKeeps, tracked: true, pending: null };
+    const dropRecord = globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: res.verdict, dropped: true, claimed: nativeFieldKeeps, tracked: true, pending: null };
     const records = [], deferredLeaves = [];
     for (const rec of rawRecords) {
       const el = rec[1]?.el;
@@ -817,7 +818,7 @@ function guardEarlyRefusal(doc) {
       if (!all.length || all.some((v) => v.el)) {
         const failed = finish(all, leave);
         state.resume?.(point);
-        if (failed) throw failed.firstErr;
+        if (failed) { dropRecord.faulted = true; throw failed.firstErr; }
       }
     };
     ev.exactRelease = () => {
@@ -828,7 +829,7 @@ function guardEarlyRefusal(doc) {
       const leaving = others.map((visit) => visit.el);
       const failed = finish(others, true);
       if (leaving.some((el) => state.held.has(el) && !state.waiting.has(el))) state.resume?.(point);
-      if (failed) throw failed.firstErr;
+      if (failed) { dropRecord.faulted = true; throw failed.firstErr; }
     };
     ev.exactLeave = () => settle(true);
     ev.exactWaits = () => {
@@ -843,10 +844,11 @@ function guardEarlyRefusal(doc) {
       if (taker) ev.exactEarlyDrop = info;
     }
     let hearThrew = false, hearErr;
-    try { earlyHear(state, records); } catch (err) { hearThrew = true; hearErr = err; }
+    try { earlyHear(state, records); } catch (err) { hearThrew = true; hearErr = err; dropRecord.faulted = true; }
     if (refused) {
       if (lift) { earlyEndLift(lift); lift = null; }
       try { settle(true); } catch (err) { if (!hearThrew) { hearThrew = true; hearErr = err; } }
+      if (!hearThrew && res.verdict === "forbidden") dropRecord.refused = true; // only once its leaves went out
     } else {
       setTimeout(() => { info.retireLift(); if (!ev.exactTaken) ev.exactLeave(); else if (!waits) settle(false); });
     }

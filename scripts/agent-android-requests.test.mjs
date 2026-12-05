@@ -42,7 +42,7 @@ test("a drop's files go to the device, each in a folder of its own, and the requ
   const { request, pushes } = dropPushes({ op: 'tap', id: 7, drop: ['/a/notes.pdf', '/b/notes.pdf'], text: 'Fuji' }, base);
   expect(pushes.map(([local]) => local)).toEqual(['/a/notes.pdf', '/b/notes.pdf']);
   expect(new Set(pushes.map(([, remote]) => remote.split('/').slice(0, -1).join('/'))).size).toBe(2);
-  expect(request).toEqual({ op: 'tap', id: 7, drop: pushes.map(([, remote]) => remote), text: 'Fuji' });
+  expect(request).toEqual({ op: 'tap', id: 7, drop: pushes.map(([, remote]) => remote), heldAs: ['/a/notes.pdf', '/b/notes.pdf'], text: 'Fuji' });
   expect(pushes.every(([, remote]) => remote.startsWith(`${base}/`) && remote.endsWith('/notes.pdf'))).toBe(true);
   for (const unchanged of [{ op: 'tap', id: 7, drop: [], text: 'Fuji' }, { op: 'tap', id: 7, dragenter: ['/a/notes.pdf'] }, { op: 'tap', id: 7, dragleave: true }, { op: 'tree' }])
     expect(dropPushes(unchanged, base)).toEqual({ request: unchanged, pushes: [] });

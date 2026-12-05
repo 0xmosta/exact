@@ -1319,9 +1319,15 @@ final class DropAcceptIOSTests: XCTestCase {
         let mixed = drag.agentDrag(["drop": [f.path], "items": [["type": "x-exact/Bad", "data": "1"], oversized, ["type": "x-exact/landmark", "data": "seven"]]], over: box)
         XCTAssertNil(mixed["error"], "\(mixed)")
         XCTAssertTrue(payloads.last?.contains(#"[3,"x-exact/landmark","seven"]"#) == true, "\(payloads)")
-        let cut = drag.agentDrag(["drop": Array(repeating: f.path, count: 254), "text": "ok", "items": [oversized, ["type": "x-exact/landmark", "data": "past"]]], over: box)
+        // After a file and the words, two values of one type keep their places, the empty one too
+        let twoOfOne = drag.agentDrag(["drop": [f.path], "text": "ok", "items": [["type": "x-exact/landmark", "data": ""], ["type": "x-exact/landmark", "data": "7"]]], over: box)
+        XCTAssertNil(twoOfOne["error"], "\(twoOfOne)")
+        XCTAssertTrue(payloads.last?.contains(#"[[2,"x-exact/landmark",""],[3,"x-exact/landmark","7"]]"#) == true, "\(payloads)")
+        let sent = payloads.count
+        let cut = drag.agentDrag(["drop": Array(repeating: f.path, count: 254), "text": "cut", "items": [oversized, ["type": "x-exact/landmark", "data": "past"]]], over: box)
         XCTAssertNil(cut["error"], "\(cut)")
-        XCTAssertTrue(payloads.last?.contains(#""ok""#) == true && payloads.last?.contains(#""past""#) == false, "the valid item at index 256 is past the custom window: \(payloads)")
+        XCTAssertEqual(payloads.count, sent + 1, "the boundary drop is one drop")
+        XCTAssertTrue(payloads.last?.contains(#""cut""#) == true && payloads.last?.hasSuffix(",[]]") == true, "the valid item at index 256 is past the custom window: \(payloads)")
         for items in [[["type": "x-exact/landmark"]], ["x-exact/landmark=7"]] as [Any] {
             let malformed = drag.agentDrag(["drop": [f.path], "text": "ok", "items": items], over: box)
             XCTAssertEqual(malformed["malformed"] as? Bool, true, "\(malformed)")

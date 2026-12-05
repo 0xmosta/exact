@@ -163,6 +163,45 @@ fn during_json(during: &[DuringOp], s: &mut String) {
     s.push(']');
 }
 
+/// What a `drop` or `dragenter` step carries: `files` always, `items` as `{"type","data"}` objects when there are
+/// any, and `text` and `url` when written (LLP 1094.002 D6)
+fn drag_offer_json(
+    files: &[String],
+    items: &[(String, String)],
+    text: &Option<String>,
+    url: &Option<String>,
+    s: &mut String,
+) {
+    s.push_str("\"files\":[");
+    for (i, file) in files.iter().enumerate() {
+        if i > 0 {
+            s.push(',');
+        }
+        q(file, s);
+    }
+    s.push(']');
+    if !items.is_empty() {
+        s.push_str(",\"items\":[");
+        for (i, (ty, data)) in items.iter().enumerate() {
+            if i > 0 {
+                s.push(',');
+            }
+            s.push_str("{\"type\":");
+            q(ty, s);
+            s.push_str(",\"data\":");
+            q(data, s);
+            s.push('}');
+        }
+        s.push(']');
+    }
+    for (key, value) in [("text", text), ("url", url)] {
+        if let Some(value) = value {
+            s.push_str(&format!(",\"{key}\":"));
+            q(value, s);
+        }
+    }
+}
+
 /// One step as JSON: `{"op":…,…,"line":n}`.
 fn step_json(step: &Step, s: &mut String) {
     let line = step.span().line;
@@ -207,21 +246,27 @@ fn step_json(step: &Step, s: &mut String) {
                 TapForm::Wheel { dx, dy } => {
                     s.push_str(&format!("\"wheel\",\"wheel\":[{dx},{dy}]"))
                 }
-                TapForm::Drop { files, text, url } => {
-                    s.push_str("\"drop\",\"files\":[");
-                    for (i, file) in files.iter().enumerate() {
-                        if i > 0 {
-                            s.push(',');
-                        }
-                        q(file, s);
+                TapForm::Drop {
+                    files,
+                    items,
+                    text,
+                    url,
+                    refused,
+                } => {
+                    s.push_str("\"drop\",");
+                    drag_offer_json(files, items, text, url, s);
+                    if *refused {
+                        s.push_str(",\"refused\":true");
                     }
-                    s.push(']');
-                    for (key, value) in [("text", text), ("url", url)] {
-                        if let Some(value) = value {
-                            s.push_str(&format!(",\"{key}\":"));
-                            q(value, s);
-                        }
-                    }
+                }
+                TapForm::DragEnter {
+                    files,
+                    items,
+                    text,
+                    url,
+                } => {
+                    s.push_str("\"dragenter\",");
+                    drag_offer_json(files, items, text, url, s);
                 }
                 // @ref LLP 1098 D10 — the platform's action, never a press.
                 TapForm::MediaSession { action, seconds } => {

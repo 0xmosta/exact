@@ -100,6 +100,9 @@ export function sessionInput(s, { carrier, host, timing, touch, app }) {
         return s.tap(target, { drag: { ...swipeDrag(opts), flick: true } });
       }
       if (holdOf(target)) {
+        // A drag lands on a view: a held request with no choice would click its listed entry instead
+        const brought = ['drop', 'dragenter', 'dragleave'].find((k) => opts[k] !== undefined);
+        if (brought) throw new MalformedOperation(`${brought}: ${target} is a held request, which takes a choice; aim a drag at a view`);
         if (s.held) throw new Error(`a drag's finger is down (${s.held}): only reads and the clock until it lifts`);
         return s.answer('tap', target, opts.choice);
       }
@@ -181,6 +184,9 @@ export function sessionInput(s, { carrier, host, timing, touch, app }) {
       }
       if (node.entity !== undefined) {
         if (opts.drag) throw new Error(`drag: ${target} is a world entity; a drag starts on a view`);
+        // A drag from outside the app lands on a view, never on what a world draws inside one
+        const brought = ['drop', 'dragenter', 'dragleave'].find((k) => opts[k] !== undefined);
+        if (brought) throw new Error(`${brought}: ${target} is a world entity, which takes no drag; aim it at the view that holds the world, ${String(target).split(':')[0]}`);
         const { entity } = await s.op({ op: 'layout', ...node });
         if (entity?.visible?.inFrustum === false || entity?.visible?.behindCamera === true)
           throw new Error(

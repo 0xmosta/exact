@@ -4,17 +4,12 @@
 import AppKit
 
 extension Agent {
-    /// `tap <target> drop [<path…>] [--item <mime>=<val>] [--text "…"] [--url "…"]`,
-    /// `dragenter` alike and `dragleave`: the drag another app would bring to the window
-    /// point `p` over `v`, through the same routing, minting and events: the node that
-    /// takes the drop hears no `dragleave`, and every other node it entered, a sibling the
-    /// release crossed among them, hears its `dragleave` after the drop. Nil for any other tap.
+    /// `tap <target> drop [<path…>] [--item <mime>=<val>] [--text "…"] [--url "…"]` and
+    /// `dragenter` alike: the drag another app would bring to the window point `p` over `v`,
+    /// through the same routing, minting and events: the node that takes the drop hears no
+    /// `dragleave`, and every other node it entered, a sibling the release crossed among them,
+    /// hears its `dragleave` after the drop. `tap` ends a held one on `dragleave`. Nil for any other tap.
     func fileDragTap(_ req: [String: Any], _ v: NodeView, at p: NSPoint, in win: NSWindow, reply at: [Double]) -> [String: Any]? {
-        if req["dragleave"] != nil {
-            FileDrag.ended()
-            session.presenter.settlePump()
-            return ["tapped": Int(v.id), "dragleave": true, "delivery": "presenter"]
-        }
         let text = req["text"] as? String ?? "", url = req["url"] as? String ?? ""
         // Keep each entry in its place, valid or not, as a native item whose value fails validation keeps its index (LLP 1094.002 D1)
         guard let rawItems = (req["items"] ?? [[String: Any]]()) as? [[String: Any]] else {
@@ -26,8 +21,35 @@ extension Agent {
         }
         guard customEntries.count == rawItems.count else { return ["malformed": true, "error": "each --item needs a type and a value"] }
         guard let dragged = req["dragenter"] as? [String] ?? req["drop"] as? [String] else { return nil }
-        let payload = dragged + [text, url] + customEntries.flatMap { [$0.type, $0.data] }
-        if let held = FileDrag.agentPayload, held != payload { FileDrag.ended() }
+        // A released path that names nothing is the test's mistake, which no target refused (LLP 1094.002 D6)
+        if let missing = (req["drop"] as? [String])?.first(where: { !FileManager.default.fileExists(atPath: $0) }) {
+            return ["error": "drop: \(missing) names no file or folder"]
+        }
+        // A drag lands on what the window hits at the point: nothing outside it, and a view over the target, which the
+        // test did not aim at, takes it, as iOS refuses (LLP 1094.002 D6)
+        let aim = { () -> (NSView?, [String: Any]?) in
+            guard let hit = FileDrag.hit(at: p, in: win) else {
+                return (nil, ["error": "view \(v.id): its point is outside the window, where no drag reaches; scroll it into view first"])
+            }
+            if hit !== v, !hit.isDescendant(of: v) { return (nil, ["error": "view \(v.id) is covered at that point: a drag there reaches what is over it"]) }
+            return (hit, nil)
+        }
+        var (aimed, missed) = aim()
+        if let missed { return missed }
+        let payload = DragAccept.agentOffer(paths: dragged, text: text, url: url, items: customEntries)
+        if let held = FileDrag.agentPayload, held != payload {
+            let renewals = v.renewals
+            FileDrag.ended()
+            // The held drag's leaves can change what the point hits, or rebind the view to another node, so the new
+            // offer aims again at the same mount
+            session.presenter.settlePump()
+            guard session.presenter.views[v.id] === v, v.renewals == renewals else {
+                return ["error": "view \(v.id) was replaced as the held drag left it"]
+            }
+            (aimed, missed) = aim()
+            if let missed { return missed }
+        }
+        guard let hit = aimed else { return ["error": "view \(v.id) is not on screen"] }
 
         var offerItems: [DragAccept.OfferItem] = []
         for path in dragged {
@@ -63,7 +85,6 @@ extension Agent {
         guard !paths.isEmpty || !text.isEmpty || !url.isEmpty || !customEntries.isEmpty else {
             return ["malformed": true, "error": "drop: expected the dropped paths, --item, --text or --url"]
         }
-        let hit = FileDrag.hit(at: p, in: win) ?? v
         let node = NodeView.dropTarget(hit)
         let field = FileDrag.fieldView(for: hit)
         let parsed = node.map { DragAccept.rule(of: $0.props) } ?? (.omitted, [], [])
@@ -86,7 +107,8 @@ extension Agent {
             if fieldKeeps {
                 return ["error": "drop: the field under the point inserts text and links itself (LLP 1094.001 D2), which the agent's drop does not: drop on the node's own box, or declare `drop` on the field"]
             }
-            if NodeView.dropTarget(hit) == nil {
+            // The target found before the release's leaves ran, which can disable it
+            if node == nil {
                 return ["error": "view \(v.id) takes no drop: nothing under it declares `drop`"]
             }
             return ["error": "drop: refused: target refused the drag", "refused": true]

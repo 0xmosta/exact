@@ -592,6 +592,8 @@ export async function openPlaywrightWeb({ browser: name, plan, world, size, url:
           });
         }
         else if (kind === 'pinch') throw new Error(`${name} pinch unsupported: Playwright cannot produce trusted phased touches; synthetic dispatchEvent input is not equal input`);
+        // Refuse a drag from outside the page, which Playwright cannot bring in as the browser's own, so a test of one fails here
+        else if (['drop', 'dragenter', 'dragleave'].includes(kind)) throw new Error(`${name} ${kind} unsupported: Playwright brings in no drag from outside the page; drive drops in chrome`);
         if (['contextmenu', 'dblclick', 'clicks', 'press'].includes(kind)) mouseAt = [x, y];
         await frame();
         return { at: [x, y], ...(hovered ? { hovered } : {}), ...(avoided ? { avoided } : {}) };

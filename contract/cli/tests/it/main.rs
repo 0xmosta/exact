@@ -82,6 +82,7 @@ mod disabled_look;
 mod docs;
 mod document;
 mod drag_html;
+mod drag_in_steps;
 mod drag_names;
 mod drag_out;
 mod duo_lab;

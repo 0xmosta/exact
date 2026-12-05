@@ -1391,11 +1391,9 @@ final class DropAcceptMacTests: XCTestCase {
         let f = try fixtureFile("note.txt", "hi")
         let (session, _) = try boot("""
         component App
-          state count = -1
-          state firstIdx = -1
+          state got = "?"
           action onDrop(e: DragEvent)
-            count = e.items.length
-            firstIdx = match e.items.at(0) { case some(it) => it.index, case none => -1 }
+            got = e.items.map((it) => `${it.index}:${it.type}=${it.data}`).join(",")
           view
             box testId="t" width=200 height=120 drop=onDrop dropAccept="files,x-exact/landmark"
               text "T"
@@ -1405,11 +1403,17 @@ final class DropAcceptMacTests: XCTestCase {
         let oversized = ["type": "x-exact/landmark", "data": String(repeating: "x", count: DragAccept.maxCustomDataBytes + 1)]
         let mixed = agent.tap(["id": Int(t.id), "drop": [f.path], "items": [["type": "x-exact/Bad", "data": "1"], oversized, ["type": "x-exact/landmark", "data": "7"]]])
         XCTAssertNil(mixed["error"], "\(mixed)")
-        XCTAssertEqual(try stateSlot(session, "count") as? Int, 1)
-        XCTAssertEqual(try stateSlot(session, "firstIdx") as? Int, 3)
+        XCTAssertEqual(try stateSlot(session, "got") as? String, "3:x-exact/landmark=7")
+        // After a file and the words, two values of one type keep their places, the empty one too
+        let twoOfOne = agent.tap(["id": Int(t.id), "drop": [f.path], "text": "ok", "items": [["type": "x-exact/landmark", "data": ""], ["type": "x-exact/landmark", "data": "7"]]])
+        XCTAssertNil(twoOfOne["error"], "\(twoOfOne)")
+        XCTAssertEqual(try stateSlot(session, "got") as? String, "2:x-exact/landmark=,3:x-exact/landmark=7")
+        let missing = agent.tap(["id": Int(t.id), "drop": [f.path + ".missing"]])
+        XCTAssertEqual(missing["error"] as? String, "drop: \(f.path).missing names no file or folder")
+        XCTAssertNil(missing["refused"], "a missing path is no refusal: \(missing)")
         let cut = agent.tap(["id": Int(t.id), "drop": Array(repeating: f.path, count: 255), "items": [oversized, ["type": "x-exact/landmark", "data": "8"]]])
         XCTAssertNil(cut["error"], "\(cut)")
-        XCTAssertEqual(try stateSlot(session, "count") as? Int, 0, "the valid item at index 256 is past the custom window")
+        XCTAssertEqual(try stateSlot(session, "got") as? String, "", "the valid item at index 256 is past the custom window")
         let journal = session.agent(#"{"op":"logs","since":0}"#)
         XCTAssertTrue(journal.contains("drop: skipped 1 custom items past the 256-item limit"), journal)
         XCTAssertTrue(journal.contains("drop: custom item 255 (x-exact/landmark) exceeds 64 KiB"), journal)

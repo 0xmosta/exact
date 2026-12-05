@@ -76,8 +76,8 @@ fn a_test_drops_files_text_and_a_link() {
     let tests = contract::tests(src).unwrap();
     assert!(matches!(
         &tests[0].steps[0],
-        Step::Tap { form: TapForm::Drop { files, text: Some(t), url: Some(u) }, .. }
-            if files.is_empty() && t == "Mount Fuji" && u == "https://example.com/fuji"
+        Step::Tap { form: TapForm::Drop { files, items, text: Some(t), url: Some(u), refused: false }, .. }
+            if files.is_empty() && items.is_empty() && t == "Mount Fuji" && u == "https://example.com/fuji"
     ));
     let json = contract::tests_json(&tests);
     assert!(

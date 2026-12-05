@@ -210,7 +210,7 @@ export function iosTestTouch(host, touch, steps, selected) {
  * that took the touch), so a step that presses one fails the same on every host (LLP 1116.010 D3): the test of a refusal is `expect disabled`.
  * Context requests ignore disabled on containers and links, as HTML does; other non-press forms below bypass this guard. */
 export async function refuseDisabled(s, node, target, opts = {}) {
-  if (node.entity !== undefined || ['hover', 'wheel', 'pinch', 'drag', 'drop', 'into', 'history', 'mediaSession', 'gesture'].some((k) => opts[k] !== undefined && opts[k] !== false)) return;
+  if (node.entity !== undefined || ['hover', 'wheel', 'pinch', 'drag', 'drop', 'dragenter', 'dragleave', 'into', 'history', 'mediaSession', 'gesture'].some((k) => opts[k] !== undefined && opts[k] !== false)) return;
   const read = await s.op({ op: 'tree', target: node.id, shallow: true }).catch(() => null);
   const current = read?.nodes?.find((n) => n.id === node.id);
   const control = ['Pressable', 'TextInput', 'Control'].includes(current?.type) && !(current.type === 'Pressable' && typeof current.props?.href === 'string' && current.props.href.length > 0);
@@ -1108,10 +1108,22 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
               : st.form === 'swipe' ? { swipe: st.direction, ...(st.at ? { at: st.at } : {}) }
               : st.form === 'wheel' ? { wheel: st.wheel }
               : st.form === 'history' ? { history: st.history }
-              : st.form === 'drop' ? { drop: st.files.map((f) => resolve(dirname(file), f)), ...(st.text != null ? { text: st.text } : {}), ...(st.url != null ? { url: st.url } : {}) }
+              : st.form === 'drop' || st.form === 'dragenter' ? { [st.form]: st.files.map((f) => resolve(dirname(file), f)), ...(st.text != null ? { text: st.text } : {}), ...(st.url != null ? { url: st.url } : {}), ...(st.items ? { items: st.items } : {}) }
               : st.form === 'mediasession' ? { mediaSession: st.action, ...(st.seconds != null ? { seconds: st.seconds } : {}) }
               : st.form !== 'press' ? { [st.form]: true }
               : st.modifiers ? { modifiers: st.modifiers } : undefined);
+            // `refused` passes only on the host's own refusal of the drop, which leaves its `dragleave`s sent (LLP 1094.002 D6)
+            if (st.refused) {
+              const since = (await peekLogs(s, Number.MAX_SAFE_INTEGER).catch(() => null))?.next, hostMark = s.carrier?.hostLines?.length ?? 0;
+              const r = await s.tap(st.target, opts).catch((error) => { if (error?.refused) return null; throw error; });
+              if (r) { delivered(r); throw new Error('the host took the drop that this step expects it to refuse'); }
+              // A page that threw meanwhile, as in a leave of the drag, may owe what the next steps check: no refusal of the step's
+              const thrown = (s.carrier?.hostLines ?? []).slice(hostMark).find((line) => line.startsWith('exception: '));
+              if (thrown) throw new Error(`the host refused the drop, but the page threw meanwhile: ${thrown}`);
+              // The drop's own refusal (`drop: refused: …`) is what the step expects, so `verify` counts it as none of the app's; with no journal position from before the drop, none is known to be its own
+              expectedRefusals.push(...(since === undefined ? [] : (await peekLogs(s, since).catch(() => null))?.lines ?? []).filter((line) => /^(?:t=[\d.]+\s+)?(?:\w+(?:\.\w+)?: )?(?:exact: )?drop: refused: /.test(line)));
+              input = st.line; break;
+            }
             delivered(await s.tap(st.target, opts)); input = st.line; break;
           }
           // MIDI (LLP 1125 §4): the ports a request finds, and a message from an input now.

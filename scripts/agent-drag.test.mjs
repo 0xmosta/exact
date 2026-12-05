@@ -983,8 +983,8 @@ test('duringOp routes screenshot display to the live display capture form', asyn
 
 // The Chrome driver's drop (LLP 1094.000 D18): a release Chrome refuses, or that the page's probe refuses while a drag
 // is held, runs every step that takes the drag out of the page though the one before failed, ends the page's hover,
-// and reports its own error with no drag held, whatever came of the cleanup; a release Chrome takes runs none of that,
-// and lands though its page's context went
+// and reports its own error with no drag held; a failed cleanup keeps a refusal from counting as the page's (LLP
+// 1094.002 D6). A release Chrome takes runs none of that, and lands though its page's context went
 test('a refused release cleans up every step and reports its own error', async () => {
   const { PassThrough } = await import('node:stream');
   const { Cdp } = await import('./agent-launch.mjs');
@@ -1003,23 +1003,64 @@ test('a refused release cleans up every step and reports its own error', async (
     };
     const call = async (_, { type, x }) => step(x < 0 ? `${type} away` : type);
     const evaluate = async (js) => {
-      const name = js.includes('endHover?.()') ? 'endHover' : js.includes('releasing?.(false)') ? 'end' : js.includes('releasing?.(true)') ? 'hold' : js.includes('holds?.(false)') ? 'let go' : js.includes('exact.dropReleaseId') ? 'armed' : js.includes('exact.dropDocId') && !js.includes('exactProbeFiles') ? 'sameDoc' : js.includes('sessionStorage?.getItem') ? 'navStatus' : 'probe';
+      const name = js.includes('?.hoverVerdict ??') ? 'live verdict' : js.includes('elementFromPoint') && !js.includes('exactProbeFiles') ? 'aim' : js.includes('endHover?.()') ? 'endHover' : js.includes('releasing?.(false)') ? 'end' : js.includes('releasing?.(true)') ? 'hold' : js.includes('holds?.(false)') ? 'let go' : js.includes('exact.dropReleaseId') ? 'armed' : js.includes('exact.dropDocId') && !js.includes('exactProbeFiles') ? 'sameDoc' : js.includes('sessionStorage?.getItem') ? 'navStatus' : 'probe';
       await step(name);
-      if (name === 'end' || name === 'navStatus') return 'claimed';
-      return name !== 'probe' || !fails.includes('refusing probe');
+      if (name === 'end') return fails.includes('refusing release') ? 'refused-nodrop' : 'claimed';
+      if (name === 'navStatus') return 'claimed';
+      if (name === 'aim') return 'ok';
+      if (name === 'probe' || name === 'live verdict') return fails.includes('refusing probe') ? 'forbidden' : 'copy';
+      return true;
     };
     const reply = await fileDrag({ kind: 'drop', opts: { drop: [], text: 'Fuji' }, id: 1, x: 10, y: 10, dragged, call, evaluate })
-      .then((dragged) => ({ dragged }), (e) => ({ error: e.message, dragged: e.dragged }));
+      .then((dragged) => ({ dragged }), (e) => ({ error: e.message, dragged: e.dragged, ...('refused' in e ? { refused: e.refused } : {}) }));
     return { steps, ...reply };
   };
-  const released = ['probe', 'hold', 'armed', 'dragEnter', 'armed', 'dragOver', 'armed', 'drop'];
+  const released = ['probe', 'hold', 'armed', 'dragEnter', 'armed', 'dragOver', 'aim', 'drop'];
   expect(await drop([])).toEqual({ steps: [...released, 'end'], dragged: null });
   expect(await drop(['end'])).toEqual({ steps: [...released, 'end', 'navStatus'], dragged: null }, 'a drop whose action took the page');
   const awayToken = ['let go', 'dragOver away', 'sameDoc', 'dragCancel away', 'endHover'];
   expect(await drop(['drop', 'dragOver away'])).toEqual({ steps: [...released, ...awayToken, 'end'], error: 'drop failed', dragged: null });
   expect(await drop(['drop', 'end'])).toEqual({ steps: [...released, ...awayToken, 'end'], error: 'drop failed', dragged: null });
   const held = { x: 10, y: 10, data: { items: [{ mimeType: 'text/plain', data: 'Fuji' }], files: [], dragOperationsMask: 1 } };
-  expect(await drop(['refusing probe', 'dragOver away'], held)).toEqual({ steps: ['probe', ...awayToken], error: 'view 1 took no drop: nothing at its middle takes this drag', dragged: null });
+  // A target the probe finds refusing still gets the release, which the page's record judges: a held drag moves there
+  // with no new entry, and is taken as any other when the page took it after all
+  const heldRelease = ['probe', 'hold', 'armed', 'dragOver', 'aim', 'drop', 'end'];
+  expect(await drop(['refusing probe'], held)).toEqual({ steps: heldRelease, dragged: null });
+  expect(await drop(['refusing probe', 'refusing release'], held)).toEqual({ steps: [...heldRelease, ...awayToken], error: 'view 1 took no drop: the page refused it at release', dragged: null, refused: true });
+  // A probe that fails after a held drag of another offer left says none is held
+  const other = { x: 10, y: 10, data: { items: [{ mimeType: 'text/plain', data: 'Other' }], files: [], dragOperationsMask: 1 } };
+  expect(await drop(['probe'], other)).toEqual({ steps: ['sameDoc', ...awayToken, 'probe'], error: 'probe failed', dragged: null });
+  // A refusal at the release with no `drop` heard takes the drag away first, and is the page's only if that worked
+  expect(await drop(['refusing release'])).toEqual({ steps: [...released, 'end', ...awayToken], error: 'view 1 took no drop: the page refused it at release', dragged: null, refused: true });
+  expect(await drop(['refusing release', 'endHover'])).toEqual({ steps: [...released, 'end', ...awayToken],
+    error: 'view 1 took no drop: the page refused it at release; taking the drag away failed: endHover failed', dragged: null, refused: false });
+});
+
+// LLP 1094.002 D6: custom items reach Chrome as their own types after the words, a refusal stays marked as one, and
+// two items of one type, which a browser's drag cannot both carry, are malformed
+test('a drag from outside the page carries custom items and marks a refusal', async () => {
+  const sent = [];
+  const call = async (_, request) => { sent.push(request); };
+  // The verdict follows the custom type, as the probe shows the page no value, and the page's record of the release
+  // follows the probe
+  let probed = null;
+  const probes = [];
+  const evaluate = async (js) => (js.includes('exactProbeFiles') ? (probes.push(js), probed = js.includes('"x-exact/refuse"') ? 'forbidden' : js.includes('"x-exact/nothing"') ? 'cancel' : 'copy') : js.includes('?.hoverVerdict ??') ? probed : js.includes('elementFromPoint') ? 'ok' : js.includes('releasing?.(false)') ? (probed === 'forbidden' ? 'refused-nodrop' : 'claimed') : js.includes('sessionStorage?.getItem') ? 'claimed' : true);
+  const items = [{ type: 'x-exact/landmark', data: '7' }, { type: 'x-exact/place', data: 'fuji' }];
+  await fileDrag({ kind: 'dragenter', opts: { dragenter: [], text: 'Fuji', items }, id: 1, x: 10, y: 10, dragged: null, call, evaluate });
+  expect(sent.at(-1).data.items).toEqual([{ mimeType: 'text/plain', data: 'Fuji' }, { mimeType: 'x-exact/landmark', data: '7' }, { mimeType: 'x-exact/place', data: 'fuji' }]);
+  const refusal = await fileDrag({ kind: 'drop', opts: { drop: [], items: [{ type: 'x-exact/refuse', data: 'held' }] }, id: 1, x: 10, y: 10, dragged: null, call, evaluate }).catch((e) => e);
+  expect(refusal.refused).toBe(true);
+  expect(probes.at(-1)).toContain('dt.setData("x-exact/refuse", "")');
+  expect(probes.at(-1)).not.toContain('held');
+  const unclaimed = await fileDrag({ kind: 'drop', opts: { drop: [], items: [{ type: 'x-exact/nothing', data: 'v' }] }, id: 1, x: 10, y: 10, dragged: null, call, evaluate }).catch((e) => e);
+  expect([unclaimed.refused, unclaimed.message]).toEqual([false, 'view 1 took no drop: nothing at its middle takes this drag']);
+  const before = sent.length;
+  const missing = await fileDrag({ kind: 'drop', opts: { drop: ['/nonexistent/exact-fixture.png'], items: [{ type: 'x-exact/refuse', data: 'v' }] }, id: 1, x: 10, y: 10, dragged: null, call, evaluate }).catch((e) => e);
+  expect([missing.message, missing.refused, sent.length]).toEqual(['view 1 took no drop: /nonexistent/exact-fixture.png names no file or folder', undefined, before]);
+  const twice = await fileDrag({ kind: 'drop', opts: { drop: [], items: [{ type: 'x-exact/a', data: '1' }, { type: 'x-exact/a', data: '2' }] }, id: 1, x: 10, y: 10, dragged: null, call, evaluate }).catch((e) => e);
+  expect(twice.malformed).toBe(true);
+  expect(twice.message).toContain('two items of type x-exact/a');
 });
 
 test('landed and clock data track a host clock advanced by an input such as an Android scroller drag', async () => {

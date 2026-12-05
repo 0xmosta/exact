@@ -34,6 +34,25 @@ pub struct Dropped {
     pub url: String,
 }
 
+/// What became of a drop when it landed (LLP 1094.002 D6).
+enum Landing {
+    /// The node that took it.
+    Taken(ViewId),
+    /// The target the release chose took no drop once its `dragenter` ran, or is gone.
+    Refused,
+    /// No target, nothing that arrived, or a handler that failed.
+    Missed,
+}
+
+impl Landing {
+    fn taken(self) -> Option<ViewId> {
+        match self {
+            Landing::Taken(t) => Some(t),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct DragIn {
     /// The nodes under the drag that hear `dragenter` or `dragleave`,
@@ -638,6 +657,11 @@ impl<D: DataSource> Presenter<D> {
     /// leave. A drag still under way then hears the enters it waited for at
     /// the nodes under it now. The target, when delivered.
     pub fn drop_landed(&mut self, id: u32, dropped: &Dropped) -> Option<ViewId> {
+        self.drop_landing(id, dropped).taken()
+    }
+
+    /// [`Presenter::drop_landed`], saying what became of the drop (`Landing`)
+    fn drop_landing(&mut self, id: u32, dropped: &Dropped) -> Landing {
         self.landed(id, dropped, |paths| {
             paths
                 .iter()
@@ -664,6 +688,7 @@ impl<D: DataSource> Presenter<D> {
                 .filter_map(|checked| exact_data::documents::mint_checked(checked, 0))
                 .collect()
         })
+        .taken()
     }
 
     /// Land drop `id`, its files the handles `mint` gives for its paths, when
@@ -673,8 +698,10 @@ impl<D: DataSource> Presenter<D> {
         id: u32,
         dropped: &Dropped,
         mint: impl FnOnce(&[PathBuf]) -> Vec<String>,
-    ) -> Option<ViewId> {
-        let at = self.drag_in.pending.iter().position(|p| p.id == id)?;
+    ) -> Landing {
+        let Some(at) = self.drag_in.pending.iter().position(|p| p.id == id) else {
+            return Landing::Missed;
+        };
         let pending = self.drag_in.pending.remove(at);
         let target = pending
             .target
@@ -725,7 +752,12 @@ impl<D: DataSource> Presenter<D> {
             self.drag_at(self.drag_in.point, self.drag_in.held);
             self.drag_flush();
         }
-        delivered
+        match delivered {
+            Some(t) => Landing::Taken(t),
+            // Every pending drop had a target at its release, which renewal can take away
+            None if target.is_none() => Landing::Refused,
+            None => Landing::Missed,
+        }
     }
 
     /// The host's drags went away with what reported them (Linux's listener):
@@ -807,6 +839,16 @@ impl<D: DataSource> Presenter<D> {
         } else {
             "dragenter"
         };
+        // Refuse custom items rather than drop them unread, so that a test of them fails here (LLP 1094.002 D6)
+        if request
+            .get("items")
+            .and_then(|items| items.as_array())
+            .is_some_and(|items| !items.is_empty())
+        {
+            return Err(format!(
+                "{kind}: this host reads no custom drag items; test them on ios, macos or web"
+            ));
+        }
         let paths: Vec<PathBuf> = serde_json::from_value(request[kind].clone())
             .map_err(|_| format!("{kind} requires a list of file paths"))?;
         let [text, url] = ["text", "url"].map(|key| match request.get(key) {
@@ -828,7 +870,7 @@ impl<D: DataSource> Presenter<D> {
         }
         let at: Option<[f32; 2]> = serde_json::from_value(request["at"].clone())
             .map_err(|_| "a drag's at requires two coordinates")?;
-        let point = self.pointer_target(id, at.map(|[x, y]| (x, y)))?;
+        let mut point = self.pointer_target(id, at.map(|[x, y]| (x, y)))?;
         let held = match request.get("modifiers") {
             None => self.modifiers(),
             Some(keys) => keys
@@ -840,28 +882,63 @@ impl<D: DataSource> Presenter<D> {
             .then(|| dropped.paths.iter().find(|p| !p.is_file()))
             .flatten()
         {
-            return Err(format!("{} is no file on the device: the reader's carrier puts a drop's files there, and the headless one does not", path.display()));
+            return Err(format!(
+                "{} is no file on the device: the reader's carrier puts a drop's files there, and the headless one does not",
+                path.display()
+            ));
         }
-        // The same paths, text and link move the agent's held drag; another payload ends it first (LLP 1094.000 D18)
+        // The same paths, text and link move the agent's held drag; another payload ends it first (LLP 1094.000 D18).
+        // A relayed drop compares by the paths it was written with (`heldAs`), as its own name the device's copies.
+        let offer = match request
+            .get("heldAs")
+            .and_then(|paths| serde_json::from_value::<Vec<PathBuf>>(paths.clone()).ok())
+        {
+            Some(paths) => Dropped {
+                paths,
+                ..dropped.clone()
+            },
+            None => dropped.clone(),
+        };
         if self.drag_in.over
             && self
                 .drag_in
                 .agent
                 .as_ref()
-                .is_some_and(|held| *held != dropped)
+                .is_some_and(|held| *held != offer)
         {
+            let mount = self.host.kernel().node(id).map(|n| n.key);
             self.drag_left();
+            // The held drag's leaves can replace the node under its id, which the new offer did not aim at
+            if self.host.kernel().node(id).map(|n| n.key) != mount {
+                return Err(format!("view {id} was replaced as the held drag left it"));
+            }
+            // They can also change what the point hits, so the new offer aims again (LLP 1094.002 D6)
+            point = self.pointer_target(id, at.map(|[x, y]| (x, y)))?;
         }
         // A field that keeps the drop ends the drag as a person's release there does: the enters it held, then every
         // leave, at the release's point (`drag_dropped`)
         if kind == "drop" && cfg!(target_os = "android") && self.field_keeps(point, &dropped) {
             self.drag_dropped(point, held);
-            return Err(format!("view {id} is under a field, which keeps a drop of text or a link on Android when its own node takes none (LLP 1094.001 D2), and the driver inserts nothing: drop a file with it, or drop on a node that is not a field"));
+            return Err(format!(
+                "view {id} is under a field, which keeps a drop of text or a link on Android when its own node takes none (LLP 1094.001 D2), and the driver inserts nothing: drop a file with it, or drop on a node that is not a field"
+            ));
         }
         let target = if kind == "drop" {
-            self.dropped(point, held, &dropped).ok_or_else(|| {
-                format!("view {id} took no drop: nothing under it declares `drop`, or none of its files could be opened")
-            })?
+            let miss = format!(
+                "view {id} took no drop: nothing under it declares `drop`, or none of its files could be opened"
+            );
+            let drop = self
+                .drop_released(point, held)
+                .ok_or_else(|| miss.clone())?;
+            // The landing says whether the target the release chose refused the drop, taking none once its
+            // `dragenter` ran, before any of the release's leaves could change that (LLP 1094.002 D6)
+            match self.drop_landing(drop, &dropped) {
+                Landing::Taken(target) => target,
+                Landing::Refused => {
+                    return Ok(serde_json::json!({"error": format!("drop: refused: the target under view {id} takes no drop once its `dragenter` ran"), "refused": true}).to_string());
+                }
+                Landing::Missed => return Err(miss),
+            }
         } else {
             self.drag_in.agent = Some(dropped.clone());
             self.drag_in.native = false;

@@ -944,7 +944,10 @@ fn a_drop_whose_target_was_renewed_leaves_instead() {
         .unwrap()
         .id;
     p.drag_renewed(&[zone]);
-    assert_eq!(p.drop_landed(id, &text("Fuji")), None);
+    assert!(
+        matches!(p.drop_landing(id, &text("Fuji")), Landing::Refused),
+        "the target the release chose is gone, which refuses the drop (LLP 1094.002 D6)"
+    );
     assert_eq!(
         log(&p),
         "enter -;",

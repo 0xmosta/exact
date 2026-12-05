@@ -1,7 +1,16 @@
 // @ref LLP 1094.002 D2, D3, D6 — Chrome driver `fileDrag` probe, settlement, navigation, and error-handling tests.
-import { expect, test } from 'bun:test';
+import { afterAll, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileDrag } from './agent-drag.mjs';
 import { installPreGlueDropGuard, stopPreGlueDropGuard, receive } from '../host/web/drag-in.js';
+
+// The files the drops name exist, as a released path must; the fake Chrome below reads each by its name
+const fixtures = mkdtempSync(join(tmpdir(), 'exact-file-drag-'));
+for (const name of ['sample.png', 'feed.xml', 'device.wasm']) writeFileSync(join(fixtures, name), '');
+const fixture = (name) => join(fixtures, name);
+afterAll(() => rmSync(fixtures, { recursive: true, force: true }));
 
 test('fileDrag probe accepts mixed image/png + text drop over an editable field inside dropAccept="image/png" and refuses mismatched PDF', async () => {
   const listeners = new Map();
@@ -107,7 +116,7 @@ test('fileDrag probe accepts mixed image/png + text drop over an editable field 
     const calls = [];
     await fileDrag({
       kind: 'drop',
-      opts: { drop: ['sample.png'], text: 'caption' },
+      opts: { drop: [fixture('sample.png')], text: 'caption' },
       id: 1,
       x: 10,
       y: 10,
@@ -125,10 +134,12 @@ test('fileDrag probe accepts mixed image/png + text drop over an editable field 
     try {
       await fileDrag({ kind: 'drop', opts: { drop: ['/tmp'] }, id: 1, x: 10, y: 10, dragged: null, call: makeCall(zone, dirCalls, { fileMimes: { tmp: '__dir__' } }), evaluate });
     } catch (e) { dirErr = e.message; }
-    expect(dirCalls).toEqual([]);
+    // A target the probe finds refusing still gets the release, which the page refuses (LLP 1094.002 D3)
+    expect(dirCalls).toEqual(['dragEnter', 'dragOver', 'drop']);
     expect(dirErr).toContain('took no drop');
 
     zoneRule = 'files';
+    dirCalls.length = 0;
     await fileDrag({ kind: 'drop', opts: { drop: ['/tmp'] }, id: 1, x: 10, y: 10, dragged: null, call: makeCall(zone, dirCalls, { fileMimes: { tmp: '__dir__' } }), evaluate });
     expect(dirCalls).toEqual(['dragEnter', 'dragOver', 'drop']);
 
@@ -136,12 +147,12 @@ test('fileDrag probe accepts mixed image/png + text drop over an editable field 
     // both pass the pre-dispatch probe so Chromium's own MIME metadata decides at native dispatch.
     zoneRule = 'text/xml';
     const xmlCalls = [];
-    await fileDrag({ kind: 'drop', opts: { drop: ['feed.xml'] }, id: 1, x: 10, y: 10, dragged: null, call: makeCall(zone, xmlCalls, { fileMimes: { 'feed.xml': 'text/xml' } }), evaluate });
+    await fileDrag({ kind: 'drop', opts: { drop: [fixture('feed.xml')] }, id: 1, x: 10, y: 10, dragged: null, call: makeCall(zone, xmlCalls, { fileMimes: { 'feed.xml': 'text/xml' } }), evaluate });
     expect(xmlCalls).toEqual(['dragEnter', 'dragOver', 'drop']);
 
     zoneRule = 'application/wasm';
     const wasmCalls = [];
-    await fileDrag({ kind: 'drop', opts: { drop: ['device.wasm'] }, id: 1, x: 10, y: 10, dragged: null, call: makeCall(zone, wasmCalls, { fileMimes: { 'device.wasm': 'application/wasm' } }), evaluate });
+    await fileDrag({ kind: 'drop', opts: { drop: [fixture('device.wasm')] }, id: 1, x: 10, y: 10, dragged: null, call: makeCall(zone, wasmCalls, { fileMimes: { 'device.wasm': 'application/wasm' } }), evaluate });
     expect(wasmCalls).toEqual(['dragEnter', 'dragOver', 'drop']);
 
     // When Chromium exposes application/wasm during dragOver at an image/png target (verdict Forbidden, no drop fired),
@@ -152,7 +163,7 @@ test('fileDrag probe accepts mixed image/png + text drop over an editable field 
     try {
       await fileDrag({
         kind: 'drop',
-        opts: { drop: ['device.wasm'] },
+        opts: { drop: [fixture('device.wasm')] },
         id: 1,
         x: 10,
         y: 10,
@@ -201,7 +212,7 @@ test('fileDrag probe accepts mixed image/png + text drop over an editable field 
     try {
       await fileDrag({
         kind: 'drop',
-        opts: { drop: ['feed.xml'] },
+        opts: { drop: [fixture('feed.xml')] },
         id: 1,
         x: 10,
         y: 10,
@@ -401,7 +412,8 @@ test('fileDrag release lifecycle handles untracked fields, navigation before or 
       expect(postArmSteps).toEqual([]);
     }
 
-    // A refused probe followed immediately by navigation skips replacement-document cleanup even when a drag is held.
+    // A refused probe followed immediately by navigation skips replacement-document cleanup even when a drag of the same
+    // offer is held (another offer leaves before the probe, in its own document).
     {
       let refusedNavTouched = false, refusedNavErr = '';
       const refusedNavSteps = [];
@@ -417,7 +429,7 @@ test('fileDrag release lifecycle handles untracked fields, navigation before or 
           id: 1,
           x: 10,
           y: 10,
-          dragged: { x: 10, y: 10, data: { items: [{ mimeType: 'text/plain', data: 'old' }], files: [], dragOperationsMask: 1 } },
+          dragged: { x: 10, y: 10, data: { items: [{ mimeType: 'text/plain', data: 'refused-nav' }], files: [], dragOperationsMask: 1 } },
           call: async (_m, p) => { refusedNavSteps.push(p.type); },
           evaluate: async (js) => {
             const res = await evaluate(js);
@@ -433,6 +445,43 @@ test('fileDrag release lifecycle handles untracked fields, navigation before or 
       expect(refusedNavErr).toContain('took no drop');
       expect(refusedNavTouched).toBe(false);
       expect(refusedNavSteps).toEqual([]);
+    }
+
+    // A refusing probe has the drag enter for real; a page that navigates on that entry hears nothing more of it
+    {
+      let entryTouched = false;
+      const entrySteps = [];
+      const prevDispatch = field.dispatchEvent;
+      field.dispatchEvent = (e) => {
+        if (e.exactProbe) { e.exactProbeVerdict = 'forbidden'; e.exactProbeField = false; }
+        else prevDispatch(e);
+      };
+      const entered = await fileDrag({
+        kind: 'drop', opts: { drop: [], text: 'entry-nav' }, id: 1, x: 10, y: 10, dragged: null,
+        call: async (_m, p) => { entrySteps.push(p.type); if (p.type === 'dragEnter') simulateNavigate(() => { entryTouched = true; }); },
+        evaluate,
+      }).catch((e) => e);
+      field.dispatchEvent = prevDispatch;
+      globalThis.exact = prevExact;
+      expect([entered.message, entered.dragged]).toEqual(['view 1 took no drop: the page navigated before drop', null]);
+      expect(entryTouched).toBe(false);
+      expect(entrySteps).toEqual(['dragEnter']);
+    }
+
+    // Only the release's own record decides: an older record of a refusal marks nothing, as arming the release replaces it
+    {
+      const staleSteps = [];
+      const prevDispatch = field.dispatchEvent;
+      field.dispatchEvent = (e) => {
+        if (e.exactProbe) { e.exactProbeVerdict = 'forbidden'; e.exactProbeField = false; }
+        else prevDispatch(e);
+      };
+      globalThis[Symbol.for('exact.lastDropOutcome')] = { hoverVerdict: 'forbidden', dropped: false, claimed: false, tracked: true, pending: null };
+      const stale = await fileDrag({ kind: 'drop', opts: { drop: [], text: 'stale' }, id: 1, x: 10, y: 10, dragged: null, call: async (_m, p) => { staleSteps.push(p.type); }, evaluate }).catch((e) => e);
+      field.dispatchEvent = prevDispatch;
+      globalThis.exact = prevExact;
+      expect([stale.message, stale.refused, stale.dragged]).toEqual(['view 1 took no drop: nothing at its middle takes this drag', false, null]);
+      expect(staleSteps).toEqual(['dragEnter', 'dragOver', 'drop', 'dragOver', 'dragCancel']);
     }
 
     // Payload-switch cleanup fails closed (no dragCancel or endHover) on Chrome "Cannot find default execution context"
@@ -463,7 +512,7 @@ test('fileDrag release lifecycle handles untracked fields, navigation before or 
               if (p.type === 'dragOver' && p.x < 0) simulateNavigate(() => { recheckTouched = true; });
             },
             evaluate: async (js) => {
-              if (js.startsWith('globalThis[Symbol.for("exact.dropDocId")]') && !js.includes('?.')) {
+              if (js.startsWith('globalThis[Symbol.for("exact.dropDocId")] ===') && !js.includes('?.')) {
                 throw await makeProtoErr(msg);
               }
               return evaluate(js);
@@ -473,8 +522,113 @@ test('fileDrag release lifecycle handles untracked fields, navigation before or 
         finally { globalThis.exact = prevExact; }
         expect(recheckTouched).toBe(false);
         expect(recheckSteps).toEqual(['dragOver']);
-        if (msg === 'Cannot find default execution context') expect(recheckErr).toContain('navigated before drop');
+        if (msg === 'Cannot find default execution context') expect(recheckErr).toContain('the page changed as the held drag left it');
         else expect(recheckErr).toContain('Execution was terminated');
+      }
+    }
+
+    // A page replaced after the held drag of another offer left, as the probe is sent, hears no probe and no drag of the
+    // new offer: the probe checks the token the release stamped before that drag left, in the same evaluation (LLP
+    // 1094.002 D6).
+    {
+      let swapErr = '', swapTouched = false, probed = 0;
+      const swapSteps = [];
+      const prevDispatch = field.dispatchEvent;
+      field.dispatchEvent = (e) => { if (e.exactProbe) probed++; return prevDispatch(e); };
+      try {
+        await fileDrag({
+          kind: 'drop',
+          opts: { drop: [], text: 'new-offer' },
+          id: 1,
+          x: 10,
+          y: 10,
+          dragged: { x: 10, y: 10, data: { items: [{ mimeType: 'text/plain', data: 'old-offer' }], files: [], dragOperationsMask: 1 } },
+          call: async (_m, p) => { swapSteps.push(p.type); },
+          evaluate: async (js) => {
+            if (js.includes('exactProbeFiles')) simulateNavigate(() => { swapTouched = true; });
+            return evaluate(js);
+          },
+        });
+      } catch (e) { swapErr = e.message; }
+      finally {
+        field.dispatchEvent = prevDispatch;
+        globalThis.exact = prevExact;
+      }
+      expect(swapErr).toContain('the page changed as the held drag left it');
+      expect([swapTouched, probed]).toEqual([false, 0]);
+      expect(swapSteps).toEqual(['dragOver', 'dragCancel']);
+    }
+
+    // A `dragenter` of another offer than the held one likewise holds no drag in a page replaced as the held one left
+    {
+      let enterTouched = false;
+      const enterSteps = [];
+      const held = await fileDrag({
+        kind: 'dragenter',
+        opts: { dragenter: [], text: 'new-hold' },
+        id: 1,
+        x: 10,
+        y: 10,
+        dragged: { x: 10, y: 10, data: { items: [{ mimeType: 'text/plain', data: 'old-hold' }], files: [], dragOperationsMask: 1 } },
+        call: async (_m, p) => { enterSteps.push(p.type); },
+        evaluate: async (js) => {
+          if (js.includes('elementFromPoint') && !js.includes('exactProbeFiles')) simulateNavigate(() => { enterTouched = true; });
+          return evaluate(js);
+        },
+      }).catch((e) => e);
+      globalThis.exact = prevExact;
+      expect([held.message, held.dragged]).toEqual(['view 1 holds no drag: the page changed as the held drag left it', null]);
+      expect(enterTouched).toBe(false);
+      expect(enterSteps).toEqual(['dragOver', 'dragCancel']);
+    }
+
+    // A point outside the viewport, where `elementFromPoint` finds nothing, takes no drop and holds no drag, whatever the
+    // named node declares: nothing is sent, and the drop's error is no refusal (LLP 1094.002 D6)
+    {
+      const offSteps = [];
+      doc.elementFromPoint = () => null;
+      try {
+        const dropped = await fileDrag({ kind: 'drop', opts: { drop: [], text: 'away' }, id: 1, x: 10, y: 900, dragged: null, call: async (_m, p) => { offSteps.push(p.type); }, evaluate }).catch((e) => e);
+        expect([dropped.message, dropped.refused]).toEqual(['view 1 took no drop: its point is outside the viewport, where no drag reaches; scroll it into view first', false]);
+        const held = await fileDrag({ kind: 'dragenter', opts: { dragenter: [], text: 'away' }, id: 1, x: 10, y: 900, dragged: null, call: async (_m, p) => { offSteps.push(p.type); }, evaluate }).catch((e) => e);
+        expect([held.message, held.dragged]).toEqual(['view 1 holds no drag: its point is outside the viewport, where no drag reaches; scroll it into view first', null]);
+      } finally {
+        doc.elementFromPoint = () => field;
+        globalThis.exact = prevExact;
+      }
+      expect(offSteps).toEqual([]);
+    }
+
+    // Something over the named node at its point takes a drag aimed at that node, which the test did not aim at: refused
+    // unmarked, sending nothing, as iOS refuses it; the named node's own descendant at the point is its own (LLP
+    // 1094.002 D6)
+    {
+      const coverSteps = [], named = { contains: () => false };
+      const send = async (_m, p) => { coverSteps.push(p.type); };
+      globalThis.exact = { ...(prevExact ?? {}), views: new Map([[1, named]]) };
+      try {
+        const dropped = await fileDrag({ kind: 'drop', opts: { drop: [], text: 'aimed' }, id: 1, x: 10, y: 10, dragged: null, call: send, evaluate }).catch((e) => e);
+        expect([dropped.message, dropped.refused]).toEqual(['view 1 took no drop: something else covers its middle, and a drag there reaches what is over it', false]);
+        const held = await fileDrag({ kind: 'dragenter', opts: { dragenter: [], text: 'aimed' }, id: 1, x: 10, y: 10, dragged: null, call: send, evaluate }).catch((e) => e);
+        expect(held.message).toBe('view 1 holds no drag: something else covers its middle, and a drag there reaches what is over it');
+        expect(coverSteps).toEqual([]);
+        // A cover the drag's own entry mounts takes no drop in the named node's name
+        let covering = false;
+        named.contains = (el) => !covering && el === field;
+        const late = await fileDrag({ kind: 'drop', opts: { drop: [], text: 'aimed' }, id: 1, x: 10, y: 10, dragged: null, evaluate,
+          call: async (_m, p) => { coverSteps.push(p.type); if (p.type === 'dragEnter') covering = true; } }).catch((e) => e);
+        expect([late.message, late.refused]).toEqual(['view 1 took no drop: something else covers its middle, and a drag there reaches what is over it', undefined]);
+        expect(coverSteps.splice(0)).toEqual(['dragEnter', 'dragOver', 'dragOver', 'dragCancel']);
+        named.contains = () => false;
+        globalThis.exact.views = new Map();
+        const gone = await fileDrag({ kind: 'drop', opts: { drop: [], text: 'aimed' }, id: 1, x: 10, y: 10, dragged: null, call: send, evaluate }).catch((e) => e);
+        expect([gone.message, gone.refused], 'a named node no longer on the page is not aimed at').toEqual(['view 1 took no drop: something else covers its middle, and a drag there reaches what is over it', false]);
+        globalThis.exact.views = new Map([[1, named]]);
+        named.contains = (el) => el === field;
+        await fileDrag({ kind: 'dragenter', opts: { dragenter: [], text: 'aimed' }, id: 1, x: 10, y: 10, dragged: null, call: send, evaluate });
+        expect(coverSteps).toEqual(['dragEnter', 'dragOver']);
+      } finally {
+        globalThis.exact = prevExact;
       }
     }
 
@@ -571,7 +725,7 @@ test('fileDrag release lifecycle handles untracked fields, navigation before or 
     globalThis.removeEventListener = (t, fn) => { const l = winListeners.get(t); if (l) winListeners.set(t, l.filter((x) => x !== fn)); };
     const firePageHide = () => { for (const fn of [...(winListeners.get('pagehide') ?? [])]) fn(); };
     try {
-      let gapTouched = false, gapErr = '';
+      let gapTouched = false, gapErr = '', gapRefused;
       try {
         await fileDrag({
           kind: 'drop',
@@ -589,9 +743,11 @@ test('fileDrag release lifecycle handles untracked fields, navigation before or 
           },
           evaluate,
         });
-      } catch (e) { gapErr = e.message; }
+      } catch (e) { gapErr = e.message; gapRefused = e.refused; }
       finally { globalThis.exact = prevExact; }
       expect(gapErr).toContain('took no drop');
+      // A replacement document never heard the page's verdict, so the step cannot count it as the host's refusal
+      expect(gapRefused).toBe(false);
       expect(gapTouched).toBe(false);
       expect(storageMap.size).toBe(0);
 

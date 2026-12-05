@@ -417,7 +417,7 @@ async function openIOSOwned({ a, bundle, id, dev, plan, size, extra, session, ho
                     ...(opts.modifiers ? { modifiers: opts.modifiers } : {}),
                   })
                 : ['drop', 'dragenter', 'dragleave'].includes(kind)
-                  ? await ask({ op: 'tap', id, [kind]: opts[kind], text: opts.text, url: opts.url, ...(opts.at ? { at: opts.at } : {}) })
+                  ? await ask({ op: 'tap', id, [kind]: opts[kind], text: opts.text, url: opts.url, ...(opts.items ? { items: opts.items } : {}), ...(opts.at ? { at: opts.at } : {}) })
                   : kind === 'hover'
                       ? await ask({ op: 'tap', id, hover: true })
                       : kind === 'press'
@@ -447,7 +447,8 @@ async function openIOSOwned({ a, bundle, id, dev, plan, size, extra, session, ho
         if (kind === 'press' && r.nativeView && touches) {
           return realTap({ ask, touches, id, rel: opts.at, abandon: why => lines.fail(why) });
         }
-        if (r.error) throw new Error(r.error);
+        // A host's drop refusal stays marked, so that a test step that expects one can tell it from a failure (LLP 1094.002 D6)
+        if (r.error) throw Object.assign(new Error(r.error), r.refused === true ? { refused: true } : {});
         return r;
       },
       async screenshot(path, window = false, film = false, { status = false, own = false, skipMotion = false, checkCapture = false } = {}) {

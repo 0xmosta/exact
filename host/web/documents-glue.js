@@ -889,6 +889,8 @@ function ensureTracking() {
   document.addEventListener('dragend', endHover, true);
   document.addEventListener('drop', (ev) => {
     if (ev.exactProbe) return;
+    // A drop seen here is recorded as one before anything returns early, so the last hover's verdict never stands for it (LLP 1094.002 D6)
+    globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: null, dropped: true, claimed: false, tracked: true, pending: null };
     let rawLift = trustedDropLift(ev);
     let dropOffer = offerFromTransfer(ev.dataTransfer, rawLift, true);
     let verifiedLift = dropOffer.localProvenance ? rawLift : null;
@@ -897,12 +899,13 @@ function ensureTracking() {
       if (hasTransferData(ev.dataTransfer)) {
         const evalResult = evaluateAt(ev.target, dropOffer, retired, logDropRefusal);
         if (evalResult.verdict === 'forbidden') {
-          globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: 'forbidden', dropped: true, claimed: false, tracked: true, pending: null };
+          const dropRecord = globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: 'forbidden', dropped: true, claimed: false, tracked: true, pending: null };
           if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'none';
           if (verifiedLift) { verifiedLift.refusedOnDrop = true; endLift(verifiedLift); verifiedLift = null; }
           ev.preventDefault?.();
           ev.stopPropagation?.();
           endHover();
+          dropRecord.refused = true;
         }
       }
       dropOffer = null;
@@ -955,7 +958,8 @@ function ensureTracking() {
     // must not run before the taker or native field handles the drop (LLP 1094.002 D3). Enabled non-filtered
     // descendants left by moving off them keep pre-drop leave order.
     const nativeFieldKeeps = !taker && evalResult.verdict === 'cancel' && Boolean(editableFieldAt(ev.target)) && offerHasText;
-    globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: evalResult.verdict, dropped: true, claimed: nativeFieldKeeps, tracked: true, pending: null };
+    // `refused` and `faulted` (a crossing or leave of this release threw, which no driver counts as a refusal) come later
+    const dropRecord = globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: evalResult.verdict, dropped: true, claimed: nativeFieldKeeps, tracked: true, pending: null };
     const records = [], deferredLeaves = [];
     for (const rec of rawRecords) {
       const el = rec[1]?.el;
@@ -1014,7 +1018,7 @@ function ensureTracking() {
       if (!leaves.length || leaves.some(visit => visit.el)) {
         const failed = finish(leaves, leave);
         resume();
-        if (failed) throw failed.firstErr;
+        if (failed) { dropRecord.faulted = true; throw failed.firstErr; }
       }
     };
     // An ancestor's leave can disable the taker. Let it claim the native event and read its data first.
@@ -1026,7 +1030,7 @@ function ensureTracking() {
       const leaving = others.map(visit => visit.el);
       const failed = finish(others, true);
       if (leaving.some(el => held.has(el) && !waiting.has(el))) resume();
-      if (failed) throw failed.firstErr;
+      if (failed) { dropRecord.faulted = true; throw failed.firstErr; }
     };
     ev.exactLeave = () => settle(true);
     ev.exactWaits = () => {
@@ -1036,10 +1040,12 @@ function ensureTracking() {
     ev.exactLands = () => settle(false);
     const refused = evalResult.verdict === 'forbidden' || (evalResult.verdict === 'cancel' && evalResult.owner && !evalResult.fieldKeepsNative);
     let hearThrew = false, hearErr;
-    try { hear(records); } catch (err) { hearThrew = true; hearErr = err; }
+    try { hear(records); } catch (err) { hearThrew = true; hearErr = err; dropRecord.faulted = true; }
     if (refused) {
       retireLift();
       try { settle(true); } catch (err) { if (!hearThrew) { hearThrew = true; hearErr = err; } }
+      // The release's record says the page refused it only once its leaves went out (LLP 1094.002 D6)
+      if (!hearThrew && evalResult.verdict === 'forbidden') dropRecord.refused = true;
     } else {
       // The node that takes the drop marks it as the event reaches it, after this capturing listener
       setTimeout(() => {

@@ -8,8 +8,8 @@
 //     from camera [over <ms> every <ms>] (a world's look frame, LLP 1127.000) | state <canvas> draws | look · state
 //     <canvas>:<entity> visible
 //   tap <target> [at <x> <y> (a press at a point; plain, it presses what it names) | wheel <dx> <dy> [gesture | fling |
-//     paced [plan <dx>,<dy>,<ms>;…] | hold] [at <x> <y>] [modifiers <Control…>] | wheel 0 0 release | drop [<path…>] [--text "…"] [--url "…"] |
-//     dragenter [<path…>] [--text "…"] [--url "…"] | dragleave |
+//     paced [plan <dx>,<dy>,<ms>;…] | hold] [at <x> <y>] [modifiers <Control…>] | wheel 0 0 release | drop [<path…>] [--item <type>=<value>] [--text "…"] [--url "…"] |
+//     dragenter [<path…>] [--item <type>=<value>] [--text "…"] [--url "…"] | dragleave |
 //     into <key> [block <v>] [inline <v>] | hover | hold-state active|hover|focus-visible|none | history <n> |
 //     {"history":n} | mouse | dblclick [touch] | contextmenu | auxclick | clicks <1-3> (each [at <x> <y>] [modifiers
 //     <Shift+Meta…>]) | modifiers <Shift+Meta…> | fingers <2-5> [at <x> <y>] |
@@ -342,8 +342,8 @@ export async function main(argv, injected = {}) {
             'paced [plan <dx>,<dy>,<ms>;…]',
             'hold] [at <x> <y>] [modifiers <Control…>]',
             'wheel 0 0 release',
-            'drop [<path…>] [--text "…"] [--url "…"] (files, folders, text and a link, at least one)',
-            'dragenter [<path…>] [--text "…"] [--url "…"] (that drag held over it)',
+            'drop [<path…>] [--file <path>] [--item <type>=<value>] [--text "…"] [--url "…"] (files, folders, custom items, text and a link, at least one)',
+            'dragenter [<path…>] [--file <path>] [--item <type>=<value>] [--text "…"] [--url "…"] (that drag held over it)',
             'dragleave (it leaves undropped)',
             'hover',
             'hold-state active|hover|focus-visible|none (held by the host as the real state, until real input on it or none)',
@@ -588,10 +588,13 @@ export async function main(argv, injected = {}) {
         // The contact's phases (LLP 1035.003 D1) read as `tap move …`,
         // `tap hold`, `tap up`, `tap cancel` only while a contact is down;
         // with none down those words are targets like any other.
-        if (holdOf(args[0]))
+        if (holdOf(args[0])) {
+          // A held request takes one choice, a quoted one whole, so the rest of a `tap @7 drop …` is never dropped silently
+          const words = dragInWords(named ? named[3] ?? '' : trimmed.replace(/^\S+\s+\S+\s*/, ''));
+          if (words.length > 1 && words[0] !== 'swipe') throw new MalformedOperation(`tap ${args[0]} takes one choice, as \`tap ${args[0]} cancel\`; quote a choice of several words, and aim a drag at a view`);
           // `tap @7 cancel` is the hold, even while a contact is down; `tap @7 swipe down`, a swipe, is refused
-          r = await s.tap(args[0], args[1] === 'swipe' && args[2] !== undefined ? { swipe: args[2] } : { choice: args[1] });
-        else if (args[1] === 'drag' && !(s.contact && ['move', 'hold', 'up', 'cancel'].includes(args[0]))) {
+          r = await s.tap(args[0], words[0] === 'swipe' && words[1] !== undefined ? { swipe: words[1] } : { choice: words[0] });
+        } else if (args[1] === 'drag' && !(s.contact && ['move', 'hold', 'up', 'cancel'].includes(args[0]))) {
           const tail = named ? named[3] : trimmed.replace(/^\S+\s+\S+\s+/, '');
           const drag = parseDrag(s, tail.replace(/^drag(?:\s+|$)/, ''));
           r = await s.tap(args[0], { drag });

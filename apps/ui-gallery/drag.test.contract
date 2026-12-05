@@ -81,3 +81,12 @@ test "the drop zone shows the text, link and files dropped on it" on macos, web,
   expect text "drop-file-name" == "drag-notes.pdf"
   expect text "drop-text" == "Text: Notes"
   expect text "drop-link" == "Link: https://example.com/notes"
+
+test "the drop zone lists the custom items dropped on it, each in its place" on ios, macos
+  at "/"
+  tap "sidebar-drag"
+  clock settle
+  tap "drop-zone" drop file "assets/drag-notes.pdf" text "Notes" item "x-exact/landmark" "" item "x-exact/landmark" "fuji"
+  clock settle
+  expect text "drop-count" == "Got 1 file"
+  expect text "drop-items" == "Items: 2:x-exact/landmark=, 3:x-exact/landmark=fuji"

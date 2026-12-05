@@ -317,7 +317,7 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
     private(set) var hovers = false
     private var exiting = false
     /// The paths, text, link and custom items of the agent's drag held over the window
-    private var agentPayload: [String]?
+    private var agentPayload: [[UInt8]]?
 
     /// What a field's text drop proposed for a drag: UIKit's own insertion, an enclosing node's drop, or one whose node is gone (LLP 1094.002 D2)
     private struct FieldDropKey: Hashable {
@@ -1016,8 +1016,11 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
             }
             customEntries.append((ty, data))
         }
-        let payload = paths + [text, url] + customEntries.flatMap { [$0.type, $0.data] }
+        let payload = DragAccept.agentOffer(paths: paths, text: text, url: url, items: customEntries)
+        // The held drag's leaves can rebind the view to another node, which the new offer did not aim at
+        let incarnation = view.incarnation
         if session == agent, agentPayload != payload { finish() }
+        guard view.incarnation == incarnation else { return ["error": "view \(view.id) was replaced as the held drag left it"] }
         guard let window = view.window else { return ["error": "view \(view.id) is not on screen"] }
         let at = (req["at"] as? [Double]).flatMap { $0.count == 2 ? CGPoint(x: $0[0], y: $0[1]) : nil }
         let point = view.convert(at ?? CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)

@@ -633,6 +633,8 @@ export function receive(event, glue, deliver, say, target = null, track = null) 
       if (lift) lift.refusedOnDrop = true;
     }
     event.exactLeave?.();
+    // Mark the refusal on the release's record so a driver reports it as the host's (LLP 1094.002 D6)
+    if (outcome) outcome.refused = true;
     say(any ? 'drop: refused: the node it dropped on is gone' : 'drop: refused: nothing it carried arrived');
   };
 
@@ -981,6 +983,8 @@ export function installPreGlueDropGuard(doc = globalThis.document, logRefusal = 
   doc.addEventListener('dragend', () => earlyClearOver(state, state.last?.at ?? null, true), { capture: true, signal });
   doc.addEventListener('drop', (ev) => {
     if (ev.exactProbe) return;
+    // A drop seen here is recorded as one before anything returns early, so the last hover's verdict never stands for it (LLP 1094.002 D6)
+    globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: null, dropped: true, claimed: false, tracked: true, pending: null };
     const point = earlyPointOf(ev);
     let rawLift = ev.isTrusted !== false ? captureLiftForDrop() : null;
     let dropOffer = offerFromTransfer(ev.dataTransfer, rawLift, true);
@@ -990,12 +994,13 @@ export function installPreGlueDropGuard(doc = globalThis.document, logRefusal = 
       if (hasTransferData(ev.dataTransfer)) {
         const res = evaluateAt(ev.target, dropOffer, null, logRefusal);
         if (res.verdict === 'forbidden') {
-          globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: 'forbidden', dropped: true, claimed: false, tracked: true, pending: null };
+          const dropRecord = globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: 'forbidden', dropped: true, claimed: false, tracked: true, pending: null };
           if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'none';
           if (verifiedLift) { verifiedLift.refusedOnDrop = true; endLift(verifiedLift); verifiedLift = null; }
           ev.preventDefault?.();
           ev.stopPropagation?.();
           earlyClearOver(state, point, true);
+          dropRecord.refused = true;
         }
       }
       dropOffer = null;
@@ -1036,7 +1041,8 @@ export function installPreGlueDropGuard(doc = globalThis.document, logRefusal = 
     // BEFORE any handler runs, defer non-owner leaves until after taker claims, then dispatch enters/leaves.
     const rawRecords = earlyCrossings(state, ev.target, res, offerTypesList, point);
     const nativeFieldKeeps = !taker && res.verdict === 'cancel' && Boolean(editableFieldAt(ev.target)) && offerHasText;
-    globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: res.verdict, dropped: true, claimed: nativeFieldKeeps, tracked: true, pending: null };
+    // `refused` and `faulted` (a crossing or leave of this release threw, which no driver counts as a refusal) come later
+    const dropRecord = globalThis[LAST_DROP_OUTCOME] = { hoverVerdict: res.verdict, dropped: true, claimed: nativeFieldKeeps, tracked: true, pending: null };
     const records = [], deferredLeaves = [];
     for (const rec of rawRecords) {
       const el = rec[1]?.el;
@@ -1097,7 +1103,7 @@ export function installPreGlueDropGuard(doc = globalThis.document, logRefusal = 
       if (!all.length || all.some((v) => v.el)) {
         const failed = finish(all, leave);
         state.resume?.(point);
-        if (failed) throw failed.firstErr;
+        if (failed) { dropRecord.faulted = true; throw failed.firstErr; }
       }
     };
     ev.exactRelease = () => {
@@ -1108,7 +1114,7 @@ export function installPreGlueDropGuard(doc = globalThis.document, logRefusal = 
       const leaving = others.map((visit) => visit.el);
       const failed = finish(others, true);
       if (leaving.some((el) => state.held.has(el) && !state.waiting.has(el))) state.resume?.(point);
-      if (failed) throw failed.firstErr;
+      if (failed) { dropRecord.faulted = true; throw failed.firstErr; }
     };
     ev.exactLeave = () => settle(true);
     ev.exactWaits = () => {
@@ -1118,10 +1124,12 @@ export function installPreGlueDropGuard(doc = globalThis.document, logRefusal = 
     ev.exactLands = () => settle(false);
     const refused = res.verdict === 'forbidden' || (res.verdict === 'cancel' && res.owner && !res.fieldKeepsNative);
     let hearThrew = false, hearErr;
-    try { earlyHear(state, records); } catch (err) { hearThrew = true; hearErr = err; }
+    try { earlyHear(state, records); } catch (err) { hearThrew = true; hearErr = err; dropRecord.faulted = true; }
     if (refused) {
       meta.retireLift();
       try { settle(true); } catch (err) { if (!hearThrew) { hearThrew = true; hearErr = err; } }
+      // The release's record says the page refused it only once its leaves went out (LLP 1094.002 D6)
+      if (!hearThrew && res.verdict === 'forbidden') dropRecord.refused = true;
     } else {
       setTimeout(() => {
         meta.retireLift();

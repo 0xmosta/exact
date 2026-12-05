@@ -1,5 +1,5 @@
-// @ref LLP 1094.002 D5, D6 — AppKit spring loading where views overlap and sessions end, and the agent's drop over
-// an editor that is not editable.
+// @ref LLP 1094.002 D5, D6 — AppKit spring loading where views overlap and sessions end, and the agent's drags from
+// outside the window: over an editor that is not editable, over a native switch, and held across a changed value.
 #if os(macOS)
 import AppKit
 import XCTest
@@ -102,6 +102,7 @@ final class SpringLoadMacTests: XCTestCase {
                   text "Row" height=56
               box testId="zone" drop=took dropAccept="text/plain" width=300 height=120
                 textarea testId="ta" value="keep" readonly=locked width=200 height=60
+              textarea testId="owned" value="keep" drop=took dropAccept="none" width=200 height=60
 
         """)
         let agent = Agent(session: page.session)
@@ -112,7 +113,153 @@ final class SpringLoadMacTests: XCTestCase {
         try XCTUnwrap(editor.textArea).isEditable = true
         let editable = agent.tap(["id": Int(editor.id), "drop": [] as [String], "text": "words"])
         XCTAssertNotNil(editable["error"], "an editable editor inserts the text itself: \(editable)")
+        XCTAssertNil(editable["refused"], "the editor's handoff is no refusal: \(editable)")
+        // A field that keeps the drag is the platform's cancel, never a refusal, whatever the drag carries (LLP 1094.002 D3)
+        let custom = agent.tap(["id": Int(editor.id), "drop": [] as [String], "items": [["type": "x-exact/landmark", "data": "7"]]])
+        XCTAssertNotNil(custom["error"], "\(custom)")
+        XCTAssertNil(custom["refused"], "the editor keeps the drag: \(custom)")
+        let owned = agent.tap(["id": Int(try node(page.presenter, "owned").id), "drop": [] as [String], "text": "words"])
+        XCTAssertEqual(owned["refused"] as? Bool, true, "a field whose own node refuses the drag refuses it: \(owned)")
         XCTAssertEqual(try slot(page.session, "drops") as? Int, 1)
+    }
+
+    private static let dropZone = """
+    component App
+      state enters = 0
+      state leaves = 0
+      state on = false
+      state drops = 0
+      action enter(e: DragEvent)
+        enters = enters + 1
+      action leave(e: DragEvent)
+        leaves = leaves + 1
+      action took(e: DragEvent)
+        drops = drops + 1
+      action flip(v: bool)
+        on = v
+      view
+        column width="100%" height="100%"
+          list virtualized=true estimated-item-height=56 height=56 width="100%" testId="rows"
+            for r in [0] key=`k${r}`
+              text "Row" height=56
+          box testId="zone" drop=took dropAccept="x-exact/landmark" dragenter=enter dragleave=leave width=300 height=120
+            input type="checkbox" role="switch" checked=on change=flip aria-label="On" testId="sw"
+
+    """
+
+    func testTheAgentsDragOverANativeSwitchReachesItsZoneAndLeavesTheSwitch() throws {
+        let page = try fixture(Self.dropZone)
+        let agent = Agent(session: page.session)
+        let reply = agent.tap(["id": Int(try node(page.presenter, "sw").id), "dragenter": [] as [String], "items": [["type": "x-exact/landmark", "data": "7"]]])
+        XCTAssertNil(reply["error"], "\(reply)")
+        XCTAssertNotEqual(reply["delivery"] as? String, "host-activation", "a drag activates no control: \(reply)")
+        XCTAssertEqual(try slot(page.session, "enters") as? Int, 1)
+        XCTAssertEqual(try slot(page.session, "on") as? Bool, false, "the switch keeps its value")
+        let dropped = agent.tap(["id": Int(try node(page.presenter, "sw").id), "drop": [] as [String], "items": [["type": "x-exact/landmark", "data": "7"]]])
+        XCTAssertNil(dropped["error"], "\(dropped)")
+        XCTAssertNotEqual(dropped["delivery"] as? String, "host-activation", "a drop activates no control: \(dropped)")
+        XCTAssertEqual(try slot(page.session, "drops") as? Int, 1, "the zone takes the drop released over its switch")
+        XCTAssertEqual(try slot(page.session, "on") as? Bool, false, "the switch keeps its value")
+    }
+
+    func testTheAgentsDragAimedAtACoveredNodeIsRefusedAsCoveredNotByTheCover() throws {
+        let page = try fixture("""
+        component App
+          state drops = 0
+          action took(e: DragEvent)
+            drops = drops + 1
+          view
+            column width="100%" height="100%"
+              list virtualized=true estimated-item-height=56 height=56 width="100%" testId="rows"
+                for r in [0] key=`k${r}`
+                  text "Row" height=56
+              box width=300 height=120
+                box testId="under" drop=took dropAccept="x-exact/landmark" width=300 height=120
+                box testId="over" drop=took dropAccept="none" position="absolute" inset=0
+
+        """)
+        let agent = Agent(session: page.session), under = Int(try node(page.presenter, "under").id)
+        let reply = agent.tap(["id": under, "drop": [] as [String], "items": [["type": "x-exact/landmark", "data": "7"]]])
+        XCTAssertEqual(reply["error"] as? String, "view \(under) is covered at that point: a drag there reaches what is over it")
+        XCTAssertNil(reply["refused"], "the cover's refusal is not the aimed node's: \(reply)")
+        XCTAssertEqual(try slot(page.session, "drops") as? Int, 0)
+    }
+
+    func testTheAgentsDropAimsAgainAfterTheHeldDragsLeaveCoversItsTarget() throws {
+        let page = try fixture("""
+        component App
+          state drops = 0
+          state leaves = 0
+          state covered = false
+          action took(e: DragEvent)
+            drops = drops + 1
+          action left(e: DragEvent)
+            leaves = leaves + 1
+            covered = true
+          view
+            column width="100%" height="100%"
+              list virtualized=true estimated-item-height=56 height=56 width="100%" testId="rows"
+                for r in [0] key=`k${r}`
+                  text "Row" height=56
+              box width=300 height=120
+                box testId="under" drop=took dropAccept="x-exact/landmark" dragleave=left width=300 height=120
+                if covered
+                  box testId="over" drop=took dropAccept="none" position="absolute" inset=0
+
+        """)
+        let agent = Agent(session: page.session), under = Int(try node(page.presenter, "under").id)
+        let held = agent.tap(["id": under, "dragenter": [] as [String], "items": [["type": "x-exact/landmark", "data": "old"]]])
+        XCTAssertNil(held["error"], "\(held)")
+        let reply = agent.tap(["id": under, "drop": [] as [String], "items": [["type": "x-exact/landmark", "data": "new"]]])
+        XCTAssertEqual(reply["error"] as? String, "view \(under) is covered at that point: a drag there reaches what is over it")
+        XCTAssertNil(reply["refused"], "\(reply)")
+        XCTAssertEqual(try slot(page.session, "leaves") as? Int, 1, "the held drag left before the new one aimed")
+        XCTAssertEqual(try slot(page.session, "drops") as? Int, 0)
+    }
+
+    func testTheAgentsRefusalStaysMarkedWhenACrossingLeaveDisablesTheTarget() throws {
+        let page = try fixture("""
+        component App
+          state drops = 0
+          state leaves = 0
+          state off = false
+          state enters = 0
+          action took(e: DragEvent)
+            drops = drops + 1
+          action entered(e: DragEvent)
+            enters = enters + 1
+          action left(e: DragEvent)
+            leaves = leaves + 1
+            off = true
+          view
+            column width="100%" height="100%"
+              list virtualized=true estimated-item-height=56 height=56 width="100%" testId="rows"
+                for r in [0] key=`k${r}`
+                  text "Row" height=56
+              row width=400 height=120
+                box testId="side" dragenter=entered dragleave=left width=150 height=120
+                box testId="refuser" drop=took dropAccept="none" disabled=off width=150 height=120
+
+        """)
+        let agent = Agent(session: page.session), item = [["type": "x-exact/landmark", "data": "7"]]
+        let held = agent.tap(["id": Int(try node(page.presenter, "side").id), "dragenter": [] as [String], "items": item])
+        XCTAssertNil(held["error"], "\(held)")
+        let reply = agent.tap(["id": Int(try node(page.presenter, "refuser").id), "drop": [] as [String], "items": item])
+        XCTAssertEqual(reply["refused"] as? Bool, true, "the refusal found before the side's leave disabled the target: \(reply)")
+        XCTAssertEqual(try slot(page.session, "leaves") as? Int, 1)
+        XCTAssertEqual(try slot(page.session, "drops") as? Int, 0)
+    }
+
+    func testTheAgentsHeldDragEndsWhenAValueChangesByteForByte() throws {
+        let page = try fixture(Self.dropZone)
+        let agent = Agent(session: page.session), zone = Int(try node(page.presenter, "zone").id)
+        for value in ["Caf\u{00E9}", "Caf\u{00E9}", "Cafe\u{0301}"] {
+            let reply = agent.tap(["id": zone, "dragenter": [] as [String], "items": [["type": "x-exact/landmark", "data": value]]])
+            XCTAssertNil(reply["error"], "\(reply)")
+        }
+        XCTAssertEqual(try slot(page.session, "enters") as? Int, 2, "the same bytes move the held drag; another spelling of them starts a new one")
+        XCTAssertEqual(try slot(page.session, "leaves") as? Int, 1)
+        _ = agent.tap(["id": zone, "dragleave": true])
     }
 }
 #endif

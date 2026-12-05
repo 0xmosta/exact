@@ -118,7 +118,7 @@ enum FileDrag {
     nonisolated(unsafe) static let hovering = NSHashTable<Presenter>.weakObjects()
     /// The paths, text, link and custom items of the agent's drag held over the window, which a `dragenter` of the same
     /// moves (LLP 1094.000 D18)
-    nonisolated(unsafe) static var agentPayload: [String]?
+    nonisolated(unsafe) static var agentPayload: [[UInt8]]?
     /// Whether each destination set `numberOfValidItemsForDrop` to a subset, so that the full count comes back when every item matches again (LLP 1094.002 D4)
     nonisolated(unsafe) private static var subsetApplied: [ObjectIdentifier: Bool] = [:]
     /// Each dragged item's own `imageComponentsProvider`, by sequence and index, restored with the full count

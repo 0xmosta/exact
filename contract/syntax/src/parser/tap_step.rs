@@ -108,25 +108,28 @@ impl Parser {
             TokenKind::Ident(w) if w == "mediasession" => self.tap_media_session()?,
             TokenKind::Ident(w) if w == "drop" => {
                 self.next();
-                let (mut files, mut text, mut url) = (Vec::new(), None, None);
-                loop {
-                    if self.at_ident("file") {
-                        self.next();
-                        files.push(self.str_lit("the dropped file's path")?);
-                    } else if self.at_ident("text") && text.is_none() {
-                        self.next();
-                        text = Some(self.str_lit("the dropped text")?);
-                    } else if self.at_ident("url") && url.is_none() {
-                        self.next();
-                        url = Some(self.str_lit("the dropped link")?);
-                    } else {
-                        break;
-                    }
+                let (files, items, text, url) = self.drag_offer("drop")?;
+                let refused = self.at_ident("refused");
+                if refused {
+                    self.next();
                 }
-                if files.is_empty() && text.is_none() && url.is_none() {
-                    return self.err("syntax-expected-step", "`drop` takes what the drag carries: `file \"path\"` (from the test file's folder), `text \"…\"` or `url \"…\"`, as `tap \"zone\" drop text \"Mount Fuji\"`");
+                TapForm::Drop {
+                    files,
+                    items,
+                    text,
+                    url,
+                    refused,
                 }
-                TapForm::Drop { files, text, url }
+            }
+            TokenKind::Ident(w) if w == "dragenter" => {
+                self.next();
+                let (files, items, text, url) = self.drag_offer("dragenter")?;
+                TapForm::DragEnter {
+                    files,
+                    items,
+                    text,
+                    url,
+                }
             }
             TokenKind::Ident(w) if w == "history" => {
                 self.next();
@@ -182,6 +185,51 @@ impl Parser {
             at,
             span,
         })
+    }
+
+    /// What a `drop` or `dragenter` carries: `file "path"` (repeated), `item "type" "value"` (repeated), `text "…"`
+    /// and `url "…"` (once each), at least one of them (LLP 1094.002 D6)
+    #[allow(clippy::type_complexity)]
+    fn drag_offer(
+        &mut self,
+        verb: &str,
+    ) -> R<(
+        Vec<String>,
+        Vec<(String, String)>,
+        Option<String>,
+        Option<String>,
+    )> {
+        let (mut files, mut items, mut text, mut url) = (Vec::new(), Vec::new(), None, None);
+        loop {
+            if self.at_ident("file") {
+                self.next();
+                let path = self.str_lit("the dragged file's path")?;
+                // An empty path would name the test file's folder; `"."` does that on purpose
+                if path.is_empty() {
+                    return self.err(
+                        "syntax-expected-step",
+                        &format!("`{verb} file` takes a path, not an empty string: write `\".\"` for the test file's folder"),
+                    );
+                }
+                files.push(path);
+            } else if self.at_ident("item") {
+                self.next();
+                let ty = self.str_lit("the custom item's type, as \"x-exact/landmark\"")?;
+                items.push((ty, self.str_lit("the custom item's value")?));
+            } else if self.at_ident("text") && text.is_none() {
+                self.next();
+                text = Some(self.str_lit("the dragged text")?);
+            } else if self.at_ident("url") && url.is_none() {
+                self.next();
+                url = Some(self.str_lit("the dragged link")?);
+            } else {
+                break;
+            }
+        }
+        if files.is_empty() && items.is_empty() && text.is_none() && url.is_none() {
+            return self.err("syntax-expected-step", &format!("`{verb}` takes what the drag carries: `file \"path\"` (from the test file's folder), `item \"x-exact/<name>\" \"value\"`, `text \"…\"` or `url \"…\"`, as `tap \"zone\" {verb} text \"Mount Fuji\"`"));
+        }
+        Ok((files, items, text, url))
     }
 
     fn refuse_tap_point(&self, form: &str) -> R<()> {

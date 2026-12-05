@@ -92,6 +92,7 @@ component DragDrop
   state dropped: string[] = []
   state droppedText = ""
   state droppedLink = ""
+  state droppedItems = ""
   state dropCount = 0
   state taps = 0
   state picked = ""
@@ -106,6 +107,7 @@ component DragDrop
     dropped = e.files
     droppedText = e.text
     droppedLink = e.url
+    droppedItems = e.items.map((it) => `${it.index}:${it.type}=${it.data}`).join(", ")
     dropFiles(e.files)
   action tapped()
     taps = taps + 1
@@ -185,7 +187,7 @@ component DragDrop
           text "Its fill lies under its whole platter." class=DragCaption
 
       text "Drops" class=DragHeading
-      column dragenter=entered dragleave=left drop=took testId="drop-zone" min-height=120 padding=16 row-gap=6 border-radius=14 border-width=2 border-style="dashed" border-color=(over ? "AccentColor" : "-exact-separator") background-color=(over ? "-exact-secondary-background" : "transparent") align-items="center" justify-content="center"
+      column dragenter=entered dragleave=left drop=took dropAccept="files, text/plain, text/uri-list, x-exact/landmark" testId="drop-zone" min-height=120 padding=16 row-gap=6 border-radius=14 border-width=2 border-style="dashed" border-color=(over ? "AccentColor" : "-exact-separator") background-color=(over ? "-exact-secondary-background" : "transparent") align-items="center" justify-content="center"
         image "symbol:download" font-size=28 color="-exact-secondary-label" aria-hidden=true
         text (not drops ? "You can't drop into UI Gallery on this device yet." : over ? "Let go to drop" : "Drop a file, text or a link from another app here") class=DragTitle text-align="center" testId="drop-prompt"
         if dropCount > 0
@@ -206,3 +208,5 @@ component DragDrop
               text `Text: ${droppedText}` class=DragCaption max-width="100%" overflow-wrap="anywhere" testId="drop-text"
             if droppedLink != ""
               text `Link: ${droppedLink}` class=DragCaption max-width="100%" overflow-wrap="anywhere" testId="drop-link"
+            if droppedItems != ""
+              text `Items: ${droppedItems}` class=DragCaption max-width="100%" overflow-wrap="anywhere" testId="drop-items"
