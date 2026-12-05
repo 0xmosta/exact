@@ -334,15 +334,25 @@ class ActivitiesCleanupTest {
             val localId = send("startActivity", "localonly", JSONObject().put("title", "Local A").put("detail", "1")).getJSONObject("body").getString("id")
             val token = JSONObject(context.getSharedPreferences("exact.activities.meta", Context.MODE_PRIVATE).getString(id, null)!!).getString("token")
 
-            // Switch active generation to B and delete A (GC) so only pinned schemaJson remains.
+            // Local-only (push=false) activity validates consistently against the active generation B both before
+            // and after OTA A is GC'd, and does not enforce the 256 KiB push-pinning schema cap at startActivity.
             File(updateDir, "record.json").writeText("""{"codec":2,"selected":"ota_pin_b","lastGood":"ota_pin_a",$streamJson}""")
             ActivitiesTest.Host.assetRootOverride = otaB.path
             AssetRoot.recordActiveRoot(context, otaB.path)
+            assertEquals(200, send("updateActivity", localId, JSONObject().put("title", "Local B1").put("detail", "2").put("eta", "5m")).getInt("status"))
             otaA.parentFile!!.deleteRecursively()
+            assertEquals(200, send("updateActivity", localId, JSONObject().put("title", "Local B2").put("detail", "3").put("eta", "4m")).getInt("status"))
 
-            // Local-only (push=false) activity must also stay pinned to schema A even after OTA A is GC'd.
-            assertEquals(200, send("updateActivity", localId, JSONObject().put("title", "Local A2").put("detail", "2")).getInt("status"))
-            assertEquals(400, send("updateActivity", localId, JSONObject().put("title", "Local B").put("detail", "2").put("eta", "5m")).getInt("status"))
+            // Large (>256 KiB) schema on a push=false local activity still starts cleanly.
+            val hugeEnum = (0 until 6000).joinToString(",") { "\"val_${it}_${"x".repeat(40)}\"" }
+            File(otaB, "activities/localonly.schema.json").writeText(
+                """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string","enum":[$hugeEnum]}},"required":["title","detail"],"additionalProperties":false}""",
+            )
+            assertEquals(
+                "local-only activity with >256 KiB schema must still start",
+                200,
+                send("startActivity", "localonly", JSONObject().put("title", "Big").put("detail", "val_0_${"x".repeat(40)}")).getInt("status"),
+            )
 
             // Local update with schema-B extra field must be rejected against pinned schema A.
             val badUpdate = send("updateActivity", id, JSONObject().put("title", "Gen B").put("detail", "2").put("eta", "5m"))

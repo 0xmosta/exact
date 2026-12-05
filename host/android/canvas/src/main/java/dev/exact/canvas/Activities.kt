@@ -788,7 +788,7 @@ object Activities {
         val row = rows(context)[kind] ?: throw Refused("activity $kind has no android mapping in app.json's live_activities")
         val schema = loadSchema(context, kind, assetRoot)
         check(row, state, schema)
-        val pinnedSchemaJson = if (schema != null) {
+        val pinnedSchemaJson = if (row.push && schema != null) {
             val text = schema.toString()
             if (text.toByteArray(Charsets.UTF_8).size > MAX_PINNED_SCHEMA_BYTES) {
                 throw Refused("activity $kind's schema exceeds ${MAX_PINNED_SCHEMA_BYTES / 1024} KiB")
@@ -860,7 +860,11 @@ object Activities {
         val reconciledMeta = active(context, id)?.takeIf { it.notification.extras.getString(INSTANCE) == instance }?.let { live ->
             reconcileDisplayedPost(context, id, instance, live.notification.extras.getLong(POST, 0L)).second
         } ?: readMeta(context, id, instance)
-        val effectiveSchema = schema ?: pinnedSchemaFor(context, row.kind, reconciledMeta, reconciledMeta?.shape ?: extras.getString(SHAPE), assetRoot)
+        val effectiveSchema = schema ?: if (row.push) {
+            pinnedSchemaFor(context, row.kind, reconciledMeta, reconciledMeta?.shape ?: extras.getString(SHAPE), assetRoot)
+        } else {
+            loadSchema(context, row.kind, assetRoot)
+        }
         check(row, state, effectiveSchema)
         if (reconciledMeta?.ended == true || reconciledMeta?.pendingPosts?.any { it.ended } == true) {
             throw Refused("activity $id has ended")
@@ -917,7 +921,11 @@ object Activities {
         val reconciledMeta = active(context, id)?.takeIf { it.notification.extras.getString(INSTANCE) == inst }?.let { live ->
             reconcileDisplayedPost(context, id, inst, live.notification.extras.getLong(POST, 0L)).second
         } ?: readMeta(context, id, inst)
-        val effectiveSchema = schema ?: pinnedSchemaFor(context, row.kind, reconciledMeta, reconciledMeta?.shape ?: extras.getString(SHAPE), assetRoot)
+        val effectiveSchema = schema ?: if (row.push) {
+            pinnedSchemaFor(context, row.kind, reconciledMeta, reconciledMeta?.shape ?: extras.getString(SHAPE), assetRoot)
+        } else {
+            loadSchema(context, row.kind, assetRoot)
+        }
         check(row, state, effectiveSchema)
         val baseMeta = commitMeta ?: pendingFor(id, inst)?.commitMeta ?: reconciledMeta
         val highSeq = ActivityStyles.maxSeq(reconciledMeta, baseMeta?.seq)
