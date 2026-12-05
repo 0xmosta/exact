@@ -1,0 +1,40 @@
+// Cube root and four-quadrant arctangent (LLP 1017.003 §Refused, 2026-12-05,
+// expo/exact#2786). atan2(1, 5) exercises libm 0.2.16 vs JavaScriptCore's
+// 1-ULP difference (0.19739555984988078 vs 0.19739555984988075); `chain` feeds
+// cbrt and atan2 results into one another across multiple JS driver rounds.
+component App
+  state y = 1
+  state x = 5
+  derive root = cbrt(27)
+  derive neg = cbrt(-8)
+  derive angle = atan2(y, x)
+  derive branch = angle > 0.19739555984988075 ? 9007199254740992 : 9007199254740994
+  derive step1 = cbrt(angle * 1000)
+  derive step2 = atan2(step1, cbrt(y + x))
+  derive chain = floor(cbrt(atan2(step2, step1) * 1000000) * 1000000)
+  action set(ny: number, nx: number)
+    y = ny
+    x = nx
+  view
+    column
+      text `${root} ${neg} ${1 / cbrt(0)} ${1 / cbrt(-0)}` testId="cbrt"
+      text `${cbrt(1 / 0)} ${cbrt(-1 / 0)} ${cbrt(0 / 0)}` testId="cinf"
+      text `${1 / atan2(0, 1)} ${1 / atan2(-0, 1)} ${1 / atan2(0, 0)} ${1 / atan2(-0, 0)} ${atan2(0, -0)} ${atan2(-0, -0)}` testId="axes"
+      text `${1 / atan2(1, 1 / 0)} ${1 / atan2(-1, 1 / 0)} ${atan2(1 / 0, 1)} ${atan2(-1 / 0, 1)} ${atan2(0 / 0, 1)} ${atan2(1, 0 / 0)}` testId="specials"
+      text `${angle} ${branch} ${chain}` testId="angle"
+      button "q2" press=set(1, -1) testId="q2"
+      button "q3" press=set(-1, -1) testId="q3"
+      button "q4" press=set(-1, 1) testId="q4"
+      button "five" press=set(1, 5) testId="five"
+
+test "special cases and 1-ULP atan2 agreement"
+  expect text "cbrt" == "3 -2 Infinity -Infinity"
+  expect text "cinf" == "Infinity -Infinity NaN"
+  expect state root == 3
+  expect state neg == -2
+  expect state branch == 9007199254740992
+  tap "q2"
+  tap "q3"
+  tap "q4"
+  tap "five"
+  expect state branch == 9007199254740992

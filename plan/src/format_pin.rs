@@ -62,10 +62,12 @@ use crate::FORMAT_DIGEST;
 /// The `fns` table (rows emitted on first call in callee-first lowering order)
 /// and `CallFn` opcode (LLP 1005 §1, expo/exact#1110): every plan-reading host
 /// rebuilds for them.
+/// The `cbrt` and `atan2` roster entries (`Math.cbrt`, `Math.atan2`; LLP
+/// 1017.003 §Refused, expo/exact#2786): every plan-reading host rebuilds for them.
 /// The digest covers all of `tables/format.json`, including comments.
 #[test]
 fn the_format_digest_is_pinned() {
-    const PINNED: u64 = 0x3262_d5ca_99a5_dfa2;
+    const PINNED: u64 = 0xaf40_1908_ffcf_d250;
     assert_eq!(
         FORMAT_DIGEST, PINNED,
         "the plan format digest moved from {PINNED:#018x} to {FORMAT_DIGEST:#018x}: \

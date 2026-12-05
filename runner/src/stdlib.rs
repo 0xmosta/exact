@@ -258,10 +258,12 @@ fn call_value(
         | Stdlib::Range
         | Stdlib::Flat => return None,
         Stdlib::Floor => Value::Number(num(0)?.floor()),
-        // `Math.sin` and `Math.cos` through the pinned `libm`, so every
-        // native target computes the same bits (LLP 1003 §7).
+        // `Math.sin`, `Math.cos`, `Math.cbrt` and `Math.atan2` through the
+        // pinned `libm`, so every native target computes the same bits (LLP 1003 §7).
         Stdlib::Sin => Value::Number(exact_motion::math::sin(num(0)?)),
         Stdlib::Cos => Value::Number(exact_motion::math::cos(num(0)?)),
+        Stdlib::Cbrt => Value::Number(exact_motion::math::cbrt(num(0)?)),
+        Stdlib::Atan2 => Value::Number(exact_motion::math::atan2(num(0)?, num(1)?)),
         // @ref LLP 1102 §3.1, §3.2, §3.4 — `Math.ceil`, `Math.round`, a strict
         // `Number()`, and an age's calendar count.
         Stdlib::Ceil => Value::Number(num(0)?.ceil()),
@@ -1215,6 +1217,83 @@ mod tests {
         ] {
             assert_eq!(calendar_diff(from, to, false), years, "years {from} {to}");
             assert_eq!(calendar_diff(from, to, true), months, "months {from} {to}");
+        }
+    }
+
+    /// LLP 1017.003 §Refused (2026-12-05, expo/exact#2786): ECMA-262 §21.3.2.9
+    /// (`Math.cbrt`) and §21.3.2.5 (`Math.atan2`) special cases on the runner,
+    /// checked by exact bits so `+0.0` and `-0.0` stay distinct.
+    #[test]
+    fn cbrt_and_atan2_match_ecma262_special_cases() {
+        let plan = exact_plan::builder::PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1)
+            .finish()
+            .unwrap();
+        let eval = |f: Stdlib, args: &[f64]| -> f64 {
+            let vals: Vec<Value> = args.iter().copied().map(Value::Number).collect();
+            match call(f, &vals, 0.0, &plan, None, None, None).unwrap() {
+                Value::Number(n) => n,
+                other => panic!("expected number, got {other:?}"),
+            }
+        };
+        let (nan, inf) = (f64::NAN, f64::INFINITY);
+        let pi = std::f64::consts::PI;
+        let pi2 = std::f64::consts::FRAC_PI_2;
+        let pi4 = std::f64::consts::FRAC_PI_4;
+        let pi34 = 3.0 * pi4;
+
+        assert!(eval(Stdlib::Cbrt, &[nan]).is_nan());
+        for (x, want) in [
+            (0.0, 0.0),
+            (-0.0, -0.0),
+            (inf, inf),
+            (-inf, -inf),
+            (27.0, 3.0),
+            (-8.0, -2.0),
+            (-27.0, -3.0),
+            (0.125, 0.5),
+        ] {
+            assert_eq!(
+                eval(Stdlib::Cbrt, &[x]).to_bits(),
+                f64::to_bits(want),
+                "cbrt({x})"
+            );
+        }
+        for (y, x) in [(nan, 1.0), (1.0, nan), (nan, nan)] {
+            assert!(eval(Stdlib::Atan2, &[y, x]).is_nan(), "atan2({y}, {x})");
+        }
+        for (y, x, want) in [
+            (1.0, inf, 0.0),
+            (-1.0, inf, -0.0),
+            (1.0, -inf, pi),
+            (-1.0, -inf, -pi),
+            (0.0, 1.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, -0.0, pi),
+            (0.0, -1.0, pi),
+            (-0.0, 1.0, -0.0),
+            (-0.0, 0.0, -0.0),
+            (-0.0, -0.0, -pi),
+            (-0.0, -1.0, -pi),
+            (1.0, 0.0, pi2),
+            (1.0, -0.0, pi2),
+            (-1.0, 0.0, -pi2),
+            (-1.0, -0.0, -pi2),
+            (inf, 1.0, pi2),
+            (-inf, 1.0, -pi2),
+            (inf, inf, pi4),
+            (inf, -inf, pi34),
+            (-inf, inf, -pi4),
+            (-inf, -inf, -pi34),
+            (1.0, 1.0, pi4),
+            (1.0, -1.0, pi34),
+            (-1.0, -1.0, -pi34),
+            (-1.0, 1.0, -pi4),
+        ] {
+            assert_eq!(
+                eval(Stdlib::Atan2, &[y, x]).to_bits(),
+                f64::to_bits(want),
+                "atan2({y}, {x})"
+            );
         }
     }
 }

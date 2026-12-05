@@ -501,7 +501,9 @@ impl Gen<'_> {
             2 => format!("({}).length", self.sized(env, d)),
             // `round` is JavaScript's `Math.round` (LLP 1102 §3.2).
             3 => {
-                let f = *self.rng.pick(&["floor", "ceil", "round", "sin", "cos"]);
+                let f = *self
+                    .rng
+                    .pick(&["floor", "ceil", "round", "sin", "cos", "cbrt"]);
                 format!("{f}({})", self.expr(env, &Ty::Num, d, false))
             }
             6 => {
@@ -522,7 +524,7 @@ impl Gen<'_> {
                 format!("({a}).indexOf({b})")
             }
             _ => {
-                let f = *self.rng.pick(&["max", "min"]);
+                let f = *self.rng.pick(&["max", "min", "atan2"]);
                 let a = self.expr(env, &Ty::Num, d, false);
                 let b = self.expr(env, &Ty::Num, d, false);
                 format!("{f}({a}, {b})")

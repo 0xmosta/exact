@@ -350,10 +350,13 @@ def stdlib (env : Env) (f : String) (args : List Value) : Result Value :=
     match Value.flat xss with
     | .some ys => .ok (.list ys)
     | .none => .error (.type "`flat` of an item that is not a list")
+  -- LLP 1017.003 §Refused (2026-12-05, expo/exact#2786): cube root and four-quadrant arctangent.
+  | "cbrt", [.num x] => .ok (.num x.cbrt)
+  | "atan2", [.num y, .num x] => .ok (.num (y.atan2 x))
   | "length", _ | "isEmpty", _ | "floor", _ | "max", _ | "min", _ | "first", _ | "at", _
   | "includes", _ | "startsWith", _ | "endsWith", _ | "trim", _ | "join", _
   | "encodeURIComponent", _ | "slice", _ | "replaceAll", _ | "concat", _ | "indexOf", _
-  | "sin", _ | "cos", _ | "sum", _ | "sortBy", _ | "range", _ | "flat", _
+  | "sin", _ | "cos", _ | "cbrt", _ | "atan2", _ | "sum", _ | "sortBy", _ | "range", _ | "flat", _
   | "split", _ | "ceil", _ | "round", _ | "parseNumber", _ | "calendarDiff", _ =>
     .error (.type s!"`{f}` of arguments it does not take")
   | f, vs => routing env f vs

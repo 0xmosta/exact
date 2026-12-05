@@ -163,9 +163,10 @@ pub fn refusal(name: &str) -> Option<String> {
         ),
         // @ref LLP 1116.016 D5 — each edit means what the refused form did, or says what differs.
         "localeCompare" => "Contract has no locale order (it would differ by device): `a < b` compares by UTF-16 code unit, as TypeScript's `<` does; an order for people to read is the data source's".into(),
-        "floor" | "ceil" | "round" | "sin" | "cos" => format!(
+        "floor" | "ceil" | "round" | "sin" | "cos" | "cbrt" => format!(
             "write `{name}(n)`: `Math.{name}(n)`, written as a function"
         ),
+        "atan2" => "write `atan2(y, x)`: `Math.atan2(y, x)`, written as a function".into(),
         // @ref LLP 1027.000 D1 — a draw is a pure function of a seed passed in.
         "random" => "Contract has no ambient randomness (LLP 1027.000 D1): a draw comes from a seed passed to a pure function. For rolls in an expression, copy `roll(seed, k, n)` from docs/recipes/random-rolls.md: `1 + roll(time.seed, rolls, 6)` is a die, with `time` an `exactTime()` resource and `rolls` a counter in state; a deal or a shuffle is the data module's (docs/recipes/random-and-shuffle.md)".into(),
         "String" => "write `x.toString()`, or a template, `` `${x}` ``".into(),

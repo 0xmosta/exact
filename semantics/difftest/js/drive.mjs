@@ -218,11 +218,17 @@ async function runtime(dir) {
   stageHostHelpers(dir);
   writeFileSync(resolve(dir, 'navigation.js'), await bundleHostModule(root, 'navigation.js', { grants: true }));
   writeFileSync(resolve(dir, 'grant-admission.js'), await bundleHostModule(root, 'grant-admission.js'));
-  // `sin` and `cos` answer the runner's bits (`trig` below), not `Math`'s.
-  const roster = resolve(dir, 'roster.js'), engine = 'export const x_sin = Math.sin, x_cos = Math.cos;';
-  const text = readFileSync(roster, 'utf8');
-  if (!text.includes(engine)) throw new Error(`roster.js no longer has \`${engine}\``);
-  writeFileSync(roster, text.replace(engine, 'export const x_sin = x => globalThis.__trig.sin(x), x_cos = x => globalThis.__trig.cos(x);'));
+  // `sin`, `cos`, `cbrt` and `atan2` answer the runner's bits (`trig` below), not `Math`'s.
+  const roster = resolve(dir, 'roster.js');
+  let text = readFileSync(roster, 'utf8');
+  for (const [from, to] of [
+    ['export const x_sin = Math.sin, x_cos = Math.cos;', 'export const x_sin = x => globalThis.__trig.sin(x), x_cos = x => globalThis.__trig.cos(x);'],
+    ['export const x_cbrt = Math.cbrt, x_atan2 = Math.atan2;', 'export const x_cbrt = x => globalThis.__trig.cbrt(x), x_atan2 = (y, x) => globalThis.__trig.atan2(y, x);'],
+  ]) {
+    if (!text.includes(from)) throw new Error(`roster.js no longer has \`${from}\``);
+    text = text.replace(from, to);
+  }
+  writeFileSync(roster, text);
   writeFileSync(resolve(dir, 'draw.js'), 'export const drawer = null;\n');
   writeFileSync(resolve(dir, 'path2d.js'), 'export const browserPath2D = globalThis.Path2D;\n');
   writeFileSync(resolve(dir, 'admission-data.js'), "import {createGrantSet} from './admission.js';export const tsGrantSet=createGrantSet(''),rustGrantSet=createGrantSet('');\n");
@@ -305,19 +311,24 @@ async function drive(script, c, hostSources, css = '') {
       ['HTMLButtonElement', 'button'], ['HTMLIFrameElement', 'iframe']].map(([name, tag]) => [name, { [Symbol.hasInstance]: el => el?.localName === tag }])),
   });
   ctx.globalThis = ctx; ctx.self = ctx; ctx.window = ctx;
-  // The JS target's `sin` and `cos` are the engine's `Math.sin` and
-  // `Math.cos`, held to the runner's libm by value, not by bits (LLP 1003 §7).
+  // The JS target's `sin`, `cos`, `cbrt` and `atan2` are the engine's `Math`
+  // functions, held to the runner's libm by value, not by bits (LLP 1003 §7).
   // Here they answer the runner's bits for each input the harness computed
-  // (`c.trig`, by `sin:`/`cos:` and the input's bits); an input it has not
-  // computed yet is asked for (`asked`) and the case is driven again.
+  // (`c.trig`, by `<fn>:<bits>` or `atan2:<ybits>:<xbits>`); an input it has
+  // not computed yet is asked for (`asked`) and the case is driven again.
   const trig = new Map(Object.entries(c.trig ?? {})), asked = new Set();
-  const answer = (f, x) => {
-    const k = `${f}:${hex(x)}`;
+  const answer = (f, ...xs) => {
+    const k = `${f}:${xs.map(hex).join(':')}`;
     if (trig.has(k)) return fromHex(trig.get(k));
     asked.add(k);
-    return Math[f](x);
+    return Math[f](...xs);
   };
-  ctx.__trig = { sin: x => answer('sin', x), cos: x => answer('cos', x) };
+  ctx.__trig = {
+    sin: x => answer('sin', x),
+    cos: x => answer('cos', x),
+    cbrt: x => answer('cbrt', x),
+    atan2: (y, x) => answer('atan2', y, x),
+  };
   script.runInContext(ctx);
   const { app, names, types, data, journal, clock, advance, advanceBeforeInput, Hosts, Mutations, Sounds, Resources, sourceChanged, commit } = ctx.__drive;
   const notes = [];

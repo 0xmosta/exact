@@ -46,6 +46,12 @@ pub fn atan2(y: f64, x: f64) -> f64 {
     libm::atan2(y, x)
 }
 
+/// Deterministic software cube root.
+#[inline]
+pub fn cbrt(x: f64) -> f64 {
+    libm::cbrt(x)
+}
+
 /// Deterministic software natural logarithm (LLP 1099 D2, amending LLP 1003
 /// §7): UIKit spring conversions solve with it.
 #[inline]
@@ -94,5 +100,6 @@ mod tests {
         assert_eq!(ln(2.0).to_bits(), libm::log(2.0).to_bits());
         assert_eq!(acos(0.5).to_bits(), libm::acos(0.5).to_bits());
         assert_eq!(atan2(1.0, 2.0).to_bits(), libm::atan2(1.0, 2.0).to_bits());
+        assert_eq!(cbrt(8.0).to_bits(), libm::cbrt(8.0).to_bits());
     }
 }

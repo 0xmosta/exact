@@ -933,6 +933,8 @@ fn router_format_round_trips_and_checks_semantic_links() {
         ("split", vec!["string", "string"], "list<string>"),
         ("startsWith", vec!["string", "string"], "bool"),
         ("endsWith", vec!["string", "string"], "bool"),
+        ("cbrt", vec!["number"], "number"),
+        ("atan2", vec!["number", "number"], "number"),
     ] {
         let f = Stdlib::from_name(name).unwrap();
         assert_eq!(f.params(), params);

@@ -579,23 +579,28 @@ fn asked(text: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The runner's answer for a driver's `sin:<bits>` or `cos:<bits>` key, as
-/// its bits: `exact_motion::math`, the runner's pinned libm.
+/// The runner's answer for a driver's `<fn>:<bits>` or `atan2:<ybits>:<xbits>`
+/// key, as its bits: `exact_motion::math`, the runner's pinned libm.
 fn libm(key: &str) -> Option<String> {
-    let (f, bits) = key.split_once(':')?;
-    let x = f64::from_bits(u64::from_str_radix(bits, 16).ok()?);
+    let hex = |s| u64::from_str_radix(s, 16).ok().map(f64::from_bits);
+    let (f, rest) = key.split_once(':')?;
     let y = match f {
-        "sin" => exact_motion::math::sin(x),
-        "cos" => exact_motion::math::cos(x),
+        "sin" => exact_motion::math::sin(hex(rest)?),
+        "cos" => exact_motion::math::cos(hex(rest)?),
+        "cbrt" => exact_motion::math::cbrt(hex(rest)?),
+        "atan2" => {
+            let (yb, xb) = rest.split_once(':')?;
+            exact_motion::math::atan2(hex(yb)?, hex(xb)?)
+        }
         _ => return None,
     };
     Some(format!("{:016x}", y.to_bits()))
 }
 
-/// How many times a case is driven at most while it asks for `sin` or
-/// `cos` of inputs not yet answered: each drive answers the inputs the one
-/// before it reached, so a chain of `n` trig results takes `n + 1`. A case
-/// still asking after the last is a driver error, never scored.
+/// How many times a case is driven at most while it asks for `sin`, `cos`,
+/// `cbrt` or `atan2` of inputs not yet answered: each drive answers the inputs
+/// the one before it reached, so a chain of `n` libm results takes `n + 1`. A
+/// case still asking after the last is a driver error, never scored.
 const TRIG_ROUNDS: usize = 32;
 
 /// Run `cases` on the runner and the JS target, `batch` cases per driver
@@ -706,8 +711,8 @@ fn run_chunk(
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let files: BTreeSet<&Path> = ready.iter().map(|r| r.file.as_path()).collect();
     let programs: Vec<&str> = files.iter().map(|f| bundles[f].as_str()).collect();
-    // Drive every case, then again each that asked for `sin` or `cos` of an
-    // input the harness had not answered, with those answered.
+    // Drive every case, then again each that asked for `sin`, `cos`, `cbrt` or
+    // `atan2` of an input the harness had not answered, with those answered.
     let mut trig: Vec<Trig> = vec![Trig::new(); ready.len()];
     let mut lines: Vec<String> = vec![String::new(); ready.len()];
     let mut pending: Vec<usize> = (0..ready.len()).collect();
@@ -744,7 +749,7 @@ fn run_chunk(
         .map(|(i, r)| {
             if pending.contains(&i) {
                 JsVerdict::Error(format!(
-                    "sin or cos inputs still unanswered after {TRIG_ROUNDS} drives: {}",
+                    "libm inputs still unanswered after {TRIG_ROUNDS} drives: {}",
                     asked(&lines[i]).join(" ")
                 ))
             } else {
@@ -1112,12 +1117,27 @@ mod tests {
         assert_ne!(of[0], of[1]);
     }
 
-    /// The driver's key for `sin(4)` answers the runner's bits, which
-    /// JavaScriptCore's `Math.sin` misses by one unit in the last place.
+    /// The driver's keys for `sin`, `cbrt` and `atan2` answer the runner's
+    /// bits, including `sin(4)` and `atan2(1, 5)` where JavaScriptCore's
+    /// `Math` misses by one unit in the last place.
     #[test]
     fn a_trig_key_answers_the_runners_bits() {
         let key = format!("sin:{:016x}", 4f64.to_bits());
         assert_eq!(libm(&key).as_deref(), Some("bfe837b9dddc1eae"));
+        assert_eq!(
+            libm(&format!("cbrt:{:016x}", (-8f64).to_bits())).as_deref(),
+            Some("c000000000000000")
+        );
+        assert_eq!(
+            libm(&format!(
+                "atan2:{:016x}:{:016x}",
+                1f64.to_bits(),
+                5f64.to_bits()
+            ))
+            .as_deref(),
+            Some("3fc94441f8f7260c")
+        );
+        assert_eq!(libm("atan2:3ff0000000000000"), None);
         assert_eq!(libm("tan:3fe0000000000000"), None);
         let ready = Ready {
             rust: Vec::new(),

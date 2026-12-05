@@ -1,8 +1,8 @@
 # Recipe: the standard functions
 
-Every function an expression may call; `bun exact.mjs contract vocab <name>` has one's rules, or
-what to write for a name Contract lacks. The web's methods are called on their value
-(`s.trim()`, `xs.length`), the rest as functions (`first(xs)`).
+Every function an expression may call; `bun exact.mjs contract vocab <name>` has rules or
+replacements. Web methods are called on their value (`s.trim()`, `xs.length`), the rest as
+functions (`first(xs)`).
 
 - **Text:** `s.trim()` · `s.toLowerCase()` · `s.toUpperCase()` ·
   `s.includes(t)` · `s.startsWith(t)` · `s.endsWith(t)` · `s.indexOf(t)` ·
@@ -14,7 +14,7 @@ what to write for a name Contract lacks. The web's methods are called on their v
   `xs.indexOf(x) -> number` · `xs.join(sep)` · `sum(xs)` · `sortBy(xs, x => key)`, stable ·
   `range(n)`.
 - **Numbers:** `floor(n)` · `ceil(n)` · `round(n)` · `min(a, b)` · `max(a, b)` ·
-  `sin(rad)` · `cos(rad)` · `+ - * / %`.
+  `sin(rad)` · `cos(rad)` · `cbrt(x)` · `atan2(y, x)` · `+ - * / %`.
 - **Formatting:** `formatNumber(n, "decimal"|"percent"|"compact")`, `(n, "decimal", 1)`,
   `(n, "currency", "USD")` · `n.toFixed(d)` · `formatDecimal(cents, 2)` ·
   `formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso")` ·

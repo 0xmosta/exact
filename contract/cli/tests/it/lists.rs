@@ -1379,3 +1379,88 @@ fn index_of_and_split_take_list_steps() {
         assert!(trap(&e).contains("IterationLimit"), "{k} {b}: {e:?}");
     }
 }
+
+/// LLP 1017.003 §Refused (2026-12-05, expo/exact#2786): `cbrt(x)` and
+/// `atan2(y, x)` match ECMA-262's `Math.cbrt` and `Math.atan2`, with native
+/// bits from `exact_motion::math` (`libm`).
+#[test]
+fn cbrt_and_atan2_compile_evaluate_and_hint_math_idioms() {
+    let src = r#"component A
+  derive c = cbrt(27)
+  derive a = atan2(1, 1)
+  derive neg = cbrt(-8)
+  derive zeros = `${1 / cbrt(0)} ${1 / cbrt(-0)}`
+  derive cinf = `${cbrt(1 / 0)} ${cbrt(-1 / 0)} ${cbrt(0 / 0)}`
+  derive quads = `${atan2(1, 1)} ${atan2(1, -1)} ${atan2(-1, -1)} ${atan2(-1, 1)}`
+  derive axes = `${1 / atan2(0, 1)} ${1 / atan2(-0, 1)} ${1 / atan2(0, 0)} ${1 / atan2(-0, 0)} ${atan2(0, -0)} ${atan2(-0, -0)} ${atan2(0, -1)} ${atan2(-0, -1)} ${atan2(1, 0)} ${atan2(1, -0)} ${atan2(-1, 0)} ${atan2(-1, -0)}`
+  derive infs = `${1 / atan2(1, 1 / 0)} ${1 / atan2(-1, 1 / 0)} ${atan2(1, -1 / 0)} ${atan2(-1, -1 / 0)} ${atan2(1 / 0, 1)} ${atan2(-1 / 0, 1)} ${atan2(1 / 0, 1 / 0)} ${atan2(1 / 0, -1 / 0)} ${atan2(-1 / 0, 1 / 0)} ${atan2(-1 / 0, -1 / 0)}`
+  derive nans = `${atan2(0 / 0, 1)} ${atan2(1, 0 / 0)} ${atan2(0 / 0, 0 / 0)}`
+  derive oklch = `${cbrt(0.125)} ${atan2(0.05, -0.05)}`
+  view
+    column
+      text `${c} ${neg} ${zeros}` testId="cbrt"
+      text cinf testId="cinf"
+      text `${a}` testId="a"
+      text quads testId="quads"
+      text axes testId="axes"
+      text infs testId="infs"
+      text nans testId="nans"
+      text oklch testId="oklch"
+"#;
+    let plan = contract::compile(src).unwrap();
+    let r = Runner::boot(
+        plan,
+        boxed(Many),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let pi = std::f64::consts::PI;
+    let pi2 = std::f64::consts::FRAC_PI_2;
+    let pi4 = std::f64::consts::FRAC_PI_4;
+    let pi34 = 3.0 * pi4;
+    assert_eq!(shown(&r, "cbrt"), "3 -2 Infinity -Infinity");
+    assert_eq!(shown(&r, "cinf"), "Infinity -Infinity NaN");
+    assert_eq!(shown(&r, "a"), format!("{pi4}"));
+    assert_eq!(shown(&r, "quads"), format!("{pi4} {pi34} -{pi34} -{pi4}"));
+    assert_eq!(
+        shown(&r, "axes"),
+        format!(
+            "Infinity -Infinity Infinity -Infinity {pi} -{pi} {pi} -{pi} {pi2} {pi2} -{pi2} -{pi2}"
+        )
+    );
+    assert_eq!(
+        shown(&r, "infs"),
+        format!("Infinity -Infinity {pi} -{pi} {pi2} -{pi2} {pi4} {pi34} -{pi4} -{pi34}")
+    );
+    assert_eq!(shown(&r, "nans"), "NaN NaN NaN");
+    assert_eq!(shown(&r, "oklch"), format!("0.5 {pi34}"));
+
+    for (expr, id, needle) in [
+        ("Math.cbrt(27)", "syntax-method-call", "write `cbrt(n)`"),
+        (
+            "Math.atan2(1, 1)",
+            "syntax-method-call",
+            "write `atan2(y, x)`",
+        ),
+        (
+            "cbrt(\"8\")",
+            "type-argument",
+            "argument 1 of `cbrt` expects `number`",
+        ),
+        ("atan2(1)", "type-arity", "`atan2` takes 2"),
+        ("atan2(1, 2, 3)", "type-arity", "`atan2` takes 2"),
+        ("sqrt(4)", "type-refused-idiom", "`sqrt` is not in Contract"),
+        (
+            "exp(1)",
+            "type-unknown-function",
+            "`exp` is not in the stdlib roster",
+        ),
+    ] {
+        let bad = format!("component A\n  derive x = {expr}\n  view\n    text `${{x}}`\n");
+        let e = contract::compile(&bad).unwrap_err();
+        assert_eq!(e.id, id, "{expr}: {e}");
+        assert!(e.message.contains(needle), "{expr}: {e}");
+    }
+}

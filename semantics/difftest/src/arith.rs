@@ -6,10 +6,10 @@
 //! overflow and underflow) and natural number `n`, both sides compute
 //! `a + b`, `a - b`, `a * b`, `a / b`, `a % b`, `floor(a)`, `max(a, b)`,
 //! `min(a, b)`, `trunc(a)`, `-a`, `n` as a double, `ceil(a)`, `round(a)`
-//! (JavaScript's `Math.round`), `sin(a)`, `cos(a)`, `sum([a, b, -a])`, and
+//! (JavaScript's `Math.round`), `sin(a)`, `cos(a)`, `cbrt(a)`, `atan2(a, b)`, `sum([a, b, -a])`, and
 //! `a < b`, `a <= b`, `a == b`, as the runner does (`f64` operators, `f64::floor`, `stdlib::js_max`,
 //! `stdlib::js_min`, `f64::trunc`, `f64::ceil`, `stdlib::js_round`). Results are compared by
-//! bits, every NaN one. Trigonometry uses exact_motion::math (libm 0.2.16),
+//! bits, every NaN one. Transcendentals use exact_motion::math (libm 0.2.16),
 //! with tiny inputs, reduction boundaries and large inputs through 1e300.
 //! Each case also carries a numeral and two dates:
 //! `parseNumber` of the numeral and `calendarDiff` of the dates in years and
@@ -24,7 +24,7 @@ use exact_runner::{formatting, stdlib};
 use std::path::Path;
 use std::process::Command;
 
-const OPS: [&str; 25] = [
+const OPS: [&str; 27] = [
     "+",
     "-",
     "*",
@@ -40,6 +40,8 @@ const OPS: [&str; 25] = [
     "round",
     "sin",
     "cos",
+    "cbrt",
+    "atan2",
     "sum",
     "<",
     "<=",
@@ -53,7 +55,7 @@ const OPS: [&str; 25] = [
 ];
 /// The fields printed in hex, then one of three comparison bits, then the
 /// text reads.
-const HEX: usize = 16;
+const HEX: usize = 18;
 const BITS: usize = HEX + 3;
 
 fn canon(x: f64) -> u64 {
@@ -96,7 +98,7 @@ fn expected(c: &Case) -> String {
         None => "refused".into(),
     };
     format!(
-        "{:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {}{}{} {} {} {} {} {} {}",
+        "{:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {}{}{} {} {} {} {} {} {}",
         canon(a + b),
         canon(a - b),
         canon(a * b),
@@ -112,6 +114,8 @@ fn expected(c: &Case) -> String {
         canon(stdlib::js_round(a)),
         canon(exact_motion::math::sin(a)),
         canon(exact_motion::math::cos(a)),
+        canon(exact_motion::math::cbrt(a)),
+        canon(exact_motion::math::atan2(a, b)),
         canon(exact_runner::lists::sum(&[Value::Number(a), Value::Number(b), Value::Number(-a)]).unwrap()),
         bit(a < b),
         bit(a <= b),
@@ -170,6 +174,16 @@ const TRIG_EDGES: &[f64] = &[
     f64::from_bits(0x4015_fdbd_0000_0000),
     f64::from_bits(0x401c_463c_0000_0000),
     f64::from_bits(0x4139_21fb_0000_0000),
+    // libm atan interval cutoffs and cbrt hard-to-round points.
+    f64::from_bits(0x3e40_0000_0000_0000),
+    f64::from_bits(0x3fdc_0000_0000_0000),
+    f64::from_bits(0x3fe6_0000_0000_0000),
+    f64::from_bits(0x3ff3_0000_0000_0000),
+    f64::from_bits(0x4003_8000_0000_0000),
+    f64::from_bits(0x4410_0000_0000_0000),
+    f64::from_bits(0x4009_b782_23aa_307c),
+    f64::from_bits(0x401a_202b_fc89_ddff),
+    f64::from_bits(0xf7f7_92b2_8f60_0000),
     std::f64::consts::FRAC_PI_2,
     std::f64::consts::PI,
     3.0 * std::f64::consts::FRAC_PI_2,
@@ -415,7 +429,7 @@ match line.splitOn \" \" with\n    \
 match OracleText.hexN 16 0 sa.toList, OracleText.hexN 16 0 sb.toList, sn.toNat?, sd.toNat?, sg.toNat? with\n      \
 | some (x, _), some (y, _), some n, some fd, some fg =>\n        \
 let a := F64.ofBits (UInt64.ofNat x)\n        let b := F64.ofBits (UInt64.ofNat y)\n        \
-out.putStrLn s!\"{{cb (a + b)}} {{cb (a - b)}} {{cb (a * b)}} {{cb (a / b)}} {{cb (Number.fmod a b)}} {{cb a.floor}} {{cb (Number.jsMax a b)}} {{cb (Number.jsMin a b)}} {{cb (Number.trunc a)}} {{cb (-a)}} {{cb (F64.ofNat n)}} {{cb a.ceil}} {{cb a.jsRound}} {{cb a.sin}} {{cb a.cos}} {{cb ((Value.sum [.num a, .num b, .num (-a)]).getD F64.nan)}} {{bit (decide (a < b))}}{{bit (decide (a ≤ b))}}{{bit (a == b)}} {{opt cb (Str.parseNumber num)}} {{opt toString (Str.calendarDiff d1 d2 false)}} {{opt toString (Str.calendarDiff d1 d2 true)}} [{{Format.toFixed a fd}}] [{{Format.formatDecimal a fg}}] [{{Format.formatDecimal (Number.trunc a) fg}}]\"\n      \
+out.putStrLn s!\"{{cb (a + b)}} {{cb (a - b)}} {{cb (a * b)}} {{cb (a / b)}} {{cb (Number.fmod a b)}} {{cb a.floor}} {{cb (Number.jsMax a b)}} {{cb (Number.jsMin a b)}} {{cb (Number.trunc a)}} {{cb (-a)}} {{cb (F64.ofNat n)}} {{cb a.ceil}} {{cb a.jsRound}} {{cb a.sin}} {{cb a.cos}} {{cb a.cbrt}} {{cb (a.atan2 b)}} {{cb ((Value.sum [.num a, .num b, .num (-a)]).getD F64.nan)}} {{bit (decide (a < b))}}{{bit (decide (a ≤ b))}}{{bit (a == b)}} {{opt cb (Str.parseNumber num)}} {{opt toString (Str.calendarDiff d1 d2 false)}} {{opt toString (Str.calendarDiff d1 d2 true)}} [{{Format.toFixed a fd}}] [{{Format.formatDecimal a fg}}] [{{Format.formatDecimal (Number.trunc a) fg}}]\"\n      \
 | _, _, _, _, _ => out.putStrLn \"?\"\n    \
 | _ => out.putStrLn \"?\"\n",
         data = data.display().to_string()

@@ -2830,3 +2830,13 @@ stays deferred in `exact2` (belonging to `exact3`'s stateful data actor model,
 LLP 1192). On the web, Rust data sources chain host requests across `answer`/`parse`
 and `Store` writes (`docs/recipes/web-rust-data.md`); on linked native hosts,
 blocking/long-lived work uses `Work::Later` independent continuations (LLP 1162 D1).
+
+**Contract stdlib: `cbrt(x)` and `atan2(y, x)` (Charlie, 2026-12-05; two-seat panel, 2026-12-04; LLP 1017.003 §Refused, expo/exact#2786):**
+`cbrt(x)` and `atan2(y, x)` join Contract's roster (`Math.cbrt` and `Math.atan2`
+written as functions, using the pinned `libm` on native runners so every native
+target gives the same bits, and `Math.cbrt`/`Math.atan2` on the web JS target,
+where ordinary results may differ in the last bits while ECMA-262 special cases
+match). Unblocks OKLCH colour conversion in the view without a data module (the
+component-library port's colour area). Take: none offered; waived by Charlie,
+2026-12-05. Still out: `sqrt`, `exp` and other maths without a view-only use shown
+in source.

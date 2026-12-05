@@ -2,8 +2,10 @@ Look up: `contract vocab <name> …`; list: `--all`.
 
 functions: call -> result
 xs.at(i) -> option<T>  (-1 is last)
+atan2(y, x) -> number
 back(router) -> Router
 calendarDiff(from, to, "years"|"months") -> option<number>  (whole; YYYY-MM-DD)
+cbrt(x) -> number
 ceil|floor(n) -> number
 xs.concat(ys) -> T[]
 cos|sin(rad) -> number

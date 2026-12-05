@@ -1,10 +1,11 @@
 /-
-libm 0.2.16's sin, cos, k_sin, k_cos, rem_pio2 and rem_pio2_large
-(the binary64, prec = 1 path), over the exact F64 operations. Constants
-are their binary64 bits; each authored operation rounds separately.
+libm 0.2.16's sin, cos, k_sin, k_cos, rem_pio2, rem_pio2_large (the binary64,
+prec = 1 path), atan and atan2 over the exact F64 operations, plus cbrt
+(exact nearest-even binary64 cube root, matching libm 0.2.16's core-math cbrt).
+Constants are their binary64 bits; each authored operation rounds separately.
 The floating-point exception flags raised by force_eval are not values.
 
-Origin: FreeBSD /usr/src/lib/msun/src/{s_sin,s_cos,k_sin,k_cos,e_rem_pio2,k_rem_pio2}.c
+Origin: FreeBSD /usr/src/lib/msun/src/{s_sin,s_cos,k_sin,k_cos,e_rem_pio2,k_rem_pio2,s_atan,e_atan2}.c
 Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
 Developed at SunPro / SunSoft, a Sun Microsystems, Inc. business.
 Permission to use, copy, modify, and distribute this software is freely
@@ -237,6 +238,58 @@ private def remPio2 (x : F64) : Int × F64 × F64 := Id.run do
   let (n, y0, y1) := large tx ((x.bexp : Int) - (0x3ff + 23))
   return if x.sign then (-n, -y0, -y1) else (n, y0, y1)
 
+private def fabs (x : F64) : F64 := ofBits (x.bits &&& 0x7fffffffffffffff)
+
+private def atanHi : Array F64 := #[
+  ofBits 0x3fddac670561bb4f, ofBits 0x3fe921fb54442d18,
+  ofBits 0x3fef730bd281f69b, ofBits 0x3ff921fb54442d18]
+
+private def atanLo : Array F64 := #[
+  ofBits 0x3c7a2b7f222f65e2, ofBits 0x3c81a62633145c07,
+  ofBits 0x3c7007887af0cbbd, ofBits 0x3c91a62633145c07]
+
+private def atanA : Array F64 := #[
+  ofBits 0x3fd555555555550d, ofBits 0xbfc999999998ebc4,
+  ofBits 0x3fc24924920083ff, ofBits 0xbfbc71c6fe231671,
+  ofBits 0x3fb745cdc54c206e, ofBits 0xbfb3b0f2af749a6d,
+  ofBits 0x3fb10d66a0d03d51, ofBits 0xbfadde2d52defd9a,
+  ofBits 0x3fa97b4b24760deb, ofBits 0xbfa2b4442c6a6c2f,
+  ofBits 0x3f90ad3ae322da11]
+
+/-- libm 0.2.16's `atan`, used by `atan2`. -/
+private def atan (x : F64) : F64 :=
+  let ix := (x.word >>> 32) &&& 0x7fffffff
+  let sign := x.sign
+  if ix ≥ 0x44100000 then
+    if x.isNaN then nan
+    else
+      let z := atanHi[3]! + ofBits 0x03800000
+      if sign then -z else z
+  else if ix < 0x3e400000 then
+    x
+  else
+    let (id, x') : Option Nat × F64 :=
+      if ix < 0x3fdc0000 then (.none, x)
+      else
+        let ax := fabs x
+        if ix < 0x3ff30000 then
+          if ix < 0x3fe60000 then (.some 0, (2 * ax - 1) / (2 + ax))
+          else (.some 1, (ax - 1) / (ax + 1))
+        else if ix < 0x40038000 then
+          let oneHalf := ofBits 0x3ff8000000000000
+          (.some 2, (ax - oneHalf) / (1 + oneHalf * ax))
+        else
+          (.some 3, (-(1 : F64)) / ax)
+    let z := x' * x'
+    let w := z * z
+    let s1 := z * (atanA[0]! + w * (atanA[2]! + w * (atanA[4]! + w * (atanA[6]! + w * (atanA[8]! + w * atanA[10]!)))))
+    let s2 := w * (atanA[1]! + w * (atanA[3]! + w * (atanA[5]! + w * (atanA[7]! + w * atanA[9]!))))
+    match id with
+    | .none => x' - x' * (s1 + s2)
+    | .some idx =>
+      let r := atanHi[idx]! - (x' * (s1 + s2) - atanLo[idx]! - x')
+      if sign then -r else r
+
 end Trig
 
 /-- Sine in radians, with the bits of the runner's pinned libm 0.2.16. -/
@@ -266,5 +319,75 @@ def cos (x : F64) : F64 :=
     | 1 => -(Trig.kernelSin y0 y1 true)
     | 2 => -(Trig.kernelCos y0 y1)
     | _ => Trig.kernelSin y0 y1 true
+
+/-- Cube root, correctly rounded to binary64 (matching libm 0.2.16's core-math `cbrt`).
+Every finite nonzero binary64 has `cbrt(|x|) ∈ [2^-358, 2^342)` (always normal),
+so scaling by `2^(156 + r - m.log2)` puts `⌊cbrt(N)⌋ ∈ [2^52, 2^53)` with no tie
+(`8 * N` is even while `(2 * k + 1)^3` is odd). -/
+def cbrt (x : F64) : F64 :=
+  if !x.isFinite || x.sig == 0 then
+    if x.isNaN then nan else x
+  else
+    let m := x.sig
+    let k0 := m.log2 + x.uexp
+    let q0 := k0 / 3
+    let r := k0 % 3
+    let n := m <<< (156 + r - m.log2)
+    let k := Id.run do
+      let mut lo : Nat := 1 <<< 52
+      let mut hi : Nat := 1 <<< 53
+      for _ in [:52] do
+        let mid := (lo + hi) >>> 1
+        if mid * mid * mid ≤ n then lo := mid else hi := mid
+      return lo
+    let p := q0 + 664
+    let m' := if 8 * n > (2 * k + 1) ^ 3 then k + 1 else k
+    if m' == (1 <<< 53) then make x.sign (1 <<< 52) (p + 1)
+    else make x.sign m' p
+
+/-- Four-quadrant arctangent in radians, with the bits of the runner's pinned libm 0.2.16. -/
+def atan2 (y x : F64) : F64 :=
+  if x.isNaN || y.isNaN then nan
+  else
+    let ix0 := x.word >>> 32
+    let lx := x.word &&& 0xffffffff
+    let iy0 := y.word >>> 32
+    let ly := y.word &&& 0xffffffff
+    if ix0 == 0x3ff00000 && lx == 0 then Trig.atan y
+    else
+      let m := (if y.sign then 1 else 0) + (if x.sign then 2 else 0)
+      let ix := ix0 &&& 0x7fffffff
+      let iy := iy0 &&& 0x7fffffff
+      let pi := ofBits 0x400921fb54442d18
+      let piLo := ofBits 0x3ca1a62633145c07
+      if iy == 0 && ly == 0 then
+        match m with
+        | 0 | 1 => y
+        | 2 => pi
+        | _ => -pi
+      else if ix == 0 && lx == 0 then
+        if m % 2 == 1 then (-pi) / 2 else pi / 2
+      else if ix == 0x7ff00000 then
+        if iy == 0x7ff00000 then
+          match m with
+          | 0 => pi / 4
+          | 1 => (-pi) / 4
+          | 2 => 3 * pi / 4
+          | _ => (-(3 : F64) * pi) / 4
+        else
+          match m with
+          | 0 => 0
+          | 1 => -(0 : F64)
+          | 2 => pi
+          | _ => -pi
+      else if ix + (64 <<< 20) < iy || iy == 0x7ff00000 then
+        if m % 2 == 1 then (-pi) / 2 else pi / 2
+      else
+        let z := if m ≥ 2 && iy + (64 <<< 20) < ix then 0 else Trig.atan (Trig.fabs (y / x))
+        match m with
+        | 0 => z
+        | 1 => -z
+        | 2 => pi - (z - piLo)
+        | _ => (z - piLo) - pi
 
 end Contract.F64

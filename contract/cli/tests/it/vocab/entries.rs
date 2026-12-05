@@ -233,3 +233,23 @@ fn top_and_bottom_vocab_list_anchor_rows_and_native_host_gaps() {
         "{val}"
     );
 }
+
+#[test]
+fn cbrt_and_atan2_answer_in_vocab_and_on_the_card() {
+    let text = stdout(&vocab(&["cbrt", "atan2"]));
+    for needle in [
+        "cbrt: standard function",
+        "signature: cbrt(number) -> number",
+        "`cbrt(-8)` is `-2`",
+        "write `cbrt(n)`",
+        "atan2: standard function",
+        "signature: atan2(number, number) -> number",
+        "`atan2(0, 1)` is `0`",
+        "write `atan2(y, x)`",
+    ] {
+        assert!(text.contains(needle), "missing {needle}:\n{text}");
+    }
+    let card = stdout(&vocab(&[]));
+    assert!(card.contains("cbrt(x) -> number"), "{card}");
+    assert!(card.contains("atan2(y, x) -> number"), "{card}");
+}
