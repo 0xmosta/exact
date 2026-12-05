@@ -105,6 +105,7 @@ impl Entry {
 }
 
 pub(super) struct Exchange {
+    superseded: bool,
     key: Key,
     previous: Option<Arc<Entry>>,
     started: Instant,
@@ -123,6 +124,8 @@ pub(super) struct Cache {
     pub(super) preload_defined: std::collections::BTreeSet<String>,
     pub(super) grants: String,
     entries: VecDeque<Arc<Entry>>,
+    streaming: Vec<std::sync::Weak<stream::Pending>>,
+    streaming_bytes: Arc<AtomicUsize>,
     // In-flight validations still own these bytes (LLP 1162 D4's bound).
     retired: Vec<Arc<Entry>>,
     pub(super) bytes: usize,
@@ -141,6 +144,8 @@ impl Cache {
             preload_defined: Default::default(),
             grants,
             entries: VecDeque::new(),
+            streaming: Vec::new(),
+            streaming_bytes: Arc::default(),
             retired: Vec::new(),
             bytes: 0,
             preloads: Vec::new(),
@@ -206,7 +211,9 @@ impl Cache {
     }
     pub(super) fn room(&mut self, bytes: usize) -> bool {
         self.collect();
-        while bytes > CAPACITY.saturating_sub(self.bytes) {
+        while bytes
+            > CAPACITY.saturating_sub(self.bytes + self.streaming_bytes.load(Ordering::Relaxed))
+        {
             let held = self
                 .preloads
                 .iter()
@@ -243,6 +250,7 @@ impl Core {
         if let Some(old) = state.cache.take() {
             old.journal_pending.store(false, Ordering::Release);
             cache.journal_pending = old.journal_pending;
+            cache.streaming_bytes = old.streaming_bytes;
         }
         state.cache = Some(cache);
     }
@@ -292,6 +300,7 @@ pub(super) fn exchange(state: &State, job: &Job) -> Option<Exchange> {
         && eligible(request, job.class)
         && request.cache != CacheMode::NoStore)
         .then(|| Exchange {
+            superseded: false,
             key: Key::of(request),
             previous: None,
             started: Instant::now(),
@@ -308,6 +317,9 @@ pub(super) fn asked(state: &mut State, r: &RequestOut, work: bool) {
     };
     // A refresh must survive older completions, even before they start (LLP 1162 D4).
     super::preload::withhold_store(cache, &r.request);
+    cache
+        .streaming
+        .retain(|entry| entry.upgrade().is_some_and(|old| old.key != key));
     for old in state
         .running
         .iter_mut()
@@ -604,6 +616,7 @@ pub(super) fn response(state: &mut State, ticket: u64, response: &mut Response, 
     let Some(run) = state.running.iter_mut().find(|r| r.ticket == ticket) else {
         return;
     };
+    let requested = run.started;
     let Some(exchange) = run.cache_exchange.take() else {
         return;
     };
@@ -620,9 +633,15 @@ pub(super) fn response(state: &mut State, ticket: u64, response: &mut Response, 
         previous,
         started,
         store,
+        superseded,
     } = exchange;
+    // A 304 validates its own snapshot, even when another response has since won.
+    let store = store && !(superseded && response.status == 304);
     if redirected {
         drop(previous);
+        if store {
+            cache.supersede_streams(&mut state.running, &key, requested, false);
+        }
         discard_redirected(cache, &key, store);
         return;
     }
@@ -663,11 +682,23 @@ pub(super) fn response(state: &mut State, ticket: u64, response: &mut Response, 
     }
     let preloads = previous.as_ref().map_or(0, |entry| entry.preloads);
     drop(previous);
+    let body = if run.cached {
+        StoreBody::Revalidated
+    } else {
+        StoreBody::Copy
+    };
+    if store && (response.status == 200 || Directives::of(&response.headers).no_store) {
+        cache.supersede_streams(&mut state.running, &key, requested, false);
+    }
     cache.collect();
     store_response(
-        cache, key, started, store, response, run.cached, preloads, now, wall,
+        cache, key, started, store, response, body, preloads, now, wall,
     );
 }
+
+#[path = "cache_stream.rs"]
+mod stream;
+pub(super) use stream::StreamStore;
 
 #[allow(dead_code)] // Some shells expose no launch entry (LLP 1162.000 D4).
 pub(super) fn store_preload(
@@ -695,7 +726,7 @@ pub(super) fn store_preload(
             started,
             store,
             response,
-            false,
+            StoreBody::Copy,
             if cache.preloads[index].prefetch {
                 0
             } else {
@@ -714,6 +745,12 @@ fn discard_redirected(cache: &mut Cache, key: &Key, store: bool) {
     cache.collect();
 }
 
+enum StoreBody {
+    Copy,
+    Revalidated,
+    Take,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn store_response(
     cache: &mut Cache,
@@ -721,7 +758,7 @@ fn store_response(
     started: Instant,
     store: bool,
     response: &mut Response,
-    cached: bool,
+    body: StoreBody,
     preloads: u16,
     now: Instant,
     wall: SystemTime,
@@ -735,7 +772,7 @@ fn store_response(
     }
     let received = wall.duration_since(UNIX_EPOCH).unwrap_or_default();
     let delay = now.saturating_duration_since(started);
-    if cached {
+    if matches!(body, StoreBody::Revalidated) {
         set(
             &mut response.headers,
             "age",
@@ -771,7 +808,10 @@ fn store_response(
     let response = Response {
         status: 200,
         headers,
-        body: response.body.clone(),
+        body: match body {
+            StoreBody::Take => std::mem::take(&mut response.body),
+            _ => response.body.clone(),
+        },
     };
     cache.insert(Entry {
         key,
@@ -976,6 +1016,11 @@ fn drop_urls(cache: &mut Cache, urls: &[String]) {
     drop_entries(cache, urls);
 }
 pub(super) fn drop_entries(cache: &mut Cache, urls: &[String]) {
+    cache.streaming.retain(|entry| {
+        entry
+            .upgrade()
+            .is_some_and(|old| !urls.contains(&old.key.url))
+    });
     for index in (0..cache.entries.len()).rev() {
         if urls.contains(&cache.entries[index].key.url) {
             cache.remove(index);
@@ -985,6 +1030,15 @@ pub(super) fn drop_entries(cache: &mut Cache, urls: &[String]) {
 }
 #[allow(dead_code)] // Some shells expose no launch entry (LLP 1162.000 D4).
 pub(super) fn drop_preload_copy(cache: &mut Cache, index: usize) {
+    cache.streaming.retain(|entry| {
+        entry.upgrade().is_some_and(|old| {
+            old.preloads & (1 << index) == 0
+                && !cache
+                    .entries
+                    .iter()
+                    .any(|entry| entry.key == old.key && entry.preloads & (1 << index) != 0)
+        })
+    });
     for i in (0..cache.entries.len()).rev() {
         if cache.entries[i].preloads & (1 << index) != 0 {
             cache.remove(i);

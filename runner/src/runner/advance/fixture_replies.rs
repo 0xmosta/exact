@@ -118,7 +118,11 @@ impl<D: DataSource> Runner<D> {
                     ..
                 }
             );
-        if !matches!(outcome, Outcome::Response(_)) && !delayed_timeout {
+        if !matches!(
+            outcome,
+            Outcome::Response(_) | Outcome::FetchBody(crate::response_body::BodyDelivery::Head(..))
+        ) && !delayed_timeout
+        {
             self.clock.fixtures.remove(i);
             return Some((outcome, timing));
         }

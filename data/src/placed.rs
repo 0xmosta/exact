@@ -312,6 +312,7 @@ pub struct Placed<D> {
     retired: Arc<AtomicBool>,
     recorded: BTreeMap<u64, Recorded>,
     hosted: HashMap<u64, u64>,
+    worker_work: HashMap<u64, Work>,
     sent: HashSet<(Key, u64)>,
     kept: HashMap<u64, Option<u64>>,
     deliveries: HashMap<u64, Arc<Mutex<Option<Outcome>>>>,
@@ -415,6 +416,7 @@ impl<D: DataSource + 'static> Placed<D> {
             retired: Arc::default(),
             recorded: BTreeMap::new(),
             hosted: HashMap::new(),
+            worker_work: HashMap::new(),
             sent: HashSet::new(),
             kept: HashMap::new(),
             deliveries: HashMap::new(),
@@ -929,6 +931,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
             recorded_key(call).0.is_none() || tokens.contains(token) || held_live.contains(token)
         });
         self.hosted.retain(|token, _| tokens.contains(token));
+        self.worker_work.retain(|token, _| tokens.contains(token));
         self.let_go(&live);
         let recorded = &self.recorded;
         let newer = |k: &Key| matches!(live.get(k), Some(Some(t)) if matches!(recorded.get(t), Some(Recorded::Answer { .. })));
@@ -987,7 +990,8 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
     }
 
     fn host_continuation(&self, token: u64) -> bool {
-        self.hosted.contains_key(&token)
+        self.worker_work.contains_key(&token)
+            || self.hosted.contains_key(&token)
             || (self.owner.is_none()
                 && self
                     .inner
@@ -997,6 +1001,9 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
 
     fn dispatch(&mut self, token: u64, store: &Store) -> Dispatch {
         self.flush_abandoned(store);
+        if let Some(work) = self.worker_work.remove(&token) {
+            return Dispatch::Run(work);
+        }
         if let Some(slot) = self.deliveries.get(&token) {
             let outcome = slot.lock().unwrap().take();
             let Some(outcome) = outcome else {
@@ -1148,6 +1155,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
     }
 
     fn discard(&mut self, token: u64) {
+        self.worker_work.remove(&token);
         if let Some(kept) = self.deliveries_of.get(&token).copied() {
             self.delivery_ended(kept);
             self.kept.remove(&kept);

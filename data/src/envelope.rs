@@ -306,6 +306,9 @@ fn request_from(json: &Json) -> Result<Request, DataError> {
                     })?,
             ),
         },
+        // A pull's body stays in process: the worker hands it over beside its
+        // work (`placed::worker::Handoff`).
+        fetch_body_pull: None,
         local: json["local"].as_bool().unwrap_or(false),
         http: match &json["max_response_bytes"] {
             Json::Null => HttpScheduling::Ordered,

@@ -5,7 +5,8 @@ impl Machine {
     pub(in super::super) fn retire(&self) {
         self.stop(&mut self.shared.state.lock().unwrap());
         let transports = std::mem::take(&mut *self.transports.lock().unwrap());
-        for (transport, _, file_transport) in transports.iter().flatten() {
+        for (transport, _, file_transport, workers) in transports.iter().flatten() {
+            ibex2::stdlib::fetch_async::WorkerService::retire(workers.as_ref());
             transport.retire();
             if let Some(ft) = file_transport {
                 ft.retire();

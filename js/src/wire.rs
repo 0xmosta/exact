@@ -35,6 +35,7 @@ pub(crate) fn request_from_json(text: &str, body: Option<&[u8]>) -> Result<Reque
         },
         continuation: None,
         independent_continuation: None,
+        fetch_body_pull: None,
         local: false,
         storage: None,
         surface: None,
@@ -204,12 +205,26 @@ pub(super) struct FetchWire {
 }
 
 enum FetchBody {
+    Reader(exact_runner::response_body::ResponseBody),
     Text(String),
     Bytes(Vec<u8>),
 }
 
 impl FetchWire {
     pub(super) fn new(outcome: Outcome) -> Self {
+        use exact_runner::response_body::BodyDelivery;
+        if let Outcome::FetchBody(delivery) = outcome {
+            return match delivery {
+                BodyDelivery::Head(head, reader) => Self {
+                    metadata: json!({ "response": { "status": head.status, "headers": head.headers, "readable": true } }).to_string(),
+                    body: FetchBody::Reader(reader),
+                },
+                BodyDelivery::Chunk(bytes) => Self {
+                    metadata: json!({"chunk": bytes.len()}).to_string(),
+                    body: FetchBody::Bytes(bytes),
+                },
+            };
+        }
         let Outcome::Response(response) = outcome else {
             return Self {
                 metadata: outcome_to_json(&outcome).to_string(),
@@ -241,6 +256,12 @@ impl FetchWire {
     ) -> Result<String, String> {
         let ticket = ticket.to_string();
         match self.body {
+            FetchBody::Reader(reader) => {
+                host.bodies.opening = Some(reader);
+                let result = engine.call("__exact_fulfill", [&ticket, &self.metadata, ""]);
+                host.bodies.opening = None;
+                result
+            }
             FetchBody::Text(text) => {
                 engine.call("__exact_fulfill", [&ticket, &self.metadata, &text])
             }
@@ -261,6 +282,9 @@ pub(crate) fn outcome_to_json(outcome: &Outcome) -> Json {
         }
         Outcome::Surface(_) => {
             json!({"failed":{"kind":"Unsupported","message":"surface result supplied to a fetch continuation"}})
+        }
+        Outcome::FetchBody(_) => {
+            json!({"failed":{"kind":"Unsupported","message":"unexpected streaming reply"}})
         }
         Outcome::Response(r) => json!({
             "response": {
@@ -408,6 +432,7 @@ mod tests {
                 json!({"status": 200, "headers": [["content-type", "application/json"]]});
             let mut expected = json!({"response": response});
             match wire.body {
+                FetchBody::Reader(_) => panic!("a buffered response must carry its bytes"),
                 FetchBody::Text(text) => {
                     assert!(valid);
                     assert_eq!(text.as_bytes(), body);

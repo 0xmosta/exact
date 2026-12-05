@@ -271,6 +271,7 @@ type Lane = (
     Arc<dyn AsyncTransport>,
     ibex2::host::Fetch,
     Option<Arc<dyn AsyncTransport>>,
+    Arc<workers::Workers>,
 );
 
 /// What a finisher applies.
@@ -325,7 +326,11 @@ pub(super) struct Machine {
 
 /// How a lane's transport is made from its owner's bindings.
 pub(super) type Lanes = Arc<
-    dyn Fn(usize, &ibex2::host::Bindings, Arc<workers::Budget>) -> (Arc<dyn AsyncTransport>, bool)
+    dyn Fn(
+            usize,
+            &ibex2::host::Bindings,
+            Arc<dyn ibex2::stdlib::fetch_async::WorkerService>,
+        ) -> (Arc<dyn AsyncTransport>, bool)
         + Send
         + Sync,
 >;
@@ -352,17 +357,17 @@ impl Machine {
         let worker_budget = Arc::new(workers::Budget::default());
         let transport = |lane: usize, b: Option<ibex2::host::Bindings>| {
             b.map(|b| {
-                let (transport, portable) = lanes(lane, &b, worker_budget.clone());
+                let threads = if lane == 0 { 1 } else { super::INDEPENDENT };
+                let workers = Arc::new(workers::Workers::new(threads, worker_budget.clone()));
+                let (transport, portable) = lanes(lane, &b, workers.clone());
                 shared.state.lock().unwrap().book.portable[lane] = portable;
                 // A non-portable lane (DarwinLane) runs `exactBodyTo` through a
                 // lazy blocking adapter over `b.fetch` so disk writes and fsync
                 // never stall its serial URLSession delegate queue (#2960).
                 let file_transport = (!portable).then(|| {
-                    let threads = if lane == 0 { 1 } else { super::INDEPENDENT };
-                    let workers = Arc::new(workers::Workers::new(threads, worker_budget.clone()));
-                    Arc::new(b.fetch.blocking_adapter(workers)) as Arc<dyn AsyncTransport>
+                    Arc::new(b.fetch.blocking_adapter(workers.clone())) as Arc<dyn AsyncTransport>
                 });
-                (transport, b.fetch, file_transport)
+                (transport, b.fetch, file_transport, workers)
             })
         };
         let transports = [transport(0, ordered), transport(1, independent)];
@@ -833,6 +838,15 @@ impl Machine {
                 refuse(outcome);
             }
             Kind::Http => {
+                if super::response_body::eligible(&request) {
+                    let fixture = match work {
+                        Some(OwnedWork::HttpResponse(f)) => Some(f),
+                        _ => None,
+                    };
+                    return self.open_reader(
+                        lane, run, request, class, forced, scoped, fixture, abort, retiring,
+                    );
+                }
                 if let Some(outcome) =
                     super::cache::prepare(&self.shared, run.0, &mut request, class, forced)
                         .or_else(|| super::cache::missing(&request, forced))
@@ -1076,9 +1090,7 @@ pub(super) fn asynch_lanes() -> Lanes {
 /// Each lane's transport the owner's blocking one, on bounded, reserved
 /// workers.
 pub(super) fn portable_lanes() -> Lanes {
-    Arc::new(|lane, bindings: &ibex2::host::Bindings, budget| {
-        let threads = if lane == 0 { 1 } else { super::INDEPENDENT };
-        let workers = Arc::new(workers::Workers::new(threads, budget));
+    Arc::new(|_, bindings: &ibex2::host::Bindings, workers| {
         (Arc::new(bindings.fetch.blocking_adapter(workers)), true)
     })
 }

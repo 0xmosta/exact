@@ -51,7 +51,7 @@ impl AsyncTransport for Tracked {
         // code, including refusal or unwind before an exchange is returned.
         let inner = self.machine.transports.lock().unwrap()[transport_lane]
             .as_ref()
-            .map(|(transport, _, file_transport)| {
+            .map(|(transport, _, file_transport, _)| {
                 if is_file {
                     file_transport.as_ref().unwrap_or(transport).clone()
                 } else {

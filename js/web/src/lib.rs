@@ -296,7 +296,10 @@ impl Module {
                             ))
                         }
                         Outcome::Response(response) => response.body,
-                        Outcome::Message(_) | Outcome::Messages(_) | Outcome::Closed { .. } => {
+                        Outcome::FetchBody(_)
+                        | Outcome::Message(_)
+                        | Outcome::Messages(_)
+                        | Outcome::Closed { .. } => {
                             return Err(unavailable(
                                 "a stream message supplied to JavaScript checkpoint",
                             ))
@@ -561,6 +564,9 @@ impl Module {
 /// A reply as the browser module's `resume` and `message` take it.
 fn outcome_json(outcome: Outcome) -> Result<Json, DataError> {
     Ok(match outcome {
+        Outcome::FetchBody(_) => {
+            return Err(unavailable("native response reader supplied to web fetch"))
+        }
         Outcome::Storage(_) => return Err(unavailable("storage result supplied to fetch")),
         Outcome::Surface(_) => return Err(unavailable("surface result supplied to fetch")),
         Outcome::Response(r) => object([(

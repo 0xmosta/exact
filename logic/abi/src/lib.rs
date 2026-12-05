@@ -348,6 +348,10 @@ fn encode_outcome(w: &mut Writer, outcome: &Outcome) {
             bytes(w, payload);
         }
         Outcome::Surface(SurfaceOutcome::Restored) => w.u8(7),
+        Outcome::FetchBody(_) => {
+            w.u8(3);
+            w.string("a native response reader cannot cross the Wasm ABI");
+        }
         Outcome::Response(r) => {
             w.u8(0);
             w.u16(r.status);
@@ -903,6 +907,7 @@ fn read_http(r: &mut Reader<'_>, tag: u8) -> Result<Request, String> {
         },
         continuation: None,
         independent_continuation: None,
+        fetch_body_pull: None,
         local: false,
         storage: None,
         surface: None,

@@ -71,9 +71,10 @@ extern "C" {
 ///
 /// Owns a lazy pool of `NSURLSession`s (Exact patch 49). A collected
 /// exchange (`Request::collected`), up to 64 MiB and not open-ended, runs on
-/// one shared session, whose delegate waits only while a reply is a mebibyte
-/// ahead of its reader: every such exchange shares its connection pool, and
-/// HTTP/2 or HTTP/3 one connection an origin. Any other
+/// one shared session. A task pauses when it is a mebibyte ahead of its
+/// reader while the shared delegate continues servicing other tasks. These
+/// exchanges share a connection pool, including one multiplexed connection
+/// per origin over HTTP/2 or HTTP/3. Any other
 /// exchange leases one of at most four sessions of its own until native
 /// completion; a fifth open of that kind waits cancellably for a lease, so
 /// consumers must consume or drop large unfinished responses to return
@@ -86,8 +87,9 @@ extern "C" {
 /// platform-controlled.
 ///
 /// CFNetwork can defer its response callback until an initial body byte arrives,
-/// including with an explicit MIME type. `open` returns at that callback, before
-/// body completion. Cancellation also interrupts this pre-header interval.
+/// even with an explicit MIME type. Without a MIME type it may wait for more
+/// bytes or EOF to sniff the type. `open` returns at that callback. Cancellation
+/// also interrupts the pre-header wait.
 ///
 /// Sessions remain ephemeral, with no cookie jar or cache. Creating the pool is
 /// lazy and creating each platform session happens on its first lease, keeping

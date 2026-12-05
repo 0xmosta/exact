@@ -541,6 +541,7 @@ impl DataSource for Markdown {
                 None,
                 Outcome::Response(_)
                 | Outcome::Storage(_)
+                | Outcome::FetchBody(_)
                 | Outcome::Surface(_)
                 | Outcome::Message(_)
                 | Outcome::Messages(_)

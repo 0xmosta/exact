@@ -193,7 +193,7 @@ impl DataSource for Module {
     }
 
     fn host_continuation(&self, token: u64) -> bool {
-        self.host.secrets.contains(token)
+        self.host.secrets.contains(token) || self.host.bodies.contains(token)
     }
 
     fn configure_storage(
@@ -216,6 +216,9 @@ impl DataSource for Module {
     }
 
     fn dispatch(&mut self, token: u64, store: &Store) -> Dispatch {
+        if let Some(dispatch) = self.host.bodies.dispatch(token) {
+            return dispatch;
+        }
         if let Some(dispatch) = self.host.secrets.dispatch(token) {
             return dispatch;
         }
@@ -254,6 +257,9 @@ impl DataSource for Module {
     }
 
     fn continuation(&mut self, token: u64) -> Option<Box<dyn FnOnce() -> Outcome + Send>> {
+        if let Some(read) = self.host.bodies.take(token) {
+            return Some(read);
+        }
         if token == exact_runner::BACKGROUND {
             return Some(
                 self.storage
@@ -359,7 +365,12 @@ impl DataSource for Module {
     /// drops the new one here.
     fn discard(&mut self, token: u64) {
         self.host.secrets.cancel_wait(token);
-        let Some(at) = self.parked.iter().position(|(_, p)| p.call == token) else {
+        let pull = self.host.bodies.discard(token);
+        let Some(at) = self
+            .parked
+            .iter()
+            .position(|(_, p)| p.call == token || (pull && p.ticket == token))
+        else {
             return;
         };
         let (_, parked) = self.parked.remove(at);

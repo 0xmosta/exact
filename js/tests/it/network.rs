@@ -4,8 +4,9 @@
 use exact_js::Module;
 use exact_kernel::Kernel;
 use exact_plan::Value;
-use exact_render::Executor;
+mod executor;
 use exact_runner::{DataSource, Dispatch, Runner};
+use executor::Executor;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -162,8 +163,6 @@ impl Server {
         )
         .unwrap();
         arrival.stream.shutdown(Shutdown::Write).unwrap();
-        // Wait for consumption so reverse releases cannot coalesce (LLP 1162 D1).
-        assert_eq!(arrival.stream.read(&mut [0]).unwrap(), 0);
     }
 
     fn assert_counts(&self, total: usize, peak: usize) {
@@ -185,6 +184,14 @@ impl Drop for Server {
 }
 
 fn boot(server: &Server, component: &str) -> (Runner<Module>, Executor) {
+    boot_on(server, component, Executor::start)
+}
+
+fn boot_on(
+    server: &Server,
+    component: &str,
+    start: fn(&str) -> Executor,
+) -> (Runner<Module>, Executor) {
     let src = format!("{SHAPE}{}", component.replace("ORIGIN", &server.origin()));
     let mut module = Module::loaded(HBC.to_vec(), "test.network", MODULE_GRANTS).unwrap();
     module.set_budget_ms(f64::INFINITY);
@@ -196,7 +203,7 @@ fn boot(server: &Server, component: &str) -> (Runner<Module>, Executor) {
         "/",
     )
     .unwrap();
-    let executor = Executor::start(&format!("net.fetch {}", server.origin()));
+    let executor = start(&format!("net.fetch {}", server.origin()));
     (runner, executor)
 }
 
@@ -218,8 +225,8 @@ fn dispatch_one(
     }
 }
 
-fn submit_parked(
-    r: &mut Runner<Module>,
+fn submit_parked<D: DataSource>(
+    r: &mut Runner<D>,
     executor: &Executor,
     parked: &mut std::collections::BTreeMap<u64, exact_runner::RequestOut>,
 ) -> usize {
@@ -247,10 +254,11 @@ fn submit(r: &mut Runner<Module>, executor: &Executor) -> usize {
     count
 }
 
-fn settle(r: &mut Runner<Module>, executor: &Executor) {
+fn settle(r: &mut Runner<Module>, executor: &Executor) -> usize {
+    let mut submitted = 0;
     let until = Instant::now() + LIMIT;
     loop {
-        submit(r, executor);
+        submitted += submit(r, executor);
         if !r.has_pending() {
             assert!(
                 r.failed_resources().is_empty(),
@@ -258,7 +266,7 @@ fn settle(r: &mut Runner<Module>, executor: &Executor) {
                 r.failed_resources()
             );
             assert_eq!(r.data().in_flight(), 0);
-            return;
+            return submitted;
         }
         let outcomes = executor.drain();
         if outcomes.is_empty() {
@@ -274,6 +282,377 @@ fn settle(r: &mut Runner<Module>, executor: &Executor) {
 
 fn result(text: &str, order: &str) -> Value {
     Value::record(vec![Value::str(text), Value::str(order)])
+}
+
+#[test]
+fn fetch_exposes_the_head_and_first_byte_before_eof() {
+    let url_session = cfg!(target_vendor = "apple")
+        && std::env::var("EXACT_RENDER_TRANSPORT").as_deref() == Ok("platform");
+    assert_early_fetch(Executor::start, "", url_session);
+}
+
+#[test]
+fn fetch_exposes_a_typed_response_before_eof() {
+    assert_early_fetch(
+        Executor::start,
+        "Content-Type: application/octet-stream\r\n",
+        false,
+    );
+}
+
+fn assert_early_fetch(
+    start: fn(&str) -> Executor,
+    mime_header: &'static str,
+    probe_untyped_apple: bool,
+) {
+    let server = Server::start();
+    let (mut runner, executor) = boot_on(
+        &server,
+        r#"component App
+  resource result = readBody("ORIGIN") as shape Result
+  view
+    text result.text
+"#,
+        start,
+    );
+    submit(&mut runner, &executor);
+    let peer = std::thread::spawn(move || {
+        let arrival = server.take(1).pop().unwrap();
+        assert_eq!(arrival.path, "body");
+        let mut body = arrival.stream;
+        write!(
+            body,
+            "HTTP/1.1 201 Created\r\n{mime_header}Content-Length: 4\r\nConnection: close\r\n\r\nA"
+        )
+        .unwrap();
+        // #3209: URLSession may wait for more bytes to identify an untyped body.
+        // Record whether it delivered the head during the pause, then let the
+        // client finish. Typed responses and rustls must acknowledge both steps.
+        let mut tail_sent = false;
+        for path in ["head-201", "first-65"] {
+            let mut ack = if probe_untyped_apple && !tail_sent {
+                match server.arrivals.recv_timeout(Duration::from_millis(250)) {
+                    Ok(ack) => ack,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        eprintln!("#3209: URLSession held /{path} until the untyped peer released the tail");
+                        body.write_all(b"B\0\xff").unwrap();
+                        tail_sent = true;
+                        server.take(1).pop().unwrap()
+                    }
+                    Err(error) => panic!("peer stopped while waiting for /{path}: {error}"),
+                }
+            } else {
+                server.take(1).pop().unwrap()
+            };
+            assert_eq!(ack.path, path);
+            ack.stream
+                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                .unwrap();
+        }
+        if !tail_sent {
+            body.write_all(b"B\0\xff").unwrap();
+        }
+    });
+    settle(&mut runner, &executor);
+    peer.join().unwrap();
+    assert_eq!(runner.resource("result"), Some(&result("66,0,255", "")));
+}
+
+#[test]
+fn another_answer_can_acknowledge_a_pending_body_read_on_the_same_worker() {
+    let server = Server::start();
+    let src = format!("{SHAPE}component App\n  resource slow = one(\"ORIGIN\", \"held\", \"GET\") as shape Result\n  mutation ack as shape Result\n  action acknowledge\n    send ack = one(\"ORIGIN\", \"ack\", \"GET\")\n  view\n    text slow.text\n").replace("ORIGIN", &server.origin());
+    let plan = contract::compile(&src).unwrap();
+    let mut module = Module::new(HBC.to_vec(), "test.network", MODULE_GRANTS);
+    module.set_budget_ms(f64::INFINITY);
+    let mut data = module.placed(exact_runner::Placement::Worker);
+    data.bind(&plan);
+    data.activate().unwrap();
+    let mut r = Runner::boot(
+        plan,
+        data,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let executor = Executor::start(&format!("net.fetch {}", server.origin()));
+    let peer = std::thread::spawn(move || {
+        let mut first = server.take(1).pop().unwrap();
+        assert_eq!(first.path, "held");
+        first.stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 2\r\nConnection: close\r\n\r\nA").unwrap();
+        let ack = server.take(1).pop().unwrap();
+        assert_eq!(ack.path, "ack");
+        server.release(ack);
+        first.stream.write_all(b"B").unwrap();
+    });
+    let mut parked = std::collections::BTreeMap::new();
+    let until = Instant::now() + LIMIT;
+    loop {
+        let mut pulling = false;
+        for request in r.take_requests() {
+            pulling |= request.request.is_independent_continuation();
+            let dispatch = request
+                .request
+                .continuation
+                .map(|token| r.dispatch_work(token));
+            dispatch_one(&executor, &mut parked, request, dispatch);
+        }
+        if pulling {
+            break;
+        }
+        assert!(Instant::now() < until, "owner did not yield the body pull");
+        executor.wait(until);
+        for (ticket, outcome, elapsed) in executor.drain() {
+            r.fulfill_measured(ticket, outcome, elapsed).unwrap();
+        }
+    }
+    r.act("acknowledge", vec![]).unwrap();
+    pump_until(&mut r, &executor, &mut parked, |r| !r.has_pending());
+    peer.join().unwrap();
+    assert!(r.failed_resources().is_empty());
+    assert!(
+        matches!(r.resource("slow"), Some(Value::Record(fields)) if fields[0].as_str() == Some("AB"))
+    );
+}
+
+/// A worker-placed module's body pulls are admitted outside lane 1, as a
+/// module on main's are: neither lane 1's workers, its bytes nor its tickets
+/// can hold a read of a body the executor already opened.
+#[test]
+fn a_worker_s_body_pull_needs_no_lane_worker_bytes_or_ticket() {
+    // exact-executor's lane 1: six workers, 128 tickets, and room for one
+    // 64 MiB body and a little more.
+    let crowds: [&[u32]; 3] = [&[1 << 10; 6], &[64 << 20, 3840 << 10], &[1 << 10; 128]];
+    for ceilings in crowds {
+        let server = Server::start();
+        let keys = (ceilings.iter().enumerate())
+            .map(|(n, ceiling)| format!("\"{ceiling}-{n}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let src = format!("{SHAPE}component App\n  state keys = [{keys}]\n  resource crowd = independent(\"ORIGIN\", k) for k in keys key=k as shape Result\n  resource slow = one(\"ORIGIN\", \"held\", \"GET\") as shape Result\n  view\n    text slow.text\n").replace("ORIGIN", &server.origin());
+        let plan = contract::compile(&src).unwrap();
+        let mut module = Module::new(HBC.to_vec(), "test.network", MODULE_GRANTS);
+        module.set_budget_ms(f64::INFINITY);
+        let mut data = module.placed(exact_runner::Placement::Worker);
+        data.bind(&plan);
+        data.activate().unwrap();
+        let mut r = Runner::boot(
+            plan,
+            data,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let executor = Executor::start(&format!("net.fetch {}", server.origin()));
+        let (done, finished) = channel::<()>();
+        // The module's turns run in order: those that send the crowd run before
+        // the one that reads the body, so lane 1 is full when the read comes.
+        let peer = std::thread::spawn(move || {
+            let mut crowd = Vec::new();
+            let mut held = loop {
+                let arrival = server.take(1).pop().unwrap();
+                if arrival.path == "held" {
+                    break arrival;
+                }
+                crowd.push(arrival);
+            };
+            held.stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 2\r\nConnection: close\r\n\r\nAB").unwrap();
+            // The crowd waits unanswered until the body is read.
+            let _ = finished.recv();
+            drop(crowd);
+        });
+        let mut parked = std::collections::BTreeMap::new();
+        let until = Instant::now() + LIMIT;
+        while !matches!(r.resource("slow"), Some(Value::Record(fields)) if fields[0].as_str() == Some("AB"))
+        {
+            for request in r.take_requests() {
+                assert!(
+                    !request.request.is_independent_continuation()
+                        || request.request.fetch_body_pull.is_some(),
+                    "a worker's body pull lost its body"
+                );
+                let dispatch = request
+                    .request
+                    .continuation
+                    .map(|token| r.dispatch_work(token));
+                dispatch_one(&executor, &mut parked, request, dispatch);
+            }
+            for (token, dispatch) in r.release_work() {
+                if let Some(request) = parked.remove(&token) {
+                    dispatch_one(&executor, &mut parked, request, Some(dispatch));
+                }
+            }
+            // The crowd ends only when its connections time out, long after a
+            // read that does not wait for it.
+            assert!(
+                r.failed_resources().is_empty(),
+                "{} crowding requests held the body's read until they failed",
+                ceilings.len()
+            );
+            assert!(Instant::now() < until, "the body's read did not finish");
+            executor.wait(until);
+            for (ticket, outcome, elapsed) in executor.drain() {
+                r.fulfill_measured(ticket, outcome, elapsed).unwrap();
+            }
+        }
+        done.send(()).unwrap();
+        peer.join().unwrap();
+    }
+}
+
+#[test]
+fn a_whole_body_consumer_reads_a_large_response_in_bounded_batches() {
+    let server = Server::start();
+    let (mut runner, executor) = boot(
+        &server,
+        r#"component App
+  resource result = wholeBody("ORIGIN") as shape Result
+  view
+    text result.text
+"#,
+    );
+    submit(&mut runner, &executor);
+    let peer = std::thread::spawn(move || {
+        let mut stream = server.take(1).pop().unwrap().stream;
+        let text = format!("\u{feff}{}€{}", "a".repeat(262140), "z".repeat(262144));
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", text.len()).unwrap();
+        stream.write_all(text.as_bytes()).unwrap();
+    });
+    let pulls = settle(&mut runner, &executor);
+    peer.join().unwrap();
+    assert_eq!(runner.resource("result"), Some(&result("524285", "a€z")));
+    assert_eq!(pulls, 4, "three batches and EOF");
+}
+
+#[test]
+fn an_unread_large_response_leaves_the_connection_pool_usable() {
+    assert_backpressure(Executor::start);
+}
+
+fn assert_backpressure(start: fn(&str) -> Executor) {
+    let server = Server::start();
+    let (mut runner, executor) = boot_on(
+        &server,
+        r#"component App
+  resource result = pausedBody("ORIGIN") as shape Result
+  view
+    text result.text
+"#,
+        start,
+    );
+    submit(&mut runner, &executor);
+    const SIZE: usize = 3 << 20;
+    let peer = std::thread::spawn(move || {
+        let mut stream = server.take(1).pop().unwrap().stream;
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {SIZE}\r\nConnection: close\r\n\r\n").unwrap();
+        let bytes: Vec<_> = (0..SIZE).map(|i| (i % 251) as u8).collect();
+        let (resume, resumed) = channel();
+        let writer = std::thread::spawn(move || {
+            stream.write_all(&bytes[..(3 << 19)]).unwrap();
+            resumed.recv_timeout(LIMIT).unwrap();
+            stream.write_all(&bytes[(3 << 19)..]).unwrap();
+        });
+        let mut probe = server.take(1).pop().unwrap();
+        assert_eq!(probe.path, "probe");
+        probe
+            .stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nready")
+            .unwrap();
+        resume.send(()).unwrap();
+        writer.join().unwrap();
+    });
+    settle(&mut runner, &executor);
+    peer.join().unwrap();
+    assert_eq!(
+        runner.resource("result"),
+        Some(&result(&SIZE.to_string(), ""))
+    );
+}
+
+#[test]
+fn cancelling_a_fetch_body_releases_the_connection_before_eof() {
+    assert_cancel(Executor::start);
+}
+
+fn assert_cancel(start: fn(&str) -> Executor) {
+    for method in ["abort", "cancel", "abort-collect", "abort-idle"] {
+        let server = Server::start();
+        let (mut runner, executor) = boot_on(
+            &server,
+            &format!(
+                r#"component App
+  resource result = cancelBody("ORIGIN", "{method}") as shape Result
+  view
+    text result.text
+"#
+            ),
+            start,
+        );
+        submit(&mut runner, &executor);
+        let mut stream = server.take(1).pop().unwrap().stream;
+        stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Type: application/octet-stream\r\nX-Content-Type-Options: nosniff\r\nContent-Length: 10\r\nConnection: close\r\n\r\nA").unwrap();
+        let peer = std::thread::spawn(move || {
+            if method != "cancel" {
+                let mut ack = server.take(1).pop().unwrap();
+                assert_eq!(ack.path, "abort");
+                ack.stream
+                    .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                    .unwrap();
+            }
+            assert_eq!(stream.read(&mut [0]).unwrap(), 0, "{method}");
+        });
+        settle(&mut runner, &executor);
+        assert_eq!(runner.resource("result"), Some(&result("404", "")));
+        peer.join().unwrap();
+    }
+}
+
+#[test]
+fn dropping_a_response_releases_its_socket_while_the_request_signal_stays_live() {
+    assert_abandon(Executor::start);
+}
+
+fn assert_abandon(start: fn(&str) -> Executor) {
+    let server = Server::start();
+    let (mut runner, executor) = boot_on(
+        &server,
+        r#"component App
+  resource result = abandonBody("ORIGIN") as shape Result
+  view
+    text result.text
+"#,
+        start,
+    );
+    submit(&mut runner, &executor);
+    let mut stream = server.take(1).pop().unwrap().stream;
+    stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nX-Content-Type-Options: nosniff\r\nContent-Length: 10\r\nConnection: close\r\n\r\nA").unwrap();
+    settle(&mut runner, &executor);
+    assert_eq!(runner.resource("result"), Some(&result("200", "false")));
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_executor_streams_typed_gets_and_releases_paused_or_abandoned_bodies() {
+    assert_early_fetch(
+        Executor::apple,
+        "Content-Type: application/octet-stream\r\n",
+        false,
+    );
+    assert_backpressure(Executor::apple);
+    assert_cancel(Executor::apple);
+    assert_abandon(Executor::apple);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_executor_records_the_untyped_handshake_for_issue_3209() {
+    assert_early_fetch(Executor::apple, "", true);
 }
 
 fn numbers(count: usize) -> String {
@@ -395,6 +774,9 @@ component App
     r.act("read", vec![]).unwrap();
     assert_eq!(submit(&mut r, &executor), 1);
     server.release(first);
+    pump_until(&mut r, &executor, &mut Default::default(), |r| {
+        r.resource("first") == Some(&result("first", "first"))
+    });
     for (path, method, before) in [
         ("write", "POST", vec!["first"]),
         ("second", "GET", vec!["first", "write"]),
@@ -460,16 +842,25 @@ component App
     for a in arrivals {
         let expected = a.path.clone();
         server.release(a);
-        // Drain each reply before releasing the next so completion order is deterministic.
+        // Drive each body through EOF before the next release so completion order is deterministic.
         loop {
+            submit(&mut r, &executor);
             let outcomes = executor.drain();
-            if !outcomes.is_empty() {
-                for (ticket, outcome, elapsed) in outcomes {
-                    r.fulfill_measured(ticket, outcome, elapsed).unwrap();
-                }
+            let delivered = outcomes.iter().any(|(_, outcome, _)| match outcome {
+                exact_runner::Outcome::Response(_) => true,
+                exact_runner::Outcome::FetchBody(
+                    exact_runner::response_body::BodyDelivery::Chunk(bytes),
+                ) => bytes.is_empty(),
+                _ => false,
+            });
+            for (ticket, outcome, elapsed) in outcomes {
+                r.fulfill_measured(ticket, outcome, elapsed).unwrap();
+            }
+            if delivered {
                 break;
             }
             assert!(Instant::now() < until, "timed out waiting for {expected}");
+            submit(&mut r, &executor);
             executor.wait(until);
         }
     }
@@ -485,11 +876,11 @@ component App
     );
 }
 
-fn pump_until(
-    r: &mut Runner<Module>,
+fn pump_until<D: DataSource>(
+    r: &mut Runner<D>,
     executor: &Executor,
     parked: &mut std::collections::BTreeMap<u64, exact_runner::RequestOut>,
-    done: impl Fn(&Runner<Module>) -> bool,
+    done: impl Fn(&Runner<D>) -> bool,
 ) {
     let until = Instant::now() + LIMIT;
     loop {

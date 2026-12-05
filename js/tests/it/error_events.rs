@@ -302,6 +302,75 @@ fn a_listener_s_fetch_goes_out_as_module_work_that_no_answer_waits_for() {
     assert!(heard.ends_with(r#"["reply",204]]"#), "{heard}");
 }
 
+#[test]
+fn an_error_listener_can_read_its_report_body_without_starting_another_fetch() {
+    use exact_runner::response_body::{BodyDelivery, BodyReader, PullMode};
+    use std::sync::{Arc, Mutex};
+
+    struct Body(Mutex<Vec<u8>>);
+    impl BodyReader for Body {
+        fn read(&self, _: PullMode) -> Outcome {
+            Outcome::FetchBody(BodyDelivery::Chunk(std::mem::take(
+                &mut *self.0.lock().unwrap(),
+            )))
+        }
+        fn pull(&self, mode: PullMode, reply: exact_runner::Reply) {
+            reply.send(self.read(mode));
+        }
+        fn cancel(&self) {}
+    }
+    let mut r = report_runner();
+    r.act("go", vec![Value::str(&format!("read-body {URL}"))])
+        .unwrap();
+    let [report] = r
+        .take_requests()
+        .try_into()
+        .unwrap_or_else(|_| panic!("one report expected"));
+    assert_eq!(report.request.method, "GET");
+    let head = Response {
+        status: 200,
+        headers: vec![],
+        body: vec![],
+    };
+    r.fulfill(
+        report.ticket,
+        Outcome::FetchBody(BodyDelivery::Head(
+            head,
+            Arc::new(Body(Mutex::new(b"delivered".to_vec()))),
+        )),
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let [pull] = r
+            .take_requests()
+            .try_into()
+            .unwrap_or_else(|_| panic!("expected a module body pull"));
+        assert_eq!(pull.target, "module work");
+        let exact_runner::Dispatch::Run(exact_runner::Work::Later(start)) =
+            r.dispatch_work(pull.request.continuation.unwrap())
+        else {
+            panic!("a host body pull")
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        start(exact_runner::Reply::new(move |result| {
+            tx.send(result).unwrap()
+        }));
+        r.fulfill(
+            pull.ticket,
+            rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap(),
+        )
+        .unwrap();
+    }
+    assert!(r.take_requests().is_empty());
+    assert!(r.in_flight().is_empty());
+    let heard = go(&mut r, "log").unwrap();
+    assert!(heard.contains(r#"["body","delivered"]"#), "{heard}");
+    assert!(
+        heard.contains("after an error event's listener returned"),
+        "{heard}"
+    );
+}
+
 /// D3: a report is one round. A fetch after the dispatch (after an await, in
 /// a microtask, in the reply's continuation) is refused with a line, and its
 /// refusal is not dispatched again (D4).

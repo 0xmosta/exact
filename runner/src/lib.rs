@@ -83,6 +83,7 @@ mod program;
 pub use program::Program;
 pub mod host_work;
 pub mod request;
+pub mod response_body;
 pub use host_work::HostWork;
 /// The data handler for a BiDi message from a named browser sandbox (LLP 1020.002 D9).
 pub const SCRIPT_MESSAGE: &str = "event:script.message";

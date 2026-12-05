@@ -74,6 +74,7 @@ mod paired;
 mod phase_cost_tests;
 mod pure;
 mod reply;
+mod response_body;
 mod resume;
 mod retirement;
 mod secrets;
@@ -320,6 +321,7 @@ struct HostState {
     /// `CryptoKey`s by handle, never on the heap (LLP 1069.005 D1b, LLP 1195.000 D5 P0b).
     keys: HashMap<u64, crypto_subtle::NativeKey>,
     next_key: u64,
+    bodies: response_body::Bodies,
     /// `DecompressionStream`s' and `CompressionStream`s' contexts by handle,
     /// from the keys' counter, and what the last write yielded
     /// (`compression.rs`).
@@ -946,6 +948,7 @@ impl Module {
         self.parked.clear();
         self.work = Default::default();
         self.host.requests.clear();
+        self.host.bodies = Default::default();
         self.host.reports.clear();
         self.host.aborted.clear();
         self.background = Default::default();

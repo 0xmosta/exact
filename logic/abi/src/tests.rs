@@ -237,6 +237,9 @@ impl DataSource for Fixture {
             Outcome::Message(_) | Outcome::Messages(_) | Outcome::Closed { .. } => {
                 unreachable!("no stream in this fixture")
             }
+            Outcome::FetchBody(_) => {
+                unreachable!("native fetch bodies are refused at the Wasm ABI")
+            }
             Outcome::Response(r) => Ok(Answer::Now(Value::Number(r.status.into()))),
             Outcome::Storage(bytes) => Ok(Answer::Now(Value::list(
                 bytes
@@ -506,6 +509,23 @@ fn preserves_session_store_read_marker_and_write_order() {
         call_reply(module.output(), &mut store).unwrap(),
         Answer::Now(Value::record(vec![Value::str("last"), Value::Number(2.)]))
     );
+}
+
+#[test]
+fn a_native_fetch_body_crosses_the_wasm_abi_as_an_unsupported_failure() {
+    let body = exact_runner::response_body::BodyDelivery::Chunk(vec![0, 128, 255]);
+    let mut encoded = Writer::default();
+    encode_outcome(&mut encoded, &Outcome::FetchBody(body));
+    let bytes = encoded.into_vec();
+    let mut decoded = Reader::new(&bytes);
+    assert_eq!(
+        read_outcome(&mut decoded).unwrap(),
+        Outcome::Failed {
+            kind: FailureKind::Unsupported,
+            message: "a native response reader cannot cross the Wasm ABI".into(),
+        }
+    );
+    end(&decoded).unwrap();
 }
 
 #[test]

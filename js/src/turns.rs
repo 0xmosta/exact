@@ -196,7 +196,7 @@ impl Module {
             .map(|f| {
                 (
                     Module::key(Some(f.target), f.source, f.args),
-                    f.continuation,
+                    f.continuation.filter(|token| Some(*token) != f.fetch),
                 )
             })
             .collect();

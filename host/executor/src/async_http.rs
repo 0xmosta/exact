@@ -2,6 +2,73 @@
 use super::*;
 
 impl Machine {
+    // Use the lane's bounded workers for demand-driven readers. Its native
+    // callback transport reports collected replies; waiting for that event
+    // would deadlock a peer that waits for a header acknowledgement.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn open_reader(
+        self: &Arc<Self>,
+        lane: usize,
+        run: Run,
+        request: Request,
+        class: exact_runner::RequestClass,
+        forced: bool,
+        scope: Option<ibex2::grant::GrantSet>,
+        fixture: Option<super::super::ResponseWork>,
+        abort: AbortController,
+        retiring: AbortRegistration,
+    ) {
+        use ibex2::stdlib::fetch_async::WorkerService;
+        let (transport_lane, overlap) = {
+            let mut state = self.shared.state.lock().unwrap();
+            let Some(active) = find(&mut state.running, run) else {
+                return;
+            };
+            (active.transport_lane, active.overlap)
+        };
+        let binding = self.transports.lock().unwrap()[transport_lane].clone();
+        let Some((_, fetch, _, workers)) = binding else {
+            return self.answer(
+                lane,
+                run,
+                failed(FailureKind::Refused, self.unbound.clone()),
+            );
+        };
+        let worker = match workers.reserve() {
+            Ok(worker) => worker,
+            Err(error) => {
+                return self.answer(lane, run, failed(FailureKind::Refused, error.to_string()))
+            }
+        };
+        let mut fetch = fixture.map_or(fetch, |f| {
+            super::super::outcome::fixture_fetch(&self.grants, f)
+        });
+        if let Some(scope) = scope {
+            fetch = fetch.with_grants(scope);
+        }
+        let machine = self.clone();
+        find(&mut self.shared.state.lock().unwrap().running, run)
+            .expect("starter holds run")
+            .live += 1;
+        let ended = Ended(machine.clone(), lane, run);
+        worker.dispatch(Box::new(move || {
+            let _guards = (ended, retiring);
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                super::super::execute(
+                    Ok(&fetch),
+                    request,
+                    forced,
+                    None,
+                    &abort,
+                    &machine.grants,
+                    overlap,
+                    (&machine.shared, run.0, class),
+                )
+            }))
+            .unwrap_or_else(|_| failed(FailureKind::Aborted, "native fetch panicked"));
+            machine.answer(lane, run, outcome);
+        }));
+    }
     /// An HTTP job: its file sized or read, or its fetch started on the
     /// lane's transport.
     #[allow(clippy::too_many_arguments)]
@@ -28,7 +95,7 @@ impl Machine {
         let transport_lane = find(&mut self.shared.state.lock().unwrap().running, run)
             .expect("starting run")
             .transport_lane;
-        let Some((_, fetch, _)) = self.transports.lock().unwrap()[transport_lane].clone() else {
+        let Some((_, fetch, _, _)) = self.transports.lock().unwrap()[transport_lane].clone() else {
             return refuse(failed(FailureKind::Refused, self.unbound.clone()));
         };
         // A source's narrower scope runs on the lane's transport too.

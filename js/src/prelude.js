@@ -1477,8 +1477,8 @@
     // an adopted fetch's: its let-go call's steps run as it (the async helper), a plain reaction as no answer
     if (p.module) work.landed();
     // A report's: its listener's continuation reads the reply, and its failure is quiet (LLP 1175 D4).
-    if (p.report) {
-      fetches.reportLanded();
+    if (p.report || p.reportBody) {
+      if (p.report) fetches.reportLanded();
       reportTurn = true;
     }
     // Its `AbortSignal.timeout`'s deadline passed on the host: the signal aborts.
@@ -1487,8 +1487,9 @@
     if (p.signal && p.signal.aborted) p.reject(p.signal.reason);
     else if (o.failed) {
       var failure = new FetchError(launchRefusal(o.failed, p.url));
-      p.reject(p.report ? errors.quietReason(failure) : failure);
+      p.reject(p.report || p.reportBody ? errors.quietReason(failure) : failure);
     }
-    else p.resolve(hostReply(o.response, p.bodyTo, p.head, bodyText));
+    else if (o.chunk !== undefined) p.resolve(new Uint8Array(binary.bytesFromHost(o.chunk)));
+    else p.resolve(hostReply(o.response, p.bodyTo, p.head, bodyText, o.response.readable ? fetches.body(p.signal, p.timed, p.module ? p.call : null, p.report) : undefined));
   };
 })(globalThis);

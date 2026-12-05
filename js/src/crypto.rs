@@ -212,6 +212,7 @@ pub(crate) unsafe extern "C" fn bytes_door(
             if let Ok(handle) = a.parse::<u64>() {
                 state.keys.remove(&handle);
                 state.codecs.remove(&handle);
+                state.bodies.close(handle);
             }
             Ok(String::new())
         }

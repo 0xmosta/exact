@@ -514,10 +514,16 @@ fn native_fetch_exposes_set_cookie_and_get_set_cookie_while_ssr_strips_them() {
                 continue;
             }
             let (_, outcome, _) = ready.into_iter().next().unwrap();
-            let Answer::Now(v) = m.parse(&mut s, "work", &a, outcome).unwrap() else {
-                panic!("fetch settles");
-            };
-            return serde_json::from_str(&text(v)).unwrap();
+            let mut outcome = outcome;
+            loop {
+                match m.parse(&mut s, "work", &a, outcome).unwrap() {
+                    Answer::Now(v) => return serde_json::from_str(&text(v)).unwrap(),
+                    Answer::Later(request) => {
+                        let token = request.continuation.expect("response body read");
+                        outcome = m.continuation(token).unwrap()();
+                    }
+                }
+            }
         }
     };
 

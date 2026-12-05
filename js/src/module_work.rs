@@ -74,8 +74,11 @@ impl Module {
         for (key, parked) in gone {
             if protected.contains(&parked.call) {
                 self.work.calls.push((key, parked));
-            } else if !forget.contains(&parked.call) {
-                forget.push(parked.call);
+            } else {
+                self.host.bodies.discard(parked.ticket);
+                if !forget.contains(&parked.call) {
+                    forget.push(parked.call);
+                }
             }
         }
         forget
@@ -168,6 +171,7 @@ impl Module {
         token: u64,
         outcome: Outcome,
     ) -> Result<(), DataError> {
+        self.host.bodies.landed(token);
         if !self.work.kept.remove(&token) {
             return Err(DataError::Unavailable(
                 "module work belongs to a retired runtime".into(),

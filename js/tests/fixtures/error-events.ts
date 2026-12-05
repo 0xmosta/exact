@@ -37,6 +37,10 @@ addEventListener("error", (e: Event) => {
   const event = e as ErrorEvent;
   heard.push(["error", text(event.error), event.cancelable, event instanceof ErrorEvent]);
   if (mode === "async") return Promise.reject(new Error("from the listener"));
+  if (mode === "read-body") fetch(url).then(r => r.text()).then(body => {
+    heard.push(["body", body]);
+    return fetch(url + "/again");
+  }).catch(refused);
   if (mode === "send" || mode === "again") send(text(event.error));
   if (mode === "overrun" || mode === "overrun-cancel") {
     const err = event.error as Error & { source?: string; ownMs?: number; wallMs?: number; budgetMs?: number };
@@ -167,6 +171,7 @@ function answer(_source: string, args: unknown[]): unknown {
       mode = "rethrow";
       held = [Promise.reject(new Error("rethrown"))];
       return kind;
+    case "read-body":
     case "send":
     case "cap":
     case "continuation":

@@ -68,7 +68,7 @@ void ibex2_darwin_body_free(void *file);
 @end
 
 // A transport's sessions. A collected exchange runs on `shared`, one session
-// whose delegate waits only while a reply is far ahead of its reader, so every
+// which pauses only the task whose reader falls behind, so every
 // such exchange of the transport shares one connection pool, and HTTP/2
 // multiplexes them on one connection an origin (Exact patch 49). Any other
 // exchange leases one of up to four sessions of its own, whose delegate waits
@@ -107,6 +107,7 @@ void ibex2_darwin_body_free(void *file);
 // On the pool's `shared` session, whose delegate serves every collected
 // exchange (Exact patch 49).
 @property(nonatomic, assign) BOOL shared;
+@property(nonatomic, assign) BOOL paused;
 @property(nonatomic, strong) NSHTTPURLResponse *response;
 @property(nonatomic, strong) NSString *failure;
 @property(nonatomic, strong) NSURLSessionDataTask *task;
@@ -177,10 +178,8 @@ static const NSTimeInterval Ibex2Unbounded = 1e9;
 // session of its own.
 static const size_t Ibex2SharedLimit = 64 << 20;
 
-// How far a reply on the shared session may run ahead of its reader before
-// the delegate waits for it (Exact patch 49). A collecting reader is never
-// that far behind for long, so the session's other exchanges are not held,
-// and what the transport holds of each reply stays bounded.
+// Pause only this task at the high watermark, and resume below half. The
+// shared delegate must stay free to deliver other replies while JS isn't reading.
 static const NSUInteger Ibex2SharedAhead = 1 << 20;
 
 @implementation Ibex2FilePump {
@@ -316,12 +315,13 @@ static const NSUInteger Ibex2SharedAhead = 1 << 20;
     [dataTask cancel];
   } else {
     exchange.received += data.length;
-    // On the shared session the delegate serves every exchange, so it waits
-    // only when a collecting reader has fallen a mebibyte behind.
+    // Pausing this task keeps a slow reader from blocking another task's callbacks.
     if (exchange.shared) {
-      while (exchange.bytes.length - exchange.offset >= Ibex2SharedAhead && !exchange.finished)
-        [exchange.condition wait];
-      if (!exchange.finished) [exchange.bytes appendData:data];
+      [exchange.bytes appendData:data];
+      if (!exchange.paused && exchange.bytes.length - exchange.offset >= Ibex2SharedAhead) {
+        exchange.paused = YES;
+        [dataTask suspend];
+      }
       [exchange.condition broadcast];
       [exchange.condition unlock];
       return;
@@ -681,6 +681,10 @@ int ibex2_darwin_http_read(void *handle, unsigned char *output, size_t capacity,
         [exchange.bytes replaceBytesInRange:NSMakeRange(0, exchange.offset) withBytes:nullptr length:0];
         exchange.offset = 0;
       }
+    }
+    if (exchange.paused && exchange.bytes.length - exchange.offset < Ibex2SharedAhead / 2) {
+      exchange.paused = NO;
+      if (!exchange.finished) [exchange.task resume];
     }
     *out_length = count;
     [exchange.condition broadcast];

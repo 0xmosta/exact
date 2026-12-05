@@ -9,6 +9,7 @@
 // error events (errors.js), whose listeners' fetches go out as reports.
 (function (global) {
   "use strict";
+  var ownBody = global.__exact_key, Stream = global.ReadableStream;
   global.__exact_fetch = function (env) {
     var host = env.host,
       binary = env.binary,
@@ -49,13 +50,72 @@
     }
     // Capture the browser's composition before app code can replace it.
     var PlatformAbortSignal = global.AbortSignal, composeSignals = PlatformAbortSignal.any;
-    function watchAbort(signal, aborted) {
-      if (abortHooks) return abortHooks.subscribe(signal, aborted);
+    var Weak = global.WeakRef, deref = Weak && Weak.prototype.deref;
+    function watchAbort(signal, aborted, alive) {
+      if (abortHooks) return abortHooks.subscribe(signal, aborted, alive);
       signal = composeSignals.call(PlatformAbortSignal, [signal]);
       signal.addEventListener("abort", aborted);
       return function () {
         signal.removeEventListener("abort", aborted);
       };
+    }
+    function cancelBody(handle) {
+      host(32, "close", handle);
+    }
+    // A long-lived request signal must not own an abandoned response body.
+    function watchBody(signal, weak, handle) {
+      return watchAbort(signal, function () {
+        var controller = deref.call(weak);
+        if (controller) controller.error(signal.reason);
+        cancelBody(handle);
+      }, function () { return !!deref.call(weak); });
+    }
+    function responseBody(signal, timed, moduleCall, report) {
+      var handle = host(32, "open", ""), collecting = false;
+      var release = function () {};
+      function close() {
+        release();
+        cancelBody(handle);
+      }
+      var stream = new Stream({
+        start: function (controller) {
+          if (signal) release = watchBody(signal, new Weak(controller), handle);
+        },
+        pull: function (controller) {
+          if (signal && signal.aborted) {
+            close();
+            throw signal.reason;
+          }
+          var call = env.current() || moduleCall, ticket = env.nextId(),
+            modulePull = !!moduleCall && call === moduleCall;
+          if (!call || (call.letGo && !moduleCall)) {
+            close();
+            throw new Error("fetch body read outside a live answer");
+          }
+          host(32, (collecting ? "collect:" : "") + ticket, handle);
+          if (modulePull) {
+            host(29, String(ticket), "");
+            work.adopted();
+          } else call.tickets.push(ticket);
+          return new Promise(function (resolve, reject) {
+            pending.set(ticket, {
+              call: call, resolve: resolve, reject: reject, release: function () {},
+              signal: signal, timed: timed, set: true, early: call.status === "pending",
+              module: modulePull, claimed: modulePull, reportBody: modulePull && report,
+            });
+          }).then(function (bytes) {
+            if (signal && signal.aborted) throw signal.reason;
+            if (bytes.length) controller.enqueue(bytes);
+            else { close(); controller.close(); }
+          }).catch(function (error) {
+            close();
+            throw signal && signal.aborted ? signal.reason : error;
+          });
+        },
+        cancel: close,
+      }, { highWaterMark: 0 });
+      ownBody(Number(handle), stream);
+      return { stream: stream, collect: function () { collecting = true; } };
     }
     function settled(ticket) {
       var p = pending.get(ticket);
@@ -565,6 +625,7 @@
       request: request,
       settled: settled,
       withdrawFetches: withdrawFetches,
+      body: responseBody,
       // A report's reply landed: its slot is free.
       reportLanded: function () {
         reporting--;

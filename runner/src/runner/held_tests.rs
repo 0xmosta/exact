@@ -46,6 +46,9 @@ impl DataSource for Polls {
                 "https://example.test/changes/detail",
             ))),
             Outcome::Response(r) => Ok(Answer::Now(Value::Number(r.body.len() as f64))),
+            Outcome::FetchBody(crate::response_body::BodyDelivery::Head(head, _)) => {
+                Ok(Answer::Now(Value::Number(head.status.into())))
+            }
             _ => Ok(Answer::Now(Value::Number(-2.))),
         }
     }
@@ -251,6 +254,43 @@ fn a_delayed_http_fixture_keeps_its_original_reply_until_the_test_clock_is_due()
     assert_eq!(r.resource("changes"), Some(&Value::Number(3.)));
     assert!(!r.holds(ticket));
     assert!(r.data_timer_waits().is_empty());
+}
+
+#[test]
+fn a_streamed_fixture_head_waits_for_its_authored_time_or_earlier_timeout() {
+    use crate::response_body::{BodyDelivery, BodyReader, PullMode};
+    struct Unread;
+    impl BodyReader for Unread {
+        fn read(&self, _: PullMode) -> Outcome {
+            panic!("delivering a head must not read its body")
+        }
+        fn pull(&self, _: PullMode, _: crate::Reply) {
+            panic!("delivering a head must not read its body")
+        }
+        fn cancel(&self) {}
+    }
+    for timeout in [None, Some(30)] {
+        let mut r = boot();
+        let (ticket, _) = one_request(&mut r);
+        r.delay_fetch_fixture(ticket, 0., 200, timeout);
+        let Outcome::Response(head) = reply("") else {
+            unreachable!()
+        };
+        r.fulfill(
+            ticket,
+            Outcome::FetchBody(BodyDelivery::Head(head, std::sync::Arc::new(Unread))),
+        )
+        .unwrap();
+        let due = f64::from(timeout.unwrap_or(200));
+        r.advance(due - 1.).unwrap();
+        assert!(r.holds(ticket));
+        r.advance(due).unwrap();
+        assert!(!r.holds(ticket));
+        assert_eq!(
+            r.resource("changes"),
+            Some(&Value::Number(if timeout.is_some() { -2. } else { 200. }))
+        );
+    }
 }
 
 #[test]

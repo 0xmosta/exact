@@ -38,10 +38,26 @@ impl WorkerBudget {
     }
 }
 
+pub(super) struct WorkerSlot(pub(super) Arc<AtomicUsize>);
+impl Drop for WorkerSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+pub(super) fn reserve_workers(budget: &AtomicUsize, count: usize) -> Result<usize, usize> {
+    budget.try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+        (used + count <= MAX_WORKERS).then_some(used + count)
+    })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum StreamKind {
     Network,
     Child,
+    /// A read from an open fetch body, which holds its place through its
+    /// undrained reply as a stream does (`response_body::admit_pull`).
+    Pull,
 }
 
 impl StreamKind {
@@ -60,17 +76,19 @@ impl StreamKind {
 pub(super) struct StreamCounts {
     pub(super) network: usize,
     children: usize,
+    pulls: usize,
 }
 
 impl StreamCounts {
     pub(super) fn len(&self) -> usize {
-        self.network + self.children
+        self.network + self.children + self.pulls
     }
 
     fn counter(&mut self, kind: StreamKind) -> &mut usize {
         match kind {
             StreamKind::Network => &mut self.network,
             StreamKind::Child => &mut self.children,
+            StreamKind::Pull => &mut self.pulls,
         }
     }
 
@@ -86,11 +104,13 @@ impl StreamCounts {
         }
     }
 
-    fn admit(&self, kind: StreamKind) -> Result<(), String> {
+    pub(super) fn admit(&self, kind: StreamKind) -> Result<(), String> {
         match kind {
             StreamKind::Network => budget("network streams", self.network, 1, STREAMS)
                 .map_err(|why| format!("{why}. Long polls, event feeds, WebSockets, listeners and running uploads each use a network slot")),
             StreamKind::Child => budget("streaming child processes", self.children, 1, STREAMING_CHILDREN),
+            // As many as open bodies, each bounded by its mode: a window of their own.
+            StreamKind::Pull => budget("fetch body pulls", self.pulls, 1, response_body::OPEN_BODIES),
         }
     }
 }
@@ -159,6 +179,9 @@ impl Core {
         waiting: bool,
         cache_store_withheld: Option<bool>,
     ) -> Result<(), (String, Option<OwnedWork>)> {
+        if r.request.fetch_body_pull.is_some() {
+            return response_body::admit_pull(self, r, work, forgotten);
+        }
         let ordered = r.request.is_ordered();
         let overlap = reads::overlaps(&r, reads::opaque(&work));
         let first_admission = cache_store_withheld.is_none();

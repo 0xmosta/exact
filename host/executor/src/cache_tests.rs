@@ -1482,3 +1482,6 @@ fn set_cookie_responses_are_never_stored_in_the_private_cache() {
 
 #[path = "cache_order_tests.rs"]
 mod order;
+
+#[path = "cache_stream_tests.rs"]
+mod streaming;

@@ -110,6 +110,7 @@ impl Module {
         let Parked {
             call, ticket, last, ..
         } = self.parked.remove(pos).1;
+        self.host.bodies.landed(ticket);
         self.retired.remove(&call);
         if matches!(ticket, WAITING | YIELDED | TIMER) {
             if let Outcome::Failed { message, .. } = &outcome {

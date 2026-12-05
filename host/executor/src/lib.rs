@@ -9,7 +9,9 @@
 //! and transports and decides which [`WorkerBudget`] its workers count against.
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
-use admission::{response_room, stream_room, StreamCounts, StreamKind};
+use admission::{
+    reserve_workers, response_room, stream_room, StreamCounts, StreamKind, WorkerSlot,
+};
 use exact_runner::{
     CompletionTiming, FailureKind, HttpScheduling, Outcome, Reply, Request, RequestClass,
     RequestOut, Response, Work as OwnedWork,
@@ -227,6 +229,8 @@ struct Shared {
     #[cfg(test)]
     queued_deadlines: Arc<AtomicUsize>,
     abort: AbortController,
+    bodies: Arc<response_body::Budget>,
+    worker_budget: Arc<AtomicUsize>,
     http_cache: std::sync::OnceLock<SharedHttpCache>,
     /// Where the app's files are, as the host names them; unset on a host or
     /// drive that has none.
@@ -438,6 +442,8 @@ impl Core {
         budget: WorkerBudget,
     ) -> Self {
         let shared = Arc::new_cyclic(|me| Shared {
+            bodies: response_body::Budget::new(budget),
+            worker_budget: budget.live(),
             state: Mutex::new(State {
                 wake: Some(wake),
                 ..State::default()
@@ -470,10 +476,8 @@ impl Core {
             Some((lanes, threads)) => (Some(lanes), threads),
             None => (None, owners.len()),
         };
-        let budget = budget.live();
-        let reserved = budget.try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-            (n + count <= MAX_WORKERS).then_some(n + count)
-        });
+        let budget = &shared.worker_budget;
+        let reserved = reserve_workers(budget, count);
         let lane = Lane::new(host.clone());
         let machine = lanes.map(|lanes| {
             asynch::Machine::new(shared.clone(), owners.clone(), grants, &lane, &lanes)
@@ -803,13 +807,6 @@ impl Drop for Core {
 }
 /// A worker to start: its index, its owner's bindings, its reserved slot.
 type Starter = (usize, Option<ibex2::host::Bindings>, WorkerSlot);
-struct WorkerSlot(Arc<AtomicUsize>);
-impl Drop for WorkerSlot {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
 pub use admission::WorkerBudget;
 
 /// Forgetting runs after every commit; an idle core needs no worker wake
@@ -1081,12 +1078,6 @@ fn reads_within_ceiling(request: &Request) -> bool {
         && !request.is_native()
 }
 
-fn failed(kind: FailureKind, message: impl Into<String>) -> Outcome {
-    Outcome::Failed {
-        kind,
-        message: message.into(),
-    }
-}
 fn worker(
     shared: Arc<Shared>,
     lane: usize,
@@ -1377,16 +1368,18 @@ fn execute(
             return fetch_failure(error, abort);
         }
     }
+    let place = match response_body::admit(cache_job.0, &request) {
+        Ok(place) => place,
+        Err(outcome) => return outcome,
+    };
     let mut req = fetch_request(request, forced);
     req.body_file = body_file;
     cache::observe(cache_job.0, &mut req);
     req.max_body = Some(limit);
-    // Read whole into memory, as it arrives, unless a file takes it.
+    // Plain replies share the connection pool, including readers that pause between pulls.
     req.collected = staged.is_none();
-    // The platform's idle timeout (URLSession's, 60 s by default) follows
-    // the deadline a second later: it never ends a request before the
-    // deadline does (so the reply says Timeout, not a network error), and a
-    // deadline over 60 s is not cut short by it.
+    // The transport idle timeout follows the executor deadline by a second
+    // so the guest sees Timeout when its deadline expires.
     req.timeout = timeout.map(|ms| std::time::Duration::from_millis(u64::from(ms) + 1_000));
     let retry = cache::retry_request(cache_job.0, cache_job.1, &req);
     let result = match shared_cache {
@@ -1409,8 +1402,14 @@ fn execute(
             .and_then(check_headers)
     } else {
         result
-    }
-    .and_then(|r| {
+    };
+    let result = match (place, result) {
+        (Some(place), Ok(r)) if !matches!(r.status, 204 | 205 | 304) => {
+            return response_body::open(place, r, cache_job, abort, deadline);
+        }
+        (_, other) => other,
+    };
+    let result = result.and_then(|r| {
         body_to::receive(r, staged, limit, within, || {
             body_to::admit(cache_job.0, cache_job.1, abort, deadline.as_ref())
         })
@@ -1464,8 +1463,8 @@ mod asynch;
 mod outcome;
 use asynch::{asynch_lanes, asynchronous, drained};
 use outcome::{
-    bounded_outcome, build_number, check_headers, fetch_failure, fetch_request, retained, Deadline,
-    Quiet,
+    bounded_outcome, build_number, check_headers, failed, fetch_failure, fetch_request, retained,
+    Deadline, Quiet,
 };
 
 mod forget;
@@ -1476,6 +1475,7 @@ mod admission;
 mod body;
 mod body_to;
 mod cache;
+mod response_body;
 pub use cache::{freshness_of, Freshness};
 mod shared_cache;
 pub use shared_cache::SharedHttpCache;

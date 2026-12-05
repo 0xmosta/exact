@@ -977,8 +977,9 @@
     var Headers = global.Headers,
       eachHeader = Headers && Headers.prototype.forEach,
       appendHeader = Headers && Headers.prototype.append;
-    var states = new WeakMap();
+    var states = new WeakMap(), collectors = new WeakMap();
     var streamRead = StreamBody && StreamBody.prototype.arrayBuffer,
+      streamText = StreamBody && StreamBody.prototype.text,
       streamClone = StreamBody && StreamBody.prototype.clone;
     var streamUsed = StreamBody && Object.getOwnPropertyDescriptor(StreamBody.prototype, "bodyUsed").get;
     var streamBody = StreamBody && Object.getOwnPropertyDescriptor(StreamBody.prototype, "body").get;
@@ -1232,16 +1233,22 @@
     // Fetch consumes one, a body is marked read now and read in a later turn, and none is read now, so its promise is
     // settled already, rejected if `read` throws.
     var none = new Uint8Array(0);
-    function consumed(response, read) {
+    function consumed(response, read, asText) {
       var body;
       try {
         var s = state(response);
         if (s.body === null) return Promise.resolve(read(none));
         if (unusable(s)) throw new TypeError("the body is locked or was read already");
-        if (isStreamBody(s.body))
+        if (isStreamBody(s.body)) {
+          var collect = collectors.get(slot(streamBody, s.body));
+          if (collect) {
+            collect();
+            if (asText) return reflectApply(streamText, s.body, []).then(function (text) { return read({ text: text }); });
+          }
           return reflectApply(streamRead, s.body, []).then(function (bytes) {
             return read(new Uint8Array(bytes));
           });
+        }
         s.used = true;
         body = s.body;
         // Release the body payload once claimed so large response strings/buffers
@@ -1299,13 +1306,13 @@
       return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
     }
     Response.prototype.text = function () {
-      return consumed(this, decoded);
+      return consumed(this, decoded, true);
     };
     // Parsed as the body is read, as Fetch's "package data" does, not in a turn after
     Response.prototype.json = function () {
       return consumed(this, function (body) {
         return JSON.parse(decoded(body));
-      });
+      }, true);
     };
     Response.prototype.clone = function () {
       var s = state(this);
@@ -1354,17 +1361,19 @@
       return r.bodySize === undefined ? text : { bytes: new Bytes(bytesFromHost(r.bodySize)), text: undefined };
     }
     // Fetch has a null body for HEAD, 204, 205 and 304 (RFC 9110 §§9.3.2, 15.3.5, 15.3.6 and 15.4.5).
-    function reply(r, to, head, text) {
+    function reply(r, to, head, text, readable) {
       var written = to === undefined ? undefined : bodyWritten(r),
         empty = head || r.status === 204 || r.status === 205 || r.status === 304,
         keepCookies = !isNativeHost || isNativeHost();
+      // Only an untouched host stream can batch: a sibling of a tee may be waiting for one byte.
+      if (readable) collectors.set(readable.stream, readable.collect);
       return made({
         status: r.status,
         statusText: "",
         headers: headersOf(r.headers, "immutable", keepCookies),
         guard: "immutable",
         used: false,
-        body: empty ? null : hostBody(r, text),
+        body: empty ? null : readable ? new StreamBody(readable.stream) : hostBody(r, text),
         exactBodyTo: written === undefined ? null : { path: to, bytes: written },
       });
     }
@@ -1397,6 +1406,7 @@
     keptReply: keptReply,
     replyStringLimit: REPLY_STRING_LIMIT,
     responses: responses,
+    bytesFromHost: bytesFromHost,
     copyBytes: copyBytes,
     fileRefusal: fileRefusal,
     cacheMode: cacheMode,

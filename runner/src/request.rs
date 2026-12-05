@@ -106,6 +106,9 @@ pub struct Request {
     /// Maximum retained reply bytes for a lane-1 handoff continuation
     /// (`Request::independent`, LLP 1162 D1); `None` keeps the continuation ordered.
     pub independent_continuation: Option<u32>,
+    /// A read from a fetch body the host opened: the executor that opened it
+    /// admits it outside its lanes. Kept in process; never part of the wire request.
+    pub fetch_body_pull: Option<crate::response_body::BodyPull>,
     /// Whether a continuation is local module/storage work eligible for `RequestClass::Local`.
     pub local: bool,
     /// Portable storage operation; independent of HTTP and native closures.
@@ -314,6 +317,7 @@ impl Request {
             },
             continuation: None,
             independent_continuation: None,
+            fetch_body_pull: None,
             local: false,
             storage: None,
             surface: None,
@@ -464,6 +468,7 @@ impl Request {
             http: HttpScheduling::Ordered,
             continuation: None,
             independent_continuation: None,
+            fetch_body_pull: None,
             local: false,
             storage: None,
             surface: None,
@@ -515,6 +520,7 @@ impl Request {
             http: HttpScheduling::Ordered,
             continuation: None,
             independent_continuation: None,
+            fetch_body_pull: None,
             local: false,
             storage: None,
             surface: None,
@@ -926,22 +932,6 @@ impl Request {
         }
         listen.refusal().map(str::to_string)
     }
-
-    /// Yield to a host-owned executor without inventing a network URL or
-    /// grant, for a source `S` that declares it hands out such work
-    /// ([`crate::HostWork`], LLP 1047.001 D12).
-    ///
-    /// Linked native sources only: continuations do not cross the Rust Wasm
-    /// module seam (`exact-logic-abi`, LLP 1029.000 §3). Portable multi-step
-    /// work chains host requests (`Request::get`/`post`/`stream`/`auth`/`storage`)
-    /// across `answer` and `parse` (see `docs/recipes/web-rust-data.md`).
-    pub fn continuation<S: crate::HostWork + ?Sized>(token: u64) -> Self {
-        Self {
-            continuation: Some(token),
-            local: S::LOCAL,
-            ..Self::get("")
-        }
-    }
 }
 
 /// Presenter-owned work against one named surface in the current session.
@@ -1151,6 +1141,8 @@ pub enum Outcome {
     Surface(SurfaceOutcome),
     /// The server answered.
     Response(Response),
+    /// HTTP headers followed by an on-demand native body.
+    FetchBody(crate::response_body::BodyDelivery),
     /// One message of a stream (LLP 1016.000 D1): the stream stays open.
     /// Every other outcome delivered to a stream's ticket ends it.
     Message(Message),
@@ -1211,6 +1203,7 @@ impl Outcome {
     /// is still on the record (LLP 1016 D4).
     pub fn summary(&self) -> String {
         match self {
+            Outcome::FetchBody(body) => body.summary(),
             Outcome::Response(r) => text!("HTTP {}, {} bytes", r.status, r.body.len()),
             Outcome::Message(m) if m.head.is_some() => {
                 text!("stream open, HTTP {}", m.head.as_deref().unwrap().status)

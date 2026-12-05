@@ -410,11 +410,9 @@ pub struct Request {
     /// URLSession, which shows a head only with the first body bytes, can
     /// keep none (Exact patch 48). An explicit `timeout` still applies.
     pub open_ended: bool,
-    /// The caller reads the reply to its end as it arrives, into memory, as
-    /// a plain request's `collect` does. On Apple such an exchange may share
-    /// a session with others, which holds at most a mebibyte of its reply
-    /// ahead of the reader (Exact patch 49); any other exchange has a
-    /// session of its own while it runs.
+    /// A bounded in-memory reply, including one pulled by a JS reader. On Apple
+    /// these exchanges share a session. When a reader falls behind its own
+    /// task pauses, leaving the other exchanges free to receive their replies.
     pub collected: bool,
     /// Told the body's bytes as they are sent (Exact patch 23).
     pub sent: Option<Sent>,

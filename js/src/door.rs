@@ -334,6 +334,9 @@ pub(crate) unsafe extern "C" fn host_door(
         // mutation that also sent on a socket; or one the app aborted).
         16 => {
             let ticket = a.parse::<u64>().ok();
+            if let Some(t) = ticket {
+                state.bodies.discard(t);
+            }
             state.requests.retain(|(t, _)| Some(*t) != ticket);
             Ok(None)
         }
@@ -466,6 +469,7 @@ pub(crate) unsafe extern "C" fn host_door(
                 crypto::hex(&bytes)
             }))
         }
+        32 => super::response_body::door(state, &a, &b),
         other => Err(format!("__exact_host: no op {other}")),
     };
     *out = std::ptr::null_mut();
