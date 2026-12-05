@@ -2314,8 +2314,16 @@ on Android.
 Serve the domain associations over HTTPS at the origin root, without redirects:
 
 - `/.well-known/apple-app-site-association` needs
-  `{"webcredentials":{"apps":["TEAM.com.example.app"]}}`. `TEAM` is the signing
-  team and `com.example.app` the bundle id. The bake derives the matching
+  `{"webcredentials":{"apps":["PREFIX.com.example.app"]}}` listing each build's
+  signed application identifier (`application-identifier` on iOS,
+  `com.apple.application-identifier` on macOS): `<App ID prefix>.<bundle id>`
+  for signed device and macOS builds (the provisioning profile's App ID prefix,
+  usually `host.ios.team`) and `SIMULATORX.<bundle id>` for iOS simulator
+  builds, even when `host.ios.team` is set. The generated file below lists only
+  `<host.ios.team>.<base bundle id>`, so add `SIMULATORX.<bundle id>` for iOS
+  simulators, use the profile's prefix when it differs from `host.ios.team`,
+  and list a variant's signed application identifier on any domain intended to
+  support that variant. The bake derives the matching
   `webcredentials:app.example` entitlement from the callback grant. On macOS,
   signing it requires a provisioning profile that allows Associated Domains.
   A development build without one reports the missing association; a release
@@ -2534,9 +2542,9 @@ out (LLP 1157).
 #### Convex Auth
 
 With Convex Auth (`@convex-dev/auth`) the deployment runs the OAuth flow, and
-the client calls three of its mutations: one that starts a sign-in (`{
-redirectTo }` to `{ redirect, state }`), one that completes it (`{ code, state
-}` to tokens) and `refreshSession` (`{ refreshToken }` to tokens). Its React
+the client calls its mutations: one that starts a sign-in (`{ redirectTo }` to
+`{ redirect, state }`), one that completes it (`{ code, state }` to tokens),
+`refreshSession` (`{ refreshToken }` to tokens) and `signOut` (`{ refreshToken }`). Its React
 hooks and browser session manager do not run in a data module. Call the
 mutations with `cx.mutation`, open `redirect` with `openAuthSession` (it and
 `authCallback` are declared for every app in `app.contract.d.ts`), keep the
@@ -2550,7 +2558,7 @@ cookie. The mutations' names are the deployment's:
 const SESSION = 'example.session';
 export const grants = [`net.websocket ${CONVEX}`, 'auth.session https://accounts.google.com', `secret.keep ${SESSION}`].join('\n');
 
-// a source of `sources`
+// sources of `sources`
 signIn: async (_a, store) => {
   const callback = authCallback(), mine = crypto.randomUUID();
   const started = await cx.mutation(api.auth.startSignInWithGoogle, { redirectTo: `${callback}?state=${mine}` });
@@ -2563,6 +2571,18 @@ signIn: async (_a, store) => {
   cx.setAuth(done.tokens.accessToken);
   return { ok: true, error: '' };
 },
+signOut: async (_a, store) => {
+  const refreshToken = store.get(SESSION);
+  store.forget(SESSION);
+  cx.setAuth(undefined);
+  if (refreshToken === null) return { ok: true, error: '' };
+  try {
+    await cx.mutation(api.auth.signOut, { refreshToken });
+    return { ok: true, error: '' };
+  } catch {
+    return { ok: false, error: 'Signed out here; the server could not confirm it.' };
+  }
+},
 ```
 
 - **The state goes in `redirectTo`.** `openAuthSession` completes only on a
@@ -2571,12 +2591,19 @@ signIn: async (_a, store) => {
   a state drawn in data code and written there comes back.
 - **The code is `convexAuthCode`,** not `code`: an empty code is
   `INVALID_CODE`.
-- **Resuming and signing out.** At launch, once `live.status` is `ready`, a
-  source sends `refreshSession` with the kept token, keeps the new refresh
-  token and calls `cx.setAuth`; a reply with no new tokens means the session
-  ended, so it forgets the kept one (`store.forget`). Renew the same way when
-  `live.authError` says the token expired. To sign out, forget the kept token,
-  call the deployment's sign-out mutation, then `cx.setAuth(undefined)`.
+- **Resuming and signing out.** Mark `live` `transient` so native relaunches
+  start at `connecting` rather than the previous launch's kept `ready` status,
+  which would fire a launch resume task before the socket opens. Once
+  `live.status` is `ready`, a source sends `refreshSession` with the kept
+  token, keeps the new refresh token and calls `cx.setAuth`; a reply with no
+  new tokens means the session ended, so it forgets the kept one
+  (`store.forget`). Renew the same way when `live.authError` says the token
+  expired. To sign out, read the kept refresh token before forgetting it,
+  because the deployment's `signOut` mutation takes `{ refreshToken }`. End the
+  local session first by forgetting the token (`store.forget(SESSION)`) and
+  clearing the client's auth (`cx.setAuth(undefined)`), then ask the server to
+  revoke the token you read. A failed revocation is reported and changes
+  nothing locally, since the session here is already over.
 - **A drive needs a fixed origin.** Convex Auth checks `redirectTo`'s origin
   against its allowed redirect origins, and the driver picks a new port each
   run: drive with `agent web --port 3000` (or `EXACT_PORT`) and allow
@@ -2585,11 +2612,12 @@ signIn: async (_a, store) => {
   Declare `auth.callback https://app.example/auth/return` and allow its origin
   in Convex. Use only an HTTPS callback for this flow: `authCallback()` prefers
   a declared custom scheme when one is present. Apple requires iOS 17.4 or
-  macOS 14.4 and the callback host's `webcredentials` association. Android uses
-  Auth Tab when supported, otherwise the callback's verified App Link; HTTP
-  loopback still answers 501. The [HTTPS callback setup](#https-callbacks) describes
-  the signing identities and association files. Native Google approval and
-  token rotation still need a check against the app's real Convex deployment.
+  macOS 14.4 and the callback host's `webcredentials` association (the signed
+  application identifier for devices and macOS; add `SIMULATORX.<bundle id>`
+  for iOS simulators). Android uses Auth Tab when supported, otherwise the callback's
+  verified App Link; HTTP loopback still answers 501. The [HTTPS callback
+  setup](#https-callbacks) describes the signing identities and association
+  files.
 
 ### Supabase
 
