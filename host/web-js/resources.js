@@ -64,7 +64,7 @@ export function sourceChanged(r, topic) {
   t.again = { ...t.again, refresh: true };
 }
 
-let ResourceIndex = 0;
+let ResourceIndex = 0, MutationIndex = 0;
 export let Ticket = 0;
 export const ticket = () => Ticket,
   nextTicket = () => ++Ticket;
@@ -159,7 +159,7 @@ const send = (t, land) => {
   return sendRequest(t, land, Out, data, inflight, say);
 };
 
-function ask(source, args, name, mutation, forced, owner = mutation) {
+function ask(source, args, name, mutation, forced, owner = mutation, send) {
   checkArguments(name, args);
   if (mutation) {
     mutation.requests++;
@@ -180,7 +180,7 @@ function ask(source, args, name, mutation, forced, owner = mutation) {
   try {
     a = data.reserved?.[source]
       ? (v => (v?.then ? v : { v }))(data.reserved[source](source, args, name, forced))
-      : data.answer(source, args, Store, name, !!mutation, forced, owner);
+      : data.answer(source, args, Store, name, !!mutation, forced, owner, send);
   } catch (e) {
     // what a resource's source sent before it threw goes if the commit stands (ts-data.js)
     Out.push(...(data.thrown?.() ?? []));
@@ -876,7 +876,7 @@ export function mut(name, slot, refreshes, type, mode) {
   const pend = sig(false),
     fail = sig(null);
   const m = {
-    index: Mutations.length,
+    index: MutationIndex++,
     name,
     requests: 0,
     ticket: null,
@@ -1057,7 +1057,7 @@ export function mut(name, slot, refreshes, type, mode) {
       const prevSent = !globalThis.__exactProduction ? Mutations.sent?.[source] : undefined;
       let a;
       try {
-        a = ask(source, args, name, m);
+        a = ask(source, args, name, m, undefined, m, at);
         if (a && !('v' in a || a.req || a.promise || a.stream))
           throw new Refusal(`${name}: its source is not ready`);
         if (a && 'v' in a && type && !conforms(a.v, type, [0], m.checked))

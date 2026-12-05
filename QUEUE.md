@@ -15,6 +15,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+- **Rust data sources receive no per-call id, and modules behind the byte seam never hear `forgotten`** (#3534, 2026-12-05; `runner/src/runner/query.rs:226`, `runner/src/runner/commit.rs:225`, `logic/src/lib.rs:570`, `host/web-js/rust-data.js`). No host gives a Rust source a call id, so a refused commit can hand a pending call's reply to state a newer ask overwrote, and a replaced module (`exact-logic` or web JS) never hears `forgotten` when an in-flight request is dropped.
 - **A computed currency code outside the 24 prints `""` with nothing in the journal** (expo/exact#2786, 2026-12-05; `runner/src/format/mod.rs`, `host/web-js/format.js`). `formatNumber(n, "currency", code)` prints `""` for an unlisted code so a computed value never traps, and nothing records the miss in the session journal.
 
 

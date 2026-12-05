@@ -309,6 +309,27 @@ test("a Rust source's store read reaches rt.js whether its call answers or fails
         expect(targets.at(-1)).toEqual([4, ...target]);
       }
     }
+    // Target indices at u32::MAX encode faithfully; indices outside u32 are refused before calling the module.
+    for (const [mutation, owner, expected] of [
+      [false, { index: 0xffff_ffff }, [3, 1, 0xffff_ffff, null]],
+      [true, { index: 0xffff_ffff }, [3, 2, 0xffff_ffff, null]],
+      [true, { index: 0xffff_ffff, parallel: true, sends: 1 }, [3, 3, 0xffff_ffff, 1n]],
+    ]) {
+      data.answer('reader', [], store, 'max', mutation, false, owner);
+      expect(targets.at(-1)).toEqual(expected);
+    }
+    // Explicit parallel send sequence overrides owner.sends without mutating the owner.
+    const parOwner = { index: 11, parallel: true, sends: 2 };
+    data.answer('reader', [], store, 'par', true, false, parOwner, 1);
+    expect(targets.at(-1)).toEqual([3, 3, 11, 1n]);
+    expect(parOwner.sends).toBe(2);
+    const callsBefore = targets.length;
+    for (const bad of [0x1_0000_0000, -1, 1.5, Number.NaN, undefined]) {
+      expect(() => data.answer('reader', [], store, 'bad', false, false, { index: bad })).toThrow('out of u32 range');
+      expect(() => data.answer('reader', [], store, 'bad', true, false, { index: bad })).toThrow('out of u32 range');
+      expect(() => data.answer('reader', [], store, 'bad', true, false, { index: bad, parallel: true, sends: 1 })).toThrow('out of u32 range');
+    }
+    expect(targets.length).toBe(callsBefore);
     held = true;
     expect(data.answer('reader', [], store).req).toMatchObject({ held: true, method: 'GET' });
     writes = true;

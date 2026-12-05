@@ -53,8 +53,11 @@ impl DataSource for Targets {
         args: &[Value],
     ) -> Result<Answer, DataError> {
         self.next += 1;
-        self.pending.insert(target, (self.next, false));
-        let request = Request::get(args[0].as_str().unwrap()).cache(CacheMode::NoStore);
+        let call = self.next;
+        self.pending.insert(target, (call, false));
+        let request = Request::get(args[0].as_str().unwrap())
+            .cache(CacheMode::NoStore)
+            .header("x-exact-call", &format!("{}:{call}", target.text()));
         Ok(Answer::Later(if source == "prefetch" {
             request.prefetch()
         } else {
@@ -87,8 +90,11 @@ impl DataSource for Targets {
         }
         if !*continued {
             *continued = true;
+            let call = *call;
             return Ok(Answer::Later(
-                Request::get(args[0].as_str().unwrap()).cache(CacheMode::NoStore),
+                Request::get(args[0].as_str().unwrap())
+                    .cache(CacheMode::NoStore)
+                    .header("x-exact-call", &format!("{}:{call}", target.text())),
             ));
         }
         let Outcome::Response(response) = outcome else {

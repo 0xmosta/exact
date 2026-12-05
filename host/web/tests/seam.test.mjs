@@ -51,3 +51,16 @@ test("a TypeScript module's promise and a parsed reply are watched too", async (
   data.parse('react', { holder: 'changed' }, {}, null);
   expect(lines.map(l => l.split(' carries')[0])).toEqual(['big answer: later (source feed)', 'big answer: changed (source react)']);
 });
+
+test('watch forwards trailing target arguments on answer and request on parse', () => {
+  const { data } = page();
+  const seen = {};
+  const owner = { index: 2, parallel: true, sends: 2 };
+  const req = { url: '/reply' };
+  data.answer = (...args) => { seen.answer = args; return { req }; };
+  data.parse = (...args) => { seen.parse = args; return { v: [true] }; };
+  data.answer('ack', [], null, 'save', true, true, owner, 1);
+  data.parse('ack', [], { status: 200 }, null, req);
+  expect(seen.answer).toEqual(['ack', [], null, 'save', true, true, owner, 1]);
+  expect(seen.parse).toEqual(['ack', [], { status: 200 }, null, req]);
+});

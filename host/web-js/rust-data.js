@@ -3,7 +3,7 @@ import { rustGrantSet } from './admission-data.js';
 import { boundedHttpBody, longPollRefusal, streamed } from './http-body.js';
 import { rt } from './rt-link.js'; // (rt.js's own, as a lazy chunk takes them)
 import { heldReply } from './held.js';
-// A Rust data module on the JS runtime (LLP 1029.000's seam, ABI 12,
+// A Rust data module on the JS runtime (LLP 1029.000's seam, ABI 13,
 // `logic/abi/src/lib.rs`): the app's module wasm (importing at most the closed
 // deterministic host table, which rust-host.js supplies where the module
 // imports from it; LLP 1069.005 D5) and its plan's source
@@ -217,9 +217,13 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
   // owns it and its stream's ticket, which the module's handles keep: a handle from an earlier ticket is stale.
   const sockets = new Set();
   // List members may share a name. Their owners carry distinct runtime rows;
-  // a parallel send snapshots its sequence before the next send changes it.
-  const targetOf = (mutation, owner) => !owner ? null
-    : [mutation ? owner.parallel ? 3 : 2 : 1, owner.index, owner.sends];
+  // a parallel send passes its own sequence so the row's counter is never rewritten.
+  const targetOf = (mutation, owner, send) => {
+    if (!owner) return null;
+    if (!Number.isInteger(owner.index) || owner.index < 0 || owner.index > 0xffff_ffff)
+      throw new Error(`logic ABI: target index ${owner.index} is out of u32 range`);
+    return [mutation ? owner.parallel ? 3 : 2 : 1, owner.index, send ?? owner.sends];
+  };
   const targeted = (out, target) => { if (out.req && target) out.req[TARGET] = target; return out; };
   const live = s => sockets.has(s) && s.transport.readyState === 1 && !s.controller.signal.aborted && s.controller.active?.() !== false;
   // What a call staged (`turn`: a mutation's, or `own` socket's mapper), each operation addressed to its socket now,
@@ -378,8 +382,8 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
     req[CALL] = call;
     return true;
   };
-  const rust = (source, args, store, name, mutation, forced, owner) => {
-    const target = targetOf(mutation, owner);
+  const rust = (source, args, store, name, mutation, forced, owner, send) => {
+    const target = targetOf(mutation, owner, send);
     const out = targeted(callWith(3, source, args, store, null, mutation ? { mutation, verb: 'send', name } : null, target), target), call = {};
     if (!globalThis.__exactRender && carry(out.req, call)) out.call = call;
     return out;
@@ -390,7 +394,7 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
   // Beside app.ts, each source goes to the module its name gives (ts-data.js `install`): one the crate's RUST_SOURCES
   // lists to Rust, even when Rust calls it unknown, as natively; every other to app.ts.
   const owns = data.rustSources;
-  data.answer = ts ? (source, args, store, target, mutation, forced, owner) => owns.has(source) ? rust(source, args, store, target, mutation, forced, owner) : ts(source, args, store, target, mutation, forced, owner) : rust;
+  data.answer = ts ? (...a) => owns.has(a[0]) ? rust(...a) : ts(...a) : rust;
   // A stream's messages that arrived together (request-send.js): each parsed in order (LLP 1016.000 D4), the last
   // one's answer theirs; one that answers with a request (the stream asked again) ends them there.
   // A two-way socket's `open` or frame is its own mapper's turn (LLP 1016.003 D4): it may send on that socket.

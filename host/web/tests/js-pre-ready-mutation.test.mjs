@@ -123,6 +123,49 @@ describe('pre-ready mutation sends (#2316)', () => {
     expect([failMut.p(), failMut.f()]).toEqual([false, true]);
     expect(failMut.e()[1]).toContain('module failed to load');
   });
+
+  test('retrying a parallel send passes its own sequence without rewriting m.sends, and a third send while retry 1 is pending gets 3', async () => {
+    const { rt, flushReady } = await setup();
+    const seen = [];
+    const resolvers = new Map();
+    let ready = false;
+    rt.data.answer = (source, args, _store, _target, mutation, _forced, owner, send) => {
+      if (!ready) return null;
+      seen.push({ source, arg: args[0], mutation, ownerSends: owner.sends, send });
+      return { promise: new Promise(ok => resolvers.set(args[0], ok)) };
+    };
+    rt.data.ready = f => rt.data.q.push(f);
+
+    const slot = rt.sig(null);
+    const par = rt.mut('par', slot, [], 's', 2);
+    expect(rt.commit(() => {
+      rt.M(par, 'par', ['first']);
+      rt.M(par, 'par', ['second']);
+    }, 'accept two')).toBe(true);
+    expect(par.sends).toBe(2);
+    expect(par.unsent.map(e => e.send)).toEqual([1, 2]);
+
+    ready = true;
+    flushReady();
+    expect(par.p()).toBe(true);
+    expect(par.sends).toBe(2);
+
+    // While retry 1's answer is still pending, a third send gets sequence 3.
+    expect(rt.commit(() => rt.M(par, 'par', ['third']), 'send third')).toBe(true);
+    expect(par.sends).toBe(3);
+    expect(seen).toEqual([
+      { source: 'par', arg: 'first', mutation: true, ownerSends: 2, send: 1 },
+      { source: 'par', arg: 'second', mutation: true, ownerSends: 2, send: 2 },
+      { source: 'par', arg: 'third', mutation: true, ownerSends: 3, send: 3 },
+    ]);
+
+    resolvers.get('first')('one');
+    resolvers.get('second')('two');
+    resolvers.get('third')('three');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect([slot(), par.p(), par.f()]).toEqual(['three', false, false]);
+  });
 });
 
 describe('checkpoint.answers preserves stale/failed baked answers and omits placeholders (#2315)', () => {
