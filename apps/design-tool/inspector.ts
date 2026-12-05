@@ -17,7 +17,7 @@ let lastSelected = '', visits = 0;
 export const visitOf = (e: any) => { const k = [e.build, e.node, e.site, JSON.stringify(e.instance ?? [])].join('|'); if (k !== lastSelected) { lastSelected = k; visits++; } return visits; };
 
 // An `:active` part's rows as their press paint carries them (LLP 1121 D8), by the part's spelling.
-const ACTIVE: Record<string, string> = { press_background_color: 'background-color', press_color: 'color', press_opacity_to: 'opacity', press_scale: '-exact-press-scale' };
+const ACTIVE: Record<string, string> = { press_background_color: 'background-color', press_color: 'color', press_opacity_to: 'opacity', press_scale: '-exact-press-scale', press_transition: 'transition' };
 const SOURCES: Record<string, string> = { authored: 'set here', dynamic: 'a dynamic expression', inherited: 'inherited', initial: 'initial' };
 // The wire's row names that authors spell otherwise (contract/lower's
 // style_names.rs); any other is its name with dashes.

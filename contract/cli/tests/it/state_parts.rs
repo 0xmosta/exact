@@ -930,3 +930,158 @@ component App
     r.act("flip_off", vec![]).unwrap();
     assert_eq!(combo(&r), (link_color, false));
 }
+
+#[test]
+fn active_transition_lowers_beside_node_transition_and_refuses_longhands_and_other_states() {
+    // Issue #3306 reproduction: two press speeds in one style.
+    let mut r = booted(
+        r#"style Press
+  transition = "translate 280ms cubic-bezier(0.34, 1.56, 0.64, 1)"
+  :active
+    translate = "0px 5px"
+    transition = "translate 60ms ease-out"
+
+component Repro
+  state n = 0
+  state fast = true
+  action hit
+    n = n + 1
+  action toggle
+    fast = !fast
+  view
+    main testId="root" padding="80px 24px"
+      button class=Press testId="press" press=hit
+        text "Press me"
+      column press=toggle testId="dyn"
+        :active
+          translate = "0px 5px"
+          transition = (fast ? "translate 60ms ease-out" : none)
+        text "Dyn"
+"#,
+    );
+    {
+        let k = r.kernel();
+        let press_node = k.node_by_key(k.find_by_test_id("press")[0]).unwrap();
+        assert_eq!(press_node.node_type, exact_kernel::NodeType::Control);
+        assert!(press_node.style.mask.has(StyleId::Transition));
+        assert!(press_node.style.mask.has(StyleId::PressTransition));
+        assert_eq!(press_node.style.transition.0.len(), 1);
+        assert!((press_node.style.transition.0[0].duration - 0.28).abs() < 1e-6);
+        assert_eq!(press_node.style.press_transition.0.len(), 1);
+        assert!((press_node.style.press_transition.0[0].duration - 0.06).abs() < 1e-6);
+
+        let dyn_node = k.node_by_key(k.find_by_test_id("dyn")[0]).unwrap();
+        assert!(dyn_node.style.mask.has(StyleId::PressTransition));
+        assert!(dyn_node.style.written.has(StyleId::PressTransition));
+    }
+    press(&mut r, "dyn");
+    {
+        let k = r.kernel();
+        let dyn_node = k.node_by_key(k.find_by_test_id("dyn")[0]).unwrap();
+        assert!(!dyn_node.style.mask.has(StyleId::PressTransition));
+        assert!(!dyn_node.style.written.has(StyleId::PressTransition));
+    }
+
+    // Transition longhands are still refused everywhere; in `:active` the message names the shorthand.
+    for longhand in [
+        "transition-duration = \"60ms\"",
+        "transition-timing-function = \"ease-out\"",
+        "transition-delay = \"10ms\"",
+        "transition-property = \"translate\"",
+        "transition-behavior = \"normal\"",
+    ] {
+        let on_node = format!(
+            "component App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    column press=go\n      :active\n        translate = \"0px 5px\"\n        {longhand}\n"
+        );
+        let err = contract::compile(&on_node).expect_err(longhand);
+        assert_eq!(err.id, "lower-state-row", "{longhand}: {err}");
+        assert!(
+            err.message.contains("write the `transition` shorthand"),
+            "{longhand}: {}",
+            err.message
+        );
+        for in_style in [
+            format!("style Press\n  :active\n    {longhand}\n\ncomponent App\n  view\n    column class=Press\n"),
+            format!("style Unused\n  :active\n    {longhand}\n\ncomponent App\n  view\n    column\n"),
+        ] {
+            let err = contract::compile(&in_style).expect_err(longhand);
+            assert_eq!(err.id, "lower-unknown-attr", "{longhand}: {err}");
+            assert!(
+                err.message.contains("write the `transition` shorthand"),
+                "{longhand}: {}",
+                err.message
+            );
+        }
+    }
+
+    // Other state parts still refuse `transition`.
+    for state in ["hover", "focus-visible", "disabled", "checked"] {
+        let src = format!(
+            "component App\n  state on = false\n  view\n    column disabled=on aria-pressed=on\n      :{state}\n        transition = \"opacity 60ms\"\n"
+        );
+        assert_eq!(refused(&src), "lower-state-row", ":{state}");
+    }
+
+    // Lowering's press transition row is never an author's name.
+    for src in [
+        "component App\n  view\n    column -exact-press-transition=\"translate 60ms\"\n",
+        "style Press\n  -exact-press-transition = \"translate 60ms\"\n\ncomponent App\n  view\n    column class=Press\n",
+    ] {
+        assert_eq!(refused(src), "lower-unknown-attr", "{src}");
+    }
+
+    // Native button limits apply to `:active transition` too (opacity and transforms only, literal).
+    for ok in [
+        "\"translate 60ms ease-out\"",
+        "(on ? \"translate 60ms\" : \"none\")",
+    ] {
+        let src = format!(
+            "component App\n  state on = false\n  action go\n    on = !on\n  view\n    button appearance=\"auto\" press=go\n      :active\n        translate = \"0px 4px\"\n        transition = {ok}\n      text \"OK\"\n"
+        );
+        assert_eq!(refused(&src), "compiled", "{ok}");
+    }
+    for bad in ["\"background-color 60ms\"", "\"all 60ms\"", "timing"] {
+        let src = format!(
+            "component App\n  state timing = \"translate 60ms\"\n  action go\n    timing = timing\n  view\n    button appearance=\"auto\" press=go\n      :active\n        transition = {bad}\n      text \"OK\"\n"
+        );
+        assert_eq!(refused(&src), "lower-button-style-attr", "{bad}");
+    }
+    // Invalid transition property in `:active` is still refused by the transition grammar.
+    assert_eq!(
+        refused(
+            "component App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    column press=go\n      :active\n        transition = \"width 60ms\"\n"
+        ),
+        "lower-attr-value"
+    );
+}
+
+#[test]
+fn a_native_button_checks_transitions_in_present_class_branches() {
+    let src = r#"style Timing
+  :active
+    translate = "0px 5px"
+    transition = "translate 60ms"
+
+component App
+  state enabled = true
+  action toggle
+    enabled = !enabled
+  view
+    button class=(enabled ? Timing : none) transition="translate 280ms" appearance="auto" press=toggle testId="press"
+      text "Press"
+"#;
+    let mut r = booted(src);
+    let transitions = |r: &Runner<Source>| {
+        let k = r.kernel();
+        let node = k.node_by_key(k.find_by_test_id("press")[0]).unwrap();
+        assert_eq!(node.node_type, exact_kernel::NodeType::Control);
+        [StyleId::Transition, StyleId::PressTransition].map(|id| node.style.written.has(id))
+    };
+    assert_eq!(transitions(&r), [true; 2]);
+    press(&mut r, "press");
+    assert_eq!(transitions(&r), [true, false]);
+    assert_eq!(
+        refused(&src.replace("translate 60ms", "color 60ms")),
+        "lower-button-style-attr"
+    );
+}

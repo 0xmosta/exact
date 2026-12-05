@@ -762,7 +762,7 @@ pub fn compile_path_all_unchecked(
     path: &Path,
     mapped: bool,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
-    compile_path_all_warned_with(path, None, mapped, false, None, Profile::WebJs).0
+    compile_path_all_warned_with(path, None, mapped, false, None, Profile::WebJs, None).0
 }
 
 /// What a build's result and warnings are: the plan or the refusals, and
@@ -776,7 +776,7 @@ pub type Warned = (
 /// (LLP 1116 D6), in rank order, whether lowering succeeded or refused.
 /// A file the type checker refuses has none.
 pub fn compile_path_all_warned(path: &Path, mapped: bool) -> Warned {
-    compile_path_all_warned_with(path, None, mapped, false, None, Profile::Web)
+    compile_path_all_warned_with(path, None, mapped, false, None, Profile::Web, None)
 }
 
 /// [`compile_path_all`], surface arguments checked, with the warnings beside
@@ -784,19 +784,19 @@ pub fn compile_path_all_warned(path: &Path, mapped: bool) -> Warned {
 /// web's, a bake) prints, so they reach whoever ran it and not only
 /// `contract build` (LLP 1116.004 D7).
 pub fn compile_path_all_with_warnings(path: &Path, mapped: bool) -> Warned {
-    compile_path_all_warned_with(path, None, mapped, true, None, Profile::Web)
+    compile_path_all_warned_with(path, None, mapped, true, None, Profile::Web, None)
 }
 
 /// [`compile_path_all_with_warnings`] for an entry belonging to `app` (such as
 /// a nested `--contract views/detail.contract`): the manifest is read from
 /// `app`, never from an `app.json` beside the entry file.
 pub fn compile_path_in_app_with_warnings(path: &Path, app: &Path, mapped: bool) -> Warned {
-    compile_path_all_warned_with(path, Some(app), mapped, true, None, Profile::Web)
+    compile_path_all_warned_with(path, Some(app), mapped, true, None, Profile::Web, None)
 }
 
 /// Compile the frame's component tree with the declarations and data of the app at `path`.
 pub fn compile_frame_with_warnings(path: &Path, frame: &Path, mapped: bool) -> Warned {
-    compile_path_all_warned_with(path, None, mapped, true, Some(frame), Profile::Web)
+    compile_path_all_warned_with(path, None, mapped, true, Some(frame), Profile::Web, None)
 }
 
 pub(crate) fn canonical_dir(dir: &Path, file: &Path) -> Result<PathBuf, Vec<CompileError>> {

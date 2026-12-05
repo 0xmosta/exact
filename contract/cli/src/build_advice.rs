@@ -1,8 +1,8 @@
 //! Compilation and advice share a loaded program while retaining separate diagnostics.
 
 use crate::{
-    app_root, compile_loaded, compile_path_warned, read_source, sources, surface, CompileError,
-    SurfaceFindings, Warned,
+    app_root, compile_loaded, compile_path_warned, read_source, sources, surface, CompileCapture,
+    CompileError, SurfaceFindings, Warned,
 };
 use contract_lower::Profile;
 use contract_syntax::File;
@@ -56,7 +56,7 @@ pub fn compile_web_js(
     mapped: bool,
 ) -> Warned {
     let app = app.filter(|_| frame.is_none());
-    compile_path_all_warned_with(path, app, mapped, true, frame, Profile::WebJs)
+    compile_path_all_warned_with(path, app, mapped, true, frame, Profile::WebJs, None)
 }
 
 pub(super) fn compile_path_all_warned_with(
@@ -66,6 +66,7 @@ pub(super) fn compile_path_all_warned_with(
     surfaces: bool,
     frame: Option<&Path>,
     profile: Profile,
+    capture: Option<CompileCapture<'_>>,
 ) -> Warned {
     let mut warned = Vec::new();
     let result = read_source(path).map_err(|e| vec![e]).and_then(|src| {
@@ -77,7 +78,7 @@ pub(super) fn compile_path_all_warned_with(
             profile,
             Some(&mut warned),
             frame,
-            None,
+            capture,
             app,
         )
     });

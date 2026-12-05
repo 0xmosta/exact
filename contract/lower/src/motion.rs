@@ -25,6 +25,7 @@ fn row(name: &str) -> bool {
     matches!(
         name,
         "transition"
+            | ":active transition"
             | "animation"
             | "-exact-exit-animation"
             | contract_syntax::VIEW_TRANSITION_NEW

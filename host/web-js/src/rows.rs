@@ -686,10 +686,22 @@ impl Em<'_> {
                 let mut writes = one("transition", Some(self.uses.share('m', style::transition_map(&entries, press, shift))));
                 if has_press {
                     let parser = crate::paint::Parser::Transition.emit(plan, &mut self.uses);
-                    let map = crate::paint::press_timing_map(&parser, &spring, b.written);
+                    let map = crate::paint::press_timing_map(&parser, &spring, b.written, None);
                     writes.extend(one("--exact-press-timing", Some(self.uses.share('m', map))));
                 }
                 writes
+            }
+            StyleId::PressTransition => {
+                if has_press {
+                    let spring = self.uses.constant("$transitionSpring", style::transition_spring);
+                    let parser = crate::paint::Parser::Transition.emit(plan, &mut self.uses);
+                    let (say, view) = (self.uses.rt("say"), self.uses.rt("viewId"));
+                    let map = crate::paint::press_timing_map(&parser, &spring, b.written, Some((&say, &view)));
+                    let map = self.uses.share('m', map);
+                    one("--exact-press-timing-in", Some(format!("v=>{map}(v,{e})")))
+                } else {
+                    vec![]
+                }
             }
             StyleId::LayoutTransition => {
                 let parser = crate::paint::Parser::Transition.emit(plan, &mut self.uses);
@@ -1115,6 +1127,7 @@ pub(super) fn presence_decls(css: &mut String) -> String {
                 "--exact-press-y:",
                 "--exact-base-translated:",
                 "--exact-press-timing:",
+                "--exact-press-timing-in:",
                 "--exact-press-opacity:",
                 "--exact-press-opacity-to:",
                 "--exact-press-background-color:",

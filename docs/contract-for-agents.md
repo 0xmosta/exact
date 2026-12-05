@@ -7340,12 +7340,11 @@ written as the name sounds. Apple admits names based on the app's own or ones it
 users commonly call it, never another app's. Changing them requires a native
 rebuild.
 
-Write pressed `background-color`, `color` and absolute `opacity` in a
-`:active` block. `-exact-press-opacity` multiplies the node's presented opacity;
+Write pressed paint and press-in `transition` in an `:active` block.
+`-exact-press-opacity` multiplies the node's presented opacity.
 `-exact-press-scale` multiplies its presented scale. The host applies these
 values while a finger or mouse holds the innermost pressable inside its box.
-Sliding off, cancellation or a pan releases it. Custom nodes ease over 120 ms;
-native controls keep the platform's timing. The agent applies the target at
+Sliding off, cancellation or a pan releases it. The agent applies the target at
 once, so `"tap row down" "screenshot x.png" "tap up"` shows it. Pressing requires
 no runner round trip. Active `color` reaches text that inherits the node's
 colour; descendants with their own keep it. On custom nodes, authored feedback
@@ -9575,20 +9574,29 @@ component App
 `border-color`, `opacity`, `box-shadow` and `-exact-tint-color`, `:checked`
 under `:disabled`, and `:disabled` is your own disabled look (no default dim).
 `:active` is the host's own press of the innermost node with a `press` or a link's
-`href` (`link href=`, `button href=`, as CSS's `a:active`): it takes
-`background-color`, `color`, `opacity`, `translate` and `-exact-press-scale`, which become the
-node's pressed paint (LLP 1061 D7). Its `opacity` is the opacity it shows
-pressed, not a share. On a custom node they replace the host's default press
-and move under Reduce Motion too. On the web, Linux, Windows and Android each
-property takes its timing from the node's `transition`: a property it does not
-cover lands at once, so `transition="none"` lands all five at once. Without a
-`transition`, each moves as the platform times a property change: GTK's button
-timing on Linux, WinUI's on Windows, Compose's default spring on Android, and
-120 ms on the web, which has no platform press timing. On Apple they ease on
-the press curve. Native buttons keep their own feedback and its timing beneath
-each authored override. On Linux, Windows and Android their authored colours
-land at once, as do their authored opacity, scale and translate unless their
-`transition` covers them. The `translate` of `:active`
+`href` (`link href=` or `button href=`). It takes `background-color`, `color`,
+absolute `opacity`, `translate`, `-exact-press-scale` and the `transition`
+shorthand (LLP 1061 D7). On a custom node the authored paint replaces the host's
+default press and moves under Reduce Motion too. Native buttons keep their own
+feedback beneath the authored paint.
+
+On the web, the `:active` list times the press going in, falling back to the
+node's list when `:active` leaves it unwritten. The node's list times the release.
+A property left out of the selected list lands at once. If only `:active` writes
+a list, the release uses the web's 120 ms ease. Write `transition="none"` on the
+node for an immediate release. Native buttons' authored colours land at once
+in both directions. With neither list written, custom nodes use the 120 ms ease
+and native buttons' authored overrides land at once.
+
+Linux, Windows and Android use the node's list for both edges. Custom nodes
+without a list use GTK's button timing on Linux, WinUI's on Windows and Compose's
+default spring on Android. Native buttons' authored colours land at once, as do
+their opacity, scale and translate unless the node's list covers them. Apple
+hosts ease authored press paint over 120 ms both ways. A build warning
+(`active-transition-host`) names shipped targets that still use these timings
+when a style writes `transition` in `:active`.
+
+The `translate` of `:active`
 is an offset added to the node’s own translation: `translate="4px 4px"` moves a button onto an offset shadow
 plate. It takes x and optional y, in pixel lengths or percentages of the
 current border box by default. A third value is refused: a press is

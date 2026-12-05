@@ -560,7 +560,7 @@ fn style_value(
             {
                 return err("lower-attr-value", why, span);
             }
-            if rows.contains(&StyleId::Transition) {
+            if rows.contains(&StyleId::Transition) || rows.contains(&StyleId::PressTransition) {
                 if let Err(reason) = exact_motion::Transitions::parse(v) {
                     let supported = "translate, scale, rotate, opacity; color, background-color, border-color (and each side), -exact-tint-color, box-shadow, filter, a box's clip-path; font-weight, font-stretch, font-variation-settings; SVG fill, stroke, stroke-dashoffset, r, cx, cy, x, y, rx, ry, d; numeric height on supported boxes";
                     let why = match reason {
@@ -571,7 +571,7 @@ fn style_value(
                     };
                     return err(
                         "lower-attr-value",
-                        format!("`transition=\"{v}\"`: {why}"),
+                        format!("`{}=\"{v}\"`: {why}", a.name),
                         span,
                     );
                 }

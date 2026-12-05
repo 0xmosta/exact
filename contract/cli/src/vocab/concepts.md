@@ -2173,27 +2173,38 @@ More: docs/contract-for-agents.md (`t`, `setLocale`)
 ## :active: Press feedback without app state
 names: active, pressed, press-translate
 
-`:active` takes `background-color`, `color`, `opacity`, `translate` and
-`-exact-press-scale`. The host shows them on the innermost pressable node,
-without a runner round trip. Translate adds to the node's own translation.
-Percentages use the border box by default. Only x and y are accepted; use
-transitions for 3D motion. A computed target changes with ordinary app
-commits; `none` clears the offset. The node remains the containing block of
-its absolute descendants while unpressed and when a computed target is `none`
-(LLP 1074).
+`:active` takes `background-color`, `color`, `opacity`, `translate`,
+`-exact-press-scale` and the `transition` shorthand. The host shows the press
+on the innermost pressable node without a runner round trip. `translate` adds
+an x offset and an optional y offset to the node's own translation. Percentages
+use the border box by default. Use transitions for 3D motion. A computed target
+changes with ordinary app commits. `none` clears the offset. The node remains
+the containing block of its absolute descendants in either press state and
+when a computed target is `none` (LLP 1074).
+
+On the web, press-in uses the `:active` list, falling back to the node's list
+and then to platform timing. The node's list times the release, so a press with
+a `transition` only in `:active` releases on platform timing. A property left
+out of the selected list lands at once. Write `transition="none"` on the node
+for an immediate release. The `active-transition-host` build warning names
+shipped targets that still use their earlier press timing.
 
 Layout stays unchanged. On the web, the hit area moves with the paint, as
 CSS does, and the browser's click rules apply. Native hosts keep the unpressed
 hit area and use their press timing. Release or cancellation removes the offset.
 
 ```contract
+style Press
+  transition = "translate 280ms cubic-bezier(0.34, 1.56, 0.64, 1)"
+  :active
+    translate = "0px 5px"
+    transition = "translate 60ms ease-out"
+
 component App
   state n = 0
   action count
     n = n + 1
   view
-    button press=count appearance="none"
-      :active
-        translate = "4px 4px"
+    button class=Press press=count
       text `Pressed ${n}`
 ```

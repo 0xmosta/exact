@@ -1304,6 +1304,7 @@ impl<'a> Lowerer<'a> {
                         matches!(
                             r,
                             StyleId::Transition
+                                | StyleId::PressTransition
                                 | StyleId::Animation
                                 | StyleId::ExitAnimation
                                 | StyleId::ViewTransitionNew

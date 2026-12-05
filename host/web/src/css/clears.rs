@@ -43,7 +43,8 @@ pub(super) fn push(out: &mut String, id: StyleId, press: bool) -> bool {
         | PressBackgroundColor
         | PressColor
         | PressTranslate
-        | PressTranslatePercent => {}
+        | PressTranslatePercent
+        | PressTransition => {}
         // Both spellings, as a value writes them (css.rs, LLP 1019 D12).
         FontSmoothing => {
             out.push_str("-webkit-font-smoothing:unset;-moz-osx-font-smoothing:unset;")

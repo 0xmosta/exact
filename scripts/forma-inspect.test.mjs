@@ -219,11 +219,15 @@ test('an `:active` row lowered to the press paint is joined at its part, read-on
   const dir = mkdtempSync(joinPath(tmpdir(), 'exact-inspect-active-'));
   try {
     const app = joinPath(dir, 'app.contract');
-    const text = ['component App', '  view', '    text "x"', '', '', '', '    box', '      :active', '        background-color="accent.soft"', '        color="#f00"', ''].join('\n');
+    const text = ['component App', '  view', '    text "x"', '', '', '', '    box', '      :active', '        background-color="accent.soft"', '        color="#f00"', '        transition="opacity 60ms"', ''].join('\n');
     writeFileSync(app, text);
     const part = { file: app, line: 9, col: 9, end_col: 25 };
     const map = { digest: 'p1', sources: [{ file: app, sha256: sha(text) }], nodes: [
-      { file: app, line: 7, col: 5, end_col: 11, component: 'App', chain: [], bindings: [{ row: 'press_background_color', states: [{ state: 'active', origin: 'own', at: part }] }, { row: 'press_color', states: [{ state: 'active', origin: 'own', at: { ...part, line: 10 } }] }] },
+      { file: app, line: 7, col: 5, end_col: 11, component: 'App', chain: [], bindings: [
+        { row: 'press_background_color', states: [{ state: 'active', origin: 'own', at: part }] },
+        { row: 'press_color', states: [{ state: 'active', origin: 'own', at: { ...part, line: 10 } }] },
+        { row: 'press_transition', states: [{ state: 'active', origin: 'own', at: { ...part, line: 11 } }] },
+      ] },
     ] };
     const selected = { node: 1, site: 0, instance: [], rows: [
       { name: 'press_background_color', value: '#00f', source: 'authored', token: { names: ['accent.soft'], text: 'accent.soft', modes: '', implied: false } },
@@ -242,9 +246,17 @@ test('an `:active` row lowered to the press paint is joined at its part, read-on
     // `uses` names the part's own place; outlining it finds the node.
     expect(sitesAt(map, part)).toEqual([0]);
     // What is held (LLP 1122 D8): an `:active` row at its part, named by its state.
-    const held = join({ id: 'web-1' }, { ...selected, held: { state: 'active', rows: [{ name: 'press_background_color', value: '#00f' }, { name: 'press_scale', value: '0.95' }] } }, map);
+    const held = join({ id: 'web-1' }, { ...selected, held: { state: 'active', rows: [
+      { name: 'press_background_color', value: '#00f' },
+      { name: 'press_scale', value: '0.95' },
+      { name: 'press_transition', value: 'opacity 60ms' },
+    ] } }, map);
     // (Named as its author wrote it, under its part: theme2's 16:13 (2); the press row beside it.)
-    expect(held.held.rows.map(r => [r.name, r.row, r.state, r.source?.line])).toEqual([['background-color', 'press_background_color', 'active', 9], ['press_scale', undefined, 'active', 7]]);
+    expect(held.held.rows.map(r => [r.name, r.row, r.state, r.source?.line])).toEqual([
+      ['background-color', 'press_background_color', 'active', 9],
+      ['press_scale', undefined, 'active', 7],
+      ['transition', 'press_transition', 'active', 11],
+    ]);
     // Named on a node inside the press (stage 9 E): joined at the press's own site, its rows' tokens kept.
     const inner = { ...map, nodes: [...map.nodes, { file: app, line: 12, col: 7, end_col: 11, component: 'App', chain: [], bindings: [] }] };
     const label = { node: 2, site: 1, instance: [], rows: [], held: { state: 'active', node: 1, site: 0, instance: [], rows: [{ name: 'press_background_color', value: '#00f', token: { names: ['accent.soft'], text: 'accent.soft', modes: '', implied: false } }] } };

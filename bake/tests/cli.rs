@@ -199,6 +199,85 @@ fn check_watch_rebake(test: &str, generated: bool) {
     }
 }
 
+/// Both of a native bake's compiles, the plain one and the one that also
+/// projects Forma's Swift names, print the compiler's warnings.
+#[test]
+fn cargo_bake_prints_the_compilers_warnings() {
+    const TEST: &str = "cargo_bake_prints_the_compilers_warnings";
+    if std::env::var_os("EXACT_TEST_WARNING_BAKE").is_some() {
+        println!(); // Start the first Cargo directive on its own line after libtest's output.
+        exact_bake::host::bake(
+            "ios",
+            "",
+            &exact_bake::host::Shape::APP,
+            (),
+            false,
+            "()",
+            "()",
+            |_| Some(String::new()),
+        );
+        return;
+    }
+
+    let mut app = App::new(TEST);
+    app.0 = app.0.canonicalize().unwrap();
+    app.write(
+        "Cargo.toml",
+        "[workspace]\n[package]\nname = 'warning-fixture'\nversion = '0.0.0'\nedition = '2021'\n[lib]\npath = 'lib.rs'\n",
+    );
+    app.write("lib.rs", "");
+    app.write(
+        "build.rs",
+        &format!(
+            r#"fn main() {{
+                let status = std::process::Command::new({:?})
+                    .args(["--exact", "{TEST}", "--nocapture"])
+                    .env("EXACT_TEST_WARNING_BAKE", "1")
+                    .status().unwrap();
+                assert!(status.success());
+            }}"#,
+            std::env::current_exe().unwrap(),
+        ),
+    );
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"com.exact.warning-fixture","name":"Warning fixture"},"rust":false,"host":{"ios":{},"linux":{}}}"#,
+    );
+    app.write(
+        "app.contract",
+        "style Press\n  transition = \"translate 280ms ease\"\n  :active\n    translate = \"0px 5px\"\n    transition = \"translate 60ms ease-out\"\n\ncomponent App\n  state n = 0\n  action hit\n    n = n + 1\n  view\n    button class=Press press=hit\n      text \"Press me\"\n",
+    );
+    for swift in ["0", "1"] {
+        let output = Command::new(env!("CARGO"))
+            .args(["build", "--offline", "-vv"])
+            .current_dir(&app.0)
+            .env("CARGO_TARGET_DIR", app.0.join("target"))
+            .env("EXACT_ASSET_ROOTS", "")
+            .env("EXACT_UPDATE_TRUST", "development")
+            .env("EXACT_FORMA_SWIFT", swift)
+            .env_remove("EXACT_BAKE_OUTPUT")
+            .env_remove("EXACT_RUST_BUNDLE")
+            .output()
+            .unwrap();
+        let said =
+            String::from_utf8(output.stdout).unwrap() + &String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{said}");
+        let warned: Vec<&str> = said
+            .lines()
+            .filter_map(|line| line.strip_prefix("[warning-fixture 0.0.0] cargo:warning="))
+            .filter(|line| line.contains(" warning [active-transition-host] "))
+            .collect();
+        assert_eq!(warned.len(), 1, "EXACT_FORMA_SWIFT={swift}: {said}");
+        assert!(
+            warned[0].starts_with(&format!("{}:5:", app.0.join("app.contract").display()))
+                && warned[0].contains("on ios (")
+                && warned[0].contains("on linux ("),
+            "{}",
+            warned[0]
+        );
+    }
+}
+
 #[test]
 fn help_succeeds_without_reading_or_changing_files() {
     let app = App::new("help");

@@ -462,7 +462,7 @@ fn native_build_watches_svg_paths_in_view_order() {
         assert_eq!(std::thread::current().id(), main);
         watch.compile(&root, false)
     });
-    result.unwrap();
+    result.0.unwrap();
     assert_eq!(graph.sources, expected.sources);
     assert_eq!(graph.consulted, expected.consulted);
     assert!(graph.errors.is_empty(), "{graph:?}");
@@ -478,7 +478,7 @@ fn native_build_watches_svg_paths_in_view_order() {
     contract::with_contract_texts(vec![(root.clone(), app("      text \"hello\"\n"))], || {
         let (graph, result) =
             contract::watch_native_build(&root, true, |watch| watch.compile(&root, false));
-        let (plan, _) = result.unwrap();
+        let (plan, _) = result.0.unwrap();
         assert!(plan.strings.iter().any(|s| s == "hello"));
         assert!(graph.errors.is_empty(), "{graph:?}");
         assert_eq!(
@@ -506,7 +506,7 @@ fn native_build_watches_image_paths_before_design_rewrites() {
     let expected = contract::source_graph(&root);
     let (graph, result) =
         contract::watch_native_build(&root, true, |watch| watch.compile(&root, false));
-    let (plan, _) = result.unwrap();
+    let (plan, _) = result.0.unwrap();
     assert!(plan.strings.iter().any(|s| s == "assets/ink.svg"));
     assert!(graph.errors.is_empty(), "{graph:?}");
     assert_eq!(graph.sources, expected.sources);

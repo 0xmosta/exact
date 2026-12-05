@@ -15,26 +15,20 @@ pub struct NativeWatch<'a> {
 }
 
 impl NativeWatch<'_> {
-    /// Compile the watched entry, reporting its image paths before pruning.
-    pub fn compile(
-        self,
-        path: &Path,
-        mapped: bool,
-    ) -> Result<(crate::Plan, Option<crate::SourceMap>), Vec<crate::CompileError>> {
-        let Some(output) = self.output.filter(|_| same_entry(path, self.path)) else {
-            return crate::compile_path_all(path, mapped);
-        };
-        let src = crate::read_source(path).map_err(|error| vec![error])?;
-        crate::compile_path_warned(
+    /// Compile the watched entry as [`crate::compile_path_all_with_warnings`]
+    /// does, reporting its image paths before pruning.
+    pub fn compile(self, path: &Path, mapped: bool) -> crate::Warned {
+        let capture = (self.output)
+            .filter(|_| same_entry(path, self.path))
+            .map(crate::CompileCapture::Watch);
+        crate::compile_path_all_warned_with(
             path,
-            &src,
+            None,
             mapped,
             true,
+            None,
             contract_lower::Profile::Web,
-            None,
-            None,
-            Some(crate::CompileCapture::Watch(output)),
-            None,
+            capture,
         )
     }
 }

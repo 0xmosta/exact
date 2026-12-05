@@ -928,3 +928,73 @@ fn non_viewport_translate_declarations_match_origin_main() {
         ("translate:10px 20px;".to_string(), vec![])
     );
 }
+
+#[test]
+fn press_transition_emits_going_in_timing_beside_release_timing() {
+    exact_kernel::style::link_all();
+    fn t(s: &str) -> StyleValue<'_> {
+        StyleValue::Text(s.into())
+    }
+
+    // Node with both base transition and `:active transition` emits both maps with no skipped rows.
+    let mut both = StyleProps::default();
+    for (id, value) in [
+        (
+            StyleId::Transition,
+            t("translate 280ms cubic-bezier(0.34, 1.56, 0.64, 1)"),
+        ),
+        (StyleId::PressTranslate, t("0px 5px")),
+        (StyleId::PressTransition, t("translate 60ms ease-out")),
+    ] {
+        both.set_dynamic(id, &value).unwrap();
+    }
+    let (out, skipped) = super::css_text(&both, &[]);
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert!(
+        out.contains(
+            "--exact-press-timing:{\"translate\":[280.0,0.0,\"cubic-bezier(0.34,1.56,0.64,1)\"]};"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("--exact-press-timing-in:{\"translate\":[60.0,0.0,\"ease-out\"]};"),
+        "{out}"
+    );
+
+    // `:active transition` alone emits only `--exact-press-timing-in`, leaving release to the platform.
+    let mut in_only = StyleProps::default();
+    for (id, value) in [
+        (StyleId::PressTranslate, t("0px 5px")),
+        (StyleId::PressTransition, t("translate 60ms ease-out")),
+    ] {
+        in_only.set_dynamic(id, &value).unwrap();
+    }
+    let (out, skipped) = super::css_text(&in_only, &[]);
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert!(!out.contains("--exact-press-timing:"), "{out}");
+    assert!(
+        out.contains("--exact-press-timing-in:{\"translate\":[60.0,0.0,\"ease-out\"]};"),
+        "{out}"
+    );
+
+    // `:active transition = "none"` and a cleared written row emit an empty going-in map.
+    let mut none_in = StyleProps::default();
+    none_in
+        .set_dynamic(StyleId::PressTranslate, &t("0px 5px"))
+        .unwrap();
+    none_in
+        .set_dynamic(StyleId::PressTransition, &t("none"))
+        .unwrap();
+    let (out, skipped) = super::css_text(&none_in, &[]);
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert!(out.contains("--exact-press-timing-in:{};"), "{out}");
+
+    let mut cleared = StyleProps::default();
+    cleared
+        .set_dynamic(StyleId::PressTranslate, &t("0px 5px"))
+        .unwrap();
+    cleared.written.set(StyleId::PressTransition);
+    let (out, skipped) = super::css_text(&cleared, &[]);
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert!(out.contains("--exact-press-timing-in:{};"), "{out}");
+}

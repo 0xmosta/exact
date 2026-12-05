@@ -94,3 +94,160 @@ fn popover_anchor_insets_report_style_undrawn_from_schema_hosts() {
         assert!(!msg.contains("host.web"), "unexpected web in {msg}");
     }
 }
+
+#[test]
+fn active_transition_warns_once_per_declaration_for_unhonoured_targets() {
+    let view = r#"style Press
+  transition = "translate 280ms cubic-bezier(0.34, 1.56, 0.64, 1)"
+  :active
+    translate = "0px 5px"
+    transition = "translate 60ms ease-out"
+
+component App
+  state n = 0
+  action hit
+    n = n + 1
+  view
+    column
+      button class=Press press=hit
+        text "One"
+      button class=Press press=hit
+        text "Two"
+"#;
+    let collect = |path: &std::path::Path| {
+        let (plan, warnings) = contract::compile_path_all_warned(path, false);
+        plan.unwrap_or_else(|e| panic!("{e:?}"));
+        warnings
+            .into_iter()
+            .filter(|w| w.id == "active-transition-host")
+            .collect::<Vec<_>>()
+    };
+
+    // Web-only app gets no warning.
+    assert!(collect(&app("active-tr-web", "\"web\": {}", view)).is_empty());
+
+    // App shipping iOS and Linux gets one line for two buttons sharing one `style`, at its span.
+    let both = collect(&app(
+        "active-tr-ios-linux",
+        "\"ios\": {}, \"linux\": {}, \"web\": {}",
+        view,
+    ));
+    assert_eq!(both.len(), 1, "{both:?}");
+    assert_eq!(both[0].span.line, 5, "{both:?}");
+    assert!(
+        both[0].message.contains("ios")
+            && both[0]
+                .message
+                .contains("120 ms both ways there, whatever `transition` says")
+            && both[0].message.contains("linux")
+            && both[0]
+                .message
+                .contains("the press goes in on the node's own `transition` there")
+            && !both[0].message.contains("host.web"),
+        "{}",
+        both[0].message
+    );
+
+    // Separate inline declarations (`"none"`, `""`, whitespace-only) warn at their own spans;
+    // a press with no `:active transition` does not.
+    let multi_decls = format!(
+        r#"{view}      column press=hit
+        :active
+          translate = "0px 2px"
+          transition = "none"
+      column press=hit transition="translate 280ms"
+        :active
+          translate = "0px 2px"
+          transition = ""
+      column press=hit transition="translate 280ms"
+        :active
+          translate = "0px 2px"
+          transition = "   "
+      column press=hit transition="translate 280ms"
+        :active
+          translate = "0px 2px"
+"#
+    );
+    let all = collect(&app(
+        "active-tr-all",
+        "\"ios\": {}, \"macos\": {}, \"linux\": {}, \"windows\": {}, \"android\": {}, \"web\": {}",
+        &multi_decls,
+    ));
+    let lines: Vec<u32> = all.iter().map(|w| w.span.line).collect();
+    assert_eq!(lines, vec![5, 20, 24, 28], "{all:?}");
+    for host in ["ios", "macos", "linux", "windows", "android"] {
+        assert!(all[0].message.contains(host), "missing {host}: {}", all[0]);
+    }
+    assert!(!all[0].message.contains("host.web"), "{}", all[0]);
+}
+
+#[test]
+fn active_transition_warns_for_each_reachable_winning_declaration() {
+    let view = r#"style Dead
+  :active
+    transition = "translate 10ms"
+
+style Fast
+  :active
+    transition = "translate 60ms"
+
+style Slow
+  :active
+    transition = "translate 90ms"
+
+component App
+  state fast = true
+  action toggle
+    fast = !fast
+  view
+    column
+      button class=(false ? Dead : none) press=toggle
+        text "Folded away"
+      button class=Dead press=toggle
+        :active
+          translate = "0px 5px"
+          transition = "translate 120ms"
+        text "Own row wins"
+      button class=(fast ? Fast : (false ? Dead : Slow)) press=toggle
+        :active
+          translate = "0px 5px"
+        text "Either class"
+"#;
+    let path = app("active-tr-precedence", "\"ios\": {}, \"linux\": {}", view);
+    let (plan, warnings) = contract::compile_path_all_warned(&path, false);
+    plan.unwrap_or_else(|e| panic!("{e:?}"));
+    let lines: Vec<_> = warnings
+        .iter()
+        .filter(|w| w.id == "active-transition-host")
+        .map(|w| w.span.line)
+        .collect();
+    assert_eq!(lines, [7, 11, 24], "{warnings:?}");
+}
+
+/// A native bake's compiles return the warning for its build to print: the
+/// plain one, the one that scans Cargo's inputs alongside (Windows), and the
+/// one that also projects Forma's Swift names.
+#[test]
+fn native_bake_compiles_return_the_active_transition_warning() {
+    let path = app(
+        "active-tr-native",
+        "\"ios\": {}, \"linux\": {}",
+        "style Press\n  transition = \"translate 280ms ease\"\n  :active\n    translate = \"0px 5px\"\n    transition = \"translate 60ms ease-out\"\n\ncomponent App\n  state n = 0\n  action hit\n    n = n + 1\n  view\n    button class=Press press=hit\n      text \"Press me\"\n",
+    );
+    let lines = |warned: &[contract::CompileError]| {
+        warned
+            .iter()
+            .filter(|w| w.id == "active-transition-host")
+            .map(|w| w.span.line)
+            .collect::<Vec<_>>()
+    };
+    for parallel in [false, true] {
+        let (_, (compiled, warned)) =
+            contract::watch_native_build(&path, parallel, |watch| watch.compile(&path, false));
+        compiled.unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(lines(&warned), [5], "parallel {parallel}: {warned:?}");
+    }
+    let (compiled, warned) = contract::forma_gen::compile_path_swift(&path, false);
+    compiled.unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(lines(&warned), [5], "{warned:?}");
+}

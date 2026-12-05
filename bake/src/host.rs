@@ -20,8 +20,6 @@ pub struct Shape {
     /// Whether the Apple entry names what it links and takes the update host when the binary has a store, as an
     /// app's does; a game's links every capability into the plain host.
     pub apple_linked: bool,
-    /// Whether the bake says a button shortcut on a key the game's `Actions` bind (LLP 1132 D11).
-    pub shortcuts: bool,
 }
 
 impl Shape {
@@ -30,7 +28,6 @@ impl Shape {
         replacement: true,
         composed: true,
         apple_linked: true,
-        shortcuts: false,
     };
 }
 
@@ -460,20 +457,18 @@ pub fn bake<D: DataSource>(
         if project_swift {
             contract::forma_gen::compile_path_swift(path, mapped)
         } else {
-            watch
-                .compile(path, mapped)
-                .map(|(plan, map)| (plan, map, None))
+            let (compiled, warned) = watch.compile(path, mapped);
+            (compiled.map(|(plan, map)| (plan, map, None)), warned)
         }
     })
     .unwrap_or_else(|e| panic!("app.json: {e}"));
-    let (plan, map, swift) = compiled
-        .expect("the main entry was supplied")
-        .unwrap_or_else(|errors| panic!("app.contract: {}", errors[0]));
-    if shape.shortcuts {
-        for warning in contract::shortcut_findings(&app.join("app.contract")).unwrap_or_default() {
-            println!("cargo:warning={}", warning.to_string().replace('\n', " "));
-        }
+    let (compiled, warned) = compiled.expect("the main entry was supplied");
+    // A build prints the compiler's warnings, not only `contract build` (LLP 1116.004 D7).
+    for warning in &warned {
+        println!("cargo:warning={}", warning.to_string().replace('\n', " "));
     }
+    let (plan, map, swift) =
+        compiled.unwrap_or_else(|errors| panic!("app.contract: {}", errors[0]));
     // Compatibility reads the source declarations before the bake adds boot answers.
     let mut boot_plan = plan.clone();
     if boot_plan.app_id.is_empty() {

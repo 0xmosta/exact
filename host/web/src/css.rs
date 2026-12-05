@@ -203,6 +203,7 @@ pub(crate) fn css_text_in(
                     push_text!(&mut out, "transition:{};", text);
                 }
             }
+            (StyleId::PressTransition, RowValue::Transitions(_)) => {}
             // @ref LLP 1055 D5/D7 — the browser runs it; the rule it names
             // is in the page's stylesheet (`Batch::keyframes`).
             (StyleId::Animation, RowValue::Animations(a)) => {

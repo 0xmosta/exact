@@ -62,7 +62,6 @@ const GAME: Shape = Shape {
     replacement: false,
     composed: false,
     apple_linked: false,
-    shortcuts: true,
 };
 
 fn bake_source<D: contract::DataSource>(

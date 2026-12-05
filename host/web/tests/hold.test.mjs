@@ -6,10 +6,15 @@ import { hostFixtureFile as readFileSync, hostFixtureModule } from './glue-fixtu
 // (`data-exact-held`, which the looks rules take); a disabled node refuses one;
 // real input on the node, its disabling and its going let it go, said why.
 import { expect, beforeAll, afterAll } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
+import { open } from '../../../scripts/agent.mjs';
 import { cdpBrowser, chromium } from '../../../scripts/agent-launch.mjs';
+import { EXE } from '../../../scripts/paths.mjs';
 import { withLook } from '../look.mjs';
+import { jsTargetBuild } from '../serve.mjs';
 import { need } from '../../../scripts/coverage.mjs';
 import { readyPage } from './page.mjs';
 import { fileURLToPath } from 'node:url';
@@ -91,6 +96,13 @@ check('a held state is the real one, until real input, its disabling or its goin
     expect(asked.held).toEqual({ state: 'active', node: 3, site: 4, instance: [], rows: [{ name: 'press_background_color', value: '#0000ff', token: { names: ['ink'], text: 'ink', modes: '', implied: false } }] });
     // The element it was named on answers too, with the press's rows.
     expect((await evaluate('exact.heldOf(document.getElementById("label"))')).held.rows).toEqual([{ name: 'press_background_color', value: 'rgba(0,0,255,1)' }]);
+    const timing = '{"background-color":[60,0,"linear"]}';
+    await evaluate(`document.getElementById("card").style.setProperty("--exact-press-timing-in", ${JSON.stringify(timing)})`);
+    expect((await evaluate('exact.heldOf(document.getElementById("label"))')).held.rows).toContainEqual({ name: 'press_transition', value: timing });
+    const lowered = await evaluate(`exact.heldOf(document.getElementById('label'), () => ({
+      style: { press_transition: { value: '(transition)' }, transition: { value: '(transition)' } }
+    }))`);
+    expect(lowered.held.rows).toEqual([{ name: 'press_transition', value: timing }]);
     // A design hold survives environmental cancellation, including a repaint while its ancestor is inert.
     await evaluate("dispatchEvent(new Event('blur'))");
     expect(await face()).toBe('rgb(0, 0, 255)');
@@ -184,3 +196,53 @@ check('a held state is the real one, until real input, its disabling or its goin
     await cdp.send('Target.closeTarget', { targetId });
   }
 }, 60000);
+
+// The plan below replaces the page's own, which a wasm build paired with its app's module refuses (glue.js `reload`):
+// the test takes a wasm build without one, as the lane's Caltrain dist is.
+const ROOT = resolve(WEB, '../..');
+const wasmDist = resolve(process.env.EXACT_WEB_DIST ?? resolve(ROOT, 'host/web/dist'));
+async function wasmFixture() {
+  if (unavailable) return ['chrome', unavailable];
+  const build = 'bun host/web/build.mjs caltrain-web --wasm';
+  if (jsTargetBuild(wasmDist)) return ['fixture', `${wasmDist} is a JS-target build; this test reads the wasm target (${build})`];
+  const envelope = await Bun.file(resolve(wasmDist, 'exact.json')).json().catch(() => null);
+  if (!envelope) return ['fixture', `${wasmDist} has no readable exact.json; name a wasm build with EXACT_WEB_DIST (${build})`];
+  if (envelope.module) return ['fixture', `${wasmDist} is paired with its app's module, so its page reloads no plan alone; name a wasm build without one (${build})`];
+  return null;
+}
+const wasmCheck = need(...(await wasmFixture() ?? ['chrome', null]));
+wasmCheck('the wasm runner reports a computed press transition as its timing changes while held', async () => {
+  const dir = mkdtempSync(resolve(ROOT, 'target/hold-timing-'));
+  const source = resolve(dir, 'app.contract'), plan = resolve(dir, 'app.plan');
+  const compiler = resolve(process.env.CARGO_TARGET_DIR ?? resolve(ROOT, 'target'), `debug/contract${EXE}`);
+  let session;
+  try {
+    writeFileSync(source, `component App
+  state slow = false
+  action toggle
+    slow = !slow
+  view
+    column
+      button testId="toggle" press=toggle
+        text "Change timing"
+      button testId="press" press=toggle
+        :active
+          translate = "0px 5px"
+          transition = (slow ? "translate 90ms" : "translate 60ms")
+        text "Press"
+`);
+    const built = spawnSync(compiler, ['build', source, '-o', plan], { encoding: 'utf8' });
+    expect(built.status, built.stderr).toBe(0);
+    session = await open({ host: 'web', plan, webDist: wasmDist });
+    const { id } = await session.find('press');
+    expect((await session.op({ op: 'tap', id, holdState: 'active' })).holdState).toBe('active');
+    const timing = async () => (await session.layout('press')).node.held.rows
+      .find(row => row.name === 'press_transition')?.value;
+    expect(JSON.parse(await timing())).toEqual({ translate: [60, 0, 'ease'] });
+    await session.tap('toggle');
+    expect(JSON.parse(await timing())).toEqual({ translate: [90, 0, 'ease'] });
+  } finally {
+    await session?.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);

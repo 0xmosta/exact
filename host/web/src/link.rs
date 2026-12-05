@@ -403,6 +403,30 @@ mod tests {
     use crate::{Host, HostError};
 
     #[test]
+    fn a_computed_press_transition_boots_with_core_links() {
+        let plan = contract::compile(
+            r#"component App
+  state fast = true
+  action toggle
+    fast = !fast
+  view
+    button press=toggle
+      :active
+        translate = "0px 5px"
+        transition = (fast ? "translate 60ms" : "translate 90ms")
+      text "Press"
+"#,
+        )
+        .unwrap();
+        let uses = exact_runner::uses(&plan);
+        assert!(uses.has(exact_runner::Capability::Transitions));
+        crate::link(crate::Linked::CORE);
+        let (_, batch) = Host::boot(&plan.encode(), (), Default::default(), "/").unwrap();
+        assert!(batch.contains("--exact-press-timing-in"), "{batch}");
+        assert!(!uses.has(exact_runner::Capability::Motion));
+    }
+
+    #[test]
     fn decoration_shadows_are_refused_when_unlinked_and_emitted_when_linked() {
         let plan = contract::compile(
             "decoration glow text-shadow=\"0 0 1px #000\"\ncomponent A\n  view\n    textarea decorations=TextDecorations(value=\"a\", spans=[TextDecorationSpan(name=\"glow\", start=0, end=1)])\n",

@@ -492,7 +492,11 @@ fn applies(i: usize, rows: &[StyleId]) -> bool {
             StyleId::ScrollTimelineName,
             StyleId::ViewTimelineName,
         ]),
-        _ => any(&[StyleId::Transition, StyleId::LayoutTransition]),
+        _ => any(&[
+            StyleId::Transition,
+            StyleId::PressTransition,
+            StyleId::LayoutTransition,
+        ]),
     }
 }
 

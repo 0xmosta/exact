@@ -124,7 +124,9 @@ fn a_collision_after_mapping_is_refused() {
         "nothing written"
     );
     let path = dir.join("app.contract");
-    let (_, _, names) = contract::forma_gen::compile_path_swift(&path, true).unwrap();
+    let (_, _, names) = contract::forma_gen::compile_path_swift(&path, true)
+        .0
+        .unwrap();
     assert!(
         names.is_none(),
         "a collision must fall back to the CLI diagnostic"
@@ -325,7 +327,9 @@ fn swift_names_each_token_as_a_member() {
     let swift = std::fs::read_to_string(dir.join(".exact/forma/forma.swift")).unwrap();
     let path = dir.join("app.contract");
     for mapped in [true, false] {
-        let (plan, map, names) = contract::forma_gen::compile_path_swift(&path, mapped).unwrap();
+        let (plan, map, names) = contract::forma_gen::compile_path_swift(&path, mapped)
+            .0
+            .unwrap();
         let (ordinary, _) = contract::compile_path_all(&path, mapped).unwrap();
         assert_eq!(ordinary.encode(), plan.encode());
         assert_eq!(mapped, map.is_some());
@@ -351,13 +355,19 @@ fn swift_names_each_token_as_a_member() {
     assert!(ok && said.is_empty(), "unchanged, not written: {said}");
     let design = dir.join("app.forma");
     std::fs::write(&design, "forma t\n\ntheme\n  changed = #ffffff\n").unwrap();
-    let (_, _, names) = contract::forma_gen::compile_path_swift(&path, true).unwrap();
+    let (_, _, names) = contract::forma_gen::compile_path_swift(&path, true)
+        .0
+        .unwrap();
     assert!(names.unwrap().contains("changed"));
     std::fs::remove_file(&design).unwrap();
-    let (_, _, names) = contract::forma_gen::compile_path_swift(&path, true).unwrap();
+    let (_, _, names) = contract::forma_gen::compile_path_swift(&path, true)
+        .0
+        .unwrap();
     assert!(names.is_none());
     std::fs::write(&path, "invalid contract").unwrap();
-    assert!(contract::forma_gen::compile_path_swift(&path, true).is_err());
+    assert!(contract::forma_gen::compile_path_swift(&path, true)
+        .0
+        .is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

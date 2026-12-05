@@ -720,3 +720,58 @@ fn retained_viewport_translate_emits_web_wasm_and_js_targets() {
     });
     println!("VIEWPORT_TRANSLATE_EMISSION {payload}");
 }
+
+#[test]
+fn active_transition_emits_press_timing_in_statically_and_dynamically() {
+    let plan = contract::compile(
+        r#"style Press
+  transition = "translate 280ms cubic-bezier(0.34, 1.56, 0.64, 1)"
+  :active
+    translate = "0px 5px"
+    transition = "translate 60ms ease-out"
+
+component App
+  state fast = true
+  action toggle
+    fast = !fast
+  view
+    column
+      button class=Press press=toggle testId="static"
+        text "Static"
+      column press=toggle testId="dynamic"
+        :active
+          translate = "0px 5px"
+          transition = (fast ? "translate 60ms ease-out" : none)
+        text "Dynamic"
+"#,
+    )
+    .unwrap();
+    let output = crate::emit::emit(&plan, false, false).unwrap();
+    // Static `:active transition` is lifted inline beside `--exact-press-timing` by `presence_decls`.
+    assert!(
+        !output.css.contains("--exact-press-timing-in:"),
+        "must move inline:\n{}",
+        output.css
+    );
+    assert!(
+        output
+            .js
+            .contains(r#"--exact-press-timing:{\"translate\":[280.0,0.0,\"cubic-bezier(0.34,1.56,0.64,1)\"]};"#),
+        "{}",
+        output.js
+    );
+    assert!(
+        output
+            .js
+            .contains(r#"--exact-press-timing-in:{\"translate\":[60.0,0.0,\"ease-out\"]};"#),
+        "{}",
+        output.js
+    );
+    // Dynamic `:active transition` writes `--exact-press-timing-in` reactively with `{}` clear fallback.
+    assert!(
+        output.js.contains(",\"--exact-press-timing-in\",\"\",()=>")
+            && output.js.contains(",\"{}\")"),
+        "{}",
+        output.js
+    );
+}

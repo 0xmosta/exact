@@ -9,10 +9,11 @@
 //!   four sides, a side a `border` writes its component), so a state row
 //!   overrides each side the base wrote, longhand or not.
 //! - `:active` lowers to the press paint (LLP 1061 D7, D8 as amended
-//!   2026-10-18): its `background-color`, `color` and `-exact-press-scale` to
-//!   the node's `-exact-press-` rows, its `opacity` to the press's absolute
-//!   target (`-exact-press-opacity-to`, lowering's alone), each row keeping
-//!   its `:active` span; the host's one press shows them.
+//!   2026-10-18, 2026-12-05): its `background-color`, `color`, `translate`,
+//!   `-exact-press-scale` and `transition` (the press going in) to the node's
+//!   press rows, its `opacity` to the press's absolute target
+//!   (`-exact-press-opacity-to`, lowering's alone), each row keeping its
+//!   `:active` span; the host's one press shows them.
 //! - `:hover` and `:focus-visible` are recorded for the hosts to apply on
 //!   their own tracking: their rows by longhand ([`Folded::looks`]).
 //! - Hover and focus looks are literal; active targets may compute.
@@ -48,7 +49,7 @@ const HOST_ROWS: [&str; 6] = [
 
 /// The rows `:active` takes, and the press paint's row each lowers to: the
 /// press's colour reaches the subtree, so `color` is one (LLP 1061 D7).
-const ACTIVE_ROWS: [(&str, &[exact_kernel::StyleId]); 5] = [
+const ACTIVE_ROWS: [(&str, &[exact_kernel::StyleId]); 6] = [
     (
         "background-color",
         &[exact_kernel::StyleId::PressBackgroundColor],
@@ -63,6 +64,7 @@ const ACTIVE_ROWS: [(&str, &[exact_kernel::StyleId]); 5] = [
     ("color", &[exact_kernel::StyleId::PressColor]),
     ("opacity", &[exact_kernel::StyleId::PressOpacityTo]),
     ("-exact-press-scale", &[exact_kernel::StyleId::PressScale]),
+    ("transition", &[exact_kernel::StyleId::PressTransition]),
 ];
 
 /// Nodes whose platform state handling restricts authored parts.
@@ -77,6 +79,19 @@ pub(crate) enum StateTarget {
 pub(crate) fn active_target(row: &str) -> Option<tags::AttrTarget> {
     let (_, rows) = ACTIVE_ROWS.iter().find(|(name, _)| *name == row)?;
     Some(tags::AttrTarget::Styles(rows))
+}
+
+pub(crate) fn transition_shorthand_hint(state: &str, row: &str) -> Option<&'static str> {
+    (state == "active"
+        && matches!(
+            row,
+            "transition-property"
+                | "transition-duration"
+                | "transition-timing-function"
+                | "transition-delay"
+                | "transition-behavior"
+        ))
+    .then_some("; write the `transition` shorthand in `:active`")
 }
 
 /// The press's absolute opacity, lowering's row for `:active`'s `opacity`
@@ -160,7 +175,10 @@ pub(crate) fn refusal(state: &str, row: &Attr, values: bool) -> Option<LowerErro
                     .to_string()
             }
             (_, "-exact-press-scale") => " and a press scale is `:active`'s".to_string(),
-            ("active", _) => " and is the host's press (LLP 1061 D7)".to_string(),
+            ("active", name) => format!(
+                " and is the host's press (LLP 1061 D7){}",
+                transition_shorthand_hint(state, name).unwrap_or_default()
+            ),
             _ => String::new(),
         };
         return Some(LowerError {

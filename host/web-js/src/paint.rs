@@ -59,13 +59,25 @@ pub(super) fn transitions(words: &str, sampler: &str) -> String {
 }
 
 /// Lower the bound row before CSS rewrites the composed properties and springs.
-pub(super) fn press_timing_map(parser: &str, sampler: &str, written: bool) -> String {
+pub(super) fn press_timing_map(
+    parser: &str,
+    sampler: &str,
+    written: bool,
+    diagnostic: Option<(&str, &str)>,
+) -> String {
     let properties: std::collections::BTreeSet<_> = exact_web::css::PRESS_ROWS
         .into_iter()
         .map(|(_, p)| p.css_name())
         .collect();
+    let (args, invalid) = match diagnostic {
+        Some((say, view)) => (
+            "(v,el)",
+            format!("{{{say}(`view ${{{view}(el)}}: invalid press-transition value ${{JSON.stringify(v)}}; unset`);return {written}?'{{}}':null;}}"),
+        ),
+        None => ("v", format!("return {written}?'{{}}':null;")),
+    };
     format!(
-        r#"v=>{{
+        r#"{args}=>{{
             const items={{}}, names={};
             const parsed=({parser})(v,false,(property,duration,delay,curve,spring,easing)=>{{
                 const covered=property==null||property==='all'?names:names.filter(p=>p===property);
@@ -83,7 +95,7 @@ pub(super) fn press_timing_map(parser: &str, sampler: &str, written: bool) -> St
                 }}
                 for(const name of covered)items[name]=item;
             }});
-            if(!parsed)return {written}?'{{}}':null;
+            if(!parsed){invalid}
             return parsed.held||({written}&&v!=null)?JSON.stringify(items):null;
         }}"#,
         serde_json::json!(properties)

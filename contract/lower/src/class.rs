@@ -69,6 +69,11 @@ impl Lowerer<'_> {
                             })
                             .or_else(|| crate::fields::part_hint(&a.name))
                             .or_else(|| crate::route_parts::hint(&a.name))
+                            .or_else(|| {
+                                let (state, row) = state_of(&a.name)?;
+                                crate::states::transition_shorthand_hint(state, row)
+                                    .map(str::to_string)
+                            })
                             .or_else(|| crate::lint::css_hint(name))
                             .or_else(|| {
                                 tags::renamed(&a.name).map(|n| {
@@ -125,6 +130,31 @@ pub(crate) fn rows<'s>(
     style: &dyn Fn(&str) -> Option<&'s [Attr]>,
 ) -> Result<Option<(String, Vec<Attr>)>, LowerError> {
     Ok(rows_with_fallbacks(attrs, style)?.map(|(label, rows, _)| (label, rows)))
+}
+
+/// The declarations that can supply one state row after class folding and
+/// node precedence. Each remaining class arm can supply its own declaration.
+pub(crate) fn state_row_sources<'a>(
+    attrs: &'a [Attr],
+    name: &str,
+    style: &impl Fn(&str) -> Option<&'a [Attr]>,
+) -> Vec<&'a Attr> {
+    let winner = |attrs: &'a [Attr]| attrs.iter().rfind(|a| a.name == name);
+    if let Some(own) = winner(attrs) {
+        return vec![own];
+    }
+    let Some(c) = attrs.iter().find(|a| a.name == "class") else {
+        return Vec::new();
+    };
+    let folded = syntax_class::fold_expr(&c.value);
+    syntax_class::leaves(&folded)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|leaf| match leaf {
+            ClassLeaf::Style(name, _) => style(name).and_then(winner),
+            ClassLeaf::None(_) => None,
+        })
+        .collect()
 }
 
 /// [`rows`], plus the `(name, span)` of every choice row where one style

@@ -14,8 +14,15 @@ pub const PRESS_ROWS: [(StyleId, Property); 6] = [
     (StyleId::PressScale, Property::Scale),
 ];
 
-pub(super) fn write_timing(out: &mut String, style: &StyleProps, bound: StyleMask) {
-    if !style.mask.union(style.written).has(StyleId::Transition) {
+fn write_timing_row(
+    out: &mut String,
+    style: &StyleProps,
+    bound: StyleMask,
+    row: StyleId,
+    transitions: &exact_motion::Transitions,
+    css_name: &str,
+) {
+    if !style.mask.union(style.written).has(row) {
         return;
     }
     let rows = style.mask.union(bound);
@@ -28,7 +35,10 @@ pub(super) fn write_timing(out: &mut String, style: &StyleProps, bound: StyleMas
             continue;
         }
         has_press = true;
-        let Some(item) = style.transition.matching(property) else {
+        if !style.mask.has(row) {
+            continue;
+        }
+        let Some(item) = transitions.matching(property) else {
             continue;
         };
         let item = item.governing(property);
@@ -46,12 +56,27 @@ pub(super) fn write_timing(out: &mut String, style: &StyleProps, bound: StyleMas
     }
     // An empty map is a written transition that starts no press track.
     if has_press {
-        let _ = write!(
-            out,
-            "--exact-press-timing:{};",
-            serde_json::json!(properties)
-        );
+        let _ = write!(out, "{css_name}:{};", serde_json::json!(properties));
     }
+}
+
+pub(super) fn write_timing(out: &mut String, style: &StyleProps, bound: StyleMask) {
+    write_timing_row(
+        out,
+        style,
+        bound,
+        StyleId::Transition,
+        &style.transition,
+        "--exact-press-timing",
+    );
+    write_timing_row(
+        out,
+        style,
+        bound,
+        StyleId::PressTransition,
+        &style.press_transition,
+        "--exact-press-timing-in",
+    );
 }
 
 pub(super) fn translate_lengths(style: &StyleProps, id: StyleId) -> Option<[TranslateLength; 2]> {

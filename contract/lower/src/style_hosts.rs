@@ -142,3 +142,65 @@ pub(crate) fn undrawn(view: &View<'_>, styles: &[StyleDecl], out: &mut Vec<Lower
         });
     }
 }
+
+/// Targets that do not yet honour `:active transition`, and what a press does there.
+/// Delete each row as its hosts take `press_transition` (LLP 1061 D7, #3306).
+const ACTIVE_TRANSITION_UNHONOURED: [(&[&str], &str); 2] = [
+    (
+        &["ios", "macos", "tvos", "watchos"],
+        "an authored press takes 120 ms both ways there, whatever `transition` says, until the Apple hosts honour authored press timing (LLP 1061 D7)",
+    ),
+    (
+        &["linux", "windows", "android"],
+        "the press goes in on the node's own `transition` there",
+    ),
+];
+
+/// Warn once per `:active transition` declaration when the app ships targets
+/// that do not yet honour it (LLP 1061 D7, #3306).
+pub(crate) fn active_transition(view: &View<'_>, styles: &[StyleDecl], out: &mut Vec<LowerError>) {
+    let targets = crate::icons::shipped();
+    let clauses: Vec<String> = ACTIVE_TRANSITION_UNHONOURED
+        .iter()
+        .filter_map(|(hosts, what)| {
+            let matched: Vec<String> = targets
+                .iter()
+                .filter(|t| hosts.contains(&t.name.as_str()))
+                .map(|t| t.described())
+                .collect();
+            (!matched.is_empty()).then(|| format!("on {}: {what}", matched.join(" and ")))
+        })
+        .collect();
+    if clauses.is_empty() {
+        return;
+    }
+    let style = |name: &str| {
+        styles
+            .iter()
+            .find(|s| s.name == name)
+            .map(|s| s.attrs.as_slice())
+    };
+    let mut spans = std::collections::BTreeSet::new();
+    for node in view.walk() {
+        let Some((_, _, attrs)) = node.element() else {
+            continue;
+        };
+        // An empty string writes an empty list and makes the press-in immediate.
+        spans.extend(
+            crate::class::state_row_sources(attrs, ":active transition", &style)
+                .into_iter()
+                .filter(|a| a.written && !matches!(&a.value, Expr::None(_)))
+                .map(|a| a.span),
+        );
+    }
+    let summary = clauses.join("; ");
+    for span in spans {
+        out.push(LowerError {
+            id: "active-transition-host",
+            message: format!(
+                "`transition` in `:active` is not yet honoured everywhere this app ships: {summary}"
+            ),
+            span,
+        });
+    }
+}

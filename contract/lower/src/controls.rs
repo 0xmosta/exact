@@ -735,6 +735,7 @@ const NATIVE_ROWS: &[StyleId] = &[
     StyleId::PressOpacityTo,
     StyleId::PressBackgroundColor,
     StyleId::PressColor,
+    StyleId::PressTransition,
 ];
 
 /// Whether a native button's box may carry row `id` ([`NATIVE_ROWS`]): what
@@ -820,14 +821,19 @@ fn always_empty(e: &Expr) -> bool {
 
 /// Every literal a value can be: itself, or each arm of a choice.
 pub(crate) fn literals(e: &Expr) -> Option<Vec<&str>> {
+    string_literals(e, false)
+}
+
+fn string_literals(e: &Expr, allow_absent: bool) -> Option<Vec<&str>> {
     match e {
         Expr::Str(s, _) => Some(vec![s.as_str()]),
+        Expr::None(_) if allow_absent => Some(Vec::new()),
         Expr::Ternary(_, a, b, _) => {
-            let mut out = literals(a)?;
-            out.extend(literals(b)?);
+            let mut out = string_literals(a, allow_absent)?;
+            out.extend(string_literals(b, allow_absent)?);
             Some(out)
         }
-        Expr::Let { body, .. } => literals(body),
+        Expr::Let { body, .. } => string_literals(body, allow_absent),
         _ => None,
     }
 }
@@ -998,8 +1004,10 @@ impl Lowerer<'_> {
                             format!("a native button draws its own `{name}`: {alternative}"),
                         );
                     }
-                    if rows.contains(&StyleId::Transition) {
-                        self.check_native_transition(a)?;
+                    if rows.contains(&StyleId::PressTransition) {
+                        self.check_native_transition(a, true)?;
+                    } else if rows.contains(&StyleId::Transition) {
+                        self.check_native_transition(a, false)?;
                     }
                     if rows.contains(&StyleId::Animation) || rows.contains(&StyleId::ExitAnimation)
                     {
@@ -1091,8 +1099,12 @@ impl Lowerer<'_> {
     }
 
     /// A native button's `transition`: only its opacity and transforms.
-    fn check_native_transition(&self, a: &contract_syntax::Attr) -> Result<(), LowerError> {
-        let Some(texts) = literals(&a.value) else {
+    fn check_native_transition(
+        &self,
+        a: &contract_syntax::Attr,
+        allow_absent: bool,
+    ) -> Result<(), LowerError> {
+        let Some(texts) = string_literals(&a.value, allow_absent) else {
             return err(
                 "lower-button-style-attr",
                 "a native button's `transition` is a literal, so its properties can be checked; write a custom `button` for other motion",

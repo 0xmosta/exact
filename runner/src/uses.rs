@@ -703,6 +703,7 @@ fn plan_uses(plan: &Plan, mut uses: Uses) -> Uses {
                 if StyleId::from_bit(u32::from(binding.id)) == Some(StyleId::ContentTransition) {
                     uses = uses.with(Capability::Numerals);
                 }
+                // The host's press tracks play PressTransition, outside the runner's motion engine.
                 if StyleId::from_bit(u32::from(binding.id)) == Some(StyleId::Transition)
                     && can_be(&binding, &|v| v.contains("spring"))
                 {

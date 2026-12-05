@@ -213,11 +213,29 @@ combined (`syntax-state`). `:disabled` and `:checked` (when `checked`,
 `aria-checked`, `aria-selected` or `aria-pressed` is true) take
 `background-color`, `color`, `border-color` (each side), `opacity`, `box-shadow`
 and `-exact-tint-color`, and fold into the node's own rows, `:checked` under
-`:disabled`; `:active` takes `background-color`, `color`, `opacity`, `translate` and
-`-exact-press-scale` and lowers to the press paint (LLP 1061 D7: its `opacity` an
-absolute target, its `translate` a 2D offset added to the node’s own translation
-without changing layout; the web hit area moves with the paint, while native
-hosts keep the unpressed hit area). `:hover` and `:focus-visible`
+`:disabled`.
+
+`:active` takes `background-color`, `color`, `opacity`, `translate`,
+`-exact-press-scale` and the `transition` shorthand (LLP 1061 D7). Its `opacity`
+is an absolute target and its `translate` adds a 2D offset without changing
+layout. The web hit area moves with the paint, while native hosts keep the
+unpressed hit area.
+
+On the web, press-in uses the `:active` list, falling back to the node's list
+and then to platform timing. The node's list times the release, so a press with
+a `transition` only in `:active` releases on platform timing. A property left
+out of the selected list lands at once. Write `transition="none"` on the node
+for an immediate release.
+
+```text
+style Press
+  transition = "translate 280ms cubic-bezier(0.34, 1.56, 0.64, 1)"
+  :active
+    translate = "0px 5px"
+    transition = "translate 60ms ease-out"
+```
+
+`:hover` and `:focus-visible`
 take `background-color`, `color`, `border-color`, `opacity`, `box-shadow` and `scale` (which stands in for the
 node's and moves on its `transition`). Active targets may compute or clear
 with `none`; hover and focus targets are literals (`lower-state-literal`; a

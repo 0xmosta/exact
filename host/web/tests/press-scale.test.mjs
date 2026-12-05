@@ -1,13 +1,15 @@
 import { afterAll, beforeAll, expect } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
 import { withLook } from '../look.mjs';
 import { engineTests } from '../../../scripts/coverage.mjs';
+import { webCompiler } from '../../web-js/module.mjs';
 
 const engineTest = await engineTests();
 
 const WEB = resolve(import.meta.dir, '..');
+const ROOT = resolve(WEB, '../..');
 const style = withLook(readFileSync(resolve(WEB, 'index.html'), 'utf8')).match(/<style>([\s\S]*?)<\/style>/)[1];
 let server;
 beforeAll(() => {
@@ -140,6 +142,97 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a co
     expect(seen).toEqual([[60, 30, 0], [64, 34, 0], [60, 30, 0], [60, 30, 0]]);
   } finally { await browser.close(); }
 }, 30_000);
+
+engineTest.chromium('a compiled native button releases colours at once and uses platform timing for translate', async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const dir = mkdtempSync(resolve(ROOT, 'target/press-timing-'));
+  const dist = resolve(dir, 'dist');
+  let site, browser;
+  try {
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({
+      name: 'Press timing', app: { id: 'test.press-timing', name: 'Press timing' }, host: { web: {} },
+    }));
+    writeFileSync(resolve(dir, 'app.contract'), `style Press
+  :active
+    background-color = "#ff0000"
+    color = "#0000ff"
+    translate = "0px 5px"
+    transition = "translate 60ms ease-out"
+
+component App
+  state n = 0
+  state timing = "none"
+  action hit
+    n = n + 1
+  action invalidate
+    timing = "translate bogus"
+  view
+    main padding="80px 24px"
+      button class=Press testId="platform" press=hit
+        text "Platform release"
+      button class=Press testId="immediate" press=hit transition="none"
+        text "Immediate release"
+      button testId="change-timing" press=invalidate
+        text "Change timing"
+      column testId="computed" press=hit
+        :active
+          translate = "0px 5px"
+          transition = timing
+        text "Computed press"
+`);
+    const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'press-timing', '--out', dist, '--render', 'none'], {
+      cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: dir }, stdout: 'pipe', stderr: 'pipe',
+    });
+    const [status, stdout, stderr] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);
+    expect(status, stdout + stderr).toBe(0);
+    site = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
+      const path = new URL(req.url).pathname;
+      const file = Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1)));
+      return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
+    } });
+    browser = await suiteBrowser('chromium');
+    const page = await browser.newPage();
+    await page.goto(site.url.href);
+    await page.waitForFunction(() => window.exact?.repaintPress);
+    for (const [id, malformed, downMs, releaseMs] of [
+      ['platform', false, 60, 120],
+      ['immediate', false, 60, 0],
+      ['platform', true, 0, 0],
+    ]) {
+      const timings = await page.locator(`button[data-button-style][data-testid="${id}"]`).evaluate(async (el, malformed) => {
+        if (malformed) el.style.setProperty('--exact-press-timing-in', '{"translate":42}');
+        const tracks = () => ['--exact-pressed', '--exact-press-background-progress', '--exact-press-color-progress']
+          .map(name => el.getAnimations().find(a => a.effect.getKeyframes().some(k => name in k)));
+        const durations = animations => animations.map(a => a?.effect.getTiming().duration ?? 0);
+        const { x, y, width, height } = el.getBoundingClientRect();
+        const pointer = (type, buttons) => el.dispatchEvent(new PointerEvent(type, {
+          bubbles: true, pointerType: 'mouse', pointerId: 1, isPrimary: true, button: 0, buttons,
+          clientX: x + width / 2, clientY: y + height / 2,
+        }));
+        pointer('pointerdown', 1);
+        const goingIn = tracks();
+        await new Promise(requestAnimationFrame);
+        goingIn.forEach(a => a?.finish());
+        pointer('pointerup', 0);
+        const release = tracks();
+        release.forEach(a => a?.finish());
+        return [durations(goingIn), durations(release)];
+      }, malformed);
+      expect(timings, `${id}, malformed: ${malformed}`).toEqual([[downMs, 0, 0], [releaseMs, 0, 0]]);
+    }
+    const journal = () => page.evaluate(() => exact.journal.filter(line => line.includes('invalid press-transition value')));
+    const timing = () => page.getByTestId('computed').evaluate(el => el.style.getPropertyValue('--exact-press-timing-in'));
+    expect(await timing()).toBe('{}');
+    expect(await journal()).toEqual([]);
+    await page.getByTestId('change-timing').click();
+    expect(await timing()).toBe('{}');
+    expect(await journal()).toEqual([expect.stringMatching(/view \d+: invalid press-transition value "translate bogus"; unset$/)]);
+  } finally {
+    await browser?.close();
+    site?.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 120_000);
 
 engineTest.chromium('a translated touch lift outside the painted box cannot click', async () => {
   const browser = await suiteBrowser('chromium');
@@ -439,5 +532,134 @@ engineTest.chromium('a pressed row that writes its own press is marked and takes
       return results;
     });
     expect(seen).toEqual({ plain: [true, false, true], added: [true, true, false], removed: [true, false, true], released: [false, false, false], own: [true, true, false], unmarked: [true, false, true] });
+  } finally { await browser.close(); }
+}, 30_000);
+
+for (const engine of ['chromium', 'firefox', 'webkit']) engineTest[engine](`${engine}: :active transition times going in and node transition (or platform 120ms) times release`, async () => {
+  const browser = await suiteBrowser(engine);
+  try {
+    const page = await browser.newPage();
+    await page.goto(server.url.href);
+    await page.waitForFunction(() => window.ready);
+    const seen = await page.evaluate(async () => {
+      const root = document.getElementById('exact-root');
+      const frame = () => new Promise(requestAnimationFrame);
+      const track = (el, name) => el.getAnimations().find(a => a.effect.getKeyframes().some(k => name in k));
+      const readY = el => {
+        const t = getComputedStyle(el).translate.trim();
+        return t === 'none' ? 0 : parseFloat(t.split(/\s+/)[1] ?? '0');
+      };
+      const pointer = (el, type, buttons) => {
+        const r = el.getBoundingClientRect();
+        el.dispatchEvent(new PointerEvent(type, {
+          bubbles: true, pointerType: 'mouse', pointerId: 1, isPrimary: true, button: 0, buttons,
+          clientX: r.x + r.width / 2, clientY: r.y + r.height / 2,
+        }));
+      };
+
+      // 1. Issue #3306 style: 60ms ease-out going in, 280ms overshoot spring coming back.
+      root.innerHTML = `<button data-exact-on="press" style="
+        --exact-press-translate:0px 5px;--exact-press-x:0px;--exact-press-y:5px;--exact-translate-composes:1;
+        --exact-press-timing:{&quot;translate&quot;:[280.0,0.0,&quot;cubic-bezier(0.34,1.56,0.64,1)&quot;]};
+        --exact-press-timing-in:{&quot;translate&quot;:[60.0,0.0,&quot;ease-out&quot;]};
+        width:100px;height:40px">Press me</button>`;
+      const el = root.firstElementChild;
+      pointer(el, 'pointerdown', 1);
+      await frame();
+      const aIn = track(el, '--exact-pressed');
+      aIn.pause();
+      aIn.currentTime = 30;
+      const inTiming = [aIn.effect.getTiming().duration, aIn.effect.getTiming().easing];
+      const yIn30 = readY(el);
+      // Release at 30ms reverses on the release list, shortened by progress.
+      pointer(el, 'pointerup', 0);
+      const aRev = track(el, '--exact-pressed');
+      aRev.pause();
+      const revTiming = [aRev.effect.getTiming().duration, aRev.effect.getTiming().easing];
+      aRev.finish();
+      await frame();
+      // Full press then release plays the full 280ms overshoot curve.
+      pointer(el, 'pointerdown', 1);
+      await frame();
+      track(el, '--exact-pressed').finish();
+      pointer(el, 'pointerup', 0);
+      const aOut = track(el, '--exact-pressed');
+      aOut.pause();
+      aOut.currentTime = 140;
+      const outTiming = [aOut.effect.getTiming().duration, aOut.effect.getTiming().easing];
+      const yOut140 = readY(el);
+      aOut.finish();
+      await frame();
+      // Quick tap before first frame shows pressed endpoint for one frame, then releases on 280ms.
+      pointer(el, 'pointerdown', 1);
+      pointer(el, 'pointerup', 0);
+      await frame();
+      const quickFirst = [el.hasAttribute('data-pressed'), readY(el)];
+      await frame();
+      const aQuick = track(el, '--exact-pressed');
+      const quickOut = aQuick ? [aQuick.effect.getTiming().duration, aQuick.effect.getTiming().easing] : null;
+      aQuick?.finish();
+      await frame();
+
+      // 2. `:active` alone writes a transition: in on its list, back on the web's 120ms.
+      root.innerHTML = `<button data-exact-on="press" style="
+        --exact-press-translate:0px 5px;--exact-press-x:0px;--exact-press-y:5px;--exact-translate-composes:1;
+        --exact-press-timing-in:{&quot;translate&quot;:[60.0,0.0,&quot;ease-out&quot;]};
+        width:100px;height:40px">In only</button>`;
+      const only = root.firstElementChild;
+      pointer(only, 'pointerdown', 1);
+      await frame();
+      const aOnlyIn = track(only, '--exact-pressed');
+      const onlyIn = [aOnlyIn.effect.getTiming().duration, aOnlyIn.effect.getTiming().easing];
+      aOnlyIn.finish();
+      pointer(only, 'pointerup', 0);
+      const aOnlyOut = track(only, '--exact-pressed');
+      const onlyOut = [aOnlyOut.effect.getTiming().duration, aOnlyOut.effect.getTiming().easing];
+      aOnlyOut.finish();
+      await frame();
+
+      // 3. Uncovered property in `:active` list lands at once going in (never falls back to node list),
+      //    and cleared (`unset`) `--exact-press-timing-in` falls back to node list.
+      root.innerHTML = `<div data-exact-on="press" style="
+        --exact-press-translate:0px 5px;--exact-press-x:0px;--exact-press-y:5px;--exact-translate-composes:1;
+        --exact-press-opacity:0.5;
+        --exact-press-timing:{&quot;translate&quot;:[280.0,0.0,&quot;linear&quot;],&quot;opacity&quot;:[280.0,0.0,&quot;linear&quot;]};
+        --exact-press-timing-in:{&quot;opacity&quot;:[60.0,0.0,&quot;linear&quot;]};
+        width:100px;height:40px">Partial</div>`;
+      const partial = root.firstElementChild;
+      pointer(partial, 'pointerdown', 1);
+      await frame();
+      const partialIn = [
+        track(partial, '--exact-press-opacity-progress')?.effect.getTiming().duration ?? null,
+        track(partial, '--exact-pressed')?.effect.getTiming().duration ?? null,
+      ];
+      partial.getAnimations().forEach(a => a.finish());
+      pointer(partial, 'pointerup', 0);
+      const partialOut = [
+        track(partial, '--exact-press-opacity-progress')?.effect.getTiming().duration ?? null,
+        track(partial, '--exact-pressed')?.effect.getTiming().duration ?? null,
+      ];
+      partial.getAnimations().forEach(a => a.finish());
+      await frame();
+      partial.style.setProperty('--exact-press-timing-in', 'unset');
+      pointer(partial, 'pointerdown', 1);
+      const fallbackIn = track(partial, '--exact-pressed')?.effect.getTiming().duration ?? null;
+      pointer(partial, 'pointerup', 0);
+
+      return { inTiming, yIn30, revTiming, outTiming, yOut140, quickFirst, quickOut, onlyIn, onlyOut, partialIn, partialOut, fallbackIn };
+    });
+    expect(seen.inTiming).toEqual([60, 'ease-out']);
+    expect(seen.yIn30).toBeCloseTo(3.423, 2);
+    expect(seen.revTiming[0]).toBeCloseTo(191.7, 0);
+    expect(seen.revTiming[1]).toBe('cubic-bezier(0.34, 1.56, 0.64, 1)');
+    expect(seen.outTiming).toEqual([280, 'cubic-bezier(0.34, 1.56, 0.64, 1)']);
+    expect(seen.yOut140).toBeCloseTo(-0.437, 2);
+    expect(seen.quickFirst).toEqual([true, 5]);
+    expect(seen.quickOut).toEqual([280, 'cubic-bezier(0.34, 1.56, 0.64, 1)']);
+    expect(seen.onlyIn).toEqual([60, 'ease-out']);
+    expect(seen.onlyOut).toEqual([120, 'cubic-bezier(0.16, 1, 0.3, 1)']);
+    expect(seen.partialIn).toEqual([60, 0]);
+    expect(seen.partialOut).toEqual([280, 280]);
+    expect(seen.fallbackIn).toBe(280);
   } finally { await browser.close(); }
 }, 30_000);
