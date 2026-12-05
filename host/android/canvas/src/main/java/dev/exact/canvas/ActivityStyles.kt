@@ -500,6 +500,7 @@ internal object ActivityStyles {
         val schemaJson: String? = null,
         val pendingPosts: List<PendingPost> = emptyList(),
         val pendingStartAtMs: Long = 0L,
+        val kind: String? = null,
     )
 
     internal fun encodeMeta(meta: ActivityMeta): String = JSONObject()
@@ -513,6 +514,7 @@ internal object ActivityStyles {
             if (meta.endedUntil != null) put("endedUntil", meta.endedUntil)
             if (meta.schemaJson != null) put("schema", meta.schemaJson)
             if (meta.pendingStartAtMs > 0L) put("startedAt", meta.pendingStartAtMs)
+            if (meta.kind != null) put("kind", meta.kind)
             if (meta.pendingPosts.isNotEmpty()) {
                 val arr = JSONArray()
                 for (p in meta.pendingPosts) {
@@ -533,12 +535,9 @@ internal object ActivityStyles {
         }
         .toString()
 
-    private fun JSONObject.optNonEmpty(key: String): String? =
-        if (!has(key) || isNull(key)) null else (get(key) as? String)?.takeIf { it.isNotEmpty() }
-
     internal fun decodeMeta(raw: String, expectedInstance: String?): ActivityMeta? {
         val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-        val instance = obj.optNonEmpty("instance") ?: return null
+        val instance = optNonEmptyString(obj, "instance") ?: return null
         if (!expectedInstance.isNullOrEmpty() && instance != expectedInstance) return null
         val optLong = { src: JSONObject, key: String ->
             if (src.has(key) && !src.isNull(key)) runCatching { src.getLong(key) }.getOrNull() else null
@@ -548,7 +547,7 @@ internal object ActivityStyles {
             for (i in 0 until arr.length()) {
                 val p = arr.optJSONObject(i) ?: continue
                 val pMark = optLong(p, "mark") ?: continue
-                val pState = p.optNonEmpty("state") ?: continue
+                val pState = optNonEmptyString(p, "state") ?: continue
                 pendingList.add(
                     PendingPost(
                         mark = pMark,
@@ -563,15 +562,16 @@ internal object ActivityStyles {
         }
         return ActivityMeta(
             instance = instance,
-            token = obj.optNonEmpty("token"),
-            root = obj.optNonEmpty("root"),
-            shape = obj.optNonEmpty("shape"),
+            token = optNonEmptyString(obj, "token"),
+            root = optNonEmptyString(obj, "root"),
+            shape = optNonEmptyString(obj, "shape"),
             seq = optLong(obj, "seq"),
             ended = obj.optBoolean("ended", false),
             endedUntil = optLong(obj, "endedUntil"),
-            schemaJson = obj.optNonEmpty("schema"),
+            schemaJson = optNonEmptyString(obj, "schema"),
             pendingPosts = pendingList,
             pendingStartAtMs = obj.optLong("startedAt", 0L),
+            kind = optNonEmptyString(obj, "kind"),
         )
     }
 
@@ -580,17 +580,17 @@ internal object ActivityStyles {
         return (0 until list.length()).associate { i ->
             val row = list.getJSONObject(i)
             val android = row.getJSONObject("android")
-            val field = { key: String -> android.optNonEmpty(key) }
+            val field = { key: String -> optNonEmptyString(android, key) }
             val kind = row.getString("kind")
             val actionsArray = android.optJSONArray("actions")
             val actions = if (actionsArray == null) emptyList() else List(minOf(3, actionsArray.length())) { j ->
                 val a = actionsArray.getJSONObject(j)
                 Activities.Action(
                     title = a.getString("title"),
-                    url = a.optNonEmpty("url"),
-                    urlField = a.optNonEmpty("urlField"),
+                    url = optNonEmptyString(a, "url"),
+                    urlField = optNonEmptyString(a, "urlField"),
                     dismiss = a.optBoolean("dismiss", false),
-                    icon = a.optNonEmpty("icon"),
+                    icon = optNonEmptyString(a, "icon"),
                 )
             }
             kind to Activities.Row(

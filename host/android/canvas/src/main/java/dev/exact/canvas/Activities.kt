@@ -93,6 +93,7 @@ object Activities {
     private const val MAX_PERSISTED_DISMISSED = 64
     private const val MAX_PENDING_POSTS = 32
     private const val PENDING_POST_TTL_MS = 60_000L
+    private const val PENDING_RECONCILE_MS = 1_000L
     private const val MAX_PINNED_SCHEMA_BYTES = 256 * 1024
     private const val PUSH_HANDOFF_GRACE_SECONDS = 2L
 
@@ -385,7 +386,7 @@ object Activities {
         // Immediate end posts no state and uses no assets or schemas; always cancel an authenticated live notification.
         if (immediateEndNow) {
             markDismissed(app, id, instance)
-            val op = Pending(System.nanoTime(), null)
+            val op = Pending(nextMark(), null)
             pending[id] = op
             cancel(app, id)
             forget(app, id)
@@ -468,7 +469,7 @@ object Activities {
             when (intent.action) {
                 ACTION_DISMISS -> {
                     markDismissed(app, id, dismissedInstance)
-                    val op = Pending(System.nanoTime(), null)
+                    val op = Pending(nextMark(), null)
                     pending[id] = op
                     cancel(app, id)
                     forget(app, id)
@@ -476,7 +477,7 @@ object Activities {
                 }
                 ACTION_DISMISSED -> {
                     markDismissed(app, id, dismissedInstance)
-                    val op = Pending(System.nanoTime(), null)
+                    val op = Pending(nextMark(), null)
                     pending[id] = op
                     cancelTapIntents(id)
                     manager(app).cancel(id, SUMMARY)
@@ -667,6 +668,8 @@ object Activities {
         meta: ActivityStyles.ActivityMeta,
         storedShape: String?,
     ): AssetRoot.ResolvedRoot? {
+        // Without a verified start-time shape digest, never trust ROOT_APK or current assets across APK upgrades.
+        if (storedShape == null) return null
         val pinned: AssetRoot.ResolvedRoot? = when (val spec = meta.root) {
             null -> null
             ROOT_APK -> AssetRoot.ResolvedRoot.Apk
@@ -674,9 +677,8 @@ object Activities {
         }
         if (pinned != null) {
             val shape = expectedShape(app, kind, pinned)
-            if (shape != null && (storedShape == null || shape == storedShape)) return pinned
+            if (shape != null && shape == storedShape) return pinned
         }
-        if (storedShape == null) return null
         val presenterLive = Exact.live && (Exact.owner?.booted != false)
         val current = AssetRoot.resolveRoot(app, presenterLive = presenterLive)
         if (current !== AssetRoot.ResolvedRoot.Unknown) {
@@ -823,6 +825,7 @@ object Activities {
             ended = false,
             schemaJson = pinnedSchemaJson,
             pendingStartAtMs = now,
+            kind = kind,
         )
         post(
             context, row, id, now, now, instance, state,
@@ -898,7 +901,6 @@ object Activities {
         commitMeta: ActivityStyles.ActivityMeta? = null,
         syncPendingPost: Boolean = true,
     ): String {
-        val (row, extras) = existing(context, id)
         val now = System.currentTimeMillis()
         val until = when {
             policy == "immediate" -> now
@@ -906,6 +908,21 @@ object Activities {
             policy is Number -> policy.toLong()
             else -> throw Refused("dismissal policy is immediate, default, or Unix milliseconds")
         }
+        if (until <= now && pending[id] == null && active(context, id) == null) {
+            val graceMeta = readMeta(context, id, expectedInstance = null)
+            if (graceMeta != null &&
+                graceMeta.pendingStartAtMs > 0L &&
+                now - graceMeta.pendingStartAtMs in 0 until PENDING_POST_TTL_MS &&
+                !isDismissedInstance(context, id, graceMeta.instance)
+            ) {
+                markDismissed(context, id, graceMeta.instance)
+                pending[id] = Pending(nextMark(), null)
+                cancel(context, id)
+                forget(context, id)
+                return id
+            }
+        }
+        val (row, extras) = existing(context, id)
         val inst = extras.getString(INSTANCE)?.takeIf { it.isNotEmpty() }
             ?: throw Refused("activity $id has no instance token")
         if (until > now) {
@@ -941,7 +958,7 @@ object Activities {
             )
         } else {
             markDismissed(context, id, inst)
-            pending[id] = Pending(System.nanoTime(), null)
+            pending[id] = Pending(nextMark(), null)
             cancel(context, id)
             forget(context, id)
         }
@@ -1168,6 +1185,8 @@ object Activities {
             val candidate = ActivityStyles.PendingPost(mark, stateJson, commitMeta?.seq, ended != null, ended, now)
             val updated = currentMeta.copy(pendingPosts = freshPending + candidate)
             if (!writeMeta(context, id, updated, sync = syncPendingPost) && syncPendingPost) {
+                // Restore SharedPreferences' in-memory map after a failed commit() so the unposted candidate cannot block retries.
+                writeMeta(context, id, currentMeta, sync = false)
                 cancelTapIntentsForMark(id, mark)
                 throw Refused("could not persist pending update for activity $id")
             }
@@ -1371,6 +1390,9 @@ object Activities {
                 return@forEach
             }
             for (at in listOf(stale, ended)) if (at > now) next = minOf(next, at)
+            if (pending[posted.tag] == null && meta.pendingPosts.isNotEmpty()) {
+                next = minOf(next, now + PENDING_RECONCILE_MS)
+            }
             val state = when {
                 ended != 0L -> "ended"
                 stale != 0L && stale <= now -> "stale"
@@ -1418,18 +1440,36 @@ object Activities {
                     .put("promoted", false),
             )
         }
-        // Keep state/metadata/summary for active shade notifications, in-flight sends, and newly started activities
-        // within PENDING_POST_TTL_MS whose initial post has not yet surfaced in activeNotifications after a crash.
+        // Keep and enumerate crash-retained starts within PENDING_POST_TTL_MS whose initial post has not yet surfaced
+        // in activeNotifications so logout/sign-out flows can immediately end them before Android displays the child.
         val pendingStartGrace = HashSet<String>()
-        for (id in metaStore.all.keys) {
-            if (id.startsWith("_") || id in reportedIds || id in pending) continue
-            val meta = readMeta(context, id, expectedInstance = null) ?: continue
-            if (meta.pendingStartAtMs > 0L &&
-                now - meta.pendingStartAtMs in 0 until PENDING_POST_TTL_MS &&
-                "$id:${meta.instance}" !in persistedDismissed
-            ) {
-                pendingStartGrace.add(id)
-                next = minOf(next, meta.pendingStartAtMs + PENDING_POST_TTL_MS)
+        val graceStarts = metaStore.all.keys
+            .filter { !it.startsWith("_") && it !in reportedIds && it !in pending }
+            .mapNotNull { id ->
+                val meta = readMeta(context, id, expectedInstance = null) ?: return@mapNotNull null
+                if (meta.pendingStartAtMs > 0L &&
+                    now - meta.pendingStartAtMs in 0 until PENDING_POST_TTL_MS &&
+                    "$id:${meta.instance}" !in persistedDismissed
+                ) id to meta else null
+            }
+            .sortedBy { it.second.pendingStartAtMs }
+        for ((id, meta) in graceStarts) {
+            pendingStartGrace.add(id)
+            next = minOf(next, now + PENDING_RECONCILE_MS, meta.pendingStartAtMs + PENDING_POST_TTL_MS)
+            val savedState = states.getString(id, null)
+            val graceKind = meta.kind
+            if (graceKind != null && savedState != null) {
+                val tokenValue: Any = if (!meta.ended && meta.token != null) meta.token else JSONObject.NULL
+                reportedIds.add(id)
+                list.put(
+                    JSONObject()
+                        .put("id", id)
+                        .put("kind", graceKind)
+                        .put("state", savedState)
+                        .put("activityState", "active")
+                        .put("token", tokenValue)
+                        .put("promoted", false),
+                )
             }
         }
         val kept = reportedIds + pending.keys + pendingStartGrace

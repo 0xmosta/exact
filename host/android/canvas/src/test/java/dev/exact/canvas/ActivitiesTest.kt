@@ -1385,19 +1385,36 @@ class ActivitiesTest {
             assertEquals(32, afterOverflow.length())
             assertEquals(curMark + 100_001L, afterOverflow.getJSONObject(0).getLong("mark"))
 
-            // 3. Newly started activity survives a post-crash report() before Android exposes the child in activeNotifications.
+            // 3. Newly started activity survives a post-crash report() before Android exposes the child in
+            //    activeNotifications, is enumerated so sign-out can find it, and honors immediate endActivity().
             val graceId = "crash-start-grace"
             val graceInst = java.util.UUID.randomUUID().toString()
             statesPrefs.edit().putString(graceId, """{"title":"Fresh","detail":"Boot","url":"/fresh"}""").commit()
             metaPrefs.edit().putString(
                 graceId,
-                JSONObject().put("instance", graceInst).put("startedAt", System.currentTimeMillis()).toString(),
+                JSONObject()
+                    .put("instance", graceInst)
+                    .put("kind", "nav")
+                    .put("token", "tok-grace")
+                    .put("startedAt", System.currentTimeMillis())
+                    .toString(),
             ).commit()
+            Host.reports.clear()
             Activities.resumed()
             assertNotNull("start state must survive pre-shade post-crash report()", statesPrefs.getString(graceId, null))
             assertNotNull("start meta must survive pre-shade post-crash report()", metaPrefs.getString(graceId, null))
+            val graceList = Host.reports.last { it.has("activities") }.getJSONArray("activities")
+            val graceFound = (0 until graceList.length()).any { graceList.getJSONObject(it).getString("id") == graceId }
+            assertTrue("crash-retained start during grace must be enumerated for sign-out", graceFound)
+            assertEquals(
+                "immediate endActivity must succeed during crash-start grace",
+                200,
+                send("endActivity", graceId, JSONObject().put("title", "Fresh").put("detail", "Gone").put("url", "/fresh"), "immediate").getInt("status"),
+            )
+            assertNull("immediate end during grace must remove state", statesPrefs.getString(graceId, null))
+            assertNull("immediate end during grace must remove meta", metaPrefs.getString(graceId, null))
 
-            // 4. Child missing KIND extra is cancelled as an orphan, and abbreviated UUID is rejected by acceptTap.
+            // 4. Child missing KIND extra is cancelled as an orphan; abbreviated UUID matching child+meta is still rejected.
             val noKindId = "orphan-no-kind"
             val noKindInst = java.util.UUID.randomUUID().toString()
             manager.notify(
@@ -1411,10 +1428,42 @@ class ActivitiesTest {
             )
             Activities.resumed()
             assertTrue("child missing KIND extra must be cancelled as orphan", posts(noKindId).isEmpty())
+            val abbrevId = "abbrev-uuid-check"
+            val abbrevInst = "1-1-1-1-1"
+            statesPrefs.edit().putString(abbrevId, """{"title":"Abbr","detail":"D","url":"/a"}""").commit()
+            metaPrefs.edit().putString(abbrevId, JSONObject().put("instance", abbrevInst).toString()).commit()
+            manager.notify(
+                abbrevId,
+                0x61637476,
+                Notification.Builder(context, "trips")
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setOngoing(true)
+                    .addExtras(android.os.Bundle().apply {
+                        putString("dev.exact.activity.kind", "nav")
+                        putString("dev.exact.activity.instance", abbrevInst)
+                    })
+                    .build(),
+            )
             val abbrevTap = android.content.Intent()
-                .putExtra("dev.exact.activity.id", id)
-                .putExtra("dev.exact.activity.instance", "1-1-1-1-1")
-            assertFalse("abbreviated UUID instance must be rejected", Activities.acceptTap(context, abbrevTap))
+                .putExtra("dev.exact.activity.id", abbrevId)
+                .putExtra("dev.exact.activity.instance", abbrevInst)
+            assertFalse("abbreviated UUID matching child and meta must still be rejected", Activities.acceptTap(context, abbrevTap))
+            Activities.resumed()
+            assertTrue("child with abbreviated UUID must be cleaned up by report()", posts(abbrevId).isEmpty())
+
+            // 5. Missing start-time shape digest refuses APK-root push even when plans/activities.json exists now.
+            val mApk = JSONObject(metaPrefs.getString(id, null)!!)
+            mApk.remove("shape")
+            mApk.put("root", "apk")
+            mApk.put("pendingPosts", JSONArray())
+            metaPrefs.edit().putString(id, mApk.toString()).commit()
+            child.extras.remove("dev.exact.activity.shape")
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update", "id" to id, "token" to tok, "seq" to "99",
+                "state" to """{"title":"DriftedApk","detail":"Bad","url":"/bad"}""",
+            )))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("S5", posts(id).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
         } finally {
             File(root, "plans/activities.json").delete()
             File(root, "activities/nav.schema.json").delete()
