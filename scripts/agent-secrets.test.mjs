@@ -178,21 +178,32 @@ test('contract test parses secret launch step, inherits top-level secret, and re
 });
 
 // Through `runTests` itself, its session stubbed. The page is served elsewhere, so this copy of the app may be no build
-// of it: its grants are the page's only once a build here recorded them.
-test('a served page\'s secret step is checked against the grants a build here recorded, and by the page alone with none', () => {
+// of it: app.ts's grants are the page's once a build here recorded them and they read, and a web output's only when
+// its marker names this app. An app named in the checkout shares that output with the app built there last.
+test('a served page\'s secret step is checked against the grants a build of this app recorded, and by the page alone with none', () => {
   const root = resolve(import.meta.dir, '..');
   mkdirSync(join(root, 'target'), { recursive: true });
   const dir = mkdtempSync(join(root, 'target/secret-step-test-'));
-  const file = join(dir, 'app.test.contract'), script = join(dir, 'check.mjs'), agent = JSON.stringify(join(root, 'scripts/agent.mjs'));
+  const file = join(dir, 'app.test.contract'), named = join(dir, 'named.test.contract'), script = join(dir, 'check.mjs'), agent = JSON.stringify(join(root, 'scripts/agent.mjs'));
+  const granting = "export const api = import.meta.env.API_URL ?? 'https://api.example.test';\nexport const grants = 'secret.keep castle.session';\n";
   writeFileSync(join(dir, 'app.json'), JSON.stringify({ name: 'Test', app: { id: 'com.exact.test', name: 'Test' }, env: ['API_URL'] }));
   writeFileSync(join(dir, 'app.contract'), 'component App\n  view\n    text "ok" testId="a"\n');
-  writeFileSync(join(dir, 'app.ts'), "export const api = import.meta.env.API_URL ?? 'https://api.example.test';\nexport const grants = 'secret.keep castle.session';\n");
+  writeFileSync(join(dir, 'app.ts'), granting);
   writeFileSync(file, 'test "granted"\n  secret "castle.session" "token"\n  expect tree has "a"\ntest "not granted"\n  secret "castle.other" "token"\n  expect tree has "a"\n');
+  writeFileSync(named, 'test "granted"\n  secret "fieldnotes.revision" "token"\n');
+  // A web output as a build of the app `id` leaves it, granting `name`.
+  const output = (at, id, name) => {
+    mkdirSync(join(dir, at, '.gen'), { recursive: true });
+    writeFileSync(join(dir, at, '.exact-build.json'), JSON.stringify({ exactBuild: 1, app: { id } }));
+    writeFileSync(join(dir, at, '.gen/admission-data.js'), `export const plainSecretGrants=${JSON.stringify([name])};\nexport const grants=["secret.keep ${name}"];\n`);
+    return join(dir, at);
+  };
+  const other = output('other', 'com.exact.other', 'some.name'), own = output('own', 'com.exact.test', 'castle.session');
   const record = JSON.stringify({ modules: [['app.ts', toNamespacedPath(join(dir, 'app.ts'))]], types: [], edges: [] });
   writeFileSync(script, `
     import assert from 'node:assert/strict';
     import { mock } from 'bun:test';
-    import { mkdirSync, writeFileSync } from 'node:fs';
+    import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
     import * as agent from ${agent};
     let seeds = [];
     mock.module(${agent}, () => ({...agent, open: async ({env}) => {
@@ -208,18 +219,32 @@ test('a served page\'s secret step is checked against the grants a build here re
       return s;
     }}));
     const {runTests} = await import(${JSON.stringify(join(root, 'scripts/agent-test.mjs'))});
-    const run = async () => { seeds = []; return (await runTests({host: 'web', app: ${JSON.stringify(dir)}, file: ${JSON.stringify(file)}, url: 'http://127.0.0.1:9/'})).results.map((t) => t.failures); };
+    const run = async (options) => { seeds = []; return (await runTests({host: 'web', app: ${JSON.stringify(dir)}, file: ${JSON.stringify(file)}, url: 'http://127.0.0.1:9/', webDist: ${JSON.stringify(other)}, ...options})).results.map((t) => t.failures); };
     const seed = (name) => JSON.stringify([['#secret.' + name, 'token']]);
-    // No build here: the page opens with each seed, and its own build refuses a name it does not grant.
-    assert.deepEqual(await run(), [[], []]);
-    assert.deepEqual(seeds, [seed('castle.session'), seed('castle.other')]);
+    const both = [seed('castle.session'), seed('castle.other')], refused = [[], ['not granted: line 5: secret requires a plain secret.keep grant for castle.other']];
+    const source = (text) => writeFileSync(${JSON.stringify(join(dir, 'app.ts'))}, text);
+    // No build here, beside another app's web output: the page opens with each seed, and its own build refuses a
+    // name it does not grant.
+    assert.deepEqual([await run(), seeds], [[[], []], both]);
+    // The same for an app the checkout names, whose web output is the one every such app is built into.
+    process.env.EXACT_WEB_DIST = ${JSON.stringify(other)};
+    assert.deepEqual([await run({app: 'fieldnotes', file: ${JSON.stringify(named)}, webDist: undefined, env: {HOME: ${JSON.stringify(dir)}}}), seeds], [[[]], [seed('fieldnotes.revision')]]);
+    delete process.env.EXACT_WEB_DIST;
+    // A module list a build here recorded: app.ts's grants are the page's.
     mkdirSync(${JSON.stringify(join(dir, '.exact'))}, {recursive: true});
     writeFileSync(${JSON.stringify(join(dir, '.exact/typescript-inputs.json'))}, ${JSON.stringify(record)});
-    assert.deepEqual(await run(), [[], ['not granted: line 5: secret requires a plain secret.keep grant for castle.other']]);
-    assert.deepEqual(seeds, [seed('castle.session')]);
+    assert.deepEqual([await run(), seeds], [refused, [seed('castle.session')]]);
+    // An app.ts that does not parse, and one whose setting has no value, say nothing of the page's grants.
+    source('export const grants = ;\\n');
+    assert.deepEqual([await run(), seeds], [[[], []], both]);
+    source(${JSON.stringify(granting.replace(" ?? 'https://api.example.test'", ''))});
+    assert.deepEqual([await run(), seeds], [[[], []], both]);
+    // With no module list, a web output whose marker names this app gives its grants.
+    rmSync(${JSON.stringify(join(dir, '.exact'))}, {recursive: true});
+    assert.deepEqual([await run({webDist: ${JSON.stringify(own)}}), seeds], [refused, [seed('castle.session')]]);
   `);
   try {
-    const r = spawnSync(process.execPath, [script], { cwd: root, encoding: 'utf8', timeout: 60_000 });
+    const r = spawnSync(process.execPath, [script], { cwd: root, encoding: 'utf8', timeout: 110_000 });
     expect(r.status, r.stdout + r.stderr).toBe(0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
-}, 60_000);
+}, 120_000);
