@@ -15,6 +15,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+- **Web JS `persist`: three sequences where another tab removes a key at a boundary leave the store unlike what is shown** (2026-12-04, expo/exact#2792 review; `host/web-js/persist.js`). (1) The key is removed between `stored()` and `keep()` at boot: the slot rests at the value read and the removal is not answered. (2) A write fails, then the key is removed after a development checkpoint is captured: the replacement shows the choice and leaves the key absent. (3) A removal during a development checkpoint's POST makes the deferred commit retry and store the initializer. Nothing in Exact removes a key today; these are the first cases for the lane that adds removal by an action.
 - **Wasm and native hosts store untouched persisted settings at boot** (expo/exact#2792). Keep missing keys absent until a standing commit moves the slot to another storable value, matching the web JS target.
 - **Web JS `persist`: two tabs writing concurrently swap values instead of converging on the store** (expo/exact#2792 defect 3). `peer()` in `host/web-js/persist.js` adopts `StorageEvent.newValue` instead of rereading `getItem()`, and must compose cleanly with held view transitions, frozen dev checkpoints, replacement-document reconciliation, and bfcache `pagehide`/`pageshow` restores.
 - **Let an action remove a kept setting** (expo/exact#2792). Add `forget` and define how removal reaches live sessions and later launches.
