@@ -283,8 +283,9 @@ export function watch(refresh) {
  * Answers `template`, which a bound source that is a file goes through (image-source.js). */
 export function rasters(tints, boxed) {
   sheet(tints, boxed);
-  // A literal raster as it is built or adopted; symbols.js takes a symbol and an `app:/` file too.
-  rt.Hooks.image = e => template(e, e.getAttribute("src"), true);
+  // A literal raster as it is built or adopted. A served symbol keeps its marks for symbols.js, which takes it and
+  // an `app:/` file too.
+  rt.Hooks.image = e => e.hasAttribute("data-symbol-source") || template(e, e.getAttribute("src"), true);
   if (typeof document === "undefined") return template;
   watch(targets => {
     if (typeof window === "undefined" || globalThis.__exactRender) return; // the render host's document computes no style

@@ -10,18 +10,19 @@ import { fileURLToPath } from 'node:url';
 import { parseAst } from 'rolldown/parseAst';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
-const reads = new Map(), writes = new Map(); // name -> the modules that read or write it
-const unnamed = []; // a use of the link that names nothing: passed on, spread, read by a computed key
-const atLoad = []; // a name read outside every function, which runs as the module loads
+/** What `scan` finds. `reads`, `writes`: name -> the modules that read or write it; `unnamed`: a use of the link that
+ * names nothing (passed on, spread, read by a computed key); `atLoad`: a name read outside every function, which
+ * runs as the module loads. */
+const found = () => ({ reads: new Map(), writes: new Map(), unnamed: [], atLoad: [] });
 const add = (map, name, file) => map.set(name, [...(map.get(name) ?? []), file]);
 const key = p => p.key?.name ?? p.key?.value;
 
-for (const dir of [here, resolve(here, '../web')]) for (const f of readdirSync(dir)) {
-  if (!/\.m?js$/.test(f) || /\.test\.m?js$/.test(f)) continue;
-  const ast = parseAst(readFileSync(resolve(dir, f), 'utf8'));
+/** The uses of the link in module `f`, whose source is `text`. */
+function scan({ reads, writes, unnamed, atLoad }, f, text) {
+  const ast = parseAst(text);
   const link = ast.body.filter(s => s.type === 'ImportDeclaration' && s.source.value === './rt-link.js')
     .flatMap(s => s.specifiers).find(s => s.imported?.name === 'rt')?.local.name;
-  if (!link) continue;
+  if (!link) return;
   const isLink = n => n?.type === 'Identifier' && n.name === link;
   const named = new Set(); // the link's identifiers in a use that says which names it reads or writes
   const put = new Set(); // the targets of plain assignments to the link, which read nothing (`??=` and its kind read)
@@ -51,6 +52,11 @@ for (const dir of [here, resolve(here, '../web')]) for (const f of readdirSync(d
   })(ast);
 }
 
+const { reads, writes, unnamed, atLoad } = found();
+for (const dir of [here, resolve(here, '../web')]) for (const f of readdirSync(dir)) {
+  if (/\.m?js$/.test(f) && !/\.test\.m?js$/.test(f)) scan({ reads, writes, unnamed, atLoad }, f, readFileSync(resolve(dir, f), 'utf8'));
+}
+
 test('every name read off the runtime link is put there, and every name put there is read', () => {
   expect(reads.size).toBeGreaterThan(20);
   expect(reads.get('sourceChanged')).toContain('ts-data.js');
@@ -67,4 +73,12 @@ test('every name read off the runtime link is put there, and every name put ther
 // symbol, is imported by the app after symbols-link.js.
 test('no module but symbols.js reads a name off the runtime link as it loads', () => {
   expect(atLoad.filter(read => !read.startsWith('symbols.js '))).toEqual([]);
+});
+
+// `rt.x ??= …` reads the name before it writes it, and a module that runs before the link is filled keeps its own
+// fallback for good. No module holds one, so the check is shown a module that does.
+test('a compound assignment to the link is a read as its module loads, and a plain assignment is not', () => {
+  const fixture = found();
+  scan(fixture, 'fixture.js', "import { rt } from './rt-link.js';\nconst hooks = (rt.Hooks ??= {});\nrt.After = [];\n");
+  expect([fixture.atLoad, [...fixture.writes.keys()], fixture.unnamed]).toEqual([['fixture.js Hooks'], ['Hooks', 'After'], []]);
 });

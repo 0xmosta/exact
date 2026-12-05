@@ -159,7 +159,7 @@ test('the wait a first render began is symbols.js, and every role its sources as
 // data module's answer would be. `named` writes the same source as one string, as the plan of #2648 does; `drawn`
 // adds an image whose written source is a symbol, which links symbols.js into the entry; `second` is another file
 // while `n` is 1.
-const app = ({ n = 0, named = false, drawn = false, second = false, routes = '' } = {}) => `${routes}component App
+const app = ({ n = 0, named = false, drawn = false, second = false, routes = '', tint = '' } = {}) => `${routes}component App
   state n = ${n}
   state scheme = "symbol"
   state loads = 0
@@ -173,7 +173,7 @@ const app = ({ n = 0, named = false, drawn = false, second = false, routes = '' 
     column
       button "Next" press=next testId="next"
       button "Back" press=back testId="back"
-      image (n == 2 ? ${named ? '"symbol:share"' : '`${scheme}:share`'} : ${second ? 'n == 1 ? "assets/b.svg" : ' : ''}"assets/a.svg") width=16 height=16 alt="" load=loaded testId="pic"
+      image (n == 2 ? ${named ? '"symbol:share"' : '`${scheme}:share`'} : ${second ? 'n == 1 ? "assets/b.svg" : ' : ''}"assets/a.svg") width=16 height=16 alt="" load=loaded${tint} testId="pic"
       text \`\${loads}\` testId="loads"${drawn ? '\n      image "symbol:heart" width=16 height=16 alt=""' : ''}
 `;
 function build(name, contract, render, assets = {}) {
@@ -509,6 +509,34 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: symb
     await page.waitForFunction(() => !!document.querySelector('[data-testid="pic"]').style.getPropertyValue('--exact-symbol-fit'));
     expect([engine, errors]).toEqual([engine, []]);
   } finally { sheet.release(); await browser.close(); server.stop(true); }
+}, 90000);
+
+// A tinted picture links the rasters' pass, which the plan starts before it asks for its sources. A served symbol is
+// no raster to it, whichever of the two set its image hook last: the picture keeps the mask a renderer gave it while
+// the chunk, or every role (the plan's table has not got a role its source computes), is on its way.
+let tintedServed;
+for (const held of ['style-', 'symbols-', 'symbol-roles-']) for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a served symbol with a tint keeps its mask while ${held}* is on its way`, async () => {
+  const dist = (tintedServed ??= build('served-tinted', app({ n: 2, routes: ROUTES, tint: ' -exact-tint-color="#ff0000"' }), 'js'));
+  const late = heldChunk(held), server = serve(dist, [], late), browser = await suiteBrowser(engine);
+  try {
+    const page = await browser.newPage(), errors = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    await page.goto(server.url.href, { waitUntil: 'domcontentloaded' });
+    const mask = () => page.evaluate(() => {
+      const e = document.querySelector('[data-testid="pic"]');
+      return [e.hasAttribute('data-exact-tinted'), e.style.getPropertyValue('mask-image'), getComputedStyle(e).maskImage.includes('path')];
+    });
+    if (held === 'style-') {
+      await page.waitForFunction(() => globalThis.symbolsRan);
+      late.release();
+    }
+    await booted(page);
+    await twoFrames(page);
+    expect([engine, await mask()]).toEqual([engine, [false, '', true]]);
+    late.release();
+    await page.waitForFunction(() => !!document.querySelector('[data-testid="pic"]').style.getPropertyValue('--exact-symbol-fit'));
+    expect([engine, await mask(), errors]).toEqual([engine, [false, '', true], []]);
+  } finally { late.release(); await browser.close(); server.stop(true); }
 }, 90000);
 
 // GitHub #3281's app, as a development build: its plan binds a tinted picture's source and reads `exactTime()`, and
