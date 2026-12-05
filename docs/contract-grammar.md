@@ -4311,10 +4311,27 @@ margins when the margin box overflows its inset-modified containing block;
 follows the flip. Omitting `position-try-fallbacks` or writing `"none"` keeps
 only the authored option.
 
+A string literal passed to a `string` or named `enum` parameter is checked and
+lowered as that literal written in its place; a terminal entry refuses it as
+`lower-anchor-inset`. An inline `enum<...>` parameter stays a computed inset,
+unset at run time.
+
+```contract
+component App
+  view
+    column
+      Card(pos="anchor(bottom)")
+component Card
+  props
+    pos: string
+  view
+    column id="card" popover="auto" left=14 right=14 top=pos position-try-fallbacks="flip-block"
+```
+
 `lower-anchor-inset` names unsupported literal forms: `calc()` around
 `anchor()`, inline-axis (`left`/`right`) and `inset` shorthand queries,
 fallback arguments, percentages, logical sides, class, state, and media rules,
-component-prop or bound values, queries outside the popover's own box,
+templates and conditionals, queries outside the popover's own box,
 positions other than `fixed`, and combinations with `position-area`. A computed
 inset that evaluates to `anchor()` at run time is unset and journaled as
 `popover-anchor-inset`. Both web targets (JS and wasm) place these insets;

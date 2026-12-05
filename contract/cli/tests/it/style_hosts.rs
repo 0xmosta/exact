@@ -93,6 +93,23 @@ fn popover_anchor_insets_report_style_undrawn_from_schema_hosts() {
         }
         assert!(!msg.contains("host.web"), "unexpected web in {msg}");
     }
+
+    // Literal anchor() arriving via a component prop reports style-undrawn on Apple targets too.
+    let prop_view = "component App\n  view\n    column\n      Card(pos=\"anchor(bottom)\")\ncomponent Card\n  props\n    pos: string\n  view\n    column id=\"card\" popover=\"auto\" left=14 right=14 top=pos position-try-fallbacks=\"flip-block\"\n";
+    let apple = undrawn(&app(
+        "anchor-apple-prop",
+        "\"ios\": {}, \"macos\": {}, \"web\": {}",
+        prop_view,
+    ));
+    assert_eq!(apple.len(), 1, "{apple:?}");
+    assert!(
+        apple[0].starts_with("`top` is not drawn on ")
+            && apple[0].contains("ios")
+            && apple[0].contains("macos")
+            && !apple[0].contains("host.web"),
+        "{}",
+        apple[0]
+    );
 }
 
 #[test]

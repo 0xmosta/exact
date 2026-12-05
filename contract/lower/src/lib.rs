@@ -229,7 +229,8 @@ pub(crate) struct Lowerer<'a> {
     pub actions: Vec<exact_plan::ActionsId>,
     /// The file's `style` declarations, by name (LLP 1017 P6).
     pub styles: BTreeMap<String, Vec<Attr>>,
-    /// Inset attribute spans whose unexpanded authored value is not a string literal.
+    /// Unexpanded non-literal inset spans, populated only for `Profile::Terminal`:
+    /// a terminal draws no `anchor()` and its admission pass reads the file before expansion.
     non_literal_insets: std::collections::BTreeSet<Span>,
     /// Literal decoration rows and the aliases visible to each source file.
     pub decorations: BTreeMap<String, serde_json::Value>,
@@ -474,7 +475,11 @@ fn lower_with_sites(
         mutation_names: root_names::first(root.mutations.iter().map(|m| m.name.as_str())),
         actions: Vec::new(),
         styles: BTreeMap::new(),
-        non_literal_insets: anchor_inset::non_literal_insets(checked),
+        non_literal_insets: if profile == Profile::Terminal {
+            anchor_inset::non_literal_insets(checked)
+        } else {
+            Default::default()
+        },
         decorations: BTreeMap::new(),
         decoration_scopes: file.decoration_scopes.clone(),
         atoms: BTreeMap::new(),

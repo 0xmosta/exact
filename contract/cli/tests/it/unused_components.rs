@@ -42,9 +42,9 @@ fn unused_component_anchor_insets_reuse_lowering_placement_checks() {
     let e = contract::compile(unused_class).expect_err("refused");
     assert_eq!(e.id, "lower-anchor-inset", "{}", e.message);
 
-    // A valid unused anchor popover, including one whose accompanying inset comes from a prop, builds cleanly.
-    let unused_valid = "component App\n  view\n    text \"Hi\"\n\ncomponent Card\n  props\n    insetX: number\n  view\n    box popover=\"auto\" left=insetX right=14 top=\"anchor(bottom)\" position-try-fallbacks=\"flip-block\"\n";
-    contract::compile(unused_valid).expect("valid unused anchor component builds");
+    // A valid unused anchor popover, including one whose inset or accompanying inset comes from a prop, builds cleanly.
+    let unused_valid = "component App\n  view\n    text \"Hi\"\n\ncomponent Card\n  props\n    insetX: number\n  view\n    box popover=\"auto\" left=insetX right=14 top=\"anchor(bottom)\" position-try-fallbacks=\"flip-block\"\n\ncomponent PropCard\n  props\n    pos: string\n  view\n    column id=\"card\" popover=\"auto\" left=14 right=14 top=pos position-try-fallbacks=\"flip-block\"\n";
+    contract::compile(unused_valid).expect("valid unused anchor components build");
 
     // Independent errors after type checking fails still report placement refusals.
     let with_type_err = "component App\n  state n = 1 + \"bad\"\n  view\n    column\n      box popover=\"auto\" position=\"absolute\" top=\"anchor(bottom)\"\n";

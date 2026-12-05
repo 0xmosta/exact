@@ -49,7 +49,8 @@ fn refusal_error(a: &Attr, reason: &str) -> LowerError {
 }
 
 /// Spans of inset attributes whose unexpanded authored value is not a string
-/// literal (including component props substituted before lowering).
+/// literal; used only for `Profile::Terminal`, where the admission pass runs
+/// before component expansion.
 pub(crate) fn non_literal_insets(checked: &CheckedProgram<'_>) -> BTreeSet<Span> {
     let checking = Checking::new(checked);
     let mut out = BTreeSet::new();
@@ -68,9 +69,10 @@ pub(crate) fn non_literal_insets(checked: &CheckedProgram<'_>) -> BTreeSet<Span>
     out
 }
 
-/// Refuse non-literal inset expressions (props, templates, or folded values)
-/// that expanded into literal `anchor()` queries, removing the rejected
-/// declarations from `folded` so remaining attributes and children still check.
+/// Refuse non-literal inset expressions (templates or other folded values)
+/// that folded into literal `anchor()` queries, removing them from `folded`
+/// so remaining attributes and children still check. On `Profile::Terminal`,
+/// `non_literal` also refuses literals substituted by component expansion.
 pub(crate) fn filter_folded(
     authored: &[Attr],
     folded: &mut Cow<'_, [Attr]>,

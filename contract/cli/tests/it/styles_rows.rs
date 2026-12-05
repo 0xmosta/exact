@@ -1238,19 +1238,6 @@ component App
 "#,
         ),
         (
-            "component prop substituted into top=pos",
-            r#"component App
-  view
-    column
-      Card(pos="anchor(bottom)")
-component Card
-  props
-    pos: string
-  view
-    column popover="auto" left=14 right=14 top=pos
-"#,
-        ),
-        (
             "inline run under p",
             "component App\n  view\n    column\n      p\n        text \"Card\" popover=\"auto\" top=\"anchor(bottom)\"\n",
         ),
