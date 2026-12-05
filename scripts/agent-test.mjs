@@ -799,7 +799,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   const tag = base || host === 'android' ? `.r${process.pid}-${Math.random().toString(36).slice(2, 8)}` : '';
   sweepTestStores(base, storage);
   const elsewhere = host === 'web' && /^https?:\/\//i.test(url ?? '');
-  const { url: server, why: unserved } = requestServer(selected.dir, launched, elsewhere);
+  const { url: server, why: unserved } = requestServer(selected.dir, launched, elsewhere && { dist: webDist, id: selected.id });
   let done = false;
   const scope = testScope(host), timing = launched.EXACT_AGENT_TIMING;
   for (const t of tests) {

@@ -517,13 +517,25 @@ test('a page served elsewhere needs no build of the app here: its drive and its 
     ]);
     assert.equal(existsSync(resolve(dir, '.exact/test')), false);
     // A `request` path is under the backend named for the run, else the address a build here recorded, else nothing.
-    const why = "this app has no build here to read its server's address from";
-    assert.deepEqual(requestServer(dir, {}, true), { url: null, why });
+    const why = "this app has no build here to read its server's address from", served = { dist: resolve(dir, 'dist'), id: 'com.exact.test' };
+    assert.deepEqual(requestServer(dir, {}, served), { url: null, why });
     await assert.rejects(serverRequest(null, { method: 'GET', path: '/items' }, why), /^Error: request: this app has no build here to read its server's address from, so "\/items" is under nothing; name a server on this machine with --backend <url>, or write the whole URL$/);
-    assert.deepEqual(requestServer(dir, { EXACT_BACKEND_ORIGIN: 'http://127.0.0.1:8788/' }, true), { url: 'http://127.0.0.1:8788' });
+    assert.deepEqual(requestServer(dir, { EXACT_BACKEND_ORIGIN: 'http://127.0.0.1:8788/' }, served), { url: 'http://127.0.0.1:8788' });
     assert.throws(() => requestServer(dir, {}), /build the app before discovering its server/);
+    // A recorded module list alone is a compile's (`contract build` checks without building); the marker a web build
+    // writes last is the build.
     sourceRecord(dir);
-    assert.deepEqual(requestServer(dir, {}, true), { url: 'http://127.0.0.1:8787' });
+    const marker = id => { mkdirSync(served.dist, { recursive: true }); writeFileSync(resolve(served.dist, '.exact-build.json'), JSON.stringify({ exactBuild: 1, app: { id } })); };
+    assert.deepEqual(requestServer(dir, {}, served), { url: null, why });
+    marker('com.exact.other');
+    assert.deepEqual(requestServer(dir, {}, served), { url: null, why });
+    marker('com.exact.test');
+    assert.deepEqual(requestServer(dir, {}, served), { url: 'http://127.0.0.1:8787' });
+    // A fixture's port the run names wrongly is the `request` line's failure, as discovery's refusals are.
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Test', app: { id: 'com.exact.test', name: 'Test' }, commands: { server: ['bun', 'fixtures/server.ts'] } }));
+    writeFileSync(resolve(dir, 'app.ts'), "const origin = 'http://127.0.0.1:8787';\nexport const api = origin;");
+    assert.deepEqual(requestServer(dir, { PORT: '0' }, served), { url: null, why: 'PORT: a fixture port must be an integer from 1 to 65535' });
+    assert.throws(() => requestServer(dir, { PORT: '0' }), /a fixture port must be an integer/);
   } finally { [console.log, console.error] = quiet; rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -556,20 +568,26 @@ test('a served page\'s tests open whatever this directory\'s server settings are
         return s;
       }}));
       const {runTests} = await import(${JSON.stringify(resolve(import.meta.dir, 'agent-test.mjs'))});
-      const run = async () => (await runTests({host: 'web', app: ${JSON.stringify(dir)}, file: ${JSON.stringify(resolve(dir, 'app.test.contract'))}, url: 'HTTP://127.0.0.1:9/'})).results.map((t) => t.failures.join(' '));
+      const run = async (env) => (await runTests({host: 'web', env, app: ${JSON.stringify(dir)}, file: ${JSON.stringify(resolve(dir, 'app.test.contract'))}, url: 'HTTP://127.0.0.1:9/', webDist: ${JSON.stringify(resolve(dir, 'dist'))}})).results.map((t) => t.failures.join(' '));
       const tail = ', so "/items" is under nothing; name a server on this machine with --backend <url>, or write the whole URL';
-      // No build here: the fixture port this directory would get is not asked.
-      assert.deepEqual(await run(), ['', "a path: line 4: request: this app has no build here to read its server's address from" + tail]);
-      // A build here whose app.ts reads two local settings: the page opens, and the path's line says why it has no server.
+      // No build here, then only a compile's module list: the fixture port this directory would get is not asked.
+      const none = ['', "a path: line 4: request: this app has no build here to read its server's address from" + tail];
+      assert.deepEqual(await run(), none);
       const {mkdirSync, writeFileSync} = await import('node:fs');
       mkdirSync(${JSON.stringify(resolve(dir, '.exact'))}, {recursive: true});
       writeFileSync(${JSON.stringify(resolve(dir, '.exact/typescript-inputs.json'))}, ${JSON.stringify(JSON.stringify({ modules: [['app.ts', toNamespacedPath(resolve(dir, 'app.ts'))]], types: [], edges: [] }))});
+      assert.deepEqual(await run(), none);
+      mkdirSync(${JSON.stringify(resolve(dir, 'dist'))}, {recursive: true});
+      writeFileSync(${JSON.stringify(resolve(dir, 'dist/.exact-build.json'))}, ${JSON.stringify(JSON.stringify({ exactBuild: 1, app: { id: 'com.exact.test' } }))});
+      // A web build here whose fixture port the run names wrongly, then one whose app.ts reads two local settings: the
+      // page opens, and the path's line says why it has no server.
+      assert.deepEqual(await run({PORT: '0'}), ['', 'a path: line 4: request: PORT: a fixture port must be an integer from 1 to 65535' + tail]);
       writeFileSync(${JSON.stringify(resolve(dir, '.env'))}, 'A_URL=http://127.0.0.1:8001\\nB_URL=http://127.0.0.1:8002\\n');
       writeFileSync(${JSON.stringify(resolve(dir, 'app.json'))}, ${JSON.stringify(JSON.stringify({ name: 'Test', app: { id: 'com.exact.test', name: 'Test' }, env: ['A_URL', 'B_URL'] }))});
       const [alone, path] = await run();
       assert.equal(alone, '');
       assert.match(path, /^a path: line 4: request: server discovery: equally first local settings in app\\.ts: .*, so "\\/items" is under nothing; name a server/);
-      assert.deepEqual(opened, ['HTTP://127.0.0.1:9/', 'HTTP://127.0.0.1:9/', 'HTTP://127.0.0.1:9/', 'HTTP://127.0.0.1:9/']);
+      assert.deepEqual(opened, Array(8).fill('HTTP://127.0.0.1:9/'));
     `);
     const r = spawnSync(process.execPath, [resolve(dir, 'check.mjs')], { cwd: resolve(import.meta.dir, '..'), encoding: 'utf8', timeout: 60_000 });
     assert.equal(r.status, 0, r.stdout + r.stderr);
