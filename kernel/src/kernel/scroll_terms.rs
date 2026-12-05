@@ -307,8 +307,14 @@ pub(super) fn terms_holding(
     bar: Option<area::BarSlot>,
 ) -> (ScrollTerms, bool) {
     let ignored = ignore::edges(arena, slot, SafeAreaIgnore::Container);
+    let transparent = space
+        .owner
+        .is_some_and(|o| block::transparent_bar(arena, o));
     let mut container = ignored.map(|ignores| !ignores);
     let Some(band) = space.band else {
+        if transparent {
+            container[0] = false;
+        }
         let keyboard = [0.0, 0.0, keyboard::taken(arena, slot, space, 0.0), 0.0];
         let terms = ScrollTerms {
             keyboard,
@@ -319,6 +325,11 @@ pub(super) fn terms_holding(
     };
     let band_reaches = area::open_edges(arena, slot, space, band);
     let (sides, reserving, roots, held) = sides(arena, slot, space, band, bar);
+    // A transparent navigation bar leaves only the owner's unreserved top band un-inset; an
+    // ancestor bar or safe-area reservation on the top edge still insets the scroller (LLP 1123).
+    if transparent && !reserving[0] {
+        container[0] = false;
+    }
     for e in (0..4).filter(|&e| roots[e]) {
         container[e] = true;
     }
