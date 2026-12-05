@@ -37,7 +37,7 @@ component Permalink
   view
     link href=`${path}#${slug}` aria-label="Link to this section"
       row
-        image "symbol:link" font-size="0.7em" color="var(--color-icon-tertiary)" aria-hidden=true
+        image "symbol:icon.link" width="0.84em" height="0.84em" color="var(--color-icon-tertiary)" aria-hidden=true
 
 component Blocks
   props
@@ -92,7 +92,7 @@ component Blocks
             else
               if block.kind == "collapsible"
                 button press=toggle(block.href) appearance="none" aria-expanded=opened.includes(block.href) class=Box margin-top=16 padding="12px 16px" display="flex" align-items="center" gap=10 text-align="start" width="100%" box-sizing="border-box" testId=`collapsible-${block.href}`
-                  image "symbol:back" aria-hidden=true font-size="var(--text-sm)" color="var(--color-icon-default)" transition="rotate 200ms ease" rotate=(opened.includes(block.href) ? "270deg" : "180deg")
+                  image "symbol:icon.chevronleft" aria-hidden=true width="1.05rem" height="1.05rem" color="var(--color-icon-default)" transition="rotate 200ms ease" rotate=(opened.includes(block.href) ? "270deg" : "180deg")
                   if block.lang == "prerequisites"
                     text "Prerequisites" font-size="var(--text-sm)" font-weight=600 color="var(--color-text-default)"
                     text block.text font-size="var(--text-sm)" color="var(--color-text-secondary)"
@@ -115,12 +115,12 @@ component Blocks
                       column class=Box margin-top=16 padding="12px 16px" gap=4 testId="filetree"
                         for r in block.tree key=r.id
                           row gap=8 align-items="center" padding-left=(r.depth * 18)
-                            image (r.folder ? "symbol:layers" : "symbol:document") aria-hidden=true font-size="var(--text-sm)" color="var(--color-icon-tertiary)"
+                            image (r.folder ? "symbol:icon.folder" : "symbol:icon.file") aria-hidden=true width="1.05rem" height="1.05rem" color="var(--color-icon-tertiary)"
                             text (r.folder ? `${r.name}/` : r.name) font-family="var(--font-mono)" font-size="var(--text-sm)" color=(r.folder ? "var(--color-text-default)" : "var(--color-text-secondary)")
                     else
                       if block.kind == "callout"
                         row margin-top=16 margin-left=(block.depth * 24) gap=10 align-items="flex-start" padding="12px 16px" border="1px solid var(--color-border-secondary)" border-radius="var(--radius-xl)" background-color="var(--color-background-subtle)" testId=`callout-${block.lang}`
-                          image (block.lang == "warning" or block.lang == "caution" ? "symbol:alert" : block.lang == "tip" ? "symbol:sparkles" : "symbol:info") aria-hidden=true font-size="var(--text-base)" margin-top=3 flex-shrink=0 color=(block.lang == "warning" or block.lang == "caution" ? "var(--color-icon-warning)" : "var(--color-icon-default)")
+                          image (block.lang == "warning" or block.lang == "caution" ? "symbol:icon.alert" : block.lang == "tip" ? "symbol:icon.stars" : "symbol:icon.info") aria-hidden=true width="1.2rem" height="1.2rem" margin-top=3 flex-shrink=0 color=(block.lang == "warning" or block.lang == "caution" ? "var(--color-icon-warning)" : "var(--color-icon-default)")
                           text class=Prose flex=1 min-width=0
                             Runs(runs=block.runs, weight=400)
                       else
@@ -168,7 +168,7 @@ component Blocks
                                     for c in block.links key=c.id
                                       link href=c.href padding=16 border="1px solid var(--color-border-secondary)" border-radius="var(--radius-lg)" background-color="var(--color-background-default)" testId=`card-${c.title}`
                                         column gap=6
-                                          image "symbol:document" aria-hidden=true width=20 height=20 color="var(--color-icon-default)"
+                                          image "symbol:icon.file" aria-hidden=true width=20 height=20 color="var(--color-icon-default)"
                                           text c.title margin-top=10 font-size="var(--text-sm)" font-weight=600 color="var(--color-text-default)"
                                           if c.description != ""
                                             text c.description font-size="var(--text-sm)" line-height=1.5 color="var(--color-text-secondary)"

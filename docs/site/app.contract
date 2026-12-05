@@ -524,10 +524,10 @@ component App
             text "Exact Docs" font-size="var(--text-base)" font-weight=600 color="var(--color-text-default)"
         row gap=8 align-items="center"
           button press=openSearch appearance="none" aria-keyshortcuts="Meta+K Control+K" aria-label="Search the docs" padding=6 border-radius="var(--radius-lg)" testId="search-bar"
-            image "symbol:search" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-default)"
+            image "symbol:icon.search" aria-hidden=true width="1.2rem" height="1.2rem" color="var(--color-icon-default)"
           button press=toggleMenu appearance="none" aria-expanded=menu aria-controls="site-menu" padding="6px 12px" border="1px solid var(--color-border-secondary)" border-radius="var(--radius-lg)" testId="menu"
             row gap=6 align-items="center"
-              image (menu ? "symbol:close" : "symbol:menu") aria-hidden=true font-size="var(--text-sm)" color="var(--color-icon-default)"
+              image (menu ? "symbol:icon.xclose" : "symbol:icon.menu") aria-hidden=true width="1.05rem" height="1.05rem" color="var(--color-icon-default)"
               text (menu ? "Close" : "Menu") font-size="var(--text-sm)"
       // The sidebar and the rail keep their controls clear of the left safe area, beside the sensor housing in landscape.
       // Both keep their widths and the sidebar moves by `left`: a rail that narrowed would re-centre its icons past the
@@ -542,11 +542,11 @@ component App
               image "symbol:icon.exactmarksmall" aria-hidden=true width="1.65625rem" height="0.96875rem" color="var(--color-text-default)"
               text "Exact Docs" font-size="var(--text-base)" font-weight=600 color="var(--color-text-default)"
           button press=toggleSidebar appearance="none" aria-label="Hide the sidebar" title="Hide the sidebar" padding=8 border-radius="var(--radius-lg)" testId="sidebar-hide"
-            image "symbol:icon.panelclose" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-default)"
+            image "symbol:icon.sidebar" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-default)"
         row padding="10px 16px" width=266 box-sizing="border-box"
           button press=openSearch appearance="none" aria-keyshortcuts="Meta+K Control+K" testId="search-open"
             flex=1 display="flex" align-items="center" gap=8 height=36 box-sizing="border-box" padding="0 16px 0 8px" border="0.5px solid var(--color-border-default)" border-radius="var(--radius-full)" background-color="var(--color-background-default)" box-shadow="0 1px 2px rgba(0, 0, 0, 0.05), 0 1px 3px rgba(0, 0, 0, 0.024)"
-            image "symbol:search" aria-hidden=true width="1.25rem" height="1.25rem" color="var(--color-icon-default)"
+            image "symbol:icon.search" aria-hidden=true width="1.25rem" height="1.25rem" color="var(--color-icon-default)"
             text "Search" flex=1 text-align="left" font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-secondary)"
             text "⌘K" aria-hidden=true font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-secondary)"
         row width=266 box-sizing="border-box"
@@ -557,9 +557,9 @@ component App
         transition=(not sidebarAnimated ? "none" : still ? (sidebar ? "none" : "opacity 120ms cubic-bezier(0.23, 1, 0.32, 1)") : sidebar ? "opacity 70ms cubic-bezier(0.23, 1, 0.32, 1), translate 100ms cubic-bezier(0.23, 1, 0.32, 1)" : "opacity 140ms 80ms cubic-bezier(0.23, 1, 0.32, 1), translate 160ms 80ms cubic-bezier(0.23, 1, 0.32, 1)")
         overflow="hidden" inert=(not wide or sidebar) padding-top=18 align-items="center" testId=(sidebar ? "sidebar-rail" : "sidebar-rail-shown") position="fixed" top=0 bottom=0 left=0
         button press=toggleSidebar appearance="none" aria-label="Show the sidebar" title="Show the sidebar" padding=6 border-radius="var(--radius-lg)" testId="sidebar-show"
-          image "symbol:icon.panelopen" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-default)"
+          image "symbol:icon.sidebar" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-default)"
         button press=openSearch appearance="none" aria-keyshortcuts="Meta+K Control+K" aria-label="Search the docs" title="Search" padding=6 margin-top=8 border-radius="var(--radius-lg)" testId="search-rail"
-          image "symbol:search" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-default)"
+          image "symbol:icon.search" aria-hidden=true width="1.2rem" height="1.2rem" color="var(--color-icon-default)"
       if menu and not wide
         scroll id="site-menu" background-color="var(--color-background-screen)" testId="site-menu" position="fixed" top=below(wideFrom(), "57px") left=0 right=0 bottom=0
           overscroll-behavior="contain" padding="0 var(--exact-safe-area-inset-right) var(--exact-safe-area-inset-bottom) var(--exact-safe-area-inset-left)"
@@ -576,9 +576,9 @@ component App
                 input id="search-input" role="combobox" aria-expanded=(hits.length > 0) aria-controls="search-hits"
                   aria-activedescendant=(match hits.at(chosen) { case some(h) => `search-hit-${h.id}`, case none => "" }) type="text" value=query input=ask key=searchKey placeholder="Search…" aria-label="Search the docs" testId="search-input"
                   flex=1 min-width=0 min-height=46 box-sizing="border-box" padding="0 40px" font-size="var(--text-base)" border="1px solid var(--color-border-default)" border-radius=24 outline="none" background-color="transparent" color="var(--color-text-default)"
-                image "symbol:search" aria-hidden=true position="absolute" left=13 font-size="var(--text-base)" color="var(--color-icon-tertiary)"
+                image "symbol:icon.search" aria-hidden=true position="absolute" left=13 width="1.2rem" height="1.2rem" color="var(--color-icon-tertiary)"
                 button press=clearOrClose appearance="none" aria-label=(query != "" ? "Clear search" : "Close search") position="absolute" right=9 padding=4 border-radius="var(--radius-full)" testId="search-close"
-                  image "symbol:close" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-tertiary)"
+                  image "symbol:icon.xclose" aria-hidden=true width="1.2rem" height="1.2rem" color="var(--color-icon-tertiary)"
             row height=2 flex-shrink=0
               if searching
                 progress aria-label="Searching" flex=1 height=2 testId="search-loading"
@@ -601,7 +601,7 @@ component App
                                 Marked(parts=h.title)
                           else
                             row align-items="flex-start" gap=12
-                              image "symbol:document" aria-hidden=true font-size="var(--text-base)" color="var(--color-icon-default)" margin-top=2
+                              image "symbol:icon.file" aria-hidden=true width="1.2rem" height="1.2rem" color="var(--color-icon-default)" margin-top=2
                               column gap=2 flex=1 min-width=0
                                 text font-size="var(--text-sm)" font-weight=500 color="var(--color-text-default)"
                                   Marked(parts=h.title)

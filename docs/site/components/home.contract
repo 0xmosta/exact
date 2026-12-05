@@ -50,7 +50,7 @@ component AgentRow
         row flex=1 min-width=0 flex-wrap="wrap" align-items="baseline" column-gap=10 row-gap=2
           text title font-size="var(--text-base)" font-weight=600 color="var(--color-text-default)"
           text detail font-size="var(--text-sm)" color="var(--color-text-secondary)"
-        image "symbol:back" aria-hidden=true font-size="var(--text-sm)" color="var(--color-icon-tertiary)" transform="rotate(180deg)"
+        image "symbol:icon.chevronleft" aria-hidden=true width="1.05rem" height="1.05rem" color="var(--color-icon-tertiary)" transform="rotate(180deg)"
 
 style Prompt
   font-family="var(--font-mono)" font-size="var(--text-sm)" line-height=1.4 letter-spacing="-0.42px" white-space="pre-wrap" color="var(--color-text-default)"
@@ -129,7 +129,7 @@ component Home
           text "Explore the docs"
         view class=Grid
           for g in nav.groups.filter(x => x.card.href != "") key=g.id
-            Card(item=g.card, icon=(g.title == "Learn" ? "symbol:book" : g.title == "Recipes" ? "symbol:layers" : "symbol:home"))
+            Card(item=g.card, icon=(g.title == "Learn" ? "symbol:icon.book" : g.title == "Recipes" ? "symbol:icon.layers" : "symbol:icon.home"))
         column margin-top=64 data-home-section="for-ai-agents" testId="for-agents"
           row flex-wrap="wrap" justify-content="space-between" align-items="baseline" gap=8
             h2 class=SectionTitle
@@ -137,7 +137,7 @@ component Home
             link href="/agents" class=Hit testId="all-agent-resources"
               row align-items="center" gap=6
                 text "See all agent resources" font-size="var(--text-sm)" font-weight=500 color="var(--color-text-default)"
-                image "symbol:back" aria-hidden=true font-size="var(--text-xs)" color="var(--color-icon-default)" transform="rotate(180deg)"
+                image "symbol:icon.chevronleft" aria-hidden=true width="0.9rem" height="0.9rem" color="var(--color-icon-default)" transform="rotate(180deg)"
           text nav.agentIntro margin-top=4 font-size="var(--text-sm)" font-weight=500 line-height=1.4 color="var(--color-text-secondary)"
           view display="grid" grid-template-columns="repeat(auto-fill, minmax(min(100%, 24rem), 1fr))" column-gap=32 margin-top=8
             for r in nav.agents key=r.id

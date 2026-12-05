@@ -337,9 +337,9 @@ export const headTitles: Record<string, string> = {
 };
 
 export const tabs: { id: NavTab; title: string; icon: string }[] = [
-  { id: 'home', title: 'Home', icon: 'symbol:home' },
-  { id: 'learn', title: 'Learn', icon: 'symbol:book' },
-  { id: 'reference', title: 'Reference', icon: 'symbol:document' },
+  { id: 'home', title: 'Home', icon: 'symbol:icon.home' },
+  { id: 'learn', title: 'Learn', icon: 'symbol:icon.book' },
+  { id: 'reference', title: 'Reference', icon: 'symbol:icon.file' },
 ];
 
 // The home page's For AI agents rows, in its HTML and its Markdown. Each opens a section of pages/agents.md.

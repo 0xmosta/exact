@@ -54,13 +54,13 @@ component PageActions
           text "Edit page" class=ActionText
       row align-items="center" border="0.5px solid var(--color-border-default)" border-radius="var(--radius-full)"
         button press=copyLink appearance="none" display="flex" align-items="center" gap=4 padding="4px 2px 4px 12px" border-radius="var(--radius-full) 0 0 var(--radius-full)" testId="copy-link"
-          image (linked ? "symbol:checkmark" : "symbol:icon.copy") aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
+          image (linked ? "symbol:icon.check" : "symbol:icon.copy") aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
           text (linked ? "Copied" : "Copy link") class=ActionText
         button popovertarget="page-menu" appearance="none" display="flex" align-items="center" padding="4px 12px 4px 2px" border-radius="0 var(--radius-full) var(--radius-full) 0" aria-label="More page actions" testId="actions"
           image "symbol:icon.chevrondown" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
       column id="page-menu" popover="auto" role="menu" aria-label="Page actions" position="absolute" position-area="bottom span-left" margin="4px 0 0" padding=4 gap=4 min-width=200 border="0.5px solid var(--color-border-default)" border-radius="var(--radius-lg)" background-color="var(--color-background-default)" box-shadow="0 2px 4px rgba(0, 0, 0, 0.07), 0 3px 6px rgba(0, 0, 0, 0.08)" testId="actions-menu"
         button press=copyMarkdown appearance="none" class=Item testId="copy-markdown"
-          image (copied ? "symbol:checkmark" : "symbol:icon.copy") aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
+          image (copied ? "symbol:icon.check" : "symbol:icon.copy") aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
           text (copied ? "Copied" : "Copy markdown") class=ActionText
         link href=page.markdownPath target="_blank" class=Item testId="view-markdown"
           row align-items="center" gap=4
@@ -86,7 +86,7 @@ component PageActions
             text "Open in Cursor" class=ActionText
         link href=page.t3Url target="_blank" class=Item testId="open-t3"
           row align-items="center" gap=4
-            image "symbol:messages" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
+            image "symbol:icon.message" aria-hidden=true width=12 height=12 color="var(--color-icon-default)"
             text "Open in T3 Chat" class=ActionText
         link href=page.grokUrl target="_blank" class=Item testId="open-grok"
           row align-items="center" gap=4
