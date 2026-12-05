@@ -51,11 +51,11 @@ export function on(e, kind, f, bind) {
   // still lets the event run.
   let received;
   const ends = kind === 'close' || kind === 'scrollend',
-    alive = ends || kind === 'scroll' || kind === 'scrolldragstart' || kind === 'scrolldragend',
+    pointer = kind === 'pointerdown' || kind === 'pointerup' || kind === 'pointercancel',
+    alive = ends || pointer || kind === 'pointermove' || kind === 'scroll' || kind === 'scrolldragstart' || kind === 'scrolldragend',
     go = f,
     wall = !clock.agent,
     own = alive ? Owner : null,
-    pointer = kind === 'pointerdown' || kind === 'pointerup' || kind === 'pointercancel',
     // another event's handler run inside a pointer handler (a focus it moved) is not that pointer event's: its
     // `stopPropagation()` does not stop it
     run = (...a) => {

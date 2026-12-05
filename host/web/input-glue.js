@@ -1,6 +1,6 @@
-import { navigation, clickFromInput, suppressPointerClick, focusStack, openLayers, viewChildren, viewParent, knowsPopoverOpen, withOpenPopovers, cleanURL } from './navigation.js';
+import { navigation, clickFromInput, suppressPointerClick, focusStack, openLayers, viewChildren, knowsPopoverOpen, withOpenPopovers, cleanURL } from './navigation.js';
 import { dragEvent, installPreGlueDropGuard } from './drag-in.js';
-import { performShortcut, replayShortcuts } from './shortcut-keys.js';
+import { performShortcut, replayShortcuts, radioUsable, roveAllowed, rove, radioStops, radioArrow } from './shortcut-keys.js';
 // Input-only glue: loaded after the baked first pixel, independently of data readiness.
 import "./prompt-glue.js"; // a prompt's Return
 import "./alert-message.js"; // a grouped alert's message box
@@ -32,42 +32,6 @@ function pointerLine(el, e, lifted = false, button = e.button ?? -1) {
   const left = parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft), top = parseFloat(cs.borderTopWidth) + parseFloat(cs.paddingTop);
   const type = e.pointerType === "pen" || e.pointerType === "touch" ? e.pointerType : "mouse";
   return `${(e.clientX - r.left) / (sx || 1) - left},${(e.clientY - r.top) / (sy || 1) - top},${button},${lifted ? 0 : e.buttons},${lifted ? 0 : Math.min(1, Math.max(0, e.pressure || 0))},${type},${e.pointerId ?? 1},${e.clientX},${e.clientY},${modifiers(e)}`;
-}
-/** @ref LLP 1116.004 D5.2 — a `radiogroup` of `radio`s, a value chosen from a few (the segmented
- * control the shell draws), keyed as WAI-ARIA's radio group and a native one: one Tab stop, its
- * checked eligible radio or else its first eligible one on entry, set as Tab goes down, before the browser moves the
- * focus; and the arrows move the choice, to the next or previous radio, wrapping and past
- * disabled ones (Left and Right mirrored right to left), focused and pressed. */
-const radiosOf = group => viewChildren(group).filter(el => el.getAttribute?.("role") === "radio");
-// Eligible as LLP 1166.000 D1 has it; the box test stands where a browser has no `checkVisibility`.
-const radioUsable = el => !el.disabled && el.getAttribute("aria-disabled") !== "true" && !el.closest("[inert]")
-  && el.checkVisibility?.({ visibilityProperty: true }) !== false && el.getClientRects().length > 0;
-// Both renderers keep authored updates here, even when the DOM already has roving's -1.
-const roveAllowed = el => {
-  if (el.exactAuthoredTabIndex === undefined) el.exactAuthoredTabIndex = el.getAttribute("tabindex");
-  return !(Number(el.exactAuthoredTabIndex) < 0);
-};
-const rove = (all, stop) => {
-  for (const r of all) if (roveAllowed(r)) r.tabIndex = r === stop ? 0 : -1;
-};
-function radioStops(root) {
-  for (const group of root.querySelectorAll('[role="radiogroup"]')) {
-    const all = radiosOf(group), live = all.filter(r => radioUsable(r) && roveAllowed(r)), at = document.activeElement;
-    rove(all, all.includes(at) ? at : live.find(r => r.getAttribute("aria-checked") === "true") ?? live[0]);
-  }
-}
-/** An arrow on a radio group's radio moves its choice; whether it did. */
-function radioArrow(root, event) {
-  const el = event.target, group = viewParent(el);
-  if (el?.getAttribute?.("role") !== "radio" || group?.getAttribute?.("role") !== "radiogroup" || !root.contains(group)) return false;
-  const rtl = getComputedStyle(group).direction === "rtl";
-  const step = { ArrowDown: 1, ArrowUp: -1, ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1 }[event.key];
-  if (!step) return false;
-  event.preventDefault();
-  const all = radiosOf(group), live = all.filter(r => r === el || radioUsable(r));
-  const next = live[(live.indexOf(el) + step + live.length) % live.length];
-  if (next !== el) { rove(all, next); next.focus(); clickFromInput(next, event.isTrusted); }
-  return true;
 }
 /** @ref LLP 1115.000 D4.5 — a `tablist`'s tabs and a `menu`'s items (a chooser's too, drawn as a menu) move by the
  * arrow keys, as WAI-ARIA's patterns give the roles and a web developer expects of them: Left and Right along a tablist
@@ -171,6 +135,16 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
   // Every holder is fixed before any down runs, as the native hosts fix the
   // path: a node a handler further in disables or removes still hears the up.
   if (WASM_HOST) root.addEventListener("pointerdown", e => { const path = e.composedPath(); for (const n of path) n.exactPointerDown?.(e, true); for (const n of path) n.exactPointerDown?.(e, false); }, true);
+  // Each holding element's end handler, with its contacts. A down anywhere in the document that reuses a held id first
+  // cancels that stale contact on every holder, innermost first (pointer.js `cancelStale`, the JS target's).
+  const holders = new Map();
+  let holdOrder = 0;
+  if (WASM_HOST) document.addEventListener("pointerdown", e => {
+    if (e.pointerId === undefined) return; // a scripted `Event` is no pointer's
+    const stale = [], cancel = { type: "pointercancel", pointerId: e.pointerId };
+    for (const [up, contacts] of holders) { const c = contacts.get(e.pointerId); if (c) stale.push([c.seq, up]); }
+    for (const [, up] of stale.sort((a, b) => a[0] - b[0])) up(cancel, true);
+  }, true);
   // @ref LLP 1038 §7 — a plain click on a same-origin link to a declared
   // route stays in this document: a link with its own `press` navigates by
   // it; any other goes to the root's `navigate` handler, as popstate does.
@@ -1236,14 +1210,25 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
           if (!c.spent) { c.spent = true; flushOne(c); }
           if (!frame) frame = requestAnimationFrame(tick);
         };
-        // While held: each contact's owner moves, and every holder's latest point (for blur cancel).
-        const heldMove = e => { const c = contacts.get(e.pointerId); if (!c) return; c.last = e; if (c.owner) moved(c, e); };
+        // While held: each contact's owner moves, and every holder's latest point (for blur cancel). A mouse or pen
+        // move with no button down comes after a lift no document listener heard: the pending held move goes out, and
+        // the move itself is hover.
+        const heldMove = e => {
+          const c = contacts.get(e.pointerId);
+          if (!c) return;
+          if (e.buttons === 0 && e.pointerType !== "touch") return flushOne(c);
+          c.last = e;
+          if (c.owner) moved(c, e);
+        };
         const ends = [["pointerup", document], ["pointercancel", document], ["lostpointercapture", document], ["pointerout", document], ["blur", window]];
         const detach = () => {
           for (const [type, target] of ends) target.removeEventListener(type, up, target === document);
           document.removeEventListener("pointermove", heldMove, true);
+          holders.delete(up);
         };
-        const up = e => {
+        // `stale`: from the stale-contact cancel, which reports the contact's last point and leaves the click to the down
+        // that ended it.
+        const up = (e, stale = false) => {
           if (e.type === "blur") {
             if (e.target !== window || contacts.size === 0) return;
             const all = [...contacts.entries()]; contacts.clear(); detach();
@@ -1255,21 +1240,23 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
           }
           const c = contacts.get(e.pointerId);
           if (!c || (e.type === "pointerout" && e.relatedTarget && e.relatedTarget.localName !== "iframe")) return;
-          if (e.type === "lostpointercapture" && e.composedPath().some(n => n.exactPanCapturesFrom === e.target && n.hasPointerCapture?.(e.pointerId))) return;
+          // Losing capture ends a contact a `pan` took (`exactPan`, below; LLP 1057.001 §6), except the capture that pan
+          // moves to its own node; it ends no other contact (pointer.js, the JS target's same rule).
+          if (e.type === "lostpointercapture" && (!c.start.exactPan || e.composedPath().some(n => n.exactPanCapturesFrom === e.target && n.hasPointerCapture?.(e.pointerId)))) return;
           const lifted = e.type === "pointerup";
-          if (!lifted) suppressPointerClick(e.pointerId);
+          if (!lifted && !stale) suppressPointerClick(e.pointerId);
           flushOne(c);
           contacts.delete(e.pointerId);
           if (contacts.size === 0) detach();
           // Never for a removed node, nor past a handler further in that stopped this up (`exactStopped`, glue.js).
-          if (wants(lifted ? "pointerup" : "pointercancel") && ready() && el.isConnected && !e.exactStopped) fire(lifted ? 30 : 65, record(e, true, lifted ? e.button : -1), e);
+          if (wants(lifted ? "pointerup" : "pointercancel") && ready() && el.isConnected && !e.exactStopped) fire(lifted ? 30 : 65, record(stale ? c.last : e, true, lifted ? e.button : -1), e);
         };
         const disabled = () => el.matches(":disabled") || el.hasAttribute("disabled") || inertAncestor(el);
         // A free pointer over it: the innermost node hearing moves takes them.
         on("pointermove", e => {
           if (e.exactPointerMover || !wants("pointermove")) return;
           e.exactPointerMover = el;
-          if (!contacts.has(e.pointerId) && e.buttons === 0 && !disabled()) moved(hover, e);
+          if ((!contacts.has(e.pointerId) || e.pointerType !== "touch") && e.buttons === 0 && !disabled()) moved(hover, e);
         });
         // `hold`: the walk's first pass fixes the holders; then the down.
         return (e, hold) => {
@@ -1284,10 +1271,11 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
           if (!owner && !wants("pointerdown") && !wants("pointerup") && !wants("pointercancel")) return;
           e.exactPointerOwner = el;
           const first = contacts.size === 0;
-          contacts.set(e.pointerId, { owner, last: e, move: null, downOf: e, spent: false });
+          contacts.set(e.pointerId, { owner, last: e, move: null, start: e, downOf: e, spent: false, seq: ++holdOrder });
           if (first) {
             for (const [type, target] of ends) target.addEventListener(type, up, target === document);
             document.addEventListener("pointermove", heldMove, true);
+            holders.set(up, contacts);
           }
           flushOne(hover);
         };

@@ -2921,6 +2921,20 @@ anything from `press`, `pan`, `swipe`, `reorder` or scrolling (which remain
 single-pointer), so a drawing or multi-touch control surface sets
 `touch-action="none"`, as on the web, or a touch that scrolls is cancelled.
 
+A node removed while it holds a pointer hears nothing more of it, and no node
+takes its place: neither one rendered where it was nor the one under the
+pointer. For a drag that re-renders what it drags, such as a card moved
+between two lists, put `pointerdown`, `pointermove`, `pointerup` and
+`pointercancel` on an ancestor that stays mounted through the drag, and none
+on the nodes the drag re-renders. A row that stays in one keyed `for` keeps
+its node across a reorder; to reorder a list, use `reorderFor`. On the web
+that ancestor hears the contact's end, unless the browser sends a touch's end
+only to the removed node; the contact then cancels at the next press with its
+`pointerId` or when the window loses focus. Also on the web, when a begun
+pan's node is removed before the contact's end is delivered, the nodes still
+holding the contact hear `pointercancel`; removed while that end is delivered,
+they hear the end.
+
 A mouse's back and forward buttons go Back and Forward at their release, as
 Chrome's do, after their `pointerdown` and `pointerup` (`button` 3 and 4); a
 `pointerup` handler's `preventDefault()` keeps the page where it is

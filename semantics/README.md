@@ -241,7 +241,8 @@ semantics names the target by its `testId` after the advance, where the
 runner keeps the view it picked before it: a due commit that renames the
 target's `testId`, or replaces it with another element of the same `testId`,
 is outside what an observed step models (the hosts differ there too: the web
-build's `on()` runs the listener it already holds).
+build's `on()` runs the listener it already holds, or, for a pointer event,
+none once that element has left the tree, LLP 1005 §3).
 
 ```
 cargo run -p contract-difftest -- corpus                    # every test block in corpus/

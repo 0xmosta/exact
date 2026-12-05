@@ -1,6 +1,6 @@
-// Declared `aria-keyshortcuts` matching and layer selection for input-glue.js.
-// Tree-shaken when `SHORTCUTS` is rewritten false on the JS target (left-out.test.mjs).
-import { clickFromInput, openLayers, shortcutKeyboard } from "./navigation.js";
+// Declared `aria-keyshortcuts` matching, layer selection, and WAI-ARIA radio-group keyboard handling for input-glue.js.
+// Tree-shaken when `SHORTCUTS` or `RADIO_GROUPS` is rewritten false on the JS target (left-out.test.mjs).
+import { clickFromInput, openLayers, shortcutKeyboard, viewChildren, viewParent } from "./navigation.js";
 
 const shortcutKeys = /* @__PURE__ */ new Set([
   "Enter", "Tab", "Escape", "Backspace", "Delete", "Insert",
@@ -149,4 +149,41 @@ export function replayShortcuts(keys, root, inertAncestor, backButton) {
       stopImmediatePropagation() {},
     }, root, inertAncestor, backButton, focus);
   }
+}
+
+/** @ref LLP 1116.004 D5.2 — a `radiogroup` of `radio`s, a value chosen from a few (the segmented
+ * control the shell draws), keyed as WAI-ARIA's radio group and a native one: one Tab stop, its
+ * checked eligible radio or else its first eligible one on entry, set as Tab goes down, before the browser moves the
+ * focus; and the arrows move the choice, to the next or previous radio, wrapping and past
+ * disabled ones (Left and Right mirrored right to left), focused and pressed. */
+const radiosOf = group => viewChildren(group).filter(el => el.getAttribute?.("role") === "radio");
+// Eligible as LLP 1166.000 D1 has it; the box test stands where a browser has no `checkVisibility`.
+export const radioUsable = el => !el.disabled && el.getAttribute("aria-disabled") !== "true" && !el.closest("[inert]")
+  && el.checkVisibility?.({ visibilityProperty: true }) !== false && el.getClientRects().length > 0;
+// Both renderers keep authored updates here, even when the DOM already has roving's -1.
+export const roveAllowed = el => {
+  if (el.exactAuthoredTabIndex === undefined) el.exactAuthoredTabIndex = el.getAttribute("tabindex");
+  return !(Number(el.exactAuthoredTabIndex) < 0);
+};
+export const rove = (all, stop) => {
+  for (const r of all) if (roveAllowed(r)) r.tabIndex = r === stop ? 0 : -1;
+};
+export function radioStops(root) {
+  for (const group of root.querySelectorAll('[role="radiogroup"]')) {
+    const all = radiosOf(group), live = all.filter(r => radioUsable(r) && roveAllowed(r)), at = document.activeElement;
+    rove(all, all.includes(at) ? at : live.find(r => r.getAttribute("aria-checked") === "true") ?? live[0]);
+  }
+}
+/** An arrow on a radio group's radio moves its choice; whether it did. */
+export function radioArrow(root, event) {
+  const el = event.target, group = viewParent(el);
+  if (el?.getAttribute?.("role") !== "radio" || group?.getAttribute?.("role") !== "radiogroup" || !root.contains(group)) return false;
+  const rtl = getComputedStyle(group).direction === "rtl";
+  const step = { ArrowDown: 1, ArrowUp: -1, ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1 }[event.key];
+  if (!step) return false;
+  event.preventDefault();
+  const all = radiosOf(group), live = all.filter(r => r === el || radioUsable(r));
+  const next = live[(live.indexOf(el) + step + live.length) % live.length];
+  if (next !== el) { rove(all, next); next.focus(); clickFromInput(next, event.isTrusted); }
+  return true;
 }

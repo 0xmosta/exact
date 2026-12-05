@@ -1518,8 +1518,14 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   (LLP 1115.004 D9.6.)
 
 - **A hold's `pointerup` never arrives.** Handle `pointercancel` when the system
-  takes the contact. Keep the pressed node mounted through either end. If a
-  state change replaces it during the hold, its handler is gone (LLP 1005).
+  takes the contact. A node removed from the tree while it holds a pointer hears
+  nothing more of it, and no node takes its place: a node rendered where it was,
+  or under the pointer, hears none of that pointer's events (LLP 1005). For a
+  drag that re-renders what it drags (such as moving a card between two lists),
+  put `pointerdown`, `pointermove`, `pointerup` and `pointercancel` on an
+  ancestor that stays mounted through the drag and none on the nodes the drag
+  re-renders (a row that stays in one keyed `for` keeps its node across a
+  reorder; for list reordering, use `reorderFor`).
   **Candidate diagnostic:** the runtime could log a dropped up in development.
 - **A `heightDragFor` handle does nothing.** Its target must be the handle's
   unique strict ancestor with that `id`, with `box-sizing="border-box"` and a

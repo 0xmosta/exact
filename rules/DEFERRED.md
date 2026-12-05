@@ -2300,6 +2300,16 @@ browser as the oracle, the same shape layout already has. In exchange, not in v1
   **Amended (Charlie, 2026-11-24, "recs ok"):** A cancelled contact fires
   `pointercancel` in place of `pointerup`, before `panrelease(0, 0)`.
   It bubbles along the held path. Unblocks restoring a cancelled drag while committing a drop at rest.
+  **Amended (Charlie, 2026-12-05, waived; #2778):** On the web, a node removed
+  while it holds a pointer hears nothing more and nothing takes its place, and
+  a node still mounted hears the contact's real end: losing pointer capture
+  ends a contact only when a `pan` took it, as before. A `pointerdown` that
+  reuses a held `pointerId` first cancels that stale contact, and the JS
+  target's `on()` runs a pointer handler only for a node still in the tree
+  after the work due at the event's arrival. Unblocks drags that re-render
+  under a mounted ancestor or reorder a keyed `for` row. Take: none offered;
+  waived by Charlie. Still out: painted hosts (landing R2), following a
+  detached target's events, and mouse drags past the window edge.
   **Built (2026-10-04, LLP 1056 §8.6; the widening confirmed by Charlie the
   same day):** stage 3's pointer coordinates, which Canvas 2D's acceptance
   admitted for a canvas's handlers, as a `PointerEvent` record (DOM's
