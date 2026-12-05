@@ -127,3 +127,24 @@ fn the_web_host_reports_the_package_that_owns_a_placed_view() {
     let batch: serde_json::Value = serde_json::from_str(&batch).unwrap();
     assert_eq!(batch["packageViewOwners"], serde_json::json!({}));
 }
+
+#[test]
+fn the_web_host_reports_web_hatch_words_when_declared() {
+    let mut plan = contract::compile("component App\n  view\n    box\n").unwrap();
+    exact_web::link(exact_web_capabilities::ALL);
+    let (_, batch) = Host::boot(&plan.encode(), NoData, Default::default(), "/").unwrap();
+    let batch: serde_json::Value = serde_json::from_str(&batch).unwrap();
+    assert!(batch.get("hatchWords").is_none(), "{batch}");
+
+    plan.add_hatch("drop-receiver", exact_plan::Plan::hatch_platform_bit("web"));
+    plan.add_hatch("ios-only", exact_plan::Plan::hatch_platform_bit("ios"));
+    let (_, batch) = Host::boot(&plan.encode(), NoData, Default::default(), "/").unwrap();
+    let batch: serde_json::Value = serde_json::from_str(&batch).unwrap();
+    assert_eq!(batch["hatchWords"], serde_json::json!(["drop-receiver"]));
+
+    plan.hatches.clear();
+    plan.add_hatch("ios-only", exact_plan::Plan::hatch_platform_bit("ios"));
+    let (_, batch) = Host::boot(&plan.encode(), NoData, Default::default(), "/").unwrap();
+    let batch: serde_json::Value = serde_json::from_str(&batch).unwrap();
+    assert_eq!(batch["hatchWords"], serde_json::json!([]));
+}

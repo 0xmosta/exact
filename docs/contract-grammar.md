@@ -3015,6 +3015,23 @@ deferred enter. Web, macOS
 and Windows deliver files in the order the source supplies them, and macOS
 receives a promised file (Photos', an Exact app's) before the action runs.
 A browser without `getAsFileSystemHandle` hands the app read-only copies.
+
+On the web, while a `drop` node is mounted, the host cancels a file drag over
+the page background (`html` and `body`) and over the elements it made inside the
+app root, so the browser neither opens the file nor leaves the app. Away from
+every drop zone the drag's `dropEffect` is `"none"`. Over a drop zone the zone
+answers as usual, and a file drop that it declines is cancelled too, keeping the
+effect its hover showed: one it refuses, one it leaves to a field because its
+`dropAccept` refuses the drag, and one it no longer takes because a handler
+disabled it during the release. Left to the browser are `<input type="file">`; a
+writable text field or `contenteditable` host when the drag also carries text
+that is not empty (or HTML or a link, for rich editing); elements outside the
+root and unrecognized foreign elements inserted inside it; and the subtrees of
+web hatches and module views, including what they portal elsewhere. So a drag of
+only files over a text field, a `select` or a Markdown editor is cancelled. A
+`drop` on the app root receives drops over the root's own box; a root shorter
+than the page leaves the rest of the page background to the guard.
+
 iOS and iPadOS take a drag from another app or from the same one through
 UIKit's drop interaction, a file as a copy and no folder; a field there
 keeps text, links and text files, and the text of a drag that also carries

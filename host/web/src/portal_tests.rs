@@ -12,7 +12,7 @@ const APP: &str = r#"component App
   action add
     count = count + 1
   view
-    column
+    column testId="declaration"
       button "Show" press=show testId="show"
       button "Hide" press=hide testId="hide"
       button `${count}` press=add testId="add"
@@ -39,10 +39,11 @@ fn a_movers_element_waits_in_the_holder_until_a_list_shows_it() {
             .unwrap()
             .id
     };
-    let [show, hide, add, mover] = ["show", "hide", "add", "mover"].map(id);
+    let [show, hide, add, mover, declaration] =
+        ["show", "hide", "add", "mover", "declaration"].map(id);
     let at = |batch: &str, op: &str| batch.find(op).unwrap_or_else(|| panic!("{op} in {batch}"));
     // Hidden at boot: made, then held.
-    let hold = format!("{{\"op\":\"hold\",\"movers\":[[{mover},null]]}}");
+    let hold = format!("{{\"op\":\"hold\",\"movers\":[[{mover},null,{declaration}]]}}");
     assert!(at(&boot, &format!("{{\"op\":\"create\",\"id\":{mover},")) < at(&boot, &hold));
     // Shown: held to be taken by the card's list.
     let shown = host.dispatch(show, Event::Press);
@@ -53,7 +54,7 @@ fn a_movers_element_waits_in_the_holder_until_a_list_shows_it() {
             .unwrap()
             .id
     };
-    let to_card = format!("{{\"op\":\"hold\",\"movers\":[[{mover},{card}]]}}");
+    let to_card = format!("{{\"op\":\"hold\",\"movers\":[[{mover},{card},{declaration}]]}}");
     let list = format!("{{\"op\":\"children\",\"id\":{card},\"ids\":[{mover}]}}");
     assert!(at(&shown, &to_card) < at(&shown, &list), "{shown}");
     // A commit that moves nothing holds nothing.

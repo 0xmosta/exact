@@ -484,6 +484,7 @@ export function ht(e) {
       if (!Unhandled.has(word)) { Unhandled.set(word, "plan"); say(`element ${word}: not handled on this platform (app.json \`hatches\`); its nodes are shown and never called`); }
       return;
     }
+    e.$exactHatch = true;
     // What a hatch asks of an element is queued (`ask`): it runs after the
     // effect or commit that called the hatch, never inside it, as on Apple.
     const what = `element ${word} #${id}`;

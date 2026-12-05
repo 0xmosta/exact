@@ -38,9 +38,11 @@ test('a column hears a file drag over its textarea, its drop and a paste of file
       pasted = e.files.join(" ")
       preventDefault()
   view
-    column testId="column" width=400 height=400 padding=16 dragenter=entered dragleave=left drop=dropped
-      textarea testId="composer" paste=pastedIn
-      text "label" testId="label"
+    column
+      column testId="column" width=400 height=400 padding=16 dragenter=entered dragleave=left drop=dropped
+        textarea testId="composer" paste=pastedIn
+        text "label" testId="label"
+      text "Outside the drop zone" testId="outside"
 `);
     const files = resolve(dir, 'files');
     mkdirSync(resolve(files, 'folder'), { recursive: true });
@@ -61,6 +63,8 @@ test('a column hears a file drag over its textarea, its drop and a paste of file
     } });
     browser = await open({ host: 'web', url: server.url.href, size: [800, 800] });
     const slots = async () => (await browser.state()).slots;
+    await expect(browser.tap('outside', { drop: [resolve(files, 'notes.xyz')] })).rejects.toThrow('took no drop');
+    expect(await slots()).toMatchObject({ got: '', enters: 0 });
     // Over the column, then into its textarea: one enter, no leave between.
     await browser.tap('column', { dragenter: [resolve(files, 'notes.xyz')] });
     await browser.tap('composer', { dragenter: [resolve(files, 'notes.xyz')] });

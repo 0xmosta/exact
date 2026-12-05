@@ -593,6 +593,19 @@ const Waiting = {
   },
   done: lazyDone,
 };
+/** A drag from outside the page sends none of the pointer events that adopt a waiting row, so the file drop guard adopts
+ * the row on the drag's path before the drop owners choose a zone. Answers whether that row was built afresh. */
+export function adoptDropTarget(path) {
+  if (!LazyRows.size) return false;
+  for (const node of path) {
+    const row = node.nodeType === 1 && LazyRows.get(node);
+    if (!row) continue;
+    const afresh = Waiting.adopt(row);
+    Waiting.done();
+    return afresh !== undefined;
+  }
+  return false;
+}
 function slice() {
   LazyTask = null;
   const end = performance.now() + SLICE_MS;

@@ -232,14 +232,18 @@ test.each(['tap', 'pan', 'reveal', 'pointer', 'hover', 'wheel', 'check', 'contex
       })()`)).toEqual([true, true]);
       await browser.clock('settle');
       expect((await browser.state()).slots.drops).toBe(1);
+      // The inert drop zone declines (no copy effect, non-file drags uncancelled, drops stays 1) while the page drop guard cancels file navigation.
       expect(await browser.carrier.evaluate(`(() => {
-        const target = document.querySelector('[data-testid="drop"]'), dataTransfer = new DataTransfer();
-        target.inert = true; dataTransfer.items.add(new File(['hello'], 'note.txt', { type: 'text/plain' }));
-        return ['dragover', 'drop'].map(type => {
+        const target = document.querySelector('[data-testid="drop"]'), files = new DataTransfer(), text = new DataTransfer();
+        target.inert = true; files.items.add(new File(['hello'], 'note.txt', { type: 'text/plain' }));
+        text.setData('text/plain', 'hello');
+        Object.defineProperty(files, 'dropEffect', { writable: true, value: 'move' });
+        const run = dataTransfer => ['dragover', 'drop'].map(type => {
           const event = new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer });
-          target.dispatchEvent(event); return event.defaultPrevented;
+          target.dispatchEvent(event); return [event.defaultPrevented, dataTransfer.dropEffect];
         });
-      })()`)).toEqual([false, false]);
+        return { files: run(files), text: run(text).map(([prevented]) => prevented) };
+      })()`)).toEqual({ files: [[true, 'none'], [true, 'none']], text: [false, false] });
       await browser.clock('settle');
       expect((await browser.state()).slots.drops).toBe(1);
     } else if (input === 'pan') {

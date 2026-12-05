@@ -321,6 +321,7 @@ export function syncMarkup(el) {
     install(el, {
       live,
       replace(node) {
+        views.get(id)?.exactDrop?.retire();
         views.get(id)?.exactUnload?.abort();
         views.get(id)?.exactIntersect?.();
         views.set(id, node);
@@ -446,6 +447,9 @@ export function applyProps(el, set, clear, adopting = false) {
   }
   if (set && "data-scrolldocument" in set) {
     scrollDocs.add(el);
+  }
+  if (set && "data-hatch" in set && (!host.hatchWords || host.hatchWords.includes(set["data-hatch"]))) {
+    el.$exactHatch = true;
   }
   let sandboxChanged = false;
   for (const name of clear || []) {

@@ -3,6 +3,10 @@ import { guestMessageAuthorized, scrollDrag, pageScroller, scrollPort, sourceFie
 import { send } from "./commit.js";
 import { writeValue, syncMarkup, imageEvents } from "./views.js";
 import { loadOnce } from '../load-once.js';
+import { guardFileDrops } from '../drag-input.js';
+
+// An exiting view can still be shown after its id leaves views.
+const isDropView = el => views.get(Number(el.dataset?.view)) === el || retiredViews.has(el) || !!el.exactNative;
 
 const PRE_INPUT_GUARD = Symbol.for("exact.preInputDropGuard");
 const EARLY_STATE = Symbol.for("exact.earlyDragState");
@@ -1371,7 +1375,12 @@ export function attach(el, id, handlers) {
       if (kind === "drop") {
         // The single document-level owner in documents-glue.js owns dragenter/dragover/drop verdicts (LLP 1094.002 D3).
         // Before documents-glue.js loads, input-glue.js's full guard (or the zero-import early guard) blocks dropAccept="none".
-        el.exactDrop = { allowed: () => live() && host.inputReady && !disabled() && !inertAncestor(el), capture: (e) => dragLine(e) };
+        el.exactDrop = {
+          allowed: () => live() && host.inputReady && !disabled() && !inertAncestor(el),
+          capture: (e) => dragLine(e),
+          retire: guardFileDrops(root, isDropView, () => el.isConnected && live(),
+            node => node.exactPortalParent, () => host.hatchWords),
+        };
         host.hasDropTarget = true;
         if (globalThis.exact?.documents?.registerDrop) globalThis.exact.documents.registerDrop(el);
         else {

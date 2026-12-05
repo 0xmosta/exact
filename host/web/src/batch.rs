@@ -11,6 +11,7 @@ use exact_num::{push_text, text, Piece, Shortest};
 pub struct Batch {
     ops: Vec<String>,
     package_view_owners: Option<String>,
+    hatch_words: Option<String>,
     collection_accepted: bool,
     seq: Option<(u64, u64)>,
     alerts: Vec<String>,
@@ -340,6 +341,22 @@ impl Batch {
         self.package_view_owners = Some(json);
     }
 
+    /// Web-handled hatch words from the plan, omitted when the plan declares none.
+    pub(crate) fn hatch_words(&mut self, plan: &exact_plan::Plan) {
+        if plan.hatches.is_empty() {
+            return;
+        }
+        let words: Vec<&str> = plan
+            .hatches
+            .iter()
+            .map(|row| plan.str(row.word))
+            .filter(|word| plan.handles_hatch(word, "web"))
+            .collect();
+        let mut json = String::new();
+        string_list(&words, &mut json);
+        self.hatch_words = Some(json);
+    }
+
     /// `{"op":"create","id":…,"tag":…,"props":{…},"css":…,"handlers":[…]}`,
     /// plus `"ns":"http://www.w3.org/2000/svg"` when `svg`, an SVG node by its
     /// type (LLP 1055 D4). The tag cannot say: a module's custom element may
@@ -470,20 +487,22 @@ impl Batch {
         self.ops.push(s);
     }
 
-    /// `{"op":"hold","movers":[[id,parent],…]}` — `portal` movers to keep in
-    /// the page's holder until a list shows them; `null` for one hidden.
-    pub fn hold(&mut self, movers: &[(u32, Option<u32>)]) {
+    /// `{"op":"hold","movers":[[id,shown,declared],…]}` — the shown parent
+    /// is null when hidden and the declaration override is null back home.
+    pub fn hold(&mut self, movers: &[(u32, Option<u32>, Option<u32>)]) {
         let mut s = String::from("{\"op\":\"hold\",\"movers\":[");
-        for (i, (id, parent)) in movers.iter().enumerate() {
+        for (i, (id, shown, declared)) in movers.iter().enumerate() {
             if i > 0 {
                 s.push(',');
             }
             s.push('[');
             id.push_to(&mut s);
-            s.push(',');
-            match parent {
-                Some(parent) => parent.push_to(&mut s),
-                None => s.push_str("null"),
+            for parent in [shown, declared] {
+                s.push(',');
+                match parent {
+                    Some(parent) => parent.push_to(&mut s),
+                    None => s.push_str("null"),
+                }
             }
             s.push(']');
         }
@@ -1201,6 +1220,10 @@ impl Batch {
         if let Some(owners) = self.package_view_owners {
             s.push_str(r#","packageViewOwners":"#);
             s.push_str(&owners);
+        }
+        if let Some(words) = self.hatch_words {
+            s.push_str(r#","hatchWords":"#);
+            s.push_str(&words);
         }
         let timers = timer_due_ms.is_some();
         if !self.alerts.is_empty() {

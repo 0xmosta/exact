@@ -95,9 +95,10 @@ let headOp = null, headTitle, headAddress;
 // them alone.
 function apply(batch) {
   if (batch.packageViewOwners) host.packageViewOwners = batch.packageViewOwners;
+  if (batch.hatchWords) host.hatchWords = batch.hatchWords;
   // Hidden movers this batch makes: to the holder once it has made them.
   const hiddenLater = [];
-  let holding = false;
+  let declarations;
   let virtualRows;
   const rowChanged = (el) => {
     if (!el || (!lists.size && !el.$listPosition)) return;
@@ -107,7 +108,8 @@ function apply(batch) {
   // Retire before teardown blur. Keep removed descendants attached to their removed parent for the outgoing focusout; presence reads leaving boxes before any op (LLP 1063).
   for (const op of batch.ops ?? []) {
     if (op.op === "hold") {
-      holding = true;
+      declarations ??= new Map();
+      for (const [id, , declared] of op.movers) declarations.set(id, declared);
       holdMovers(op, hiddenLater, rowChanged);
     }
     if (op.op === "destroy") {
@@ -119,6 +121,7 @@ function apply(batch) {
           if (globalThis.exact.documents?.retireDrags) globalThis.exact.documents.retireDrags(el);
           else globalThis[Symbol.for("exact.retireEarlyDrag")]?.(el);
         }
+        el.exactDrop?.retire();
         el.exactUnload?.abort();
         el.exactSelection?.();
         el.exactAppFrame?.dispose();
@@ -966,6 +969,7 @@ function apply(batch) {
           const el = views.get(op.id);
           if (el) {
             retiredViews.add(el);
+            el.exactDrop?.retire();
             el.exactUnload?.abort();
             el.exactSelection?.();
             el.exactAppFrame?.dispose();
@@ -1036,6 +1040,13 @@ function apply(batch) {
   if (virtualRows) for (const wrapper of virtualRows) syncVirtualRow(wrapper);
   if (agentKeepsStore) {
     pendingStore.flush();
+  }
+  if (declarations) {
+    // A new mover and its declaration can both be created in this batch; skip movers destroyed in the same batch.
+    for (const [id, declared] of declarations) {
+      const el = views.get(id);
+      if (el) el.exactPortalParent = declared == null ? null : (views.get(declared) ?? null);
+    }
   }
   navigation.project(root, log);
   // The document's head tags follow the active head, the page's title and its address (document-glue.js
@@ -1143,7 +1154,7 @@ function apply(batch) {
       }
     }
   }
-  if (holding) {
+  if (declarations) {
     settleMovers(hiddenLater);
   }
   focusAutofocus();

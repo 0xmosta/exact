@@ -291,7 +291,16 @@ fn cases() -> Vec<(&'static str, String)> {
             one(|b| b.request(&request(47, mixed, false))),
         ),
         ("destroy", one(|b| b.destroy(13))),
-        ("hold", one(|b| b.hold(&[(7, Some(3)), (9, None)]))),
+        (
+            "hold",
+            one(|b| {
+                b.hold(&[
+                    (7, Some(3), Some(2)),
+                    (9, None, Some(2)),
+                    (10, Some(2), None),
+                ])
+            }),
+        ),
         (
             "at",
             one(|b| {
@@ -485,7 +494,7 @@ const GOLDEN: &[(&str, &str)] = &[
     ),
     (
         "hold",
-        r#"{"ops":[{"op":"hold","movers":[[7,3],[9,null]]}],"timers":false,"clock":0,"error":null}"#,
+        r#"{"ops":[{"op":"hold","movers":[[7,3,2],[9,null,2],[10,2,null]]}],"timers":false,"clock":0,"error":null}"#,
     ),
     (
         "at",

@@ -1,5 +1,171 @@
 export const DRAG_FIELDS = 'input,select,textarea,[contenteditable]:not([contenteditable="false"]),.exact-markdown-editor';
 
+let dropGuard;
+function initDropGuard() {
+  const TEXT_INPUT_TYPES = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'number']);
+  // Not `data-exiting`, which UI libraries write on their own elements: the host makes a leaving view inert, and HTML
+  // hit-tests an inert node as `pointer-events: none`, so no drag reaches one.
+  const HOST_HELPER_ATTRS = [
+    'data-exact-zoom', 'data-exact-zoom-extent', 'data-exact-zoom-layer',
+    'data-exact-list-item', 'data-exact-list-spacer', 'data-exact-list-slack', 'data-listitemkey',
+    'data-flow-fragment', 'data-gpu-refusal',
+  ];
+  const MARKUP_READER_TAGS = new Set(['span', 'a', 'br', 'img']);
+  const MARKUP_EDITOR_TAGS = new Set(['div', 'span', 'br', 'img']);
+
+  const own = (proto, name) => {
+    const d = proto && Object.getOwnPropertyDescriptor(proto, name);
+    return d && Function.prototype.call.bind(d.get ?? d.value);
+  };
+  const elProto = typeof Element === 'function' ? Element.prototype : null;
+  const nodeProto = typeof Node === 'function' ? Node.prototype : null;
+  const docProto = typeof Document === 'function' ? Document.prototype : null;
+  const ownTag = own(elProto, 'localName');
+  const ownHas = own(elProto, 'hasAttribute');
+  const ownGet = own(elProto, 'getAttribute');
+  const ownMatches = own(elProto, 'matches');
+  const ownClosest = own(elProto, 'closest');
+  const ownParentEl = own(nodeProto, 'parentElement');
+  const ownParentNode = own(nodeProto, 'parentNode');
+  const ownRootNode = own(nodeProto, 'getRootNode');
+  const ownHtml = own(docProto, 'documentElement');
+  const ownBody = own(docProto, 'body');
+  const ownWindow = own(docProto, 'defaultView');
+
+  const isEl = node => node?.nodeType === 1;
+  const tagOf = el => (ownTag && el instanceof Element ? ownTag(el) : typeof el.localName === 'string' ? el.localName : '');
+  const hasAttr = (el, name) => (ownHas && el instanceof Element ? ownHas(el, name) : typeof el.hasAttribute === 'function' && el.hasAttribute(name));
+  const getAttr = (el, name) => (ownGet && el instanceof Element ? ownGet(el, name) : typeof el.getAttribute === 'function' ? el.getAttribute(name) : null);
+  const matchesSel = (el, sel) => (ownMatches && el instanceof Element ? ownMatches(el, sel) : typeof el.matches === 'function' && el.matches(sel));
+  const closestOf = (el, sel) => (ownClosest && el instanceof Element ? ownClosest(el, sel) : typeof el.closest === 'function' ? el.closest(sel) : null);
+  const parentElOf = el => (ownParentEl && el instanceof Node ? ownParentEl(el) : el?.parentElement ?? null);
+  const parentNodeOf = el => (ownParentNode && el instanceof Node ? ownParentNode(el) : el?.parentNode ?? null);
+  const rootNodeOf = el => (ownRootNode && el instanceof Node ? ownRootNode(el) : typeof el?.getRootNode === 'function' ? el.getRootNode() : null);
+  const htmlOf = doc => (ownHtml && doc instanceof Document ? ownHtml(doc) : doc?.documentElement);
+  const bodyOf = doc => (ownBody && doc instanceof Document ? ownBody(doc) : doc?.body);
+  const windowOf = doc => (ownWindow && doc instanceof Document ? ownWindow(doc) : doc?.defaultView);
+
+  function editingKind(el) {
+    if (!el?.isContentEditable) return null;
+    let host = el;
+    while (host && host.contentEditable === 'inherit') host = parentElOf(host);
+    return host?.contentEditable === 'plaintext-only' ? 'plain' : 'rich';
+  }
+
+  function takesNativeDrop(el, path, dt, isDrop) {
+    // Only `<input type="file">` consumes a pure `Files` drop; text fields and editing hosts only consume drags that also carry text/HTML/URI data, non-empty once readable at `drop`.
+    if (path.some(node => isEl(node) && tagOf(node) === 'input' && node.type === 'file')) return true;
+    const tag = tagOf(el);
+    const field = tag === 'textarea' || (tag === 'input' && TEXT_INPUT_TYPES.has(el.type));
+    const kind = field ? null : editingKind(el);
+    if (!field && !kind) return false;
+    // Read the drag's data only for a receiver that could insert it.
+    const carries = mime => dt.types.includes(mime) && (!isDrop || Boolean(dt.getData(mime)));
+    if (field) return !matchesSel(el, ':disabled') && !el.readOnly && carries('text/plain');
+    return carries('text/plain') || (kind === 'rich' && (carries('text/html') || carries('text/uri-list')));
+  }
+
+  function isHostHelper(el, isView) {
+    const tag = tagOf(el), parent = parentElOf(el);
+    if (tag === 'canvas' && hasAttr(el, 'data-surface') && isEl(parent) && isView(parent)) return true;
+    if (HOST_HELPER_ATTRS.some(attr => hasAttr(el, attr))) return true;
+    if (el.exactFlowOriginal || el.exactFlowSourceStart !== undefined) return true;
+    // Route header's open-shadow Back button (`navigation/routes.js`).
+    const rootNode = rootNodeOf(el);
+    if (rootNode?.nodeType === 11) {
+      return isEl(rootNode.host) && isView(rootNode.host) && closestOf(el, 'button[part="back"]') != null;
+    }
+    for (let p = parent; p; p = parentElOf(p)) {
+      if (isView(p)) {
+        if (p.exactMarkup != null) return MARKUP_EDITOR_TAGS.has(tag);
+        if (getAttr(p, 'markup') === 'markdown') return MARKUP_READER_TAGS.has(tag);
+        return false;
+      }
+      if (hasAttr(p, 'data-flow-fragment') || hasAttr(p, 'data-gpu-refusal')) return true;
+    }
+    return false;
+  }
+
+  function isAppOwned(node, isView, webHatches) {
+    if (!isEl(node) || !isView(node)) return false;
+    // Module views are Exact's only hyphenated elements (`element.rs`), and web hatches hand the element to app code.
+    if (tagOf(node).includes('-') || node.$exactHatch) return true;
+    const word = getAttr(node, 'data-hatch');
+    if (word == null) return false;
+    const words = webHatches?.();
+    return words ? words.includes(word) : true;
+  }
+
+  function appOwnsDrop(path, isView, declaredParent, webHatches) {
+    if (path.some(node => isAppOwned(node, isView, webHatches))) return true;
+    const pending = path.flatMap(node => declaredParent(node) ?? []);
+    if (!pending.length) return false;
+    const seen = new Set(path);
+    // Each declaration can meet another mover through either of its parents.
+    while (pending.length) {
+      const node = pending.pop();
+      if (seen.has(node)) continue;
+      if (isAppOwned(node, isView, webHatches)) return true;
+      seen.add(node);
+      const parent = parentNodeOf(node);
+      if (parent) pending.push(parent);
+      const declared = declaredParent(node);
+      if (declared) pending.push(declared);
+    }
+    return false;
+  }
+
+  return { pageGuards: new WeakMap(), guardedEvents: ['dragenter', 'dragover', 'drop'], isEl, htmlOf, bodyOf, windowOf, isHostHelper, takesNativeDrop, appOwnsDrop };
+}
+
+/** LLP 1094.001 D3. Guard host-owned content against stray file navigation while keeping native receivers and foreign/app-owned DOM intact. */
+export function guardFileDrops(root, isView, mounted, declaredParent, webHatches, adoptTarget) {
+  const { pageGuards, guardedEvents, isEl, htmlOf, bodyOf, windowOf, isHostHelper, takesNativeDrop, appOwnsDrop } = (dropGuard ??= initDropGuard());
+  const doc = root.ownerDocument, win = windowOf(doc);
+  // A document with no browsing context, such as the JS differential runner's, has no page a file could replace.
+  if (!win) return () => {};
+  const html = htmlOf(doc);
+  let guard = pageGuards.get(doc);
+  if (!guard) {
+    const zones = new Set();
+    const cancel = event => {
+      const dt = event.dataTransfer, types = dt?.types;
+      if (!types?.includes('Files')) return;
+      const path = event.composedPath();
+      const el = path.find(isEl);
+      if (!el) return;
+      const pageBg = el === html || el === bodyOf(doc);
+      if (!pageBg && !path.includes(root)) return;
+      // A row built afresh has detached `el`, which was the host's served markup.
+      const rebuilt = adoptTarget?.(path) === true;
+      // The driver's acceptance probe must only hear from the drop bindings.
+      if (event.exactProbe) return;
+      if (!rebuilt && !pageBg && el !== root && !isView(el) && !isHostHelper(el, isView)) return;
+      const isDrop = event.type === 'drop';
+      if (appOwnsDrop(path, isView, declaredParent, webHatches) || takesNativeDrop(el, path, dt, isDrop)) return;
+      for (const isMounted of zones) {
+        if (!isMounted()) continue;
+        // A zone on the path answers after this, writing its own effect (LLP 1094.002 D3), and a drop it takes keeps
+        // its hover's. Cancelling here too keeps the file from the browser when the zone declines it, a handler
+        // disables the zone, or a page listener stops the event before the zone hears it.
+        event.preventDefault();
+        if (!path.some(node => node.isConnected && node.exactDrop?.allowed())) dt.dropEffect = 'none';
+        break;
+      }
+    };
+    guard = { zones, cancel, win };
+    pageGuards.set(doc, guard);
+    // Capture on the window runs first, before the drop owners and before any listener the page adds can stop the event.
+    for (const type of guardedEvents) guard.win.addEventListener(type, cancel, true);
+  }
+  guard.zones.add(mounted);
+  return () => {
+    if (!guard.zones.delete(mounted) || guard.zones.size) return;
+    for (const type of guardedEvents) guard.win.removeEventListener(type, guard.cancel, true);
+    pageGuards.delete(doc);
+  };
+}
+
 // The primary presses a drag may begin from (LLP 1094.000 D8), which the wasm target's wait (views.js) and the drag-out
 // listener (drag-out.js) both follow.
 

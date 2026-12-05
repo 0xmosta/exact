@@ -293,9 +293,9 @@ pub struct Host<D: DataSource> {
     canvas2d: canvas2d::Watch,
     /// Which views the page makes `relative` (LLP 1001 §1).
     layers: layers::Layers,
-    /// Each `portal` mover away from its declaration or hidden, and the
-    /// parent the page was last told shows it (`None`: hidden).
-    movers: std::collections::BTreeMap<ViewId, Option<ViewId>>,
+    /// The shown and declaration parents last sent for each displaced
+    /// `portal` mover. A hidden mover has no shown parent.
+    movers: std::collections::BTreeMap<ViewId, (Option<ViewId>, ViewId)>,
 }
 
 impl<D: DataSource> Host<D> {
@@ -319,6 +319,7 @@ impl<D: DataSource> Host<D> {
         let _roles = runner.bind_roles(); // Its own while it opens (LLP 1121 stage 5).
         runner.set_device_links(links.device);
         batch.package_views(runner.plan());
+        batch.hatch_words(runner.plan());
         // @ref LLP 1095 D4 — the theme's reach into the host's own sheet (a
         // new runner's page drops the last one's, glue.js).
         batch.theme(&exact_kernel::style::roles::theme_css());
@@ -1422,17 +1423,17 @@ impl<D: DataSource> Host<D> {
         let kernel = self.runner.kernel();
         let parent = |m: ViewId| kernel.node(m).and_then(|n| n.parent);
         let now = (self.runner.declared_parents().into_iter())
-            .map(|(m, _)| (m, parent(m)))
+            .map(|(m, declared)| (m, (parent(m), declared)))
             .collect();
         let told = std::mem::replace(&mut self.movers, now);
         // A mover that came home is in `told` alone.
         let home = (told.keys())
             .filter(|m| !self.movers.contains_key(m) && kernel.node(**m).is_some())
-            .map(|&m| (m, parent(m)));
-        let moved: Vec<(ViewId, Option<ViewId>)> = (self.movers.iter())
-            .map(|(&m, &at)| (m, at))
+            .map(|&m| (m, parent(m), None));
+        let moved: Vec<_> = (self.movers.iter())
+            .filter(|(m, parents)| told.get(m) != Some(*parents))
+            .map(|(&m, &(shown, declared))| (m, shown, Some(declared)))
             .chain(home)
-            .filter(|(m, at)| told.get(m) != Some(at))
             .collect();
         if !moved.is_empty() {
             batch.hold(&moved);

@@ -422,6 +422,7 @@ async function bootNow(bytes, assets = host.devAssets, current = () => true, mod
     }
   }
   for (const el of views.values()) {
+    el.exactDrop?.retire();
     el.exactUnload?.abort();
     el.exactSelection?.();
     el.exactAppFrame?.dispose();
@@ -447,6 +448,7 @@ async function bootNow(bytes, assets = host.devAssets, current = () => true, mod
   }
   host.grants = [];
   host.grantSet = null;
+  host.hatchWords = null;
   host.unparsed = "";
   for (const controller of controllers) {
     controller.abort();
