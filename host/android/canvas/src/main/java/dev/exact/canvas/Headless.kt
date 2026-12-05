@@ -93,34 +93,40 @@ internal object Setup {
         // The logcat tag of the app's `console` lines, in every build (`host/painted/src/android.rs`, `console`): the
         // package name, as Apple's subsystem is the bundle identifier. A label can be localized and hold spaces.
         android.system.Os.setenv("EXACT_PACKAGE", app.packageName, true)
-        widgetState(app)
+        widgetStateDir(app)?.let { dir ->
+            android.system.Os.setenv("EXACT_WIDGET_STATE_DIR", dir, true)
+            WidgetStateWatch.start(app)
+        }
         // A box's filter runs as a RenderEffect (LLP 1172.023.001 D1), which Android 12 brought; before it, exact2 runs
         // the chain on the CPU.
         if (android.os.Build.VERSION.SDK_INT < 31) android.system.Os.setenv("EXACT_FILTERS", "0", true)
     }
 
-    /** Configure `EXACT_WIDGET_STATE_DIR` and start `WidgetStateWatch` for APKs with widgets. Idempotent and safe to
-     * invoke from cold background-transfer workers before any Activity or Headless session boots. */
-    fun widgetState(app: Context) {
+    @Volatile private var lastWidgetStateDir: String? = null
+
+    /** Resolve and create `noBackupFilesDir/exact-widgets` when this APK declares Android widgets (API 31+);
+     * does NOT touch `Os.setenv` or load `Native`, so both pre-load [environment] and post-load JNI paths are safe. */
+    fun widgetStateDir(app: Context): String? {
         val ctx = app.applicationContext
         val hasWidgets = android.os.Build.VERSION.SDK_INT >= 31 && runCatching {
             ctx.getSystemService(android.appwidget.AppWidgetManager::class.java)
                 ?.getInstalledProvidersForPackage(ctx.packageName, null)
                 ?.isNotEmpty() == true
         }.getOrDefault(true)
-        if (hasWidgets) {
-            val widgetDir = java.io.File(ctx.noBackupFilesDir, "exact-widgets")
-            runCatching { widgetDir.mkdirs() }
-            android.system.Os.setenv("EXACT_WIDGET_STATE_DIR", widgetDir.absolutePath, true)
-            WidgetStateWatch.start(ctx)
-        }
+        if (!hasWidgets) return null
+        val widgetDir = java.io.File(ctx.noBackupFilesDir, "exact-widgets")
+        runCatching { widgetDir.mkdirs() }
+        return widgetDir.absolutePath.also { lastWidgetStateDir = it }
     }
 
     /** Capture the launch environment without triggering JNI or loading the native library. */
     fun environmentBytes(): ByteArray = android.system.Os.environ().joinToString("\u0000").toByteArray(Charsets.UTF_8)
 
     /** Called once, after the launch extras and before the library's first host thread. */
-    fun nativeEnvironment() = Native.environment(environmentBytes())
+    fun nativeEnvironment() {
+        Native.environment(environmentBytes())
+        lastWidgetStateDir?.let { runCatching { Native.setWidgetStateDir(it) } }
+    }
 
     /** Prepare `filesDir/app` for this APK install, clearing stale files from any earlier install without eagerly
      * copying APK assets on the main thread. */
@@ -152,6 +158,7 @@ internal object WidgetStateWatch {
     private var observer: android.os.FileObserver? = null
     private var firstDirtyAt = 0L
     private var lastImmediateAt = 0L
+    private var lastSettledAt = 0L
     private val settledBroadcast = Runnable {
         val ctx = synchronized(lock) {
             firstDirtyAt = 0L
@@ -233,20 +240,26 @@ internal object WidgetStateWatch {
             override fun onEvent(event: Int, path: String?) {
                 val masked = event and android.os.FileObserver.ALL_EVENTS
                 if ((masked and (DELETE_SELF or MOVE_SELF)) != 0 || (event and IN_IGNORED) != 0) {
-                    synchronized(lock) {
-                        observer?.stopWatching()
-                        observer = null
-                        installObserverLocked(app)
+                    val replaced = synchronized(lock) {
+                        if (observer !== this) {
+                            false
+                        } else {
+                            observer?.stopWatching()
+                            observer = null
+                            installObserverLocked(app)
+                            true
+                        }
                     }
-                    dispatchBroadcastNow(app)
+                    if (replaced) dispatchBroadcastNow(app)
                     return
                 }
                 val name = path ?: return
                 val isPending = name == "store-write-pending" || name == "store-drain-pending"
                 val isWrite = (masked and (CREATE or MOVED_TO or CLOSE_WRITE)) != 0
                 val isDelete = (masked and DELETE) != 0
+                val background = !Exact.live || Exact.isHidden()
                 if (isPending && isWrite) {
-                    if (Exact.isHidden()) {
+                    if (background) {
                         val now = android.os.SystemClock.elapsedRealtime()
                         val fireNow = synchronized(lock) {
                             if (now - lastImmediateAt >= IMMEDIATE_THROTTLE_MS) {
@@ -264,7 +277,20 @@ internal object WidgetStateWatch {
                         scheduleSettled(SETTLE_DEBOUNCE_MS)
                     }
                 } else if ((isPending && isDelete) || (name == "app-revision" && isWrite)) {
-                    scheduleSettled(SETTLE_DEBOUNCE_MS)
+                    if (background) {
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        val fireNow = synchronized(lock) {
+                            if (now - lastSettledAt >= IMMEDIATE_THROTTLE_MS) {
+                                lastSettledAt = now
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        if (fireNow) dispatchBroadcastNow(app) else scheduleSettled(IMMEDIATE_THROTTLE_MS)
+                    } else {
+                        scheduleSettled(SETTLE_DEBOUNCE_MS)
+                    }
                 }
             }
         }

@@ -43,8 +43,12 @@ struct Queue {
     storage_ends: usize,
     /// Whether the writer thread is currently finishing queued `storage_ends`.
     busy_storage_ends: bool,
-    /// The apps with a write that failed and waits to be tried again.
-    pending: BTreeSet<String>,
+    /// Monotonic failure generation so `drain_clean` retries fresh failures for
+    /// an app that already retried an earlier failure.
+    next_failure_gen: u64,
+    /// The apps with a write that failed and waits to be tried again, mapped to
+    /// their latest failed non-empty commit generation.
+    pending: BTreeMap<String, u64>,
     /// Each app's warnings not yet logged by one of its commits.
     warnings: BTreeMap<String, Vec<String>>,
     /// Where each app's last commit went: a drain's retry goes there, not
@@ -189,7 +193,11 @@ fn write_all(writer: &'static Writer) {
                 .extend(warnings);
         }
         if pending {
-            queue.pending.insert(commit.app);
+            if !commit.writes.is_empty() || !queue.pending.contains_key(&commit.app) {
+                queue.next_failure_gen = queue.next_failure_gen.wrapping_add(1).max(1);
+                let gen = queue.next_failure_gen;
+                queue.pending.insert(commit.app, gen);
+            }
         } else {
             queue.pending.remove(&commit.app);
         }
@@ -209,7 +217,7 @@ fn queue_commit(
     writes: Vec<exact_runner::StoreWrite>,
 ) -> bool {
     if writes.is_empty() {
-        let owed = queue.pending.contains(app)
+        let owed = queue.pending.contains_key(app)
             || queue.busy.as_deref() == Some(app)
             || queue.commits.iter().any(|c| c.app == app);
         let waiting = queue
@@ -273,29 +281,34 @@ pub fn drain(timeout: Duration) -> bool {
 /// blocking on idle parked retries.
 pub fn drain_clean(timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
-    let mut retried_apps = std::collections::BTreeSet::new();
-    let all_pending_retried = |retried: &std::collections::BTreeSet<String>| -> bool {
+    let mut retried_gens: BTreeMap<String, u64> = BTreeMap::new();
+    let all_pending_retried = |retried: &BTreeMap<String, u64>| -> bool {
         let writer = writer();
         let queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
         queue.idle()
             && !queue.pending.is_empty()
-            && queue.pending.iter().all(|a| retried.contains(a))
+            && queue
+                .pending
+                .iter()
+                .all(|(app, gen)| retried.get(app) == Some(gen))
     };
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
-        if !drain_retrying_apps(left, &mut retried_apps) || all_pending_retried(&retried_apps) {
+        if !drain_retrying_apps(left, &mut retried_gens) || all_pending_retried(&retried_gens) {
             return false;
         }
         if !crate::snapshot::wait_widget_inflight_zero(deadline) {
             return false;
         }
         let left = deadline.saturating_duration_since(Instant::now());
-        if !drain_retrying_apps(left, &mut retried_apps) || all_pending_retried(&retried_apps) {
+        if !drain_retrying_apps(left, &mut retried_gens) || all_pending_retried(&retried_gens) {
             return false;
         }
         match crate::snapshot::finish_widget_store_writes_state() {
             crate::snapshot::WidgetFinish::Clean => {}
-            crate::snapshot::WidgetFinish::Failed => return false,
+            crate::snapshot::WidgetFinish::Failed | crate::snapshot::WidgetFinish::RetryHeld => {
+                return false
+            }
             crate::snapshot::WidgetFinish::InFlight => {
                 if Instant::now() >= deadline {
                     return false;
@@ -310,7 +323,10 @@ pub fn drain_clean(timeout: Duration) -> bool {
         }
         if queue.idle()
             && !queue.pending.is_empty()
-            && queue.pending.iter().all(|a| retried_apps.contains(a))
+            && queue
+                .pending
+                .iter()
+                .all(|(app, gen)| retried_gens.get(app) == Some(gen))
         {
             return false;
         }
@@ -331,7 +347,7 @@ fn drain_retrying(timeout: Duration, retried: &mut bool) -> bool {
                 return true;
             }
             *retried = true;
-            let apps: Vec<String> = queue.pending.iter().cloned().collect();
+            let apps: Vec<String> = queue.pending.keys().cloned().collect();
             for app in apps {
                 if let Some(roots) = queue.roots.get(&app).cloned() {
                     queue_commit(&mut queue, &app, roots, Vec::new());
@@ -351,27 +367,24 @@ fn drain_retrying(timeout: Duration, retried: &mut bool) -> bool {
     }
 }
 
-/// [`drain`], retrying each failed app at most once in `retried_apps`.
-fn drain_retrying_apps(
-    timeout: Duration,
-    retried_apps: &mut std::collections::BTreeSet<String>,
-) -> bool {
+/// [`drain`], retrying each failed app generation at most once in `retried_gens`.
+fn drain_retrying_apps(timeout: Duration, retried_gens: &mut BTreeMap<String, u64>) -> bool {
     let writer = writer();
     let deadline = Instant::now() + timeout;
     let mut queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
     loop {
         if queue.idle() {
-            let apps: Vec<String> = queue
+            let apps: Vec<(String, u64)> = queue
                 .pending
                 .iter()
-                .filter(|app| !retried_apps.contains(*app))
-                .cloned()
+                .filter(|(app, gen)| retried_gens.get(*app) != Some(*gen))
+                .map(|(app, gen)| (app.clone(), *gen))
                 .collect();
             if apps.is_empty() {
                 return true;
             }
-            for app in apps {
-                retried_apps.insert(app.clone());
+            for (app, gen) in apps {
+                retried_gens.insert(app.clone(), gen);
                 if let Some(roots) = queue.roots.get(&app).cloned() {
                     queue_commit(&mut queue, &app, roots, Vec::new());
                 }

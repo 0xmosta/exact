@@ -837,15 +837,24 @@ class InflaterTest {
         assertEquals("overflow-expanded composited link should attach one click overlay", 1, clickable.size)
         assertEquals("link click target width stays on the link's own 30dp box, not expanded 40dp bitmap", 30, clickable[0].layoutParams.width)
 
-        // 2b. aria-hidden rounded root link uses importantForAccessibility=NO on both box and click overlay.
-        val hiddenRootLink = apply(root("""{"x":0,"y":0,"w":80,"h":40,"clip":true,"radius":8,"hidden":true,"href":"/root",
+        // 2b. aria-hidden rounded root link (actual root, not a child) uses importantForAccessibility=NO on both box and click overlay.
+        val hiddenRootNode = Node.parse(JSONObject("""{"x":0,"y":0,"w":80,"h":40,"clip":true,"radius":8,"hidden":true,"href":"/root",
             "background":{"l":-16777216,"d":-16777216}}"""))
-        val rootClicks = all(hiddenRootLink.findViewById(R.id.exact_widget_content)).filter { it.hasOnClickListeners() }
+        val hiddenRootLink = apply(hiddenRootNode)
+        val hiddenRootContent = hiddenRootLink.findViewById<ViewGroup>(R.id.exact_widget_content)
+        val hiddenRootAll = all(hiddenRootContent)
+        val rootClicks = hiddenRootAll.filter { it.hasOnClickListeners() }
         assertEquals(1, rootClicks.size)
         assertEquals(
-            "aria-hidden rounded root link must not be important for accessibility",
+            "aria-hidden rounded root click overlay must not be important for accessibility",
             View.IMPORTANT_FOR_ACCESSIBILITY_NO,
             rootClicks[0].importantForAccessibility,
+        )
+        val rootBox = hiddenRootContent.getChildAt(0)
+        assertEquals(
+            "aria-hidden rounded root box must not be important for accessibility",
+            View.IMPORTANT_FOR_ACCESSIBILITY_NO,
+            rootBox.importantForAccessibility,
         )
 
         // 3. aria-hidden composited link uses importantForAccessibility=NO so TalkBack sees no unlabeled action.

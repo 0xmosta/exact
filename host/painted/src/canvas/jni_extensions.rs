@@ -274,6 +274,19 @@ macro_rules! canvas_jni_extensions {
             }
         }
 
+        /// Configure the widget state directory directly in Rust (safe under ARM
+        /// translation where `Os.setenv` and the native library may have separate
+        /// environments) and ensure the storage write observer is registered.
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_setWidgetStateDir(
+            env: *mut JNIEnv,
+            _class: jclass,
+            dir: jstring,
+        ) {
+            let dir = $crate::canvas::field::text(env, dir);
+            $crate::snapshot::set_widget_state_dir(&dir);
+        }
+
         /// Arm pre-mutation widget invalidation before opening an `app:/` file
         /// descriptor for writing from Kotlin extensions.
         #[no_mangle]
@@ -281,8 +294,7 @@ macro_rules! canvas_jni_extensions {
             _env: *mut JNIEnv,
             _class: jclass,
         ) -> jboolean {
-            $crate::snapshot::ensure_storage_observer();
-            flag($crate::snapshot::begin_widget_store_write())
+            flag($crate::snapshot::widget_storage_write_begin())
         }
 
         /// Release an armed descriptor-write widget guard asynchronously on
@@ -292,7 +304,7 @@ macro_rules! canvas_jni_extensions {
             _env: *mut JNIEnv,
             _class: jclass,
         ) {
-            $crate::host::store_writer::queue_widget_storage_end(true);
+            $crate::snapshot::widget_storage_write_end();
         }
 
         /// Open an `app:/` regular file for writing relative to its app root

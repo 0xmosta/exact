@@ -771,27 +771,14 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
 
     /** The store's writes on disk ([Native.storeDrain]), behind what was sent to the exact thread before it: at most
      * [ms] in all, the main thread waiting (the activity going to the background). Runs an empty barrier on the exact
-     * thread first, then drains on a bounded daemon worker (when called from the main thread) so neither JS storage
-     * completions nor slow filesystem `sync_all()` can deadlock or overrun the UI lifecycle budget. Whether they were. */
+     * thread first, then drains on a single coalesced daemon worker (when called from the main thread) so neither JS
+     * storage completions nor slow filesystem `sync_all()` can deadlock or overrun the UI lifecycle budget. */
     fun drainStore(ms: Long): Boolean {
         val until = System.nanoTime() + ms * 1_000_000
         if (Looper.myLooper() != handler.looper && !tryOwner(ms) { true }) return false
-        val remaining = ((until - System.nanoTime()) / 1_000_000).coerceAtLeast(0)
-        if (Looper.myLooper() != main.looper) return Native.storeDrain(remaining.toInt())
-        val task = storeDrainPool.submit(java.util.concurrent.Callable { Native.storeDrain(remaining.toInt()) })
-        return try {
-            task.get(remaining, java.util.concurrent.TimeUnit.MILLISECONDS)
-        } catch (_: java.util.concurrent.TimeoutException) {
-            false
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private val storeDrainPool by lazy {
-        java.util.concurrent.Executors.newCachedThreadPool { r ->
-            Thread(r, "exact-store-drain").apply { isDaemon = true }
-        }
+        val remaining = ((until - System.nanoTime()) / 1_000_000).coerceAtLeast(0L)
+        if (ms > 0L && remaining == 0L) return false
+        return Exact.drainNativeBounded(remaining)
     }
 
     private fun tryOwner(waitMs: Long, work: () -> Boolean): Boolean = try { waitForOwner(waitMs, work) }
@@ -1298,12 +1285,62 @@ internal object Exact {
         val o = owner
         if (o != null) o.sync { Native.hidden(hidden, eligible) } else { Native.hidden(hidden, eligible); mainThreadTurned() }
     }
+    private val drainLock = Any()
+    private val drainExecutor by lazy {
+        java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "exact-store-drain").apply { isDaemon = true }
+        }
+    }
+    private var queuedDrain: FutureTask<Boolean>? = null
+    private var queuedDrainBudgetMs = 0L
+
+    /** Drain native store writes off the main thread on a single coalesced daemon worker (including `owner=0` mode)
+     * so slow `sync_all()` cannot overrun the UI lifecycle budget or accumulate threads across timed-out calls. */
+    internal fun drainNativeBounded(ms: Long): Boolean {
+        val budget = ms.coerceIn(0L, Int.MAX_VALUE.toLong())
+        if (Looper.myLooper() != Looper.getMainLooper()) return Native.storeDrain(budget.toInt())
+        val task = synchronized(drainLock) {
+            val existing = queuedDrain
+            if (existing != null) {
+                if (budget > queuedDrainBudgetMs) queuedDrainBudgetMs = budget
+                existing
+            } else {
+                queuedDrainBudgetMs = budget
+                lateinit var ft: FutureTask<Boolean>
+                ft = FutureTask {
+                    val runMs = synchronized(drainLock) {
+                        if (queuedDrain === ft) queuedDrain = null
+                        queuedDrainBudgetMs
+                    }
+                    Native.storeDrain(runMs.toInt())
+                }
+                queuedDrain = ft
+                drainExecutor.execute(ft)
+                ft
+            }
+        }
+        return try {
+            task.get(budget, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (_: java.util.concurrent.TimeoutException) {
+            false
+        } catch (e: java.util.concurrent.ExecutionException) {
+            when (val cause = e.cause) {
+                is UnsatisfiedLinkError -> true
+                is Error -> throw cause
+                else -> false
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+    }
+
     /** The store's writes on disk before the activity goes to the background, so a kill after its stop loses none
      * committed before (exact2 writes them on a thread of its own): at most [ms]. Whether every commit was written
      * ([Native.storeDrain]). */
     fun drainStore(ms: Long = 2000): Boolean = try {
         val o = owner
-        if (o != null) o.drainStore(ms) else Native.storeDrain(ms.toInt())
+        if (o != null) o.drainStore(ms) else drainNativeBounded(ms)
     } catch (e: UnsatisfiedLinkError) { true }
     fun orientationApplied(applied: String, conflict: Boolean, line: String?) {
         val o = owner

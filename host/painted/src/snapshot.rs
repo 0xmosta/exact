@@ -450,11 +450,46 @@ static WIDGET_STATE_LOCK: std::sync::Mutex<WidgetMarkerState> =
     });
 static WIDGET_STATE_CV: std::sync::Condvar = std::sync::Condvar::new();
 static WIDGET_REV_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+static WIDGET_STATE_DIR: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
 
 const WIDGET_WRITE_PENDING_FILE: &str = "store-write-pending";
 const WIDGET_REVISION_FILE: &str = "app-revision";
 
+/// Record the process's widget state directory directly in Rust (safe under ARM
+/// translation where `Os.setenv` and the native library may have separate libc
+/// environments) and ensure the `exact_data::storage` write observer is active.
+#[doc(hidden)]
+pub fn set_widget_state_dir(dir: &str) {
+    if !dir.is_empty() {
+        *WIDGET_STATE_DIR.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(std::path::PathBuf::from(dir));
+        ensure_storage_observer();
+    }
+}
+
+/// Public macro support for `canvas_jni_extensions!`: arm pre-mutation widget
+/// invalidation before opening a writable `app:/` descriptor in Kotlin.
+#[doc(hidden)]
+pub fn widget_storage_write_begin() -> bool {
+    ensure_storage_observer();
+    begin_widget_store_write()
+}
+
+/// Public macro support for `canvas_jni_extensions!`: release an armed
+/// descriptor-write widget guard asynchronously via `store_writer`.
+#[doc(hidden)]
+pub fn widget_storage_write_end() {
+    crate::host::store_writer::queue_widget_storage_end();
+}
+
 fn widget_state_dir() -> Option<std::path::PathBuf> {
+    if let Some(dir) = WIDGET_STATE_DIR
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    {
+        return Some(dir);
+    }
     let path = std::env::var_os("EXACT_WIDGET_STATE_DIR")?;
     if path.is_empty() {
         return None;
@@ -804,7 +839,9 @@ pub(crate) enum WidgetFinish {
     Clean,
     /// Another store/secret/`storage.fs` write guard is currently active.
     InFlight,
-    /// Advancing `app-revision` or removing `store-write-pending` failed on disk (or a retry is parked).
+    /// At least one app has a parked failed store write awaiting retry.
+    RetryHeld,
+    /// Advancing `app-revision` or removing `store-write-pending` failed on disk.
     Failed,
 }
 
@@ -820,7 +857,7 @@ pub(crate) fn finish_widget_store_writes_state() -> WidgetFinish {
             return WidgetFinish::InFlight;
         }
         if state.retry_held > 0 {
-            return WidgetFinish::Failed;
+            return WidgetFinish::RetryHeld;
         }
         let Some(dir) = widget_state_dir() else {
             state.dirty = false;
@@ -844,7 +881,7 @@ pub(crate) fn finish_widget_store_writes_state() -> WidgetFinish {
         if let Ok(tmp) = staged {
             let _ = std::fs::remove_file(&tmp);
         }
-        return WidgetFinish::Failed;
+        return WidgetFinish::RetryHeld;
     }
     if commit_widget_staged(&dir, WIDGET_REVISION_FILE, staged) && remove_write_pending(&dir) {
         state.dirty = false;

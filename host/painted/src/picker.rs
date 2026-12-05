@@ -581,7 +581,7 @@ pub fn open_dir(path: &str, create: bool, replace: bool) -> Option<std::fs::File
     };
     let res = unix::open_dir_from(path, create, replace, roots);
     if let Some(g) = guard {
-        g.finish(true);
+        g.finish_async();
     }
     res
 }
@@ -612,7 +612,7 @@ pub fn rename_at(dir_fd: libc::c_int, from: &str, to: &str) -> bool {
         return false;
     };
     let ok = unix::rename_at_fd(dir_fd, from, to);
-    guard.finish(true);
+    guard.finish_async();
     ok
 }
 
@@ -625,7 +625,7 @@ pub fn unlink_at(dir_fd: libc::c_int, name: &str) -> bool {
         return false;
     };
     let ok = unix::unlink_at_fd(dir_fd, name);
-    guard.finish(true);
+    guard.finish_async();
     ok
 }
 
@@ -642,7 +642,7 @@ pub fn remove_tree(path: &str) -> bool {
         return false;
     };
     let ok = unix::remove_tree_from(path, roots);
-    guard.finish(true);
+    guard.finish_async();
     ok
 }
 
