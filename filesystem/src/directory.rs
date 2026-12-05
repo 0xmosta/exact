@@ -85,6 +85,41 @@ impl Directory {
         }
         Ok(dir)
     }
+    /// Opens an existing normalized absolute directory directly without opening
+    /// its ancestors for reading, so a resolved root beneath a search-only
+    /// ancestor (mode 0o711/0o111) keeps owned `openat(..., O_NOFOLLOW)`
+    /// traversal beneath it.
+    pub fn open_direct(path: &str) -> io::Result<Self> {
+        if !Path::new(path).is_absolute()
+            || (path.len() > 1 && path.ends_with('/'))
+            || path.split('/').any(|part| part == "." || part == "..")
+        {
+            return Err(refuse("root must be a normalized absolute path"));
+        }
+        let cpath = name(path)?;
+        // SAFETY: cpath is NUL terminated.
+        let fd = unsafe {
+            libc::open(
+                cpath.as_ptr(),
+                libc::O_RDONLY
+                    | libc::O_DIRECTORY
+                    | libc::O_NOFOLLOW
+                    | libc::O_CLOEXEC
+                    | libc::O_NONBLOCK,
+            )
+        };
+        let fd = checked(fd).map_err(|error| {
+            if matches!(error.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) {
+                refuse(
+                    "static app files cannot be symlinks; path must be a real directory or regular file",
+                )
+            } else {
+                error
+            }
+        })?;
+        // SAFETY: open returned a new owned descriptor.
+        Ok(Self(unsafe { File::from_raw_fd(fd) }))
+    }
     pub fn child(&self, leaf: &str, create: bool) -> io::Result<Self> {
         let result = open(&self.0, leaf, libc::O_RDONLY | libc::O_DIRECTORY);
         if !create || result.as_ref().err().and_then(io::Error::raw_os_error) != Some(libc::ENOENT)

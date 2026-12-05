@@ -361,7 +361,18 @@ fn operate(root: &Directory, input: &Value, locked: Option<&Lock>) -> io::Result
     }
     let (dir, leaf) = root.parent(path, op == "put" || op == "head")?;
     match op {
-        "get" => Ok(Value::String(STANDARD.encode(dir.read(&leaf)?))),
+        "get" => {
+            let data = match input.get("maxBytes") {
+                None | Some(Value::Null) => dir.read(&leaf)?,
+                Some(limit) => dir.read_bounded(
+                    &leaf,
+                    limit
+                        .as_u64()
+                        .ok_or_else(|| refuse("maxBytes must be a nonnegative integer"))?,
+                )?,
+            };
+            Ok(Value::String(STANDARD.encode(data)))
+        }
         "list" => Ok(json!(dir.child(&leaf, false)?.names()?)),
         // Every regular file under the path, with its modification time in milliseconds.
         "files" => {
@@ -528,6 +539,27 @@ fn read_request(input: &Value) -> io::Result<Value> {
     let root = Directory::root(field(input, "root")?, false)?;
     operate(&root, input, None)
 }
+fn open_request_root(first: &Value, session: bool, write: bool) -> io::Result<Directory> {
+    let direct = match first.get("directRoot") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(value)) => *value,
+        Some(_) => return Err(refuse("directRoot must be a boolean")),
+    };
+    if direct {
+        if session
+            || !matches!(
+                first["op"].as_str(),
+                Some("get" | "list" | "put" | "remove")
+            )
+        {
+            return Err(refuse(
+                "directRoot is only supported for get, list, put, and remove",
+            ));
+        }
+        return Directory::open_direct(field(first, "root")?);
+    }
+    Directory::root(field(first, "root")?, write)
+}
 fn main() -> io::Result<()> {
     if std::env::args().nth(1).as_deref() == Some("--serve-reads") {
         for line in io::stdin().lock().lines() {
@@ -541,7 +573,7 @@ fn main() -> io::Result<()> {
         serde_json::from_str(&lines.next().ok_or_else(|| refuse("missing request"))??)?;
     let session = first["op"] == "lock";
     let write = session || first["op"] == "put" || first["op"] == "retain";
-    let root = match Directory::root(field(&first, "root")?, write) {
+    let root = match open_request_root(&first, session, write) {
         Ok(root) => root,
         Err(error) => {
             emit(response(

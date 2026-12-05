@@ -829,3 +829,146 @@ fn an_immutable_write_reports_why_its_link_failed() {
     assert!(!fixture.path("origin/value").exists());
     assert_eq!(error.kind(), io::ErrorKind::NotFound, "{error}");
 }
+
+#[test]
+#[cfg(unix)]
+fn open_direct_traverses_beneath_search_only_ancestor_and_refuses_links() {
+    use std::os::unix::fs::PermissionsExt;
+    struct RestoreMode(PathBuf);
+    impl Drop for RestoreMode {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o700));
+        }
+    }
+    let fixture = Fixture::new();
+    let anc = fixture.path("anc");
+    let keys = anc.join("keys");
+    let outside = fixture.path("outside");
+    fs::create_dir_all(keys.join("floors")).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(keys.join("floors/mark"), b"42\n").unwrap();
+    fs::write(outside.join("secret"), b"nope").unwrap();
+    symlink(&keys, anc.join("keys-link")).unwrap();
+    symlink(&outside, keys.join("floors/linked")).unwrap();
+
+    // SAFETY: geteuid has no preconditions.
+    let non_root = unsafe { libc::geteuid() } != 0;
+    let _restore = if non_root {
+        fs::set_permissions(&anc, fs::Permissions::from_mode(0o111)).unwrap();
+        Some(RestoreMode(anc.clone()))
+    } else {
+        None
+    };
+
+    let keys_str = keys.to_str().unwrap();
+    if non_root {
+        assert_eq!(
+            Directory::root(keys_str, false).err().unwrap().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+    let direct = Directory::open_direct(keys_str).unwrap();
+    assert_eq!(
+        operate(&direct, &json!({"op": "get", "path": "floors/mark"}), None).unwrap(),
+        STANDARD.encode("42\n")
+    );
+    operate(
+        &direct,
+        &json!({"op": "put", "path": "floors/next", "bytes": STANDARD.encode("43\n"), "token": TOKEN}),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        operate(&direct, &json!({"op": "get", "path": "floors/next"}), None).unwrap(),
+        STANDARD.encode("43\n")
+    );
+    operate(
+        &direct,
+        &json!({"op": "remove", "path": "floors/next"}),
+        None,
+    )
+    .unwrap();
+
+    // Symlinked root and symlinked descendants remain refused.
+    assert!(Directory::open_direct(anc.join("keys-link").to_str().unwrap()).is_err());
+    assert!(operate(
+        &direct,
+        &json!({"op": "get", "path": "floors/linked/secret"}),
+        None
+    )
+    .is_err());
+
+    // Non-normalized or unsupported directRoot requests refuse.
+    for bad in [
+        "relative/path".to_owned(),
+        format!("{keys_str}/"),
+        format!("{keys_str}/./floors"),
+        format!("{keys_str}/../keys"),
+    ] {
+        assert!(Directory::open_direct(&bad).is_err(), "{bad}");
+    }
+    for op in ["head", "lock", "retain", "tree"] {
+        assert!(
+            open_request_root(
+                &json!({"op": op, "root": keys_str, "directRoot": true}),
+                op == "lock",
+                op == "retain",
+            )
+            .is_err(),
+            "{op}"
+        );
+    }
+    assert!(open_request_root(
+        &json!({"op": "get", "root": keys_str, "directRoot": "yes"}),
+        false,
+        false,
+    )
+    .is_err());
+}
+
+#[test]
+fn read_bounded_enforces_exact_limit_on_open_file() {
+    let fixture = Fixture::new();
+    let root = fixture.dir("marks");
+    let at_limit = "1".repeat(64);
+    let over_limit = "1".repeat(65);
+    fs::write(fixture.path("marks/at"), &at_limit).unwrap();
+    fs::write(fixture.path("marks/over"), &over_limit).unwrap();
+    let huge = fs::File::create(fixture.path("marks/huge")).unwrap();
+    huge.set_len(1024 * 1024 * 1024).unwrap();
+    drop(huge);
+
+    assert_eq!(root.read_bounded("at", 64).unwrap(), at_limit.as_bytes());
+    assert_eq!(
+        operate(
+            &root,
+            &json!({"op": "get", "path": "at", "maxBytes": 64}),
+            None
+        )
+        .unwrap(),
+        STANDARD.encode(&at_limit)
+    );
+    for name in ["over", "huge"] {
+        let err = operate(
+            &root,
+            &json!({"op": "get", "path": name, "maxBytes": 64}),
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("exceeds 64 bytes"),
+            "{name}: {err}"
+        );
+    }
+    for bad in [json!(-1), json!("64"), json!(true)] {
+        assert!(
+            operate(
+                &root,
+                &json!({"op": "get", "path": "at", "maxBytes": bad}),
+                None
+            )
+            .is_err(),
+            "{bad}"
+        );
+    }
+}

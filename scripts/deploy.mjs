@@ -22,9 +22,9 @@ import { requireReleasePins } from '../game/inputs.mjs';
 // the plan, each asset; a `.wgsl` whose interface digest is the cohort's is
 // an asset), and an independent binary row when compiled inputs change; **print** the table, which is the whole output of a dry run,
 // the default; and with `--yes` **publish** through the origin adapter
-// (`scripts/origin.mjs`): blobs first, each read back and its digest checked,
-// then an immutable release record and the signed head as a conditional put
-// with `seq` read under the stream's lock — never from a local file. The head
+// (`scripts/origin.mjs`): `seq` reserved durably in this machine's local mark
+// above the origin's history and signed before blobs are written and read back,
+// then an immutable release record and the signed head as a conditional put. The head
 // points directly at the blobs, so no live payload path is overwritten; the
 // web root's immutable release comes first and its one pointer last. A failed step
 // leaves the previous head and every URL it names.
@@ -45,7 +45,7 @@ import { spawnSync } from 'node:child_process';
 import { Refusal, refuse, canonicalBytes, canonicalJson, loadSigner, keygen, readAssetIndex, envelopeReport } from './deploy-signing.mjs';
 export { canonicalBytes, portableAssetNames, publicKeyFromRaw, loadSigner, readAssetIndex, sealEnvelope } from './deploy-signing.mjs';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, parse, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkoutOf } from './paths.mjs';
@@ -58,7 +58,8 @@ import { gpuShellsDir, shellsDir } from './cargo-check.mjs';
 import { writeAppleBatchReader } from '../kernel/build/apple-batch.mjs';
 import { streamBundle, unbundledTextures } from './texture-families.mjs';
 import { channelOf, channelOrigin, openOrigin, OriginUnavailable, sha256, streamPath, parseWebRoot, webRootPath, webRootStream, webReleasePath, validateChannel } from './origin.mjs';
-import { admitHead, cohortReceipt, nextSeq, recoverCohort } from './deploy-heads.mjs';
+import { admitHead, cohortReceipt, originFloor, recoverCohort } from './deploy-heads.mjs';
+import { allocateSeq, behindMarkNotice, readMark, resolveKeysDir, verifyMarksWritable } from './deploy-marks.mjs';
 export { admitHead, cohortReceipt, inspectHead } from './deploy-heads.mjs';
 import { filesystemLock, removePrivateTree } from './filesystem.mjs';
 import { listBuildFiles, listPublicFiles, readStaticCandidate } from '../host/web/serve.mjs';
@@ -90,7 +91,6 @@ function parseArgs(argv) {
   // As EXACT_VARIANT, which the flag replaces; resolveApp scopes it to the app (LLP 1030.008 D3).
   if (opts.variant) { process.env.EXACT_VARIANT = opts.variant; delete process.env.EXACT_VARIANT_APP; }
   if (opts.release && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(opts.release)) refuse(`--release ${opts.release}: start with a letter or digit, then use letters, digits, . _ - only (it names a directory and a file)`);
-  opts.keys = resolve(opts.keys ?? process.env.EXACT_SIGNING_KEY_DIR ?? resolve(homedir(), '.config/exact/keys'));
   return opts;
 }
 // -------------------------------------------------------------- the snapshot
@@ -995,9 +995,24 @@ export async function classify({ app, opts, origin, channel, snapshot, release, 
       hasHead: Boolean(head),
       requireCohort: Boolean(installed),
     });
+    const mark = check.bundle ? readMark(resolveKeysDir(opts?.keys), app, stream) : null;
+    const above = opts?.seqAbove ?? 0;
+    if (check.bundle && admission?.usable && !changes.length && ((mark !== null && admission.seq < mark) || (above > 0 && admission.seq <= above))) {
+      const note = mark !== null && admission.seq < mark ? `origin seq ${admission.seq} is below local mark ${mark}` : `origin seq ${admission.seq} is at or below --seq-above ${above}`;
+      changes.push({ name: 'exact.json', change: 'advance', note });
+    }
     let seq=admission?.seq;
     if(changes.length && (check.bundle || item.platform)) {
-      try {seq=await nextSeq(origin,app,stream,admission,`the head at ${origin.describe()}/${streamPath(stream)}/exact.json`);}
+      const at = `the head at ${origin.describe()}/${streamPath(stream)}/exact.json`;
+      try {
+        const originSeq = await originFloor(origin, app, stream, admission, at);
+        if (check.bundle) {
+          seq = allocateSeq(originSeq, above, mark, at);
+          if (!opts?.yes && mark !== null && originSeq < mark) notes.push(behindMarkNotice(stream, originSeq, mark, seq));
+        } else {
+          seq = originSeq + 1;
+        }
+      }
       catch(error) {
         if(!(error instanceof OriginUnavailable))throw error;
         rows.push({kind:'stream',platform,channel,compatibilityId,cohort:null,head:null,action:'unavailable',changes:[],reason:error.message});continue;
@@ -1251,8 +1266,9 @@ async function deployCaptured(opts, capsule) {
   const log = (text) => process.stderr.write(`${text}\n`);
 
   // Refuse before the bake what the bake cannot fix: a read-only origin, a missing or mismatched key.
+  const keysDir = opts.yes && platforms.length ? resolveKeysDir(opts.keys, null, process.env) : null;
   if (opts.yes && !origin.writable) refuse(`${origin.describe()} is an https origin, read-only in v1: point --origin at the directory the host serves (an object-store adapter with a conditional put is owed)`);
-  const signer = opts.yes && platforms.length ? loadSigner(app, opts.keys) : null;
+  const signer = opts.yes && platforms.length ? loadSigner(app, keysDir) : null;
   if (signer) log(`signing as ${signer.keyId} (${signer.path})`);
   if (signer) origin.useSigner?.(signer);
 
@@ -1304,8 +1320,14 @@ async function deployCaptured(opts, capsule) {
   }
   const updates = await streamCandidates(app, origin, knownStreams.filter(s => s.cohort), env, { snapshot: { bundle, compat: builds.web?.compat, graph: builds.web?.graph } });
   const candidates = new Map(updates.map(update => [update.row.compatibilityId, update]));
-  const table = await classify({ app, opts, origin, channel, snapshot, release, web: webRoot, bundle, compat, builds, platforms, wantOrigin, candidates, knownStreams, anchors });
+  const activeKeys = signer ? resolveKeysDir(keysDir, signer, process.env) : keysDir;
+  const table = await classify({ app, opts: activeKeys ? { ...opts, keys: activeKeys } : opts, origin, channel, snapshot, release, web: webRoot, bundle, compat, builds, platforms, wantOrigin, candidates, knownStreams, anchors });
   if (webOnly) table.notes.push('app.json names no native platform under host or deploy, so this publishes the web root alone: no stream, and no envelope for a native client');
+  if (opts.yes) {
+    const markStreams = table.rows.filter((row) => row.kind === 'stream' && (row.action === 'bundle' || row.action === 'current'))
+      .map((row) => ({ ...row, unchanged: row.action === 'current', headSeq: row.head?.seq ?? null, originSeq: row.action === 'bundle' && Number.isSafeInteger(row.seq) && row.seq > 0 ? Math.max(row.head?.seq ?? 0, row.seq - 1) : row.head?.seq ?? 0 }));
+    if (markStreams.length) verifyMarksWritable(activeKeys ?? resolveKeysDir(opts.keys, null, process.env), app, markStreams, { above: opts.seqAbove ?? 0, signer });
+  }
   if (!opts.json) console.log(renderTable(table));
 
   if (!opts.yes) {
@@ -1333,7 +1355,9 @@ async function deployCaptured(opts, capsule) {
       const update = candidates.get(row.compatibilityId);
       const recoveryBuild = knownStreams.find(s => s.stream.compatibilityId === row.compatibilityId)?.build ?? builds[row.platform];
       const result = await publishStream({ origin, row, bundle: update?.bundle ?? streamBundle(bundle, row.platform, (row.receipt?.compat ?? compat[row.platform])?.inputs), compat: row.receipt?.compat ?? compat[row.platform],
-        app, signer, release, snapshot: table.snapshot, opts, log, build: update?.build ?? builds[row.platform], recoveryBuild });
+        app, signer, release, snapshot: table.snapshot, opts: activeKeys ? { ...opts, keys: activeKeys } : opts, log,
+        onNotice: (note) => { log(note); if (!table.notes.includes(note)) table.notes.push(note); },
+        build: update?.build ?? builds[row.platform], recoveryBuild });
       published.push(result);
       log(result.action === 'published' ? `  ${name}: head seq ${result.seq} (${result.head.sha256.slice(0, 12)}), previous ${result.previous ? result.previous.slice(0, 12) : 'none'}` : `  ${name}: ${result.note}`);
     } catch (e) {
@@ -1432,7 +1456,7 @@ function launch(locatedApp, opts, cache = {}) {
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help || !opts._.length) { console.log(USAGE); return opts.help ? 0 : 2; }
-  if (opts._[0] === 'keygen') return keygen(opts, USAGE);
+  if (opts._[0] === 'keygen') { opts.keys = resolveKeysDir(opts.keys); return keygen(opts, USAGE); }
   const capsulePath = process.env.EXACT_DEPLOY_CAPSULE;
   if (capsulePath) {
     delete process.env.EXACT_DEPLOY_CAPSULE;

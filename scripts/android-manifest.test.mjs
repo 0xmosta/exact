@@ -916,8 +916,9 @@ need('fixture', built('contract', 'exact-bake'))('Android publication requires b
       });
       assert.equal(update.reason, undefined, update.reason);
       const check = classifyArtifacts(update.build, cohort, key);
+      const keys = resolve(root, `keys-${publishSeq}`);
       const table = await classify({
-        app, origin, opts: {}, channel: 'prod', snapshot: { dirty: false, changes: [] }, release: `rel-${publishSeq}`,
+        app, origin, opts: { keys }, channel: 'prod', snapshot: { dirty: false, changes: [] }, release: `rel-${publishSeq}`,
         bundle: update.bundle, compat: {}, builds: {}, platforms: ['android'], wantOrigin: false,
         knownStreams: [{ stream, head: null, cohort, platform: 'android', build: { compat: cohort.compat, binary: { sha256: cohort.binary } } }],
         candidates: new Map([[stream.compatibilityId, update]]),
@@ -925,7 +926,7 @@ need('fixture', built('contract', 'exact-bake'))('Android publication requires b
       const streamRow = table.rows.find(r => r.kind === 'stream' && r.platform === 'android');
       const tryPublish = () => publishStream({
         origin, row: { ...update.row, receipt: cohort }, bundle: update.bundle, compat: cohort.compat, app, signer,
-        release: `pub-${publishSeq}`, snapshot: { commit: '0'.repeat(40), dirty: true }, opts: {}, log() {}, build: update.build,
+        release: `pub-${publishSeq}`, snapshot: { commit: '0'.repeat(40), dirty: true }, opts: { keys }, log() {}, build: update.build,
       });
       return { update, check, streamRow, tryPublish };
     };

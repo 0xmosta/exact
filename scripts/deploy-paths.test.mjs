@@ -244,7 +244,7 @@ test('the Swappable executor rename moves the cohort and refuses the old executo
     head.cohort = installed;
     head.signature = { keyId: 'test', ed25519: cryptoSign(null, canonicalBytes(head), privateKey).toString('base64') };
     await origin.putHead(stream, Buffer.from(JSON.stringify(head)), { previousDigest: null });
-    const table = await classify({ app, opts: { platform: ['linux'] }, origin, channel: 'prod',
+    const table = await classify({ app, opts: { platform: ['linux'], keys: join(dir, 'keys') }, origin, channel: 'prod',
       snapshot: { commit: 'executor', dirty: false, changes: [], repo: dir }, release: 'new', bundle,
       compat: { linux: candidate.compat }, builds: { linux: candidate }, platforms: ['linux'], wantOrigin: false });
     const oldRow = table.rows.find(row => row.kind === 'stream' && row.compatibilityId === previous.compat.id);

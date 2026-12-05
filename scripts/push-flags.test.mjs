@@ -5,6 +5,7 @@ import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bakedEntryAssets, nativeManifestMetadata } from './app.mjs';
 import { admitHead, binaryInputFile, authenticatedReleaseFloor, recoverCohort } from './deploy-heads.mjs';
+import { needsMarkAdvance, readMark, resolveKeysDir, verifyMarksWritable } from './deploy-marks.mjs';
 import { canonicalJson } from './deploy-signing.mjs';
 import { directoryInputNames, watchOutput } from './cargo-dep-info.mjs';
 import { filesystem, filesystemRead, filesystemTree } from './filesystem.mjs';
@@ -79,10 +80,14 @@ function harness({
     relative,
     homedir,
     ROOT: fileURLToPath(new URL('..', import.meta.url)),
-    process: { env: { ...env } },
+    process: { env: { EXACT_SIGNING_KEY_DIR: resolve(root, 'keys'), ...env } },
     console: { log: (...args) => logs.push(args.join(' ')) },
     Refusal: Error,
     refuse(message) { throw new Error(message); },
+    needsMarkAdvance,
+    readMark,
+    resolveKeysDir,
+    verifyMarksWritable,
     loadSigner: () => ({ keyId: 'test' }),
     resolveApp: () => app,
     readBuilds: () => builds,

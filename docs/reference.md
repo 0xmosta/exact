@@ -2832,6 +2832,23 @@ binary takes only updates signed by a key its `app.json` named when it was
 built. The web has no update store: there `exactDelivery().staged` stays
 false.
 
+Beside those keys, `deploy` and `push` keep a per-stream sequence mark at
+`<keys dir>/floors/<app id>/<channel>/<compatibility id>` (LLP 1030.000 D3
+item 5), with uppercase or non-portable segment characters percent-encoded so
+case-distinct channels stay separate on case-insensitive volumes. Before signing
+a head or writing blobs, the publisher raises that mark durably above the
+origin's authenticated history, `--seq-above` and the prior mark through the
+owned-handle filesystem helper (flushing the temp file and replacing the mark
+atomically, plus syncing the mark's directories under `<keys dir>` on Unix),
+refusing when durable replacement fails, so an origin serving an old head
+cannot make this machine reuse a sequence. Keep `floors/` with the keys
+directory when moving a publisher; when the origin shows a lower sequence than
+the mark, the publisher signs above the mark and prints both numbers, and when
+a machine has the key with no mark for a stream already on the origin, it
+publishes or confirms current as before, records the mark and says so once. Two
+machines signing the same stream each keep their own mark and are not
+coordinated here.
+
 ### The origin a binary checks
 
 A build's channel is `deploy.channel`, else the only key of

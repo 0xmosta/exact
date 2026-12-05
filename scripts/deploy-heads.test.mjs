@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { admitHead, authenticatedReleaseFloor, binaryInputFile, cohortFiles, cohortReceipt, keepRecord, latestRecord, nextSeq, sameCohortPayload } from './deploy-heads.mjs';
+import { resolveKeysDir, verifyMarksWritable } from './deploy-marks.mjs';
 import { binarySourceInputs } from './cargo-dep-info.mjs';
 import { canonicalBytes, classify } from './deploy.mjs';
 import { envelopeBytes } from './deploy-signing.mjs';
@@ -16,9 +17,12 @@ import { blobPath, DirectoryOrigin, HttpsOrigin, sha256, streamPath } from './or
 
 const cache = mkdtempSync(join(tmpdir(), 'exact-release-seqs-'));
 const xdg = process.env.XDG_CACHE_HOME;
+const signingKeys = process.env.EXACT_SIGNING_KEY_DIR;
 process.env.XDG_CACHE_HOME = cache;
+process.env.EXACT_SIGNING_KEY_DIR = join(cache, 'keys');
 afterAll(() => {
   if (xdg === undefined) delete process.env.XDG_CACHE_HOME; else process.env.XDG_CACHE_HOME = xdg;
+  if (signingKeys === undefined) delete process.env.EXACT_SIGNING_KEY_DIR; else process.env.EXACT_SIGNING_KEY_DIR = signingKeys;
   rmSync(cache, { recursive: true, force: true });
 });
 
@@ -129,11 +133,11 @@ test('deploy repairs a missing asset index with the signed cohort receipt bytes'
     const admission = await admitHead(origin, await origin.head(stream), app, stream);
     expect(admission).toMatchObject({ usable: false, authenticated: true });
     expect(await latestRecord(origin, app, stream, admission)).toMatchObject({ cohort });
-    const table = await classify({ app, origin, opts: {}, channel: stream.channel, snapshot: {}, release: 'repair',
+    const table = await classify({ app, origin, opts: { keys: join(dir, 'keys') }, channel: stream.channel, snapshot: {}, release: 'repair',
       bundle: update, compat: { ios: build.compat }, builds: { ios: build }, platforms: ['ios'], wantOrigin: false });
     expect(table.rows[0]).toMatchObject({ action: 'bundle', seq: 8 });
     expect(await publishStream({ origin, app, signer, row: table.rows[0], release: 'repair',
-      bundle: update, build, compat: build.compat, snapshot: {}, opts: {}, log() {} })).toMatchObject({ action: 'published', seq: 8 });
+      bundle: update, build, compat: build.compat, snapshot: {}, opts: { keys: join(dir, 'keys') }, log() {} })).toMatchObject({ action: 'published', seq: 8 });
     const repaired = await origin.head(stream);
     expect(repaired.json.cohortReceipt).toEqual(card);
     expect(await origin.get(blobPath(digest))).toEqual(receiptBytes);
@@ -325,7 +329,7 @@ test.each(['without release record', 'with release record'])('a healthy older iO
         build: entry.stream.compatibilityId === olderBuild.compat.id ? olderBuild : currentBuild,
         bundle,
       })),
-      classify, streamBundle, publishStream,
+      classify, streamBundle, publishStream, resolveKeysDir, verifyMarksWritable,
       refuse: message => { throw Error(message); },
     };
     const deploySource = readFileSync(fileURLToPath(new URL('./deploy.mjs', import.meta.url)), 'utf8');
@@ -408,8 +412,9 @@ test.each(['blob card', 'inline cohort'])('a cohort receipt surviving only in a 
     expect(discovered[0]).toMatchObject({ platform: 'ios', cohort, recovered: true });
 
     // Classify must request a head repair at seq 9 (above r8), not class it current.
+    const keys = join(dir, 'keys');
     const table = await classify({
-      app, origin: originDir, opts: {}, channel: targetStream.channel, snapshot: {}, release: 'repair',
+      app, origin: originDir, opts: { keys }, channel: targetStream.channel, snapshot: {}, release: 'repair',
       bundle, compat: { ios: build.compat }, builds: { ios: build }, platforms: ['ios'], wantOrigin: false,
       knownStreams: discovered,
     });
@@ -421,7 +426,7 @@ test.each(['blob card', 'inline cohort'])('a cohort receipt surviving only in a 
     // Locked publish must also repair the head instead of returning current.
     const published = await publishStream({
       origin: originDir, app, signer, row: table.rows[0], release: 'repair',
-      bundle, build, compat: build.compat, snapshot: {}, opts: {}, log() {},
+      bundle, build, compat: build.compat, snapshot: {}, opts: { keys }, log() {},
     });
     expect(published).toMatchObject({
       action: 'published', seq: 9,
@@ -435,13 +440,13 @@ test.each(['blob card', 'inline cohort'])('a cohort receipt surviving only in a 
     // Once repaired, push accepts the stream and both classify and publish report current.
     expect(await streams(originDir, app, targetStream.channel, { deploying: false })).toHaveLength(1);
     const afterTable = await classify({
-      app, origin: originDir, opts: {}, channel: targetStream.channel, snapshot: {}, release: 'again',
+      app, origin: originDir, opts: { keys }, channel: targetStream.channel, snapshot: {}, release: 'again',
       bundle, compat: { ios: build.compat }, builds: { ios: build }, platforms: ['ios'], wantOrigin: false,
     });
     expect(afterTable.rows[0]).toMatchObject({ action: 'current', seq: 9 });
     const again = await publishStream({
       origin: originDir, app, signer, row: afterTable.rows[0], release: 'again',
-      bundle, build, compat: build.compat, snapshot: {}, opts: {}, log() {},
+      bundle, build, compat: build.compat, snapshot: {}, opts: { keys }, log() {},
     });
     expect(again).toMatchObject({ action: 'current', seq: 9 });
   } finally { rmSync(dir, { recursive: true, force: true }); }

@@ -22,6 +22,7 @@ import { streamBundle } from './texture-families.mjs';
 import { bake, sealEnvelope, canonicalBytes, classify, classifyArtifacts, cohortReceipt, deployRun, holdBundles, inspectHead, disposeSnapshot, materializeSnapshot, readAssetIndex, portableAssetNames, publishRoot, renderTable, snapshotOf as capturedSnapshotOf } from './deploy.mjs';
 import { defaultRelease, publishStream, streamHead, streamIndex, streams } from './publisher.mjs';
 import { admitHead, binaryInputFile, cohortFiles, latestRecord } from './deploy-heads.mjs';
+import { resolveKeysDir, verifyMarksWritable } from './deploy-marks.mjs';
 import { envelopeBytes } from './deploy-signing.mjs';
 import { blobPath, DirectoryOrigin, HttpsOrigin, OriginUnavailable, sha256, streamPath, webReleasePath, webRootPath } from './origin.mjs';
 // Minimal compiler receipts for origin protocol fixtures below; capability
@@ -65,7 +66,7 @@ test.each([false, true])('a first push publishes a small head for 137 native sou
       },
     } : new DirectoryOrigin(dir);
     const published = await publishStream({ origin, row: { ...stream, platform: 'ios', action: 'bundle' },
-      bundle, compat: build.compat, app, signer, release: 'first', snapshot: {}, opts: {}, log() {}, build });
+      bundle, compat: build.compat, app, signer, release: 'first', snapshot: {}, opts: { keys: join(dir, 'keys') }, log() {}, build });
     expect(published.action).toBe('published');
     const bytes = objects.get('head');
     const found = large ? { bytes, json: JSON.parse(bytes) } : await origin.head(stream);
@@ -208,7 +209,7 @@ async function rejects(action, matches) {
     const candidate = fixtureBuild(compatibilityId, bundle);
     candidate.compat.inputs.watchSync = after;
     candidate.graph.artifacts[0].requires.watchSync = after;
-    const table = await classify({app, opts:{platform:['linux']}, origin:{kind:'directory',describe:()=>dir,
+    const table = await classify({app, opts:{platform:['linux'],keys:join(dir,'keys-watch')}, origin:{kind:'directory',describe:()=>dir,
       get:async name => name===blobPath(streamIndex(bundle).card.sha256)?streamIndex(bundle).bytes:null,
       head:async()=>found(installed), list:async()=>[]}, channel:stream.channel,
       snapshot:{commit:'watch-policy',dirty:false,changes:[],repo:dir}, release:'policy', bundle,
@@ -226,9 +227,9 @@ async function rejects(action, matches) {
   await renameOrigin.putHead(stream,found(valid).bytes,{previousDigest:null});
   await renameOrigin.put(`.exact/${stream.channel}/${compatibilityId}/releases/old.json`,Buffer.from(JSON.stringify({platform:'linux',envelope:valid})),{immutable:true});
   const renamed={...app,displayName:'Renamed'}, build=fixtureBuild(compatibilityId,bundle);
-  const renameArgs={app:renamed,opts:{platform:['linux']},origin:renameOrigin,channel:stream.channel,snapshot:{commit:'rename',dirty:false,changes:[],repo:dir},release:'rename',bundle,compat:{linux:build.compat},builds:{linux:build},platforms:['linux'],wantOrigin:false};
+  const renameArgs={app:renamed,opts:{platform:['linux'],keys:join(renameDir,'keys')},origin:renameOrigin,channel:stream.channel,snapshot:{commit:'rename',dirty:false,changes:[],repo:dir},release:'rename',bundle,compat:{linux:build.compat},builds:{linux:build},platforms:['linux'],wantOrigin:false};
   const renameTable=await classify(renameArgs), renameRow=renameTable.rows.find(r=>r.kind==='stream');
-  const renamePublished=await publishStream({origin:renameOrigin,row:renameRow,bundle,compat:build.compat,app:renamed,signer,release:'rename',snapshot:renameArgs.snapshot,opts:{},log:()=>{},build});
+  const renamePublished=await publishStream({origin:renameOrigin,row:renameRow,bundle,compat:build.compat,app:renamed,signer,release:'rename',snapshot:renameArgs.snapshot,opts:{keys:join(renameDir,'keys')},log:()=>{},build});
   const changed=structuredClone(build);changed.graph.artifacts[0].requires.sources={camera:{params:[],result:'String'}};
   const afterRename=await classify({...renameArgs,release:'unsupported',builds:{linux:changed}});
   const renamedHead=await renameOrigin.head(stream);
@@ -242,7 +243,7 @@ async function rejects(action, matches) {
     &&independent.rows.some(r=>r.compatibilityId===foreign&&r.action==='binary')&&independent.notes.some(n=>n.includes(foreign)&&n.includes('does not verify')));
   rmSync(renameDir,{recursive:true,force:true});
   const history = Buffer.from(JSON.stringify({ envelope: valid }) + '\n');
-  const tableFor = (candidate, withHistory = true, withIndex = true) => classify({ app, opts: { platform: [] },
+  const tableFor = (candidate, withHistory = true, withIndex = true) => classify({ app, opts: { platform: [], keys: join(dir, 'keys-mock') },
     origin: {
       kind: 'directory', describe: () => dir,
       get: async (name) => withHistory && name.endsWith('/releases/old.json') ? history : withIndex && name === indexPath ? index.bytes : null,
@@ -291,7 +292,7 @@ async function rejects(action, matches) {
   const repaired = await Promise.all(variants.map((candidate) => tableFor(candidate)));
   const missingHeadTable = await tableFor(null);
   const emptyHeadTable = await tableFor(null, false);
-  const unlistableTable = await classify({ app, opts: { platform: [] },
+  const unlistableTable = await classify({ app, opts: { platform: [], keys: join(dir, 'keys-mock') },
     origin: {
       kind: 'https', describe: () => 'https://origin.example', get: async () => null,
       head: async () => null, list: async () => null,
@@ -313,7 +314,7 @@ async function rejects(action, matches) {
     await publishStream({ origin: unknownOrigin,
       row: { kind: 'stream', platform: 'linux', channel: stream.channel, compatibilityId, action: 'bundle', changes: [] },
       bundle, compat: { id: compatibilityId, inputs: {} }, app, signer, release: 'unknown-history',
-      snapshot: { commit: '0'.repeat(40), dirty: false, changes: [] }, opts: {}, log: () => {} });
+      snapshot: { commit: '0'.repeat(40), dirty: false, changes: [] }, opts: { keys: join(dir, 'keys-mock') }, log: () => {} });
   } catch (error) { unknownHistoryRefused = error.message.includes('cannot enumerate its authenticated release history'); }
   const badHistoryOrigin = (bytes) => ({
     kind: 'directory', describe: () => 'bad-history-origin',
@@ -325,7 +326,7 @@ async function rejects(action, matches) {
   const badHistoryClassifyRefused = [];
   for (const bytes of badHistories) {
     try {
-      await classify({ app, opts: { platform: [] }, origin: badHistoryOrigin(bytes),
+      await classify({ app, opts: { platform: [], keys: join(dir, 'keys-mock') }, origin: badHistoryOrigin(bytes),
         channel: stream.channel, snapshot: { commit: '0'.repeat(40), dirty: false, changes: [], repo: dir },
         release: 'next', web: dir, bundle, builds:{linux:fixtureBuild(compatibilityId,bundle)}, compat: { linux: { id: compatibilityId, inputs: { store: { L: 'A' }, executors: [] } } },
         platforms: ['linux'], wantOrigin: false });
@@ -340,9 +341,9 @@ async function rejects(action, matches) {
       put: async () => { corruptHistoryWrote = true; }, putHead: async () => { corruptHistoryWrote = true; },
     }, row: { kind: 'stream', platform: 'linux', channel: stream.channel, compatibilityId, action: 'bundle', changes: [] },
     bundle, compat: { id: compatibilityId, inputs: {} }, app, signer, release: 'corrupt-history',
-    snapshot: { commit: '0'.repeat(40), dirty: false, changes: [] }, opts: {}, log: () => {} });
+    snapshot: { commit: '0'.repeat(40), dirty: false, changes: [] }, opts: { keys: join(dir, 'keys-mock') }, log: () => {} });
   } catch (error) { corruptHistoryPublishRefused = error.message.includes('nonempty release history has no authenticated sequence floor'); }
-  const vanishedTable = await classify({ app, opts: { platform: [] }, origin: badHistoryOrigin(null),
+  const vanishedTable = await classify({ app, opts: { platform: [], keys: join(dir, 'keys-mock') }, origin: badHistoryOrigin(null),
     channel: stream.channel, snapshot: { commit: '0'.repeat(40), dirty: false, changes: [], repo: dir },
     release: 'next', web: dir, bundle, builds:{linux:fixtureBuild(compatibilityId,bundle)}, compat: { linux: { id: compatibilityId, inputs: { store: { L: 'A' }, executors: [] } } },
     platforms: ['linux'], wantOrigin: false });
@@ -355,7 +356,7 @@ async function rejects(action, matches) {
   const locked = await publishStream({ origin,
     row: { kind: 'stream', platform: 'linux', channel: stream.channel, compatibilityId, action: 'current', changes: [] },
     bundle, compat: { id: compatibilityId, inputs: {} }, app, signer, release: 'locked-repair',
-    snapshot: { commit: '0'.repeat(40), dirty: false, changes: [] }, opts: {}, log: () => {} });
+    snapshot: { commit: '0'.repeat(40), dirty: false, changes: [] }, opts: { keys: join(dir, 'keys-origin') }, log: () => {} });
   const repairedHead = await origin.head(stream);
   const missingReceipt = signed((head) => {
     head.stream.seq = 10;
@@ -367,7 +368,7 @@ async function rejects(action, matches) {
   const receiptRepair = await publishStream({ origin,
     row: repairRow,
     bundle, compat: build.compat, app, signer, release: 'repair-receipt',
-    snapshot: {}, opts: {}, log() {}, build });
+    snapshot: {}, opts: { keys: join(dir, 'keys-origin') }, log() {}, build });
   result('deploy repairs a missing receipt above the verified head', repairRow.seq === 11 && receiptRepair.seq === 11);
   const missingDir = mkdtempSync(join(tmpdir(), 'exact-missing-head-'));
   const missingOrigin = new DirectoryOrigin(missingDir);
@@ -375,18 +376,18 @@ async function rejects(action, matches) {
   const missingPublished = await publishStream({ origin: missingOrigin,
     row: { kind: 'stream', platform: 'linux', channel: stream.channel, compatibilityId, action: 'bundle', changes: [] },
     bundle, compat: { id: compatibilityId, inputs: {} }, app, signer, release: 'after-missing',
-    snapshot: { commit: '0'.repeat(40), dirty: false, changes: [] }, opts: {}, log: () => {} });
+    snapshot: { commit: '0'.repeat(40), dirty: false, changes: [] }, opts: { keys: join(missingDir, 'keys') }, log: () => {} });
   const hiddenDir = mkdtempSync(join(tmpdir(), 'exact-hidden-history-'));
   const hiddenOrigin = new DirectoryOrigin(hiddenDir);
   await hiddenOrigin.put(`.exact/${stream.channel}/${compatibilityId}/releases/.old.json`, history, { immutable: true });
-  const hiddenTable = await classify({ app, opts: { platform: [] }, origin: hiddenOrigin,
+  const hiddenTable = await classify({ app, opts: { platform: [], keys: join(hiddenDir, 'keys') }, origin: hiddenOrigin,
     channel: stream.channel, snapshot: { commit: '0'.repeat(40), dirty: false, changes: [], repo: dir },
     release: 'after-hidden', web: dir, bundle, builds:{linux:fixtureBuild(compatibilityId,bundle)}, compat: { linux: { id: compatibilityId, inputs: { store: { L: 'A' }, executors: [] } } },
     platforms: ['linux'], wantOrigin: false });
   const hiddenPublished = await publishStream({ origin: hiddenOrigin,
     row: { kind: 'stream', platform: 'linux', channel: stream.channel, compatibilityId, action: 'bundle', changes: [] },
     bundle, compat: { id: compatibilityId, inputs: {} }, app, signer, release: 'after-hidden',
-    snapshot: { commit: '0'.repeat(40), dirty: false, changes: [] }, opts: {}, log: () => {} });
+    snapshot: { commit: '0'.repeat(40), dirty: false, changes: [] }, opts: { keys: join(hiddenDir, 'keys') }, log: () => {} });
   const hiddenReleaseCli = spawnSync(process.execPath,
     [DEPLOY, 'caltrain', '--release', '.hidden', '--json'],
     { cwd: join(dirname(DEPLOY), '..'), encoding: 'utf8' });
@@ -425,7 +426,7 @@ async function rejects(action, matches) {
     kind: 'directory', describe: () => dir, get: async () => null, head: async () => null,
     list: async (name) => { if (name.endsWith('/releases')) return null; throw new OriginUnavailable('EACCES'); },
   };
-  const table = await classify({ app: { id: 'com.exact.test', displayName: 'Test', dir, manifest: {} }, opts: { platform: [] },
+  const table = await classify({ app: { id: 'com.exact.test', displayName: 'Test', dir, manifest: {} }, opts: { platform: [], keys: join(dir, 'keys') },
     origin, channel: 'prod', snapshot: { commit: '0'.repeat(40), dirty: false, changes: [], repo: dir },
     release: 'test', web: dir, bundle: { plan: { sha256: '0'.repeat(64) }, assets: [] },
     builds:{linux:fixtureBuild(cohort,{plan:{sha256:'0'.repeat(64)}})}, compat: { linux: { id: cohort, inputs: { store: { L: 'A' }, executors: [] } } }, platforms: ['linux'], wantOrigin: false });
@@ -440,7 +441,7 @@ async function rejects(action, matches) {
   const dir = mkdtempSync(join(tmpdir(), 'exact-android-binary-'));
   const origin = { kind: 'directory', describe: () => dir, get: async () => null, head: async () => null, list: async () => [] };
   const table = async (store) => classify({ app: { id: 'com.exact.test', displayName: 'Test', dir, manifest: { deploy: { store: { android: store } } } },
-    opts: { platform: [] }, origin, channel: 'prod', snapshot: { commit: '0'.repeat(40), dirty: false, changes: [], repo: dir },
+    opts: { platform: [], keys: join(dir, 'keys') }, origin, channel: 'prod', snapshot: { commit: '0'.repeat(40), dirty: false, changes: [], repo: dir },
     release: 'test', web: dir, bundle: { plan: { sha256: '0'.repeat(64) }, assets: [] }, builds: {}, compat: {}, platforms: ['android'], wantOrigin: false });
   const updating = await table('A'), fixed = await table('0');
   const rendered = renderTable(updating);
@@ -460,7 +461,7 @@ async function rejects(action, matches) {
   apk.compat.inputs.platform = 'android';
   const cohort = cohortReceipt(apk), stream = { channel: 'prod', compatibilityId: id };
   const table = await classify({ app: { id: 'com.exact.test', displayName: 'Test', dir, manifest: { deploy: { store: { android: 'A' } } } },
-    opts: { platform: [] }, origin, channel: 'prod', snapshot: { commit: '0'.repeat(40), dirty: false, changes: [], repo: dir },
+    opts: { platform: [], keys: join(dir, 'keys') }, origin, channel: 'prod', snapshot: { commit: '0'.repeat(40), dirty: false, changes: [], repo: dir },
     release: 'test', web: dir, bundle, builds: {}, compat: {}, platforms: ['android'], wantOrigin: false,
     knownStreams: [{ stream, head: null, cohort, platform: 'android', build: apk }],
     candidates: new Map([[id, { build: apk, bundle }]]), anchors: new Map([[id, '/receipts/android-aarch64-linux-android.build.json']]) });
@@ -483,7 +484,7 @@ async function rejects(action, matches) {
     web: { id: 'wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww', inputs: {} },
     linux: { id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', inputs: { store: { L: 'A' }, executors: [] } },
   };
-  const table = await classify({ app, opts: { platform: [] },
+  const table = await classify({ app, opts: { platform: [], keys: join(dir, 'keys') },
     origin: new HttpsOrigin('https://127.0.0.1:1'), channel: 'prod',
     snapshot: { commit: '0'.repeat(40), dirty: false, changes: [], repo: dir }, release: 'test', web: dir,
     bundle: { plan: { sha256: '0'.repeat(64) }, assets: [] }, compat, platforms: ['linux'], wantOrigin: true });
@@ -502,7 +503,7 @@ async function rejects(action, matches) {
   writeFileSync(join(dir, '.exact', 'prod', cohort, 'exact.json'), '{not json');
   let message = '';
   try {
-    await classify({ app: { id: 'com.exact.test', displayName: 'Test', dir, manifest: {} }, opts: { platform: [] },
+    await classify({ app: { id: 'com.exact.test', displayName: 'Test', dir, manifest: {} }, opts: { platform: [], keys: join(dir, 'keys') },
       origin: new DirectoryOrigin(dir), channel: 'prod', snapshot: { commit: '0'.repeat(40), dirty: false, changes: [], repo: dir },
       release: 'test', web: dir, bundle: { plan: { sha256: '0'.repeat(64) }, assets: [] },
       compat: { linux: { id: cohort, inputs: { store: { L: 'A' }, executors: [] } } }, platforms: ['linux'], wantOrigin: false });
@@ -971,7 +972,7 @@ async function rejects(action, matches) {
   const putHead = origin.putHead.bind(origin);
   origin.putHead = async (...args) => { order.push('put head'); return putHead(...args); };
   const args = { origin, row, bundle, compat: { id: compatibilityId, inputs: {} }, app, signer,
-    release: 'one', snapshot: { commit: '0'.repeat(40), dirty: false, changes: [] }, opts: {}, log: () => {} };
+    release: 'one', snapshot: { commit: '0'.repeat(40), dirty: false, changes: [] }, opts: { keys: join(dir, 'keys') }, log: () => {} };
   await publishStream(args);
   const stream = { channel: 'prod', compatibilityId };
   const head = await origin.head(stream);
@@ -989,7 +990,7 @@ async function rejects(action, matches) {
   // An index the origin cannot serve now is an unavailable row, not a classification that throws.
   const outage = Object.create(origin);
   outage.get = async (rel) => { if (rel === blobPath(head.json.assets.sha256)) throw new OriginUnavailable('index: HTTP 503'); return origin.get(rel); };
-  const outageTable = await classify({ app, opts: { platform: [] }, origin: outage, channel: 'prod',
+  const outageTable = await classify({ app, opts: { platform: [], keys: join(dir, 'keys') }, origin: outage, channel: 'prod',
     snapshot: { commit: '0'.repeat(40), dirty: false, changes: [], repo: dir }, release: 'next', web: dir, bundle,
     builds: { linux: fixtureBuild(compatibilityId, bundle) }, compat: { linux: { id: compatibilityId, inputs: { store: { L: 'A' }, executors: [] } } },
     platforms: ['linux'], wantOrigin: false });
@@ -1026,7 +1027,7 @@ async function rejects(action, matches) {
     };
     let stopped = false;
     let result = null;
-    try { result = await publishStream({ ...args, origin: failed, release: `failed-${moment}-${stop}` }); }
+    try { result = await publishStream({ ...args, origin: failed, release: `failed-${moment}-${stop}`, opts: { keys: join(failedDir, 'keys') } }); }
     catch (error) { stopped = error.message.includes('injected'); }
     const after = await failed.head(stream);
     interrupted.push((stop < 5
@@ -1193,7 +1194,7 @@ async function rejects(action, matches) {
   const head = signedAt(7);
   const headBytes = Buffer.from(JSON.stringify(head) + '\n');
   const records = { 'r7.json': signedAt(7), 'r9.json': signedAt(9) };
-  const tableWith = (names) => classify({ app, opts: { platform: [] },
+  const tableWith = (names) => classify({ app, opts: { platform: [], keys: join(dir, 'keys') },
     origin: {
       kind: 'directory', describe: () => dir,
       get: async (name) => {
@@ -1391,19 +1392,22 @@ test('adding editing and removing only a sunset publishes a new signed sequence'
   };
   const row = { kind: 'stream', platform: 'linux', ...stream, action: 'bundle', changes: [] };
   const compat = { id: stream.compatibilityId, inputs: {} };
-  let seq = 7;
-  for (const sunset of [{ message: 'Retiring' }, { message: 'Install the next binary', store: 'https://example.test' }, null]) {
-    app.manifest.deploy.sunset = { [`prod/${stream.compatibilityId}`]: sunset };
-    const published = await publishStream({ origin, row, bundle, compat, app, signer, release: `change-${seq}`, snapshot: { commit: '0'.repeat(40), dirty: false }, opts: {}, log() {} });
-    expect(published.seq).toBe(++seq);
-    const head = await origin.head();
-    expect(head.json.sunset ?? null).toEqual(sunset);
-    expect(inspectHead(head, app, stream).authenticated).toBe(true);
-    const before = writes;
-    const again = await publishStream({ origin, row, bundle, compat, app, signer, release: `same-${seq}`, snapshot: { commit: '0'.repeat(40), dirty: false }, opts: {}, log() {} });
-    expect(again.action).toBe('current');
-    expect(writes).toBe(before);
-  }
+  const keys = mkdtempSync(join(tmpdir(), 'exact-sunset-keys-'));
+  try {
+    let seq = 7;
+    for (const sunset of [{ message: 'Retiring' }, { message: 'Install the next binary', store: 'https://example.test' }, null]) {
+      app.manifest.deploy.sunset = { [`prod/${stream.compatibilityId}`]: sunset };
+      const published = await publishStream({ origin, row, bundle, compat, app, signer, release: `change-${seq}`, snapshot: { commit: '0'.repeat(40), dirty: false }, opts: { keys }, log() {} });
+      expect(published.seq).toBe(++seq);
+      const head = await origin.head();
+      expect(head.json.sunset ?? null).toEqual(sunset);
+      expect(inspectHead(head, app, stream).authenticated).toBe(true);
+      const before = writes;
+      const again = await publishStream({ origin, row, bundle, compat, app, signer, release: `same-${seq}`, snapshot: { commit: '0'.repeat(40), dirty: false }, opts: { keys }, log() {} });
+      expect(again.action).toBe('current');
+      expect(writes).toBe(before);
+    }
+  } finally { rmSync(keys, { recursive: true, force: true }); }
 });
 
 // Double the producers so that only a deploy with a verified cohort can skip the iOS bake.
@@ -1435,7 +1439,7 @@ test.each(['new', 'missing receipt', 'authenticated', 'interrupted repair'])('de
     buildFor: () => { calls.push('native bake'); return build; },
     holdBundles() {}, rustPackage: () => false, resolve, sealedSourceEnv: (_, env) => env, writeAppleBatchReader() {},
     streams, streamCandidates: async (_, __, found) => found.map(() => ({ row: stream, build, bundle })),
-    classify, streamBundle, publishStream,
+    classify, streamBundle, publishStream, resolveKeysDir, verifyMarksWritable,
     refuse: message => { throw Error(message); },
   };
   const source = readFileSync(DEPLOY, 'utf8');
@@ -1465,7 +1469,6 @@ test.each(['new', 'missing receipt', 'authenticated', 'interrupted repair'])('de
       calls.length = 0;
     }
     const interrupted = state === 'interrupted repair';
-    const oldHead = interrupted ? (await origin.head(stream)).bytes : null;
     if (interrupted) {
       const put = origin.put.bind(origin);
       origin.put = (...args) => {
@@ -1482,13 +1485,13 @@ test.each(['new', 'missing receipt', 'authenticated', 'interrupted repair'])('de
       calls.length = 0;
     }
     const status = await deploy({ ...opts, yes: true }, capsule);
-    const outcome = JSON.parse(output.at(-1)), seq = state === 'new' ? 1 : interrupted ? 7 : 8;
-    expect(outcome.rows[0]).toMatchObject({ action: interrupted ? 'current' : 'bundle', seq });
+    const outcome = JSON.parse(output.at(-1)), seq = state === 'new' ? 1 : interrupted ? 9 : 8;
+    expect(outcome.rows[0]).toMatchObject({ action: 'bundle', seq });
     expect(outcome.failed).toEqual([]);
     expect(status).toBe(0);
     expect(calls).toEqual(state === 'authenticated' ? [] : ['native bake']);
-    expect(outcome.published[0]).toMatchObject({ action: interrupted ? 'current' : 'published', seq });
-    if (oldHead) expect((await origin.head(stream)).bytes).toEqual(oldHead);
+    expect(outcome.published[0]).toMatchObject({ action: 'published', seq });
+    if (interrupted) expect((await origin.head(stream)).json.stream.seq).toBe(9);
     expect(await origin.get(blobPath(receipt.sha256))).toEqual(receipt.bytes);
     expect(await origin.get(blobPath(evidence.sha256))).toEqual(evidence.bytes);
   } finally { rmSync(root, { recursive: true, force: true }); }

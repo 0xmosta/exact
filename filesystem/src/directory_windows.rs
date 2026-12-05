@@ -193,6 +193,46 @@ impl Directory {
         }
         Ok(dir)
     }
+    /// Opens an existing normalized absolute local-drive or UNC directory
+    /// directly without walking from a drive root, while keeping owned
+    /// `NtCreateFile(..., FILE_OPEN_REPARSE_POINT)` traversal beneath it.
+    pub fn open_direct(path: &str) -> io::Result<Self> {
+        let parsed = Path::new(path);
+        if !parsed.is_absolute()
+            || path.contains('\0')
+            || path
+                .split(['/', '\\'])
+                .any(|part| part == "." || part == "..")
+            || parsed.components().any(|part| match part {
+                Component::Prefix(prefix) => !matches!(
+                    prefix.kind(),
+                    Prefix::Disk(_)
+                        | Prefix::VerbatimDisk(_)
+                        | Prefix::UNC(_, _)
+                        | Prefix::VerbatimUNC(_, _)
+                ),
+                Component::RootDir => false,
+                Component::Normal(seg) => seg.to_str().is_none_or(|s| {
+                    s.is_empty() || s == "." || s == ".." || s.contains(['/', '\\', '\0'])
+                }),
+                Component::CurDir | Component::ParentDir => true,
+            })
+        {
+            return Err(refuse("root must be a normalized absolute path"));
+        }
+        let file = OpenOptions::new()
+            .access_mode(FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        validate(&file)?;
+        if !file.metadata()?.is_dir() {
+            return Err(refuse(
+                "static app files cannot be symlinks or reparse points; root must be a real directory",
+            ));
+        }
+        Ok(Self(file))
+    }
     pub fn child(&self, leaf: &str, create: bool) -> io::Result<Self> {
         open(
             &self.0,

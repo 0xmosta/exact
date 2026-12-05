@@ -21,11 +21,12 @@ import { requireReleasePins } from '../game/inputs.mjs';
 // and publishes after each save.
 import { spawnSync } from 'node:child_process';
 import { existsSync, watch } from 'node:fs';
-import { homedir } from 'node:os';
 import { resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Refusal, refuse, loadSigner } from './deploy-signing.mjs';
-import { binaryCommand, defaultRelease, publishStream, publishTools, streamCandidates, streams } from './publisher.mjs';
+import { authenticatedReleaseFloor } from './deploy-heads.mjs';
+import { needsMarkAdvance, readMark, resolveKeysDir, verifyMarksWritable } from './deploy-marks.mjs';
+import { binaryCommand, defaultRelease, headChanges, publishStream, publishTools, streamCandidates, streams, sunsetFor } from './publisher.mjs';
 import { classifyArtifacts, readBuilds, resolveApp } from './app.mjs';
 import { RustBaker } from './rust.mjs';
 import { channelOf, channelOrigin, openOrigin, validateChannel } from './origin.mjs';
@@ -81,7 +82,8 @@ export async function pusher(opts) {
   if (check && opts.watch) refuse('--check cannot be combined with --watch');
   const origin = openOrigin(spec);
   if (!check && !origin.writable) refuse(`${origin.describe()} is read-only: pass --origin <the directory it serves>`);
-  const signer = loadSigner(app, opts.keys ?? process.env.EXACT_SIGNING_KEY_DIR ?? resolve(homedir(), '.config/exact/keys'));
+  const keys = resolveKeysDir(opts.keys, null, process.env);
+  const signer = loadSigner(app, keys);
   origin.useSigner?.(signer);
   const signingKey = { id: signer.keyId, public: app.manifest.deploy?.signing?.keys?.[signer.keyId] };
   // Release bytes: what `deploy` builds, signed as it signs a macOS module.
@@ -145,7 +147,22 @@ export async function pusher(opts) {
       if (update.note) console.log(`  note: ${update.note}`);
     }
     const results = [];
-    for (const update of fit) results.push(await publishStream({ origin, ...update, app, signer, release, snapshot, opts: { seqAbove: opts.seqAbove }, log: () => {} }));
+    const byId = new Map(found.map((entry) => [entry.stream.compatibilityId, entry]));
+    const above = opts.seqAbove ?? 0;
+    const markKeys = resolveKeysDir(keys, signer, process.env);
+    const preflight = [];
+    for (const update of fit) {
+      const entry = byId.get(update.row.compatibilityId);
+      const head = entry?.head ?? null;
+      const headAssetsOk = !head?.assets || Array.isArray(head.assets);
+      const unchanged = Boolean(head && headAssetsOk && !headChanges({ usable: true, head, cohort: entry.cohort }, update.bundle, sunsetFor(app, update.row), { hasHead: true, requireCohort: Boolean(update.build) }).length);
+      const headSeq = head?.stream?.seq ?? null;
+      const needsSeq = !unchanged || needsMarkAdvance(headSeq, above, readMark(markKeys, app, update.row));
+      const originSeq = needsSeq && head ? Math.max(headSeq ?? 0, (await authenticatedReleaseFloor(origin, app, update.row)).floor ?? 0) : headSeq ?? 0;
+      preflight.push({ ...update.row, headSeq, originSeq, unchanged });
+    }
+    verifyMarksWritable(markKeys, app, preflight, { above, signer });
+    for (const update of fit) results.push(await publishStream({ origin, ...update, app, signer, release, snapshot, opts: { seqAbove: opts.seqAbove, keys: markKeys }, log: () => {}, onNotice: (note) => console.log(`  ${note}`) }));
     for (const r of results) {
       const what = r.action === 'current' ? 'already current' : `seq ${r.seq}: ${r.changes.map((c) => c.name).join(', ')}`;
       console.log(`  ${r.platform} ${r.compatibilityId.slice(0, 8)} — ${what}`);

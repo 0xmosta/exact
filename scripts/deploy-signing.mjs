@@ -1,5 +1,5 @@
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 /** A refusal: printed as one line, exit 1. Anything else is a bug and keeps its stack. */
@@ -218,7 +218,12 @@ export function loadSigner(app, keysDir) {
   const signing = app.manifest.deploy?.signing ?? {};
   const keyId = signing.key;
   if (!keyId) refuse(`${app.dir}/app.json names no deploy.signing.key: a publish signs every head (LLP 1026 D11); bun scripts/deploy.mjs keygen <id> makes one`);
-  const path = resolve(keysDir, `${keyId}.pem`);
+  let resolvedDir;
+  try { resolvedDir = realpathSync(resolve(keysDir)); } catch (e) {
+    if (e.code === 'ENOENT') refuse(`no signing key at ${resolve(keysDir, `${keyId}.pem`)} — bun scripts/deploy.mjs keygen ${keyId} --keys ${keysDir} writes one (and prints the public half for app.json's deploy.signing.keys["${keyId}"])`);
+    refuse(`cannot resolve signing keys directory ${keysDir}: ${e.message}`);
+  }
+  const path = resolve(resolvedDir, `${keyId}.pem`);
   if (!existsSync(path)) refuse(`no signing key at ${path} — bun scripts/deploy.mjs keygen ${keyId} --keys ${keysDir} writes one (and prints the public half for app.json's deploy.signing.keys["${keyId}"])`);
   let privateKey;
   try { privateKey = createPrivateKey(readFileSync(path)); } catch (e) { refuse(`${path} is not a PEM private key: ${e.message}`); }
@@ -231,6 +236,7 @@ export function loadSigner(app, keysDir) {
   return {
     keyId,
     path,
+    keysDir: resolvedDir,
     publicKey: rawPublic(createPublicKey(privateKey)).toString('base64'),
     /** An Ed25519 signature over `bytes`: how an AppDrop origin authenticates a write. */
     signBytes(bytes) { return sign(null, bytes, privateKey); },

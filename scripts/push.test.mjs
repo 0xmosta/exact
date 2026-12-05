@@ -11,6 +11,7 @@ import {spawnSync as realSpawnSync} from 'node:child_process';
 import {canonicalBytes, classify} from './deploy.mjs';
 import {publicSnapshot, publishedModule, publishStream, streamHead} from './publisher.mjs';
 import {admitHead, authenticatedReleaseFloor, cohortFiles, latestRecord, recoverCohort} from './deploy-heads.mjs';
+import {needsMarkAdvance, readMark, resolveKeysDir, verifyMarksWritable} from './deploy-marks.mjs';
 import {DirectoryOrigin, streamPath} from './origin.mjs';
 import {createHash, generateKeyPairSync, sign} from 'node:crypto';
 import {filesystem, filesystemRead, filesystemTree} from './filesystem.mjs';
@@ -58,7 +59,7 @@ function harness(classify=()=>({bundle:true}), runtime=4, {appBake, bake, graphT
     nativeManifestMetadata, directoryInputNames, watchOutput, addedSwiftPackageInputs, swiftPackageInputChanged, notificationServiceInputChanges, notificationServiceSourceRoot, appleAssetCatalogInventory, launchImageInventory, nativeResourceInventory,
     channelOf,validateChannel,resolve,relative,homedir,ROOT:fileURLToPath(new URL('..',import.meta.url)),
     process:{env:{EXACT_GAME_PROOF_PROFILE:'gpu-dev',EXACT_UPDATE_TRUST:'development'}},
-    console:{log(){}},Refusal:Error,refuse(message){throw Error(message)},
+    console:{log(){}},Refusal:Error,refuse(message){throw Error(message)},needsMarkAdvance,readMark,resolveKeysDir:(k,s,e)=>resolveKeysDir(k??resolve(root,'keys'),s,e),verifyMarksWritable,
     loadSigner:()=>({keyId:'test'}),resolveApp:()=>app,readBuilds:()=>builds,
     bakedEntryAssets,bakeOutput:()=>resolve(root,'bake'),binaryInputFile,retainBinarySources,
     // The app's own bake (web, without its wasm): its plan, as the bake output names it.
@@ -565,19 +566,20 @@ const bundleCandidates = async real => {
     expect(found.map(s => s.platform)).toEqual(['ios']);
     const updates = await streamCandidates(app, origin, found, env);
     const candidates = new Map(updates.map(update => [update.row.compatibilityId, update]));
-    const args = { app, origin, opts: { platform: ['ios'] }, channel: 'prod', snapshot: { commit: 'a'.repeat(40), dirty: false, changes: [] },
+    const keys = resolve(root, 'keys');
+    const args = { app, origin, opts: { platform: ['ios'], keys }, channel: 'prod', snapshot: { commit: 'a'.repeat(40), dirty: false, changes: [] },
       release: 'update', bundle: initialBundle, compat: {}, builds: {}, platforms: ['ios'], wantOrigin: false, candidates, knownStreams: found };
     const table = await classify(args);
     expect(table.rows.map(row => row.action), JSON.stringify(table.rows)).toEqual(['bundle']);
     const update = updates[0], row = table.rows[0];
-    const result = await publishStream({ ...update, origin, app, signer, row, release: 'update', snapshot: table.snapshot, opts: {}, log() {} });
+    const result = await publishStream({ ...update, origin, app, signer, row, release: 'update', snapshot: table.snapshot, opts: { keys }, log() {} });
     expect(result.seq).toBe(8);
     const current = await origin.head(stream);
     expect(current.json.cohort).toBeUndefined();
     expect(await admitHead(origin, current, app, stream)).toMatchObject({ authenticated: true, cohort });
     expect((await classify({ ...args, release: 'unchanged' })).rows[0].action).toBe('current');
     const before = (await origin.head(stream)).bytes;
-    expect((await publishStream({ ...update, origin, app, signer, row, release: 'unchanged', snapshot: table.snapshot, opts: {}, log() {} })).action).toBe('current');
+    expect((await publishStream({ ...update, origin, app, signer, row, release: 'unchanged', snapshot: table.snapshot, opts: { keys }, log() {} })).action).toBe('current');
     expect((await origin.head(stream)).bytes).toEqual(before);
     expect(await origin.get(`${streamPath(stream)}/releases/unchanged.json`)).toBeNull();
 
@@ -600,7 +602,7 @@ const bundleCandidates = async real => {
     const repair = (await classify({ ...args, knownStreams: recovery, release: 'repair',
       candidates: new Map([[stream.compatibilityId, repaired]]) })).rows[0];
     expect(repair).toMatchObject({ action: 'bundle', seq: 9 });
-    expect(await publishStream({ ...repaired, origin, app, signer, row: repair, release: 'repair', snapshot: table.snapshot, opts: {}, log() {} }))
+    expect(await publishStream({ ...repaired, origin, app, signer, row: repair, release: 'repair', snapshot: table.snapshot, opts: { keys }, log() {} }))
       .toMatchObject({ action: 'published', seq: 9 });
     expect(await origin.get(receiptPath)).toEqual(receiptBytes);
     expect(await admitHead(origin, await origin.head(stream), app, stream)).toMatchObject({ usable: true, authenticated: true, cohort });
@@ -655,7 +657,7 @@ need('fixture', built('contract', 'exact-bake'))('a first push builds and publis
     const signer = { keyId: 'test', sign: head => ({ keyId: 'test', ed25519: sign(null, canonicalBytes(head), privateKey).toString('base64') }) };
     const [candidate] = await streamCandidates(app, origin, await streams(origin, app, 'prod', { builds: [build] }), env);
     expect(candidate.reason).toBeUndefined();
-    expect(await publishStream({ ...candidate, origin, app, signer, release: 'first', snapshot: {}, opts: {}, log() {} }))
+    expect(await publishStream({ ...candidate, origin, app, signer, release: 'first', snapshot: {}, opts: { keys: resolve(root, 'keys') }, log() {} }))
       .toMatchObject({ action: 'published', seq: 1 });
     const stream = { channel: 'prod', compatibilityId: build.compat.id };
     const head = await origin.head(stream);
@@ -670,12 +672,12 @@ need('fixture', built('contract', 'exact-bake'))('a first push builds and publis
     expect((await streams(origin, app, 'prod', { ...discovery, builds: [newBinary] }))[0].cohort).toBeUndefined();
     const knownStreams = await streams(origin, app, 'prod', { ...discovery, builds: [build] });
     const [recovered] = await streamCandidates(app, origin, knownStreams.filter(s => s.cohort), env, { snapshot: { bundle: candidate.bundle } });
-    const table = await classify({ app, origin, opts: { platform: ['ios'] }, channel: 'prod', snapshot: {}, release: 'repair',
+    const table = await classify({ app, origin, opts: { platform: ['ios'], keys: resolve(root, 'keys') }, channel: 'prod', snapshot: {}, release: 'repair',
       bundle: candidate.bundle, compat: {}, builds: {}, platforms: ['ios'], wantOrigin: false, knownStreams,
       candidates: new Map(recovered ? [[stream.compatibilityId, recovered]] : []) });
     expect(table.rows[0]).toMatchObject({ action: 'bundle', seq: 2 });
     const repair = { ...recovered, origin, app, signer, row: table.rows[0], release: 'repair',
-      snapshot: {}, opts: {}, log() {}, recoveryBuild: build };
+      snapshot: {}, opts: { keys: resolve(root, 'keys') }, log() {}, recoveryBuild: build };
     const otherHead = { ...head.json, stream: { ...head.json.stream, seq: 2 },
       cohortReceipt: { ...head.json.cohortReceipt, sha256: 'f'.repeat(64) } };
     otherHead.signature = signer.sign(otherHead);
@@ -692,7 +694,7 @@ need('fixture', built('contract', 'exact-bake'))('a first push builds and publis
     expect((await streams(origin, app, 'prod', { ...discovery, builds: [newBinary] }))[0].cohort).toBeUndefined();
     const fromHistory = await streams(origin, app, 'prod', { ...discovery, builds: [build] });
     const [historyCandidate] = await streamCandidates(app, origin, fromHistory.filter(s => s.cohort), env, { snapshot: { bundle: candidate.bundle } });
-    const historyTable = await classify({ app, origin, opts: { platform: ['ios'] }, channel: 'prod', snapshot: {}, release: 'restore',
+    const historyTable = await classify({ app, origin, opts: { platform: ['ios'], keys: resolve(root, 'keys') }, channel: 'prod', snapshot: {}, release: 'restore',
       bundle: candidate.bundle, compat: {}, builds: {}, platforms: ['ios'], wantOrigin: false, knownStreams: fromHistory,
       candidates: new Map(historyCandidate ? [[stream.compatibilityId, historyCandidate]] : []) });
     expect(historyTable.rows[0]).toMatchObject({ action: 'bundle', seq: 3 });
@@ -727,7 +729,7 @@ test.each([
     const asset = { name: 'shaders/changed.wgsl', bytes: Buffer.from('changed'), sha256: sha256(Buffer.from('changed')) };
     const snapshot = { bundle: { plan: { bytes: Buffer.from('plan') }, assets: shader ? [asset] : [] }, graph: { artifacts: shader ? [{ name: asset.name, requires: { gpuSurfaces: [{ name: 'changed', interface: 'new' }] } }] : [] } };
     const updates = await streamCandidates(app, origin, [{ stream, head: { assets: [] }, cohort, platform: 'ios' }], { EXACT_UPDATE_TRUST: 'production', EXACT_GAME_PROOF_PROFILE: 'release' }, { snapshot });
-    const table = await classify({ app, origin, opts: {}, channel: 'prod', snapshot: { dirty: false, changes: [] }, release: 'refused', bundle: snapshot.bundle,
+    const table = await classify({ app, origin, opts: { keys: resolve(root, 'keys') }, channel: 'prod', snapshot: { dirty: false, changes: [] }, release: 'refused', bundle: snapshot.bundle,
       compat: { ios: cohort.compat }, builds: {}, platforms: ['ios'], wantOrigin: false, candidates: new Map(updates.map(u => [u.row.compatibilityId, u])) });
     expect(table.rows[0].action).toBe('binary');
     expect(table.rows[0].reason).toContain(reason);
@@ -752,7 +754,7 @@ test.each(['missing', 'tampered'])('deploy and push reject a %s cohort receipt',
     const found = await streams(origin, app, 'prod', { deploying: true, platforms: ['ios'] });
     expect(found).toHaveLength(1);
     expect(found[0].cohort).toBeUndefined();
-    const table = await classify({ app, origin, opts: {}, channel: 'prod', snapshot: { dirty: false, changes: [] }, release: 'refused', bundle,
+    const table = await classify({ app, origin, opts: { keys: resolve(root, 'keys') }, channel: 'prod', snapshot: { dirty: false, changes: [] }, release: 'refused', bundle,
       compat: {}, builds: {}, platforms: ['ios'], wantOrigin: false, knownStreams: found });
     expect(table.rows.map(row => row.action)).toEqual(['binary']);
     await expect(streams(origin, app, 'prod')).rejects.toThrow(kind === 'missing' ? 'no cohort receipt' : 'does not verify');
@@ -884,14 +886,14 @@ test.each(['native', 'tiered'])('an unchanged macOS %s candidate reuses its auth
     const snapshot = { compat: cohort.compat, bundle: { plan: { bytes: Buffer.from('plan') }, assets: [] }, graph: { artifacts: [] } };
     produced.variants.native.bytes = previous;
     const [initial] = await streamCandidates(app, origin, found, env, { snapshot });
-    await publishStream({ ...initial, origin, app, signer, release: 'initial', snapshot: {}, opts: {}, log() {} });
+    await publishStream({ ...initial, origin, app, signer, release: 'initial', snapshot: {}, opts: { keys: resolve(root, 'keys') }, log() {} });
     produced.variants.native.bytes = fresh;
     const [update] = await streamCandidates(app, origin, found, env, { snapshot });
     const image = update.bundle.assets.find(a => /\.(bin|dylib)$/.test(a.name));
     expect(mode === 'tiered' ? tieredNative(image.bytes) : image.bytes).toEqual(previous);
     expect(image.bytes).toEqual(mode === 'tiered' ? tieredBytes(wasm, previous) : previous);
     const before = (await origin.head(stream)).bytes;
-    expect((await publishStream({ ...update, origin, app, signer, release: 'unchanged', snapshot: {}, opts: {}, log() {} })).action).toBe('current');
+    expect((await publishStream({ ...update, origin, app, signer, release: 'unchanged', snapshot: {}, opts: { keys: resolve(root, 'keys') }, log() {} })).action).toBe('current');
     expect((await origin.head(stream)).bytes).toEqual(before);
     expect(await origin.get(`${streamPath(stream)}/releases/unchanged.json`)).toBeNull();
     expect(reuseSignature).toHaveBeenCalledTimes(2);
@@ -948,7 +950,7 @@ need('fixture', built('exact-js-bake', 'exact-bake')).each(['minimumOS', 'grantP
     if (changed) expect(update.build.pendingInputs).toContain(changed);
     else expect(update.build.pendingInputs).toEqual([]);
     if (changed === 'grantPurposes' || changed === 'localizations') expect(check.bundle).toBe(false);
-    const table = await classify({ app, origin, opts: {}, channel: 'prod', snapshot: { dirty: false, changes: [] }, release: 'changed', bundle,
+    const table = await classify({ app, origin, opts: { keys: resolve(root, 'keys') }, channel: 'prod', snapshot: { dirty: false, changes: [] }, release: 'changed', bundle,
       compat: {}, builds: {}, platforms: ['ios'], wantOrigin: false, candidates: new Map([[stream.compatibilityId, update]]) });
     expect(table.rows.some(row => row.action === 'binary' && row.reason.includes(changed))).toBe(changed !== null);
     expect((await origin.head(stream)).bytes).toEqual(Buffer.from(JSON.stringify(head)));
@@ -983,7 +985,7 @@ test('signed binary source evidence detects changed inputs and refuses damaged r
     const stream = { channel: 'prod', compatibilityId: cohort.compat.id };
     const signer = { keyId: 'test', sign: head => ({ keyId: 'test', ed25519: sign(null, canonicalBytes(head), privateKey).toString('base64') }) };
     const bundle = { plan: { bytes: Buffer.from('plan'), sha256: sha256(Buffer.from('plan')), formatVersion: 4, kernelSchema: '0'.repeat(16) }, assets: [] };
-    await publishStream({ origin, app, signer, row: { ...stream, platform: 'ios' }, bundle, compat: cohort.compat, build, release: 'initial', snapshot: {}, opts: {}, log() {} });
+    await publishStream({ origin, app, signer, row: { ...stream, platform: 'ios' }, bundle, compat: cohort.compat, build, release: 'initial', snapshot: {}, opts: { keys: resolve(root, 'keys') }, log() {} });
     expect(await origin.get(blobPath(cohort.binaryInputs.sha256))).toEqual(file.bytes);
     const head = (await origin.head(stream)).bytes;
     const found = await streams(origin, app, 'prod', { deploying: true, platforms: ['ios'] });
@@ -993,7 +995,7 @@ test('signed binary source evidence detects changed inputs and refuses damaged r
     const candidate = async () => (await streamCandidates(app, origin, found, env, { snapshot }))[0];
     const unchanged = await candidate();
     expect(unchanged.build.pendingInputs).toEqual([]);
-    expect((await publishStream({ ...unchanged, origin, app, signer, release: 'unchanged', snapshot: {}, opts: {}, log() {} })).action).toBe('current');
+    expect((await publishStream({ ...unchanged, origin, app, signer, release: 'unchanged', snapshot: {}, opts: { keys: resolve(root, 'keys') }, log() {} })).action).toBe('current');
     const live = app.dir;
     app.dir = resolve(root, 'captured-app');
     fs.cpSync(native, resolve(app.dir, 'native'), { recursive: true, verbatimSymlinks: true });
@@ -1018,7 +1020,7 @@ test('signed binary source evidence detects changed inputs and refuses damaged r
       if (damaged) fs.writeFileSync(path, damaged); else fs.unlinkSync(path);
       const update = await candidate();
       expect(update.reason).toContain('binary input receipt is missing or does not match');
-      const table = await classify({ app, origin, opts: {}, channel: 'prod', snapshot: {}, release: 'damaged', bundle,
+      const table = await classify({ app, origin, opts: { keys: resolve(root, 'keys') }, channel: 'prod', snapshot: {}, release: 'damaged', bundle,
         compat: {}, builds: {}, platforms: ['ios'], wantOrigin: false, candidates: new Map([[stream.compatibilityId, update]]) });
       expect(table.rows.map(row => row.action)).toEqual(['binary']);
       const withBuild = opts => streams(origin, app, 'prod', { builds: [build], ...opts });
@@ -1056,7 +1058,7 @@ test('a first push from a production build publishes the evidence its cohort nam
     const env = { EXACT_UPDATE_TRUST: 'production', EXACT_GAME_PROOF_PROFILE: 'release' };
     const signer = { keyId: 'test', sign: head => ({ keyId: 'test', ed25519: sign(null, canonicalBytes(head), privateKey).toString('base64') }) };
     const [first] = await streamCandidates(app, origin, await streams(origin, app, 'prod', { builds: bindings.readBuilds() }), env);
-    expect((await publishStream({ ...first, origin, app, signer, release: 'first', snapshot: {}, opts: {}, log() {} })).action).toBe('published');
+    expect((await publishStream({ ...first, origin, app, signer, release: 'first', snapshot: {}, opts: { keys: resolve(root, 'keys') }, log() {} })).action).toBe('published');
     expect(await origin.get(blobPath(cohort.binaryInputs.sha256))).toEqual(binaryInputFile(build).bytes);
     const found = await streams(origin, app, 'prod', { deploying: true, platforms: ['ios'] });
     const snapshot = { bundle: first.bundle, compat: cohort.compat, graph: { artifacts: [] } };
@@ -1132,7 +1134,7 @@ test.each(['head', 'history', 'late history'])('a first push rechecks the frozen
       };
     }
 
-    await expect(publishStream({ ...first, origin, app, signer, release: 'first', snapshot: {}, opts: {}, log() {} }))
+    await expect(publishStream({ ...first, origin, app, signer, release: 'first', snapshot: {}, opts: { keys: resolve(root, 'keys') }, log() {} }))
       .rejects.toThrow('no authenticated capability receipt');
     expect((await origin.head(stream))?.bytes ?? null).toEqual(evidence === 'head' ? headBytes : null);
     expect(await origin.get(`${streamPath(stream)}/releases/first.json`)).toBeNull();
@@ -1164,7 +1166,7 @@ test.each(['publish', 'repair'])('a recovered inline cohort requires its signed 
     const base = streamPath(stream);
     await origin.put(`${base}/releases/older.json`, Buffer.from(JSON.stringify({ envelope: head })), { immutable: true });
     const file = binaryInputFile(build);
-    const publish = { origin, app, signer, release: 'next', snapshot: {}, opts: {}, log() {} };
+    const publish = { origin, app, signer, release: 'next', snapshot: {}, opts: { keys: resolve(root, 'keys') }, log() {} };
     const options = { deploying: true, platforms: ['android'] };
     const discover = binary => streams(origin, app, 'prod', { ...options, builds: [binary] });
     const candidates = found => streamCandidates(app, origin, found, env, { snapshot: { bundle: first.bundle } });
@@ -1179,7 +1181,7 @@ test.each(['publish', 'repair'])('a recovered inline cohort requires its signed 
       const [restored] = await candidates(knownStreams);
       expect(restored.reason).toBeUndefined();
       expect(restored.build.pendingInputs).toEqual([]);
-      const { rows } = await classify({ app, origin, opts: {}, channel: 'prod', snapshot: {}, release: 'next',
+      const { rows } = await classify({ app, origin, opts: { keys: resolve(root, 'keys') }, channel: 'prod', snapshot: {}, release: 'next',
         bundle: first.bundle, compat: {}, builds: {}, platforms: ['android'], wantOrigin: false, knownStreams,
         candidates: new Map([[stream.compatibilityId, restored]]) });
       expect(rows).toEqual([expect.objectContaining({ platform: 'android', action: 'bundle', seq: 8 })]);
@@ -1264,10 +1266,10 @@ test('a change to the data crate supersedes its cohort, and another native chang
     const signer = { keyId: 'test', sign: head => ({ keyId: 'test', ed25519: sign(null, canonicalBytes(head), privateKey).toString('base64') }) };
     const [first] = await streamCandidates(app, origin, await streams(origin, app, 'prod', { builds: bindings.readBuilds() }), env);
     expect(first.superseded).toEqual([]);
-    expect((await publishStream({ ...first, origin, app, signer, release: 'first', snapshot: {}, opts: {}, log() {} })).action).toBe('published');
+    expect((await publishStream({ ...first, origin, app, signer, release: 'first', snapshot: {}, opts: { keys: resolve(root, 'keys') }, log() {} })).action).toBe('published');
     const stream = { channel: 'prod', compatibilityId: cohort.compat.id }, head = (await origin.head(stream)).bytes;
     const candidate = async () => (await streamCandidates(app, origin, await streams(origin, app, 'prod', { builds: bindings.readBuilds() }), env))[0];
-    const table = async (update) => classify({ app, origin, opts: {}, channel: 'prod', snapshot: { dirty: false, changes: [] }, release: 'edited', bundle: update.bundle,
+    const table = async (update) => classify({ app, origin, opts: { keys: resolve(root, 'keys') }, channel: 'prod', snapshot: { dirty: false, changes: [] }, release: 'edited', bundle: update.bundle,
       compat: {}, builds: {}, platforms: ['android'], wantOrigin: false, candidates: new Map([[stream.compatibilityId, update]]) });
     const declared = app.manifest.host.android.permissions;
     delete app.manifest.host.android.permissions;
@@ -1315,7 +1317,7 @@ test('a cohort signed before binary input evidence takes a bundle and says its n
     expect(update.reason).toBeUndefined();
     expect(update.build.pendingInputs).toEqual([]);
     expect(update.note).toContain('records no binary input evidence');
-    const table = await classify({ app, origin, opts: {}, channel: 'prod', snapshot: { dirty: false, changes: [] }, release: 'next', bundle,
+    const table = await classify({ app, origin, opts: { keys: resolve(root, 'keys') }, channel: 'prod', snapshot: { dirty: false, changes: [] }, release: 'next', bundle,
       compat: {}, builds: {}, platforms: ['ios'], wantOrigin: false, candidates: new Map([[stream.compatibilityId, update]]) });
     expect(table.rows.map(row => row.action), JSON.stringify(table.rows)).toEqual(['bundle']);
     expect(table.notes.some(note => note.includes('records no binary input evidence'))).toBe(true);
@@ -1477,7 +1479,7 @@ test('public release records omit machine identity and dirty file paths (LLP 115
       sources: [{ roles: ['app'], commit: '2'.repeat(40), workingSha256: '3'.repeat(64), repo: '/Users/dev/secret-app', changes: ['?? .env.local'] }],
     };
     const build = { version: 1, compat, graph: { version: 1, artifacts: [], sources: {} }, binary: { sha256: 'b'.repeat(64) } };
-    await publishStream({ origin, app, signer, row: { channel: 'prod', compatibilityId: compat.id, platform: 'ios', action: 'bundle' }, bundle, compat, build, release: 'r-public', snapshot: dirtySnapshot, opts: {}, log() {} });
+    await publishStream({ origin, app, signer, row: { channel: 'prod', compatibilityId: compat.id, platform: 'ios', action: 'bundle' }, bundle, compat, build, release: 'r-public', snapshot: dirtySnapshot, opts: { keys: resolve(root, 'keys') }, log() {} });
     const text = (await origin.get(`${streamPath({ channel: 'prod', compatibilityId: compat.id })}/releases/r-public.json`)).toString('utf8');
     const record = JSON.parse(text);
     expect(record.by).toBeUndefined();
