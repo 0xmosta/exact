@@ -3,8 +3,8 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { appSettings } from './app-imports.mjs';
-import { injectBackendOrigin, staticFacts } from '../js/bake/src/typescript.mjs';
+import { appSettings, appSourceInputs } from './app-imports.mjs';
+import { backendOrigin, injectBackendOrigin, staticFacts } from '../js/bake/src/typescript.mjs';
 import { appleArtifacts } from '../host/apple/build.mjs';
 import { webDist as defaultWebDist } from './app.mjs';
 
@@ -25,8 +25,10 @@ export function parsePlainSecretGrants(text) {
   return { plain, presence };
 }
 
-/** Collect authoritative plain & presence `secret.keep` grants from app.ts and build receipts (no Rust source regex). */
-export function collectAppSecretGrants(selected, { launched, chosen, webDist, host } = {}) {
+/** Collect authoritative plain & presence `secret.keep` grants from app.ts and build receipts (no Rust source regex).
+ * A page served `elsewhere` may be no build of this copy: app.ts's grants are read through the module list a build
+ * here recorded, and with none, or none that reads, the served build is what refuses a name it does not grant. */
+export function collectAppSecretGrants(selected, { launched, webDist, host, elsewhere = false } = {}) {
   const plain = new Set(), presence = new Set();
   let known = false;
   const addText = (text) => {
@@ -35,14 +37,14 @@ export function collectAppSecretGrants(selected, { launched, chosen, webDist, ho
     for (const n of parsed.presence) presence.add(n);
     known = true;
   };
-  if (selected?.dir && existsSync(resolve(selected.dir, 'app.ts'))) {
+  if (selected?.dir && existsSync(resolve(selected.dir, 'app.ts')) && (!elsewhere || appSourceInputs(selected.dir))) try {
     const parse = createRequire(import.meta.url)('rolldown/utils').parseSync;
     const settings = appSettings(selected.dir, launched);
     const source = settings.modules.get('app.ts');
     const options = { source, load: settings.load };
-    const code = injectBackendOrigin(settings.code, chosen, parse, launched, options);
+    const code = injectBackendOrigin(settings.code, backendOrigin(selected.dir, launched), parse, launched, options);
     addText(staticFacts(code, parse, options).grants ?? '');
-  }
+  } catch (e) { if (!elsewhere) throw e; }
   const dist = webDist ? resolve(webDist) : selected ? defaultWebDist(selected) : null;
   if (dist) {
     const adm = resolve(dist, '.gen', 'admission-data.js');

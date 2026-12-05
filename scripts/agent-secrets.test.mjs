@@ -2,7 +2,7 @@ import { test, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, toNamespacedPath } from 'node:path';
 import { appleArtifacts } from '../host/apple/build.mjs';
 import { macAppGroup } from './agent-build.mjs';
 import { resolveApp } from './app.mjs';
@@ -177,23 +177,28 @@ test('contract test parses secret launch step, inherits top-level secret, and re
   }
 });
 
-// Through `runTests` itself, its session stubbed: what the runner hands `collectAppSecretGrants` is the runner's own.
-test('a test\'s secret step is checked against the app\'s grants and seeds the store the app opens on', () => {
+// Through `runTests` itself, its session stubbed. The page is served elsewhere, so this copy of the app may be no build
+// of it: its grants are the page's only once a build here recorded them.
+test('a served page\'s secret step is checked against the grants a build here recorded, and by the page alone with none', () => {
   const root = resolve(import.meta.dir, '..');
   mkdirSync(join(root, 'target'), { recursive: true });
   const dir = mkdtempSync(join(root, 'target/secret-step-test-'));
   const file = join(dir, 'app.test.contract'), script = join(dir, 'check.mjs'), agent = JSON.stringify(join(root, 'scripts/agent.mjs'));
+  writeFileSync(join(dir, 'app.json'), JSON.stringify({ name: 'Test', app: { id: 'com.exact.test', name: 'Test' }, env: ['API_URL'] }));
   writeFileSync(join(dir, 'app.contract'), 'component App\n  view\n    text "ok" testId="a"\n');
-  writeFileSync(file, 'test "seeded"\n  secret "castle.session" "token"\n  expect tree has "a"\ntest "no such name"\n  secret "exact.presence.x" "token"\n');
+  writeFileSync(join(dir, 'app.ts'), "export const api = import.meta.env.API_URL ?? 'https://api.example.test';\nexport const grants = 'secret.keep castle.session';\n");
+  writeFileSync(file, 'test "granted"\n  secret "castle.session" "token"\n  expect tree has "a"\ntest "not granted"\n  secret "castle.other" "token"\n  expect tree has "a"\n');
+  const record = JSON.stringify({ modules: [['app.ts', toNamespacedPath(join(dir, 'app.ts'))]], types: [], edges: [] });
   writeFileSync(script, `
     import assert from 'node:assert/strict';
     import { mock } from 'bun:test';
+    import { mkdirSync, writeFileSync } from 'node:fs';
     import * as agent from ${agent};
-    const seeds = [];
+    let seeds = [];
     mock.module(${agent}, () => ({...agent, open: async ({env}) => {
       seeds.push(env.EXACT_AGENT_STORED);
       const s = {
-        host: 'macos', now: 0, session: 'main',
+        host: 'web', now: 0, session: 'main',
         tree: async () => ({nodes: [{id: 1, depth: 0, type: 'Text', props: {testId: 'a', text: 'ok'}}]}),
         state: async () => ({slots: {}, failures: {}, failed: {}, mutationRequests: 0, pending: []}),
         op: async (req) => req.op === 'state' ? s.state() : {lines: [], next: 0, clock: 0},
@@ -203,9 +208,15 @@ test('a test\'s secret step is checked against the app\'s grants and seeds the s
       return s;
     }}));
     const {runTests} = await import(${JSON.stringify(join(root, 'scripts/agent-test.mjs'))});
-    const r = await runTests({host: 'macos', app: ${JSON.stringify(dir)}, file: ${JSON.stringify(file)}, url: 'https://fixture.test/'});
-    assert.deepEqual(r.results.map((t) => t.failures), [[], ['no such name: line 5: secret "exact.presence.x" is not a valid secret.keep name']]);
-    assert.deepEqual(seeds, [JSON.stringify([['#secret.castle.session', 'token']])]);
+    const run = async () => { seeds = []; return (await runTests({host: 'web', app: ${JSON.stringify(dir)}, file: ${JSON.stringify(file)}, url: 'http://127.0.0.1:9/'})).results.map((t) => t.failures); };
+    const seed = (name) => JSON.stringify([['#secret.' + name, 'token']]);
+    // No build here: the page opens with each seed, and its own build refuses a name it does not grant.
+    assert.deepEqual(await run(), [[], []]);
+    assert.deepEqual(seeds, [seed('castle.session'), seed('castle.other')]);
+    mkdirSync(${JSON.stringify(join(dir, '.exact'))}, {recursive: true});
+    writeFileSync(${JSON.stringify(join(dir, '.exact/typescript-inputs.json'))}, ${JSON.stringify(record)});
+    assert.deepEqual(await run(), [[], ['not granted: line 5: secret requires a plain secret.keep grant for castle.other']]);
+    assert.deepEqual(seeds, [seed('castle.session')]);
   `);
   try {
     const r = spawnSync(process.execPath, [script], { cwd: root, encoding: 'utf8', timeout: 60_000 });
