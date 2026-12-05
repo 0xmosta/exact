@@ -12,6 +12,10 @@
 // without activation, so an output opened before its `exact:audio` request
 // mixes (and, under `playback-mix`, is already in the category the request
 // asks for: a change while that output plays interrupts other apps' audio).
+// A media player takes it too, when it is made. A muted video never holds the
+// session, but AVPlayer activates the session as it finds it once it plays,
+// and iOS's default category, `.soloAmbient`, does not mix: left there, a
+// silent background video would stop other apps' audio.
 //
 // A capture (a microphone, LLP 1133.009) claims the session: while any claim
 // is held the category is `.playAndRecord`, with the mode and options of the
@@ -232,11 +236,12 @@ package enum AudioSession {
     /// For tests: the next activation fails with this, as it can during a call.
     nonisolated(unsafe) static var nextHoldFailure: Error?
 
-    /// Prepare for a GPU module opening output before its `exact:audio`
-    /// request: the resting configuration. No activation, and no change to a
-    /// held or claimed session. The driver's frozen clock opens no output;
-    /// platform timing does.
-    package static func prepareForSurface() {
+    /// Prepare for output that can start before anything holds the session (a
+    /// GPU module's before its `exact:audio` request, a new media player's):
+    /// the resting configuration. No activation, and no change to a held or
+    /// claimed session. The driver's frozen clock opens no output; platform
+    /// timing does.
+    package static func prepareForOutput() {
         guard !ExactEnv.agentFreezes, holders.isEmpty, captures.isEmpty, configuring == nil,
               speeches.isEmpty, spoken == nil, !inCall else { return }
         try? apply(resting)
@@ -277,8 +282,11 @@ package enum AudioSession {
     package static func stopsWhenIdle(_ holder: ObjectIdentifier, _ stop: @escaping () -> Bool) { idlers[holder] = stop }
     package static func forgetIdle(_ holder: ObjectIdentifier) { idlers[holder] = nil }
 
-    /// A media player exists, muted or not.
-    package static func playerCame(_ player: ObjectIdentifier) { players.insert(player) }
+    /// A media player exists, muted or not. It is made before it plays.
+    package static func playerCame(_ player: ObjectIdentifier) {
+        players.insert(player)
+        prepareForOutput()
+    }
     /// A media player is gone; with no player and no holder left, a
     /// playback app's session is given up unless a claim keeps it.
     package static func playerWent(_ player: ObjectIdentifier) {

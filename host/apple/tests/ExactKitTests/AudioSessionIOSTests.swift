@@ -6,6 +6,7 @@ import XCTest
 @testable import ExactAudioHost
 @testable import ExactKit
 @testable import ExactSurfaces
+@testable import ExactVideo
 
 private var categorySets = 0
 private var activations: [Bool] = []
@@ -124,13 +125,54 @@ final class AudioSessionIOSTests: XCTestCase {
         try session.setActive(false)
         try session.setCategory(.soloAmbient)
         try counting {
-            AudioSession.prepareForSurface()
+            AudioSession.prepareForOutput()
             XCTAssertEqual(session.category, .ambient)
             XCTAssertEqual(categorySets, 1)
-            AudioSession.prepareForSurface()
+            AudioSession.prepareForOutput()
             XCTAssertEqual(categorySets, 1, "ambient is already in force")
             XCTAssertEqual(activations, [], "the inactive session is never activated")
         }
+    }
+
+    /// A muted video never holds the session, and AVPlayer activates the
+    /// session as it finds it once it plays: in iOS's default `.soloAmbient`,
+    /// which does not mix, a silent background video stops other apps' audio.
+    func testANewPlayerTakesTheRestingConfigurationWithoutActivating() throws {
+        final class Player {}
+        let player = Player()
+        let cases: [(String, AVAudioSession.Category, AVAudioSession.CategoryOptions)] = [
+            ("ambient", .ambient, []), ("playback", .ambient, []), ("playback-mix", .playback, [.mixWithOthers]),
+        ]
+        for (value, category, options) in cases {
+            AudioSession.reset()
+            AudioSession.configuration = .init(value)
+            try session.setActive(false)
+            try session.setCategory(.soloAmbient)
+            try counting {
+                AudioSession.playerCame(ObjectIdentifier(player))
+                XCTAssertEqual(session.category, category, value)
+                // Ambient's mixing is inherent, whether or not readback includes the mix bit.
+                XCTAssertEqual(category == .ambient ? session.categoryOptions.subtracting(.mixWithOthers) : session.categoryOptions,
+                               options, value)
+                XCTAssertEqual(activations, [], "\(value): the inactive session is never activated")
+            }
+            AudioSession.playerWent(ObjectIdentifier(player))
+        }
+    }
+
+    func testAVideoElementRestsTheSessionBeforeItsFirstUpdate() throws {
+        XCTAssertFalse(ExactEnv.agentMode, "the driver's players do not join the session")
+        let appSession = ExactApp.shared.makeSession(label: "video-audio-preparation")
+        defer { appSession.destroy() }
+        try session.setActive(false)
+        try session.setCategory(.soloAmbient)
+        let node = NodeView(id: 100, kind: "video", presenter: appSession.presenter)
+        let video = VideoView(owner: node)
+        defer { video.invalidate() }
+        guard node.subviews.first != nil else {
+            return XCTFail("the video module is not beside this test runner (EXACT_VIDEO_DYLIB)")
+        }
+        XCTAssertEqual(session.category, .ambient, "the player exists before its source and `paused` arrive")
     }
 
     /// camchis's iPhone 12 log (#55): a module's output running under the
@@ -144,11 +186,11 @@ final class AudioSessionIOSTests: XCTestCase {
         try session.setActive(false)
         try session.setCategory(.soloAmbient)
         try counting {
-            AudioSession.prepareForSurface()
+            AudioSession.prepareForOutput()
             XCTAssertEqual(session.category, .playback)
             XCTAssertEqual(session.categoryOptions, [.mixWithOthers])
             XCTAssertEqual(categorySets, 1)
-            AudioSession.prepareForSurface()
+            AudioSession.prepareForOutput()
             XCTAssertEqual(categorySets, 1, "the configuration is already in force")
             XCTAssertEqual(activations, [], "the inactive session is never activated")
             try AudioSession.hold(ObjectIdentifier(canvas))
@@ -161,7 +203,7 @@ final class AudioSessionIOSTests: XCTestCase {
         AudioSession.configuration = .init("playback")
         try session.setActive(false)
         try session.setCategory(.soloAmbient)
-        AudioSession.prepareForSurface()
+        AudioSession.prepareForOutput()
         XCTAssertEqual(session.category, .ambient)
     }
 
@@ -203,7 +245,7 @@ final class AudioSessionIOSTests: XCTestCase {
         func unchanged() throws {
             let category = session.category, options = session.categoryOptions, mode = session.mode
             try counting {
-                AudioSession.prepareForSurface()
+                AudioSession.prepareForOutput()
                 XCTAssertEqual(categorySets, 0)
                 XCTAssertEqual(activations, [])
                 XCTAssertEqual(session.category, category)
