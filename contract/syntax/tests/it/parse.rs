@@ -324,6 +324,13 @@ fn rejections_carry_stable_ids_and_spans() {
             "syntax-tab-indent",
             3,
         ),
+        // Indentation is spaces: a no-break space is not one, there as
+        // between tokens.
+        (
+            "component A\n\u{a0}\u{a0}view\n",
+            "syntax-unexpected-char",
+            2,
+        ),
         (
             "component A\n  state x = \"open\n",
             "syntax-unterminated-string",
@@ -400,6 +407,9 @@ fn rejections_carry_stable_ids_and_spans() {
         assert_eq!(err.id, id, "{src:?} → {err}");
         assert_eq!(err.span.line, line, "{src:?} → {err}");
     }
+    // A no-break space is named by its code point, not shown as the space it looks like.
+    let err = parse("component A\n\u{a0}\u{a0}view\n").unwrap_err();
+    assert!(err.message.starts_with("unexpected U+00A0"), "{err}");
 }
 
 #[test]

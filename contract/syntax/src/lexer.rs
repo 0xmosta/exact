@@ -137,6 +137,9 @@ impl Lexer {
             if trimmed.is_empty() || trimmed.starts_with("//") {
                 return Ok(());
             }
+            // Indentation is spaces (a tab is refused below): other Unicode
+            // whitespace, such as a no-break space, is refused as a character.
+            let trimmed = line.trim_start_matches([' ', '\t']);
             let indent = line.len() - trimmed.len();
             // A declaration keyword in the first column cannot continue an
             // expression (it is never a value): a bracket left open above
@@ -590,6 +593,9 @@ impl Lexer {
                         id: "syntax-unexpected-char",
                         message: if c == '@' && ticket {
                             "unexpected `@`: quote a held ticket target in a test step, as `tap \"@browser\" dismissed` or `type \"@date\" \"2026-10-10\"`".into()
+                        } else if c.is_whitespace() {
+                            // Shown as itself, a no-break space looks like the space it is not.
+                            format!("unexpected U+{:04X}, white space that is not a space: indent and separate with spaces", c as u32)
                         } else {
                             format!("unexpected `{c}`")
                         },
