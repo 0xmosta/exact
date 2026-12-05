@@ -360,6 +360,10 @@ internal object WidgetStateWatch {
         ).fileKey()
     }.getOrNull()
 
+    internal fun isOrphanWritePinnedForTests(): Boolean = synchronized(lock) {
+        orphanWriteChannel?.isOpen == true
+    }
+
     private fun closeOrphanWritePinLocked() {
         runCatching { orphanWriteChannel?.close() }
         orphanWriteChannel = null
@@ -370,19 +374,16 @@ internal object WidgetStateWatch {
         closeOrphanWritePinLocked()
         if (!file.exists()) return
         // Hold a read-only fd on the cold-start orphan until revocation so POSIX cannot reuse its inode
-        // after unlink before the observer processes DELETE.
-        val path = file.toPath()
-        repeat(2) {
-            val keyBefore = fileKeyOf(file) ?: return
-            val ch = runCatching {
-                java.nio.channels.FileChannel.open(path, java.nio.file.StandardOpenOption.READ)
-            }.getOrNull() ?: return
-            val keyAfter = fileKeyOf(file)
-            if (keyAfter != null && keyAfter == keyBefore) {
-                orphanWriteChannel = ch
-                orphanWriteFileKey = keyAfter
-                return
-            }
+        // after unlink before the observer processes DELETE. Abandon immediately if the file changes mid-open.
+        val keyBefore = fileKeyOf(file) ?: return
+        val ch = runCatching {
+            java.nio.channels.FileChannel.open(file.toPath(), java.nio.file.StandardOpenOption.READ)
+        }.getOrNull() ?: return
+        val keyAfter = fileKeyOf(file)
+        if (keyAfter != null && keyAfter == keyBefore) {
+            orphanWriteChannel = ch
+            orphanWriteFileKey = keyAfter
+        } else {
             runCatching { ch.close() }
         }
     }
@@ -501,7 +502,7 @@ internal object WidgetStateWatch {
                     reconcileOrphanWrites = false
                     Triple(v, key, reconcileWriteEpoch)
                 }
-                var settled = true
+                var settled = false
                 try {
                     settled = ExactActivity.reconcileDrainPending(
                         app,
@@ -518,7 +519,7 @@ internal object WidgetStateWatch {
                 } finally {
                     synchronized(lock) {
                         val postKey = reconcileKey(dir)
-                        if (postKey == null || (settled && repairOrphans)) {
+                        if (postKey == null) {
                             clearOrphanRepairLocked()
                         }
                         val orphanStillPresent = isColdOrphanStillPresentLocked(dir)
@@ -626,6 +627,8 @@ internal object WidgetStateWatch {
                         } else {
                             observer?.stopWatching()
                             observer = null
+                            closeOrphanWritePinLocked()
+                            if (!hasZeroRev(dir)) clearOrphanRepairLocked()
                             installObserverLocked(app)
                             true
                         }

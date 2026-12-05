@@ -1098,6 +1098,7 @@ class HeadlessLaunchTest {
             WidgetStateWatch.start(app)
             main.idle()
             assertEquals("initial cold orphan attempt runs", 1, zeroRevReplacedAttempts)
+            assertTrue("cold orphan fd must be pinned while awaiting repair", WidgetStateWatch.isOrphanWritePinnedForTests())
             // Atomically replace writePending while app-revision stays 0 bytes: must NOT drain the live write.
             val replacementTmp = java.io.File(dir, ".store-write-pending.live.tmp").apply { writeText("new-live-write") }
             assertTrue(replacementTmp.renameTo(writePending))
@@ -1106,6 +1107,7 @@ class HeadlessLaunchTest {
             WidgetStateWatch.onOwnerReady(app)
             main.idle()
             assertEquals("zero-byte app-revision must defer repair while a replacement live write marker is present", 1, zeroRevReplacedAttempts)
+            assertFalse("pinned fd must close once inode mismatch is observed", WidgetStateWatch.isOrphanWritePinnedForTests())
             // Once the live write unlinks while app-revision is still 0 bytes, deferred zero-rev repair runs.
             writePending.delete()
             WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.DELETE, "store-write-pending")
@@ -1113,7 +1115,8 @@ class HeadlessLaunchTest {
             assertEquals("deferred zero-byte app-revision repair runs once live write clears", 2, zeroRevReplacedAttempts)
             assertEquals("rev-after-deferred-zero-repair", appRev.readText().trim())
 
-            // Unlink + immediate recreate BEFORE DELETE callback arrives: pinned fd prevents inode reuse so retry skips live write.
+            // Unlink + immediate recreate BEFORE DELETE callback arrives: pinned fd stays open across unlink
+            // (preventing POSIX inode reuse) and closes once the retry observes the mismatch.
             WidgetStateWatch.resetForTests()
             WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
             writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
@@ -1124,13 +1127,16 @@ class HeadlessLaunchTest {
             WidgetStateWatch.start(app)
             main.idle()
             assertEquals(1, unlinkRecreateAttempts)
+            assertTrue("orphan fd pin must be open before unlink", WidgetStateWatch.isOrphanWritePinnedForTests())
             writePending.delete()
+            assertTrue("orphan fd pin must remain open across unlink until mismatch or DELETE", WidgetStateWatch.isOrphanWritePinnedForTests())
             writePending.writeText("live-recreated-before-delete")
             main.idleFor(java.time.Duration.ofSeconds(35))
             WidgetStateWatch.start(app)
             WidgetStateWatch.onOwnerReady(app)
             main.idle()
             assertEquals("unlink+recreate before DELETE must not reuse pinned orphan inode or drain live write", 1, unlinkRecreateAttempts)
+            assertFalse("orphan fd pin must close once mismatch is observed", WidgetStateWatch.isOrphanWritePinnedForTests())
 
             // Same when DELETE arrives with non-empty app-revision before a live write starts.
             WidgetStateWatch.resetForTests()
