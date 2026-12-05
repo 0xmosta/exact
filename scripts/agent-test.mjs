@@ -22,8 +22,7 @@ export { NO_FAILURES, failureMark, unarranged, churnLines } from './agent-launch
 import { macAppGroup, macSandboxed } from './agent-build.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
 import { moduleDirectory, moduleRoster } from './launch-modules.mjs';
-import { onThisMachine, serverUrl } from './app-server.mjs';
-import { backendOrigin } from '../js/bake/src/typescript.mjs';
+import { requestServer } from './app-server.mjs';
 import { cleanRemoteStore, collectAppSecretGrants, validateSecretSteps } from './agent-secrets.mjs';
 import {
   backendFetchPrefixes,
@@ -529,10 +528,10 @@ export function driveNotes(s, { host, storage, origins = [] }) {
 /** A test's `request` line (LLP 1116.006 D8): `st.path` under `base`, the server URL the app calls (or a whole URL),
  * its body as JSON, `as` the bearer token, as the rest pattern names a persona. A status outside 200 through 299 or no
  * answer throws, saying what came back; with `expect <status>` (LLP 1116.010 D3) that status is what passes, and any other
- * throws: the test of a refusal. */
-export async function serverRequest(base, st) {
+ * throws: the test of a refusal. `unbuilt`: there is no `base` because the app has no build here (`requestServer`). */
+export async function serverRequest(base, st, unbuilt = false) {
   const whole = /^https?:\/\//.test(st.path);
-  if (!whole && !base) throw new Error(`request: app.ts calls no local server (http://127.0.0.1:<port>), so ${JSON.stringify(st.path)} is under nothing; write the whole URL`);
+  if (!whole && !base) throw new Error(`request: ${unbuilt ? "this app has no build here to read its server's address from" : 'app.ts calls no local server (http://127.0.0.1:<port>)'}, so ${JSON.stringify(st.path)} is under nothing; ${unbuilt ? 'name a server on this machine with --backend <url>, or ' : ''}write the whole URL`);
   const url = whole ? st.path : `${base}${st.path}`, said = `request ${st.method} ${url}${st.as ? ` as ${st.as}` : ''}`;
   const headers = { ...(st.body != null ? { 'content-type': 'application/json' } : {}), ...(st.as ? { authorization: `Bearer ${st.as}` } : {}) };
   let res;
@@ -788,10 +787,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   // Android's stores are on the device, out of the driver's reach, but a run's names stay its own there too (LLP 1107).
   const tag = base || host === 'android' ? `.r${process.pid}-${Math.random().toString(36).slice(2, 8)}` : '';
   sweepTestStores(base, storage);
-  // Where a `request` line's path is (LLP 1116.006 D8): the backend the build selected when it is on this
-  // machine (a checkout's fixture port, LLP 1142 D13), else the address app.ts calls.
-  const chosen = backendOrigin(selected.dir, launched);
-  const server = chosen && onThisMachine(chosen) ? chosen.replace(/\/+$/, '') : serverUrl(selected.dir);
+  const elsewhere = host === 'web' && /^https?:\/\//.test(url ?? '');
+  const { url: server, unbuilt } = requestServer(selected.dir, launched, elsewhere);
   let done = false;
   const scope = testScope(host), timing = launched.EXACT_AGENT_TIMING;
   for (const t of tests) {
@@ -839,7 +836,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       lines.push(st.line);
       leading++;
     }
-    if (host === 'web' && opensAt && /^https?:\/\//.test(url ?? '')) opensAt = new URL(opensAt, url).href;
+    if (opensAt && elsewhere) opensAt = new URL(opensAt, url).href;
     // Replay uses the already-resolved facts, including an authored `epoch now` (LLP 1116.007 D3.4).
     if (replayLaunch) Object.assign(facts, replayLaunch);
     facts.substitutes = substitutes;
@@ -1190,7 +1187,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           case 'clock': await packageClock(s, st.arg); input = null; loaded = true; if (/^\+?\d/.test(st.arg)) unpolled = null; break;
           // The driver writes through the app's server as another person (LLP 1116.006 D8), not the app: nothing it
           // shows changes until it reads again.
-          case 'request': await serverRequest(server, st); unpolled = st.line; break;
+          case 'request': await serverRequest(server, st, unbuilt); unpolled = st.line; break;
           case 'rotate': delivered(await s.rotate(st.orientation)); input = st.line; break;
           case 'keyboard-height': delivered(await s.keyboardHeight(st.clear ? null : st.points)); input = st.line; break;
           case 'await-keyboard': delivered(await s.awaitKeyboard(st.overlap)); input = st.line; break;
