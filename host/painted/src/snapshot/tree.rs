@@ -93,19 +93,34 @@ fn node(
                     out.insert("time".into(), Value::Object(time));
                 }
             }
+            let inherited_dec = ancestor_decoration(kernel, &n);
+            let mut meta = Vec::new();
+            run_meta(kernel, &n, inherited_dec, None, false, true, &mut meta);
             out.insert(
                 "lines".into(),
-                Value::Array(lines(kernel, plan, text, &n, &s)),
+                Value::Array(lines(kernel, plan, text, &n, &s, &meta, inherited_dec)),
             );
-            let inline_children: Vec<Value> = n
-                .children()
-                .into_iter()
-                .filter(|&c| {
-                    kernel.node(c).is_some_and(|cn| {
-                        cn.inline_box().is_some() && cn.frame.width > 0.0 && cn.frame.height > 0.0
-                    })
+            let inline_children: Vec<Value> = meta
+                .iter()
+                .enumerate()
+                .filter_map(|(run_idx, m)| {
+                    let c = m.inline_node?;
+                    let cn = kernel.node(c)?;
+                    if cn.frame.width <= 0.0 || cn.frame.height <= 0.0 {
+                        return None;
+                    }
+                    let mut child_val = node(kernel, plan, text, c, (f.x, f.y))?;
+                    if let Value::Object(ref mut obj) = child_val {
+                        obj.insert("inlineRun".into(), json!(run_idx));
+                        if m.hidden {
+                            obj.insert("hidden".into(), true.into());
+                        }
+                        if let Some(p) = m.privacy {
+                            obj.entry("privacy".to_owned()).or_insert_with(|| p.into());
+                        }
+                    }
+                    Some(child_val)
                 })
-                .filter_map(|c| node(kernel, plan, text, c, (f.x, f.y)))
                 .collect();
             if !inline_children.is_empty() {
                 out.insert("children".into(), Value::Array(inline_children));
@@ -565,6 +580,8 @@ fn lines(
     text: &Shared,
     n: &NodeRef<'_>,
     s: &StyleProps,
+    meta: &[RunMeta],
+    inherited_dec: u8,
 ) -> Vec<Value> {
     let widths = s.border_widths();
     let (pl, pt, pr, _) = kernel.resolved_padding(n.key).unwrap_or_default();
@@ -587,9 +604,6 @@ fn lines(
     }
     let paragraph = text.borrow_mut().paragraph(&spec, Some(width));
     let paragraph_public = inherited_public(kernel, n);
-    let inherited_dec = ancestor_decoration(kernel, n);
-    let mut meta = Vec::new();
-    run_meta(kernel, n, inherited_dec, None, false, true, &mut meta);
     let para_run_ranges = paragraph.run_ranges();
     let mut out = Vec::new();
     for line in paragraph.layout_runs() {
@@ -680,6 +694,7 @@ fn lines(
                     run_info.map_or(inherited_dec, |r| r.dec) | (r.mark & (UNDERLINE | STRIKE));
                 let family = resolve_font(plan, r.family);
                 let mut item = Map::new();
+                item.insert("run".into(), json!(run));
                 item.insert("x".into(), num(left + from));
                 item.insert("width".into(), num(to - from));
                 item.insert("start".into(), json!(units(a)));
@@ -765,6 +780,7 @@ struct RunMeta {
     dec: u8,
     privacy: Option<&'static str>,
     hidden: bool,
+    inline_node: Option<ViewId>,
 }
 
 /// Each canonical run's unresolved colour, accumulated decoration bits, and
@@ -799,6 +815,7 @@ fn run_meta(
             dec,
             privacy,
             hidden,
+            inline_node: None,
         });
         return;
     }
@@ -820,6 +837,7 @@ fn run_meta(
                 dec,
                 privacy: child_privacy,
                 hidden: child_hidden,
+                inline_node: Some(child.id),
             });
         }
     }

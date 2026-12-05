@@ -406,4 +406,16 @@ component Card
         run1_x >= img["x"].as_f64().unwrap() + 23.0,
         "trailing text run must start past the 24dp inline image: {line} vs {img}"
     );
+    assert_eq!(
+        runs[0]["run"], 0,
+        "leading run index must precede inline box: {line}"
+    );
+    assert_eq!(
+        img["inlineRun"], 1,
+        "inline box must carry its logical run index: {img}"
+    );
+    assert_eq!(
+        runs[1]["run"], 2,
+        "trailing run index must follow inline box: {line}"
+    );
 }

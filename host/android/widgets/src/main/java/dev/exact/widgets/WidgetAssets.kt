@@ -497,7 +497,8 @@ internal object WidgetAssets {
         next.x - (prev.x + prev.width) > 0.5f || prev.x - (next.x + next.width) > 0.5f
 
     /** Build accessible text for [lines] excluding `aria-hidden` and keyguard-redacted runs, interleaving any
-     * inline box descriptions at their logical position on each line. */
+     * inline box descriptions at their logical position on each line (using snapshot run indices when present so
+     * mixed-direction bidi runs stay in source order, else geometric order). */
     fun accessibleLinesText(
         lines: List<Line>,
         keyguard: Boolean,
@@ -507,15 +508,17 @@ internal object WidgetAssets {
     ): String? {
         if (lines.isEmpty()) return null
         val byLine = Array(lines.size) { mutableListOf<Pair<Node, String>>() }
+        val betweenLines = Array(lines.size + 1) { mutableListOf<Pair<Node, String>>() }
+        val allLinesHaveRuns = lines.all { l -> l.runs.any { it.runIndex != null } }
         for (pair in inlineImages) {
             val img = pair.first
             val top = img.y
             val bottom = img.y + img.height
             var bestIdx = -1
-            var bestOverlap = 0f
+            var bestOverlap = minOf(0.5f, img.height * 0.5f)
             for (i in lines.indices) {
                 val l = lines[i]
-                val overlap = minOf(bottom, l.top + l.height + 1f) - maxOf(top, l.top - 1f)
+                val overlap = minOf(bottom, l.top + l.height) - maxOf(top, l.top)
                 if (overlap > bestOverlap) {
                     bestOverlap = overlap
                     bestIdx = i
@@ -523,14 +526,41 @@ internal object WidgetAssets {
             }
             if (bestIdx >= 0) {
                 byLine[bestIdx].add(pair)
-                consumed?.add(img)
+            } else {
+                val slot = if (img.inlineRun != null && allLinesHaveRuns) {
+                    val targetRun = img.inlineRun
+                    lines.indexOfFirst { l -> l.runs.any { it.runIndex != null && it.runIndex > targetRun } }
+                        .let { if (it >= 0) it else lines.size }
+                } else {
+                    val cy = img.y + img.height / 2f
+                    lines.indexOfFirst { l -> cy < l.top + l.height / 2f }
+                        .let { if (it >= 0) it else lines.size }
+                }
+                betweenLines[slot].add(pair)
+            }
+            consumed?.add(img)
+        }
+        val rtlFallback = lines.first().rtl
+        val lineTexts = ArrayList<String>(lines.size + inlineImages.size)
+        fun emitSlot(slot: MutableList<Pair<Node, String>>) {
+            if (slot.isEmpty()) return
+            if (slot.all { it.first.inlineRun != null }) {
+                slot.sortBy { it.first.inlineRun!! }
+            } else {
+                slot.sortWith(compareBy({ it.first.y }, { (img, _) -> if (rtlFallback) -(img.x + img.width / 2f) else img.x + img.width / 2f }))
+            }
+            for ((_, desc) in slot) {
+                val t = desc.trim()
+                if (t.isNotEmpty()) lineTexts.add(t)
             }
         }
-        val lineTexts = ArrayList<String>(lines.size)
         for (i in lines.indices) {
+            emitSlot(betweenLines[i])
             val line = lines[i]
+            val useLogical = byLine[i].all { it.first.inlineRun != null } && line.runs.all { it.runIndex != null }
             val lineImgs = byLine[i].apply {
-                sortBy { (img, _) -> if (line.rtl) -(img.x + img.width / 2f) else img.x + img.width / 2f }
+                if (useLogical) sortBy { it.first.inlineRun!! }
+                else sortBy { (img, _) -> if (line.rtl) -(img.x + img.width / 2f) else img.x + img.width / 2f }
             }
             if (line.runs.isEmpty()) {
                 val seg = buildList {
@@ -548,8 +578,12 @@ internal object WidgetAssets {
                 val runCx = run.x + run.width / 2f
                 while (imgIdx < lineImgs.size) {
                     val (img, desc) = lineImgs[imgIdx]
-                    val cx = img.x + img.width / 2f
-                    val before = if (line.rtl) cx > runCx else cx < runCx
+                    val before = if (useLogical) {
+                        img.inlineRun!! < run.runIndex!!
+                    } else {
+                        val cx = img.x + img.width / 2f
+                        if (line.rtl) cx > runCx else cx < runCx
+                    }
                     if (!before) break
                     if (sb.isNotEmpty() && !sb.last().isWhitespace()) sb.append(' ')
                     sb.append(desc)
@@ -580,6 +614,7 @@ internal object WidgetAssets {
             val t = sb.toString().trim()
             if (t.isNotEmpty()) lineTexts.add(t)
         }
+        emitSlot(betweenLines[lines.size])
         return lineTexts.joinToString(" ").replace(Regex("\\s+"), " ").trim().ifEmpty { null }
     }
 }

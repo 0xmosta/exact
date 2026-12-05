@@ -63,9 +63,9 @@ internal class Inflater(
         val views = RemoteViews(pkg, R.layout.exact_widget_root)
         val rootPublic = root.privacy == "public"
         val rootRedact = keyguard && !rootPublic
-        val rootComposites = shouldCompositeSubtree(root, depth = 1, isRoot = true)
+        val rootComposites = shouldCompositeSubtree(root, depth = 1, isRoot = true, rootInset = inset)
         val rootFullBleedComposite = rootComposites && root.clipPath == null &&
-            !(root.clip && !root.hasUniformRoundCorners()) && root.opacity < 1f && overlaps(root, isRoot = true)
+            !(root.clip && !root.hasUniformRoundCorners()) && root.opacity < 1f && overlaps(root, isRoot = true, rootInset = inset)
 
         if (rootComposites) {
             // Root background paints inside the single composited bitmap so clip-path, elliptical clip, or group opacity is atomic.
@@ -189,8 +189,8 @@ internal class Inflater(
     }
 
     /** Whether [node] must render offscreen into one composited layer rather than separate child views. */
-    private fun shouldCompositeSubtree(node: Node, depth: Int, isRoot: Boolean): Boolean {
-        if (node.opacity < 1f && overlaps(node, isRoot)) return true
+    private fun shouldCompositeSubtree(node: Node, depth: Int, isRoot: Boolean, rootInset: Float = 0f): Boolean {
+        if (node.opacity < 1f && overlaps(node, isRoot, rootInset)) return true
         val hasContent = node.children.isNotEmpty() || node.lines.isNotEmpty() || node.progress != null || node.image != null
         if (node.clipPath != null && (hasContent || isRoot)) return true
         if (node.clip && !node.hasUniformRoundCorners() && hasContent) return true
@@ -909,8 +909,21 @@ internal class Inflater(
             }
         }
 
-        val description = if (hidden) null else (if (!redact) node.label else null) ?: accessibleLinesText(node.lines, isPublic)
+        val inlineConsumed = Collections.newSetFromMap(IdentityHashMap<Node, Boolean>())
+        val description = if (hidden) null else (if (!redact) node.label else null) ?: run {
+            if (node.lines.isNotEmpty() && node.children.isNotEmpty()) {
+                val inlineChildren = node.children.mapNotNull { child ->
+                    val desc = subtreeDescription(child, skipChildLinks = true, isRoot = false, inheritedPublic = isPublic)
+                        ?: return@mapNotNull null
+                    child to desc
+                }
+                WidgetAssets.accessibleLinesText(node.lines, keyguard, isPublic, inlineChildren, inlineConsumed)
+            } else {
+                accessibleLinesText(node.lines, isPublic)
+            }
+        }
         var described = !describe || hidden || description == null
+        var usedParagraphDesc = false
 
         node.image?.let { img ->
             if (redact) {
@@ -972,6 +985,7 @@ internal class Inflater(
                     if (speak) {
                         textView.setContentDescription(R.id.exact_widget_view, description)
                         described = true
+                        usedParagraphDesc = true
                     }
                     val drawn = measure(shown, first.size, line.rtl, letterSpacingEm)
                     place(textView, R.id.exact_widget_view, x + left, y + line.baseline - drawn.baseline,
@@ -997,6 +1011,7 @@ internal class Inflater(
                     if (speak) {
                         view.setContentDescription(R.id.exact_widget_view, description)
                         described = true
+                        usedParagraphDesc = true
                     }
                     parent.addView(parentId, view)
                 }
@@ -1026,7 +1041,10 @@ internal class Inflater(
                 renderProgress(parent, parentId, node, progress, x, y, alpha, hidden, if (!described) node.label else null)
             }
         }
-        for (child in node.children) contents(parent, parentId, child, x, y, depth, alpha, hidden, isPublic = isPublic)
+        val inlineSpokenInText = usedParagraphDesc && inlineConsumed.isNotEmpty()
+        for (child in node.children) {
+            contents(parent, parentId, child, x, y, depth, alpha, hidden || (inlineSpokenInText && child in inlineConsumed), isPublic = isPublic)
+        }
     }
 
     private fun renderBorder(parent: RemoteViews, parentId: Int, node: Node, b: Border, x: Float, y: Float, alpha: Float) {
@@ -1133,7 +1151,7 @@ internal class Inflater(
     }
 
     /** Whether any two of the boxes [node] paints overlap: its own background and each descendant's paint or text. */
-    private fun overlaps(node: Node, isRoot: Boolean = false): Boolean {
+    private fun overlaps(node: Node, isRoot: Boolean = false, rootInset: Float = 0f): Boolean {
         val boxes = mutableListOf<FloatArray>()
         fun collect(n: Node, ox: Float, oy: Float, rootNode: Boolean): Boolean {
             val x = ox + n.x
@@ -1146,7 +1164,12 @@ internal class Inflater(
             if (n.progress != null) layers++
             if (n.image != null) layers++
             if (layers >= 2) return true
-            if (layers == 1) boxes.add(floatArrayOf(x, y, x + n.width, y + n.height))
+            if (layers == 1) {
+                val expand = if (rootNode && rootInset > 0f && n.clipPath == null &&
+                    !(n.clip && !n.hasUniformRoundCorners())
+                ) rootInset else 0f
+                boxes.add(floatArrayOf(x - expand, y - expand, x + n.width + expand, y + n.height + expand))
+            }
             for (c in n.children) if (collect(c, x, y, false)) return true
             return false
         }
@@ -1159,9 +1182,6 @@ internal class Inflater(
         return false
     }
 
-    private fun hasInlineGap(prev: Run, next: Run): Boolean =
-        next.x - (prev.x + prev.width) > 0.5f || prev.x - (next.x + next.width) > 0.5f
-
     private fun canRenderNatively(line: Line, nodePublic: Boolean): Boolean {
         if (line.runs.isEmpty()) return true
         val split = groups(line, nodePublic)
@@ -1170,7 +1190,7 @@ internal class Inflater(
             for (i in 1 until split.size) {
                 val prev = split[i - 1].last()
                 val cur = split[i].first()
-                if (cur.start > prev.end || hasInlineGap(prev, cur)) continue
+                if (cur.start > prev.end || WidgetAssets.hasInlineGap(prev, cur)) continue
                 val at = cur.start
                 if (at <= 0 || at >= line.text.length) return false
                 if (!(line.text[at - 1].isWhitespace() || line.text[at].isWhitespace())) return false
@@ -1192,7 +1212,7 @@ internal class Inflater(
             val last = out.lastOrNull()
             if (last != null &&
                 last.last().end == run.start &&
-                !hasInlineGap(last.last(), run) &&
+                !WidgetAssets.hasInlineGap(last.last(), run) &&
                 last.last().color == run.color &&
                 last.last().isRedacted(keyguard, nodePublic) == run.isRedacted(keyguard, nodePublic)
             ) {

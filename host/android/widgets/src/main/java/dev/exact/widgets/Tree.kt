@@ -32,6 +32,7 @@ internal class Node(
     val progress: Progress?,
     val image: Image?,
     val children: List<Node>,
+    val inlineRun: Int? = null,
 ) {
     /** Four corner radii (top-left, top-right, bottom-right, bottom-left), uniform or elliptical. */
     fun cornerRadii(): List<Radius> =
@@ -76,6 +77,7 @@ internal class Node(
             progress = o.optJSONObject("progress")?.let(Progress::parse),
             image = o.optJSONObject("image")?.let(Image::parse),
             children = o.optJSONArray("children").objects().map(::parse),
+            inlineRun = if (o.has("inlineRun")) o.getInt("inlineRun") else null,
         )
     }
 }
@@ -219,6 +221,7 @@ internal class Run(
     val privacy: String? = null,
     val hidden: Boolean = false,
     val spoken: String? = null,
+    val runIndex: Int? = null,
 ) {
     /** Whether this inline run must be redacted on a locked keyguard under [nodePublic]. */
     fun isRedacted(keyguard: Boolean, nodePublic: Boolean): Boolean {
@@ -249,6 +252,7 @@ internal class Run(
             privacy = o.optString("privacy").ifEmpty { null },
             hidden = o.optBoolean("hidden"),
             spoken = if (o.has("spoken")) o.optString("spoken").ifEmpty { null } else null,
+            runIndex = if (o.has("run")) o.getInt("run") else null,
         )
     }
 }

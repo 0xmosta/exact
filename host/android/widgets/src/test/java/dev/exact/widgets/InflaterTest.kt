@@ -960,16 +960,16 @@ class InflaterTest {
         assertEquals("ProgressBar must use physical LEFT|TOP layout_gravity", android.view.Gravity.LEFT or android.view.Gravity.TOP, barGravity)
         assertEquals("TextView must use physical LEFT|TOP layout_gravity", android.view.Gravity.LEFT or android.view.Gravity.TOP, textGravity)
 
-        // 5. Inline image inside text splits runs across the geometric 24dp x-gap so "cd" renders past the image
-        //    and TalkBack separates the surrounding words cleanly.
+        // 5. Native paragraph with inline image splits runs across the geometric 24dp x-gap, interleaves the inline
+        //    label in logical sentence order, and silences the inline ImageView to avoid out-of-order duplication.
         val inlineImgNode = root("""{"x":0,"y":0,"w":140,"h":40,"lines":[
             {"text":"abcd","x":0,"top":0,"height":24,"baseline":18,"width":60,"rtl":false,
              "runs":[
-                 {"start":0,"end":2,"x":0,"width":18,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,"color":{"l":-16777216,"d":-16777216}},
-                 {"start":2,"end":4,"x":42,"width":18,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,"color":{"l":-16777216,"d":-16777216}}
+                 {"run":0,"start":0,"end":2,"x":0,"width":18,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,"color":{"l":-16777216,"d":-16777216}},
+                 {"run":2,"start":2,"end":4,"x":42,"width":18,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,"color":{"l":-16777216,"d":-16777216}}
              ]}
         ],"children":[
-            {"x":18,"y":2,"w":24,"h":20,"label":"Star","image":{"src":"symbol:star","contentBox":[0,0,24,20],
+            {"inlineRun":1,"x":18,"y":2,"w":24,"h":20,"label":"Star","image":{"src":"symbol:star","contentBox":[0,0,24,20],
              "symbol":{"paths":[[["M",0,0],["L",10,10],["Z"]]],"viewBox":[0,0,24,24],"filled":true,"evenOdd":false,"mirror":false,"weight":400,"rect":[0,0,24,20]}}}
         ]}""")
         val inlineView = apply(inlineImgNode)
@@ -977,26 +977,35 @@ class InflaterTest {
         assertEquals(listOf("ab", "cd"), inlineTexts.map { it.text.toString() })
         val cdMarginLeft = (inlineTexts[1].layoutParams as ViewGroup.MarginLayoutParams).leftMargin
         assertTrue("trailing text run must be placed past the inline image (got marginLeft=$cdMarginLeft)", cdMarginLeft >= 40)
-        assertEquals("ab cd", inlineTexts.first().contentDescription.toString())
+        assertEquals("ab Star cd", inlineTexts.first().contentDescription.toString())
         val inlineImgs = all(inlineView.findViewById(R.id.exact_widget_content)).filterIsInstance<android.widget.ImageView>()
         assertEquals(1, inlineImgs.size)
-        assertEquals("Star", inlineImgs.single().contentDescription?.toString())
+        assertNull("consumed inline image must not emit a duplicate out-of-order label", inlineImgs.single().contentDescription)
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, inlineImgs.single().importantForAccessibility)
 
-        // 6. Composited paragraph interleaves inline image label in logical sentence order ("Turn left at the station").
-        val compositedInline = apply(root("""{"x":0,"y":0,"w":200,"h":40,"opacity":0.8,"background":{"l":-16777216,"d":-16777216},
-            "children":[{"x":0,"y":0,"w":200,"h":30,"lines":[
-                {"text":"Turnat the station","x":0,"top":0,"height":24,"baseline":18,"width":160,"rtl":false,
-                 "runs":[
-                     {"start":0,"end":4,"x":0,"width":30,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,"color":{"l":-1,"d":-1}},
-                     {"start":4,"end":18,"x":54,"width":106,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,"color":{"l":-1,"d":-1}}
-                 ]}
-            ],"children":[
-                {"x":30,"y":2,"w":24,"h":20,"label":"left","image":{"src":"symbol:star","contentBox":[0,0,24,20],
-                 "symbol":{"paths":[[["M",0,0],["L",10,10],["Z"]]],"viewBox":[0,0,24,24],"filled":true,"evenOdd":false,"mirror":false,"weight":400,"rect":[0,0,24,20]}}}
-            ]}]}"""))
+        // 6. Both composited and native mixed-direction RTL+LTR paragraphs preserve logical source order via run/inlineRun
+        //    even when an embedded LTR inline icon sits visually to the right of its preceding word.
+        val mixedBidiParagraphJson = """{"x":0,"y":0,"w":220,"h":30,"lines":[
+            {"text":"مرحبا Gate B","x":0,"top":0,"height":24,"baseline":18,"width":200,"rtl":true,
+             "runs":[
+                 {"run":0,"start":0,"end":6,"x":150,"width":50,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,"color":{"l":-1,"d":-1}},
+                 {"run":1,"start":6,"end":11,"x":50,"width":36,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,"color":{"l":-1,"d":-1}},
+                 {"run":3,"start":11,"end":12,"x":114,"width":14,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,"color":{"l":-1,"d":-1}}
+             ]}
+        ],"children":[
+            {"inlineRun":2,"x":88,"y":2,"w":24,"h":20,"label":"left","image":{"src":"symbol:star","contentBox":[0,0,24,20],
+             "symbol":{"paths":[[["M",0,0],["L",10,10],["Z"]]],"viewBox":[0,0,24,24],"filled":true,"evenOdd":false,"mirror":false,"weight":400,"rect":[0,0,24,20]}}}
+        ]}"""
+        val compositedInline = apply(root("""{"x":0,"y":0,"w":220,"h":40,"opacity":0.8,"background":{"l":-16777216,"d":-16777216},
+            "children":[$mixedBidiParagraphJson]}"""))
         val compositedDescs = all(compositedInline.findViewById(R.id.exact_widget_content))
             .mapNotNull { it.contentDescription?.toString() }
-        assertEquals(listOf("Turn left at the station"), compositedDescs)
+        assertEquals(listOf("مرحبا Gate left B"), compositedDescs)
+        val nativeBidi = apply(root(mixedBidiParagraphJson))
+        val nativeBidiDescs = all(nativeBidi.findViewById(R.id.exact_widget_content))
+            .filter { it.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+            .mapNotNull { it.contentDescription?.toString() }
+        assertEquals(listOf("مرحبا Gate left B"), nativeBidiDescs)
 
         // 7. Full-bleed rounded translucent root records square full-bleed fill bounds so a corner indeterminate bar
         //    overlaps the root fill and uses group opacity (no double-blending).
@@ -1013,5 +1022,48 @@ class InflaterTest {
         assertEquals(0.5f, cornerGroup.alpha, 0.01f)
         val cornerBar = cornerAll.filterIsInstance<android.widget.ProgressBar>().single()
         assertEquals("corner indeterminate bar inside group wrapper keeps alpha=1.0", 1.0f, cornerBar.alpha, 0.01f)
+
+        // 8. Child confined to the 16dp full-bleed margin still overlaps the translucent root fill and triggers compositing.
+        val marginChildRoot = Inflater(context, links, now, elapsed, bitmapScale = 1f).widget(
+            Node.parse(JSONObject("""{"x":0,"y":0,"w":100,"h":100,"opacity":0.5,"background":{"l":-65536,"d":-65536},
+                "children":[
+                    {"x":-12,"y":4,"w":8,"h":8,"background":{"l":-16776961,"d":-16776961}}
+                ]}""")),
+            inset = 16f,
+        ).apply(context, FrameLayout(context))
+        val fillView = marginChildRoot.findViewById<android.widget.ImageView>(R.id.exact_widget_fill)
+        assertEquals(
+            "full-bleed margin child must composite with translucent root instead of leaving root fill separate",
+            0f,
+            fillView.alpha,
+            0.01f,
+        )
+        val compositedMarginImg = all(marginChildRoot.findViewById(R.id.exact_widget_content))
+            .filterIsInstance<android.widget.ImageView>().single()
+        assertNull("composited bitmap view must not use a flat tint fill", compositedMarginImg.imageTintList)
+        assertEquals(
+            "composited bitmap spans root plus both 16dp full-bleed margins",
+            (132f * context.resources.displayMetrics.density).toInt(),
+            compositedMarginImg.layoutParams.width,
+        )
+
+        // 9. Touching wrapped image-only lines (leading, middle, trailing) do not misattach to adjacent text lines.
+        val wrappedImgOnly = apply(root("""{"x":0,"y":0,"w":140,"h":120,"opacity":0.8,"background":{"l":-16777216,"d":-16777216},
+            "children":[{"x":0,"y":0,"w":140,"h":110,"lines":[
+                {"text":"Top","x":0,"top":20,"height":20,"baseline":35,"width":40,"rtl":false,
+                 "runs":[{"start":0,"end":3,"x":0,"width":40,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,"color":{"l":-1,"d":-1}}]},
+                {"text":"Bottom","x":0,"top":64,"height":20,"baseline":79,"width":80,"rtl":false,
+                 "runs":[{"start":0,"end":6,"x":0,"width":80,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,"color":{"l":-1,"d":-1}}]}
+            ],"children":[
+                {"x":0,"y":0,"w":120,"h":20,"label":"Banner","image":{"src":"symbol:star","contentBox":[0,0,120,20],
+                 "symbol":{"paths":[[["M",0,0],["L",10,10],["Z"]]],"viewBox":[0,0,24,24],"filled":true,"evenOdd":false,"mirror":false,"weight":400,"rect":[0,0,120,20]}}},
+                {"x":0,"y":40,"w":24,"h":24,"label":"Chart","image":{"src":"symbol:star","contentBox":[0,0,24,24],
+                 "symbol":{"paths":[[["M",0,0],["L",10,10],["Z"]]],"viewBox":[0,0,24,24],"filled":true,"evenOdd":false,"mirror":false,"weight":400,"rect":[0,0,24,24]}}},
+                {"x":0,"y":84,"w":24,"h":24,"label":"Right arrow","image":{"src":"symbol:star","contentBox":[0,0,24,24],
+                 "symbol":{"paths":[[["M",0,0],["L",10,10],["Z"]]],"viewBox":[0,0,24,24],"filled":true,"evenOdd":false,"mirror":false,"weight":400,"rect":[0,0,24,24]}}}
+            ]}]}"""))
+        val wrappedDescs = all(wrappedImgOnly.findViewById(R.id.exact_widget_content))
+            .mapNotNull { it.contentDescription?.toString() }
+        assertEquals(listOf("Banner Top Chart Bottom Right arrow"), wrappedDescs)
     }
 }

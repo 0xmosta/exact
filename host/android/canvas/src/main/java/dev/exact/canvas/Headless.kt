@@ -61,7 +61,7 @@ internal object Headless {
         val scale = Device.scale(app)
         owner.window(metrics.widthPixels, metrics.heightPixels, scale, IntArray(16))
         owner.boot(metrics.widthPixels, metrics.heightPixels, scale, app.filesDir.absolutePath, app.noBackupFilesDir.absolutePath, false,
-            started = Exact.hiddenAtBoot()) {}
+            started = Exact.hiddenAtBoot()) { ok -> if (ok) WidgetStateWatch.onOwnerReady(app) }
     }
 }
 
@@ -154,12 +154,16 @@ internal object WidgetStateWatch {
     private var reconcilingDrain = false
     private var reconcilePending = false
     private var reconcileOrphanWrites = false
+    private var orphanRepairNeeded = false
     private var reconcileRetryAttempts = 0
+    private var reconcileWaitingRetry: Runnable? = null
+    private var broadcastRetryPending = false
+    private var broadcastRetryAttempts = 0
     @Volatile internal var testHandlerOverride: Handler? = null
 
     /** Block until currently queued watch handler messages finish (unit tests only). */
     internal fun awaitWatchIdleForTests(timeoutMs: Long = 5_000L) {
-        val h = synchronized(lock) { watchHandler ?: testHandlerOverride } ?: return
+        val h = synchronized(lock) { testHandlerOverride ?: watchHandler } ?: return
         if (Looper.myLooper() == h.looper) return
         val latch = java.util.concurrent.CountDownLatch(1)
         h.post { latch.countDown() }
@@ -178,7 +182,11 @@ internal object WidgetStateWatch {
             reconcilingDrain = false
             reconcilePending = false
             reconcileOrphanWrites = false
+            orphanRepairNeeded = false
             reconcileRetryAttempts = 0
+            reconcileWaitingRetry = null
+            broadcastRetryPending = false
+            broadcastRetryAttempts = 0
         }
         testHandlerOverride = null
     }
@@ -187,7 +195,8 @@ internal object WidgetStateWatch {
             firstDirtyAt = 0L
             appContext
         } ?: return@Runnable
-        sendWidgetBroadcasts(ctx)
+        val dir = java.io.File(ctx.noBackupFilesDir, "exact-widgets")
+        if (!sendWidgetBroadcasts(ctx)) scheduleBroadcastRetryIfNeeded(ctx, dir)
     }
 
     private fun ensureWatchHandlerLocked(): Handler {
@@ -203,6 +212,7 @@ internal object WidgetStateWatch {
     fun start(context: Context) {
         if (android.os.Build.VERSION.SDK_INT < 31) return
         val app = context.applicationContext
+        val dir = java.io.File(app.noBackupFilesDir, "exact-widgets")
         val installed = synchronized(lock) {
             appContext = app
             ensureWatchHandlerLocked()
@@ -214,11 +224,43 @@ internal object WidgetStateWatch {
             }
         }
         if (installed) {
-            val dir = java.io.File(app.noBackupFilesDir, "exact-widgets")
-            triggerDrainReconcileIfNeeded(app, dir, includeOrphanWriteRepair = true)
-            if (needsStartupRevisionBroadcast(dir)) {
+            val hasColdOrphan = needsReconcile(dir, includeOrphanWriteRepair = true)
+            synchronized(lock) { orphanRepairNeeded = hasColdOrphan }
+            if (needsStartupBroadcast(dir)) {
                 dispatchBroadcastNow(app)
             }
+            if (hasColdOrphan) {
+                triggerDrainReconcileIfNeeded(app, dir, includeOrphanWriteRepair = true)
+            }
+        } else {
+            val retryOrphans = synchronized(lock) {
+                broadcastRetryAttempts = 0
+                orphanRepairNeeded
+            }
+            if (needsStartupBroadcast(dir)) {
+                dispatchBroadcastNow(app)
+            }
+            if (retryOrphans) {
+                triggerDrainReconcileIfNeeded(app, dir, includeOrphanWriteRepair = true)
+            }
+        }
+    }
+
+    /** Re-kick any cold-start orphan-write repair or failed startup broadcast once [Owner.boot] finishes. */
+    internal fun onOwnerReady(context: Context) {
+        if (android.os.Build.VERSION.SDK_INT < 31) return
+        val app = context.applicationContext
+        val dir = java.io.File(app.noBackupFilesDir, "exact-widgets")
+        val retryOrphans = synchronized(lock) {
+            if (observer == null) return
+            broadcastRetryAttempts = 0
+            orphanRepairNeeded
+        }
+        if (retryOrphans) {
+            triggerDrainReconcileIfNeeded(app, dir, includeOrphanWriteRepair = true)
+        }
+        if (needsStartupBroadcast(dir)) {
+            dispatchBroadcastNow(app)
         }
     }
 
@@ -229,9 +271,13 @@ internal object WidgetStateWatch {
         java.io.File(dir, "store-write-pending").exists() ||
             java.io.File(dir, "store-drain-pending").exists()
 
-    private fun needsStartupRevisionBroadcast(dir: java.io.File): Boolean {
-        if (hasAnyPendingMarker(dir)) return false
-        val rev = readNonEmptyToken(java.io.File(dir, "app-revision")) ?: return false
+    /** Whether placed widgets must be woken at startup: either a pending marker / 0-byte revision requires an
+     * immediate fail-closed refresh, or the settled `app-revision` has not yet been broadcast. */
+    private fun needsStartupBroadcast(dir: java.io.File): Boolean {
+        if (hasAnyPendingMarker(dir)) return true
+        val revFile = java.io.File(dir, "app-revision")
+        if (revFile.exists() && revFile.length() == 0L) return true
+        val rev = readNonEmptyToken(revFile) ?: return false
         val notified = readNonEmptyToken(java.io.File(dir, "last-broadcast-revision"))
         return rev != notified
     }
@@ -241,6 +287,7 @@ internal object WidgetStateWatch {
     fun broadcastNow(context: Context) {
         if (android.os.Build.VERSION.SDK_INT < 31) return
         val app = context.applicationContext
+        val dir = java.io.File(app.noBackupFilesDir, "exact-widgets")
         val now = android.os.SystemClock.elapsedRealtime()
         synchronized(lock) {
             firstDirtyAt = 0L
@@ -248,18 +295,40 @@ internal object WidgetStateWatch {
             lastSettledAt = now
             watchHandler?.removeCallbacks(settledBroadcast)
             testHandlerOverride?.removeCallbacks(settledBroadcast)
+            if (!broadcastRetryPending) broadcastRetryAttempts = 0
         }
-        sendWidgetBroadcasts(app)
+        if (!sendWidgetBroadcasts(app)) scheduleBroadcastRetryIfNeeded(app, dir)
     }
 
     /** Dispatch immediate widget broadcasts off Android's shared `FileObserver$ObserverThread`. */
     private fun dispatchBroadcastNow(app: Context) {
+        val dir = java.io.File(app.noBackupFilesDir, "exact-widgets")
         synchronized(lock) {
             firstDirtyAt = 0L
+            if (!broadcastRetryPending) broadcastRetryAttempts = 0
             val handler = ensureWatchHandlerLocked()
             handler.removeCallbacks(settledBroadcast)
-            handler.post { sendWidgetBroadcasts(app) }
+            handler.post {
+                if (!sendWidgetBroadcasts(app)) scheduleBroadcastRetryIfNeeded(app, dir)
+            }
         }
+    }
+
+    private fun scheduleBroadcastRetryIfNeeded(app: Context, dir: java.io.File) {
+        if (!needsStartupBroadcast(dir)) return
+        val scheduled = synchronized(lock) {
+            if (broadcastRetryPending || broadcastRetryAttempts >= 4) return
+            broadcastRetryPending = true
+            broadcastRetryAttempts++
+            val delayMs = 2_000L shl (broadcastRetryAttempts - 1).coerceAtMost(3)
+            ensureWatchHandlerLocked() to delayMs
+        }
+        scheduled.first.postDelayed({
+            synchronized(lock) { broadcastRetryPending = false }
+            if (needsStartupBroadcast(dir) && !sendWidgetBroadcasts(app)) {
+                scheduleBroadcastRetryIfNeeded(app, dir)
+            }
+        }, scheduled.second)
     }
 
     private fun needsReconcile(dir: java.io.File, includeOrphanWriteRepair: Boolean): Boolean {
@@ -272,27 +341,42 @@ internal object WidgetStateWatch {
 
     /** Reconcile leftover `store-drain-pending` (and on cold startup, any orphaned `store-write-pending` or 0-byte
      * `app-revision` left by a crashed background write) once writes settle cleanly, retrying with backoff if a slow
-     * cold boot times out the 2s drain barrier. */
+     * cold boot times out the 2s drain barrier and re-running from [onOwnerReady] if boot outlasts retries. */
     private fun triggerDrainReconcileIfNeeded(
         app: Context,
         dir: java.io.File,
         includeOrphanWriteRepair: Boolean = false,
     ) {
-        if (!needsReconcile(dir, includeOrphanWriteRepair)) return
+        if (!needsReconcile(dir, includeOrphanWriteRepair)) {
+            if (includeOrphanWriteRepair) synchronized(lock) { orphanRepairNeeded = false }
+            return
+        }
         val handler = synchronized(lock) {
-            if (includeOrphanWriteRepair) reconcileOrphanWrites = true
+            if (includeOrphanWriteRepair) {
+                reconcileOrphanWrites = true
+                orphanRepairNeeded = true
+            }
             if (reconcilingDrain) {
                 reconcilePending = true
+                reconcileWaitingRetry?.let { waiting ->
+                    reconcileWaitingRetry = null
+                    reconcileRetryAttempts = 0
+                    val h = ensureWatchHandlerLocked()
+                    h.removeCallbacks(waiting)
+                    h.post(waiting)
+                }
                 return
             }
             reconcilingDrain = true
             reconcilePending = false
             reconcileRetryAttempts = 0
+            reconcileWaitingRetry = null
             ensureWatchHandlerLocked()
         }
         handler.post(object : Runnable {
             override fun run() {
                 val repairOrphans = synchronized(lock) {
+                    reconcileWaitingRetry = null
                     val v = reconcileOrphanWrites
                     reconcileOrphanWrites = false
                     v
@@ -302,11 +386,15 @@ internal object WidgetStateWatch {
                     settled = ExactActivity.reconcileDrainPending(app, includeOrphanWriteRepair = repairOrphans)
                 } finally {
                     val delayMs = synchronized(lock) {
+                        if (settled && repairOrphans && !reconcileOrphanWrites) {
+                            orphanRepairNeeded = false
+                        }
                         if (!settled && reconcileRetryAttempts < 4 && needsReconcile(dir, repairOrphans || reconcileOrphanWrites)) {
                             if (repairOrphans) reconcileOrphanWrites = true
                             reconcileRetryAttempts++
                             reconcilePending = false
-                            2_000L
+                            reconcileWaitingRetry = this
+                            2_000L shl (reconcileRetryAttempts - 1).coerceAtMost(3)
                         } else if (reconcilePending && needsReconcile(dir, reconcileOrphanWrites)) {
                             reconcilePending = false
                             reconcileRetryAttempts = 0
@@ -326,15 +414,15 @@ internal object WidgetStateWatch {
         })
     }
 
-    private fun sendWidgetBroadcasts(app: Context) {
+    private fun sendWidgetBroadcasts(app: Context): Boolean {
         val dir = java.io.File(app.noBackupFilesDir, "exact-widgets")
         val revBefore = if (!hasAnyPendingMarker(dir)) readNonEmptyToken(java.io.File(dir, "app-revision")) else null
         val manager = runCatching {
             app.getSystemService(android.appwidget.AppWidgetManager::class.java)
-        }.getOrNull() ?: return
+        }.getOrNull() ?: return false
         val providers = runCatching {
             manager.getInstalledProvidersForPackage(app.packageName, null)
-        }.getOrNull() ?: return
+        }.getOrNull() ?: return false
         var allSent = true
         for (info in providers) {
             val ids = runCatching { manager.getAppWidgetIds(info.provider) }.getOrElse {
@@ -351,9 +439,10 @@ internal object WidgetStateWatch {
             }.isSuccess
             if (!ok) allSent = false
         }
-        if (allSent && revBefore != null) {
+        if (allSent) {
             synchronized(lock) {
-                if (!hasAnyPendingMarker(dir) &&
+                broadcastRetryAttempts = 0
+                if (revBefore != null && !hasAnyPendingMarker(dir) &&
                     readNonEmptyToken(java.io.File(dir, "app-revision")) == revBefore
                 ) {
                     runCatching {
@@ -369,6 +458,7 @@ internal object WidgetStateWatch {
                 }
             }
         }
+        return allSent
     }
 
     @android.annotation.TargetApi(31)

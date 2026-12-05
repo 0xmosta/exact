@@ -659,18 +659,20 @@ class HeadlessLaunchTest {
             )
             assertEquals("rev-after-signout", lastBroadcastRev.readText().trim())
 
-            // 5. Slow cold boot timeout retains orphan-write repair request and retries cleanly after delay.
+            // 5. Cold start with leftover store-write-pending immediately broadcasts fail-closed wake, retries on
+            //    timeout, and completes orphan repair via onOwnerReady even after all startup drain retries exhaust.
             WidgetStateWatch.resetForTests()
             WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
             writePending.writeText("orphan-after-slow-boot")
             appRev.writeText("rev-before-orphan")
+            lastBroadcastRev.writeText("rev-before-orphan")
             var drainAttempts = 0
             Host.storeDrainResult = {
                 drainAttempts++
-                if (drainAttempts == 1) {
+                if (drainAttempts <= 5) {
                     false
                 } else {
-                    // Simulate Rust drain_clean removing the orphaned marker and advancing app-revision.
+                    // Simulate Rust drain_clean removing the orphaned marker and advancing app-revision once boot settles.
                     writePending.delete()
                     appRev.writeText("rev-repaired")
                     true
@@ -681,11 +683,47 @@ class HeadlessLaunchTest {
             main.idle()
             assertEquals("first drain attempt timed out during boot", 1, drainAttempts)
             assertTrue("orphan marker remains until drain succeeds", writePending.exists())
-            assertTrue("no premature broadcast before drain succeeds", shadowApp.broadcastIntents.isEmpty())
-            main.idleFor(java.time.Duration.ofSeconds(3))
-            assertEquals("delayed retry must retain includeOrphanWriteRepair=true and complete", 2, drainAttempts)
+            assertTrue(
+                "cold start with pending marker must wake widgets immediately to fail closed",
+                shadowApp.broadcastIntents.any { it.action == android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE },
+            )
+            assertEquals("rev-before-orphan", lastBroadcastRev.readText().trim())
+            // Exhaust all 4 exponential-backoff retries while owner boot is still busy.
+            main.idleFor(java.time.Duration.ofSeconds(35))
+            assertEquals("initial attempt plus 4 startup retries run while owner is busy", 5, drainAttempts)
+            assertTrue("orphan marker still present while boot timed out", writePending.exists())
+            shadowApp.clearBroadcastIntents()
+            // Once Owner.boot finishes, onOwnerReady immediately runs orphan repair and broadcasts the repaired revision.
+            WidgetStateWatch.onOwnerReady(app)
+            main.idle()
+            assertEquals("onOwnerReady must still complete orphan repair after startup retries exhausted", 6, drainAttempts)
             assertFalse(writePending.exists())
             assertEquals("rev-repaired", lastBroadcastRev.readText().trim())
+            assertTrue(shadowApp.broadcastIntents.any { it.action == android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE })
+
+            // 6. Transient broadcast failure at startup retries in-process until the unbroadcast revision is delivered.
+            WidgetStateWatch.resetForTests()
+            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            writePending.delete(); drainPending.delete()
+            appRev.writeText("rev-retry-broadcast")
+            lastBroadcastRev.writeText("rev-old")
+            var sendAttempts = 0
+            val flakyCtx = object : android.content.ContextWrapper(app) {
+                override fun getApplicationContext(): android.content.Context = this
+                override fun sendBroadcast(intent: android.content.Intent?) {
+                    sendAttempts++
+                    if (sendAttempts == 1) throw SecurityException("transient IPC failure")
+                    super.sendBroadcast(intent)
+                }
+            }
+            shadowApp.clearBroadcastIntents()
+            WidgetStateWatch.start(flakyCtx)
+            main.idle()
+            assertEquals("initial broadcast failed transiently", 1, sendAttempts)
+            assertEquals("last-broadcast-revision must not advance on failed send", "rev-old", lastBroadcastRev.readText().trim())
+            main.idleFor(java.time.Duration.ofSeconds(3))
+            assertEquals("in-process retry must resend unbroadcast startup revision", 2, sendAttempts)
+            assertEquals("rev-retry-broadcast", lastBroadcastRev.readText().trim())
             assertTrue(shadowApp.broadcastIntents.any { it.action == android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE })
         } finally {
             WidgetStateWatch.resetForTests()
