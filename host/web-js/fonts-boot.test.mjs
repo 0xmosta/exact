@@ -171,14 +171,15 @@ test('a page with no declared fonts loads none', async () => {
 // after the page has loaded (`activate=idle`). The faces are in neither sheet (build.mjs `faces`): a face the plan's
 // sheet declared would be a new one at the swap, and Chromium would ask for its file again. Text painted in the font
 // would then fall back where a host revalidates the file or sends it uncached, and text painted in the fallback, its
-// file late, would turn to the font where the file is cached.
+// file late, would turn to the font where the file is cached. The column's padding keeps a comment that reads as a
+// face's rule and is none: the build takes only the sheet's `@font-face` rules for faces.
 const SWAPPED = [
   'font "Inter" = "assets/InterVariable.ttf"',
   'routes nav',
   '  home "/" render=build activate=idle',
   'component App',
   '  view',
-  '    column font-family="Inter"',
+  '    column font-family="Inter" padding-left="env(safe-area-inset-left, 8px /* @font-face{} */)"',
   '      text "Find a name" role="heading" aria-level=1',
   '      text "below" testId="below"',
   '',
@@ -221,6 +222,11 @@ for (const how of ['js', 'rust']) test(`the sheet swap of a page ${how === 'js' 
               return { width, left, top, below: document.querySelector('[data-testid="below"]').getBoundingClientRect().top };
             };
             addEventListener('load', () => { globalThis.__loaded = { ...__laid(), sheet: !!document.querySelector('style[data-exact-page]') }; });
+            // Whether every face the page declares had loaded by the first frame that holds the heading.
+            requestAnimationFrame(function first() {
+              if (document.querySelector('h1')) globalThis.__faced = [...document.fonts].every(face => face.status === 'loaded');
+              else requestAnimationFrame(first);
+            });
           });
           const frames = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
           const loading = page.goto(server.url.href);
@@ -228,14 +234,16 @@ for (const how of ['js', 'rust']) test(`the sheet swap of a page ${how === 'js' 
           await loading;
           await page.waitForFunction(() => globalThis.exact?.views); // the first render stands, after the swap
           await frames();
-          const { loaded, after, sheet } = await page.evaluate(() => ({ loaded: __loaded, after: __laid(), sheet: !!document.querySelector('style[data-exact-page]') }));
+          const { loaded, after, sheet, faced } = await page.evaluate(() => ({ loaded: __loaded, after: __laid(), sheet: !!document.querySelector('style[data-exact-page]'), faced: __faced }));
           // The page's sheet stood at the load and is gone: the swap fell between the two readings.
           expect({ engine, policy, loaded: loaded.sheet, after: sheet, asked }).toEqual({ engine, policy, loaded: true, after: false, asked: [200] });
           delete loaded.sheet;
           expect({ engine, policy, ...after }).toEqual({ engine, policy, ...loaded });
           // The heading is as wide as in a face the test loads itself where the file came at once, and not where a
           // late file left the fallback painted: a page that kept the preload and lost its faces would paint the
-          // fallback in every case.
+          // fallback in every case. A file that came at once and still after the heading's first frame, as on a busy
+          // machine, may leave the fallback too (`font-display: optional`), so that page view says nothing.
+          if (!late && !faced) { await page.close(); continue; }
           const inFont = Math.abs(loaded.width - await page.evaluate(async () => {
             const heading = document.querySelector('h1'), style = getComputedStyle(heading), ctx = document.createElement('canvas').getContext('2d');
             document.fonts.add(await new FontFace('probe', `url(${document.querySelector('link[as="font"]').href})`, { weight: '100 900' }).load());

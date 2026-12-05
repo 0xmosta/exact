@@ -592,7 +592,7 @@ const compiled = rewriteCssAssets(readFileSync(resolve(gen, 'app.css'), 'utf8'),
 // optional` again: text in the font falls back for the page view where a host revalidates the file or sends it
 // uncached, and text in the fallback, its file late, turns to the font where the file is cached (expo/exact#3490).
 const faces = /^(?:@font-face\{(?:[^}"]|"(?:[^"\\]|\\.)*")*\})*/.exec(compiled)[0], css = compiled.slice(faces.length);
-if (css.includes('@font-face{')) throw new Error('host/web-js/build.mjs: app.css no longer begins with its @font-face rules');
+if (css.includes('@font-face{') && analyze(css).some(([wrap, rule]) => !wrap && rule.startsWith('@font-face{'))) throw new Error('host/web-js/build.mjs: app.css no longer begins with its @font-face rules');
 // The build's own files named by their content (LLP 1153.004, content-names.mjs). The launch services first: main.js,
 // below, names them, and a copied file never does (checked where the copies are named). The sheet's name is known
 // only once `cutSheet`, below, has cut it as the entry renders; until then main.js names it `__EXACT_SHEET__`.
@@ -700,8 +700,8 @@ writeFileSync(resolve(gen, 'main.js'), [
   // animation.
   ...(production ? [] : ["if (fonts) clock.agent = agentMode();"]),
   // A rendered page's sheet holds only what its document can match (LLP 1048.007 D4): the plan's sheet (style.css,
-  // below) replaces it before the first render, and a failed load leaves it; a page with language files renders
-  // first under its own sheet where style.css has not come by the language deadline (`go`, below). One task swaps
+  // below) replaces it before the first render, and a failed load leaves it; the language deadline of a page with
+  // language files can let the first render go on while style.css is still on its way (`go`, below). One task swaps
   // them, so no frame is styled by both or by neither, and neither declares a face (above). High priority keeps the
   // nonmatching sheet from loading last; setting the loaded sheet's media list, not the link's, keeps WebKit from
   // fetching a no-store sheet again.
