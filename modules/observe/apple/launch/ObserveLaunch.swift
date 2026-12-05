@@ -26,9 +26,10 @@ public enum ObserveLaunch: ExactLaunchPart {
         for (k, v) in context.facts { config["fact." + k] = v }
         let info = Bundle.main.infoDictionary ?? [:]
         let app = { (k: String) in context.app[k] ?? info[k] }
+        let environment: Any? = config["environment"] ?? ((config["fact.development"] as? Bool ?? false) ? "development" : "production")
         ObserveCrash.install(directory: context.crashDirectory, session: session,
                              build: ["appVersion": app("CFBundleShortVersionString"), "appBuildNumber": app("CFBundleVersion"),
-                                     "easBuildId": info["ExactEASBuildID"]].compactMapValues { $0 as? String })
+                                     "easBuildId": info["ExactEASBuildID"], "environment": environment].compactMapValues { $0 as? String })
         context.notePanics(at: ObserveCrash.panicPath(directory: context.crashDirectory, session: session))
         startDeviceCaches()
         context.subscribe { event in

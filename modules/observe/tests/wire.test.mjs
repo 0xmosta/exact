@@ -333,7 +333,7 @@ test.skipIf(process.platform !== 'darwin')('the Apple service sends wire.json\'s
   const work = mkdtempSync(join(tmpdir(), 'observe-wire-'));
   try {
     const exe = join(work, 'harness');
-    const service = ['ObserveService', 'ObserveWire', 'ObserveRules', 'ObserveStore'].map(f => join(dir, `../apple/service/${f}.swift`))
+    const service = ['ObserveService', 'ObserveWire', 'ObserveRules', 'ObserveStore', 'ObserveMetricKit'].map(f => join(dir, `../apple/service/${f}.swift`))
       .concat(join(dir, '../apple/launch/ObserveCrash.swift'));
     const build = spawnSync('xcrun', ['swiftc', '-parse-as-library', '-swift-version', '5', '-module-cache-path', join(work, 'cache'),
       ...service, join(dir, 'wire.swift'), '-lsqlite3', '-o', exe], { encoding: 'utf8' });
@@ -366,19 +366,43 @@ test.skipIf(process.platform !== 'darwin')('the Apple service sends wire.json\'s
     // An EAS build id is sent only as a UUID Observe's ingest accepts (service.rs `rules::uuid`).
     expect(out.buildIds).toEqual([true, true, false, false]);
     expect(out.outOfSample).toEqual({ requests: ['logs'], names: Array(3).fill('expo.feedback'), delivered: Array(3).fill('expo.feedback'), processed: true });
+    // MetricKit completes an unsent crash row with its stack and keeps the row's type and message,
+    // a panic's location above the frames, also for a session stored before sessions named their
+    // process, and not an app event of the same name. A payload given again, or one for a row
+    // already sent, changes nothing; one for a process that stored no session adds a session of
+    // its build.
+    // A frame in a system library this process has loaded, of the same build, is named, the
+    // address before a return address in a caller; any other frame stays as reported.
+    expect(out.systemFrames[0]).toMatch(/^_?_?getpid \(libsystem_kernel\.dylib \+ N\)$/);
+    expect(out.systemFrames.slice(1)).toEqual([expect.not.stringContaining('getpid ('), 'libsystem_kernel.dylib + N', 'Crash Test + N']);
+    const app = 'Crash Test:9CF104A4-B6C2-39A5-83BA-D0A38C1DB124';
+    expect(out.metricKit.replayKept).toBe(true);
+    // A reused process ID: an iPhone runs one instance, so the older session did not crash and none matches; a Mac may run both.
+    expect(out.metricKit.reusedProcessId).toEqual(['none', 'old']);
+    expect(out.metricKit.sentKept).toBe(true);
+    expect(out.metricKit.rows.map(({ uuids, ...row }) => ({ ...row, app: uuids.includes(app) }))).toEqual([
+      { session: 'panicked', type: 'panic', message: 'observe crash test: a Rust panic', exceptionType: 'EXC_CRASH', threads: 2, frames: 43,
+        stack: ['at apps/hello/data/src/lib.rs:18', 'libsystem_kernel.dylib + 45016'], build: ['0.1.0', null, 88528], app: true },
+      { session: 'faulted', type: 'SIGSEGV', message: 'fatal signal 11', exceptionType: 'EXC_BAD_ACCESS', threads: 2, frames: 29,
+        stack: ['Crash Test + 6957148', 'Crash Test + 6533316'], build: ['0.1.0', null, null], app: true },
+      { session: 'new', type: 'SIGABRT', message: 'fatal signal 6', exceptionType: 'EXC_CRASH', threads: 2, frames: 42,
+        stack: ['libsystem_kernel.dylib + 45016', 'libsystem_pthread.dylib + 29228'], build: ['0.1.0', '1', 4242], app: true },
+    ]);
     // A crash record whose row the store refused stays for the next launch, which stores it once.
     // A record counts against its session and the build that crashed, even a build with no version;
     // one that names no build, against this one. A panic the host noted names its abort but not
     // a fault, and a note with no record, of a panic that did not end its process, is removed
     // once it is a minute old.
+    // A second record of a crashed session adds no row, and an unreadable record is removed only when a minute old.
     expect(out.crash).toEqual({ refusedRows: 0, keptAfterRefusal: true, storedRows: 2, keptAfterStore: false,
+      rowsAfterSecondRecord: 2, unreadableLeft: ['exact-observe-pending-writing.json'],
       notesLeft: ['exact-observe-panic-recent.json'],
       crashedSessions: [
         { session: 'crashed', type: 'SIGSEGV', message: 'fatal signal 11', stacktrace: null },
         { session: 'older', type: 'panic', message: 'index out of bounds', stacktrace: 'at src/lib.rs:7' },
       ], builds: [
-        { appVersion: fixture.app.version },
-        { appBuildNumber: '5', easBuildId: '0b4c5a1e-3f0d-4c62-9d1a-7e2f8b6c4d10' },
+        { appVersion: fixture.app.version, environment: fixture.environment },
+        { appBuildNumber: '5', easBuildId: '0b4c5a1e-3f0d-4c62-9d1a-7e2f8b6c4d10', environment: 'staging' },
       ] });
   } finally { rmSync(work, { recursive: true, force: true }); }
 }, 120_000);

@@ -69,6 +69,9 @@ enum WireHarness {
                                  "threads": SQLiteThreads.counts()] as [String: Any]
         out["retry"] = try retryState(fixture, config: config, root: root.appendingPathComponent("retry"))
         out["crash"] = try crashState(fixture, config: config, root: root.appendingPathComponent("crash"))
+        let metricKit = URL(fileURLWithPath: args[1]).deletingLastPathComponent().appendingPathComponent("metrickit.json")
+        out["systemFrames"] = systemFramesState()
+        out["metricKit"] = try metricKitState(fixture, config: config, root: root.appendingPathComponent("metrickit"), payloads: metricKit)
         out["outOfSample"] = try outOfSampleState(fixture, config: config, root: root.appendingPathComponent("sample"))
         out["buildIds"] = ["0b4c5a1e-3f0d-4c62-9d1a-7e2f8b6c4d10", "0B4C5A1E-3F0D-4C62-9D1A-7E2F8B6C4D10",
                            "0b4c5a1e-3f0d-4c62-0d1a-7e2f8b6c4d10", "local-build"].map(ObserveWire.ingestUUID)
@@ -82,7 +85,7 @@ enum WireHarness {
         try JSONSerialization.data(withJSONObject: ["session": "crashed", "sessionStart": 1, "signal": 11]).write(to: record)
         // The record the launch part writes for a crash of build 5, read by a later build.
         ObserveCrash.install(directory: root.path, session: "older",
-                             build: ["appBuildNumber": "5", "easBuildId": "0b4c5a1e-3f0d-4c62-9d1a-7e2f8b6c4d10"])
+                             build: ["appBuildNumber": "5", "easBuildId": "0b4c5a1e-3f0d-4c62-9d1a-7e2f8b6c4d10", "environment": "staging"])
         for s in ObserveCrash.signals { signal(s, SIG_DFL) }
         var older = Data(bytes: ObserveCrash.head!, count: ObserveCrash.headLength)
         older.append(Data("6}\n".utf8))
@@ -97,6 +100,11 @@ enum WireHarness {
         }
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -120)],
                                               ofItemAtPath: ObserveCrash.panicPath(directory: root.path, session: "caught"))
+        // Records another process is still writing, and one left unfinished long ago.
+        let writing = root.appendingPathComponent("exact-observe-pending-writing.json")
+        let unfinished = root.appendingPathComponent("exact-observe-pending-unfinished.json")
+        for file in [writing, unfinished] { try Data("{\"session\":".utf8).write(to: file) }
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -120)], ofItemAtPath: unfinished.path)
         let clientId = UUID(uuidString: fixture["clientId"] as! String)!
         let crashes = { (service: ObserveService) in
             service.queue.sync { service.store?.rows("SELECT COUNT(*) FROM logs WHERE name = 'native.exception'", []).first?.first as? Int64 ?? -1 }
@@ -112,9 +120,13 @@ enum WireHarness {
             ["crashed", "older"].map { id -> [String: Any] in
                 let json = stored.store?.rows("SELECT metadata FROM sessions WHERE id = ?", [id]).first?.first as? String ?? "{}"
                 let m = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
-                return m.filter { ["appVersion", "appBuildNumber", "easBuildId"].contains($0.key) }
+                return m.filter { ["appVersion", "appBuildNumber", "easBuildId", "environment"].contains($0.key) }
             }
         }
+        // A second record of a session that has its crash, as after a process died between storing the row and removing the record.
+        try JSONSerialization.data(withJSONObject: ["session": "crashed", "sessionStart": 1, "signal": 6]).write(to: record)
+        let again = ObserveService(config: config, handoff: Data(), root: root, clientId: clientId)
+        let rowsAfterSecondRecord = crashes(again)
         let crashedSessions = stored.queue.sync {
             stored.store?.rows("SELECT session, attributes FROM logs WHERE name = 'native.exception' ORDER BY session", []).map { row -> [String: Any] in
                 let a = (try? JSONSerialization.jsonObject(with: Data((row[1] as? String ?? "{}").utf8))) as? [String: Any] ?? [:]
@@ -124,10 +136,90 @@ enum WireHarness {
         }
         let notesLeft = ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).filter { $0.hasPrefix("exact-observe-panic-") }
         return ["refusedRows": refusedRows, "keptAfterRefusal": keptAfterRefusal,
-                "storedRows": crashes(stored), "crashedSessions": crashedSessions, "notesLeft": notesLeft, "keptAfterStore": FileManager.default.fileExists(atPath: record.path), "builds": builds]
+                "storedRows": crashes(stored), "crashedSessions": crashedSessions, "notesLeft": notesLeft, "keptAfterStore": FileManager.default.fileExists(atPath: record.path), "builds": builds,
+                "rowsAfterSecondRecord": rowsAfterSecondRecord,
+                "unreadableLeft": [writing, unfinished].filter { FileManager.default.fileExists(atPath: $0.path) }.map(\.lastPathComponent)]
+    }
+
+    /// metrickit.json's diagnostics from a phone: a Rust panic and a SIGSEGV, each with its
+    /// crashed process's unsent row; then the panic's again, and one for a process that stored
+    /// no session. Then, in another store, the SIGSEGV's for a row already sent.
+    private static func metricKitState(_ fixture: [String: Any], config: [String: Any], root: URL, payloads: URL) throws -> [String: Any] {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let payload = try JSONSerialization.jsonObject(with: Data(contentsOf: payloads)) as! [String: [String: Any]]
+        let service = ObserveService(config: config, handoff: Data(), root: root, clientId: UUID(uuidString: fixture["clientId"] as! String)!)
+        let feed = { (service: ObserveService, name: String, pid: Int?) in
+            var diagnostic = payload[name]!["diagnostic"] as! [String: Any]
+            if let pid {
+                var meta = diagnostic["diagnosticMetaData"] as! [String: Any]
+                meta["pid"] = pid
+                diagnostic["diagnosticMetaData"] = meta
+            }
+            service.ingestDiagnostic(diagnostic, objc: nil, begin: payload[name]!["begin"] as! Double, end: payload[name]!["end"] as! Double)
+        }
+        let crash = { (store: ObserveStore, session: String, start: Double, pid: Int, attrs: [String: Any]) in
+                store.saveSession(session, start: start, metadata: ["appVersion": "0.1.0", "processId": pid])
+            store.addLog(session: session, time: start, severity: "fatal", name: "native.exception", body: nil,
+                         attributes: attrs.merging(["expo.error.source": "nativeCrash", "expo.error.is_fatal": true]) { a, _ in a }, dropped: 0)
+        }
+        let segv: [String: Any] = ["exception.type": "SIGSEGV", "exception.message": "fatal signal 11"]
+        let sent = ObserveService(config: config, handoff: Data(), root: root.appendingPathComponent("sent"), clientId: UUID())
+        let sentKept: Bool = sent.queue.sync {
+            let store = sent.store!
+            crash(store, "faulted", 1_796_460_066, 88531, segv)
+            store.setCursor("logs", store.maxId("logs"))
+            let before = store.rows("SELECT attributes FROM logs", [])
+            feed(sent, "segv", nil)
+            let after = store.rows("SELECT attributes FROM logs", [])
+            return after.count == 1 && before.first?.first as? String == after.first?.first as? String
+        }
+        return service.queue.sync {
+            let store = service.store!
+            crash(store, "panicked", 1_796_459_988, 88528, ["exception.type": "panic", "exception.message": "observe crash test: a Rust panic",
+                                                            "exception.stacktrace": "at apps/hello/data/src/lib.rs:18"])
+            // A session from before sessions named their process, with an app event of the crash log's name.
+            store.saveSession("faulted", start: 1_796_460_066, metadata: ["appVersion": "0.1.0"])
+            store.addLog(session: "faulted", time: 1_796_460_066, severity: "info", name: "native.exception", body: nil, attributes: [:], dropped: 0)
+            store.addLog(session: "faulted", time: 1_796_460_067, severity: "fatal", name: "native.exception", body: nil,
+                         attributes: segv.merging(["expo.error.source": "nativeCrash", "expo.error.is_fatal": true]) { a, _ in a }, dropped: 0)
+            feed(service, "panic", nil)
+            feed(service, "segv", nil)
+            let completed = store.rows("SELECT attributes FROM logs WHERE session = 'panicked'", []).first?.first as? String
+            feed(service, "panic", nil)
+            feed(service, "panic", 4242)
+            let rows = store.rows("SELECT logs.session, logs.attributes, sessions.metadata FROM logs JOIN sessions ON sessions.id = logs.session WHERE logs.severity = 'fatal' ORDER BY logs.id", [])
+            // Of two sessions with the crashed process's ID, one that started before the latest session to start before the window.
+            let reused: [(id: String, start: Double, processId: Int?)] = [("old", 10, 7), ("between", 50, 8)]
+            let reusedMatch = [true, false].map { ObserveMetricKit.session(begin: 100, end: 200, processId: 7, in: reused, oneInstance: $0) ?? "none" }
+            return ["replayKept": completed == rows[0][1] as? String, "sentKept": sentKept, "reusedProcessId": reusedMatch,
+                    "rows": rows.map { r -> [String: Any] in
+                        let a = (try? JSONSerialization.jsonObject(with: Data((r[1] as? String ?? "{}").utf8))) as? [String: Any] ?? [:]
+                        let m = (try? JSONSerialization.jsonObject(with: Data((r[2] as? String ?? "{}").utf8))) as? [String: Any] ?? [:]
+                        let stack = (a["exception.stacktrace"] as? String)?.split(separator: "\n").map(String.init) ?? []
+                        return ["session": ["panicked", "faulted"].contains(r[0] as? String ?? "") ? r[0] as! String : "new",
+                                "type": a["exception.type"] ?? "", "message": a["exception.message"] ?? "",
+                                "stack": Array(stack.prefix(2)), "frames": stack.count, "uuids": a["expo.crash.binary_uuids"] ?? [],
+                                "exceptionType": a["expo.crash.exception_type"] ?? NSNull(), "threads": a["expo.crash.thread_count"] ?? NSNull(),
+                                "build": [m["appVersion"], m["appBuildNumber"], m["processId"]].map { $0 ?? NSNull() }]
+                    }] as [String: Any]
+        }
     }
 
     /// wire.json's events from an install outside the sample: only its feedback is sent and acknowledged.
+    /// Frames at `getpid` in this process's libsystem_kernel: at the top of a stack, as a caller's
+    /// return address, with another build's UUID, and in a binary that is not a system library.
+    private static func systemFramesState() -> [String] {
+        var info = Dl_info()
+        let pid: @convention(c) () -> pid_t = getpid
+        dladdr(unsafeBitCast(pid, to: UnsafeRawPointer.self), &info)
+        let offset = Int(bitPattern: UInt(bitPattern: unsafeBitCast(pid, to: UnsafeRawPointer.self)) - UInt(bitPattern: info.dli_fbase))
+        let uuid = ObserveMetricKit.systemImages["libsystem_kernel.dylib"]?.uuid ?? ""
+        let frame = { (name: String, uuid: String) -> [String: Any] in ["binaryName": name, "binaryUUID": uuid, "offsetIntoBinaryTextSegment": offset] }
+        return [ObserveMetricKit.render(frame("libsystem_kernel.dylib", uuid), top: true), ObserveMetricKit.render(frame("libsystem_kernel.dylib", uuid), top: false),
+                ObserveMetricKit.render(frame("libsystem_kernel.dylib", UUID().uuidString), top: true), ObserveMetricKit.render(frame("Crash Test", uuid), top: true)]
+            .map { $0.replacingOccurrences(of: " + \(offset)", with: " + N") }
+    }
+
     private static func outOfSampleState(_ fixture: [String: Any], config: [String: Any], root: URL) throws -> [String: Any] {
         precondition(URLProtocol.registerClass(SampleTransport.self))
         defer { URLProtocol.unregisterClass(SampleTransport.self) }
