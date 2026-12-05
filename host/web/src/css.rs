@@ -964,6 +964,13 @@ fn unsaid_side(style: &StyleProps, id: StyleId) -> Option<&'static str> {
         .then_some(logical)
 }
 
+/// The CSS property a style row is declared as.
+pub fn property_name(id: StyleId) -> String {
+    let mut name = String::new();
+    property(&mut name, id);
+    name
+}
+
 fn property(out: &mut String, id: StyleId) {
     static NAMES: [std::sync::OnceLock<String>; StyleId::COUNT] =
         [const { std::sync::OnceLock::new() }; StyleId::COUNT];

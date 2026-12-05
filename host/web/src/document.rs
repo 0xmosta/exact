@@ -31,7 +31,7 @@ use super::{layers, Host};
 
 #[path = "document_assets.rs"]
 mod assets;
-pub use assets::nodes::{plan_digest, unnamed_digest, NodeMarks};
+pub use assets::nodes::{kept_as, plan_digest, unnamed_digest, NodeMarks};
 pub use assets::{rewrite_media_asset, NodeTables};
 
 #[path = "document_url.rs"]

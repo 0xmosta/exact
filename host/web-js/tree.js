@@ -125,7 +125,7 @@ function adopt(p, tag, cls, attrs) {
       const v = assetUrl(tag, k, propURL(k, attrs[k]), e);
       if (NOT_DOM.test(k)) e['$' + k] = v;
       else if (k === 'autofocus') autofocusProp(e, v !== 'false');
-      else if (e.getAttribute(k) !== String(v) && !(link && (k === 'rel' || k === 'target')) && !(symbol && k === 'src')) e.setAttribute(k, v);
+      else if (e.getAttribute(k) !== String(v) && !(link && (k === 'rel' || k === 'target')) && !(symbol && k === 'src') && !(k === 'data-exact-said' && Hooks.said?.(e, v))) e.setAttribute(k, v);
     }
     if (link) Links.made(e, attrs, queueMicrotask);
     if ('data-scrolldocument' in attrs) Hooks.documentScroll.track(e);
@@ -755,6 +755,8 @@ export const backdropValue = (v, report = true) =>
 /** Loaded pieces' hooks: `style(e, prop, value)` takes a dynamic row's write on a node the motion piece holds
  * (motion.js); `image(e)` an image built or adopted (image-pass.js, symbols.js); `frame(e, v)` an
  * iframe's app file (iframes.js); `listItem(e, owner)` and `listRoles(e)` a List's row and its role (list-items.js);
+ * `said(e, words)` whether an adopted element keeps the `data-exact-said` it was served, where its template's is
+ * `words` (button-fill.js);
  * `documentScroll.track(e)` an element that may be the page's scroller and `documentScroll.mark()` the page's marks
  * after a tree update (document-scroll.js), installed by a plan that can have one: without `?.` where an element
  * says `data-scrolldocument`, so a plan the compiler's rule missed fails at that element. */

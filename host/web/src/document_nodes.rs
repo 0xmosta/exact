@@ -22,6 +22,53 @@ pub struct NodeMarks {
     pub bound: Vec<(u16, String, bool)>,
     /// Whether the runtime writes the element's `id` from a binding.
     pub id: bool,
+    /// The texts a bound style row's binding can give it that the runtime writes as given and the kernel holds
+    /// in another form ([`kept_as`]), by the row.
+    pub texts: Vec<(u16, String)>,
+}
+
+/// What a document writes for style row `id` while its binding gives it `text`, where the JavaScript runtime
+/// writes `text` itself and the two paint the same: `unset` for a keyword that leaves the row to what it inherits
+/// (`StyleValue::text_unsets`), and the channels of a legacy colour or of a `light-dark()` of two. `None` for any
+/// other text: a role, a theme's name and a colour in its own space are written alike by both.
+pub fn kept_as(id: exact_kernel::StyleId, text: &str) -> Option<String> {
+    use exact_kernel::{Color, ColorValue, StyleCodec, StyleValue};
+    let text = text.trim();
+    let is = |word: &str| text.eq_ignore_ascii_case(word);
+    if (is("inherit") || is("currentcolor")) && StyleValue::text_unsets(text, id) {
+        return Some("unset".into());
+    }
+    let codec = id.codec();
+    if !matches!(
+        codec,
+        StyleCodec::ColorValue | StyleCodec::KeywordColor | StyleCodec::Paint
+    ) {
+        return None;
+    }
+    let pair = (text.get(..11)).is_some_and(|name| name.eq_ignore_ascii_case("light-dark("));
+    let colour = match ColorValue::parse_light_dark(text) {
+        Some(colour @ ColorValue::LightDark(..)) if pair => colour,
+        Some(_) => return None,
+        None => ColorValue::Fixed(Color::parse(text)?),
+    };
+    let held = match codec {
+        StyleCodec::Paint => exact_kernel::svg::Paint::Color(colour).css(),
+        _ => crate::css::colour(colour),
+    };
+    Some(held).filter(|held| held != text)
+}
+
+/// Where `style` declares `property`: the declaration, and its value.
+fn declared(style: &str, property: &str) -> Option<(usize, std::ops::Range<usize>)> {
+    let at = match style.starts_with(&format!("{property}:")) {
+        true => 0,
+        false => style.find(&format!(";{property}:"))? + 1,
+    };
+    let value = at + property.len() + 1;
+    let end = style[value..]
+        .find(';')
+        .map_or(style.len(), |end| value + end);
+    Some((at, value..end))
 }
 
 /// A plan as a short text: the hash, by the document digest's function, of
@@ -62,6 +109,10 @@ pub(crate) fn z_index(style: &exact_kernel::StyleProps) -> Option<i32> {
         .map(|z| z.clamp(-Z_MAX, Z_MAX))
 }
 
+const SAID: &str = "data-exact-said";
+/// The word a button's fill says (element.rs).
+const FILL: &str = "background-color";
+
 impl NodeTables {
     /// The table `.gen/nodes.json` holds, without its media asset hashes;
     /// `None` when the text is not one.
@@ -99,11 +150,23 @@ impl NodeTables {
                         .collect::<Option<Vec<(u16, String, bool)>>>()?,
                     None => Vec::new(),
                 };
+                let texts = match marks.get("texts") {
+                    Some(texts) => texts
+                        .as_array()?
+                        .iter()
+                        .map(|entry| {
+                            let row = u16::try_from(entry.get(0)?.as_u64()?).ok()?;
+                            Some((row, entry.get(1)?.as_str()?.into()))
+                        })
+                        .collect::<Option<Vec<(u16, String)>>>()?,
+                    None => Vec::new(),
+                };
                 let marks = NodeMarks {
                     class,
                     attrs,
                     bound,
                     id: marks.get("id").and_then(|id| id.as_bool()) == Some(true),
+                    texts,
                 };
                 Some((node.parse().ok()?, marks))
             })
@@ -182,7 +245,9 @@ impl NodeTables {
     /// a clear included, and `data-exact-hidden` while the display is `none`; rows that share a mark share
     /// one answer, which is there while any of them says so. A bound font size adds to `style` the property
     /// its text style's fill is kept in, and a filled row that holds nothing is written as that property. A
-    /// bound `z-index` is `data-exact-zi` with its integer ([`z_index`]), which paint.js reads.
+    /// bound `z-index` is `data-exact-zi` with its integer ([`z_index`]), which paint.js reads. A bound row is
+    /// written as the text its binding gave it where the table lists one ([`NodeMarks::texts`]) that the node's
+    /// row holds, and no other listed text is held the same way.
     pub fn write(
         &self,
         site: u32,
@@ -192,7 +257,49 @@ impl NodeTables {
     ) {
         use exact_kernel::StyleId;
         self.mark(site, attrs);
+        // The template's said words are the element's once the runtime adopts it: what a bound row says there is
+        // its mark (`bound`). The runtime adds two words to them, which the document keeps where the node says
+        // them: a button's bound fill, in front, when the pointer comes over it (button-fill.js), which adoption
+        // keeps, and a bound `appearance` at `none`, at the end (host/web-js `said.rs`).
+        let template = (self.nodes.get(&site))
+            .and_then(|marks| marks.attrs.iter().find(|(name, _)| name == SAID));
+        let said = attrs.iter_mut().find(|(name, _)| name == SAID);
+        if let (Some((_, template)), Some((_, Some(said)))) = (template, said) {
+            let adds = |word: &str| {
+                let has = |words: &str| words.split(' ').any(|w| w == word);
+                has(said) && !has(template)
+            };
+            let button = node.node_type == exact_kernel::NodeType::Pressable;
+            let (fill, appearance) = (button && adds(FILL), adds("appearance"));
+            *said = [
+                fill.then_some(FILL),
+                Some(template.as_str()),
+                appearance.then_some("appearance"),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
+        }
         let bound = self.nodes.get(&site).map_or(&[][..], |marks| &marks.bound);
+        let texts = self.nodes.get(&site).map_or(&[][..], |marks| &marks.texts);
+        for (row, text) in texts {
+            let Some(id) = StyleId::from_bit(u32::from(*row)) else {
+                continue;
+            };
+            let Some(held) = kept_as(id, text) else {
+                continue;
+            };
+            let Some((_, value)) = declared(style, &crate::css::property_name(id)) else {
+                continue;
+            };
+            let other = |(r, t): &(u16, String)| {
+                r == row && t.trim() != text.trim() && kept_as(id, t).as_ref() == Some(&held)
+            };
+            if style[value.clone()] == held && !texts.iter().any(other) {
+                style.replace_range(value, text.trim());
+            }
+        }
         let says = |row: u16| match StyleId::from_bit(u32::from(row)) {
             Some(StyleId::Display) => node.style.display == exact_kernel::Display::None,
             Some(id) => node.style.written.has(id),
@@ -206,15 +313,8 @@ impl NodeTables {
                 };
                 if !node.style.mask.has(id) && !node.style.written.has(id) {
                     // The document's own declaration of the row is its fill, said directly.
-                    let own = match style.starts_with(&format!("{filled}:")) {
-                        true => Some(0),
-                        false => style.find(&format!(";{filled}:")).map(|at| at + 1),
-                    };
-                    if let Some(own) = own {
-                        let end = style[own..]
-                            .find(';')
-                            .map_or(style.len(), |end| own + end + 1);
-                        style.replace_range(own..end, "");
+                    if let Some((own, value)) = declared(style, filled) {
+                        style.replace_range(own..(value.end + 1).min(style.len()), "");
                     }
                     style.push_str(&format!("{filled}:var({name});"));
                 }
