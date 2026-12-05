@@ -3,6 +3,13 @@ include!("../service.rs");
 
 const PRESENT_METHOD: &str = "modeset";
 
+impl Service {
+    /// Android's process record; Linux reports no process exits.
+    fn started(&self) {}
+
+    fn exits(&mut self, _: &Value) {}
+}
+
 fn platform_meta() -> Map<String, Value> {
     object(json!({
         "osType": "linux",
@@ -78,7 +85,9 @@ fn device() -> Map<String, Value> {
 
 fn build_identity() -> Option<String> {
     std::fs::metadata("/proc/self/exe").ok().map(|m| {
-        let mtime = m.modified().ok()
+        let mtime = m
+            .modified()
+            .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
         format!("{}:{}", m.len(), mtime.map_or(0, |d| d.as_nanos()))
     })

@@ -204,11 +204,13 @@ open class ExactActivity : Activity() {
                 envBytes?.let(Native::environment)
                 Native.trust(appContext)
                 Native.assets(appContext.assets)
+                if (envBytes != null) Exits.report(appContext)
             }
         } else {
             envBytes?.let(Native::environment)
             Native.trust(appContext)
             Native.assets(appContext.assets)
+            if (envBytes != null) Exits.report(appContext)
         }
         // The modules' implementations the APK carries answer their names (LLP 1133.001 D5).
         Extensions.bind(this)

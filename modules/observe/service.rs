@@ -122,6 +122,8 @@ fn build_meta(app: &Value, config: &Value, development: bool) -> Map<String, Val
 
 /// The launch part: no I/O, no parsing, no thread until startup is reported.
 pub fn launch(ctx: LaunchContext) {
+    // Android's shell reads the exit reasons of earlier processes only when asked (`exits.rs`).
+    journal::want_exits();
     let session = session_id();
     let start = journal::wall();
     let (module, config, app, development) = (ctx.module, ctx.config, ctx.app, ctx.development);
@@ -441,6 +443,8 @@ struct Service {
     device: fn() -> Map<String, Value>,
     due: Option<Instant>,
     gate: (Option<Instant>, u32),
+    /// The sessions whose crash records this launch turned into rows.
+    crashed: Vec<String>,
 }
 
 impl Service {
@@ -473,6 +477,7 @@ impl Service {
             device,
             due: Some(Instant::now() + DEBOUNCE),
             gate: (None, 0),
+            crashed: Vec::new(),
             session,
             config: Value::Object(config),
         };
@@ -491,6 +496,7 @@ impl Service {
                 let _ = std::fs::remove_file(path);
             }
         }
+        s.started();
         s
     }
 
@@ -717,6 +723,7 @@ impl Service {
                     (attrs, 0),
                 );
             }
+            "android.exits" => self.exits(e),
             _ => return,
         }
         self.save();
@@ -904,6 +911,7 @@ impl Service {
             let Some(crashed) = o["session"].as_str() else {
                 continue;
             };
+            self.crashed.push(crashed.into());
             if !self.sessions.contains_key(crashed) {
                 // The device's metadata is this process's; the build's is the record's,
                 // which has no EAS build id when the build that crashed had none.

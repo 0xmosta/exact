@@ -1,5 +1,6 @@
 // The same queue, dispatch and panic recovery as Linux, in Android's app cache.
 include!("../service.rs");
+include!("exits.rs");
 
 const PRESENT_METHOD: &str = "frame-commit";
 

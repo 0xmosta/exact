@@ -17,6 +17,10 @@ object Native {
     @JvmStatic external fun environment(values: ByteArray)
     /** An uncaught exception's class, message and stack, which the launch parts record before the process ends. */
     @JvmStatic external fun uncaught(type: String, message: String, stack: String)
+    /** `{"exits": [...]}`, the app's recent exit reasons, which the launch parts read ([Exits]). */
+    @JvmStatic external fun exits(json: String)
+    /** Whether a launch part reads [exits], once the launch parts have run; blocks until then, up to a minute. */
+    @JvmStatic external fun exitsWanted(): Boolean
     /** Bind the application JVM before any host starts TLS work. The host keeps [context] for the process and gives
      * it to a GPU artifact's initialization entry (LLP 1009 D11), so it is the application's, never an activity's. */
     @JvmStatic external fun trust(context: android.content.Context)

@@ -68,6 +68,85 @@ mod android {
         );
     }
 
+    /// An exit by a fatal signal is its process's session's crash, unless that session's panic
+    /// record already was, even when the exit comes a launch later. A process ID is reused, also
+    /// by another of the app's processes, and an exit read before is not read again.
+    #[test]
+    fn a_native_crash_exit_is_its_sessions_crash_once() {
+        let dir = crate::TestDir::new("observe-android-exits");
+        let process = |pid: u32, session: &str, start: f64| {
+            json!({ "pid": pid, "process": "app", "session": session,
+                    "entry": { "start": start, "meta": { "appVersion": "1.0" } } })
+        };
+        let processes = json!({ "processes": [
+            process(100, "old", 1.0), process(100, "faulted", 10.0),
+            process(200, "panicked", 20.0), process(400, "clean", 26.0), process(300, "thrown", 30.0),
+            process(500, "unnamed", 40.0),
+        ] });
+        std::fs::write(dir.join("processes.json"), processes.to_string()).unwrap();
+        let panic = json!({ "session": "panicked", "sessionStart": 20.0, "time": 25.0, "type": "panic", "message": "boom" });
+        std::fs::write(dir.join("pending-panicked.json"), panic.to_string()).unwrap();
+        let exit = |pid: u32, ms: u64, reason: u8, status: u8, name: &str| json!({ "pid": pid, "timestamp": ms, "reason": reason, "status": status, "processName": name });
+        let open = |session: &str, start: f64| {
+            Service::new(
+                Map::new(),
+                &json!({}),
+                false,
+                dir.to_path_buf(),
+                session.into(),
+                start,
+            )
+        };
+        let crashes = |s: &Service| -> Vec<(Value, Value, Value)> {
+            s.logs
+                .iter()
+                .filter(|r| r["name"] == "native.exception")
+                .map(|r| {
+                    let a = &r["attributes"];
+                    (
+                        r["session"].clone(),
+                        a["exception.type"].clone(),
+                        a["exception.message"].clone(),
+                    )
+                })
+                .collect()
+        };
+        let expected = [
+            (json!("panicked"), json!("panic"), json!("boom")),
+            (json!("faulted"), json!("SIGSEGV"), json!("fatal signal 11")),
+            (json!("unnamed"), json!("NativeCrash"), json!("NativeCrash")),
+        ];
+        let mut first = open("now", 50.0);
+        first.event(&json!({ "kind": "android.exits", "exits": [
+            exit(100, 12_000, 2, 9, "app"),
+            exit(100, 15_000, 5, 11, "app"),
+            exit(100, 16_000, 5, 11, "app:widgets"),
+            // `clean`'s ID, of a process that recorded none: `thrown` started after `clean` ended.
+            exit(400, 32_000, 5, 11, "app"),
+            exit(300, 35_000, 4, 0, "app"),
+            // A native crash whose status names no signal.
+            exit(500, 45_000, 5, 0, "app"),
+        ] }));
+        assert_eq!(crashes(&first), expected);
+        assert_eq!(first.sessions["faulted"]["meta"]["appVersion"], "1.0");
+        // The panic's abort, which Android gives only now, and the fault again.
+        let mut next = open("later", 60.0);
+        next.event(&json!({ "kind": "android.exits", "exits": [
+            exit(100, 15_000, 5, 11, "app"),
+            exit(200, 25_000, 5, 6, "app"),
+        ] }));
+        assert_eq!(crashes(&next), expected);
+        let kept = read_json(&dir.join("processes.json"));
+        assert_eq!(
+            kept["processes"].as_array().unwrap().last().unwrap()["session"],
+            "later"
+        );
+        assert_eq!(
+            kept["consumed"],
+            json!(["100:15000", "400:32000", "500:45000", "200:25000"])
+        );
+    }
+
     /// `EXACT_EAS_BUILD_ID` is process-wide: the tests that set it take turns.
     static EAS_BUILD_ID: std::sync::Mutex<()> = std::sync::Mutex::new(());
     const BUILD_ID: &str = "0b4c5a1e-3f0d-4c62-9d1a-7e2f8b6c4d10";

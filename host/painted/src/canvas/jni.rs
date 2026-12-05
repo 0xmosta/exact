@@ -20,6 +20,8 @@ pub use byte_arrays::{bytes, utf8};
 
 #[path = "jni_frames.rs"]
 mod frames;
+#[path = "jni_crashes.rs"]
+mod jni_crashes;
 #[path = "jni_drop.rs"]
 mod jni_drop;
 #[path = "jni_extensions.rs"]
@@ -80,19 +82,6 @@ macro_rules! canvas_jni {
                 }
             }
 
-            /// An uncaught Kotlin exception, which the launch parts record before it ends the process.
-            #[no_mangle]
-            pub unsafe extern "system" fn Java_dev_exact_canvas_Native_uncaught(
-                env: *mut JNIEnv,
-                _class: jclass,
-                kind: jstring,
-                message: jstring,
-                stack: jstring,
-            ) {
-                let (kind, message) = (string(env, kind), string(env, message));
-                $crate::journal::uncaught(&kind, &message, &string(env, stack));
-            }
-
             fn pipeline_cache() {
                 use std::hash::{Hash, Hasher};
                 let mut key = std::collections::hash_map::DefaultHasher::new();
@@ -135,6 +124,7 @@ macro_rules! canvas_jni {
 
             $crate::canvas_jni_extensions!();
             $crate::canvas_jni_keys!();
+            $crate::canvas_jni_crashes!();
 
             fn flag(b: bool) -> jboolean {
                 if b {

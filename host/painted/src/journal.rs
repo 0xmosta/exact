@@ -8,7 +8,7 @@
 //! hand events off. Retained replay can run on the subscribing thread.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 pub use serde_json;
 use serde_json::{Map, Value};
@@ -82,6 +82,34 @@ pub fn uncaught(kind: &str, message: &str, stack: &str) {
     }
 }
 
+/// Whether a launch part asked for the exit reasons of earlier processes, once the launch parts
+/// have run (`None` before).
+static EXITS: (Mutex<Option<bool>>, Condvar) = (Mutex::new(None), Condvar::new());
+static EXITS_WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A launch part asks the shell for the exit reasons of earlier processes (`android.exits`).
+pub fn want_exits() {
+    EXITS_WANTED.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// The launch parts have run: [`exits_wanted`] answers.
+pub fn launch_parts_done() {
+    let mut done = EXITS.0.lock().unwrap_or_else(|e| e.into_inner());
+    *done = Some(EXITS_WANTED.load(std::sync::atomic::Ordering::Acquire));
+    EXITS.1.notify_all();
+}
+
+/// Whether a launch part asked for exit reasons, after waiting up to `wait` for the launch parts;
+/// false when they have not run by then.
+pub fn exits_wanted(wait: std::time::Duration) -> bool {
+    let done = EXITS.0.lock().unwrap_or_else(|e| e.into_inner());
+    let (done, _) = EXITS
+        .1
+        .wait_timeout_while(done, wait, |done| done.is_none())
+        .unwrap_or_else(|e| e.into_inner());
+    done.unwrap_or(false)
+}
+
 /// Unix seconds now.
 pub fn wall() -> f64 {
     std::time::SystemTime::now()
@@ -96,6 +124,11 @@ pub fn file_digest(path: &std::path::Path) -> Option<String> {
     let mut hash = Sha256::new();
     std::io::copy(&mut file, &mut hash).ok()?;
     Some(format!("{:x}", hash.finalize()))
+}
+
+/// Records an event whose fields a host gives as a JSON object.
+pub fn record_json(kind: &str, fields: &str) {
+    record(kind, serde_json::from_str(fields).unwrap_or_default());
 }
 
 /// Records an event. The first `startup` event starts the [`after_startup`] work.

@@ -49,6 +49,7 @@ internal object Headless {
             Native.environment(envBytes)
             Native.trust(app)
             Native.assets(app.assets)
+            Exits.report(app)
         }
         HttpNetworkWatch.start(app)
         Extensions.bind(app)

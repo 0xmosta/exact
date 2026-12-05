@@ -51,7 +51,10 @@ macro_rules! canvas_jni_start {
         /// no-backup directory) when the library links one.
         fn boot(size: (u32, u32), scale: f32, store: &str) -> Result<Host, String> {
             static LAUNCH: std::sync::Once = std::sync::Once::new();
-            LAUNCH.call_once(launch_parts);
+            LAUNCH.call_once(|| {
+                launch_parts();
+                $crate::journal::launch_parts_done();
+            });
             let updates = updates().map(|open| (open, std::path::Path::new(store)));
             let host = Host::boot(
                 exact_plan(),
