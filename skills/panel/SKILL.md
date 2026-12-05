@@ -1,30 +1,35 @@
 ---
 name: panel
-description: Take a hard directional decision, or an RFC/LLP that needs refining, to the panel — four frontier models from different families, mutually blind, one pass (two at most), asked only about fundamental and directional issues. Use instead of llp-super-refine in almost every case. Use when the user says "take it to the panel," "ask the panel," or when a fork in direction is too consequential to decide alone.
+description: Take a hard directional decision, or an RFC/LLP that needs refining, to the panel — five frontier models across four families in order of weighted importance (Neon, Fable, Astra, Opus, Grok), mutually blind, one pass (two at most), asked only about fundamental and directional issues. Use instead of llp-super-refine in almost every case. Use when the user says "take it to the panel," "ask the panel," or when a fork in direction is too consequential to decide alone.
 ---
 
 # panel
 
-Four models from different families, asked the same question, blind to each other. You go
-to the panel to get the **direction** right — not to finish the design.
+Five models across four families, asked the same question, blind to each other, in order of
+weighted importance: **Neon, Fable, Astra, Opus, Grok**. You go to the panel to get the
+**direction** right — not to finish the design.
 
 ## Who sits on it
 
-| Seat | Command |
-|---|---|
-| Astra, max | `codex exec -m gpt-6.2-astra -c model_reasoning_effort="max" "<prompt>"` |
-| Fable, xhigh | `claude -p --model fable --effort xhigh "<prompt>"` |
-| Grok, xhigh | `grok -p "<prompt>" -m grok-4.7 --effort xhigh` |
-| Muse Wonder Full, xhigh | `muse exec --model muse-wonder-full --effort xhigh --trust-workspace "<prompt>"` |
+Seats are listed in descending order of weighted importance (**Neon > Fable > Astra > Opus > Grok**):
 
-Each seat runs the latest model in its family. `--model fable` always resolves to the latest
-Fable. Codex and Grok take an exact version, so before a pass check `codex debug models` and
-[xAI's model list](https://docs.x.ai/docs/models); if either names a newer model in the
-seat's family, use it and update the row.
+| Weight | Seat | Command |
+|---|---|---|
+| 1 | Neon, xhigh | `agy -p "<prompt>" --model gemini-4-neon-xhigh --effort xhigh --mode plan --sandbox` |
+| 2 | Fable, xhigh | `claude -p --model fable --effort xhigh "<prompt>"` |
+| 3 | Astra, max | `codex exec -s read-only -m gpt-6-astra -c model_reasoning_effort="max" "<prompt>"` |
+| 4 | Opus, xhigh | `claude -p --model opus --effort xhigh "<prompt>"` |
+| 5 | Grok, xhigh | `grok -p "<prompt>" -m grok-4.7 --effort xhigh` |
 
-Muse sits **if available**. If it fails to start, the panel is three and the report says so —
-do not stall the decision waiting on a seat. The other three are required; if one is down,
-say which and ask whether to proceed short.
+Each seat runs the latest model in its family. `--model fable` and `--model opus` always
+resolve to the latest of each. Antigravity, Codex and Grok take an exact version, so before
+a pass check `agy models`, `codex debug models` and `grok models` (or
+[xAI's model list](https://docs.x.ai/docs/models)); if any names a newer model in the seat's
+family, use it and update the row.
+
+All five seats sit by default. If a seat fails to start or is out of quota, never silently
+substitute another model: say which seat is unavailable (noting its weight on the panel)
+and ask whether to proceed short.
 
 Run all seats in parallel, as harness-tracked background tasks, on the same revision of the
 same text. No seat sees another's answer.
@@ -81,11 +86,16 @@ converged, the disagreement is the finding, and it goes to the user.
 
 ## Reading the results
 
-- **Agreement across families is signal.** Three seats raising the same fundamental issue
-  is close to a fact.
-- **A concern only one seat raises is a hypothesis.** Check it yourself before acting on it.
-- **A split on direction is not a vote to count.** Bring it to the user with each side's
-  strongest argument.
+- **Agreement across families is signal.** Fable and Opus are both Anthropic; three or more
+  distinct families raising the same fundamental issue is close to a fact, and cross-family
+  agreement carries more weight than two seats from the same family.
+- **Weight informs how to read splits and lone flags.** Seats carry weight in panel order:
+  **Neon > Fable > Astra > Opus > Grok**. Weigh higher-ranked seats more heavily when seats
+  diverge or when deciding which concerns matter most.
+- **A concern only one seat raises is a hypothesis.** Check it yourself before acting on it,
+  starting with higher-weight seats.
+- **A split on direction is not a mechanical vote to count.** Bring it to the user with each
+  side's strongest argument and which seats hold it.
 - Anything a seat raises that is below the bar goes on a list for implementation, not into
   another round.
 
@@ -93,6 +103,8 @@ For an LLP, record each review actually received the way `llp-review` does — o
 provenance-tracked artifact per seat, never fabricated, never summarized into one.
 
 ## Report
+
+List seats in panel order (`Neon, Fable, Astra, Opus, Grok`):
 
 ```
 PANEL: <question or document>        <seats that sat> · pass <N>
