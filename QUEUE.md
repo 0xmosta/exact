@@ -19,6 +19,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 
 
+
 - **iOS: an empty `time` or `datetime-local` still writes the current time as its picker opens** (2026-12-05, cut from expo/exact#3327; `dateBegan` in `host/apple/Sources/ExactControls/IOS/DatesIOS.swift`). An empty `date` now opens Exact's `UICalendarView` with no day chosen; UIKit has no view for a time with no value, so the time kinds need their own design before they can stay empty until chosen. #3327 stays open for them.
 - **iOS: closing a filled date's calendar sends no `blur`** (2026-12-05, seen with expo/exact#3327; `makeDate` in `host/apple/Sources/ExactControls/IOS/DatesIOS.swift`). The compact picker's targets observe no `.editingDidEnd`, so a filled date keeps the focus its tap gave it after UIKit's popover closes, where an empty date's calendar blurs it as it closes.
 - **iOS: a `focus` handler that empties a filled date opens UIKit's calendar, where the day it shows cannot be chosen** (2026-12-05, seen with expo/exact#3327; `dateBegan`). Which calendar opens is decided at the tap, so the field stays empty and a tap on the day UIKit selected sends nothing.
