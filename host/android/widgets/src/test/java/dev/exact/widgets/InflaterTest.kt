@@ -752,7 +752,13 @@ class InflaterTest {
                     "children":[
                         {"x":0,"y":0,"w":40,"h":20,"time":{"datetime":${now + 60_000},"format":"countdown"},"lines":[${line("1:00")}]},
                         $childJson]}""")
-                val rv = Inflater(context, links, now, 10_000L, bitmapScale = 1f, assetRoots = listOf(rasterDir)).widget(tree, 0f)
+                val rv = Inflater(
+                    context, links, now, 10_000L, bitmapScale = 1f, assetRoots = listOf(rasterDir),
+                    otaAssetReader = { root, rel ->
+                        WidgetAssets.readConfinedJvm(root, rel.split('/'))?.let(Painter.OtaAssetResult::Bytes)
+                            ?: Painter.OtaAssetResult.Tombstone
+                    },
+                ).widget(tree, 0f)
                 return rv.apply(context, FrameLayout(context))
             }
             val clearView = inflateWithRaster("""{"x":0,"y":0,"w":100,"h":40,"image":{"src":"clear.png","fit":"contain"}},
@@ -786,7 +792,14 @@ class InflaterTest {
             // Standalone renderRaster shares remaining budget between decoded input and output bitmap.
             java.io.File(rasterDir, "big.png").writeBytes(encodePng(64, 64) { it.eraseColor(0xFF112233.toInt()) })
             val tightBudget = Painter.Budget(64L * 64L * 4L) // exactly one 64x64 ARGB bitmap (16 KiB)
-            val budgetPainter = Painter(context, Inflater.ROLES, 1f, assetRoots = listOf(rasterDir), budget = tightBudget)
+            val budgetPainter = Painter(
+                context, Inflater.ROLES, 1f,
+                assetRoots = listOf(rasterDir), budget = tightBudget,
+                otaAssetReader = { root, rel ->
+                    WidgetAssets.readConfinedJvm(root, rel.split('/'))?.let(Painter.OtaAssetResult::Bytes)
+                        ?: Painter.OtaAssetResult.Tombstone
+                },
+            )
             val rasterNode = Node.parse(JSONObject("""{"x":0,"y":0,"w":64,"h":64,"image":{"src":"big.png","fit":"fill"}}"""))
             val outBmp = budgetPainter.renderRaster(rasterNode, rasterNode.image!!)
             assertNotNull("floor-clamped output bitmap must fit alongside decoded bitmap without spurious 1px overflow", outBmp)
@@ -904,15 +917,28 @@ class InflaterTest {
 
     @Test
     fun unavailable_sizing_occluded_group_alpha_implicit_root_bg_rtl_gravity_and_inline_image_runs() {
-        // 1. Inflater.unavailable() gives its label non-zero wrap_content bounds (not 0dp).
-        val unavail = Inflater.unavailable(context, links.open(), "Offline").apply(context, FrameLayout(context))
-        val unavailText = all(unavail.findViewById(R.id.exact_widget_content)).filterIsInstance<TextView>().single()
-        val spec = View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.AT_MOST)
+        // 1. Inflater.unavailable() renders title and "Open <app>" in separate single-line rows so a long title
+        //    on a narrow widget never clips the "Open <app>" action.
+        val unavail = Inflater.unavailable(
+            context,
+            links.open(),
+            "Very Long Widget Title That Would Wrap Past Two Lines On Narrow Widgets",
+        ).apply(context, FrameLayout(context))
+        val unavailTitle = unavail.findViewById<TextView>(R.id.exact_widget_unavailable_title)
+        val unavailAction = unavail.findViewById<TextView>(R.id.exact_widget_unavailable_action)
+        val spec = View.MeasureSpec.makeMeasureSpec(120, View.MeasureSpec.AT_MOST)
         unavail.measure(spec, spec)
-        unavail.layout(0, 0, 300, 120)
-        assertEquals("Offline", unavailText.text.toString())
-        assertTrue("unavailable label width must be > 0, got ${unavailText.measuredWidth}", unavailText.measuredWidth > 0)
-        assertTrue("unavailable label height must be > 0, got ${unavailText.measuredHeight}", unavailText.measuredHeight > 0)
+        unavail.layout(0, 0, 120, 120)
+        assertEquals(View.VISIBLE, unavailTitle.visibility)
+        assertEquals(1, unavailTitle.maxLines)
+        assertEquals(View.VISIBLE, unavailAction.visibility)
+        assertEquals(1, unavailAction.maxLines)
+        assertTrue("unavailable action must keep Open <app>", unavailAction.text.toString().startsWith("Open "))
+        assertTrue("unavailable action width must be > 0, got ${unavailAction.measuredWidth}", unavailAction.measuredWidth > 0)
+        assertTrue("unavailable action height must be > 0, got ${unavailAction.measuredHeight}", unavailAction.measuredHeight > 0)
+        val untitledUnavail = Inflater.unavailable(context, links.open(), null).apply(context, FrameLayout(context))
+        assertEquals(View.GONE, untitledUnavail.findViewById<TextView>(R.id.exact_widget_unavailable_title).visibility)
+        assertEquals(View.VISIBLE, untitledUnavail.findViewById<TextView>(R.id.exact_widget_unavailable_action).visibility)
 
         // 2. Occluded translucent indeterminate bar must NOT trigger exact_widget_group wrapper (`useGroupAlpha`).
         val occludedGroup = apply(root("""{"x":0,"y":0,"w":80,"h":40,"opacity":0.5,
@@ -1133,5 +1159,71 @@ class InflaterTest {
             132,
             gradFillPic.drawable.intrinsicWidth,
         )
+    }
+
+    @Test
+    fun ota_asset_loader_honours_signed_roster_tombstones_and_digests_without_apk_fallback() {
+        fun sha256(bytes: ByteArray): String =
+            java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+        val entryDir = File(context.noBackupFilesDir, "updates/ota-roster-test").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val genDir = File(entryDir, "assets").apply { mkdirs() }
+        val appDir = File(context.filesDir, "app").apply { mkdirs() }
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        val cohort = "${info.longVersionCode}-${info.lastUpdateTime}"
+        try {
+            val goodBytes = byteArrayOf(10, 20, 30, 40)
+            val tamperedOrig = byteArrayOf(50, 60, 70, 80)
+            val strayBytes = byteArrayOf(90, 91, 92, 93)
+            File(genDir, "assets/good.png").apply { parentFile!!.mkdirs(); writeBytes(goodBytes) }
+            File(genDir, "assets/tampered.png").apply { parentFile!!.mkdirs(); writeBytes(byteArrayOf(99, 99, 99, 99)) }
+            File(genDir, "assets/unlisted.png").apply { parentFile!!.mkdirs(); writeBytes(strayBytes) }
+            // Also materialize unlisted.png in fresh filesDir/app to prove OTA refuses fallthrough to APK files.
+            File(appDir, ".done").writeText(cohort)
+            File(appDir, "assets/unlisted.png").apply { parentFile!!.mkdirs(); writeBytes(strayBytes) }
+
+            val assetsJson = JSONObject().put(
+                "assets",
+                org.json.JSONArray()
+                    .put(JSONObject().put("name", "assets/good.png").put("sha256", sha256(goodBytes)).put("bytes", goodBytes.size))
+                    .put(JSONObject().put("name", "assets/tampered.png").put("sha256", sha256(tamperedOrig)).put("bytes", tamperedOrig.size)),
+            ).toString().toByteArray()
+            File(entryDir, "assets.json").writeBytes(assetsJson)
+            val envJson = JSONObject().put(
+                "assets",
+                JSONObject()
+                    .put("url", "./assets.json")
+                    .put("sha256", sha256(assetsJson))
+                    .put("bytes", assetsJson.size)
+                    .put("count", 2),
+            ).toString().toByteArray()
+            File(entryDir, "exact.json").writeBytes(envJson)
+
+            val defaultBudget = Painter.Budget()
+            val defaultPainter = Painter(context, Inflater.ROLES, 1f, assetRoots = listOf(genDir), budget = defaultBudget)
+            assertNull("default otaAssetReader must fail closed without an explicit verifier", defaultPainter.loadConfinedBytes("assets/good.png"))
+            assertTrue("default otaAssetReader flags cohort integrity failure", defaultBudget.otaIntegrityFailed)
+
+            val tombstoneBudget = Painter.Budget()
+            val painter = Painter(
+                context, Inflater.ROLES, 1f,
+                assetRoots = listOf(genDir),
+                budget = tombstoneBudget,
+                otaAssetReader = WidgetAssets::readVerifiedOtaAssetJvm,
+            )
+            assertEquals(goodBytes.toList(), painter.loadConfinedBytes("assets/good.png")?.toList())
+            assertFalse("verified asset does not flag integrity failure", tombstoneBudget.otaIntegrityFailed)
+            assertNull("unlisted/tombstoned asset must not load from OTA dir or fall back to filesDir/app", painter.loadConfinedBytes("assets/unlisted.png"))
+            assertFalse("intentional tombstone does not flag integrity failure", tombstoneBudget.otaIntegrityFailed)
+            assertNull("tampered OTA asset must be refused", painter.loadConfinedBytes("assets/tampered.png"))
+            assertTrue("tampered OTA asset flags cohort integrity failure for embedded fallback", tombstoneBudget.otaIntegrityFailed)
+        } finally {
+            entryDir.deleteRecursively()
+            File(appDir, "assets/unlisted.png").delete()
+            File(appDir, ".done").delete()
+        }
     }
 }

@@ -549,7 +549,7 @@ open class ExactActivity : Activity() {
             owner.colors(colors)
             owner.window(size.first, size.second, density, edges)
             booting = owner.boot(size.first, size.second, density, storage.absolutePath, noBackupFilesDir.absolutePath, live) { ok ->
-                if (ok) WidgetStateWatch.onOwnerReady(applicationContext)
+                if (ok) WidgetNotify.onOwnerReady(applicationContext)
                 reader.ownerStarted(ok)
             }
         } else if (intent.getStringExtra("asyncboot") != "0") {
@@ -883,6 +883,7 @@ open class ExactActivity : Activity() {
         configure()
         // The channels' names are the strings tables' (LLP 1133.004.000 D1).
         if (config.locales != channelLocales) { channelLocales = config.locales; Channels.made(this) }
+        WidgetNotify.refreshPreviewsIfConfigChanged(this)
         window()
     }
 
@@ -901,6 +902,7 @@ open class ExactActivity : Activity() {
     override fun onStart() {
         super.onStart()
         nativeStarted = true
+        WidgetNotify.refreshPreviewsIfConfigChanged(this)
         modulePhase = 2; moduleOwners?.move(modulePhase)
         if (stopped) { stopped = false; take(); read() }
         if (Build.VERSION.SDK_INT >= 34) {
@@ -986,118 +988,13 @@ open class ExactActivity : Activity() {
         val drained = Exact.drainStore()
         if (!drained) android.util.Log.w("exact", "the store's writes did not finish before the stop")
         Partitions.flush(natives?.profiles().orEmpty())
-        if (reads() && !isChangingConfigurations) updateWidgets(drained)
+        if (reads() && !isChangingConfigurations) WidgetNotify.now(this, drained)
         stopContrastUpdates?.invoke()
         stopContrastUpdates = null
         contentResolver.unregisterContentObserver(settings)
         getSystemService(android.hardware.display.DisplayManager::class.java)?.unregisterDisplayListener(displayChanges)
         getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.removeTouchExplorationStateChangeListener(screenReaderChanged)
         super.onStop()
-    }
-
-    /** Ask the app's own home-screen widgets to refresh, now that what it wrote is on disk (LLP 1126.003 D5): an
-     * explicit update to each provider of this package, by name, so the reader links nothing of the widgets module. An
-     * app without widgets has no providers. */
-    private fun updateWidgets(drained: Boolean) {
-        if (Build.VERSION.SDK_INT < 31) return
-        val app = applicationContext
-        if (!Setup.hasWidgets(app)) return
-        val dir = java.io.File(app.noBackupFilesDir, "exact-widgets")
-        val rev = java.io.File(dir, "app-revision")
-        val pendingFile = java.io.File(dir, "store-drain-pending")
-        fun writeTokenAtomic(target: java.io.File, token: String): Boolean = runCatching {
-            dir.mkdirs()
-            val tmp = java.io.File(dir, ".${target.name}.${java.util.UUID.randomUUID()}.tmp")
-            tmp.writeText(token)
-            if (!tmp.renameTo(target)) {
-                target.writeText(token)
-                tmp.delete()
-            }
-            true
-        }.getOrDefault(false)
-        fun invalidateFailClosed(): Boolean {
-            runCatching { dir.mkdirs() }
-            val truncatedPending = runCatching {
-                java.io.FileOutputStream(pendingFile, false).close()
-                true
-            }.getOrDefault(false)
-            runCatching { java.io.FileOutputStream(rev, false).close() }
-            return truncatedPending
-        }
-        if (!drained) {
-            // Writes did not finish cleanly within the stop drain: create a dedicated `store-drain-pending`
-            // marker that Rust's store-write markers never touch, so intermediate commits cannot
-            // clear it mid-drain. `:widgets` sees it and immediately invalidates stale caches.
-            val pendingToken = java.util.UUID.randomUUID().toString()
-            var fellBackToEmpty = false
-            var claimedOwnership = false
-            synchronized(widgetStateLock) {
-                if (writeTokenAtomic(pendingFile, pendingToken)) {
-                    activeWidgetDrainToken = pendingToken
-                    claimedOwnership = true
-                } else if (invalidateFailClosed() && pendingFile.exists() && pendingFile.length() == 0L) {
-                    activeWidgetDrainToken = pendingToken
-                    fellBackToEmpty = true
-                    claimedOwnership = true
-                } else {
-                    activeWidgetDrainToken = null
-                }
-            }
-            fun isStillOwned(): Boolean {
-                if (!claimedOwnership || activeWidgetDrainToken != pendingToken || !pendingFile.exists()) return false
-                if (fellBackToEmpty) return pendingFile.length() == 0L
-                val text = runCatching { pendingFile.readText().trim() }.getOrNull() ?: return false
-                return text == pendingToken
-            }
-            WidgetStateWatch.broadcastNow(app)
-            Thread({
-                // Route through `Exact.drainStore` so the retry fences behind `Owner`'s exact thread
-                // before draining Rust's store writer and widget pending markers.
-                var finished = false
-                for (attempt in 0 until 4) {
-                    val stillMine = synchronized(widgetStateLock) { isStillOwned() }
-                    if (!stillMine) return@Thread
-                    if (runCatching { Exact.drainStore(5_000L) }.getOrDefault(false)) {
-                        finished = true
-                        break
-                    }
-                }
-                if (finished) {
-                    var cleared = false
-                    synchronized(widgetStateLock) {
-                        if (isStillOwned()) {
-                            // Advance app-revision BEFORE removing store-drain-pending so :widgets never sees
-                            // a window where pending is absent while app-revision still holds a pre-drain token.
-                            if (writeTokenAtomic(rev, java.util.UUID.randomUUID().toString())) {
-                                if (pendingFile.delete()) {
-                                    activeWidgetDrainToken = null
-                                    cleared = true
-                                } else {
-                                    invalidateFailClosed()
-                                }
-                            } else {
-                                invalidateFailClosed()
-                            }
-                        }
-                    }
-                    if (cleared) WidgetStateWatch.broadcastNow(app)
-                }
-            }, "exact-widget-drain").apply { isDaemon = true }.start()
-            return
-        }
-        // Only clear an earlier timed-out/failed drain marker; otherwise `store_writer` already advanced
-        // `app-revision` if and only if store/secret/storage state actually changed (preserving offline caches).
-        synchronized(widgetStateLock) {
-            activeWidgetDrainToken = null
-            if (pendingFile.exists()) {
-                if (writeTokenAtomic(rev, java.util.UUID.randomUUID().toString())) {
-                    if (!pendingFile.delete()) invalidateFailClosed()
-                } else {
-                    invalidateFailClosed()
-                }
-            }
-        }
-        WidgetStateWatch.broadcastNow(app)
     }
 
     /** In front again: a share sheet that was up and chose nothing was dismissed ([Requests.resumed]); an extension
@@ -1267,70 +1164,8 @@ open class ExactActivity : Activity() {
         intent.getStringExtra("kinds")?.let { android.system.Os.setenv("BENCH_KINDS", it, true) }
     }
 
-    internal companion object {
-        val widgetStateLock = Any()
-        var activeWidgetDrainToken: String? = null
-        @Volatile internal var deleteDrainPendingOverride: ((java.io.File) -> Boolean)? = null
+    private companion object {
         var hatchesLooked = false
         var hatchReader: HatchReader? = null
-
-        /** Reconcile a leftover `store-drain-pending` marker (and on cold startup, an orphaned
-         * `store-write-pending` or 0-byte `app-revision` left by a crashed background write) once writes
-         * settle cleanly. Returns `false` if the bounded drain timed out so the watcher retries after boot. */
-        internal fun reconcileDrainPending(
-            app: Context,
-            includeOrphanWriteRepair: Boolean = false,
-            allowOrphanWriteRepair: (() -> Boolean)? = null,
-            onDrainSucceeded: (() -> Unit)? = null,
-        ): Boolean {
-            if (Build.VERSION.SDK_INT < 31) return true
-            val dir = java.io.File(app.noBackupFilesDir, "exact-widgets")
-            val pendingFile = java.io.File(dir, "store-drain-pending")
-            val writePendingFile = java.io.File(dir, "store-write-pending")
-            val rev = java.io.File(dir, "app-revision")
-            val snapshot = synchronized(widgetStateLock) {
-                if (pendingFile.exists()) {
-                    runCatching { pendingFile.readText().trim() }.getOrNull()?.let { activeWidgetDrainToken to it }
-                } else {
-                    null
-                }
-            }
-            val orphanWriteRepair = allowOrphanWriteRepair?.invoke()
-                ?: (includeOrphanWriteRepair && (writePendingFile.exists() || (rev.exists() && rev.length() == 0L)))
-            if (snapshot == null && !orphanWriteRepair) return true
-            if (!runCatching { Exact.drainStore(2_000L) }.getOrDefault(false)) return false
-            onDrainSucceeded?.invoke()
-            var cleared = orphanWriteRepair
-            var snapshotFailed = false
-            if (snapshot != null) {
-                synchronized(widgetStateLock) {
-                    if (pendingFile.exists()) {
-                        val currentOnDisk = runCatching { pendingFile.readText().trim() }.getOrNull()
-                        if (activeWidgetDrainToken == snapshot.first && currentOnDisk == snapshot.second) {
-                            val wroteRev = runCatching {
-                                dir.mkdirs()
-                                val token = java.util.UUID.randomUUID().toString()
-                                val tmp = java.io.File(dir, ".app-revision.$token.tmp")
-                                tmp.writeText(token)
-                                if (!tmp.renameTo(rev)) {
-                                    rev.writeText(token)
-                                    tmp.delete()
-                                }
-                                true
-                            }.getOrDefault(false)
-                            val deleted = wroteRev && (deleteDrainPendingOverride?.invoke(pendingFile) ?: pendingFile.delete())
-                            if (deleted) {
-                                activeWidgetDrainToken = null
-                                cleared = true
-                            } else {
-                                snapshotFailed = true
-                            }
-                        }
-                    }
-                }
-            }
-            if (cleared) WidgetStateWatch.broadcastNow(app)
-            return !snapshotFailed
-        }
     }
 }

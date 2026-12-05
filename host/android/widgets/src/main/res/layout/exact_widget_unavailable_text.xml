@@ -1,13 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Account-free unavailable placeholder label: wraps content cleanly inside the widget's inset margins. -->
-<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- Account-free unavailable placeholder: title and "Open <app>" use separate single-line rows so wrapping never clips the action. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/exact_widget_view"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
     android:layout_gravity="start|top"
-    android:ellipsize="end"
-    android:fontFamily="sans-serif"
-    android:gravity="start|top"
-    android:includeFontPadding="false"
-    android:maxLines="2"
-    android:textDirection="anyRtl" />
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/exact_widget_unavailable_title"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:fontFamily="sans-serif"
+        android:gravity="start|top"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:textDirection="anyRtl" />
+
+    <TextView
+        android:id="@+id/exact_widget_unavailable_action"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:fontFamily="sans-serif"
+        android:gravity="start|top"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:textDirection="anyRtl" />
+</LinearLayout>

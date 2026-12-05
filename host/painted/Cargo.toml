@@ -55,6 +55,7 @@ exact-executor = { path = "../executor" }
 # `portable-http`: rustls and the portable sockets on a Mac too, which
 # conformance's network runs this host over (src/executor.rs).
 ibex2 = { path = "../../vendor/ibex/crates/ibex2", default-features = false, features = ["websocket", "portable-http"] }
+exact-update = { path = "../../update" }
 sha2 = "0.10"
 same-file = "1"
 # The freedesktop recent-files store a kept document is noted in (src/kept.rs);
@@ -135,7 +136,7 @@ bytemuck = "1"
 exact-bake = { path = "../../bake" }
 exact-js = { path = "../../js" }
 messages-stress-data = { path = "../../apps/messages-stress/data" }
-exact-update = { path = "../../update" }
+ed25519-dalek = { version = "2.1", default-features = false }
 exact-painted = { path = ".", features = ["test-budget"] }
 cc = "1"
 caltrain = { path = "../../apps/caltrain" }

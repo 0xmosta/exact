@@ -1,12 +1,23 @@
 package dev.exact.widgets
 
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.Rect
 import android.graphics.Region
 import android.graphics.RegionIterator
+import android.net.Uri
+import android.os.Parcel
+import android.os.SystemClock
+import android.util.Log
+import android.util.SizeF
+import android.widget.RemoteViews
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -15,8 +26,11 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.ceil
 import kotlin.math.floor
+import org.json.JSONObject
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -237,6 +251,38 @@ internal object WidgetAssets {
             }
         }.getOrNull()
     }
+
+    /** JVM-side signed OTA roster + SHA-256 verification mirroring Rust `read_verified_ota_asset` for unit tests. */
+    fun readVerifiedOtaAssetJvm(genDir: File, rel: String): Painter.OtaAssetResult {
+        val cleaned = sanitizeRelativeAsset(rel) ?: return Painter.OtaAssetResult.IntegrityError
+        val entryDir = genDir.parentFile ?: return Painter.OtaAssetResult.IntegrityError
+        val envRaw = readConfinedJvm(entryDir, listOf("exact.json")) ?: return Painter.OtaAssetResult.IntegrityError
+        val envJson = runCatching { JSONObject(envRaw.decodeToString()) }.getOrNull() ?: return Painter.OtaAssetResult.IntegrityError
+        val idxObj = envJson.optJSONObject("assets") ?: return Painter.OtaAssetResult.IntegrityError
+        val idxSha = idxObj.optString("sha256")
+        val idxBytes = idxObj.optLong("bytes", -1L)
+        val idxCount = idxObj.optInt("count", -1)
+        if (idxSha.length != 64 || idxBytes <= 0L || idxBytes > (4L shl 20) || idxCount < 0) return Painter.OtaAssetResult.IntegrityError
+        val idxRaw = readConfinedJvm(entryDir, listOf("assets.json")) ?: return Painter.OtaAssetResult.IntegrityError
+        if (idxRaw.size.toLong() != idxBytes || sha256Hex(idxRaw) != idxSha) return Painter.OtaAssetResult.IntegrityError
+        val idxJson = runCatching { JSONObject(idxRaw.decodeToString()) }.getOrNull() ?: return Painter.OtaAssetResult.IntegrityError
+        val list = idxJson.optJSONArray("assets") ?: return Painter.OtaAssetResult.IntegrityError
+        if (list.length() != idxCount) return Painter.OtaAssetResult.IntegrityError
+        for (i in 0 until list.length()) {
+            val item = list.optJSONObject(i) ?: continue
+            if (item.optString("name") != cleaned) continue
+            val expectedSha = item.optString("sha256")
+            val expectedBytes = item.optLong("bytes", -1L)
+            if (expectedSha.length != 64 || expectedBytes < 0L || expectedBytes > MAX_RASTER_BYTES) return Painter.OtaAssetResult.IntegrityError
+            val bytes = readConfinedJvm(genDir, cleaned.split('/')) ?: return Painter.OtaAssetResult.IntegrityError
+            if (bytes.size.toLong() != expectedBytes || sha256Hex(bytes) != expectedSha) return Painter.OtaAssetResult.IntegrityError
+            return Painter.OtaAssetResult.Bytes(bytes)
+        }
+        return Painter.OtaAssetResult.Tombstone
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     fun readApkAssetBytes(context: Context, assetPath: String): ByteArray? {
         val clean = sanitizeRelativeAsset(assetPath) ?: return null
@@ -678,5 +724,631 @@ internal object WidgetAssets {
         }
         emitSlot(betweenLines[lines.size])
         return lineTexts.joinToString(" ").replace(Regex("\\s+"), " ").trim().ifEmpty { null }
+    }
+
+    /** Whether [node] or any descendant contains private/redacted content on keyguard. */
+    fun hasPrivateNode(node: Node, inheritedPublic: Boolean = false): Boolean {
+        val isPublic = when (node.privacy) {
+            "public" -> true
+            "private", "sensitive" -> false
+            else -> inheritedPublic
+        }
+        if (!isPublic) return true
+        if (node.lines.any { line -> line.runs.any { it.isRedacted(keyguard = true, nodePublic = isPublic) } }) return true
+        return node.children.any { hasPrivateNode(it, isPublic) }
+    }
+
+    /** The earliest instant a countdown, relative time, or interval progress in [node] changes by itself (D6). */
+    fun changes(node: Node, now: Double, inComposite: Boolean = false, depth: Int = 0): Double? {
+        val composite = inComposite || node.clipPath != null || (node.clip && !node.hasUniformRoundCorners()) ||
+            node.opacity < 1f || (depth >= Inflater.MAX_DEPTH && (node.clip || node.href != null))
+        val nextDepth = when {
+            depth == 0 -> if (node.clip) 2 else 1
+            node.clip || node.href != null -> depth + 1
+            else -> depth
+        }
+        val intervalNext = node.progress?.let { p ->
+            val start = p.start
+            val end = p.end
+            if (start != null && end != null && end > start && end > now) {
+                if (now < start) start
+                else minOf(end, now + maxOf(30_000.0, (end - start) / 20.0))
+            } else null
+        }
+        val timeNext = node.time?.let { t ->
+            when {
+                t.format == "countdown" && t.datetime > now ->
+                    if (composite) minOf(t.datetime, now + 60_000.0) else t.datetime
+                t.format == "timer" && composite -> now + 60_000.0
+                t.format == "relative" -> now + 60_000.0
+                else -> null
+            }
+        }
+        return listOfNotNull(
+            timeNext,
+            intervalNext,
+            node.children.mapNotNull { changes(it, now, composite, nextDepth) }.minOrNull(),
+        ).minOrNull()
+    }
+
+    /** Inflate all size variants, stepping bitmap scale down if the combined parcel or total bitmap memory exceeds limits. */
+    @android.annotation.TargetApi(31)
+    fun inflateWithinBudget(
+        context: Context,
+        links: Links,
+        now: Double,
+        elapsed: Long,
+        appId: String?,
+        sizes: List<SizeF>,
+        roots: List<Node>,
+        maxBytes: Int,
+        maxBitmapBytes: Long,
+        assetRoots: List<File> = emptyList(),
+        keyguard: Boolean = false,
+        allowAppStorage: Boolean = true,
+        confinedReader: (File, List<String>) -> ByteArray? = ::readConfinedJvm,
+        otaAssetReader: (File, String) -> Painter.OtaAssetResult = { _, _ -> Painter.OtaAssetResult.IntegrityError },
+        otaIntegrityFailed: AtomicBoolean? = null,
+        broadcastDeadline: Long = Long.MAX_VALUE,
+        timedOut: AtomicBoolean? = null,
+    ): RemoteViews? {
+        val density = context.resources.displayMetrics.density
+        val start = density.coerceAtMost(3f)
+        val scales = buildList {
+            add(start)
+            for (step in floatArrayOf(2f, 1.5f, 1f, 0.75f, 0.5f)) {
+                if (step < start - 0.05f) add(step)
+            }
+        }
+        for (scale in scales) {
+            if (broadcastDeadline != Long.MAX_VALUE && SystemClock.elapsedRealtime() >= broadcastDeadline) {
+                timedOut?.set(true)
+                return null
+            }
+            val budget = Painter.Budget(maxBitmapBytes)
+            val variants = LinkedHashMap<SizeF, RemoteViews>()
+            for (i in roots.indices) {
+                if (broadcastDeadline != Long.MAX_VALUE && SystemClock.elapsedRealtime() >= broadcastDeadline) {
+                    budget.otaTimedOut = true
+                    break
+                }
+                variants[sizes[i]] = Inflater(
+                    context, links, now, elapsed,
+                    bitmapScale = scale, appId = appId, assetRoots = assetRoots, bitmapBudget = budget,
+                    keyguard = keyguard, allowAppStorage = allowAppStorage,
+                    confinedReader = confinedReader, otaAssetReader = otaAssetReader,
+                ).widget(roots[i], Widgets.INSET, sizes[i])
+                if (budget.otaIntegrityFailed || budget.otaTimedOut || budget.overflowed) break
+            }
+            if (budget.otaTimedOut) {
+                timedOut?.set(true)
+                budget.recycleAll()
+                return null
+            }
+            if (budget.otaIntegrityFailed) {
+                otaIntegrityFailed?.set(true)
+                budget.recycleAll()
+                return null
+            }
+            if (!budget.overflowed && variants.size == roots.size) {
+                val views = if (variants.size == 1) variants.values.first() else RemoteViews(variants)
+                if (budget.totalBytes <= maxBitmapBytes && parcelBytes(views) <= maxBytes) return views
+            }
+            budget.recycleAll()
+        }
+        return null
+    }
+
+    fun parcelBytes(views: RemoteViews): Int =
+        Parcel.obtain().let { p -> views.writeToParcel(p, 0); p.dataSize().also { p.recycle() } }
+
+    /** The placement's sizes in dp (`OPTION_APPWIDGET_SIZES`, else the portrait and landscape sizes), at most 16. */
+    fun sizes(manager: AppWidgetManager, id: Int): List<SizeF> {
+        val options = manager.getAppWidgetOptions(id)
+        @Suppress("DEPRECATION")
+        val listed = options.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES).orEmpty()
+        if (listed.isNotEmpty()) return listed.distinct().take(16)
+        val minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+        val maxW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH)
+        val minH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+        val maxH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+        if (minW == 0 || minH == 0) return listOf(SizeF(110f, 110f))
+        return listOf(SizeF(minW.toFloat(), maxH.toFloat()), SizeF(maxW.toFloat(), minH.toFloat())).distinct()
+    }
+
+    /** A placement's taps (D6): built-in widget actions or app links, each uniquely identified so PendingIntents never collide. */
+    fun links(context: Context, kind: String, provider: String, id: Int): Links = object : Links {
+        private fun activity(data: Uri?, identifier: String): PendingIntent {
+            val intent = Intent(Intent.ACTION_VIEW)
+                .setClassName(context, "dev.exact.app.MainActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .setIdentifier(identifier)
+            if (data != null) intent.data = data else intent.action = Intent.ACTION_MAIN
+            return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        }
+
+        override fun open() = activity(null, "exact-widget:$kind:$id:open")
+
+        override fun link(href: String, index: Int): PendingIntent = when (href) {
+            "exact-widget:refresh" -> {
+                val intent = Intent(Provider.ACTION_FORCE_REFRESH)
+                    .setClassName(context, provider)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, intArrayOf(id))
+                    .setIdentifier("exact-widget:$kind:$id:$index:refresh")
+                PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            }
+            "exact-widget:configure" -> {
+                val intent = Intent(context, Configure::class.java)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .setIdentifier("exact-widget:$kind:$id:$index:configure")
+                PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            }
+            else -> activity(Uri.parse(href), "exact-widget:$kind:$id:$index:$href")
+        }
+    }
+
+    fun alarmIntent(context: Context, kind: String, provider: String, forceRefresh: Boolean = false): PendingIntent {
+        val intent = Intent(Provider.ACTION_TICK)
+            .setClassName(context, provider)
+            .setData(Uri.parse("exact-widget:$kind"))
+            .putExtra(Provider.EXTRA_FORCE_REFRESH, forceRefresh)
+        return PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    fun previewRetryIntent(context: Context, kind: String, provider: String): PendingIntent {
+        val intent = Intent(Provider.ACTION_REFRESH_PREVIEWS)
+            .setClassName(context, provider)
+            .setData(Uri.parse("exact-widget-preview:$kind"))
+        return PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    fun restoreRetryIntent(
+        context: Context,
+        provider: String,
+        token: String,
+        old: IntArray? = null,
+        new: IntArray? = null,
+        forget: IntArray? = null,
+        create: Boolean = true,
+    ): PendingIntent? {
+        val intent = Intent(Provider.ACTION_RESTORE_RETRY)
+            .setClassName(context, provider)
+            .setData(Uri.parse("exact-widget-restore:$token"))
+            .putExtra(Provider.EXTRA_RESTORE_TOKEN, token)
+        if (old != null && new != null) {
+            intent.putExtra(Provider.EXTRA_OLD_IDS, old)
+            intent.putExtra(Provider.EXTRA_NEW_IDS, new)
+        }
+        if (forget != null) {
+            intent.putExtra(Provider.EXTRA_FORGET_IDS, forget)
+        }
+        val flags = PendingIntent.FLAG_IMMUTABLE or
+            if (create) PendingIntent.FLAG_UPDATE_CURRENT else PendingIntent.FLAG_NO_CREATE
+        return PendingIntent.getBroadcast(context, 0, intent, flags)
+    }
+
+    fun scheduleRestoreRetry(
+        context: Context,
+        provider: String,
+        token: String,
+        atMs: Long,
+        old: IntArray? = null,
+        new: IntArray? = null,
+        forget: IntArray? = null,
+    ): Boolean = runCatching {
+        val alarms = context.getSystemService(AlarmManager::class.java) ?: return false
+        val pi = restoreRetryIntent(context, provider, token, old, new, forget, create = true) ?: return false
+        alarms.set(AlarmManager.RTC, atMs, pi)
+        true
+    }.getOrDefault(false)
+
+    /**
+     * Strict RFC 8259 recursive-descent JSON validator for app-private restore ledgers.
+     * Rejects every non-standard construct Android's lenient `JSONTokener` accepts: block/line comments,
+     * single-quoted strings, unquoted keys/identifiers, `;` separators, trailing commas, leading-zero/octal numbers
+     * (`010`), malformed escapes (`\q`), unescaped control chars (`< 0x20`), concatenated tokens, and trailing junk.
+     */
+    fun isStrictRfc8259Array(raw: String): Boolean {
+        val n = raw.length
+        var i = 0
+        fun skipWs() {
+            while (i < n && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\r' || raw[i] == '\n')) i++
+        }
+        fun isHex(c: Char): Boolean = c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F'
+        fun parseString(): Boolean {
+            if (i >= n || raw[i] != '"') return false
+            i++
+            while (i < n) {
+                val c = raw[i]
+                if (c < ' ') return false
+                if (c == '"') { i++; return true }
+                if (c == '\\') {
+                    i++
+                    if (i >= n) return false
+                    when (raw[i]) {
+                        '"', '\\', '/', 'b', 'f', 'n', 'r', 't' -> i++
+                        'u' -> {
+                            i++
+                            if (i + 4 > n || !isHex(raw[i]) || !isHex(raw[i + 1]) || !isHex(raw[i + 2]) || !isHex(raw[i + 3])) return false
+                            i += 4
+                        }
+                        else -> return false
+                    }
+                } else {
+                    i++
+                }
+            }
+            return false
+        }
+        fun parseNumber(): Boolean {
+            if (i < n && raw[i] == '-') i++
+            if (i >= n) return false
+            when (raw[i]) {
+                '0' -> {
+                    i++
+                    if (i < n && raw[i] in '0'..'9') return false // Reject leading-zero / octal numbers like 010.
+                }
+                in '1'..'9' -> {
+                    i++
+                    while (i < n && raw[i] in '0'..'9') i++
+                }
+                else -> return false
+            }
+            if (i < n && raw[i] == '.') {
+                i++
+                if (i >= n || raw[i] !in '0'..'9') return false
+                while (i < n && raw[i] in '0'..'9') i++
+            }
+            if (i < n && (raw[i] == 'e' || raw[i] == 'E')) {
+                i++
+                if (i < n && (raw[i] == '+' || raw[i] == '-')) i++
+                if (i >= n || raw[i] !in '0'..'9') return false
+                while (i < n && raw[i] in '0'..'9') i++
+            }
+            return true
+        }
+        fun parseValue(depth: Int): Boolean {
+            if (depth > 16) return false
+            skipWs()
+            if (i >= n) return false
+            return when (raw[i]) {
+                '[' -> {
+                    i++
+                    skipWs()
+                    if (i < n && raw[i] == ']') { i++; true } else {
+                        while (true) {
+                            if (!parseValue(depth + 1)) return false
+                            skipWs()
+                            if (i >= n) return false
+                            when (raw[i]) {
+                                ',' -> i++
+                                ']' -> { i++; return true }
+                                else -> return false
+                            }
+                        }
+                        @Suppress("UNREACHABLE_CODE") false
+                    }
+                }
+                '{' -> {
+                    i++
+                    skipWs()
+                    if (i < n && raw[i] == '}') { i++; true } else {
+                        while (true) {
+                            skipWs()
+                            if (!parseString()) return false
+                            skipWs()
+                            if (i >= n || raw[i] != ':') return false
+                            i++
+                            if (!parseValue(depth + 1)) return false
+                            skipWs()
+                            if (i >= n) return false
+                            when (raw[i]) {
+                                ',' -> i++
+                                '}' -> { i++; return true }
+                                else -> return false
+                            }
+                        }
+                        @Suppress("UNREACHABLE_CODE") false
+                    }
+                }
+                '"' -> parseString()
+                '-', in '0'..'9' -> parseNumber()
+                't' -> if (raw.startsWith("true", i)) { i += 4; true } else false
+                'f' -> if (raw.startsWith("false", i)) { i += 5; true } else false
+                'n' -> if (raw.startsWith("null", i)) { i += 4; true } else false
+                else -> false
+            }
+        }
+        skipWs()
+        if (i >= n || raw[i] != '[') return false
+        if (!parseValue(0)) return false
+        skipWs()
+        return i == n
+    }
+
+    val nativeConfinedReader: (File, List<String>) -> ByteArray? = { base, parts ->
+        Native.readConfined(base.absolutePath.toByteArray(), parts.joinToString("/").toByteArray())
+    }
+
+    fun nativeOtaAssetReader(
+        gen: Store.DeliveredGeneration?,
+        broadcastDeadline: Long = Long.MAX_VALUE,
+    ): (File, String) -> Painter.OtaAssetResult =
+        if (gen == null) {
+            { _, _ -> Painter.OtaAssetResult.IntegrityError }
+        } else {
+            { _, rel ->
+                val remaining = if (broadcastDeadline == Long.MAX_VALUE) 4_000L else broadcastDeadline - SystemClock.elapsedRealtime()
+                if (remaining <= 0L) {
+                    Painter.OtaAssetResult.TimedOut
+                } else {
+                    val raw = Native.readDeliveredAsset(
+                        gen.base.absolutePath.toByteArray(),
+                        gen.rel.toByteArray(),
+                        rel.toByteArray(),
+                        remaining.coerceAtMost(4_000L),
+                    )
+                    when {
+                        raw == null || raw.isEmpty() -> Painter.OtaAssetResult.IntegrityError
+                        raw[0] == 2.toByte() -> Painter.OtaAssetResult.TimedOut
+                        raw[0] == 1.toByte() -> Painter.OtaAssetResult.Tombstone
+                        raw[0] == 0.toByte() -> Painter.OtaAssetResult.Bytes(raw.copyOfRange(1, raw.size))
+                        else -> Painter.OtaAssetResult.IntegrityError
+                    }
+                }
+            }
+        }
+
+    fun cancelRestoreRetry(context: Context, provider: String, token: String) {
+        val alarms = context.getSystemService(AlarmManager::class.java) ?: return
+        val pi = restoreRetryIntent(context, provider, token, create = false) ?: return
+        alarms.cancel(pi)
+        pi.cancel()
+    }
+
+    /**
+     * Cancel any armed `ACTION_RESTORE_RETRY` alarm and PendingIntent for [token] across every installed provider in
+     * this package using `FLAG_NO_CREATE`. Returns `Pair(ipcOk, hadActive)` so eviction never drops a completed token
+     * while a matching payload alarm could still fire or IPC failed.
+     */
+    fun cancelRestoreRetryAll(context: Context, token: String): Pair<Boolean, Boolean> {
+        val alarms = runCatching { context.getSystemService(AlarmManager::class.java) }.getOrNull() ?: return false to false
+        val manager = runCatching { AppWidgetManager.getInstance(context) }.getOrNull() ?: return false to false
+        val providers = runCatching {
+            manager.getInstalledProvidersForPackage(context.packageName, null)
+        }.getOrNull() ?: return false to false
+        var hadActive = false
+        for (info in providers) {
+            val ok = runCatching {
+                val pi = restoreRetryIntent(context, info.provider.className, token, create = false) ?: return@runCatching
+                hadActive = true
+                alarms.cancel(pi)
+                pi.cancel()
+            }.isSuccess
+            if (!ok) return false to hadActive
+        }
+        return true to hadActive
+    }
+
+    data class AlarmPlan(
+        val retryState: Store.RetryState?,
+        val triggerAt: Double,
+        val forceRefresh: Boolean,
+    )
+
+    /**
+     * Compute the next RetryState and AlarmManager trigger time for a completed `Widgets.run` pass.
+     * Evaluates every candidate due, instant, and timeline against [finishNow] so a passing deadline never hides a
+     * later future sibling deadline, and preserves an upcoming `prevRetry.retryAt` across partial resizes (both
+     * successful and timed-out) so repeated partial resizes cannot postpone deferred catch-up.
+     */
+    fun planRunAlarm(
+        prevRetry: Store.RetryState,
+        isPartial: Boolean,
+        effectiveRefresh: Boolean,
+        usedShortRetry: Boolean,
+        forceRefreshRetry: Boolean,
+        remainingDeferred: Set<Int>,
+        candidateDues: List<Double>,
+        candidateInstants: List<Double>,
+        candidateTimelines: List<Timeline>,
+        finishNow: Double,
+        shortRetryAt: (Store.RetryState) -> Pair<Double, Int>,
+        approach: (Double, Double) -> Double,
+    ): AlarmPlan {
+        val keepForceRefresh = forceRefreshRetry || (prevRetry.forceRefresh && (isPartial || usedShortRetry || !effectiveRefresh))
+        val prevRetryAt = prevRetry.retryAt.takeIf { it.isFinite() && it > 0.0 }
+        val (nextRetryState, retryFloor) = when {
+            usedShortRetry -> {
+                if (isPartial && prevRetryAt != null) {
+                    prevRetry.copy(deferred = remainingDeferred, forceRefresh = keepForceRefresh, retryAt = prevRetryAt) to maxOf(finishNow, prevRetryAt)
+                } else {
+                    val (retryAt, nextAttempt) = shortRetryAt(prevRetry)
+                    Store.RetryState(nextAttempt, remainingDeferred, keepForceRefresh, retryAt) to retryAt
+                }
+            }
+            remainingDeferred.isNotEmpty() || keepForceRefresh -> {
+                val retryAt = prevRetryAt ?: shortRetryAt(prevRetry).first
+                prevRetry.copy(deferred = remainingDeferred, forceRefresh = keepForceRefresh, retryAt = retryAt) to maxOf(finishNow, retryAt)
+            }
+            else -> null to null
+        }
+        var earliestFutureDue = Double.POSITIVE_INFINITY
+        var hasOverdueDue = false
+        fun recordDue(t: Double) {
+            if (!t.isFinite() || t <= 0.0) return
+            if (t <= finishNow) hasOverdueDue = true else earliestFutureDue = minOf(earliestFutureDue, t)
+        }
+        for (t in candidateDues) recordDue(t)
+        for (tl in candidateTimelines) tl.next(finishNow)?.let(::recordDue)
+        var earliestFutureInstant = Double.POSITIVE_INFINITY
+        var hasOverdueInstant = false
+        for (t in candidateInstants) {
+            if (!t.isFinite()) continue
+            if (t <= finishNow) hasOverdueInstant = true else earliestFutureInstant = minOf(earliestFutureInstant, t)
+        }
+        val overdueTarget = retryFloor ?: finishNow
+        val baseDue = minOf(
+            earliestFutureDue,
+            if (hasOverdueDue) overdueTarget else Double.POSITIVE_INFINITY,
+            retryFloor ?: Double.POSITIVE_INFINITY,
+        )
+        val approachedFuture = approach(earliestFutureInstant, finishNow).let {
+            if (it <= finishNow) overdueTarget else it
+        }
+        val baseInstant = minOf(
+            approachedFuture,
+            if (hasOverdueInstant) overdueTarget else Double.POSITIVE_INFINITY,
+        )
+        return AlarmPlan(nextRetryState, minOf(baseDue, baseInstant), keepForceRefresh)
+    }
+
+    fun schedulePreviewRetry(context: Context, kind: String, provider: String, atMs: Long) {
+        val alarms = context.getSystemService(AlarmManager::class.java) ?: return
+        alarms.set(AlarmManager.RTC, atMs, previewRetryIntent(context, kind, provider))
+    }
+
+    fun cancelPreviewRetry(context: Context, kind: String, provider: String) {
+        val alarms = context.getSystemService(AlarmManager::class.java) ?: return
+        alarms.cancel(previewRetryIntent(context, kind, provider))
+    }
+
+    /**
+     * Inflate and publish sample-only picker previews (`allowAppStorage = false`, `appId = null`), redacting
+     * `WIDGET_CATEGORY_KEYGUARD` when [includeKeyguard] is enabled and the tree contains any private node, refusing to
+     * stamp if OTA asset verification fails, and scheduling a retry alarm on Android rate-limit refusal.
+     */
+    fun publishPreviewForRoot(
+        context: Context,
+        kind: String,
+        provider: String,
+        previewSize: SizeF,
+        root: Node,
+        stamp: String,
+        nowMs: Long,
+        assetRoots: List<File>,
+        confinedReader: (File, List<String>) -> ByteArray?,
+        otaAssetReader: (File, String) -> Painter.OtaAssetResult,
+        includeKeyguard: Boolean,
+        otaIntegrityFailed: AtomicBoolean?,
+        broadcastDeadline: Long,
+        timedOut: AtomicBoolean?,
+        maxBytes: Int,
+        maxBitmapBytes: Long,
+        publisher: (Int, RemoteViews) -> Boolean,
+    ): Boolean {
+        val needHome = Store.previewStamp(context, kind, Widgets.PREVIEW_HOME) != stamp
+        val needKeyguard = includeKeyguard && Store.previewStamp(context, kind, Widgets.PREVIEW_KEYGUARD) != stamp
+        if (!needHome && !needKeyguard) {
+            Store.clearPreviewCooldown(context, kind)
+            cancelPreviewRetry(context, kind, provider)
+            return true
+        }
+        val links = links(context, kind, provider, 0)
+        val now = nowMs.toDouble()
+        val elapsed = SystemClock.elapsedRealtime()
+        val hasPrivate = includeKeyguard && hasPrivateNode(root)
+
+        fun inflatePreview(keyguard: Boolean): RemoteViews? = inflateWithinBudget(
+            context, links, now, elapsed, appId = null,
+            sizes = listOf(previewSize), roots = listOf(root),
+            maxBytes = maxBytes, maxBitmapBytes = maxBitmapBytes,
+            assetRoots = assetRoots, keyguard = keyguard,
+            allowAppStorage = false,
+            confinedReader = confinedReader,
+            otaAssetReader = otaAssetReader,
+            otaIntegrityFailed = otaIntegrityFailed,
+            broadcastDeadline = broadcastDeadline,
+            timedOut = timedOut,
+        )
+
+        fun rateLimited(): Boolean {
+            val retryAt = nowMs + Widgets.PREVIEW_COOLDOWN_MS
+            Store.recordPreviewCooldown(context, kind, retryAt)
+            schedulePreviewRetry(context, kind, provider, retryAt)
+            return false
+        }
+
+        if (includeKeyguard && !hasPrivate && needHome && needKeyguard) {
+            val views = inflatePreview(keyguard = true) ?: return false
+            val combined = AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN or AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD
+            if (!publisher(combined, views)) return rateLimited()
+            Store.recordPreviewStamp(context, kind, Widgets.PREVIEW_HOME, stamp)
+            Store.recordPreviewStamp(context, kind, Widgets.PREVIEW_KEYGUARD, stamp)
+            Store.clearPreviewCooldown(context, kind)
+            cancelPreviewRetry(context, kind, provider)
+            return true
+        }
+
+        if (needKeyguard) {
+            val keyguardViews = inflatePreview(keyguard = true) ?: return false
+            if (!publisher(AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD, keyguardViews)) return rateLimited()
+            Store.recordPreviewStamp(context, kind, Widgets.PREVIEW_KEYGUARD, stamp)
+        }
+        if (needHome) {
+            val homeViews = inflatePreview(keyguard = false) ?: return false
+            if (!publisher(AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN, homeViews)) return rateLimited()
+            Store.recordPreviewStamp(context, kind, Widgets.PREVIEW_HOME, stamp)
+        }
+        Store.clearPreviewCooldown(context, kind)
+        cancelPreviewRetry(context, kind, provider)
+        return true
+    }
+
+    /**
+     * Deliver [views] (built by [buildViews]) for placement [id], clearing `published-$id.txt` BEFORE publishing
+     * real content (so a crash mid-IPC never leaves a stale `"unavailable"` record hiding live account content),
+     * falling back to an account-free unavailable view on inflation failure, revision race, or IPC error, and stamping
+     * [publishedToken] only after post-publication revision verification succeeds.
+     */
+    fun deliverPlacement(
+        context: Context,
+        manager: AppWidgetManager,
+        id: Int,
+        links: Links,
+        expectedStoreGeneration: String?,
+        publishedToken: String?,
+        fallbackTitle: String?,
+        buildViews: () -> RemoteViews?,
+    ): Boolean {
+        val views = try {
+            buildViews()
+        } catch (e: Throwable) {
+            Log.w("exact-widgets", "widget #$id: inflate: $e")
+            null
+        }
+        fun showUnavailable() {
+            runCatching {
+                manager.updateAppWidget(id, Inflater.unavailable(context, links.open(), fallbackTitle))
+            }.onSuccess {
+                Store.savePublishedRevision(context, id, Store.PUBLISHED_UNAVAILABLE)
+            }
+        }
+        if (views == null ||
+            Store.isStoreGenerationPending(expectedStoreGeneration) ||
+            Store.storeGeneration(context) != expectedStoreGeneration
+        ) {
+            showUnavailable()
+            return false
+        }
+        if (!Store.savePublishedRevision(context, id, null)) {
+            Log.w("exact-widgets", "widget #$id: failed to clear published record before publication; publishing unavailable")
+            showUnavailable()
+            return false
+        }
+        try {
+            manager.updateAppWidget(id, views)
+        } catch (e: RuntimeException) {
+            Log.w("exact-widgets", "widget #$id: updateAppWidget: $e")
+            showUnavailable()
+            return false
+        }
+        if (Store.storeGeneration(context) != expectedStoreGeneration) {
+            showUnavailable()
+            return false
+        }
+        Store.savePublishedRevision(context, id, publishedToken)
+        return true
     }
 }

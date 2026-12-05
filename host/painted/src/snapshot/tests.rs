@@ -376,3 +376,77 @@ fn noto_arabic_cross_run_ligature_excludes_aria_hidden_from_spoken() {
         "joined lam-alef ligature spanning aria-hidden alef must emit spoken=\"ل\": {line}"
     );
 }
+
+#[test]
+fn widget_state_dir_records_store_revisions_and_generation_updates() {
+    let dir = std::env::temp_dir().join(format!("exact-widget-state-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(super::note_widget_store_write_in(&dir));
+    let rev1 = std::fs::read_to_string(dir.join("app-revision")).unwrap();
+    assert!(!rev1.trim().is_empty());
+
+    assert!(super::note_widget_store_write_in(&dir));
+    let rev2 = std::fs::read_to_string(dir.join("app-revision")).unwrap();
+    assert_ne!(rev1, rev2);
+
+    // Deleting the marker must never cause the next write to repeat an earlier token.
+    std::fs::remove_file(dir.join("app-revision")).unwrap();
+    assert!(super::note_widget_store_write_in(&dir));
+    let rev3 = std::fs::read_to_string(dir.join("app-revision")).unwrap();
+    assert_ne!(rev1, rev3);
+    assert_ne!(rev2, rev3);
+
+    let gen_dir = dir.join("gen-a");
+    super::publish_widget_generation_in(&dir, Some(&gen_dir), "42-999");
+    let published: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("generation.json")).unwrap())
+            .unwrap();
+    assert_eq!(published["dir"], gen_dir.to_string_lossy().as_ref());
+    assert_eq!(published["apk"], "42-999");
+
+    super::publish_widget_generation_in(&dir, None, "42-999");
+    assert!(!dir.join("generation.json").exists());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn render_with_assets_deadline_aborts_immediately_when_expired() {
+    let entry = super::Entry {
+        plan: &[],
+        kind: "timeout-kind",
+        props: None,
+        configuration: None,
+    };
+    let assets = crate::image::Assets::embedded(std::path::PathBuf::new());
+    let expired = std::time::Instant::now()
+        .checked_sub(std::time::Duration::from_millis(1))
+        .unwrap_or_else(std::time::Instant::now);
+    let err = super::render_with_assets_deadline(
+        entry,
+        || (),
+        &assets,
+        &[(100.0, 100.0), (200.0, 200.0)],
+        0.0,
+        1.0,
+        Some(expired),
+        None,
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(err, "widget render timed out");
+}
+
+#[test]
+fn resolve_snapshot_place_applies_valid_host_locale_and_timezone_overrides() {
+    let place = super::resolve_snapshot_place(Some("fr-FR"), Some("Europe/Paris")).unwrap();
+    assert_eq!(place.locale, "fr-FR");
+    assert_eq!(place.format_locale, "");
+    assert_eq!(place.time_zone, "Europe/Paris");
+
+    // Invalid timezone override does not discard a valid locale override.
+    let partial = super::resolve_snapshot_place(Some("ja-JP"), Some("bad zone!")).unwrap();
+    assert_eq!(partial.locale, "ja-JP");
+    assert_ne!(partial.time_zone, "bad zone!");
+}

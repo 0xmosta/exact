@@ -3,4 +3,7 @@
      which a restore could never open, since their Keystore keys stay on the device that made them. -->
 <full-backup-content>
     <exclude domain="file" path="exact-presence/" />
+    <exclude domain="file" path="exact-content-index.json" />
+    <exclude domain="file" path="exact-content-index.json.new" />
+    <exclude domain="file" path=".exact-content-index.tmp/" />
 </full-backup-content>

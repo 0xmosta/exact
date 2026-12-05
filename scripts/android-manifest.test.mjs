@@ -676,11 +676,17 @@ test('Android backup rules use tools:replace and compose host.android.backupExcl
     const out = resolve(dir, 'build');
     assert.deepEqual(backupExcludeArgs([], [], out), []);
     assert.deepEqual(backupExcludeArgs([], [{ domain: 'file', path: 'exact-presence/' }], out), []);
+    assert.deepEqual(backupExcludeArgs([], [{ domain: 'file', path: 'exact-content-index.json' }], out), []);
+    assert.deepEqual(backupExcludeArgs([], [{ domain: 'file', path: 'exact-content-index.json.new' }], out), []);
+    assert.deepEqual(backupExcludeArgs([], [{ domain: 'file', path: '.exact-content-index.tmp/' }], out), []);
 
     const args = backupExcludeArgs(bound, [
       { domain: 'database', path: 'local.db' },
       { domain: 'sharedpref', path: 'appsflyer-data.xml' },
       { domain: 'file', path: 'exact-presence/' },
+      { domain: 'file', path: 'exact-content-index.json' },
+      { domain: 'file', path: 'exact-content-index.json.new' },
+      { domain: 'file', path: '.exact-content-index.tmp/' },
       { domain: 'root', path: '.' },
     ], out);
     assert.deepEqual(args, [`-PbackupResDir=${resolve(out, 'backup/res')}`]);
@@ -690,6 +696,9 @@ test('Android backup rules use tools:replace and compose host.android.backupExcl
       '<?xml version="1.0" encoding="utf-8"?>',
       '<full-backup-content>',
       '    <exclude domain="file" path="exact-presence/" />',
+      '    <exclude domain="file" path="exact-content-index.json" />',
+      '    <exclude domain="file" path="exact-content-index.json.new" />',
+      '    <exclude domain="file" path=".exact-content-index.tmp/" />',
       '    <exclude domain="database" path="local.db" />',
       '    <exclude domain="root" path="." />',
       '    <exclude domain="sharedpref" path="appsflyer-data.xml" />',
@@ -701,12 +710,18 @@ test('Android backup rules use tools:replace and compose host.android.backupExcl
       '<data-extraction-rules>',
       '    <cloud-backup>',
       '        <exclude domain="file" path="exact-presence/" />',
+      '        <exclude domain="file" path="exact-content-index.json" />',
+      '        <exclude domain="file" path="exact-content-index.json.new" />',
+      '        <exclude domain="file" path=".exact-content-index.tmp/" />',
       '        <exclude domain="database" path="local.db" />',
       '        <exclude domain="root" path="." />',
       '        <exclude domain="sharedpref" path="appsflyer-data.xml" />',
       '    </cloud-backup>',
       '    <device-transfer>',
       '        <exclude domain="file" path="exact-presence/" />',
+      '        <exclude domain="file" path="exact-content-index.json" />',
+      '        <exclude domain="file" path="exact-content-index.json.new" />',
+      '        <exclude domain="file" path=".exact-content-index.tmp/" />',
       '        <exclude domain="database" path="local.db" />',
       '        <exclude domain="root" path="." />',
       '        <exclude domain="sharedpref" path="appsflyer-data.xml" />',
@@ -717,6 +732,9 @@ test('Android backup rules use tools:replace and compose host.android.backupExcl
     // Removing exclusions clears stale generated resources.
     assert.deepEqual(backupExcludeArgs([], [], out), []);
     assert.equal(backupRulesXml([]).backup.includes('path="exact-presence/"'), true);
+    assert.equal(backupRulesXml([]).backup.includes('path="exact-content-index.json"'), true);
+    assert.equal(backupRulesXml([]).backup.includes('path="exact-content-index.json.new"'), true);
+    assert.equal(backupRulesXml([]).backup.includes('path=".exact-content-index.tmp/"'), true);
 
     assert.deepEqual(
       androidHostMetadata({ backupExclude: [{ domain: 'sharedpref', path: 'b.xml' }, { domain: 'file', path: 'exact-presence/' }, { domain: 'database', path: 'a.db' }] }),

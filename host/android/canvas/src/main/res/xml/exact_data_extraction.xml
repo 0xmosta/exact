@@ -4,8 +4,14 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="exact-presence/" />
+        <exclude domain="file" path="exact-content-index.json" />
+        <exclude domain="file" path="exact-content-index.json.new" />
+        <exclude domain="file" path=".exact-content-index.tmp/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="exact-presence/" />
+        <exclude domain="file" path="exact-content-index.json" />
+        <exclude domain="file" path="exact-content-index.json.new" />
+        <exclude domain="file" path=".exact-content-index.tmp/" />
     </device-transfer>
 </data-extraction-rules>

@@ -211,8 +211,22 @@ internal class Requests(private val activity: ExactActivity) {
         val intent = when (uri.scheme?.lowercase()) {
             "mailto", "sms" -> Intent(Intent.ACTION_SENDTO, uri)
             "tel" -> Intent(Intent.ACTION_DIAL, uri)
-            // The app's page in Settings (LLP 1133.002 D11), where its permissions are.
-            "app-settings" -> Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null))
+            // The app's page in Settings (LLP 1133.002 D11), or an in-app widget pin request (`app-settings:pin-widget?kind=…`).
+            "app-settings" -> {
+                val part = uri.encodedSchemeSpecificPart.orEmpty()
+                if (part.startsWith("pin-widget")) {
+                    val rest = part.removePrefix("pin-widget")
+                    val rawKind = when {
+                        rest.startsWith("?kind=") -> rest.removePrefix("?kind=")
+                        rest.startsWith("/") -> rest.removePrefix("/")
+                        else -> ""
+                    }
+                    val kind = if (rawKind.none { it == '&' || it == '#' || it == '?' || it == '/' || it == '%' }) rawKind else ""
+                    WidgetNotify.pin(activity, kind)
+                    return
+                }
+                Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null))
+            }
             "http", "https" -> Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
             else -> Intent(Intent.ACTION_VIEW, uri)
         }

@@ -419,3 +419,525 @@ component Card
         "trailing run index must follow inline box: {line}"
     );
 }
+
+#[test]
+fn delivered_cohort_enforces_ed25519_signature_stream_identity_and_ancestor_confinement() {
+    use base64::Engine as _;
+    use ed25519_dalek::{Signer as _, SigningKey};
+    use exact_painted::snapshot::{
+        load_delivered_cohort, load_delivered_plan, load_delivered_plan_with_deadline,
+        read_verified_ota_asset, BakedUpdates,
+    };
+
+    let embedded_plan = b"embedded-app-plan";
+    let signing_key = SigningKey::from_bytes(&[7u8; 32]);
+    let other_key = SigningKey::from_bytes(&[9u8; 32]);
+    let pub_b64 =
+        base64::engine::general_purpose::STANDARD.encode(signing_key.verifying_key().as_bytes());
+    let compat_json = |store_level: &str| {
+        json!({
+            "id": "compat-widget-test",
+            "inputs": {
+                "app": "com.exact.widgettest",
+                "trust": "production",
+                "store": { "L": store_level },
+                "keys": { "k1": pub_b64 },
+                "executors": ["hermes"],
+                "rustMode": "off"
+            },
+            "delivery": { "channel": "prod", "origin": "https://updates.example.com" },
+            "embedded": {
+                "seq": 2,
+                "plan": {
+                    "sha256": exact_update::sha256_hex(embedded_plan),
+                    "bytes": embedded_plan.len()
+                },
+                "assets": [],
+                "entryDigest": "a".repeat(64)
+            }
+        })
+        .to_string()
+    };
+    let baked = BakedUpdates::from_compat(&compat_json("A"), embedded_plan).unwrap();
+    let binary_only = BakedUpdates::from_compat(&compat_json("0"), embedded_plan).unwrap();
+
+    let store_root =
+        std::env::temp_dir().join(format!("exact-widget-cohort-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&store_root);
+    std::fs::create_dir_all(&store_root).unwrap();
+
+    let write_entry = |sub_prefix: &str,
+                       items: &[(&str, &[u8])],
+                       signer: Option<&SigningKey>,
+                       seq: u64,
+                       channel: &str,
+                       app_id: &str|
+     -> String {
+        let cards: Vec<Value> = items
+            .iter()
+            .map(|(name, bytes)| {
+                json!({
+                    "name": name,
+                    "url": format!("./{name}"),
+                    "sha256": exact_update::sha256_hex(bytes),
+                    "bytes": bytes.len(),
+                })
+            })
+            .collect();
+        let index_bytes = serde_json::to_vec(&json!({ "assets": cards })).unwrap();
+        let app_plan = b"ota-app-plan";
+        let mut env = json!({
+            "exact": 1,
+            "app": { "id": app_id, "name": "WidgetTest" },
+            "plan": {
+                "url": "./app.plan",
+                "sha256": exact_update::sha256_hex(app_plan),
+                "bytes": app_plan.len()
+            },
+            "assets": {
+                "url": "./assets.json",
+                "sha256": exact_update::sha256_hex(&index_bytes),
+                "bytes": index_bytes.len(),
+                "count": cards.len()
+            },
+            "stream": {
+                "app": app_id,
+                "channel": channel,
+                "compatibilityId": "compat-widget-test",
+                "seq": seq
+            }
+        });
+        let canon = exact_update::canonical_bytes(&env.to_string()).unwrap();
+        let entry_sha = exact_update::sha256_hex(&canon);
+        if let Some(sk) = signer {
+            let sig = sk.sign(&canon);
+            env["signature"] = json!({
+                "keyId": "k1",
+                "ed25519": base64::engine::general_purpose::STANDARD.encode(sig.to_bytes())
+            });
+        }
+        let rel_entry = format!("{sub_prefix}/entries/{entry_sha}");
+        let entry_dir = store_root.join(&rel_entry);
+        let assets_dir = entry_dir.join("assets");
+        std::fs::create_dir_all(&assets_dir).unwrap();
+        for (name, bytes) in items {
+            let p = assets_dir.join(name);
+            if let Some(parent) = p.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+            std::fs::write(&p, bytes).unwrap();
+        }
+        std::fs::create_dir_all(assets_dir.join("assets")).unwrap();
+        std::fs::write(assets_dir.join("assets/unlisted.png"), b"tombstone-bypass").unwrap();
+        std::fs::write(entry_dir.join("assets.json"), &index_bytes).unwrap();
+        std::fs::write(
+            entry_dir.join("exact.json"),
+            serde_json::to_vec(&env).unwrap(),
+        )
+        .unwrap();
+        format!("{rel_entry}/assets")
+    };
+
+    // 1. Unsigned self-consistent envelope is REJECTED under production trust.
+    let unsigned_rel = write_entry(
+        "exact-update/app",
+        &[
+            ("plans/card.plan", b"plan-bytes"),
+            ("assets/cover.png", b"png-bytes"),
+        ],
+        None,
+        3,
+        "prod",
+        "com.exact.widgettest",
+    );
+    assert!(load_delivered_cohort(&store_root, &unsigned_rel, "card", false, &baked).is_none());
+    assert!(load_delivered_plan(&store_root, &unsigned_rel, "card", false, &baked).is_none());
+    assert!(
+        read_verified_ota_asset(&store_root, &unsigned_rel, "assets/cover.png", 1024, &baked)
+            .is_err()
+    );
+
+    // 2. Wrong Ed25519 key, wrong channel, wrong app, and seq below embedded floor are all REJECTED.
+    let wrong_key_rel = write_entry(
+        "exact-update/app",
+        &[
+            ("plans/card.plan", b"plan-bytes"),
+            ("assets/cover.png", b"png-bytes"),
+        ],
+        Some(&other_key),
+        3,
+        "prod",
+        "com.exact.widgettest",
+    );
+    assert!(load_delivered_cohort(&store_root, &wrong_key_rel, "card", false, &baked).is_none());
+
+    let low_seq_rel = write_entry(
+        "exact-update/app",
+        &[
+            ("plans/card.plan", b"plan-bytes"),
+            ("assets/cover.png", b"png-bytes"),
+        ],
+        Some(&signing_key),
+        1,
+        "prod",
+        "com.exact.widgettest",
+    );
+    assert!(load_delivered_cohort(&store_root, &low_seq_rel, "card", false, &baked).is_none());
+
+    let wrong_chan_rel = write_entry(
+        "exact-update/app",
+        &[
+            ("plans/card.plan", b"plan-bytes"),
+            ("assets/cover.png", b"png-bytes"),
+        ],
+        Some(&signing_key),
+        3,
+        "beta",
+        "com.exact.widgettest",
+    );
+    assert!(load_delivered_cohort(&store_root, &wrong_chan_rel, "card", false, &baked).is_none());
+
+    // 3. Valid Ed25519-signed envelope succeeds, honours tombstones, rejects binary-only apps & tampering.
+    let signed_rel = write_entry(
+        "exact-update/app",
+        &[
+            ("plans/card.plan", b"plan-bytes"),
+            ("assets/cover.png", b"png-bytes"),
+        ],
+        Some(&signing_key),
+        3,
+        "prod",
+        "com.exact.widgettest",
+    );
+    // Binary-only app (`store.L == "0"`) refuses even a validly signed OTA generation.
+    assert!(load_delivered_cohort(&store_root, &signed_rel, "card", false, &binary_only).is_none());
+
+    let rust_only = load_delivered_cohort(&store_root, &signed_rel, "card", false, &baked).unwrap();
+    assert_eq!(rust_only.plan, b"plan-bytes");
+    assert!(rust_only.module().is_none());
+    assert_eq!(
+        read_verified_ota_asset(&store_root, &signed_rel, "assets/cover.png", 1024, &baked)
+            .unwrap()
+            .as_deref(),
+        Some(&b"png-bytes"[..])
+    );
+    assert_eq!(
+        read_verified_ota_asset(
+            &store_root,
+            &signed_rel,
+            "assets/unlisted.png",
+            1024,
+            &baked
+        ),
+        Ok(None),
+        "unlisted files must return Ok(None) (intentional tombstone)"
+    );
+    // Removing a roster-listed raster returns Err (integrity failure), distinct from Ok(None) tombstone.
+    let cover_path = store_root.join(&signed_rel).join("assets/cover.png");
+    std::fs::remove_file(&cover_path).unwrap();
+    assert!(
+        read_verified_ota_asset(&store_root, &signed_rel, "assets/cover.png", 1024, &baked)
+            .is_err(),
+        "missing roster-listed asset must return Err, not Ok(None) tombstone"
+    );
+    std::fs::write(&cover_path, b"png-bytes").unwrap();
+    // Expired render or refresh deadline stops delivered plan/cohort verification immediately.
+    assert!(load_delivered_plan_with_deadline(
+        &store_root,
+        &signed_rel,
+        "card",
+        false,
+        &baked,
+        Some(std::time::Instant::now())
+    )
+    .is_none());
+    assert!(
+        exact_painted::snapshot::load_delivered_cohort_with_deadline(
+            &store_root,
+            &signed_rel,
+            "card",
+            false,
+            &baked,
+            Some(std::time::Instant::now())
+        )
+        .is_none()
+    );
+
+    // Tampered exact.json invalidates any cached VerifiedOta entry immediately.
+    let exact_json_path = store_root
+        .join(&signed_rel)
+        .parent()
+        .unwrap()
+        .join("exact.json");
+    let orig_exact_json = std::fs::read(&exact_json_path).unwrap();
+    std::fs::write(&exact_json_path, b"{\"tampered\":true}").unwrap();
+    assert!(
+        read_verified_ota_asset(&store_root, &signed_rel, "assets/cover.png", 1024, &baked)
+            .is_err(),
+        "tampered exact.json must invalidate verified OTA cache"
+    );
+    std::fs::write(&exact_json_path, &orig_exact_json).unwrap();
+    assert_eq!(
+        read_verified_ota_asset(&store_root, &signed_rel, "assets/cover.png", 1024, &baked)
+            .unwrap()
+            .as_deref(),
+        Some(&b"png-bytes"[..])
+    );
+
+    // Tampered plan bytes fail SHA-256 check.
+    std::fs::write(
+        store_root.join(&signed_rel).join("plans/card.plan"),
+        b"tamper-len",
+    )
+    .unwrap();
+    assert!(load_delivered_cohort(&store_root, &signed_rel, "card", false, &baked).is_none());
+    assert!(load_delivered_plan(&store_root, &signed_rel, "card", false, &baked).is_none());
+    std::fs::write(
+        store_root.join(&signed_rel).join("plans/card.plan"),
+        b"plan-bytes",
+    )
+    .unwrap();
+
+    // Missing TypeScript module pair is rejected when `needs_module = true`.
+    assert!(load_delivered_cohort(&store_root, &signed_rel, "card", true, &baked).is_none());
+    assert!(load_delivered_cohort(&store_root, &signed_rel, "../card", false, &baked).is_none());
+
+    // Signed cohort with complete TypeScript module pair loads cleanly.
+    let full_rel = write_entry(
+        "exact-update/app",
+        &[
+            ("plans/card.plan", b"plan-bytes"),
+            ("assets/cover.png", b"png-bytes"),
+            ("typescript/app.module.json", br#"{"id":"m"}"#),
+            ("typescript/app.hbc", b"hbc-bytes"),
+        ],
+        Some(&signing_key),
+        4,
+        "prod",
+        "com.exact.widgettest",
+    );
+    let full = load_delivered_cohort(&store_root, &full_rel, "card", true, &baked).unwrap();
+    let module = full.module().unwrap();
+    assert_eq!(module.receipt, r#"{"id":"m"}"#);
+    assert_eq!(module.bytecode, b"hbc-bytes");
+    let delivered = load_delivered_plan(&store_root, &full_rel, "card", true, &baked).unwrap();
+    assert_eq!(delivered.plan, b"plan-bytes");
+    let embedded_root = store_root.join("embedded");
+    std::fs::create_dir_all(embedded_root.join("assets")).unwrap();
+    std::fs::write(embedded_root.join("assets/unlisted.png"), b"embedded-bytes").unwrap();
+    let delivered_assets = delivered.assets(&embedded_root);
+    assert_eq!(
+        delivered_assets.read("assets/cover.png").as_deref(),
+        Some(&b"png-bytes"[..])
+    );
+    assert!(
+        delivered_assets.read("assets/unlisted.png").is_none(),
+        "selected OTA assets must honour tombstones and never fall through to embedded root"
+    );
+
+    // OTA-delivered custom font is resolved by `render_with_assets` during layout (not embedded assets),
+    // and a post-load tamper of that signed font refuses the cohort (`delivered cohort unavailable`).
+    let font_src = r#"shape Props
+  title: string
+component Card
+  props
+    title: string
+  view
+    column width="100%" height="100%"
+      text title font-family="OtaBrand" font-size=24
+"#;
+    let widget = contract::Widget {
+        requires_secrets: false,
+        kind: "fontcard".into(),
+        title: None,
+        description: None,
+        families: vec!["systemMedium".into()],
+        watch_families: vec![],
+        component: "Card".into(),
+        props: "Props".into(),
+        refresh: "refresh".into(),
+        preview: json!({"title": "Hamburgefonts EXACT"}),
+        configuration: None,
+    };
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(
+        contract::snapshot::compile(font_src, &widget).unwrap(),
+    );
+    let declared_id = builder.font_family(
+        "OtaBrandDeclared",
+        &[exact_plan::builder::Face {
+            source: "fonts/RobotoFlex-subset.ttf",
+            weight: [400, 400],
+            stretch: [250, 250],
+            italic: false,
+        }],
+    );
+    let mut font_plan = builder.finish().unwrap();
+    let faces = font_plan.familie(declared_id).faces;
+    let idx = font_plan
+        .families
+        .iter()
+        .position(|f| font_plan.str(f.name) == "OtaBrand")
+        .expect("OtaBrand family");
+    font_plan.families[idx].faces = faces;
+    let font_plan_bytes = font_plan.encode();
+    let font_bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fonts/RobotoFlex-subset.ttf"),
+    )
+    .unwrap();
+    let font_rel = write_entry(
+        "exact-update/app",
+        &[
+            ("plans/fontcard.plan", &font_plan_bytes),
+            ("fonts/RobotoFlex-subset.ttf", &font_bytes),
+        ],
+        Some(&signing_key),
+        5,
+        "prod",
+        "com.exact.widgettest",
+    );
+    let ota_font_plan =
+        load_delivered_plan(&store_root, &font_rel, "fontcard", false, &baked).unwrap();
+    let ota_assets = ota_font_plan.assets(&embedded_root);
+    let ota_json = exact_painted::snapshot::render_with_assets(
+        Entry {
+            plan: &ota_font_plan.plan,
+            kind: "fontcard",
+            props: None,
+            configuration: None,
+        },
+        || (),
+        &ota_assets,
+        &[(240.0, 80.0)],
+        0.0,
+        1.0,
+    )
+    .unwrap();
+    let tests_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let expected_json = render(
+        Entry {
+            plan: &font_plan_bytes,
+            kind: "fontcard",
+            props: None,
+            configuration: None,
+        },
+        || (),
+        &tests_root,
+        &[(240.0, 80.0)],
+        0.0,
+        1.0,
+    )
+    .unwrap();
+    let fallback_json = render(
+        Entry {
+            plan: &font_plan_bytes,
+            kind: "fontcard",
+            props: None,
+            configuration: None,
+        },
+        || (),
+        &embedded_root,
+        &[(240.0, 80.0)],
+        0.0,
+        1.0,
+    )
+    .unwrap();
+    assert_eq!(
+        ota_json, expected_json,
+        "OTA custom font layout must match layout with the font present"
+    );
+    assert_ne!(
+        ota_json, fallback_json,
+        "OTA custom font layout must differ from fallback without the font"
+    );
+
+    // An already-expired deadline during OTA font/asset reading must report a timeout,
+    // never "delivered cohort unavailable" (which permanently rejects a healthy OTA cohort).
+    let timeout_font_plan =
+        load_delivered_plan(&store_root, &font_rel, "fontcard", false, &baked).unwrap();
+    let expired_deadline = std::time::Instant::now() - std::time::Duration::from_secs(1);
+    let timed_out_assets =
+        timeout_font_plan.assets_with_deadline(&embedded_root, Some(expired_deadline));
+    let timeout_err = exact_painted::snapshot::render_with_assets(
+        Entry {
+            plan: &timeout_font_plan.plan,
+            kind: "fontcard",
+            props: None,
+            configuration: None,
+        },
+        || (),
+        &timed_out_assets,
+        &[(240.0, 80.0)],
+        0.0,
+        1.0,
+    )
+    .unwrap_err();
+    assert_eq!(timeout_err, "widget render timed out");
+    let asset_timeout_err = exact_painted::snapshot::read_verified_ota_asset_with_deadline(
+        &store_root,
+        &font_rel,
+        "fonts/RobotoFlex-subset.ttf",
+        1024 * 1024,
+        &baked,
+        Some(expired_deadline),
+    )
+    .unwrap_err();
+    assert!(
+        asset_timeout_err.ends_with(" timed out"),
+        "expected asset deadline error, got: {asset_timeout_err}"
+    );
+
+    // Tampering the signed font on disk after `load_delivered_plan` must refuse the cohort on a fresh render.
+    let tampered_font_plan =
+        load_delivered_plan(&store_root, &font_rel, "fontcard", false, &baked).unwrap();
+    std::fs::write(
+        store_root
+            .join(&font_rel)
+            .join("fonts/RobotoFlex-subset.ttf"),
+        b"corrupted-font",
+    )
+    .unwrap();
+    let tampered_assets = tampered_font_plan.assets(&embedded_root);
+    let err = exact_painted::snapshot::render_with_assets(
+        Entry {
+            plan: &tampered_font_plan.plan,
+            kind: "fontcard",
+            props: None,
+            configuration: None,
+        },
+        || (),
+        &tampered_assets,
+        &[(240.0, 80.0)],
+        0.0,
+        1.0,
+    )
+    .unwrap_err();
+    assert_eq!(err, "delivered cohort unavailable");
+
+    // Symlinked ancestor directory beneath store_root is rejected by handle-based openat(O_NOFOLLOW).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let alias = store_root.join("alias-prefix");
+        symlink(store_root.join("exact-update"), &alias).unwrap();
+        let aliased_rel = full_rel.replacen("exact-update", "alias-prefix", 1);
+        assert!(
+            load_delivered_cohort(&store_root, &aliased_rel, "card", true, &baked).is_none(),
+            "symlinked ancestor beneath store_root must be rejected"
+        );
+        assert!(read_verified_ota_asset(
+            &store_root,
+            &aliased_rel,
+            "assets/cover.png",
+            1024,
+            &baked
+        )
+        .is_err());
+    }
+
+    // A Rust-module directory refuses mixing an OTA plan with embedded Rust `$data`.
+    std::fs::create_dir_all(store_root.join(&signed_rel).join("rust")).unwrap();
+    assert!(load_delivered_cohort(&store_root, &signed_rel, "card", false, &baked).is_none());
+    assert!(load_delivered_plan(&store_root, &signed_rel, "card", false, &baked).is_none());
+
+    let _ = std::fs::remove_dir_all(&store_root);
+}

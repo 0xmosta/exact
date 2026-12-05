@@ -9,9 +9,17 @@
 //! host's executor.
 
 mod jni;
+mod ota;
 #[cfg(test)]
 mod tests;
 mod tree;
+
+pub use ota::{
+    load_delivered_cohort, load_delivered_cohort_with_deadline, load_delivered_plan,
+    load_delivered_plan_with_deadline, read_confined, read_verified_ota_asset,
+    read_verified_ota_asset_with_deadline, BakedUpdates, DeliveredCohort, DeliveredPlan,
+    MAX_CONFINED_BYTES,
+};
 
 use crate::text::{Measurer, Shared, TextEngine};
 use exact_kernel::{Kernel, Offer};
@@ -61,18 +69,47 @@ impl<D: DataSource> Session<D> {
         now: f64,
         font_scale: f32,
     ) -> Result<Self, String> {
+        Self::boot_with_assets(
+            entry,
+            data,
+            &crate::image::Assets::embedded(assets.to_path_buf()),
+            size,
+            now,
+            font_scale,
+            None,
+            None,
+        )
+    }
+
+    fn boot_with_assets(
+        entry: Entry<'_>,
+        data: D,
+        assets: &crate::image::Assets,
+        size: (f32, f32),
+        now: f64,
+        font_scale: f32,
+        locale: Option<&str>,
+        time_zone: Option<&str>,
+    ) -> Result<Self, String> {
         let plan = Plan::decode_snapshot(entry.plan, entry.kind)
             .map_err(|e| format!("widget {}: plan: {e:?}", entry.kind))?;
         let carried = exact_runner::entry::slots(&plan, entry.props, entry.configuration)?;
         link_grammars();
-        let text = TextEngine::shared_for_plan(&plan, assets);
+        let text = TextEngine::shared_for_assets(&plan, assets);
+        if let Some(reason) = assets.take_refusal() {
+            return Err(if reason.ends_with(" timed out") {
+                "widget render timed out".into()
+            } else {
+                "delivered cohort unavailable".into()
+            });
+        }
         let kernel = Kernel::new(Box::new(Measurer(text.clone())));
         let launch = exact_runner::time::Launch {
             time: Some(exact_runner::time::WallTime {
                 epoch_at_zero: now,
                 utc_offset: crate::zone::local_offset_minutes(),
             }),
-            place: crate::zone::launch_place(|key| std::env::var(key).ok()).ok(),
+            place: resolve_snapshot_place(locale, time_zone),
             ..exact_runner::time::Launch::NONE
         };
         let mut runner = exact_runner::time::launching_with(launch, || {
@@ -121,14 +158,93 @@ pub fn render<D: DataSource>(
     now: f64,
     font_scale: f32,
 ) -> Result<String, String> {
+    render_with_assets(
+        entry,
+        data,
+        &crate::image::Assets::embedded(assets.to_path_buf()),
+        sizes,
+        now,
+        font_scale,
+    )
+}
+
+/// Render `entry` at each of `sizes` at `now` using an explicit asset resolver
+/// (e.g. a cryptographically verified OTA cohort's [`DeliveredPlan::assets`]).
+pub fn render_with_assets<D: DataSource>(
+    entry: Entry<'_>,
+    data: impl Fn() -> D,
+    assets: &crate::image::Assets,
+    sizes: &[(f32, f32)],
+    now: f64,
+    font_scale: f32,
+) -> Result<String, String> {
+    render_with_assets_deadline(
+        entry, data, assets, sizes, now, font_scale, None, None, None,
+    )
+}
+
+/// Resolve the snapshot runner's viewer place, honoring explicit host overrides (such as an Android
+/// per-app locale or live `TimeZone` change in `:widgets`) while validating each field independently.
+pub(crate) fn resolve_snapshot_place(
+    locale: Option<&str>,
+    time_zone: Option<&str>,
+) -> Option<exact_runner::time::Place> {
+    let mut place = crate::zone::launch_place(|key| std::env::var(key).ok()).ok()?;
+    if let Some(loc) = locale.map(str::trim).filter(|s| !s.is_empty()) {
+        let prev_locale = std::mem::replace(&mut place.locale, loc.to_string());
+        let prev_format = std::mem::take(&mut place.format_locale);
+        if place.validate().is_err() {
+            place.locale = prev_locale;
+            place.format_locale = prev_format;
+        }
+    }
+    if let Some(tz) = time_zone.map(str::trim).filter(|s| !s.is_empty()) {
+        let prev_tz = std::mem::replace(&mut place.time_zone, tz.to_string());
+        if place.validate().is_err() {
+            place.time_zone = prev_tz;
+        }
+    }
+    Some(place)
+}
+
+/// Render `entry` at each of `sizes` within an optional `deadline`, aborting
+/// cleanly between size variants or before serialization so a slow layout never
+/// holds the sole Android widget worker past its broadcast budget.
+#[allow(clippy::too_many_arguments)]
+pub fn render_with_assets_deadline<D: DataSource>(
+    entry: Entry<'_>,
+    data: impl Fn() -> D,
+    assets: &crate::image::Assets,
+    sizes: &[(f32, f32)],
+    now: f64,
+    font_scale: f32,
+    deadline: Option<Instant>,
+    locale: Option<&str>,
+    time_zone: Option<&str>,
+) -> Result<String, String> {
     let mut out = Vec::with_capacity(sizes.len());
     let mut app_id = String::new();
     for &(width, height) in sizes {
-        let session = Session::boot(entry, data(), assets, (width, height), now, font_scale)?;
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return Err("widget render timed out".into());
+        }
+        let session = Session::boot_with_assets(
+            entry,
+            data(),
+            assets,
+            (width, height),
+            now,
+            font_scale,
+            locale,
+            time_zone,
+        )?;
         if app_id.is_empty() && !session.runner.plan().app_id.is_empty() {
             app_id.clone_from(&session.runner.plan().app_id);
         }
         out.push(serde_json::json!({ "width": width, "height": height, "root": session.tree() }));
+    }
+    if deadline.is_some_and(|d| Instant::now() >= d) {
+        return Err("widget render timed out".into());
     }
     let mut envelope = serde_json::Map::new();
     if !app_id.is_empty() {
@@ -300,130 +416,6 @@ fn wait_readable(executor: &crate::executor::Executor, limit: Duration) {
 #[cfg(not(unix))]
 fn wait_readable(_: &crate::executor::Executor, limit: Duration) {
     std::thread::sleep(limit.min(Duration::from_millis(2)));
-}
-
-/// Maximum bytes read from a confined widget asset or `app:/` raster file.
-pub const MAX_CONFINED_BYTES: u64 = 8 * 1024 * 1024;
-
-/// Read a regular file at relative path `rel` strictly beneath `base`,
-/// refusing symlinks at `base` and every traversed component via handle-based
-/// `openat(..., O_NOFOLLOW)`, and refusing files larger than `max_bytes`.
-pub fn read_confined(base: &Path, rel: &str, max_bytes: u64) -> Option<Vec<u8>> {
-    // Allow internal host prefixes (e.g. `data/exact/<appId>/data/`) on top of an
-    // authored `app:/` URI that already satisfied `MAX_APP_PATH_BYTES`.
-    if rel.is_empty()
-        || rel.len() > exact_runner::storage::MAX_APP_PATH_BYTES + 512
-        || rel.contains('\0')
-        || rel.contains('\\')
-    {
-        return None;
-    }
-    let parts: Vec<&str> = rel.split('/').collect();
-    if parts.is_empty()
-        || parts
-            .iter()
-            .any(|p| exact_runner::storage::validate_component(p).is_err())
-    {
-        return None;
-    }
-    #[cfg(unix)]
-    {
-        read_confined_unix(base, &parts, max_bytes)
-    }
-    #[cfg(not(unix))]
-    {
-        read_confined_fallback(base, &parts, max_bytes)
-    }
-}
-
-#[cfg(unix)]
-#[allow(unsafe_code)]
-fn read_confined_unix(base: &Path, parts: &[&str], max_bytes: u64) -> Option<Vec<u8>> {
-    use std::ffi::CString;
-    use std::io::Read;
-    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-    use std::os::unix::ffi::OsStrExt;
-
-    let c_base = CString::new(base.as_os_str().as_bytes()).ok()?;
-    let base_fd = unsafe {
-        libc::open(
-            c_base.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-        )
-    };
-    if base_fd < 0 {
-        return None;
-    }
-    let mut dir = unsafe { OwnedFd::from_raw_fd(base_fd) };
-    let (dirs, leaf) = parts.split_at(parts.len() - 1);
-    for seg in dirs {
-        let c_seg = CString::new(*seg).ok()?;
-        let next = unsafe {
-            libc::openat(
-                dir.as_raw_fd(),
-                c_seg.as_ptr(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            )
-        };
-        if next < 0 {
-            return None;
-        }
-        dir = unsafe { OwnedFd::from_raw_fd(next) };
-    }
-    let c_leaf = CString::new(leaf[0]).ok()?;
-    let file_fd = unsafe {
-        libc::openat(
-            dir.as_raw_fd(),
-            c_leaf.as_ptr(),
-            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
-        )
-    };
-    if file_fd < 0 {
-        return None;
-    }
-    let file = unsafe { std::fs::File::from_raw_fd(file_fd) };
-    let meta = file.metadata().ok()?;
-    if !meta.file_type().is_file() || meta.len() > max_bytes {
-        return None;
-    }
-    let mut out = Vec::with_capacity(meta.len().min(max_bytes) as usize);
-    file.take(max_bytes.saturating_add(1))
-        .read_to_end(&mut out)
-        .ok()?;
-    (out.len() as u64 <= max_bytes).then_some(out)
-}
-
-#[cfg(not(unix))]
-fn read_confined_fallback(base: &Path, parts: &[&str], max_bytes: u64) -> Option<Vec<u8>> {
-    use std::io::Read;
-    if std::fs::symlink_metadata(base)
-        .ok()?
-        .file_type()
-        .is_symlink()
-    {
-        return None;
-    }
-    let mut current = base.to_path_buf();
-    for seg in parts {
-        current.push(seg);
-        if std::fs::symlink_metadata(&current)
-            .ok()?
-            .file_type()
-            .is_symlink()
-        {
-            return None;
-        }
-    }
-    let file = std::fs::File::open(&current).ok()?;
-    let meta = file.metadata().ok()?;
-    if !meta.file_type().is_file() || meta.len() > max_bytes {
-        return None;
-    }
-    let mut out = Vec::with_capacity(meta.len().min(max_bytes) as usize);
-    file.take(max_bytes.saturating_add(1))
-        .read_to_end(&mut out)
-        .ok()?;
-    (out.len() as u64 <= max_bytes).then_some(out)
 }
 
 /// What every boot of this host links (`Host::boot_decoded`): the grammars
@@ -933,4 +925,44 @@ pub(crate) fn note_widget_store_write() -> bool {
     let ok = commit_widget_staged(&dir, WIDGET_REVISION_FILE, staged) && remove_write_pending(&dir);
     state.dirty = !ok;
     ok
+}
+
+/// Publish the verified delivered generation directory to `dir/generation.json`
+/// (skipping rewrites when unchanged), or remove it when reverting to embedded.
+pub(crate) fn publish_widget_generation_in(dir: &Path, generation_dir: Option<&Path>, apk: &str) {
+    let target = dir.join("generation.json");
+    match generation_dir {
+        Some(gen_dir) => {
+            let payload = serde_json::json!({
+                "dir": gen_dir.to_string_lossy(),
+                "apk": apk,
+            })
+            .to_string();
+            let staged = stage_widget_temp(dir, "generation.json", payload.as_bytes(), true);
+            let _guard = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            if std::fs::read_to_string(&target).ok().as_deref() == Some(payload.as_str()) {
+                if let Ok(tmp) = staged {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+                return;
+            }
+            let _ = commit_widget_staged(dir, "generation.json", staged);
+        }
+        None => {
+            let _guard = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            if target.exists() {
+                let _ = std::fs::remove_file(&target);
+            }
+        }
+    }
+}
+
+/// Publish the blessed delivered generation directory to `:widgets`, or clear
+/// it when rolling back to the embedded APK cohort.
+pub(crate) fn publish_widget_generation(generation_dir: Option<&Path>) {
+    let Some(dir) = widget_state_dir() else {
+        return;
+    };
+    let apk = std::env::var("EXACT_WIDGET_APK_COHORT").unwrap_or_default();
+    publish_widget_generation_in(&dir, generation_dir, &apk);
 }

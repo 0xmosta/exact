@@ -441,12 +441,7 @@ object Native {
     /** Public widget-invalidation entry point for cold extension workers (compiled in `:app`) that boot before any
      * Activity or Headless session. Passes the directory directly over JNI without mutating `Os.setenv` post-load. */
     @JvmStatic fun setupWidgetState(context: android.content.Context) {
-        val dir = Setup.widgetStateDir(context) ?: return
-        try {
-            setWidgetStateDir(dir)
-        } catch (_: UnsatisfiedLinkError) {
-        }
-        WidgetStateWatch.start(context)
+        WidgetNotify.configureForExtension(context)
     }
     /** Arm pre-mutation widget invalidation before opening an `app:/` file descriptor for writing:
      * returns `1` when armed, `0` when this APK has no widgets configured, or `-1` when arming failed. */

@@ -240,18 +240,36 @@ android {
         val text = { v: String -> attr(v).replace("\\", "\\\\").replace("'", "\\'").replace(Regex("^([@?])"), "\\\\$1") }
         // Apple's families as cell spans (D4); `systemExtraLarge` is iPad's, a 4×4 here as `systemLarge`.
         val cells = mapOf("systemSmall" to (2 to 2), "systemMedium" to (4 to 2), "systemLarge" to (4 to 4), "systemExtraLarge" to (4 to 4), "systemExtraLargePortrait" to (4 to 4))
-        // The settings screen offers fixed choices only (LLP 1126.003 D7). An entity parameter is left out, so its
-        // field stays none here, and a row with no parameter left has no settings.
+        val declaredEntities = ((manifest["intents"] as Map<*, *>?)?.get("entities") as Map<*, *>?).orEmpty()
         val rows = (manifest["widgets"] as List<*>?).orEmpty().map { it as Map<*, *> }
             .filter { row -> (row["families"] as List<*>?).orEmpty().any { (it as String).startsWith("system") } }
             .map { row ->
-                val configuration = row["configuration"] as Map<*, *>? ?: return@map row
-                val fixed = (configuration["parameters"] as List<*>).filter { (it as Map<*, *>)["type"] == "enum" }
-                if (fixed.isEmpty()) row - "configuration" else row + ("configuration" to configuration + ("parameters" to fixed))
+                val (w, h) = (row["families"] as List<*>).mapNotNull { cells[it as String] }.minBy { it.first * it.second }
+                val previewW = maxOf(w * 84, 150)
+                val previewH = maxOf(h * 90, 150)
+                val base = row + mapOf("defaultWidthDp" to previewW, "defaultHeightDp" to previewH)
+                val configuration = row["configuration"] as Map<*, *>? ?: return@map base
+                val params = (configuration["parameters"] as List<*>).mapNotNull { raw ->
+                    val p = raw as Map<*, *>
+                    when (p["type"]) {
+                        "enum" -> p
+                        "entity" -> {
+                            val entityKey = p["entity"] as? String ?: return@mapNotNull null
+                            val entityDecl = declaredEntities[entityKey] as? Map<*, *>
+                            val entityTitle = entityDecl?.get("title") as? String ?: entityKey
+                            val within = (entityDecl?.get("within") as? String)?.takeIf { it.isNotEmpty() }
+                            val enriched = p + ("entityTitle" to entityTitle)
+                            if (within != null) enriched + ("within" to within) else enriched
+                        }
+                        else -> null
+                    }
+                }
+                if (params.isEmpty()) base - "configuration" else base + ("configuration" to configuration + ("parameters" to params))
             }
         val strings = StringBuilder()
         rows.forEachIndexed { i, row ->
             val kind = row["kind"] as String
+            val providerName = "ExactWidget$i"
             val title = (row["title"] as String?) ?: kind
             val description = (row["description"] as String?) ?: title
             val (w, h) = (row["families"] as List<*>).mapNotNull { cells[it as String] }.minBy { it.first * it.second }
@@ -259,28 +277,46 @@ android {
             val configured = row["configuration"] != null
             strings.append("    <string name=\"exact_widget_${i}_title\">${text(title)}</string>\n")
             strings.append("    <string name=\"exact_widget_${i}_description\">${text(description)}</string>\n")
-            fun providerXml(category: String) = "<appwidget-provider xmlns:android=\"http://schemas.android.com/apk/res/android\"\n" +
+            res.resolve("xml/exact_widget_$i.xml").writeText("<appwidget-provider xmlns:android=\"http://schemas.android.com/apk/res/android\"\n" +
                 "    android:minWidth=\"${dp(w)}\" android:minHeight=\"${dp(h)}\" android:targetCellWidth=\"$w\" android:targetCellHeight=\"$h\"\n" +
                 "    android:minResizeWidth=\"${dp(w)}\" android:minResizeHeight=\"${dp(h)}\" android:resizeMode=\"horizontal|vertical\"\n" +
-                "    android:updatePeriodMillis=\"1800000\" android:widgetCategory=\"$category\"\n" +
+                "    android:updatePeriodMillis=\"1800000\" android:widgetCategory=\"home_screen\"\n" +
                 "    android:description=\"@string/exact_widget_${i}_description\"\n" +
                 "    android:initialLayout=\"@layout/exact_widget_${i}_initial\" android:previewLayout=\"@layout/exact_widget_${i}_initial\"" +
                 (if (configured) "\n    android:configure=\"dev.exact.widgets.Configure\" android:widgetFeatures=\"reconfigurable|configuration_optional\"" else "") +
-                " />\n"
-            res.resolve("xml/exact_widget_$i.xml").writeText(providerXml("home_screen"))
-            res.resolve("xml-v36/exact_widget_$i.xml").writeText(providerXml("home_screen|not_keyguard"))
-            // Until the first render: the widget's background in the system's colours, with the row's title (D9).
-            res.resolve("layout/exact_widget_${i}_initial.xml").writeText("<FrameLayout xmlns:android=\"http://schemas.android.com/apk/res/android\"\n" +
+                " />\n")
+            // API 36 (Android 16) introduces `not_keyguard` so home-screen-only widgets stay off lock screen / hub mode (LLP 1126.003 D1).
+            res.resolve("xml-v36/exact_widget_$i.xml").apply { parentFile.mkdirs() }.writeText("<appwidget-provider xmlns:android=\"http://schemas.android.com/apk/res/android\"\n" +
+                "    android:minWidth=\"${dp(w)}\" android:minHeight=\"${dp(h)}\" android:targetCellWidth=\"$w\" android:targetCellHeight=\"$h\"\n" +
+                "    android:minResizeWidth=\"${dp(w)}\" android:minResizeHeight=\"${dp(h)}\" android:resizeMode=\"horizontal|vertical\"\n" +
+                "    android:updatePeriodMillis=\"1800000\" android:widgetCategory=\"home_screen|not_keyguard\"\n" +
+                "    android:description=\"@string/exact_widget_${i}_description\"\n" +
+                "    android:initialLayout=\"@layout/exact_widget_${i}_initial\" android:previewLayout=\"@layout/exact_widget_${i}_initial\"" +
+                (if (configured) "\n    android:configure=\"dev.exact.widgets.Configure\" android:widgetFeatures=\"reconfigurable|configuration_optional\"" else "") +
+                " />\n")
+            // Pre-API-35 gallery preview and initial loading layout in Material You dynamic colors.
+            res.resolve("layout/exact_widget_${i}_initial.xml").writeText("<LinearLayout xmlns:android=\"http://schemas.android.com/apk/res/android\"\n" +
                 "    android:id=\"@android:id/background\" android:layout_width=\"match_parent\" android:layout_height=\"match_parent\"\n" +
-                "    android:background=\"@drawable/exact_widget_background\" android:clipToOutline=\"true\" android:padding=\"16dp\">\n" +
-                "    <TextView android:layout_width=\"wrap_content\" android:layout_height=\"wrap_content\" android:text=\"@string/exact_widget_${i}_title\"\n" +
+                "    android:orientation=\"vertical\" android:background=\"@drawable/exact_widget_background\" android:clipToOutline=\"true\" android:padding=\"16dp\">\n" +
+                "    <TextView android:layout_width=\"match_parent\" android:layout_height=\"wrap_content\" android:text=\"@string/exact_widget_${i}_title\"\n" +
+                "        android:maxLines=\"1\" android:ellipsize=\"end\"\n" +
                 "        android:textAppearance=\"@android:style/TextAppearance.DeviceDefault.Medium\" android:textColor=\"@color/exact_widget_role_4\" />\n" +
-                "</FrameLayout>\n")
-            kotlin.resolve("ExactWidget$i.kt").writeText("package dev.exact.app\n\n/** The `$kind` widget's provider (LLP 1126.003 D9). */\nclass ExactWidget$i : dev.exact.widgets.Provider()\n")
-            widgetReceivers.append("        <receiver android:name=\"dev.exact.app.ExactWidget$i\" android:exported=\"false\" android:process=\":widgets\"\n" +
+                "    <TextView android:layout_width=\"match_parent\" android:layout_height=\"wrap_content\" android:layout_marginTop=\"4dp\"\n" +
+                "        android:text=\"@string/exact_widget_${i}_description\" android:maxLines=\"2\" android:ellipsize=\"end\"\n" +
+                "        android:textAppearance=\"@android:style/TextAppearance.DeviceDefault.Small\" android:textColor=\"@color/exact_widget_role_5\" />\n" +
+                "</LinearLayout>\n")
+            kotlin.resolve("$providerName.kt").writeText("package dev.exact.app\n\n/** The `$kind` widget's provider (LLP 1126.003 D9). */\nclass $providerName : dev.exact.widgets.Provider()\n")
+            widgetReceivers.append("        <receiver android:name=\"dev.exact.app.$providerName\" android:exported=\"false\" android:process=\":widgets\"\n" +
                 "            android:enabled=\"@bool/exact_widgets_enabled\" android:label=\"@string/exact_widget_${i}_title\">\n" +
                 "            <intent-filter>\n" +
-                listOf("android.appwidget.action.APPWIDGET_UPDATE", "android.intent.action.LOCALE_CHANGED", "android.intent.action.TIME_SET", "android.intent.action.TIMEZONE_CHANGED")
+                listOf(
+                    "android.appwidget.action.APPWIDGET_UPDATE",
+                    "android.intent.action.LOCALE_CHANGED",
+                    "android.intent.action.TIME_SET",
+                    "android.intent.action.TIMEZONE_CHANGED",
+                    "android.intent.action.MY_PACKAGE_REPLACED",
+                    "android.intent.action.BOOT_COMPLETED",
+                )
                     .joinToString("") { "                <action android:name=\"$it\" />\n" } +
                 "            </intent-filter>\n" +
                 "            <meta-data android:name=\"android.appwidget.provider\" android:resource=\"@xml/exact_widget_$i\" />\n" +
@@ -300,7 +336,8 @@ android {
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
         "android.permission.WAKE_LOCK",
     ) else emptyList()
-    (linePermissions + playbackPermissions).distinct()
+    val widgetPermissions = if (widgets) listOf("android.permission.RECEIVE_BOOT_COMPLETED") else emptyList()
+    (linePermissions + playbackPermissions + widgetPermissions).distinct()
         .takeIf { it.isNotEmpty() || fragment != null || lineFeatures.isNotEmpty() || widgetReceivers.isNotEmpty() || controlServices.isNotEmpty() }?.let { names ->
         val permissions = layout.buildDirectory.file("permissions/AndroidManifest.xml").get().asFile
         permissions.parentFile.mkdirs()

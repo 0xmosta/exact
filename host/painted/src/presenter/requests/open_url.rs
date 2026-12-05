@@ -46,6 +46,21 @@ fn refused_scheme(url: &str) -> Option<String> {
     .then(|| scheme.to_ascii_lowercase())
 }
 
+/// Built-in `app-settings:` destinations accepted without a declared outgoing scheme.
+fn is_pin_widget(raw: &str) -> bool {
+    let Some(rest) = raw.strip_prefix("app-settings:pin-widget") else {
+        return false;
+    };
+    let kind = rest
+        .strip_prefix("?kind=")
+        .or_else(|| rest.strip_prefix('/'));
+    kind.is_some_and(exact_plan::entry_identifier)
+}
+
+fn is_app_settings(raw: &str) -> bool {
+    raw == "app-settings:" || is_pin_widget(raw)
+}
+
 impl<D: DataSource> Presenter<D> {
     pub(in crate::presenter) fn open_url(&mut self, args: &[exact_plan::Value]) {
         let raw = args
@@ -57,7 +72,7 @@ impl<D: DataSource> Presenter<D> {
         if external(url) && self.hand_url(url, element) {
             return;
         }
-        let settings = raw == "app-settings:";
+        let settings = is_app_settings(raw);
         let scheme = url.split_once(':').map_or("", |(scheme, _)| scheme);
         let declared = !settings
             && self.has_shell()
@@ -71,6 +86,8 @@ impl<D: DataSource> Presenter<D> {
             let agent = self.agent || std::env::var("EXACT_AGENT").as_deref() == Ok("1");
             let action = if agent {
                 "journaled under the agent"
+            } else if is_pin_widget(raw) {
+                "requests pinning a home-screen widget"
             } else if settings {
                 "opens the app's page in Settings"
             } else {

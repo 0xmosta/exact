@@ -53,10 +53,11 @@ internal class Inflater(
     private val keyguard: Boolean = false,
     allowAppStorage: Boolean = true,
     confinedReader: (File, List<String>) -> ByteArray? = WidgetAssets::readConfinedJvm,
+    otaAssetReader: (File, String) -> Painter.OtaAssetResult = { _, _ -> Painter.OtaAssetResult.IntegrityError },
 ) {
     private val pkg = context.packageName
     private val density = context.resources.displayMetrics.density
-    private val painter = Painter(context, ROLES, bitmapScale, appId, assetRoots, bitmapBudget, allowAppStorage, confinedReader)
+    private val painter = Painter(context, ROLES, bitmapScale, appId, assetRoots, bitmapBudget, allowAppStorage, confinedReader, otaAssetReader)
     private var linkIndex = 0
     private var redactedAny = false
 
@@ -1397,6 +1398,10 @@ internal class Inflater(
         /** Account-free fallback view published when a refreshed/invalidated widget fails to render or returns empty. */
         fun unavailable(context: Context, open: PendingIntent, title: String? = null): RemoteViews {
             val pkg = context.packageName
+            val appName = runCatching { context.applicationInfo.loadLabel(context.packageManager).toString() }
+                .getOrNull()?.takeIf { it.isNotBlank() } ?: "app"
+            val cleanTitle = title?.takeIf { it.isNotBlank() }
+            val action = "Open $appName"
             val views = RemoteViews(pkg, R.layout.exact_widget_root)
             views.setViewVisibility(R.id.exact_widget_fill, View.VISIBLE)
             views.setViewVisibility(R.id.exact_widget_fill_picture, View.GONE)
@@ -1405,9 +1410,17 @@ internal class Inflater(
             views.setOnClickPendingIntent(android.R.id.background, open)
             views.removeAllViews(R.id.exact_widget_content)
             val label = RemoteViews(pkg, R.layout.exact_widget_unavailable_text)
-            label.setTextViewTextSize(R.id.exact_widget_view, COMPLEX_UNIT_DIP, 14f)
-            label.setTextViewText(R.id.exact_widget_view, title?.takeIf { it.isNotBlank() } ?: "Unavailable")
-            label.setColorStateList(R.id.exact_widget_view, "setTextColor", ROLES[4])
+            if (cleanTitle != null) {
+                label.setViewVisibility(R.id.exact_widget_unavailable_title, View.VISIBLE)
+                label.setTextViewTextSize(R.id.exact_widget_unavailable_title, COMPLEX_UNIT_DIP, 14f)
+                label.setTextViewText(R.id.exact_widget_unavailable_title, cleanTitle)
+                label.setColorStateList(R.id.exact_widget_unavailable_title, "setTextColor", ROLES[4])
+            } else {
+                label.setViewVisibility(R.id.exact_widget_unavailable_title, View.GONE)
+            }
+            label.setTextViewTextSize(R.id.exact_widget_unavailable_action, COMPLEX_UNIT_DIP, 14f)
+            label.setTextViewText(R.id.exact_widget_unavailable_action, action)
+            label.setColorStateList(R.id.exact_widget_unavailable_action, "setTextColor", ROLES[4])
             label.setViewLayoutMargin(R.id.exact_widget_view, RemoteViews.MARGIN_START, Widgets.INSET, COMPLEX_UNIT_DIP)
             label.setViewLayoutMargin(R.id.exact_widget_view, RemoteViews.MARGIN_END, Widgets.INSET, COMPLEX_UNIT_DIP)
             label.setViewLayoutMargin(R.id.exact_widget_view, RemoteViews.MARGIN_TOP, Widgets.INSET, COMPLEX_UNIT_DIP)

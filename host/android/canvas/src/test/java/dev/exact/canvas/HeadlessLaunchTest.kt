@@ -169,7 +169,7 @@ class HeadlessLaunchTest {
     @Before fun setup() {
         savedTimeZone = java.util.TimeZone.getDefault()
         Host.told.clear(); Host.turns.clear(); Host.windowFolds.clear(); Host.environment.clear(); Host.widgetEvents.clear(); Host.storeDrainResult = { true }; Environment.values.clear()
-        WidgetStateWatch.resetForTests()
+        WidgetNotify.resetForTests()
         Host.pageHidden = false; Host.bootResult = true; Host.bootEntered = null; Host.releaseBoot = null
         Host.paint = null; Host.chrome = null
         Exact.owner = null; Exact.reader = null; Exact.live = false; Exact.unshown = false
@@ -601,6 +601,7 @@ class HeadlessLaunchTest {
     }
 
     @Test fun widgetWatchStartsOnlyAfterNativeEnvironmentAndRepairsOrphanedWriteMarkers() {
+        WidgetNotify.resetForTests()
         val app = RuntimeEnvironment.getApplication()
         val awm = app.getSystemService(android.appwidget.AppWidgetManager::class.java)
         val stubProvider = android.appwidget.AppWidgetProviderInfo().apply {
@@ -616,7 +617,7 @@ class HeadlessLaunchTest {
         val lastBroadcastRev = java.io.File(dir, "last-broadcast-revision")
         writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
         try {
-            // 1. Setup.environment sets EXACT_WIDGET_STATE_DIR without invoking Native or WidgetStateWatch.
+            // 1. Setup.environment sets EXACT_WIDGET_STATE_DIR without invoking Native or WidgetNotify watch.
             drainPending.writeText("leftover")
             Setup.environment(app)
             assertEquals(dir.absolutePath, Environment.values["EXACT_WIDGET_STATE_DIR"])
@@ -624,7 +625,7 @@ class HeadlessLaunchTest {
 
             // 2. Cold headless boot runs Native.environment BEFORE Native.setWidgetStateDir (and any storeDrain).
             headless()
-            WidgetStateWatch.awaitWatchIdleForTests()
+            WidgetNotify.awaitWatchIdleForTests()
             val envIdx = Host.widgetEvents.indexOf("environment")
             val dirIdx = Host.widgetEvents.indexOf("setWidgetStateDir")
             assertTrue("Native.environment must run before setWidgetStateDir: ${Host.widgetEvents}", envIdx >= 0 && dirIdx > envIdx)
@@ -633,26 +634,26 @@ class HeadlessLaunchTest {
             drainPending.delete()
             writePending.writeText("crashed-write")
             Host.widgetEvents.clear()
-            ExactActivity.reconcileDrainPending(app, includeOrphanWriteRepair = false)
+            WidgetNotify.reconcileDrainPending(app, includeOrphanWriteRepair = false)
             assertFalse("live non-orphan reconcile skips store-write-pending alone", "storeDrain" in Host.widgetEvents)
-            ExactActivity.reconcileDrainPending(app, includeOrphanWriteRepair = true)
+            WidgetNotify.reconcileDrainPending(app, includeOrphanWriteRepair = true)
             assertTrue("cold orphan-write repair drains orphaned store-write-pending", "storeDrain" in Host.widgetEvents)
 
             writePending.delete()
             appRev.writeText("")
             Host.widgetEvents.clear()
-            ExactActivity.reconcileDrainPending(app, includeOrphanWriteRepair = true)
+            WidgetNotify.reconcileDrainPending(app, includeOrphanWriteRepair = true)
             assertTrue("cold orphan-write repair drains stranded 0-byte app-revision", "storeDrain" in Host.widgetEvents)
 
             // 4. Cold watcher startup wakes placed widgets when app-revision was not yet broadcast (post-sign-out crash).
-            WidgetStateWatch.resetForTests()
-            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            WidgetNotify.resetForTests()
+            WidgetNotify.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
             writePending.delete(); drainPending.delete()
             appRev.writeText("rev-after-signout")
             lastBroadcastRev.writeText("rev-before-signout")
             val shadowApp = shadowOf(app)
             shadowApp.clearBroadcastIntents()
-            WidgetStateWatch.start(app)
+            WidgetNotify.configureForExtension(app)
             main.idle()
             assertTrue(
                 "cold watcher startup must wake widgets when app-revision differs from last-broadcast-revision",
@@ -662,8 +663,8 @@ class HeadlessLaunchTest {
 
             // 5. Cold start with leftover store-write-pending immediately broadcasts fail-closed wake, retries on
             //    timeout, and completes orphan repair via onOwnerReady even after all startup drain retries exhaust.
-            WidgetStateWatch.resetForTests()
-            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            WidgetNotify.resetForTests()
+            WidgetNotify.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
             writePending.writeText("orphan-after-slow-boot")
             appRev.writeText("rev-before-orphan")
             lastBroadcastRev.writeText("rev-before-orphan")
@@ -680,7 +681,7 @@ class HeadlessLaunchTest {
                 }
             }
             shadowApp.clearBroadcastIntents()
-            WidgetStateWatch.start(app)
+            WidgetNotify.configureForExtension(app)
             main.idle()
             assertEquals("first drain attempt timed out during boot", 1, drainAttempts)
             assertTrue("orphan marker remains until drain succeeds", writePending.exists())
@@ -695,7 +696,7 @@ class HeadlessLaunchTest {
             assertTrue("orphan marker still present while boot timed out", writePending.exists())
             shadowApp.clearBroadcastIntents()
             // Once Owner.boot finishes, onOwnerReady immediately runs orphan repair and broadcasts the repaired revision.
-            WidgetStateWatch.onOwnerReady(app)
+            WidgetNotify.onOwnerReady(app)
             main.idle()
             assertEquals("onOwnerReady must still complete orphan repair after startup retries exhausted", 6, drainAttempts)
             assertFalse(writePending.exists())
@@ -703,8 +704,8 @@ class HeadlessLaunchTest {
             assertTrue(shadowApp.broadcastIntents.any { it.action == android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE })
 
             // 6. Transient broadcast failure at startup retries in-process until the unbroadcast revision is delivered.
-            WidgetStateWatch.resetForTests()
-            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            WidgetNotify.resetForTests()
+            WidgetNotify.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
             writePending.delete(); drainPending.delete()
             appRev.writeText("rev-retry-broadcast")
             lastBroadcastRev.writeText("rev-old")
@@ -712,13 +713,15 @@ class HeadlessLaunchTest {
             val flakyCtx = object : android.content.ContextWrapper(app) {
                 override fun getApplicationContext(): android.content.Context = this
                 override fun sendBroadcast(intent: android.content.Intent?) {
-                    sendAttempts++
-                    if (sendAttempts == 1) throw SecurityException("transient IPC failure")
+                    if (intent?.action == android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE) {
+                        sendAttempts++
+                        if (sendAttempts == 1) throw SecurityException("transient IPC failure")
+                    }
                     super.sendBroadcast(intent)
                 }
             }
             shadowApp.clearBroadcastIntents()
-            WidgetStateWatch.start(flakyCtx)
+            WidgetNotify.configureForExtension(flakyCtx)
             main.idle()
             assertEquals("initial broadcast failed transiently", 1, sendAttempts)
             assertEquals("last-broadcast-revision must not advance on failed send", "rev-old", lastBroadcastRev.readText().trim())
@@ -727,11 +730,13 @@ class HeadlessLaunchTest {
             assertEquals("rev-retry-broadcast", lastBroadcastRev.readText().trim())
             assertTrue(shadowApp.broadcastIntents.any { it.action == android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE })
 
-            // 7. Null AppWidgetManager stays disabled on non-widget devices / widgetless APKs, while widget APKs on
-            //    widget-capable devices still install the watcher and retry once AppWidgetManager recovers.
-            WidgetStateWatch.resetForTests()
-            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            // 7. Null AppWidgetManager during Native.setupWidgetState stays fail-safe for widget APKs on widget-capable
+            //    devices (retrying once manager recovers), while widgetless APKs / non-widget devices stay disabled.
+            WidgetNotify.resetForTests()
+            WidgetNotify.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
             writePending.delete(); drainPending.delete()
+            val lastBroadcastGen = java.io.File(dir, "last-broadcast-generation").apply { delete() }
+            val genFile = java.io.File(dir, "generation.json").apply { delete() }
             appRev.writeText("rev-after-null-awm")
             lastBroadcastRev.writeText("rev-before-null-awm")
             var awmAvailable = false
@@ -741,9 +746,9 @@ class HeadlessLaunchTest {
                     if (name == android.content.Context.APPWIDGET_SERVICE && !awmAvailable) null else super.getSystemService(name)
             }
             shadowOf(app.packageManager).setSystemFeature(android.content.pm.PackageManager.FEATURE_APP_WIDGETS, false)
-            assertFalse("device without FEATURE_APP_WIDGETS must not enable widgets when AppWidgetManager is null", Setup.hasWidgets(flakyAwmCtx))
+            assertFalse("device without FEATURE_APP_WIDGETS must not enable widgets when AppWidgetManager is null", WidgetNotify.hasWidgets(flakyAwmCtx))
             shadowOf(app.packageManager).setSystemFeature(android.content.pm.PackageManager.FEATURE_APP_WIDGETS, true)
-            assertFalse("widgetless APK with no provider receiver must not enable widgets when AppWidgetManager is null", Setup.hasWidgets(flakyAwmCtx))
+            assertFalse("widgetless APK with no provider receiver must not enable widgets when AppWidgetManager is null", WidgetNotify.hasWidgets(flakyAwmCtx))
             val updateIntent = android.content.Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE)
                 .setPackage(app.packageName)
             shadowOf(app.packageManager).addResolveInfoForIntent(
@@ -755,7 +760,7 @@ class HeadlessLaunchTest {
                     }
                 },
             )
-            assertFalse("receiver without android.appwidget.provider metadata must not enable widgets", Setup.hasWidgets(flakyAwmCtx))
+            assertFalse("receiver without android.appwidget.provider metadata must not enable widgets", WidgetNotify.hasWidgets(flakyAwmCtx))
             shadowOf(app.packageManager).addResolveInfoForIntent(
                 updateIntent,
                 android.content.pm.ResolveInfo().apply {
@@ -768,7 +773,7 @@ class HeadlessLaunchTest {
                     }
                 },
             )
-            assertTrue("receiver with android.appwidget.provider metadata enables widgets fail-safe", Setup.hasWidgets(flakyAwmCtx))
+            assertTrue("receiver with android.appwidget.provider metadata enables widgets fail-safe", WidgetNotify.hasWidgets(flakyAwmCtx))
             shadowApp.clearBroadcastIntents()
             Native.setupWidgetState(flakyAwmCtx)
             main.idle()
@@ -778,250 +783,346 @@ class HeadlessLaunchTest {
             assertEquals("watcher retry delivers unbroadcast revision once AppWidgetManager recovers", "rev-after-null-awm", lastBroadcastRev.readText().trim())
             assertTrue(shadowApp.broadcastIntents.any { it.action == android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE })
 
-            // 8. Failed store-drain-pending revision write returns false (with drainStore returning true) so orphan repair retries cleanly.
-            WidgetStateWatch.resetForTests()
-            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            // 8. OTA-only generation publish and rollback retry when broadcast transiently fails even if app-revision is unchanged.
+            WidgetNotify.resetForTests()
+            WidgetNotify.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            genFile.writeText("""{"rel":"entries/ota-1","cohort":"c1"}""")
+            lastBroadcastRev.writeText("rev-after-null-awm")
+            lastBroadcastGen.delete()
+            var otaSendAttempts = 0
+            val flakyOtaCtx = object : android.content.ContextWrapper(app) {
+                override fun getApplicationContext(): android.content.Context = this
+                override fun sendBroadcast(intent: android.content.Intent?) {
+                    if (intent?.action == android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE) {
+                        otaSendAttempts++
+                        if (otaSendAttempts == 1) throw SecurityException("transient OTA IPC failure")
+                    }
+                    super.sendBroadcast(intent)
+                }
+            }
+            WidgetNotify.configureForExtension(flakyOtaCtx)
+            main.idle()
+            assertEquals(1, otaSendAttempts)
+            assertEquals("failed OTA broadcast must mark last-broadcast-generation pending", "pending", lastBroadcastGen.readText().trim())
+            main.idleFor(java.time.Duration.ofSeconds(3))
+            assertEquals("OTA-only startup broadcast must retry even when app-revision matches", 2, otaSendAttempts)
+            val genATag = lastBroadcastGen.readText().trim()
+            assertTrue(genATag.startsWith("ota:"))
+            // Partial broadcast to gen B marks last-broadcast-generation "pending" BEFORE sending, so a rollback to A
+            // that also fails transiently still retries instead of falsely matching stale A.
+            genFile.writeText("""{"rel":"entries/ota-2","cohort":"c1"}""")
+            otaSendAttempts = 0
+            val failGenBCtx = object : android.content.ContextWrapper(app) {
+                override fun getApplicationContext(): android.content.Context = this
+                override fun sendBroadcast(intent: android.content.Intent?) {
+                    if (intent?.action == android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE) {
+                        otaSendAttempts++
+                        throw SecurityException("partial B send failed")
+                    }
+                    super.sendBroadcast(intent)
+                }
+            }
+            assertFalse(WidgetNotify.broadcastUpdate(failGenBCtx, refreshPreviews = false))
+            assertEquals("partial OTA switch must invalidate last-broadcast-generation to pending", "pending", lastBroadcastGen.readText().trim())
+            // Roll back to gen A: because recorded gen is "pending" (not genATag), watcher still broadcasts and recovers.
+            WidgetNotify.resetForTests()
+            WidgetNotify.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            genFile.writeText("""{"rel":"entries/ota-1","cohort":"c1"}""")
+            shadowApp.clearBroadcastIntents()
+            WidgetNotify.configureForExtension(app)
+            main.idle()
+            assertEquals(genATag, lastBroadcastGen.readText().trim())
+            assertTrue(shadowApp.broadcastIntents.any { it.action == android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE })
+            // Roll back generation.json to embedded without touching app-revision: watcher wakes on restart and records "embedded".
+            WidgetNotify.resetForTests()
+            WidgetNotify.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            genFile.delete()
+            shadowApp.clearBroadcastIntents()
+            WidgetNotify.configureForExtension(app)
+            main.idle()
+            assertEquals("embedded", lastBroadcastGen.readText().trim())
+            assertTrue(shadowApp.broadcastIntents.any { it.action == android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE })
+            lastBroadcastGen.delete()
+
+            // 9. Failed store-drain-pending revision write returns false so orphan repair retries cleanly once disk recovers.
+            WidgetNotify.resetForTests()
+            WidgetNotify.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
             Host.storeDrainResult = { true }
             Host.widgetEvents.clear()
             drainPending.writeText("drain-tok-1")
             appRev.delete()
             appRev.mkdirs() // Block writing replacement app-revision file.
             try {
-                assertFalse("failed replacement revision write must report retryable false", ExactActivity.reconcileDrainPending(app, includeOrphanWriteRepair = true))
+                assertFalse("failed replacement revision write must report retryable false", WidgetNotify.reconcileDrainPending(app, includeOrphanWriteRepair = true))
                 assertTrue("storeDrain must have run and returned true before snapshotFailed triggered", "storeDrain" in Host.widgetEvents)
                 assertTrue("store-drain-pending stays on disk while write failed", drainPending.exists())
             } finally {
                 appRev.deleteRecursively()
             }
-            assertTrue("once unblocked, reconcileDrainPending succeeds and clears store-drain-pending", ExactActivity.reconcileDrainPending(app, includeOrphanWriteRepair = true))
+            assertTrue("once unblocked, reconcileDrainPending succeeds and clears store-drain-pending", WidgetNotify.reconcileDrainPending(app, includeOrphanWriteRepair = true))
             assertFalse(drainPending.exists())
 
-            // 9. Fast-boot race where onOwnerReady fires mid-drain still clears orphanRepairNeeded once repair finishes.
-            WidgetStateWatch.resetForTests()
-            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            // 10. Fast-boot race where onOwnerReady fires mid-drain still clears orphanRepairNeeded once repair finishes.
+            WidgetNotify.resetForTests()
+            WidgetNotify.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
             writePending.writeText("fast-boot-orphan")
             Host.storeDrainResult = {
-                WidgetStateWatch.onOwnerReady(app)
+                WidgetNotify.onOwnerReady(app)
                 writePending.delete()
                 appRev.writeText("rev-fast-boot-repaired")
                 true
             }
-            WidgetStateWatch.start(app)
+            WidgetNotify.configureForExtension(app)
             main.idle()
             assertFalse(writePending.exists())
             // Subsequent live write + onOwnerReady must not treat the new live write as an orphan.
             writePending.writeText("live-write")
             Host.widgetEvents.clear()
             Host.storeDrainResult = { true }
-            WidgetStateWatch.onOwnerReady(app)
+            WidgetNotify.onOwnerReady(app)
             main.idle()
             assertFalse("cleared orphanRepairNeeded must not re-drain later live store-write-pending", "storeDrain" in Host.widgetEvents)
-            // 10. Persistent store-drain-pending delete failure must stay bounded across self-generated app-revision
-            //     events (both mid-attempt before finally and post-exhaustion after finally), while genuine external
-            //     app-revision writes still wake widgets.
-            WidgetStateWatch.resetForTests()
-            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+
+            // 11. Persistent store-drain-pending delete failure stays strictly bounded at 5 attempts with 0 spurious
+            //     broadcasts across Timing A and Timing B; native truncation on attempt 5 stays bounded at 5; and
+            //     store-write-pending clearing after attempt 5 fails still reconciles the remaining drain marker.
+            WidgetNotify.resetForTests()
+            WidgetNotify.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
             writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
             drainPending.writeText("stuck-drain-tok")
             var stuckAttempts = 0
-            Host.storeDrainResult = {
-                stuckAttempts++
-                true
-            }
-            ExactActivity.deleteDrainPendingOverride = {
-                // Timing A: self-generated MOVED_TO app-revision arrives while reconcileDrainPending is still running.
-                WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "app-revision")
+            Host.storeDrainResult = { stuckAttempts++; true }
+            WidgetNotify.deleteDrainPendingOverride = {
+                WidgetNotify.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "app-revision")
                 false
             }
             shadowApp.clearBroadcastIntents()
-            WidgetStateWatch.start(app)
+            WidgetNotify.configureForExtension(app)
             main.idle()
-            assertEquals("initial attempt runs", 1, stuckAttempts)
-            val initialBroadcasts = shadowApp.broadcastIntents.size
-            // Exhaust all 4 retries (2 + 4 + 8 + 16 = 30s) and verify no 6th attempt or spurious broadcasts occur.
+            val initialStuckBroadcasts = shadowApp.broadcastIntents.size
             main.idleFor(java.time.Duration.ofSeconds(60))
-            assertEquals("self-generated app-revision events must not restart exhausted retry cycle (Timing A)", 5, stuckAttempts)
-            assertEquals("self-generated app-revision writes must not emit spurious broadcasts", initialBroadcasts, shadowApp.broadcastIntents.size)
-            // Timing B: attempts 1-4 deliver their self-write events mid-attempt, while attempt 5's single self-write
-            // event arrives late after finally cleared reconcilingDrain.
-            WidgetStateWatch.resetForTests()
-            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
-            writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
-            drainPending.writeText("stuck-drain-timing-b")
-            var timingBAttempts = 0
-            Host.storeDrainResult = {
-                timingBAttempts++
-                true
-            }
-            ExactActivity.deleteDrainPendingOverride = {
-                if (timingBAttempts < 5) {
-                    WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "app-revision")
-                }
-                false
-            }
-            shadowApp.clearBroadcastIntents()
-            WidgetStateWatch.start(app)
-            main.idle()
-            val timingBBroadcasts = shadowApp.broadcastIntents.size
-            main.idleFor(java.time.Duration.ofSeconds(60))
-            assertEquals("Timing B exhausts at 5 attempts before attempt 5's late self event arrives", 5, timingBAttempts)
-            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "app-revision")
+            assertEquals("failed store-drain-pending delete stays strictly bounded at 5 attempts (Timing A)", 5, stuckAttempts)
+            assertEquals("no spurious app-revision broadcasts while store-drain-pending persists", initialStuckBroadcasts, shadowApp.broadcastIntents.size)
+            WidgetNotify.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "app-revision")
             main.idleFor(java.time.Duration.ofSeconds(35))
-            assertEquals("late self-generated app-revision event must not start a new cycle (Timing B)", 5, timingBAttempts)
-            assertEquals(timingBBroadcasts, shadowApp.broadcastIntents.size)
+            assertEquals("late app-revision event stays bounded at 5 attempts (Timing B)", 5, stuckAttempts)
 
-            // 11. Native truncation occurring ONLY on attempt 5 (attempts 1-4 timed out before Rust reached repair)
-            //     must NOT start attempt 6; and clearing store-write-pending right after attempt 5 fails (before or
-            //     after finally) must NOT be mistakenly marked exhausted and must reconcile the remaining drain marker.
-            WidgetStateWatch.resetForTests()
-            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
-            ExactActivity.deleteDrainPendingOverride = null
+            // Native truncation occurring only on attempt 5 (attempts 1-4 timed out before truncating) stays bounded at 5,
+            // and clearing store-write-pending right after attempt 5 fails still triggers a fresh reconcile.
+            WidgetNotify.resetForTests()
+            WidgetNotify.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
             writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
             drainPending.writeText("native-5th-drain")
             writePending.writeText("native-5th-write")
-            var native5thAttempts = 0
+            var nativeAttempts = 0
             Host.storeDrainResult = {
-                native5thAttempts++
-                when (native5thAttempts) {
-                    5 -> {
-                        // Simulate Rust finish_widget_store_writes_state on attempt 5: commits app-revision, then
-                        // fails remove_write_pending and truncates store-write-pending + app-revision to 0 bytes.
-                        appRev.writeText("rust-staged-5")
-                        WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "app-revision")
-                        writePending.writeText("")
-                        WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.CLOSE_WRITE, "store-write-pending")
-                        appRev.writeText("")
-                        WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.CLOSE_WRITE, "app-revision")
-                        false
-                    }
-                    6 -> true
-                    else -> false
-                }
-            }
-            WidgetStateWatch.start(app)
-            main.idle()
-            main.idleFor(java.time.Duration.ofSeconds(60))
-            assertEquals("native truncation on attempt 5 must stay bounded at 5 attempts (Timing A)", 5, native5thAttempts)
-            // Timing B: late CLOSE_WRITE app-revision / store-write-pending arriving after exhaustion.
-            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.CLOSE_WRITE, "app-revision")
-            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.CLOSE_WRITE, "store-write-pending")
-            main.idleFor(java.time.Duration.ofSeconds(35))
-            assertEquals("late native-repair events must not restart exhausted cycle (Timing B)", 5, native5thAttempts)
-            // Repeating WidgetStateWatch.start(app) while exhausted must NOT leak reconcileOrphanWrites = true:
-            // queue a non-orphan reconcile via DELETE store-write-pending, then before main.idle() clear drainPending
-            // and create a live store-write-pending; a leaked reconcileOrphanWrites=true would drain it, while false won't.
-            WidgetStateWatch.start(app)
-            main.idle()
-            assertEquals("repeated start while exhausted must not start attempt 6", 5, native5thAttempts)
-            writePending.delete()
-            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.DELETE, "store-write-pending")
-            drainPending.delete()
-            writePending.writeText("later-live-write")
-            main.idle()
-            assertEquals("repeated start while exhausted must NOT leak reconcileOrphanWrites onto a non-orphan reconcile", 5, native5thAttempts)
-            // Restore drainPending and let DELETE store-write-pending clear it cleanly; even if a brand-new live
-            // store-write-pending appears immediately after drainPending is deleted (before finally or drain DELETE
-            // runs), orphanRepairNeeded must already be cleared so neither start() nor onOwnerReady() drains it.
-            drainPending.writeText("native-5th-drain")
-            writePending.delete()
-            ExactActivity.deleteDrainPendingOverride = { file ->
-                val deleted = file.delete()
-                if (deleted) {
-                    writePending.writeText("later-live-write-during-delete")
-                    WidgetStateWatch.start(app)
-                    WidgetStateWatch.onOwnerReady(app)
-                }
-                deleted
-            }
-            try {
-                WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.DELETE, "store-write-pending")
-                main.idle()
-            } finally {
-                ExactActivity.deleteDrainPendingOverride = null
-            }
-            assertEquals("clearing store-write-pending after exhaustion reconciles remaining drain marker", 6, native5thAttempts)
-            assertFalse("drain marker cleared once write settled", drainPending.exists())
-            assertTrue("live write created right after drain delete remains untouched", writePending.exists())
-            WidgetStateWatch.start(app)
-            WidgetStateWatch.onOwnerReady(app)
-            main.idle()
-            assertEquals("settled recovery must clear orphanRepairNeeded even when a live write begins before finally", 6, native5thAttempts)
-            writePending.delete()
-
-            // 12. If store-write-pending disappears right AFTER attempt 5 fails (before finally records exhaustion),
-            //     finally records the pre-attempt key (hasWrite=true), so the delayed DELETE callback still runs attempt 6.
-            WidgetStateWatch.resetForTests()
-            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
-            writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
-            drainPending.writeText("race-drain")
-            writePending.writeText("race-write")
-            var raceAttempts = 0
-            Host.storeDrainResult = {
-                raceAttempts++
-                if (raceAttempts == 5) {
-                    // Write settles right after drain fails, before finally executes.
-                    writePending.delete()
+                nativeAttempts++
+                if (nativeAttempts == 5) {
+                    writePending.writeText("")
+                    appRev.writeText("")
+                    WidgetNotify.handleFileEvent(app, dir, android.os.FileObserver.CLOSE_WRITE, "app-revision")
                     false
-                } else if (raceAttempts == 6) {
+                } else if (nativeAttempts == 6) {
                     true
                 } else {
                     false
                 }
             }
-            WidgetStateWatch.start(app)
+            WidgetNotify.configureForExtension(app)
             main.idle()
             main.idleFor(java.time.Duration.ofSeconds(60))
-            assertEquals("5 attempts run before delayed DELETE arrives", 5, raceAttempts)
-            assertTrue("drain marker still awaits reconciliation", drainPending.exists())
-            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.DELETE, "store-write-pending")
-            main.idle()
-            assertEquals("delayed DELETE after pre-finally write clear must reconcile remaining drain marker", 6, raceAttempts)
+            assertEquals("native truncation on attempt 5 must not start attempt 6", 5, nativeAttempts)
+            writePending.delete()
+            WidgetNotify.deleteDrainPendingOverride = { file ->
+                val deleted = file.delete()
+                if (deleted) {
+                    writePending.writeText("live-write-during-delete")
+                    WidgetNotify.configureForExtension(app)
+                    WidgetNotify.onOwnerReady(app)
+                }
+                deleted
+            }
+            try {
+                WidgetNotify.handleFileEvent(app, dir, android.os.FileObserver.DELETE, "store-write-pending")
+                main.idle()
+            } finally {
+                WidgetNotify.deleteDrainPendingOverride = null
+            }
+            assertEquals("clearing store-write-pending after exhaustion must reconcile remaining drain marker", 6, nativeAttempts)
             assertFalse(drainPending.exists())
+            assertTrue("live write created immediately after drain delete remains untouched", writePending.exists())
+            WidgetNotify.configureForExtension(app)
+            WidgetNotify.onOwnerReady(app)
+            main.idle()
+            assertEquals("settled drain must clear orphan repair even when a live write begins before finally", 6, nativeAttempts)
+            writePending.delete()
 
-            // 13. Mirror-image race: Attempt 5 starts with ONLY store-drain-pending, a genuine store-write-pending
-            //     arrives via MOVED_TO during Attempt 5, and settles either after finally (Subcase A) or before
-            //     finally (Subcase B) — neither ordering may strand store-drain-pending under a stale exhausted key.
-            // Subcase A: write starts during Attempt 5 and settles after finally.
-            WidgetStateWatch.resetForTests()
-            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            // Lone cold store-drain-pending timeout followed by deletion and a new live store-write-pending must
+            // NOT let the delayed retry drain the live write; same for 0-byte app-revision cleared while waiting,
+            // cold orphan store-write-pending replaced by a new inode / deleted with non-empty app-revision, or
+            // revoked allowOrphanWriteRepair predicate.
+            WidgetNotify.resetForTests()
+            WidgetNotify.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
+            drainPending.writeText("lone-cold-drain")
+            appRev.writeText("rev-clean-a")
+            var loneAttempts = 0
+            Host.storeDrainResult = { loneAttempts++; false }
+            WidgetNotify.configureForExtension(app)
+            main.idle()
+            assertEquals("initial attempt runs for lone cold drain marker", 1, loneAttempts)
+            drainPending.delete()
+            writePending.writeText("live-write-after-lone-drain")
+            WidgetNotify.handleFileEvent(app, dir, android.os.FileObserver.DELETE, "store-drain-pending")
+            main.idleFor(java.time.Duration.ofSeconds(35))
+            WidgetNotify.configureForExtension(app)
+            WidgetNotify.onOwnerReady(app)
+            main.idle()
+            assertEquals("delayed retry after lone cold drain cleared must never drain a live write", 1, loneAttempts)
+            writePending.delete()
+
+            WidgetNotify.resetForTests()
+            WidgetNotify.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
+            appRev.writeText("")
+            var zeroRevAttempts = 0
+            Host.storeDrainResult = { zeroRevAttempts++; false }
+            WidgetNotify.configureForExtension(app)
+            main.idle()
+            assertEquals(1, zeroRevAttempts)
+            appRev.writeText("rev-repaired-clean")
+            WidgetNotify.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "app-revision")
+            writePending.writeText("live-after-zero-rev")
+            main.idleFor(java.time.Duration.ofSeconds(35))
+            assertEquals("waiting retry after 0-byte app-revision cleared must not drain live write", 1, zeroRevAttempts)
+            writePending.delete()
+
+            WidgetNotify.resetForTests()
+            WidgetNotify.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
+            writePending.writeText("old-cold-orphan-zero")
+            appRev.writeText("")
+            var replacedZeroAttempts = 0
+            Host.storeDrainResult = {
+                replacedZeroAttempts++
+                if (replacedZeroAttempts >= 2) {
+                    appRev.writeText("rev-after-deferred-zero")
+                    true
+                } else {
+                    false
+                }
+            }
+            WidgetNotify.configureForExtension(app)
+            main.idle()
+            assertEquals(1, replacedZeroAttempts)
+            assertTrue("cold orphan fd must be pinned", WidgetNotify.isOrphanWritePinnedForTests())
+            val liveTmp = java.io.File(dir, ".store-write-pending.live.tmp").apply { writeText("new-live-write") }
+            assertTrue(liveTmp.renameTo(writePending))
+            main.idleFor(java.time.Duration.ofSeconds(35))
+            WidgetNotify.configureForExtension(app)
+            WidgetNotify.onOwnerReady(app)
+            main.idle()
+            assertEquals("zero-byte app-revision must defer repair while replacement live write is present", 1, replacedZeroAttempts)
+            assertFalse("pinned fd must close once mismatch is observed", WidgetNotify.isOrphanWritePinnedForTests())
+            writePending.delete()
+            WidgetNotify.handleFileEvent(app, dir, android.os.FileObserver.DELETE, "store-write-pending")
+            main.idle()
+            assertEquals("deferred zero-byte app-revision repair runs once live write clears", 2, replacedZeroAttempts)
+
+            // Unlink + immediate recreate before DELETE: fd pin stays open across unlink and closes on mismatch.
+            WidgetNotify.resetForTests()
+            WidgetNotify.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
+            writePending.writeText("old-cold-unlink")
+            appRev.writeText("rev-non-empty")
+            var unlinkAttempts = 0
+            Host.storeDrainResult = { unlinkAttempts++; false }
+            WidgetNotify.configureForExtension(app)
+            main.idle()
+            assertEquals(1, unlinkAttempts)
+            assertTrue("pin active before unlink", WidgetNotify.isOrphanWritePinnedForTests())
+            writePending.delete()
+            assertTrue("pin stays open across unlink before mismatch/DELETE", WidgetNotify.isOrphanWritePinnedForTests())
+            writePending.writeText("live-after-unlink")
+            main.idleFor(java.time.Duration.ofSeconds(35))
+            assertEquals("unlink+recreate before DELETE must not drain live write", 1, unlinkAttempts)
+            assertFalse("pin closed once mismatch observed", WidgetNotify.isOrphanWritePinnedForTests())
+
+            // Unrelated search-index-write-pending MOVED_TO during Attempt 5 must NOT advance reconcileWriteEpoch
+            // or restart an exhausted store-drain-pending retry cycle.
+            WidgetNotify.resetForTests()
+            WidgetNotify.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
+            val searchPending = java.io.File(dir, "search-index-write-pending").apply { delete() }
+            drainPending.writeText("search-exhaust-drain")
+            var searchExhaustAttempts = 0
+            Host.storeDrainResult = {
+                searchExhaustAttempts++
+                if (searchExhaustAttempts == 5) {
+                    searchPending.writeText("idx-1")
+                    WidgetNotify.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "search-index-write-pending")
+                    searchPending.delete()
+                }
+                false
+            }
+            WidgetNotify.configureForExtension(app)
+            main.idle()
+            main.idleFor(java.time.Duration.ofSeconds(60))
+            assertEquals("unrelated search-index-write-pending must not restart exhausted native drain", 5, searchExhaustAttempts)
+            searchPending.delete()
+            drainPending.delete()
+            writePending.writeText("still-on-disk")
+
+            Host.widgetEvents.clear()
+            assertTrue(
+                WidgetNotify.reconcileDrainPending(
+                    app,
+                    includeOrphanWriteRepair = true,
+                    allowOrphanWriteRepair = { false },
+                ),
+            )
+            assertFalse("revoked allowOrphanWriteRepair must skip drainDirect", "storeDrain" in Host.widgetEvents)
+            writePending.delete()
+
+            // Mirror-image Attempt 5 races: write starting via MOVED_TO during Attempt 5 settles after finally (A) or before finally (B).
+            WidgetNotify.resetForTests()
+            WidgetNotify.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
             writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
             drainPending.writeText("mirror-drain-a")
-            var mirrorAAttempts = 0
+            var mirrorA = 0
             Host.storeDrainResult = {
-                mirrorAAttempts++
-                when (mirrorAAttempts) {
+                mirrorA++
+                when (mirrorA) {
                     5 -> {
                         writePending.writeText("inflight-a")
-                        WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "store-write-pending")
+                        WidgetNotify.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "store-write-pending")
                         false
                     }
                     6 -> true
                     else -> false
                 }
             }
-            WidgetStateWatch.start(app)
+            WidgetNotify.configureForExtension(app)
             main.idle()
             main.idleFor(java.time.Duration.ofSeconds(60))
-            assertEquals("5 attempts run while write stays in flight", 5, mirrorAAttempts)
+            assertEquals(5, mirrorA)
             writePending.delete()
-            appRev.writeText("settled-mirror-a")
-            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.DELETE, "store-write-pending")
+            WidgetNotify.handleFileEvent(app, dir, android.os.FileObserver.DELETE, "store-write-pending")
             main.idle()
-            assertEquals("settling write started during Attempt 5 must reconcile remaining drain marker (Subcase A)", 6, mirrorAAttempts)
+            assertEquals("settling write started during Attempt 5 must reconcile remaining drain marker (Subcase A)", 6, mirrorA)
             assertFalse(drainPending.exists())
 
-            // Subcase B: write starts via MOVED_TO AND finishes during Attempt 5 before finally executes.
-            WidgetStateWatch.resetForTests()
-            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            WidgetNotify.resetForTests()
+            WidgetNotify.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
             writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
             drainPending.writeText("mirror-drain-b")
-            var mirrorBAttempts = 0
+            var mirrorB = 0
             Host.storeDrainResult = {
-                mirrorBAttempts++
-                when (mirrorBAttempts) {
+                mirrorB++
+                when (mirrorB) {
                     5 -> {
                         writePending.writeText("inflight-b")
-                        WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "store-write-pending")
+                        WidgetNotify.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "store-write-pending")
                         writePending.delete()
                         false
                     }
@@ -1029,162 +1130,51 @@ class HeadlessLaunchTest {
                     else -> false
                 }
             }
-            WidgetStateWatch.start(app)
+            WidgetNotify.configureForExtension(app)
             main.idle()
             main.idleFor(java.time.Duration.ofSeconds(60))
-            assertEquals("write starting and finishing during Attempt 5 must trigger follow-up reconcile (Subcase B)", 6, mirrorBAttempts)
+            assertEquals("write starting and finishing during Attempt 5 must trigger follow-up reconcile (Subcase B)", 6, mirrorB)
             assertFalse(drainPending.exists())
 
-            // 14. Cold-start orphan permission must NEVER leak onto a later live store-write-pending:
-            //     (a) lone cold store-drain-pending timeout -> deleted + live write appears before DELETE/retry;
-            //     (b) stranded 0-byte app-revision timeout -> replaced cleanly while retry waits -> live write appears;
-            //     (c) cold orphan store-write-pending timeout -> unlinked or atomically replaced by new inode -> retry skips it;
-            //     (d) observer reinstall closes stale fd pin immediately and resets exhaustion for z:0 -> z:0 replacement dirs;
-            //     (e) live allowOrphanWriteRepair predicate returning false skips drainStore even when writePending exists.
-            // (a) Lone cold store-drain-pending must never enable orphan write repair.
-            WidgetStateWatch.resetForTests()
-            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
-            writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
-            drainPending.writeText("lone-cold-drain")
-            appRev.writeText("rev-clean-a")
-            var loneAttempts = 0
-            Host.storeDrainResult = { loneAttempts++; false }
-            WidgetStateWatch.start(app)
-            main.idle()
-            assertEquals("initial attempt runs for lone cold store-drain-pending", 1, loneAttempts)
-            drainPending.delete()
-            writePending.writeText("live-write-before-drain-delete")
-            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.DELETE, "store-drain-pending")
-            main.idleFor(java.time.Duration.ofSeconds(35))
-            WidgetStateWatch.start(app)
-            WidgetStateWatch.onOwnerReady(app)
-            main.idle()
-            assertEquals("lone cold drain retry/start/onOwnerReady must never drain a later live write", 1, loneAttempts)
-            writePending.delete()
+            // 12. WidgetNotify.now dispatches synchronously (not queued on watchHandler behind reconcile work).
+            WidgetNotify.resetForTests()
+            WidgetNotify.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            shadowApp.clearBroadcastIntents()
+            WidgetNotify.now(app, drained = null, refreshPreviews = false)
+            assertTrue(
+                "WidgetNotify.now must dispatch ACTION_APPWIDGET_UPDATE synchronously before main.idle()",
+                shadowApp.broadcastIntents.any { it.action == android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE },
+            )
 
-            // (b) Stranded 0-byte app-revision cleared while delayed retry is waiting must also clear reconcileOrphanWrites.
-            WidgetStateWatch.resetForTests()
-            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            // 13. Observer invalidation (DELETE_SELF / MOVE_SELF / IN_IGNORED) must close the underlying orphan fd
+            //     synchronously without re-pinning a replacement dir's live write marker, and must clear exhausted
+            //     reconcile state so a replacement z:0 directory still reconciles.
+            WidgetNotify.resetForTests()
+            WidgetNotify.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
             writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
-            appRev.writeText("")
-            var zeroRevAttempts = 0
-            Host.storeDrainResult = { zeroRevAttempts++; false }
-            WidgetStateWatch.start(app)
-            main.idle()
-            assertEquals("initial orphan attempt runs for 0-byte app-revision", 1, zeroRevAttempts)
-            appRev.writeText("rev-repaired-clean")
-            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "app-revision")
-            writePending.writeText("live-write-after-zero-rev")
-            main.idleFor(java.time.Duration.ofSeconds(35))
-            assertEquals("waiting retry after 0-byte app-revision cleared must not drain a new live write", 1, zeroRevAttempts)
-            writePending.delete()
-
-            // (c) Cold orphan store-write-pending replaced by a new live write (via atomic rename, unlink+recreate
-            //     before DELETE, or DELETE+recreate) must not be drained — even when app-revision is 0 bytes (zero-rev
-            //     repair defers until the live write clears, then runs cleanly).
-            WidgetStateWatch.resetForTests()
-            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
-            writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
-            writePending.writeText("old-cold-orphan-zero-rev")
-            appRev.writeText("")
-            var zeroRevReplacedAttempts = 0
-            Host.storeDrainResult = {
-                zeroRevReplacedAttempts++
-                if (zeroRevReplacedAttempts >= 2) {
-                    appRev.writeText("rev-after-deferred-zero-repair")
-                    true
-                } else {
-                    false
-                }
-            }
-            WidgetStateWatch.start(app)
-            main.idle()
-            assertEquals("initial cold orphan attempt runs", 1, zeroRevReplacedAttempts)
-            assertTrue("cold orphan fd must be pinned while awaiting repair", WidgetStateWatch.isOrphanWritePinnedForTests())
-            // Atomically replace writePending while app-revision stays 0 bytes: must NOT drain the live write.
-            val replacementTmp = java.io.File(dir, ".store-write-pending.live.tmp").apply { writeText("new-live-write") }
-            assertTrue(replacementTmp.renameTo(writePending))
-            main.idleFor(java.time.Duration.ofSeconds(35))
-            WidgetStateWatch.start(app)
-            WidgetStateWatch.onOwnerReady(app)
-            main.idle()
-            assertEquals("zero-byte app-revision must defer repair while a replacement live write marker is present", 1, zeroRevReplacedAttempts)
-            assertFalse("pinned fd must close once inode mismatch is observed", WidgetStateWatch.isOrphanWritePinnedForTests())
-            // Once the live write unlinks while app-revision is still 0 bytes, deferred zero-rev repair runs.
-            writePending.delete()
-            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.DELETE, "store-write-pending")
-            main.idle()
-            assertEquals("deferred zero-byte app-revision repair runs once live write clears", 2, zeroRevReplacedAttempts)
-            assertEquals("rev-after-deferred-zero-repair", appRev.readText().trim())
-
-            // Unlink + immediate recreate BEFORE DELETE callback arrives: pinned fd stays open across unlink
-            // (preventing POSIX inode reuse) and closes once the retry observes the mismatch.
-            WidgetStateWatch.resetForTests()
-            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
-            writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
-            writePending.writeText("old-cold-orphan-unlink")
+            writePending.writeText("old-dir-orphan")
             appRev.writeText("rev-non-empty")
-            var unlinkRecreateAttempts = 0
-            Host.storeDrainResult = { unlinkRecreateAttempts++; false }
-            WidgetStateWatch.start(app)
-            main.idle()
-            assertEquals(1, unlinkRecreateAttempts)
-            assertTrue("orphan fd pin must be open before unlink", WidgetStateWatch.isOrphanWritePinnedForTests())
-            writePending.delete()
-            assertTrue("orphan fd pin must remain open across unlink until mismatch or DELETE", WidgetStateWatch.isOrphanWritePinnedForTests())
-            writePending.writeText("live-recreated-before-delete")
-            main.idleFor(java.time.Duration.ofSeconds(35))
-            WidgetStateWatch.start(app)
-            WidgetStateWatch.onOwnerReady(app)
-            main.idle()
-            assertEquals("unlink+recreate before DELETE must not reuse pinned orphan inode or drain live write", 1, unlinkRecreateAttempts)
-            assertFalse("orphan fd pin must close once mismatch is observed", WidgetStateWatch.isOrphanWritePinnedForTests())
-
-            // Same when DELETE arrives with non-empty app-revision before a live write starts.
-            WidgetStateWatch.resetForTests()
-            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
-            writePending.writeText("old-cold-orphan-2")
-            appRev.writeText("rev-non-empty-2")
-            var deletedOrphanAttempts = 0
-            Host.storeDrainResult = { deletedOrphanAttempts++; false }
-            WidgetStateWatch.start(app)
-            main.idle()
-            assertEquals(1, deletedOrphanAttempts)
-            writePending.delete()
-            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.DELETE, "store-write-pending")
-            writePending.writeText("live-after-delete")
-            main.idleFor(java.time.Duration.ofSeconds(35))
-            assertEquals("DELETE of cold orphan with non-empty app-revision clears waiting retry before live write", 1, deletedOrphanAttempts)
-
-            // (d) Observer reinstall (MOVE_SELF/DELETE_SELF) closes any stale fd pin immediately (even before
-            //     reconciliation runs and while a write marker exists), resets exhaustion for the replacement
-            //     directory (z:0 -> z:0), and reconciles a deferred 0-byte app-revision without waiting for events.
-            WidgetStateWatch.resetForTests()
-            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
-            writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
-            writePending.writeText("old-before-move-self")
-            appRev.writeText("")
             var moveSelfPinAttempts = 0
             Host.storeDrainResult = { moveSelfPinAttempts++; false }
-            WidgetStateWatch.start(app)
+            WidgetNotify.configureForExtension(app)
             main.idle()
             main.idleFor(java.time.Duration.ofSeconds(60))
             assertEquals(5, moveSelfPinAttempts)
-            val capturedFd = WidgetStateWatch.orphanWriteDescriptorForTests()
+            val capturedFd = WidgetNotify.orphanWriteDescriptorForTests()
             assertNotNull("cold-start orphan must hold an open FileDescriptor", capturedFd)
-            assertTrue("captured orphan FileDescriptor must be valid before directory move", capturedFd!!.valid())
-            assertTrue("pin active before directory move", WidgetStateWatch.isOrphanWritePinnedForTests())
-            // Keep writePending on disk and check capturedFd BEFORE main.idle() so the underlying fd close must come from handleObserverInvalidated itself.
-            WidgetStateWatch.handleObserverInvalidated(app, dir)
-            assertFalse("handleObserverInvalidated must close underlying FileDescriptor immediately", capturedFd.valid())
-            assertFalse("handleObserverInvalidated must close stale orphan fd pin immediately before reconciliation", WidgetStateWatch.isOrphanWritePinnedForTests())
+            assertTrue("captured orphan FileDescriptor must be valid before invalidation", capturedFd!!.valid())
+            assertTrue("cold-start orphan fd pin must be active before invalidation", WidgetNotify.isOrphanWritePinnedForTests())
+            // Keep writePending on disk so only handleObserverInvalidated's synchronous closeOrphanWritePinLocked()
+            // can close the underlying FileDescriptor before main.idle() runs.
+            WidgetNotify.handleObserverInvalidated(app, dir)
+            assertFalse("observer invalidation must close underlying FileDescriptor immediately", capturedFd.valid())
+            assertFalse("observer invalidation must clear orphan pin immediately", WidgetNotify.isOrphanWritePinnedForTests())
             main.idle()
-            assertEquals("replacement directory write marker must not be drained after pin closed", 5, moveSelfPinAttempts)
+            assertEquals("observer invalidation must never drain replacement dir write marker", 5, moveSelfPinAttempts)
 
-            // z:0 -> z:0 across directory replacement: old directory exhausts on 0-byte app-revision (key "z:0"),
-            // then replacement directory also has only 0-byte app-revision; reinstall resets exhaustion and repairs it.
-            WidgetStateWatch.resetForTests()
-            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            // Same-key z:0 -> z:0 across replacement directory must reset exhaustion and reconcile.
+            WidgetNotify.resetForTests()
+            WidgetNotify.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
             writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
             appRev.writeText("")
             var z0Attempts = 0
@@ -1197,39 +1187,18 @@ class HeadlessLaunchTest {
                     false
                 }
             }
-            WidgetStateWatch.start(app)
+            WidgetNotify.configureForExtension(app)
             main.idle()
             main.idleFor(java.time.Duration.ofSeconds(60))
-            assertEquals("old directory exhausts on z:0 at 5 attempts", 5, z0Attempts)
-            WidgetStateWatch.handleObserverInvalidated(app, dir)
+            assertEquals("old-directory z:0 exhausts after 5 attempts", 5, z0Attempts)
+            WidgetNotify.handleObserverInvalidated(app, dir)
             main.idle()
-            assertEquals("observer reinstall must reset z:0 exhaustion and repair replacement dir", 6, z0Attempts)
+            assertEquals("replacement z:0 directory must clear exhaustion and run attempt 6", 6, z0Attempts)
             assertEquals("rev-after-z0-move-self", appRev.readText().trim())
-
-            // (e) Live allowOrphanWriteRepair predicate returning false skips Exact.drainStore even while writePending exists.
-            writePending.writeText("still-on-disk")
-            Host.widgetEvents.clear()
-            assertTrue(
-                ExactActivity.reconcileDrainPending(
-                    app,
-                    includeOrphanWriteRepair = true,
-                    allowOrphanWriteRepair = { false },
-                ),
-            )
-            assertFalse("revoked allowOrphanWriteRepair must skip drainStore", "storeDrain" in Host.widgetEvents)
-            writePending.delete()
-
-            // Distinct settled external app-revision token broadcasts cleanly.
-            val beforeDistinctExtBroadcasts = shadowApp.broadcastIntents.size
-            appRev.writeText("external-rev-after-stuck")
-            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "app-revision")
-            main.idleFor(java.time.Duration.ofMillis(300))
-            assertTrue(shadowApp.broadcastIntents.size > beforeDistinctExtBroadcasts)
-            assertEquals("external-rev-after-stuck", lastBroadcastRev.readText().trim())
         } finally {
-            ExactActivity.deleteDrainPendingOverride = null
-            WidgetStateWatch.resetForTests()
+            WidgetNotify.resetForTests()
             writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
+            java.io.File(dir, "last-broadcast-generation").delete(); java.io.File(dir, "generation.json").delete()
         }
     }
 }

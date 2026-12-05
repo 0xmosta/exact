@@ -1002,11 +1002,20 @@ App Intents metadata, through which the sheet shows them:
     "values":[{"value":"automatic","title":"Automatic"},{"value":"one","title":"1"},{"value":"three","title":"3"}]}]}
 ```
 
-On Android the same enum parameters are the widget's settings, one list of choices
-each: a placed widget starts with the defaults, and the launcher's long-press
-menu opens the settings. A choice there changes that widget's render alone:
-Android keeps one timeline for a kind, and its refresh receives each parameter's
-default (LLP 1126.003 D5).
+On Android the same enum and entity parameters are the widget's settings: a
+placed widget starts with the defaults, and the launcher's long-press
+menu opens the settings activity (`dev.exact.widgets.Configure`), which reloads
+published entities on resume and whenever the content index or store revision
+changes. Saving a choice refreshes that placement's configuration independently,
+keeping up to eight cached timelines per kind scoped by APK/OTA generation and
+store revision. A store or `storage.fs` write refreshes placed widgets after
+half a second of quiet and immediately expires cached timelines from older
+revisions, showing an "Open <app>" placeholder instead of stale account data
+whenever replacement fails or exceeds the binder or bitmap budget. On Android
+15+, Exact publishes sample-only generated home-screen widget previews (`setWidgetPreview`,
+using the selected plan's baked sample without reading `app:/` storage); Android widgets stay
+home-screen-only (`home_screen`, and `home_screen|not_keyguard` on API 36+, per LLP 1126.003 D1),
+and `openURL("app-settings:pin-widget?kind=<kind>")` invokes the launcher's in-app widget pin prompt.
 
 On watchOS, the complication picker offers
 [`recommendations`](https://developer.apple.com/documentation/widgetkit/appintentrecommendation)
@@ -1131,21 +1140,21 @@ query reads the parent row through
 [`IntentParameterDependency`](https://developer.apple.com/documentation/appintents/intentparameterdependency).
 A tool parameter of the inner kind lists every entry.
 
-Edit Widget on iOS and macOS offers the entries. watchOS and Android offer none:
+Edit Widget on iOS, macOS and Android offers the entries (on Android, from
+`exact-content-index.json`, searchable by title and description, with child
+entity rows filtered by the chosen parent's `within` relation). watchOS offers none:
 the field is `none` there, and a widget whose parameters are all entities has no
-choices on those hosts, so its refresh should show something with nothing
-chosen. Android keeps `within` in its mirror and does not use it.
+choices on watchOS.
 
 A configured widget's refresh receives the configuration too, as its second
 argument: a record with one field per parameter, in the order the injected shape
 declares them, each one of that parameter's values or, for an entity parameter,
 the chosen id or `none`. In TypeScript it is
-`nextTrains: ([date, { rows }]) => …`. On iOS, macOS and watchOS the refresh runs
-for each configuration a person has placed, with that placement's values, so it
-can fetch different data for each. The timeline it returns serves that
-configuration's placements in every family, and each render still reads its own
-values. On Android the argument is the defaults, as above, so a render there must
-not rely on the refresh having read its choice.
+`nextTrains: ([date, { rows }]) => …`. On iOS, macOS, watchOS and Android the
+refresh runs for each configuration a person has placed, with that placement's
+values, so it can fetch different data for each. The timeline it returns serves
+that configuration's placements in every family, and each render still reads its
+own values.
 
 The app can read the configurations of the widgets a person has placed with
 `placedWidgets` from `@exact/widgets`

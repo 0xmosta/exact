@@ -714,8 +714,8 @@ fn widget_revision_advances_uniquely_for_partial_and_storage_only_commits() {
     assert_ne!(rev2, rev3);
     block_kept(app, false);
 
-    // Revision write failure: fail closed by truncating app-revision (never deleting back to absent ""),
-    // keep revision_dirty armed, and succeed on retry once the state directory is writable again.
+    // Revision write failure: fail closed by truncating app-revision (never deleting back to absent),
+    // keep dirty armed, and succeed on retry once the state directory is writable again.
     let blocked_dir =
         std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("widgets-blocked");
     std::fs::write(&blocked_dir, b"not-a-dir").unwrap();
