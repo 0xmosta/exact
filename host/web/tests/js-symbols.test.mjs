@@ -72,7 +72,7 @@ function symbolServer(content, boot) {
     if (!path) return new Response(html, { headers: { 'content-type': 'text/html' } });
     // Unbundled rt.js re-exports perf.js, which reads this generated table.
     if (path === 'names.js') return new Response('export const sourceTypes = {};', { headers: { 'content-type': 'text/javascript' } });
-    const match = /^(web\/)?([A-Za-z0-9_.-]+\.js)$/.exec(path);
+    const match = /^(web\/)?((?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.js)$/.exec(path);
     if (!match) return new Response('Not found', { status: 404 });
     const files = match[1] ? [resolve(root, 'host/web', match[2])]
       : [resolve(root, 'host/web-js', path), resolve(root, 'host/web', path)];
