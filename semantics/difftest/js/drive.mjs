@@ -60,6 +60,26 @@ function typed(v, t) {
 /** A value with no type to read it by (a command's argument): null is `none`. */
 const untyped = v => typeof v === 'number' ? number(v) : typeof v === 'string' ? quote(v) : typeof v === 'boolean' ? String(v)
   : v == null ? 'none' : Array.isArray(v) ? `[${v.map(untyped).join(',')}]` : `?${String(v)}`;
+const NONFINITE = { NaN: NaN, Infinity: Infinity, '-Infinity': -Infinity };
+function reviveStore(v, t) {
+  if (t === 'n') return typeof v === 'number' ? v : typeof v === 'string' && Object.hasOwn(NONFINITE, v) ? NONFINITE[v] : undefined;
+  if (t === 's') return typeof v === 'string' ? v : undefined;
+  if (t === 'b') return typeof v === 'boolean' ? v : undefined;
+  if (Array.isArray(t) && t[0] === '?') return v === null ? null : reviveStore(v, t[1]);
+  if (!Array.isArray(t) || !Array.isArray(v)) return undefined;
+  const out = v.map(x => reviveStore(x, t[1]));
+  return out.includes(undefined) ? undefined : out;
+}
+/** What a `store <name> …` line prints for raw storage text `text` of type `t`.
+ * Only an absent key (`null`) prints `-`; present bytes that do not decode to `t` print `?<quoted>`. */
+export function observeStore(text, t) {
+  if (text == null) return '-';
+  try {
+    const v = reviveStore(JSON.parse(text), t);
+    if (v !== undefined) return typed(v, t);
+  } catch {}
+  return `?${quote(text)}`;
+}
 
 // ---------------------------------------------------------------- the DOM
 const captureListener = options => options === true || options?.capture === true;
@@ -250,7 +270,7 @@ async function drive(script, c, hostSources, css = '') {
     if (/(?:^|;)display:none(?:;|$)/.test(rule[2])) hiddenClasses.add(rule[1]);
   }
   // The page's storage: the device's store at launch (LLP 1116 D5), which
-  // persist.js reads as a slot is made and writes after each commit.
+  // persist.js reads as a slot is made and updates after standing commits; a missing key stays absent until it changes.
   const storage = windowScoped => {
     const kept = new Map(Object.entries(c.stored ?? {}).filter(([key]) => key.startsWith('exact.state.#window.') === windowScoped));
     return {
@@ -401,17 +421,11 @@ async function drive(script, c, hostSources, css = '') {
   } };
   const windowedList = e => !!e.$list;
   const find = id => { let hit = null; walk(root, e => { if (!hit && e.getAttribute('data-testid') === id) hit = e; }, false); return hit; };
-  // What the store keeps for a persisted state, read back by its slot's type
-  // (persist.js's text: a non-finite number as its name).
-  const revive = (v, t) => t === 'n' && typeof v === 'string' ? Number(v) : Array.isArray(t) && t[0] === '?' ? (v === null ? null : revive(v, t[1]))
-    : Array.isArray(t) && Array.isArray(v) ? v.map(x => revive(x, t[1])) : v;
   const storeLines = () => {
     for (const [name, windowScoped] of c.persisted ?? []) {
       const i = names[0].indexOf(name);
       const text = windowScoped ? sessionStorage.getItem('exact.state.#window.' + name) : localStorage.getItem('exact.state.' + name);
-      let shown = '-';
-      try { if (text != null) shown = typed(revive(JSON.parse(text), types[0][i]), types[0][i]); } catch {}
-      out.push(`store ${name} ${shown}`);
+      out.push(`store ${name} ${observeStore(text, types[0][i])}`);
     }
   };
   let stepIndex = 0;

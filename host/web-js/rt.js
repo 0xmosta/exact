@@ -517,6 +517,9 @@ export const useOutput = o => { Output = o; };
 // Locale slot comparison once per commit (strings.js): null unless the plan has strings tables.
 let LocaleCommit = null;
 export const useLocaleCommit = f => { LocaleCommit = f; };
+// Persisted-slot write observation as a commit stands (persist.js): null unless the plan has persisted slots.
+let PersistCommit = null;
+export const usePersistCommit = f => { PersistCommit = f; };
 // Cut by code point; a write's value or a source's error may be long, or private.
 const why = (step, m, c = [...m]) =>
     `while ${step}: ${c.length > WHY_MAX ? `${c.slice(0, WHY_MAX).join('')}… (${c.length - WHY_MAX} more characters in the journal)` : m}`,
@@ -828,7 +831,8 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
       }
     }
   });
-  const [out, cmds, landed, finishes] = [Out, Commands, Landed, Finishes],
+  const writesList = PersistCommit ? Writes : null,
+    [out, cmds, landed, finishes] = [Out, Commands, Landed, Finishes],
     changed = Sched?.changed(queued);
   Output?.made(cmds, cause);
   // A key handler's preventDefault/stopPropagation act on its event before the dispatch ends, a tree update a view
@@ -842,6 +846,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
   unpark();
   // Freeze releases streams and stops sequences even when the tree waits for a view transition.
   if (ok) {
+    if (PersistCommit && writesList.length) PersistCommit(writesList);
     PrepareTasks?.(); // retires the task preparations this commit superseded (mount.js)
     if (Sounds.frozen && Open.size) closeLetGo(inflight, say);
     if (Output && Sounds.frozen === true && !wasFrozen) Output.freeze(cmds, sound);

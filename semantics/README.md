@@ -1325,6 +1325,9 @@ and no `expect`s. Random programs mark about a third of the root states of a
 persistable type `persist` (drawn apart from the program's own generator)
 and always run on a filled store. `--js` hands the JS target the same store
 as its `localStorage` (`persist.js`) and compares its `store` lines too.
+Until JS first stores a key that was absent at launch, an absent key (`getItem() === null`)
+matches the runner's store while the runner holds the slot's initial value; present
+unparseable bytes never count as absent.
 
 The store's text, its 16 KB bound, and the compiler's refusal of `persist`
 on other types (`type-persist-type`, `type-persist-child`) are the runner's

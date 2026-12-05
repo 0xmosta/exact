@@ -4238,8 +4238,11 @@ Syntax is only the first layer. In particular:
   resource, derive, mutation, action or later state it names is
   `type-initializer-scope` (LLP 1088 D4).
 - `persist` (LLP 1116 D5) keeps a root state across launches under its name: a
-  stored value of its type replaces the initializer's before the first frame,
-  and after each commit that stands the store holds the state's value. Only a
+  stored value of its type replaces the initializer's before the first frame.
+  Successful commits update stored values; on the web JS target, a key absent at
+  launch stays absent until a standing commit leaves the state at another
+  storable value, and from then on every standing value is stored (a return to
+  the initial value included). Only a
   number, string or bool, or an option or list of one, at most 16 KB as JSON;
   a record, a list of records or a state holding an action is
   `type-persist-type` (keep app data in a source), a child's state
