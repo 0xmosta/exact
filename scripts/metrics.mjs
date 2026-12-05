@@ -215,12 +215,18 @@ if (process.argv.includes('--stress-url')) {
 // tree.js `mark`): RealWorld's two were raised by 40 and 32 B and the video player's by 5 and 3 B. The starter's and
 // Caltrain's measured smaller and do not move, and hello's did not change. These four moved by that change's own
 // difference.
+// While its content ends within the window the route that scrolls the page has the window's height, by a mark
+// page-scroll.js keeps, so a percentage height under it resolves (follows expo/exact#2652), and a traversal in a page
+// with no navigation root returns to a visit only at its entry's address (follows expo/exact#3491; router.js
+// `visit_`); page-checkpoint.js and the shell's sheet hold a line each beside them: the starter's two were raised by
+// 71 and 70 B, RealWorld's by 147 and 143 B and Caltrain's by 48 and 18 B. Hello and the video player link none of
+// it and measured the same. These six moved by the two changes' own difference.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 58483, eager: 72392 },
-  realworld: { target: 45 * 1024, entry: 79620, eager: 102471 },
+  starter: { target: 45 * 1024, entry: 58554, eager: 72462 },
+  realworld: { target: 45 * 1024, entry: 79767, eager: 102614 },
   'video-player': { target: 17 * 1024, entry: 35257, eager: 44091 },
-  caltrain: { target: 25 * 1024, entry: 74143, eager: 111926 },
+  caltrain: { target: 25 * 1024, entry: 74191, eager: 111944 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
