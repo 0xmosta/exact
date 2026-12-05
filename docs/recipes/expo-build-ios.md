@@ -56,8 +56,10 @@ To check packaging locally without Apple credentials, omit the signing
 step and add `--unsigned`. That archive has an ad-hoc signature and must
 be re-signed before distribution. It is not a store submission.
 
-On an Expo Build worker these steps have built an `.ipa` signed with Expo-managed
-credentials, with the build number from Expo's counter. An upload, a store
-submission and a start on a device have not been run with them. Store
-records, capabilities, credentials and submission remain the publisher's
-work.
+With Expo-managed credentials, the Archive step decodes the job's
+credentials instead: see [the reference](../reference.md#expo-managed-ios-credentials).
+
+On an Expo Build worker these steps, with Expo-managed credentials, have built
+an `.ipa` that was uploaded to App Store Connect and installed from TestFlight.
+Store records, capabilities, credentials and submission remain the
+publisher's work.
