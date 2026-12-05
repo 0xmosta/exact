@@ -1,6 +1,6 @@
 # Observe
 
-Sends Expo Observe's performance metrics and custom events from an Exact app, under Observe's metric names. It works on iOS, macOS, Android, Linux and the web.
+Sends Expo Observe's performance metrics, custom events and crashes from an Exact app, under Observe's metric names. It works on iOS, macOS, Android, Linux and the web.
 
 ## Turning it on
 
@@ -18,7 +18,7 @@ These settings are optional:
 - `dispatchingEnabled`;
 - `dispatchInDebug`. A development build sends nothing unless this is true.
 
-On Apple, the launch part installs fatal-signal handlers and asks the host to note a Rust panic's message and location, which the crash then reports, and it starts a network-path monitor and enables battery monitoring on iOS. Its deferred service loads after startup; a direct native query can load it on demand. Pending crash records live in the app's Application Support directory.
+On Apple, the launch part installs the crash handlers (below), starts a network-path monitor and enables battery monitoring on iOS. Its deferred service loads after startup; a direct native query can load it on demand.
 
 Android reports its OS version, device model, and the APK's `versionName` and `versionCode` as the app version and build number. Linux and the web report `app.json`'s `version` and no build number. Android's launch-module interface does not expose battery or connectivity facts, so those attributes are omitted.
 
@@ -73,7 +73,24 @@ On Apple, the local `recent` query reports `sent: true` only for rows acknowledg
 
 The web exporter drops queued rows when configuration, sampling or development mode prevents dispatch. It retains metadata only for the current session and sessions with queued rows. The tabs of an app share one queue in `localStorage`; one tab at a time sends it, holding a Web Lock, so each row is sent once.
 
-On Linux and Android, the processes of an app share one queue file; each changes it under a file lock, and one process at a time sends it. Android keeps the queue, install ID and pending panic records under its app cache directory; Linux uses `XDG_STATE_HOME`, defaulting to `~/.local/state`. Startup has a 30-second deadline; a pending activation or resource reports a timeout without a TTI value. Android's render and interactive marks wait for the reader's frame-presentation acknowledgements. Its APK's SHA-256 identifies the build for cold and warm launches. The exporter subscribes after startup and replays the journal's retained events. Headless runs keep the bounded in-memory journal but do not start the exporter or emit startup metrics. Crash capture records Rust panics, not fatal signals. Refused dispatches drop these hosts' pending rows; Apple retains rows with `sent: false`.
+On Linux and Android, the processes of an app share one queue file; each changes it under a file lock, and one process at a time sends it. Android keeps the queue, install ID and pending crash records under its app cache directory; Linux uses `XDG_STATE_HOME`, defaulting to `~/.local/state`. Startup has a 30-second deadline; a pending activation or resource reports a timeout without a TTI value. Android's render and interactive marks wait for the reader's frame-presentation acknowledgements. Its APK's SHA-256 identifies the build for cold and warm launches. The exporter subscribes after startup and replays the journal's retained events. Headless runs keep the bounded in-memory journal but do not start the exporter or emit startup metrics. Refused dispatches drop these hosts' pending rows; Apple retains rows with `sent: false`.
+
+## Crashes
+
+A crash is stored at the next launch as a fatal `native.exception` log (`expo.error.source` `nativeCrash`), for the session and build that crashed, and sent with the other rows. A session sends at most one crash; a later record of the same crash adds nothing.
+
+| Host | Captures | `exception.type` | `exception.message` | `exception.stacktrace` |
+|---|---|---|---|---|
+| iOS and macOS | a fatal signal or a Rust panic, then MetricKit's crash diagnostic | `panic`, the signal (`SIGSEGV`), an Objective-C exception's name, or `NativeCrash` when a diagnostic names neither | the panic's message, else the termination reason and the exception's message, else `fatal signal <n>` | MetricKit's frames as `<binary> + <offset>`, with `expo.crash.binary_uuids` |
+| iOS simulator, tvOS | a fatal signal or a Rust panic | `panic` or the signal | the panic's message or `fatal signal <n>` | `at <file>:<line>` after a panic |
+| Android | a Rust panic, a Kotlin or Java exception, and on Android 11+ a fatal native signal | `panic`, the exception's class, the signal, or `NativeCrash` when Android names none | the panic's message, `Throwable.toString()` with up to 5 `Caused by:` lines, `fatal signal <n>`, or `NativeCrash` | `at <file>:<line>`, or up to 50 `StackTraceElement` lines |
+| Linux | a Rust panic | `panic` | the panic's message | `at <file>:<line>` |
+
+The web sends no crashes.
+
+On Apple, the signal record is written at the crash, in the app's Application Support directory, and the signal then goes to the handler installed before Observe's. MetricKit gives the diagnostic at a later launch, often within a day, and it fills in the stack of a row not yet sent; a row sent first keeps no stack. A panic keeps its type and message, so one bug groups the same whatever the timing; a signal's row takes an Objective-C exception's name and the termination reason only when the diagnostic comes before the send. The device names frames in system libraries; frames in the app and its frameworks need the build's dSYMs. Upload the zip of `<name>.dSYM` and `<name>.dSYMs/` (see [the reference](../../docs/reference.md)) from the error page's **Upload debug symbols**, or from the project's Observe, Debug symbols page.
+
+On Android, the exception handler chains to the one installed before it, normally Android's, which shows the crash dialog. A native signal comes from `ApplicationExitInfo` at the next launch, matched to its session by process ID and name. A native crash before the first frame is not reported, and a process with only widgets records nothing. Release frames name R8's map ID, `(r8-map-id-<id>:<line>)`. The build's `mapping.txt` is in `outputs/mapping/release/` under the app's Android build directory, `target/android/app/` in the app's directory (`host/android/app/build/<app>/` of the Exact checkout for an app under its `apps/`), and the next build replaces it, so keep it with the release to map these frames back.
 
 ## Feedback
 
