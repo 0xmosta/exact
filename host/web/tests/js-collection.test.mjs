@@ -19,6 +19,7 @@ function collectionRuntime() {
   const source = readFileSync(webJs('list.js'), 'utf8').replace(/^import .*;\n/gm, '').replace(/^export /gm, '');
   // Every name list.js imports is bound: these as given, the rest as functions that do nothing.
   const given = { viewId, Views, write() {}, writeItem() {}, Refusal: Error, Hosts: {}, Before: [], After: [], settled() {}, underflowSlack, syncSlack,
+    runtime: { poisoned: () => false },
     Map: class extends Map { constructor(...args) { super(...args); mapCount++; } } };
   const names = [...new Set([...imports('list.js').flatMap(i => i.local ?? []), ...Object.keys(given)])];
   const { Collection, report, Lists, HeightPreview, SizeIndex } = Function(...names, `${source}; return { Collection, report, Lists, HeightPreview, SizeIndex };`)(

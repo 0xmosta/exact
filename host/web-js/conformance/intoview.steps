@@ -1,5 +1,9 @@
 tap far
 tap near
 tap missing
+tap missing-nested
+tap reveal-nested
+tap reveal
+tap missing-list
 into long c900 start
 into long c5 nearest

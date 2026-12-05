@@ -94,13 +94,17 @@ impl Collection {
         u: &mut Update<'_>,
         frames: &[Frame],
     ) -> Result<(), InstanceError> {
-        let Some(request) = self.target.as_ref().and_then(|t| t.inner.clone()) else {
+        let (Some(target), Some(position)) = (&self.target, self.target_row()) else {
             return Ok(());
         };
-        let Some(position) = self.target_row() else {
+        let Some(request) = target.inner.clone() else {
             return Ok(());
         };
-        if let Err(why) = self.inner_target_at(u, frames, position, &request)? {
+        let result = match self.resolve_text(target.key.to_string()) {
+            Ok(_) => self.inner_target_at(u, frames, position, &request)?,
+            Err(why) => Err(why),
+        };
+        if let Err(why) = result {
             u.refused.push((request.list.clone(), why.clone()));
             self.end_into_view(IntoViewStatus::Refused(why));
         }
@@ -776,6 +780,9 @@ impl Collection {
     }
     fn resolve_exactly(&self, key: &Value) -> Result<String, String> {
         let text = super::super::key_text(key).ok_or("the key is not a string, number or bool")?;
+        self.resolve_text(text)
+    }
+    fn resolve_text(&self, text: String) -> Result<String, String> {
         if self.index.position(&text).is_none() {
             return Err(format!("no row keyed {text} in the list"));
         }

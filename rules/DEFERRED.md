@@ -245,6 +245,11 @@ delivery's bake without `app.wasm`, and animated images on the agent's clock —
 the web JS target loads the chosen language with the entry. It fetches other languages on demand
 when the non-base tables together cost at least 4 KiB gzipped (AM2a, LLP 1071 §7, “Localized strings”).
 
+**Expanded (Charlie, 2026-12-05, waiver, #2785):** The keyed `scrollIntoView`
+takes a string expression for the virtualized list's `id`, evaluated once when
+the command runs. This lets a combobox reveal rows in a list named by its caller.
+A miss is journaled and leaves every scroller in place (LLP 1070.000 §1–3).
+
 **Expanded (Charlie, 2026-09-17: one impressive demo on iPhone, macOS and web):**
 Exact Live combines crew chat, photos, a runbook and background jobs in one
 authored workspace, using existing hosts and data seams. Unblocks showing the

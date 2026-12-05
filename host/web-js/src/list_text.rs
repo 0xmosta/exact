@@ -1,5 +1,5 @@
-//! Read-only logical row text: no DOM construction, effects or host commands.
-use super::{sites::Site, style, Em};
+//! Read-only lookups in an unmounted row, using its template and current data.
+use super::{sites::Site, Em};
 use crate::code::{self, Frame, Scope};
 use crate::hoist::mark;
 use exact_kernel::{NodeType, PropId, StyleId};
@@ -10,27 +10,50 @@ impl Em<'_> {
         &mut self,
         sites: &[Site],
         scope: &Scope,
+        reveal: bool,
     ) -> Result<String, String> {
+        debug_assert!(scope.capture);
         let mut children = Vec::new();
         for site in sites {
             children.push(match *site {
                 Site::Node(i) => {
-                    let node = self.plan.node(NodesId(i));
-                    // A nested collection owns its selection and copy (LLP 1070 §11).
-                    if node.bindings.iter().map(|b| self.plan.binding(b)).any(|b| {
-                        b.kind == BindingKind::Prop
-                            && b.id == PropId::Virtualized as u16
-                            && style::literal(self.plan, self.plan.code(b.expr))
-                                == Some(exact_plan::Value::Bool(true))
-                    }) {
+                    let panel = (reveal && self.panels.binary_search(&NodesId(i)).is_ok())
+                        .then(|| self.uses.rt("panelBuildsNow"));
+                    if self.virtualized(i)? {
+                        // A nested collection owns its selection and copy (LLP 1070 §11).
+                        let id = super::answers::property(self.plan, i, PropId::Id);
+                        if let (true, Some(id)) = (reveal, id) {
+                            let id = code::called_expression(
+                                self.binding_value(i, "{}", &id, scope, false)?,
+                            );
+                            let (_, region) = self.collection_region(i)?;
+                            let subject = self.subject(region, scope, None)?;
+                            let mut inner = scope.clone();
+                            inner.frames.push(self.each_frame());
+                            let (key, _) = self.each_key(region, &inner)?;
+                            let gate = panel.map_or(String::new(), |f| format!("{f}()&&"));
+                            children.push(format!(
+                                "($id,$inspect)=>{gate}({id})===$id?$inspect({subject},{key}):void 0"
+                            ));
+                        } else if reveal {
+                            children.push("null".into()); // An anonymous list still makes its outer list a candidate.
+                        }
                         continue;
                     }
-                    let kind = if node.node_type == NodeType::Text as u8 {
-                        1
-                    } else if node.node_type == NodeType::Image as u8 {
-                        2
-                    } else {
-                        0
+                    let descendants =
+                        self.logical_children(self.sites.of_node(i), scope, reveal)?;
+                    if reveal {
+                        children.extend((descendants != "[]").then(|| match panel {
+                            Some(f) => format!("...({f}()?{descendants}:[])"),
+                            None => format!("...{descendants}"),
+                        }));
+                        continue;
+                    }
+                    let node = self.plan.node(NodesId(i));
+                    let kind = match node.node_type {
+                        t if t == NodeType::Text as u8 => 1,
+                        t if t == NodeType::Image as u8 => 2,
+                        _ => 0,
                     };
                     let mut props = Vec::new();
                     if [NodeType::Pressable as u8, NodeType::Control as u8]
@@ -65,73 +88,42 @@ impl Em<'_> {
                             code::called_expression(self.status_read(i, "{}", &b, scope, f));
                         props.push(format!("{name}:{value}"));
                     }
-                    let children = self.logical_children(self.sites.of_node(i), scope)?;
-                    format!("[{kind},{{{}}},{children}]", props.join(","))
+                    format!("[{kind},{{{}}},{descendants}]", props.join(","))
                 }
                 Site::Region(r) => {
                     let row = &self.plan.regions[r as usize];
-                    let subject = code::expression(
-                        self.plan,
-                        self.plan.code(row.subject),
-                        scope,
-                        &mut self.uses,
-                    )?;
-                    let depth = scope.frames.len();
                     let arm_depth = self.mount_templates.scope_depth + 1;
-                    let (item_decl, index_decl, bound_decl) = if scope.capture {
-                        (
-                            code::binder_decl(arm_depth, "i", ""),
-                            code::binder_decl(arm_depth, "x", ""),
-                            code::binder_decl(arm_depth, "b", ""),
-                        )
-                    } else {
-                        (
-                            format!("i{depth}"),
-                            format!("x{depth}"),
-                            format!("b{depth}"),
-                        )
-                    };
-                    let arms: Vec<_> = row.arms.iter().map(|a| a.0).collect();
+                    let item_decl = code::binder_decl(arm_depth, "i", "");
+                    let index_decl = code::binder_decl(arm_depth, "x", "");
+                    let bound_decl = code::binder_decl(arm_depth, "b", "");
                     let mut bodies = Vec::new();
-                    for (k, arm) in arms.iter().enumerate() {
+                    for (k, arm) in row.arms.iter().map(|a| a.0).enumerate() {
                         let mut inner = scope.clone();
                         inner.frames.push(match row.kind {
-                            RegionKind::Each => Frame {
-                                item: Some(if scope.capture {
-                                    "i".into()
-                                } else {
-                                    item_decl.clone()
-                                }),
-                                index: Some(if scope.capture {
-                                    "x".into()
-                                } else {
-                                    index_decl.clone()
-                                }),
-                                bound: None,
-                                depth: if scope.capture { arm_depth } else { 0 },
-                            },
+                            RegionKind::Each => self.each_frame(),
                             RegionKind::Match if k == 0 => Frame {
-                                bound: Some(if scope.capture {
-                                    "b".into()
-                                } else {
-                                    bound_decl.clone()
-                                }),
-                                depth: if scope.capture { arm_depth } else { 0 },
+                                bound: Some("b".into()),
+                                depth: arm_depth,
                                 ..Frame::default()
                             },
                             _ => Frame::default(),
                         });
-                        let decl = self.owned(*arm, &format!("$t{arm}"), &mut inner, None)?;
-                        let children = if scope.capture {
-                            self.mount_templates.scope_depth += 1;
-                            let res = self.logical_children(self.sites.of_arm(*arm), &inner);
-                            self.mount_templates.scope_depth -= 1;
-                            res?
+                        let decl = self.owned(arm, &format!("$t{arm}"), &mut inner, None)?;
+                        self.mount_templates.scope_depth += 1;
+                        let children =
+                            self.logical_children(self.sites.of_arm(arm), &inner, reveal);
+                        self.mount_templates.scope_depth -= 1;
+                        let children = children?;
+                        bodies.push(if reveal && children == "[]" {
+                            "return [];".into()
                         } else {
-                            self.logical_children(self.sites.of_arm(*arm), &inner)?
-                        };
-                        bodies.push(format!("{decl}return {children};"));
+                            format!("{decl}return {children};")
+                        });
                     }
+                    if reveal && bodies.iter().all(|body| body == "return [];") {
+                        continue;
+                    }
+                    let subject = code::called_expression(self.subject(r, scope, None)?);
                     let other = || bodies.get(1).cloned().unwrap_or("return [];".into());
                     // Each region's function is marked to be lifted, as its
                     // mount's arms are (hoist.rs).

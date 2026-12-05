@@ -33,8 +33,40 @@ component IntoView
         button press=missing testId="missing"
           text "missing"
         text shown testId="shown"
+      Picker(listId="options", activeKey=90)
       list id="long" virtualized=true estimated-item-height=48 testId="long" flex=1 min-height=0 width="100%" overflow-x="hidden"
         for c in cards key=c.id
           row testId=`row-${c.n}` height=48 box-sizing="border-box" padding-left=12 align-items="center" gap=8 border-bottom-style="solid" border-bottom-width=1 border-color="#e5e7eb"
             column width=12 height=12 border-radius=6 background-color=c.color
             text c.label font-size=14
+
+component Picker
+  props
+    listId: string
+    activeKey: number
+  action reveal
+    scrollIntoView(listId, activeKey, block="nearest")
+  action missingList
+    scrollIntoView(`${listId}-missing`, activeKey)
+  action missingNested
+    scrollIntoView(`${listId}-missing`, activeKey, row=80)
+  action revealNested
+    scrollIntoView(`${listId}-80`, activeKey, row=80)
+  view
+    column flex-shrink=0
+      button "Reveal" press=reveal testId="reveal"
+      button "Missing List" press=missingList testId="missing-list"
+      button "Missing Nested List" press=missingNested testId="missing-nested"
+      button "Reveal Nested Row" press=revealNested testId="reveal-nested"
+      list id=listId virtualized=true height=100 estimated-item-height=20 testId="options"
+        for n in range(100) key=n
+          column height=20 testId=`option-${n}`
+            if n == 80
+              for n1, ix in [n] key=n1
+                match [n1].at(ix)
+                  case some(post)
+                    list id=`${listId}-${post}` virtualized=true height=20 estimated-item-height=20
+                      for j, index in range(20) key=(post + index)
+                        text `${j}` height=20 testId=`nested-${j}`
+                  case none
+                    text "No list"

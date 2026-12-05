@@ -1,4 +1,5 @@
 import { Refusal } from './shape.js';
+import { refuseReveal } from './rt-link.js';
 
 function keyTag(value) {
   if (typeof value === 'string') {
@@ -13,6 +14,19 @@ function keyTag(value) {
 /** The key in the virtualized list's size index and scroll state. */
 export function listKeyText(value) {
   return keyTag(value) + ':' + value;
+}
+
+export function missingReveal(id, row) {
+  if (row == null) return `no virtualized list has id ${id}`;
+  let key = '';
+  try { key = listKeyText(row); } catch { /* An invalid key cannot name a row. */ }
+  return `no virtualized list holds a row keyed ${key}`;
+}
+export function revealRow(reveal, poison, id, key, block, inline, behavior, row, offset) {
+  if (offset != null && !Number.isFinite(offset)) return refuseReveal(id, 'offset must be a finite number of CSS pixels');
+  if (!reveal) return refuseReveal(id, missingReveal(id, row));
+  try { return reveal(id, key, block, inline, behavior, row, offset); }
+  catch (e) { poison(e); }
 }
 
 /** `document_keys.rs`: the typed key and its zero-based repeat as they go in

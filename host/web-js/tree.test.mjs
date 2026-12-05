@@ -974,3 +974,73 @@ test("a head's place is no child to the sheet, and the agent's Head node with no
     box: { id: result.id, x: 0, y: 0, w: 0, h: 0 }, id: expect.any(Number), view: false, perf: `no view matches ${result.id}`,
     place: [8, 1], first: true, title: 'two' });
 }));
+
+test('keyed reveal refusals are observable on a page without virtualized lists', () => fixture(async page => {
+  const result = await page.evaluate(async () => {
+    const rt = await import('/host/web-js/rt.js'), { install } = await import('/host/web-js/agent.js');
+    let port;
+    rt.mount(root => {
+      port = rt.h(root, 'div', 0, {}, 0);
+      port.style.cssText = 'height:40px;overflow:auto';
+      rt.h(port, 'div', 0, {}, 0).style.height = '300px';
+      rt.h(port, 'div', 0, { id: 'strip' }, 'Ordinary target');
+    });
+    const exact = globalThis.exact;
+    Object.assign(exact, { clock: rt.clock, After: rt.After, views: rt.Views, viewId: rt.viewId,
+      resources: rt.Resources, mutations: rt.Mutations, state: [[], [], []] });
+    install(exact);
+    for (const [row, offset] of [[null, null], [80, null], [80, Infinity]]) {
+      rt.Hosts.scrollIntoView('strip', 1, 'start', 'nearest', 'auto', row, offset);
+    }
+    const state = await exact.agentSettled({ op: 'state' });
+    return { offset: port.scrollTop, lists: !!exact.lists, refusals: state.scrollIntoView,
+      journal: rt.journal.filter(line => line.startsWith('scrollIntoView strip refused:')) };
+  });
+  const reasons = ['no virtualized list has id strip', 'no virtualized list holds a row keyed n:80',
+    'offset must be a finite number of CSS pixels'];
+  expect(result).toEqual({ offset: 0, lists: false,
+    refusals: reasons.map(why => ({ list: 'strip', status: 'refused: ' + why })),
+    journal: reasons.map(why => 'scrollIntoView strip refused: ' + why) });
+}));
+
+test.each(['id', 'subject', 'key'])('a nested reveal routes %s traps through tree evaluation', binding => fixture(async (page, _browser, errors) => {
+  const result = await page.evaluate(async binding => {
+    const rt = await import('/host/web-js/rt.js');
+    const { vl } = await import('/host/web-js/list.js');
+    const { tg, Trap } = await import('/host/web-js/budget.js');
+    const { queues } = await import('/host/web-js/schedule.js');
+    rt.clock.agent = true;
+    const mutation = rt.mut('saved', rt.sig(null), [], undefined, 1);
+    queues([]);
+    const trap = () => { throw new Trap('IterationLimit', 1); };
+    const items = Array.from({ length: 100 }, (_, i) => i);
+    let port, mounted = false;
+    rt.mount(root => {
+      port = rt.h(root, 'div', 0, {}, 0);
+      port.style.cssText = 'height:100px;overflow:auto';
+      vl(port, () => items, n => n(), (p, n) => {
+        if (n() === 80) mounted = true;
+        rt.h(p, 'div', 0, {}, 'row').style.height = '20px';
+      }, { ph: [100], pw: [], est: 20, reveal: (_item, _index, id, inspect) => {
+        const actual = binding === 'id' ? tg({}, 1, 'id', trap)() : 'inner';
+        if (actual === id) return inspect(binding === 'subject' ? trap : () => [0], binding === 'key' ? trap : n => n());
+      } });
+    });
+    mutation.wait.push(['save', [], rt.Origin.cause()]);
+    mutation.next = 100;
+    const reveal = rt.act(() => rt.C('scrollIntoView', ['inner', 0, 'start', 'nearest', 'instant', 80, null]),
+      [], 0, [], 'reveal');
+    reveal();
+    if (binding === 'id') reveal();
+    const next = rt.sig(false);
+    rt.commit(() => rt.W(next, true));
+    return { mounted, offset: port.scrollTop, continued: next(), waiting: mutation.wait.length, armed: Number.isFinite(mutation.next),
+      forgot: rt.journal.filter(line => line.endsWith('forgot 1 waiting send (saved)')).length,
+      refused: rt.journal.some(line => line.startsWith('scrollIntoView inner refused:')),
+      poisoned: rt.journal.some(line => /poisoned \(reveal\): .*IterationLimit/.test(line)) };
+  }, binding);
+  expect(result).toEqual({ mounted: false, offset: 0, continued: binding === 'id',
+    waiting: binding === 'id' ? 1 : 0, armed: binding === 'id', forgot: binding === 'id' ? 0 : 1,
+    refused: binding === 'id', poisoned: binding !== 'id' });
+  expect(errors).toEqual(binding === 'id' ? [] : [expect.stringMatching(/poisoned \(reveal\): .*IterationLimit/)]);
+}, 'chromium', { dev: true }));

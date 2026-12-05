@@ -1,5 +1,36 @@
 //! The JS target's row emitter (rows.rs): style writes, presence declarations and press timing.
 #[test]
+fn logical_list_rows_emit_metered_region_subjects_as_expressions() {
+    let plan = contract::compile(
+        r#"component App
+  state items = [1, 2, 3]
+  view
+    list virtualized=true height=200
+      for n in items key=n
+        column
+          if n == 2
+            for m in [n] key=m
+              text `${m}`
+"#,
+    )
+    .unwrap();
+    let js = crate::emit::emit(&plan, false, false).unwrap().js;
+    let script = format!(
+        "new Bun.Transpiler({{loader:'js'}}).transformSync({})",
+        serde_json::to_string(&js).unwrap()
+    );
+    let result = std::process::Command::new("bun")
+        .args(["--eval", &script])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
 fn data_names_added_by_attribute_and_canvas_writers_are_reserved() {
     let plan = contract::compile(
             "component App\n  view\n    canvas bitmap-width=16 bitmap-height=16 color-space=\"display-p3\" color-type=\"float16\"\n",

@@ -762,35 +762,6 @@ async function rowList() {
   return { c, rows, report, remove() { rt.end(own); el.remove(); rt.settled(); } };
 }
 
-// In the page: a feed of 600 posts of 40 px in a 320 px port, every tenth with a strip of 300 cards (`#strip`),
-// mounted and settled. `report` and `remove()` as `rowList`'s, its rows measured where they lay out.
-async function cardFeed() {
-  const feed = document.createElement('div');
-  feed.style.cssText = 'height:320px;width:400px;overflow:auto';
-  document.getElementById('exact-root').append(feed);
-  const posts = rt.sig(Array.from({length:600}, (_, i) => i));
-  const own = rt.scope(() => list.vl(feed, posts, i => i(), (w, i) => {
-    const head = document.createElement('div'); head.textContent = String(i()); head.style.height = '40px'; w.append(head);
-    // Every tenth post has a strip of 300 cards
-    if (i() % 10 !== 0) return;
-    const strip = document.createElement('div'); strip.id = 'strip';
-    strip.style.cssText = 'display:flex;height:120px;width:400px;overflow-x:scroll;overflow-y:hidden'; w.append(strip);
-    list.vl(strip, rt.sig(Array.from({length:300}, (_, j) => j)), j => j(), (cw, j) => {
-      const card = document.createElement('div'); card.textContent = String(j()); card.style.cssText = 'width:60px;height:100px;flex:none'; cw.append(card);
-    }, {x: true, est: 100, pw: [400], ph: []});
-  }, {est: 100, pw: [], ph: [320]}));
-  rt.settled();
-  await exact.lists.pending(); await exact.lists.settle();
-  const c = [...exact.lists.internals.Lists.values()].find(c => c.el === feed);
-  const report = (offset, fill = {}) => {
-    const f = { ...c.geometry, revision: c.revision, scroll_sequence: c.geometry.scroll_sequence + 1, offset,
-      measurements: c.mounted.map(m => ({ view: m.view, epoch: m.epoch, size: m.wrapper.getBoundingClientRect().height })) };
-    const byView = c.prepare(f);
-    if (byView) c.feedback(f, byView, { limit: null, ...fill });
-  };
-  return { feed, c, report, remove() { rt.end(own); feed.remove(); rt.settled(); } };
-}
-
 test('a satisfied request moves nothing, and an unknown port holds requests and anchors until a report', async () => {
   const result = await evaluate(`(async () => {
     const { c, rows, report, remove } = await (${rowList})();
@@ -964,40 +935,6 @@ test('a gesture a report carries cancels the request, waiting or admitted, and m
   })()`);
   expect(result).toEqual({ admitted: ['pending', 'cancelled', null], waiting: ['cancelled', null], still: ['cancelled', null],
     atEnd: ['cancelled', null] });
-}, 60_000);
-
-test('a card refused at rest is refused with its feed\'s row left in view, as after a wait', async () => {
-  const result = await evaluate(`(async () => {
-    const { c, remove } = await (${cardFeed})();
-    const out = {};
-    // The row holds no strip; the strip holds no such card (its key refused once the feed has built the row)
-    for (const [post, card] of [[501, 150], [500, 500]]) {
-      rt.Hosts.scrollIntoView('strip', card, 'start', 'center', 'auto', post, null);
-      out[post] = [c.correction != null, c.mounted.some(m => m.position === post), c.status?.[1]?.startsWith('refused')];
-    }
-    remove();
-    return out;
-  })()`);
-  expect(result).toEqual({ 501: [true, true, true], 500: [true, true, true] });
-}, 60_000);
-
-test('a card refused after its feed waited is kept with the command\'s refusals', async () => {
-  const result = await evaluate(`(async () => {
-    const { c, report, remove } = await (${cardFeed})();
-    // The state's refusals outlive a test: this one's card is its own
-    const refused = () => exact.lists.intoView().some(s => s.list === 'strip' && s.status === 'refused: no row keyed n:777 in the list');
-    // The feed waits for the reader's scroll; the strip in post 500 holds no card 777, refused when the feed admits it
-    report(0, { scrolling: true });
-    rt.Hosts.scrollIntoView('strip', 777, 'start', 'center', 'auto', 500, null);
-    const waited = c.requestWaits();
-    report(0);
-    const out = { waited, refused: refused() };
-    c.intoView(c.resolve(3)[0], 'start');
-    out.kept = refused();
-    remove();
-    return out;
-  })()`);
-  expect(result).toEqual({ waited: true, refused: true, kept: true });
 }, 60_000);
 
 // @ref LLP 1010 §6.11 — `keep-mounted` keeps its rows mounted wherever the window is, as the runner's keep.rs.

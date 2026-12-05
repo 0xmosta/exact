@@ -236,6 +236,7 @@ export function fitViewport() {
 const Waiting = new Map();
 const WaitingRoutes = new Map();
 let Every = false;
+export const panelBuildsNow = () => Every || !!globalThis.__exactRender || adopting();
 /** What a commit runs for deferred panels and routes: installed by the first `tp` or `rc`. */
 export const Tabs = { open: null, prepare: null, waitingShared: null };
 const installDeferred = () => {
@@ -246,7 +247,8 @@ const installDeferred = () => {
 /** Panel `e` waits; `build` makes its contents, in the scope in force here, when it is first selected. */
 export function tp(e, build, sh) {
   installDeferred();
-  if ((Every ||= !!globalThis.__exactRender || adopting())) return scope(() => build(e), owner());
+  Every = panelBuildsNow();
+  if (Every) return scope(() => build(e), owner());
   Waiting.set(e, { build, up: owner(), prepared: null, sh });
   onEnd(() => Waiting.delete(e));
 }

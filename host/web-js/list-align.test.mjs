@@ -143,3 +143,143 @@ test('align-content=end underflows at bottom, resizes with port, keeps fixed con
   expect(result.overflow.scrollTop).toBe(150);
   expect(result.overflow.trailBottom).toBe(290);
 });
+
+// In the page: a feed of 600 posts of 40 px in a 320 px port, every tenth with a strip of 300 cards (`#strip`),
+// mounted and settled. Reports measure its rows where they lay out.
+async function cardFeed({ atEnd = false, flatFirst = false, cold = false } = {}) {
+  const root = document.getElementById('exact-root');
+  const feed = document.createElement('div');
+  feed.style.cssText = 'height:320px;width:400px;overflow:auto';
+  root.append(feed);
+  const posts = rt.sig(Array.from({length:600}, (_, i) => i));
+  const stripId = rt.sig('strip');
+  const cards = rt.sig(Array.from({length:300}, (_, j) => j));
+  const cardKey = j => j();
+  let offscreenMounts = 0;
+  const flat = root.appendChild(document.createElement('div'));
+  flat.style.cssText = feed.style.cssText;
+  const flatOwn = flatFirst && rt.scope(() => list.vl(flat, posts, i => i(), () => {}, {est: 100, pw: [], ph: [320]}));
+  const own = rt.scope(() => list.vl(feed, posts, i => i(), (w, i) => {
+    if (i() === 500) offscreenMounts++;
+    const head = document.createElement('div'); head.textContent = String(i()); head.style.height = '40px'; w.append(head);
+    // Every tenth post has a strip of 300 cards
+    if (i() % 10 !== 0) return;
+    const strip = document.createElement('div'); rt.effect(() => { strip.id = stripId(); });
+    strip.style.cssText = 'display:flex;height:120px;width:400px;overflow-x:scroll;overflow-y:hidden'; w.append(strip);
+    list.vl(strip, cards, cardKey, (cw, j) => {
+      const card = document.createElement('div'); card.textContent = String(j()); card.style.cssText = 'width:60px;height:100px;flex:none'; cw.append(card);
+    }, {x: true, est: 100, pw: [400], ph: []});
+  }, {est: 100, pw: [], ph: [320], atEnd, follow: () => atEnd,
+    reveal: (i, _index, id, inspect) => i() % 10 === 0 && stripId() === id ? inspect(cards, cardKey) : undefined}));
+  if (!cold) { rt.settled(); await exact.lists.pending(); await exact.lists.settle(); }
+  const c = [...exact.lists.internals.Lists.values()].find(c => c.el === feed);
+  const report = (offset, fill = {}) => {
+    const { grow = 0, ...flags } = fill;
+    const f = { ...c.geometry, revision: c.revision, scroll_sequence: c.geometry.scroll_sequence + 1, offset,
+      measurements: c.mounted.map(m => ({ view: m.view, epoch: m.epoch,
+        size: m.wrapper.getBoundingClientRect().height + (m.position === 599 ? grow : 0) })) };
+    const byView = c.prepare(f);
+    if (byView) c.feedback(f, byView, { limit: null, ...flags });
+  };
+  return { feed, c, report, posts, stripId, mounts: () => offscreenMounts,
+    remove() { if (flatOwn) rt.end(flatOwn); rt.end(own); flat.remove(); feed.remove(); rt.settled(); } };
+}
+
+test('a nested end reveal mounts its outer row before the first geometry report', async () => {
+  const result = await evaluate(`(async () => {
+    const { c, mounts, remove } = await (${cardFeed})({ cold: true });
+    const cold = !c.geometry;
+    rt.Hosts.scrollIntoView('strip', 150, 'end', 'center', 'instant', 500, null);
+    const mounted = mounts() > 0;
+    await exact.lists.pending(); await exact.lists.settle();
+    const requests = exact.lists.intoView().map(s => s.status);
+    remove();
+    return { cold, mounted, requests };
+  })()`);
+  expect(result).toEqual({ cold: true, mounted: true, requests: ['done', 'done'] });
+}, 60_000);
+
+test('a refused nested reveal leaves every scroller where it was', async () => {
+  const result = await evaluate(`(async () => {
+    const { c, mounts, remove } = await (${cardFeed})({ flatFirst: true });
+    const ordinary = document.createElement('div');
+    ordinary.style.cssText = 'height:40px;overflow:auto';
+    ordinary.innerHTML = '<div style="height:400px"></div><div id="missing-strip">Element</div>';
+    document.getElementById('exact-root').append(ordinary);
+    const out = [];
+    const offsets = () => [document.scrollingElement, ...[...document.querySelectorAll('#exact-root *')]
+      .filter(e => e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth)]
+      .map(e => [e.id, e.scrollTop, e.scrollLeft]);
+    for (const [id, post, card, reason] of [
+      ['', null, 500, 'no virtualized list has id '],
+      ['missing-strip', null, 150, 'no virtualized list has id missing-strip'],
+      ['missing-strip', 500, 150, 'the row holds no list with id missing-strip'],
+      ['strip', 500, 500, 'no row keyed n:500 in the list'],
+    ]) {
+      const before = offsets(), start = rt.journal.length;
+      rt.Hosts.scrollIntoView(id, card, 'start', 'center', 'auto', post, null);
+      rt.settled(); await exact.lists.settle();
+      out.push({ before, after: offsets(), mounted: c.mounted.some(m => m.position === post),
+        refused: exact.lists.intoView().some(s => s.list === id && s.status === 'refused: ' + reason),
+        logged: rt.journal.slice(start).includes('scrollIntoView ' + id + ' refused: ' + reason) });
+    }
+    const children = c.own.kids.length;
+    for (let i = 0; i < 10; i++) rt.Hosts.scrollIntoView('strip', 500, 'start', 'center', 'instant', 500, null);
+    const inspection = { mounts: mounts(), children: c.own.kids.length - children };
+    rt.Hosts.scrollIntoView('strip', 150, 'start', 'center', 'instant', 500, null);
+    await exact.lists.settle();
+    const strip = c.mounted.find(m => m.position === 500)?.inner[0];
+    const revealed = c.el.scrollTop > 0 && strip?.el.scrollLeft > 0;
+    ordinary.remove();
+    remove();
+    return { out, inspection, revealed };
+  })()`);
+  for (const outcome of result.out) {
+    expect(outcome.after).toEqual(outcome.before);
+    expect(outcome).toMatchObject({ mounted: false, refused: true, logged: true });
+  }
+  expect(result.inspection).toEqual({ mounts: 0, children: 0 });
+  expect(result.revealed).toBe(true);
+}, 60_000);
+
+test('a card refused after its feed waited is kept with the command\'s refusals', async () => {
+  const result = await evaluate(`(async () => {
+    const { c, report, stripId, remove } = await (${cardFeed})({ atEnd: true });
+    const refused = () => exact.lists.intoView().some(s => s.list === 'strip' && s.status === 'refused: the row holds no list with id strip');
+    // The target exists when the request starts and goes while the feed waits for the reader's scroll.
+    const end = c.index.maxOffset(c.geometry.port_main);
+    report(end, { scrolling: true });
+    rt.Hosts.scrollIntoView('strip', 150, 'start', 'center', 'auto', 500, null);
+    const waited = c.requestWaits();
+    rt.commit(() => rt.W(stripId, 'renamed'));
+    report(end, { grow: 60 });
+    const out = { waited, refused: refused(), offset: c.geometry.offset - end };
+    c.intoView(c.resolve(3)[0], 'start');
+    out.kept = refused();
+    remove();
+    return out;
+  })()`);
+  expect(result).toEqual({ waited: true, refused: true, offset: 60, kept: true });
+}, 60_000);
+
+test('a duplicate outer key appearing during a wait refuses both scrolls', async () => {
+  const result = await evaluate(`(async () => {
+    const { c, posts, report, remove } = await (${cardFeed})();
+    const offsets = () => [...exact.lists.internals.Lists.values()].map(({el}) => [el.scrollTop, el.scrollLeft]);
+    report(0, { scrolling: true });
+    rt.Hosts.scrollIntoView('strip', 150, 'start', 'center', 'auto', 500, null);
+    const waited = c.requestWaits();
+    rt.commit(() => rt.W(posts, [...posts(), 500]));
+    const before = offsets();
+    report(0);
+    rt.settled(); await exact.lists.settle();
+    const status = 'refused: the list holds n:500 more than once';
+    const out = { waited, before, after: offsets(),
+      refused: exact.lists.intoView().some(s => s.list === 'strip' && s.status === status),
+      logged: rt.journal.includes('scrollIntoView strip ' + status) };
+    remove();
+    return out;
+  })()`);
+  expect(result).toMatchObject({ waited: true, refused: true, logged: true });
+  expect(result.after).toEqual(result.before);
+}, 60_000);

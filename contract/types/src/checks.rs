@@ -624,8 +624,8 @@ fn share_files(value: &Expr, t: &Ty) -> Result<(), TypeError> {
     Ok(())
 }
 
-/// `scrollIntoView("list-id", key, block=, inline=, behavior=, row=)` (LLP
-/// 1070.000 §1): a virtualized list's `id` as a literal, a row key, and the
+/// `scrollIntoView(listId, key, block=, inline=, behavior=, row=)` (LLP
+/// 1070.000 §1): a virtualized list's `id` as a string, a row key, and the
 /// web's `ScrollIntoViewOptions` by name with literal values; `row=` names an
 /// inner list's outer row. Whether the list exists is the runner's to find.
 /// With one positional argument, `scrollIntoView("element-id", block=,
@@ -638,14 +638,10 @@ fn into_view_args(
     shapes: &Shapes,
     span: Span,
 ) -> Result<(), TypeError> {
-    const USAGE: &str = "`scrollIntoView(\"element-id\", block=\"start\", inline=\"nearest\", behavior=\"auto\")`, or a virtualized list's row by key: `scrollIntoView(\"list-id\", key, …, row=outerKey)`";
-    let positional: Vec<_> = args
-        .iter()
-        .filter(|a| !matches!(a, Expr::NamedArg(..)))
-        .collect();
-    let (list, key) = match positional.as_slice() {
-        [element] => (element, None),
-        [list, key] => (list, Some(key)),
+    const USAGE: &str = "`scrollIntoView(\"element-id\", block=\"start\", inline=\"nearest\", behavior=\"auto\")`, or a virtualized list's row by key: `scrollIntoView(listId, key, …, row=outerKey)`";
+    let mut positional = args.iter().filter(|a| !matches!(a, Expr::NamedArg(..)));
+    let (list, key) = match (positional.next(), positional.next(), positional.next()) {
+        (Some(id), key, None) => (id, key),
         _ => {
             return err(
                 "type-scroll-into-view",
@@ -654,35 +650,26 @@ fn into_view_args(
             )
         }
     };
-    let Some(key) = key else {
-        // Any string names the element, as `focus` takes one.
-        if !infer(list, scope, shapes)?.is_string() {
-            return err(
-                "type-scroll-into-view",
-                format!("the element is named by its `id`, a string: {USAGE}"),
-                list.span(),
-            );
-        }
-        if let Some(Expr::NamedArg(_, _, at)) = args
-            .iter()
-            .find(|a| matches!(a, Expr::NamedArg(name, ..) if name == "row" || name == "offset"))
-        {
-            return err(
-                "type-scroll-into-view",
-                "`row=` and `offset=` go with a list's `id` and a row's key",
-                *at,
-            );
-        }
-        return into_view_options(args, scope, shapes, USAGE);
-    };
-    if !matches!(list, Expr::Str(..)) {
+    if !infer(list, scope, shapes)?.is_string() {
+        let target = if key.is_some() { "list" } else { "element" };
         return err(
             "type-scroll-into-view",
-            format!("the list is named by its literal `id`: {USAGE}"),
+            format!("the {target} is named by its `id`, a string: {USAGE}"),
             list.span(),
         );
     }
-    infer(key, scope, shapes)?;
+    if let Some(key) = key {
+        infer(key, scope, shapes)?;
+    } else if let Some(Expr::NamedArg(_, _, at)) = args
+        .iter()
+        .find(|a| matches!(a, Expr::NamedArg(name, ..) if name == "row" || name == "offset"))
+    {
+        return err(
+            "type-scroll-into-view",
+            "`row=` and `offset=` go with a list's `id` and a row's key",
+            *at,
+        );
+    }
     into_view_options(args, scope, shapes, USAGE)
 }
 

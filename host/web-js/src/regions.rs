@@ -104,7 +104,7 @@ impl Em<'_> {
         let row = &plan.regions[r as usize];
         match row.kind {
             RegionKind::When | RegionKind::Match => {
-                let subject = self.region_subject(r, parent, scope)?;
+                let subject = self.subject(r, scope, Some(parent))?;
                 let arm_scope_depth = self.mount_templates.scope_depth + 1;
                 let bound = (row.kind == RegionKind::Match).then(|| "b".to_string());
                 let bound_param = (row.kind == RegionKind::Match)
@@ -187,7 +187,7 @@ impl Em<'_> {
         Ok(())
     }
 
-    fn region_subject(&mut self, r: u32, parent: &str, scope: &Scope) -> Result<String, String> {
+    pub fn subject(&mut self, r: u32, outer: &Scope, el: Option<&str>) -> Result<String, String> {
         let row = &self.plan.regions[r as usize];
         let kind = match row.kind {
             RegionKind::Each => "each",
@@ -195,15 +195,18 @@ impl Em<'_> {
             RegionKind::Match => "match",
         };
         let scope = self.site_evaluation(
-            scope,
+            outer,
             region_site(self.plan, r),
             format!("{kind} subject"),
             true,
         );
-        let subject = self
-            .mount_function(row.subject, &scope)
-            .map_err(|x| format!("region {r}: {x}"))?;
-        let Some(owners) = self.answers.status_region(r) else {
+        let subject = if el.is_some() {
+            self.mount_function(row.subject, &scope)
+        } else {
+            self.f(row.subject, &scope)
+        }
+        .map_err(|x| format!("region {r}: {x}"))?;
+        let (Some(parent), Some(owners)) = (el, self.answers.status_region(r)) else {
             return Ok(subject);
         };
         let owners = super::answers::status_owners(owners, &scope);
@@ -350,6 +353,39 @@ impl Em<'_> {
         format!("const {name}={outer}+{segment};")
     }
 
+    pub(super) fn each_key(&mut self, r: u32, inner: &Scope) -> Result<(String, bool), String> {
+        let plan = self.plan;
+        let row_depth = self.mount_templates.scope_depth + 1;
+        debug_assert!(inner.capture);
+        let before = self.uses.metered;
+        let mut scope = inner.clone();
+        scope.evaluation = None;
+        let key = self
+            .f(plan.regions[r as usize].key, &scope)
+            .map_err(|x| format!("region {r} key: {x}"))?;
+        let expanded = self.mount_templates.expand_inline(&key);
+        let idx = row_depth - self.mount_templates.declaration_depth() - 1;
+        let pure = crate::reads::pure_key(&expanded, &format!("i{idx}"), &format!("x{idx}"));
+        let key = code::called_expression(code::evaluated(
+            key,
+            &self.site_evaluation(inner, region_site(plan, r), "each key".into(), true),
+            before,
+            &mut self.uses,
+        ));
+        let item = code::binder_decl(row_depth, "i", "");
+        let index = code::binder_decl(row_depth, "x", "");
+        Ok((format!("({item},{index})=>{key}"), pure))
+    }
+
+    pub(super) fn each_frame(&self) -> Frame {
+        Frame {
+            item: Some("i".into()),
+            index: Some("x".into()),
+            bound: None,
+            depth: self.mount_templates.scope_depth + 1,
+        }
+    }
+
     /// A `for`, or a virtualized list's rows when `list` carries the
     /// list's options (list.js `vl`).
     pub(super) fn each(
@@ -360,55 +396,27 @@ impl Em<'_> {
         list: Option<String>,
     ) -> Result<(), String> {
         let plan = self.plan;
-        let row = &plan.regions[r as usize];
-        let subject = self.region_subject(r, parent, scope)?;
-        let arms: Vec<u32> = row.arms.iter().map(|a| a.0).collect();
-        let row_depth = self.mount_templates.scope_depth + 1;
-        let (item, index) = (
-            code::binder_decl(row_depth, "i", ""),
-            code::binder_decl(row_depth, "x", ""),
-        );
+        let subject = self.subject(r, scope, Some(parent))?;
+        let arm = plan.regions[r as usize].arms.start;
         let mut inner = scope.clone();
         inner.capture = true;
-        inner.frames.push(Frame {
-            item: Some("i".into()),
-            index: Some("x".into()),
-            bound: None,
-            depth: row_depth,
-        });
-        let before = self.uses.metered;
-        let key = code::function(
-            plan,
-            plan.code(row.key),
-            &Scope {
-                evaluation: None,
-                ..inner.clone()
-            },
-            0,
-            &mut self.uses,
-        )
-        .map_err(|x| format!("region {r} key: {x}"))?;
-        let expanded = self.mount_templates.expand_inline(&key);
-        let idx = row_depth - self.mount_templates.declaration_depth() - 1;
-        let pure = crate::reads::pure_key(&expanded, &format!("i{idx}"), &format!("x{idx}"));
-        let key = code::called_expression(code::evaluated(
-            key,
-            &self.site_evaluation(&inner, region_site(plan, r), "each key".into(), true),
-            before,
-            &mut self.uses,
-        ));
+        inner.frames.push(self.each_frame());
+        let (key, pure) = self.each_key(r, &inner)?;
+        let row_depth = self.mount_templates.scope_depth + 1;
+        let item = code::binder_decl(row_depth, "i", "");
+        let index = code::binder_decl(row_depth, "x", "");
         // The row's own slots, started from their initializers when
         // the row is created and kept with its key (LLP 1017 P4c).
         // The row's identity (`$k`, rows.js `rowKey`) names its instances.
-        let path = if self.path_arms[arms[0] as usize] && list.is_none() {
+        let path = if self.path_arms[arm as usize] && list.is_none() {
             let row_path = self.uses.rt("rowPath");
             let seg = inner.operand(format!("\"/{r}=\""));
-            self.instance_path(&mut inner, format!("{seg}+{row_path}($k)"), arms[0])
+            self.instance_path(&mut inner, format!("{seg}+{row_path}($k)"), arm)
         } else {
             String::new()
         };
         let row_key = if path.is_empty() { "" } else { ",$k" };
-        let rows_decl = self.owned(arms[0], &format!("$r{r}"), &mut inner, None)?;
+        let rows_decl = self.owned(arm, &format!("$r{r}"), &mut inner, None)?;
         let saved = std::mem::take(&mut self.out);
         let outer_names = self.next_local_element;
         if list.is_none() {
@@ -417,7 +425,7 @@ impl Em<'_> {
         self.out.push_str(&path);
         self.out.push_str(&rows_decl);
         self.mount_templates.scope_depth += 1;
-        let children = self.children(self.sites.of_arm(arms[0]), "p", &inner);
+        let children = self.children(self.sites.of_arm(arm), "p", &inner);
         self.mount_templates.scope_depth -= 1;
         children?;
         self.next_local_element = outer_names;
@@ -426,23 +434,33 @@ impl Em<'_> {
             Some(opts) => {
                 let inputs = self.row_inputs(r, scope)?;
                 self.mount_templates.scope_depth += 1;
-                let text = self.logical_children(self.sites.of_arm(arms[0]), &inner);
+                let text = self.logical_children(self.sites.of_arm(arm), &inner, false);
+                let reveal = self.logical_children(self.sites.of_arm(arm), &inner, true);
                 self.mount_templates.scope_depth -= 1;
                 let text = text?;
+                let reveal = reveal?;
+                let probe = if reveal == "[]" {
+                    String::new()
+                } else {
+                    let body = crate::hoist::mark(&format!(
+                        "{rows_decl}for(const find of {reveal}){{const hit=find?.($id,$inspect);if(hit)return hit;}}"
+                    ));
+                    format!(",reveal:({item},{index},$id,$inspect)=>{{{body}}}")
+                };
                 let sh = self
-                    .shared_arm_js(arms[0], scope)
+                    .shared_arm_js(arm, scope)
                     .map(|sh| format!(",sh:{sh}"))
                     .unwrap_or_default();
                 let _ = write!(
                     self.out,
-                    "$vl({parent},{subject},({item},{index})=>{key},(p,{item},{index})=>{{{}}},{{...{opts},{inputs}{sh},text:({item},{index})=>{{{}}}}});",
+                    "$vl({parent},{subject},{key},(p,{item},{index})=>{{{}}},{{...{opts},{inputs}{sh}{probe},text:({item},{index})=>{{{}}}}});",
                     crate::hoist::mark(&built),
                     crate::hoist::mark(&format!("{rows_decl}return {text};"))
                 );
             }
             None => {
                 let each = self.uses.rt("each");
-                let sh = self.shared_arm_js(arms[0], scope);
+                let sh = self.shared_arm_js(arm, scope);
                 let pure_bit = if pure { 1 } else { 0 };
                 // A development build names the region, for inspect mode's
                 // instance paths (rt.js `Eaches`, LLP 1122 T2b).
@@ -459,10 +477,7 @@ impl Em<'_> {
                 let row =
                     self.mount_templates
                         .mount(&params, built, None, Some(region_site(plan, r)));
-                let _ = write!(
-                    self.out,
-                    "{each}({parent},{subject},({item},{index})=>{key},{row}{extra});"
-                );
+                let _ = write!(self.out, "{each}({parent},{subject},{key},{row}{extra});");
             }
         }
         Ok(())

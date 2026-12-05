@@ -11,6 +11,7 @@ import { resourceInspection, retainedAnswer } from './resource-inspection.js';
 export { canvasColor } from './said.js';
 export { syncThemeColor } from './theme-color.js';
 import { rt as Link } from './rt-link.js';
+import { revealRow } from './served-keys.js';
 export { resolveShortcuts, formatShortcut as x_formatShortcut } from "./navigation.js";
 export { liveTime } from './live-time.js';
 import { liveById, installFits, installSymbolEffects } from './navigation.js';
@@ -28,7 +29,7 @@ export { fontFamily } from './font-family.js';
 export { cssNames, hasCssFunction } from './regions.js';
 import { Head, Tabs, unopened, tp, rc } from './document.js';
 export { Head, unopened, tp, rc };
-export { canSetStatus, statusSubject, fitViewport } from './document.js';
+export { canSetStatus, statusSubject, fitViewport, panelBuildsNow } from './document.js';
 export { navigationRoots, pageHistory, navigateTo, navigateRoot } from './document.js';
 export { locationOf, segmentOf } from './route-pattern.js';
 import { conforms, eq, equal, Refusal, Failed } from './shape.js';
@@ -663,7 +664,7 @@ function refuseTrap(what, actions, e, quiet) {
   }
   return false;
 }
-function poison(e) {
+export function poison(e) {
   if (Poisoned) return;
   Poisoned = true;
   Why = why('updating the tree', String(e));
@@ -675,6 +676,7 @@ function poison(e) {
     say(`poisoned${names}: ${e.pc != null ? `Instance(${e.message})` : e.message}`);
     if (!(e instanceof Refusal)) console.error(e);
   }
+  Sched?.forget();
 }
 /** A write inside an action: collected, applied at commit. */
 export function W(s, v) {
@@ -1076,7 +1078,6 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
       if (!Poisoned) Sched?.made();
     } catch (e) {
       poison(e);
-      Sched?.forget();
       finish(false);
       return false;
     } finally {
@@ -1086,21 +1087,16 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
     // A nested commit inside a mount hook or tab open may have poisoned the runner
     // and caught its own error; abort before finishing or running outer commands.
     if (Poisoned) {
-      Sched?.forget();
       finish(false);
       return false;
     }
     finish(ok);
     if (Poisoned) {
-      Sched?.forget();
       settled(false);
       return false;
     }
     settled(true);
-    if (Poisoned) {
-      Sched?.forget();
-      return false;
-    }
+    if (Poisoned) return false;
     if (!ok) {
       for (const f of LetGo) f();
       return (Sched?.scan(false), false);
@@ -1111,7 +1107,13 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
     while (sent < out.length) out[sent++]();
     if (Open.size) closeLetGo(inflight, say);
     for (const f of LetGo) f();
-    for (const c of cmds) command(...c);
+    UpdateActions = attempt.actions ?? null;
+    try {
+      for (const c of cmds) {
+        command(...c);
+        if (Poisoned) return false;
+      }
+    } finally { UpdateActions = prevActions; }
     if (!Output?.settled(cmds)) {
       Sounds.apply?.(cmds);
       Sounds.midiApply?.(cmds);
@@ -1308,8 +1310,8 @@ export const Hosts = {
   requestFullscreen: id =>
     id === undefined ? say('requestFullscreen refused: not built on this host yet')
     : Media ? Media.requestFullscreen(id) : say(`requestFullscreen: refused: no video with id "${id}"`),
-  // an element's, by id (minesweeper F3); list.js takes a row's
-  scrollIntoView: (id, block, inline, behavior) => {
+  scrollIntoView: (id, block, inline, behavior, ...row) => {
+    if (row.length === 3) return revealRow(Link.revealRows, poison, id, block, inline, behavior, ...row);
     const e = liveById(id);
     if (e) e.scrollIntoView({ block: block ?? 'start', inline: inline ?? 'nearest', behavior: behavior ?? 'auto' });
     else say(`scrollIntoView "${id}" refused: no live node with that id`);

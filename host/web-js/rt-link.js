@@ -5,6 +5,14 @@
 // name where it uses it, not as it loads: a bundler may give it a chunk that runs before the one that fills the link
 // (rt-link.test.js, which says why symbols.js may).
 export const rt = {};
+export const revealRefusals = [];
+export function refuseReveal(list, why) {
+  rt.journal.push(`scrollIntoView ${list} refused: ${why}`);
+  const status = `refused: ${why}`;
+  revealRefusals.push({ list, status });
+  if (revealRefusals.length > 8) revealRefusals.shift();
+  return status;
+}
 export let Probing = 0;
 export function probe(f) {
   if (globalThis.__exactProduction) return f();
