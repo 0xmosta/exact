@@ -26,11 +26,13 @@ let memory = false, written = [], gone = new Set(), cursor = 0, first = null, or
 const queue = [], waiters = new Set();
 let root, navigate, log, hostBack, hostGo, routeMatches = () => false, canonicalOf = (location) => location;
 let pressedLink = null, heldLink = null, reportedLinkPop = false, duplicateIds = new WeakMap();
-// Bound inspection by projections, including when an agent holds time still.
+// A drive names test ids, so only a build that admits the agent reports a repeated one (LLP 1069.007 D2).
+// Bound inspection by projections, including when an agent holds time still. Each walks every test id on the page, so
+// a root spends none while fewer than two routes under it could repeat one.
 function inspectTestIds(root, log) {
   let inspection = duplicateIds.get(root);
   if (!inspection) duplicateIds.set(root, inspection = { left: 32, reported: new Set() });
-  if (inspection.left === 0) return;
+  if (inspection.left === 0 || root.querySelectorAll('[navigationKey]:not([navigationBack])').length < 2) return;
   inspection.left--;
   const seen = new Map();
   for (const el of root.querySelectorAll('[data-testid]')) {
@@ -1391,7 +1393,7 @@ export const navigation = {
       }
     }
     pendingRow = null;
-    inspectTestIds(root, log);
+    if (AGENT_ADMITTED) inspectTestIds(root, log);
     // The page module's container hatches, when it has them (LLP 1075.003.000 §3.7); the wake lock, which follows what shows (LLP 1125 D11).
     globalThis.exact?.onProject?.(root);
     globalThis.exact?.wakeLockGlue?.projected(root);
