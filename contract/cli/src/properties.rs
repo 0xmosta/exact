@@ -249,8 +249,8 @@ fn check_test_source_faults(
     }
 }
 
-/// Refuse `expect sent` targeting an unknown source, hinting when the test named a
-/// mutation or forgot the `.0` argument index.
+/// Refuse `expect sent` targeting an answerless module send or an unknown source,
+/// hinting when the test named a mutation or forgot the `.0` argument index.
 fn check_test_sent(
     plan: &exact_plan::Plan,
     steps: &[(&str, contract_syntax::Span)],
@@ -276,6 +276,21 @@ fn check_test_sent(
         )
     };
     for &(source, span) in steps {
+        if plan.module_named(source).is_some_and(|row| {
+            row.send
+                && serde_json::from_str::<serde_json::Value>(plan.str(row.substitute))
+                    .is_ok_and(|sub| sub["effect"] == true)
+        }) {
+            debug_assert!(known.contains(source));
+            errors.push(crate::modules::error(
+                "test-sent-source",
+                format!(
+                    "`expect sent {source}`: `{source}` answers nothing: action-statement and data-code calls leave no `state.sent` entry, and `expect sent` reads only what `send m = <source>(…)` sends; check the app's state with `expect state`"
+                ),
+                span,
+            ));
+            continue;
+        }
         if known.contains(source) {
             continue;
         }

@@ -3,7 +3,7 @@
 // `fail source` retries, `prefer platform`, and `reload`.
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runTests, sentExpectation } from './agent-test.mjs';
@@ -123,6 +123,38 @@ test "macos filename differs under prefer platform"
     const result = await runTests({ host: 'web', file, app: dir });
     expect(result.passed, result.results.flatMap(r => r.failures).join('\n')).toBe(2);
     expect(result.failed).toBe(0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 90_000);
+
+// A module send that answers nothing (LLP 1133.004 D5): the test compiler
+// refuses it as an `expect sent` source before any host starts (#3527).
+test('expect sent refuses an answerless module send before driving the app', async () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  mkdirSync(join(root, 'target'), { recursive: true });
+  const dir = mkdtempSync(join(root, 'target/expect-sent-command-')), file = join(dir, 'app.test.contract');
+  try {
+    mkdirSync(join(dir, 'node_modules/@exact'), { recursive: true });
+    symlinkSync(join(root, 'packages/notifications'), join(dir, 'node_modules/@exact/notifications'), process.platform === 'win32' ? 'junction' : 'dir');
+    writeFileSync(join(dir, 'app.contract'), `use setAppBadge, clearAppBadge from "@exact/notifications"
+component App
+  action count
+    setAppBadge(contents=3)
+    clearAppBadge()
+  view
+    button "Count" testId="count" press=count
+`);
+    writeFileSync(join(dir, 'app.json'), JSON.stringify({ name: 'SentCommand', app: { name: 'SentCommand', id: 'dev.exact.sentcommand' } }));
+    writeFileSync(file, `test "badge commands"
+  tap "count"
+  expect sent setAppBadge.0.contents == 3
+  expect sent clearAppBadge times >= 1
+`);
+    const refused = await runTests({ host: 'web', file, app: dir }).then(() => '', e => e.message);
+    const tail = "answers nothing: action-statement and data-code calls leave no `state.sent` entry, and `expect sent` reads only what `send m = <source>(…)` sends; check the app's state with `expect state`";
+    expect(refused).toContain(`\`expect sent setAppBadge\`: \`setAppBadge\` ${tail}`);
+    expect(refused).toContain(`\`expect sent clearAppBadge\`: \`clearAppBadge\` ${tail}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

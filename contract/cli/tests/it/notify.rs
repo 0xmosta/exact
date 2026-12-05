@@ -18,13 +18,14 @@ impl App {
             std::env::temp_dir().join(format!("exact-notify-{name}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(path.join("node_modules/@exact")).unwrap();
-        let package =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packages/notifications");
-        std::os::unix::fs::symlink(
-            package.canonicalize().unwrap(),
-            path.join("node_modules/@exact/notifications"),
-        )
-        .unwrap();
+        let packages = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packages");
+        for pkg in ["notifications", "serial"] {
+            std::os::unix::fs::symlink(
+                packages.join(pkg).canonicalize().unwrap(),
+                path.join("node_modules/@exact").join(pkg),
+            )
+            .unwrap();
+        }
         Self(path.canonicalize().unwrap())
     }
     fn compile(&self, body: &str) -> Result<exact_plan::Plan, Vec<contract::CompileError>> {
@@ -663,4 +664,112 @@ fn a_reminder_cannot_be_tapped_at_a_request_boundary_before_its_show() {
     r.advance(5000.0).unwrap();
     assert_eq!(state(&r)["slots"]["arrived"], "stretch Stretch");
     assert_eq!(state(&r)["notifications"][0]["delivered"], true);
+}
+
+const SHADOWED: &[(&str, &str)] = &[
+    ("child.contract", "use clearAppBadge from \"@exact/notifications\"\ncomponent Child\n  action clear\n    clearAppBadge()\n  view\n    text \"c\"\n"),
+    ("app.contract", "use Child from \"./child.contract\"\nshape Ok\n  ok: bool\ncomponent App\n  mutation done as shape Ok\n  action go\n    send done = clearAppBadge()\n  view\n    column\n      button \"go\" press=go\n      Child()\n"),
+];
+const NONE: [&str; 0] = [];
+
+fn check_sent(path: &std::path::Path, plan: &exact_plan::Plan, steps: &[&str]) -> Vec<String> {
+    assert!(!steps.is_empty());
+    let body = steps.join("\n  expect sent ");
+    let file = contract_syntax::parse(&format!("test \"sent\"\n  expect sent {body}\n")).unwrap();
+    match contract::check_test_substitutes(path, &file, Some(plan)) {
+        Ok(()) => Vec::new(),
+        Err(refused) => refused.into_iter().map(|e| e.message).collect(),
+    }
+}
+
+fn sent_refusals(files: &[(&str, &str)], steps: &[&str]) -> Vec<String> {
+    let app = App::new("sent");
+    for (rel, body) in files {
+        std::fs::write(app.0.join(rel), body).unwrap();
+    }
+    let path = app.0.join("app.contract");
+    let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
+    check_sent(&path, &plan, steps)
+}
+
+#[test]
+fn expect_sent_refuses_module_sends_that_answer_nothing() {
+    let badge = "use setAppBadge, clearAppBadge from \"@exact/notifications\"\nuse serialStatus, SerialStatus from \"@exact/serial\"\ncomponent App\n  resource serial = serialStatus() as shape SerialStatus\n  action badge\n    setAppBadge(contents=3)\n    clearAppBadge()\n  view\n    text serial.state\n";
+    let steps = [
+        "setAppBadge.0.contents == 3",
+        "clearAppBadge times >= 1",
+        "\"setAppBadge\" times == 0",
+        "write times == 0",
+    ];
+    let mut refused = sent_refusals(&[("app.contract", badge)], &steps);
+    let renamed = sent_refusals(SHADOWED, &["clearAppBadge__exact times == 0"]);
+    refused.extend(renamed);
+    let names = "setAppBadge clearAppBadge setAppBadge write clearAppBadge__exact";
+    let why = "action-statement and data-code calls leave no `state.sent` entry";
+    assert_eq!(refused.len(), 5, "{refused:#?}");
+    for (msg, name) in refused.iter().zip(names.split(' ')) {
+        let head = format!("`expect sent {name}`: `{name}` answers nothing: {why}");
+        assert!(msg.contains(&head), "{msg}");
+        assert!(msg.contains("`expect state`"), "{msg}");
+    }
+}
+
+#[test]
+fn an_app_source_spelled_like_another_files_command() {
+    assert_eq!(sent_refusals(SHADOWED, &["clearAppBadge times == 1"]), NONE);
+}
+
+#[test]
+fn sibling_use_order() {
+    let a = "use requestNotificationPermission, NotificationStatus from \"@exact/notifications\"\ncomponent A\n  mutation asked as shape NotificationStatus\n  action ask\n    send asked = requestNotificationPermission()\n  view\n    button \"a\" press=ask\n";
+    let b = "use setAppBadge as requestNotificationPermission from \"@exact/notifications\"\ncomponent B\n  action badge\n    requestNotificationPermission(contents=3)\n  view\n    button \"b\" press=badge\n";
+    let step = "requestNotificationPermission times == 1";
+    for uses in [
+        "use A from \"./a.contract\"\nuse B from \"./b.contract\"\n",
+        "use B from \"./b.contract\"\nuse A from \"./a.contract\"\n",
+    ] {
+        let root = format!("{uses}component App\n  view\n    column\n      A()\n      B()\n");
+        let files = [
+            ("a.contract", a),
+            ("b.contract", b),
+            ("app.contract", &root),
+        ];
+        assert_eq!(sent_refusals(&files, &[step]), NONE);
+    }
+}
+
+#[test]
+fn an_alias_spelled_like_a_linked_send() {
+    for action in ["", "  action badge\n    requestPort(contents=3)\n"] {
+        let src = format!("use setAppBadge as requestPort from \"@exact/notifications\"\nuse serialStatus, SerialStatus from \"@exact/serial\"\ncomponent App\n  resource serial = serialStatus() as shape SerialStatus\n{action}  view\n    text serial.state\n");
+        let app = [("app.contract", src.as_str())];
+        assert_eq!(sent_refusals(&app, &["requestPort times == 0"]), NONE);
+    }
+}
+
+#[test]
+fn a_childs_alias_of_the_roots_source() {
+    let child = "use setAppBadge as loadItems from \"@exact/notifications\"\ncomponent Child\n  action badge\n    loadItems(contents=3)\n  view\n    button \"b\" press=badge\n";
+    let root = "use Child from \"./child.contract\"\nshape Ok\n  ok: bool\ncomponent App\n  mutation result as shape Ok\n  action go\n    send result = loadItems()\n  view\n    column\n      button \"go\" press=go\n      Child()\n";
+    let files = [("child.contract", child), ("app.contract", root)];
+    assert_eq!(sent_refusals(&files, &["loadItems times == 0"]), NONE);
+}
+
+#[test]
+fn a_plan_with_no_entry_on_disk() {
+    const SRC: &str = "use setAppBadge from \"@exact/notifications\"\nshape Item\n  id: string\ncomponent App\n  resource items = loadItems() as shape Item[]\n  action badge\n    setAppBadge(contents=3)\n  view\n    text \"ok\"\n";
+    let app = App::new("no-disk");
+    let path = app.0.join("app.contract");
+    let plan = contract::compile_path_source(&path, SRC).unwrap();
+    assert!(!path.exists());
+    assert_eq!(check_sent(&path, &plan, &["loadItems times == 0"]), NONE);
+}
+
+#[test]
+fn a_quoted_dotted_name() {
+    let src = "use close as closePort, serialStatus, SerialStatus from \"@exact/serial\"\ncomponent App\n  resource serial = serialStatus() as shape SerialStatus\n  view\n    text serial.state\n";
+    let refused = sent_refusals(&[("app.contract", src)], &["\"closePort.0\" times == 0"]);
+    let prefix = "`expect sent closePort.0`: unknown source `closePort.0`; declared sources: ";
+    assert_eq!(refused.len(), 1, "{refused:#?}");
+    assert!(refused[0].starts_with(prefix), "{}", refused[0]);
 }

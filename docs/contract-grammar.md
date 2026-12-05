@@ -1733,7 +1733,10 @@ record arguments keyed by field name), and `expect sent <source> times <op>
 <operand>` reads how many times it was sent in the current session (`0` before
 any send, incremented even when `fail source` fails the call, reset on `reload`).
 It takes the same comparisons (`==`, `!=`, `>=`, `<=`, `in`) and literal or
-`state <path>` operands as `expect state`.
+`state <path>` operands as `expect state`. A module send that answers nothing
+is called as an action statement (such as `setAppBadge(contents=3)`) or from
+data code (such as `@exact/serial`'s `write`) and leaves no `state.sent` entry,
+so naming its plan source in `expect sent` fails compilation.
 `expect wakelock held` and `expect wakelock released` compare `state.wakelock.held`.
 This is the runner's holder record: displayed elements requesting the lock, not
 whether the OS or browser granted it. A failure names the holding view ids and
