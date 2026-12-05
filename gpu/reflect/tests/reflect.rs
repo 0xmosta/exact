@@ -394,3 +394,316 @@ fn the_interface_digest_ignores_the_text_and_follows_the_interface() {
         .unwrap_err();
     assert!(e.contains(":2:"), "{e}");
 }
+
+#[test]
+fn optional_f16_arithmetic_and_early_depth_preserve_layout_and_digest() {
+    use exact_gpu_reflect::{interface_digest, reflect_with_digest};
+
+    let base = r#"
+alias shading = f32;
+struct Params { view_proj: mat4x4<f32>, tint: vec3<f32>, exposure: f32 }
+@group(0) @binding(0) var<uniform> params: Params;
+struct LocalShade { color: vec3<shading>, weight: shading }
+var<private> scratch: vec3<shading>;
+fn eval(c: vec3<f32>) -> LocalShade {
+    scratch = vec3<shading>(c) * shading(params.exposure);
+    return LocalShade(scratch, shading(1.0));
+}
+@vertex fn vs(@location(0) pos: vec3<f32>) -> @builtin(position) vec4<f32> {
+    return params.view_proj * vec4<f32>(pos, 1.0);
+}
+@fragment fn fs() -> @location(0) vec4<f32> {
+    let s = eval(params.tint);
+    return vec4<f32>(vec3<f32>(s.color * s.weight), 1.0);
+}
+"#;
+    let f16 = format!(
+        "enable f16;\n{}",
+        base.replace("alias shading = f32;", "alias shading = f16;")
+    );
+    let early = base.replace(
+        "@fragment fn fs",
+        "@fragment @early_depth_test(force) fn fs",
+    );
+    let both = f16.replace(
+        "@fragment fn fs",
+        "@fragment @early_depth_test(force) fn fs",
+    );
+
+    let (base_rust, base_digest) = reflect_with_digest("opt", base).unwrap();
+    assert!(
+        base_rust.contains("pub const SIZE: usize = 80;"),
+        "{base_rust}"
+    );
+    assert!(base_rust.contains("pub tint: [f32; 3],"), "{base_rust}");
+    assert!(
+        base_rust.contains("pub fn module_for(features: wgpu::Features)"),
+        "{base_rust}"
+    );
+    assert!(
+        !base_rust.contains("pub struct LocalShade"),
+        "non-buffer f16 helper structs are not emitted: {base_rust}"
+    );
+
+    for (label, variant) in [("f16", f16), ("early", early), ("both", both)] {
+        let (rust, digest) = reflect_with_digest("opt", &variant).unwrap();
+        assert_eq!(digest, base_digest, "{label} kept identical digest");
+        assert_eq!(interface_digest(&variant).unwrap(), base_digest, "{label}");
+        assert_eq!(
+            rust, base_rust,
+            "{label} emitted identical bindings and structs"
+        );
+    }
+
+    // Bare f16 storage buffers use Naga's exact 16-bit element size (8 bytes for vec4<f16>).
+    let half_storage = "enable f16;\n@group(0) @binding(0) var<storage, read> data: array<vec4<f16>>;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(data[0]); }";
+    let g = reflect("hs", half_storage).unwrap();
+    assert!(
+        g.contains("min_binding_size: ::core::num::NonZeroU64::new(8)"),
+        "{g}"
+    );
+
+    // Storage struct with f16 is refused cleanly because stable Rust has no f16 field type.
+    let half_storage_struct = "enable f16;\nstruct Bad { v: vec4<f16> }\n@group(0) @binding(0) var<storage, read> data: Bad;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(data.v); }";
+    let e = reflect("hss", half_storage_struct).unwrap_err();
+    assert!(e.contains("`Bad`") && e.contains("`f16`"), "{e}");
+
+    // `module_for` is reserved against collisions.
+    let collide = "struct module_for { a: f32 }\n@group(0) @binding(0) var<uniform> m: module_for;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(m.a); }";
+    let e = reflect("cm", collide).unwrap_err();
+    assert!(e.contains("`module_for`") && e.contains("collides"), "{e}");
+}
+
+#[test]
+fn f16_in_uniform_buffers_is_refused_for_adreno_portability() {
+    use exact_gpu_reflect::interface_digest;
+
+    let cases = [
+        (
+            "bare vector",
+            "enable f16;\n@group(0) @binding(0) var<uniform> u: vec4<f16>;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(u); }",
+        ),
+        (
+            "array",
+            "enable f16;\n@group(0) @binding(0) var<uniform> u: array<mat4x4<f16>, 2>;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(u[0][0]); }",
+        ),
+        (
+            "struct",
+            "enable f16;\nstruct U { c: vec4<f16> }\n@group(0) @binding(0) var<uniform> u: U;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(u.c); }",
+        ),
+        (
+            "nested struct",
+            "enable f16;\nstruct Inner { v: vec4<f16>, pad: vec4<f16> }\nstruct Outer { inner: array<Inner, 2> }\n@group(0) @binding(0) var<uniform> u: Outer;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(u.inner[0].v); }",
+        ),
+        (
+            "unused uniform global",
+            "enable f16;\n@group(0) @binding(0) var<uniform> u: vec4<f16>;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }",
+        ),
+    ];
+    for (label, source) in cases {
+        let e1 = reflect("u16", source).unwrap_err();
+        let e2 = interface_digest(source).unwrap_err();
+        assert!(
+            e1.contains("`u`") && e1.contains("uniform") && e1.contains("f32"),
+            "{label}: {e1}"
+        );
+        assert_eq!(e1, e2, "{label}");
+    }
+}
+
+#[test]
+fn f16_specialized_variant_is_validated_and_interface_drift_is_refused() {
+    use exact_gpu_reflect::interface_digest;
+
+    let cases = [
+        (
+            "shading in uniform struct",
+            "alias shading = f32;\nstruct Params { tint: vec4<shading>, exposure: f32 }\n@group(0) @binding(0) var<uniform> params: Params;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(vec3<f32>(params.tint.rgb) * params.exposure, 1.0); }",
+            "uniform",
+        ),
+        (
+            "shading in storage struct",
+            "alias shading = f32;\nstruct Elem { color: vec4<shading> }\n@group(0) @binding(0) var<storage, read> elems: array<Elem>;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(elems[0].color); }",
+            "interface",
+        ),
+        (
+            "shading in bare storage array",
+            "alias shading = f32;\n@group(0) @binding(0) var<storage, read> data: array<vec4<shading>>;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(data[0]); }",
+            "interface",
+        ),
+        (
+            "shading in vertex input",
+            "alias shading = f32;\n@vertex fn vs(@location(0) c: vec4<shading>) -> @builtin(position) vec4<f32> { return vec4<f32>(c); }",
+            "interface",
+        ),
+        (
+            "shading in standalone fragment input",
+            "alias shading = f32;\n@fragment fn fs(@location(0) c: vec4<shading>) -> @location(0) vec4<f32> { return vec4<f32>(c); }",
+            "interface",
+        ),
+        (
+            "shading in fragment input struct",
+            "alias shading = f32;\nstruct In { @location(0) c: vec4<shading> }\n@fragment fn fs(v: In) -> @location(0) vec4<f32> { return vec4<f32>(v.c); }",
+            "interface",
+        ),
+        (
+            "shading in fragment output",
+            "alias shading = f32;\n@fragment fn fs() -> @location(0) vec4<shading> { return vec4<shading>(1.0); }",
+            "interface",
+        ),
+        (
+            "shading in override",
+            "alias shading = f32;\noverride GAIN: shading = 1.0;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(f32(GAIN)); }",
+            "interface",
+        ),
+        (
+            "f16 type error hidden in f32",
+            "alias shading = f32;\n@group(0) @binding(0) var<uniform> tint: vec4<f32>;\n@fragment fn fs() -> @location(0) vec4<f32> { let c: vec3<shading> = tint.rgb; return vec4<f32>(vec3<f32>(c), 1.0); }",
+            "SHADER_F16",
+        ),
+        (
+            "f16 helper call type mismatch",
+            "alias shading = f32;\n@group(0) @binding(0) var<uniform> tint: vec4<f32>;\nfn tone(x: shading) -> shading { return x * shading(0.5); }\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(f32(tone(tint.r))); }",
+            "SHADER_F16",
+        ),
+    ];
+    for (label, source, expected) in cases {
+        let e1 = reflect("bad_f16", source).unwrap_err();
+        let e2 = interface_digest(source).unwrap_err();
+        assert!(
+            e1.contains("SHADER_F16") && e1.contains(expected),
+            "{label}: {e1}"
+        );
+        assert_eq!(e1, e2, "{label}");
+    }
+}
+
+#[test]
+fn early_depth_test_invariants_and_strict_inspect_are_enforced() {
+    use exact_gpu_reflect::{inspect, interface_digest, reflect_with_digest};
+
+    // Conservative early depth with @builtin(frag_depth) is accepted (including with
+    // `discard` and `@builtin(sample_mask)`) and keeps the same digest.
+    for mode in ["greater_equal", "less_equal", "unchanged"] {
+        let plain = "struct Out { @location(0) c: vec4<f32>, @builtin(frag_depth) d: f32, @builtin(sample_mask) m: u32 }\n@fragment fn fs(@builtin(position) p: vec4<f32>) -> Out { if p.x < 0.0 { discard; } return Out(vec4<f32>(1.0), 0.5, 1u); }";
+        let with_mode = plain.replace(
+            "@fragment fn fs",
+            &format!("@fragment @early_depth_test({mode}) fn fs"),
+        );
+        let (_, d1) = reflect_with_digest("cd", plain).unwrap();
+        let (_, d2) = reflect_with_digest("cd", &with_mode).unwrap();
+        assert_eq!(d1, d2, "{mode}");
+    }
+
+    // Force allows reading a `read_write` storage buffer (written only by another entry point)
+    // and writing `var<private>` / local state.
+    let force_read_only = concat!(
+        "@group(0) @binding(0) var<storage, read_write> data: array<u32>;\n",
+        "@group(0) @binding(1) var<storage, read_write> counter: array<atomic<u32>>;\n",
+        "var<private> scratch: f32 = 0.0;\n",
+        "@compute @workgroup_size(1) fn cs() { data[0] = 1u; atomicAdd(&counter[0], 1u); }\n",
+        "@fragment @early_depth_test(force) fn fs() -> @location(0) vec4<f32> {\n",
+        "    scratch = f32(data[0] + atomicLoad(&counter[0]));\n",
+        "    return vec4<f32>(scratch);\n",
+        "}\n",
+    );
+    reflect_with_digest("force_ro", force_read_only).unwrap();
+
+    // Force + frag_depth, force + discard (direct, multi-hop helper, switch, loop/continuing),
+    // force + sample_mask, force + storage writes/atomics (direct, helper global, multi-hop
+    // helper, storage texture direct and via helper), and conservative without frag_depth are
+    // refused.
+    let bad_cases = [
+        (
+            "force + bare frag_depth",
+            "@fragment @early_depth_test(force) fn fs() -> @builtin(frag_depth) f32 { return 0.5; }",
+            "frag_depth",
+        ),
+        (
+            "force + struct frag_depth",
+            "struct Out { @location(0) c: vec4<f32>, @builtin(frag_depth) d: f32 }\n@fragment @early_depth_test(force) fn fs() -> Out { return Out(vec4<f32>(1.0), 0.5); }",
+            "frag_depth",
+        ),
+        (
+            "force + direct discard",
+            "@fragment @early_depth_test(force) fn fs() -> @location(0) vec4<f32> { discard; }",
+            "discard",
+        ),
+        (
+            "force + helper discard",
+            "fn maybe_drop(a: f32) { if a < 0.5 { discard; } }\n@fragment @early_depth_test(force) fn fs() -> @location(0) vec4<f32> { maybe_drop(0.2); return vec4<f32>(1.0); }",
+            "discard",
+        ),
+        (
+            "force + multi-hop helper discard",
+            "fn leaf() { discard; }\nfn mid() { leaf(); }\nfn top() { mid(); }\n@fragment @early_depth_test(force) fn fs() -> @location(0) vec4<f32> { top(); return vec4<f32>(1.0); }",
+            "discard",
+        ),
+        (
+            "force + switch discard",
+            "@fragment @early_depth_test(force) fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> { switch u32(p.x) { case 0u: { discard; } default: {} } return vec4<f32>(1.0); }",
+            "discard",
+        ),
+        (
+            "force + loop continuing discard",
+            "@fragment @early_depth_test(force) fn fs() -> @location(0) vec4<f32> { var i = 0u; loop { if i > 0u { break; } continuing { i += 1u; if i == 1u { discard; } } } return vec4<f32>(1.0); }",
+            "discard",
+        ),
+        (
+            "force + sample_mask",
+            "struct Out { @location(0) c: vec4<f32>, @builtin(sample_mask) mask: u32 }\n@fragment @early_depth_test(force) fn fs() -> Out { return Out(vec4<f32>(1.0), 1u); }",
+            "sample_mask",
+        ),
+        (
+            "force + direct storage write",
+            "@group(0) @binding(0) var<storage, read_write> out_buf: array<u32>;\n@fragment @early_depth_test(force) fn fs() -> @location(0) vec4<f32> { out_buf[0] = 1u; return vec4<f32>(1.0); }",
+            "storage",
+        ),
+        (
+            "force + direct storage atomic",
+            "@group(0) @binding(0) var<storage, read_write> counter: array<atomic<u32>>;\n@fragment @early_depth_test(force) fn fs() -> @location(0) vec4<f32> { atomicAdd(&counter[0], 1u); return vec4<f32>(1.0); }",
+            "storage",
+        ),
+        (
+            "force + helper storage write",
+            "@group(0) @binding(0) var<storage, read_write> counter: array<atomic<u32>>;\nfn bump() { atomicAdd(&counter[0], 1u); }\n@fragment @early_depth_test(force) fn fs() -> @location(0) vec4<f32> { bump(); return vec4<f32>(1.0); }",
+            "storage",
+        ),
+        (
+            "force + direct textureStore",
+            "@group(0) @binding(0) var img: texture_storage_2d<rgba8unorm, write>;\n@fragment @early_depth_test(force) fn fs() -> @location(0) vec4<f32> { textureStore(img, vec2<i32>(0, 0), vec4<f32>(1.0)); return vec4<f32>(1.0); }",
+            "storage",
+        ),
+        (
+            "force + helper textureStore",
+            "@group(0) @binding(0) var img: texture_storage_2d<rgba8unorm, write>;\nfn put() { textureStore(img, vec2<i32>(0, 0), vec4<f32>(1.0)); }\n@fragment @early_depth_test(force) fn fs() -> @location(0) vec4<f32> { put(); return vec4<f32>(1.0); }",
+            "storage",
+        ),
+        (
+            "force + multi-hop helper storage write",
+            "@group(0) @binding(0) var<storage, read_write> out_buf: array<u32>;\nfn write_leaf() { out_buf[0] = 1u; }\nfn write_mid() { write_leaf(); }\n@fragment @early_depth_test(force) fn fs() -> @location(0) vec4<f32> { write_mid(); return vec4<f32>(1.0); }",
+            "out_buf",
+        ),
+        (
+            "conservative without frag_depth",
+            "@fragment @early_depth_test(less_equal) fn fs() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }",
+            "frag_depth",
+        ),
+    ];
+    for (label, source, expected) in bad_cases {
+        let e1 = reflect("bad_early", source).unwrap_err();
+        let e2 = interface_digest(source).unwrap_err();
+        assert!(
+            e1.contains("`fs`") && e1.contains(expected),
+            "{label}: {e1}"
+        );
+        assert_eq!(e1, e2, "{label}");
+    }
+
+    // Core `inspect()` keeps strict WebGPU capabilities without optional features.
+    assert!(inspect(
+        "enable f16;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(f32(1h)); }"
+    )
+    .is_err());
+    assert!(inspect("@fragment @early_depth_test(force) fn fs() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }").is_err());
+}

@@ -380,7 +380,19 @@ mod tests {
         let grant = negotiate(available.clone(), features, &[]);
         assert_eq!(grant.limits, crate::requested_limits(available));
         assert_eq!(grant.features, crate::requested_features());
+        assert!(grant.features.contains(wgpu::Features::SHADER_F16));
+        assert!(grant
+            .features
+            .contains(wgpu::Features::SHADER_EARLY_DEPTH_TEST));
         assert!(grant.refused.is_empty());
+
+        // Adapters without optional shader features omit them cleanly.
+        let minimal = negotiate(wgpu::Limits::default(), wgpu::Features::empty(), &[]);
+        assert!(!minimal.features.contains(wgpu::Features::SHADER_F16));
+        assert!(!minimal
+            .features
+            .contains(wgpu::Features::SHADER_EARLY_DEPTH_TEST));
+        assert!(minimal.refused.is_empty());
     }
 
     #[test]

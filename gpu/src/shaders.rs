@@ -11,15 +11,27 @@
 //!
 //! **A candidate is admitted only if it validates and its interface is the
 //! one the binary binds.** [`set_shader`] parses and validates the text with
-//! naga and computes its interface digest — entry points, bindings, layouts,
-//! inputs, outputs, overrides; never the text — and refuses, naming the
-//! shader and both digests, when the expected one (the `INTERFACE_DIGEST`
-//! the surface's Rust was generated with) differs: a bindings edit is a
-//! binary change and this is where a running binary says so. A color edit
-//! keeps the digest, is admitted, and bumps the shader generation; a
-//! surface that caches a pipeline keyed by [`Frame::shader_generation`]
-//! rebuilds it at its next frame, which is how a `.wgsl` edit in the dev
-//! loop becomes a new picture with no rebuild.
+//! naga — accepting optional `SHADER_F16` and `SHADER_EARLY_DEPTH_TEST`
+//! capabilities alongside core WebGPU, enforcing the Android Adreno `f32`
+//! uniform and `@early_depth_test` invariants, and validating the `SHADER_F16`
+//! specialized variant whenever the shader declares module-scope
+//! `alias shading = f32;` — and computes its interface digest (entry points,
+//! bindings, layouts, inputs, outputs, overrides; never the text). It refuses,
+//! naming the shader and both digests, when the expected one (the
+//! `INTERFACE_DIGEST` the surface's Rust was generated with) differs: a
+//! bindings edit is a binary change and this is where a running binary says so.
+//! A color edit keeps the digest, is admitted, and bumps the shader generation;
+//! a surface that caches a pipeline keyed by [`Frame::shader_generation`]
+//! rebuilds it at its next frame, which is how a `.wgsl` edit in the dev loop
+//! becomes a new picture with no rebuild.
+//!
+//! [`shader_module`] returns the portable baseline (stripping
+//! `@early_depth_test(...)` and keeping `alias shading = f32;`), so reflected
+//! shaders that use those optional features compile on every backend.
+//! [`shader_module_for`] opts into `SHADER_F16` and `SHADER_EARLY_DEPTH_TEST`
+//! when the device grants them. A shader that writes `enable f16;` directly
+//! (without `alias shading = f32;`) has no `f32` runtime fallback and requires
+//! `SHADER_F16` on the device.
 //!
 //! The registry is global within each GPU artifact. A host with several
 //! sessions loading the same artifact shares its registry.
@@ -33,9 +45,13 @@
 //!
 //! [`Frame::shader_generation`]: crate::Frame::shader_generation
 
+mod specialize;
+pub use specialize::specialize;
+
 #[cfg(not(target_arch = "wasm32"))]
 pub use exact_gpu_reflect::interface_digest;
 
+use crate::wgpu;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -122,25 +138,46 @@ pub fn shader_generation() -> u32 {
     GENERATION.load(Ordering::SeqCst)
 }
 
-/// The shader module descriptor for `name` over its registered text — what
-/// a generated `module()` returns. A module refuses to create a surface
-/// before every shader it names is registered, so a host never gets here
-/// without text. A fixture that builds a surface itself can: it gets empty
-/// text, which the GPU reports only as a missing entry point at pipeline
-/// creation, so the first such call per name says which shader on stderr
-/// (LLP 0382). A fixture registers first with [`load_dir`].
-pub fn shader_module(name: &'static str) -> wgpu::ShaderModuleDescriptor<'static> {
-    let text = shader_source(name).unwrap_or_else(|| {
+fn registered_text(name: &'static str) -> String {
+    shader_source(name).unwrap_or_else(|| {
         let mut named = UNREGISTERED.lock().unwrap_or_else(|e| e.into_inner());
         if !named.contains(&name) {
             named.push(name);
             eprintln!("exact gpu: shader `{name}` has no registered source; its pipeline compiles empty text (register it first: exact_gpu::shaders::load_dir, or set_shader)");
         }
         String::new()
-    });
+    })
+}
+
+/// The portable baseline shader module descriptor for `name` over its
+/// registered text — what a generated `module()` returns. Optional
+/// `@early_depth_test(...)` attributes are stripped and `alias shading = f32;`
+/// stays `f32` so the module compiles on every backend; call
+/// [`shader_module_for`] to opt into `SHADER_F16` and
+/// `SHADER_EARLY_DEPTH_TEST`. A module refuses to create a surface before every
+/// shader it names is registered, so a host never gets here without text. A
+/// fixture that builds a surface itself can: it gets empty text, which the GPU
+/// reports only as a missing entry point at pipeline creation, so the first
+/// such call per name says which shader on stderr (LLP 0382). A fixture
+/// registers first with [`load_dir`].
+pub fn shader_module(name: &'static str) -> wgpu::ShaderModuleDescriptor<'static> {
+    shader_module_for(name, wgpu::Features::empty())
+}
+
+/// Like [`shader_module`], specializing the registered WGSL for optional
+/// `SHADER_F16` and `SHADER_EARLY_DEPTH_TEST` features via [`specialize`].
+pub fn shader_module_for(
+    name: &'static str,
+    features: wgpu::Features,
+) -> wgpu::ShaderModuleDescriptor<'static> {
+    let text = registered_text(name);
+    let source = match specialize(&text, features) {
+        Cow::Borrowed(_) => text,
+        Cow::Owned(specialized) => specialized,
+    };
     wgpu::ShaderModuleDescriptor {
         label: Some(name),
-        source: wgpu::ShaderSource::Wgsl(Cow::Owned(text)),
+        source: wgpu::ShaderSource::Wgsl(Cow::Owned(source)),
     }
 }
 
