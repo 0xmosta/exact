@@ -4797,9 +4797,9 @@ entry, built-in inputs only, one `@location(0) vec4f` output and at most one
 resource: a uniform struct at group 0, binding 0. Members may be `f32`, `i32`,
 `u32` or `vec2f`–`vec4f`, without aliases,
 `@align` or `@size`. `time` and `devicePixelRatio` must be `f32`; `resolution` must
-be `vec2f`. `src`, `maxFps`, `animationPlayState`, `alphaMode` and `renderScale` are reserved
-surface arguments, and the compiler refuses a literal value of the last four that the surface
-would refuse. `alphaMode` is `"opaque"` (the default) or `"premultiplied"`, whose fragment returns
+be `vec2f`. `src`, `maxFps`, `animationPlayState`, `alphaMode`, `renderScale` and `playbackRate`
+are reserved surface arguments, and the compiler refuses a literal value of the last five that
+the surface would refuse. `alphaMode` is `"opaque"` (the default) or `"premultiplied"`, whose fragment returns
 colour already multiplied by alpha. `renderScale` is a number above 0 and at most 1 (the
 default): the picture is drawn at that fraction of the canvas's device pixels each way and
 stretched to the canvas, and `resolution` is the drawn picture's size. The uniform
@@ -4808,7 +4808,14 @@ at scale 1. `exactCanvasPerformance` calls that number `effectivePixelRatio`, an
 `devicePixelRatio` is the display's. A shader that needs the display's ratio binds a member
 of its own from `exactViewport().devicePixelRatio`. Linux and Windows draw the shader at full
 size whatever the scale, as Apple does for a canvas inside a canvas whose surface draws its
-children, so `renderScale` saves no GPU time there.
+children, so `renderScale` saves no GPU time there. `playbackRate` is a number of at least
+0, and 1 when unsaid or `none`: the seconds `time` gains in each second the shader runs. A
+changed rate continues from the `time` the shader has reached, so the picture does not
+jump, where a uniform the shader multiplies by `time` moves the whole picture when it
+changes. At 0 `time` holds. Outside the agent's clock a browser applies a changed rate from
+the last frame it drew, which under `maxFps` or after the page was hidden is earlier than
+the change, and a rate raised from 0 at the next frame it draws. A uniform member cannot be
+named `playbackRate`.
 Other named arguments bind members, with a CSS colour accepted for a `vec4f`.
 The compiler checks literal values and compares the uniform reader's layout with
 naga. Failures report `analyze-surface-shader` at the shader declaration or canvas,
