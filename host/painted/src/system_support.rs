@@ -427,7 +427,6 @@ impl StoreWrites {
         for (write, stamp) in writes.iter().zip(stamps) {
             if write.durable {
                 self.0.remove(&write.name);
-                any_written = true;
                 continue;
             }
             self.0.insert(

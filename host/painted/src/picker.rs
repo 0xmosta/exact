@@ -548,6 +548,9 @@ pub(crate) fn publish_from(path: &str, source: &std::path::Path, roots: [PathBuf
     // The destination's root stands for all three, as `open_from` takes it,
     // and is the host's to make: another may not exist yet.
     let root = roots[index].clone();
+    let Ok(guard) = exact_data::storage::WriteGuard::begin() else {
+        return false;
+    };
     if std::fs::create_dir_all(&root).is_ok() {
         if let Ok(directories) = ibex2::stdlib::app_fs::AppDirectories::new(&root, &root, &root) {
             if fs::run(&WRITE, Some(&directories), FsOp::Mkdir, parent, None, None).is_ok() {
@@ -555,6 +558,7 @@ pub(crate) fn publish_from(path: &str, source: &std::path::Path, roots: [PathBuf
             }
         }
     }
+    guard.finish(true);
     open_from(path, || roots)
         .and_then(|file| file.metadata().ok())
         .is_some_and(|meta| (meta.dev(), meta.ino()) == staged)

@@ -770,9 +770,14 @@ fn widget_revision_advances_uniquely_for_partial_and_storage_only_commits() {
         "submit must not touch widget marker files synchronously on the commit thread"
     );
     allow(None);
+    let fail_started = Instant::now();
     assert!(
         !drain_clean(Duration::from_secs(10)),
         "drain_clean stays false while write is blocked"
+    );
+    assert!(
+        fail_started.elapsed() < Duration::from_secs(1),
+        "drain_clean must fail fast after one retry on permanently failing store writes, not wait full timeout"
     );
     assert!(
         pending_path.exists(),

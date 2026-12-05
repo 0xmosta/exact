@@ -74,20 +74,25 @@ pub(super) fn dispatch(v: &Value, ceiling: &str) -> Result<Value, &'static str> 
     // pinned roots and never traverses symlinks, including on a later retry.
     let parent = path.rsplit_once('/').ok_or("TypeError")?.0;
     let parents = write_grant(parent)?;
-    fs::run(&parents, Some(&roots), FsOp::Mkdir, parent, None, None).map_err(error)?;
-    if op == "removePlaced" {
-        // A placement that died before it made the directory left none to remove.
-        fs::run(&granted, Some(&roots), FsOp::Remove, path, None, None).map_err(error)?;
-        return Ok(json!({}));
-    }
-    if op == "checkSave" {
-        roots.stage(&granted, path).map_err(error)?;
-        return Ok(json!({}));
-    }
-    let present = roots
-        .publish_file(&granted, path, std::path::Path::new(string(v, "file")?))
-        .map_err(error)?;
-    Ok(json!({"bodyLost": !present}))
+    let guard = exact_data::storage::WriteGuard::begin().map_err(|_| "UnknownError")?;
+    let res = (|| -> Result<Value, &'static str> {
+        fs::run(&parents, Some(&roots), FsOp::Mkdir, parent, None, None).map_err(error)?;
+        if op == "removePlaced" {
+            // A placement that died before it made the directory left none to remove.
+            fs::run(&granted, Some(&roots), FsOp::Remove, path, None, None).map_err(error)?;
+            return Ok(json!({}));
+        }
+        if op == "checkSave" {
+            roots.stage(&granted, path).map_err(error)?;
+            return Ok(json!({}));
+        }
+        let present = roots
+            .publish_file(&granted, path, std::path::Path::new(string(v, "file")?))
+            .map_err(error)?;
+        Ok(json!({"bodyLost": !present}))
+    })();
+    guard.finish(true);
+    res
 }
 
 #[derive(serde::Deserialize)]

@@ -213,7 +213,19 @@ fn write(
     }
     let mut captures = Vec::with_capacity(staged.len());
     for (file, answer, image) in staged {
-        file.publish().map_err(file_error)?;
+        let is_app = answer["path"]
+            .as_str()
+            .is_some_and(|p| p.starts_with("app:/"));
+        let guard = if is_app {
+            Some(exact_data::storage::WriteGuard::begin().map_err(|e| failed(&e))?)
+        } else {
+            None
+        };
+        let res = file.publish().map_err(file_error);
+        if let Some(g) = guard {
+            g.finish(true);
+        }
+        res?;
         published(answer["path"].as_str().unwrap(), image);
         captures.push(answer);
     }

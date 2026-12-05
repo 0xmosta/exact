@@ -218,6 +218,7 @@ internal class Run(
     val family: String = "sans-serif",
     val privacy: String? = null,
     val hidden: Boolean = false,
+    val spoken: String? = null,
 ) {
     /** Whether this inline run must be redacted on a locked keyguard under [nodePublic]. */
     fun isRedacted(keyguard: Boolean, nodePublic: Boolean): Boolean {
@@ -247,6 +248,7 @@ internal class Run(
             family = o.optString("family", "sans-serif").ifEmpty { "sans-serif" },
             privacy = o.optString("privacy").ifEmpty { null },
             hidden = o.optBoolean("hidden"),
+            spoken = if (o.has("spoken")) o.optString("spoken").ifEmpty { null } else null,
         )
     }
 }

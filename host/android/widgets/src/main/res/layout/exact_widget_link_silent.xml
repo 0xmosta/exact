@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An aria-hidden link's box, pressable with the system's ripple but omitted from TalkBack. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/exact_widget_view"
+    android:layout_width="0dp"
+    android:layout_height="0dp"
+    android:foreground="?android:attr/selectableItemBackground"
+    android:importantForAccessibility="no" />

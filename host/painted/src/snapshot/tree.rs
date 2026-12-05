@@ -599,17 +599,17 @@ fn lines(
             .map(|g| g.x)
             .fold(f32::INFINITY, f32::min);
         let run_ranges = para_run_ranges.for_line(line.line_i);
-        // Each emitted run's byte range and effective privacy in logical order.
-        // Any glyph cluster spanning a privacy boundary (e.g. a cross-run Arabic ligature)
-        // inherits the strictest privacy overlapping its source bytes so private text never leaks.
-        let mut spans: Vec<(usize, usize, usize, Option<&'static str>)> = Vec::new();
+        // Each emitted run's byte range, effective privacy, and hidden flag in logical order.
+        // Any glyph cluster spanning a privacy or aria-hidden boundary (e.g. a cross-run ligature)
+        // inherits the strictest privacy and tracks hidden overlap so hidden/private text never leaks.
+        let mut spans: Vec<(usize, usize, usize, Option<&'static str>, bool)> = Vec::new();
         let mut logical: Vec<_> = kept().collect();
         logical.sort_by_key(|g| g.start);
         let mut range_cursor = run_ranges.partition_point(|(r, _)| r.end <= start);
         for g in logical {
             let (a, b) = (g.start as usize - start, g.end as usize - start);
             let run_idx = g.run(line.run_base);
-            let priv_override = effective_span_privacy(
+            let (priv_override, any_hidden) = effective_span_meta(
                 run_ranges,
                 &mut range_cursor,
                 g.start as usize,
@@ -619,12 +619,15 @@ fn lines(
                 paragraph_public,
             );
             match spans.last_mut() {
-                Some((run, _, e, prev_priv))
-                    if *run == run_idx && *prev_priv == priv_override && a <= *e =>
+                Some((run, _, e, prev_priv, prev_hidden))
+                    if *run == run_idx
+                        && *prev_priv == priv_override
+                        && *prev_hidden == any_hidden
+                        && a <= *e =>
                 {
                     *e = (*e).max(b);
                 }
-                _ => spans.push((run_idx, a, b, priv_override)),
+                _ => spans.push((run_idx, a, b, priv_override, any_hidden)),
             }
         }
         let units = |bytes: usize| {
@@ -636,7 +639,7 @@ fn lines(
         let runs: Vec<Value> = spans
             .iter()
             .enumerate()
-            .filter_map(|(i, &(run, a, b, priv_override))| {
+            .filter_map(|(i, &(run, a, b, priv_override, any_hidden))| {
                 let r = paragraph.runs().get(run)?;
                 let takes = ellipsis && i == last;
                 let abs_a = start + a;
@@ -686,8 +689,18 @@ fn lines(
                 if let Some(privacy) = priv_override {
                     item.insert("privacy".into(), privacy.into());
                 }
-                if run_info.is_some_and(|r| r.hidden) {
-                    item.insert("hidden".into(), true.into());
+                if any_hidden {
+                    let visible = visible_span_text(line.text, run_ranges, &meta, abs_a, abs_b);
+                    if visible.is_empty() {
+                        item.insert("hidden".into(), true.into());
+                    } else {
+                        let spoken = if takes {
+                            format!("{visible}\u{2026}")
+                        } else {
+                            visible
+                        };
+                        item.insert("spoken".into(), spoken.into());
+                    }
                 }
                 Some(Value::Object(item))
             })
@@ -814,12 +827,13 @@ fn inherited_public(kernel: &Kernel, n: &NodeRef<'_>) -> bool {
     false
 }
 
-/// Effective privacy for a glyph covering `g_start..g_end` in `line.text`: if
-/// shaping merged characters from multiple source runs (e.g. a ligature across
-/// a public/private boundary), return the strictest overlapping privacy.
+/// Effective privacy and hidden overlap for a glyph covering `g_start..g_end` in
+/// `line.text`: if shaping merged characters from multiple source runs (e.g. a
+/// ligature across a privacy or `aria-hidden` boundary), inherit the strictest
+/// overlapping privacy and report whether any covered byte came from a hidden run.
 /// Walks `run_ranges` monotonically with `cursor` since glyphs are processed in
 /// ascending `g_start` order (O(glyphs + runs) per line).
-fn effective_span_privacy(
+fn effective_span_meta(
     run_ranges: &[(std::ops::Range<usize>, usize)],
     cursor: &mut usize,
     g_start: usize,
@@ -827,17 +841,18 @@ fn effective_span_privacy(
     fallback_run: usize,
     meta: &[RunMeta],
     paragraph_public: bool,
-) -> Option<&'static str> {
-    let base = meta
+) -> (Option<&'static str>, bool) {
+    let base_info = meta
         .get(fallback_run)
-        .or_else(|| (meta.len() == 1).then(|| &meta[0]))
-        .and_then(|r| r.privacy);
+        .or_else(|| (meta.len() == 1).then(|| &meta[0]));
+    let base = base_info.and_then(|r| r.privacy);
     while *cursor < run_ranges.len() && run_ranges[*cursor].0.end <= g_start {
         *cursor += 1;
     }
     let mut saw_sensitive = base == Some("sensitive");
     let mut saw_private = base == Some("private");
     let mut saw_inherited_private = base.is_none() && !paragraph_public;
+    let mut saw_hidden = base_info.is_some_and(|r| r.hidden);
     let mut overlapped = false;
     let mut i = *cursor;
     while i < run_ranges.len() {
@@ -847,11 +862,13 @@ fn effective_span_privacy(
         }
         if range.start < g_end && g_start < range.end {
             overlapped = true;
-            let p = meta
+            let info = meta
                 .get(*idx)
-                .or_else(|| (meta.len() == 1).then(|| &meta[0]))
-                .and_then(|r| r.privacy);
-            match p {
+                .or_else(|| (meta.len() == 1).then(|| &meta[0]));
+            if info.is_some_and(|r| r.hidden) {
+                saw_hidden = true;
+            }
+            match info.and_then(|r| r.privacy) {
                 Some("sensitive") => saw_sensitive = true,
                 Some("private") => saw_private = true,
                 None if !paragraph_public => saw_inherited_private = true,
@@ -860,16 +877,50 @@ fn effective_span_privacy(
         }
         i += 1;
     }
-    if !overlapped {
-        return base;
-    }
-    if saw_sensitive {
+    let priv_override = if !overlapped {
+        base
+    } else if saw_sensitive {
         Some("sensitive")
     } else if saw_private || (saw_inherited_private && base == Some("public")) {
         Some("private")
     } else {
         base
+    };
+    (priv_override, saw_hidden)
+}
+
+/// Concatenate only the non-`aria-hidden` slices of `line_text[abs_a..abs_b]` so a
+/// cross-run ligature spanning visible + `aria-hidden` runs never exposes hidden
+/// characters to TalkBack.
+fn visible_span_text(
+    line_text: &str,
+    run_ranges: &[(std::ops::Range<usize>, usize)],
+    meta: &[RunMeta],
+    abs_a: usize,
+    abs_b: usize,
+) -> String {
+    let mut out = String::new();
+    let mut i = run_ranges.partition_point(|(r, _)| r.end <= abs_a);
+    while i < run_ranges.len() {
+        let (range, idx) = &run_ranges[i];
+        if range.start >= abs_b {
+            break;
+        }
+        let info = meta
+            .get(*idx)
+            .or_else(|| (meta.len() == 1).then(|| &meta[0]));
+        if !info.is_some_and(|r| r.hidden) {
+            let s = range.start.max(abs_a);
+            let e = range.end.min(abs_b);
+            if s < e {
+                if let Some(slice) = line_text.get(s..e) {
+                    out.push_str(slice);
+                }
+            }
+        }
+        i += 1;
     }
+    out
 }
 
 /// Resolve a plan font stack id into its generic family (`sans-serif`, `serif`,

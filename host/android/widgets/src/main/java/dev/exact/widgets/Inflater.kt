@@ -170,7 +170,13 @@ internal class Inflater(
 
         val activeHref = if (!keyguard || publicNode) node.href else null
         if (!isRoot && (node.clip || activeHref != null) && depth < MAX_DEPTH) {
-            val box = RemoteViews(pkg, if (node.clip) R.layout.exact_widget_box else R.layout.exact_widget_link)
+            val boxLayout = when {
+                node.clip && isHidden -> R.layout.exact_widget_box_silent
+                node.clip -> R.layout.exact_widget_box
+                isHidden -> R.layout.exact_widget_link_silent
+                else -> R.layout.exact_widget_link
+            }
+            val box = RemoteViews(pkg, boxLayout)
             place(box, R.id.exact_widget_view, x, y, node.width, node.height)
             if (node.clip) box.setViewOutlinePreferredRadius(R.id.exact_widget_view, node.radius, COMPLEX_UNIT_DIP)
             activeHref?.let { box.setOnClickPendingIntent(R.id.exact_widget_view, links.link(it, linkIndex++)) }
@@ -288,12 +294,14 @@ internal class Inflater(
         // Exclude descendant links, lifted native overlays, descendant heading overlays, and redacted content so TalkBack announces each once.
         val desc = if (hidden) null else subtreeDescription(node, skipChildLinks = true, inheritedPublic = isPublic, skipNodes = descSkip)
         val activeHref = if (!keyguard || isPublic) node.href else null
-        val clippedOwnHref = activeHref != null && (node.clipPath != null || (node.clip && node.isRounded()))
-        val attachHrefToView = activeHref != null && !clippedOwnHref
-        val attachDescToView = desc != null && !clippedOwnHref
+        val expandedBounds = rendered.offsetX != 0f || rendered.offsetY != 0f ||
+            rendered.width != node.width || rendered.height != node.height
+        val separateOwnHref = activeHref != null && (node.clipPath != null || (node.clip && node.isRounded()) || expandedBounds)
+        val attachHrefToView = activeHref != null && !separateOwnHref
+        val attachDescToView = desc != null && !separateOwnHref
         val layout = when {
             (attachDescToView || attachHrefToView) && !hidden && !(keyguard && !isPublic) && node.heading != null -> R.layout.exact_widget_heading_image
-            attachDescToView || attachHrefToView -> R.layout.exact_widget_image
+            attachDescToView || (attachHrefToView && !hidden) -> R.layout.exact_widget_image
             else -> R.layout.exact_widget_image_silent
         }
         val view = RemoteViews(pkg, layout)
@@ -314,14 +322,18 @@ internal class Inflater(
                 renderProgress(parent, parentId, ov.node, prog, ov.x, ov.y, ov.alpha, ov.hidden, ov.node.label)
             }
         }
-        // Clipped composited card's own href sits strictly inside its inscribed clip region (below child links).
-        if (clippedOwnHref) {
+        // Clipped or overflow-expanded composited link's own href sits strictly inside its own (inscribed) box (below child links).
+        if (separateOwnHref) {
             val ownPaths = appendRoundedClip(
                 appendClipPath(emptyList(), node.clipPath, x, y),
                 node, redact = keyguard && !isPublic, x, y,
             )
             clipHitRect(x, y, x + node.width, y + node.height, null, ownPaths)?.let { hitRect ->
-                val hitLayout = if (!hidden && node.heading != null) R.layout.exact_widget_heading_image else R.layout.exact_widget_link
+                val hitLayout = when {
+                    !hidden && !(keyguard && !isPublic) && node.heading != null -> R.layout.exact_widget_heading_image
+                    hidden -> R.layout.exact_widget_link_silent
+                    else -> R.layout.exact_widget_link
+                }
                 val hit = RemoteViews(pkg, hitLayout)
                 place(hit, R.id.exact_widget_view, hitRect[0], hitRect[1], hitRect[2] - hitRect[0], hitRect[3] - hitRect[1])
                 hit.setOnClickPendingIntent(R.id.exact_widget_view, links.link(activeHref, linkIndex++))
@@ -546,7 +558,11 @@ internal class Inflater(
                 val remainingDesc = if (isHidden) null else subtreeDescription(node, skipChildLinks = true, inheritedPublic = publicNode, skipNodes = mergedSkip)
                 val fullDesc = if (isHidden) null else subtreeDescription(node, skipChildLinks = true, inheritedPublic = publicNode, skipNodes = skipNodes)
                 val linkIsHeading = !isHidden && (node.heading != null || (linkHeadings.size == 1 && remainingDesc == null))
-                val hitLayout = if (linkIsHeading) R.layout.exact_widget_heading_image else R.layout.exact_widget_link
+                val hitLayout = when {
+                    linkIsHeading -> R.layout.exact_widget_heading_image
+                    isHidden -> R.layout.exact_widget_link_silent
+                    else -> R.layout.exact_widget_link
+                }
                 val hit = RemoteViews(pkg, hitLayout)
                 place(hit, R.id.exact_widget_view, clipped[0], clipped[1], clipped[2] - clipped[0], clipped[3] - clipped[1])
                 hit.setOnClickPendingIntent(R.id.exact_widget_view, linkIntent)
@@ -794,9 +810,13 @@ internal class Inflater(
             val sb = StringBuilder()
             for (run in line.runs) {
                 if (run.hidden || run.isRedacted(keyguard, nodePublic)) continue
-                val a = run.start.coerceIn(0, line.text.length)
-                val b = run.end.coerceIn(a, line.text.length)
-                if (a < b) sb.append(line.text, a, b)
+                if (run.spoken != null) {
+                    sb.append(run.spoken)
+                } else {
+                    val a = run.start.coerceIn(0, line.text.length)
+                    val b = run.end.coerceIn(a, line.text.length)
+                    if (a < b) sb.append(line.text, a, b)
+                }
             }
             val t = sb.toString().trim()
             if (t.isNotEmpty()) lineTexts.add(t)
@@ -939,7 +959,7 @@ internal class Inflater(
                 parent.addView(parentId, pill)
                 continue
             }
-            if (!anyRedacted && countdown != null && i == 0 && line.runs.isNotEmpty()) {
+            if (!redact && !anyRedacted && countdown != null && i == 0 && line.runs.isNotEmpty()) {
                 parent.addView(parentId, chronometer(line, countdown, x, y, alpha, hidden, if (!described) node.label else null, heading = !hidden && node.heading != null))
                 described = true
                 continue
@@ -962,7 +982,7 @@ internal class Inflater(
                     val first = group.first()
                     val letterSpacingEm = if (first.size > 0f) first.letterSpacing / first.size else 0f
                     val speak = !hidden && !described && description != null
-                    val textView = text(shown, group, line.rtl, node.heading != null && speak, silent = !speak, alpha = alpha, letterSpacingEm = letterSpacingEm)
+                    val textView = text(shown, group, line.rtl, !redact && node.heading != null && speak, silent = !speak, alpha = alpha, letterSpacingEm = letterSpacingEm)
                     if (speak) {
                         textView.setContentDescription(R.id.exact_widget_view, description)
                         described = true
@@ -976,7 +996,7 @@ internal class Inflater(
                 painter.renderTextLine(line, alpha, keyguard = keyguard, nodePublic = isPublic)?.let { rendered ->
                     val speak = !hidden && !described && description != null
                     val layout = when {
-                        speak && node.heading != null -> R.layout.exact_widget_heading_image
+                        speak && !redact && node.heading != null -> R.layout.exact_widget_heading_image
                         speak -> R.layout.exact_widget_image
                         else -> R.layout.exact_widget_image_silent
                     }
@@ -1133,7 +1153,8 @@ internal class Inflater(
             val x = ox + n.x
             val y = oy + n.y
             var layers = 0
-            if (n.background != null || n.gradients.isNotEmpty()) layers++
+            if (n.background != null) layers++
+            layers += n.gradients.size
             if (n.hasBorder()) layers++
             if (n.lines.isNotEmpty()) layers++
             if (n.progress != null) layers++

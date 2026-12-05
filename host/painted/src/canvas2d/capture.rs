@@ -267,5 +267,17 @@ fn write(
         .map_err(failed)?;
     let mut staged = directories.stage(&grants, path).map_err(failed)?;
     staged.write_all(image).map_err(failed)?;
-    staged.publish().map_err(failed)
+    let guard = if path.starts_with("app:/") {
+        Some(
+            exact_data::storage::WriteGuard::begin()
+                .map_err(|e| ("EncodingError", e.to_string()))?,
+        )
+    } else {
+        None
+    };
+    let res = staged.publish().map_err(failed);
+    if let Some(g) = guard {
+        g.finish(true);
+    }
+    res
 }

@@ -319,16 +319,23 @@ internal class Painter(
             return
         }
         canvas.clipPath(roundedRectPath(0f, 0f, width, height, radii))
+        val layerCount = (if (background != null) 1 else 0) + gradients.size
+        val drawAlpha = if (alpha < 1f && layerCount > 1) {
+            canvas.saveLayerAlpha(0f, 0f, width, height, (alpha * 255f).roundToInt().coerceIn(0, 255))
+            1f
+        } else {
+            alpha
+        }
         if (background != null) {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = resolveColor(background, dark, alpha)
+                color = resolveColor(background, dark, drawAlpha)
                 style = Paint.Style.FILL
             }
             canvas.drawRect(0f, 0f, width, height, paint)
         }
         // CSS background layers paint bottom-to-top (last layer first, index 0 on top).
         for (layer in gradients.asReversed()) {
-            drawGradientLayer(canvas, width, height, layer, alpha, dark, offsetX, offsetY)
+            drawGradientLayer(canvas, width, height, layer, drawAlpha, dark, offsetX, offsetY)
         }
         canvas.restoreToCount(saved)
     }

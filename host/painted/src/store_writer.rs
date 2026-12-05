@@ -160,7 +160,8 @@ fn write_all(writer: &'static Writer) {
                     if !crate::snapshot::end_widget_store_write(true) {
                         pending = true;
                     }
-                } else if !crate::snapshot::finish_widget_store_writes() {
+                } else if commit.writes.is_empty() && !crate::snapshot::finish_widget_store_writes()
+                {
                     pending = true;
                 }
             }
@@ -260,20 +261,35 @@ pub fn drain(timeout: Duration) -> bool {
 pub fn drain_clean(timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     let mut retried = false;
+    let failed_after_retry = |retried: bool| -> bool {
+        if !retried {
+            return false;
+        }
+        let writer = writer();
+        let queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
+        queue.idle() && !queue.pending.is_empty()
+    };
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
-        if !drain_retrying(left, &mut retried) {
+        if !drain_retrying(left, &mut retried) || failed_after_retry(retried) {
             return false;
         }
         if !crate::snapshot::wait_widget_inflight_zero(deadline) {
             return false;
         }
         let left = deadline.saturating_duration_since(Instant::now());
-        if !drain_retrying(left, &mut retried) {
+        if !drain_retrying(left, &mut retried) || failed_after_retry(retried) {
             return false;
         }
-        if !crate::snapshot::finish_widget_store_writes() {
-            return false;
+        match crate::snapshot::finish_widget_store_writes_state() {
+            crate::snapshot::WidgetFinish::Clean => {}
+            crate::snapshot::WidgetFinish::Failed => return false,
+            crate::snapshot::WidgetFinish::InFlight => {
+                if Instant::now() >= deadline {
+                    return false;
+                }
+                continue;
+            }
         }
         let writer = writer();
         let queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());

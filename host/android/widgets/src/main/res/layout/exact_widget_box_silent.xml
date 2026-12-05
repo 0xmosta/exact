@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An aria-hidden clipping box or link container: omitted from TalkBack. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/exact_widget_view"
+    android:layout_width="0dp"
+    android:layout_height="0dp"
+    android:clipChildren="true"
+    android:clipToOutline="true"
+    android:importantForAccessibility="no" />

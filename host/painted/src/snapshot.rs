@@ -773,22 +773,34 @@ pub(crate) fn is_widget_state_clean() -> bool {
     !widget_dir_needs_repair(&dir)
 }
 
-/// Called by `store_writer::drain_clean` and empty retry commits: returns `true`
-/// only when no store or secret writes remain in flight, no dirty marker retry
-/// is owed, no leftover `store-write-pending` remains, and `app-revision` is not
-/// a stranded 0-byte file (advancing `app-revision` before clearing pending).
-pub(crate) fn finish_widget_store_writes() -> bool {
+/// Outcome of attempting to finalize pending widget store/revision markers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WidgetFinish {
+    /// No writes in flight and markers are clean on disk.
+    Clean,
+    /// Another store/secret/`storage.fs` write guard is currently active.
+    InFlight,
+    /// Advancing `app-revision` or removing `store-write-pending` failed on disk.
+    Failed,
+}
+
+/// Called by `store_writer::drain_clean` and empty retry commits: returns
+/// [`WidgetFinish::Clean`] only when no store or secret writes remain in flight,
+/// no dirty marker retry is owed, no leftover `store-write-pending` remains, and
+/// `app-revision` is not a stranded 0-byte file (advancing `app-revision` before
+/// clearing pending).
+pub(crate) fn finish_widget_store_writes_state() -> WidgetFinish {
     let dir = {
         let mut state = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         if state.inflight > 0 {
-            return false;
+            return WidgetFinish::InFlight;
         }
         let Some(dir) = widget_state_dir() else {
             state.dirty = false;
-            return true;
+            return WidgetFinish::Clean;
         };
         if !state.dirty && !widget_dir_needs_repair(&dir) {
-            return true;
+            return WidgetFinish::Clean;
         }
         dir
     };
@@ -799,16 +811,21 @@ pub(crate) fn finish_widget_store_writes() -> bool {
         if let Ok(tmp) = staged {
             let _ = std::fs::remove_file(&tmp);
         }
-        return false;
+        return WidgetFinish::InFlight;
     }
     if commit_widget_staged(&dir, WIDGET_REVISION_FILE, staged) && remove_write_pending(&dir) {
         state.dirty = false;
-        true
+        WidgetFinish::Clean
     } else {
         state.dirty = true;
         ensure_pending_marker_fail_closed(&dir);
-        false
+        WidgetFinish::Failed
     }
+}
+
+/// Boolean shorthand for [`finish_widget_store_writes_state`].
+pub(crate) fn finish_widget_store_writes() -> bool {
+    finish_widget_store_writes_state() == WidgetFinish::Clean
 }
 
 /// Record a store/storage/secret persistence event in `dir`: writes a fresh,

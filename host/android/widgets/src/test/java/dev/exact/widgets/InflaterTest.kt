@@ -810,4 +810,65 @@ class InflaterTest {
             rasterDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun layered_background_opacity_overflow_link_bounds_hidden_link_and_spoken_ligature() {
+        // 1. Layered background (solid + opaque gradient) at opacity 0.5 composites once (~128 alpha, not ~191).
+        val painter = Painter(context, Inflater.ROLES, 1f)
+        val layered = Node.parse(JSONObject("""{"x":0,"y":0,"w":40,"h":40,"opacity":0.5,
+            "background":{"l":-16777216,"d":-16777216},
+            "gradients":[{"kind":"linear","angle":90,"stops":[
+                {"color":{"l":-65536,"d":-65536},"at":0},{"color":{"l":-65536,"d":-65536},"at":1}
+            ]}]}"""))
+        val bmp = painter.renderBackground(
+            layered.width, layered.height, layered.background, layered.gradients, layered.radii.orEmpty(), layered.clipPath, 0.5f,
+        )!!.light
+        val alpha = android.graphics.Color.alpha(bmp.getPixel(20, 20))
+        assertTrue("layered background at opacity 0.5 must have alpha ~128, got $alpha", alpha in 120..136)
+
+        // 2. Overflow-visible child expanding a composited link's bitmap keeps click target on the link's own box.
+        val expandedLink = apply(root("""{"x":10,"y":10,"w":30,"h":20,"opacity":0.8,"href":"/item",
+            "background":{"l":-16777216,"d":-16777216},
+            "children":[{"x":80,"y":0,"w":20,"h":20,"background":{"l":-65536,"d":-65536}}]}"""))
+        val clickable = all(expandedLink.findViewById(R.id.exact_widget_content)).filter { it.hasOnClickListeners() }
+        assertEquals("overflow-expanded composited link should attach one click overlay", 1, clickable.size)
+        assertEquals("link click target width stays on the link's own box, not expanded bitmap", 30, clickable[0].layoutParams.width)
+
+        // 3. aria-hidden composited link uses importantForAccessibility=NO so TalkBack sees no unlabeled action.
+        val hiddenLink = apply(root("""{"x":0,"y":0,"w":60,"h":30,"opacity":0.8,"hidden":true,"href":"/hidden",
+            "background":{"l":-16777216,"d":-16777216},"children":[{"x":0,"y":0,"w":60,"h":30,"lines":[${line("Secret")}]}]}"""))
+        val hiddenClicks = all(hiddenLink.findViewById(R.id.exact_widget_content)).filter { it.hasOnClickListeners() }
+        assertEquals(1, hiddenClicks.size)
+        assertEquals(
+            "aria-hidden composited link must not be important for accessibility",
+            View.IMPORTANT_FOR_ACCESSIBILITY_NO,
+            hiddenClicks[0].importantForAccessibility,
+        )
+
+        // 4. Cross-run ligature with `spoken` speaks only visible characters, omitting aria-hidden characters.
+        val spokenLigature = apply(root("""{"x":0,"y":0,"w":120,"h":40,"lines":[
+            {"text":"fi","x":0,"top":0,"height":16,"baseline":12,"width":20,"rtl":false,
+             "runs":[{"start":0,"end":2,"x":0,"width":20,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,
+                      "spoken":"f","color":{"l":-16777216,"d":-1}}]}
+        ]}"""))
+        val spokenViews = all(spokenLigature.findViewById(R.id.exact_widget_content)).filter { it.contentDescription != null }
+        assertEquals("only visible ligature portion should be spoken", listOf("f"), spokenViews.map { it.contentDescription.toString() })
+
+        // 5. Private heading with inline public span does not emit accessibilityHeading on lockscreen.
+        val lockHeading = apply(
+            root("""{"x":0,"y":0,"w":120,"h":40,"heading":2,"privacy":"private","lines":[
+                {"text":"Secret 42","x":0,"top":0,"height":16,"baseline":12,"width":80,"rtl":false,
+                 "runs":[
+                     {"start":0,"end":7,"x":0,"width":50,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,"color":{"l":-16777216,"d":-1}},
+                     {"start":7,"end":9,"x":50,"width":30,"size":14,"weight":400,"italic":false,"tabular":false,"letterSpacing":0,"privacy":"public","color":{"l":-16777216,"d":-1}}
+                 ]}
+            ]}"""),
+            keyguard = true,
+        )
+        assertEquals(
+            "redacted heading with inline public span must not mark accessibilityHeading on keyguard",
+            0,
+            all(lockHeading.findViewById(R.id.exact_widget_content)).count { it.isAccessibilityHeading },
+        )
+    }
 }
