@@ -906,22 +906,31 @@ class HeadlessLaunchTest {
             WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.CLOSE_WRITE, "store-write-pending")
             main.idleFor(java.time.Duration.ofSeconds(35))
             assertEquals("late native-repair events must not restart exhausted cycle (Timing B)", 5, native5thAttempts)
-            // Repeating WidgetStateWatch.start(app) while exhausted must NOT leak reconcileOrphanWrites = true.
+            // Repeating WidgetStateWatch.start(app) while exhausted must NOT leak reconcileOrphanWrites = true:
+            // queue a non-orphan reconcile via DELETE store-write-pending, then before main.idle() clear drainPending
+            // and create a live store-write-pending; a leaked reconcileOrphanWrites=true would drain it, while false won't.
             WidgetStateWatch.start(app)
             main.idle()
             assertEquals("repeated start while exhausted must not start attempt 6", 5, native5thAttempts)
-            // Now store-write-pending settles (DELETE): reconcileKey changed from hasWrite=true to hasWrite=false,
-            // so the remaining store-drain-pending must reconcile immediately.
+            writePending.delete()
+            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.DELETE, "store-write-pending")
+            drainPending.delete()
+            writePending.writeText("later-live-write")
+            main.idle()
+            assertEquals("repeated start while exhausted must NOT leak reconcileOrphanWrites onto a non-orphan reconcile", 5, native5thAttempts)
+            // Restore drainPending and let DELETE store-write-pending clear it cleanly; once disk settles,
+            // orphanRepairNeeded must also be cleared so a subsequent WidgetStateWatch.start(app) during a live write
+            // does NOT treat the live write as a cold orphan.
+            drainPending.writeText("native-5th-drain")
             writePending.delete()
             WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.DELETE, "store-write-pending")
             main.idle()
             assertEquals("clearing store-write-pending after exhaustion reconciles remaining drain marker", 6, native5thAttempts)
             assertFalse("drain marker cleared once write settled", drainPending.exists())
-            // Verify the repeated start() while exhausted did NOT leak reconcileOrphanWrites=true onto a later live write.
-            writePending.writeText("later-live-write")
-            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "app-revision")
+            writePending.writeText("later-live-write-after-clean")
+            WidgetStateWatch.start(app)
             main.idle()
-            assertEquals("leaked reconcileOrphanWrites must not drain a later live store-write-pending", 6, native5thAttempts)
+            assertEquals("settled recovery must clear orphanRepairNeeded so later start() does not drain live writes", 6, native5thAttempts)
             writePending.delete()
 
             // 12. If store-write-pending disappears right AFTER attempt 5 fails (before finally records exhaustion),
@@ -953,6 +962,64 @@ class HeadlessLaunchTest {
             main.idle()
             assertEquals("delayed DELETE after pre-finally write clear must reconcile remaining drain marker", 6, raceAttempts)
             assertFalse(drainPending.exists())
+
+            // 13. Mirror-image race: Attempt 5 starts with ONLY store-drain-pending, a genuine store-write-pending
+            //     arrives via MOVED_TO during Attempt 5, and settles either after finally (Subcase A) or before
+            //     finally (Subcase B) — neither ordering may strand store-drain-pending under a stale exhausted key.
+            // Subcase A: write starts during Attempt 5 and settles after finally.
+            WidgetStateWatch.resetForTests()
+            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
+            drainPending.writeText("mirror-drain-a")
+            var mirrorAAttempts = 0
+            Host.storeDrainResult = {
+                mirrorAAttempts++
+                when (mirrorAAttempts) {
+                    5 -> {
+                        writePending.writeText("inflight-a")
+                        WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "store-write-pending")
+                        false
+                    }
+                    6 -> true
+                    else -> false
+                }
+            }
+            WidgetStateWatch.start(app)
+            main.idle()
+            main.idleFor(java.time.Duration.ofSeconds(60))
+            assertEquals("5 attempts run while write stays in flight", 5, mirrorAAttempts)
+            writePending.delete()
+            appRev.writeText("settled-mirror-a")
+            WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.DELETE, "store-write-pending")
+            main.idle()
+            assertEquals("settling write started during Attempt 5 must reconcile remaining drain marker (Subcase A)", 6, mirrorAAttempts)
+            assertFalse(drainPending.exists())
+
+            // Subcase B: write starts via MOVED_TO AND finishes during Attempt 5 before finally executes.
+            WidgetStateWatch.resetForTests()
+            WidgetStateWatch.testHandlerOverride = android.os.Handler(Looper.getMainLooper())
+            writePending.delete(); drainPending.delete(); appRev.delete(); lastBroadcastRev.delete()
+            drainPending.writeText("mirror-drain-b")
+            var mirrorBAttempts = 0
+            Host.storeDrainResult = {
+                mirrorBAttempts++
+                when (mirrorBAttempts) {
+                    5 -> {
+                        writePending.writeText("inflight-b")
+                        WidgetStateWatch.handleFileEvent(app, dir, android.os.FileObserver.MOVED_TO, "store-write-pending")
+                        writePending.delete()
+                        false
+                    }
+                    6 -> true
+                    else -> false
+                }
+            }
+            WidgetStateWatch.start(app)
+            main.idle()
+            main.idleFor(java.time.Duration.ofSeconds(60))
+            assertEquals("write starting and finishing during Attempt 5 must trigger follow-up reconcile (Subcase B)", 6, mirrorBAttempts)
+            assertFalse(drainPending.exists())
+
             // Distinct settled external app-revision token broadcasts cleanly.
             val beforeDistinctExtBroadcasts = shadowApp.broadcastIntents.size
             appRev.writeText("external-rev-after-stuck")

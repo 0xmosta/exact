@@ -188,6 +188,7 @@ internal object WidgetStateWatch {
     private var reconcileWaitingRetry: Runnable? = null
     private var activeReconcileKey: String? = null
     private var reconcileExhaustedKey: String? = null
+    private var reconcileWriteEpoch = 0L
     private var broadcastRetryPending = false
     private var broadcastRetryAttempts = 0
     @Volatile internal var testHandlerOverride: Handler? = null
@@ -218,6 +219,7 @@ internal object WidgetStateWatch {
             reconcileWaitingRetry = null
             activeReconcileKey = null
             reconcileExhaustedKey = null
+            reconcileWriteEpoch = 0L
             broadcastRetryPending = false
             broadcastRetryAttempts = 0
         }
@@ -399,8 +401,9 @@ internal object WidgetStateWatch {
     ) {
         if (!needsReconcile(dir, includeOrphanWriteRepair)) {
             synchronized(lock) {
-                if (includeOrphanWriteRepair) orphanRepairNeeded = false
-                if (reconcileKey(dir) == null) reconcileExhaustedKey = null
+                val clean = reconcileKey(dir) == null
+                if (includeOrphanWriteRepair || clean) orphanRepairNeeded = false
+                if (clean) reconcileExhaustedKey = null
             }
             return
         }
@@ -440,23 +443,26 @@ internal object WidgetStateWatch {
         }
         handler.post(object : Runnable {
             override fun run() {
-                val (repairOrphans, attemptKey) = synchronized(lock) {
+                val (repairOrphans, attemptKey, attemptEpoch) = synchronized(lock) {
                     reconcileWaitingRetry = null
                     val key = reconcileKey(dir)
                     activeReconcileKey = key
                     val v = reconcileOrphanWrites
                     reconcileOrphanWrites = false
-                    v to key
+                    Triple(v, key, reconcileWriteEpoch)
                 }
                 var settled = true
                 try {
                     settled = ExactActivity.reconcileDrainPending(app, includeOrphanWriteRepair = repairOrphans)
                 } finally {
                     synchronized(lock) {
-                        if (settled && repairOrphans && !reconcileOrphanWrites) {
+                        val postKey = reconcileKey(dir)
+                        if (postKey == null || (settled && repairOrphans && !reconcileOrphanWrites)) {
                             orphanRepairNeeded = false
                         }
                         val stillNeeds = needsReconcile(dir, repairOrphans || reconcileOrphanWrites)
+                        val sawNewWrite = reconcileWriteEpoch != attemptEpoch
+                        val hasWriteNow = java.io.File(dir, "store-write-pending").exists()
                         if (!settled && reconcileRetryAttempts < 4 && stillNeeds) {
                             if (repairOrphans) reconcileOrphanWrites = true
                             reconcileRetryAttempts++
@@ -464,18 +470,26 @@ internal object WidgetStateWatch {
                             reconcileWaitingRetry = this
                             val delayMs = 2_000L shl (reconcileRetryAttempts - 1).coerceAtMost(3)
                             handler.postDelayed(this, delayMs)
-                        } else if (reconcilePending && needsReconcile(dir, reconcileOrphanWrites)) {
+                        } else if ((reconcilePending || (sawNewWrite && !hasWriteNow)) && needsReconcile(dir, reconcileOrphanWrites)) {
                             reconcilePending = false
                             reconcileRetryAttempts = 0
-                            activeReconcileKey = reconcileKey(dir)
+                            activeReconcileKey = postKey
                             handler.post(this)
                         } else {
-                            if (settled && (repairOrphans || reconcileOrphanWrites)) {
+                            if (postKey == null || (settled && repairOrphans && !reconcileOrphanWrites)) {
                                 orphanRepairNeeded = false
                             }
-                            // Record pre-attempt key so a marker transition during/after the final failed drain
-                            // (such as store-write-pending clearing) is never marked exhausted before being tried.
-                            reconcileExhaustedKey = if (!settled && stillNeeds) attemptKey else null
+                            // Record pre-attempt key unless a new write appeared during the final attempt and is
+                            // still in flight (in which case record postKey so its later DELETE triggers recovery).
+                            reconcileExhaustedKey = if (!settled && stillNeeds && postKey != null) {
+                                if (sawNewWrite) {
+                                    if (postKey != attemptKey && hasWriteNow) postKey else null
+                                } else {
+                                    attemptKey
+                                }
+                            } else {
+                                null
+                            }
                             reconcilingDrain = false
                             reconcilePending = false
                             reconcileOrphanWrites = false
@@ -578,10 +592,12 @@ internal object WidgetStateWatch {
         val isDelete = (masked and android.os.FileObserver.DELETE) != 0
         val background = !Exact.live || Exact.isHidden()
         if (isPending && isWrite) {
+            val isNewMarker = (masked and (
+                android.os.FileObserver.MOVED_TO or android.os.FileObserver.CREATE
+                )) != 0
             synchronized(lock) {
-                if (reconcileExhaustedKey != null &&
-                    ((masked and android.os.FileObserver.MOVED_TO) != 0 || reconcileKey(dir) != reconcileExhaustedKey)
-                ) {
+                if (isNewMarker) reconcileWriteEpoch++
+                if (reconcileExhaustedKey != null && (isNewMarker || reconcileKey(dir) != reconcileExhaustedKey)) {
                     reconcileExhaustedKey = null
                 }
             }
@@ -605,6 +621,13 @@ internal object WidgetStateWatch {
         } else if ((isPending && isDelete) || (name == "app-revision" && isWrite)) {
             if (name == "store-write-pending" || name == "app-revision") {
                 triggerDrainReconcileIfNeeded(app, dir)
+            } else if (name == "store-drain-pending" && isDelete) {
+                synchronized(lock) {
+                    if (reconcileKey(dir) == null) {
+                        reconcileExhaustedKey = null
+                        orphanRepairNeeded = false
+                    }
+                }
             }
             // While any pending marker remains on disk, widgets stay fail-closed and were already woken
             // when the marker appeared; suppress redundant app-revision broadcasts until pending clears.
