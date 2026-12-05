@@ -511,7 +511,19 @@ fn verdict(rust: &[String], text: &str, missing_at_boot: &BTreeSet<String>) -> J
     };
     let keep =
         |v: &[String]| -> Vec<String> { v.iter().filter(|l| compared(l)).cloned().collect() };
-    let (r, j) = (keep(&rust), keep(&js));
+    let r = keep(&rust);
+    // The JS target compiles a text with no value as it compiles `text ""`,
+    // so its driver cannot tell which the program wrote and says `-|""`
+    // (drive.mjs): the runner's line for that view, whichever of the two.
+    for (b, a) in js.iter_mut().filter(|l| compared(l)).zip(&r) {
+        let either = b
+            .strip_suffix(" -|\"\"")
+            .and_then(|view| a.strip_prefix(view));
+        if matches!(either, Some(" -" | " \"\"")) {
+            b.clone_from(a);
+        }
+    }
+    let j = keep(&js);
     // The runner saves initial values at boot. JS may leave those keys absent.
     let initial_store: BTreeMap<_, _> = r
         .iter()
@@ -927,6 +939,35 @@ mod tests {
         let report = crate::property::evaluate(&properties, &js);
         assert_eq!(report.failures.len(), 1);
         assert_eq!(report.failures[0].step, 1);
+    }
+
+    /// The driver's `-|""` is a static text with no text in it, which the
+    /// program wrote as `text ""` or with no value: either of the runner's
+    /// lines for that view, and no other.
+    #[test]
+    fn verdict_takes_a_static_empty_text_as_empty_or_unvalued() {
+        let js = serde_json::json!({
+            "lines": ["== boot", "outcome ok", "view \"t\" -|\"\""]
+        })
+        .to_string();
+        let rust = |line: &str| -> Vec<String> {
+            vec!["== boot".into(), "outcome ok".into(), line.into()]
+        };
+        for line in ["view \"t\" -", "view \"t\" \"\""] {
+            let JsVerdict::Agree { js } = verdict(&rust(line), &js, &BTreeSet::new()) else {
+                panic!("{line}");
+            };
+            assert_eq!(js[2], line);
+        }
+        for line in ["view \"t\" \"x\"", "view \"u\" -"] {
+            assert!(
+                matches!(
+                    verdict(&rust(line), &js, &BTreeSet::new()),
+                    JsVerdict::Diverge { at: 2, .. }
+                ),
+                "{line}"
+            );
+        }
     }
 
     #[test]

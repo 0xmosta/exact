@@ -293,7 +293,10 @@ export function P(e, name, f, fallback) {
     // `$unset`: no text, as the runner's cleared row, not an empty one (difftest's drive.mjs)
     if (name === 'text') {
       e.$unset = v == null;
-      if (!e.childElementCount && e.textContent !== (v ?? '')) e.textContent = v ?? '';
+      // Its value is its first text node; the runs and the anchors of the regions it holds follow it and stay.
+      const t = v ?? '', n = e.firstChild;
+      if (n?.nodeType !== 3) t && e.prepend(t);
+      else if (n.data !== t) n.data = t;
     } else if (name === 'value') {
       if (e.localName === 'select') {
         onMount(() => Selects.add(e), (e.$selectMountKey ??= {}));

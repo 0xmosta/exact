@@ -1679,7 +1679,8 @@ answer's storage is in flight, LLP 1097). Use `clock data` to land pending
 replies and run their `then` actions at the current virtual time. `clock settle`
 can advance virtual time for motion and can reach a task due within 1 ms even
 without motion. Use `clock +N` to advance to a timer's due time directly.
-`expect text` reads the node's text, else a control's value (a `select`'s chosen
+`expect text` reads the node's text, and for a `text` that holds runs its own
+value followed by theirs, as it is drawn; else a control's value (a `select`'s chosen
 value, not its options), else its descendants' text in order (a button's label),
 else a field's value: the text in its editor, which is not its bound `value`
 after an edit its `input` action did not assign.

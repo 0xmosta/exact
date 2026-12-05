@@ -46,12 +46,15 @@ export {
   resolveFaultPrefix,
 } from './agent-origins.mjs';
 
-/** The text `expect text` reads (kanban F19, shop F15): the node's own `text`, else a checkbox's `checked` as `true` or `false`, else a control's value (a select's options
+/** The text `expect text` reads (kanban F19, shop F15): the node's own `text`, and for a paragraph its runs' after it, as it is drawn;
+ * else a checkbox's `checked` as `true` or `false`, else a control's value (a select's options
  * are its choices, not its text; LLP 1087 wizard trials), else its descendants' in order — the web's `textContent`, a button's
  * label — else a field's value. `nodes` is a `tree` reply's, in preorder. */
 export function textOf(nodes, node, live = false) {
-  if (node.props.text != null) return node.props.text;
-  const at = nodes.indexOf(node), runs = [];
+  // A Markdown text reads as its source alone: the web's tree lists nothing under one (agent.js `kids`).
+  const paragraph = /^(Text|SvgText|SvgTSpan)$/.test(node.type) && node.props.markup !== 'markdown';
+  if (node.props.text != null && !paragraph) return node.props.text;
+  const at = nodes.indexOf(node), runs = node.props.text != null ? [node.props.text] : [];
   // A checkbox or switch (only those take `checked`): `true` or `false`.
   if (node.type === 'Control' && node.props.checked != null) return String(node.props.checked);
   if (node.type === 'Control' && node.props.value != null) return node.props.value;

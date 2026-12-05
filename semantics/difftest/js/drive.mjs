@@ -453,17 +453,17 @@ async function drive(script, c, hostSources, css = '') {
     walk(root, e => {
       const id = e.getAttribute('data-testid');
       if (id == null) return;
-      // A text, or an option (its label is its text, as agent.js reads it).
-      const svgText = (e.localName === 'text' || e.localName === 'tspan') && !e.childElementCount;
-      // A paragraph of inline runs has no text of its own: its runs carry it (agent.js `record`, `run`).
+      // A text, an inline run (agent.js `run`), an option (its label) or an SVG text reads as its own value, and
+      // `-` with none, as the runner's node has a `Text` or has none (observe.rs, Observe.lean `viewLines`). What
+      // it holds, its runs or a slot's region, reads on its own lines.
       const run = e.parentElement?.hasAttribute('data-exact-text') && e.parentElement.getAttribute('markup') !== 'markdown';
+      const textual = e.hasAttribute('data-exact-text') || e.localName === 'option' || e.localName === 'text' || e.localName === 'tspan' || run;
       // A live `time`'s text is a host presentation the runner's observation leaves out (observe.rs).
       const liveTime = e.localName === 'time' && e.hasAttribute('datetime');
-      // A paragraph of inline runs has no text of its own: its runs carry it (agent.js `record`, `run`),
-      // including when every run region is currently empty (its region anchors are comment nodes).
-      const hasRuns = e.childElementCount > 0 || (e.$unset === undefined && !e.textContent && e.childNodes.some(c => c.nodeType === 8));
-      const text = !liveTime && (e.hasAttribute('data-exact-text') || e.localName === 'option' || svgText || run) && (e.$source != null || !hasRuns)
-        ? (e.$unset ? '-' : quote(e.$source ?? e.textContent)) : '-';
+      const own = e.$source ?? e.childNodes.filter(c => c.nodeType === 3).map(c => c.data).join('');
+      // A bound text says whether it has a value (tree.js `$unset`). A static one with no text is `text ""` or a
+      // text with no value: the compiler writes both the same (rows.rs `attributes`), so the line says either.
+      const text = !textual || liveTime || e.$unset ? '-' : own === '' && e.$unset === undefined ? '-|""' : quote(own);
       out.push(`view ${quote(id)} ${text}`);
     }, true);
   };

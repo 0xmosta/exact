@@ -196,12 +196,16 @@ if (process.argv.includes('--stress-url')) {
 // page's sheet and none in an entry), so an entry that names the sheet holds new file names: RealWorld's two were
 // lowered by 151 and 146 B, and the starter's raised by 21 and 25 B and Caltrain's by 5 and 1 B. Hello and the video
 // player name no sheet and do not move. These six moved by that change's own difference.
+// A bound text's value is written into the element's first text node, so the runs and the regions' anchors the text
+// holds stay (fixes expo/exact#3485; tree.js `P`): the starter's two were raised by 24 and 22 B, RealWorld's by 120 and
+// 109 B and Caltrain's by 39 and 48 B. The video player's two measured smaller and do not move, and hello links none.
+// These six moved by that change's own difference.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 58361, eager: 72279 },
-  realworld: { target: 45 * 1024, entry: 78766, eager: 101632 },
+  starter: { target: 45 * 1024, entry: 58385, eager: 72301 },
+  realworld: { target: 45 * 1024, entry: 78886, eager: 101741 },
   'video-player': { target: 17 * 1024, entry: 35236, eager: 44073 },
-  caltrain: { target: 25 * 1024, entry: 73495, eager: 111223 },
+  caltrain: { target: 25 * 1024, entry: 73534, eager: 111271 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
