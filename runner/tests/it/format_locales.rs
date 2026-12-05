@@ -227,3 +227,155 @@ fn a_table_formats_as_its_nearest_listed_locale() {
     // A table the plan lacks is refused, never guessed.
     assert_eq!(at("fr"), None);
 }
+
+/// LLP 1054.000.003 D7/D9: computed currency codes and digit counts in `en-US`
+/// (`""`) and a baked locale (`"de"`). Every listed code formats as its oracle
+/// row; an unlisted code or an out-of-range digit count prints `""`, and `-0`
+/// is 0.
+#[test]
+fn computed_codes_and_digits_print_blank_outside_the_rule_in_en_and_de() {
+    let plan = plan(&["de"]);
+    let codes: Vec<&str> = Stdlib::FormatNumber.params()[2]
+        .split(" | ")
+        .filter(|c| c.starts_with('"'))
+        .map(|c| c.trim_matches('"'))
+        .collect();
+    assert_eq!(codes.len(), 24);
+    let oracle: std::collections::BTreeMap<(String, String), String> = rows()
+        .into_iter()
+        .filter_map(|(loc, f, args, want)| {
+            if !matches!(loc.as_str(), "en" | "de") || f != Stdlib::FormatNumber {
+                return None;
+            }
+            if args.first().and_then(Value::as_number) != Some(-1234.5)
+                || args.get(1).and_then(Value::as_str) != Some("currency")
+            {
+                return None;
+            }
+            let code = args.get(2)?.as_str()?.to_owned();
+            Some(((loc, code), want))
+        })
+        .collect();
+    assert_eq!(oracle.len(), 48);
+    assert_eq!(oracle[&("de".into(), "CAD".into())], "-1.234,50\u{a0}CA$");
+    for (loc, oracle_loc) in [("", "en"), ("de", "de")] {
+        for &code in &codes {
+            let want = &oracle[&(oracle_loc.to_owned(), code.to_owned())];
+            let got = formatting(
+                Stdlib::FormatNumber,
+                &[
+                    Value::Number(-1234.5),
+                    Value::str("currency"),
+                    Value::str(code),
+                    Value::str(loc),
+                ],
+                &plan,
+            );
+            assert_eq!(got, Some(Value::str(want)), "{loc:?} {code}");
+        }
+        for bad in ["XXX", "usd", " USD", "", "toString", "__proto__"] {
+            assert_eq!(
+                formatting(
+                    Stdlib::FormatNumber,
+                    &[
+                        Value::Number(1.5),
+                        Value::str("currency"),
+                        Value::str(bad),
+                        Value::str(loc),
+                    ],
+                    &plan,
+                ),
+                Some(Value::str("")),
+                "{loc:?} code {bad:?}"
+            );
+        }
+        for bad in [-1.0, 101.0, 2.5, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(
+                formatting(
+                    Stdlib::FormatNumber,
+                    &[
+                        Value::Number(1.5),
+                        Value::str("decimal"),
+                        Value::Number(bad),
+                        Value::str(loc),
+                    ],
+                    &plan,
+                ),
+                Some(Value::str("")),
+                "{loc:?} decimal digits {bad}"
+            );
+        }
+        for n in [1.5, -0.0] {
+            let neg_zero = formatting(
+                Stdlib::FormatNumber,
+                &[
+                    Value::Number(n),
+                    Value::str("decimal"),
+                    Value::Number(-0.0),
+                    Value::str(loc),
+                ],
+                &plan,
+            );
+            let pos_zero = formatting(
+                Stdlib::FormatNumber,
+                &[
+                    Value::Number(n),
+                    Value::str("decimal"),
+                    Value::Number(0.0),
+                    Value::str(loc),
+                ],
+                &plan,
+            );
+            assert_eq!(neg_zero, pos_zero, "{loc:?} decimal -0 for {n}");
+        }
+        assert_eq!(
+            formatting(
+                Stdlib::FormatNumber,
+                &[
+                    Value::Number(1.5),
+                    Value::str("currency"),
+                    Value::Number(2.0),
+                    Value::str(loc),
+                ],
+                &plan,
+            ),
+            None,
+            "{loc:?} non-string currency code traps"
+        );
+    }
+    for bad in [-1.0, 101.0, 2.5, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(
+            formatting(
+                Stdlib::ToFixed,
+                &[Value::Number(1.5), Value::Number(bad)],
+                &plan
+            ),
+            Some(Value::str("")),
+            "toFixed digits {bad}"
+        );
+        assert_eq!(
+            formatting(
+                Stdlib::ToFixed,
+                &[Value::Number(1e21), Value::Number(bad)],
+                &plan
+            ),
+            Some(Value::str("")),
+            "toFixed 1e21 digits {bad}"
+        );
+    }
+    for n in [1.5, -0.0] {
+        assert_eq!(
+            formatting(
+                Stdlib::ToFixed,
+                &[Value::Number(n), Value::Number(-0.0)],
+                &plan
+            ),
+            formatting(
+                Stdlib::ToFixed,
+                &[Value::Number(n), Value::Number(0.0)],
+                &plan
+            ),
+            "toFixed -0 for {n}"
+        );
+    }
+}

@@ -1,7 +1,7 @@
 // The formatters in a locale other than en-US on the JS target (LLP 1054.000.003 D6): runner/src/format/locale.rs's
 // rules over the same record (contract/lower/src/formats.rs has its fields), byte for byte. Imported only by a plan
 // whose tables carry format data (emit.rs), which hands it the records with `formats`.
-import { localized, wall, dateWall, civil, rounded, shortest, x_formatDate, x_formatTime, CODES, sameYear } from "./format.js";
+import { localized, wall, dateWall, civil, rounded, shortest, x_formatDate, x_formatTime, CODES, sameYear, validDigits } from "./format.js";
 import { memo } from "./rt.js";
 import { reportPlace } from "./navigation.js";
 
@@ -61,11 +61,11 @@ function body(r, int, frac, least, symbols = [r[F.decimal], r[F.group], r[F.grou
 /** A percentage and an amount of money take their own symbols and grouping (locale.rs `styled`). */
 function styled(r, n, style, code) {
   let pair, symbol = "", min = 0, max = 3, shift = 0, money;
-  if (style === "decimal") { pair = r[F.decimalStyle]; if (typeof code === "number") min = max = code; }
+  if (style === "decimal") { pair = r[F.decimalStyle]; if (typeof code === "number") { if (!validDigits(code)) return ""; min = max = code + 0; } }
   else if (style === "percent") { pair = r[F.percent]; max = 0; shift = 2; money = pair.split(US).slice(2); }
   else if (style === "currency") {
     const i = Object.keys(CODES).indexOf(code);
-    if (i < 0) return null;
+    if (i < 0) return "";
     min = max = CODES[code];
     const [t, s, ...symbols] = item(r, F.currencies, i).split(GS);
     symbol = s; pair = item(r, F.currencyTemplates, +t); money = symbols;

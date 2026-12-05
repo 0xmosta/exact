@@ -324,6 +324,18 @@ mod tests {
     }
 
     #[test]
+    fn the_card_shows_the_value_for_each_number_format() {
+        let card = card();
+        for call in [
+            r#"formatNumber(n, "currency", code)"#,
+            r#"formatNumber(n, "decimal", digits?)"#,
+            r#"formatNumber(n, "compact"|"percent")"#,
+        ] {
+            assert!(card.contains(call), "{call}");
+        }
+    }
+
+    #[test]
     fn every_function_every_part_every_step_and_the_operations_are_on_it() {
         let (lines, intrinsics) = function_lines();
         let standard: Vec<_> = functions::functions()

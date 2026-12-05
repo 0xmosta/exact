@@ -38,6 +38,7 @@ mod held;
 mod injects;
 mod lists;
 mod literals;
+pub use literals::is_literal as is_literal_argument;
 mod media;
 mod mutations;
 mod payload;
@@ -63,10 +64,8 @@ use contract_syntax::{BinOp, Component, Expr, File, Span, TemplatePart, TypeExpr
 use exact_plan::Stdlib;
 use frame::Frame;
 use injects::check_injects;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// A closed type.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -311,6 +310,9 @@ pub struct Shapes {
     /// The calls a child writes of a name it holds no action of
     /// (`contract_syntax::inline::free_calls`): never the root's action.
     pub free_calls: std::collections::BTreeSet<Span>,
+    /// Formatter calls in child components whose value argument was written as
+    /// a non-literal expression before component substitution.
+    pub(crate) computed_format_calls: BTreeSet<Span>,
     /// The sounds the app declares, by path (LLP 1096 D1): a literal
     /// `playSound` source names one.
     pub sounds: std::collections::BTreeSet<String>,
@@ -886,10 +888,11 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                 }
                 let mut given = Vec::with_capacity(args.len());
                 for (i, (arg, spec)) in args.iter().zip(f.params()).enumerate() {
-                    if let Some(ty) = literals::check_argument(f, i, spec, args, arg)? {
-                        given.push(ty);
+                    let Some(spec) =
+                        literals::check_argument(f, i, spec, args, *span, shapes, &mut given)?
+                    else {
                         continue;
-                    }
+                    };
                     let t = infer(arg, scope, shapes)?;
                     given.push(t.clone());
                     if !checks::roster_accepts(f, spec, &t) {
@@ -1300,7 +1303,11 @@ fn check_with_sites(
     // scope, refused before anything expands (LLP 1089 D1).
     let ambiguous = contract_syntax::inline::calls::ambiguous(file);
     shapes.ambiguous = ambiguous.iter().map(|a| a.span).collect();
-    shapes.free_calls = contract_syntax::inline::free_calls(file);
+    shapes.free_calls = contract_syntax::inline::free_calls(file, |name, args, span| {
+        if literals::has_computed_format_value(name, args) {
+            shapes.computed_format_calls.insert(span);
+        }
+    });
     let mut types = Types {
         shapes,
         components: Vec::new(),
@@ -1473,27 +1480,6 @@ fn check_root(
     held::root_derives(&expanded.root, &types.components[0], sink);
     let invalid = check_injects(root, &scope, types, file, sink, refused_bindings);
     (independent, invalid)
-}
-
-#[cfg(test)]
-mod d11_diagnostic_tests {
-    #[test]
-    fn option_error_and_data_fields_name_failure_and_match() {
-        for field in ["error", "data"] {
-            let src = format!(
-                "component App\n  state m: option<string> = none\n  view\n    text m.{field}\n"
-            );
-            let file = contract_syntax::parse(&src).unwrap();
-            let err = crate::check(&file, |_| false)
-                .err()
-                .expect("expected type error");
-            assert_eq!(err.id, "type-not-a-record", "{err:?}");
-            assert!(
-                err.message.contains("failure(m)") && err.message.contains("case some(v)"),
-                "{err:?}"
-            );
-        }
-    }
 }
 
 #[cfg(test)]

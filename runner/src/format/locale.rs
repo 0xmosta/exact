@@ -175,10 +175,18 @@ pub(super) fn formatting(
         }
         Stdlib::FormatNumber => {
             let n = num(0)?;
-            match (style(1)?, args.get(2).and_then(Value::as_number)) {
-                ("compact", _) => compact(&r, n),
-                ("decimal", Some(d)) => styled_digits(&r, n, super::digits(d, 100)? as usize),
-                (other, _) => styled(&r, n, other, style(2).unwrap_or(""))?,
+            match style(1)? {
+                "compact" => compact(&r, n),
+                "decimal" => match num(2) {
+                    Some(d) => match super::digits(d, 100) {
+                        Some(d) => styled_digits(&r, n, d as usize),
+                        None => String::new(),
+                    },
+                    None => styled(&r, n, "decimal", "")?,
+                },
+                "percent" => styled(&r, n, "percent", "")?,
+                "currency" => styled(&r, n, "currency", style(2)?)?,
+                _ => return None,
             }
         }
         _ => return None,
@@ -221,7 +229,9 @@ fn styled(r: &Record<'_>, n: f64, style: &str, code: &str) -> Option<String> {
             (r.get(Field::Percent), "", 0, 0, 2)
         }
         "currency" => {
-            let i = CURRENCIES.iter().position(|c| c.0 == code)?;
+            let Some(i) = CURRENCIES.iter().position(|c| c.0 == code) else {
+                return Some(String::new());
+            };
             let digits = CURRENCIES[i].2 as usize;
             let mut item = r.item(Field::Currencies, i).split('\u{1d}');
             let (template, symbol) = (item.next()?, item.next()?);

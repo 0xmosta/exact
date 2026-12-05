@@ -778,3 +778,21 @@ fn a_derive_dependency_in_a_let_initializer_is_outside_its_binding() {
         assert_eq!(sink.errors[0].id, id, "{:?}", sink.errors);
     }
 }
+
+#[test]
+fn option_error_and_data_fields_name_failure_and_match() {
+    for field in ["error", "data"] {
+        let src = format!(
+            "component App\n  state m: option<string> = none\n  view\n    text m.{field}\n"
+        );
+        let file = contract_syntax::parse(&src).unwrap();
+        let err = crate::check(&file, |_| false)
+            .err()
+            .expect("expected type error");
+        assert_eq!(err.id, "type-not-a-record", "{err:?}");
+        assert!(
+            err.message.contains("failure(m)") && err.message.contains("case some(v)"),
+            "{err:?}"
+        );
+    }
+}

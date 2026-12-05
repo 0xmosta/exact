@@ -927,8 +927,16 @@ fn two_digit_hours_month_days_and_fixed_digits_are_intl_s() {
         }
     }
     assert_eq!(fixed(f64::NAN, 2.0), Some(Value::str("")));
-    assert_eq!(fixed(1.0, 101.0), None, "past the roster's 0..=100");
-    assert_eq!(fixed(1.0, 1.5), None, "a whole number of digits");
+    assert_eq!(
+        fixed(1.0, 101.0),
+        Some(Value::str("")),
+        "past the roster's 0..=100"
+    );
+    assert_eq!(
+        fixed(1.0, 1.5),
+        Some(Value::str("")),
+        "a whole number of digits"
+    );
 }
 
 /// D7: every entry prints `""` for a non-finite argument or an offset past
@@ -1052,15 +1060,21 @@ fn to_fixed_is_javascript_s_and_format_decimal_is_exact() {
             "formatDecimal({x}, {d})"
         );
     }
-    // Digits the compiler refuses are refused here too, never guessed.
-    for (f, d) in [
-        (Stdlib::ToFixed, 101.0),
-        (Stdlib::ToFixed, 1.5),
-        (Stdlib::ToFixed, -1.0),
-        (Stdlib::FormatDecimal, 21.0),
-    ] {
-        assert_eq!(fixed(f, 1.0, d), None, "{f:?} at {d}");
+    // Out-of-range computed digits print `""` for `toFixed`; `formatDecimal`'s
+    // stays a literal, so out-of-range digits are still refused there.
+    for d in [101.0, 1.5, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(
+            fixed(Stdlib::ToFixed, 1.0, d),
+            Some(Value::str("")),
+            "toFixed at {d}"
+        );
     }
+    assert_eq!(fixed(Stdlib::ToFixed, 1e21, 101.0), Some(Value::str("")));
+    assert_eq!(
+        fixed(Stdlib::ToFixed, 1.5, -0.0),
+        fixed(Stdlib::ToFixed, 1.5, 0.0)
+    );
+    assert_eq!(fixed(Stdlib::FormatDecimal, 1.0, 21.0), None);
 }
 
 /// (thenMs, nowMs, utcOffset, "day", "day-time", "list") of `formatDay`
@@ -1175,11 +1189,27 @@ fn a_style_outside_the_table_is_refused_not_guessed() {
         ),
         None
     );
-    // A code the roster does not list, or none, is no currency (LLP 1116 D8).
-    for code in ["XYZ", "usd", ""] {
+    // A computed code outside the 24 prints `""` (LLP 1054.000.003 D7/D9); a
+    // non-string code is still refused.
+    for code in ["XYZ", "XXX", "usd", " USD", ""] {
         let args = [Value::Number(1.0), Value::str("currency"), Value::str(code)];
-        assert_eq!(formatting(Stdlib::FormatNumber, &args), None, "{code}");
+        assert_eq!(
+            formatting(Stdlib::FormatNumber, &args),
+            Some(Value::str("")),
+            "{code}"
+        );
     }
+    assert_eq!(
+        formatting(
+            Stdlib::FormatNumber,
+            &[
+                Value::Number(1.0),
+                Value::str("currency"),
+                Value::Number(2.0)
+            ]
+        ),
+        None
+    );
     // `formatTime` is the core's, never the capability's.
     assert_eq!(
         formatting(

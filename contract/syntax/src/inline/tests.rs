@@ -9,6 +9,40 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const NAMES: [&str; 4] = ["a", "b", "o", "p"];
 
+#[test]
+fn child_call_scan_includes_task_constants() {
+    let file = crate::parse(
+        r#"component App
+  view
+    Child()
+component Child
+  state count = 0
+  action tick
+    count = count + 1
+  task ticker when enabled()
+    every(interval(), tick, tolerance=tolerance())
+  view
+    text label()
+"#,
+    )
+    .unwrap();
+    let mut calls = Vec::new();
+    let free = super::free_calls(&file, |name, _, span| calls.push((name.to_owned(), span)));
+    let seen: Vec<_> = calls
+        .iter()
+        .map(|(name, span)| (name.as_str(), free.contains(span)))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("enabled", true),
+            ("label", true),
+            ("interval", false),
+            ("tolerance", false),
+        ]
+    );
+}
+
 /// The names of Editor's state in rendering order, including both arms of a branch.
 fn editor_names(view: &str) -> Vec<String> {
     let source = format!("component App\n  view\n    main\n{view}\ncomponent Editor\n  state draft = \"\"\n  view\n    text draft\ncomponent Twice\n  slot\n  view\n    column\n      children\n      children\n");

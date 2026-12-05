@@ -296,7 +296,12 @@ pub fn hygiene(expanded: &mut Expanded, file: &File) {
 /// scope only (LLP 1089 D1), so such a call is a `fn`'s, a standard
 /// function's or the strings' `t`. Inlining lifts it into the root
 /// unchanged, where the root's action of that name would otherwise capture it.
-pub fn free_calls(file: &File) -> BTreeSet<crate::Span> {
+/// `visit` also sees calls in task intervals and options, where lowering
+/// requires literals and inlining leaves the expressions untouched.
+pub fn free_calls(
+    file: &File,
+    mut visit: impl FnMut(&str, &[Expr], crate::Span),
+) -> BTreeSet<crate::Span> {
     fn statements<'a>(body: &'a [Stmt], out: &mut Vec<&'a Expr>) {
         for s in body {
             match s {
@@ -364,9 +369,21 @@ pub fn free_calls(file: &File) -> BTreeSet<crate::Span> {
                     .chain(&c.injects)
                     .any(|p| p.name == name && p.ty.as_ref().is_some_and(is_action))
         };
-        for e in exprs.into_iter().flat_map(Expr::walk) {
-            if let Expr::Call(name, _, span) = e {
-                if !own(name) {
+        let constants = c
+            .tasks
+            .iter()
+            .flat_map(|t| std::iter::once(&t.timer.0).chain(t.options.iter().map(|(_, e, _)| e)));
+        let roots = exprs
+            .into_iter()
+            .map(|e| (e, true))
+            .chain(constants.map(|e| (e, false)));
+        for (root, may_capture_action) in roots {
+            for e in root.walk() {
+                let Expr::Call(name, args, span) = e else {
+                    continue;
+                };
+                visit(name, args, *span);
+                if may_capture_action && !own(name) {
                     out.insert(*span);
                 }
             }

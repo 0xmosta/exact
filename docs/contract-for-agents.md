@@ -559,8 +559,9 @@ what to write. Nothing runs because a value changed (no `useEffect` or watch).
   not an integer prints `""`, so round first. `x.toFixed(2)` is the web's
   `x.toFixed(2)`, for a measured number (`km.toFixed(1)`): it rounds the
   binary value too (`(1.005).toFixed(2)` is `"1.00"`) and sums of dollars drift
-  (`0.1 + 0.2`), which is why money is counted in cents. Both take the digits as a whole-number literal (`toFixed` 0–100,
-  `formatDecimal` 0–20), never a variable, and print `""` for `NaN` or
+  (`0.1 + 0.2`), which is why money is counted in cents. `formatDecimal` takes `digits` as
+  a whole-number literal (0–20); `toFixed` takes a literal or computed whole number (0–100;
+  an out-of-range computed count prints `""`, `-0` is `0`), and both print `""` for `NaN` or
   `Infinity` (JavaScript's `toFixed` prints `"NaN"`).
 
 ```contract

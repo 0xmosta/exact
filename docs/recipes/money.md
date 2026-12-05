@@ -41,8 +41,9 @@ test "money is grouped and rounded to the cent"
 
 - Store and send cents (`round(dollars * 100)` once, where the text is parsed): adding
   binary fractions drifts (`0.1 + 0.2`). Round each computed amount once, to a cent.
-- `formatNumber(n, "currency", "<code>")` takes an ISO 4217 code literal (USD, EUR, GBP,
-  JPY, …; an unknown code is refused at compile time). `formatNumber(n, "decimal")` is a
+- `formatNumber(n, "currency", code)` takes one of the 24 ISO 4217 codes (USD, EUR, GBP,
+  JPY, …): a literal is checked at compile time, and a computed code outside the 24 prints
+  `""`. `formatNumber(n, "decimal")` is a
   grouped number (`1,234.5`), `formatNumber(n, "percent")` a percentage of a fraction
   (`0.256` is `26%`). These are the en-US forms; with a German strings table shown they
   are `1.481,47 $`, `1.234,5` and `26 %`, in the table's locale

@@ -66,12 +66,29 @@ pub fn formatting(f: Stdlib, args: &[Value], plan: &Plan) -> Option<Value> {
             };
             day_label(num(0)?, num(1)?, num(2)?, mode)
         }
-        Stdlib::FormatNumber => match (style(1)?, num(2)) {
-            ("compact", _) => compact(num(0)?),
-            ("decimal", Some(d)) => decimal_digits(num(0)?, digits(d, 100)? as usize),
-            (other, _) => styled(num(0)?, other, style(2).unwrap_or(""))?,
-        },
-        Stdlib::ToFixed => to_fixed(num(0)?, digits(num(1)?, 100)?),
+        Stdlib::FormatNumber => {
+            let n = num(0)?;
+            match style(1)? {
+                "compact" => compact(n),
+                "decimal" => match num(2) {
+                    Some(d) => match digits(d, 100) {
+                        Some(d) => decimal_digits(n, d as usize),
+                        None => Value::str(""),
+                    },
+                    None => styled(n, "decimal", "")?,
+                },
+                "percent" => styled(n, "percent", "")?,
+                "currency" => styled(n, "currency", style(2)?)?,
+                _ => return None,
+            }
+        }
+        Stdlib::ToFixed => {
+            let n = num(0)?;
+            match digits(num(1)?, 100) {
+                Some(d) => to_fixed(n, d),
+                None => Value::str(""),
+            }
+        }
         Stdlib::FormatDecimal => format_decimal(num(0)?, digits(num(1)?, 20)?),
         _ => return None,
     })
@@ -367,7 +384,8 @@ const CURRENCIES: [(&str, &str, u32); 24] = [
 ///   before the symbol: `-0`, `-$5.00`, `-0%`;
 /// - a non-finite value is `""`, as every format's is (D7).
 ///
-/// `None` for a style or code the compiler would have refused.
+/// `None` for a style the compiler would have refused. An unlisted currency
+/// code prints `""` (LLP 1054.000.003 D7/D9).
 fn styled(n: f64, style: &str, code: &str) -> Option<Value> {
     styled_in(n, style, code, None)
 }
@@ -387,7 +405,9 @@ fn styled_in(n: f64, style: &str, code: &str, digits: Option<usize>) -> Option<V
         },
         "percent" => ("", 0, 0, 2),
         "currency" => {
-            let &(_, symbol, digits) = CURRENCIES.iter().find(|c| c.0 == code)?;
+            let Some(&(_, symbol, digits)) = CURRENCIES.iter().find(|c| c.0 == code) else {
+                return Some(Value::str(""));
+            };
             (symbol, digits as usize, digits as usize, 0)
         }
         _ => return None,
@@ -475,8 +495,7 @@ fn js_digits(x: f64) -> (Vec<u8>, Vec<u8>) {
     (digits, frac)
 }
 
-/// A digits argument the compiler admitted (a whole-number literal up to
-/// `max`); `None` for any other, as for a style it would have refused.
+/// A whole-number digit count in `0..=max` (`-0` is 0), or `None` outside it.
 fn digits(d: f64, max: u32) -> Option<u32> {
     (d.fract() == 0.0 && (0.0..=f64::from(max)).contains(&d)).then_some(d as u32)
 }

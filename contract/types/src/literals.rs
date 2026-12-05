@@ -1,8 +1,10 @@
-//! Roster parameters written as literals at the call: a style (`"medium" |
+//! Roster parameters checked against literals at the call: a style (`"medium" |
 //! "month-year"`), a digit count (`0..=100`), or `formatNumber`'s
-//! style-dependent third argument.
+//! style-dependent third argument. Value arguments (`formatNumber`'s currency
+//! code and decimal digit count, and `toFixed`'s digit count) may also be
+//! computed expressions of their type (@ref LLP 1054.000.003 D9).
 
-use crate::{err, Ty, TypeError};
+use crate::{err, Shapes, Ty, TypeError};
 use contract_syntax::{Expr, Span, UnOp};
 use exact_plan::Stdlib;
 
@@ -14,18 +16,44 @@ pub(crate) fn is_refusal(id: &str) -> bool {
     matches!(id, STYLE | DIGITS)
 }
 
-/// Check a roster parameter whose table spec requires a literal (string
-/// choices, a whole-number range, or `formatNumber`'s style-dependent third
-/// argument). Returns `Ok(None)` for ordinary typed parameters.
+/// A value supplied by an expression can become a literal after component substitution.
+pub(crate) fn has_computed_format_value(name: &str, args: &[Expr]) -> bool {
+    let arg = if name == Stdlib::FormatNumber.name() {
+        args.get(2)
+    } else if name == Stdlib::ToFixed.name() {
+        args.get(1)
+    } else {
+        return false;
+    };
+    arg.is_some_and(|arg| !is_literal(arg))
+}
+
+/// Whether `arg` at `call_span` is computed rather than written as a literal
+/// at the call (either non-literal now, or non-literal before component
+/// substitution).
+fn is_computed_value(arg: &Expr, call_span: Span, shapes: &Shapes) -> bool {
+    !is_literal(arg) || shapes.computed_format_calls.contains(&call_span)
+}
+
+/// Check a roster parameter whose table spec names literals (string choices, a
+/// whole-number range, or `formatNumber`'s style-dependent third argument).
+/// Returns `Ok(None)` when a literal was accepted (recording its type in
+/// `given`), or `Ok(Some(spec))` for the roster type spec the caller must infer
+/// and check against (`"string"` or `"number"` for a computed currency code or
+/// digit count, else `spec` unchanged).
 pub(crate) fn check_argument(
     f: Stdlib,
     i: usize,
-    spec: &str,
+    spec: &'static str,
     args: &[Expr],
-    arg: &Expr,
-) -> Result<Option<Ty>, TypeError> {
+    call_span: Span,
+    shapes: &Shapes,
+    given: &mut Vec<Ty>,
+) -> Result<Option<&'static str>, TypeError> {
+    debug_assert!(i < args.len());
+    let arg = &args[i];
     if f == Stdlib::FormatNumber && i == 2 {
-        return format_number_option(spec, args, arg);
+        return format_number_option(spec, args, arg, call_span, shapes, given);
     }
     if spec.starts_with('"') {
         debug_assert!(
@@ -34,13 +62,18 @@ pub(crate) fn check_argument(
             f.name()
         );
         literal_argument(f.name(), i, None, spec, arg, None)?;
-        return Ok(Some(Ty::String));
+        given.push(Ty::String);
+        return Ok(None);
     }
     if let Some(range) = spec.split_once("..=") {
+        if f == Stdlib::ToFixed && is_computed_value(arg, call_span, shapes) {
+            return Ok(Some("number"));
+        }
         digits_argument(f.name(), i, None, range, arg, DIGITS, None)?;
-        return Ok(Some(Ty::Number));
+        given.push(Ty::Number);
+        return Ok(None);
     }
-    Ok(None)
+    Ok(Some(spec))
 }
 
 /// Check style-dependent required trailing arguments after the present
@@ -60,23 +93,39 @@ pub(crate) fn check_required(f: Stdlib, args: &[Expr], span: Span) -> Result<(),
 }
 
 /// `formatNumber`'s third argument depends on its style (already checked at
-/// argument 2): `"currency"` takes a listed ISO 4217 code literal
-/// (@ref LLP 1116 D8), `"decimal"` an optional fraction digit count literal
-/// (expo/exact#491), and `"compact"` and `"percent"` take only two arguments.
-fn format_number_option(spec: &str, args: &[Expr], arg: &Expr) -> Result<Option<Ty>, TypeError> {
+/// argument 2): `"currency"` takes an ISO 4217 code (@ref LLP 1116 D8),
+/// `"decimal"` an optional fraction digit count (expo/exact#491), and
+/// `"compact"` and `"percent"` take only two arguments. Literals are checked
+/// here; computed values are typed by the caller as `string` or `number`
+/// (@ref LLP 1054.000.003 D9).
+fn format_number_option(
+    spec: &str,
+    args: &[Expr],
+    arg: &Expr,
+    call_span: Span,
+    shapes: &Shapes,
+    given: &mut Vec<Ty>,
+) -> Result<Option<&'static str>, TypeError> {
     let Some(Expr::Str(style, _)) = args.get(1) else {
         unreachable!("formatNumber style was checked at argument 2");
     };
     let (codes, range) = split_choice_and_range(spec);
     match style.as_str() {
         "currency" => {
+            if is_computed_value(arg, call_span, shapes) {
+                return Ok(Some("string"));
+            }
             let note = is_number_literal(arg).then_some(
                 "a number is a fraction digit count only with `\"decimal\"` (`formatNumber(n, \"decimal\", 1)`)",
             );
             literal_argument("formatNumber", 2, Some("currency"), codes, arg, note)?;
-            Ok(Some(Ty::String))
+            given.push(Ty::String);
+            Ok(None)
         }
         "decimal" => {
+            if is_computed_value(arg, call_span, shapes) {
+                return Ok(Some("number"));
+            }
             let (id, note) = if matches!(arg, Expr::Str(..)) {
                 (
                     STYLE,
@@ -88,7 +137,8 @@ fn format_number_option(spec: &str, args: &[Expr], arg: &Expr) -> Result<Option<
                 (DIGITS, None)
             };
             digits_argument("formatNumber", 2, Some("decimal"), range, arg, id, note)?;
-            Ok(Some(Ty::Number))
+            given.push(Ty::Number);
+            Ok(None)
         }
         "compact" | "percent" => err(
             STYLE,
@@ -122,10 +172,10 @@ fn subject(name: &str, i: usize, style: Option<&str>) -> String {
     }
 }
 
-/// A roster parameter spelled as string literals (`"medium" | "month-year"`)
-/// takes one of them, written as a literal: a style is chosen where the call
-/// is written, never computed or forwarded (@ref LLP 1054.000.003 D9; the
-/// precedent is `path()`'s route name).
+/// Checks a literal string argument against the quoted choices in `spec`
+/// (`"medium" | "month-year"`): a style must be written as a literal, and
+/// `formatNumber`'s currency code is checked here when written as one
+/// (@ref LLP 1054.000.003 D9; the precedent is `path()`'s route name).
 fn literal_argument(
     name: &str,
     i: usize,
@@ -163,10 +213,10 @@ fn literal_argument(
     )
 }
 
-/// A roster parameter spelled as a range (`0..=100`) takes a whole number in
-/// it, written as a number literal, as a style is (@ref LLP 1102 §3.2:
-/// `toFixed`'s and `formatDecimal`'s digits; JavaScript's `toFixed` throws a
-/// RangeError past 100).
+/// Checks a literal whole-number digit count in `lo..=hi` (@ref LLP 1102 §3.2,
+/// LLP 1054.000.003 D9): `formatDecimal`'s digits must be a literal; `toFixed`'s
+/// and `formatNumber(..., "decimal", ...)`'s are checked here when written as
+/// literals and typed as `number` otherwise.
 fn digits_argument(
     name: &str,
     i: usize,
@@ -194,6 +244,15 @@ fn digits_argument(
         ),
         arg.span(),
     )
+}
+
+/// Whether `arg` is written as a literal value (including a negated number
+/// literal such as `-1` or `-0`), as checked by roster literal parameters.
+pub fn is_literal(arg: &Expr) -> bool {
+    let lit =
+        matches!(arg, Expr::Str(..) | Expr::Bool(..) | Expr::None(_)) || is_number_literal(arg);
+    debug_assert_eq!(lit, written(arg) != "an expression");
+    lit
 }
 
 fn is_number_literal(arg: &Expr) -> bool {
@@ -344,20 +403,20 @@ component Show
             r#"formatNumber(1.5, "decimal")"#,
             r#"formatNumber(1.5, "decimal", 0)"#,
             r#"formatNumber(1.5, "decimal", 100)"#,
+            r#"formatNumber(1.5, "decimal", n)"#,
+            r#"formatNumber(1.5, "decimal", 1 + 1)"#,
             r#"formatNumber(1.5, "currency", "USD")"#,
+            r#"formatNumber(1.5, "currency", code)"#,
             r#"formatNumber(1.5, "compact")"#,
             r#"formatNumber(1.5, "percent")"#,
+            "(1.5).toFixed(n)",
+            "(1.5).toFixed(1 + 1)",
         ] {
             check_expr(ok).unwrap_or_else(|e| panic!("{ok}: {e}"));
         }
 
         // Issue #2786: `"decimal"` takes a fraction digit count 0..=100, never currency codes.
         for (call, given) in [
-            (r#"formatNumber(1.5, "decimal", n)"#, "given an expression"),
-            (
-                r#"formatNumber(1.5, "decimal", 1 + 1)"#,
-                "given an expression",
-            ),
             (r#"formatNumber(1.5, "decimal", -1)"#, "given `-1`"),
             (r#"formatNumber(1.5, "decimal", -0)"#, "given `-0`"),
             (r#"formatNumber(1.5, "decimal", 101)"#, "given `101`"),
@@ -377,23 +436,41 @@ component Show
             );
         }
 
-        // A wrapper `fn` cannot forward `formatNumber`'s decimal digit count either.
-        let file = contract_syntax::parse(
+        // Wrapper `fn`s and component props forward a currency code or digit count (LLP 1054.000.003 D9).
+        for src in [
             "fn dec(v: number, d: number): string = formatNumber(v, \"decimal\", d)\ncomponent App\n  view\n    text dec(1.5, 2)\n",
-        )
-        .unwrap();
-        let e = check(&file, |_| false)
-            .map(|_| ())
-            .expect_err("expected refusal");
-        assert_eq!(e.id, "type-literal-digits", "{e}");
-        assert!(
-            e.message
-                .contains(r#"argument 3 of `formatNumber` with `"decimal"`"#)
-                && e.message.contains("whole number from 0 to 100")
-                && e.message.ends_with("given an expression")
-                && !e.message.contains("USD"),
-            "{e}"
-        );
+            "fn cur(v: number, c: string): string = formatNumber(v, \"currency\", c)\ncomponent App\n  view\n    text cur(1.5, \"USD\")\n",
+            "fn fix(v: number, d: number): string = v.toFixed(d)\ncomponent App\n  view\n    text fix(1.5, 2)\n",
+            "enum Currency\n  \"USD\"\n  \"EUR\"\ncomponent App\n  state code: Currency = \"USD\"\n  view\n    text formatNumber(1.5, \"currency\", code)\n",
+            "component App\n  state code = \"USD\"\n  state digits = 2\n  view\n    Price(amount=1.5, code=code, digits=digits)\ncomponent Price\n  props\n    amount: number\n    code: string\n    digits: number\n  view\n    column\n      text formatNumber(amount, \"currency\", code)\n      text formatNumber(amount, \"decimal\", digits)\n      text amount.toFixed(digits)\n",
+        ] {
+            let file = contract_syntax::parse(src).unwrap();
+            check(&file, |_| false).unwrap_or_else(|e| panic!("{src}: {e}"));
+        }
+
+        // A non-literal of the wrong type is refused with `type-argument`.
+        for (call, expect) in [
+            (
+                r#"formatNumber(1.5, "currency", n)"#,
+                "argument 3 of `formatNumber` expects `string`, given `number`",
+            ),
+            (
+                r#"formatNumber(1.5, "currency", 1 + 1)"#,
+                "argument 3 of `formatNumber` expects `string`, given `number`",
+            ),
+            (
+                r#"formatNumber(1.5, "decimal", code)"#,
+                "argument 3 of `formatNumber` expects `number`, given `string`",
+            ),
+            (
+                "(1.5).toFixed(code)",
+                "argument 1 of `.toFixed(…)` expects `number`, given `string`",
+            ),
+        ] {
+            let e = fail(call);
+            assert_eq!(e.id, "type-argument", "{call}: {e}");
+            assert_eq!(e.message, expect, "{call}: {e}");
+        }
 
         // A string literal on `"decimal"` states the whole-number range and never lists currency codes.
         for (call, given) in [
@@ -472,9 +549,8 @@ component Show
             );
         }
 
-        // `"currency"` with an expression or unknown string lists the currency codes for `"currency"`.
+        // `"currency"` with an unknown literal lists the currency codes for `"currency"`.
         for (arg, given) in [
-            ("code", "given an expression"),
             (r#""XYZ""#, r#"given `"XYZ"`"#),
             (r#""KWD""#, r#"given `"KWD"`"#),
             (r#""\"USD\"""#, r#"given `"\"USD\""`"#),
@@ -531,12 +607,6 @@ component Show
                 "type-literal-digits",
                 "argument 1 of `.toFixed(…)` is a whole number from 0 to 100",
                 r#"given `` "a`b" ``"#,
-            ),
-            (
-                "(1.5).toFixed(n)",
-                "type-literal-digits",
-                "argument 1 of `.toFixed(…)` is a whole number from 0 to 100",
-                "given an expression",
             ),
             (
                 "formatDecimal(5, -1)",
@@ -636,6 +706,261 @@ component Show
                 ),
                 "{sample:?} -> {escaped} -> {tokens:?}"
             );
+        }
+    }
+
+    #[test]
+    fn substituted_literals_in_expanded_components_keep_their_authored_form() {
+        // Substituted prop, inject, enum, derive, and subtree-inferred literals
+        // must not trigger call-site literal refusals in children.
+        let guarded_props = r#"component App
+  view
+    NumberDisplay(value=42, currency="", decimals=-1)
+
+component NumberDisplay
+  props
+    value: number
+    currency: string
+    decimals: number
+  view
+    column
+      if currency != ""
+        text formatNumber(value, "currency", currency)
+      else
+        if decimals >= 0
+          text formatNumber(value, "decimal", decimals)
+          text value.toFixed(decimals)
+        else
+          text formatNumber(value, "decimal")
+"#;
+        let direct_props = r#"component App
+  view
+    column
+      Price(amount=1.5, code="XXX", digits=-0)
+      Price(amount=1.5, code="usd", digits=101)
+      Price(amount=1.5, code="", digits=2.5)
+
+component Price
+  props
+    amount: number
+    code: string
+    digits: number
+  view
+    column
+      text formatNumber(amount, "currency", code)
+      text formatNumber(amount, "decimal", digits)
+      text amount.toFixed(digits)
+"#;
+        let provided_injects = r#"component App
+  provide
+    currency = "XXX"
+    digits = -0
+  view
+    Child()
+
+component Child
+  inject
+    currency: string
+    digits: number
+  derive shown = formatNumber(1.5, "currency", currency)
+  view
+    column
+      text shown
+      text formatNumber(1.5, "decimal", digits)
+      text (1.5).toFixed(digits)
+"#;
+        let named_enum_prop = r#"enum Cur
+  "USD"
+  "NONE"
+
+component App
+  view
+    Price(code="NONE")
+
+component Price
+  props
+    code: Cur
+  view
+    text formatNumber(1.5, "currency", code)
+"#;
+        let child_derives = r#"component App
+  view
+    Child()
+
+component Child
+  derive code = "XXX"
+  derive digits = -1
+  view
+    column
+      text formatNumber(1.5, "currency", code)
+      text formatNumber(1.5, "decimal", digits)
+      text (1.5).toFixed(digits)
+"#;
+        let subtree_action = r#"component App
+  view
+    A()
+
+component A
+  state picked = ""
+  action pick(s)
+    picked = s
+  view
+    B(code="", digits=-0, run=pick)
+
+component B
+  props
+    code: string
+    digits: number
+    run: action
+  view
+    button "Go" press=run(code != "" ? formatNumber(1.5, "currency", code) : (1.5).toFixed(digits))
+"#;
+        let negated_prop = r#"component App
+  view
+    Neg(d=1, z=0)
+
+component Neg
+  props
+    d: number
+    z: number
+  view
+    column
+      text (1.5).toFixed(-d)
+      text formatNumber(1.5, "decimal", -z)
+"#;
+        let chained_child_derives = r#"component App
+  view
+    Child()
+
+component Child
+  derive a = "XXX"
+  derive b = formatNumber(1.5, "currency", a)
+  view
+    text b
+"#;
+        for src in [
+            guarded_props,
+            direct_props,
+            provided_injects,
+            named_enum_prop,
+            child_derives,
+            subtree_action,
+            negated_prop,
+            chained_child_derives,
+        ] {
+            let file = contract_syntax::parse(src).unwrap();
+            check(&file, |_| false).unwrap_or_else(|e| panic!("{src}: {e}"));
+        }
+
+        // A child prop of the wrong scalar type is refused as `type-argument`
+        // rather than a currency-literal refusal after substitution.
+        let bad_prop_type = "component App\n  view\n    Price(code=2)\ncomponent Price\n  props\n    code: number\n  view\n    text formatNumber(1.5, \"currency\", code)\n";
+        let file = contract_syntax::parse(bad_prop_type).unwrap();
+        let errors = crate::check_all(&file, false, |_| false, None)
+            .err()
+            .expect(bad_prop_type);
+        assert!(
+            errors.iter().all(|e| e.id == "type-argument"),
+            "{bad_prop_type}: {errors:?}"
+        );
+
+        // A multi-component root (or child) that writes a bad literal directly
+        // at the formatter call is still refused at that exact span.
+        let helper = "component Show\n  props\n    label: string\n  view\n    text label\n";
+        let card = "component Card\n  slot\n  view\n    column\n      children\n";
+        for (src, id, line, given) in [
+            (
+                format!("component App\n  view\n    column\n      Show(label=\"ok\")\n      text (1).toFixed(101)\n{helper}"),
+                "type-literal-digits",
+                5,
+                "given `101`",
+            ),
+            (
+                format!(
+                    "component App\n  view\n    column\n      text formatNumber(1.5, \"currency\", \"XXX\")\n      Show(label=\"ok\")\n{helper}"
+                ),
+                "type-format-style",
+                4,
+                r#"given `"XXX"`"#,
+            ),
+            (
+                format!(
+                    "component App\n  view\n    Show(label=formatNumber(1.5, \"currency\", \"XXX\"))\n{helper}"
+                ),
+                "type-format-style",
+                3,
+                r#"given `"XXX"`"#,
+            ),
+            (
+                format!(
+                    "component App\n  view\n    Show(label=(1.5).toFixed(-0))\n{helper}"
+                ),
+                "type-literal-digits",
+                3,
+                "given `-0`",
+            ),
+            (
+                format!(
+                    "component App\n  view\n    Card()\n      text formatNumber(1.5, \"decimal\", -1)\n{card}"
+                ),
+                "type-literal-digits",
+                4,
+                "given `-1`",
+            ),
+            (
+                "component App\n  provide\n    label = formatNumber(1.5, \"currency\", \"XXX\")\n  view\n    Child()\ncomponent Child\n  inject\n    label: string\n  view\n    text label\n"
+                    .to_string(),
+                "type-format-style",
+                3,
+                r#"given `"XXX"`"#,
+            ),
+            (
+                "component App\n  provide\n    unused = formatNumber(1.5, \"currency\", \"XXX\")\n  view\n    Child()\ncomponent Child\n  view\n    text \"ok\"\n"
+                    .to_string(),
+                "type-format-style",
+                3,
+                r#"given `"XXX"`"#,
+            ),
+            (
+                "component App\n  view\n    Card()\n      text formatNumber(1.5, \"currency\", \"YYY\")\n      Price(code=\"XXX\")\ncomponent Card\n  slot\n  view\n    column\n      children\ncomponent Price\n  props\n    code: string\n  view\n    text formatNumber(1.5, \"currency\", code)\n"
+                    .to_string(),
+                "type-format-style",
+                4,
+                r#"given `"YYY"`"#,
+            ),
+            (
+                "component App\n  view\n    Child()\ncomponent Child\n  view\n    text formatNumber(1.5, \"currency\", \"XXX\")\n"
+                    .to_string(),
+                "type-format-style",
+                6,
+                r#"given `"XXX"`"#,
+            ),
+            (
+                format!(
+                    "component App\n  view\n    Show(label=formatNumber(1.5, \"currency\", 2))\n{helper}"
+                ),
+                "type-format-style",
+                3,
+                "given `2`",
+            ),
+            (
+                "component App\n  view\n    Price(code=2)\ncomponent Price\n  props\n    code: string\n  view\n    text formatNumber(1.5, \"currency\", code)\n"
+                    .to_string(),
+                "type-prop",
+                3,
+                "`code` expects `string`, given `number`",
+            ),
+        ] {
+            let file = contract_syntax::parse(&src).unwrap();
+            let errors = crate::check_all(&file, false, |_| false, None)
+                .err()
+                .expect(&src);
+            if id != "type-prop" {
+                assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+            }
+            let e = &errors[0];
+            assert_eq!((e.id, e.span.line), (id, line), "{src}: {e}");
+            assert!(e.message.contains(given), "{src}: {e}");
         }
     }
 }

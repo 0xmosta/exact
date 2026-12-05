@@ -28,7 +28,7 @@ formatShortcut: formatShortcut(chord) -> string  (⇧⌘O or Ctrl+Shift+O; empty
 formatDate: formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso") -> string
 formatDay: formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
 formatDecimal: (cents to "12.34"; literal digits)
-formatNumber: formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits) -> string  (1,234.5; 26%)
+formatNumber: formatNumber(n, "currency", code) | formatNumber(n, "decimal", digits?) | formatNumber(n, "compact"|"percent") -> string
 formatTime: formatTime(ms, offset, "short"|"2-digit"|"iso") -> string  (2:13 PM; offset: min east of UTC)
 frame: (action)
 includes: s.includes(x) -> bool  (text or list)
@@ -45,7 +45,6 @@ round: (half up)
 slice: s.slice(start, end?) -> text|list
 sortBy: sortBy(xs, x => key, "desc"?) -> T[]  (stable)
 t: t("key", name=value) -> string  (localized)
-toFixed: (literal digits)
 toString: x.toString() -> string
 
 ## tags

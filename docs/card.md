@@ -20,7 +20,7 @@ xs.flat() -> T[]
 formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso") -> string
 formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
 formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
-formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits) -> string  (1,234.5; 26%)
+formatNumber(n, "currency", code) | formatNumber(n, "decimal", digits?) | formatNumber(n, "compact"|"percent") -> string
 formatShortcut(chord) -> string  (⇧⌘O or Ctrl+Shift+O; empty on server)
 formatTime(ms, offset, "short"|"2-digit"|"iso") -> string  (2:13 PM; offset: min east of UTC)
 fragment|shareId(entry) -> string
@@ -53,7 +53,7 @@ stack(router) -> Entry[]
 text.startsWith(prefix) -> bool
 sum(xs) -> number
 t("key", name=value) -> string  (localized)
-n.toFixed(digits) -> string  (literal digits)
+n.toFixed(digits) -> string
 text.toLowerCase() -> string
 top(router) -> Entry
 x.toString() -> string

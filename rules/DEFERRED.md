@@ -2746,6 +2746,8 @@ This half matters more than the feature half.
 
 Write one line naming what it unblocks, and take something off the doing-list in the same PR. If nothing can come off, Charlie may waive the take in writing; the waiver is recorded beside the entry, in his words. Without a take or a waiver, the answer is no. **Restated (Charlie, 2026-09-27):** the take stays the default; the waiver exists so that an exception is a visible act and not drift.
 
+**A formatter's value arguments may be computed (expo/exact#2786, LLP 1054.000.003 D9).** `formatNumber`'s currency code and fraction digit count, and `toFixed`'s digit count, take any expression of their type. A literal is still checked when the program compiles; a computed value outside the 24 codes or 0 to 100 prints `""`. This lets a library's price or number field take its currency and precision as props. A style stays a literal, and so does `formatDecimal`'s digit count. Take waived (Charlie, 2026-12-05, "lets just go w all your recs").
+
 **App-owned Android queries (Charlie, 2026-11-24, "recs ok").** `host.android.queries` takes the package, action and action-with-scheme entries and allow-lists of a package’s `manifest.queries` (LLP 1133.030 D9). This lets an app’s Kotlin discover installed speech engines.
 
 **App-owned Android permissions (Charlie, 2026-11-25, "ask panel about questions then follow recs of panel"; panel 4–0).** `host.android.permissions` shares the package allow-list of install-time permissions. Adding `android.permission.DETECT_SCREEN_CAPTURE` lets Pocket Lab count system screenshots in its own Kotlin. AG1 keeps a framework screenshot event off the doing-list (LLP 1133.030 D9).

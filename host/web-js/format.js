@@ -117,15 +117,18 @@ export const CODES = { USD: 2, EUR: 2, GBP: 2, JPY: 0, CNY: 2, INR: 2, CAD: 2, A
 const CURRENCIES = { USD: "$2", EUR: "€2", GBP: "£2", JPY: "¥0", CNY: "CN¥2", INR: "₹2", CAD: "CA$2", AUD: "A$2", NZD: "NZ$2",
   HKD: "HK$2", SGD: "SGD2", CHF: "CHF2", SEK: "SEK2", NOK: "NOK2", DKK: "DKK2", PLN: "PLN2", MXN: "MX$2", BRL: "R$2", KRW: "₩0",
   ZAR: "ZAR2", TWD: "NT$2", ILS: "₪2", PHP: "₱2", VND: "₫0" };
+/** Whether `d` is a whole number from 0 to 100 (`-0` is 0; runner/src/format/mod.rs `digits`). */
+export const validDigits = (d) => Number.isInteger(d) && d >= 0 && d <= 100;
 /** `decimal`, `currency` and `percent` (runner/src/format/mod.rs `styled`): `Intl.NumberFormat("en-US")`'s, from
  * `String(n)`'s shortest digits cut half away from zero, grouped by threes, a negative zero signed. A `decimal` given
- * a digit count has exactly that many fraction digits. */
+ * a digit count has exactly that many fraction digits; an unlisted code or out-of-range count prints "" (D7/D9). */
 function styled(n, style, code) {
   let sym = "", lo = 0, hi = 3, shift = 0;
-  if (style === "decimal" && typeof code === "number") lo = hi = code;
+  if (style === "decimal" && typeof code === "number") { if (!validDigits(code)) return ""; lo = hi = code + 0; }
   if (style === "percent") { hi = 0; shift = 2; }
   if (style === "currency") {
-    const c = CURRENCIES[code] ?? "";
+    const c = Object.hasOwn(CURRENCIES, code) ? CURRENCIES[code] : "";
+    if (!c) return "";
     sym = c.slice(0, -1); lo = hi = +c.slice(-1);
     if (/[A-Z]$/.test(sym)) sym += "\u00a0";
   }
@@ -165,8 +168,9 @@ export function x_formatNumber(n, style, code, loc) {
   const grouped = !int ? "0" : int.length >= 5 ? int.replace(/\B(?=(\d{3})+$)/g, ",") : int;
   return (n < 0 ? "-" : "") + grouped + (kept ? "." + kept : "") + (scale ? "KMBT"[scale - 1] : "");
 }
-/** `toFixed(n, digits)` (LLP 1102 §3.2): JavaScript's own, except a non-finite `n` prints "" (D7), not `NaN`/`Infinity`. */
-export const x_toFixed = (n, d) => Number.isFinite(n) ? n.toFixed(d) : "";
+/** `toFixed(n, digits)` (LLP 1102 §3.2, LLP 1054.000.003 D7/D9): JavaScript's own, except a non-finite `n` or a
+ * `digits` outside whole numbers 0..=100 prints "" (`-0` is 0). */
+export const x_toFixed = (n, d) => Number.isFinite(n) && validDigits(d) ? n.toFixed(d) : "";
 /** `formatDecimal(units, digits)`: an integer count of a smallest unit with `digits` places, exactly (a BigInt of it);
  * `-0` is `0`, and a count that is not an integer, or not finite, is "". */
 export function x_formatDecimal(u, d) {

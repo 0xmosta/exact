@@ -249,16 +249,20 @@ fn validate(schema: &Schema) {
         let returns = std::iter::once((&f.returns, false));
         for (t, param) in f.params.iter().map(|p| (p, true)).chain(returns) {
             // A parameter spelled as string literals, `"a" | "b"` (LLP
-            // 1054.000.003 D9): a string the compiler requires written as one.
+            // 1054.000.003 D9): a style the compiler requires written as a
+            // literal, or `formatNumber`'s currency codes (checked as literals
+            // when written as one, or any `string` at run time).
             let literal = |l: &str| {
                 l.len() > 2
                     && l.starts_with('"')
                     && l.ends_with('"')
                     && !l[1..l.len() - 1].contains('"')
             };
-            // A whole-number literal in a range, `0..=100` (LLP 1102 §3.2:
-            // `toFixed`'s digits), likewise written at the call; it may close
-            // a list of string literals (`formatNumber`'s code or digits).
+            // A whole-number range, `0..=100` (LLP 1102 §3.2, LLP 1054.000.003
+            // D9): `formatDecimal` requires a literal in the range; `toFixed`
+            // and `formatNumber` (where it closes the currency-code choices)
+            // check a literal at compile time and accept any `number` at run
+            // time, printing `""` outside the range.
             let range = |l: &str| {
                 l.split_once("..=").is_some_and(|(a, b)| {
                     a.parse::<u32>()

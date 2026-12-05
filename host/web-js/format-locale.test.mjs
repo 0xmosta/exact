@@ -92,3 +92,31 @@ test('formatTime iso is 24-hour zero-padded ASCII across every locale', () => {
     }
   }
 });
+
+test('computed currency codes and digit counts match en-US and de, and invalid values print ""', () => {
+  const codes = Object.keys(roster.CODES);
+  expect(codes.length).toBe(24);
+  for (const loc of ['', 'de']) {
+    const intl = loc || 'en-US';
+    for (const code of codes) {
+      const want = new Intl.NumberFormat(intl, { style: 'currency', currency: code }).format(1234.5);
+      expect(roster.x_formatNumber(1234.5, 'currency', code, loc)).toBe(want);
+    }
+    for (const bad of ['XXX', 'usd', ' USD', '', 'toString', '__proto__', 'constructor']) {
+      expect(roster.x_formatNumber(1.5, 'currency', bad, loc)).toBe('');
+    }
+    for (const bad of [-1, 101, 2.5, NaN, Infinity, -Infinity]) {
+      expect(roster.x_formatNumber(1.5, 'decimal', bad, loc)).toBe('');
+    }
+    for (const n of [1.5, -0]) {
+      expect(roster.x_formatNumber(n, 'decimal', -0, loc)).toBe(roster.x_formatNumber(n, 'decimal', 0, loc));
+    }
+  }
+  for (const bad of [-1, 101, 2.5, NaN, Infinity, -Infinity]) {
+    expect(roster.x_toFixed(1.5, bad)).toBe('');
+    expect(roster.x_toFixed(1e21, bad)).toBe('');
+  }
+  for (const n of [1.5, -0]) {
+    expect(roster.x_toFixed(n, -0)).toBe(roster.x_toFixed(n, 0));
+  }
+});

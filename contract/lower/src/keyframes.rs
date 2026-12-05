@@ -569,6 +569,15 @@ impl Constant<'_> {
                             Expr::Str(..) | Expr::Number(..) | Expr::Bool(..) | Expr::None(..) => {
                                 a.clone()
                             }
+                            // Keep negated number literals at formatter digit positions so
+                            // `-1` / `-0` stay checked as literals instead of computed numbers.
+                            _ if matches!(
+                                (f, i),
+                                (Stdlib::ToFixed, 1) | (Stdlib::FormatNumber, 2)
+                            ) && contract_types::is_literal_argument(a) =>
+                            {
+                                a.clone()
+                            }
                             _ => Expr::Ident(name, a.span()),
                         });
                     }
@@ -1018,5 +1027,45 @@ fn value(): string = slot(2)
         )
         .unwrap();
         assert_eq!(constant(&file.fns[1].body, &file.fns).ok(), None);
+    }
+
+    #[test]
+    fn negated_and_out_of_range_formatter_literals_are_refused_in_constants() {
+        for bad in [
+            "(1).toFixed(-1).length",
+            "(1).toFixed(-0).length",
+            "(1).toFixed(101).length",
+            r#"sum([0].map(i => i == 0 ? 1 : formatNumber(1, "decimal", -1).length))"#,
+            r#"sum([0].map(i => i == 0 ? 1 : formatNumber(1, "decimal", -0).length))"#,
+            r#"sum([0].map(i => i == 0 ? 1 : formatNumber(1, "currency", "XXX").length))"#,
+        ] {
+            let file = contract_syntax::parse(&format!("fn value(): number = {bad}\n")).unwrap();
+            assert_eq!(constant(&file.fns[0].body, &file.fns).ok(), None, "{bad}");
+        }
+        for (src, expected) in [
+            ("fn value(): number = (1).toFixed(0).length\n", "1"),
+            (
+                "fn show(d: number): number = (1).toFixed(d).length\nfn value(): number = show(-1)\n",
+                "0",
+            ),
+            (
+                "fn show(d: number): number = (1).toFixed(d).length\nfn value(): number = show(101)\n",
+                "0",
+            ),
+            ("fn value(): number = max(-1, 1)\n", "1"),
+            (
+                "fn value(): number = sum([0].map(i => i == 0 ? 1 : sum(range(-1))))\n",
+                "1",
+            ),
+        ] {
+            let file = contract_syntax::parse(src).unwrap();
+            assert_eq!(
+                constant(&file.fns.last().unwrap().body, &file.fns)
+                    .ok()
+                    .as_deref(),
+                Some(expected),
+                "{src}"
+            );
+        }
     }
 }

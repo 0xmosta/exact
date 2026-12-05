@@ -15,6 +15,8 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+- **A computed currency code outside the 24 prints `""` with nothing in the journal** (expo/exact#2786, 2026-12-05; `runner/src/format/mod.rs`, `host/web-js/format.js`). `formatNumber(n, "currency", code)` prints `""` for an unlisted code so a computed value never traps, and nothing records the miss in the session journal.
+
 
 
 
