@@ -19,13 +19,19 @@ pub enum CallError {
     StringTooLong,
 }
 
+/// The plan's router, and the Back or Forward the action being run answers.
+pub type Router<'a> = (
+    &'a dyn crate::runner::Routing,
+    Option<&'a exact_route::Traversal>,
+);
+
 /// Call `f` with `args` (already arity-checked).
 pub fn call(
     f: Stdlib,
     args: &[Value],
     now_ms: f64,
     plan: &Plan,
-    router: Option<&dyn crate::runner::Routing>,
+    router: Option<Router<'_>>,
     format: crate::runner::FormatLink,
     geometry: Option<&crate::geometry::GeometryEnv<'_>>,
 ) -> Result<Value, CallError> {
@@ -119,7 +125,7 @@ fn call_value(
     args: &[Value],
     now_ms: f64,
     plan: &Plan,
-    router: Option<&dyn crate::runner::Routing>,
+    router: Option<Router<'_>>,
     format: crate::runner::FormatLink,
     geometry: Option<&crate::geometry::GeometryEnv<'_>>,
 ) -> Option<Value> {
@@ -150,7 +156,8 @@ fn call_value(
         | Stdlib::Fragment
         | Stdlib::SharedFiles
         | Stdlib::ShareId => {
-            return router?.call(plan, f, args);
+            let (router, traversal) = router?;
+            return router.call(plan, f, args, traversal);
         }
         Stdlib::EncodeURIComponent => {
             Value::str(&exact_route::encode_uri_component(args.first()?.as_str()?))
@@ -161,7 +168,7 @@ fn call_value(
             match exact_route::encode_route_segment(args.first()?.as_str()?) {
                 Ok(encoded) => Value::str(&encoded),
                 Err(error) => {
-                    router?.refuse("path", &error.message);
+                    router?.0.refuse("path", &error.message);
                     return None;
                 }
             }

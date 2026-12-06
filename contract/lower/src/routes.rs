@@ -8,6 +8,8 @@ pub(crate) mod bottom_toolbar;
 pub(crate) mod popover;
 pub(crate) mod split_items;
 pub(crate) mod tab_accessory;
+mod visit;
+pub(crate) use visit::RegionOrigin;
 
 type ExternalRoutePolicy<'a> = (exact_plan::ExternalPolicy, Option<(&'a str, Span)>);
 type RoutePolicy<'a> = (

@@ -210,9 +210,9 @@ pub(crate) struct FnBudget {
     steps: u32,
 }
 
-const MAX_FN_DEPTH: u32 = 32;
-const MAX_FN_EXPANSIONS: u32 = 4096;
-const MAX_FN_STEPS: u32 = 32_768;
+pub(crate) const MAX_FN_DEPTH: u32 = 32;
+pub(crate) const MAX_FN_EXPANSIONS: u32 = 4096;
+pub(crate) const MAX_FN_STEPS: u32 = 32_768;
 
 /// Emit `e` onto `asm` in `scope` and return its type. `locals` counts
 /// inline-`match` bindings in force, so nested ones index the VM's locals

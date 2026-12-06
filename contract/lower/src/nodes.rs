@@ -152,8 +152,10 @@ impl Lowerer<'_> {
         inner.push_none();
         self.arm_scopes.insert((tag, 0), (arms[0], inner.clone()));
         self.arm_scopes.insert((tag, 1), (arms[1], inner.clone()));
-        self.under_guard(cond, |l| lower(l, arms[0], &inner, 0))?;
-        lower(self, arms[1], &inner, 1)
+        self.under_region_origin(routes::RegionOrigin::None, |l| {
+            l.under_guard(cond, |l| lower(l, arms[0], &inner, 0))?;
+            lower(l, arms[1], &inner, 1)
+        })
     }
 
     /// A tag's fixed row value as a constant body, built once per compile.
@@ -1012,6 +1014,7 @@ impl Lowerer<'_> {
                 origins.resize(bindings.len(), Origin::Own(None));
             }
         }
+        self.bind_route_visit(expanded, scope, locals, &mut bindings, &mut origins);
         // @ref LLP 1116.006 D2 — no box where no split shows it (the web shell shows it).
         if routes::split_placeholder(expanded).is_some() {
             let none = self.fixed(true, "none");

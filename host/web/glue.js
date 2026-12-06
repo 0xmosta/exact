@@ -852,7 +852,7 @@ globalThis.exact = {
   },
   // the GPU tier's reader and teller (gpu-tier.js); a fetch a realm aborted between batches (module-glue.js door 23); a commit ended, which may settle a request a replacement waits for (wasm/commit.js `applyBatch`); the kept documents' list changed (documents-glue.js, LLP 1069.010.000 D5)
   // @ref LLP 1038 D8/D11 — synchronous for the serialized popstate caller.
-  navigate: (location, external = false) => {
+  navigate: (location, external = false, traversal = null) => {
     const nav = root.firstElementChild;
     if (!host.inputReady || !nav?.hasAttribute("navigationBack")) {
       return {
@@ -860,8 +860,9 @@ globalThis.exact = {
         error: "no navigation root"
       };
     }
-    const batch = JSON.parse(readOut(host.wasm.exact_dispatch(Number(nav.dataset.view), external ? 72 : 14, writeIn(location), now())));
+    const view = Number(nav.dataset.view), batch = traversal ? traversed(view, 14, location, traversal) : JSON.parse(readOut(host.wasm.exact_dispatch(view, external ? 72 : 14, writeIn(location), now())));
     applyBatch(batch);
+    if (traversal && !traversal.done) traversal.held = true; // the runner holds the input behind work due first
     return batch;
   },
   // Queue a dev-plan event behind initial boot when it arrives while wasm is fetching,
@@ -1028,23 +1029,33 @@ host.ready.catch((e) => {
   console.error(e);
   root.dataset.error = String(e);
 });
-function navigate(location) {
-  const batch = globalThis.exact.navigate(location);
+function navigate(location, traversal) {
+  // A root that hears no `navigate` leaves a traversal to the router, known before the input is queued, as a link's is
+  // (input-glue.js): an input held behind due work would tell its lack of a handler only after the history judged it
+  if (!root.firstElementChild?.exactHandlers?.includes("navigate")) return false;
+  const batch = globalThis.exact.navigate(location, false, traversal);
   return /^NoHandler|no navigation root/.test(batch?.error ?? "") ? false : batch;
 }
 // @ref LLP 1038 D7/D8/D11 — the mirror observes the handler's synchronous commit. false: unheard, so Back is the runner's own (LLP 1115 D5)
-const hostGo = (location) => {
+const hostGo = (location, traversal) => {
   if (!host.inputReady) {
     return null;
   }
-  const batch = JSON.parse(readOut(host.wasm.exact_host_go(writeIn(location), now())));
+  const len = encoder.encode(location).length, stamp = traversal ? JSON.stringify(traversal) : "";
+  const batch = JSON.parse(readOut(host.wasm.exact_host_go(len, writeIn(location + stamp) - len, now())));
   applyBatch(batch);
   return batch;
 };
+/** The batch of a press (`kind` 0) or a navigate (14) to view `id` that answers a Back or Forward (LLP 1038 D7): its
+ * stamp follows the payload in the input. A `traversal` op in this batch or a later one says the input ran. */
+export function traversed(id, kind, payload, traversal) {
+  const len = encoder.encode(payload).length;
+  return JSON.parse(readOut(host.wasm.exact_dispatch_traversal(id, kind, len, writeIn(payload + JSON.stringify(traversal)) - len, now())));
+}
 // the runner's own `go` (LLP 1115.000 D4.3): Forward, and a link to a route (input-glue.js)
-navigation.connect(root, navigate, log, (id) => {
+navigation.connect(root, navigate, log, (id, traversal) => {
   if (host.inputReady) {
-    applyBatch(JSON.parse(readOut(host.wasm.exact_host_back(id, now()))));
+    applyBatch(JSON.parse(readOut(host.wasm.exact_host_back(id, traversal?.delivery ?? -1, now()))));
   }
 }, globalThis.exact.go = hostGo, (href) => !!host.wasm && host.wasm.exact_route_match(writeIn(href)) === 1, true,
   (location) => host.wasm ? readOut(host.wasm.exact_location_of(writeIn(location))) : location);

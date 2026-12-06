@@ -22,18 +22,18 @@ const abs = 'position:absolute;inset:0;display:flex;flex-direction:column';
 const page = '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">' + style + `
 <div id="exact-root">
   <main id="nav" navigationKey="1" navigationBack="back" style="width:100%;height:100%;position:relative">
-    <div navigationKey="1" id="home" style="${abs}"><header><h1>Home</h1></header><button id="home-btn">Behind</button></div>
-    <div navigationKey="2" id="sheet" navigationPresentation="modal" data-navigationdetent="medium" style="${abs}">
+    <div navigationKey="1" data-exact-visit="1" id="home" style="${abs}"><header><h1>Home</h1></header><button id="home-btn">Behind</button></div>
+    <div navigationKey="2" data-exact-visit="2" id="sheet" navigationPresentation="modal" data-navigationdetent="medium" style="${abs}">
       <header><button id="back">Cancel</button><h2>Sheet</h2></header>
       <button id="inside-btn">Inside</button>
       <button id="open-pop" popovertarget="sheet-pop">Menu</button>
       <div id="sheet-pop" popover="auto" style="padding:12px">Popover item</div>
       <dialog id="sheet-dlg"><p>Modal dialog</p></dialog>
     </div>
-    <div navigationKey="3" id="pushed" style="${abs}"><header><button id="back">Back</button><h2>Pushed</h2></header></div>
-    <div navigationKey="4" id="over" navigationPresentation="modal" data-navigationdetent="300" style="${abs}"><header><button id="back">Close Over</button><h2>Over</h2></header></div>
-    <div navigationKey="5" id="full" navigationPresentation="fullscreen" style="${abs};background:black"><header><button id="back">Close Full</button><h2>Full</h2></header></div>
-    <div navigationKey="6" id="noback" navigationPresentation="modal" data-navigationdetent="medium" style="${abs}"><header><h2>No Back Button</h2></header></div>
+    <div navigationKey="3" data-exact-visit="3" id="pushed" style="${abs}"><header><button id="back">Back</button><h2>Pushed</h2></header></div>
+    <div navigationKey="4" data-exact-visit="4" id="over" navigationPresentation="modal" data-navigationdetent="300" style="${abs}"><header><button id="back">Close Over</button><h2>Over</h2></header></div>
+    <div navigationKey="5" data-exact-visit="5" id="full" navigationPresentation="fullscreen" style="${abs};background:black"><header><button id="back">Close Full</button><h2>Full</h2></header></div>
+    <div navigationKey="6" data-exact-visit="6" id="noback" navigationPresentation="modal" data-navigationdetent="medium" style="${abs}"><header><h2>No Back Button</h2></header></div>
   </main>
 </div>
 <script type="module">

@@ -103,7 +103,7 @@ impl<D: DataSource> Runner<D> {
         if exact_route::top(&router).map(|e| e.id) != Some(id) || exact_route::depth(&router) < 2 {
             return Ok(None);
         }
-        let Some(next) = context.call(&self.plan, Stdlib::Back, &[current]) else {
+        let Some(next) = context.call(&self.plan, Stdlib::Back, &[current], None) else {
             return Ok(None);
         };
         self.host_commit(slot, next, "host back")
@@ -169,6 +169,7 @@ impl<D: DataSource> Runner<D> {
                 &self.plan,
                 Stdlib::Select,
                 &[current.clone(), Value::str(&target.tab)],
+                None,
             )
             .expect("checked router accepts select");
         if crate::compare::same(current, &next) {

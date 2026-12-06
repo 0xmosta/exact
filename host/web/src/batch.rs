@@ -269,6 +269,13 @@ impl Batch {
             quote(url, &mut s);
             s.push(']');
         }
+        // The visit shown before the change, at its whole location
+        if let Some((id, location)) = &change.previous {
+            s.push_str("],\"previous\":[");
+            id.push_to(&mut s);
+            s.push(',');
+            quote(location, &mut s);
+        }
         s.push_str("],\"roots\":[");
         for (i, id) in change.roots.iter().enumerate() {
             if i > 0 {
@@ -289,8 +296,37 @@ impl Batch {
             quote(tab, &mut s);
             s.push(']');
         }
-        s.push_str("]}");
+        s.push(']');
+        // The receipt of the Back or Forward it answers (LLP 1038 D7)
+        if let Some(t) = &change.traversed {
+            s.push_str(&text!(
+                ",\"traversed\":{{\"delivery\":{},\"top\":{},\"rebound\":[",
+                t.delivery,
+                t.top
+            ));
+            for (i, (stamped, fresh)) in t.rebound.iter().enumerate() {
+                s.push_str(&text!(
+                    "{}[{},{}]",
+                    if i > 0 { "," } else { "" },
+                    stamped,
+                    fresh
+                ));
+            }
+            s.push_str("]}");
+        }
+        // The delivery whose own input made it, which alone settles that traversal
+        if let Some(delivery) = change.delivery {
+            s.push_str(&text!(",\"delivery\":{}", delivery));
+        }
+        s.push('}');
         self.ops.push(s);
+    }
+
+    /// A Back or Forward's delivered input ran: its `router` op, if it made
+    /// one, is in this batch or an earlier one (LLP 1038 D7).
+    pub(crate) fn traversal_ran(&mut self, delivery: u64) {
+        self.ops
+            .push(text!("{{\"op\":\"traversal\",\"delivery\":{}}}", delivery));
     }
 
     /// Full live collection metadata, serialized by the common runner seam.

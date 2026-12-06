@@ -3725,17 +3725,17 @@ beneath (`nav = go(nav, url)` pops to it), or, with no handler, the runner pops 
 router itself, as `nav = back(nav)` would (LLP 1115 D5). On the web the browser's
 Forward and a `link` to a declared route do the same with no handler: the runner goes
 there itself, as `nav = go(nav, url)` would (LLP 1115.000 D4.3); a native host's link
-still needs the handler. A web page with no navigation root is a document. On the JS
-target its link is a new visit, as `nav = push(nav, url)` would make, and a new history
-entry, however often its address was visited, and Back and Forward show the entry the
-browser went to. They return to the entry's own visit, giving it the entry's fragment,
-while the stack holds that visit beneath its top at the entry's address. Otherwise the
-visit on top stays, with the entry's fragment, where it is at that address and the
-entry's visit is not beneath it, and any other entry is a new visit at its address. One
-Back to a visit that a `replace` moved in the action that pushed over it shows the visit
-where `replace` put it. On the wasm target a link and a traversal there are still the
-runner's `go`. On both, a move to another path in such a page closes an open `popover="auto"` or `popover="hint"`, a menu
-included, as a browser's load of that page shows none. The move itself closes no
+still needs the handler. On the web, a Back or Forward to an entry this document wrote
+carries its visit on both targets (with or without a navigation root), and an older entry
+supplies its location. `go` to an owned entry's location in answer to it returns to that
+visit at the entry's whole location, not the nearest one at the URL, and makes a visit
+Back dropped again where the entry had it, while fragment entries can share a visit
+(LLP 1038 §3, D7). A web page with no
+navigation root is a document: on the JS target its link is a new visit, as `nav = push(nav, url)`
+would make, and a new history entry, however often its address was visited (on the wasm
+target a link is still the runner's `go`). On both targets, a move to another path in a
+page with no navigation root closes an open `popover="auto"` or `popover="hint"`, a menu
+included, as a browser's load of that page shows none; the move itself closes no
 `popover="manual"` and no `dialog`, and a move to another query or fragment closes none; a
 popover whose opener leaves the screen closes there as anywhere. A native host's Forward goes to the nearest location that Back
 left, as a browser's does. When the handler's `go` pops to an earlier visit at that

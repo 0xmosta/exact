@@ -1024,7 +1024,7 @@ component App
     // @ref LLP 1115.000 D5.5 — Back left the detail ahead: the platform's
     // Forward goes there by the runner's own `go`, and nothing is ahead then.
     assert_eq!(r.location_ahead().as_deref(), Some("/detail"));
-    r.host_go("/detail").unwrap().unwrap();
+    r.host_go("/detail", None).unwrap().unwrap();
     assert_eq!(selected(&state(&r)["slots"]["nav"]).len(), 2);
     assert_eq!(r.location_ahead(), None);
     // Routes now sit where every host finds them, or are refused.
@@ -1110,7 +1110,7 @@ component App
                 .str(PropId::Href),
             Some("/")
         );
-        r.host_go("/").unwrap().unwrap();
+        r.host_go("/", None).unwrap().unwrap();
         assert_eq!(r.take_router_change().unwrap().url, "/");
         assert_eq!(selected(&state(&r)["slots"]["nav"]).len(), 1);
         assert!(r.kernel().find_by_test_id("not-found").is_empty());

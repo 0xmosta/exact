@@ -22,7 +22,7 @@ import { rt as Link, probe } from "./rt-link.js";
 import { syncThemeColor } from "./theme-color.js";
 import { headTags } from "./head-tags.js";
 import { canonical } from "./route-pattern.js";
-import { scope, mounted, owner, onEnd, adopting, unadopted, end, stood, PrepareTasks, routeAt, launchLocation, say, After, useTraversal, pressFeedback } from "./rt.js";
+import { scope, mounted, owner, onEnd, adopting, unadopted, end, stood, PrepareTasks, routeAt, launchLocation, say, After, useTraversal, pressFeedback, withTraversal } from "./rt.js";
 
 /** The active head's fields by prop name (`headTitle` …): what a renderer
  * reads (render.mjs), and the agent's `state.head`. */
@@ -165,7 +165,8 @@ let External;
 /** The page's navigation.js, which the agent observes: its own copy's state is never written. */
 export const pageHistory = () => History;
 export const navigateTo = f => { Navigate = f; };
-export const dispatchNavigation = location => Navigate ? (Navigate(location), true) : false;
+/** `location` to the root's `navigate`, with the Back or Forward it answers (`traversal`, rt.js `withTraversal`). */
+export const dispatchNavigation = (location, traversal) => (Navigate ? (withTraversal(traversal, () => Navigate(location)), true) : false);
 /** A route table's policy for an external navigation (router.js `routes`; LLP 1038 D8). */
 export const useExternalNavigation = f => { External = f; };
 export const navigateRoot = location => (External ?? dispatchNavigation)(location);

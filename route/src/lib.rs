@@ -20,6 +20,7 @@
 mod location;
 mod router;
 mod table;
+mod traversal;
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -30,6 +31,7 @@ pub use location::{
 };
 pub use router::{back, depth, go, open, params, push, replace, root, select, stack, top};
 pub use table::encode_route_segment;
+pub use traversal::{traverse, Traversal, Traversed};
 
 /// Every table parameter, including unbound names as `""`. JSON keys are sorted;
 /// [`Table::param_names`] supplies the first-declaration order for plan records.

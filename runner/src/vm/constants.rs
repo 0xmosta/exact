@@ -111,6 +111,7 @@ mod tests {
             plan,
             strings,
             router: None,
+            traversal: None,
             lists: None,
             format: None,
             geometry: None,

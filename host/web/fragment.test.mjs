@@ -357,10 +357,11 @@ test('Back and Forward keep their saved place while the document and its picture
       const f = await import('/fragment.js'), { navigation } = await import('/navigation.js');
       const root = document.getElementById('root'), port = document.getElementById('port');
       let activation = 0, shown;
-      const apply = url => {
+      // `traversal`: the Back or Forward a delivery answers, whose own change says so (history.js `applied`)
+      const apply = (url, traversal) => {
         if (shown === url) return;
         shown = url;
-        const op = { top: 1, url, removed: [], fragment: url.split('#')[1] ?? '', activation: ++activation, since: navigation.personScrolls };
+        const op = { top: 1, url, removed: [], fragment: url.split('#')[1] ?? '', activation: ++activation, since: navigation.personScrolls, delivery: traversal?.delivery };
         navigation.apply(op);
         f.arm(root, op, navigation);
         f.scroll(root, 1, op.fragment, () => {}, op.activation);
@@ -447,8 +448,8 @@ test('an ordinary history push discards the scroll places of the forward entries
     const root = document.getElementById('root');
     root.innerHTML = '<div style="height:100px;overflow:auto"><section navigationKey="1" style="height:4000px"></section></div>';
     const port = root.firstElementChild;
-    const apply = (url, top = 1) => navigation.apply({ top, url, removed: [] });
-    navigation.connect(root, url => apply(url), () => {});
+    const apply = (url, top = 1, traversal) => navigation.apply({ top, url, removed: [], delivery: traversal?.delivery });
+    navigation.connect(root, (url, traversal) => apply(url, 1, traversal), () => {});
     const move = top => new Promise(resolve => {
       port.addEventListener('scroll', () => resolve(), { once: true });
       port.scrollTop = top;

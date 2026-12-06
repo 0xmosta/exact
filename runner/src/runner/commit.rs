@@ -556,10 +556,13 @@ impl<D: DataSource> Runner<D> {
             }
             None => None,
         };
+        // The Back or Forward the input answers, for this action alone
+        let traversal = self.clock.traversal.take();
         // The frames in force at the view the event hit (LLP 1017 P4c):
         // a row action reads and writes its row through them.
         let mut env = self.env(args, frames);
         env.geometry = geometry.as_ref();
+        env.traversal = traversal.as_ref();
         vm::eval(self.plan.code(row.body), &env, &allowed).map_err(|t| {
             RunnerError::from(t).evaluated(|| format!("action {:?}", self.plan.str(row.name)))
         })

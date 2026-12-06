@@ -247,12 +247,16 @@ if (process.argv.includes('--stress-url')) {
 // the starter's two were raised by 28 and 33 B and RealWorld's by 33 and 35 B. Hello's, the video player's and
 // Caltrain's measured smaller and do not move. These four moved by that change's own difference.
 // Page-relative anchors (#2781), including empty queries, raise each ceiling by its measured increase.
+// Web Back and Forward resolve by history entry visit identity (LLP 1038 §3, D7; navigation/history.js, router.js
+// `traverse_`, and `data-exact-visit` route bindings via `PropId::NavigationVisit`): the starter's two were raised by
+// 1,821 and 1,833 B, RealWorld's by 1,867 and 1,890 B, Caltrain's by 1,811 and 1,834 B, and the video player's by 89
+// and 87 B for rt.js's delivery tag; hello did not change. Measured on `origin/main` (35ae4d9d18) against this change.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 59283, eager: 73217 },
-  realworld: { target: 45 * 1024, entry: 80465, eager: 103402 },
-  'video-player': { target: 17 * 1024, entry: 35279, eager: 44111 },
-  caltrain: { target: 25 * 1024, entry: 74781, eager: 112509 },
+  starter: { target: 45 * 1024, entry: 61104, eager: 75050 },
+  realworld: { target: 45 * 1024, entry: 82332, eager: 105292 },
+  'video-player': { target: 17 * 1024, entry: 35368, eager: 44198 },
+  caltrain: { target: 25 * 1024, entry: 76592, eager: 114343 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;

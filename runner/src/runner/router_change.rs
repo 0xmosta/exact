@@ -24,6 +24,10 @@ pub struct RouterChange {
     pub visits: Vec<(u64, String)>,
     /// Each tab's root visit, in tab order: a tab switch from a step in one.
     pub roots: Vec<u64>,
+    /// The visit shown before this change, where it still stands, at its
+    /// whole location, its fragment included: a push over a `replace` moves
+    /// that visit's history entry there first (LLP 1038 D7).
+    pub previous: Option<(u64, String)>,
     /// The selected tab's name: the top's tab.
     pub tab: String,
     /// What the route table resolves the top's location to (`Table::chain`).
@@ -38,6 +42,14 @@ pub struct RouterChange {
     /// runs before the input's own action. A host times such a navigation as
     /// the program's, from its commit (LLP 1132 D1, "Cause").
     pub due: bool,
+    /// The Back or Forward this change answers by its entry's visit (LLP
+    /// 1038 §3, a traversal's `go`): the host's receipt for that delivery.
+    pub traversed: Option<exact_route::Traversed>,
+    /// The Back or Forward delivery whose own input made this change
+    /// (`Event::Traversal`; the web host's own `go` and `back` for one): the
+    /// history settles that traversal by it, and by no other change (LLP
+    /// 1038 D7).
+    pub delivery: Option<u64>,
 }
 
 /// What an input's own dispatch did, told to the callback the input carries
@@ -73,4 +85,22 @@ impl RouterChange {
             format!("{}#{}", self.url, self.fragment)
         }
     }
+}
+
+/// Visit `id` in `r`, at its whole location: [`RouterChange::previous`].
+pub(super) fn previous(r: &exact_route::Router, id: Option<u64>) -> Option<(u64, String)> {
+    let e = (r.tabs.iter().flat_map(|t| &t.stack)).find(|e| Some(e.id) == id)?;
+    Some(match e.fragment.as_str() {
+        "" => (e.id, e.url.clone()),
+        f => (e.id, format!("{}#{f}", e.url)),
+    })
+}
+
+/// Each tab's root visit, in tab order: [`RouterChange::roots`].
+pub(super) fn roots(r: &exact_route::Router) -> Vec<u64> {
+    r.tabs
+        .iter()
+        .filter_map(|t| t.stack.first())
+        .map(|e| e.id)
+        .collect()
 }

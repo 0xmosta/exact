@@ -110,6 +110,13 @@ pub(super) struct Clock {
     pub(super) next_held_seq: u64,
     /// Whether the arriving `contextmenu` dispatch prevented its default (`None` when queued or not `contextmenu`).
     pub(super) contextmenu_prevented: std::cell::Cell<Option<bool>>,
+    /// The Back or Forward the event being dispatched answers
+    /// (`Event::Traversal`), which its own action takes (LLP 1038 §3, a
+    /// traversal's `go`)
+    pub(super) traversal: Option<exact_route::Traversal>,
+    /// The Back or Forward delivery whose event is being dispatched, whose
+    /// commits' router changes say so (`RouterChange::delivery`)
+    pub(super) delivery: Option<u64>,
     /// Work that fell due is running, not an input's own action
     /// (`RouterChange::due`)
     pub(super) due: bool,

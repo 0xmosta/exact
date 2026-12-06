@@ -24,7 +24,7 @@ import {
   keyboardInset,
   onKeyboard,
 } from './navigation.js';
-import { Owner, onEnd, onMount, Origin, Media, inflight, Sounds, Flushing, FocusQueue, commit, Writes, Finishes, deferForReplacement, Poisoned } from './rt.js';
+import { Owner, onEnd, onMount, Origin, Media, inflight, Sounds, Flushing, FocusQueue, commit, Writes, Finishes, deferForReplacement, Poisoned, withTraversal } from './rt.js';
 import { clock, advanceBeforeInput } from './clock.js';
 import { Mutations } from './resources.js';
 import { start, adoptDropTarget } from './mount.js';
@@ -178,7 +178,8 @@ export const onPress = (e, kind, f, l) => {
     if (e.localName === 'a') ev.preventDefault();
     const done = ev.detail > 0 ? press(e) : null;
     try {
-      f(pressRecord(ev));
+      // a press of a Back control carries the Back it stands for (navigation.js `capturePress`)
+      withTraversal(ev.exactTraversal, () => f(pressRecord(ev)));
     } finally {
       done?.();
     }

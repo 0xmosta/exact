@@ -99,6 +99,9 @@ fn cases() -> Vec<(&'static str, String)> {
                     pattern: String::new(),
                     params: vec![],
                     due: false,
+                    traversed: None,
+                    delivery: None,
+                    previous: None,
                 })
             }),
         ),
@@ -119,9 +122,17 @@ fn cases() -> Vec<(&'static str, String)> {
                     pattern: String::new(),
                     params: vec![],
                     due: false,
+                    traversed: Some(exact_route::Traversed {
+                        delivery: 4,
+                        top: 18_446_744_073_709_551_615,
+                        rebound: vec![(2, 9), (3, 18_446_744_073_709_551_615)],
+                    }),
+                    delivery: Some(4),
+                    previous: Some((22, "/a?q=1#top".into())),
                 })
             }),
         ),
+        ("traversal", one(|b| b.traversal_ran(4))),
         ("collections", one(|b| b.collections("[{\"view\":1}]"))),
         ("refuse", one(|b| b.refuse(9, "no \"way\"\n"))),
         ("abort", one(|b| b.abort(7))),
@@ -354,7 +365,11 @@ const GOLDEN: &[(&str, &str)] = &[
     ),
     (
         "router-removed",
-        r#"{"ops":[{"op":"router","top":18446744073709551615,"url":"/","fragment":"","scroll":false,"activation":0,"removed":[1,22,333],"visits":[[18446744073709551615,"/"]],"roots":[18446744073709551615],"tab":"","chain":[["/",""]]}],"timers":false,"clock":0,"error":null}"#,
+        r#"{"ops":[{"op":"router","top":18446744073709551615,"url":"/","fragment":"","scroll":false,"activation":0,"removed":[1,22,333],"visits":[[18446744073709551615,"/"]],"previous":[22,"/a?q=1#top"],"roots":[18446744073709551615],"tab":"","chain":[["/",""]],"traversed":{"delivery":4,"top":18446744073709551615,"rebound":[[2,9],[3,18446744073709551615]]},"delivery":4}],"timers":false,"clock":0,"error":null}"#,
+    ),
+    (
+        "traversal",
+        r#"{"ops":[{"op":"traversal","delivery":4}],"timers":false,"clock":0,"error":null}"#,
     ),
     (
         "collections",

@@ -1195,7 +1195,7 @@ impl<D: DataSource> Host<D> {
 
     /// Follow a declared route without an authored navigate handler.
     pub fn host_go(&mut self, location: &str, now_ms: f64) -> String {
-        self.own_navigation(now_ms, |runner| runner.host_go(location))
+        self.own_navigation(now_ms, |runner| runner.host_go(location, None))
     }
 
     /// Native Forward through the root's handler or the runner's own `go`.

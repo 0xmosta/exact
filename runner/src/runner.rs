@@ -1423,6 +1423,7 @@ impl<D: DataSource> Runner<D> {
             plan: &self.plan,
             strings: &self.strings,
             router: self.router.as_deref(),
+            traversal: None,
             lists: self.links.lists,
             format: self.links.format,
             geometry: None,

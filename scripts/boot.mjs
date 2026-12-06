@@ -34,6 +34,7 @@ const MODULES = {
     'host/web/navigation/facts.js',
     'host/web/navigation/focus.js',
     'host/web/navigation/grant-origins.js',
+    'host/web/navigation/history.js',
     'host/web/navigation/history-replace.js',
     'host/web/navigation/inputs.js',
     'host/web/navigation/layers.js',

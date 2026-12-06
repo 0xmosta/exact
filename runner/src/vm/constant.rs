@@ -21,6 +21,7 @@ pub fn eval_constant(
         plan,
         strings: &strings,
         router: None,
+        traversal: None,
         lists: None,
         format: Some(crate::formatting),
         geometry: None,

@@ -8,6 +8,7 @@ fn empty_env<'a>(plan: &'a Plan, strings: &'a crate::vm::Strings) -> Env<'a> {
         plan,
         strings,
         router: None,
+        traversal: None,
         lists: None,
         format: None,
         geometry: None,

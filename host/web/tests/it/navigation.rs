@@ -41,6 +41,297 @@ fn incoming_notification_locations_use_the_route_corpus_through_the_web_abi() {
     }
 }
 
+#[test]
+fn route_elements_emit_data_exact_visit_only_for_router_entries() {
+    // @ref LLP 1038 D7 — a route carries `data-exact-visit` with the `id` of the committed router
+    // `Entry` its `navigationKey` evaluates directly to (`id` or `name`, through derives, component
+    // arguments, pure `fn` helpers, and active ternary/`match` arms); static routes, local sheets,
+    // composite strings, ignoring helpers, and hypothetical routers carry none.
+    let source = r#"routes nav
+  tab home "/"
+    a "/a"
+      ask "/ask"
+
+fn ignoreEntry(e: Entry): string = "editor"
+fn keyFor(r: Router): string = `${top(r).id}`
+fn sameRouter(r: Router): Router = r
+
+component App
+  derive current = top(nav)
+  derive currentKey = `${current.id}`
+  derive prefixedKey = `editor-${currentKey}`
+  derive fake = top(push(nav, "/a"))
+  state local = true
+  state editing = true
+  state showOpt = true
+  action toggleEditing
+    editing = not editing
+  action toggleOpt
+    showOpt = not showOpt
+  view
+    main navigationKey=`${current.id}` navigationBack="close" width="100%" height="100%"
+      button "Toggle" press=toggleEditing testId="toggle-editing"
+      button "Toggle opt" press=toggleOpt testId="toggle-opt"
+      column navigationKey="list" navigationSplit="split" testId="static-list"
+        text "List"
+      for e in stack(nav) key=e.id
+        if e.name != "home"
+          column navigationKey=e.name navigationPresentation=(e.name == "ask" ? "modal" : "push") testId=`entry-${e.name}`
+            text e.name
+        if local and e.name == "ask"
+          column navigationKey="in-loop" navigationPresentation="modal" testId="local-in-loop"
+            text "Local in loop"
+          column navigationKey=(editing ? "editor" : `${e.id}`) navigationPresentation="modal" testId="ternary-route"
+            text "Ternary"
+          column navigationKey=ignoreEntry(e) navigationPresentation="modal" testId="fn-ignore"
+            text "Ignored"
+          column navigationKey=(match stack(nav).at(0) { case some(x) => "editor", case none => "editor" }) navigationPresentation="modal" testId="literal-match"
+            text "Literal match"
+          column navigationKey=`editor-${e.id}` navigationPresentation="modal" testId="composite-local"
+            text "Composite"
+        match stack(nav).at(0)
+          case some(first)
+            if e.name == "ask"
+              column navigationKey=`${e.id}` testId="inner-match-outer"
+                text first.name
+              column navigationKey=`${e.id}-${first.id}` testId="ambiguous-key"
+                text first.name
+          case none
+        if e.name == "ask"
+          IdRoute(entryId=e.id, label="comp-id")
+      for t in nav.tabs key=t.name
+        column navigationKey=(match first(t.stack) { case some(e) => `${e.id}`, case none => "" }) testId=`tab-first-${t.name}`
+          text t.name
+      for e in stack(nav).map(x => x) key=e.id
+        if e.name == "ask"
+          column navigationKey=`${e.id}` navigationPresentation="modal" testId="mapped-entry"
+            text e.name
+      for e in stack(push(nav, "/a")).map(x => x) key=e.id
+        if e.name == "a"
+          column navigationKey=`${e.id}` testId="hypothetical-mapped"
+            text e.name
+      column navigationKey="preview" testId="static-preview"
+        text "Preview"
+      if local
+        column navigationKey="2" navigationPresentation="modal" testId="local-sheet"
+          text "Local"
+        column navigationKey=prefixedKey navigationPresentation="modal" testId="derived-prefix"
+          text "Prefixed"
+        column navigationKey=`${fake.id}` navigationPresentation="modal" testId="hypothetical-derive"
+          text "Hypothetical derive"
+        column navigationKey=`${top(push(nav, "/a")).id}` navigationPresentation="modal" testId="hypothetical-direct"
+          text "Hypothetical direct"
+      if current.name == "ask"
+        column navigationKey=`${current.id}` navigationPresentation="modal" testId="derived-current"
+          text current.name
+        column navigationKey=currentKey testId="derived-key"
+          text current.name
+        column navigationKey=`${top(nav).id}` testId="direct-top"
+          text current.name
+        column navigationKey=keyFor(nav) navigationPresentation="modal" testId="fn-key-for"
+          text current.name
+        column navigationKey=`${top(sameRouter(sameRouter(nav))).id}` navigationPresentation="modal" testId="nested-fn"
+          text current.name
+        column navigationKey=(match (showOpt ? some(current) : none) { case some(e) => `${e.id}`, case none => "" }) navigationPresentation="modal" testId="opt-match"
+          text current.name
+        column navigationKey=(match (showOpt ? some(fake) : none) { case some(e) => `${e.id}`, case none => "" }) testId="hypothetical-opt-match"
+          text current.name
+        EntryRoute(entry=current, label="comp-entry")
+
+component EntryRoute
+  props
+    entry: Entry
+    label: string
+  view
+    column navigationKey=`${entry.id}` testId=label
+      text entry.name
+
+component IdRoute
+  props
+    entryId: number
+    label: string
+  view
+    column navigationKey=`${entryId}` testId=label
+      text `${entryId}`
+"#;
+    let plan = contract::compile(source).unwrap();
+    exact_web::link(exact_web_capabilities::ALL);
+    let (mut host, first) =
+        exact_web::Host::boot(&plan.encode(), Empty, Default::default(), "/ask").unwrap();
+    let doc = host.document().unwrap();
+    let batch: serde_json::Value = serde_json::from_str(&first).unwrap();
+    let mut seen = std::collections::BTreeMap::<String, Option<String>>::new();
+    let mut ids = std::collections::BTreeMap::<String, u32>::new();
+    for op in batch["ops"].as_array().unwrap() {
+        if op["op"] == "create" {
+            if let Some(id) = op["props"]["data-testid"].as_str() {
+                ids.insert(id.to_owned(), op["id"].as_u64().unwrap() as u32);
+                seen.insert(
+                    id.to_owned(),
+                    op["props"]["data-exact-visit"].as_str().map(str::to_owned),
+                );
+            }
+        }
+    }
+    assert_eq!(seen.get("static-list"), Some(&None));
+    assert_eq!(seen.get("entry-a"), Some(&Some("1".to_owned())));
+    assert_eq!(seen.get("entry-ask"), Some(&Some("2".to_owned())));
+    assert_eq!(seen.get("local-in-loop"), Some(&None));
+    assert_eq!(seen.get("ternary-route"), Some(&None));
+    assert_eq!(seen.get("fn-ignore"), Some(&None));
+    assert_eq!(seen.get("literal-match"), Some(&None));
+    assert_eq!(seen.get("composite-local"), Some(&None));
+    assert_eq!(seen.get("inner-match-outer"), Some(&Some("2".to_owned())));
+    assert_eq!(seen.get("ambiguous-key"), Some(&None));
+    assert_eq!(seen.get("comp-id"), Some(&Some("2".to_owned())));
+    assert_eq!(seen.get("tab-first-home"), Some(&Some("0".to_owned())));
+    assert_eq!(seen.get("mapped-entry"), Some(&Some("2".to_owned())));
+    assert_eq!(seen.get("hypothetical-mapped"), Some(&None));
+    assert_eq!(seen.get("static-preview"), Some(&None));
+    assert_eq!(seen.get("local-sheet"), Some(&None));
+    assert_eq!(seen.get("derived-prefix"), Some(&None));
+    assert_eq!(seen.get("hypothetical-derive"), Some(&None));
+    assert_eq!(seen.get("hypothetical-direct"), Some(&None));
+    assert_eq!(seen.get("derived-current"), Some(&Some("2".to_owned())));
+    assert_eq!(seen.get("derived-key"), Some(&Some("2".to_owned())));
+    assert_eq!(seen.get("direct-top"), Some(&Some("2".to_owned())));
+    assert_eq!(seen.get("fn-key-for"), Some(&Some("2".to_owned())));
+    assert_eq!(seen.get("nested-fn"), Some(&Some("2".to_owned())));
+    assert_eq!(seen.get("opt-match"), Some(&Some("2".to_owned())));
+    assert_eq!(seen.get("hypothetical-opt-match"), Some(&None));
+    assert_eq!(seen.get("comp-entry"), Some(&Some("2".to_owned())));
+    // Boot SSR HTML agrees with live view on committed visits and omits local/hypothetical ones.
+    for (tid, want) in [
+        ("derived-current", Some("2")),
+        ("fn-key-for", Some("2")),
+        ("ternary-route", None),
+        ("hypothetical-derive", None),
+        ("hypothetical-direct", None),
+    ] {
+        let tag = doc
+            .root
+            .split('<')
+            .find(|tag| tag.contains(&format!(r#"data-testid="{tid}""#)))
+            .unwrap_or_else(|| panic!("{tid} tag in boot document"));
+        match want {
+            Some(v) => assert!(
+                tag.contains(&format!(r#"data-exact-visit="{v}""#)),
+                "expected data-exact-visit=\"{v}\" in boot HTML tag: <{tag}"
+            ),
+            None => assert!(
+                !tag.contains("data-exact-visit"),
+                "unexpected data-exact-visit in boot HTML tag: <{tag}"
+            ),
+        }
+    }
+    // Toggling `ternary-route` off its literal arm sets `data-exact-visit="2"`, and toggling back clears it.
+    let toggle_id = ids["toggle-editing"];
+    let ternary_id = ids["ternary-route"];
+    let set_batch: serde_json::Value =
+        serde_json::from_str(&host.dispatch(toggle_id, exact_runner::Event::Press)).unwrap();
+    let set_visit = set_batch["ops"].as_array().unwrap().iter().find_map(|op| {
+        (op["op"] == "props" && op["id"].as_u64() == Some(ternary_id as u64))
+            .then(|| op["set"]["data-exact-visit"].as_str().map(str::to_owned))
+            .flatten()
+    });
+    assert_eq!(set_visit.as_deref(), Some("2"));
+    let clear_batch: serde_json::Value =
+        serde_json::from_str(&host.dispatch(toggle_id, exact_runner::Event::Press)).unwrap();
+    let cleared = clear_batch["ops"].as_array().unwrap().iter().any(|op| {
+        op["op"] == "props"
+            && op["id"].as_u64() == Some(ternary_id as u64)
+            && op["clear"]
+                .as_array()
+                .is_some_and(|keys| keys.iter().any(|k| k == "data-exact-visit"))
+    });
+    assert!(
+        cleared,
+        "expected data-exact-visit cleared in {clear_batch}"
+    );
+    // Repeated diamond derives stay linear in lowering and emit the shared visit id.
+    let mut diamond = String::from(
+        "routes nav\n  tab home \"/\"\n    a \"/a\"\n\ncomponent Diamond\n  state flag = true\n  state other = true\n  derive d0 = flag ? `${top(nav).id}` : \"local\"\n",
+    );
+    for i in 1..=24 {
+        let prev = i - 1;
+        diamond.push_str(&format!(
+            "  derive d{i} = flag ? d{prev} : (other ? d{prev} : \"local\")\n"
+        ));
+    }
+    diamond.push_str(
+        "  view\n    main navigationKey=`${top(nav).id}` navigationBack=\"close\" width=\"100%\" height=\"100%\"\n      column navigationKey=d24 testId=\"diamond-route\"\n        text \"Diamond\"\n",
+    );
+    let diamond_plan = contract::compile(&diamond).unwrap();
+    let (_, diamond_first) =
+        exact_web::Host::boot(&diamond_plan.encode(), Empty, Default::default(), "/a").unwrap();
+    let diamond_batch: serde_json::Value = serde_json::from_str(&diamond_first).unwrap();
+    let diamond_visit = diamond_batch["ops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|op| {
+            (op["op"] == "create" && op["props"]["data-testid"] == "diamond-route")
+                .then(|| op["props"]["data-exact-visit"].as_str().map(str::to_owned))
+                .flatten()
+        });
+    assert_eq!(diamond_visit.as_deref(), Some("1"));
+    // Deepest accepted `fn` chain (33 forwarding helpers, matching `expr::MAX_FN_DEPTH`) and a
+    // 10-level branching helper called on both arms of a toggled ternary keep `data-exact-visit`.
+    let mut deep = String::from("routes nav\n  tab home \"/\"\n    a \"/a\"\n\n");
+    deep.push_str("fn f1(r: Router): Router = r\n");
+    for i in 2..=33 {
+        deep.push_str(&format!("fn f{i}(r: Router): Router = f{}(r)\n", i - 1));
+    }
+    deep.push_str("fn b0(r: Router, k: bool): string = `${top(r).id}`\n");
+    for i in 1..=10 {
+        deep.push_str(&format!(
+            "fn b{i}(r: Router, k: bool): string = k ? b{p}(r, k) : b{p}(r, k)\n",
+            p = i - 1
+        ));
+    }
+    deep.push_str(
+        "component Deep\n  state flip = false\n  action toggle\n    flip = not flip\n  view\n    main navigationKey=`${top(nav).id}` navigationBack=\"close\" width=\"100%\" height=\"100%\"\n      button \"Flip\" press=toggle testId=\"flip\"\n      column navigationKey=`${top(f33(nav)).id}` testId=\"deep-33\"\n        text \"33\"\n      column navigationKey=(flip ? b10(nav, false) : b10(nav, true)) testId=\"branch-10\"\n        text \"10\"\n",
+    );
+    let deep_plan = contract::compile(&deep).unwrap();
+    let (mut deep_host, deep_first) =
+        exact_web::Host::boot(&deep_plan.encode(), Empty, Default::default(), "/a").unwrap();
+    let deep_batch: serde_json::Value = serde_json::from_str(&deep_first).unwrap();
+    let mut deep_seen = std::collections::BTreeMap::<String, Option<String>>::new();
+    let mut flip_id = 0u32;
+    let mut branch_id = 0u32;
+    for op in deep_batch["ops"].as_array().unwrap() {
+        if op["op"] == "create" {
+            if let Some(tid) = op["props"]["data-testid"].as_str() {
+                let id = op["id"].as_u64().unwrap() as u32;
+                if tid == "flip" {
+                    flip_id = id;
+                } else if tid == "branch-10" {
+                    branch_id = id;
+                }
+                deep_seen.insert(
+                    tid.to_owned(),
+                    op["props"]["data-exact-visit"].as_str().map(str::to_owned),
+                );
+            }
+        }
+    }
+    assert_eq!(deep_seen.get("deep-33"), Some(&Some("1".to_owned())));
+    assert_eq!(deep_seen.get("branch-10"), Some(&Some("1".to_owned())));
+    let flipped: serde_json::Value =
+        serde_json::from_str(&deep_host.dispatch(flip_id, exact_runner::Event::Press)).unwrap();
+    let cleared_branch = flipped["ops"].as_array().unwrap().iter().any(|op| {
+        op["op"] == "props"
+            && op["id"].as_u64() == Some(branch_id as u64)
+            && op["clear"]
+                .as_array()
+                .is_some_and(|keys| keys.iter().any(|k| k == "data-exact-visit"))
+    });
+    assert!(
+        !cleared_branch,
+        "branch-10 must keep data-exact-visit after toggle: {flipped}"
+    );
+}
+
 /// Real Chrome sweep, run by `bun scripts/smoke.mjs web`: the wasm host.
 #[test]
 #[ignore = "real Chrome sweep: bun scripts/smoke.mjs web"]
@@ -238,6 +529,10 @@ ROWS40"##
         .replace("ROWS0", &rows(0))
         .replace("ROWS20", &rows(20))
         .replace("ROWS40", &rows(40));
+    // The same with no `navigate` handler: the router restores each traversal's visit itself (LLP 1038 D7)
+    let bare = contract::compile(&fragment.replace(" navigate=follow", "")).unwrap();
+    let bare = contract::bake(bare, Empty).unwrap();
+    std::fs::write(dir.join("fragment-bare.plan"), encode(bare)).unwrap();
     let fragment = contract::bake(contract::compile(&fragment).unwrap(), Empty).unwrap();
     std::fs::write(dir.join("fragment.plan"), encode(fragment)).unwrap();
     let accessibility = contract::compile(include_str!(

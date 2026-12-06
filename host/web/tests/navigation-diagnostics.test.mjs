@@ -1,5 +1,6 @@
 import { test, expect } from 'bun:test';
 import { existsSync } from 'node:fs';
+import vm from 'node:vm';
 import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
 import { engineTests } from '../../../scripts/coverage.mjs';
 import { glueDeclarations, hostFixtureFile } from './glue-fixture.mjs';
@@ -107,11 +108,12 @@ test('a fragment traversal sees its destination, and a redirect in memory adds a
       const result = await page.evaluate(async memory => {
         const { navigation } = await import('/navigation.js'), root = document.getElementById('exact-root');
         if (memory) history.pushState = history.replaceState = () => { throw new DOMException('History unavailable', 'SecurityError'); };
-        const apply = url => navigation.apply({ top: 0, url, removed: [], visits: [[0, '/']] });
+        // `traversal`: the Back or Forward a delivery answers, whose own change names it (history.js `applied`)
+        const apply = (url, traversal) => navigation.apply({ top: 0, url, removed: [], visits: [[0, '/']], delivery: traversal?.delivery });
         let destination;
-        navigation.connect(root, url => {
+        navigation.connect(root, (url, traversal) => {
           destination = navigation.entry.url;
-          apply(memory ? '/#redirect' : url);
+          apply(memory ? '/#redirect' : url, traversal);
           return true;
         }, () => {});
         apply('/');
@@ -123,6 +125,19 @@ test('a fragment traversal sees its destination, and a redirect in memory adds a
       await page.close();
     }
   } finally { await browser.close(); server.stop(true); }
+});
+
+test('the wasm history leaves a traversal to the router when its root hears no navigate, before queuing any input', () => {
+  // The runner holds an input behind work due first: dispatched, it answers with no error, and says later that no
+  // handler heard it (LLP 1038 D7)
+  const source = glueDeclarations(hostFixtureFile(new URL('../glue.js', import.meta.url), 'utf8'), ['navigate']);
+  for (const [handlers, want] of [[['press'], [false, 0]], [['press', 'navigate'], [true, 1]]]) {
+    const dispatched = [];
+    const context = vm.createContext({ root: { firstElementChild: { exactHandlers: handlers } }, exact: { navigate: (...a) => { dispatched.push(a); return { ops: [] }; } } });
+    vm.runInContext(`${source}\nthis.navigate = navigate;`, context);
+    const claimed = context.navigate('/a', { delivery: 1, held: true });
+    expect([handlers, claimed !== false, dispatched.length]).toEqual([handlers, ...want]);
+  }
 });
 
 test('a wasm batch held for presence retains its link after click dispatch ends', async () => {

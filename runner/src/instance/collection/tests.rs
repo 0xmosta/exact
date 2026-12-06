@@ -156,6 +156,7 @@ fn env_with<'a>(plan: &'a Plan, slots: &'a [Value], strings: &'a crate::vm::Stri
         strings,
         slots,
         router: None,
+        traversal: None,
         lists: Some(&crate::instance::LISTS),
         format: None,
         geometry: None,

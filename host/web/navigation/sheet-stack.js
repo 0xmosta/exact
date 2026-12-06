@@ -484,8 +484,8 @@ export function watchSheetDismiss(root, api) {
     const rootBack = api.backControl(nav, modal);
     // The covered modal itself is projection-inert while a pushed child is on top; only an inert ancestor inside it is the author's.
     if (rootBack && (rootBack.matches(":disabled") || modal.contains(api.inertAncestor(rootBack)?.parentElement ?? null))) return;
-    const belowUrl = api.beneathUrl(routes[at - 1]);
-    if (belowUrl && api.navigate(belowUrl) !== false) return;
+    const below = api.beneath(routes[at - 1], modal);
+    if (below && api.navigate(...below) !== false) return;
     for (let steps = routes.length; steps > 0; steps--) {
       const cur = api.selectedRoute(nav), curRoutes = api.routesOf(nav);
       if (!cur || api.sheetAt(curRoutes, curRoutes.indexOf(cur)) < 0 || !curRoutes.includes(modal)) break;

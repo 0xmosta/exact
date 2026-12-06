@@ -315,6 +315,8 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) guards: Vec<Expr>,
     /// Enclosing view `match`/`for` bindings (`Some(subject)` for `match some(x)`, `None` for `for`).
     pub(crate) view_bindings: Vec<(String, Option<Expr>)>,
+    /// Committed-router provenance of each enclosing region frame, matching `Scope`'s region depth.
+    pub(crate) region_origins: Vec<routes::RegionOrigin>,
     /// Memoized `alertdialog` role evaluation for root `state`s/`derive`s and state assigners.
     pub(crate) role_cache: alert_role::RoleCache<'a>,
     /// Which menu container, if any, supplies the element being lowered as a row.
@@ -531,6 +533,7 @@ fn lower_with_sites(
         button_context: None,
         guards: Vec::new(),
         view_bindings: Vec::new(),
+        region_origins: Vec::new(),
         role_cache: alert_role::RoleCache::default(),
         menu_parent: None,
         nav_place: Default::default(),
@@ -1063,17 +1066,20 @@ impl<'a> Lowerer<'a> {
                 if let Some(sites) = &mut self.sites {
                     sites.region(*tag);
                 }
+                let origin = self.list_item_origin(list, scope);
                 self.arm_scopes.insert((*tag, 0), (arms[0], inner.clone()));
-                self.under_view_binding(var, None, |l| {
-                    let shadow = |l: &mut Self| {
-                        l.under_repeat(n.scoped_child_lists()[0].1, |l| {
-                            l.nodes(body, None, Some(arms[0]), &inner, locals, parent_tag)
-                        })
-                    };
-                    match index.as_deref() {
-                        Some(idx) => l.under_view_binding(idx, None, shadow),
-                        None => shadow(l),
-                    }
+                self.under_region_origin(origin, |l| {
+                    l.under_view_binding(var, None, |l| {
+                        let shadow = |l: &mut Self| {
+                            l.under_repeat(n.scoped_child_lists()[0].1, |l| {
+                                l.nodes(body, None, Some(arms[0]), &inner, locals, parent_tag)
+                            })
+                        };
+                        match index.as_deref() {
+                            Some(idx) => l.under_view_binding(idx, None, shadow),
+                            None => shadow(l),
+                        }
+                    })
                 })
             }
             Node::Match {
@@ -1093,17 +1099,22 @@ impl<'a> Lowerer<'a> {
                 }
                 let mut inner = scope.clone();
                 inner.push_some_of(name, subject_ty);
+                let origin = self.option_item_origin(subject, scope);
                 self.arm_scopes.insert((*tag, 0), (arms[0], inner.clone()));
-                self.under_view_binding(name, Some(subject), |l| {
-                    l.under_bindings(n.scoped_child_lists()[0].1, |l| {
-                        l.nodes(body, None, Some(arms[0]), &inner, locals, parent_tag)
+                self.under_region_origin(origin, |l| {
+                    l.under_view_binding(name, Some(subject), |l| {
+                        l.under_bindings(n.scoped_child_lists()[0].1, |l| {
+                            l.nodes(body, None, Some(arms[0]), &inner, locals, parent_tag)
+                        })
                     })
                 })?;
                 let mut none_scope = scope.clone();
                 none_scope.push_none();
                 self.arm_scopes
                     .insert((*tag, 1), (arms[1], none_scope.clone()));
-                self.nodes(none, None, Some(arms[1]), &none_scope, locals, parent_tag)
+                self.under_region_origin(routes::RegionOrigin::None, |l| {
+                    l.nodes(none, None, Some(arms[1]), &none_scope, locals, parent_tag)
+                })
             }
         }
     }
@@ -1462,25 +1473,7 @@ impl<'a> Lowerer<'a> {
                 bindings.push(prop_row(prop, code, a.written));
             }
             tags::AttrTarget::Surface => {
-                if tag != "canvas" {
-                    return err(
-                        "lower-surface-tag",
-                        format!("`surface` belongs to `canvas`, not `{tag}`"),
-                        a.span,
-                    );
-                }
-                let (name, args): (&str, &[Expr]) = match &a.value {
-                    Expr::Ident(n, _) => (n, &[]),
-                    Expr::Call(n, args, _) => (n, args),
-                    _ => {
-                        return err(
-                            "lower-surface",
-                            "a surface is a name or `name(args)`",
-                            a.span,
-                        )
-                    }
-                };
-                *surface = Some(self.lower_surface(name, args, scope, locals)?);
+                *surface = Some(self.lower_surface_attr(tag, a, scope, locals)?);
             }
             tags::AttrTarget::Handler(event) => {
                 self.handler(tag, event, control, a, scope, locals, handlers)?;

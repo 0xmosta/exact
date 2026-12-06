@@ -276,6 +276,11 @@ pub struct Host<D: DataSource> {
     /// `exact-auth:` requests handed to the page, until it asks (`auth.rs`).
     auth_out: Vec<RequestOut>,
     location: String,
+    /// The Back and Forward deliveries whose input has run since the last
+    /// batch (`own.rs`), for the page's history to settle
+    traversed: std::sync::Arc<std::sync::Mutex<Vec<u64>>>,
+    /// Router changes taken ahead of the runner's own, in order (`own.rs`)
+    changes: Vec<exact_runner::RouterChange>,
     collections: String,
     /// Head nodes (LLP 1048.003 D1): the page's `<head>`, never an element.
     heads: SortedSet<ViewId>,
@@ -349,6 +354,8 @@ impl<D: DataSource> Host<D> {
             parked: SortedMap::new(),
             auth_out: Vec::new(),
             location: launch.into(),
+            traversed: Default::default(),
+            changes: Vec::new(),
             collections: String::new(),
             exclusions: Default::default(),
             textflow: String::new(),
@@ -982,10 +989,18 @@ impl<D: DataSource> Host<D> {
             batch.surface(&s);
         }
         self.canvas_turn(batch);
-        // @ref LLP 1038 D7 — drain once, after all commits in this batch.
-        if let Some(change) = self.runner.take_router_change() {
+        // @ref LLP 1038 D7 — drained after all commits in this batch, each run
+        // of commits a Back or Forward's delivery made apart from the others
+        let taken = std::mem::take(&mut self.changes);
+        for change in taken
+            .into_iter()
+            .chain(std::iter::from_fn(|| self.runner.take_router_change()))
+        {
             self.location = change.url.clone();
             batch.router(&change);
+        }
+        for delivery in std::mem::take(&mut *self.traversed.lock().unwrap()) {
+            batch.traversal_ran(delivery);
         }
         for c in self.runner.take_commands() {
             batch.command(&c.name, &c.args, c.source);

@@ -191,7 +191,7 @@ function apply(batch) {
         // the title at once: the head's, else the route's (LLP 1115.000 D4.1)
         case "router":
           host.fragmentTurn++;
-          navigation.apply(op);
+          if (!op.mirrored) navigation.apply(op);
           if (op.scroll) {
             op.since = navigation.personScrolls;
             (loadOnce(host, "fragmentGlue", () => loadAfterPaint("./fragment.js", "fragment"))).then((f) => f.arm(root, op, navigation));
@@ -1291,6 +1291,14 @@ export function applyBatch(batch) {
   }
   // The runner has already released gated streams; presentation may wait past suspension.
   letGo();
+  // A Back or Forward's router change and its input's end reach the history before a document or a presence holds the
+  // tree's update, as the JS target mirrors it before a view transition's (LLP 1038 D7)
+  for (const op of batch.ops ?? []) {
+    if (op.op === "router" && navigation.traversing && !op.mirrored) {
+      navigation.apply(op);
+      op.mirrored = true;
+    } else if (op.op === "traversal") navigation.ran(op.delivery);
+  }
   const link = heldLinks.get(batch) ?? navigation.holdLink();
   if (host.page?.hold(batch) || presence.hold(batch)) {
     if (link) heldLinks.set(batch, link);

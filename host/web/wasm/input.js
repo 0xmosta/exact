@@ -1,6 +1,6 @@
-import { host, root, views, authoredDisabled, motion, focusAutofocus, messageFrames, retiredViews, writeIn, now, moduleReady, messageViews, focus, compositionFlush, composing, heldValues, markupPending, iframeLoading, frameNav, loadAfterPaint, log, track, documentsGlue, agentMode, picker, inflight, encoder, keyChord, notifyKeyboardGeometry } from "../glue.js";
+import { traversed, host, root, views, authoredDisabled, motion, focusAutofocus, messageFrames, retiredViews, writeIn, now, moduleReady, messageViews, focus, compositionFlush, composing, heldValues, markupPending, iframeLoading, frameNav, loadAfterPaint, log, track, documentsGlue, agentMode, picker, inflight, encoder, keyChord, notifyKeyboardGeometry } from "../glue.js";
 import { guestMessageAuthorized, scrollDrag, pageScroller, scrollPort, scrollValues, sourceField, controlEvent, onSelection, inertAncestor, pressPointerType } from "../navigation.js";
-import { send, sendBatch } from "./commit.js";
+import { send, sendBatch, applyBatch } from "./commit.js";
 import { writeValue, syncMarkup, imageEvents } from "./views.js";
 import { loadOnce } from '../load-once.js';
 import { guardFileDrops } from '../drag-input.js';
@@ -252,7 +252,9 @@ export function attach(el, id, handlers) {
           }
         }
         const held = (e.shiftKey ? "Shift+" : "") + (e.ctrlKey ? "Control+" : "") + (e.altKey ? "Alt+" : "") + (e.metaKey ? "Meta+" : "");
-        focus.press(e, el, () => send(host.wasm.exact_dispatch(id, 0, writeIn(`${e.clientX},${e.clientY},${held},${e.detail ?? 0},${pressPointerType(e)}`), now())));
+        const payload = `${e.clientX},${e.clientY},${held},${e.detail ?? 0},${pressPointerType(e)}`, t = e.exactTraversal;
+        // A press of a Back control carries the Back it stands for (navigation.js `capturePress`)
+        focus.press(e, el, () => t ? (applyBatch(traversed(id, 0, payload, t)), t.done || (t.held = true)) : send(host.wasm.exact_dispatch(id, 0, writeIn(payload), now())));
       });
     } else if (kind === "pan") {
       let pan;

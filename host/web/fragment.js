@@ -142,7 +142,7 @@ export function scroll(root, visit, fragment, log, activation) {
   const id = fragment && decoded(fragment), target = fragment ? byId(r, fragment) ?? byId(r, id) : null;
   if (target) {
     target.scrollIntoView({ block: "start", inline: "nearest" });
-    keep(r);
+    if (shows(visit, fragment)) keep(r);
     hold(r, target, visit, fragment, was?.person);
     // The starting point: the target takes the focus, as the next Tab and a screen reader start from it, with no focus
     // ring, as a browser's own scroll to a fragment draws none. A field the person is typing in keeps it.
@@ -175,7 +175,7 @@ function arrive(r) {
     if (atEnd(el)) el.scrollTo({ top: el.scrollHeight, behavior: "instant" });
     else el.scrollTo({ top: el.$scrollTop ?? 0, left: el.$scrollLeft ?? 0, behavior: "instant" });
   }
-  const page = r.matches("[data-scrolldocument=\"true\"]") ? r : r.querySelector("[data-scrolldocument=\"true\"]");
+  const page = r.matches("[data-scrolldocument=\"true\"], [data-exact-page-scroller]") ? r : r.querySelector("[data-scrolldocument=\"true\"], [data-exact-page-scroller]");
   if (!page) r.scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" });
   else if (!manual(page)) document.scrollingElement?.scrollTo({ top: page.$scrollTop ?? 0, left: page.$scrollLeft ?? 0, behavior: "instant" });
   keep(r);

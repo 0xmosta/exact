@@ -1062,7 +1062,7 @@ component App
             .as_mut()
             .unwrap()
             .runner_mut()
-            .host_go(&live_url);
+            .host_go(&live_url, None);
         let after_go = status(&bridge);
         assert!(
             after_go.starts_with("share::") && !after_go.contains("_exact_share"),
@@ -1087,7 +1087,7 @@ component App
             .as_mut()
             .unwrap()
             .runner_mut()
-            .host_go(&smuggled);
+            .host_go(&smuggled, None);
         let after_tab = status(&bridge);
         assert!(
             after_tab.starts_with("share::") && !after_tab.contains("_exact_share"),

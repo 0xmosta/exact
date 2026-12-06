@@ -154,7 +154,7 @@ fn selected(r: &Router) -> Result<usize, Refusal> {
         .ok_or_else(|| refusal("router has no selected stack"))
 }
 
-fn mint(next: &mut u64, d: Destination) -> Result<Entry, Refusal> {
+pub(crate) fn mint(next: &mut u64, d: Destination) -> Result<Entry, Refusal> {
     let id = *next;
     // Values will also be JavaScript/plan numbers. Refuse before losing exact
     // integer identity; even the counter itself must cross that seam unchanged.

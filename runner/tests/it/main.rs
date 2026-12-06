@@ -67,6 +67,7 @@ mod stream_mapper;
 mod svg_lengths;
 mod tabs;
 mod transform_binding;
+mod traversal;
 mod uploads;
 mod uses;
 mod viewport;

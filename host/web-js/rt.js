@@ -1246,40 +1246,38 @@ function drain() {
       }
     }
 }
+// @ref LLP 1038 §3, D7 — a Back or Forward (`withTraversal`) reaches only its own action's `go` (`Answering`, router.js `x_go`)
+let Given = null;
+export let Answering = null;
+export const Delivered = new WeakMap();
+export function withTraversal(t, f) { Given = t; try { return f(); } finally { Given = null; } }
 /** An action: each call is one commit. Its arguments conform to its parameters' types (`types`, after `skip` leading
  * arguments: a row action's row), each then within MAX_STRING when `names` names it a string's, or it is refused before
  * its body runs, as the runner's ArgumentType and StringTooLong. `.t(f)` is a handler whose arguments `f` makes inside
  * the commit (a trap refuses it, LLP 1090 D1), then the event's; on a poisoned runner `f` still runs first, as the
  * runner evaluates them before its poisoned check. */
 export function act(fn, types, skip = 0, names, name) {
-  const go = a => {
+  const go = (a, t) => {
     for (let i = 0; types && i < types.length; i++) {
       if (!conforms(a[i + skip], types[i]))
         throw new Refusal(`argument ${i + 1} does not conform to its parameter's type`);
       if (names?.[i] && long(a[i + skip])) throw tooLong(names[i]);
     }
-    fn(...a);
+    Answering = t;
+    try { fn(...a); } finally { Answering = null; }
+    if (t) for (const [n, v] of Writes) if (n === Assigned.n) Delivered.set(v, t);
   };
-  const a = (...x) => {
-    if (deferForReplacement(() => a(...x))) return true;
-    return commit(
-      globalThis.__exactCommitTraps !== false
-        ? () => {
-            enterAction(name);
-            go(x);
-          }
-        : () => go(x),
-      'action',
-    );
+  const call = (args, t) => commit(globalThis.__exactCommitTraps !== false ? () => { enterAction(name); go(args(), t); } : () => go(args(), t), 'action');
+  const run = (again, body) => {
+    const t = Given; Given = null;
+    if (deferForReplacement(() => withTraversal(t, again))) { if (t) t.held = true; return true; }
+    try { return body(t); } finally { if (t?.held) t.ran(); }
   };
-  a.t =
-    f =>
-    function action(...v) {
-      if (deferForReplacement(() => action(...v))) return true;
+  const a = (...x) => run(() => a(...x), t => call(() => x, t));
+  a.t = f => function action(...v) {
+    return run(() => action(...v), t => {
       if (Poisoned)
-        try {
-          f();
-        } catch (e) {
+        try { f(); } catch (e) {
           if (globalThis.__exactCommitTraps !== false && e instanceof EvaluationTrap) {
             if (!globalThis.__exactProduction && DEVELOPMENT_STORE) CommitAlerted = true;
             refuseTrap('action', name ? [name] : null, e, false);
@@ -1288,16 +1286,9 @@ export function act(fn, types, skip = 0, names, name) {
           if (!globalThis.__exactProduction && DEVELOPMENT_STORE) CommitAlerted = false;
           return say(`refused action: ${e.message}`);
         }
-      return commit(
-        globalThis.__exactCommitTraps !== false
-          ? () => {
-              enterAction(name);
-              go([...f(), ...v]);
-            }
-          : () => go([...f(), ...v]),
-        'action',
-      );
-    };
+      return call(() => [...f(), ...v], t);
+    });
+  };
   return a;
 }
 /** The emitter registers actions in table order. */

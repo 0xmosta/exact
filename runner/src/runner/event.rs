@@ -334,6 +334,13 @@ pub enum Event {
     /// 1123 D6): the event it carries, whose commit and the work that commit
     /// starts keep that act's lineage. [`Runner::dispatch`] takes it apart.
     Act(Box<Event>),
+    /// An event that answers a Back or Forward of the web's session history
+    /// (LLP 1038 §3, D7): the event's own action takes the traversal, so a
+    /// `go` there to the entry's location returns to the entry's visit. It
+    /// waits in the queue with the event; work due before it runs without
+    /// it, and so does any action its commit causes. [`Runner::dispatch`]
+    /// takes it apart.
+    Traversal(Box<(Event, exact_route::Traversal)>),
     /// A person's act the host marked has ended, its own work landed: the
     /// session's budget of geometry corrections renews (LLP 1123 D6). It
     /// reaches no handler and commits nothing, so only [`Runner::dispatch_at`]
@@ -434,6 +441,7 @@ impl Event {
     pub fn bare(&self) -> &Event {
         match self {
             Event::Act(event) => event.bare(),
+            Event::Traversal(traversed) => traversed.0.bare(),
             event => event,
         }
     }
@@ -737,6 +745,14 @@ impl<D: DataSource> Runner<D> {
     /// Deliver a host event to `view`: find its handler, evaluate the curried
     /// arguments in the instance's scope now, run the action, update.
     pub fn dispatch(&mut self, view: ViewId, event: Event) -> Result<CommitReceipt, RunnerError> {
+        if let Event::Traversal(traversed) = event {
+            let (event, traversal) = *traversed;
+            self.clock.delivery = Some(traversal.delivery);
+            self.clock.traversal = Some(traversal);
+            let result = self.dispatch(view, event);
+            (self.clock.traversal, self.clock.delivery) = (None, None);
+            return result;
+        }
         // A person's act the host marked runs with that act's lineage (LLP
         // 1123 D6), the authority the same as any input's.
         let (event, act) = event.unacted();
@@ -834,6 +850,7 @@ impl<D: DataSource> Runner<D> {
             Event::Message(_) => "message",
             // (taken apart by `dispatch`, so never here)
             Event::Act(_) => "act",
+            Event::Traversal(_) => "traversal",
             Event::ActEnd => "actend",
             Event::Contextmenu | Event::ContextmenuAt(_) => "contextmenu",
             Event::Beforeunload => "beforeunload",
@@ -998,7 +1015,7 @@ impl<D: DataSource> Runner<D> {
             _ => (None, None),
         };
         let (kind, payload, name) = match &event {
-            Event::Act(_) | Event::ActEnd => {
+            Event::Act(_) | Event::Traversal(_) | Event::ActEnd => {
                 return Err(RunnerError::NoHandler { view, event: "act" })
             }
             Event::ReorderDrop { .. } => (EventKind::Reorderdrop, None, "reorderdrop"),

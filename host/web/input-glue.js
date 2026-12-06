@@ -170,7 +170,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     event.preventDefault();
     if (press || (here && !url.hash && !shown.includes("#"))) return;
     // The fragment shown, linked again, moves no router and scrolls again: the runner's `scrollToFragment`.
-    if (!(heard ? navigate(to + url.hash) : go(to + url.hash))?.ops?.some(op => op.op === "router" || op.name === "scrollToFragment")) wasm.exact_log(writeIn(`history: link ${JSON.stringify(to + url.hash)} refused`));
+    if (!(heard ? navigate(to + url.hash, false, event.exactTraversal) : go(to + url.hash, event.exactTraversal))?.ops?.some(op => op.op === "router" || op.name === "scrollToFragment")) wasm.exact_log(writeIn(`history: link ${JSON.stringify(to + url.hash)} refused`));
   }, true);
   document.addEventListener("keydown", (event) => {
     touched = true; // any key, Tab included: a route's focus shows the ring to a keyboard's user (`arrive`, below)

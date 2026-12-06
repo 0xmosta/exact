@@ -177,6 +177,8 @@ pub struct Env<'a> {
     /// Checked route table and shapes; present only for a plan with a router.
     /// @ref LLP 1038 D3/D9 — the same table across all calls in this runner.
     pub router: Option<&'a dyn crate::runner::Routing>,
+    /// Present only while a traversal delivery's own action runs (LLP 1038 §3).
+    pub traversal: Option<&'a exact_route::Traversal>,
     /// The list engines, when this artifact links them (LLP 1047.000 §9).
     pub lists: Option<&'static crate::instance::ListLinks>,
     /// The `format` capability, when linked (LLP 1054.000.003 D8).
@@ -1377,7 +1379,7 @@ impl Host<Value> for Run<'_, '_> {
             call_args,
             env.now_ms,
             env.plan,
-            env.router,
+            env.router.map(|router| (router, env.traversal)),
             env.format,
             env.geometry,
         )
@@ -1478,23 +1480,8 @@ thread_local! {
 }
 
 #[cfg(test)]
-mod tests;
-
-impl Trap {
-    /// The bound in diagnostic text, after the unchanged trap token.
-    pub fn bound(&self) -> &'static str {
-        match self {
-            Self::IterationLimit { .. } => ": past the 65,536 list steps one evaluation may take",
-            Self::CallLimit { .. } => ": past the 65,536 derive calls one evaluation may take",
-            Self::CallDepth { .. } => ": past 64 derive call levels",
-            Self::StringTooLong { .. } => ": past the 64 MiB a string may hold",
-            Self::ValueTooLarge { .. } => ": past the 16,777,216 nodes or 64 MiB a value may hold",
-            Self::ValueTooDeep { .. } => ": past 64 levels",
-            _ => "",
-        }
-    }
-}
-#[cfg(test)]
 mod fast_tests;
+#[cfg(test)]
+mod tests;
 #[cfg(test)]
 mod unsettled_tests;

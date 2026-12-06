@@ -623,6 +623,7 @@ button "Redirect" position="fixed" top=0 left=100 press=redirecting testId="redi
     await scrolled(200);
     await page.goBack();
     await page.waitForURL('**/redirected');
+    await settled();
     await scrolled(1100);
     await page.click('[data-testid="third"]');
     await page.waitForURL('**/third');
@@ -893,5 +894,139 @@ for (const [kind, follow] of [
       const reveals = kind.endsWith('its reveal');
       expect([engine, restoration, await settled(reveals ? topOf : () => scrollY, 'middle')]).toEqual([engine, restoration, reveals ? 0 : 450]);
     }
+  });
+}, 120000);
+
+// A Back redirected to a fresh visit at the destination URL, to another path on the destination's visit id, or to a
+// fresh fragment starts at the new page's initial scrollTop or reveals its fragment in both restoration modes.
+for (const [kind, follow, expectUrl, check] of [
+  ['same URL fresh visit', 'if url == "/" and top(nav).name == "detail"\n  nav = push(nav, "/")\nelse\n  nav = go(nav, url)', '/', 'scroll'],
+  ['same visit id at another path', 'if url == "/" and top(nav).name == "detail"\n  nav = replace(back(nav), path("redirected"))\nelse\n  nav = go(nav, url)', '/redirected', 'scroll'],
+  ['fresh fragment reveal', 'if url == "/" and top(nav).name == "detail"\n  nav = push(nav, "/redirected#marker")\nelse\n  nav = go(nav, url)', '/redirected#marker', 'fragment'],
+]) chromeTest(`a redirected Back places the redirected page cleanly (${kind})`, async () => {
+  const source = app({
+    routes: under('detail', 'redirected'),
+    members: `action open
+  nav = push(nav, path("detail"))`,
+    follow,
+    content: `scroll document flex=1 min-height=0 scrollTop=(e.id == 0 and e.name == "home" ? 0 : 450)
+  text e.name testId="page"
+  column height=1250
+  text "Marker" id="marker"
+  column height=1700`,
+    fixed: 'button "Open" press=open position="fixed" top=0 right=0 testId="open"',
+  });
+  await drive(source, { restorations: RESTORATIONS, width: 900 }, async ({ page, engine, restoration, settled, scrolled, press }) => {
+    await scrolled(900);
+    await press('open');
+    await page.waitForURL('**/detail');
+    await settled();
+    await scrolled(650);
+    await page.goBack();
+    await page.waitForFunction(want => location.pathname + location.hash === want, expectUrl, { timeout: 5000 });
+    if (check === 'fragment') {
+      expect([engine, restoration, await settled(topOf, 'marker')]).toEqual([engine, restoration, 0]);
+    } else {
+      expect([engine, restoration, await settled()]).toEqual([engine, restoration, [expectUrl, 450]]);
+    }
+  });
+}, 120000);
+
+// Replacing a page with another path and pushing over it in one action discards the old page's place and starts the
+// replacement at its own scrollTop (or reveals its fragment) on first display across rebuilt and retained stacks,
+// browser Back and app back, and held view transitions, then restores the replacement's own scroll on later returns.
+// A same-path query replace-and-push keeps the page's place.
+for (const [mount, stack] of [['rebuilt', 'stack(nav).slice(-1)'], ['retained', 'stack(nav)']]) {
+  for (const kind of ['browser Back', 'app back', 'fragment browser Back', 'fragment app back', 'same-path query']) {
+    chromeTest(`replace then push in one action places the replaced entry cleanly (${mount}, ${kind})`, async () => {
+      const hasFragment = kind.startsWith('fragment');
+      const isQuery = kind === 'same-path query';
+      const replacement = isQuery ? '"/detail?q=2"' : hasFragment ? '"/redirected#marker"' : 'path("redirected")';
+      const source = app({
+        routes: under('detail', 'redirected', 'third'),
+        stack,
+        members: `action open
+  nav = push(nav, path("detail"))
+action replaceAndPush
+  nav = push(replace(nav, ${replacement}), path("third"))
+action toThird
+  nav = push(nav, path("third"))
+action close
+  nav = back(nav)`,
+        content: `scroll document flex=1 min-height=0 scrollTop=(e.name == "redirected" ? 450 : 0)
+  text e.name testId="page"
+  column height=1250
+  text "Marker" id="marker"
+  column height=1700`,
+        fixed: `button "Open" press=open position="fixed" top=0 right=0 testId="open"
+button "ReplacePush" press=replaceAndPush position="fixed" top=0 left=0 testId="replace-push"
+button "Third" press=toThird position="fixed" top=0 left=130 testId="third"
+button "Close" press=close position="fixed" top=0 left=210 testId="close"`,
+      });
+      await drive(source, { restorations: RESTORATIONS, width: 900 }, async ({ page, engine, restoration, settled, scrolled, press }) => {
+        await press('open');
+        await page.waitForURL('**/detail');
+        await settled();
+        await scrolled(650);
+        await press('replace-push');
+        await page.waitForURL('**/third');
+        await settled();
+        await scrolled(800);
+        if (kind.endsWith('app back')) await press('close');
+        else await page.goBack();
+        if (isQuery) {
+          await page.waitForFunction(() => location.pathname + location.search === '/detail?q=2', null, { timeout: 5000 });
+          expect([engine, restoration, await settled(() => [location.pathname + location.search, scrollY])]).toEqual([engine, restoration, ['/detail?q=2', 650]]);
+        } else {
+          const want = hasFragment ? '/redirected#marker' : '/redirected';
+          await page.waitForFunction(u => location.pathname + location.hash === u, want, { timeout: 5000 });
+          const firstReturn = hasFragment ? await settled(topOf, 'marker') : await settled();
+          // Once displayed, scrolling /redirected and leaving it saves its own place for the next Back.
+          await scrolled(720);
+          await press('third');
+          await page.waitForURL('**/third');
+          await settled();
+          await page.goBack();
+          await page.waitForFunction(u => location.pathname + location.hash === u, want, { timeout: 5000 });
+          const secondReturn = await settled(() => [location.pathname + location.hash, scrollY]);
+          expect([engine, restoration, firstReturn, secondReturn]).toEqual([engine, restoration, hasFragment ? 0 : ['/redirected', 450], [want, 720]]);
+        }
+      });
+    }, 120000);
+  }
+}
+
+// A retained route replaced while covered still starts at its authored scrollTop when history settles before its tree
+// update (held by a view transition).
+chromeTest('replace then push on a retained stack starts fresh when a view transition holds the Back update', async () => {
+  const source = app({
+    routes: under('detail', 'redirected', 'third'),
+    stack: 'stack(nav)',
+    members: `action open
+  nav = push(nav, path("detail"))
+action replaceAndPush
+  nav = push(replace(nav, path("redirected")), path("third"))`,
+    follow: 'nav = go(nav, url)\nstartViewTransition()',
+    content: `scroll document flex=1 min-height=0 scrollTop=(e.name == "redirected" ? 450 : 0)
+  text e.name testId="page"
+  column height=3000`,
+    fixed: `button "Open" press=open position="fixed" top=0 right=0 testId="open"
+button "ReplacePush" press=replaceAndPush position="fixed" top=0 left=0 testId="replace-push"`,
+  });
+  await drive(source, { width: 900, scripts: [HOLD] }, async ({ page, engine, settled, scrolled, press }) => {
+    await press('open');
+    await page.waitForURL('**/detail');
+    await settled();
+    await scrolled(650);
+    await press('replace-push');
+    await page.waitForURL('**/third');
+    await settled();
+    await scrolled(800);
+    await page.evaluate(() => { globalThis.holdUpdate = true; history.back(); });
+    await page.waitForFunction(() => typeof globalThis.releaseUpdate === 'function', null, { timeout: 5000 });
+    await settled();
+    await page.evaluate(() => { globalThis.holdUpdate = false; globalThis.releaseUpdate(); });
+    await page.waitForFunction(() => location.pathname === '/redirected', null, { timeout: 5000 });
+    expect([engine, await settled()]).toEqual([engine, ['/redirected', 450]]);
   });
 }, 120000);
