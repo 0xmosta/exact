@@ -24,7 +24,7 @@ export function symbolPlaceholder(width, height) {
 // pass computes. A page repeats the mask at each use, and compression shares the repeats: defining each distinct mask
 // once on `:root` made the docs site's pages 2% larger gzipped, not smaller. The SVG quotes with `'` and percent-escapes
 // only `%` and `#`, which the URL reads, `"` and `\`, which the CSS string reads, `<`, `>` and bytes outside printable
-// ASCII: `encodeURIComponent`, which also escapes each space, `=`, `/` and `:`, made the pages 7% larger gzipped.
+// ASCII: `encodeURIComponent`, which also escapes each space, `=`, `/` and the colon, made the pages 7% larger gzipped.
 export function symbolMask(path, filled, nonzero, box, width, height, weight, mirror) {
   const [minX, minY, w, h] = symbolBox(box);
   const stroke = 1.1 + (Math.max(100, Math.min(900, weight)) - 100) / 400;
