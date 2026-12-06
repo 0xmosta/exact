@@ -13,7 +13,7 @@
   "shapes": {
     "AttestationStatus": {
       "available": "bool",
-      "provider": "enum<app-attest|play-integrity|none>",
+      "provider": "enum<none|app-attest|play-integrity>",
       "apple": "option<AppleAttestationStatus>"
     },
     "Attestation": {

@@ -14,8 +14,8 @@ answers the platform's prompt (LLP 1133 D7).
    `strings/en.json`: `{ "locationPurpose": "Shows the weather where you are." }`.
    `device.geolocation` is precise; write one, not both.
 
-2. **Read** the state, a fact: `granted`, `prompt`, `denied` or
-   `unknown`, with `available` and `accuracy`.
+2. **Read** the state, a fact: `unknown`, `granted`, `prompt` or
+   `denied`, with `available` and `accuracy`.
 
 3. **Ask** from a person's action. While `prompt`, the request shows the
    platform's prompt.

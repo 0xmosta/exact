@@ -407,6 +407,10 @@ platform, and each platform's words as dotted keywords
 platform's implementation declares (`contract-module-positional`,
 `contract-module-argument`, `call-argument-twice`). The device answers it, never
 the build: its placeholder is `else empty()` (`contract-module-placeholder`).
+For a package source's direct enum answer or an enum field declared in a
+package's `exact.json` and reached through required fields, the implicit
+placeholder uses the first member. List `unknown` first if present, otherwise
+`none` if present, otherwise `prompt` if present (LLP 1133 D7).
 A send that answers nothing (`"answers": null`, LLP 1133.004 D5) is a statement
 in an action, as a host command is (`showNotification(title="Done", tag=t)`,
 from `@exact/notifications`: [notifications](reference.md#notifications));

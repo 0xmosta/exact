@@ -115,3 +115,85 @@ fn a_declaration_outside_the_root_file_is_refused() {
 fn a_declaration_formats_unchanged() {
     assert_eq!(contract_syntax::fmt::format(APP).unwrap(), APP);
 }
+
+#[test]
+fn a_declared_source_admits_reordered_and_subset_enum_arguments() {
+    let dir = Scratch::new(format!("exact-declared-enum-order-{}", std::process::id()));
+    let push_src = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packages/push");
+    let push_dst = dir.join("node_modules/@exact/push");
+    std::fs::create_dir_all(push_dst.parent().unwrap()).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(push_src.canonicalize().unwrap(), &push_dst).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(push_src.canonicalize().unwrap(), &push_dst).unwrap();
+
+    let app_path = dir.join("app.contract");
+    std::fs::write(
+        &app_path,
+        r#"use pushPermissionState, PushPermissionStatus from "@exact/push"
+
+shape Ack
+  ok: bool
+
+source report(state: enum<"granted", "prompt", "denied", "unknown">) as shape Ack
+  url "https://api.example.test/push?state={state}"
+
+source reportOpt(state: option<enum<"granted", "prompt", "denied", "unknown">>) as shape Ack
+  url "https://api.example.test/push"
+  method "POST"
+  body json
+
+component App
+  resource push = pushPermissionState() as shape PushPermissionStatus
+  resource reported = report(push.state) as shape Ack
+  resource reportedOpt = reportOpt(some(push.state)) as shape Ack
+  view
+    text `${reported.ok} ${reportedOpt.ok}`
+"#,
+    )
+    .unwrap();
+    contract::compile_path(&app_path).unwrap_or_else(|e| panic!("expected compile: {e}"));
+
+    // Subset enum (non-prefix) is admitted; extra member or plain string is still refused.
+    let subset_ok = r#"shape Ack
+  ok: bool
+shape Status
+  state: enum<"denied">
+source report(state: enum<"granted", "prompt", "denied", "unknown">) as shape Ack
+  url "https://api.example.test/push?state={state}"
+component App
+  resource status = loadStatus() as shape Status
+  resource reported = report(status.state) as shape Ack
+  view
+    text `${reported.ok}`
+"#;
+    contract::compile(subset_ok).unwrap_or_else(|e| panic!("expected subset compile: {e}"));
+
+    let extra_member = r#"shape Ack
+  ok: bool
+shape Status
+  state: enum<"granted", "other">
+source report(state: enum<"granted", "prompt", "denied", "unknown">) as shape Ack
+  url "https://api.example.test/push?state={state}"
+component App
+  resource status = loadStatus() as shape Status
+  resource reported = report(status.state) as shape Ack
+  view
+    text `${reported.ok}`
+"#;
+    assert!(refused(extra_member).contains("type-source-declared"));
+
+    let wide_string = r#"shape Ack
+  ok: bool
+shape Status
+  state: string
+source report(state: enum<"granted", "prompt", "denied", "unknown">) as shape Ack
+  url "https://api.example.test/push?state={state}"
+component App
+  resource status = loadStatus() as shape Status
+  resource reported = report(status.state) as shape Ack
+  view
+    text `${reported.ok}`
+"#;
+    assert!(refused(wide_string).contains("type-source-declared"));
+}

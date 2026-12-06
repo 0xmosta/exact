@@ -129,6 +129,127 @@ fn a_faced_tools_signature_moves_the_binaries_with_its_door() {
     assert_eq!(local[ios], sending[ios]);
 }
 
+/// Enum members in a faced tool's signature are sorted so reordering them
+/// keeps the tool signature, face digest and compatibility id on every host,
+/// including an iOS face returning `localAuthStatus().state`.
+#[test]
+fn reordering_an_enums_members_keeps_face_signatures_and_compat_ids() {
+    let dir = app("enum-order");
+    let manifest = std::fs::read_to_string(dir.join("app.json")).unwrap();
+    std::fs::create_dir_all(dir.join("strings")).unwrap();
+    std::fs::write(dir.join("strings/en.json"), r#"{"lock":"Unlock."}"#).unwrap();
+    let src_pkg = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/local-auth");
+    let dst_pkg = dir.join("node_modules/@exact/local-auth");
+    std::fs::create_dir_all(&dst_pkg).unwrap();
+    for file in ["package.json", "exact.json"] {
+        std::fs::copy(src_pkg.join(file), dst_pkg.join(file)).unwrap();
+    }
+    for platform in ["apple", "android", "web"] {
+        std::fs::create_dir_all(dst_pkg.join(platform)).unwrap();
+        std::fs::copy(
+            src_pkg.join(platform).join("exact.json"),
+            dst_pkg.join(platform).join("exact.json"),
+        )
+        .unwrap();
+    }
+    let with_face = manifest.replacen(
+        '{',
+        r#"{"intents":{"tools":{"check":{"title":"Check"}}},"#,
+        1,
+    );
+    std::fs::write(dir.join("app.json"), &with_face).unwrap();
+
+    let eval = |source: &str, grants: &str| {
+        std::fs::write(dir.join("app.contract"), source).unwrap();
+        let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
+        let signature = contract::faces::tool_signature(&plan, 0);
+        let face: serde_json::Value = serde_json::from_str(plan.str(plan.tools[0].face)).unwrap();
+        let m = Manifest::read(&dir).unwrap();
+        let targets: Vec<(serde_json::Value, String)> = TARGETS
+            .iter()
+            .map(|&(platform, target)| {
+                let mut c = compatibility_with_trust(
+                    &dir,
+                    platform,
+                    target,
+                    &m,
+                    Some(grants),
+                    "development",
+                )
+                .unwrap();
+                super::faces(&mut c, &plan, platform, target);
+                (c.inputs["faces"].clone(), c.id)
+            })
+            .collect();
+        (signature, face["digest"].clone(), targets)
+    };
+
+    let local_auth_source = |kind_cases: &str| {
+        format!(
+            "use localAuthStatus, LocalAuthStatus from \"@exact/local-auth\"\n\ncomponent A\n  resource auth = localAuthStatus() as shape LocalAuthStatus\n  derive current = auth.state\n  tool check reads \"Check auth state.\" = check\n    returns current\n  action check(kind: enum<{kind_cases}>)\n    let _ = kind\n  view\n    text current\n"
+        )
+    };
+    let (sig_a, digest_a, targets_a) =
+        eval(&local_auth_source(r#""b", "a""#), "device.local-auth lock");
+    assert_eq!(
+        sig_a["parameters"],
+        serde_json::json!([["kind", r#"enum<"a","b">"#]])
+    );
+    assert_eq!(
+        sig_a["returns"],
+        serde_json::json!(r#"enum<"denied","granted","prompt","unknown">"#)
+    );
+
+    // Reorder both the package enum's trailing members and the parameter enum.
+    let pkg_json = dst_pkg.join("exact.json");
+    let mut decl: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&pkg_json).unwrap()).unwrap();
+    decl["shapes"]["LocalAuthStatus"]["state"] = "enum<unknown|denied|prompt|granted>".into();
+    std::fs::write(&pkg_json, decl.to_string()).unwrap();
+
+    let (sig_b, digest_b, targets_b) =
+        eval(&local_auth_source(r#""a", "b""#), "device.local-auth lock");
+    assert_eq!(sig_a, sig_b);
+    assert_eq!(digest_a, digest_b);
+    assert_eq!(targets_a, targets_b);
+
+    // Adding a member still moves the signature, digest and native compatibility ids.
+    let (sig_c, digest_c, targets_c) = eval(
+        &local_auth_source(r#""a", "b", "c""#),
+        "device.local-auth lock",
+    );
+    assert_ne!(sig_a, sig_c);
+    assert_ne!(digest_a, digest_c);
+    for i in [0, 1, 2] {
+        assert_ne!(targets_a[i], targets_c[i], "target {i} compiles faces");
+    }
+    for i in [3, 4] {
+        assert_eq!(targets_a[i], targets_c[i], "target {i} compiles no faces");
+    }
+
+    // Moving the first member also preserves the signature, digest and compatibility id.
+    let app_source = |cases: &str| {
+        format!(
+            "component A\n  state current: enum<{cases}> = \"unknown\"\n  tool check reads \"Check state.\" = check\n    returns current\n  action check\n    current = \"unknown\"\n  view\n    text current\n"
+        )
+    };
+    let (old_sig, old_digest, old_targets) = eval(
+        &app_source(r#""granted", "prompt", "denied", "unknown""#),
+        "",
+    );
+    let (new_sig, new_digest, new_targets) = eval(
+        &app_source(r#""unknown", "granted", "prompt", "denied""#),
+        "",
+    );
+    assert_eq!(
+        old_sig["returns"],
+        serde_json::json!(r#"enum<"denied","granted","prompt","unknown">"#)
+    );
+    assert_eq!(old_sig, new_sig);
+    assert_eq!(old_digest, new_digest);
+    assert_eq!(old_targets, new_targets);
+}
+
 /// Android build scripts pass `platform = "linux"` with an `*-linux-android`
 /// triple while `exact-bake compat` passes `platform = "android"`. Both must
 /// produce identical compatibility JSON, faced tools, Android reach, sign-in

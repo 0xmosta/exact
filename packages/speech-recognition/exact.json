@@ -69,7 +69,7 @@
     },
     "SpeechRecognitionStatus": {
       "available": "bool",
-      "state": "enum<granted|prompt|denied|unknown>",
+      "state": "enum<unknown|granted|prompt|denied>",
       "inputs": "enum<track|microphone|file>[]",
       "local": "bool",
       "apple": "option<AppleRecognitionStatus>",
@@ -193,6 +193,7 @@
       "substitute": {
         "default": {
           "available": true,
+          "state": "prompt",
           "inputs": [
             "track",
             "microphone",

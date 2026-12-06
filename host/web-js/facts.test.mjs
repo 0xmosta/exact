@@ -161,6 +161,124 @@ export function R(r){data.reserved[r.source](null,null,r.name);} export function
   }
 });
 
+test('kept surface readers restore pre-reorder enum signatures and reject changed sets or field order', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-kept-surface-enum-')), saved = new Map();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {configurable:true, value:{get length(){return saved.size;}, key:i=>[...saved.keys()][i], getItem:k=>saved.get(k)??null, setItem:(k,v)=>saved.set(k,v), removeItem:k=>saved.delete(k)}});
+  // Encodes `exact_runner::surface_record::keep_signature` flat `Value::List` bytes as hex.
+  const encodeKeepSig = (root) => {
+    const items = [];
+    const walk = (n) => {
+      items.push(n.kind, n.name, !!n.elem);
+      if (n.elem) walk(n.elem);
+      const fields = n.fields ?? [];
+      items.push(fields.length);
+      for (const [fname, fty] of fields) { items.push(fname); walk(fty); }
+    };
+    walk(root);
+    const enc = new TextEncoder(), chunks = [];
+    const u32 = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v, true); return b; };
+    const f64 = (v) => { const b = new Uint8Array(8); new DataView(b.buffer).setFloat64(0, v, true); return b; };
+    chunks.push(new Uint8Array([6]), u32(items.length));
+    for (const v of items) {
+      if (typeof v === 'number') chunks.push(new Uint8Array([0]), f64(v));
+      else if (typeof v === 'boolean') chunks.push(new Uint8Array([1, v ? 1 : 0]));
+      else { const s = enc.encode(v); chunks.push(new Uint8Array([2]), u32(s.length), s); }
+    }
+    return Buffer.concat(chunks).toString('hex');
+  };
+  const BOOL = { kind: 1, name: 'bool' };
+  const STR = { kind: 2, name: 'string' };
+  const ENUM = (members) => ({ kind: 2, name: 'enum', fields: members.map(m => [m, STR]) });
+  const OPT = (elem) => ({ kind: 4, name: 'option', elem });
+  const LIST = (elem) => ({ kind: 5, name: 'list', elem });
+  const REC = (name, fields) => ({ kind: 6, name, fields });
+  try {
+    copyFileSync(resolve(import.meta.dir, 'facts.js'), resolve(dir, 'facts.js'));
+    writeFileSync(resolve(dir, 'navigation.js'), await bundleHostModule(resolve(import.meta.dir, '../..'), 'navigation.js'));
+    writeFileSync(resolve(dir, 'rt.js'), `export const deferForReplacement = () => false; export const data={}, Sounds={}, Resources=[{name:'hud',source:'exactSurface'}]; export const Kept=k=>'exact.'+k+'.', say=()=>{}, Refusal=Error;
+export function R(r){data.reserved[r.source](null,null,r.name);} export function commit(f){try{f();return true;}catch{return false;}}`);
+    const {surfaces} = await import(resolve(dir, 'facts.js')), {data} = await import(resolve(dir, 'rt.js'));
+    const read = () => data.reserved.exactSurface(null, null, 'hud');
+
+    const oldMembers = ['granted', 'prompt', 'denied', 'unknown'];
+    const newMembers = ['unknown', 'granted', 'prompt', 'denied'];
+    const sortedMembers = ['denied', 'granted', 'prompt', 'unknown'];
+    const pushShape = (members) => ({ available: 'b', state: ['e', members] });
+    const pushSig = (members) => encodeKeepSig(REC('PushPermissionStatus', [['available', BOOL], ['state', ENUM(members)]]));
+    // Pin against the exact hex emitted by `exact_runner::surface_record::keep_signature` before the reorder.
+    expect(pushSig(oldMembers)).toBe(
+      '06220000000000000000000018400214000000507573685065726d697373696f6e53746174757301000000000000000000400209000000617661696c61626c6500000000000000f03f0204000000626f6f6c0100000000000000000000020500000073746174650000000000000000400204000000656e756d010000000000000000104002070000006772616e7465640000000000000000400206000000737472696e670100000000000000000000020600000070726f6d70740000000000000000400206000000737472696e670100000000000000000000020600000064656e6965640000000000000000400206000000737472696e6701000000000000000000000207000000756e6b6e6f776e0000000000000000400206000000737472696e670100000000000000000000'
+    );
+
+    // Save under pre-reorder unsorted enum order.
+    surfaces({ hud: ['world', pushShape(oldMembers), pushSig(oldMembers)] });
+    exact.surfaceRecord('world', '{"available":true,"state":"denied"}');
+    expect(saved.size).toBe(1);
+    const savedBefore = saved.get('exact.kept.hud');
+
+    // Reboot under reordered (both unsorted new order and sorted canonical order): restores `[true, "denied"]`.
+    for (const members of [newMembers, sortedMembers]) {
+      saved.set('exact.kept.hud', savedBefore);
+      surfaces({ hud: ['world', pushShape(newMembers), pushSig(members)] });
+      expect(read()).toEqual([true, 'denied']);
+      expect(saved.size).toBe(1);
+    }
+
+    // Adding or removing an enum member discards the entry.
+    for (const changed of [['unknown', 'granted', 'prompt', 'denied', 'other'], ['unknown', 'granted', 'denied']]) {
+      saved.set('exact.kept.hud', savedBefore);
+      surfaces({ hud: ['world', pushShape(changed), pushSig(changed)] });
+      expect(read()).toEqual([false, 'unknown']);
+      expect(saved.size).toBe(0);
+    }
+
+    // Swapping record field order discards the entry, including when both fields share a type.
+    saved.set('exact.kept.hud', savedBefore);
+    surfaces({ hud: ['world', { state: ['e', newMembers], available: 'b' }, encodeKeepSig(REC('PushPermissionStatus', [['state', ENUM(sortedMembers)], ['available', BOOL]]))] });
+    expect(read()).toEqual(['unknown', false]);
+    expect(saved.size).toBe(0);
+    surfaces({ hud: ['world', { a: ['e', oldMembers], b: ['e', oldMembers] }, encodeKeepSig(REC('Pair', [['a', ENUM(oldMembers)], ['b', ENUM(oldMembers)]]))] });
+    exact.surfaceRecord('world', '{"a":"denied","b":"prompt"}');
+    surfaces({ hud: ['world', { b: ['e', newMembers], a: ['e', newMembers] }, encodeKeepSig(REC('Pair', [['b', ENUM(sortedMembers)], ['a', ENUM(sortedMembers)]]))] });
+    expect(read()).toEqual(['unknown', 'unknown']);
+    expect(saved.size).toBe(0);
+
+    // Nested enums inside option, list, and nested records restore across reorders
+    // while keeping nested record field order significant.
+    const nestedShape = (members, swapInner) => ({
+      opt: ['?', ['e', members]],
+      items: ['[', ['e', members]],
+      inner: swapInner ? { tag: 's', state: ['e', members] } : { state: ['e', members], tag: 's' },
+    });
+    const nestedSig = (members, swapInner) => encodeKeepSig(REC('Outer', [
+      ['opt', OPT(ENUM(members))],
+      ['items', LIST(ENUM(members))],
+      ['inner', REC('Inner', swapInner ? [['tag', STR], ['state', ENUM(members)]] : [['state', ENUM(members)], ['tag', STR]])],
+    ]));
+    surfaces({ hud: ['world', nestedShape(oldMembers, false), nestedSig(oldMembers, false)] });
+    exact.surfaceRecord('world', '{"opt":"denied","items":["prompt"],"inner":{"state":"granted","tag":"ok"}}');
+    const nestedBefore = saved.get('exact.kept.hud');
+    surfaces({ hud: ['world', nestedShape(newMembers, false), nestedSig(sortedMembers, false)] });
+    expect(read()).toEqual(['denied', ['prompt'], ['granted', 'ok']]);
+    saved.set('exact.kept.hud', nestedBefore);
+    surfaces({ hud: ['world', nestedShape(newMembers, true), nestedSig(sortedMembers, true)] });
+    expect(read()).toEqual([null, [], ['', 'unknown']]);
+    expect(saved.size).toBe(0);
+
+    // Malformed or truncated hex signatures in localStorage are discarded cleanly.
+    for (const bad of ['zz', '0600000001', '06ffffff00', '06000000010202000000ffff', 123, null]) {
+      saved.set('exact.kept.hud', JSON.stringify(['world', bad, [true, 'denied']]));
+      surfaces({ hud: ['world', pushShape(newMembers), pushSig(sortedMembers)] });
+      expect(read()).toEqual([false, 'unknown']);
+      expect(saved.size).toBe(0);
+    }
+  } finally {
+    previous ? Object.defineProperty(globalThis,'localStorage',previous) : delete globalThis.localStorage;
+    rmSync(dir,{recursive:true,force:true});
+  }
+});
+
 
 test('delivery reads whether the page is a production build, even from a pre-baked plan', async () => {
   for (const production of [undefined, false, true]) {

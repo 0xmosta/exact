@@ -17,7 +17,7 @@
   "shapes": {
     "BackgroundSyncStatus": {
       "available": "bool",
-      "state": "enum<granted|denied|unknown>",
+      "state": "enum<unknown|granted|denied>",
       "periodic": "bool",
       "sync": "bool",
       "apple": "option<AppleBackgroundStatus>",

@@ -11,6 +11,7 @@ use contract_syntax::{
 use serde_json::{Map, Value};
 use std::path::Path;
 
+pub(crate) mod enum_order;
 mod implementation;
 mod json;
 mod permissions;

@@ -46,7 +46,7 @@ pub fn face_digest(plan: &Plan, i: usize, face: &Value) -> String {
 }
 
 /// Type `ty` as text: `number`, `option<string>`, `Book{id:string}[]`,
-/// `enum<"want","reading">`.
+/// `enum<"reading","want">` (sorted so enum order never moves a cohort).
 pub fn type_text(plan: &Plan, ty: TypesId) -> String {
     let row = &plan.types[ty.0 as usize];
     let elem = || row.elem.map_or_else(|| "?".into(), |e| type_text(plan, e));
@@ -54,10 +54,11 @@ pub fn type_text(plan: &Plan, ty: TypesId) -> String {
         TypeKind::Number => "number".into(),
         TypeKind::Bool => "bool".into(),
         TypeKind::String if !row.fields.is_empty() => {
-            let start = row.fields.start as usize;
-            let cases: Vec<String> = (plan.fields[start..start + row.fields.len as usize].iter())
-                .map(|f| Value::from(plan.str(f.name)).to_string())
+            let mut cases: Vec<_> = (row.fields.iter())
+                .map(|f| plan.str(plan.field(f).name))
                 .collect();
+            cases.sort_unstable();
+            let cases: Vec<_> = cases.iter().map(|&c| Value::from(c).to_string()).collect();
             format!("enum<{}>", cases.join(","))
         }
         TypeKind::String => "string".into(),

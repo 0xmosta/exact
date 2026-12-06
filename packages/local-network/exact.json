@@ -35,7 +35,7 @@
     },
     "LocalNetworkStatus": {
       "available": "bool",
-      "state": "enum<granted|prompt|denied|unknown>",
+      "state": "enum<unknown|granted|prompt|denied>",
       "android": "option<AndroidLocalNetworkStatus>"
     }
   },

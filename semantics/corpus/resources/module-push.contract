@@ -12,7 +12,7 @@ component App
 
 test "an unsupported target uses the package's substitute"
   expect text "status" == "false unknown"
-  expect text "idle" == "false granted"
+  expect text "idle" == "false unknown"
   expect text "placeholder" == "false unknown"
 
 test "the imported permission source changes without opening a system prompt"

@@ -37,9 +37,9 @@
     },
     "LocalAuthStatus": {
       "available": "bool",
-      "biometry": "enum<faceID|touchID|opticID|other|none>",
+      "biometry": "enum<none|faceID|touchID|opticID|other>",
       "deviceCredential": "bool",
-      "state": "enum<granted|prompt|denied|unknown>",
+      "state": "enum<unknown|granted|prompt|denied>",
       "presenceSecrets": "bool",
       "apple": "option<AppleLocalAuthStatus>",
       "android": "option<AndroidLocalAuthStatus>"

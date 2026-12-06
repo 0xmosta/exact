@@ -41,7 +41,7 @@
     },
     "AlarmStatus": {
       "available": "bool",
-      "state": "enum<granted|denied|prompt|unknown>",
+      "state": "enum<unknown|granted|denied|prompt>",
       "countdown": "bool",
       "apple": "option<AppleAlarmStatus>",
       "android": "option<AndroidAlarmStatus>"

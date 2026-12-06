@@ -49,7 +49,7 @@
     },
     "BackgroundFetchStatus": {
       "available": "bool",
-      "state": "enum<granted|denied|unknown>"
+      "state": "enum<unknown|granted|denied>"
     }
   },
   "names": [

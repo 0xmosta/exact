@@ -216,18 +216,22 @@ pub fn source_plan(entries: &BTreeMap<String, Entry>, plan: &Plan) -> Result<Pla
 fn signature(plan: &Plan, source: &exact_plan::SourcesRow) -> String {
     fn shape(plan: &Plan, id: TypesId) -> String {
         let ty = plan.type_(id);
+        let mut fields: Vec<_> = ty
+            .fields
+            .iter()
+            .map(|id| {
+                let f = plan.field(id);
+                format!("{:?}:{}", plan.str(f.name), shape(plan, f.ty))
+            })
+            .collect();
+        if ty.kind == TypeKind::String {
+            fields.sort_unstable();
+        }
         format!(
             "{:?}({})[{}]",
             ty.kind,
             ty.elem.map(|id| shape(plan, id)).unwrap_or_default(),
-            ty.fields
-                .iter()
-                .map(|id| {
-                    let f = plan.field(id);
-                    format!("{:?}:{}", plan.str(f.name), shape(plan, f.ty))
-                })
-                .collect::<Vec<_>>()
-                .join(",")
+            fields.join(",")
         )
     }
     format!(
@@ -272,5 +276,259 @@ fn copy_type(builder: &mut PlanBuilder, from: &Plan, id: TypesId) -> TypesId {
                 .collect::<Vec<_>>(),
         ),
         primitive => builder.primitive(primitive),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::source_plan;
+    use crate::snapshot::compile_entries;
+    use crate::Manifest;
+    use std::path::PathBuf;
+
+    struct App(PathBuf);
+    impl App {
+        fn new(name: &str) -> Self {
+            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "exact-snapshot-enum-{name}-{}-{n}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            let push_src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packages/push");
+            let push_dst = path.join("node_modules/@exact/push");
+            std::fs::create_dir_all(push_dst.parent().unwrap()).unwrap();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(push_src.canonicalize().unwrap(), &push_dst).unwrap();
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_dir(push_src.canonicalize().unwrap(), &push_dst).unwrap();
+            Self(path.canonicalize().unwrap())
+        }
+    }
+    impl Drop for App {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn widget_props_admit_reordered_enum_members_and_refuse_different_sets() {
+        let app = App::new("props-enum-order");
+        std::fs::write(
+            app.0.join("app.json"),
+            r#"{
+  "name": "App",
+  "app": { "id": "com.example.app", "name": "App" },
+  "widgets": [
+    {
+      "kind": "push-direct",
+      "component": "PushDirect",
+      "families": ["systemSmall"],
+      "props": "PushPermissionStatus",
+      "preview": { "available": true, "state": "granted" },
+      "refresh": "refreshDirect"
+    }
+  ]
+}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            app.0.join("app.contract"),
+            r#"use PushPermissionStatus from "@exact/push"
+
+component App
+  view
+    text "app"
+
+component PushDirect
+  props
+    available: bool
+    state: enum<"granted", "prompt", "denied", "unknown">
+  view
+    text `${available}:${state}`
+"#,
+        )
+        .unwrap();
+
+        let manifest = Manifest::read(&app.0).unwrap();
+        compile_entries(&app.0, &manifest)
+            .unwrap_or_else(|e| panic!("expected widget entry to compile: {e:?}"));
+
+        // A widget prop enum with a different member set is still refused with snapshot-entry.
+        std::fs::write(
+            app.0.join("app.contract"),
+            r#"use PushPermissionStatus from "@exact/push"
+
+component App
+  view
+    text "app"
+
+component PushDirect
+  props
+    available: bool
+    state: enum<"granted", "denied">
+  view
+    text `${available}:${state}`
+"#,
+        )
+        .unwrap();
+        let errors = compile_entries(&app.0, &manifest).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.id == "snapshot-entry"),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn shared_refresh_sorts_enum_members_and_preserves_record_field_order() {
+        let app = App::new("shared-refresh");
+        std::fs::write(
+            app.0.join("app.json"),
+            r#"{
+  "name": "App",
+  "app": { "id": "com.example.app", "name": "App" },
+  "widgets": [
+    {
+      "kind": "card-a",
+      "component": "CardA",
+      "families": ["systemSmall"],
+      "props": "CardAProps",
+      "preview": { "status": { "available": true, "state": "granted" }, "title": "A" },
+      "refresh": "refreshCard"
+    },
+    {
+      "kind": "card-b",
+      "component": "CardB",
+      "families": ["systemSmall"],
+      "props": "CardBProps",
+      "preview": { "status": { "available": true, "state": "granted" }, "title": "B" },
+      "refresh": "refreshCard"
+    }
+  ]
+}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            app.0.join("app.contract"),
+            r#"use PushPermissionStatus from "@exact/push"
+
+shape LegacyPushStatus
+  available: bool
+  state: enum<"granted", "prompt", "denied", "unknown">
+
+shape CardAProps
+  status: PushPermissionStatus
+  title: string
+
+shape CardBProps
+  status: LegacyPushStatus
+  title: string
+
+component App
+  view
+    text "app"
+
+component CardA
+  props
+    status: PushPermissionStatus
+    title: string
+  view
+    text `${title}:${status.state}`
+
+component CardB
+  props
+    status: LegacyPushStatus
+    title: string
+  view
+    text `${title}:${status.state}`
+"#,
+        )
+        .unwrap();
+
+        let manifest = Manifest::read(&app.0).unwrap();
+        let entries = compile_entries(&app.0, &manifest)
+            .unwrap_or_else(|e| panic!("expected widget entries to compile: {e:?}"));
+        let main = crate::compile_path(&app.0.join("app.contract")).unwrap();
+        source_plan(&entries, &main)
+            .unwrap_or_else(|e| panic!("expected shared refresh to match: {e}"));
+
+        // Swapping record field order in a shared refresh must still fail.
+        std::fs::write(
+            app.0.join("app.contract"),
+            r#"use PushPermissionStatus from "@exact/push"
+
+shape CardAProps
+  status: PushPermissionStatus
+  title: string
+
+shape CardBProps
+  title: string
+  status: PushPermissionStatus
+
+component App
+  view
+    text "app"
+
+component CardA
+  props
+    status: PushPermissionStatus
+    title: string
+  view
+    text `${title}:${status.state}`
+
+component CardB
+  props
+    title: string
+    status: PushPermissionStatus
+  view
+    text `${title}:${status.state}`
+"#,
+        )
+        .unwrap();
+        let swapped_entries = compile_entries(&app.0, &manifest).unwrap();
+        let swapped_main = crate::compile_path(&app.0.join("app.contract")).unwrap();
+        assert!(source_plan(&swapped_entries, &swapped_main).is_err());
+
+        // A different enum member set in a shared refresh must still fail.
+        std::fs::write(
+            app.0.join("app.contract"),
+            r#"use PushPermissionStatus from "@exact/push"
+
+shape NarrowPushStatus
+  available: bool
+  state: enum<"granted", "denied">
+
+shape CardAProps
+  status: PushPermissionStatus
+  title: string
+
+shape CardBProps
+  status: NarrowPushStatus
+  title: string
+
+component App
+  view
+    text "app"
+
+component CardA
+  props
+    status: PushPermissionStatus
+    title: string
+  view
+    text `${title}:${status.state}`
+
+component CardB
+  props
+    status: NarrowPushStatus
+    title: string
+  view
+    text `${title}:${status.state}`
+"#,
+        )
+        .unwrap();
+        let narrow_entries = compile_entries(&app.0, &manifest).unwrap();
+        let narrow_main = crate::compile_path(&app.0.join("app.contract")).unwrap();
+        assert!(source_plan(&narrow_entries, &narrow_main).is_err());
     }
 }

@@ -181,3 +181,23 @@ pub(super) fn digest(text: &str) -> String {
         .map(|b| format!("{b:02x}"))
         .collect()
 }
+
+#[cfg(test)]
+impl super::Sources {
+    pub(crate) fn empty() -> Self {
+        Self {
+            frame_components: None,
+            paths: Vec::new(),
+            origins: Vec::new(),
+            imports: Vec::new(),
+            packages: Vec::new(),
+            consulted: Vec::new(),
+            digests: Vec::new(),
+            homes: Vec::new(),
+            texts: Vec::new(),
+            motion: Vec::new(),
+            var_fallbacks: Vec::new(),
+            var_undeclared: Vec::new(),
+        }
+    }
+}

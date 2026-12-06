@@ -3,6 +3,7 @@
 use super::{check, referenced_styles, refusal};
 use crate::{
     manifest::{Activity, Configuration, WatchEntry, Widget, WATCH_KIND},
+    modules::same,
     CompileError, Manifest,
 };
 use contract_syntax::{Attr, Binding, Expr, File, Node, ShapeDecl, Span, TypeExpr};
@@ -318,7 +319,7 @@ fn configuration(
                 return Err(fail(format!("`{slot}` needs its shape: `inject` with `{slot}: <shape>`, one field per configuration parameter"), inject.span));
             };
             match &injected {
-                Some((first, _)) if !same_type(first, ty) => {
+                Some((first, _)) if !same(first, ty) => {
                     return Err(fail(format!("`{slot}` is declared with another shape in `{}`; every component reads the configuration through one shape", c.name), inject.span));
                 }
                 Some(_) => {}
@@ -456,7 +457,7 @@ pub(super) fn compile_file(
             !root
                 .props
                 .iter()
-                .any(|p| p.name == f.name && p.ty.as_ref().is_some_and(|ty| same_type(ty, &f.ty)))
+                .any(|p| p.name == f.name && p.ty.as_ref().is_some_and(|ty| same(ty, &f.ty)))
         })
     {
         return Err(vec![fail(format!("entry {}: `{}` props must match every field and type of `{}`; edit the component props or manifest shape", widget.kind, root.name, widget.props))]);
@@ -618,7 +619,7 @@ pub(super) fn compile_file(
                 )]);
             };
             match &viewport {
-                Some((first, _)) if !same_type(first, ty) => {
+                Some((first, _)) if !same(first, ty) => {
                     return Err(vec![refusal("snapshot-viewport", format!("`{}` is declared with another shape in `{}`; every component reads the family's size through one shape", super::VIEWPORT_SLOT, c.name), inject.span)]);
                 }
                 Some(_) => {}
@@ -741,16 +742,6 @@ pub(super) fn compile_file(
         .map_err(|e| vec![fail(format!("invalid snapshot plan: {e:?}"))])?;
     super::inline::check(&plan, widget.families, span)?;
     Ok(plan)
-}
-
-fn same_type(a: &TypeExpr, b: &TypeExpr) -> bool {
-    match (a, b) {
-        (TypeExpr::Named(a, _), TypeExpr::Named(b, _)) => a == b,
-        (TypeExpr::Enum(a, _), TypeExpr::Enum(b, _)) => a == b,
-        (TypeExpr::List(a, _), TypeExpr::List(b, _))
-        | (TypeExpr::Option(a, _), TypeExpr::Option(b, _)) => same_type(a, b),
-        _ => false,
-    }
 }
 
 fn preview(v: &Value, ty: &TypeExpr, file: &File, depth: usize) -> Result<Expr, String> {

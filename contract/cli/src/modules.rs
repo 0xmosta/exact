@@ -11,7 +11,7 @@
 //! is (LLP 1133.004 D5), its arguments rewritten the same way; an event is
 //! bound by `name=action` on the root (`module_events.rs`).
 
-use crate::CompileError;
+use crate::{sources::Sources, CompileError};
 use contract_syntax::scope::Scope;
 use contract_syntax::{Expr, Field, File, ModuleDecl, ModuleKind, ShapeDecl, Span, Stmt, TypeExpr};
 use std::collections::{BTreeMap, HashMap};
@@ -25,7 +25,11 @@ struct Known {
 
 /// Rewrite every call of a module name in `file`, and declare the records
 /// the calls build. Every refusal in one run.
-pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<CompileError>> {
+pub(crate) fn desugar(
+    file: &mut File,
+    scopes: &[Scope],
+    sources: &Sources,
+) -> Result<(), Vec<CompileError>> {
     if file.modules.is_empty() {
         return Ok(());
     }
@@ -37,8 +41,6 @@ pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<Compi
     for m in &file.modules {
         file.shapes.extend(records(m));
     }
-    let mut errors = Vec::new();
-    declare(file, &modules, &mut errors);
     let surfaces = Known {
         surfaces: surfaces(file),
         shapes: file
@@ -47,6 +49,9 @@ pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<Compi
             .map(|s| (s.name.clone(), s.clone()))
             .collect(),
     };
+    let mut errors =
+        crate::declaration::enum_order::check(file, scopes, sources, &modules, &surfaces.shapes);
+    declare(file, &modules, &mut errors);
     crate::shape_schema::tool_inputs(file, &surfaces.shapes);
     for c in &mut file.components {
         for r in &mut c.resources {
@@ -80,7 +85,7 @@ pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<Compi
                 ));
                 continue;
             }
-            check_answers(m, &r.args, Some(&r.shape), &r.name, r.span, &mut errors);
+            check_answers(m, &r.args, &mut r.shape, &r.name, r.span, &mut errors);
             if r.identity.is_some() {
                 errors.push(error(
                     "contract-module-with",
@@ -93,13 +98,13 @@ pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<Compi
                 Err(e) => errors.extend(e),
             }
         }
-        let shapes: HashMap<String, TypeExpr> = c
+        let mut shapes: HashMap<String, TypeExpr> = c
             .mutations
             .iter()
             .map(|m| (m.name.clone(), m.shape.clone()))
             .collect();
         for a in &mut c.actions {
-            stmts(&mut a.body, &modules, &shapes, &surfaces, &mut errors);
+            stmts(&mut a.body, &modules, &mut shapes, &surfaces, &mut errors);
         }
     }
     crate::module_events::bind(file, scopes, &mut errors);
@@ -114,7 +119,7 @@ pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<Compi
 fn stmts(
     body: &mut [Stmt],
     modules: &HashMap<String, ModuleDecl>,
-    shapes: &HashMap<String, TypeExpr>,
+    shapes: &mut HashMap<String, TypeExpr>,
     surfaces: &Known,
     errors: &mut Vec<CompileError>,
 ) {
@@ -155,8 +160,8 @@ fn stmts(
                     ));
                     continue;
                 }
-                if let Some(shape) = shapes.get(target.as_str()) {
-                    check_answers(m, args, Some(shape), target, *span, errors);
+                if let Some(shape) = shapes.get_mut(target.as_str()) {
+                    check_answers(m, args, shape, target, *span, errors);
                 }
                 match call(m, std::mem::take(args), *span, surfaces) {
                     Ok(rewritten) => *args = rewritten,
@@ -796,18 +801,20 @@ fn member(name: &str, ty: &TypeExpr, value: &Expr) -> Option<CompileError> {
 fn check_answers(
     m: &ModuleDecl,
     args: &[Expr],
-    shape: Option<&TypeExpr>,
+    shape: &mut TypeExpr,
     name: &str,
     span: Span,
     errors: &mut Vec<CompileError>,
 ) {
-    if m.answers_widget().is_some() && shape.is_some() {
+    if m.answers_widget().is_some() {
         return;
     }
     let Some(answers) = typed_answer(m, args).or_else(|| m.answers.clone()) else {
         return;
     };
-    if !shape.is_some_and(|shape| same(shape, &answers)) {
+    if same(shape, &answers) {
+        align_enum_order(shape, &answers);
+    } else {
         errors.push(error(
             "contract-module-answers",
             format!(
@@ -821,9 +828,18 @@ fn check_answers(
     }
 }
 
+fn align_enum_order(shape: &mut TypeExpr, declared: &TypeExpr) {
+    match (shape, declared) {
+        (TypeExpr::Enum(have, _), TypeExpr::Enum(want, _)) => *have = want.clone(),
+        (TypeExpr::Option(have, _), TypeExpr::Option(want, _))
+        | (TypeExpr::List(have, _), TypeExpr::List(want, _)) => align_enum_order(have, want),
+        _ => {}
+    }
+}
+
 /// What a call of `m` answers when its answer is typed by an argument (LLP
 /// 1133.016 D15 item 4): the shape its literal option names.
-fn typed_answer(m: &ModuleDecl, args: &[Expr]) -> Option<TypeExpr> {
+pub(crate) fn typed_answer(m: &ModuleDecl, args: &[Expr]) -> Option<TypeExpr> {
     let sub: serde_json::Value = serde_json::from_str(&m.substitute).ok()?;
     let by = sub["answersBy"].as_str()?;
     args.iter().find_map(|a| match a {
@@ -933,7 +949,9 @@ fn event_kind(m: &ModuleDecl, span: Span) -> CompileError {
 pub(crate) fn same(a: &TypeExpr, b: &TypeExpr) -> bool {
     match (a, b) {
         (TypeExpr::Named(a, _), TypeExpr::Named(b, _)) => a == b,
-        (TypeExpr::Enum(a, _), TypeExpr::Enum(b, _)) => a == b,
+        (TypeExpr::Enum(a, _), TypeExpr::Enum(b, _)) => {
+            a.len() == b.len() && a.iter().all(|v| b.contains(v)) && b.iter().all(|v| a.contains(v))
+        }
         (TypeExpr::Option(a, _), TypeExpr::Option(b, _))
         | (TypeExpr::List(a, _), TypeExpr::List(b, _)) => same(a, b),
         _ => false,
@@ -1036,7 +1054,7 @@ mod tests {
                 .into_iter()
                 .map(decl)
                 .collect();
-            let errs = desugar(&mut file, &[]).unwrap_err();
+            let errs = desugar(&mut file, &[], &Sources::empty()).unwrap_err();
             let declared: Vec<&str> = errs
                 .iter()
                 .filter(|e| e.id == "contract-module-declared")

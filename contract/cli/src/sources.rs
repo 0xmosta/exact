@@ -328,7 +328,7 @@ impl Loader<'_> {
                 file.design = design;
                 file.design_searched = searches_app_design(path);
                 file.package_designs = package_designs;
-                crate::modules::desugar(&mut file, &scopes)
+                crate::modules::desugar(&mut file, &scopes, &self.sources)
                     .map_err(|all| resolve(&self.sources, all))?;
                 Ok(file)
             }
@@ -1451,7 +1451,7 @@ fn unknown(u: &UseDecl, n: &UseName, from: &Scope) -> CompileError {
     )
 }
 
-fn name_error(id: &str, message: String, span: Span) -> CompileError {
+pub(super) fn name_error(id: &str, message: String, span: Span) -> CompileError {
     CompileError {
         pass: "use",
         id: id.into(),

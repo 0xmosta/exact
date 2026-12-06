@@ -1,5 +1,7 @@
 // The browser path over a Prompt API stand-in (LLP 1133.016 D5, D6, D9).
 import { afterEach, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { implementation } from '../web/index.js';
 
 const app = { origin: 'app' }, tool = { origin: 'tool' };
@@ -732,4 +734,35 @@ test('a stream is kept by its call only while it is live, and a destroyed sessio
   await impl.promptStreaming({ session, input: 'held again' }, { ...app, request: 102 });
   await impl.destroyLanguageModel({ session });
   expect(sizes()).toEqual([0, 0, 0]);
+});
+
+test('an unscripted constrained prompt under the agent returns each enum field\'s first member', async () => {
+  // LLP 1133.016 §9: with no script entry, a constrained prompt answers the schema's first instance,
+  // taking each required enum field's first member (neutral by LLP 1133 D7).
+  const decl = JSON.parse(readFileSync(resolve(import.meta.dir, '../../local-auth/exact.json'), 'utf8'))
+    .shapes.LocalAuthStatus;
+  const properties = {}, required = [];
+  for (const [name, ty] of Object.entries(decl)) {
+    const optional = ty.startsWith('option<');
+    const inner = optional ? ty.slice(7, -1) : ty;
+    if (inner === 'bool') properties[name] = { type: 'boolean' };
+    else if (inner.startsWith('enum<')) properties[name] = { type: 'string', enum: inner.slice(5, -1).split('|') };
+    else continue;
+    if (!optional) required.push(name);
+  }
+  const impl = implementation({ agent: true, now: () => 0, foreground: () => true, changed() {} });
+  implementations.push(impl);
+  const { id: session } = await impl.createLanguageModel({}, app);
+  const reply = await impl.prompt({
+    session,
+    input: 'Status',
+    responseConstraint: JSON.stringify({ type: 'object', properties, required }),
+  }, app);
+  expect(reply).toEqual({
+    available: false,
+    biometry: 'none',
+    deviceCredential: false,
+    state: 'unknown',
+    presenceSecrets: false,
+  });
 });

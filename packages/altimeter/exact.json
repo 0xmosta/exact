@@ -46,7 +46,7 @@
     },
     "AltimeterStatus": {
       "available": "bool",
-      "state": "enum<granted|prompt|denied|unknown>",
+      "state": "enum<unknown|granted|prompt|denied>",
       "apple": "option<AppleAltimeterStatus>"
     }
   },

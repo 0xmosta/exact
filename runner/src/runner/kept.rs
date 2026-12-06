@@ -405,7 +405,9 @@ impl<D: DataSource> Runner<D> {
             }
             if kept_surface(&self.plan, i) {
                 let surface = crate::surface_record::surface_name(&self.plan, &row)?;
-                if args.pop() != Some(crate::surface_record::keep_signature(&self.plan, row.ty)?)
+                let saved = args.pop()?;
+                let current = crate::surface_record::keep_signature(&self.plan, row.ty)?;
+                if !crate::surface_record::keep_signature_matches(&saved, &current)
                     || args.as_slice() != [Value::str(surface)]
                 {
                     return None;

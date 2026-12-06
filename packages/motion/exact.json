@@ -183,7 +183,7 @@
     },
     "MotionStatus": {
       "available": "bool",
-      "state": "enum<granted|prompt|denied|unknown>",
+      "state": "enum<unknown|granted|prompt|denied>",
       "sensors": "MotionSensors",
       "apple": "option<AppleMotionStatus>",
       "android": "option<AndroidMotionStatus>"
@@ -638,6 +638,7 @@
       "substitute": {
         "default": {
           "available": true,
+          "state": "granted",
           "sensors": {
             "accelerometer": true,
             "linearAcceleration": true,

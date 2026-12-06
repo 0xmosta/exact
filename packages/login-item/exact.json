@@ -6,7 +6,7 @@
   "shapes": {
     "LoginItemStatus": {
       "available": "bool",
-      "state": "enum<enabled|disabled|requires-approval|unknown>",
+      "state": "enum<unknown|enabled|disabled|requires-approval>",
       "hidden": "bool",
       "launchedAtLogin": "bool",
       "apple": "option<AppleLoginItemStatus>",

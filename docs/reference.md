@@ -5165,7 +5165,7 @@ grant beside this one: see [Push](#push).
   sessions share one. It needs no grant. A negative count is refused
   `TypeError` on every host, under the agent too.
 - `notificationStatus()` reads `{available, state, badge, apple, android}`
-  (`state` `granted`, `prompt`, `denied` or `unknown`), read again when the app
+  (`state` `unknown`, `granted`, `prompt` or `denied`), read again when the app
   comes back to the front; `requestNotificationPermission()` asks while
   `prompt` and answers the status.
 - On Android (LLP 1133.004.000) a post goes on a notification channel, which
@@ -5754,7 +5754,7 @@ WebSocket. Three kinds of grant line:
   too, in a development build only; a development bake writes the word itself, so
   a fixture at `127.0.0.1` answers under the agent, and a production bake refuses it.
 
-`localNetworkStatus()` is a fact: `granted`, `prompt`, `denied` or `unknown`, where
+`localNetworkStatus()` is a fact: `unknown`, `granted`, `prompt` or `denied`, where
 `unknown` means "a reach may ask" (Apple reports no state, so each launch starts
 there on iOS and macOS 15). A tool invocation, a wake or a package's event never
 starts a browse, and its `fetch` or WebSocket to the local network is refused

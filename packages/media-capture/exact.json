@@ -102,7 +102,7 @@
     },
     "MicrophoneStatus": {
       "available": "bool",
-      "state": "enum<granted|prompt|denied|unknown>",
+      "state": "enum<unknown|granted|prompt|denied>",
       "apple": "option<AppleMicrophoneStatus>",
       "android": "option<AndroidMicrophoneStatus>"
     },
@@ -122,7 +122,7 @@
     },
     "CameraStatus": {
       "available": "bool",
-      "state": "enum<granted|prompt|denied|unknown>",
+      "state": "enum<unknown|granted|prompt|denied>",
       "apple": "option<AppleCameraStatus>",
       "android": "option<AndroidCameraStatus>"
     }
@@ -225,7 +225,8 @@
       },
       "substitute": {
         "default": {
-          "available": true
+          "available": true,
+          "state": "prompt"
         }
       }
     },
@@ -239,7 +240,8 @@
       },
       "substitute": {
         "default": {
-          "available": true
+          "available": true,
+          "state": "prompt"
         }
       }
     }

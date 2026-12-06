@@ -24,7 +24,7 @@
   "shapes": {
     "ChimeStatus": {
       "available": "bool",
-      "state": "enum<granted|denied|prompt|unknown>",
+      "state": "enum<unknown|granted|denied|prompt>",
       "android": "option<AndroidChime>"
     },
     "AndroidChime": {

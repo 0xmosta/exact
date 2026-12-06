@@ -562,12 +562,29 @@ component App
     assert_eq!(
         signature["parameters"],
         json!([
-            ["item", r#"Item{name:string,aisle:enum<"produce","dairy">}"#],
+            ["item", r#"Item{name:string,aisle:enum<"dairy","produce">}"#],
             ["note", "option<string>"]
         ]),
-        "an enum's cases are in the signature"
+        "an enum's cases are sorted in the signature"
     );
     assert_eq!(signature["sends"], false);
+    let add_digest = face("add")["digest"].clone();
+    std::fs::write(
+        app.0.join("app.contract"),
+        source.replace(r#""produce", "dairy""#, r#""dairy", "produce""#),
+    )
+    .unwrap();
+    let reordered = write(json!({
+        "add": { "title": "Add", "doors": ["mcp"] },
+        "drop": { "title": "Drop", "doors": ["apple", "mcp"] },
+    }))
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(contract::faces::tool_signature(&reordered, 0), signature);
+    assert_eq!(
+        serde_json::from_str::<Json>(reordered.str(reordered.tools[0].face)).unwrap()["digest"],
+        add_digest
+    );
+    std::fs::write(app.0.join("app.contract"), source).unwrap();
 
     refused(
         json!({ "add": { "title": "Add", "doors": ["mcp", "apple"] } }),

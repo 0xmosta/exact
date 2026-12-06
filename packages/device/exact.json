@@ -11,7 +11,7 @@
       "android": "option<AndroidBattery>"
     },
     "NetworkInformation": {
-      "type": "enum<bluetooth|cellular|ethernet|mixed|none|other|unknown|wifi|wimax>",
+      "type": "enum<unknown|bluetooth|cellular|ethernet|mixed|none|other|wifi|wimax>",
       "saveData": "bool",
       "apple": "option<AppleNetwork>",
       "android": "option<AndroidNetwork>",

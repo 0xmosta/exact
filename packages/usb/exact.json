@@ -32,7 +32,7 @@
     "USBStatus": {
       "available": "bool",
       "attachedList": "bool",
-      "state": "enum<granted|prompt|denied>"
+      "state": "enum<prompt|granted|denied>"
     },
     "USBEndpoint": {
       "endpointNumber": "number",

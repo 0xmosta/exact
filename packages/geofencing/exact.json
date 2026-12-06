@@ -43,7 +43,7 @@
     },
     "GeofencingStatus": {
       "available": "bool",
-      "state": "enum<granted|prompt|denied|unknown>",
+      "state": "enum<unknown|granted|prompt|denied>",
       "apple": "option<AppleGeofencingStatus>",
       "android": "option<AndroidGeofencingStatus>"
     },

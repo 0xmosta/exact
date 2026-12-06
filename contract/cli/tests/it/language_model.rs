@@ -156,3 +156,49 @@ fn a_response_reader_compiles_with_its_poll() {
         "the substitute carries the poll's `while`"
     );
 }
+
+/// LLP 1133 D7 + LLP 1133.016 §9: a package shape named by `responseConstraint`
+/// carries its neutral-first enum members in its JSON Schema, so an unscripted
+/// agent session's first instance reads `unknown` and `none`.
+#[test]
+fn a_package_shape_constraint_carries_its_neutral_first_enum_members() {
+    let a = App::new(
+        "local-auth-schema",
+        concat!(
+            "use prompt from \"@exact/language-model\"\n",
+            "use LocalAuthStatus from \"@exact/local-auth\"\n\n",
+            "component App\n",
+            "  state session = \"\"\n",
+            "  mutation status as shape LocalAuthStatus\n",
+            "  action check\n",
+            "    send status = prompt(session=session, input=\"Status\", responseConstraint=\"LocalAuthStatus\")\n",
+            "  view\n",
+            "    text \"\"\n",
+        ),
+    );
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/local-auth");
+    let to = a.0.join("node_modules/@exact/local-auth");
+    for sub in ["", "android", "apple", "web"] {
+        std::fs::create_dir_all(to.join(sub)).unwrap();
+        std::fs::copy(
+            from.join(sub).join("exact.json"),
+            to.join(sub).join("exact.json"),
+        )
+        .unwrap();
+    }
+    std::fs::copy(from.join("package.json"), to.join("package.json")).unwrap();
+    let plan = a.compile().unwrap_or_else(|e| panic!("{e}"));
+    let bytes = String::from_utf8_lossy(&plan.encode()).into_owned();
+    assert!(
+        bytes.contains(
+            r#""state":{"enum":["unknown","granted","prompt","denied"],"type":"string"}"#
+        ),
+        "LocalAuthStatus.state schema must list `unknown` first"
+    );
+    assert!(
+        bytes.contains(
+            r#""biometry":{"enum":["none","faceID","touchID","opticID","other"],"type":"string"}"#
+        ),
+        "LocalAuthStatus.biometry schema must list `none` first"
+    );
+}

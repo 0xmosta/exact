@@ -51,7 +51,7 @@ write(swatches, {
     kind: 'interface', name: '@fixture/swatches', version: '1.0.0', grants: ['device.photos'], substitute: 'implementation',
     images: { scheme: 'swatch', grants: ['device.photos'], permission: 'swatches' },
     permission: [{ name: 'swatches', grants: ['device.photos'], status: 'swatchStatus', field: 'state', denied: 'NotAllowedError' }],
-    shapes: { SwatchStatus: { available: 'bool', state: 'enum<granted|prompt|denied|unknown>' }, Forgotten: { name: 'string' } },
+    shapes: { SwatchStatus: { available: 'bool', state: 'enum<unknown|granted|prompt|denied>' }, Forgotten: { name: 'string' } },
     names: [
       { source: 'swatchStatus', live: true, answers: 'SwatchStatus', substitute: { default: { available: true, state: 'prompt' } } },
       { send: 'forget', permission: false, options: { name: 'string' }, answers: 'Forgotten' },

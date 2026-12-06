@@ -44,7 +44,7 @@
     },
     "PurchasesStatus": {
       "available": "bool",
-      "store": "enum<app-store|google-play|none>",
+      "store": "enum<none|app-store|google-play>",
       "canMakePayments": "bool",
       "storefront": "option<string>",
       "apple": "option<ApplePurchasesStatus>",

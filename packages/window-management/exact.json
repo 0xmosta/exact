@@ -57,7 +57,7 @@
     },
     "WindowManagementStatus": {
       "available": "bool",
-      "state": "enum<granted|prompt|denied>"
+      "state": "enum<prompt|granted|denied>"
     },
     "WindowBounds": {
       "screenX": "number",

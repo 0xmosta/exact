@@ -360,10 +360,15 @@ impl crate::Lowerer<'_> {
             let Some((used, answers)) = sources.get(name) else {
                 continue;
             };
-            let fits = |used: &Ty, declared: &Ty| {
-                used.unify(declared).as_ref() == Some(declared)
-                    || (*declared == Ty::String && matches!(used, Ty::Enum(_)))
-            };
+            fn fits(used: &Ty, declared: &Ty) -> bool {
+                debug_assert!(declared.is_complete());
+                match (used, declared) {
+                    (Ty::Unknown, _) | (Ty::Enum(_), Ty::String) => true,
+                    (Ty::Enum(u), Ty::Enum(d)) => u.iter().all(|v| d.contains(v)),
+                    (Ty::Option(u), Ty::Option(d)) | (Ty::List(u), Ty::List(d)) => fits(u, d),
+                    (u, d) => u == d,
+                }
+            }
             let same = used.len() == params.len()
                 && used.iter().zip(&params).all(|(u, d)| fits(u, d))
                 && answers == &shape;

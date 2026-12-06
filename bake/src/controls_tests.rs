@@ -323,3 +323,50 @@ fn android_offers_a_tile_for_each_control_and_opens_the_app_for_a_capture() {
         "an omitted control needs no grant"
     );
 }
+
+/// Reordering an enum's members in a control's tool signature keeps the
+/// control's dispatch digest, compatibility input and compatibility id on
+/// every host; changing the member set still moves them.
+#[test]
+fn reordering_an_enums_members_keeps_control_digests_and_compat_ids() {
+    let dir = app("enum-order");
+    let source = |param_cases: &str, return_cases: &str| {
+        format!(
+            "routes nav\n  home \"/\"\n\nshape Started\n  id: string\nshape Rec\n  startedAt: number\n\ncomponent App\n  derive current = top(nav)\n  state authState: enum<{return_cases}> = \"unknown\"\n  mutation activity as shape Started\n  tool status reads \"Check status.\" = status\n    returns authState\n  action status(mode: option<enum<{param_cases}>>)\n    let _ = mode\n    send activity = startActivity(\"recording\", Rec(startedAt=0))\n  action follow(url: string)\n    nav = go(nav, url)\n  view\n    main navigationKey=`${{current.id}}` navigate=follow\n      text authState\n"
+        )
+    };
+    let row = json!([control("status", "status")]);
+    let targets = [IOS, ("linux", "aarch64-linux-android")];
+    let eval = |param_cases: &str, return_cases: &str| {
+        std::fs::write(dir.join("app.contract"), source(param_cases, return_cases)).unwrap();
+        targets.map(|target| bake(&dir, row.clone(), true, "", target).unwrap())
+    };
+
+    let before = eval(r#""b", "a""#, r#""granted", "prompt", "denied", "unknown""#);
+    let after = eval(r#""a", "b""#, r#""unknown", "granted", "prompt", "denied""#);
+    for i in 0..targets.len() {
+        assert_eq!(
+            before[i].0[0]["signature"]["parameters"],
+            json!([["mode", r#"option<enum<"a","b">>"#]])
+        );
+        assert_eq!(
+            before[i].0[0]["signature"]["returns"],
+            json!(r#"enum<"denied","granted","prompt","unknown">"#)
+        );
+        assert_eq!(before[i].0, after[i].0, "target {:?}", targets[i]);
+        assert_eq!(before[i].1, after[i].1, "target {:?}", targets[i]);
+    }
+
+    let widened = eval(
+        r#""a", "b", "c""#,
+        r#""unknown", "granted", "prompt", "denied""#,
+    );
+    for i in 0..targets.len() {
+        assert_ne!(
+            before[i].0[0]["digest"], widened[i].0[0]["digest"],
+            "target {:?}",
+            targets[i]
+        );
+        assert_ne!(before[i].1, widened[i].1, "target {:?}", targets[i]);
+    }
+}

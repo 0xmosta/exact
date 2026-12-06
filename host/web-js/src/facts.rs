@@ -499,3 +499,32 @@ component App
     .unwrap();
     assert!(activation(&with_pointer).contains("input:true"));
 }
+
+#[test]
+fn kept_surface_emits_order_independent_enum_signature() {
+    let emit = |fields: &str| {
+        let source = format!(
+            "shape PushPermissionStatus\n{fields}component App\n  resource hud = exactSurface(\"world\") as shape PushPermissionStatus keep\n  view\n    column\n      canvas surface=world() width=10 height=10\n      text `${{hud.available}}`\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut body = String::new();
+        reserved(&plan, &mut body, false).unwrap();
+        // Extract the third element (hex signature string) of `"hud":["world",..., "<hex>"]`.
+        let end = body.rfind("\"]});").expect("keep hex signature");
+        let start = body[..end].rfind('"').expect("hex start") + 1;
+        body[start..end].to_owned()
+    };
+    let old_order = emit(
+        "  available: bool\n  state: enum<\"granted\", \"prompt\", \"denied\", \"unknown\">\n",
+    );
+    let new_order = emit(
+        "  available: bool\n  state: enum<\"unknown\", \"granted\", \"prompt\", \"denied\">\n",
+    );
+    let widened = emit("  available: bool\n  state: enum<\"unknown\", \"granted\", \"prompt\", \"denied\", \"other\">\n");
+    let swapped = emit(
+        "  state: enum<\"unknown\", \"granted\", \"prompt\", \"denied\">\n  available: bool\n",
+    );
+    assert_eq!(old_order, new_order);
+    assert_ne!(new_order, widened);
+    assert_ne!(new_order, swapped);
+}

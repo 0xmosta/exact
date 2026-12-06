@@ -363,9 +363,11 @@ impl Reader<'_> {
 }
 
 /// Structural identity of a kept public record, shared with the web target.
+/// Enum members sort lexicographically so reordering them keeps the signature
+/// stable while record field order stays significant.
 pub fn keep_signature(plan: &Plan, ty: TypesId) -> Option<Value> {
     fn walk(plan: &Plan, ty: TypesId, depth: usize, fields: &mut Vec<Value>) -> Option<()> {
-        if depth > 32 {
+        if depth > MAX_DEPTH {
             return None;
         }
         let row = plan.type_(ty);
@@ -376,10 +378,20 @@ pub fn keep_signature(plan: &Plan, ty: TypesId) -> Option<Value> {
             walk(plan, elem, depth + 1, fields)?;
         }
         fields.push(Value::Number(row.fields.len as f64));
-        for f in row.fields.iter() {
-            let f = plan.field(f);
-            fields.push(Value::str(plan.str(f.name)));
-            walk(plan, f.ty, depth + 1, fields)?;
+        let mut entries: Vec<_> = row
+            .fields
+            .iter()
+            .map(|f| {
+                let f = plan.field(f);
+                (plan.str(f.name), f.ty)
+            })
+            .collect();
+        if row.kind == TypeKind::String {
+            entries.sort_unstable_by_key(|(name, _)| *name);
+        }
+        for (name, ty) in entries {
+            fields.push(Value::str(name));
+            walk(plan, ty, depth + 1, fields)?;
         }
         Some(())
     }
@@ -387,4 +399,91 @@ pub fn keep_signature(plan: &Plan, ty: TypesId) -> Option<Value> {
     let mut fields = Vec::new();
     walk(plan, ty, 0, &mut fields)?;
     Some(Value::list(fields))
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct SignatureNode<'a> {
+    kind: u8,
+    name: &'a str,
+    elem: Option<Box<SignatureNode<'a>>>,
+    fields: Vec<(&'a str, SignatureNode<'a>)>,
+}
+
+fn parse_signature(value: &Value) -> Option<SignatureNode<'_>> {
+    fn walk<'a>(items: &'a [Value], at: &mut usize, depth: usize) -> Option<SignatureNode<'a>> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        let kind = match items.get(*at)? {
+            Value::Number(n)
+                if n.is_finite()
+                    && !n.is_sign_negative()
+                    && n.fract() == 0.0
+                    && *n <= u8::MAX as f64 =>
+            {
+                let k = *n as u8;
+                TypeKind::from_wire(k)?;
+                k
+            }
+            _ => return None,
+        };
+        *at += 1;
+        let name = items.get(*at)?.as_str()?;
+        *at += 1;
+        let Value::Bool(has_elem) = *items.get(*at)? else {
+            return None;
+        };
+        *at += 1;
+        let elem = if has_elem {
+            Some(Box::new(walk(items, at, depth + 1)?))
+        } else {
+            None
+        };
+        let count = match items.get(*at)? {
+            Value::Number(n)
+                if n.is_finite()
+                    && !n.is_sign_negative()
+                    && n.fract() == 0.0
+                    && *n <= ((items.len() - *at - 1) / 5) as f64 =>
+            {
+                *n as usize
+            }
+            _ => return None,
+        };
+        *at += 1;
+        let mut fields = Vec::with_capacity(count);
+        for _ in 0..count {
+            let field_name = items.get(*at)?.as_str()?;
+            *at += 1;
+            let field_ty = walk(items, at, depth + 1)?;
+            fields.push((field_name, field_ty));
+        }
+        if kind == TypeKind::String as u8 {
+            fields.sort_unstable();
+            fields.dedup();
+        }
+        Some(SignatureNode {
+            kind,
+            name,
+            elem,
+            fields,
+        })
+    }
+    let Value::List(items) = value else {
+        return None;
+    };
+    let mut at = 0;
+    let node = walk(items, &mut at, 0)?;
+    (at == items.len()).then_some(node)
+}
+
+/// Whether a saved kept-surface signature matches the current shape's signature,
+/// comparing enum members as sets while keeping record field order significant.
+pub fn keep_signature_matches(saved: &Value, current: &Value) -> bool {
+    debug_assert!(parse_signature(current).is_some());
+    saved == current
+        || matches!(
+            (parse_signature(saved), parse_signature(current)),
+            (Some(a), Some(b)) if a == b
+        )
 }

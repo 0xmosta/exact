@@ -4,15 +4,17 @@ use exact_plan::{Opcode, Operand, Plan, TypesId};
 
 fn shape(plan: &Plan, ty: TypesId) -> String {
     let row = plan.type_(ty);
-    format!(
-        "{:?}:{:?}:{}",
-        row.kind,
-        row.fields
-            .iter()
-            .map(|f| (plan.str(plan.field(f).name), shape(plan, plan.field(f).ty)))
-            .collect::<Vec<_>>(),
-        row.elem.map(|e| shape(plan, e)).unwrap_or_default()
-    )
+    let mut fields: Vec<_> = (row.fields.iter())
+        .map(|f| {
+            let f = plan.field(f);
+            (plan.str(f.name), shape(plan, f.ty))
+        })
+        .collect();
+    if row.kind == exact_plan::TypeKind::String {
+        fields.sort_unstable();
+    }
+    let elem = row.elem.map(|e| shape(plan, e)).unwrap_or_default();
+    format!("{:?}:{fields:?}:{elem}", row.kind)
 }
 
 /// What an installed binary fixes about replication: the allowlist in its
@@ -146,5 +148,58 @@ mod tests {
         ] {
             assert!(grants(&sync, line).is_err(), "{line}");
         }
+    }
+
+    #[test]
+    fn reordering_enum_members_keeps_watch_sync_plans_and_identity() {
+        let sync = WatchSync {
+            state: vec!["last".into()],
+            secrets: vec![],
+        };
+        let with_enum = |members: &str| {
+            crate::compile(&format!(
+                "component A\n  state last: option<enum<{members}>> = none persist\n  view\n    text \"hello\"\n"
+            ))
+            .unwrap()
+        };
+        let neutral = with_enum(r#""unknown", "granted", "prompt", "denied""#);
+        let original = with_enum(r#""granted", "prompt", "denied", "unknown""#);
+        let widened = with_enum(r#""unknown", "granted", "prompt", "denied", "other""#);
+        assert!(plans(&sync, &neutral, &original).is_ok());
+        assert!(plans(&sync, &neutral, &widened).is_err());
+        assert_eq!(
+            identity(&sync, Some(&neutral)).unwrap(),
+            identity(&sync, Some(&original)).unwrap()
+        );
+        assert_ne!(
+            identity(&sync, Some(&neutral)).unwrap(),
+            identity(&sync, Some(&widened)).unwrap()
+        );
+
+        // Enum members in watchSync identity sort lexicographically.
+        let za = with_enum(r#""z", "a""#);
+        let az = with_enum(r#""a", "z""#);
+        let za_id = identity(&sync, Some(&za)).unwrap();
+        assert_eq!(za_id, identity(&sync, Some(&az)).unwrap());
+        let za_type = za_id["types"]["last"].as_str().unwrap();
+        assert!(
+            za_type.find("\"a\"").unwrap() < za_type.find("\"z\"").unwrap(),
+            "watchSync identity should sort enum members: {za_type}"
+        );
+
+        // Record field order stays distinct while enum fields inside it sort.
+        let with_record = |fields: &str| {
+            let plan = crate::compile(&format!(
+                "shape Pair\n{fields}component A\n  state p = Pair(a=\"x\", b=\"y\")\n  view\n    text p.a\n"
+            ))
+            .unwrap();
+            let slot = plan.slots.iter().find(|s| plan.str(s.name) == "p").unwrap();
+            shape(&plan, slot.ty)
+        };
+        let ab = with_record("  a: enum<\"y\", \"x\">\n  b: string\n");
+        let ab_reordered_enum = with_record("  a: enum<\"x\", \"y\">\n  b: string\n");
+        let ba = with_record("  b: string\n  a: enum<\"x\", \"y\">\n");
+        assert_eq!(ab, ab_reordered_enum);
+        assert_ne!(ab, ba);
     }
 }

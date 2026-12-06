@@ -52,7 +52,7 @@
     },
     "ScreenRecordingStatus": {
       "available": "bool",
-      "state": "enum<granted|prompt|denied>"
+      "state": "enum<prompt|granted|denied>"
     },
     "CaptureWindowApp": {
       "name": "string",

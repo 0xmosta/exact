@@ -615,7 +615,7 @@ const INTERFACE = {
   grants: ['device.microphone'], substitute: 'implementation',
   permission: { name: 'microphone', status: 'sensorStatus', field: 'state', denied: 'NotAllowedError' },
   shapes: {
-    SensorStatus: { available: 'bool', state: 'enum<granted|prompt|denied|unknown>' },
+    SensorStatus: { available: 'bool', state: 'enum<unknown|granted|prompt|denied>' },
     Reading: { id: 'string', level: 'number', muted: 'bool' },
   },
   names: [

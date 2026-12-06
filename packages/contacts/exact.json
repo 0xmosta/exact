@@ -65,8 +65,8 @@
     },
     "ContactsStatus": {
       "available": "bool",
-      "state": "enum<granted|prompt|denied|unknown>",
-      "access": "enum<full|limited|none|unknown>",
+      "state": "enum<unknown|granted|prompt|denied>",
+      "access": "enum<unknown|full|limited|none>",
       "apple": "option<AppleContactsStatus>",
       "android": "option<AndroidContactsStatus>"
     }

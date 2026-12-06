@@ -80,8 +80,8 @@
     },
     "CalendarStatus": {
       "available": "bool",
-      "state": "enum<granted|prompt|denied|unknown>",
-      "access": "enum<full|write-only|none|unknown>",
+      "state": "enum<unknown|granted|prompt|denied>",
+      "access": "enum<unknown|full|write-only|none>",
       "editor": "bool",
       "apple": "option<AppleCalendarStatus>",
       "android": "option<AndroidCalendarStatus>"

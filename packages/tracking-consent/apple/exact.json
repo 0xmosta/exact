@@ -10,7 +10,7 @@
     "TrackingStatus": {
       "available": "bool",
       "status": "enum<notDetermined|restricted|denied|authorized>",
-      "state": "enum<granted|prompt|denied>"
+      "state": "enum<prompt|granted|denied>"
     },
     "AdvertisingIdentifier": {
       "identifier": "string"

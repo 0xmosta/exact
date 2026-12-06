@@ -182,7 +182,7 @@ engines.chromium('a preference settles without paint, supplies every permission 
     json(join(app, 'package.json'), {dependencies: {'@fixture/chime':'1.0.0', '@exact/nfc':'1.0.0'}});
     json(join(app, 'app.json'), {name:'Permission', app:{id:'test.permission', name:'Permission'}, host:{web:{}}, rust:false});
     json(join(pkg, 'package.json'), {name:'@fixture/chime', version:'1.0.0', exports:{'.':'./exact.json'}});
-    const state = 'enum<granted|denied|prompt>';
+    const state = 'enum<prompt|granted|denied>';
     json(join(pkg, 'exact.json'), {
       kind:'interface', name:'@fixture/chime', version:'1.0.0',
       permission: ['state','access.level'].map((field, i) => ({

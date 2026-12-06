@@ -25,7 +25,7 @@
     "HIDStatus": {
       "available": "bool",
       "attachedList": "bool",
-      "state": "enum<granted|prompt|denied>"
+      "state": "enum<prompt|granted|denied>"
     },
     "HIDReportInfo": {
       "reportId": "number"

@@ -28,7 +28,7 @@
       "progress": "option<number>",
       "contextWindow": "option<number>",
       "leavesDevice": "bool",
-      "structuredOutput": "enum<enforced|validated|none>",
+      "structuredOutput": "enum<none|enforced|validated>",
       "tools": "bool",
       "apple": "option<AppleLanguageModelStatus>",
       "android": "option<AndroidLanguageModelStatus>"

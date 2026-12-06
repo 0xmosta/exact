@@ -358,7 +358,7 @@ function surfaceKeeps(readers) {
   const entry = (name, text) => {
     if (typeof text !== 'string' || bytes(text) > 6 * (limit + 5)) throw Error('too large');
     const [surface, signature, value] = JSON.parse(text), row = readers[name];
-    if (!row || !row[2] || surface !== row[0] || signature !== row[2] || !keptFits(row[1], value)) throw Error('shape changed');
+    if (!row || !row[2] || surface !== row[0] || !sameKeepSignature(signature, row[2]) || !keptFits(row[1], value)) throw Error('shape changed');
     const size = keptSize(row[1], value) + 5 + bytes(surface) + signature.length / 2;
     if (size > limit) throw Error('too large');
     return {value, size:size + 5};
@@ -435,4 +435,78 @@ function keptEncode(t, v) {
   if (t[0] === '?') return v === null ? 'null' : keptEncode(t[1], v);
   if (Array.isArray(t)) return `[${v.map(x => keptEncode(t[1], x)).join(',')}]`;
   return `[${Object.values(t).map((f, i) => keptEncode(f, v[i])).join(',')}]`;
+}
+// Match `runner/src/surface_record.rs` `keep_signature_matches`: enum members
+// (`TypeKind::String`, 2) compare as sets, keeping record field order significant.
+function sameKeepSignature(saved, current) {
+  if (typeof saved !== 'string' || typeof current !== 'string') return false;
+  if (saved === current) return true;
+  const a = canonicalKeepSig(saved);
+  return a !== null && a === canonicalKeepSig(current);
+}
+function canonicalKeepSig(hex) {
+  if (hex.length < 10 || (hex.length & 1) !== 0 || !/^[0-9a-f]+$/i.test(hex)) return null;
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  if (bytes[0] !== 6) return null;
+  const view = new DataView(bytes.buffer), utf8 = new TextDecoder('utf-8', { fatal: true });
+  const count = view.getUint32(1, true);
+  let pos = 5;
+  if (count > bytes.length - pos) return null;
+  const items = [];
+  try {
+    for (let i = 0; i < count; i++) {
+      if (pos >= bytes.length) return null;
+      const tag = bytes[pos++];
+      if (tag === 0) {
+        if (pos + 8 > bytes.length) return null;
+        const n = view.getFloat64(pos, true); pos += 8;
+        if (!Number.isFinite(n)) return null;
+        items.push(n);
+      } else if (tag === 1) {
+        if (pos >= bytes.length || bytes[pos] > 1) return null;
+        items.push(bytes[pos++] === 1);
+      } else if (tag === 2) {
+        if (pos + 4 > bytes.length) return null;
+        const n = view.getUint32(pos, true); pos += 4;
+        if (n > bytes.length - pos) return null;
+        items.push(utf8.decode(bytes.subarray(pos, pos + n)));
+        pos += n;
+      } else return null;
+    }
+  } catch { return null; }
+  if (pos !== bytes.length) return null;
+  let at = 0;
+  const node = (depth) => {
+    if (depth > 32 || at + 3 > items.length) return null;
+    const kind = items[at++], name = items[at++], hasElem = items[at++];
+    if (typeof kind !== 'number' || !Number.isInteger(kind) || Object.is(kind, -0) || kind < 0 || kind > 6) return null;
+    if (typeof name !== 'string' || typeof hasElem !== 'boolean') return null;
+    const elem = hasElem ? node(depth + 1) : null;
+    if (hasElem && elem === null) return null;
+    if (at >= items.length) return null;
+    const len = items[at++];
+    if (typeof len !== 'number' || !Number.isInteger(len) || Object.is(len, -0) || len < 0 || len > (items.length - at) / 5) return null;
+    const fields = [];
+    for (let i = 0; i < len; i++) {
+      if (at >= items.length) return null;
+      const fname = items[at++];
+      if (typeof fname !== 'string') return null;
+      const fty = node(depth + 1);
+      if (fty === null) return null;
+      fields.push([fname, fty]);
+    }
+    if (kind === 2) {
+      const seen = new Set(), members = [];
+      for (const f of fields) {
+        const key = JSON.stringify(f);
+        if (!seen.has(key)) { seen.add(key); members.push(key); }
+      }
+      members.sort();
+      return [kind, name, elem, members];
+    }
+    return [kind, name, elem, fields];
+  };
+  const root = node(0);
+  return root !== null && at === items.length ? JSON.stringify(root) : null;
 }

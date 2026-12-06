@@ -20,7 +20,7 @@ const INTERFACE: &str = r#"{
   "substitute": "implementation",
   "permission": { "name": "microphone", "status": "sensorStatus", "field": "state", "denied": "NotAllowedError" },
   "shapes": {
-    "SensorStatus": { "available": "bool", "state": "enum<granted|prompt|denied|unknown>" },
+    "SensorStatus": { "available": "bool", "state": "enum<unknown|granted|prompt|denied>" },
     "Reading": { "id": "string", "level": "number", "muted": "bool", "at": "option<number>" }
   },
   "names": [
@@ -79,7 +79,7 @@ const LISTENER: &str = r#"{
   ],
   "agent": { "heard": "string" },
   "shapes": {
-    "ListenerStatus": { "available": "bool", "state": "enum<granted|prompt|denied|unknown>" },
+    "ListenerStatus": { "available": "bool", "state": "enum<unknown|granted|prompt|denied>" },
     "Heard": { "id": "string" }
   },
   "names": [

@@ -73,9 +73,9 @@
     },
     "PhotoLibraryStatus": {
       "available": "bool",
-      "state": "enum<granted|prompt|denied|unknown>",
-      "access": "enum<full|limited|none>",
-      "addState": "enum<granted|prompt|denied|unknown>",
+      "state": "enum<unknown|granted|prompt|denied>",
+      "access": "enum<none|full|limited>",
+      "addState": "enum<unknown|granted|prompt|denied>",
       "apple": "option<ApplePhotoLibraryStatus>",
       "android": "option<AndroidPhotoLibraryStatus>"
     },

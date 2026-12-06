@@ -21,8 +21,8 @@
   "shapes": {
     "NFCStatus": {
       "available": "bool",
-      "radio": "enum<on|off|unknown>",
-      "state": "enum<granted|prompt|denied>",
+      "radio": "enum<unknown|on|off>",
+      "state": "enum<prompt|granted|denied>",
       "readerUI": "enum<system|app>"
     },
     "NDEFScanEnd": {
