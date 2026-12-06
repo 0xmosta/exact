@@ -19,9 +19,20 @@ package final class KeyboardSampleIOS {
 
     nonisolated(unsafe) private static var key: UInt8 = 0
 
-    /// `window`'s sampler, if it has one.
-    package static func existing(in window: UIWindow) -> KeyboardSampleIOS? {
+    /// `window`'s sampler, including while `install(in:)` is still inserting its probes.
+    private static func associated(in window: UIWindow) -> KeyboardSampleIOS? {
         objc_getAssociatedObject(window, &key) as? KeyboardSampleIOS
+    }
+
+    /// `window`'s sampler once both of its probes belong to `window`; `nil` before `install(in:)`
+    /// finishes inserting them or if either probe has left `window`.
+    package static func existing(in window: UIWindow) -> KeyboardSampleIOS? {
+        guard let sampler = associated(in: window), sampler.isAttached(to: window) else { return nil }
+        return sampler
+    }
+
+    private func isAttached(to window: UIWindow) -> Bool {
+        following.window === window && docked.window === window
     }
 
     /// Whether `view` is one of the two probes this sampler put in its window.
@@ -30,14 +41,24 @@ package final class KeyboardSampleIOS {
     /// `window`'s sampler, made and put behind its other views on first use.
     @discardableResult
     package static func install(in window: UIWindow) -> KeyboardSampleIOS {
-        if let sampler = existing(in: window) { return sampler }
+        if let sampler = associated(in: window) { return sampler }
         let sampler = KeyboardSampleIOS()
+        // Associate before inserting probes: UIKit can post keyboard notifications synchronously
+        // inside `insertSubview`, re-entering here before both probes are attached. `existing(in:)`
+        // and `sample` stay `nil` until both probes belong to `window`, so updates stay `.unreported`.
+        objc_setAssociatedObject(window, &key, sampler, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         for probe in [sampler.docked, sampler.following] {
+            assert(probe.superview == nil, "keyboard sampler probe inserted more than once")
             probe.frame = window.bounds
             probe.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             window.insertSubview(probe, at: 0)
         }
-        objc_setAssociatedObject(window, &key, sampler, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        assert(associated(in: window) === sampler && existing(in: window) === sampler,
+               "window's keyboard sampler changed during install")
+        assert(sampler.docked.superview === window && sampler.following.superview === window,
+               "keyboard sampler probes must belong to their window")
+        assert(window.subviews.filter { $0 is Probe }.count == 2,
+               "window must hold exactly two keyboard sampler probes")
         KeyboardDrag.joinPansUnderWay(in: window)
         return sampler
     }
@@ -170,9 +191,10 @@ package final class KeyboardSampleIOS {
         return holds.count != count
     }
 
-    /// The keyboard now, `nil` while none shows or the sampler is out of its window.
+    /// The keyboard now, `nil` while none shows, while `install(in:)` is still inserting probes,
+    /// or while the sampler is out of its window.
     package var sample: Sample? {
-        guard let window = following.window else { return nil }
+        guard let window = following.window, isAttached(to: window) else { return nil }
         let frame = following.keyboardLayoutGuide.layoutFrame
         guard frame.height > 0 else { return nil }
         return Sample(frame: following.convert(frame, to: window), docked: docked.keyboardLayoutGuide.layoutFrame.height > 0)

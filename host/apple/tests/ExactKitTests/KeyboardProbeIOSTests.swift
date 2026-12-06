@@ -172,6 +172,139 @@ final class KeyboardProbeIOSTests: XCTestCase {
         XCTAssertTrue(view.hasKeyboardGuide)
         XCTAssertTrue(try settles(view), "the view settles")
     }
+
+    /// Re-entering `KeyboardSampleIOS.install(in:)` via a synchronous keyboard
+    /// transition during probe insertion keeps one sampler per window, inserts
+    /// each probe once, and keeps owner and session keyboard reports equal to
+    /// their pre-install `.unreported` state until both probes belong to the
+    /// window (#3329). Covers both `ExactView.installKeyboardProbe()` (whose
+    /// `defer` installs the sampler) and a direct `KeyboardSampleIOS.install(in:)`
+    /// call before `ExactView` has its own guide host.
+    func testReenteringKeyboardSamplerInstallDuringProbeInsertionInstallsOnce() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the keyboard sampler lives in a scene window") }
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_FIXTURE_PLAN"])
+        let plan = try Data(contentsOf: URL(fileURLWithPath: path))
+        for (label, directSamplerFirst) in [("keyboard-sampler-reentry-probe", false), ("keyboard-sampler-reentry-direct", true)] {
+            let session = ExactApp.shared.makeSession(label: label)
+            let view = ExactView(session: session)
+            let host = UIViewController()
+            let window = ReenteringWindow(windowScene: scene)
+            window.frame = window.screen.bounds
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            defer {
+                window.onAddSubview = nil
+                window.endEditing(true)
+                window.isHidden = true
+                window.windowScene = nil
+                window.rootViewController = nil
+                session.destroy()
+            }
+            view.frame = host.view.bounds
+            view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            host.view.addSubview(view)
+            XCTAssertNil(session.boot(plan: plan, size: view.bounds.size).error)
+            view.fit()
+            let prompt = UITextField(frame: CGRect(x: 20, y: 80, width: 180, height: 40))
+            host.view.addSubview(prompt)
+            session.presenter.keyboardPrompt = prompt
+
+            XCTAssertNil(KeyboardSampleIOS.existing(in: window), "\(label): no sampler before install")
+            XCTAssertFalse(view.hasKeyboardGuide, "\(label): no keyboard guide before install")
+            let preInstallOwnerKeyboard = OwnerUpdateIOS.sample(controller: host, view: view, session: view).keyboard
+            let preInstallSessionKeyboard = session.presenter.sessionUpdate(of: view).keyboard
+            XCTAssertEqual(preInstallOwnerKeyboard, .unreported, "\(label): owner keyboard is unreported before install")
+            XCTAssertEqual(preInstallSessionKeyboard, .unreported, "\(label): session keyboard is unreported before install")
+
+            let initialSubviews = Set(window.subviews.map(ObjectIdentifier.init))
+            var addedProbes: [UIView] = []
+            var depth = 0, maxDepth = 0, transitionsDelivered = 0
+            var existingOnFirstProbe: KeyboardSampleIOS?
+            var existingOnSecondProbe: KeyboardSampleIOS?
+            var reenteredSamplerOnFirstProbe: KeyboardSampleIOS?
+            var sampleOnFirstProbe: KeyboardSampleIOS.Sample?
+            var ownerKeyboardOnFirstProbe: OwnerUpdateIOS.KeyboardReport?
+            var sessionKeyboardOnFirstProbe: OwnerUpdateWire.Keyboard?
+            var ownerKeyboardAfterFirstReentry: OwnerUpdateIOS.KeyboardReport?
+            var sessionKeyboardAfterFirstReentry: OwnerUpdateWire.Keyboard?
+            var sampledOnFirstProbe = false
+            // Explicit bound so a re-entering implementation fails assertions instead of overflowing the stack.
+            let reentryLimit = 6
+
+            window.onAddSubview = { subview in
+                guard !initialSubviews.contains(ObjectIdentifier(subview)) else { return }
+                addedProbes.append(subview)
+                depth += 1
+                maxDepth = max(maxDepth, depth)
+                defer { depth -= 1 }
+                if addedProbes.count == 1 {
+                    existingOnFirstProbe = KeyboardSampleIOS.existing(in: window)
+                    ownerKeyboardOnFirstProbe = OwnerUpdateIOS.sample(controller: host, view: view, session: view).keyboard
+                    sessionKeyboardOnFirstProbe = session.presenter.sessionUpdate(of: view).keyboard
+                    sampledOnFirstProbe = true
+                } else if addedProbes.count == 2 {
+                    existingOnSecondProbe = KeyboardSampleIOS.existing(in: window)
+                }
+                if transitionsDelivered < reentryLimit {
+                    transitionsDelivered += 1
+                    let bounds = window.screen.bounds
+                    session.presenter.keyboardChanged(Notification(
+                        name: UIResponder.keyboardWillChangeFrameNotification,
+                        object: window.screen,
+                        userInfo: [
+                            UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: bounds.height - 300, width: bounds.width, height: 300),
+                            UIResponder.keyboardAnimationDurationUserInfoKey: 0.0,
+                            UIResponder.keyboardIsLocalUserInfoKey: true,
+                        ]
+                    ))
+                    if addedProbes.count == 1 {
+                        reenteredSamplerOnFirstProbe = KeyboardSampleIOS.install(in: window)
+                        sampleOnFirstProbe = reenteredSamplerOnFirstProbe?.sample
+                        ownerKeyboardAfterFirstReentry = OwnerUpdateIOS.sample(controller: host, view: view, session: view).keyboard
+                        sessionKeyboardAfterFirstReentry = session.presenter.sessionUpdate(of: view).keyboard
+                    }
+                }
+            }
+
+            if directSamplerFirst {
+                _ = KeyboardSampleIOS.install(in: window)
+            } else {
+                view.installKeyboardProbe()
+            }
+
+            let sampler = try XCTUnwrap(KeyboardSampleIOS.existing(in: window), "\(label): sampler recorded")
+            XCTAssertTrue(sampledOnFirstProbe, "\(label): first probe insertion ran")
+            XCTAssertNil(existingOnFirstProbe, "\(label): readers see no sampler until both probes are attached")
+            XCTAssertTrue(reenteredSamplerOnFirstProbe === sampler, "\(label): early association preserves sampler identity on re-entry")
+            XCTAssertNil(sampleOnFirstProbe, "\(label): between probe insertions, sample answers nil")
+            XCTAssertEqual(ownerKeyboardOnFirstProbe, preInstallOwnerKeyboard, "\(label): mid-install owner report matches pre-install")
+            XCTAssertEqual(sessionKeyboardOnFirstProbe, preInstallSessionKeyboard, "\(label): mid-install session report matches pre-install")
+            XCTAssertEqual(ownerKeyboardAfterFirstReentry, preInstallOwnerKeyboard, "\(label): mid-install owner report stays unreported after re-entry")
+            XCTAssertEqual(sessionKeyboardAfterFirstReentry, preInstallSessionKeyboard, "\(label): mid-install session report stays unreported after re-entry")
+            XCTAssertTrue(existingOnSecondProbe === sampler, "\(label): once both probes are attached, readers see the sampler")
+            XCTAssertEqual(OwnerUpdateIOS.sample(controller: host, view: view, session: view).keyboard, .dismissed, "\(label): post-install owner report transitions to dismissed")
+            XCTAssertEqual(session.presenter.sessionUpdate(of: view).keyboard, .dismissed, "\(label): post-install session report transitions to dismissed")
+            XCTAssertEqual(maxDepth, 1, "\(label): re-entering during probe insertion must not recurse into insertSubview")
+            XCTAssertEqual(addedProbes.count, 2, "\(label): each of the two probes is inserted once")
+            XCTAssertTrue(addedProbes.allSatisfy { sampler.isProbe($0) }, "\(label): only the sampler's probes are inserted")
+            XCTAssertEqual(window.subviews.filter { !initialSubviews.contains(ObjectIdentifier($0)) }.count, 2, "\(label): two probe subviews in window")
+            XCTAssertEqual(window.subviews.filter { sampler.isProbe($0) }.count, 2, "\(label): both probes belong to the one sampler")
+            XCTAssertEqual(transitionsDelivered, 2, "\(label): both probe insertions delivered the transition without extra installs")
+            XCTAssertTrue(view.hasKeyboardGuide, "\(label): view installed its keyboard guide")
+            XCTAssertTrue(KeyboardSampleIOS.install(in: window) === sampler, "\(label): repeat install returns the same sampler")
+            XCTAssertEqual(addedProbes.count, 2, "\(label): repeat install adds no probes")
+        }
+    }
+}
+
+/// Observes `UIWindow.didAddSubview(_:)` through public UIKit API so tests can
+/// trigger synchronous keyboard notifications during probe insertion.
+private final class ReenteringWindow: UIWindow {
+    var onAddSubview: ((UIView) -> Void)?
+    override func didAddSubview(_ subview: UIView) {
+        super.didAddSubview(subview)
+        onAddSubview?(subview)
+    }
 }
 
 extension UIView {

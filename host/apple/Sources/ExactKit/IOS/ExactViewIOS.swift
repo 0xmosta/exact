@@ -387,6 +387,8 @@ public final class ExactView: UIView {
         let host = KeyboardGuideHost(frame: bounds)
         keyboardGuideHost = host
         insertSubview(host, at: 0)
+        assert(keyboardGuideHost === host && host.superview === self && subviews.filter { $0 is KeyboardGuideHost }.count == 1,
+               "ExactView must hold one KeyboardGuideHost")
         if window != nil { host.layoutIfNeeded() }
         host.onLayout = { [weak self] in self?.fit(layoutOwner: false) }
     }
@@ -402,7 +404,7 @@ public final class ExactView: UIView {
         let before = host.laidCount
         host.setNeedsLayout()
         host.layoutIfNeeded()
-        if host.laidCount == before { fit(layoutOwner: false) }
+        if host.laidCount == before || host.onLayout == nil { fit(layoutOwner: false) }
         #else
         setNeedsLayout()
         layoutIfNeeded()
