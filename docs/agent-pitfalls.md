@@ -96,6 +96,11 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
 
   (Web split metadata fixtures, `lower-zero-size`, 2026-10-14.)
 
+- **`bake-zero-size` skips a zero-area button that no person can reach at the first frame:**
+  a button is exempt if it or an ancestor is `display="none"`, a closed `dialog`, or `inert`,
+  or if its computed `visibility` is not `visible` (`aria-hidden`, `pointer-events="none"`, and
+  `disabled` do not exempt it).
+
 - **A computed px `width` beside text in a role does not grow with Dynamic Type.** The
   compiler warns `lower-text-px-width` of a literal px width around text that scales with
   the person's text size; of a computed one (`width=(narrow ? 48 : 60)`) it says nothing,

@@ -513,3 +513,59 @@ fn a_letter_in_a_menu_steps_to_the_item_it_starts() {
         "a key that starts no search leaves the buffer"
     );
 }
+
+#[test]
+fn is_reachable_checks_computed_visibility_and_ancestor_display_and_inert() {
+    let root: Element = serde_json::from_value(serde_json::json!({
+        "id": "root",
+        "children": [
+            { "id": "visible", "tag": "button" },
+            { "id": "disabled", "tag": "button", "attrs": { "disabled": true, "aria-disabled": true } },
+            { "id": "inert-self", "tag": "button", "attrs": { "inert": true } },
+            {
+                "id": "hidden-box",
+                "visibility": "hidden",
+                "children": [
+                    { "id": "inherited-hidden", "tag": "button" },
+                    { "id": "override-visible", "tag": "button", "visibility": "visible" }
+                ]
+            },
+            {
+                "id": "collapse-box",
+                "visibility": "collapse",
+                "children": [{ "id": "inherited-collapse", "tag": "button" }]
+            },
+            {
+                "id": "inert-box",
+                "visibility": "hidden",
+                "attrs": { "inert": true },
+                "children": [
+                    { "id": "inert-child", "tag": "button" },
+                    { "id": "inert-visible-child", "tag": "button", "visibility": "visible" }
+                ]
+            },
+            {
+                "id": "none-box",
+                "attrs": { "hidden": true },
+                "children": [{ "id": "none-child", "tag": "button", "visibility": "visible" }]
+            }
+        ]
+    }))
+    .unwrap();
+    let (kernel, ids) = tree(&root);
+    let expected = [
+        ("visible", true),
+        ("disabled", true),
+        ("inert-self", false),
+        ("inherited-hidden", false),
+        ("override-visible", true),
+        ("inherited-collapse", false),
+        ("inert-child", false),
+        ("inert-visible-child", false),
+        ("none-child", false),
+    ];
+    for (name, reachable) in expected {
+        assert_eq!(kernel.is_reachable(ids[name]), reachable, "{name}");
+    }
+    assert!(!kernel.is_reachable(99_999));
+}

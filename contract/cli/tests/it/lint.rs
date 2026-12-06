@@ -457,6 +457,60 @@ fn a_closed_dialogs_buttons_are_not_zero_size() {
     }
 }
 
+/// A zero-area button is refused only when a person can reach it at the first
+/// frame: `display: none`, a closed dialog, `inert` or non-`visible` computed
+/// `visibility` skip it; `aria-hidden`, `pointer-events: none` and `disabled`
+/// do not (expo/exact#3607).
+#[test]
+fn bake_zero_size_skips_unreachable_buttons_only() {
+    let vis = r#" visibility=(opened ? "visible" : "hidden")"#;
+    let backdrop =
+        r#" inert=(not opened) aria-hidden=(not opened) pointer-events=(opened ? "auto" : "none")"#;
+    let hidden = r#" visibility="hidden""#;
+    let visible = r#" visibility="visible""#;
+    let no_ptr = r#" pointer-events="none""#;
+    let collapse = r#" visibility="collapse""#;
+    let inert_hidden = r#" visibility="hidden" inert=true"#;
+    let cases = [
+        ("issue: closed backdrop", false, vis, backdrop, true),
+        ("opened backdrop", true, vis, backdrop, true),
+        ("display=none", false, r#" display="none""#, "", true),
+        ("parent visibility=hidden", false, hidden, "", true),
+        ("button inert", false, "", " inert=true", true),
+        ("button aria-hidden", false, "", " aria-hidden=true", false),
+        ("button pointer-events=none", false, "", no_ptr, false),
+        ("visible zero-height", false, "", "", false),
+        ("visible child", false, hidden, visible, false),
+        ("parent inert", false, " inert=true", "", true),
+        ("inert parent, visible", false, inert_hidden, visible, true),
+        ("parent collapse", false, collapse, "", true),
+        ("button disabled", false, "", " disabled=true", false),
+    ];
+    let mut failures = Vec::new();
+    for (name, opened, parent, button, ok) in cases {
+        let src = format!(
+            "component Backdrop\n  state opened = {opened}\n  action close\n    opened = false\n  view\n    column\n      text \"Page\"\n      box position=\"relative\" width=390 height=(opened ? 400 : 0){parent}\n        button press=close position=\"absolute\" inset=0{button} aria-label=\"Close\" testId=\"backdrop\"\n"
+        );
+        let plan = contract::compile(&src).unwrap_or_else(|e| panic!("{name}: {e}"));
+        if let Err(e) = contract::check(&plan) {
+            failures.push(format!("{name}: check failed: {e:?}"));
+            continue;
+        }
+        match (ok, contract::bake(plan, boxed(NoData))) {
+            (true, Ok(_)) => {}
+            (true, Err(e)) => failures.push(format!("{name}: expected Ok, got {e:?}")),
+            (false, Ok(_)) => failures.push(format!("{name}: expected bake-zero-size, got Ok")),
+            (false, Err(BakeError::Lint { id, message, .. })) => {
+                if id != "bake-zero-size" || !message.contains("testId=\"backdrop\"") {
+                    failures.push(format!("{name}: unexpected lint {id}: {message}"));
+                }
+            }
+            (false, Err(e)) => failures.push(format!("{name}: expected bake-zero-size, got {e:?}")),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 fn empty_controls_sized_by_flex(attrs: &str, width: f32) {
     for control in ["button press=go", "link href=\"/close\""] {
         for applied in [attrs, "class=Size"] {

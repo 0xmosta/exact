@@ -1326,7 +1326,8 @@ fn first_frame<D: DataSource>(
 /// nothing bounding it (it grows, and never scrolls — 0102, 0103), and a
 /// pressable with zero area (nothing can press it — valet 0003). A pressable
 /// holding an image or a canvas is exempt: their size is the host's.
-/// A pressable under `display: none` or in a closed `dialog` has no box and is skipped.
+/// A pressable no person can reach (under `display: none`, in a closed `dialog`,
+/// `inert`, or with computed `visibility` other than `visible`) is skipped.
 ///
 /// Unanswered (`answered` false, [`check`]), a verdict that could rest on a
 /// placeholder is not given: an empty list's `scroll`, or a button whose
@@ -1461,12 +1462,19 @@ fn has_zero_dimension(node: exact_kernel::NodeRef<'_>) -> bool {
 }
 
 fn hidden(kernel: &Kernel, node: exact_kernel::NodeRef<'_>) -> bool {
+    if !kernel.is_reachable(node.id) {
+        return true;
+    }
     let mut at = Some(node);
-    while let Some(n) = at {
-        if matches!(n.style.display, exact_kernel::Display::None) || kernel.is_closed_dialog(n.id) {
+    for _ in 0..kernel.live_count() {
+        let Some(n) = at else {
+            return false;
+        };
+        if kernel.is_closed_dialog(n.id) {
             return true;
         }
         at = n.parent.and_then(|p| kernel.node(p));
     }
-    false
+    debug_assert!(at.is_none(), "parent chain exceeded live node count");
+    at.is_some()
 }

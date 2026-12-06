@@ -712,32 +712,42 @@ impl Kernel {
             .collect()
     }
 
+    /// Whether `view` is rendered and reachable: computed `visibility: visible`,
+    /// and neither it nor an ancestor is `display: none` or `inert`.
+    pub fn is_reachable(&self, view: ViewId) -> bool {
+        let arena = self.arena();
+        let Some(slot) = arena.slot_of(view) else {
+            return false;
+        };
+        if arena.computed_source(slot, StyleId::Visibility).visibility != crate::Visibility::Visible
+        {
+            return false;
+        }
+        let mut at = Some(slot);
+        for _ in 0..arena.live_count() {
+            let Some(s) = at else {
+                return true;
+            };
+            if arena.style(s).display == crate::Display::None
+                || arena.props(s).bool(PropId::Inert) == Some(true)
+            {
+                return false;
+            }
+            at = arena.parent(s);
+        }
+        debug_assert!(at.is_none(), "parent chain exceeded live node count");
+        at.is_none()
+    }
+
     /// Eligibility from what the kernel holds (LLP 1166.000 D1); the host's
     /// "can focus" is applied to the orders below.
     fn role_eligible(&self, view: ViewId) -> bool {
         let Some(node) = self.node(view) else {
             return false;
         };
-        if node.props.bool(PropId::Disabled) == Some(true)
-            || node.props.bool(PropId::AccessibilityDisabled) == Some(true)
-            || node.computed_row(StyleId::Visibility, |s| s.visibility)
-                != crate::Visibility::Visible
-        {
-            return false;
-        }
-        let mut at = Some(view);
-        while let Some(id) = at {
-            let Some(node) = self.node(id) else {
-                return false;
-            };
-            if node.style.display == crate::Display::None
-                || node.props.bool(PropId::Inert) == Some(true)
-            {
-                return false;
-            }
-            at = node.parent;
-        }
-        true
+        node.props.bool(PropId::Disabled) != Some(true)
+            && node.props.bool(PropId::AccessibilityDisabled) != Some(true)
+            && self.is_reachable(view)
     }
 
     /// A painted group's key destination and whether to press it (LLP 1166.000 D2).
