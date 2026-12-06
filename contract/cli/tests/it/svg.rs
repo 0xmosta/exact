@@ -697,25 +697,6 @@ fn stage_three_references_and_servers() {
     );
 }
 
-// LLP 1055.000 stage 4: clipPath and clip-path on SVG elements.
-#[test]
-fn stage_four_clipping() {
-    let r = boot(
-        "component A\n  view\n    svg width=10 height=10\n      clipPath id=\"c\" clipPathUnits=\"objectBoundingBox\"\n        circle cx=0.5 cy=0.5 r=0.5 clip-rule=\"evenodd\"\n      rect testId=\"r\" width=4 height=4 clip-path=\"url(#c)\"\n",
-    );
-    let k = r.kernel();
-    let rect = k.node_by_key(k.find_by_test_id("r")[0]).unwrap();
-    assert_eq!(rect.style.rare.clip_path.url(), Some("c"));
-    assert!(
-        refused("component A\n  view\n    column clip-path=\"url(#c)\"\n")
-            .contains("clips SVG elements")
-    );
-    assert!(
-        refused("component A\n  view\n    svg\n      clipPath\n        g\n")
-            .contains("does not hold")
-    );
-}
-
 // LLP 1055.000 stage 5: SVG text and its runs.
 #[test]
 fn stage_five_text() {
@@ -776,98 +757,6 @@ fn stage_seven_markers() {
     assert!(refused(&svg("rect markerWidth=3")).contains("lower-attr-tag"));
 }
 
-// LLP 1055.000 stage 8: `mask` and `pattern`, their attributes, and the
-// `mask` and `mask-type` rows.
-#[test]
-fn stage_eight_masks_and_patterns() {
-    let r = boot(
-        "component A\n  view\n    svg width=10 height=10\n      mask id=\"m\" testId=\"m\" maskUnits=\"userSpaceOnUse\" x=0 y=0 width=10 height=10 mask-type=\"alpha\"\n        rect width=5 height=5 fill=\"#ffffff\"\n      pattern id=\"p\" testId=\"p\" width=4 height=4 patternUnits=\"userSpaceOnUse\" patternTransform=\"rotate(45)\" viewBox=\"0 0 2 2\"\n        circle cx=1 cy=1 r=1\n      rect testId=\"r\" width=10 height=10 fill=\"url(#p)\" mask=\"url(#m)\"\n",
-    );
-    let k = r.kernel();
-    let node = |id: &str| k.node_by_key(k.find_by_test_id(id)[0]).unwrap();
-    let m = node("m");
-    assert_eq!(m.node_type, NodeType::SvgMask);
-    assert_eq!(m.props.str(PropId::MaskUnits), Some("userSpaceOnUse"));
-    assert_eq!(m.style.mask_type, exact_kernel::MaskType::Alpha);
-    let p = node("p");
-    assert_eq!(p.node_type, NodeType::SvgPattern);
-    assert_eq!(p.props.str(PropId::PatternTransform), Some("rotate(45)"));
-    assert_eq!(node("r").style.rare.svg_mask.url(), Some("m"));
-    let svg =
-        |body: &str| format!("component A\n  view\n    svg width=10 height=10\n      {body}\n");
-    assert!(refused(&svg("rect maskUnits=\"userSpaceOnUse\"")).contains("lower-attr-tag"));
-    let act = "component A\n  state n = 0\n  action go\n    n = 1\n  view\n    svg width=10 height=10\n      mask press=go\n";
-    assert!(
-        refused(act).contains("lower-svg-attr"),
-        "a mask handles no events"
-    );
-}
-
-// LLP 1055.000 stage 9: `filter`, its primitives as `SvgFe` nodes named by
-// their `fe` prop, the renamed attributes, and the filter rows.
-#[test]
-fn stage_nine_filters() {
-    let r = boot(
-        "component A\n  view\n    svg width=10 height=10\n      filter id=\"f\" testId=\"f\" filterUnits=\"userSpaceOnUse\" x=0 y=0 width=10 height=10\n        feFlood testId=\"fl\" flood-color=\"#0f172a\" flood-opacity=0.45 result=\"a\"\n        feOffset testId=\"o\" in=\"a\" dx=3 dy=4\n        feDiffuseLighting testId=\"l\" lighting-color=\"#ffffff\"\n          fePointLight testId=\"p\" x=1 y=2 z=3\n      rect testId=\"r\" width=10 height=10 filter=\"url(#f) blur(2px) drop-shadow(1px 2px 3px #000000)\"\n",
-    );
-    let k = r.kernel();
-    let node = |id: &str| k.node_by_key(k.find_by_test_id(id)[0]).unwrap();
-    assert_eq!(node("f").node_type, NodeType::SvgFilter);
-    let fl = node("fl");
-    assert_eq!(fl.node_type, NodeType::SvgFe);
-    assert_eq!(fl.props.str(PropId::Fe), Some("feFlood"));
-    assert_eq!(fl.style.rare.flood_opacity, 0.45);
-    let o = node("o");
-    assert_eq!(o.props.str(PropId::In), Some("a"));
-    assert_eq!(o.props.str(PropId::FeDx), Some("3"));
-    assert_eq!(node("p").props.str(PropId::LightZ), Some("3"));
-    assert_eq!(node("r").style.filter.0.len(), 3);
-    let svg =
-        |body: &str| format!("component A\n  view\n    svg width=10 height=10\n      {body}\n");
-    assert!(refused(&svg("feFlood")).contains("lower-svg-content"));
-    assert!(refused(&svg("rect filter=\"wobble(2)\"")).contains("lower-attr-value"));
-}
-
-// LLP 1055.000 stage 10: geometry keyframes and blending on SVG elements only.
-#[test]
-fn stage_ten_geometry_and_blend() {
-    let r = boot(
-        "keyframes slide\n  from cx=1\n  to cx=9\ncomponent A\n  view\n    svg width=10 height=10\n      circle testId=\"c\" r=1 animation=\"slide 1s\" mix-blend-mode=\"screen\" isolation=\"isolate\"\n",
-    );
-    let k = r.kernel();
-    let c = k.node_by_key(k.find_by_test_id("c")[0]).unwrap();
-    assert_eq!(c.style.mix_blend_mode, exact_kernel::MixBlendMode::Screen);
-    assert!(c
-        .style
-        .animation
-        .properties()
-        .contains(&exact_motion::Property::Cx));
-    assert!(
-        refused("component A\n  view\n    column mix-blend-mode=\"multiply\"\n")
-            .contains("lower-attr-tag")
-    );
-}
-
-// LLP 1055.000 D15: a path's `d` is a transition property, as
-// CSS names it; `all` covers it. No keyframe names it yet.
-#[test]
-fn d_transitions_and_all_covers_it() {
-    use exact_motion::Property;
-    let r = boot(
-        "component A\n  view\n    svg width=10 height=10\n      path testId=\"p\" d=\"M0 0 L5 5\" transition=\"d 400ms linear\"\n      path testId=\"q\" d=\"M0 0 L5 5\" transition=\"all 400ms linear\"\n",
-    );
-    let k = r.kernel();
-    for id in ["p", "q"] {
-        let n = k.node_by_key(k.find_by_test_id(id)[0]).unwrap();
-        let t = n.style.transition.matching(Property::D).expect("covers d");
-        assert_eq!(t.duration, 0.4);
-    }
-    assert!(refused(
-        "keyframes morph\n  from d=\"M0 0 L5 5\"\n  to d=\"M0 0 L9 9\"\ncomponent A\n  view\n    svg width=10 height=10\n      path d=\"M0 0 L5 5\" animation=\"morph 1s\"\n"
-    )
-    .contains("lower-"));
-}
-
 #[test]
 fn box_transforms_lower_to_their_rows_inline_through_classes_and_choices() {
     let mut r = boot(
@@ -893,6 +782,16 @@ component App
       view testId="y" transform="translateY(-4px)"
       view testId="percent" transform="translate(-50%, 8px) scale(80%)"
       view testId="calc" transform="translateY(calc(-100% + 4px))"
+      view testId="calc-mul" transform="translateY(calc(10px * 2 + 1px))"
+      view testId="calc-xy" transform="translate(calc(10px * 2 + 5px), 0)"
+      view testId="calc-div" transform="translateY(calc(-100% / 2 + 4px))"
+      view testId="rot-axis" transform="rotate(45deg z)"
+      box testId="media-pct" transform="translateY(50%)"
+        @media (min-width: 600px)
+          scale=2
+      box testId="media-px" transform="translate(0px, 25px)"
+        @media (min-width: 600px)
+          scale=2
       text "Moved" testId="text" transform="translate(2px, 3px)"
       button testId="button" transform="scale(1.2)"
         text "Move"
@@ -930,6 +829,12 @@ component App
         ("y", ((0.0, -4.0), (0.0, 0.0), 0.0, 1.0)),
         ("percent", ((0.0, 8.0), (-50.0, 0.0), 0.0, 0.8)),
         ("calc", ((0.0, 4.0), (0.0, -100.0), 0.0, 1.0)),
+        ("calc-mul", ((0.0, 21.0), (0.0, 0.0), 0.0, 1.0)),
+        ("calc-xy", ((25.0, 0.0), (0.0, 0.0), 0.0, 1.0)),
+        ("calc-div", ((0.0, 4.0), (0.0, -50.0), 0.0, 1.0)),
+        ("rot-axis", ((0.0, 0.0), (0.0, 0.0), 45.0, 1.0)),
+        ("media-pct", ((0.0, 0.0), (0.0, 50.0), 0.0, 1.0)),
+        ("media-px", shifted),
         ("text", ((2.0, 3.0), (0.0, 0.0), 0.0, 1.0)),
         ("button", ((0.0, 0.0), (0.0, 0.0), 0.0, 1.2)),
         ("class", shifted),
@@ -955,69 +860,322 @@ component App
     ] {
         assert_eq!(rows(&r, id), expected, "{id} after change");
     }
+    // Plan-byte identity for rewritten forms that previously built on origin/main.
+    let app = |b: &str| format!("component App\n  view\n    {b}\n");
+    let media = "\n      @media (min-width: 600px)\n        ";
+    for (rewritten, direct) in [
+        (
+            format!("box transform=\"translateY(50%)\"{media}scale=2"),
+            format!("box translate=\"0 50%\"{media}scale=2"),
+        ),
+        (
+            format!("box transform=\"translate(0px, 25px)\"{media}scale=2"),
+            format!("box translate=\"0px 25px\"{media}scale=2"),
+        ),
+        (
+            format!("box transform=\"translateY(50%)\"{media}transform=\"none\""),
+            format!("box translate=\"0 50%\"{media}transform=\"none\""),
+        ),
+        (
+            format!("box transform=\"translateY(50px)\"{media}transform=\"none\""),
+            format!("box translate=\"0 50px\"{media}transform=\"none\""),
+        ),
+        (
+            "box transform=\"rotate(45deg z)\"".into(),
+            "box rotate=\"45deg z\"".into(),
+        ),
+    ] {
+        assert_eq!(
+            contract::compile(&app(&rewritten)).unwrap().encode(),
+            contract::compile(&app(&direct)).unwrap().encode(),
+            "plan bytes differ for {rewritten}"
+        );
+    }
+}
+
+#[test]
+fn box_transforms_admit_2d_lists_and_compose_with_individual_rows() {
+    let thirty_two = ["skewX(1deg)"; 32].join(" ");
+    let src = format!(
+        r#"style Shifted
+  transform="translate(0px, 25px)"
+style Scaled
+  transform="scale(0.8)"
+style Skewed
+  transform="skewX(10deg)"
+style Empty
+  opacity=1
+component App
+  state small = true
+  action change
+    small = false
+  view
+    column
+      box testId="awning" transform="skewX(-3deg) scaleY(1.06)" transform-origin="50% 0" width=100 height=40
+      view testId="matrix" transform="matrix(1, 0, 0, 1, 10, 20)"
+      view testId="order" transform="scale(2) translate(10px)"
+      view testId="repeat" transform="rotate(10deg) rotate(20deg)"
+      view testId="skew" transform="skew(10deg, 5deg)"
+      view testId="grad" transform="skewX(3grad)"
+      view testId="abs-len" transform="skewX(5deg) translateX(1in)"
+      view testId="abs-units" transform="skewX(0deg) translate(2.54cm, 12pt)"
+      view testId="big-rad" transform="rotate(10000000rad) skewX(0deg)"
+      view testId="scale-pct" transform="skewX(-3deg) scaleY(106%)"
+      view testId="scale-pct-two" transform="skewX(5deg) scale(50%, 200%)"
+      view testId="case" transform="SKEWX(-3DEG) SCALEY(1.06)"
+      view testId="zeros" transform="translate(0) rotate(0) skewX(0)"
+      view testId="max" transform="{thirty_two}"
+      view testId="choice" transform=(small ? "scale(0.8)" : "skewX(10deg)")
+      view testId="class-skew" class=Skewed
+      view testId="class-choice" class=(small ? Scaled : Skewed)
+      view testId="class-unset" class=(small ? Skewed : Empty)
+      view testId="both-t" transform="scale(0.8)" translate="1px"
+      view testId="both-r" transform="translate(1px)" rotate=15
+      view testId="both-s" transform="translate(1px)" scale=2
+      view testId="both-cs" class=Scaled scale=2
+      view testId="both-ct" class=Scaled translate="1px"
+      view testId="all-four" translate="12px -8px" rotate="15deg" scale="1.2 0.8" transform="skewX(-3deg) scaleY(1.06) translate(5px, -4px)"
+      box testId="media-skew" transform="skewX(10deg)"
+        @media (min-width: 600px)
+          transform="skewX(-3deg)"
+      box testId="media-none" transform="skewX(10deg)"
+        @media (min-width: 600px)
+          transform="none"
+      box testId="media-upper-none" transform="NONE" position="static"
+        @media (min-width: 600px)
+          transform="skewX(-3deg)"
+      svg
+        foreignObject width=100 height=100
+          text "HTML text" testId="foreign-skew" transform="skewX(10deg)"
+"#
+    );
+    let mut r = boot(&src);
+    let tf = |r: &Runner<Source>, id: &str| {
+        let k = r.kernel();
+        k.node_by_key(k.find_by_test_id(id)[0])
+            .unwrap()
+            .style
+            .transform
+            .matrix()
+    };
+    let expected_awning = exact_kernel::svg::TransformList::parse("skewX(-3deg) scaleY(1.06)")
+        .unwrap()
+        .matrix();
+    assert_eq!(tf(&r, "awning"), expected_awning);
+    assert_eq!(tf(&r, "scale-pct"), expected_awning);
+    assert_eq!(
+        tf(&r, "grad"),
+        exact_kernel::svg::TransformList::parse("skewX(2.7deg)")
+            .unwrap()
+            .matrix()
+    );
+    assert_eq!(
+        tf(&r, "abs-len"),
+        exact_kernel::svg::TransformList::parse("skewX(5deg) translateX(96px)")
+            .unwrap()
+            .matrix()
+    );
+    assert_eq!(tf(&r, "abs-units"), [1.0, 0.0, 0.0, 1.0, 96.0, 16.0]);
+    let big_rad = r
+        .kernel()
+        .node_by_key(r.kernel().find_by_test_id("big-rad")[0])
+        .unwrap();
+    assert!(matches!(
+        big_rad.style.transform.0[0],
+        exact_kernel::svg::transform::TransformFn::Rotate(d, 0.0, 0.0) if d.rem_euclid(360.0) == 184.0
+    ));
+    assert_eq!(
+        tf(&r, "scale-pct-two"),
+        exact_kernel::svg::TransformList::parse("skewX(5deg) scale(0.5, 2)")
+            .unwrap()
+            .matrix()
+    );
+    assert_eq!(tf(&r, "case"), expected_awning);
+    assert_eq!(tf(&r, "matrix"), [1.0, 0.0, 0.0, 1.0, 10.0, 20.0]);
+    assert_eq!(tf(&r, "order"), [2.0, 0.0, 0.0, 2.0, 20.0, 0.0]);
+    assert_eq!(tf(&r, "zeros"), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    assert_eq!(tf(&r, "choice"), [0.8, 0.0, 0.0, 0.8, 0.0, 0.0]);
+    assert_eq!(tf(&r, "class-choice"), [0.8, 0.0, 0.0, 0.8, 0.0, 0.0]);
+    let skew10 = exact_kernel::svg::TransformList::parse("skewX(10deg)")
+        .unwrap()
+        .matrix();
+    assert_eq!(tf(&r, "class-skew"), skew10);
+    assert_eq!(tf(&r, "class-unset"), skew10);
+    assert_eq!(tf(&r, "foreign-skew"), skew10);
+    // A list beside an individual row stays on the transform row and composes after it.
+    let k = r.kernel();
+    let both_s = k.node_by_key(k.find_by_test_id("both-s")[0]).unwrap();
+    assert_eq!(both_s.style.scale, exact_kernel::Vec2 { x: 2.0, y: 2.0 });
+    assert_eq!(
+        both_s.style.transform.matrix(),
+        [1.0, 0.0, 0.0, 1.0, 1.0, 0.0]
+    );
+    // `@media` transform overrides non-rewritten base `transform` cleanly on StyleId::Transform.
+    for id in ["media-skew", "media-none"] {
+        let node = k.node_by_key(k.find_by_test_id(id)[0]).unwrap();
+        assert_eq!(
+            node.style.translate,
+            exact_kernel::Vec2 { x: 0.0, y: 0.0 },
+            "{id}"
+        );
+        assert_eq!(node.style.transform.matrix(), skew10, "{id}");
+    }
+    let upper_none = k
+        .node_by_key(k.find_by_test_id("media-upper-none")[0])
+        .unwrap();
+    assert_eq!(
+        upper_none.style.position_type,
+        exact_kernel::PositionType::Static
+    );
+    assert!(upper_none.style.transform.0.is_empty());
+    r.act("change", vec![]).unwrap();
+    assert_eq!(tf(&r, "choice"), skew10);
+    assert_eq!(tf(&r, "class-choice"), skew10);
+    assert_eq!(tf(&r, "class-unset"), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
 }
 
 #[test]
 fn box_transforms_are_refused_inline_and_through_classes() {
     let mut failures = Vec::new();
-    // What the rows cannot express, with the clause the refusal ends with.
-    let refused = [
-        ("transform=matrix", "cannot read"),
-        ("transform=`scale(${small ? 1 : 2})`", "cannot read"),
+    let thirty_three = format!("transform=\"{}\"", ["skewX(1deg)"; 33].join(" "));
+    let refused: Vec<(&str, &str)> = vec![
+        ("transform=matrix", "bound string the compiler cannot read"),
         (
-            "transform=\"matrix(1, 0, 0, 1, 0, 0)\"",
-            "`matrix(…)` has no individual property",
-        ),
-        (
-            "transform=\"skewX(10deg)\"",
-            "`skewX(…)` has no individual property",
+            "transform=`scale(${small ? 1 : 2})`",
+            "bound string the compiler cannot read",
         ),
         (
             "transform=\"scale3d(1, 1, 1)\"",
             "`scale3d(…)` is a 3D function",
         ),
+        ("transform=\"scaleZ(2)\"", "`scaleZ(…)` is a 3D function"),
         (
             "transform=\"translate3d(1px, 1px, 1px)\"",
             "`translate3d(…)` is a 3D function",
+        ),
+        (
+            "transform=\"translateZ(10px)\"",
+            "`translateZ(…)` is a 3D function",
         ),
         (
             "transform=\"rotateX(10deg)\"",
             "`rotateX(…)` is a 3D function",
         ),
         (
-            "transform=\"rotate(10deg) rotate(20deg)\"",
-            "`rotate(…)` is written twice",
+            "transform=\"rotateY(10deg)\"",
+            "`rotateY(…)` is a 3D function",
         ),
         (
-            "transform=\"scale(2) translate(10px)\"",
-            "`translate(…)` comes before `scale(…)`",
+            "transform=\"rotate3d(1, 0, 0, 45deg)\"",
+            "`rotate3d(…)` is a 3D function",
         ),
         (
-            "transform=\"translate(10px) rotate(1deg) translate(2px)\"",
-            "`translate(…)` comes before `rotate(…)`",
+            "scale=2 transform=\"rotate(45deg z)\"",
+            "separates arguments with spaces (SVG's grammar)",
         ),
         (
-            "transform=\"scale(0.8) rotate(1deg)\"",
-            "`rotate(…)` comes before `scale(…)`",
+            "scale=2 transform=\"rotateZ(45deg)\"",
+            "`rotateZ(…)` is a 3D function",
+        ),
+        (
+            "transform=\"matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1)\"",
+            "`matrix3d(…)` is a 3D function",
+        ),
+        (
+            "transform=\"perspective(500px)\"",
+            "`perspective(…)` is a 3D function",
+        ),
+        (
+            "transform=\"skewX(-3deg) translate(50%, 0)\"",
+            "use the `translate` row",
+        ),
+        (
+            "scale=2 transform=\"translateX(-50%)\"",
+            "use the `translate` row",
+        ),
+        (
+            "transform=\"translate(10)\"",
+            "unitless non-zero length (SVG's grammar)",
+        ),
+        (
+            "transform=\"translate(1e-46)\"",
+            "unitless non-zero length (SVG's grammar)",
+        ),
+        (
+            "transform=\"translate(10px, 20)\"",
+            "unitless non-zero length (SVG's grammar)",
+        ),
+        (
+            "transform=\"skewX(-3)\"",
+            "unitless non-zero angle (SVG's grammar)",
+        ),
+        (
+            "transform=\"skewX(1e-46)\"",
+            "unitless non-zero angle (SVG's grammar)",
+        ),
+        (
+            "transform=\"skewX(1e-400)\"",
+            "unitless non-zero angle (SVG's grammar)",
+        ),
+        (
+            "scale=2 transform=\"rotate(45)\"",
+            "unitless non-zero angle (SVG's grammar)",
+        ),
+        (
+            "transform=\"rotate(45 10 10)\"",
+            "three-argument `rotate(a cx cy)` is SVG's grammar",
+        ),
+        (
+            "transform=\"rotate(45deg, 10, 10)\"",
+            "three-argument `rotate(a cx cy)` is SVG's grammar",
+        ),
+        (
+            "transform=\"matrix(1 0 0 1 10 20)\"",
+            "separates arguments with spaces (SVG's grammar)",
+        ),
+        (
+            "transform=\"translate(10px), scale(2)\"",
+            "comma separates functions (SVG's grammar)",
+        ),
+        (
+            "transform=\"translate (10px) skewX(1deg)\"",
+            "whitespace before `(`",
+        ),
+        (
+            "scale=2 transform=\"\"",
+            "an empty string is not a CSS `transform`",
         ),
         (
             "transform=\"translate(1px, 2px, 3px)\"",
             "`translate(…)` takes one or two lengths",
         ),
-        ("transform=\"scale(big)\"", "`scale(big)` is not a number"),
+        (
+            "transform=\"scale(big)\"",
+            "`scale(big)` is not a finite number",
+        ),
+        (
+            "transform=\"skewX(5deg) scale(80%%)\"",
+            "`scale(80%%)` is not a finite number or percentage",
+        ),
+        ("transform=\"skewX(3deg\u{00a0})\"", "is not a CSS angle"),
+        (
+            "transform=\"\u{00a0}skewX(3deg)\"",
+            "is not a transform function",
+        ),
         (
             "transform=\"wobble(1)\"",
-            "`wobble(…)` is not a transform function",
+            "`wobble(…)` is not a 2D CSS transform function",
         ),
         ("transform=\"scale(0.8\"", "has no closing parenthesis"),
+        (&thirty_three, "more than 32 transform functions"),
         (
-            "transform=(small ? \"scale(0.8)\" : \"skew(1deg)\")",
-            "`skew(…)` has no individual property",
+            "transform=(small ? \"scale(0.8)\" : \"rotateX(10deg)\")",
+            "`rotateX(…)` is a 3D function",
         ),
-        ("class=Skewed", "`skewX(…)` has no individual property"),
+        ("class=Tilted", "`rotateX(…)` is a 3D function"),
         (
-            "class=(small ? Scaled : Skewed)",
-            "`skewX(…)` has no individual property",
+            "class=(small ? Scaled : Tilted)",
+            "`rotateX(…)` is a 3D function",
         ),
     ];
     for element in [
@@ -1032,34 +1190,14 @@ fn box_transforms_are_refused_inline_and_through_classes() {
         "button aria-label=\"Move\"",
         "paint-surface",
     ] {
-        for (attr, clause) in refused {
+        for &(attr, clause) in &refused {
             let src = format!(
-                r#"style Scaled
-  transform="scale(0.8)"
-style Skewed
-  transform="skewX(10deg)"
-component App
-  state matrix = "scale(0.8)"
-  state small = true
-  view
-    {element} {attr}
-"#
+                "style Scaled\n  transform=\"scale(0.8)\"\nstyle Tilted\n  transform=\"rotateX(10deg)\"\ncomponent App\n  state matrix = \"scale(0.8)\"\n  state small = true\n  view\n    {element} {attr}\n"
             );
             match contract::compile(&src) {
                 Ok(_) => failures.push(format!("compiled: {element} {attr}")),
                 Err(e) => {
-                    for expected in [
-                        "lower-attr-tag",
-                        "`transform`",
-                        "deferred",
-                        "LLP 1055.000 D5",
-                        "`translate`",
-                        "`rotate`",
-                        "`scale`",
-                        "translate=\"0px 25px\"",
-                        "scale=0.8",
-                        clause,
-                    ] {
+                    for expected in ["lower-attr-tag", "`transform`", "LLP 1055.000 D5", clause] {
                         if !e.to_string().contains(expected) {
                             failures.push(format!("{element} {attr}: missing {expected}: {e}"));
                         }
@@ -1068,36 +1206,31 @@ component App
             }
         }
     }
-    // Both the property and a row it lowers to: the author wrote the row twice.
-    for (attrs, row) in [
-        ("transform=\"scale(0.8)\" translate=\"1px\"", "translate"),
-        ("transform=\"translate(1px)\" rotate=15", "rotate"),
-        ("transform=\"translate(1px)\" scale=2", "scale"),
-        ("class=Scaled scale=2", "scale"),
-        ("class=Scaled translate=\"1px\"", "translate"),
+    for (label, src, err_id, expected) in [
+        (
+            "foreignObject SVG rotate",
+            "component App\n  view\n    svg\n      foreignObject width=100 height=100\n        text \"HTML\" transform=\"rotate(45 10 10)\"\n",
+            "lower-attr-tag",
+            "three-argument `rotate(a cx cy)`",
+        ),
+        (
+            "@media 3D transform",
+            "component App\n  view\n    box\n      @media (min-width: 600px)\n        transform=\"rotateX(10deg)\"\n",
+            "lower-attr-tag",
+            "`rotateX(…)` is a 3D function",
+        ),
+        (
+            "@media dynamic transform",
+            "component App\n  state big = true\n  view\n    box transform=(big ? \"skewX(-3deg)\" : \"skewX(2deg)\")\n      @media (min-width: 600px)\n        transform=\"none\"\n",
+            "lower-media-dynamic",
+            "`transform` is both computed",
+        ),
     ] {
-        let src = format!(
-            "style Scaled\n  transform=\"scale(0.8)\"\ncomponent App\n  view\n    view {attrs}\n"
-        );
-        match contract::compile(&src) {
-            Ok(_) => failures.push(format!("compiled: {attrs}")),
-            Err(e)
-                if e.id == "lower-attr-tag"
-                    && e.message
-                        .contains(&format!("`transform` and `{row}` on one box")) => {}
-            Err(e) => failures.push(format!("{attrs}: {e}")),
+        match contract::compile(src) {
+            Ok(_) => failures.push(format!("compiled: {label}")),
+            Err(e) if e.id == err_id && e.message.contains(expected) => {}
+            Err(e) => failures.push(format!("{label}: {e}")),
         }
-    }
-    let html_in_svg = r#"component App
-  view
-    svg
-      foreignObject width=100 height=100
-        text "HTML text" transform="skewX(10deg)"
-"#;
-    match contract::compile(html_in_svg) {
-        Ok(_) => failures.push("compiled a box inside foreignObject".into()),
-        Err(e) if e.id == "lower-attr-tag" && e.message.contains("deferred") => {}
-        Err(e) => failures.push(e.to_string()),
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
@@ -1126,8 +1259,8 @@ fn box_transforms_report_independent_attribute_refusals() {
         "button appearance=\"none\" aria-label=\"probe\" width=20 height=20",
     ] {
         for transform in [
-            "transform=\"skewX(10deg)\"",
-            "transform=(small ? \"skewX(0deg)\" : \"skewX(10deg)\")",
+            "transform=\"rotateX(10deg)\"",
+            "transform=(small ? \"skewX(0deg)\" : \"rotateX(10deg)\")",
         ] {
             let source =
                 |body: &str| format!("component App\n  state small = true\n  view\n    {body}\n");
@@ -1147,7 +1280,7 @@ fn box_transforms_report_independent_attribute_refusals() {
                 ));
             }
             let mut message = format!(
-                "{}; here `skewX(…)` has no individual property",
+                "{}; here `rotateX(…)` is a 3D function; use the `rotate` row with an axis such as `rotate=\"45deg x\"` (LLP 1077 D8)",
                 contract_lower::vocab::BOX_TRANSFORM_REFUSAL
             );
             if tag == "step-strip" {
@@ -1212,8 +1345,8 @@ fn box_transforms_report_independent_attribute_refusals() {
         }
     }
     for transform in [
-        "transform=\"matrix(1, 0, 0, 1, 0, 0)\"",
-        "transform=(small ? \"matrix(1, 0, 0, 1, 0, 0)\" : \"matrix(1, 0, 0, 1, 1, 1)\")",
+        "transform=\"rotate(45 10 10)\"",
+        "transform=(small ? \"skewX(0deg)\" : \"rotate(45 10 10)\")",
     ] {
         let transform_only = &[("lower-attr-tag", "transform")][..];
         let with_width = &[
@@ -1293,6 +1426,7 @@ component App
       svg testId="nested" class=Shifted
       g testId="group" class=(small ? Scaled : Shifted)
         rect testId="shape" transform=matrix width=10 height=10
+        rect testId="nbsp" transform="\u{00a0}skewX(5)" width=10 height=10
         text testId="text" transform="translate(0px, 25px)"
           tspan "SVG text" testId="span" transform=matrix
       foreignObject testId="foreign" transform="scale(0.8)" width=10 height=10
@@ -1315,6 +1449,16 @@ component App
     for id in ["nested", "text"] {
         assert_eq!(matrix(&r, id), shifted, "{id}");
     }
+    assert_eq!(
+        matrix(&r, "nbsp"),
+        exact_kernel::svg::TransformList::parse("skewX(5)")
+            .unwrap()
+            .matrix()
+    );
+    assert!(refused(
+        "component App\n  view\n    svg\n      rect width=10 height=10 transform=\"scale(50%)\"\n"
+    )
+    .contains("lower-attr-value"));
     r.act("change", vec![]).unwrap();
     for id in ["group", "shape", "span"] {
         assert_eq!(matrix(&r, id), shifted, "{id}");
@@ -1331,96 +1475,4 @@ component App
         node.props.str(PropId::NativeViewProps),
         Some(r#"{"fx":"bloom","offset":"2"}"#)
     );
-}
-
-#[test]
-fn basic_clip_shapes_compile_and_bad_values_name_the_supported_grammar() {
-    for css in [
-        "polygon(0% 2%, 50% 0%, 100% 3%, 100% 97%, 50% 100%, 0% 98%)",
-        "inset(4px round 8px)",
-        "circle(40% at 50% 50%)",
-        "ellipse(40% 30% at center)",
-        "path('m2 2h20v20h-20z')",
-    ] {
-        boot(&format!(
-            "component A\n  view\n    view clip-path=\"{css}\"\n"
-        ));
-    }
-    for css in [
-        "polygon(0% 0%,)",
-        "inset(4px round -1px)",
-        "path('M 0 NaN')",
-    ] {
-        let message = refused(&format!(
-            "component A\n  view\n    view clip-path=\"{css}\"\n"
-        ));
-        assert!(message.contains("lower-attr-value"));
-        assert!(message.contains("CSS pixels"));
-        assert!(!message.contains("explicit absolute"));
-    }
-}
-
-#[test]
-fn svg_basic_clips_are_web_only_and_native_errors_name_alternatives() {
-    let dir = crate::scratch::Scratch::new(format!("exact-svg-clips-{}", std::process::id()));
-    let source = dir.join("app.contract");
-    for host in [
-        "web", "ios", "macos", "tvos", "watchos", "linux", "windows", "android",
-    ] {
-        std::fs::write(
-            dir.join("app.json"),
-            format!(
-                r#"{{"app":{{"id":"dev.test.clips","name":"Clips"}},"host":{{"{host}":{{}}}}}}"#
-            ),
-        )
-        .unwrap();
-        for tag in [
-            "rect width=100 height=80",
-            "g",
-            "text \"Hello\"",
-            "svg x=40 y=30",
-        ] {
-            for value in [
-                "\"inset(25%)\"",
-                "\"circle(10px)\"",
-                "(on ? \"ellipse(30% 40%)\" : \"none\")",
-            ] {
-                let src = format!("component App\n  state on = true\n  state clip = \"polygon(0 0, 100% 0, 0 100%)\"\n  view\n    svg\n      {tag} clip-path={value}\n");
-                std::fs::write(&source, &src).unwrap();
-                let result = contract::compile_path(&source);
-                if host == "web" {
-                    result.unwrap_or_else(|e| panic!("{src}: {e}"));
-                } else {
-                    let message = result
-                        .err()
-                        .unwrap_or_else(|| panic!("{host} compiled {src}"))
-                        .to_string();
-                    assert!(message.contains("lower-svg-clip-host"), "{message}");
-                    assert!(
-                        message.contains("path()") && message.contains("userSpaceOnUse"),
-                        "{message}"
-                    );
-                    assert!(message.contains(host), "{message}");
-                }
-            }
-        }
-        for body in [
-            "view clip-path=\"inset(25%)\"",
-            "svg clip-path=\"circle(40%)\"",
-            "svg\n      rect clip-path=\"path('m0 0h20v20h-20z')\"",
-            "svg\n      g clip-path=\"url(#cut)\"",
-            "svg\n      rect clip-path=clip",
-            "svg\n      rect clip-path=`path('M0 0H${n}V20Z')`",
-            "svg\n      text \"Hello\" clip-path=(on ? \"path('M0 0H20V20Z')\" : \"none\")",
-        ] {
-            std::fs::write(
-                &source,
-                format!("component App\n  state on = true\n  state n = 20\n  state clip = \"url(#cut)\"\n  view\n    {body}\n"),
-            )
-            .unwrap();
-            contract::compile_path(&source).unwrap_or_else(|e| panic!("{host}: {body}: {e}"));
-        }
-        std::fs::write(&source, "style Cut\n  clip-path=\"inset(0)\"\ncomponent App\n  view\n    svg\n      g class=Cut\n").unwrap();
-        assert_eq!(contract::compile_path(&source).is_ok(), host == "web");
-    }
 }

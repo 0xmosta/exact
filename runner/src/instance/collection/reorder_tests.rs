@@ -766,3 +766,22 @@ component App
         exact_kernel::Visibility::Visible
     );
 }
+
+#[test]
+fn non_empty_identity_transform_list_disables_reorder_binding_matching_web() {
+    let with_skew0 = SOURCE.replace(
+        "list id=\"arrange\"",
+        "list id=\"arrange\" transform=\"skewX(0deg)\"",
+    );
+    assert_ne!(with_skew0, SOURCE);
+    let (r, grip) = fixture_with(&with_skew0, 207., 10);
+    assert_eq!(r.reorder_binding(grip), None);
+
+    let with_none = SOURCE.replace(
+        "list id=\"arrange\"",
+        "list id=\"arrange\" transform=\"none\"",
+    );
+    assert_ne!(with_none, SOURCE);
+    let (r, grip) = fixture_with(&with_none, 207., 10);
+    assert!(r.reorder_binding(grip).is_some());
+}

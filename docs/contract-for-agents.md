@@ -7167,8 +7167,8 @@ The id is an element's `id`, not its `testId`: a literal id no element in the vi
 has answers `unavailable` on every host, and the build warns (`lower-geometry-id`).
 `frame` reads the last layout's border box
 where the viewer sees it, as `getBoundingClientRect` does: in the viewport, through
-every `translate`, `rotate` and `scale` on it and above it (the bounding box of a
-turned box), with every scroll offset above it (the page's too) applied, so a drop
+every `translate`, `rotate`, `scale` and `transform` on it and above it (the bounding box of a
+turned or sheared box), with every scroll offset above it (the page's too) applied, so a drop
 target needs no scroll bookkeeping and a dragged card is where it shows. Natively a
 transform in flight counts at its end value; the web reads it mid-flight. `measure`
 reads the border box as if its `height` were `auto`, at the same origin, with every
@@ -9046,7 +9046,7 @@ that restates a constant is weaker evidence than the user's actual sequence.
 | Refused or misleading form | Accepted direction |
 | --- | --- |
 | `action save writes item` | Delete the clause; effects come from the body |
-| `transform` on a box, inline or through `class`, beyond `translate`, `rotate` and `scale` in that order (`lower-attr-tag`) | A box `transform` that is those functions, each at most once, in CSS's individual-property order (translate, then rotate, then scale) lowers to the rows it equals: `transform="translate(0px, 25px) scale(0.8)"` is `translate="0px 25px" scale=0.8`; `scale(x, y)` sets x and y separately, `scaleX(x)` sets `scale="x 1"`, and `scaleY(y)` sets `scale="1 y"`; `none` is no row. The rest (`matrix`, skews, 3D scale, 3D functions, a function repeated or out of order, a bound string) is deferred (LLP 1055.000 D5): write the rows. A `transform` beside a `translate`, `rotate` or `scale` row on the same element is refused; keep one. SVG elements keep the whole property. |
+| `transform` on a box with 3D functions, percentages in `translate`, SVG grammar, > 32 functions, or a bound string (`lower-attr-tag`) | A box's `transform` takes CSS's 2D function list (`matrix`, `translate`, `translateX/Y`, `scale`, `scaleX/Y`, `rotate`, `skew`, `skewX/Y`, or `none`, at most 32 functions) as a literal or literal choice, composed after `translate`, `rotate` and `scale` (CSS Transforms 2 §6.1, LLP 1055.000 D5). Lengths carry CSS absolute units such as `px` or `in` (or `0`), angles carry `deg`/`rad`/`grad`/`turn` (or `0`), and arguments are comma-separated. Use `perspective`, `translate` (for percentages or z), `rotate` (for 3D axes), and `transform-origin` (for SVG's `rotate(a cx cy)`), or bind the individual rows. SVG elements keep SVG's grammar and bound strings. |
 | Component `contract` assertions | Authored `test` blocks exercised by the driver |
 | `provide theme = value` around view children | Component `provide` section, wrapper component if needed |
 | `items[0]` | `first(items)` or `items.at(0)`, an option to `match` |
@@ -9412,6 +9412,19 @@ size, and `translate="calc(50% - 12px) 0"` adds a px offset to it. Transitions a
 keyframes interpolate the px and the percentage separately, as CSS interpolates a
 `calc()`, so any two values interpolate. A `rem`, viewport or `env()` length, or a
 `min()`/`max()` that does not simplify to px plus a percentage, is refused.
+
+A box also takes CSS `transform` as a 2D function list (at most 32 of `matrix`,
+`translate`, `translateX/Y`, `scale`, `scaleX/Y`, `rotate`, `skew`, `skewX/Y`, or
+`none`) as a literal or literal choice, in CSS's grammar (units on non-zero lengths
+and angles, comma-separated arguments, no percentage in `translate`, no 3D functions,
+no three-argument `rotate`). It composes after the box's individual `translate`,
+`rotate` and `scale` rows about `transform-origin`: `T(origin) · translate · rotate ·
+scale · transform · T(−origin)` (CSS Transforms 2 §6.1; LLP 1055.000 D5). At rest it
+draws on the web today; Apple and painted hosts do not draw a box's `transform` list
+yet (`style-undrawn`, expo/exact#3322; a `transform` alone that lowers to `translate`,
+`rotate` and `scale` still draws everywhere). Animating `transform` in `keyframes` or
+`transition` is not built yet; use `translate`, `rotate` and `scale` for animated
+transforms.
 
 Transitions animate translate/scale/rotate/opacity, box paint (color,
 background-color, border colors, -exact-tint-color, box-shadow), SVG paint/geometry

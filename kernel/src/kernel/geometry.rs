@@ -26,23 +26,56 @@ impl<'a> crate::NodeRef<'a> {
 }
 
 impl crate::arena::NodeArena {
+    fn left_gutter(&self, slot: u32, v: f32) -> f32 {
+        if v > 0.0
+            && self
+                .computed_source(slot, crate::StyleId::Direction)
+                .direction
+                == crate::Direction::Rtl
+        {
+            v
+        } else {
+            0.0
+        }
+    }
+
     /// The last layout's scrollport in root coordinates, inside the borders and classic scrollbars.
     pub(crate) fn scrollport(&self, slot: u32) -> Option<Frame> {
         let inset = self.inset(slot)?;
         let frame = self.frame(slot);
         let [left, top, right, bottom] = inset.border;
         let [vertical, horizontal] = inset.scrollbar;
-        let left_gutter = vertical > 0.0
-            && self
-                .computed_source(slot, crate::StyleId::Direction)
-                .direction
-                == crate::Direction::Rtl;
         Some(Frame {
-            x: frame.x + left + if left_gutter { vertical } else { 0.0 },
+            x: frame.x + left + self.left_gutter(slot, vertical),
             y: frame.y + top,
             width: (frame.width - left - right - vertical).max(0.0),
             height: (frame.height - top - bottom - horizontal).max(0.0),
         })
+    }
+
+    /// `slot`'s composed 2D box transform in border-box space against its `transform-box`
+    /// (content box for `content-box`/`fill-box`, border box otherwise; CSS Transforms 1 §5).
+    pub fn box_transform(
+        &self,
+        slot: u32,
+        style: &crate::StyleProps,
+        w: f32,
+        h: f32,
+    ) -> crate::svg::transform::BoxTransform {
+        let r = match (style.transform_box, self.inset(slot)) {
+            (crate::TransformBox::ContentBox | crate::TransformBox::FillBox, Some(i)) => {
+                let ([bl, bt, br, bb], [pl, pt, pr, pb], [v, hb]) =
+                    (i.border, i.padding, i.scrollbar);
+                (
+                    bl + pl + self.left_gutter(slot, v),
+                    bt + pt,
+                    (w - bl - br - pl - pr - v).max(0.0),
+                    (h - bt - bb - pt - pb - hb).max(0.0),
+                )
+            }
+            _ => (0.0, 0.0, w, h),
+        };
+        crate::svg::transform::box_transform(style, r)
     }
 }
 

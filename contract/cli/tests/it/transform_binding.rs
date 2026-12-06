@@ -244,6 +244,18 @@ fn static_transform_geometry_failures_name_the_target_or_clip_and_repair() {
         ),
         (
             CLIP.into(),
+            format!("{FULL} transform=\"skewX(0deg)\""),
+            "target `photo`",
+            "remove `transform`",
+        ),
+        (
+            format!("{CLIP} transform=\"matrix(1, 0, 0, 1, 0, 0)\""),
+            FULL.into(),
+            "clip `viewport`",
+            "remove `transform`",
+        ),
+        (
+            CLIP.into(),
             format!("{FULL} translate=\"10% 0px\""),
             "target `photo`",
             "pixel translation",

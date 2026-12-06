@@ -22,9 +22,9 @@ export function svgTransform(v) {
   if (v == null) return v;
   const t = String(v).trim();
   if (!t || /^none$/i.test(t)) return "none";
-  const num = a => { const n = Number(a); return isFinite(n) ? n : NaN; };
-  const len = a => num(a.replace(/px$/, ""));
-  const ang = a => { const m = /^(.*?)(deg|grad|rad|turn)?$/.exec(a); return num(m[1]) * ({ grad: 0.9, rad: 180 / Math.PI, turn: 360 }[m[2]] ?? 1); };
+  const num = a => { const n = a ? Number(a) : NaN; return isFinite(n) ? n : NaN; };
+  const len = a => num(a.replace(/px$/i, ""));
+  const ang = a => { const m = /^(.*?)(deg|grad|rad|turn)?$/i.exec(a); return num(m[1]) * ({ grad: 0.9, rad: 180 / Math.PI, turn: 360 }[m[2]?.toLowerCase()] ?? 1); };
   const out = [], re = /([a-zA-Z]+)\s*\(([^)]*)\)/g;
   let m, at = 0;
   while ((m = re.exec(t))) {
@@ -44,7 +44,7 @@ export function svgTransform(v) {
     else if ((name === "skewx" || name === "skew") && n === 1) f = `skewX(${ang(a[0])}deg)`;
     else if (name === "skewy" && n === 1) f = `skewY(${ang(a[0])}deg)`;
     else if (name === "skew" && n === 2) f = `skew(${ang(a[0])}deg, ${ang(a[1])}deg)`;
-    if (!f || f.includes("NaN")) return null;
+    if (!f || f.includes("NaN") || out.length >= 32) return null;
     out.push(f);
   }
   return t.slice(at).replace(/[\s,]/g, "") || !out.length ? null : out.join(" ");

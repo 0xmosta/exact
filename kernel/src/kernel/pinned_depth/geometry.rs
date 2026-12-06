@@ -467,48 +467,22 @@ fn node_axis_transform(
         f.width,
         f.height,
     );
-    let env = super::super::owner::env_for(arena, slot, s);
-    let ox = bx + s.transform_origin.x.at_basis(&env, bw);
-    let oy = by + s.transform_origin.y.at_basis(&env, bh);
-    // CSS Transforms 2 order in origin-centered coordinates: translate -> rotate -> scale -> transform.
-    let mut mat = [
-        1.0f32,
-        0.0,
-        0.0,
-        1.0,
-        s.translate.x + s.translate_percent.x * bw / 100.0,
-        s.translate.y + s.translate_percent.y * bh / 100.0 - lift,
-    ];
-    if rot_nonzero {
-        let angle = if s.rotate_axis.0[2] < 0.0 {
-            -s.rotate
-        } else {
-            s.rotate
-        };
-        mat = crate::svg::transform::mul(mat, crate::svg::transform::rotate(angle));
-    }
-    if m.has(StyleId::Scale) {
-        mat = crate::svg::transform::mul(mat, crate::svg::transform::scale(s.scale.x, s.scale.y));
-    }
-    if m.has(StyleId::Transform) {
-        for tf in &s.transform.0 {
-            mat = crate::svg::transform::mul(mat, tf.matrix());
-        }
-    }
-    if mat[1].abs() > 1e-4 || mat[2].abs() > 1e-4 {
+    let tf = arena.box_transform(slot, s, bw, bh);
+    if tf.singular {
         return None;
     }
-    let [sx, _, _, sy, tx, ty] = mat;
+    let [a, b, c, d, e, f] = tf.matrix;
+    if b.abs() > 1e-4 || c.abs() > 1e-4 {
+        return None;
+    }
+    let (sx, sy) = (a as f32, d as f32);
+    // Conjugate box_transform from box-local coordinates into space coordinates and apply toolbar lift.
+    let tx = (e as f32) + bx - sx * bx;
+    let ty = (f as f32) - lift + by - sy * by;
     if !sx.is_finite() || !sy.is_finite() || !tx.is_finite() || !ty.is_finite() {
         return None;
     }
-    // T(ox, oy) * M * T(-ox, -oy)
-    Some(AxisTransform {
-        sx,
-        sy,
-        tx: ox + tx - sx * ox,
-        ty: oy + ty - sy * oy,
-    })
+    Some(AxisTransform { sx, sy, tx, ty })
 }
 
 pub(super) fn intersect(a: Rect, b: Rect) -> Option<Rect> {

@@ -350,4 +350,66 @@ component App
             out.css,
         );
     }
+
+    #[test]
+    fn box_transform_and_media_overrides_emit_css_without_row_collision() {
+        let plan = contract::compile(
+            r#"component App
+  view
+    column
+      box width=100 height=40 transform="skewX(-3deg) scaleY(106%)" transform-origin="50% 0"
+      box width=100 height=40 transform="skewX(3grad) scaleY(106%)"
+      box width=100 height=40 transform="skewX(5deg) translateX(1in)"
+      box width=100 height=40 transform="skewX(10deg)"
+        @media (min-width: 600px)
+          transform="skewX(-3deg)"
+      box width=100 height=40 transform="skewX(10deg)"
+        @media (min-width: 600px)
+          transform="none"
+"#,
+        )
+        .unwrap();
+        let out = crate::emit::emit(&plan, false, false).unwrap();
+        let awning = exact_kernel::svg::TransformList::parse("skewX(-3deg) scaleY(1.06)")
+            .unwrap()
+            .css();
+        let grad = exact_kernel::svg::TransformList::parse("skewX(2.7deg) scaleY(1.06)")
+            .unwrap()
+            .css();
+        let inch = exact_kernel::svg::TransformList::parse("skewX(5deg) translateX(96px)")
+            .unwrap()
+            .css();
+        assert!(
+            out.css.contains(&format!("transform:{awning};")),
+            "missing awning transform ({awning}): {}",
+            out.css
+        );
+        assert!(
+            out.css.contains(&format!("transform:{grad};")),
+            "missing grad transform ({grad}): {}",
+            out.css
+        );
+        assert!(
+            out.css.contains(&format!("transform:{inch};")),
+            "missing 1in transform ({inch}): {}",
+            out.css
+        );
+        assert!(
+            out.css.contains("transform:skewX(10deg);"),
+            "base transform should stay on transform row: {}",
+            out.css
+        );
+        assert!(
+            out.css
+                .contains("@media (min-width:600px){#exact-root#exact-root [data-exact-media=\"1\"]{transform:skewX(-3deg);}}"),
+            "missing @media skewX: {}",
+            out.css
+        );
+        assert!(
+            out.css
+                .contains("@media (min-width:600px){#exact-root#exact-root [data-exact-media=\"2\"]{transform:none;}}"),
+            "missing @media none: {}",
+            out.css
+        );
+    }
 }

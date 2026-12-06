@@ -781,7 +781,7 @@ pub(crate) fn parse_pixel_length(token: &str) -> Option<f32> {
 }
 
 /// A finite CSS number token, before a property's unit conversion and range check.
-pub(crate) fn parse_css_number(number: &str) -> Option<f64> {
+pub fn parse_css_number(number: &str) -> Option<f64> {
     // Rust floats accept spellings outside CSS number tokens. Check the
     // decimal/exponent grammar before the range-preserving conversion.
     let unsigned = number.strip_prefix(['+', '-']).unwrap_or(number);

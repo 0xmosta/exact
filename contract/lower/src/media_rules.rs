@@ -125,6 +125,7 @@ impl Lowerer<'_> {
     pub(crate) fn lower_media_blocks(
         &mut self,
         tag: &str,
+        in_svg: bool,
         blocks: &[MediaBlock],
         base_bindings: &[BindingsRow],
         scope: &Scope,
@@ -143,6 +144,17 @@ impl Lowerer<'_> {
         for block in blocks {
             let mut m_bindings = Vec::new();
             for a in &block.attrs {
+                let normalized;
+                let a = if a.name == "transform" && !crate::box_transform::is_svg(tag, in_svg) {
+                    if let Some(value) = crate::box_transform::normalize_box(&a.value, a.span)? {
+                        normalized = Attr { value, ..a.clone() };
+                        &normalized
+                    } else {
+                        a
+                    }
+                } else {
+                    a
+                };
                 let before = m_bindings.len();
                 let (mut handlers, mut surface) = (Vec::new(), None);
                 self.attr(

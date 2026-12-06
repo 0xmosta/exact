@@ -4635,7 +4635,12 @@
       "bit": 116,
       "field": "transform",
       "codec": "transform",
-      "_comment": "@ref LLP 1055.000 D5: CSS `transform` on SVG elements; SVG's attribute grammar is its presentation attribute.",
+      "_comment": "@ref LLP 1055.000 D5: CSS `transform` on SVG elements (SVG's attribute grammar as its presentation attribute) and boxes (CSS's 2D function list, composed after `translate`, `rotate` and `scale`).",
+      "hosts": [
+        { "host": "ios", "on": "box", "fidelity": "none", "why": "a box's `transform` list draws on the web only; native hosts do not draw it yet (expo/exact#3322, LLP 1055.000 D5)" },
+        { "host": "macos", "on": "box", "fidelity": "none", "why": "a box's `transform` list draws on the web only; native hosts do not draw it yet (expo/exact#3322, LLP 1055.000 D5)" },
+        { "host": "painted", "on": "box", "fidelity": "none", "why": "a box's `transform` list draws on the web only; native hosts do not draw it yet (expo/exact#3322, LLP 1055.000 D5)" }
+      ],
       "cold": true
     },
     {

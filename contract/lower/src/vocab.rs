@@ -203,7 +203,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
     ("text-transform", "any tag but `input` and `textarea`"),
     (
         "transform",
-        "SVG elements, including `svg` and SVG `text`, with the whole property; a box takes a `translate`, `rotate`, `scale` list in that order, which lowers to those rows",
+        "SVG elements, including `svg` and SVG `text`, with SVG's grammar and bound strings; a box takes CSS's 2D function list as a literal or literal choice",
     ),
     (
         "selectionchange",
@@ -257,7 +257,7 @@ pub fn collection_edge_refusal(event: &str) -> String {
 
 /// What `transform` is on a box (LLP 1055.000 D5), printed by `contract
 /// vocab` and, with a clause naming the value's own fault, as the refusal.
-pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is the individual `translate`, `rotate` and `scale` properties: a value made of those functions, each at most once, in that order (CSS applies the rows translate, then rotate, then scale: CSS Transforms 2 §6.1) lowers to the rows it equals, so `transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`, `transform=\"scale(0.8)\"` is `scale=0.8`, `transform=\"scale(1, 0.5)\"` is `scale=\"1 0.5\"`, `scaleX(x)` is `scale=\"x 1\"` and `scaleY(y)` is `scale=\"1 y\"`, and `transform=\"translate(10px) rotate(45deg) scale(1.5)\"` is all three; `none` is no row. The rest of the property is deferred on a box (LLP 1055.000 D5) and accepted only on SVG elements: `matrix`, a skew, a 3D scale, a 3D function, a function repeated, functions in another order (`scale(2) translate(10px)` is not `translate(10px) scale(2)`), and a bound string the compiler cannot read";
+pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box takes CSS's 2D function list (at most 32 of `matrix`, `translate`, `translateX/Y`, `scale`, `scaleX/Y`, `rotate`, `skew`, `skewX/Y`, or `none`) as a literal or literal choice, composed after `translate`, `rotate` and `scale` (CSS Transforms 2 §6.1, LLP 1055.000 D5). Lengths take CSS absolute units such as `px` or `in` (or `0`), angles take `deg`, `rad`, `grad` or `turn` (or `0`), and arguments are separated by commas. Refused on a box: 3D functions (use `perspective`, `translate` or `rotate` instead, LLP 1077 D8), a percentage in `translate` (use the `translate` row), SVG's unitless non-zero numbers and three-argument `rotate(a cx cy)` (use `transform-origin`), more than 32 functions, and a bound string";
 
 /// What a button with no `buttonStyle` is on each host (LLP 1115.000 D15,
 /// D14.5), in one sentence for both places that print it. The hosts hold the

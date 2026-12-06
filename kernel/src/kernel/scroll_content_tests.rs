@@ -682,3 +682,376 @@ fn columns_that_take_the_band_count_their_extent_from_their_columns() {
         assert_eq!(now(&k, 24)[edge], 0.0, "{direction}");
     }
 }
+
+#[test]
+fn a_sheared_child_expands_scrollable_overflow_preserving_layout_bounds() {
+    // 100×100 `overflow: auto` scroller with a 100×100 child sheared 45deg about `0 0`
+    // has a 200 px transformed width -> 100 px of horizontal scroll range (matching Chromium).
+    let shear: &[(StyleId, &str)] = &[
+        (StyleId::Width, "100"),
+        (StyleId::Height, "100"),
+        (StyleId::Transform, "skewX(45deg)"),
+        (StyleId::TransformOrigin, "0 0"),
+    ];
+    let box100 = [
+        (StyleId::Width, "100"),
+        (StyleId::Height, "100"),
+        (StyleId::OverflowX, "scroll"),
+        (StyleId::OverflowY, "scroll"),
+    ];
+    let k = holding(&box100, &[shear], [0.0; 4]);
+    let ranges = crate::scroll_extent::scroll_ranges(&k.arena, k.arena.slot_of(3).unwrap());
+    assert!((ranges[1] - 100.0).abs() < 0.01, "shear right: {ranges:?}");
+    assert_eq!(ranges[2], 0.0, "shear bottom: {ranges:?}");
+
+    // End padding sits on the layout box (110 px), not added again past the 200 px shear.
+    let padded = [
+        (StyleId::Width, "100"),
+        (StyleId::Height, "100"),
+        (StyleId::PaddingRight, "10"),
+        (StyleId::OverflowX, "scroll"),
+        (StyleId::OverflowY, "scroll"),
+    ];
+    let k = holding(&padded, &[shear], [0.0; 4]);
+    let ranges = crate::scroll_extent::scroll_ranges(&k.arena, k.arena.slot_of(3).unwrap());
+    assert!((ranges[1] - 100.0).abs() < 0.01, "padded right: {ranges:?}");
+
+    // Shrinking a 150 px child with `scale(0.5)` preserves its 150 px layout extent.
+    let shrunk: &[(StyleId, &str)] = &[
+        (StyleId::Width, "150"),
+        (StyleId::Height, "100"),
+        (StyleId::Transform, "scale(0.5)"),
+        (StyleId::TransformOrigin, "0 0"),
+    ];
+    let k = holding(&box100, &[shrunk], [0.0; 4]);
+    let ranges = crate::scroll_extent::scroll_ranges(&k.arena, k.arena.slot_of(3).unwrap());
+    assert!((ranges[1] - 50.0).abs() < 0.01, "shrunk right: {ranges:?}");
+
+    // Reversed flow (`row-reverse`) with a negative shear overflows past the left edge.
+    let rev_scroller = [
+        (StyleId::Display, "flex"),
+        (StyleId::FlexDirection, "row-reverse"),
+        (StyleId::Width, "100"),
+        (StyleId::Height, "100"),
+        (StyleId::OverflowX, "scroll"),
+        (StyleId::OverflowY, "scroll"),
+    ];
+    let rev_child: &[(StyleId, &str)] = &[
+        (StyleId::FlexShrink, "0"),
+        (StyleId::Width, "100"),
+        (StyleId::Height, "100"),
+        (StyleId::Transform, "skewX(-45deg)"),
+        (StyleId::TransformOrigin, "100% 0"),
+    ];
+    let k = holding(&rev_scroller, &[rev_child], [0.0; 4]);
+    let ranges = crate::scroll_extent::scroll_ranges(&k.arena, k.arena.slot_of(3).unwrap());
+    assert!((ranges[3] - 100.0).abs() < 0.01, "rev left: {ranges:?}");
+    assert_eq!(ranges[1], 0.0, "rev right: {ranges:?}");
+
+    // Nested unclipped grandchild expands the scroller; an `overflow: hidden` wrapper stops it.
+    for (clip, want) in [("visible", 100.0), ("hidden", 0.0)] {
+        let mut k = holding(&box100, &[], [0.0; 4]);
+        let mut ops = create([20, 21]);
+        ops.extend([
+            children(3, &[20]),
+            children(20, &[21]),
+            style(
+                20,
+                vec![],
+                &[
+                    (StyleId::Width, "100"),
+                    (StyleId::Height, "100"),
+                    (StyleId::OverflowX, clip),
+                    (StyleId::OverflowY, clip),
+                ],
+            ),
+            style(21, vec![], shear),
+        ]);
+        k.apply(0, 2, &ops).unwrap();
+        lay_out(&mut k);
+        let ranges = crate::scroll_extent::scroll_ranges(&k.arena, k.arena.slot_of(3).unwrap());
+        assert!(
+            (ranges[1] - want).abs() < 0.01,
+            "nested clip={clip}: {ranges:?}"
+        );
+    }
+
+    // SVG descendants live in user space (not box frames) and never expand a box scroller.
+    let mut k = holding(&box100, &[], [0.0; 4]);
+    let ops = [
+        Op::CreateView {
+            id: 20,
+            node_type: NodeType::Svg,
+        },
+        Op::CreateView {
+            id: 21,
+            node_type: NodeType::SvgRect,
+        },
+        children(3, &[20]),
+        children(20, &[21]),
+        style(
+            20,
+            vec![],
+            &[(StyleId::Width, "100"), (StyleId::Height, "100")],
+        ),
+        style(21, vec![], &[(StyleId::Transform, "translate(500, 0)")]),
+    ];
+    k.apply(0, 2, &ops).unwrap();
+    lay_out(&mut k);
+    let ranges = crate::scroll_extent::scroll_ranges(&k.arena, k.arena.slot_of(3).unwrap());
+    assert_eq!(
+        ranges[1], 0.0,
+        "svg child must not inflate scroll range: {ranges:?}"
+    );
+
+    // Single-axis `overflow: clip` clips descendants in local coordinates before
+    // projecting through transforms (CSS Overflow 3 §3.1).
+    type RowStyles<'a> = &'a [(StyleId, &'a str)];
+    let single_axis_cases: &[(&str, RowStyles<'_>, RowStyles<'_>, f32, f32)] = &[
+        (
+            "matrix translate + overflow-x clip",
+            &[
+                (StyleId::Width, "100"),
+                (StyleId::Height, "100"),
+                (StyleId::OverflowX, "clip"),
+                (StyleId::OverflowY, "visible"),
+                (StyleId::Transform, "matrix(1, 0, 0, 1, 1, 0)"),
+            ],
+            &[(StyleId::Width, "400"), (StyleId::Height, "100")],
+            1.0,
+            0.0,
+        ),
+        (
+            "translate row + overflow-x clip",
+            &[
+                (StyleId::Width, "100"),
+                (StyleId::Height, "100"),
+                (StyleId::OverflowX, "clip"),
+                (StyleId::OverflowY, "visible"),
+                (StyleId::Translate, "10px 0px"),
+            ],
+            &[(StyleId::Width, "500"), (StyleId::Height, "100")],
+            10.0,
+            0.0,
+        ),
+        (
+            "skewX + overflow-x clip with 100px tall child",
+            &[
+                (StyleId::Width, "100"),
+                (StyleId::Height, "100"),
+                (StyleId::OverflowX, "clip"),
+                (StyleId::OverflowY, "visible"),
+                (StyleId::Transform, "skewX(45deg)"),
+                (StyleId::TransformOrigin, "0 0"),
+            ],
+            &[(StyleId::Width, "500"), (StyleId::Height, "100")],
+            100.0,
+            0.0,
+        ),
+        (
+            "skewX + overflow-x clip with 200px tall child",
+            &[
+                (StyleId::Width, "100"),
+                (StyleId::Height, "100"),
+                (StyleId::OverflowX, "clip"),
+                (StyleId::OverflowY, "visible"),
+                (StyleId::Transform, "skewX(45deg)"),
+                (StyleId::TransformOrigin, "0 0"),
+            ],
+            &[(StyleId::Width, "500"), (StyleId::Height, "200")],
+            200.0,
+            100.0,
+        ),
+        (
+            "rotate(-90deg) + overflow-y clip blocks local y projecting to x",
+            &[
+                (StyleId::Width, "100"),
+                (StyleId::Height, "100"),
+                (StyleId::OverflowX, "visible"),
+                (StyleId::OverflowY, "clip"),
+                (StyleId::Transform, "rotate(-90deg)"),
+            ],
+            &[(StyleId::Width, "100"), (StyleId::Height, "500")],
+            0.0,
+            0.0,
+        ),
+        (
+            "rotate(-90deg) + overflow-x clip clips x and lets local y project to x",
+            &[
+                (StyleId::Width, "100"),
+                (StyleId::Height, "100"),
+                (StyleId::OverflowX, "clip"),
+                (StyleId::OverflowY, "visible"),
+                (StyleId::Transform, "rotate(-90deg)"),
+            ],
+            &[(StyleId::Width, "500"), (StyleId::Height, "200")],
+            100.0,
+            100.0,
+        ),
+    ];
+    for &(label, wrapper, child, want_right, want_bottom) in single_axis_cases {
+        let mut k = holding(&box100, &[], [0.0; 4]);
+        let mut ops = create([20, 21]);
+        ops.extend([
+            children(3, &[20]),
+            children(20, &[21]),
+            style(20, vec![], wrapper),
+            style(21, vec![], child),
+        ]);
+        k.apply(0, 2, &ops).unwrap();
+        lay_out(&mut k);
+        let ranges = crate::scroll_extent::scroll_ranges(&k.arena, k.arena.slot_of(3).unwrap());
+        assert!(
+            (ranges[1] - want_right).abs() < 0.01 && (ranges[2] - want_bottom).abs() < 0.01,
+            "{label}: got {ranges:?}, want right={want_right} bottom={want_bottom}"
+        );
+    }
+
+    // Nested single-axis clips: outer clips x (100px) and shears 45deg, inner clips y (50px),
+    // leaf is 500×500 -> clamped to 100×50 in outer space -> sheared right reaches 150px (range 50px).
+    let mut k = holding(&box100, &[], [0.0; 4]);
+    let mut ops = create([20, 21, 22]);
+    ops.extend([
+        children(3, &[20]),
+        children(20, &[21]),
+        children(21, &[22]),
+        style(
+            20,
+            vec![],
+            &[
+                (StyleId::Width, "100"),
+                (StyleId::Height, "100"),
+                (StyleId::OverflowX, "clip"),
+                (StyleId::OverflowY, "visible"),
+                (StyleId::Transform, "skewX(45deg)"),
+                (StyleId::TransformOrigin, "0 0"),
+            ],
+        ),
+        style(
+            21,
+            vec![],
+            &[
+                (StyleId::Width, "100"),
+                (StyleId::Height, "50"),
+                (StyleId::OverflowX, "visible"),
+                (StyleId::OverflowY, "clip"),
+            ],
+        ),
+        style(
+            22,
+            vec![],
+            &[(StyleId::Width, "500"), (StyleId::Height, "500")],
+        ),
+    ]);
+    k.apply(0, 2, &ops).unwrap();
+    lay_out(&mut k);
+    let ranges = crate::scroll_extent::scroll_ranges(&k.arena, k.arena.slot_of(3).unwrap());
+    // Outer's own 100×100 box shears to 200px (range 100px); inner's 500px y is clipped to 50px,
+    // so horizontal stays at outer's 100px (not 500px) and vertical stays 0px (not 400px).
+    assert!(
+        (ranges[1] - 100.0).abs() < 0.01 && ranges[2] == 0.0,
+        "nested single-axis clips: {ranges:?}"
+    );
+
+    // A `position: fixed` child inside an `overflow: hidden` wrapper whose fixed containing block
+    // is the transformed scroller escapes the wrapper's clip (`scrollWidth = 200`, range = 100px).
+    let tf_scroller: &[(StyleId, &str)] = &[
+        (StyleId::Width, "100"),
+        (StyleId::Height, "100"),
+        (StyleId::OverflowX, "scroll"),
+        (StyleId::OverflowY, "scroll"),
+        (StyleId::Transform, "translate(0px)"),
+    ];
+    let mut k = holding(tf_scroller, &[], [0.0; 4]);
+    let mut ops = create([20, 21]);
+    ops.extend([
+        children(3, &[20]),
+        children(20, &[21]),
+        style(
+            20,
+            vec![],
+            &[
+                (StyleId::Width, "100"),
+                (StyleId::Height, "100"),
+                (StyleId::OverflowX, "hidden"),
+                (StyleId::OverflowY, "hidden"),
+            ],
+        ),
+        style(
+            21,
+            vec![],
+            &[
+                (StyleId::PositionType, "fixed"),
+                (StyleId::Width, "100"),
+                (StyleId::Height, "100"),
+                (StyleId::Transform, "skewX(45deg)"),
+                (StyleId::TransformOrigin, "0 0"),
+            ],
+        ),
+    ]);
+    k.apply(0, 2, &ops).unwrap();
+    lay_out(&mut k);
+    let ranges = crate::scroll_extent::scroll_ranges(&k.arena, k.arena.slot_of(3).unwrap());
+    assert!(
+        (ranges[1] - 100.0).abs() < 0.01 && ranges[2] == 0.0,
+        "fixed child escaping overflow:hidden wrapper: {ranges:?}"
+    );
+
+    // When the `overflow: hidden` wrapper itself establishes a fixed CB (`transform`), the fixed
+    // child stays clipped inside the wrapper (`scrollWidth = 100`, range = 0).
+    k.apply(
+        0,
+        3,
+        &[style(20, vec![], &[(StyleId::Transform, "translate(0px)")])],
+    )
+    .unwrap();
+    lay_out(&mut k);
+    let ranges = crate::scroll_extent::scroll_ranges(&k.arena, k.arena.slot_of(3).unwrap());
+    assert_eq!(
+        ranges[1], 0.0,
+        "fixed child clipped by transformed wrapper: {ranges:?}"
+    );
+
+    // A `position: absolute` child escapes a static `overflow: hidden` wrapper to a positioned scroller.
+    let rel_scroller: &[(StyleId, &str)] = &[
+        (StyleId::Width, "100"),
+        (StyleId::Height, "100"),
+        (StyleId::PositionType, "relative"),
+        (StyleId::OverflowX, "scroll"),
+        (StyleId::OverflowY, "scroll"),
+    ];
+    let mut k = holding(rel_scroller, &[], [0.0; 4]);
+    let mut ops = create([20, 21]);
+    ops.extend([
+        children(3, &[20]),
+        children(20, &[21]),
+        style(
+            20,
+            vec![],
+            &[
+                (StyleId::Width, "100"),
+                (StyleId::Height, "100"),
+                (StyleId::OverflowX, "hidden"),
+                (StyleId::OverflowY, "hidden"),
+            ],
+        ),
+        style(
+            21,
+            vec![],
+            &[
+                (StyleId::PositionType, "absolute"),
+                (StyleId::Width, "100"),
+                (StyleId::Height, "100"),
+                (StyleId::Transform, "skewX(45deg)"),
+                (StyleId::TransformOrigin, "0 0"),
+            ],
+        ),
+    ]);
+    k.apply(0, 2, &ops).unwrap();
+    lay_out(&mut k);
+    let ranges = crate::scroll_extent::scroll_ranges(&k.arena, k.arena.slot_of(3).unwrap());
+    assert!(
+        (ranges[1] - 100.0).abs() < 0.01 && ranges[2] == 0.0,
+        "absolute child escaping static overflow:hidden wrapper: {ranges:?}"
+    );
+}

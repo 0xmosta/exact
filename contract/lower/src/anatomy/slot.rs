@@ -187,14 +187,16 @@ pub fn denied(row: &str, value: &str) -> Option<String> {
             None => unread(),
         },
         "transform" => match exact_kernel::svg::transform::TransformList::parse(v) {
+            Some(t) if !t.is_finite() => unread(),
             Some(t) => {
-                let [a, b, c, d, ..] = t.matrix().map(f64::from);
+                let [a, b, c, d, ..] = t.matrix_f64();
                 let det = a * d - b * c;
-                match det.is_finite() {
-                    true => {
-                        (det.abs() < 1e-12).then(|| format!("`transform: {v}` collapses its area"))
-                    }
-                    false => unread(),
+                if t.is_singular() || (det.is_finite() && det.abs() < 1e-12) {
+                    Some(format!("`transform: {v}` collapses its area"))
+                } else if !det.is_finite() {
+                    unread()
+                } else {
+                    None
                 }
             }
             None => unread(),
@@ -290,25 +292,12 @@ fn placement<'c>(c: &'c Component, out: &mut Vec<LowerError>) -> Option<Vec<&'c 
     (found.len() == 1 && found[0].why.is_none()).then(|| found.swap_remove(0).chain)
 }
 
-/// Whether a tag draws SVG, where `transform` is the element's own (a
-/// box's is refused already, `lower-attr-tag`).
-fn is_svg(tag: &str) -> bool {
-    tags::tag(tag).is_some_and(|t| t.node_type.name().starts_with("Svg"))
-}
-
 /// The chain rows an attribute stands for: a deny-list row (a shorthand's
-/// longhands among them), `font`, an SVG element's `transform`, or one of
-/// the attributes.
-fn deny_rows(tag: &str, svg: bool, a: &Attr) -> Vec<String> {
+/// longhands among them), `font`, `transform`, or one of the attributes.
+fn deny_rows(a: &Attr) -> Vec<String> {
     let row = contract_syntax::media::base_attr(&a.name);
-    if ATTRS.contains(&row) || row == "font" || ROWS.contains(&row) {
+    if ATTRS.contains(&row) || row == "font" || row == "transform" || ROWS.contains(&row) {
         return vec![row.to_string()];
-    }
-    if row == "transform" {
-        return match svg || is_svg(tag) {
-            true => vec![row.to_string()],
-            false => Vec::new(),
-        };
     }
     let ids = tags::rows(&Attr {
         name: row.to_string(),
@@ -353,10 +342,12 @@ fn chain_rows(
                 let Node::Element { tag, attrs, .. } = node else {
                     return None;
                 };
-                // Inside an `svg`, a `text` is SVG text, whose `transform`
-                // is its own.
-                in_svg |= tag == "svg";
-                let svg = in_svg || is_svg(tag);
+                let svg = crate::box_transform::is_svg(tag, in_svg);
+                if tag == "svg" {
+                    in_svg = true;
+                } else if tag == "foreignObject" {
+                    in_svg = false;
+                }
                 let mut rows = Vec::new();
                 let classes = super::classes(attrs)
                     .into_iter()
@@ -370,10 +361,10 @@ fn chain_rows(
                             a.name == "font" || kept.iter().any(|k| std::ptr::eq(*k, *a))
                         })
                     });
-                for a in classes.chain(attrs.iter()) {
+                let mut push_attr = |a: &Attr| {
                     let mut leaves = Vec::new();
                     crate::theme::leaves(&a.value, &mut Vec::new(), &mut leaves);
-                    for r in deny_rows(tag, svg, a) {
+                    for r in deny_rows(a) {
                         for leaf in &leaves {
                             let value = match leaf {
                                 Expr::Str(s, _) => s.clone(),
@@ -389,6 +380,26 @@ fn chain_rows(
                             });
                         }
                     }
+                };
+                let combined: Vec<Attr> = classes.cloned().chain(attrs.iter().cloned()).collect();
+                for a in &combined {
+                    if !svg && contract_syntax::media::base_attr(&a.name) == "transform" {
+                        if a.name == "transform" {
+                            if let Some(rewritten) =
+                                crate::box_transform::rewrite_rows(&combined, a)
+                            {
+                                rewritten.iter().for_each(&mut push_attr);
+                                continue;
+                            }
+                        }
+                        if let Ok(Some(value)) =
+                            crate::box_transform::normalize_box(&a.value, a.span)
+                        {
+                            push_attr(&Attr { value, ..a.clone() });
+                            continue;
+                        }
+                    }
+                    push_attr(a);
                 }
                 Some((tag.clone(), rows))
             })

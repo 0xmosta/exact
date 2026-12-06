@@ -90,7 +90,7 @@ pub(crate) fn intersection<'a>(
             }
             let f = arena.frame(slot);
             let element_root = root == Some(Root::Element(arena.key(slot)));
-            let own = placed_transform(kernel, scrolled, slot, f);
+            let own = placed_transform(kernel, scrolled, slot, f).matrix;
             let root_clip = scrolled
                 .placed_block(kernel, slot)
                 .filter(|(entry, _)| element_root && entry.clip_only)
@@ -217,9 +217,9 @@ pub(super) fn placed_transform(
     scrolled: &Scrolled,
     slot: u32,
     frame: Frame,
-) -> Affine {
+) -> exact_kernel::svg::transform::BoxTransform {
     let arena = kernel.arena();
-    let own = own_transform(arena.style(slot), frame);
+    let own = arena.box_transform(slot, arena.style(slot), frame.width, frame.height);
     let Some(constraint) = kernel.sticky_constraint(arena.key(slot)) else {
         return own;
     };
@@ -250,7 +250,10 @@ pub(super) fn placed_transform(
         };
     // Sticky placement is outside the box's own transform, as in the presenters.
     let (x, y) = constraint.offset((scroll.0 as f32, scroll.1 as f32));
-    mul(shift(f64::from(x), f64::from(y)), own)
+    exact_kernel::svg::transform::BoxTransform {
+        matrix: mul(shift(f64::from(x), f64::from(y)), own.matrix),
+        singular: own.singular || !x.is_finite() || !y.is_finite(),
+    }
 }
 
 fn map(m: Affine, r: Rect) -> Rect {

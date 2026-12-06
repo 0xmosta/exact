@@ -457,12 +457,26 @@ fn transform_lists_read_both_grammars() {
             .css(),
         "translate(10px, 2px) rotate(45deg)"
     );
+    // SVG keeps its original f32 angle conversion (`rotate(10000000rad)` reduces to 120 deg).
+    let Some(TransformFn::Rotate(deg, 0.0, 0.0)) =
+        TransformList::parse("rotate(10000000rad)").and_then(|t| t.0.into_iter().next())
+    else {
+        panic!("expected rotate");
+    };
+    assert_eq!(deg.rem_euclid(360.0), 120.0);
+    // Preserve SVG's parser behavior: leading NBSP trims, percentage scale is rejected.
+    assert_eq!(
+        TransformList::parse("\u{00a0}skewX(5)"),
+        TransformList::parse("skewX(5)")
+    );
     for bad in [
         "rotate(1 2)",
         "translate(10%)",
+        "scale(50%)",
         "spin(3)",
         "matrix(1 2 3)",
         "rotate(4",
+        "scale(50%%)",
     ] {
         assert!(TransformList::parse(bad).is_none(), "{bad}");
     }
@@ -473,6 +487,128 @@ fn transform_lists_read_both_grammars() {
     assert_eq!(o("10px 20%"), Some((10.0, 10.0)));
     assert_eq!(o("right 5 0"), Some((100.0, 5.0)));
     assert_eq!(o("left right"), None);
+}
+
+#[test]
+fn box_transform_composes_rows_reference_box_and_singularity() {
+    use super::transform::{box_transform, TransformList, TransformOrigin};
+    use crate::style::space::RotateAxis;
+    use crate::{StyleProps, Vec2};
+
+    let border = (0.0, 0.0, 100.0, 40.0);
+    let identity = StyleProps::default();
+    let id = box_transform(&identity, border);
+    assert_eq!(id.matrix, [1., 0., 0., 1., 0., 0.]);
+    assert!(!id.singular);
+
+    // Awning: skewX(-3deg) scaleY(1.06) about 50% 0 on 100×40.
+    let mut awning = StyleProps::default();
+    awning.transform = TransformList::parse("skewX(-3deg) scaleY(1.06)").unwrap();
+    awning.transform_origin = TransformOrigin::parse("50% 0").unwrap();
+    let m = box_transform(&awning, border);
+    assert!(!m.singular);
+    let tan = (-3.0_f64).to_radians().tan();
+    for (a, b) in m
+        .matrix
+        .into_iter()
+        .zip([1.0, 0.0, 1.06 * tan, 1.06, 0.0, 0.0])
+    {
+        assert!((a - b).abs() < 1e-5, "{m:?} vs {b}");
+    }
+
+    // Offset reference box (`transform-box: content-box` with 20px left padding):
+    // origin `0 0` is at (20, 0) in border-box space, so `skewY(45deg)` shifts y by -20.
+    let mut content = StyleProps::default();
+    content.transform = TransformList::parse("skewY(45deg)").unwrap();
+    content.transform_origin = TransformOrigin::parse("0 0").unwrap();
+    let cm = box_transform(&content, (20.0, 0.0, 80.0, 40.0));
+    assert!(!cm.singular);
+    for (a, b) in cm.matrix.into_iter().zip([1.0, 1.0, 0.0, 1.0, 0.0, -20.0]) {
+        assert!((a - b).abs() < 1e-6, "{cm:?} vs {b}");
+    }
+
+    // Order matters: scale row applies before transform, scaling transform's translation.
+    let mut scaled_then_tf = StyleProps::default();
+    scaled_then_tf.scale = Vec2 { x: 2.0, y: 1.0 };
+    scaled_then_tf.transform = TransformList::parse("translate(10px, 0px)").unwrap();
+    scaled_then_tf.transform_origin = TransformOrigin::parse("0 0").unwrap();
+    assert_eq!(
+        box_transform(&scaled_then_tf, border).matrix,
+        [2.0, 0.0, 0.0, 1.0, 20.0, 0.0]
+    );
+
+    // All four rows + non-default origin: T(origin) · T(translate) · R · S · M · T(-origin).
+    let mut all = StyleProps::default();
+    all.translate = Vec2 { x: 12.0, y: -8.0 };
+    all.translate_percent = Vec2 { x: 10.0, y: 0.0 };
+    all.rotate = 15.0;
+    all.scale = Vec2 { x: 1.2, y: 0.8 };
+    all.transform = TransformList::parse("skewX(-3deg) scaleY(1.06) translate(5px, -4px)").unwrap();
+    all.transform_origin = TransformOrigin::parse("25% 10px").unwrap();
+    let got = box_transform(&all, border).matrix;
+    let mul = |p: [f64; 6], q: [f64; 6]| {
+        [
+            p[0] * q[0] + p[2] * q[1],
+            p[1] * q[0] + p[3] * q[1],
+            p[0] * q[2] + p[2] * q[3],
+            p[1] * q[2] + p[3] * q[3],
+            p[0] * q[4] + p[2] * q[5] + p[4],
+            p[1] * q[4] + p[3] * q[5] + p[5],
+        ]
+    };
+    let (s, c) = 15.0_f64.to_radians().sin_cos();
+    let expected = mul(
+        [1., 0., 0., 1., 25., 10.],
+        mul(
+            [1., 0., 0., 1., 22., -8.],
+            mul(
+                [c, s, -s, c, 0., 0.],
+                mul(
+                    [1.2, 0., 0., 0.8, 0., 0.],
+                    mul(all.transform.matrix_f64(), [1., 0., 0., 1., -25., -10.]),
+                ),
+            ),
+        ),
+    );
+    for (a, b) in got.into_iter().zip(expected) {
+        assert!((a - b).abs() < 1e-6, "{got:?} vs {expected:?}");
+    }
+
+    // 3D rotation axis contributes no 2D turn while transform still applies.
+    let mut tilted = StyleProps::default();
+    tilted.rotate = 45.0;
+    tilted.rotate_axis = RotateAxis([1.0, 0.0, 0.0]);
+    tilted.transform = TransformList::parse("skewX(-3deg) scaleY(1.06)").unwrap();
+    tilted.transform_origin = TransformOrigin::parse("50% 0").unwrap();
+    assert_eq!(box_transform(&tilted, border), m);
+
+    // Factor singularity survives composition despite floating-point rounding;
+    // small invertible scales stay non-singular.
+    for singular in [
+        "rotate(17deg) matrix(1, 2, 3, 6, 0, 0)",
+        "rotate(17deg) skew(45deg, 45deg)",
+        "rotate(17deg) skew(30deg, 60deg)",
+        "scale(0) skewX(30deg)",
+    ] {
+        let mut s = StyleProps::default();
+        s.transform = TransformList::parse(singular).unwrap();
+        assert!(box_transform(&s, border).singular, "{singular}");
+    }
+    let mut tiny = StyleProps::default();
+    tiny.transform = TransformList::parse("scale(1e-7)").unwrap();
+    assert!(!box_transform(&tiny, border).singular);
+    // A finite single-axis shear has determinant 1, so `skewX(90deg) skewX(-90deg)` is identity.
+    for nonsingular in ["skewX(90deg)", "skewY(90deg)", "skewX(90deg) skewX(-90deg)"] {
+        let mut s = StyleProps::default();
+        s.transform = TransformList::parse(nonsingular).unwrap();
+        assert!(!box_transform(&s, border).singular, "{nonsingular}");
+    }
+    assert_eq!(
+        TransformList::parse("skewX(90deg) skewX(-90deg)")
+            .unwrap()
+            .matrix_f64(),
+        [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+    );
 }
 
 #[test]

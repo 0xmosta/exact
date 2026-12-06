@@ -338,6 +338,9 @@ impl StaticStyle {
         if self.known(StyleId::Rotate) && s.rotate != 0.0 {
             out.push("has rotation; write `rotate=0` and put the rotation on a child outside the handle's path".into());
         }
+        if self.known(StyleId::Transform) && !s.transform.0.is_empty() {
+            out.push("has a `transform` list; remove `transform` or put it on a child outside the handle's path".into());
+        }
         if self.known(StyleId::Scale)
             && ((s.scale.x <= 0.0 || s.scale.x != s.scale.y)
                 || !target && (s.scale.x != 1.0 || s.scale.y != 1.0))

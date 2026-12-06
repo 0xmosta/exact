@@ -989,3 +989,82 @@ fn round_3_edges() {
         "{all:?}"
     );
 }
+
+#[test]
+fn box_transform_on_the_slot_chain_must_not_collapse_area() {
+    for (name, body) in [
+        (
+            "box-singular-matrix",
+            "    box transform=\"matrix(1, 2, 2, 4, 0, 0)\"\n      children\n",
+        ),
+        (
+            "box-singular-skew",
+            "    box transform=\"skew(45deg, 45deg)\"\n      children\n",
+        ),
+        (
+            "box-both-scale-zero",
+            "    box scale=1 transform=\"scale(0)\"\n      children\n",
+        ),
+        (
+            "box-rewritten-scale-zero",
+            "    box transform=\"scale(0)\"\n      children\n",
+        ),
+        (
+            "box-scale-zero-pct",
+            "    box transform=\"skewX(-3deg) scaleY(0%)\"\n      children\n",
+        ),
+        (
+            "box-singular-rotated-matrix",
+            "    box transform=\"rotate(17deg) matrix(1, 2, 3, 6, 0, 0)\"\n      children\n",
+        ),
+        (
+            "box-media-singular",
+            "    box transform=\"translate(10px, 0)\"\n      @media (min-width: 600px)\n        transform=\"matrix(1, 2, 2, 4, 0, 0)\"\n      children\n",
+        ),
+    ] {
+        let all = build(name, &card(body), true, true);
+        assert!(
+            !with(&all, "lower-anatomy-slot").is_empty(),
+            "{name}: expected lower-anatomy-slot, got {all:?}"
+        );
+    }
+    let class_scaled = build(
+        "box-class-scale-zero",
+        "style Scaled\n  scale=1\ncomponent Card\n  slot\n  view\n    box class=Scaled transform=\"scale(0)\"\n      children\n",
+        true,
+        true,
+    );
+    assert!(
+        !with(&class_scaled, "lower-anatomy-slot").is_empty(),
+        "box-class-scale-zero: expected lower-anatomy-slot, got {class_scaled:?}"
+    );
+    for (name, src) in [
+        (
+            "box-non-singular-skew",
+            card("    box transform=\"skewX(-3deg) scaleY(1.06)\"\n      children\n"),
+        ),
+        (
+            "box-non-singular-pct",
+            card("    box transform=\"skewX(-3deg) scaleY(106%)\"\n      children\n"),
+        ),
+        (
+            "box-non-singular-abs-length",
+            card("    box transform=\"skewX(5deg) translateX(1in)\"\n      children\n"),
+        ),
+        (
+            "box-media-non-singular-pct",
+            card("    box transform=\"skewX(-3deg)\"\n      @media (min-width: 600px)\n        transform=\"skewX(-3deg) scaleY(106%)\"\n      children\n"),
+        ),
+        (
+            "box-rewritten-translate-pct",
+            card("    box transform=\"translate(50%, 0)\"\n      children\n"),
+        ),
+        (
+            "box-class-choice-rewritten",
+            "style Shift\n  transform=\"translate(50%, 0)\"\nstyle Normal\n  opacity=1\ncomponent Card\n  state flag = true\n  slot\n  view\n    box class=(flag ? Shift : Normal)\n      children\n".into(),
+        ),
+    ] {
+        let all = build(name, &src, true, true);
+        assert!(all.is_empty(), "{name}: {all:?}");
+    }
+}

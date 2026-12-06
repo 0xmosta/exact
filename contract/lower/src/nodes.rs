@@ -1371,7 +1371,7 @@ impl Lowerer<'_> {
             look_rows.push((state, bindings));
         }
         let media_rows =
-            self.lower_media_blocks(tag, &media_blocks, &bindings, scope, locals, &font)?;
+            self.lower_media_blocks(tag, in_svg, &media_blocks, &bindings, scope, locals, &font)?;
         let id = self.b.node(
             t.node_type as u8,
             parent,

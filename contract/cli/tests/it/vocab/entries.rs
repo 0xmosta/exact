@@ -253,3 +253,38 @@ fn cbrt_and_atan2_answer_in_vocab_and_on_the_card() {
     assert!(card.contains("cbrt(x) -> number"), "{card}");
     assert!(card.contains("atan2(y, x) -> number"), "{card}");
 }
+
+#[test]
+fn transform_vocab_names_the_box_refusal_and_individual_properties() {
+    let text = stdout(&vocab(&["transform"]));
+    let json: Value = serde_json::from_str(&stdout(&vocab(&["--json", "transform"]))).unwrap();
+    assert!(text.contains("only on SVG elements"), "{text}");
+    assert!(json["attribute"]["only"]
+        .as_str()
+        .unwrap()
+        .contains("SVG elements"));
+    for host in [
+        "ios",
+        "macos",
+        "linux",
+        "windows",
+        "android",
+        "expo/exact#3322",
+    ] {
+        assert!(text.contains(host), "{host}: {text}");
+    }
+    for note in [text.as_str(), json["attribute"]["note"].as_str().unwrap()] {
+        for expected in [
+            "`transform`",
+            "2D function list",
+            "LLP 1055.000 D5",
+            "LLP 1077 D8",
+            "`translate`",
+            "`rotate`",
+            "`scale`",
+            "`transform-origin`",
+        ] {
+            assert!(note.contains(expected), "{expected}: {note}");
+        }
+    }
+}

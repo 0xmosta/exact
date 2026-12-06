@@ -478,9 +478,9 @@ fn kernel_measure(kernel: &mut Kernel, scrolled: &Scrolled, view: ViewId) -> Geo
 /// Where the viewer sees `view`'s laid-out border box, as
 /// `getBoundingClientRect` places it: the box through its own transform and
 /// every ancestor's (CSS's individual `translate`, its percentages of the
-/// box included, `rotate` and `scale` about `transform-origin`), less every
-/// scroll offset above it, the page's included; the bounding box of its
-/// four corners (LLP 1051.000 D1, changed 2026-10-04: kanban2's drop aimed
+/// box included, `rotate`, `scale`, and `transform` about `transform-origin`),
+/// less every scroll offset above it, the page's included; the bounding box of
+/// its four corners (LLP 1051.000 D1, changed 2026-10-04: kanban2's drop aimed
 /// at a translated card's laid-out place). The rows as committed: a
 /// transition in flight counts at its end, which a presenter, not the
 /// kernel, knows; a 3D rotation or a z translation counts by its 2D parts.
@@ -492,7 +492,7 @@ fn client_map(kernel: &Kernel, scrolled: &Scrolled, mut slot: u32, mut at: Frame
     let mut m = IDENTITY;
     for _ in 0..=arena.depth(slot) {
         m = mul(
-            intersection::placed_transform(kernel, scrolled, slot, at),
+            intersection::placed_transform(kernel, scrolled, slot, at).matrix,
             m,
         );
         match shown_in(kernel, scrolled, slot, at) {
@@ -550,41 +550,6 @@ fn client_rect(
         provisional,
         unavailable: false,
     }
-}
-
-/// A box's own transform in its border box's space, `at` its frame: CSS's
-/// individual `translate` (its percentages of the box included), `rotate`
-/// and `scale` about `transform-origin`, as
-/// `T(origin + translate) · R · S · T(-origin)`. A 3D rotation counts by its
-/// 2D part, none.
-fn own_transform(s: &exact_kernel::StyleProps, at: Frame) -> Affine {
-    let (w, h) = (f64::from(at.width), f64::from(at.height));
-    let (ox, oy) = s.transform_origin.resolve(at.width, at.height);
-    let (ox, oy) = (f64::from(ox), f64::from(oy));
-    let turn = if s.rotate_axis.is_3d() {
-        0.0
-    } else {
-        exact_motion::rotation::presented(exact_motion::rotation::value(
-            f64::from(s.rotate),
-            s.rotate_axis.0.map(f64::from),
-        ))
-        .x
-    };
-    let (sx, sy) = (f64::from(s.scale.x), f64::from(s.scale.y));
-    let (sin, cos) = turn.to_radians().sin_cos();
-    let (tx, ty) = (
-        f64::from(s.translate.x) + f64::from(s.translate_percent.x) / 100.0 * w,
-        f64::from(s.translate.y) + f64::from(s.translate_percent.y) / 100.0 * h,
-    );
-    let (a, b, c, d) = (cos * sx, sin * sx, -sin * sy, cos * sy);
-    [
-        a,
-        b,
-        c,
-        d,
-        ox + tx - (a * ox + c * oy),
-        oy + ty - (b * ox + d * oy),
-    ]
 }
 
 /// A 2D affine `[a, b, c, d, e, f]`: `x' = a·x + c·y + e`, `y' = b·x + d·y + f`.
@@ -702,27 +667,18 @@ fn shift(x: f64, y: f64) -> Affine {
     [1.0, 0.0, 0.0, 1.0, x, y]
 }
 
+use exact_kernel::svg::transform::{is_singular_matrix, mul_f64 as mul};
+
 /// Where viewport `(x, y)` falls in the space `m` maps to the viewport;
-/// `None` when `m` flattens it (a `scale` of 0).
+/// `None` when `m` is singular (a `scale` of 0 or non-invertible `matrix()`).
 fn unmap(m: Affine, (x, y): (f64, f64)) -> Option<(f64, f64)> {
-    let det = m[0] * m[3] - m[1] * m[2];
-    if det == 0.0 || !det.is_finite() {
+    let d = m[0] * m[3] - m[1] * m[2];
+    if d == 0.0 || !d.is_finite() {
         return None;
     }
     let (x, y) = (x - m[4], y - m[5]);
-    Some(((m[3] * x - m[2] * y) / det, (m[0] * y - m[1] * x) / det))
-}
-
-/// `p · q`: `q` first.
-fn mul(p: Affine, q: Affine) -> Affine {
-    [
-        p[0] * q[0] + p[2] * q[1],
-        p[1] * q[0] + p[3] * q[1],
-        p[0] * q[2] + p[2] * q[3],
-        p[1] * q[2] + p[3] * q[3],
-        p[0] * q[4] + p[2] * q[5] + p[4],
-        p[1] * q[4] + p[3] * q[5] + p[5],
-    ]
+    let (lx, ly) = ((m[3] * x - m[2] * y) / d, (m[0] * y - m[1] * x) / d);
+    (lx.is_finite() && ly.is_finite()).then_some((lx, ly))
 }
 
 /// What an action's body reads geometry through (the VM's `Env`).
@@ -1266,17 +1222,18 @@ impl Point<'_> {
         if placed.is_none() && !self.escapes.contains(&slot) {
             return;
         }
-        let m = placed.map(|placed| {
-            mul(
-                placed,
-                if native.is_some() {
-                    own_transform(style, f)
-                } else {
-                    intersection::placed_transform(self.kernel, self.scrolled, slot, f)
-                },
-            )
-        });
-        let local = m.and_then(|m| unmap(m, self.at));
+        let own = if native.is_some() {
+            arena.box_transform(slot, style, f.width, f.height)
+        } else {
+            intersection::placed_transform(self.kernel, self.scrolled, slot, f)
+        };
+        let m = placed.map(|placed| mul(placed, own.matrix));
+        // A singular matrix draws nothing and takes no press (CSS Transforms 1 §6).
+        let singular = own.singular || m.is_some_and(is_singular_matrix);
+        let local = (!singular)
+            .then_some(m)
+            .flatten()
+            .and_then(|m| unmap(m, self.at));
         let (width, height) = (f64::from(f.width), f64::from(f.height));
         let inside = |b: [f64; 4]| {
             local.is_some_and(|(x, y)| b[0] <= x && x < b[2] && b[1] <= y && y < b[3])
@@ -1306,8 +1263,8 @@ impl Point<'_> {
             (clip[1], clip[3]) = (f64::NEG_INFINITY, f64::INFINITY);
         }
         let clipped = (x_clips || y_clips) && !inside(clip);
-        if (!clipped || self.escapes.contains(&slot)) && native.is_none() {
-            above.push((slot, m.filter(|_| !clipped)));
+        if ((!clipped && !singular) || self.escapes.contains(&slot)) && native.is_none() {
+            above.push((slot, m.filter(|_| !clipped && !singular)));
             for child in hit_order::hit_order(self.kernel, &self.ranks, slot) {
                 // Where the child is shown, in this box or the one above that
                 // holds it; a top-layer child is tested in the top layer instead

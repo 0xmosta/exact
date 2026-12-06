@@ -907,6 +907,7 @@ impl<D: DataSource> Runner<D> {
         let mut at = node;
         loop {
             if at.style.rotate != 0.0
+                || !at.style.transform.0.is_empty()
                 || (at.style.scale.x != 1.0 || at.style.scale.y != 1.0)
                 || (at.key != binding.wrapper
                     && (at.style.translate.x != 0.0

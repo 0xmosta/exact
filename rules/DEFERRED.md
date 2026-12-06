@@ -2525,6 +2525,7 @@ none named; the dead `svgSource` prop is deleted.
     hosts refuse it by name until a design for boxes inside a scene exists;
     the error names the pattern that works everywhere, a box positioned over
     the `svg`.
+  - **Expanded (Charlie, 2026-12-05, expo/exact#3322; take waived: "lets just go w all your recs"):** `transform` on a box, as CSS's 2D function list (`matrix`, the translates, scales, `rotate`, the skews), composed after `translate`, `rotate` and `scale` (LLP 1055.000 D5). Consumer: an awning that settles with a shear. Still out: 3D functions inside `transform` (LLP 1077 D8), a percentage in its `translate`, a bound string.
 
 **Expanded (Charlie, 2026-09-27: "Core Graphics everywhere", by the web's name;
 admitted with "seems reasonable"):** the HTML Canvas 2D context on the `canvas`

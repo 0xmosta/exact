@@ -312,6 +312,124 @@ fn negative_z_bounds_and_hits_follow_the_presented_turn() {
     }
 }
 
+#[test]
+fn box_transform_frame_and_hits_follow_the_composed_parallelogram() {
+    let source = r#"component App
+  view
+    box id="root" width=400 height=400
+      box id="awning" position="absolute" left=20 top=30 width=100 height=40 transform="skewX(-3deg) scaleY(1.06)" transform-origin="50% 0"
+      box id="composed" position="absolute" left=60 top=100 width=100 height=40 translate="12px -8px" rotate="15deg" scale="1.2 0.8" transform="skewX(-3deg) scaleY(1.06) translate(5px, -4px)" transform-origin="25% 10px"
+      box id="shear" position="absolute" left=100 top=220 width=100 height=80 transform="skewX(-30deg)" transform-origin="50% 0"
+      box id="singular" position="absolute" left=260 top=220 width=60 height=40 transform="matrix(1, 2, 2, 4, 0, 0)"
+        box id="singular-child" width=60 height=40
+      box id="rot-singular" position="absolute" left=100 top=100 width=100 height=100 transform-origin="0 0" transform="rotate(17deg) matrix(1, 2, 3, 6, 0, 0)"
+        box id="rot-singular-child" width=100 height=100
+      box id="flat-skew" position="absolute" left=260 top=280 width=60 height=40 transform="skew(45deg, 45deg)"
+      box id="content-skew" position="absolute" left=0 top=200 width=100 height=40 padding-left=20 transform-box="content-box" transform-origin="0 0" transform="skewY(45deg)"
+      box id="content-pct" position="absolute" left=0 top=0 width=100 height=40 box-sizing="border-box" padding-left=20 transform-box="content-box" translate="50% 0"
+      box id="tiny-parent" position="absolute" left=280 top=0 width=100 height=100 scale=0.0000001 transform-origin="0 0"
+        box id="tiny-child" width=100 height=100 scale=10000000 transform-origin="0 0"
+      box id="tiny-clipped" position="absolute" left=280 top=110 width=100 height=100 overflow="hidden" scale=0.0000001 transform-origin="0 0"
+        box id="tiny-clipped-child" width=100 height=100 scale=10000000 transform-origin="0 0"
+      box id="skew90" position="absolute" left=20 top=320 width=60 height=40 transform="skewX(90deg) skewX(-90deg)"
+"#;
+    let mut r = Runner::boot(
+        contract::compile(source).unwrap(),
+        (),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let root = r.roots()[0];
+    r.kernel_mut()
+        .compute_layout(root, Offer::definite(400., 400.))
+        .unwrap();
+    let scrolled = Scrolled::default();
+
+    // Awning frame equals the four corners of T(origin) · skewX(-3deg) · scaleY(1.06) · T(-origin).
+    let awning = view_of(r.kernel(), "awning").unwrap();
+    let awning_rect = kernel_frame(r.kernel(), &scrolled, awning);
+    let dx = 40.0 * 1.06 * (-3.0_f64).to_radians().tan();
+    for (actual, expected) in [
+        awning_rect.x,
+        awning_rect.y,
+        awning_rect.width,
+        awning_rect.height,
+    ]
+    .into_iter()
+    .zip([20.0 + dx, 30.0, 100.0 - dx, 42.4])
+    {
+        assert!((actual - expected).abs() < 1e-4, "awning: {awning_rect:?}");
+    }
+
+    // All four rows composed: verify frame() equals box_transform mapped corners.
+    let composed = view_of(r.kernel(), "composed").unwrap();
+    let composed_rect = kernel_frame(r.kernel(), &scrolled, composed);
+    let slot = r.kernel().arena().slot_of(composed).unwrap();
+    let m = r
+        .kernel()
+        .arena()
+        .box_transform(slot, r.kernel().arena().style(slot), 100.0, 40.0)
+        .matrix;
+    let [x0, y0, x1, y1] = mapped_rect(mul(shift(60.0, 100.0), m), [0., 0., 100., 40.]);
+    let expected = [x0, y0, x1 - x0, y1 - y0];
+    for (actual, expected_v) in [
+        composed_rect.x,
+        composed_rect.y,
+        composed_rect.width,
+        composed_rect.height,
+    ]
+    .into_iter()
+    .zip(expected)
+    {
+        assert!(
+            (actual - expected_v).abs() < 1e-5,
+            "composed: {composed_rect:?} vs {expected:?}"
+        );
+    }
+
+    // `transform-box="content-box"` resolves `transform-origin` against the content box
+    // (including its padding offset from the border edge) and `translate` percentages against
+    // the content box size (CSS Transforms 1 §5).
+    let content_skew = view_of(r.kernel(), "content-skew").unwrap();
+    let content_rect = kernel_frame(r.kernel(), &scrolled, content_skew);
+    assert!(
+        (content_rect.y - 180.0).abs() < 1e-5,
+        "content-box skewY(45deg) y: {content_rect:?}"
+    );
+    read(&r, &scrolled, 5., 190., &["content-skew", "root"]);
+    let content_pct = view_of(r.kernel(), "content-pct").unwrap();
+    let content_pct_rect = kernel_frame(r.kernel(), &scrolled, content_pct);
+    assert!(
+        (content_pct_rect.x - 40.0).abs() < 1e-5,
+        "content-box translate 50% of 80px content width: {content_pct_rect:?}"
+    );
+
+    // Sheared parallelogram hits: inside sheared corner hits; outside sheared edge inside bbox misses.
+    read(&r, &scrolled, 68., 290., &["shear", "root"]);
+    read(&r, &scrolled, 88., 230., &["root"]);
+    read(&r, &scrolled, 175., 290., &["root"]);
+    read(&r, &scrolled, 185., 230., &["shear", "root"]);
+
+    // Singular matrices (including `rotate(17deg) matrix(1,2,3,6,0,0)` whose rounded product
+    // has a tiny nonzero determinant) give no hit on the box or its children, passing through
+    // to whatever lies behind (`composed` at (100, 100), `root` elsewhere).
+    read(&r, &scrolled, 100., 100., &["composed", "root"]);
+    for (x, y) in [(260., 220.), (290., 240.), (280., 300.)] {
+        read(&r, &scrolled, x, y, &["root"]);
+    }
+
+    // Invertible tiny scale (det = 1e-14 < 1e-12) descends to its unscaled child unless clipped.
+    let tiny_child = view_of(r.kernel(), "tiny-child").unwrap();
+    let tiny_rect = kernel_frame(r.kernel(), &scrolled, tiny_child);
+    assert!((tiny_rect.width - 100.0).abs() < 0.01, "{tiny_rect:?}");
+    read(&r, &scrolled, 330., 50., &["tiny-child", "root"]);
+    read(&r, &scrolled, 330., 160., &["root"]);
+    // `skewX(90deg) skewX(-90deg)` composes to identity and hits the box (matching Chromium).
+    read(&r, &scrolled, 50., 340., &["skew90", "root"]);
+}
+
 /// LLP 1127 D8: a split's list column, which its host shows beside the
 /// stack's top, takes a point in its column though the detail's block spans
 /// it (the detail's view on iOS 26, its content padded clear of the list),

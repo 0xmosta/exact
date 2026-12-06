@@ -102,6 +102,7 @@ impl Kernel {
                 target = Some(arena.key(slot));
             }
             if s.rotate != 0.0
+                || !s.transform.0.is_empty()
                 // Pixel translation only: a percentage moves with the box.
                 || s.translate_percent.x != 0.0
                 || s.translate_percent.y != 0.0
