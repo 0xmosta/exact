@@ -2286,6 +2286,11 @@ development profile, `production` otherwise; CloudKit uses `Development` and
 `Contents/embedded.provisionprofile`, and always assembles the `.app`, where
 the profile holds.
 
+`exact release <app> --sandbox` signs the release with the App Sandbox: the
+sandbox entitlements the app's grants derive, as the Mac App Store build signs
+them, without the `network.client` a sandboxed development build adds for the
+dev server. A grant the sandbox cannot take stops signing.
+
 To prepare a native Mac app for a separate Developer ID signer, run
 `bun exact.mjs mac --distribution --unsigned --json`. The ad-hoc `.app` keeps
 production update trust and the baked HTTPS callback requirements in
@@ -4052,9 +4057,12 @@ that URL's entries. A browser uses its own cache.
 The render server keeps one cache for all its renders, as an RFC 9111 shared
 cache (LLP 1153.001 D7): a `GET` reply that gives an explicit lifetime
 (`s-maxage`, `max-age` or `Expires`) and says none of `no-store`, `private`,
-`no-cache` or `Vary: *`, up to 256 replies and 64 MiB, 8 MiB each. A request
-with `Authorization` is given or stores only a reply marked `public`,
-`s-maxage` or `must-revalidate`, and a redirected reply is not kept. Within
+`no-cache` or `Vary: *`, up to 256 replies and 64 MiB, 8 MiB each. A lifetime
+is digits only (RFC 9111 §1.2.2): `max-age=1.5` or a bare `max-age` counts as
+0, and `Expires` does not replace it, so without a valid `s-maxage` the reply
+is not kept. A directive given twice keeps its first value. A request with
+`Authorization` is given or stores only a reply marked `public`, `s-maxage` or
+`must-revalidate`, and a redirected reply is not kept. Within
 `stale-while-revalidate`, a stale reply is given while one refetch replaces it,
 unless the reply said `must-revalidate` or `proxy-revalidate`. A request's `max-age`,
 `min-fresh` and `max-stale` bound the age of the reply it is given (RFC 9111 §5.2.1):
@@ -6081,15 +6089,19 @@ advanced position with one load. On both hosts the default, muted and
 zero-volume players paused. A physical phone, the Lock Screen and Control
 Center UI, and real process suspension have not been tested.
 
-Before a GPU module makes a surface, the host sets a session that nothing
-holds to ambient, without activating it: a module's output that opens before
-its `exact:audio` request is handled mixes and obeys the switch until the
-request takes the app's category (`gpu/README.md`). Under `"playback-mix"` it
-sets the app's own configuration instead, so the category never changes while
-that output plays (a change then interrupts other apps' audio). The driver's frozen clock
-skips preparation and opens no surface output. With `EXACT_AGENT_TIMING=platform`,
-preparation runs, but the driver drops `exact:audio` requests, so they do not
-raise the prepared ambient session.
+On iOS and tvOS, before a GPU module makes a surface, and when a `video` or
+`audio` element makes its player, the host sets a session that nothing holds
+to ambient, without activating it: a module's output that opens before its
+`exact:audio` request is handled mixes and obeys the switch until the request
+takes the app's category (`gpu/README.md`), and a muted video without a
+media-session claim, which never holds the session, leaves other apps' audio
+playing. Under `"playback-mix"` it sets the app's own configuration instead,
+so the category never changes while that output plays (a change then
+interrupts other apps' audio). Under the driver (`EXACT_AGENT=1`), a player
+skips preparation on either clock. For a GPU module, the driver's frozen clock
+skips preparation and opens no surface output. With
+`EXACT_AGENT_TIMING=platform`, GPU preparation runs, but the driver drops
+`exact:audio` requests, so they do not raise the prepared ambient session.
 On the web, page initialization sets the Audio Session API's type where supported:
 `"ambient"` and `"playback"` pass through, and `"playback-mix"` maps to `"ambient"`: the
 [W3C draft](https://w3c.github.io/audio-session/)
