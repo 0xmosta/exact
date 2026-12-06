@@ -22,6 +22,39 @@ const HEALTH: Sandbox = Sandbox::Refused(
     "HealthKit's entitlement is restricted on the Mac, and Exact signs none there",
 );
 
+/// A kind of person input that admits a listed input-origin name
+/// (LLP 1133.002 D14, LLP 1133.023 D7a).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Input {
+    /// An activation-triggering input event in the app's window.
+    Window,
+    /// The press of a registered global shortcut.
+    Shortcut,
+    /// A system-wide pointer button edge.
+    Pointer,
+}
+
+impl Input {
+    /// Bit representing this kind in a listed-origin or evidence mask.
+    pub const fn bit(self) -> u8 {
+        match self {
+            Input::Window => 1 << 0,
+            Input::Shortcut => 1 << 1,
+            Input::Pointer => 1 << 2,
+        }
+    }
+
+    /// Input kind for its manifest word (`"window"`, `"shortcut"`, `"pointer"`).
+    pub const fn named(word: &str) -> Option<Input> {
+        match word.as_bytes() {
+            b"window" => Some(Input::Window),
+            b"shortcut" => Some(Input::Shortcut),
+            b"pointer" => Some(Input::Pointer),
+            _ => None,
+        }
+    }
+}
+
 /// One device a grant can name, and what each host calls it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Device {
@@ -1406,5 +1439,23 @@ mod tests {
         )
         .unwrap();
         assert!(bg[1].device.android_services.is_empty());
+    }
+
+    #[test]
+    fn input_kinds_map_manifest_words_to_distinct_bits() {
+        assert_eq!(Input::named("window"), Some(Input::Window));
+        assert_eq!(Input::named("shortcut"), Some(Input::Shortcut));
+        assert_eq!(Input::named("pointer"), Some(Input::Pointer));
+        for bad in ["", "Window", "mouse", "key", " window", "shortcut "] {
+            assert_eq!(Input::named(bad), None, "{bad:?}");
+        }
+        assert_eq!(
+            (
+                Input::Window.bit(),
+                Input::Shortcut.bit(),
+                Input::Pointer.bit()
+            ),
+            (1, 2, 4)
+        );
     }
 }

@@ -33,8 +33,72 @@
 //! when the commit that let go of its work stands (`let_go`).
 
 use super::{CommitReceipt, DataSource, Event, Runner, RunnerError, Target};
+use crate::device::Input;
 use exact_plan::Value;
 use std::collections::{BTreeMap, BTreeSet};
+
+const TIMED_KINDS: u8 = Input::Shortcut.bit() | Input::Pointer.bit();
+const ALL_KINDS: u8 = Input::Window.bit() | TIMED_KINDS;
+
+/// Evidence of the person's input that began a cause (LLP 1133.023 D7a).
+#[derive(Clone, Copy, Debug)]
+pub(in crate::runner) struct Evidence {
+    kinds: u8,
+    at_ms: Option<f64>,
+}
+
+fn key_ms(t: f64) -> u64 {
+    if t.is_nan() {
+        return u64::MAX;
+    }
+    (if t == 0.0 { 0.0 } else { t }).to_bits()
+}
+
+impl PartialEq for Evidence {
+    fn eq(&self, other: &Self) -> bool {
+        self.kinds == other.kinds && self.at_ms.map(key_ms) == other.at_ms.map(key_ms)
+    }
+}
+
+impl Eq for Evidence {}
+
+impl Evidence {
+    const fn window() -> Evidence {
+        Evidence {
+            kinds: Input::Window.bit(),
+            at_ms: None,
+        }
+    }
+    fn debug_assert_valid(self) {
+        debug_assert!(self.kinds != 0 && self.kinds & !ALL_KINDS == 0);
+        debug_assert_eq!(self.kinds & TIMED_KINDS != 0, self.at_ms.is_some());
+    }
+    fn window_only(self) -> bool {
+        self.debug_assert_valid();
+        self.kinds == Input::Window.bit()
+    }
+    fn current(self, now_ms: f64) -> bool {
+        self.debug_assert_valid();
+        self.at_ms
+            .is_none_or(|at| (0.0..TRANSIENT_ACTIVATION_MS).contains(&(now_ms - at)))
+    }
+    fn join(self, other: Evidence) -> Evidence {
+        self.debug_assert_valid();
+        other.debug_assert_valid();
+        let at_ms = match (self.at_ms, other.at_ms) {
+            (Some(a), Some(b)) if a.is_finite() && b.is_finite() => Some(a.min(b)),
+            (Some(a), Some(b)) => Some(if key_ms(a) == key_ms(b) { a } else { f64::NAN }),
+            (Some(t), None) | (None, Some(t)) => Some(t),
+            (None, None) => None,
+        };
+        let joined = Evidence {
+            kinds: self.kinds | other.kinds,
+            at_ms,
+        };
+        joined.debug_assert_valid();
+        joined
+    }
+}
 
 /// Who a call comes from (LLP 1133.002 D12), least privileged first. It has
 /// no default: a cause is always someone's (LLP 1133.023 D7a).
@@ -164,8 +228,9 @@ pub struct Cause {
     /// A data-code call admitted under the causes in flight: it holds no
     /// press record (LLP 1126.004 D2).
     data: bool,
-    /// Every contributor began at an activation-triggering input in the app.
-    input: bool,
+    /// Evidence of the person's input that began every contributor
+    /// (LLP 1133.023 D7a).
+    input: Option<Evidence>,
     /// Lineage, not authority: every contributor traces to the boot, a named
     /// action or a person's act the host marked (LLP 1123 D6's budget of
     /// geometry corrections). Equality and admission ignore it.
@@ -337,7 +402,7 @@ impl Cause {
             background_action: false,
             owner: id,
             data: false,
-            input: false,
+            input: None,
             independent: false,
         }
     }
@@ -388,30 +453,55 @@ impl Cause {
     }
 
     pub(in crate::runner) fn input_started(self) -> bool {
-        self.input && self.only(CallOrigin::App)
+        self.input.is_some_and(Evidence::window_only) && self.only(CallOrigin::App)
     }
 
-    /// Standing input evidence for a listed row (LLP 1133.002 D14).
-    pub(in crate::runner) fn admits_listed(
+    /// Whether `self` carries current input evidence at `now_ms` (LLP 1133.023 D7a).
+    pub(in crate::runner) fn input_current(self, now_ms: f64) -> bool {
+        self.input.is_some_and(|e| e.current(now_ms))
+    }
+
+    /// Standing input evidence for a listed row (LLP 1133.002 D14, LLP 1133.023 D7a).
+    pub(in crate::runner) fn admits_input(
         self,
         kinds: super::modules::ListedKinds,
+        now_ms: f64,
         hidden: bool,
     ) -> bool {
         debug_assert!(self.causes.0 != 0);
+        let Some(ev) = self.input else { return false };
+        ev.debug_assert_valid();
+        let listed = kinds.bits();
+        debug_assert!(listed != 0 && listed & !ALL_KINDS == 0);
         let allowed = Causes::bit(CallOrigin::App) | Causes::bit(CallOrigin::Device);
-        self.input && kinds.window() && !hidden && self.causes.0 & !allowed == 0
+        self.input_current(now_ms)
+            && listed != 0
+            && ev.kinds & !listed == 0
+            && !(hidden && ev.kinds & Input::Window.bit() != 0)
+            && self.causes.0 & !allowed == 0
+    }
+
+    /// Keeps window-only evidence for scheduled work (tasks, timers, sequences;
+    /// LLP 1133.023 D7a). Drops any evidence carrying a timed kind so
+    /// `join(a, b).scheduled() == join(a.scheduled(), b.scheduled())` and
+    /// scheduling cannot escalate `window | timed` or revive expired input.
+    pub(in crate::runner) fn scheduled(self) -> Cause {
+        Cause {
+            input: self.input.filter(|e| e.window_only()),
+            ..self
+        }
     }
 
     pub(in crate::runner) fn ordinary_app(self) -> bool {
         Cause {
-            input: false,
+            input: None,
             ..self
         } == Cause::person()
     }
 
     pub(in crate::runner) fn with_input_from(self, ticket: Cause) -> Cause {
         Cause {
-            input: ticket.input_started(),
+            input: ticket.input_started().then(Evidence::window),
             ..self
         }
     }
@@ -601,7 +691,8 @@ impl<D: DataSource> Runner<D> {
     pub(in crate::runner) fn note_input(&mut self, event: &Event) {
         if self.cause().origin == CallOrigin::App && activates(event) {
             if let Some(cause) = self.origins.current.as_mut() {
-                cause.input = !matches!(event, Event::Input(_) | Event::Change(_));
+                cause.input =
+                    (!matches!(event, Event::Input(_) | Event::Change(_))).then(Evidence::window);
             }
             self.origins.activated = Some(self.now_ms);
         }
@@ -828,7 +919,7 @@ impl<D: DataSource> Runner<D> {
                     cause.independent = traced && !peer;
                 }
             }
-            cause.input = false;
+            cause.input = None;
             // A commit with no cause of its own (a report's, a delivery's, a
             // topic's announcement) clears the lineage of what it asks
             // (LLP 1133.023 D7a).
@@ -858,7 +949,7 @@ impl<D: DataSource> Runner<D> {
             call: a.call || b.call,
             background_action: a.background_action || b.background_action,
             data: a.data || b.data,
-            input: a.input && b.input,
+            input: a.input.zip(b.input).map(|(x, y)| x.join(y)),
             independent: a.independent && b.independent,
             owner: if a.owner == b.owner { a.owner } else { 0 },
             ..least
@@ -1221,6 +1312,10 @@ impl<D: DataSource> Runner<D> {
 #[cfg(test)]
 #[path = "cause_tests.rs"]
 mod cause_tests;
+
+#[cfg(test)]
+#[path = "evidence_tests.rs"]
+mod evidence_tests;
 
 #[cfg(test)]
 #[path = "lineage_tests.rs"]

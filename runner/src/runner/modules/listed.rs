@@ -13,6 +13,7 @@ use super::super::faults::SourceFault;
 use super::super::provenance::Cause;
 use super::super::{DataError, DataSource, Runner, RunnerError, Target};
 use super::{Decision, Json, ModulesRow, Route};
+use crate::device::Input;
 use crate::failure::FailureCode;
 use crate::request::Answer;
 use exact_plan::{Plan, TypesId, Value};
@@ -27,17 +28,19 @@ const MAX_ISSUED: usize = 256;
 pub struct ListedKinds(u8);
 
 impl ListedKinds {
-    const WINDOW: u8 = 1 << 0;
-    const SHORTCUT: u8 = 1 << 1;
-    const POINTER: u8 = 1 << 2;
-
     /// Whether `"window"` is listed.
     pub const fn window(self) -> bool {
-        self.0 & Self::WINDOW != 0
+        self.0 & Input::Window.bit() != 0
     }
     /// Bitmask of listed kinds (`window = 1`, `shortcut = 2`, `pointer = 4`).
     pub const fn bits(self) -> u8 {
         self.0
+    }
+    #[cfg(test)]
+    pub(in crate::runner) const fn from_bits(bits: u8) -> ListedKinds {
+        const ALL: u8 = Input::Window.bit() | Input::Shortcut.bit() | Input::Pointer.bit();
+        assert!(bits != 0 && bits & !ALL == 0);
+        ListedKinds(bits)
     }
 }
 
@@ -77,15 +80,15 @@ fn read_listed_with(
     };
     let mut bits = 0u8;
     for item in list {
-        let bit = match item.as_str() {
-            Some("window") => ListedKinds::WINDOW,
-            Some("shortcut") => ListedKinds::SHORTCUT,
-            Some("pointer") => ListedKinds::POINTER,
-            Some(w) => return Err(format!("unknown input kind `{w}`")),
-            None => return Err("listed `origin.input` entries must be strings".into()),
+        let Some(word) = item.as_str() else {
+            return Err("listed `origin.input` entries must be strings".into());
         };
+        let Some(kind) = Input::named(word) else {
+            return Err(format!("unknown input kind `{word}`"));
+        };
+        let bit = kind.bit();
         if bits & bit != 0 {
-            return Err(format!("repeated input kind `{}`", item.as_str().unwrap()));
+            return Err(format!("repeated input kind `{word}`"));
         }
         bits |= bit;
     }
@@ -188,7 +191,8 @@ fn read_listed_with(
             return Err(format!("listed row `{decl}` is named by `{op}.{od}`"));
         }
     }
-    debug_assert!(bits != 0 && bits & !0b111 == 0);
+    const ALL: u8 = Input::Window.bit() | Input::Shortcut.bit() | Input::Pointer.bit();
+    debug_assert!(bits != 0 && bits & !ALL == 0);
     Ok(Some(ListedKinds(bits)))
 }
 
@@ -371,6 +375,7 @@ impl<D: DataSource> Runner<D> {
                     .get(&t)
                     .is_some_and(|(body, _)| body.as_slice() == native.body.as_slice())
             {
+                self.sample();
                 let (_, cause) = self.listed.issued.remove(&t).expect("checked");
                 return cause;
             }
@@ -389,7 +394,7 @@ impl<D: DataSource> Runner<D> {
         if self.unavailable(row) || self.unsupported_here(row) {
             return Decision::Now(json!({ "error": "NotSupportedError" }));
         }
-        if cause.is_data() || !cause.admits_listed(kinds, self.page.hidden) {
+        if cause.is_data() || !cause.admits_input(kinds, self.now_ms, self.page.hidden) {
             let key = self.key(row);
             let origin = cause.origin().word();
             self.log(format!("{key}: refused, person-required ({origin} origin)"));
