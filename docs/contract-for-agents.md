@@ -5698,8 +5698,11 @@ journal entry naming the route.
 
 ## Tabs and stacks
 
-On iPad a tab keeps a pushed stack by default. Write `navigationSplit="split"`
+A tab keeps a pushed stack by default. Write `navigationSplit="split"`
 on the first keyed route in the tabpanel to keep that route beside its detail.
+On iOS and iPadOS, UIKit chooses the column arrangement at regular width (an
+iPad, an open iPhone Duo, a large iPhone turned on its side) and collapses the
+split to a stack at compact width. tvOS keeps the stack.
 On a tab’s keyed route the value must be the literal `"split"`, `"none"` or a column
 width such as `"280"`, or absent.
 To offer both presentations, declare two tabs or two routes. An untabbed route
@@ -5707,7 +5710,7 @@ can also bind the value. A column width is a whole number of px from 1 to 999999
 On iOS, a launch that opens at the manifest's `start_url` (no link started it) shows the list when the split is
 folded, even if `start_url` is a detail. Beside the list the detail is shown with its row selected.
 UIKit keeps the tab bar and collapses the columns in a compact window.
-On iPad this also works on an untabbed first route. UIKit chooses the column
+It also works on an untabbed first route. UIKit chooses the column
 width, including for a custom primary without a list.
 An iPad outside a tab also splits a first route that holds a list whose rows push,
 without `navigationSplit`. It keeps that stack pushed at every width when the list

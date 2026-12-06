@@ -1,0 +1,65 @@
+#if os(iOS)
+import UIKit
+import XCTest
+@testable import ExactKit
+@testable import ExactNavigation
+
+/// LLP 1127 D4, D19 on UIKit: a tab whose first route asks splits by its window's size class, on a phone as on an
+/// iPad.
+extension SplitIOSTests {
+    /// A tab whose first route asks splits by its window's size class on any device: its detail goes on top of
+    /// the list in a compact window and back beside it, its row selected, in a regular one.
+    func testATabThatAsksCollapsesInACompactWindowAndExpandsAgain() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "UIKit presents a selected tab in its window scene") }
+        let session = try boot("SPLIT_TABS", size: CGSize(width: 1100, height: 800), width: .regular)
+        let nav = session.presenter.navigationHost, agent = Agent(session: session)
+        let tabs = try XCTUnwrap(nav.tabController)
+        let columns = try split(session)
+        until("Library has two columns") {
+            !columns.controller.isCollapsed && columns.controller.view.window === window && tabs.selectedViewController === nav.tabStack(0)
+                && !agent.nativeInFlight()
+        }
+        try tap(session, "library-North")
+        let row = try node(session, "library-North").id
+        until("North is selected") { columns.sidebarRow == row && columns.shown.count == 2 && !agent.nativeInFlight() }
+        try tap(session, "open-notes")
+        until("Notes is in the detail") { columns.detailRoutes.count == 2 && !agent.nativeInFlight() }
+        let notes = columns.detail.topViewController
+        window?.traitOverrides.horizontalSizeClass = .compact
+        until("compact, Notes is on top of the list") {
+            columns.controller.isCollapsed && columns.nested && columns.front.topViewController === notes && !agent.nativeInFlight()
+        }
+        window?.traitOverrides.horizontalSizeClass = .regular
+        until("regular, Notes is beside North") {
+            !columns.controller.isCollapsed && columns.detail.topViewController === notes && columns.sidebarRow == row && !agent.nativeInFlight()
+        }
+        XCTAssertNil(agent.back()["error"])
+        until("Back returns to North") { columns.detailRoutes.count == 1 && columns.sidebarRow == row && !agent.nativeInFlight() }
+    }
+
+    /// @ref LLP 1127 D4 — in a tab as outside one, a launch no link started opens at the start location, here a
+    /// book, and a compact window shows the tab's list first with the book kept behind it.
+    func testALaunchAtTheStartLocationShowsATabsListWhenCompact() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "UIKit presents a selected tab in its window scene") }
+        let was = ExactSession.startLocation
+        ExactSession.startLocation = "/book/North"
+        defer { ExactSession.startLocation = was }
+        let session = try boot("SPLIT_TABS")
+        XCTAssertTrue(session.openedAtStartLocation)
+        let columns = try split(session), agent = Agent(session: session)
+        until("collapsed") { columns.controller.isCollapsed && !agent.nativeInFlight() }
+        XCTAssertFalse(columns.nested, "the list on top")
+        XCTAssertEqual(columns.kept.count, 1, "the book kept behind the list")
+    }
+
+    /// A launch a link started shows the link's book on top of the tab's list in a compact window.
+    func testALaunchALinkStartedShowsATabsDetailWhenCompact() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "UIKit presents a selected tab in its window scene") }
+        let session = try boot("SPLIT_TABS", link: "/book/North")
+        XCTAssertFalse(session.openedAtStartLocation)
+        let columns = try split(session), agent = Agent(session: session)
+        until("the book on top of the list") { columns.controller.isCollapsed && columns.nested && !agent.nativeInFlight() }
+        XCTAssertFalse(columns.startDetailUnchosen)
+    }
+}
+#endif

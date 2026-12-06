@@ -93,7 +93,6 @@ extension SplitIOSTests {
     /// painting their grounds under `.none` and showing the material again under `.sidebar`, with no batch.
     func testAnInactiveSplitsSidebarFollowsItsStyle() throws {
         guard hostedWindowScene() != nil else { throw missing("scene", "UIKit presents a selected tab in its window scene") }
-        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("an iPhone's tabs hold no split") }
         let session = try boot("SPLIT_TABS", size: CGSize(width: 1100, height: 800), width: .regular)
         let navigation = session.presenter.navigationHost, agent = Agent(session: session)
         let library = try split(session)

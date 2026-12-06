@@ -149,13 +149,11 @@ final class SplitIOSTests: XCTestCase {
         let session = try boot("SPLIT_TABS", size: CGSize(width: 1100, height: 800), width: .regular)
         let nav = session.presenter.navigationHost, agent = Agent(session: session)
         let tabs = try XCTUnwrap(nav.tabController)
-        guard UIDevice.current.userInterfaceIdiom == .pad else {
-            XCTAssertNil(nav.split)
-            XCTAssertTrue(tabs.selectedViewController is UINavigationController)
-            return
-        }
         let columns = try split(session)
         until("Library has two columns in the selected tab") { !columns.controller.isCollapsed && columns.controller.view.window === window && tabs.selectedViewController === nav.tabStack(0) }
+        // Tabs switched while compact wait on an inactive tab's collapse, which QUEUE.md records failing on an
+        // iPad; testATabThatAsksCollapsesInACompactWindowAndExpandsAgain covers a phone's selected tab
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
         try tap(session, "library-North")
         let row = try node(session, "library-North").id
         until("North is selected") { columns.sidebarRow == row && columns.shown.count == 2 && !agent.nativeInFlight() }
@@ -205,7 +203,6 @@ final class SplitIOSTests: XCTestCase {
     }
 
     func testUnopenedTabChoosesItsOwnStackAndAnInactiveSplitKeepsItsRow() throws {
-        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the tab split is iPad only") }
         guard hostedWindowScene() != nil else { throw missing("scene", "UIKit presents a selected tab in its window scene") }
         let session = try boot("SPLIT_TABS", size: CGSize(width: 1032, height: 1376), width: .regular)
         let nav = session.presenter.navigationHost, agent = Agent(session: session)

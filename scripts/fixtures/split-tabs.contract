@@ -1,4 +1,4 @@
-// LLP 1127 D19. Library and Browse each keep a directory beside its detail on iPad.
+// LLP 1127 D19. Library and Browse each keep a directory beside its detail in a regular-width window.
 routes nav
   tab library "/"
     item "/book/:id"

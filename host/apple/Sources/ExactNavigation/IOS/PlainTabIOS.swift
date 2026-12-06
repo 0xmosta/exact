@@ -128,9 +128,14 @@ extension NavigationHost {
     }
 
     func tabWantsSplit(_ route: RouteController?) -> Bool {
-        UIDevice.current.userInterfaceIdiom == .pad && !ExactEnv.authoredChrome &&
+        // tvOS takes no split until a hand-built one is measured with the focus engine (LLP 1127 §4)
+        #if os(tvOS)
+        return false
+        #else
+        return !ExactEnv.authoredChrome &&
             Self.tabSplitAsked(route?.node.props["navigationSplit"]) &&
             !NavigationRules.presents(route?.node.props["navigationPresentation"])
+        #endif
     }
 
     /// Tab `index`'s controller.
@@ -179,6 +184,8 @@ extension NavigationHost {
             if tabPanels.indices.contains(routerTab), tabPanels[routerTab] == panel {
                 split = columns
                 primaryNavigation = columns.list
+                // A launch no link started shows the list first where the split starts folded (LLP 1127 D4)
+                columns.startDetailUnchosen = routes.count > 1 && presenter.session.map { $0.openedAtStartLocation && $0.firstDrawMs == nil } == true
             }
             startSplit(columns, first: routes)
             return owner

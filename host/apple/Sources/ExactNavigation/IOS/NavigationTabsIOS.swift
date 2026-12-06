@@ -1,5 +1,5 @@
 // @ref LLP 1075.003 §3.7 — Exact's tab container on iOS: a
-// `UITabBarController` with one controller per tab: a split when requested on iPad,
+// `UITabBarController` with one controller per tab: a split when requested on iOS,
 // a navigation controller for a tab that can push or show a header,
 // a plain one for a tab that shows one fixed route with no header
 // (PlainTabIOS.swift).
@@ -111,8 +111,12 @@ extension NavigationHost {
                 let routes = index == p.at ? first : base(p.wanted[index])
                 let navigation = needsNavigation[panel.id] ?? true
                 let owner: UIViewController
-                if UIDevice.current.userInterfaceIdiom == .pad, !ExactEnv.authoredChrome, routes.isEmpty,
-                   kernel?.possibleSplits.contains(panel.id) == true {
+                #if os(tvOS)
+                let pending = false
+                #else
+                let pending = !ExactEnv.authoredChrome && routes.isEmpty && kernel?.possibleSplits.contains(panel.id) == true
+                #endif
+                if pending {
                     owner = PendingTab(navigation: navigation)
                 } else {
                     owner = makeTabStack(panel.id, routes, navigation: navigation)

@@ -44,7 +44,7 @@ substreams with dedicated `clock_reader` and module-sticky bake/SSR taint (hard-
 `typescriptRuntime` bump (19). Still out on Exact2: actor-owned `WebSocket`/`EventSource`/
 `setInterval` (reserved for Exact3 LLP 1192) and global `Buffer`.
 
-**iPad split views (Charlie, 2026-11-24, "ask panel about questions then follow recs of panel"; panel 4–0; amended 2026-11-30, `#2375`).** LLP 1127 D19. An iPad tab splits only when its first route says `navigationSplit="split"` or a literal width in px (`1..=999999`). The untabbed directory default stays automatic. Column counts, display mode, split behaviour, compact column, authored split breakpoints and a split event wait for an app that needs them. A presented route as the root of a split is deferred.
+**iPad split views (Charlie, 2026-11-24, "ask panel about questions then follow recs of panel"; panel 4–0; amended 2026-11-30, `#2375`; amended 2026-12-06, `#3655`).** LLP 1127 D19. An iOS tab splits only when its first route says `navigationSplit="split"` or a literal width in px (`1..=999999`), on an iPhone as on an iPad: UIKit shows the columns by the window's size class. tvOS keeps the stack. The untabbed directory default stays automatic. Column counts, display mode, split behaviour, compact column, authored split breakpoints and a split event wait for an app that needs them. A presented route as the root of a split is deferred.
 
 **Expanded (James, 2026-11-24: "We can make the ruling"):** `swipe=action`
 with `swipe-flick` (LLP 1057.001 §8), the platform's discrete swipe in one
