@@ -744,10 +744,11 @@ pub enum Step {
         span: Span,
     },
     /// `expect state name <comparison> <operand>`: a slot, derive, or resource from the
-    /// `state` reply, or a field of one (`name.field.field`, feed F10), or a
+    /// `state` reply (or a leading `.` for a top-level record of the reply itself,
+    /// LLP 1017.000 P7), or a field of one (`name.field.field`, feed F10), or a
     /// list index (`rows.0`, drums R7).
     ExpectState {
-        /// The declaration's name, then fields and list indexes, joined by `.`.
+        /// The declaration's name (or a leading `.` for a `state` reply record), then fields and list indexes, joined by `.`.
         name: String,
         /// The comparison.
         comparison: StateComparison,

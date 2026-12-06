@@ -94,8 +94,19 @@ impl Parser {
     }
 
     pub(super) fn expect_state(&mut self, span: Span) -> R<Step> {
-        let name = self.state_path()?;
+        let dotted = self.eat_punct(".");
+        let path = self.state_path()?;
+        let name = if dotted { format!(".{path}") } else { path };
         let (comparison, value) = self.state_comparison("expect state", span)?;
+        if let (true, StateOperand::State(other)) = (dotted, &value) {
+            return Err(SyntaxError {
+                id: "syntax-expected-step",
+                message: format!(
+                    "`expect state{name}`: `expect state.<record>` compares with a literal, not `state {other}`"
+                ),
+                span,
+            });
+        }
         Ok(Step::ExpectState {
             name,
             comparison,

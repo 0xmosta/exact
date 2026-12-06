@@ -837,6 +837,7 @@ pub fn resolve_test_states_path(
                 value: StateOperand::State(other),
                 span,
             } => {
+                debug_assert!(!name.starts_with('.'));
                 let left = path_type(name, *span)?;
                 let right = path_type(other, *span)?;
                 let valid = match comparison {

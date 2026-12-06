@@ -131,6 +131,11 @@ test('evaluateDragCheckpoints refuses masked state operands without rejecting au
     { checkpoint: 2, replyIndex: 0, kind: 'state', step: { op: 'expect-state', name: 'visible', comparison: 'equal', value: '•••', line: 2 } },
   ], { during: [sample] }, comparators);
   expect(literalMismatch).toEqual(['checkpoint 2: visible is "public-value", expected "•••"']);
+  const withRecord = { ...sample, badge: 3 };
+  expect(evaluateDragCheckpoints([
+    { checkpoint: 1, replyIndex: 0, kind: 'state', step: { op: 'expect-state', name: '.badge', comparison: 'equal', value: 3, line: 2 } },
+    { checkpoint: 2, replyIndex: 0, kind: 'state', step: { op: 'expect-state', name: '.badge', comparison: 'equal', value: 4, line: 2 } },
+  ], { during: [withRecord] }, comparators)).toEqual(['checkpoint 2: state.badge is 3, expected 4']);
 });
 
 test('evaluateDragCheckpoints checks both operands for masking before formatting missing-index diagnostics', () => {

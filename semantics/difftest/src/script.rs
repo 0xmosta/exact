@@ -446,6 +446,8 @@ fn deliver(step: &Step) -> Result<Option<Item>, String> {
             Some(Ok(ms)) if ms.is_finite() && ms >= 0.0 => Item::Event(Event::Clock(ms)),
             _ => return Err("only clock +ms, data, settle and until state are delivered".into()),
         },
+        // A record of the host's `state` reply (`expect state.<record>`) has no Lean oracle (LLP 1017.000 P7).
+        Step::ExpectState { name, .. } if name.starts_with('.') => Item::Observe(step.span()),
         Step::ExpectState {
             name,
             comparison,

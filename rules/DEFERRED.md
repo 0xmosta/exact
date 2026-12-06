@@ -2611,6 +2611,8 @@ at most `<ms>`, and a miss names the last value it saw. It is for state that a
 stream reaches after its first message, which settlement does not wait for
 (LLP 1016.000 D5).
 
+**Admitted (Charlie, 2026-12-05, waiver; LLP 1017.000 P7, expo/exact#3527):** `expect state.<record> <op> <literal>` in an authored test reads a record of the `state` reply itself (`state.badge`), with `expect state`'s comparisons. It is test grammar over the `state` operation's reply, not an operation, and no record gets a word of its own.
+
 **Admitted (2026-12-02, panel 5–0; LLP 1158.000, #2899), development builds
 only:** prefix-scoped `hold fetch "<prefix>" [method <M>]` and `release fetch
 "<prefix>" [method <M>]` as a form of `prefer` on native hosts and the web JS

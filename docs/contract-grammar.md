@@ -1083,6 +1083,10 @@ step          = "tap" "midi" STRING ( HEX { HEX } | "clock" NUMBER NUMBER ) NL
                   ( ( "==" | "!=" ) ( state-literal | "state" state-path )
                   | ( ">=" | "<=" ) ( [ "-" ] NUMBER | "state" state-path )
                   | "in" ( state-literal { state-literal } | "state" state-path ) ) NL
+              | "expect" "state" "." state-path
+                  ( ( "==" | "!=" ) state-literal
+                  | ( ">=" | "<=" ) [ "-" ] NUMBER
+                  | "in" state-literal { state-literal } ) NL
               | "expect" "sound" ( "has" | "missing" ) STRING
                   [ "at" NUMBER ] [ "gain" NUMBER ] [ "ends" NUMBER ]
                   [ "playbackRate" NUMBER ] [ "pan" [ "-" ] NUMBER ] [ "by" IDENT ] NL
@@ -1755,7 +1759,10 @@ value alone, so write such a line as a `text` with no value whose runs carry
 every word.
 `expect state name.field` reads a field of a record at any
 depth, and `name.0` a list index (a whole number from 0); a missing field fails
-naming the fields there. The expected value uses the expression grammar's literals:
+naming the fields there. A leading dot (`expect state.badge == 3`,
+`expect state.notifications.0.title == "Ready"`) reads a record of the `state`
+reply itself instead of the app's own state, with the same comparisons against a
+literal (never `state <path>` on the right). The expected value uses the expression grammar's literals:
 numbers, including negatives (`== -3`), strings, bools, `none`, `some(literal)`,
 lists (`["a", "b"]`, `[[1, -2], []]`), and shapes with literal fields
 (`Point(x=1, y=-2)`). Lists and shapes may span lines and keep a trailing comma.

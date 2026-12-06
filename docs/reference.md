@@ -5252,7 +5252,7 @@ On Android, `android.group` and `android.groupSummary` give the key and role
 handed to Android before the system ranks or regroups notifications. On Android,
 scheduling under an active tag replaces any pending alarm. The posted entry
 stays visible until delivery replaces it. Closing the tag removes both. A scheduled entry reads `delivered: false` until the clock reaches
-its time. `state.badge` is a number, `"flag"` or `null`. `tap @ref` on a delivered entry is
+its time. `state.badge` is a number, `"flag"` or `null`; an authored test reads it with `expect state.badge == 3` or `expect state.badge == none`. `tap @ref` on a delivered entry is
 its click; `tap @ref <action>` chooses one of its `actions`, `tap @ref
 '<action>=<text>'` with a typed reply, a background action running hidden
 as `state.wake` shows it (`origin` `action`); `--notification '<entry>'` relaunches the app with one, as the

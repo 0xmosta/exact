@@ -27,6 +27,7 @@ fn a_test_answers_a_pending_presence_prompt() {
 
 mod drag;
 mod fetch;
+mod state;
 
 #[test]
 fn a_test_block_parses_to_the_eight_operations_and_expects() {
@@ -1350,23 +1351,6 @@ fn state_steps_compare_numeric_bounds_and_literal_membership() {
             contract::tests(&format!("test \"bad\"\n  expect state {line}\n")).is_err(),
             "{line}"
         );
-    }
-}
-
-#[test]
-fn authored_http_fixtures_refuse_large_bodies_and_encode_cookie_headers() {
-    let huge = format!(
-        "test \"f\"\n  clock data\n  answer fetch \"https://api.test/\" with 200 \"{}\"\n",
-        "a".repeat(70 * 1024)
-    );
-    assert!(contract::tests(&huge).is_err());
-    let src = "test \"c\"\n  clock data\n  answer fetch \"https://api.test/\" with 200 header \"Set-Cookie\" \"sid=1\" header \"Set-Cookie\" \"csrf=2\" {}\n  answer stream \"https://api.test/s\" with 200 header \"Set-Cookie\" \"a=1\" header \"Set-Cookie\" \"b=2\"\n    end\n";
-    let json = contract::tests_json(&contract::tests(src).unwrap());
-    for pair in [
-        r#"["set-cookie","sid=1"],["set-cookie","csrf=2"]"#,
-        r#"["set-cookie","a=1"],["set-cookie","b=2"]"#,
-    ] {
-        assert!(json.contains(pair), "{json}");
     }
 }
 

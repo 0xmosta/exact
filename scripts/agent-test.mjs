@@ -25,6 +25,8 @@ import { moduleDirectory, moduleRoster } from './launch-modules.mjs';
 import { requestServer } from './app-server.mjs';
 import { cleanRemoteStore, collectAppSecretGrants, validateSecretSteps } from './agent-secrets.mjs';
 import { createCookieJar, fetchWithJar, personaJar } from './agent-test-cookies.mjs';
+import { formatStatePathError, formatStateValue, needsReveal, readStatePath, resolveStatePath } from './agent-test-state.mjs';
+export { formatStatePathError, resolveStatePath } from './agent-test-state.mjs';
 import {
   backendFetchPrefixes,
   backendOriginSource,
@@ -583,43 +585,17 @@ export function stateHolds(got, step) {
   }
 }
 
-/** Resolve a dotted state path without formatting any value on failure. */
-export function resolveStatePath(state, name) {
-  const bag = { ...state.resources, ...state.derives, ...state.slots };
-  const [root, ...fields] = name.split('.');
-  if (!Object.hasOwn(bag, root)) return { ok: false, kind: 'root', root };
-  let value = bag[root], path = root;
-  for (const field of fields) {
-    if (value === null || typeof value !== 'object' || !Object.hasOwn(value, field)) {
-      return { ok: false, kind: 'field', path, field, value };
-    }
-    value = value[field]; path += `.${field}`;
-  }
-  return { ok: true, value };
-}
-
-export function formatStatePathError(res) {
-  if (res.kind === 'root') return `no state named "${res.root}"`;
-  const description = res.value !== null && typeof res.value === 'object' && !Array.isArray(res.value)
-    ? `its fields: ${Object.keys(res.value).join(', ')}` : `it is ${JSON.stringify(res.value).slice(0, 200)}`;
-  return `${res.path} has no field "${res.field}" (${description})`;
-}
-
-function readStatePath(state, name) {
-  const res = resolveStatePath(state, name);
-  return res.ok ? { value: res.value } : { message: formatStatePathError(res) };
-}
-
-/** Both paths read one state reply. A missing path fails before inequality can negate equality. */
-export function stateExpectation(state, step) {
-  const got = readStatePath(state, step.name);
-  if (got.message) return got;
-  const expected = step.state === undefined ? { value: step.value } : readStatePath(state, step.state);
-  if (expected.message) return expected;
+/** Both paths read one state reply. Set `revealed` when `state` came from `{ reveal: true }` (LLP 1156.001 D6). */
+export function stateExpectation(state, step, { revealed = false } = {}) {
+  const got = resolveStatePath(state, step.name);
+  if (!got.ok) return { message: formatStatePathError(got, revealed) };
+  const expected = step.state === undefined ? { ok: true, value: step.value } : resolveStatePath(state, step.state);
+  if (!expected.ok) return { message: formatStatePathError(expected, revealed) };
+  if (!revealed && needsReveal(got.value, expected.value, step)) return { needsReveal: true };
   if (!stateHolds(got.value, { ...step, value: expected.value })) {
-    const operator = { equal: step.state === undefined ? '' : '== ', 'not-equal': '!= ', 'at-least': '>= ', 'at-most': '<= ', in: 'in ' }[step.comparison];
-    const operand = step.state === undefined ? JSON.stringify(expected.value) : `state ${step.state} (${JSON.stringify(expected.value)})`;
-    return { message: `${step.name} is ${JSON.stringify(got.value)}, expected ${operator}${operand}` };
+    const op = { equal: step.state === undefined ? '' : '== ', 'not-equal': '!= ', 'at-least': '>= ', 'at-most': '<= ', in: 'in ' }[step.comparison];
+    const rhs = step.state === undefined ? JSON.stringify(expected.value) : `state ${step.state} (${formatStateValue(expected.value, revealed)})`;
+    return { message: `${step.name.startsWith('.') ? `state${step.name}` : step.name} is ${formatStateValue(got.value, revealed)}, expected ${op}${rhs}` };
   }
 }
 
@@ -987,8 +963,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     // left on real time) is named: the expect read the value before its reply (workout F1).
     // A resource that failed is named first, with why (app farm round 1: a shape refusal read as a timing problem), then a
     // mutation whose reply was refused (sb4 farm wave 6, E3: the same refusal, with no `state.failed` to show it).
-    const fail = async (message) => {
-      const state = await s.state().catch(() => ({}));
+    const fail = async (message, masked) => {
+      const state = masked ?? await s.state().catch(() => ({}));
       const failed = Object.entries(state.failed ?? {}).map(([name, why]) => ` (resource ${name} failed: ${why}; it shows its placeholder or last value)`).join('')
         + [...refusedReplies((await peekLogs(s, 0).catch(() => null))?.lines)].map(([name, why]) => ` (${replyNote(name, why)})`).join('');
       // One the server holds (`exactHeld`, LLP 1016.000 D9) no clock lands: named apart, whatever else is said.
@@ -1275,9 +1251,11 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             break;
           }
           case 'expect-state': {
-            const state = await s.state(undefined, undefined, false, false, { reveal: true });
-            const f = stateExpectation(state, st);
-            if (f) await fail(`${at}: ${f.message}`);
+            const state = await s.state();
+            let f = stateExpectation(state, st);
+            const revealed = Boolean(f?.needsReveal);
+            if (revealed) f = stateExpectation(await s.state(undefined, undefined, false, false, { reveal: true }), st, { revealed: true });
+            if (f) await fail(`${at}: ${f.message}`, revealed ? undefined : state);
             break;
           }
           case 'expect-sent': {

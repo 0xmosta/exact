@@ -1078,3 +1078,19 @@ fn no_expectation_holds_once_the_run_has_ended() {
         unmet.summary
     );
 }
+
+#[test]
+fn dotted_state_record_is_observed_without_stopping_delivery() {
+    let source = r#"component App
+  state n = 1
+  view
+    text "Ok"
+test "record"
+  expect state.badge == 3
+  expect state n == 1
+"#;
+    let s = script::scripted("record", source, None).unwrap().remove(0);
+    assert!(s.delivery.stopped.is_none(), "{:?}", s.delivery.stopped);
+    assert!(matches!(s.items.first(), Some(script::Item::Observe(_))));
+    crate::expectations(&s).unwrap();
+}
