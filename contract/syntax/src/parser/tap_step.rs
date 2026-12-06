@@ -208,7 +208,7 @@ impl Parser {
                 if path.is_empty() {
                     return self.err(
                         "syntax-expected-step",
-                        &format!("`{verb} file` takes a path, not an empty string: write `\".\"` for the test file's folder"),
+                        format!("`{verb} file` takes a path, not an empty string: write `\".\"` for the test file's folder"),
                     );
                 }
                 files.push(path);
@@ -227,7 +227,7 @@ impl Parser {
             }
         }
         if files.is_empty() && items.is_empty() && text.is_none() && url.is_none() {
-            return self.err("syntax-expected-step", &format!("`{verb}` takes what the drag carries: `file \"path\"` (from the test file's folder), `item \"x-exact/<name>\" \"value\"`, `text \"…\"` or `url \"…\"`, as `tap \"zone\" {verb} text \"Mount Fuji\"`"));
+            return self.err("syntax-expected-step", format!("`{verb}` takes what the drag carries: `file \"path\"` (from the test file's folder), `item \"x-exact/<name>\" \"value\"`, `text \"…\"` or `url \"…\"`, as `tap \"zone\" {verb} text \"Mount Fuji\"`"));
         }
         Ok((files, items, text, url))
     }

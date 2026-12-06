@@ -1093,7 +1093,7 @@ fn transparent_bar_owner_preserves_ancestor_bars_and_reservations_on_scrollers()
     lay_out(&mut k2);
 
     let inner = k2.scroll_terms(k2.arena.key(slot(&k2, 5))).unwrap();
-    assert_eq!(inner.container[0], true);
+    assert!(inner.container[0]);
     assert_eq!(inner.reserved[0], Some(40.0));
     assert_eq!(top(&k2, 7), 0.0);
 

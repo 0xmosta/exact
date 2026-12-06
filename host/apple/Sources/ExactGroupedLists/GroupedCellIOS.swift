@@ -187,7 +187,6 @@ final class GroupedCell: UICollectionViewListCell {
         if !rest.isEmpty { super.pressesBegan(Set(rest), with: event) }
     }
     weak var menuSource: NodeView?
-    weak var ownerList: GroupedListView?
     var springLoadInteraction: UISpringLoadedInteraction?
     var springLoadOwner: (id: UInt32, incarnation: UInt64)?
     weak var springLoadList: GroupedListView?
@@ -332,7 +331,6 @@ final class GroupedCell: UICollectionViewListCell {
     #endif
     override func prepareForReuse() {
         super.prepareForReuse()
-        ownerList = nil
         #if os(iOS)
         detachSpringLoad()
         #endif

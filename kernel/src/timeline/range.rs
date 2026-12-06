@@ -23,25 +23,30 @@ pub enum Offset {
 
 impl Offset {
     pub(super) fn parse(token: &str) -> Option<Self> {
-        let (n, unit): (_, Option<fn(f32) -> Self>) = match token.strip_suffix('%') {
-            Some(n) => (n, Some(Self::Percent)),
+        enum Unit {
+            Px,
+            Percent,
+            Bare,
+        }
+        let (n, unit) = if let Some(n) = token.strip_suffix('%') {
+            (n, Unit::Percent)
+        } else if let Some((n, _)) = token
+            .len()
+            .checked_sub(2)
+            .and_then(|i| token.split_at_checked(i))
             // CSS units match in any case (`10PX`).
-            None => {
-                let split = token
-                    .len()
-                    .checked_sub(2)
-                    .and_then(|i| token.split_at_checked(i));
-                match split {
-                    Some((n, unit)) if unit.eq_ignore_ascii_case("px") => (n, Some(Self::Px)),
-                    _ => (token, None),
-                }
-            }
+            .filter(|(_, suffix)| suffix.eq_ignore_ascii_case("px"))
+        {
+            (n, Unit::Px)
+        } else {
+            (token, Unit::Bare)
         };
         let v = crate::style::parse_css_number(n)? as f32;
         match unit {
-            Some(unit) => v.is_finite().then(|| unit(v)),
+            Unit::Px => v.is_finite().then_some(Self::Px(v)),
+            Unit::Percent => v.is_finite().then_some(Self::Percent(v)),
             // A length needs its unit; only zero may go without (CSS Values 4 §6.1).
-            None => (v == 0.0).then_some(Self::Px(0.0)),
+            Unit::Bare => (v == 0.0).then_some(Self::Px(0.0)),
         }
     }
 

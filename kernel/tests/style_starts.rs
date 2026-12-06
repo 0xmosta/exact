@@ -61,13 +61,13 @@ fn tree() -> Kernel {
     node(15, NodeType::View, &alert);
     node(16, NodeType::Text, &[text("Message")]);
     node(17, NodeType::Text, &[text("More")]);
-    node(18, NodeType::Control, &[button.clone()]);
+    node(18, NodeType::Control, std::slice::from_ref(&button));
     node(19, NodeType::Text, &[text("OK")]);
     node(20, NodeType::View, &alert);
     node(21, NodeType::View, &[prop(PropId::AlertPart, "message")]);
     node(22, NodeType::Text, &[text("Message")]);
     node(23, NodeType::View, &[prop(PropId::AlertPart, "actions")]);
-    node(24, NodeType::Control, &[button.clone()]);
+    node(24, NodeType::Control, std::slice::from_ref(&button));
     node(25, NodeType::Text, &[text("OK")]);
     node(
         26,
@@ -90,7 +90,7 @@ fn tree() -> Kernel {
     node(30, NodeType::View, &[prop(PropId::SemanticTag, "dialog")]);
     node(31, NodeType::Text, &[text("Dialog")]);
     node(32, NodeType::TextInput, &[]);
-    node(33, NodeType::Control, &[button.clone()]);
+    node(33, NodeType::Control, std::slice::from_ref(&button));
     node(34, NodeType::Text, &[text("Button")]);
     node(
         35,

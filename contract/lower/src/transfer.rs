@@ -348,15 +348,12 @@ pub(crate) fn check_node(
             h.span,
         );
     }
-    match (data, draggable) {
-        (Some(a), None) => {
-            return err(
-                "lower-attr-pair",
-                format!("`dataTransfer` says what a drag carries, and this `{tag}` never drags. Add `draggable=true`, or a boolean binding that turns the drag on"),
-                a.span,
-            )
-        }
-        _ => {}
+    if let (Some(a), None) = (data, draggable) {
+        return err(
+            "lower-attr-pair",
+            format!("`dataTransfer` says what a drag carries, and this `{tag}` never drags. Add `draggable=true`, or a boolean binding that turns the drag on"),
+            a.span,
+        );
     }
     let (drop, drop_accept, drop_reject, springload) = (
         find("drop"),
@@ -396,7 +393,7 @@ pub(crate) fn check_node(
         let missing = drop.is_none() || drop_accept.is_none();
         let literal_without_custom = drop_accept.is_some_and(|a| match &a.value {
             Expr::Str(raw, _) => exact_plan::drag_accept::parse_drop_accept_literal(raw)
-                .map_or(false, |rule| !rule.accepts_custom()),
+                .is_ok_and(|rule| !rule.accepts_custom()),
             _ => false,
         });
         if missing || literal_without_custom {
