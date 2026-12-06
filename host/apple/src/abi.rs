@@ -778,14 +778,12 @@ impl<D: DataSource> Bridge<D> {
         // A reload carries the running store (`Carried::store`). A fresh
         // session takes the granted platform snapshot before its first query,
         // just like boot_fresh; neither path releases effects until commit.
-        if let Err(reason) = crate::watch_sync::startup(data.grants(), data.app_id()) {
-            return self.refuse(&reason);
-        }
-        let launch_store = self.links.io.and_then(|io| (io.preloads)()).map(|launch| {
-            launch.watch_store(&|| {
-                carried.is_some() && self.host.as_ref().is_some_and(Host::launch_store_pending)
-            })
-        });
+        let pending =
+            || carried.is_some() && self.host.as_ref().is_some_and(Host::launch_store_pending);
+        let (launch_store, endowed) = match self.endow_boot(&data, carried.is_none(), &pending) {
+            Ok(store) => store,
+            Err(reason) => return self.refuse(&reason),
+        };
         let crate::store::Endowed {
             bindings,
             snapshot,
@@ -793,10 +791,8 @@ impl<D: DataSource> Bridge<D> {
             secrets,
             unbound,
             presence,
-        } = match self.links.io {
-            Some(io) => (io.endow)(data.grants(), data.app_id(), carried.is_none()),
-            None => crate::store::Endowed::none(),
-        };
+            ..
+        } = endowed;
         if let Some(why) = unbound.as_deref().filter(|w| w.starts_with("stored: ")) {
             return self.prepare_error(&format!("boot: {why}"));
         }

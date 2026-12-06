@@ -78,9 +78,20 @@ macro_rules! host {
             if EXACT_LINKS.io.is_some() { $crate::launch_preloads::begin_plan(prewarm != 0, $plan, $new); }
         }
         /// The app delegate initializer, including after prewarming.
+        /// `read_store`: `0` leaves the store to the boot, `1` reads the store
+        /// for the first boot when `exact_preloads_begin` began the launch at
+        /// `main`, and `2` discards any in-flight or ready early store without
+        /// marking the launch (when protected data becomes unavailable).
         #[no_mangle]
-        pub extern "C" fn exact_preloads_launched() {
-            if EXACT_LINKS.io.is_some() { $crate::launch_preloads::launched_plan($plan, $new); }
+        pub extern "C" fn exact_preloads_launched(read_store: u32) {
+            if let Some(io) = EXACT_LINKS.io {
+                if read_store == 2 {
+                    $crate::launch_preloads::discard_store_early();
+                    return;
+                }
+                $crate::launch_preloads::launched_plan($plan, $new);
+                if read_store != 0 { $crate::launch_preloads::read_store_early(io.endow, $new); }
+            }
         }
         /// A foreground launch known to have been opened by a person.
         #[no_mangle]

@@ -43,7 +43,13 @@ extern "C" {
  * opened: didFinishLaunching once a person is known to have opened the app.
  * Repeated or reordered calls never send a definition twice. */
 void exact_preloads_begin(uint32_t prewarm);
-void exact_preloads_launched(void);
+/* read_store: 0 leaves the store to the boot; 1 also reads the app's store
+ * on a thread of its own, for the first boot to take unless something writes
+ * the store first, protected data becomes unavailable, or the launch window
+ * expires (only when exact_preloads_begin ran at main, so pass 1 only once
+ * the composition has run and with protected data available); 2 discards any
+ * in-flight or ready early store without marking the launch. */
+void exact_preloads_launched(uint32_t read_store);
 void exact_preloads_opened(void);
 /* From then on, a Rust panic first writes {"message","location"} as JSON to path, a
  * UTF-8 file path. The first call wins. */

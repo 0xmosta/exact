@@ -1,7 +1,9 @@
 //! One session's boots from the input buffer: prepare, then commit.
 
 use super::*;
+use crate::launch_preloads::StoreWatch;
 use exact_runner::DataSource;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TreeBase {
@@ -287,14 +289,8 @@ impl<D: DataSource> Bridge<D> {
         // frame is a returning user's; the executor thread takes the same
         // bindings for its requests. Build beside any running host: the dev
         // menu may use this fresh-state path to reload the baked plan.
-        // A fresh named drive empties leftover secrets before that read.
         // An archive that links no I/O binds nothing (LLP 1047.001).
-        crate::watch_sync::startup(data.grants(), data.app_id())?;
-        let launch_store = self
-            .links
-            .io
-            .and_then(|io| (io.preloads)())
-            .map(|launch| launch.watch_store(&|| false));
+        let (launch_store, endowed) = self.endow_boot(&data, true, &|| false)?;
         let crate::store::Endowed {
             bindings,
             snapshot,
@@ -302,10 +298,8 @@ impl<D: DataSource> Bridge<D> {
             secrets,
             unbound,
             presence,
-        } = match self.links.io {
-            Some(io) => (io.endow)(data.grants(), data.app_id(), true),
-            None => crate::store::Endowed::none(),
-        };
+            ..
+        } = endowed;
         let mut snapshot = snapshot;
         self.seed_window_state(&mut snapshot);
         let fonts = self.fonts;
@@ -403,5 +397,32 @@ impl<D: DataSource> Bridge<D> {
             }
             Err(e) => Err(format!("{e:?}")),
         }
+    }
+
+    /// The app's bindings and what its stores hold, for a boot, and the watch on
+    /// the launch's store writes, marked from the start when `pending` says so. A
+    /// fresh boot takes the read made while UIKit finished launching
+    /// ([`crate::launch_preloads::LaunchPreloads::take_store`]); every boot
+    /// spends it. A fresh named drive empties leftover secrets before a read.
+    pub(super) fn endow_boot(
+        &self,
+        data: &D,
+        fresh: bool,
+        pending: &dyn Fn() -> bool,
+    ) -> Result<(Option<Arc<StoreWatch>>, crate::store::Endowed), String> {
+        let launch = self.links.io.and_then(|io| (io.preloads)());
+        let early = launch
+            .as_ref()
+            .and_then(|l| l.take_store(data.grants(), data.app_id()));
+        if let Some((watch, endowed)) = early.filter(|_| fresh) {
+            return Ok((Some(watch), endowed));
+        }
+        crate::watch_sync::startup(data.grants(), data.app_id())?;
+        let watch = launch.map(|launch| launch.watch_store(pending));
+        let endowed = match self.links.io {
+            Some(io) => (io.endow)(data.grants(), data.app_id(), fresh),
+            None => crate::store::Endowed::none(),
+        };
+        Ok((watch, endowed))
     }
 }

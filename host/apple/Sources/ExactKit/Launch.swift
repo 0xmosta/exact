@@ -65,6 +65,7 @@ public final class ExactLaunch: NSObject {
     private var evaluateScheduled = false
     /// The app's `aria-busy` elements were the last outstanding work.
     private var declaredLast = false
+    private var protectedDataObserver: NSObjectProtocol?
     static let ttiTimeout = 30.0
 
     override init() {
@@ -74,6 +75,12 @@ public final class ExactLaunch: NSObject {
             marks[.process] = facts.constructorMono - facts.processAge
         }
         if facts.prewarm != 0 { suppressed = "prewarmed" }
+    }
+
+    deinit {
+        if let observer = protectedDataObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     // MARK: Host hooks (the adapter's app delegate)
@@ -90,9 +97,31 @@ public final class ExactLaunch: NSObject {
     /// Called from the app delegate's init, inside `UIApplicationMain` and after
     /// any prewarm pause. Observe calls this mark "main".
     public func delegateInit() {
-        if marks[.delegateInit] == nil { marks[.delegateInit] = CACurrentMediaTime() }
-        // The first code of a prewarmed process's real launch: what `main` deferred leaves here.
-        exact_preloads_launched()
+        let first = marks[.delegateInit] == nil
+        if first { marks[.delegateInit] = CACurrentMediaTime() }
+        // The first code of a prewarmed process's real launch: what `main` deferred leaves here. The adapter's `main`
+        // ran the composition after `main()` above, which configured the app group and installed the presence hook,
+        // so the store is read for the first boot while UIKit launches, unless the device is locked: that boot reads
+        // for itself. Without `main()`, nothing is read.
+        #if os(iOS)
+        let readStore = first && UIApplication.shared.isProtectedDataAvailable
+        if readStore {
+            protectedDataObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.protectedDataWillBecomeUnavailableNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                exact_preloads_launched(2)
+                if let observer = self?.protectedDataObserver {
+                    NotificationCenter.default.removeObserver(observer)
+                    self?.protectedDataObserver = nil
+                }
+            }
+        }
+        #else
+        let readStore = false
+        #endif
+        exact_preloads_launched(readStore ? 1 : 0)
     }
 
     /// A person has opened the app: the preloads that wait for that leave
