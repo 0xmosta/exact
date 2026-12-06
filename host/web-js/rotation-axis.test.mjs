@@ -25,6 +25,32 @@ component App
     svgExplicit = "fold 1s linear both"
     svgInherited = "angle 1s linear both"
     svgImplicit = "planar 1s linear both"
+  state svgFirstPlanar = "none"
+  state svgFirstSpatial = "none"
+  state svgUnderflow = "none"
+  state svgZeroAxis = "none"
+  state svgDotZero = "none"
+  state svgJunkFirst = "none"
+  state svgJunkLast = "none"
+  state svgJunkNamed = "none"
+  action refuseSVGFirst
+    svgFirstPlanar = "angle 1s linear both"
+    svgFirstSpatial = "angle 1s linear both"
+    svgUnderflow = "angle 1s linear both"
+    svgZeroAxis = "angle 1s linear both"
+    svgDotZero = "angle 1s linear both"
+    svgJunkFirst = "angle 1s linear both"
+    svgJunkLast = "angle 1s linear both"
+    svgJunkNamed = "angle 1s linear both"
+  state planarFirst = "90deg 0 0 1"
+  state spatialFirst = "90deg 1 0 0"
+  state underflow = "90deg 1e-50 0 1"
+  state zeroAxis = "90deg 0 0 0"
+  state dotZero = "90deg 0.0 0 1"
+  state junkFirst = "junkdeg 1 0 0"
+  state junkLast = "1 0 0 junk"
+  state junkNamed = "junk x"
+  state firstAngle = "0deg 1 0 0"
   state negative = "0 0 -1 0deg"
   state spring = false
   action springTurn
@@ -39,6 +65,15 @@ component App
         rect testId="svg-explicit" width=10 height=10 animation=svgExplicit
         rect testId="svg-inherited" width=10 height=10 rotate="0deg x" animation=svgInherited
         rect testId="svg-implicit" width=10 height=10 rotate="10deg x" animation=svgImplicit
+        rect testId="svg-first-planar" width=10 height=10 rotate=planarFirst animation=svgFirstPlanar
+        rect testId="svg-first-spatial" width=10 height=10 rotate=spatialFirst animation=svgFirstSpatial
+        rect testId="svg-underflow" width=10 height=10 rotate=underflow animation=svgUnderflow
+        rect testId="svg-zero-axis" width=10 height=10 rotate=zeroAxis animation=svgZeroAxis
+        rect testId="svg-dot-zero" width=10 height=10 rotate=dotZero animation=svgDotZero
+        rect testId="svg-junk-first" width=10 height=10 rotate=junkFirst animation=svgJunkFirst
+        rect testId="svg-junk-last" width=10 height=10 rotate=junkLast animation=svgJunkLast
+        rect testId="svg-junk-named" width=10 height=10 rotate=junkNamed animation=svgJunkNamed
+      button "SVG first" testId="svg-first" press=refuseSVGFirst
       button "Spring" testId="spring-turn" press=springTurn
       view testId="spring" width=120 height=60 rotate=(spring ? "90deg y" : "90deg x") transition="rotate -exact-spring(100, 10, 1)"
       view testId="negative-literal" rotate="0 0 -1 0deg" animation="negative 1s linear both"
@@ -47,6 +82,7 @@ component App
       view testId="explicit" width=120 height=60 background-color="red" animation="fold 1s linear both"
       view testId="implicit" width=120 height=60 background-color="blue" rotate="0deg x" animation="angle 1s linear both"
       view testId="dynamic" width=120 height=60 background-color="green" rotate=rotation animation="angle 1s linear both"
+      view testId="dynamic-first" width=120 height=60 background-color="green" rotate=firstAngle animation="angle 1s linear both"
       view rotate="0deg x"
         view testId="plane" width=120 height=60 background-color="black" animation="angle 1s linear both"
 `;
@@ -106,7 +142,8 @@ for (const target of ['js', 'wasm']) {
       const size = id => page.locator(`[data-testid="${id}"]`).evaluate(el => {
         const r = el.getBoundingClientRect(); return [r.width, r.height];
       });
-      for (const id of ['explicit', 'implicit', 'dynamic']) {
+      // A bound angle-first rotation keeps its axis for an angle-only keyframe.
+      for (const id of ['explicit', 'implicit', 'dynamic', 'dynamic-first']) {
         const [w, h] = await size(id);
         expect(w).toBeCloseTo(120, 3);
         expect(h).toBeCloseTo(60 * Math.SQRT1_2, 3);
@@ -146,6 +183,18 @@ for (const target of ['js', 'wasm']) {
       await page.locator('[data-testid="svg-refuse"]').click();
       for (const id of ['svg-explicit', 'svg-inherited', 'svg-implicit']) {
         expect(await page.locator(`[data-testid="${id}"]`).evaluate(el => el.getAnimations().length)).toBe(0);
+      }
+      // `90deg 0 0 1` turns in the plane, so an SVG element keeps its animation;
+      // `90deg 1 0 0` is spatial and is refused, as `1 0 0 90deg` is.
+      await page.locator('[data-testid="svg-first"]').click();
+      expect(await page.locator('[data-testid="svg-first-planar"]').evaluate(el => el.getAnimations().length)).toBeGreaterThan(0);
+      expect(await page.locator('[data-testid="svg-first-spatial"]').evaluate(el => el.getAnimations().length)).toBe(0);
+      // The readers round the axis to f32 as the kernel does: `1e-50` is 0, so
+      // `90deg 1e-50 0 1` and `90deg 0.0 0 1` are planar, and zero-length or
+      // malformed rotations yield no axis, so none of them refuses an angle-only animation.
+      for (const id of ['svg-underflow', 'svg-zero-axis', 'svg-dot-zero', 'svg-junk-first', 'svg-junk-last', 'svg-junk-named']) {
+        expect(await page.locator(`[data-testid="${id}"]`).evaluate(el => el.getAnimations().length), id).toBeGreaterThan(0);
+        expect(await page.locator(`[data-testid="${id}"]`).evaluate(el => el.style.getPropertyValue('--exact-rotate-axis')), id).toBe('');
       }
     } finally {
       await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true });

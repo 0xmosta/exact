@@ -365,8 +365,9 @@ impl Em<'_> {
         let say = self.uses.rt("say");
         let spatial = serde_json::to_string(&spatial).unwrap();
         let inherited = serde_json::to_string(&inherited).unwrap();
+        let axis_js = super::rows::ROTATE_AXIS_JS;
         Ok(Some(format!(
-            r#"()=>{{const v=({f})(),r=String(({rotate})()).trim().split(/\s+/),axis=r.length===4?(Number(r[0])!==0||Number(r[1])!==0):r.some(w=>/^[xy]$/i.test(w)),style=document.createElement('div').style;style.animation=v??'';const names=style.animationName.split(',').map(n=>n.trim().replace(/^['"]|['"]$/g,''));if(names.some(n=>{spatial}.includes(n)||axis&&{inherited}.includes(n))){{{say}('animation refused: spatial rotation on an SVG element; animate a box around the svg');return 'none'}}return v}}"#
+            r#"()=>{{const v=({f})(),a=({axis_js})(({rotate})()),axis=!!(a&&(/^[xy]$/i.test(a)||a.split(' ').slice(0,2).some(x=>Math.fround(Number(x))!==0))),style=document.createElement('div').style;style.animation=v??'';const names=style.animationName.split(',').map(n=>n.trim().replace(/^['"]|['"]$/g,''));if(names.some(n=>{spatial}.includes(n)||axis&&{inherited}.includes(n))){{{say}('animation refused: spatial rotation on an SVG element; animate a box around the svg');return 'none'}}return v}}"#
         )))
     }
 
