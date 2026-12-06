@@ -1,5 +1,5 @@
-//! Wayland desktop window specification and lifecycle state (LLP 1133.025,
-//! 2026-12-02). Pure Rust so the state machine, receipt parsing, token expiry,
+//! Linux desktop window specification and lifecycle state (LLP 1133.025,
+//! 2026-12-02; LLP 1015 §7). Pure Rust so the state machine, receipt parsing, token expiry,
 //! and presenter page-visibility transitions are unit-tested on macOS too.
 
 use crate::event_loop::LocalPlan;
@@ -142,7 +142,7 @@ impl PendingToken {
 /// What a `WindowEvent::CloseRequested` should do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CloseAction {
-    /// Destroy the Wayland surface and keep the session running (`keepRunning`).
+    /// Destroy the window surface and keep the session running (`keepRunning`).
     Hide,
     /// Ask `beforeunload`; exit if not vetoed.
     AskBeforeUnload,
@@ -153,7 +153,7 @@ pub(crate) enum CloseAction {
 /// What a Contract `hideWindow()` command should do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HideAction {
-    /// Destroy the current Wayland surface and put the page away.
+    /// Destroy the current window surface and put the page away.
     Hide,
     /// The window is already hidden; no-op.
     AlreadyHidden,
@@ -161,11 +161,11 @@ pub(crate) enum HideAction {
     Refused(&'static str),
 }
 
-/// Pure lifecycle state shared by the Wayland event loop and unit tests.
+/// Pure lifecycle state shared by the desktop window event loop and unit tests.
 pub(crate) struct LifecycleState<W: Copy + Eq> {
     /// Whether user close and `hideWindow()` keep the session running.
     pub(crate) keep_running: bool,
-    /// Whether the Wayland surface is intentionally hidden.
+    /// Whether the window surface is intentionally hidden.
     pub(crate) hidden: bool,
     /// Whether the app called `close()` directly.
     pub(crate) closing: bool,
@@ -180,7 +180,7 @@ pub(crate) struct LifecycleState<W: Copy + Eq> {
 }
 
 impl<W: Copy + Eq> LifecycleState<W> {
-    /// Create lifecycle state for a Wayland session.
+    /// Create lifecycle state for a desktop window session.
     pub(crate) fn new(keep_running: bool, initial_size: (f32, f32)) -> Self {
         Self {
             keep_running,
@@ -270,7 +270,7 @@ pub(crate) fn apply_initial_desktop_page<D: DataSource>(
     presenter.set_page(page)
 }
 
-/// Put the page away when the Wayland window is hidden under `keepRunning`,
+/// Put the page away when the desktop window is hidden under `keepRunning`,
 /// matching `host/windows/src/window/lifecycle.rs`.
 pub(crate) fn apply_hide_page<D: DataSource>(presenter: &mut Presenter<D>) -> Option<String> {
     let mut page = presenter.host().runner().page();
@@ -362,7 +362,7 @@ fn probe_hidden_first_pixel<D: DataSource>(presenter: &mut Presenter<D>) {
     debug_assert!(!newly_acknowledged || presenter.last_frame_succeeded());
 }
 
-/// Restore the page when the Wayland window is recreated and shown again.
+/// Restore the page when the desktop window is recreated and shown again.
 pub(crate) fn apply_show_page<D: DataSource>(
     presenter: &mut Presenter<D>,
     focused: bool,
@@ -426,6 +426,29 @@ mod tests {
         assert_eq!(empty, WindowSpec::default());
         assert_eq!(empty.initial_size((420.0, 860.0), false), (420.0, 860.0));
         assert_eq!(empty.min_size(), None);
+
+        // Single-axis minimums leave the unconstrained axis at 0.0 and stay valid on X11.
+        let min_w_only = WindowSpec::from_receipt(&json!({
+            "embedded": { "window": { "minWidth": 360 } }
+        }));
+        assert_eq!(min_w_only.min_size(), Some((360.0, 0.0)));
+        assert!(crate::desktop_window::validate_x11_window_size(
+            min_w_only.initial_size((420.0, 860.0), false),
+            min_w_only.min_size(),
+            &[1.0, 2.0],
+        )
+        .is_ok());
+
+        let min_h_only = WindowSpec::from_receipt(&json!({
+            "embedded": { "window": { "minHeight": 420 } }
+        }));
+        assert_eq!(min_h_only.min_size(), Some((0.0, 420.0)));
+        assert!(crate::desktop_window::validate_x11_window_size(
+            min_h_only.initial_size((420.0, 860.0), false),
+            min_h_only.min_size(),
+            &[1.0, 2.0],
+        )
+        .is_ok());
     }
 
     #[test]

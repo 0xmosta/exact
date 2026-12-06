@@ -1,5 +1,5 @@
-//! Linux Wayland status items via `org.kde.StatusNotifierItem` and
-//! `com.canonical.dbusmenu` over `zbus` (LLP 1133.025, 2026-12-02).
+//! Linux desktop status items via `org.kde.StatusNotifierItem` and
+//! `com.canonical.dbusmenu` over `zbus` (LLP 1133.025, 2026-12-02; LLP 1015 §7).
 //!
 //! Each `-exact-menu="status"` button gets its own session-bus service name
 //! (`org.kde.StatusNotifierItem-<pid>-<n>`) serving `/StatusNotifierItem` and
@@ -54,7 +54,7 @@ pub(super) struct TrayHost {
 }
 
 impl TrayHost {
-    /// Start the session-bus tray actor. Does not block the Wayland UI thread.
+    /// Start the session-bus tray actor. Does not block the window UI thread.
     pub(super) fn new(app_id: String, app_name: String, proxy: EventLoopProxy<Event>) -> Self {
         let (tx, rx) = async_channel::unbounded::<Vec<ItemSpec>>();
         let thread = std::thread::Builder::new()
@@ -76,6 +76,11 @@ impl TrayHost {
     /// Look up the latest synced status item for `node` (used by `TrayActivate`).
     pub(super) fn item(&self, node: u32) -> Option<&StatusItem> {
         self.items.iter().find(|item| item.node == node)
+    }
+
+    /// Whether any status item is currently synced from the tree.
+    pub(super) fn has_items(&self) -> bool {
+        !self.items.is_empty()
     }
 
     /// Reconcile placed `-exact-menu="status"` buttons against the presenter tree.

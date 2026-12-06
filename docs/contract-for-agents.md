@@ -7132,7 +7132,9 @@ Two more presentations of a button reach past the window
 id, or alone, also files the button in the app's Dock menu:
 `-exact-menu="file dock"` is New Conversation in File and in the Dock menu.
 `-exact-menu="status"`, alone, places the button in the macOS menu bar, the
-Windows notification area or the Wayland Linux tray. Its text or
+Windows notification area, or the Linux desktop tray (StatusNotifierItem over
+the session bus on Wayland and X11 where a watcher runs; X11 refuses the XEmbed
+tray by name). Its text or
 `aria-label` is the item's title and tooltip, one `img` or `svg` child its
 image, and its `popovertarget` menu the item's menu. On macOS the image is
 a template. On Windows a `symbol:` uses the taskbar's text colour, an `svg`
@@ -7143,17 +7145,18 @@ On macOS a click opens the menu or runs `press` when there is no menu. On
 Windows a left click runs `press` or opens the menu when there is no `press`
 handler, and a right click opens the menu. Windows anchors the menu to the
 icon's rectangle and keeps it clear of the taskbar, including one that hides
-automatically. On Wayland Linux the panel draws
-the menu and item activation runs `press` when the button declares it.
-On these hosts the button takes no room in the page. Other hosts keep it as
-an ordinary button. The menu ends with Quit on Wayland Linux and in a macOS
-accessory app, or with Exit on Windows. `-exact-menu-remove="status-quit"`
-removes that item. On Windows
-a placed status item leaves the close button closing the app, as Windows'
-guidelines advise; only `keepRunning` makes it hide the window. Bare `focus()`
-shows a hidden window on macOS, Windows and Wayland Linux. On those hosts,
-`hideWindow()` puts it away again with the app still running under
-`keepRunning`. A one-window macOS app with a placed status item can also
+automatically. In a Linux desktop window (Wayland, or X11 checked under Xvfb)
+the panel draws the menu and item activation runs `press` when the button
+declares it. On these hosts the button takes no room in the page. Other hosts
+(including DRM/KMS and headless Linux) keep it as an ordinary button. The menu
+ends with Quit in a Linux desktop window and in a macOS accessory app, or with
+Exit on Windows. `-exact-menu-remove="status-quit"` removes that item. On
+Windows a placed status item leaves the close button closing the app, as
+Windows' guidelines advise; only `keepRunning` makes it hide the window. Bare
+`focus()` shows a hidden window on macOS, Windows, and Linux desktop windows
+(X11 refuses `xdg_activation_v1` tokens and keeps winit's own focus and
+attention requests). On those hosts, `hideWindow()` puts it away again with the
+app still running under `keepRunning`. A one-window macOS app with a placed status item can also
 hide its window. The host logs a refusal where the app cannot hide its
 window. The agent lists the items as `state.statusItems` and `state.dockMenu`.
 

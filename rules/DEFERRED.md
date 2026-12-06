@@ -643,7 +643,8 @@ over `zbus`), `host.linux.window` (`width`, `height`, `minWidth`, `minHeight`, `
 and close-to-tray via destroy-and-recreate (keeping `Presenter` alive), bare `focus()` activation via
 `xdg_activation_v1` (consuming and unsetting startup `XDG_ACTIVATION_TOKEN`), and single-instance
 `org.freedesktop.Application` handoff. Still refused on Linux: `@exact/login-item`, `@exact/dock` attention,
-launch-hidden, X11/XEmbed, helper daemons, window position restoration, and kiosk/DRM status items.
+launch-hidden, the XEmbed tray, helper daemons, window position restoration, and kiosk/DRM status items.
+**Expanded (Charlie, 2026-12-05; LLP 1015 §7; #3292).** An X11 window on Linux: a window, painting and basic input (pointer, wheel, keys), through winit, softbuffer and the session bus, with no X protocol code of Exact's. Consumer: a contributor's GNOME-on-Xorg desktop (Debian 13), whose patch it builds on. Take: waived. Checked under Xvfb; no Xorg desktop runs it in the lane. Still refused on X11: the XEmbed tray, drops and drag out, `xdg_activation_v1` tokens, the rotation angle, and any feature that needs Xlib or XCB calls of Exact's. Not claimed: input methods, a scale other than 1, decorations and focus policy, a system clipboard.
 **Expanded (Daehyeon Mun, 2026-10-28, waived; LLP 1021 §5.3.3; built
 2026-10-28):** File ▸ Close Window's chord, `-exact-menu-keys="close-window=…"`
 on the root, for the T3 Code clone, whose original leaves Close Window without

@@ -169,19 +169,60 @@ chat demo, with model conversations through a local OpenRouter service. It belon
 to the root workspace and does not use Snapback. Run `bun apps/messages/service.ts`
 and `bun host/web/dev.mjs --app messages --port 8767`.
 
-### Linux Wayland windows
+### Linux desktop windows
 
-From a Wayland session, run the binary printed by `bun exact.mjs linux` to open a
-window. The compositor owns the display and sends the window its input.
+Run the binary printed by `bun exact.mjs linux` from a desktop session to open a
+window. With no `EXACT_DRM`, VNC, or headless request, the host selects Wayland
+when `WAYLAND_DISPLAY` or `WAYLAND_SOCKET` is non-empty, else X11 when `DISPLAY`
+is non-empty (`XDG_SESSION_TYPE` is not read). The compositor or server owns the
+display and sends the window its input. If `DISPLAY` names no reachable X
+server, stays silent for five seconds during startup (up to a 60-second ceiling),
+lacks a required X11 extension
+(such as `RANDR`, `XInput2`, or `XKB`), or a required runtime library (such as
+`libxkbcommon-x11.so.0`) is absent, the host exits with status 1 and prints an
+error naming `DISPLAY`, the cause, and both ways out (unset `DISPLAY`, or set
+`EXACT_DRM=<card>` to use the console); it does not fall through to the console.
+
 The insertion caret follows the blink cycle and idle timeout the desktop publishes
 through the settings portal. With the GTK defaults it blinks every 1.2 seconds and
-stays visible after 10 idle seconds.
-`EXACT_SIZE` supplies the initial logical window size. Setting `EXACT_DRM` or
-requesting VNC selects the DRM/KMS console path. Agent runs are headless.
+stays visible after 10 idle seconds. `EXACT_SIZE` supplies the initial logical
+window size. Setting `EXACT_DRM` or requesting VNC selects the DRM/KMS console
+path. Agent runs are headless. Desktop windows read the desktop’s light or dark
+preference from the XDG Settings portal; a change updates the app’s
+`prefers-color-scheme` and, on Wayland, the window decorations.
 
-Wayland windows read the desktop’s light or dark preference from the XDG
-Settings portal. A change updates the window decorations and the app’s
-`prefers-color-scheme`.
+An X11 window runs through winit, softbuffer, and the session bus with no X
+protocol code in Exact (LLP 1015 §7); no Xorg desktop runs it in automated
+checks, so it is checked under Xvfb:
+
+- **Checked under Xvfb:** a mapped window with its title (embedded NUL bytes are
+  replaced by `U+FFFD` on X11) and `WM_CLASS` (the app id in both halves,
+  matching `StartupWMClass`), `EXACT_SIZE` sizing (sizes outside X11's
+  `1..=65535` physical pixel range exit 1 with a diagnostic), 3840×2160 resize
+  with MIT-SHM and wire-path painting without MIT-SHM (within the server's
+  maximum request length), depth-24 roots, painting (pixel-equal to the headless
+  buffer), and basic input (pointer click, wheel scroll, and keys).
+  (`host.linux.window` sizes and single-axis minimums share the same winit
+  sizing path and are unit-tested in `exact-linux`.)
+- **Not claimed:** input methods (winit's IME stays off on X11), a scale other
+  than 1, a window manager's decorations and focus policy, and a system
+  clipboard.
+- **Refused:** drops and drag out (LLP 1094.001 D8), `xdg_activation_v1` tokens
+  (bare `focus()` keeps winit's own attention and focus request), the output
+  rotation angle (monitor aspect only, zero turns), the XEmbed tray (status
+  items ride StatusNotifierItem over the session bus where the desktop runs a
+  watcher), and 16- or 30-bit root visuals unsupported by `softbuffer 0.4.8`
+  (exit 1 naming `DISPLAY`, the 24-bit/32-bit TrueColor root requirement, and
+  both ways out). Each refused runtime feature an app can use is refused by name
+  once at window creation or when a reloaded plan or update introduces it.
+
+Known differences on X11: winit's X11 backend marks the window `XdndAware`, so a
+file manager shows a drop as accepted and the host discards it; without MIT-SHM,
+upstream `softbuffer 0.4.8` sends a frame in one `PutImage` request and fails
+when a frame exceeds the X server's maximum request length; and upstream
+`winit 0.30.13` emits `MouseWheel` on both press and release of non-emulated
+X11 scroll buttons 4..=7 (doubling legacy/XTEST clicks from one 48 px step to
+two; evdev/libinput wheels deliver XInput2 axis valuators instead).
 
 ### Linux KMS rotation and VNC
 
@@ -791,19 +832,22 @@ against Close putting a program in the notification area
 ([notification area](https://learn.microsoft.com/windows/win32/uxguide/winenv-notification)).
 The icon's menu ends with Exit, which asks `beforeunload` and ends the app.
 
-A Linux Wayland app follows the same rule under `host.linux.window` (`width`, `height`,
-`minWidth`, `minHeight`, `keepRunning`; LLP 1133.025, 2026-12-02). With `"keepRunning": true`,
-closing the window or calling `hideWindow()` destroys the Wayland surface while the session,
-timers, and data code keep running (`visibilityState`, `persisted`, and `restores` read as on
-macOS and Windows); without `keepRunning`, closing asks `beforeunload` and ends the app, and
-`hideWindow()` is refused in the journal. Under `keepRunning`, the process claims its
+A Linux desktop window app (Wayland, and X11 checked under Xvfb; LLP 1133.025, 2026-12-02;
+LLP 1015 §7) follows the same rule under `host.linux.window` (`width`, `height`, `minWidth`,
+`minHeight`, `keepRunning`). With `"keepRunning": true`, closing the window or calling
+`hideWindow()` destroys the window surface while the session, timers, and data code keep
+running (`visibilityState`, `persisted`, and `restores` read as on macOS and Windows);
+without `keepRunning`, closing asks `beforeunload` and ends the app, and `hideWindow()` is
+refused in the journal. Under `keepRunning`, the process claims its
 `org.freedesktop.Application` name on the session D-Bus so relaunching from the dock or app
-launcher activates the running instance (and delivers any `XDG_ACTIVATION_TOKEN` or URIs),
-including on stock GNOME where no StatusNotifierWatcher runs. Bare `focus()` recreates a hidden
-window or activates a mapped one via `xdg_activation_v1` when a token is available. Each
-`-exact-menu="status"` button is exported as an `org.kde.StatusNotifierItem` with its menu
-popover served natively via `com.canonical.dbusmenu` (ending with Quit unless
-`-exact-menu-remove` includes `status-quit`).
+launcher activates the running instance (delivering URIs, and on Wayland any
+`XDG_ACTIVATION_TOKEN`), including on stock GNOME where no StatusNotifierWatcher runs. Bare
+`focus()` recreates a hidden window or activates a mapped one: on Wayland via
+`xdg_activation_v1` when a token is available, and on X11 via winit's focus and attention
+request (X11 refuses `xdg_activation_v1` tokens by name). Each `-exact-menu="status"` button
+is exported as an `org.kde.StatusNotifierItem` with its menu popover served natively via
+`com.canonical.dbusmenu` (ending with Quit unless `-exact-menu-remove` includes
+`status-quit`; X11 refuses the XEmbed tray by name).
 
 A native module whose work must finish before the app exits (a child process
 to stop, a socket to flush) overrides `willQuit(done:)`. On every orderly

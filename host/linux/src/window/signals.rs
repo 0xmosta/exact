@@ -62,7 +62,7 @@ impl Signals {
     pub(super) fn install(quit: impl FnOnce() + Send + 'static) -> io::Result<Self> {
         STATUS
             .compare_exchange(INACTIVE, RUNNING, SeqCst, SeqCst)
-            .map_err(|_| io::Error::other("a Wayland signal listener is already running"))?;
+            .map_err(|_| io::Error::other("a window signal listener is already running"))?;
         let mut signals = Self {
             previous: Vec::new(),
             listener: None,

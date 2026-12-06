@@ -561,6 +561,17 @@ pub fn uses(plan: &Plan) -> Uses {
     plan_uses(plan, code_uses(plan, |_| None))
 }
 
+/// Whether `plan` has a drag source that can be enabled (`draggable` not
+/// constant `false`). Distinct from [`Capability::DragOut`], which also links
+/// for an explicitly disabled `draggable=false`.
+pub fn can_drag_out(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.kind == BindingKind::Prop
+            && b.id == PropId::Draggable as u16
+            && constant_bool(plan, plan.code(b.expr)) != Some(false)
+    })
+}
+
 fn plan_uses(plan: &Plan, mut uses: Uses) -> Uses {
     if plan.tools.iter().any(|t| {
         serde_json::from_str::<serde_json::Value>(plan.str(t.face)).is_ok_and(|face| {

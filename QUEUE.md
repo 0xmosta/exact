@@ -2400,10 +2400,10 @@ every lander, and debt that is causing bugs.
   rule today); a pan chaining out of a nested scroll view at its edge (UIKit's own;
   the agent's wheel chains).
 - **Linux host** (LLP 1015 §7): evdev has carried no real event yet; `canvas`; libinput and
-  xkbcommon (acceleration, touchpad gestures, hotplug, non-US keymaps); the host has no X11
-  window path; selection, IME, a caret blink; `text_decoration`, `font_family`, RTL;
+  xkbcommon (acceleration, touchpad gestures, hotplug, non-US keymaps); selection, IME, a caret blink; `text_decoration`, `font_family`, RTL;
   shadows, gradients, grid; JPEG, image URLs; accessibility; a font cache; text pixel
   fixtures against Chrome (the Linux tests pin a font, `host/painted/tests/pinned/`; Chrome draws the system's).
+- **Linux X11 window** (LLP 1015 §7, #3292): X11 has not run on an Xorg desktop in the lane; decorations, focus, HiDPI and input methods are unverified there. Upstream `softbuffer 0.4.8` / `winit 0.30.13` X11 limits to revisit when upstream releases fix them: non-SHM `PutImage` splitting at `maximum_request_bytes`, documented opaque presentation on depth-32 visuals for 16-/30-bit roots, and ignoring `XI_ButtonRelease` for non-emulated scroll buttons 4..=7.
 - **CSS native interaction/painter gaps (diaries kanban F11, minesweeper F4, ledger F1, pomodoro F2)** (2026-10-04, CSS lane): user-select contain on every host (text since 2026-10-12 and all since 2026-10-20 are honoured on the web, macOS and iOS; Linux, Windows and Android take both as auto); dotted/dashed and other border styles; decoration color/style/thickness and Linux underline skip-ink:auto. Current compiler/driver diagnoses each declared limit.
 - **A WebKit retirement whose session stays open** (#1414). An unmounted player’s last post needs the view until WebKit services its flush. Closing the package session releases a stalled flush. Releasing the view on independent document loss while that flush stays pending remains unverified.
 - Present the iOS full-screen controller and start and end full screen using its controls. Compare the reported fullscreen state with the inline controller's transitions (#1799).

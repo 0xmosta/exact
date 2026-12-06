@@ -1,4 +1,4 @@
-//! AT-SPI for the Wayland window (LLP 1115.004 D11).
+//! AT-SPI for the desktop window (LLP 1115.004 D11).
 use super::Event;
 use accesskit::{ActivationHandler, TreeUpdate};
 use accesskit_winit::{Adapter, WindowEvent};

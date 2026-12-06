@@ -22,7 +22,7 @@ pub(super) struct Input {
     buttons: u32,
     /// Whether the drag listener hands the window its whole pointer, each
     /// event with its seat and a button with its serial, which winit's lack,
-    /// so winit's pointer is not heard (Wayland; LLP 1094.000 D13).
+    /// so winit's pointer is not heard (Wayland drags; LLP 1094.000 D13).
     listened: bool,
     /// The seat whose pointer the window follows: the last heard, and while
     /// it holds a button the window heard pressed, the only one heard.
@@ -41,6 +41,8 @@ pub(super) struct Input {
     previous_click: Option<(f64, (f32, f32), u32)>,
     focused: bool,
     occluded: bool,
+    /// Leave winit's IME off on X11, where input methods are not claimed (LLP 1015 §7).
+    pub(super) ime_disabled: bool,
     allowed: Option<Target>,
     session: Option<Target>,
     preedit: Preedit,
@@ -396,7 +398,7 @@ impl Input {
                     })?;
                 }
             }
-            WindowEvent::Ime(event) => self.ime(presenter, event),
+            WindowEvent::Ime(event) if !self.ime_disabled => self.ime(presenter, event),
             _ => {}
         }
         self.update_ime(presenter, window);
@@ -408,6 +410,9 @@ impl Input {
         presenter: &mut Presenter<D>,
         window: &Window,
     ) {
+        if self.ime_disabled {
+            return;
+        }
         let target = presenter.ime_target().filter(|_| self.focused);
         if target != self.allowed {
             presenter.ime_end();

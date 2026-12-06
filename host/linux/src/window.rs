@@ -1,11 +1,12 @@
-//! A Wayland window presents Exact's painted frames through a compositor
-//! surface. Winit waits for compositor input, keyboard repeats and presenter work.
+//! A desktop window presents Exact's painted frames through a Wayland
+//! compositor or an X11 server. Winit waits for input, keyboard repeats and
+//! presenter work.
 //!
 //! Under `host.linux.window.keepRunning` (LLP 1133.025, 2026-12-02), closing or
-//! calling `hideWindow()` destroys the Wayland surface while keeping the
+//! calling `hideWindow()` destroys the window surface while keeping the
 //! [`Session`] and event loop running; bare `focus()`, a status item action, or
 //! a second launch over `org.freedesktop.Application` recreates the surface and
-//! passes any `xdg_activation_v1` token.
+//! passes any activation token the display provides.
 
 mod accessibility;
 mod activate;
@@ -19,6 +20,7 @@ mod tray;
 mod tray_wire;
 
 use crate::event_loop::LocalPlan;
+use crate::{WindowBackend, X11Refused};
 use exact_painted::app::{boot_presenter, Config, LaunchArgument};
 use exact_painted::desktop::WindowSettings;
 use exact_painted::presenter::top::StatusMenuAction;
@@ -27,18 +29,28 @@ use exact_painted::window_title::WindowTitle;
 use exact_runner::DataSource;
 use smithay_client_toolkit::reexports::client::backend::ObjectData;
 use std::cell::Cell;
+use std::io::Write;
 use std::num::NonZeroU32;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::platform::wayland::WindowAttributesExtWayland;
+use winit::platform::wayland::{
+    EventLoopBuilderExtWayland, EventLoopExtWayland, WindowAttributesExtWayland,
+};
+use winit::platform::x11::EventLoopBuilderExtX11;
 use winit::window::{Theme, Window, WindowId};
 
-pub(super) fn run<D: DataSource + Default>(config: &mut Config, started: Instant) -> i32 {
+pub(super) fn run<D: DataSource + Default>(
+    config: &mut Config,
+    started: Instant,
+    backend: WindowBackend,
+) -> i32 {
+    debug_assert!(!config.headless());
     // Consume and clear XDG_ACTIVATION_TOKEN before booting data crates or child processes.
     let startup_token = spec::take_startup_activation_token();
     let receipt: serde_json::Value = serde_json::from_str(&config.compat).unwrap_or_default();
@@ -57,10 +69,10 @@ pub(super) fn run<D: DataSource + Default>(config: &mut Config, started: Instant
     let initial_size = window_spec.initial_size(config.size, exact_size_set);
     config.size = initial_size;
 
-    let events = match EventLoop::<Event>::with_user_event().build() {
+    let (events, x11_watchdog) = match build_event_loop(backend) {
         Ok(events) => events,
         Err(error) => {
-            eprintln!("exact: Wayland: {error}");
+            let _ = writeln!(std::io::stderr(), "{error}");
             return 1;
         }
     };
@@ -90,12 +102,18 @@ pub(super) fn run<D: DataSource + Default>(config: &mut Config, started: Instant
     }) {
         Ok(signals) => signals,
         Err(error) => {
-            eprintln!("exact: Wayland: termination signals: {error}");
+            let _ = writeln!(
+                std::io::stderr(),
+                "exact: window: termination signals: {error}"
+            );
             return 1;
         }
     };
 
     let mut app = App::<D> {
+        backend,
+        x11_refused: (backend == WindowBackend::X11).then(X11Refused::default),
+        x11_watchdog,
         proxy: events.create_proxy(),
         local_plan: config.dev_plan.as_deref().map(LocalPlan::new),
         config,
@@ -115,6 +133,7 @@ pub(super) fn run<D: DataSource + Default>(config: &mut Config, started: Instant
     };
     let result = app.run(events);
     // Release tray, window surface, and single-instance registration while finishing presenter teardown.
+    app.x11_watchdog = None;
     app.tray = None;
     app.drop_view_without_hiding();
     if let Some(mut presenter) = app.session.take().map(|session| session.presenter) {
@@ -124,7 +143,7 @@ pub(super) fn run<D: DataSource + Default>(config: &mut Config, started: Instant
     match result {
         Ok(()) => 0,
         Err(error) => {
-            eprintln!("exact: Wayland: {error}");
+            let _ = writeln!(std::io::stderr(), "exact: window: {error}");
             1
         }
     }
@@ -154,6 +173,9 @@ enum Event {
 }
 
 struct App<'a, D: DataSource> {
+    backend: WindowBackend,
+    x11_refused: Option<X11Refused>,
+    x11_watchdog: Option<X11StartupWatchdog>,
     proxy: EventLoopProxy<Event>,
     config: &'a mut Config,
     local_plan: Option<LocalPlan>,
@@ -172,7 +194,7 @@ struct App<'a, D: DataSource> {
     closed: Rc<Cell<bool>>,
 }
 
-/// Presenter state that persists across Wayland surface hide/recreate cycles.
+/// Presenter state that persists across window surface hide/recreate cycles.
 struct Session<D: DataSource> {
     presenter: Presenter<D>,
     title: WindowTitle,
@@ -180,7 +202,7 @@ struct Session<D: DataSource> {
     presented: bool,
 }
 
-/// Active Wayland window surface and its display-bound helpers.
+/// Active window surface and its display-bound helpers.
 struct SurfaceView {
     access: accessibility::Access,
     output_surface: Option<Arc<dyn ObjectData>>,
@@ -203,10 +225,34 @@ impl<D: DataSource + Default> App<'_, D> {
         exact_painted::set_event_waker(Some(Arc::new(move || {
             let _ = wake.send_event(Event::Wake);
         })));
+        if let Some(watchdog) = self.x11_watchdog.as_ref() {
+            watchdog.set_armed(true);
+        }
         let result = events.run_app(self);
+        self.x11_watchdog = None;
         exact_painted::set_event_waker(None);
         result.map_err(|error| error.to_string())?;
         self.error.take().map_or(Ok(()), Err)
+    }
+
+    fn window_attrs(
+        &self,
+        size: (f32, f32),
+        title: &str,
+        activation_token: Option<String>,
+    ) -> winit::window::WindowAttributes {
+        let mut attrs = Window::default_attributes()
+            .with_visible(false)
+            // Winit shares this name across Linux backends: Wayland app_id and both halves of X11 WM_CLASS.
+            .with_name(self.app_id.clone(), self.app_id.clone())
+            .with_title(crate::x11_title(self.backend, title))
+            .with_theme(self.settings.dark.map(theme))
+            .with_inner_size(LogicalSize::new(size.0, size.1));
+        if let Some((min_w, min_h)) = self.spec.min_size() {
+            attrs = attrs.with_min_inner_size(LogicalSize::new(min_w, min_h));
+        }
+        let wayland = self.backend == WindowBackend::Wayland;
+        activate::apply_creation_token(attrs, wayland.then_some(activation_token).flatten())
     }
 
     fn create_surface(
@@ -216,33 +262,52 @@ impl<D: DataSource + Default> App<'_, D> {
         title: &str,
         activation_token: Option<String>,
     ) -> Result<SurfaceView, String> {
-        let dark = self.settings.dark;
-        let mut attrs = Window::default_attributes()
-            .with_visible(false)
-            .with_name(self.app_id.clone(), "")
-            .with_title(title)
-            .with_theme(dark.map(theme))
-            .with_inner_size(LogicalSize::new(size.0, size.1));
-        if let Some((min_w, min_h)) = self.spec.min_size() {
-            attrs = attrs.with_min_inner_size(LogicalSize::new(min_w, min_h));
-        }
-        attrs = activate::apply_creation_token(attrs, activation_token);
-        let window = Rc::new(
-            events
-                .create_window(attrs)
-                .map_err(|error| error.to_string())?,
-        );
-        let access = accessibility::Access::new(events, &window, self.proxy.clone());
-        window.set_visible(true);
-        let context =
-            softbuffer::Context::new(window.clone()).map_err(|error| error.to_string())?;
-        let surface = softbuffer::Surface::new(&context, window.clone())
-            .map_err(|error| error.to_string())?;
+        let wayland = self.backend == WindowBackend::Wayland;
+        let attrs = self.window_attrs(size, title, activation_token);
+        let (window, access, surface) = if wayland {
+            let window = Rc::new(
+                events
+                    .create_window(attrs)
+                    .map_err(|error| error.to_string())?,
+            );
+            let access = accessibility::Access::new(events, &window, self.proxy.clone());
+            window.set_visible(true);
+            let context =
+                softbuffer::Context::new(window.clone()).map_err(|error| error.to_string())?;
+            let surface = softbuffer::Surface::new(&context, window.clone())
+                .map_err(|error| error.to_string())?;
+            (window, access, surface)
+        } else {
+            let scales: Vec<f64> = events
+                .available_monitors()
+                .map(|monitor| monitor.scale_factor())
+                .collect();
+            crate::validate_x11_window_size(size, self.spec.min_size(), &scales)?;
+            let display = std::env::var_os("DISPLAY").map(|v| v.to_string_lossy().into_owned());
+            let window = Rc::new(
+                events
+                    .create_window(attrs)
+                    .map_err(|error| crate::x11_surface_error(display.as_deref(), &error))?,
+            );
+            let context = softbuffer::Context::new(window.clone())
+                .map_err(|error| crate::x11_surface_error(display.as_deref(), &error))?;
+            let surface = softbuffer::Surface::new(&context, window.clone())
+                .map_err(|error| crate::x11_surface_error(display.as_deref(), &error))?;
+            let access = accessibility::Access::new(events, &window, self.proxy.clone());
+            window.set_visible(true);
+            (window, access, surface)
+        };
         let phys = window.inner_size();
         let scale = window.scale_factor() as f32;
-        let output_surface = crate::rotation::surface_data(&window);
-        let drops = drop::Drops::new(&window, self.proxy.clone());
+        let output_surface = wayland
+            .then(|| crate::rotation::surface_data(&window))
+            .flatten();
+        let drops = wayland
+            .then(|| drop::Drops::new(&window, self.proxy.clone()))
+            .flatten();
+        // Input methods are not claimed on X11; leave winit's IME off there (LLP 1015 §7).
         let mut input = input::Input::default();
+        input.ime_disabled = !wayland;
         if let Some(drops) = drops.as_ref() {
             input.listen(drops.held());
         }
@@ -261,6 +326,7 @@ impl<D: DataSource + Default> App<'_, D> {
 
     fn boot(&mut self, events: &ActiveEventLoop) -> Result<(), String> {
         let token = self.startup_token.take();
+        let had_startup_token = token.is_some();
         let view = self.create_surface(events, self.config.size, &self.app_name, token)?;
         let (width, height, scale) = view.extent;
         self.config.scale = scale;
@@ -285,6 +351,10 @@ impl<D: DataSource + Default> App<'_, D> {
         }
         exact_runner::page::set_awaits_present(true);
         self.config.mark_the_persons_acts();
+        // Pause the X11 startup watchdog across local presenter boot and session-bus tray setup.
+        if let Some(watchdog) = self.x11_watchdog.as_ref() {
+            watchdog.set_armed(false);
+        }
         let boot = boot_presenter::<D>(self.config, (width as f32 / scale, height as f32 / scale));
         self.config.preferences = defaults;
         let (mut presenter, warning) = boot?;
@@ -322,6 +392,16 @@ impl<D: DataSource + Default> App<'_, D> {
             tray.sync(&mut presenter, self.dark_panel());
             self.tray = Some(tray);
         }
+        if let Some(refused) = self.x11_refused.as_mut() {
+            let status = self.tray.as_ref().is_some_and(tray::TrayHost::has_items);
+            let token = had_startup_token || self.spec.keep_running;
+            for line in refused.check(presenter.host().runner(), token, status) {
+                let _ = writeln!(std::io::stderr(), "{line}");
+            }
+        }
+        if let Some(watchdog) = self.x11_watchdog.as_ref() {
+            watchdog.set_armed(true);
+        }
         self.session = Some(Session {
             presenter,
             title: WindowTitle::default(),
@@ -336,7 +416,7 @@ impl<D: DataSource + Default> App<'_, D> {
         self.settings.dark.unwrap_or(true)
     }
 
-    /// Release the Wayland surface and drag thread without changing page visibility
+    /// Release the window surface and drag thread without changing page visibility
     /// (used during final teardown).
     fn drop_view_without_hiding(&mut self) {
         if let Some(mut view) = self.view.take() {
@@ -347,11 +427,13 @@ impl<D: DataSource + Default> App<'_, D> {
         }
     }
 
-    /// Destroy the Wayland surface under `keepRunning` while keeping the session alive.
+    /// Destroy the window surface under `keepRunning` while keeping the session alive.
     fn hide_window(&mut self) {
         let Some(mut view) = self.view.take() else {
             return;
         };
+        // End the startup presentation deadline when the window is intentionally withdrawn.
+        self.x11_watchdog = None;
         let window_id = view.window.id();
         let size = view.window.inner_size();
         let scale = view.window.scale_factor() as f32;
@@ -380,6 +462,7 @@ impl<D: DataSource + Default> App<'_, D> {
     /// Wayland activation token.
     fn bring_forward(&mut self, events: &ActiveEventLoop) {
         let token = self.lifecycle.pending_token.take(Instant::now());
+        debug_assert!(self.backend != WindowBackend::X11 || token.is_none());
         if let Some(view) = self.view.as_ref() {
             activate::activate_existing_window(&view.window, token);
             view.window.request_redraw();
@@ -423,6 +506,7 @@ impl<D: DataSource + Default> App<'_, D> {
         if !self.lifecycle.begin_end() {
             return;
         }
+        self.x11_watchdog = None;
         self.tray = None;
         self.drop_view_without_hiding();
         events.exit();
@@ -446,6 +530,18 @@ impl<D: DataSource + Default> App<'_, D> {
         }
         self.bring_forward(events);
         false
+    }
+
+    fn note_activation_token(&mut self, token: &str) {
+        if let Some(refused) = self.x11_refused.as_mut() {
+            if spec::normalize_token(Some(token)).is_some() {
+                if let Some(line) = refused.activation() {
+                    let _ = writeln!(std::io::stderr(), "{line}");
+                }
+            }
+        } else {
+            self.lifecycle.pending_token.store(token, Instant::now());
+        }
     }
 
     fn deliver_instance_arguments(&mut self, arguments: Vec<LaunchArgument>, now: f64) {
@@ -513,7 +609,8 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
             }
             if session.title.update(session.presenter.host().runner()) {
                 let caption = session.title.caption(&self.app_name);
-                view.window.set_title(caption);
+                view.window
+                    .set_title(&crate::x11_title(self.backend, caption));
                 view.access
                     .sync(&mut session.presenter, &view.window, caption);
             }
@@ -548,6 +645,12 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                 tray.sync(&mut session.presenter, dark_panel);
             }
             replaced_while_hidden = true;
+        }
+        if let Some(refused) = self.x11_refused.as_mut() {
+            let status = self.tray.as_ref().is_some_and(tray::TrayHost::has_items);
+            for line in refused.check(session.presenter.host().runner(), false, status) {
+                let _ = writeln!(std::io::stderr(), "{line}");
+            }
         }
         if hidden && replaced_while_hidden {
             // A local replacement needs the next hidden turn's first-pixel probe.
@@ -613,7 +716,7 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                 return;
             }
             Event::TrayActivationToken(token) => {
-                self.lifecycle.pending_token.store(&token, Instant::now());
+                self.note_activation_token(&token);
                 return;
             }
             Event::TrayActivate { node } => {
@@ -648,7 +751,7 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
             }
             Event::InstanceActivate { token, arguments } => {
                 if let Some(token) = token {
-                    self.lifecycle.pending_token.store(&token, Instant::now());
+                    self.note_activation_token(&token);
                 }
                 self.bring_forward(events);
                 if !self.lifecycle.ended {
@@ -715,7 +818,7 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                         }
                     };
                     if let Err(error) = heard {
-                        eprintln!("exact: {error}");
+                        let _ = writeln!(std::io::stderr(), "exact: {error}");
                     }
                     if let Some(drops) = view.drops.as_mut() {
                         drops.flush();
@@ -758,6 +861,7 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
         // The drag thread reads the display, which the event loop disconnects as it ends.
+        self.x11_watchdog = None;
         self.tray = None;
         self.drop_view_without_hiding();
     }
@@ -779,6 +883,13 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
             return;
         }
         if matches!(event, WindowEvent::Destroyed) {
+            if self
+                .view
+                .as_ref()
+                .is_some_and(|view| view.window.id() != id)
+            {
+                return;
+            }
             if self.lifecycle.on_window_destroyed(id) {
                 self.end(events);
             }
@@ -817,7 +928,17 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                     self.settings.cursor,
                     now,
                 );
-                let result = draw_frame(session, view, &self.app_name, self.started);
+                let result = draw_frame(
+                    session,
+                    view,
+                    &self.app_name,
+                    self.started,
+                    self.backend,
+                    self.x11_watchdog.as_mut(),
+                );
+                if session.presented {
+                    self.x11_watchdog = None;
+                }
                 if let Err(error) = result {
                     self.error = Some(error);
                     self.end(events);
@@ -839,7 +960,7 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                     view.input
                         .handle(&mut session.presenter, &view.window, event, host_now)
                 {
-                    eprintln!("exact: {error}");
+                    let _ = writeln!(std::io::stderr(), "exact: {error}");
                 }
                 if let Some(drops) = view.drops.as_mut() {
                     drops.flush();
@@ -865,6 +986,8 @@ fn draw_frame<D: DataSource + Default>(
     view: &mut SurfaceView,
     app_name: &str,
     started: Instant,
+    backend: WindowBackend,
+    mut x11_watchdog: Option<&mut X11StartupWatchdog>,
 ) -> Result<(), String> {
     let now = started.elapsed().as_secs_f64() * 1000.0;
     let size = view.window.inner_size();
@@ -875,6 +998,11 @@ fn draw_frame<D: DataSource + Default>(
     let scale = view.window.scale_factor() as f32;
     let extent = (size.width, size.height, scale);
     let p = &mut session.presenter;
+    if !session.presented {
+        if let Some(watchdog) = x11_watchdog.as_deref() {
+            watchdog.set_armed(false);
+        }
+    }
     if extent != view.extent {
         // A resize of the window is a native change, which renews the budget (LLP 1123 D6)
         let viewport = (size.width as f32 / scale, size.height as f32 / scale);
@@ -899,6 +1027,11 @@ fn draw_frame<D: DataSource + Default>(
             height,
         ));
     }
+    if !session.presented {
+        if let Some(watchdog) = x11_watchdog.as_deref() {
+            watchdog.set_armed(true);
+        }
+    }
     view.surface
         .resize(width, height)
         .map_err(|error| error.to_string())?;
@@ -911,6 +1044,11 @@ fn draw_frame<D: DataSource + Default>(
     }
     view.window.pre_present_notify();
     buffer.present().map_err(|error| error.to_string())?;
+    if !session.presented {
+        if let Some(watchdog) = x11_watchdog.take() {
+            watchdog.disarm();
+        }
+    }
     p.display_complete(&frame);
     warn(p.display_presented(&frame, started.elapsed().as_secs_f64() * 1000.0));
     p.follow_pointer();
@@ -919,13 +1057,190 @@ fn draw_frame<D: DataSource + Default>(
     if !session.presented {
         session.presented = true;
         p.update_launched();
-        println!("exact: Wayland window presented {width}x{height}");
+        let _ = writeln!(
+            std::io::stdout(),
+            "exact: {} window presented {width}x{height}",
+            backend.name()
+        );
     }
     Ok(())
 }
 
 fn warn(warning: Option<String>) {
     if let Some(warning) = warning {
-        eprintln!("exact: {warning}");
+        let _ = writeln!(std::io::stderr(), "exact: {warning}");
+    }
+}
+
+/// Silence and total bounds on X11 startup through first presentation so an
+/// unanswered `DISPLAY` exits 1 while a slow server that keeps answering finishes
+/// (LLP 1015 §7).
+const X11_INIT_SILENCE: Duration = Duration::from_secs(5);
+const X11_INIT_POLL: Duration = Duration::from_millis(200);
+const X11_INIT_MAX_TOTAL: Duration = Duration::from_secs(60);
+const X11_INIT_MAX_POLLS: usize = 600;
+
+struct X11StartupWatchdog {
+    claimed: Arc<Mutex<bool>>,
+    armed: Arc<AtomicBool>,
+    phase: Arc<AtomicU64>,
+    stop_tx: Option<mpsc::Sender<()>>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl X11StartupWatchdog {
+    fn start(display: Option<String>) -> Result<Self, String> {
+        let claimed = Arc::new(Mutex::new(false));
+        let armed = Arc::new(AtomicBool::new(true));
+        let phase = Arc::new(AtomicU64::new(0));
+        let (tx, rx) = mpsc::channel::<()>();
+        let (wc, wa, wp, wd) = (
+            Arc::clone(&claimed),
+            Arc::clone(&armed),
+            Arc::clone(&phase),
+            display.clone(),
+        );
+        let status_path = format!(
+            "/proc/self/task/{}/status",
+            rustix::thread::gettid().as_raw_nonzero().get()
+        );
+        let read_progress = move || {
+            let phase_n = wp.load(Ordering::Acquire);
+            std::fs::read(&status_path)
+                .ok()
+                .and_then(|bytes| crate::parse_ctxt_switches(&bytes))
+                .map(|sw| sw.wrapping_add(phase_n))
+        };
+        let mut timer = crate::X11InitWatchdog::new(
+            Instant::now(),
+            read_progress(),
+            X11_INIT_SILENCE,
+            X11_INIT_MAX_TOTAL,
+        );
+        let handle = std::thread::Builder::new()
+            .name("exact-x11-init".into())
+            .spawn(move || {
+                for _ in 0..X11_INIT_MAX_POLLS {
+                    match rx.recv_timeout(X11_INIT_POLL) {
+                        Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            let is_armed = wa.load(Ordering::Acquire);
+                            if timer.timed_out(Instant::now(), read_progress(), is_armed) {
+                                fail_x11_init(&wc, wd.as_deref(), "timed out waiting for X server");
+                                return;
+                            }
+                        }
+                    }
+                }
+                if wa.load(Ordering::Acquire) {
+                    fail_x11_init(&wc, wd.as_deref(), "timed out waiting for X server");
+                }
+            })
+            .map_err(|e| crate::event_loop_error(WindowBackend::X11, display.as_deref(), &e))?;
+        Ok(Self {
+            claimed,
+            armed,
+            phase,
+            stop_tx: Some(tx),
+            handle: Some(handle),
+        })
+    }
+
+    fn set_armed(&self, armed: bool) {
+        self.phase.fetch_add(1, Ordering::AcqRel);
+        self.armed.store(armed, Ordering::Release);
+    }
+
+    fn disarm(&mut self) {
+        *self.claimed.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.armed.store(false, Ordering::Release);
+        self.stop_tx.take();
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for X11StartupWatchdog {
+    fn drop(&mut self) {
+        self.disarm();
+    }
+}
+
+fn fail_x11_init(claimed: &Mutex<bool>, display: Option<&str>, reason: &str) {
+    let mut done = claimed.lock().unwrap_or_else(|e| e.into_inner());
+    if *done {
+        return;
+    }
+    *done = true;
+    let msg = crate::event_loop_error(WindowBackend::X11, display, &reason);
+    let mut stderr = std::io::stderr();
+    let _ = writeln!(stderr, "{msg}");
+    let _ = stderr.flush();
+    std::process::exit(1);
+}
+
+fn build_event_loop(
+    backend: WindowBackend,
+) -> Result<(EventLoop<Event>, Option<X11StartupWatchdog>), String> {
+    let mut builder = EventLoop::<Event>::with_user_event();
+    if backend == WindowBackend::Wayland {
+        builder.with_wayland();
+        let events = builder
+            .build()
+            .map_err(|e| crate::event_loop_error(backend, None, &e))?;
+        debug_assert!(events.is_wayland());
+        return Ok((events, None));
+    }
+    builder.with_x11();
+    let display = std::env::var_os("DISPLAY").map(|v| v.to_string_lossy().into_owned());
+    let mut watchdog = X11StartupWatchdog::start(display.clone())?;
+    // Winit 0.30.13 panics in `EventLoopBuilder::build()` when the X server lacks
+    // RANDR/XInput2/XKB or `libxkbcommon(-x11)` is absent; exit 1 instead of SIGABRT.
+    let prev = Arc::new(Mutex::new(Some(std::panic::take_hook())));
+    let (hc, hp, hd) = (
+        Arc::clone(&watchdog.claimed),
+        Arc::clone(&prev),
+        display.clone(),
+    );
+    let main_id = std::thread::current().id();
+    std::panic::set_hook(Box::new(move |info| {
+        if std::thread::current().id() != main_id {
+            if let Some(p) = hp.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                p(info);
+            }
+            return;
+        }
+        let msg = info.payload_as_str().unwrap_or("X11 initialization failed");
+        fail_x11_init(&hc, hd.as_deref(), crate::x11_init_panic_reason(msg));
+    }));
+    let result = builder.build();
+    if let Some(p) = prev.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        std::panic::set_hook(p);
+    }
+    let events = match result {
+        Ok(events) => events,
+        Err(e) => {
+            watchdog.disarm();
+            return Err(crate::event_loop_error(backend, display.as_deref(), &e));
+        }
+    };
+    debug_assert!(!events.is_wayland());
+    // Pause across session-bus setup; `App::run` re-arms it through the first presentation.
+    watchdog.set_armed(false);
+    Ok((events, Some(watchdog)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::X11StartupWatchdog;
+
+    #[test]
+    fn x11_startup_watchdog_pauses_and_disarms_cleanly() {
+        let mut watchdog = X11StartupWatchdog::start(Some(":99".into())).expect("start watchdog");
+        watchdog.set_armed(false);
+        watchdog.set_armed(true);
+        watchdog.disarm();
+        assert!(watchdog.handle.is_none());
     }
 }

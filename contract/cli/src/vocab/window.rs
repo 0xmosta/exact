@@ -10,7 +10,7 @@ pub(super) fn command(name: &str) -> Option<&'static str> {
         "setAspectRatio" => "; `setAspectRatio(ratio)` locks a Mac window's content to that width-to-height ratio during live resize. Zero unlocks it. Other hosts refuse the command (LLP 1178 D1)",
         "hideWindow" => concat!(
             "; `hideWindow()` puts the session's window away and keeps the app running. ",
-            "Wayland Linux and Windows require `keepRunning` in the host's window settings. ",
+            "Linux desktop windows and Windows require `keepRunning` in the host's window settings. ",
             "On macOS a one-window app can use it with `keepRunning` or a placed status item. ",
             "`exactPage().visibilityState` reads `hidden` and `persisted` reads `true`. ",
             "Bare `focus()` shows the window again and increments `restores`. ",
