@@ -922,7 +922,7 @@ fn malformed_declared_and_non_whole_forms_keep_baseline_diagnostics() {
 
     // Synthesized attributes — `class=(on ? A : B)` shorthand expansion,
     // `transform="translate(...)"`, and template-folded strings — never trigger
-    // whole-token rewording and stay `lower-attr-value` at their original span.
+    // whole-token rewording and keep their own refusal at their original span.
     let synth_src = r#"style A
   padding="0 space.missing"
 
@@ -948,8 +948,15 @@ component App
             .err()
             .expect("refused");
         assert_eq!(errors.len(), 4, "{mode}: {errors:#?}");
-        assert!(
-            errors.iter().all(|e| e.id == "lower-attr-value"),
+        // The box `transform` refuses its own value (`lower-attr-tag`).
+        assert_eq!(
+            errors.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+            [
+                "lower-attr-value",
+                "lower-attr-value",
+                "lower-attr-tag",
+                "lower-attr-value"
+            ],
             "{mode}: {errors:#?}"
         );
         assert_eq!(

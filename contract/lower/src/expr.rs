@@ -403,211 +403,7 @@ pub(crate) fn compile(
             asm.field(index as u16);
             ty
         }
-        Expr::Call(name, args, span) => {
-            if name == crate::symbols::ROSTER_STARTS_WITH {
-                let [value, prefix] = args.as_slice() else {
-                    unreachable!("roster startsWith takes two arguments");
-                };
-                compile(l, asm, value, scope, locals)?;
-                compile(l, asm, prefix, scope, locals)?;
-                asm.call(Stdlib::StartsWith);
-                return Ok(Ty::Bool);
-            }
-            if name == "path" && !l.fns.contains_key(name.as_str()) {
-                return l.path_call(asm, args, *span, scope, locals);
-            }
-            if !l.fns.contains_key(name.as_str())
-                && contract_types::strings::is_text_call(name, *span, scope, &l.types.shapes)
-            {
-                return l.text_call(asm, args, *span, scope, locals);
-            }
-            if name == "failed" || name == "failure" {
-                let [Expr::Ident(target, _)] = args.as_slice() else {
-                    return err("lower-failed", format!("`{name}(x)` names one resource"), *span);
-                };
-                match scope.lookup(target) {
-                    Some((Ref::Resource(i), _)) => {
-                        let r = l.resources[i as usize];
-                        if name == "failed" { asm.failed_resource(r); } else { asm.failure_resource(r); }
-                    }
-                    Some((Ref::Mutation(i), _)) => {
-                        let m = l.mutations[i as usize];
-                        if name == "failed" { asm.failed_mutation(m); } else { asm.failure_mutation(m); }
-                    }
-                    _ => return err("lower-failed", format!("`{target}` is not a resource or mutation"), *span),
-                }
-                if name == "failed" { return Ok(Ty::Bool); }
-                return Ok(Ty::Option(Box::new(Ty::Record("Failure".into()))));
-            }
-            if name == "current" {
-                // Typed already: one name, a resource (LLP 1161.001 D2).
-                let [Expr::Ident(target, _)] = args.as_slice() else {
-                    return err("lower-current", "`current(x)` names one resource", *span);
-                };
-                let Some((Ref::Resource(i), _)) = scope.lookup(target) else {
-                    return err("lower-current", format!("`{target}` is not a resource"), *span);
-                };
-                asm.current_resource(l.resources[i as usize]);
-                return Ok(Ty::Bool);
-            }
-            if name == "pending" {
-                // Typed already: one name, a resource or a mutation.
-                let Some(Expr::Ident(target, _)) = args.first() else {
-                    return err(
-                        "lower-pending",
-                        "`pending(x)` names one resource or mutation",
-                        *span,
-                    );
-                };
-                match scope.lookup(target) {
-                    Some((Ref::Resource(i), _)) => asm.pending_resource(l.resources[i as usize]),
-                    Some((Ref::Mutation(i), _)) => asm.pending_mutation(l.mutations[i as usize]),
-                    _ => {
-                        return err(
-                            "lower-pending",
-                            format!("`{target}` is not a resource or a mutation"),
-                            *span,
-                        )
-                    }
-                };
-                return Ok(Ty::Bool);
-            }
-            if contract_types::records::is_record_call(name, &l.types.shapes) {
-                return record(l, asm, name, args, scope, locals);
-            }
-            if let Some((f, shared)) = l.fns.get(name.as_str()).copied() {
-                // A `fn` (LLP 1017 P5), expanded here: each argument bound
-                // as a local, the body compiled in a scope of the parameters
-                // only, the locals dropped after — no new opcode, no table,
-                // and (the type pass having refused a cycle) no recursion.
-                if l.fn_budget.depth > MAX_FN_DEPTH {
-                    return err(
-                        "lower-fn-depth",
-                        format!("`{name}` expands too deeply"),
-                        *span,
-                    );
-                }
-                let base = *locals;
-                for a in args {
-                    compile(l, asm, a, scope, locals)?;
-                    asm.bind_local();
-                    *locals += 1;
-                }
-                if l.fn_budget.depth == 0 {
-                    l.fn_budget.expansions = 0;
-                    l.fn_budget.steps = 0;
-                }
-                if l.fn_budget.expansions >= MAX_FN_EXPANSIONS {
-                    return err(
-                        "lower-fn-size",
-                        format!(
-                            "`{name}` expands past {MAX_FN_EXPANSIONS} calls: each `fn` call expands inline; move shared work into a `derive`"
-                        ),
-                        *span,
-                    );
-                }
-                l.fn_budget.expansions += 1;
-                let param_tys = &l.types.shapes.fns[name].0;
-                let mut inner = Scope::default();
-                inner.push(
-                    f.params
-                        .iter()
-                        .enumerate()
-                        .map(|(i, p)| {
-                            (
-                                p.name.clone(),
-                                Ref::Local((base + i as u16) as u32),
-                                param_tys[i].clone(),
-                            )
-                        })
-                        .collect(),
-                );
-                l.fn_budget.depth += 1;
-                let body = compile(l, asm, shared, &inner, locals);
-                l.fn_budget.depth -= 1;
-                body?;
-                for _ in &f.params {
-                    *locals -= 1;
-                    asm.drop_local();
-                }
-                return Ok(l.types.shapes.fns[name].1.clone());
-            }
-            if let (Some(f @ (Stdlib::Map | Stdlib::Filter)), [list, callback]) =
-                (Stdlib::from_name(name), args.as_slice())
-            {
-                return callback_call(l, asm, f, list, callback, scope, locals);
-            }
-            if let (Some(Stdlib::SortBy), [list, callback, rest @ ..]) =
-                (Stdlib::from_name(name), args.as_slice())
-            {
-                return sort_by(l, asm, list, callback, rest, scope, locals);
-            }
-            let Some(f) = Stdlib::from_name(name) else {
-                return err(
-                    "lower-unknown-function",
-                    format!("`{name}` is not in the stdlib roster"),
-                    *span,
-                );
-            };
-            // `x.length` of a record reads its `length` field, as the checker
-            // resolved it (contract_types `infer_length`).
-            if let (Stdlib::Length, [obj]) = (f, args.as_slice()) {
-                let t = compile(l, asm, obj, scope, locals)?;
-                if let Ty::Record(shape) = &t {
-                    let Some((index, ty)) = l.types.shapes.field(shape, "length") else {
-                        return err("lower-unknown-field", format!("`{shape}` has no field `length`"), *span);
-                    };
-                    let ty = ty.clone();
-                    asm.field(index as u16);
-                    return Ok(ty);
-                }
-                asm.call(f);
-                return Ok(Ty::Number);
-            }
-            let mut given = Vec::with_capacity(args.len());
-            for a in args {
-                given.push(compile(l, asm, a, scope, locals)?);
-            }
-            // The defaults of trailing optional parameters the call omitted
-            // (LLP 1088 D2): the plan's call always carries the full arity.
-            for &d in f.omitted(args.len()) {
-                match d {
-                    exact_plan::StdlibDefault::Number(n) => {
-                        asm.number(n);
-                    }
-                    exact_plan::StdlibDefault::Str(s) => {
-                        let id = l.b.str(s);
-                        asm.str(id);
-                    }
-                }
-            }
-            if f.localized() {
-                if matches!(
-                    (f, args.get(2)),
-                    (Stdlib::FormatTime, Some(Expr::Str(s, _))) if s == "iso"
-                ) {
-                    let empty = l.b.str("");
-                    asm.str(empty);
-                } else {
-                    l.push_format_locale(asm)?;
-                }
-            }
-            asm.call(f);
-            match (f, given.first(), given.get(1)) {
-                // `first(T[])` is `option<T>` (LLP 1054.000 C4).
-                (Stdlib::First | Stdlib::At, Some(Ty::List(item)), _) => Ty::Option(item.clone()),
-                // A list's own type, or text's (LLP 1088 §9.1).
-                (Stdlib::Concat, Some(a), Some(b)) => a.unify(b).unwrap_or(Ty::Unknown),
-                (Stdlib::Slice, Some(Ty::Enum(_)), _) => Ty::String,
-                (Stdlib::Slice, Some(t @ (Ty::String | Ty::List(_))), _) => t.clone(),
-                (Stdlib::Flat, Some(Ty::List(item)), _) => match &**item {
-                    Ty::List(_) => (**item).clone(),
-                    _ => Ty::List(Box::new(Ty::Unknown)),
-                },
-                (Stdlib::Concat | Stdlib::Slice | Stdlib::Flat, ..) => Ty::Unknown,
-                _ => Ty::from_roster(f.returns()),
-            }
-        }
+        Expr::Call(name, args, span) => call(l, asm, name, args, span, scope, locals)?,
         Expr::Unary(op, inner, _) => {
             compile(l, asm, inner, scope, locals)?;
             match op {
@@ -752,6 +548,252 @@ pub(crate) fn compile(
                 "an arrow function is only the argument of `xs.map(…)` or `xs.filter(…)`",
                 *span,
             )
+        }
+    })
+}
+
+/// A call, emitted onto `asm`. It is its own function so that `compile`, whose
+/// frame every level of a nested expression pays for, holds none of a call's
+/// locals: a chain of 65 inlined derives must fit a 2 MiB thread in a debug build.
+fn call(
+    l: &mut Lowerer<'_>,
+    asm: &mut Asm,
+    name: &str,
+    args: &[Expr],
+    span: &contract_syntax::Span,
+    scope: &Scope,
+    locals: &mut u16,
+) -> Result<Ty, LowerError> {
+    Ok({
+        if name == crate::symbols::ROSTER_STARTS_WITH {
+            let [value, prefix] = args else {
+                unreachable!("roster startsWith takes two arguments");
+            };
+            compile(l, asm, value, scope, locals)?;
+            compile(l, asm, prefix, scope, locals)?;
+            asm.call(Stdlib::StartsWith);
+            return Ok(Ty::Bool);
+        }
+        if name == "path" && !l.fns.contains_key(name) {
+            return l.path_call(asm, args, *span, scope, locals);
+        }
+        if !l.fns.contains_key(name)
+            && contract_types::strings::is_text_call(name, *span, scope, &l.types.shapes)
+        {
+            return l.text_call(asm, args, *span, scope, locals);
+        }
+        if name == "failed" || name == "failure" {
+            let [Expr::Ident(target, _)] = args else {
+                return err(
+                    "lower-failed",
+                    format!("`{name}(x)` names one resource"),
+                    *span,
+                );
+            };
+            match scope.lookup(target) {
+                Some((Ref::Resource(i), _)) => {
+                    let r = l.resources[i as usize];
+                    if name == "failed" {
+                        asm.failed_resource(r);
+                    } else {
+                        asm.failure_resource(r);
+                    }
+                }
+                Some((Ref::Mutation(i), _)) => {
+                    let m = l.mutations[i as usize];
+                    if name == "failed" {
+                        asm.failed_mutation(m);
+                    } else {
+                        asm.failure_mutation(m);
+                    }
+                }
+                _ => {
+                    return err(
+                        "lower-failed",
+                        format!("`{target}` is not a resource or mutation"),
+                        *span,
+                    )
+                }
+            }
+            if name == "failed" {
+                return Ok(Ty::Bool);
+            }
+            return Ok(Ty::Option(Box::new(Ty::Record("Failure".into()))));
+        }
+        if name == "current" {
+            // Typed already: one name, a resource (LLP 1161.001 D2).
+            let [Expr::Ident(target, _)] = args else {
+                return err("lower-current", "`current(x)` names one resource", *span);
+            };
+            let Some((Ref::Resource(i), _)) = scope.lookup(target) else {
+                return err(
+                    "lower-current",
+                    format!("`{target}` is not a resource"),
+                    *span,
+                );
+            };
+            asm.current_resource(l.resources[i as usize]);
+            return Ok(Ty::Bool);
+        }
+        if name == "pending" {
+            // Typed already: one name, a resource or a mutation.
+            let Some(Expr::Ident(target, _)) = args.first() else {
+                return err(
+                    "lower-pending",
+                    "`pending(x)` names one resource or mutation",
+                    *span,
+                );
+            };
+            match scope.lookup(target) {
+                Some((Ref::Resource(i), _)) => asm.pending_resource(l.resources[i as usize]),
+                Some((Ref::Mutation(i), _)) => asm.pending_mutation(l.mutations[i as usize]),
+                _ => {
+                    return err(
+                        "lower-pending",
+                        format!("`{target}` is not a resource or a mutation"),
+                        *span,
+                    )
+                }
+            };
+            return Ok(Ty::Bool);
+        }
+        if contract_types::records::is_record_call(name, &l.types.shapes) {
+            return record(l, asm, name, args, scope, locals);
+        }
+        if let Some((f, shared)) = l.fns.get(name).copied() {
+            // A `fn` (LLP 1017 P5), expanded here: each argument bound
+            // as a local, the body compiled in a scope of the parameters
+            // only, the locals dropped after — no new opcode, no table,
+            // and (the type pass having refused a cycle) no recursion.
+            if l.fn_budget.depth > MAX_FN_DEPTH {
+                return err(
+                    "lower-fn-depth",
+                    format!("`{name}` expands too deeply"),
+                    *span,
+                );
+            }
+            let base = *locals;
+            for a in args {
+                compile(l, asm, a, scope, locals)?;
+                asm.bind_local();
+                *locals += 1;
+            }
+            if l.fn_budget.depth == 0 {
+                l.fn_budget.expansions = 0;
+                l.fn_budget.steps = 0;
+            }
+            if l.fn_budget.expansions >= MAX_FN_EXPANSIONS {
+                return err(
+                "lower-fn-size",
+                format!(
+                    "`{name}` expands past {MAX_FN_EXPANSIONS} calls: each `fn` call expands inline; move shared work into a `derive`"
+                ),
+                *span,
+            );
+            }
+            l.fn_budget.expansions += 1;
+            let param_tys = &l.types.shapes.fns[name].0;
+            let mut inner = Scope::default();
+            inner.push(
+                f.params
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        (
+                            p.name.clone(),
+                            Ref::Local((base + i as u16) as u32),
+                            param_tys[i].clone(),
+                        )
+                    })
+                    .collect(),
+            );
+            l.fn_budget.depth += 1;
+            let body = compile(l, asm, shared, &inner, locals);
+            l.fn_budget.depth -= 1;
+            body?;
+            for _ in &f.params {
+                *locals -= 1;
+                asm.drop_local();
+            }
+            return Ok(l.types.shapes.fns[name].1.clone());
+        }
+        if let (Some(f @ (Stdlib::Map | Stdlib::Filter)), [list, callback]) =
+            (Stdlib::from_name(name), args)
+        {
+            return callback_call(l, asm, f, list, callback, scope, locals);
+        }
+        if let (Some(Stdlib::SortBy), [list, callback, rest @ ..]) = (Stdlib::from_name(name), args)
+        {
+            return sort_by(l, asm, list, callback, rest, scope, locals);
+        }
+        let Some(f) = Stdlib::from_name(name) else {
+            return err(
+                "lower-unknown-function",
+                format!("`{name}` is not in the stdlib roster"),
+                *span,
+            );
+        };
+        // `x.length` of a record reads its `length` field, as the checker
+        // resolved it (contract_types `infer_length`).
+        if let (Stdlib::Length, [obj]) = (f, args) {
+            let t = compile(l, asm, obj, scope, locals)?;
+            if let Ty::Record(shape) = &t {
+                let Some((index, ty)) = l.types.shapes.field(shape, "length") else {
+                    return err(
+                        "lower-unknown-field",
+                        format!("`{shape}` has no field `length`"),
+                        *span,
+                    );
+                };
+                let ty = ty.clone();
+                asm.field(index as u16);
+                return Ok(ty);
+            }
+            asm.call(f);
+            return Ok(Ty::Number);
+        }
+        let mut given = Vec::with_capacity(args.len());
+        for a in args {
+            given.push(compile(l, asm, a, scope, locals)?);
+        }
+        // The defaults of trailing optional parameters the call omitted
+        // (LLP 1088 D2): the plan's call always carries the full arity.
+        for &d in f.omitted(args.len()) {
+            match d {
+                exact_plan::StdlibDefault::Number(n) => {
+                    asm.number(n);
+                }
+                exact_plan::StdlibDefault::Str(s) => {
+                    let id = l.b.str(s);
+                    asm.str(id);
+                }
+            }
+        }
+        if f.localized() {
+            if matches!(
+                (f, args.get(2)),
+                (Stdlib::FormatTime, Some(Expr::Str(s, _))) if s == "iso"
+            ) {
+                let empty = l.b.str("");
+                asm.str(empty);
+            } else {
+                l.push_format_locale(asm)?;
+            }
+        }
+        asm.call(f);
+        match (f, given.first(), given.get(1)) {
+            // `first(T[])` is `option<T>` (LLP 1054.000 C4).
+            (Stdlib::First | Stdlib::At, Some(Ty::List(item)), _) => Ty::Option(item.clone()),
+            // A list's own type, or text's (LLP 1088 §9.1).
+            (Stdlib::Concat, Some(a), Some(b)) => a.unify(b).unwrap_or(Ty::Unknown),
+            (Stdlib::Slice, Some(Ty::Enum(_)), _) => Ty::String,
+            (Stdlib::Slice, Some(t @ (Ty::String | Ty::List(_))), _) => t.clone(),
+            (Stdlib::Flat, Some(Ty::List(item)), _) => match &**item {
+                Ty::List(_) => (**item).clone(),
+                _ => Ty::List(Box::new(Ty::Unknown)),
+            },
+            (Stdlib::Concat | Stdlib::Slice | Stdlib::Flat, ..) => Ty::Unknown,
+            _ => Ty::from_roster(f.returns()),
         }
     })
 }

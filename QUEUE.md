@@ -15,9 +15,8 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
-
-
-
+- **The design server admits removing a token a box's `transform` names (#3322, 2026-12-06).** Since 58543dae48 a box's `transform` is a function list, and the row check in `contract/cli/src/forma_check.rs` no longer sees `transform="translate(space.row)"` as a use of `space.row`: `remove-token` writes the design and the whole build then refuses the app. `forma_rows_check::removing_a_dotted_length_token_matches_build_for_whole_rows_and_arms` fails on it (its `rows-transform-length` case).
+- **The compiler's recursion has no declared bound (2026-12-06).** `contract/lower/src/expr.rs` `compile` recurses once or more per level of a nested expression or inlined derive, and what fits is whatever the thread's stack holds: 65 derives need 1.55 MB in a debug build. Declare a depth limit with its own diagnostic, or run lowering on a thread whose stack size the compiler states.
 - **A data module's request is never kept across a `with` change or a waiting member's re-ask** (2026-12-06, #3597; `runner/src/runner/commit.rs:1167`, `js/src/lib.rs:1259`). LLP 1162 D2 keeps an equal request's ticket when only context moves, but a TypeScript module stamps each ask with a fresh `Request::fetch`, which the comparison includes, so the answer is let go and asked again, as it was before #3219. Keeping it needs the module's parked call, `forgotten` and stream mappers to follow the kept ticket.
 - **The JS target commits once per media notification, changed or not** (2026-12-06, #2794; `host/web-js/facts.js` `changed`). Two queries that flip together commit twice; the wasm target commits once, at the runner's compare. Compare the facts at `changed` before committing.
 - **The bake accepts a viewport field whose enum is narrower than the host's answers** (2026-12-06, #2794; `fact_shape`, `contract/cli/src/surface.rs`). `pointer: enum<"fine">` bakes and refuses at run time on a touch screen.
