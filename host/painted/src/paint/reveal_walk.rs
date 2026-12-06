@@ -204,11 +204,7 @@ impl State<'_, '_> {
                     );
                     let list_clip =
                         Some(clip.map_or(bbox(ts, list), |c| intersect(c, bbox(ts, list))));
-                    let at = if s.list_block {
-                        (-f64::from(list.0), -f64::from(list.1))
-                    } else {
-                        offset
-                    };
+                    let at = (-f64::from(list.0), -f64::from(list.1));
                     self.walk_node_at(id, ts, at, list_clip, zoom);
                     if let Some(placeholder) = s.placeholder {
                         let pane_clip =

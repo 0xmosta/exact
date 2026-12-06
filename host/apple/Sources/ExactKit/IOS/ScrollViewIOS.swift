@@ -48,11 +48,10 @@ extension UIEdgeInsets {
     }
 }
 
-/// A scroll view whose indicators take its own safe area where UIKit's adjustment gives them none
-/// (`SafeIndicatorTerm`): Exact's `ScrollView` and a grouped list's collection.
+/// A scroll view D14's writer writes whole (`ScrollInsetsIOS.write`): Exact's `ScrollView` and a grouped list's
+/// collection.
 package protocol SafeIndicators: UIScrollView {
-    /// D14's writer writes the indicator insets whole (`ScrollInsetsIOS.write`), the side bands among its terms, and
-    /// the term is none of them.
+    /// Whether D14's writer has claimed the scroll view, from which it writes its content and indicator insets whole.
     var writtenWhole: Bool { get set }
     /// D14's writer with the inputs it last wrote the scroll view with (`ScrollInsetsIOS.write`), which it runs again in
     /// its layout after UIKit moves the band over it.
@@ -63,43 +62,6 @@ package protocol SafeIndicators: UIScrollView {
     /// What the writer last wrote, against which a development build checks what another hand changed
     /// (`RouteGeometry.ownedChanges`).
     var written: ScrollInsetsIOS.Baseline? { get set }
-    /// The safe area its indicators keep within: UIKit's, and a grouped list's sides it reaches over too.
-    var indicatorSafeArea: UIEdgeInsets { get }
-}
-
-extension SafeIndicators {
-    package var indicatorSafeArea: UIEdgeInsets { safeAreaInsets }
-}
-
-/// What a scroll view's own safe area adds to its indicators' insets while UIKit's adjustment, which adds its top and
-/// bottom itself, is off: its top and bottom, and the horizontal indicator its sides, so that one's track keeps within
-/// the area. A page band turns the adjustment off while it bands the scroll view, so the band and the safe area are
-/// each counted once (`NodeView.bandScroll`). The vertical indicator takes no side. UIKit's adjustment adds the side
-/// safe area again to a side inset written; with none, the vertical indicator lies where UIKit's own scroll view's
-/// does, outside the layout margins and so never over content that keeps to them: on the iPhone Duo's cover screen
-/// under the strip, at the screen's edge (460 of 466), the adjustment on or off; under a controller's additional side
-/// inset, at the inset's inner edge while the adjustment is on and at the scroll view's side while it is off. The
-/// term moves as a difference, as the padding edge's (`ScrollView.paddingInset`), the keyboard's and a page band's
-/// do, so each leaves the others' in place; its scroll view syncs it as its safe area, its adjustment or
-/// `writtenWhole` changes.
-package struct SafeIndicatorTerm {
-    private var applied = (vertical: UIEdgeInsets.zero, horizontal: UIEdgeInsets.zero)
-
-    package init() {}
-
-    package mutating func sync(_ scroll: some SafeIndicators) {
-        let ownsInsets = !scroll.writtenWhole && !scroll.automaticallyAdjustsScrollIndicatorInsets
-        let horizontal = ownsInsets ? scroll.indicatorSafeArea : .zero
-        let vertical = UIEdgeInsets(top: horizontal.top, left: 0, bottom: horizontal.bottom, right: 0)
-        if vertical != applied.vertical {
-            scroll.verticalScrollIndicatorInsets = scroll.verticalScrollIndicatorInsets.adding(vertical.less(applied.vertical))
-            applied.vertical = vertical
-        }
-        if horizontal != applied.horizontal {
-            scroll.horizontalScrollIndicatorInsets = scroll.horizontalScrollIndicatorInsets.adding(horizontal.less(applied.horizontal))
-            applied.horizontal = horizontal
-        }
-    }
 }
 
 /// The view a node's scroller holds the node's children in (`NodeView.container`): UIKit lays a scroll view out in each
@@ -274,8 +236,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
             horizontalScrollIndicatorInsets = horizontalScrollIndicatorInsets.adding(moved)
         }
     }
-    private var safeIndicators = SafeIndicatorTerm()
-    package var writtenWhole = false { didSet { safeIndicators.sync(self) } }
+    package var writtenWhole = false
     /// D14's writer with the inputs it last wrote this scroll view with (`ScrollInsetsIOS.write`).
     package var rewrite: (() -> Void)?
     /// Same rewrite closure returning whether the write ran (`false` if detached or owner gone).
@@ -287,13 +248,10 @@ package class ScrollView: UIScrollView, SafeIndicators {
     /// `RouteController.contentViewport`, or `DialogSheetController.scroller`), kept out of its
     /// alignment port (`implicitPortInsets`).
     package var implicitRevealRoom: CGFloat = 0
-    package override var automaticallyAdjustsScrollIndicatorInsets: Bool {
-        didSet {
-            safeIndicators.sync(self)
-            ScrollInsetsIOS.claimed(self, of: scrollingNode, "automaticallyAdjustsScrollIndicatorInsets", oldValue != automaticallyAdjustsScrollIndicatorInsets)
-        }
-    }
     #if EXACT_INSPECT
+    package override var automaticallyAdjustsScrollIndicatorInsets: Bool {
+        didSet { ScrollInsetsIOS.claimed(self, of: scrollingNode, "automaticallyAdjustsScrollIndicatorInsets", oldValue != automaticallyAdjustsScrollIndicatorInsets) }
+    }
     package override var contentInset: UIEdgeInsets { didSet { ScrollInsetsIOS.claimed(self, of: scrollingNode, "contentInset", oldValue != contentInset) } }
     package override var contentInsetAdjustmentBehavior: UIScrollView.ContentInsetAdjustmentBehavior {
         didSet { ScrollInsetsIOS.claimed(self, of: scrollingNode, "contentInsetAdjustmentBehavior", oldValue != contentInsetAdjustmentBehavior) }
@@ -307,9 +265,6 @@ package class ScrollView: UIScrollView, SafeIndicators {
     #endif
     package override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
-        safeIndicators.sync(self)
-        // Safe-area updates propagate top-down, so `NodeView` hears them before this scroll view does.
-        scrollingNode?.notifyRouteCoversForSafeArea()
         // UIKit moved the band over it: the writer measures it anew with the same terms in its layout, once UIKit has
         // settled the adjustment that follows the band, not while UIKit is still handing the band down
         scheduleRewrite()
@@ -865,6 +820,7 @@ extension NodeView {
         if extras?.nativeScrollView !== view, let previous = extras?.nativeScrollView {
             retainScrollPosition(from: previous)
             KeyboardDrag.bind(previous, to: nil) // the replaced backend is no longer the node's
+            ScrollInsetsIOS.release(previous) // its insets and policies back as the writer found them (LLP 1123 D14)
         }
         if view != nil || extras?.nativeScrollView != nil {
             more.nativeScrollContentInsets = view == nil ? .zero : contentInsets
@@ -872,9 +828,7 @@ extension NodeView {
         guard extras?.nativeScrollView !== view else { return }
         presenter?.pinnedRoom.forget(scrollView, node: self)
         resetScrollSnap()
-        if pageBand != .zero { setPageBand(.zero) } // the scroll view leaving gives its band back (LLP 1130 D3)
-        setSideReach(.zero)
-        if reach != .zero || reachGiven { more.reach = .zero; more.reachGiven = false } // and its reach, which its successor takes anew (LLP 1123 D13)
+        if reach != .zero || reachGiven { more.reach = .zero; more.reachGiven = false } // its reach goes, which its successor takes anew (LLP 1123 D13)
         more.nativeScrollView = view
         more.nativeScrollSnap = view.map { _ in ScrollSnap.State() }
         more.nativeScrollDelegate = view?.delegate
@@ -882,12 +836,13 @@ extension NodeView {
         else { presenter?.scrollers.insert(id) }
         scrollWritten = nil
         view?.contentInsetAdjustmentBehavior = .never
-        view?.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        // Placed by its box and its reach as one value (`scrollFrame`; LLP 1123, the insets model's "Frames"), never by
+        // its box alone
+        view?.autoresizingMask = []
         syncScroll()
         updateRefresh()
         applyAffordances()
         presenter?.navigation.scrollBackendChanged(self)
-        presenter?.keyboardToolbars.backendChanged()
         #if os(iOS)
         writeKeptTerms() // the backend set up, native or the plain one the node falls back to
         #endif
@@ -896,47 +851,6 @@ extension NodeView {
     /// The reader's move supersedes a position Exact carries (`retainScrollPosition`), as an authored write does.
     package func dropCarriedScroll() {
         if extras?.pendingScrollTransfer == true { pendingScrollTop = nil; pendingScrollLeft = nil }
-    }
-
-    /// Runs `change`, an arranged pane's switch of `sv`'s inset adjustment behavior, keeping what D14 keeps across an
-    /// inset change: UIKit keeps CSS `scrollTop` across a change of the adjusted inset but the offset across one of the
-    /// behavior (LLP 1123, "Inset adoption"). A list that keeps its end and rests there keeps the end, which D14 puts
-    /// first (an Exact scroller's; a grouped list's collection keeps `scrollTop`), a scroller in motion keeps its own
-    /// position, with whatever a windowed list holds of it, and a switch that moves no inset is corrected not at all. Outside
-    /// a batch the write is clamped to the new range, as D14's writer clamps; inside one it is clamped when the batch
-    /// ends, so the batch's restore applies a row shift to the whole move first, and the batch's captures of the offset
-    /// (`followedScroll`, `beforeLayoutScroll`) and a windowed list's (`ListHosting.portMoved`) move with the write, as a
-    /// page band's move them.
-    package func keepingScrollTop(of sv: UIScrollView, _ change: () -> Void) {
-        let css = scrollTopInset(sv), was = sv.adjustedContentInset, before = sv.contentOffset.y
-        // In motion as UIKit reports it (an arrangement's iOS reports its animations), or under a windowed list's own
-        // smooth correction, which UIKit does not drive
-        let moving = sv.scrollsItself || presenter?.collections.animating.contains(id) == true
-        // Judged at rest, as it is wherever the end is kept: arrangements run where UIKit reports its animations
-        let atEnd = (sv as? ScrollView)?.restsAtEnd(atRest: true) == true, mark = presenter?.collections.portMark(id)
-        change()
-        let i = sv.adjustedContentInset
-        guard !moving, i != was || scrollTopInset(sv) != css else { return }
-        // At the end it moves as far as the inset moved the end, so a batch's row shift still applies after it
-        let end = { (i: UIEdgeInsets) in max(-i.top, sv.contentSize.height + i.bottom - sv.bounds.height) }
-        let y = atEnd ? before + end(i) - end(was) : before + css - scrollTopInset(sv)
-        let batch = presenter?.applying == true
-        sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: y), in: sv, clamped: !batch)
-        // Clamped once the batch's restores are done, unless one wrote the offset since (a restore that moves it clamps)
-        // or the scroller is then in motion, the batch's smooth `scrollTop` among them
-        if batch, let presenter {
-            let written = sv.contentOffset
-            presenter.afterBatch { [weak self, weak sv] in
-                guard let self, let sv, sv.contentOffset == written, !sv.scrollsItself,
-                      self.presenter?.collections.animating.contains(id) != true else { return }
-                let clamped = PixelGrid.offset(written, in: sv)
-                if clamped != written { sv.contentOffset = clamped }
-            }
-        }
-        let moved = sv.contentOffset.y - before
-        if var followed = followedScroll { followed.top += moved; followed.port -= moved; followedScroll = followed }
-        if var saved = beforeLayoutScroll { saved.offset.y += moved; saved.topInset -= moved; beforeLayoutScroll = saved }
-        if let mark { presenter?.collections.portMoved(id, since: mark) }
     }
 
     /// `sv`'s adjusted inset moved: while `sv` is this node's scroll view and the node an arranged pane joined to UIKit's

@@ -99,8 +99,9 @@ impl KeyboardPolicy {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PairedSearch {
     /// The eligible search field in the owner's block space, x y width height: the capsule UIKit
-    /// floats it in, or the field UIKit carried onto the keys; `None` where none is eligible, as
-    /// for a results root whose `keyboardAvoidance` is `none`.
+    /// floats it in, the field UIKit carried onto the keys, or with the keys away the band UIKit
+    /// keeps for the field in the owner's safe area; `None` where none is eligible, as for a
+    /// results root whose `keyboardAvoidance` is `none`.
     pub field: Option<[f32; 4]>,
 }
 
@@ -356,14 +357,20 @@ pub(super) fn passes(arena: &NodeArena, s: u32, space: &Space, depth: f32) -> bo
 /// the keyboard layer where the scroller reaches through it (D13) or is laid
 /// out in it, under a root that takes the keyboard region.
 pub(super) fn taken(arena: &NodeArena, s: u32, space: &Space, reach: f32) -> f32 {
+    let native = arena.node_type(s) == crate::NodeType::NativeView;
     match policy_in(arena, space.owner) {
         Some(KeyboardPolicy::ResizesVisual) => {}
         Some(KeyboardPolicy::ResizesContent)
-            if space.owner.is_some() && scroll_axes(arena, s).1 => {}
+            if space.owner.is_some() && (native || scroll_axes(arena, s).1) => {}
         _ => return 0.0,
     }
     let depth = obstruction(arena, space);
-    if depth <= 0.0 || passes(arena, s, space, depth) || !past_scrollers(arena, s, space, depth) {
+    let skipped = if native {
+        ignore::edges(arena, s, SafeAreaIgnore::Keyboard)[2]
+    } else {
+        passes(arena, s, space, depth)
+    };
+    if depth <= 0.0 || skipped || !past_scrollers(arena, s, space, depth) {
         return 0.0;
     }
     super::area::depth([0.0, depth], space.edges(arena, s)[2] - reach)

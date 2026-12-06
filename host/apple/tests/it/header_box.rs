@@ -128,15 +128,15 @@ fn a_dots_authored_size_and_a_rows_gap_are_sent() {
     assert!(bare.get("width").is_none(), "an unwritten size ({bare})");
 }
 
-/// LLP 1123 D9: a face's size that reads the safe area where the box is is
-/// read there, here an author's `--exact-safe-area-inset-top` above it, not
-/// the document's 0.
+/// LLP 1123 D5/D9: a face's size that reads a custom property declared on its
+/// ancestor is resolved in the box's own environment (`env_of`), not the
+/// document's default environment.
 #[test]
 fn a_faces_size_reads_the_boxes_own_inset() {
     let src = concat!(
-        "component App\n  view\n    column --exact-safe-area-inset-top=\"36px\"\n",
-        "      column width=\"var(--exact-safe-area-inset-top)\" ",
-        "height=\"var(--exact-safe-area-inset-top)\" background-color=\"#dcfce7\" testId=\"avatar\"\n",
+        "component App\n  view\n    column --avatar-size=\"36px\"\n",
+        "      column width=\"var(--avatar-size)\" ",
+        "height=\"var(--avatar-size)\" background-color=\"#dcfce7\" testId=\"avatar\"\n",
         "        text \"MC\"\n",
     );
     let plan = contract::bake(contract::compile(src).unwrap(), NoData).unwrap();

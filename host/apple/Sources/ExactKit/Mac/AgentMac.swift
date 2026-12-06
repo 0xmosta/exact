@@ -264,10 +264,10 @@ extension Agent {
         let clip = presenter.viewport.contentView
         var nodes: [[String: Any]] = []
         for (id, v) in presenter.views.sorted(by: { $0.key < $1.key }) where v.window != nil {
-            let r = box(v)
+            let r = box(v, region: v.laidOutBox) // a box reach draws past is reported by its laid-out box (LLP 1123 D13)
             var n: [String: Any] = ["id": Int(id), "x": Agent.r2(r.origin.x), "y": Agent.r2(r.origin.y), "w": Agent.r2(r.width), "h": Agent.r2(r.height)]
-            n["geometry"] = geometry(v)
-            n["radii"] = v.cornerSizes(in: v.bounds).map { [Double($0.width), Double($0.height)] }
+            n["geometry"] = geometry(v, region: v.laidOutBox)
+            n["radii"] = v.cornerSizes(in: v.laidOutBox).map { [Double($0.width), Double($0.height)] }
             if let toolbar = presenter.toolbar.observation(v) {
                 n = ["id": Int(id), "native": toolbar]
             }
@@ -329,7 +329,7 @@ extension Agent {
         guard let v = presenter.textHost(UInt32(id)) else { return Self.unmounted(node, into: reply, now: session.now()) }
         MainActor.assumeIsolated { if let held = HeldState.rows(for: UInt32(id), in: presenter) { node["held"] = held } } // what is held on it (LLP 1122 D8)
         if presenter.inlineText(UInt32(id)) == nil, presenter.toolbar.observation(v) == nil {
-            node["radii"] = v.cornerSizes(in: v.bounds).map { [Double($0.width), Double($0.height)] }
+            node["radii"] = v.cornerSizes(in: v.laidOutBox).map { [Double($0.width), Double($0.height)] }
         }
         let host = v.paragraphOwner
         // @ref LLP 1043.000 §3 D7 — diagnose actual painted fragments, not a replay.
@@ -338,7 +338,7 @@ extension Agent {
         }
         let clipView = presenter.viewport.contentView
         let rect = { (r: NSRect) -> [String: Any] in ["x": Agent.r2(r.origin.x), "y": Agent.r2(r.origin.y), "w": Agent.r2(r.width), "h": Agent.r2(r.height)] }
-        let local = presenter.inlineText(UInt32(id)).map { host.inlineBounds($0) ?? .zero } ?? host.bounds
+        let local = presenter.inlineText(UInt32(id)).map { host.inlineBounds($0) ?? .zero } ?? host.laidOutBox
         let b = presenter.inlineFrame(UInt32(id)) ?? box(host, region: local)
         var space: [String: Any] = ["viewport": rect(b), "local": ["w": Agent.r2(local.width), "h": Agent.r2(local.height)],
                                     "capture": ["scale": Agent.r2(host.pixelScale ?? 1)]]

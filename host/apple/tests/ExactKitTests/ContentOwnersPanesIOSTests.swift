@@ -19,59 +19,63 @@ extension ContentOwnersIOSTests {
         holder.additionalSafeAreaInsets.left -= 6
     }
 
-    /// A pane is a container of its own (LLP 1123 D9): its content reads what UIKit gives its controller, not what UIKit
-    /// gives the route, whose side bar the other pane is clear of.
-    func testAnArrangedPanesContentReadsThePanesOwnInsets() throws {
+    /// A pane is an owner of its own (LLP 1123 D2, "Nested owners clear once"; D3): its content root clears the band
+    /// UIKit gives its controller, not the route's, so a band on one pane moves only that pane's content, which its
+    /// scroller's inset keeps clear of the band it reaches into (D14).
+    func testAnArrangedPanesContentClearsThePanesOwnBand() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "arranged panes take their safe area in a window") }
-        guard let (session, root, first, second, _, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
+        guard let (session, root, _, _, _, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
         let p = session.presenter, holders = try XCTUnwrap(p.arrangements.entries[root.id]).holders
-        let rows = try (node(session, "first-row-1"), node(session, "second-row-1"))
-        // Each row's text starts past its padding by the right inset it reads
-        func read(_ row: NodeView, in holder: ArrangementPaneController) -> CGFloat { row.convert(row.bounds, to: holder.view).minX - 16 }
+        // How far each pane's box, its content root, ends before its holder's right edge, and its scroller's right inset
+        func clearance(_ holder: ArrangementPaneController) -> (box: CGFloat, inset: CGFloat) {
+            let pane = holder.node
+            return (holder.view.bounds.maxX - pane.convert(pane.bounds, to: holder.view).maxX, pane.scrollView?.adjustedContentInset.right ?? -1)
+        }
+        func clears(_ holder: ArrangementPaneController) -> Bool {
+            let (box, inset) = clearance(holder), band = holder.view.safeAreaInsets.right
+            return abs(box - band) < 0.5 && abs(inset - band) < 0.5
+        }
+        let before = clearance(holders[1]).box - clearance(holders[0]).box
         holders[1].additionalSafeAreaInsets.right += 84
-        until("each pane's content reads its own right inset") {
+        until("each pane's content clears its own right band") {
             self.window?.layoutIfNeeded()
-            return abs(read(rows.0, in: holders[0]) - holders[0].view.safeAreaInsets.right) < 0.5
-                && abs(read(rows.1, in: holders[1]) - holders[1].view.safeAreaInsets.right) < 0.5
+            return holders.allSatisfy(clears)
         }
-        XCTAssertEqual(read(rows.1, in: holders[1]) - read(rows.0, in: holders[0]), 84, accuracy: 0.5)
-        for (pane, holder) in [(first, holders[0]), (second, holders[1])] {
-            let safe = holder.view.safeAreaInsets
-            XCTAssertEqual(p.arrangements.insets.wanted[pane.id], [safe.top, safe.right, safe.bottom, safe.left])
-        }
+        XCTAssertEqual(clearance(holders[1]).box - clearance(holders[0]).box - before, 84, accuracy: 0.5)
         holders[1].additionalSafeAreaInsets.right -= 84
     }
 
-    /// Side by side, both panes hold their route's bottom edge or neither does: while one does not scroll the route pads
-    /// its bottom again and both end above the band, and they run to its foot once it scrolls again.
-    func testAPaneThatStopsScrollingGivesTheRouteItsBottomClearanceBack() throws {
+    /// Side by side, each pane meets its route's foot by its own rule (LLP 1123 D2, D3, D13): a pane that stops scrolling
+    /// lays its content out above its band, while the other's scroller still reaches the foot, and it reaches the foot
+    /// again once it scrolls.
+    func testAPaneThatStopsScrollingKeepsAboveItsBandWhileTheOtherReachesTheFoot() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "arranged panes take their route's edges in a window") }
         guard let (session, _, first, second, route, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
-        let p = session.presenter, navigation = try XCTUnwrap(route.navigationController)
-        let band = route.view.safeAreaInsets.bottom
+        let p = session.presenter
+        let band = route.view.safeAreaInsets.bottom, foot = route.view.bounds.maxY
         XCTAssertGreaterThan(band, 0, "the route has a bar at its foot")
-        func end(_ foot: CGFloat, _ what: String) {
-            until(what) {
-                self.window?.layoutIfNeeded()
-                p.arrangements.sync()
-                p.navigationHost.prepareRoutes([route], in: navigation)
-                p.navigationHost.reportCovers()
-                return [first, second].allSatisfy { abs($0.convert($0.bounds, to: route.view).maxY - foot) < 1 }
-            }
+        func end(_ pane: NodeView) -> CGFloat {
+            let view: UIView = pane.scrollView ?? pane
+            return view.convert(view.bounds, to: route.view).maxY
         }
-        end(route.view.bounds.maxY, "the panes run to the route's foot")
+        func settle(_ what: String, _ done: @escaping () -> Bool) {
+            until(what) { self.window?.layoutIfNeeded(); p.arrangements.sync(); return done() }
+        }
+        settle("both panes' scrollers reach the route's foot") { abs(end(first) - foot) < 1 && abs(end(second) - foot) < 1 }
         let scrolling = second.style
         second.applyStyle(scrolling.merging(["overflow_y": .string("hidden")]) { _, hidden in hidden })
-        end(route.view.bounds.maxY - band, "the route keeps both panes above the band")
+        settle("the pane that stops scrolling ends above the band, the other at the foot") {
+            abs(end(second) - (foot - band)) < 1 && abs(end(first) - foot) < 1
+        }
         second.applyStyle(scrolling)
-        end(route.view.bounds.maxY, "the panes take the route's foot again")
+        settle("both reach the foot again: \(end(first)) and \(end(second)) of \(foot)") { abs(end(first) - foot) < 1 && abs(end(second) - foot) < 1 }
     }
 
     /// Shown panes reach their route's edges on the first split and through axis changes. Each
     /// clears its own band once, with no inset at a seam (LLP 1123 D2, "Nested owners clear once", D13, D14).
-    func testUnderTheOwnerLayoutArrangedPanesReachTheirRouteEdgesAndClearTheirOwnBands() throws {
+    func testArrangedPanesReachTheirRouteEdgesAndClearTheirOwnBands() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "pane owners take the safe areas of a hosted route") }
         let (session, route, panes) = try ownerPanes(in: scene)
@@ -172,7 +176,7 @@ extension ContentOwnersIOSTests {
     /// With nothing written about sides, an arrangement on the open display runs under the side band to the display's
     /// edge, so its panes meet at the fold. Only the pane under the band clears it, in its own content, and its
     /// indicator stays at the display's edge (LLP 1123 D3, D13, D14).
-    func testUnderTheOwnerLayoutArrangedPanesMeetAtTheFoldAndClearTheirOwnSideBand() throws {
+    func testArrangedPanesMeetAtTheFoldAndClearTheirOwnSideBand() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "pane owners take the safe areas of a hosted route") }
         let (session, route, panes) = try ownerPanes(in: scene)
@@ -251,7 +255,7 @@ extension ContentOwnersIOSTests {
 
     /// Both side-by-side scrollers reach their route's top and bottom and inset their own content
     /// by the band's depth (LLP 1123 D13, D14).
-    func testUnderTheOwnerLayoutSideBySideScrollersReachTheirRouteEdges() throws {
+    func testSideBySideScrollersReachTheirRouteEdges() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "side-by-side scrollers take the safe area of a hosted route") }
         let (_, route, panes) = try ownerPanes(in: scene)
         XCTAssertEqual(panes[0].node.convert(panes[0].node.bounds, to: route).maxX,
@@ -262,7 +266,7 @@ extension ContentOwnersIOSTests {
     private typealias OwnerPane = (node: NodeView, scroll: UIScrollView, firstRow: NodeView)
 
     private func ownerPanes(in scene: UIWindowScene) throws -> (ExactSession, UIView, [OwnerPane]) {
-        let session = try fixture("owner-panes", scene.coordinateSpace.bounds.size, plan: "EXACT_OWNER_PANES_PLAN", ownerLayout: true)
+        let session = try fixture("owner-panes", scene.coordinateSpace.bounds.size, plan: "EXACT_OWNER_PANES_PLAN")
         let route = try XCTUnwrap(session.presenter.navigationHost.activeRoute?.view)
         let panes: [OwnerPane] = try ["first", "second"].map { name in
             let pane = try node(session, "pane-\(name)")

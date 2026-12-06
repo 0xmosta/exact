@@ -80,7 +80,7 @@ fn build(readers: u32, read: &str) -> Kernel {
     });
     ops.push(Op::AttachRoot { id: 1 });
     k.apply(0, 1, &ops).unwrap();
-    k.set_local_insets(1, Some([8.0, 0.0, 0.0, 0.0])).unwrap();
+    k.set_session_band([8.0, 0.0, 0.0, 0.0]).unwrap();
     layout(&mut k);
     k
 }
@@ -122,7 +122,7 @@ fn reader_cost_of_an_inset() {
         let mut k = build(readers, "var(--exact-safe-area-inset-top)");
         let cost = time(&mut k, |k, run| {
             let top = 9.0 + (run % 2) as f32;
-            k.set_local_insets(1, Some([top, 0.0, 0.0, 0.0])).unwrap();
+            k.set_session_band([top, 0.0, 0.0, 0.0]).unwrap();
         });
         report("an owner's inset", readers, cost);
     }
@@ -267,14 +267,20 @@ fn reader_cost_of_many_owners() {
         });
         ops.push(Op::AttachRoot { id: 1 });
         k.apply(0, 1, &ops).unwrap();
+        let block = exact_kernel::HostBlock {
+            tactic: Default::default(),
+            width: exact_kernel::BlockAxis::Is(390.0),
+            height: exact_kernel::BlockAxis::Is(20.0),
+        };
         for &owner in &tops {
-            k.set_local_insets(owner, Some([8.0, 0.0, 0.0, 0.0]))
+            k.set_host_block(owner, Some(block)).unwrap();
+            k.set_owner_band(owner, Some([8.0, 0.0, 0.0, 0.0]), &[])
                 .unwrap();
         }
         layout(&mut k);
         let cost = time(&mut k, |k, run| {
             let top = 9.0 + (run % 2) as f32;
-            k.set_local_insets(tops[0], Some([top, 0.0, 0.0, 0.0]))
+            k.set_owner_band(tops[0], Some([top, 0.0, 0.0, 0.0]), &[])
                 .unwrap();
         });
         report(&format!("one of {owners} owners"), owners, cost);
@@ -313,11 +319,11 @@ fn reader_cost_of_nested_captures() {
         }
         ops.push(Op::AttachRoot { id: 1 });
         k.apply(0, 1, &ops).unwrap();
-        k.set_local_insets(1, Some([8.0, 0.0, 0.0, 0.0])).unwrap();
+        k.set_session_band([8.0, 0.0, 0.0, 0.0]).unwrap();
         layout(&mut k);
         let cost = time(&mut k, |k, run| {
             let top = 9.0 + (run % 2) as f32;
-            k.set_local_insets(1, Some([top, 0.0, 0.0, 0.0])).unwrap();
+            k.set_session_band([top, 0.0, 0.0, 0.0]).unwrap();
         });
         report(&format!("{depth} nested captures"), 1, cost);
     }

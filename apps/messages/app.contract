@@ -271,7 +271,8 @@ component Messages
       for entry in stack(nav) key=entry.id
         // Every screen draws its own chrome (the thread's glass header and
         // Back), so it says it has no system bar (LLP 1115.000 D5.2).
-        column navigationKey=`${entry.id}` navigationBar="none" -exact-safe-area="none" class=Screen height=viewport.height
+        column navigationKey=`${entry.id}` navigationBar="none" -exact-safe-area-ignore="container" class=Screen height=viewport.height
+          --home-indicator="var(--exact-safe-area-inset-bottom)"
           if entry.name == "inbox"
             column testId="inbox" flex=1 min-height=0 width="100%" inert=(selected != "" or choosing or panel)
               row height=48 padding-left=20 padding-right=16 justify-content="space-between" align-items="center" flex-shrink=0
@@ -381,7 +382,7 @@ component Messages
                             box width=2 height=8 border-radius=1 background-color="-exact-secondary-label"
                             box width=2 height=4 border-radius=1 background-color="-exact-secondary-label"
                 if not editing
-                  box height="calc(var(--exact-safe-area-inset-bottom) - 18px)" min-height=0 flex-shrink=0
+                  box height="calc(var(--home-indicator) - 18px)" min-height=0 flex-shrink=0
           if entry.name == "reader"
             column testId="reader" flex=1 min-height=0 width="100%" inert=(selected != "" or choosing or panel)
               row height=44 padding-left=16 padding-right=16 align-items="center" gap=16

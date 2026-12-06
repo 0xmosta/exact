@@ -19,7 +19,7 @@ pub(super) use templates::{
 };
 
 /// The host's names a value reads (LLP 1123 D9, D16), as a refusal lists them.
-pub(crate) const HOST_NAMES: &str = "the observations `var(--exact-<family>-inset-<edge>)`, the edge `top`, `right`, `bottom` or `left`, or `start` or `end` for any family but `safe-area`, the family `safe-area`, `keyboard`, `keyboard-undocked`, `safe-area-corners`, `layout-margins`, `layout-margins-corners`, `readable-content`, `readable-content-corners`, `readable-content-guide` or `system-minimum-layout-margins`, the width of route navigation on an inline side `var(--exact-bar-inset-start)` or `var(--exact-bar-inset-end)`, and a native target's raw safe area `var(--exact-<target>-safe-area-inset-<edge>)`, any of the six edges, the target `native-<n>` for the nth chain entry, from 1 to 255, `owner`, `parent`, `navigation`, `tab`, `split`, `column`, `presenter`, `session`, `root`, `window`, `tab-content`, `window-content`, `screen` or `target-<name>` for one native code registered, a name of lowercase letters, digits and inner hyphens, and a field of the owner's segment `var(--exact-viewport-segment-<field>-<x>-<y>)`, the field `width`, `height`, `top`, `left`, `bottom` or `right`, each index 0 to 15";
+pub(crate) const HOST_NAMES: &str = "the observations `var(--exact-<family>-inset-<edge>)`, the edge `top`, `right`, `bottom`, `left`, `start` or `end`, the family `safe-area`, `keyboard`, `keyboard-undocked`, `safe-area-corners`, `layout-margins`, `layout-margins-corners`, `readable-content`, `readable-content-corners`, `readable-content-guide` or `system-minimum-layout-margins`, the width of route navigation on an inline side `var(--exact-bar-inset-start)` or `var(--exact-bar-inset-end)`, and a native target's raw safe area `var(--exact-<target>-safe-area-inset-<edge>)`, any of the six edges, the target `native-<n>` for the nth chain entry, from 1 to 255, `owner`, `parent`, `navigation`, `tab`, `split`, `column`, `presenter`, `session`, `root`, `window`, `tab-content`, `window-content`, `screen` or `target-<name>` for one native code registered, a name of lowercase letters, digits and inner hyphens, and a field of the owner's segment `var(--exact-viewport-segment-<field>-<x>-<y>)`, the field `width`, `height`, `top`, `left`, `bottom` or `right`, each index 0 to 15";
 
 /// A literal, as an author wrote it, for a message.
 fn literal_text(e: &Expr) -> String {
@@ -689,8 +689,7 @@ fn style_value(
                 Some(StyleValue::Number(numeric_literal(expr).unwrap()))
             }
             Expr::Str(s, _) => Some(
-                // A keyword row's `auto` stays text (as in the runner): an
-                // enum's, or one of a row of keyword bits (`-exact-safe-area`).
+                // A keyword row's `auto` stays text (as in the runner).
                 // Other codecs retain their existing dimension/keyword handling.
                 // A keyword is ASCII case-insensitive, as the runner reads it.
                 if s.trim_matches(['\t', '\n', '\u{c}', '\r', ' '])

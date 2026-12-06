@@ -507,7 +507,6 @@ extension NavigationHost {
             #endif
         }
         followTablist(routes, in: stack)
-        let presented = isPresented(nav)
         // Count UIKit's list before a tab's root under More: More pushes the root over it, with a Back to it
         let front = nav?.stackFront.count ?? 0
         // A split's detail column counts as pushed, its first route included (LLP 1127 D7)
@@ -538,7 +537,7 @@ extension NavigationHost {
             projectBackAction(c, wants: naturallyPopsRouter && canGoBack)
             projectBottomToolbar(c, in: nav)
             #endif
-            let scroller = contentScroller(of: c), scroll = contentScrollView(of: c)
+            let scroll = contentScrollView(of: c)
             func barSource(_ key: (HeaderShape.Item) -> String) -> BarSource {
                 BarSource(bar: bar, family: shape?.family, authored: shape?.authored.map(\.id) ?? [], placed: shape?.placed.map(\.id) ?? [], header: shape?.header.id, heading: shape?.heading?.id, title: shape?.title ?? "", level: shape?.level ?? 0, leading: shape?.leading.map(key) ?? [],
                           trailing: shape?.trailing.map(key) ?? [], group: shape?.group?.source ?? "", canGoBack: canGoBack)
@@ -571,11 +570,11 @@ extension NavigationHost {
             let resultsOwner = optedIn && ownsResults ? c : nil
             scope(c, shape: shows && resultsOwner == nil ? shape : nil)
             #endif
-            collapse(c, shape: shape, shows: shows, scroller: scroller)
+            reselectTop(c)
             #if os(iOS)
             barHosted.show(shows ? shape?.hosted.map(\.id) ?? [] : [], in: c)
             #endif
-            reachBottom(c, in: stack, presented: presented)
+            reselectBottom(c)
             c.paintBackdrop()
             #if os(iOS)
             searchField(field, in: c, covered: index < routes.count - 1, resultsOwner: resultsOwner)
@@ -698,17 +697,15 @@ extension NavigationHost {
         return true
     }
 
-    /// Select `c`'s top and bottom scroll views again, as its stack's pass does (`collapse`, `reachBottom`).
+    /// Select `c`'s top and bottom scroll views again, as its stack's pass does.
     func selectScrollEdges(of c: RouteController) {
-        guard let stack = c.stack else { return }
-        let nav = stack as? UINavigationController
-        let (shape, bar) = barShape(of: c, in: nav)
-        // Only skip a header in `collapse` once `project` has actually lifted it out of layout.
-        let liftedShape = shape.flatMap { s in
-            (c.lifted === s.header || c.projectedSource?.header == s.header.id) ? s : nil
-        }
-        collapse(c, shape: liftedShape, shows: bar != .hidden, scroller: contentScroller(of: c))
-        reachBottom(c, in: stack, presented: isPresented(nav))
+        guard c.stack != nil else { return }
+        #if os(iOS)
+        let registered = presenter.owners.edgeScrollers[c.node.id]
+        c.registerEdges(top: registered?.top.flatMap { presenter.views[$0] }, bottom: registered?.bottom.flatMap { presenter.views[$0] })
+        #endif
+        reselectTop(c)
+        reselectBottom(c)
     }
 
     /// The header a bar stands for takes no room from the turn it is lifted,
@@ -1008,137 +1005,19 @@ extension NavigationHost {
         if !changing, !moreChanging, !presenter.modalHost.inTransition { runOwedScrollEdges(of: c) }
     }
 
-    /// Stage 3 (LLP 1075.003 §3.7): a large title collapses with its route's
-    /// content scroller (`contentScroller`: with nothing written, the first
-    /// that scrolls vertically, LLP 1115.000 D11.1) when that scroller is at
-    /// the route's top: right after the header the bar replaces, or first in
-    /// a route whose bar holds the system Back alone. The scroller then goes
-    /// under the bar, UIKit insets it
-    /// and follows its offset, and CSS `scrollTop` is measured from the
-    /// expanded title's inset (`scrollOrigin`), so an authored offset lands
-    /// where the browser's does while the bar's height changes. An inline
-    /// title's scroller goes under the bar the same way (§9.10), so the bar's
-    /// scroll edge appearance follows it; its inset does not change. A
-    /// scroller with something above it in the route keeps its place and the
-    /// title keeps still: what is above it would sit under the bar. A route
-    /// with no bar in containers that take the whole view puts its first
-    /// scroller under the status bar the same way (LLP 1130 D3).
-    private func collapse(_ c: RouteController, shape: HeaderShape?, shows: Bool, scroller: NodeView?) {
-        #if os(iOS)
-        // Under the owner layout the title collapses with the scroller the route registers on its top edge
-        // (`registerEdges`), and no control bar rides the bar: the route's content root lays them out clear of it
-        if presenter.session?.ownerLayout == true {
-            ride(c, with: [])
-            reselectTop(c)
-            return
-        }
-        #endif
-        let kids = Self.orderedChildren(of: c.node)
-        // In flow by layout: a popover a context preview lays out is hidden
-        // here while it pushes the scroller down (`MenusIOS`), and a title
-        // must not collapse with a scroller that is no longer the route's top.
-        let flowing: (FlowChild) -> Bool = { child in
-            switch child {
-            case .view(let view): Self.flowingTopContent(view)
-            case .leaf(let leaf): leaf.isInFlow
-            }
-        }
-        let whole = wantsWholeView && presenter.viewportFit != "cover"
-        let first: FlowChild?
-        if let shape {
-            first = kids.firstIndex { $0.view === shape.header }.flatMap { kids[($0 + 1)...].first(where: flowing) }
-        } else if shows || whole {
-            first = kids.first(where: flowing)
-        } else {
-            first = nil
-        }
-        let node = first?.view
-        var riders: [NodeView] = []
-        #if os(iOS)
-        if #available(iOS 26.0, *), shape?.level == 1, let scroller, !RouteGeometry.transparentBar(c.node),
-           case let bands = presenter.controlBands(of: scroller, in: c.node, ControlBars(presenter)), !bands.top.isEmpty {
-            riders = bands.top
-        }
-        #endif
-        ride(c, with: riders)
-        let covered: Bool
-        if case .edges(let edges)? = covers[c.node.id] { covered = edges.top > 0.5 } else { covered = false }
-        let fullyLifted = shape.map { c.lifted === $0.header } ?? true
-        let ordinary = fullyLifted ? node.flatMap { Self.topScroller($0, target: scroller) } : nil
-        let arranged = fullyLifted ? scroller.flatMap { node in arrangementScrollers(in: c, top: true).contains(where: { $0 === node }) ? node : nil } : nil
-        let target = !fullyLifted ? nil : (!riders.isEmpty ? (covered ? nil : scroller) : (ordinary ?? arranged))
-        if let target, !riders.isEmpty {
-            let frame = target.convert(target.bounds, to: c.node)
-            var band = UIEdgeInsets(top: max(0, frame.minY), left: 0, bottom: target.pageBand.bottom, right: 0)
-            var own = band
-            own.top += min(band.top, c.view.safeAreaInsets.top)
-            // The kernel's reach takes the band's place (LLP 1123 D13)
-            if target.reachGiven { (band, own) = (.zero, .zero) }
-            if target.pageBand != band || target.bandInset != own { target.setPageBand(band, inset: own) }
-        }
-        let physical = target?.scrollView
-        // A route that turns transparent, or back, keeps its scroller: only
-        // whether UIKit insets it follows.
-        if let sv = physical, c.collapseScroll === target, c.collapseScrollView === sv, !sv.writerHolds {
-            let adjustment: UIScrollView.ContentInsetAdjustmentBehavior = RouteGeometry.insetsNoTop(c.node) ? .never : .automatic
-            if sv.contentInsetAdjustmentBehavior != adjustment { sv.contentInsetAdjustmentBehavior = adjustment }
-        }
-        guard c.collapseScroll !== target || c.collapseScrollView !== physical else { return reselectTop(c) }
-        let old = c.collapseScroll, oldView = c.collapseScrollView
-        // Carry the leaving scroller's position across the change, unless it is moving itself
-        if let old, let sv = oldView, !old.scrollUnderWay(sv) { old.retainScrollPosition(from: sv) }
-        c.collapseScroll = target
-        c.collapseScrollView = physical
-        // A scroller at its start (CSS scrollTop 0) stays there as UIKit
-        // begins to inset it: UIKit keeps the offset it had, a new
-        // scroller's 0, which left its content's top under the bar.
-        let shown = shownScroll(target).flatMap { $0.writerHolds ? nil : $0 }
-        let atStart = shown.map { $0.contentOffset.y <= 0.5 - $0.adjustedContentInset.top } ?? false
-        // Under a transparent bar the content starts at the top edge, under
-        // the bar, as on the web under a fixed transparent header: a hero
-        // photo bleeds to the top, and the bar's material comes as it scrolls.
-        shown?.contentInsetAdjustmentBehavior = RouteGeometry.insetsNoTop(c.node) ? .never : .automatic
-        // …and is there before UIKit is handed it: a bar handed a
-        // scroller that far from its top closes an open large title.
-        if atStart, let sv = shown, sv.contentOffset.y != -sv.adjustedContentInset.top {
-            ScrollView.writingOffset { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv) }
-        }
-        c.projectContentScrollView(c.automaticTopScroll, for: .top)
-        // The scroller left behind gets the page's offsets back only once the
-        // bar follows the new one: UIKit reads its inset taken away while the
-        // bar still follows it as a scroll, and closes an open large title.
-        if let old, let sv = oldView, sv !== shownScroll(target), !sv.writerHolds, !arrangementInsets(sv, in: c) {
-            let top = sv.contentOffset.y + old.scrollTopInset(sv)
-            // The bottom edge's scroller stays UIKit's to inset (`reachBottom`).
-            if old !== c.edgeScroll || sv !== old.scrollView { sv.contentInsetAdjustmentBehavior = .never }
-            old.scrollOrigin = 0
-            ScrollView.writingOffset {
-                sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: top - old.scrollTopInset(sv)), in: sv, clamped: !sv.isTracking && !sv.isDragging && !sv.isDecelerating)
-            }
-        }
-        // UIKit keeps a pushed route's large title inside the scroller the bar
-        // follows and moves it only on the bar's next layout, which handing
-        // the bar another scroller does not ask for: a scroller left in the
-        // window below a reason keeps the title, clipped from sight (LLP
-        // 1116.005 D4; UIKit alone does the same on iOS 27).
-        c.navigationController?.navigationBar.setNeedsLayout()
-        let under = shape?.level == 1 ? "collapses its title with its scroller" : "scrolls its content under the bar"
-        presenter.session?.log("navigation: route \(c.key) \(target == nil ? "keeps its title still" : under)")
-    }
-
-    /// Let `riders` ride the route's bar as its title collapses, and give every other bar that rode it its laid-out place.
-    private func ride(_ c: RouteController, with riders: [NodeView]) {
-        for old in c.ridingBars where !riders.contains(where: { $0 === old }) { old.controlRide = 0; old.applyTransform() }
-        c.ridingBars = riders
-        c.rideBars()
-    }
-
-    /// Select the top edge's scroller again where the route's selection differs (an app gave the edge back with nil), as
-    /// `reachBottom` does for the bottom edge, and lay the bar out for a pushed large title (`collapse`).
+    /// Select the top edge's scroller again where the route's selection differs (an app gave the edge back with nil), and
+    /// lay the bar out for a pushed large title. A large title collapses with the scroller the route registers on its top
+    /// edge (`registerEdges`, LLP 1123 rule 4).
     private func reselectTop(_ c: RouteController) {
         guard c.contentScrollView(for: .top) !== c.wantedTopScroll else { return }
         c.projectContentScrollView(c.automaticTopScroll, for: .top)
         c.navigationController?.navigationBar.setNeedsLayout()
+    }
+
+    /// Select the bottom edge's scroller again where the route's selection differs: the one the route registers there
+    /// (`registerEdges`), whose insets and policy D14's writer holds.
+    private func reselectBottom(_ c: RouteController) {
+        if c.contentScrollView(for: .bottom) !== c.automaticBottomScroll { c.projectContentScrollView(c.automaticBottomScroll, for: .bottom) }
     }
 
     /// The bar's appearance at a scroller's top edge for a transparent bar:
@@ -1170,6 +1049,7 @@ extension NavigationHost {
 
     /// Keep the primary owner in the root's authored scroller. For a route's
     /// replacement, register it before its first native layout, preserving Back.
+    /// A route whose registered scroller changed its backend hands UIKit the new one.
     func scrollBackendChanged(_ node: NodeView) {
         presenter.pageGeometryOwed = true
         presenter.listRowDependencies = nil
@@ -1180,6 +1060,10 @@ extension NavigationHost {
         for current in ViewPresentation.controllers(for: node, layout: true) {
             if let route = current as? RouteController, route.host === self, let stack = route.stack {
                 guard route.collapseScroll === node || route.edgeScroll === node || (node.scrollView != nil && contentScroller(of: route) === node) else { return }
+                #if os(iOS)
+                // The bars follow the node's new scroll view now, not at the next batch's edge pass
+                route.registerEdges(top: route.collapseScroll, bottom: route.edgeScroll)
+                #endif
                 prepareRoutes(stack.stackRoutes.compactMap { $0 as? RouteController }, in: stack)
                 return
             }
@@ -1188,18 +1072,6 @@ extension NavigationHost {
 
     /// The physical backend owned by a content node.
     func shownScroll(_ node: NodeView?) -> UIScrollView? { node?.scrollView }
-
-    /// Exact's inset policy, including arranged peers whose geometry awaits the next sync.
-    func insetByUIKit(_ node: NodeView) -> Bool {
-        if let route = controllers.values.first(where: { $0.collapseScroll === node }) {
-            return !RouteGeometry.insetsNoTop(route.node)
-        }
-        #if os(iOS)
-        if #available(iOS 27.1, *), presenter.arrangements.insets(node) { return true }
-        #endif
-        // A bottom-only scroller takes UIKit's adjustment unless its route has no top to inset (`reachBottom`)
-        return controllers.values.contains { $0.edgeScroll === node && !RouteGeometry.insetsNoTop($0.node) }
-    }
 
     /// UIKit's zero-width fixed space splits shared glass without authored metrics.
     func barItems(_ items: [HeaderShape.Item], _ route: any BarItemStore) -> [UIBarButtonItem] {

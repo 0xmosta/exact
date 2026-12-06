@@ -74,20 +74,15 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     }
     /// The list's node, which the collection is the scroll view of.
     private var owner: NodeView? { superview as? NodeView }
-    /// Its indicators take its safe area while UIKit's adjustment is off, as a plain scroller's do (`SafeIndicatorTerm`).
-    private var safeIndicators = SafeIndicatorTerm()
-    var writtenWhole = false { didSet { safeIndicators.sync(self) } }
+    var writtenWhole = false
     var rewrite: (() -> Void)?
     var baseline: ScrollInsetsIOS.Baseline?
     var written: ScrollInsetsIOS.Baseline?
     private var rewriteOwed = false
-    override var automaticallyAdjustsScrollIndicatorInsets: Bool {
-        didSet {
-            safeIndicators.sync(self)
-            ScrollInsetsIOS.claimed(self, of: owner, "automaticallyAdjustsScrollIndicatorInsets", oldValue != automaticallyAdjustsScrollIndicatorInsets)
-        }
-    }
     #if EXACT_INSPECT
+    override var automaticallyAdjustsScrollIndicatorInsets: Bool {
+        didSet { ScrollInsetsIOS.claimed(self, of: owner, "automaticallyAdjustsScrollIndicatorInsets", oldValue != automaticallyAdjustsScrollIndicatorInsets) }
+    }
     override var contentInset: UIEdgeInsets { didSet { ScrollInsetsIOS.claimed(self, of: owner, "contentInset", oldValue != contentInset) } }
     override var contentInsetAdjustmentBehavior: UIScrollView.ContentInsetAdjustmentBehavior {
         didSet { ScrollInsetsIOS.claimed(self, of: owner, "contentInsetAdjustmentBehavior", oldValue != contentInsetAdjustmentBehavior) }
@@ -101,8 +96,6 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     #endif
     override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
-        safeIndicators.sync(self)
-        owner?.notifyRouteCoversForSafeArea()
         // UIKit moved the band over it: D14's writer measures it anew in its layout, as a plain scroller's does
         if writtenWhole, rewrite != nil, !rewriteOwed { rewriteOwed = true; setNeedsLayout() }
         // Once Exact's own writes to a controller above settle (LLP 1123 D11), so the list reads the settled band
@@ -170,32 +163,22 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     func heightsDropped() {
         if heldOffset == nil { heldOffset = contentOffset }
     }
-    /// The safe area at the sides the collection reaches over: the kernel's
-    /// side reach once it has given one (LLP 1123 D13), else the list's own
-    /// (`sideReach`), the window's or a fold's half band. UIKit gives the
-    /// collection none of it, as it lies past its node's box, so each section
-    /// takes what it adds to UIKit's own as inset (`sideBand`), which places
-    /// the cards as UIKit places a hand-built list's under that safe area.
-    /// UIKit's own stays its own: a reported one it did not give lays the
-    /// whole list out again on each frame its bars move, against a person's pan.
+    /// The safe area at the sides the collection reaches over: the kernel's side reach (LLP 1123 D13). UIKit gives the
+    /// collection none of it, as it lies past its node's box, so each section takes what it adds to UIKit's own as
+    /// inset (`sideBand`), which places the cards as UIKit places a hand-built list's under that safe area. UIKit's own
+    /// stays its own: a reported one it did not give lays the whole list out again on each frame its bars move, against
+    /// a person's pan.
     var sideSafeArea: (left: CGFloat, right: CGFloat) = (0, 0) {
         didSet {
             guard sideSafeArea != oldValue else { return }
             let safe = safeAreaInsets
             guard max(safe.left, sideSafeArea.left) != max(safe.left, oldValue.left)
                 || max(safe.right, sideSafeArea.right) != max(safe.right, oldValue.right) else { return }
-            safeIndicators.sync(self)
             collectionViewLayout.invalidateLayout()
         }
     }
     /// The sides it lies over by its list's own rule (`GroupedScroller.ownSides`): its side clearance.
     var ownSides: UIEdgeInsets { UIEdgeInsets(top: 0, left: sideSafeArea.left, bottom: 0, right: sideSafeArea.right) }
-    /// Its indicators keep within the sides it reaches over too (`SafeIndicatorTerm`).
-    var indicatorSafeArea: UIEdgeInsets {
-        var insets = safeAreaInsets
-        (insets.left, insets.right) = (max(insets.left, sideSafeArea.left), max(insets.right, sideSafeArea.right))
-        return insets
-    }
     /// What `sideSafeArea` adds on each side to the safe area UIKit gives the collection, which the sections take.
     var sideBand: (left: CGFloat, right: CGFloat) {
         let safe = safeAreaInsets
@@ -204,8 +187,8 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     /// The depth the cards are inset from on each side, UIKit's safe area or `sideSafeArea`, whichever is deeper, top
     /// right bottom left, which D14's writer leaves to the layout.
     package var consumedBand: [CGFloat] {
-        let safe = indicatorSafeArea
-        return [0, safe.right, 0, safe.left]
+        let safe = safeAreaInsets
+        return [0, max(safe.right, sideSafeArea.right), 0, max(safe.left, sideSafeArea.left)]
     }
 
     /// UIKit changed the margins it gives the list's cells, or showed the

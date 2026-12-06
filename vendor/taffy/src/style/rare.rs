@@ -31,8 +31,6 @@ pub struct RareStyle<S: CheapCloneStr = DefaultCheapStr> {
     /// EXACT PATCH 75 (LLP 1123 D3): native clearance inside this container's
     /// padding box, excluded from its absolutely positioned descendants' containing block.
     pub absolute_clearance: Rect<f32>,
-    /// Insets referencing the same edge's safe area: top 1, right 2, bottom 4, left 8.
-    pub inset_credit: u8,
     /// EXACT PATCH 80 (LLP 1123 D4): how far past the box its parent places this box lays its
     /// subtree out, on each edge.
     pub outset: Rect<f32>,
@@ -139,7 +137,6 @@ impl<S: CheapCloneStr> RareStyle<S> {
     /// Initial values, without allocating.
     pub const DEFAULT: Self = Self {
         absolute_clearance: Rect::ZERO,
-        inset_credit: 0,
         outset: Rect::ZERO,
         outset_padding: Rect::zero(),
         no_baseline: false,

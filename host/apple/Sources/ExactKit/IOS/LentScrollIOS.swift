@@ -38,8 +38,8 @@ package final class LentScrollIOS {
     /// Write D14's insets to the lent view, a scroller of the owner whose view is `owner`, as
     /// `ScrollInsetsIOS.write` writes one, borrowing its properties first: its layout is told the
     /// container clearance it may take on each edge, in its own coordinates, and what it says it
-    /// cleared, at least 0 and at most that, is the consumed term. Activation supplies the terms and
-    /// rows (stage 5); tests give them.
+    /// cleared, at least 0 and at most that, is the consumed term. `NativeViews.syncSafeArea` gives the
+    /// terms and rows from the kernel's.
     package func write(in owner: UIView, terms: ScrollInsetsIOS.Terms, rows: ScrollInsetsIOS.Rows) {
         guard view.window != nil, view.isDescendant(of: owner) else { return }
         if borrowed == nil { borrowed = Borrowed(view) }
@@ -54,8 +54,7 @@ package final class LentScrollIOS {
     /// `cellLayoutMarginsFollowReadableWidth`, and a flow layout's `sectionInsetReference` from
     /// `-exact-list-section-insets-reference`. A row the box does not say gives the view's own value
     /// back. Returns the words a flow layout refuses, those it has no reference for, which are as
-    /// unsaid: its references are `content-inset`, `safe-area` and `layout-margins`. Activation
-    /// supplies the style (stage 5); tests give it.
+    /// unsaid: its references are `content-inset`, `safe-area` and `layout-margins`.
     @discardableResult
     package func list(_ style: NodeStyle) -> [String] {
         if let table = view as? UITableView {

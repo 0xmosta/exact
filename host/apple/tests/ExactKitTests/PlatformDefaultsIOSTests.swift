@@ -513,7 +513,7 @@ final class PlatformDefaultsIOSTests: XCTestCase {
         XCTAssertEqual(try mode(2), UIScrollView.KeyboardDismissMode.none, "unsaid: UIKit's")
         XCTAssertEqual(p.viewport.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "the page's own scroller: UIKit's")
         XCTAssertEqual(try mode(5), .onDrag, "an authored on-drag wins")
-        XCTAssertEqual(RouteGeometry.ownedChanges(try XCTUnwrap(p.views[5]?.scroll), of: try XCTUnwrap(p.views[5]), insetByUIKit: false), [],
+        XCTAssertEqual(RouteGeometry.ownedChanges(try XCTUnwrap(p.views[5]?.scroll), of: try XCTUnwrap(p.views[5])), [],
                        "the authored mode is what Exact wrote, so the ownership check does not report it")
         p.apply(wireBatch([["op": "props", "id": 5, "set": [:], "clear": ["keyboardDismissMode"]],
                            ["op": "props", "id": 2, "set": ["keyboardDismissMode": "interactive"], "clear": []]]))

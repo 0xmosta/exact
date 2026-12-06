@@ -102,7 +102,7 @@ impl<D: DataSource> Bridge<D> {
         let out = if let Ok(records) = records(bytes) {
             let (mut covers, mut margins, mut lists, mut restyles) =
                 (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-            let (mut locals, mut shown, mut in_place) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut shown, mut in_place) = (Vec::new(), Vec::new());
             let mut owners = BlockChanges::default();
             for r in records {
                 match owners.push(r) {
@@ -128,13 +128,8 @@ impl<D: DataSource> Bridge<D> {
                         let axis = |i: usize| Some(edge(i)).filter(|v| !v.is_nan());
                         restyles.push((view, Restyle::Size([axis(8), axis(12)])));
                     }
-                    // A content owner's local insets, or the session root's
-                    // (LLP 1123 D9): set, or taken back
-                    17 | 19 => locals.push((
-                        (kind == 17).then_some(view),
-                        Some([edge(8), edge(12), edge(16), edge(20)]),
-                    )),
-                    18 | 20 => locals.push(((kind == 18).then_some(view), None)),
+                    // Kinds 17..=20, the local insets LLP 1123 retired, carry nothing
+                    17..=20 => {}
                     23 => shown.push((
                         view,
                         match edge(8) {
@@ -184,7 +179,6 @@ impl<D: DataSource> Bridge<D> {
                     &margins,
                     &lists,
                     &restyles,
-                    &locals,
                     &shown,
                     &in_place,
                     owners.reports,

@@ -8,11 +8,11 @@ style Head
   align-items="center"
   gap=16
   box-sizing="border-box"
-  min-height="calc(env(-exact-safe-area-corners-inset-top) + 3.5rem)"
-  padding-top="env(-exact-safe-area-corners-inset-top)"
-  padding-right="calc(env(-exact-safe-area-corners-inset-right) + 16px)"
+  min-height="calc(var(--exact-safe-area-corners-inset-top, var(--exact-safe-area-inset-top)) + 3.5rem)"
+  padding-top="var(--exact-safe-area-corners-inset-top, var(--exact-safe-area-inset-top))"
+  padding-right="calc(var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right)) + 16px)"
   padding-bottom=0
-  padding-left="calc(env(-exact-safe-area-corners-inset-left) + 16px)"
+  padding-left="calc(var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left)) + 16px)"
 
 // A viewport segment's rectangle, from the viewport's origin
 shape Segment
@@ -82,11 +82,11 @@ component ArrangementScreen
   // Turn the route's side clearance off for them, and on the web on a book fold with one row of segments, so the panes'
   // container spans the viewport's width as the segments do. Anchored, the panes are placed by the segments, which are
   // measured from the viewport's edges, so the route clears no edge and each pane pads its content clear of the insets
-  derive sidesOff = native or (folded and across and viewport.verticalViewportSegments == 1)
+  derive sidesOff = folded and across and viewport.verticalViewportSegments == 1
   action layout(value: string)
     mode = value
   view
-    column navigationKey=routeKey navigationBar=(anchored ? "none" : "auto") -exact-safe-area=(anchored ? "none" : sidesOff ? "left right" : none) testId=`screen-${routeName}` position="absolute" inset=0
+    column navigationKey=routeKey navigationBar=(anchored ? "none" : "auto") -exact-safe-area-ignore=(anchored ? "container" : sidesOff ? "container left right" : none) testId=`screen-${routeName}` position="absolute" inset=0
       if not anchored
         ArrangementChrome(title=title, nextTitle=nextTitle, pushed=pushed, prefix=prefix, mode=mode, controls=nativeArrangement, bar=true, openNext=openNext, showSplit=layout("split"), showOverlay=layout("overlay"), showAuthored=layout("css"))
       // Segment edges are viewport-relative. Keep the chrome inside the first pane whenever the panes anchor, so it adds no
@@ -216,11 +216,11 @@ component Pane
   // UIKit's inset where an agent's explicit size zeros `env(safe-area-inset-*)`. Pad an edge that meets the fold by
   // `foldPadding` instead, and side by side both side edges by at least it, as the reading direction picks which one
   // meets the fold.
-  derive paddingTop = anchored and (across or leading) ? "calc(16px + max(var(--exact-safe-area-inset-top), env(-exact-safe-area-corners-inset-top)))" : folded and down and not leading ? foldPadding : "16px"
-  derive paddingBottom = anchored and (across or not leading) ? "calc(16px + max(var(--exact-safe-area-inset-bottom), env(-exact-safe-area-corners-inset-bottom)))" : flowed and (across or not leading) ? "calc(16px + max(env(safe-area-inset-bottom), env(-exact-safe-area-corners-inset-bottom)))" : folded and down and leading ? foldPadding : "16px"
-  derive paddingLeftBase = folded ? (sidesOff or anchored ? "calc(16px + max(var(--exact-safe-area-inset-left), env(-exact-safe-area-corners-inset-left)))" : "calc(16px + max(env(safe-area-inset-left), env(-exact-safe-area-corners-inset-left)))") : native ? "calc(16px + var(--exact-safe-area-inset-left))" : "16px"
+  derive paddingTop = anchored and (across or leading) ? "calc(16px + max(var(--exact-safe-area-inset-top), var(--exact-safe-area-corners-inset-top, var(--exact-safe-area-inset-top))))" : folded and down and not leading ? foldPadding : "16px"
+  derive paddingBottom = anchored and (across or not leading) ? "calc(16px + max(var(--exact-safe-area-inset-bottom), var(--exact-safe-area-corners-inset-bottom, var(--exact-safe-area-inset-bottom))))" : flowed and (across or not leading) ? "calc(16px + max(env(safe-area-inset-bottom), var(--exact-safe-area-corners-inset-bottom, var(--exact-safe-area-inset-bottom))))" : folded and down and leading ? foldPadding : "16px"
+  derive paddingLeftBase = folded ? (sidesOff or anchored ? "calc(16px + max(var(--exact-safe-area-inset-left), var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left))))" : "calc(16px + max(env(safe-area-inset-left), var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left))))") : native ? "calc(16px + var(--exact-safe-area-inset-left))" : "16px"
   derive paddingLeft = folded and across ? `max(${paddingLeftBase}, ${foldPadding})` : paddingLeftBase
-  derive paddingRightBase = folded ? (sidesOff or anchored ? "calc(16px + max(var(--exact-safe-area-inset-right), env(-exact-safe-area-corners-inset-right)))" : "calc(16px + max(env(safe-area-inset-right), env(-exact-safe-area-corners-inset-right)))") : native ? "calc(16px + var(--exact-safe-area-inset-right))" : "16px"
+  derive paddingRightBase = folded ? (sidesOff or anchored ? "calc(16px + max(var(--exact-safe-area-inset-right), var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right))))" : "calc(16px + max(env(safe-area-inset-right), var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right))))") : native ? "calc(16px + var(--exact-safe-area-inset-right))" : "16px"
   derive paddingRight = folded and across ? `max(${paddingRightBase}, ${foldPadding})` : paddingRightBase
   state draft = ""
   state count = 0

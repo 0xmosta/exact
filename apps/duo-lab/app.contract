@@ -74,6 +74,11 @@ style Screen
   bottom=0
   display="flex"
   flex-direction="column"
+  // The route's layout margins, its controller's, which a box inside keeps to as a UIKit screen's content does: a box
+  // reads its own margins, none on the iPhone Duo, unless it takes its superview's, as the route does here (LLP 1123 D8)
+  -exact-preserves-superview-layout-margins="true"
+  --screen-margin-left="var(--exact-layout-margins-corners-inset-left, var(--exact-safe-area-inset-left))"
+  --screen-margin-right="var(--exact-layout-margins-corners-inset-right, var(--exact-safe-area-inset-right))"
 // Region insets clear obstructions; keep a text gutter inside them, even when they are zero.
 // Use layout-margins rather than readable-content: UIKit's readable-content region centres the
 // width less both margins, raising the side opposite the Duo's 84-point strip to 52 points.
@@ -82,17 +87,17 @@ style ReadingBody
   box-sizing="border-box"
   padding-top=16
   padding-bottom=16
-  padding-left="max(calc(env(-exact-safe-area-corners-inset-left) + 16px), env(-exact-layout-margins-corners-inset-left))"
-  padding-right="max(calc(env(-exact-safe-area-corners-inset-right) + 16px), env(-exact-layout-margins-corners-inset-right))"
+  padding-left="max(calc(var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left)) + 16px), var(--screen-margin-left, 0px))"
+  padding-right="max(calc(var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right)) + 16px), var(--screen-margin-right, 0px))"
 // The safe area kept clear of the panel's rounded corners (LLP 1123 D10), and at least the route's own inset, which
 // holds UIKit's bars, on a route that clears no edge itself; at the bottom the route's own alone, which holds the home
 // indicator and UIKit's tab bar along the bottom and is 0 above the web's tab bar
 style Safe
   box-sizing="border-box"
-  padding-top="max(env(-exact-safe-area-corners-inset-top), var(--exact-safe-area-inset-top))"
-  padding-right="max(env(-exact-safe-area-corners-inset-right), var(--exact-safe-area-inset-right))"
+  padding-top="max(var(--exact-safe-area-corners-inset-top, var(--exact-safe-area-inset-top)), var(--exact-safe-area-inset-top))"
+  padding-right="max(var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right)), var(--exact-safe-area-inset-right))"
   padding-bottom="var(--exact-safe-area-inset-bottom)"
-  padding-left="max(env(-exact-safe-area-corners-inset-left), var(--exact-safe-area-inset-left))"
+  padding-left="max(var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left)), var(--exact-safe-area-inset-left))"
 // A heading a screen draws itself, as large as UIKit's large title on the
 // Duo's panels (28 points bold at the default text size)
 style Title
@@ -201,15 +206,18 @@ component DuoLab
   derive gutter = "max(0px, calc((100% - 480px) / 2))"
   derive paneLeft = twoAcross ? "env(viewport-segment-left 1 0)" : gutter
   derive paneRight = twoAcross ? "0px" : gutter
-  // The column adds any safe-area or layout-margin corner inset left after its margin and its children's own 16-point
-  // padding; on a book fold, the larger of that and what `foldPaddingX` asks beyond those 16 points
-  derive panePadLeft = twoAcross ? `max(calc(${safeLeft} - ${paneLeft}), calc(env(-exact-layout-margins-corners-inset-left) - 16px - ${paneLeft}), calc(${foldPaddingX(paneViewport)} - 16px))` : `max(0px, calc(${safeLeft} - ${paneLeft}), calc(env(-exact-layout-margins-corners-inset-left) - 16px - ${paneLeft}))`
-  derive panePadRight = twoAcross ? `max(${safeRight}, calc(env(-exact-layout-margins-corners-inset-right) - 16px))` : `max(0px, calc(${safeRight} - ${gutter}), calc(env(-exact-layout-margins-corners-inset-right) - 16px - ${gutter}))`
-  // Fold and the note screen clear no edge of their routes and pad as `Safe` does
-  derive safeTop = "max(env(-exact-safe-area-corners-inset-top), var(--exact-safe-area-inset-top))"
-  derive safeRight = "max(env(-exact-safe-area-corners-inset-right), var(--exact-safe-area-inset-right))"
-  derive safeBottom = "var(--exact-safe-area-inset-bottom)"
-  derive safeLeft = "max(env(-exact-safe-area-corners-inset-left), var(--exact-safe-area-inset-left))"
+  // The column adds any safe-area corner inset or route layout margin (`Screen`) left after its margin and its
+  // children's own 16-point padding; on a book fold, the larger of that and what `foldPaddingX` asks beyond those 16
+  // points
+  derive panePadLeft = twoAcross ? `max(calc(${safeLeft} - ${paneLeft}), calc(var(--screen-margin-left, 0px) - 16px - ${paneLeft}), calc(${foldPaddingX(paneViewport)} - 16px))` : `max(0px, calc(${safeLeft} - ${paneLeft}), calc(var(--screen-margin-left, 0px) - 16px - ${paneLeft}))`
+  derive panePadRight = twoAcross ? `max(${safeRight}, calc(var(--screen-margin-right, 0px) - 16px))` : `max(0px, calc(${safeRight} - ${gutter}), calc(var(--screen-margin-right, 0px) - 16px - ${gutter}))`
+  // Fold and the note screen clear no edge of their routes and pad by the route's safe area, kept clear of the
+  // corners, as the route captures it (`--route-safe-*`, LLP 1123 D5). A box inside the route observes only the part
+  // over its own box (D9): the note's sheet, whose height reads the top, would rise until it observed almost none.
+  derive safeTop = "var(--route-safe-top)"
+  derive safeRight = "var(--route-safe-right)"
+  derive safeBottom = "var(--route-safe-bottom)"
+  derive safeLeft = "var(--route-safe-left)"
   // Folded like a laptop, the note sheet keeps to the lower segment while that holds its handle and a field, 140
   // points; with less, as in a short window, it moves above the fold, its bottom at the fold's top, so a field stays in
   // reach. While the keyboard ends the route above the fold, the sheet rides it at the route's end. The step
@@ -225,8 +233,8 @@ component DuoLab
   derive sheetPadTop = twoDown ? foldPaddingY(paneViewport) : "16px"
   derive sheetPadBottomBase = viewport.keyboardHeight > 0 ? "16px" : `calc(${safeBottom} + 16px)`
   derive sheetPadBottom = twoDown ? `max(${sheetPadBottomBase}, ${foldPaddingY(paneViewport)})` : sheetPadBottomBase
-  derive sheetPadRight = `calc(max(0px, env(-exact-safe-area-corners-inset-right) - ${paneRight}) + 16px)`
-  derive sheetPadLeftBase = `calc(max(0px, env(-exact-safe-area-corners-inset-left) - ${paneLeft}) + 16px)`
+  derive sheetPadRight = `calc(max(0px, ${safeRight} - ${paneRight}) + 16px)`
+  derive sheetPadLeftBase = `calc(max(0px, ${safeLeft} - ${paneLeft}) + 16px)`
   derive sheetPadLeft = twoAcross ? `max(${sheetPadLeftBase}, ${foldPaddingX(paneViewport)})` : sheetPadLeftBase
   action choose(id: number)
     selected = id
@@ -299,7 +307,7 @@ component DuoLab
           column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
             for entry, i in t.stack key=entry.id
               if t.name == "keyboard" and entry.name != "note"
-                column navigationKey=`${entry.id}` navigationSplit="none" navigationScroll=`keyboard-scroll-${entry.id}` id=`keyboard-route-${entry.id}` hatch="keyboard-route" -exact-safe-area="left right" data-keyboard-screen=entry.name data-focus-on-show=(entry.name == "keyboard-editor" ? "keyboard-editor" : entry.name == "keyboard" and returnFocus ? "keyboard-return" : "") class=Screen background-color=((entry.name == "keyboard" or entry.name == "keyboard-form") ? "-exact-grouped-background" : "Canvas") testId=`screen-${entry.name}`
+                column navigationKey=`${entry.id}` navigationSplit="none" navigationScroll=`keyboard-scroll-${entry.id}` id=`keyboard-route-${entry.id}` hatch="keyboard-route" data-keyboard-screen=entry.name data-focus-on-show=(entry.name == "keyboard-editor" ? "keyboard-editor" : entry.name == "keyboard" and returnFocus ? "keyboard-return" : "") class=Screen background-color=((entry.name == "keyboard" or entry.name == "keyboard-form") ? "-exact-grouped-background" : "Canvas") testId=`screen-${entry.name}`
                   header class=Head testId=`${entry.name}-header`
                     // Beside a button the title takes the room, so the button stands at the bar's end
                     text (entry.name == "keyboard" ? "Keyboard" : entry.name == "keyboard-form" ? "Far Focus" : entry.name == "keyboard-search" ? "Search" : "Editor") role="heading" aria-level=2 flex-grow=(entry.name == "keyboard-form" ? 1 : 0)
@@ -394,7 +402,7 @@ component DuoLab
               // screen draw their own headers, which move with their panes when the
               // device folds (LLP 1115.000 D5.2).
               if entry.name == "scroll"
-                column navigationKey=`${entry.id}` navigationScroll="scroll-cases" -exact-safe-area="left right" class=Screen testId="screen-scroll"
+                column navigationKey=`${entry.id}` navigationScroll="scroll-cases" class=Screen testId="screen-scroll"
                   header class=Head testId="scroll-header"
                     text "Scroll" role="heading" aria-level=1 testId="scroll-title"
                   list id="scroll-cases" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0 testId="scroll-cases"
@@ -417,7 +425,7 @@ component DuoLab
                       footer
                         text "Scroll partway, then fold or unfold. The pictures keep the row under the top edge where it was; the document reflows to the new width and keeps your place inside it."
               if entry.name == "images"
-                column navigationKey=`${entry.id}` navigationScroll="image-list" -exact-safe-area="left right" class=Screen testId="screen-images"
+                column navigationKey=`${entry.id}` navigationScroll="image-list" class=Screen testId="screen-images"
                   header class=Head testId="images-header"
                     text "Pictures" role="heading" aria-level=1 testId="images-title"
                   list id="image-list" appearance="none" virtualized=true estimated-item-height=236 flex=1 min-height=0 width="100%" box-sizing="border-box" overflow-x="hidden" testId="image-list"
@@ -426,7 +434,7 @@ component DuoLab
                         image row.asset aria-label=row.caption width="100%" height=190 border-radius=12 object-fit="cover" background-color="-exact-secondary-background" testId=`image-${row.id}`
                         text row.caption font-size=13 padding-top=6 color="-exact-secondary-label" testId=`image-caption-${row.id}`
               if entry.name == "reflow"
-                column navigationKey=`${entry.id}` navigationScroll="reflow-scroll" -exact-safe-area="left right" class=Screen testId="screen-reflow"
+                column navigationKey=`${entry.id}` navigationScroll="reflow-scroll" class=Screen testId="screen-reflow"
                   header class=Head testId="reflow-header"
                     text "A long document" role="heading" aria-level=1 testId="reflow-title"
                   scroll id="reflow-scroll" flex=1 min-height=0 width="100%" box-sizing="border-box" testId="reflow-scroll"
@@ -449,7 +457,7 @@ component DuoLab
               if t.name == "arrangement"
                 ArrangementView(routeKey=`${entry.id}`, depth=(match parseNumber(entry.params.depth) { case some(n) => n, case none => i + 1 }), native=paneSupport.available, seed=arrangementSeed, openNext=openArrangement)
               if entry.name == "fold" or entry.name == "note"
-                column navigationKey=`${entry.id}` navigationBar="none" -exact-safe-area="none" class=Screen testId=`screen-${entry.name}`
+                column navigationKey=`${entry.id}` navigationBar="none" -exact-safe-area-ignore="container" class=Screen testId=`screen-${entry.name}` --route-safe-top="max(var(--exact-safe-area-corners-inset-top, var(--exact-safe-area-inset-top)), var(--exact-safe-area-inset-top))" --route-safe-right="max(var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right)), var(--exact-safe-area-inset-right))" --route-safe-bottom="var(--exact-safe-area-inset-bottom)" --route-safe-left="max(var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left)), var(--exact-safe-area-inset-left))"
                   // Back's history names each screen by its tab's label, or the note's
                   head title=(entry.name == "fold" ? "Fold" : "Note")
                   if entry.name == "fold"

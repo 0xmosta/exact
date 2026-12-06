@@ -626,9 +626,6 @@ pub(crate) fn css_text_in(
             // Which names a pair's sides take (`inline_side`): no declaration.
             (StyleId::PaddingInlineSides | StyleId::MarginInlineSides, _) => {}
             (StyleId::Mode, _) => {}
-            // @ref LLP 1123 §"What it replaces" — main's route clearance
-            // opt-out: the web clears no route for it to turn off.
-            (StyleId::SafeArea, _) => {}
             // @ref LLP 1123 D17 — a form the browser has no counterpart for: nothing is
             // written, and the build warns for one set to anything but its initial value,
             // which every box has unsaid; a relative length but `0em` is set whatever it is
@@ -885,7 +882,6 @@ fn lowered(id: StyleId, value: &RowValue<'_>) -> bool {
                 | StyleId::TintAdjustment
                 | StyleId::SymbolValue
                 | StyleId::ContentTransition
-                | StyleId::ScrollEdgeEffect
                 | StyleId::HoverEffect
                 | StyleId::SmartInvert
                 | StyleId::LiftShape
@@ -1005,12 +1001,6 @@ fn spell_property(out: &mut String, id: StyleId) {
         // runtime's zoom module reads from the element's own style.
         StyleId::MinZoom => return out.push_str("--exact-min-zoom"),
         StyleId::MaxZoom => return out.push_str("--exact-max-zoom"),
-        // @ref LLP 1123 D17 — an owner's band, as an author sets it for
-        // what the box holds: a custom property its subtree inherits.
-        StyleId::LocalInsetTop => return out.push_str("--exact-safe-area-inset-top"),
-        StyleId::LocalInsetRight => return out.push_str("--exact-safe-area-inset-right"),
-        StyleId::LocalInsetBottom => return out.push_str("--exact-safe-area-inset-bottom"),
-        StyleId::LocalInsetLeft => return out.push_str("--exact-safe-area-inset-left"),
         StyleId::PositionType => return out.push_str("position"),
         StyleId::BackdropFilter => return out.push_str("backdrop-filter"),
         StyleId::SvgMask => return out.push_str("mask"),
@@ -1106,7 +1096,7 @@ fn declared(out: &mut String, id: StyleId, value: &RowValue<'_>) {
         RowValue::DashArray(d) => out.push_str(&d.css()),
         RowValue::Transform(t) => out.push_str(&t.css()),
         RowValue::TransformOrigin(t) => out.push_str(&t.css()),
-        RowValue::ObjectPosition(t) => exact_kernel::style::env::browser_text(&t.css(), out),
+        RowValue::ObjectPosition(t) => out.push_str(&t.css()),
         RowValue::PaintOrder(p) => out.push_str(&p.css()),
         RowValue::Marker(m) => out.push_str(&m.css()),
         RowValue::Filter(f) => out.push_str(&f.css()),
@@ -1309,8 +1299,8 @@ pub(crate) fn dimension(out: &mut String, d: Dimension) {
             out.push_str("px)");
         }
         // The browser resolves the inset itself (under `viewport-fit=cover`, which the glue sets
-        // from the root's prop; zero otherwise); a layout region is its safe area (LLP 1123 D10).
-        Dimension::Env(edge, plus) | Dimension::Region(_, edge, plus) => {
+        // from the root's prop; zero otherwise).
+        Dimension::Env(edge, plus) => {
             let inset = if plus == 0.0 { "env(" } else { "calc(env(" };
             out.push_str(inset);
             out.push_str("safe-area-inset-");
@@ -1327,7 +1317,7 @@ pub(crate) fn dimension(out: &mut String, d: Dimension) {
         Dimension::Segment(var, x, y, plus) => exact_kernel::style::env::css(var, x, y, plus, out),
         // CSS's own `min()`, `max()` and `clamp()`: the browser resolves
         // them, the insets with the rest (LLP 1001 §2, 2026-10-07).
-        Dimension::Compare(c) => exact_kernel::style::env::browser_css(c, out),
+        Dimension::Compare(c) => c.css(out),
         Dimension::Keyword(k) => out.push_str(k.css()),
     }
 }

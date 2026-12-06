@@ -16,12 +16,10 @@ fn calendar_artwork_and_controls_clear_the_screen_insets_once() {
         .unwrap()
         .parent
         .unwrap();
+    // The route's owner band, as its host reports it (LLP 1123 D2)
     app.runner
         .kernel_mut()
-        .set_host_cover(
-            route,
-            Some(exact_kernel::HostCover::Edges([62.0, 0.0, 34.0, 0.0])),
-        )
+        .set_owner_band(route, Some([62.0, 0.0, 34.0, 0.0]), &[])
         .unwrap();
     app.layout();
     assert_eq!(app.frame("calendar-header").y, 62.0);

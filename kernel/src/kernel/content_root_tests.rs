@@ -296,7 +296,6 @@ fn a_root_set_in_keeps_its_subtree_out_of_the_band_it_clears() {
     ops.push(style(3, vec![], &fills));
     ops.extend([children(1, &[2]), children(2, &[3])]);
     let mut k = owner(390.0, 844.0, ops);
-    k.set_owner_layout(true);
     let reach = |k: &mut Kernel, left: f32| {
         k.set_owner_band(2, Some([0.0, 0.0, 0.0, left]), &[])
             .unwrap();
@@ -388,7 +387,6 @@ fn in_flow_fixed_size_without_margin_counts_its_far_offset_and_cached_offset_tra
     ));
     ops.extend([children(1, &[2]), children(2, &[3])]);
     let mut moved = owner(390.0, 844.0, ops);
-    moved.set_owner_layout(true);
     moved
         .set_owner_band(2, Some([0.0, 0.0, 0.0, 0.0]), &[])
         .unwrap();
@@ -449,7 +447,6 @@ fn an_offset_root_places_bars_region_bars_and_stacked_reservations_from_its_bord
     ));
     ops.extend([children(1, &[2]), children(2, &[3, 4])]);
     let mut k = owner(390.0, 844.0, ops);
-    k.set_owner_layout(true);
     k.set_owner_band(2, Some([47.0, 0.0, 0.0, 0.0]), &[])
         .unwrap();
     lay_out(&mut k);
@@ -486,7 +483,6 @@ fn an_offset_root_places_bars_region_bars_and_stacked_reservations_from_its_bord
     ));
     ops.extend([children(1, &[2]), children(2, &[4, 3])]);
     let mut k = owner(951.0, 669.0, ops);
-    k.set_owner_layout(true);
     k.set_owner_band(2, Some([0.0, 0.0, 34.0, 80.0]), &[])
         .unwrap();
     k.set_owner_bar_regions(
@@ -547,7 +543,6 @@ fn an_offset_root_places_bars_region_bars_and_stacked_reservations_from_its_bord
     ));
     ops.extend([children(1, &[2]), children(2, &[3])]);
     let mut k = owner(390.0, 844.0, ops);
-    k.set_owner_layout(true);
     k.set_owner_band(2, Some([0.0, 0.0, 0.0, 100.0]), &[])
         .unwrap();
     lay_out(&mut k);
@@ -605,7 +600,6 @@ fn an_offset_root_places_bars_region_bars_and_stacked_reservations_from_its_bord
     ));
     ops.extend([children(1, &[2]), children(2, &[3])]);
     let mut k = owner(390.0, 844.0, ops);
-    k.set_owner_layout(true);
     k.set_owner_band(2, Some([60.0, 0.0, 0.0, 0.0]), &[])
         .unwrap();
     lay_out(&mut k);
@@ -633,7 +627,6 @@ fn fixed_size_offset_roots_place_region_bars_and_keep_pre_layout_offsets_coheren
         ));
         ops.extend([children(1, &[2]), children(2, &[3])]);
         let mut k = owner(390.0, 844.0, ops);
-        k.set_owner_layout(true);
         k.set_owner_band(2, Some(band), &[]).unwrap();
         k.set_owner_bar_regions(2, [None, None, Some(region), None])
             .unwrap();
@@ -741,7 +734,6 @@ fn fixed_size_offset_roots_place_region_bars_and_keep_pre_layout_offsets_coheren
     ));
     ops.extend([children(1, &[2]), children(2, &[3])]);
     let mut k = owner(390.0, 844.0, ops);
-    k.set_owner_layout(true);
     k.set_owner_band(2, Some([0.0, 100.0, 0.0, 0.0]), &[])
         .unwrap();
     lay_out(&mut k);
@@ -788,7 +780,6 @@ fn owner_cleared_reports_allocation_clearance_for_ignore_reservations_and_transp
     ops.push(style(3, vec![], &[(StyleId::Height, "10")]));
     ops.extend([children(1, &[2]), children(2, &[3])]);
     let mut k = owner(390.0, 844.0, ops);
-    k.set_owner_layout(true);
     let band = [98.0, 20.0, 34.0, 16.0];
     k.set_owner_band(2, Some(band), &[]).unwrap();
     lay_out(&mut k);
@@ -896,7 +887,6 @@ fn transparent_bar_owner_clears_nothing_on_top_and_passes_band_through_scroller_
     ));
     ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
     let mut k = owner(390.0, 844.0, ops);
-    k.set_owner_layout(true);
     k.set_owner_band(2, Some([98.0, 0.0, 34.0, 0.0]), &[])
         .unwrap();
     lay_out(&mut k);
@@ -1015,7 +1005,6 @@ fn transparent_bar_owner_preserves_ancestor_bars_and_reservations_on_scrollers()
     ));
     ops.extend([children(1, &[2]), children(2, &[3, 5]), children(3, &[4])]);
     let mut k = owner(390.0, 844.0, ops);
-    k.set_owner_layout(true);
     k.set_owner_band(2, Some([98.0, 0.0, 34.0, 0.0]), &[])
         .unwrap();
     lay_out(&mut k);
@@ -1087,7 +1076,6 @@ fn transparent_bar_owner_preserves_ancestor_bars_and_reservations_on_scrollers()
         children(5, &[7]),
     ]);
     let mut k2 = owner(390.0, 844.0, ops);
-    k2.set_owner_layout(true);
     k2.set_owner_band(2, Some([98.0, 0.0, 34.0, 0.0]), &[])
         .unwrap();
     lay_out(&mut k2);
@@ -1126,7 +1114,6 @@ fn transparent_bar_owner_preserves_ancestor_bars_and_reservations_on_scrollers()
     ops.push(style(4, vec![], &[(StyleId::Height, "1200")]));
     ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
     let mut k3 = owner(390.0, 844.0, ops);
-    k3.set_owner_layout(true);
     k3.set_owner_band(2, Some([98.0, 0.0, 34.0, 0.0]), &[])
         .unwrap();
     lay_out(&mut k3);

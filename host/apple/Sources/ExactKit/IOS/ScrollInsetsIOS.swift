@@ -21,9 +21,8 @@ package protocol BandConsumer: AnyObject {
 /// container region, it adds the occupied depth less *P* whatever its sign, so a negative inset
 /// inside the root reaches the scroller, a scroller under another takes none of the band that one
 /// took, and an ignored region cancels *P*. On an edge a native scroll view's own layout consumes
-/// (`BandConsumer`), it adds the occupied depth less what that layout clears, less *P*. Under the
-/// owner layout each of Exact's scrollers is written through it from the kernel's terms
-/// (`NodeView.writeTerms`); native lists and lent views join at activation (stage 5).
+/// (`BandConsumer`), it adds the occupied depth less what that layout clears, less *P*. Each of
+/// Exact's scrollers is written through it from the kernel's terms (`NodeView.writeTerms`).
 package struct ScrollInsetsIOS: Equatable {
     package var content: UIEdgeInsets
     package var verticalIndicator: UIEdgeInsets
@@ -42,14 +41,17 @@ package struct ScrollInsetsIOS: Equatable {
     /// `title` is the depth of a large title's inline bar, projected into the scroller's final frame, for the scroller a
     /// navigation bar collapses its large title with, which its top indicator takes for the title's part (D14). A
     /// scroll view the writer has written keeps its inputs, so a padding mask's change writes it again
-    /// (`ScrollView.paddingInset`).
+    /// (`ScrollView.paddingInset`). It writes them again in the owner view `ownerNow` then answers, where one is
+    /// given, since a scroller's owner can change with its terms kept, as an arranged pane's does when it moves
+    /// between its route's view and its holder; else in `owner`.
     @discardableResult
     package static func write(_ scroll: UIScrollView, in owner: UIView, terms: Terms, rows: Rows,
-                              held: [CGFloat] = [0, 0, 0, 0], consumed lent: [CGFloat]? = nil, title: CGFloat? = nil) -> Bool {
+                              held: [CGFloat] = [0, 0, 0, 0], consumed lent: [CGFloat]? = nil, title: CGFloat? = nil,
+                              ownerNow: (() -> UIView?)? = nil) -> Bool {
         guard let window = scroll.window, scroll.isDescendant(of: owner) else { return false }
         let apply: () -> Bool = { [weak scroll, weak owner] in
-            guard let scroll, let owner else { return false }
-            return write(scroll, in: owner, terms: terms, rows: rows, held: held, consumed: lent, title: title)
+            guard let scroll, let owner = ownerNow.map({ $0() }) ?? owner else { return false }
+            return write(scroll, in: owner, terms: terms, rows: rows, held: held, consumed: lent, title: title, ownerNow: ownerNow)
         }
         (scroll as? any SafeIndicators)?.rewrite = { _ = apply() }
         (scroll as? ScrollView)?.rewriteApplied = apply
@@ -60,8 +62,8 @@ package struct ScrollInsetsIOS: Equatable {
             let top = scroll.contentOffset.y + before.top, left = scroll.contentOffset.x + before.left
             // A list that keeps its end and is there keeps it; the rest keep CSS `scrollTop` and `scrollLeft`
             let atEnd = (scroll as? ScrollView).flatMap { !free && $0.restsAtEnd ? $0 : nil }
-            // The first write claims the scroll view and keeps what it held, which `release` gives back: its insets with
-            // its own safe area's indicator term taken out by the claim (`SafeIndicatorTerm`), and both policies
+            // The first write claims the scroll view and keeps what it held, which `release` gives back: its insets and
+            // both policies
             if let own = scroll as? any SafeIndicators, !own.writtenWhole {
                 own.writtenWhole = true
                 own.baseline = Baseline(of: scroll)
@@ -150,7 +152,6 @@ package struct ScrollInsetsIOS: Equatable {
             scroll.horizontalScrollIndicatorInsets = base.horizontalIndicator
             scroll.contentInsetAdjustmentBehavior = base.adjustment
             scroll.automaticallyAdjustsScrollIndicatorInsets = base.indicatorsAdjust
-            // Unclaimed, the scroll view's own safe area term goes back on its indicators (`SafeIndicatorTerm`)
             own.writtenWhole = false
             let now = scroll.adjustedContentInset
             let target = PixelGrid.offset(CGPoint(x: left - now.left, y: top - now.top), in: scroll, clamped: !scroll.scrollsItself)
@@ -365,18 +366,18 @@ extension UIScrollView {
     /// Whether D14's writer holds the scroll view: from its first write (`SafeIndicators.writtenWhole`) the writer alone
     /// writes its content and indicator insets and both adjustment policies, and the host's other writers leave it
     /// (LLP 1123, the insets model's writer). A development build reports any other write to them (`ScrollView`).
-    /// Under the owner layout the writer holds a box's scroll view, or a grouped list's collection, from its creation
-    /// and after it lets it go, so that no other writer changes what the writer's claim finds or gives back; the
-    /// document's viewport only from its first write.
+    /// The writer holds a box's scroll view, or a grouped list's collection, from its creation and after it lets it
+    /// go, so that no other writer changes what the writer's claim finds or gives back; the document's viewport only
+    /// from its first write.
     package var writerHolds: Bool {
         guard let own = self as? any SafeIndicators else { return false }
-        return own.writtenWhole || ownerLayoutScroller
+        return own.writtenWhole || boxScroller
     }
 
-    /// Whether it is a box's scroll view or a grouped list's collection in a session under the owner layout.
-    private var ownerLayoutScroller: Bool {
+    /// Whether it is a box's scroll view or a grouped list's collection in a live session.
+    private var boxScroller: Bool {
         let node = self is Viewport ? nil : (self as? ScrollView)?.scrollingNode ?? (self as? any GroupedScroller)?.scrollingNode
-        return node?.presenter?.session?.ownerLayout == true
+        return node?.presenter?.session != nil
     }
 
     /// Adjusted content insets excluding content-only reveal room on a host-owned scroll view
@@ -408,7 +409,7 @@ extension NodeView {
         }
         let reach = ScrollInsetsIOS.edgeInsets(terms.reach)
         if !reachGiven || self.reach != reach { setReach(reach) } else { placeScroll(sv) }
-        guard let owner = ViewPresentation.controller(for: self, layout: true)?.view else { return false }
+        guard let owner = termsOwner else { return false }
         let room = extras?.nativeScrollContentInsets ?? .zero
         // A keyboard toolbar's term stays out of the content's least height (`scrollFloor`), so short content rises only
         // by what the toolbar covers of it (LLP 1123 D7, `overlays-content`)
@@ -419,9 +420,25 @@ extension NodeView {
         }
         let wrote = ScrollInsetsIOS.write(sv, in: owner, terms: terms, rows: ScrollInsetsIOS.Rows(style: style),
                                           held: ScrollInsetsIOS.edges(room.adding(UIEdgeInsets(top: 0, left: 0, bottom: extras?.pinnedRoom ?? 0, right: 0))),
-                                          title: inlineTitleDepth)
+                                          title: inlineTitleDepth, ownerNow: { [weak self] in self?.termsOwner })
         if wrote { presenter?.navigation.syncScrollOrigin(for: self) }
         return wrote
+    }
+
+    /// The view D14's writer measures the node's scroller in: its nearest controller's, or the surface of a route the
+    /// launch holder still holds, which lies there and not in its own view.
+    private var termsOwner: UIView? {
+        guard let controller = ViewPresentation.controller(for: self, layout: true) else { return nil }
+        return (controller as? any RouteSurface)?.surface ?? controller.view
+    }
+
+    /// Whether the batch has yet to write it a reach other than the one it has. Its box can already stand where that
+    /// reach was laid out for, so its scroll view waits for the write (`writeTerms`) to place it with both, as one value
+    /// (LLP 1123, the insets model's "Frames"): placed by the new box and the old reach, it would take a frame no
+    /// layout gave it.
+    package var reachOwed: Bool {
+        guard let terms = extras?.scrollTerms, presenter?.owners.owes(id) == true else { return false }
+        return !reachGiven || ScrollInsetsIOS.edgeInsets(terms.reach) != reach
     }
 
     /// Writes the terms its node kept to the scroll view it now has, with the batch's other scrollers: a new backend

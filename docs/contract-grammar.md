@@ -275,9 +275,9 @@ them when the viewport crosses a breakpoint.
 A length attribute's string is CSS's own text, read by the kernel: a px or
 other absolute length, a percentage, a viewport length, `auto`,
 `env(safe-area-inset-*)`, `env(viewport-segment-* x y)`,
-`env(titlebar-area-x|y|width|height)`, a layout region's
-`env(-exact-<region>-inset-*)`, the safe area where the box is,
-`var(--exact-safe-area-inset-*)` (LLP 1123 D9), or a `calc()`, `min()`, `max()`
+`env(titlebar-area-x|y|width|height)`, the safe area where the box is,
+`var(--exact-safe-area-inset-*)` (LLP 1123 D9), a layout region where the box is,
+`var(--exact-<region>-inset-*)` (D10), or a `calc()`, `min()`, `max()`
 or `clamp()` of these (`clamp(15px, env(safe-area-inset-bottom), 60px)`; LLP
 1001 §2). When an ordinary length row written directly as a whole string literal
 names an unknown dotted Forma token (`width="space.missing"`,
@@ -300,13 +300,14 @@ take them, web/native behaviour and sheets;
 `contract vocab viewport-and-container-units` (or `viewport-units`, `vw`, `cqw`, …)
 answers at the command line.
 
-The layout regions (LLP 1123 D10) are the platform's own spacing, measured from
-the layout viewport, inside the safe area by default: `layout-margins` (UIKit's
-16 or 20 points), `readable-content` (a comfortable reading width), and
-`safe-area-corners`, `layout-margins-corners` and `readable-content-corners`,
-the same kept clear of rounded corners. `padding-left="env(-exact-layout-margins-inset-left)"`
-puts a header where a UIKit screen's would be. On a host without them (the web,
-Linux, Windows) each is the safe area.
+The layout regions (LLP 1123 D10) are the platform's own spacing as the reading box
+observes it, inside the safe area by default: `layout-margins` (UIKit's 16 or 20
+points), `readable-content` (a comfortable reading width), and `safe-area-corners`,
+`layout-margins-corners` and `readable-content-corners`, the same kept clear of
+rounded corners. `padding-left="var(--exact-layout-margins-inset-left)"` puts a
+header where a UIKit screen's would be. On the painted hosts (Linux, Windows,
+Android) each is the box's safe-area observation; on the web each is unavailable,
+so give a fallback: `var(--exact-layout-margins-inset-left, 16px)`.
 
 The title-bar area is
 [Window Controls Overlay](https://wicg.github.io/window-controls-overlay/)'s: the part

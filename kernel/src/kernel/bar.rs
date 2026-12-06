@@ -3,10 +3,9 @@
 //! measures and places it). Its slot lies past the parent's unsafe area, its observation and
 //! its own reservations, and past the earlier bars, and the bar reserves its slot's depth: the
 //! parent lays its in-flow children out clear of it, and its descendants observe it (D9,
-//! `area.rs`), the bar itself only the bars before it. A scroller's bar, where the kernel lays
-//! such bars out (`Kernel::set_owner_layout`), lies on its scrollport instead: its content
-//! keeps its padding and observes none of it, and the scroller's inset clears it
-//! (`scroll_terms.rs`).
+//! `area.rs`), the bar itself only the bars before it. A scroller's bar lies on its scrollport
+//! instead: its content keeps its padding and observes none of it, and the scroller's inset
+//! clears it (`scroll_terms.rs`).
 use super::block::reservation::Reserved;
 use super::owner_update::BarRegion;
 use crate::arena::NodeArena;
@@ -80,8 +79,7 @@ pub(crate) struct Slot {
 /// parent's `direction`, and it is an in-flow child. An owner's authored root, any box its host
 /// gives a block, an absolutely positioned box (a top-layer one included), a box with
 /// `display: none`, and a child of a replaced box are no bars. A scroller's bar lies on its
-/// scrollport and does not scroll (Taffy patch 81's scrollport mode), where the kernel lays such
-/// bars out (`Kernel::set_owner_layout`); else a scroller's child is no bar.
+/// scrollport and does not scroll (Taffy patch 81's scrollport mode).
 pub(crate) fn edge(arena: &NodeArena, slot: u32) -> Option<usize> {
     if !arena.observations.bars.styled.contains(slot) {
         return None;
@@ -91,8 +89,7 @@ pub(crate) fn edge(arena: &NodeArena, slot: u32) -> Option<usize> {
     let position = crate::style::top_layer::layout_position(arena, slot);
     let out_of_flow = position.is_out_of_flow() || style.display == Display::None;
     // A replaced box that holds children lays out none
-    let holder = arena.node_type(parent).is_replaced()
-        || !arena.observations.owner_layout && super::area::scroll_view(arena, parent);
+    let holder = arena.node_type(parent).is_replaced();
     if out_of_flow || holder || arena.blocks.holds(slot) {
         return None;
     }
@@ -152,33 +149,6 @@ impl crate::Kernel {
         Ok(was.unwrap_or_default() != regions && has_bars(&self.arena, slot))
     }
 
-    /// Restyles the boxes styled as bars whose parent scrolls, and those parents, after
-    /// `Kernel::set_owner_layout` turned a scroller's bars on or off: on, they lie on its
-    /// scrollport (D12); off, they stay in its flow, as no bars. The next layout applies it.
-    pub(super) fn restyle_scrollport_bars(&mut self) {
-        let (arena, Some(layout)) = (&mut self.arena, self.layout.as_deref_mut()) else {
-            return;
-        };
-        let styled: Vec<u32> = arena.observations.bars.styled.iter().collect();
-        let mut parents = SlotSet::default();
-        for bar in styled {
-            let scroller = arena
-                .parent(bar)
-                .filter(|&p| super::area::scroll_view(arena, p));
-            let Some(parent) = scroller else {
-                continue;
-            };
-            if let Some(node) = arena.taffy(bar) {
-                layout.restyle(arena, bar, node);
-                layout.mark_dirty(node);
-            }
-            parents.insert(parent);
-        }
-        for parent in parents.iter() {
-            restyle_bars_of(arena, layout, parent);
-        }
-    }
-
     /// Restyles the parent of `slot`, a box styled as a bar, after `slot` gained or gave back a
     /// block: a box that holds one is no bar (`edge`), which moves the parent's slots and
     /// reservations. `block_changed` syncs the parent's child list after it.
@@ -193,31 +163,9 @@ impl crate::Kernel {
     }
 }
 
-/// Restyles `parent`, whose children may have become bars or stopped being ones, which moves its
-/// slots and its reservations (D11, D12).
-fn restyle_bars_of(
-    arena: &mut NodeArena,
-    layout: &mut dyn crate::layout::LayoutMirror,
-    parent: u32,
-) {
-    if let Some(node) = arena.taffy(parent) {
-        layout.restyle(arena, parent, node);
-        layout.mark_dirty(node);
-    }
-    // A child that becomes a bar or stops being one moves in an ordered child list
-    if arena
-        .children(parent)
-        .iter()
-        .any(|&c| arena.style(c).order != 0)
-    {
-        crate::txn::sync_children(arena, layout, parent);
-    }
-}
-
 impl crate::Kernel {
     /// The bars on the scroller `view`'s scrollport (D12), in tree order: what a painted host draws
-    /// in place above its content. None while the kernel lays no bars on scrollports
-    /// ([`Kernel::set_owner_layout`]); a walk of the boxes styled as bars, few.
+    /// in place above its content; a walk of the boxes styled as bars, few.
     pub fn scrollport_bars(&self, view: ViewId) -> Vec<ViewId> {
         let arena = &self.arena;
         let Some(slot) = arena.slot_of(view) else {
@@ -229,6 +177,21 @@ impl crate::Kernel {
             .collect();
         bars.sort_by_key(|&b| arena.children(slot).iter().position(|&c| c == b));
         bars.into_iter().map(|b| arena.local_id(b)).collect()
+    }
+
+    /// Every live bar that lies on its parent's scrollport, sorted by view id (LLP 1123 D12).
+    pub fn all_scrollport_bars(&self) -> Vec<ViewId> {
+        let arena = &self.arena;
+        let mut bars: Vec<ViewId> = arena
+            .observations
+            .bars
+            .styled
+            .iter()
+            .filter(|&b| arena.on_scrollport(b))
+            .map(|b| arena.local_id(b))
+            .collect();
+        bars.sort_unstable();
+        bars
     }
 }
 

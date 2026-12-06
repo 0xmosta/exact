@@ -69,7 +69,6 @@ impl<D: DataSource> Host<D> {
             &[],
             &[],
             &[],
-            &[],
             OwnerReports::default(),
         )
     }
@@ -176,16 +175,13 @@ impl<D: DataSource> Host<D> {
             &[],
             &[],
             &[],
-            &[],
             OwnerReports::default(),
         )
     }
 
     /// Covers, containing blocks and the blocks' placements under one
     /// layout, and the canvases' work after it: a canvas in a box given
-    /// back is laid out and drawn in this batch. And content owners' local
-    /// insets (`None` for the session root's; LLP 1123 D9), which change
-    /// only the lengths that read them. And content owners' updates (LLP
+    /// back is laid out and drawn in this batch. And content owners' updates (LLP
     /// 1123 D2), each applied after its block, and registered targets (D9):
     /// every one is checked before the call changes anything, and one the
     /// kernel refuses, or two for one owner or one name, refuses the call; an
@@ -201,7 +197,6 @@ impl<D: DataSource> Host<D> {
         margins: &[(ViewId, Option<GroupedMargins>)],
         list_margins: &[(ViewId, Option<[f32; 2]>)],
         restyles: &[(ViewId, Restyle)],
-        locals: &[(Option<ViewId>, Option<[f32; 4]>)],
         shown: &[(ViewId, BlockShown)],
         in_place: &[(ViewId, bool)],
         owners: OwnerReports,
@@ -210,7 +205,7 @@ impl<D: DataSource> Host<D> {
             return self.refuse_call(why);
         }
         self.presence.unauthored = true;
-        let (mut local_layout, mut released) = (false, false);
+        let mut released = false;
         let mut error = None;
         // Which stacks show the route above their root in place, read by the next commit; a stack said off lays out
         // its route that waits (`Kernel::set_stack_in_place`). A stack gone since is passed over.
@@ -221,22 +216,11 @@ impl<D: DataSource> Host<D> {
                 .set_stack_in_place(root, on)
                 .unwrap_or(false);
         }
-        // A claim inside a subtree that waits for its block (a route shown in place: the insets it borrows arriving,
-        // its header lifted into the bar) moves nothing until the block lays the subtree out
+        // A claim inside a subtree that waits for its block (a route shown in place: its header lifted into the bar)
+        // moves nothing until the block lays the subtree out
         let waits = |host: &Self, view: ViewId| host.runner.kernel().inside_pending(view);
-        for &(view, insets) in locals {
-            let set = match view {
-                Some(view) => self.runner.kernel_mut().set_local_insets(view, insets),
-                None => self.runner.kernel_mut().set_root_local_insets(insets),
-            };
-            match set {
-                Ok(owed) => local_layout |= owed && !view.is_some_and(|v| waits(self, v)),
-                Err(e) => drop(error.get_or_insert(format!("local insets: {e:?}"))),
-            }
-        }
         let moving = covers.iter().any(|&(view, _)| !waits(self, view));
-        let mut needs_layout = local_layout
-            || released
+        let mut needs_layout = released
             || moving
             || !(blocks.is_empty() && margins.is_empty() && list_margins.is_empty());
         if needs_layout {
@@ -285,8 +269,9 @@ impl<D: DataSource> Host<D> {
         }
         error = error.or(blocked);
         // A report that changed what a layout measures brings the geometry facts current in the
-        // same pass, though no style owes the layout (LLP 1123 D6)
-        needs_layout |= owed || self.runner.kernel().facts_await_layout();
+        // same pass, though no style owes the layout, while a geometry resource reads them
+        // (LLP 1123 D6)
+        needs_layout |= owed || self.runner.facts_owe_layout();
         for &(view, list) in margins {
             if let Err(e) = self.runner.kernel_mut().set_grouped_margins(view, list) {
                 error.get_or_insert(format!("grouped margins: {e:?}"));

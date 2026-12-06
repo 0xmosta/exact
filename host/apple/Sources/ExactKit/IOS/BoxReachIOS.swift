@@ -15,6 +15,12 @@ extension NodeView {
         return CGRect(origin: .zero, size: place.drawn.size)
     }
 
+    /// Its frame as placed on the pixel grid, less what reach draws past it.
+    package var placedFrame: CGRect {
+        guard scrollView == nil, reach != .zero, let place = grid else { return frame }
+        return unreachedFrame(at: place)
+    }
+
     /// A box that does not scroll drawn past its laid-out frame by `reach` (`setReach`).
     func reachBox(_ reach: UIEdgeInsets) {
         guard reach != self.reach || !reachGiven else { return }
@@ -32,6 +38,7 @@ extension NodeView {
             transform = t
             placeExtension()
             web?.frame = bounds
+            syncWebObscured()
             fitArrangement()
         }
     }
@@ -47,8 +54,15 @@ extension NodeView {
     /// as the bounds' origin moves.
     func fitArrangement() {
         #if os(iOS)
-        if #available(iOS 27.1, *), presenter?.session?.ownerLayout == true { presenter?.arrangements.fitReachedBox(self) }
+        if #available(iOS 27.1, *) { presenter?.arrangements.fitReachedBox(self) }
         #endif
+    }
+
+    /// Syncs an iframe's obscured insets against its enclosing owner controller's view (LLP 1123 D15).
+    package func syncWebObscured() {
+        guard web != nil, let controller = ViewPresentation.controller(for: self, layout: true),
+              let owner = controller.viewIfLoaded else { return }
+        writeObscured(in: owner, configuration: OwnerUpdateIOS.configuration(of: controller, view: owner, tabs: controller.tabBarController))
     }
 
     /// LLP 1123 D15: tell an iframe's guest how much of its web view lies in the unsafe area of its
@@ -57,8 +71,7 @@ extension NodeView {
     /// and band its reach draws it under, as a web view pinned under them does, and the range that
     /// has moved through in the owner's `configuration` (`OwnerUpdateIOS.configuration`), which
     /// WebKit's small and large viewports take; WebKit gives the page its `env()`. Out of a window, or
-    /// out of `owner`, nothing is written. Activation calls it as reach and the band move (stage 5);
-    /// tests call it directly.
+    /// out of `owner`, nothing is written. Called as its reach and the band move.
     package func writeObscured(in owner: UIView, configuration: UInt64?) {
         guard let web, web.window != nil, web.isDescendant(of: owner), let presenter else { return }
         let b = ScrollInsetsIOS.band(of: web, in: owner)
@@ -82,8 +95,8 @@ extension NodeView {
 extension Presenter {
     /// Gives the box `id` its reach (LLP 1123 D13), each edge's distance past its laid-out border box: a
     /// scroller's grows its scroll view, another's its own view, a flat box first taking a view to be
-    /// drawn past its box. Under the owner layout the runtime's `reach` and `holderReach` ops supply it, and a
-    /// scroller's comes with its terms (`OwnerBlocks.applyReach`); tests set it directly.
+    /// drawn past its box. The runtime's `reach` and `holderReach` ops supply it, and a scroller's comes with its
+    /// terms (`OwnerBlocks.applyReach`).
     package func setReach(_ id: UInt32, _ reach: UIEdgeInsets) {
         if flats.isFlat(id), reach != .zero {
             flats.promote(id)

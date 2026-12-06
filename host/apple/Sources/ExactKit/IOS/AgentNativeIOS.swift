@@ -253,11 +253,12 @@ extension Agent {
             }
             let drawn = bars[id]
             let shift = nativeAction || scope != nil ? .zero : shown.shift(of: drawn?.view ?? v)
-            let frame = nativeAction ? actionView.map { box($0) } ?? .zero : scope ?? drawn.map { box($0.view, region: $0.region) } ?? box(v)
+            // A box reach draws past its laid-out box is reported by that box (LLP 1123 D13)
+            let frame = nativeAction ? actionView.map { box($0) } ?? .zero : scope ?? drawn.map { box($0.view, region: $0.region) } ?? box(v, region: v.laidOutBox)
             let r = frame.offsetBy(dx: shift.x, dy: shift.y)
             var n: [String: Any] = ["id": Int(id), "x": Agent.r2(r.origin.x), "y": Agent.r2(r.origin.y), "w": Agent.r2(r.width), "h": Agent.r2(r.height)]
             if !nativeAction, scope == nil, drawn == nil {
-                n["radii"] = v.effectiveCornerSizes(in: v.bounds).map { [Double($0.width), Double($0.height)] }
+                n["radii"] = v.effectiveCornerSizes(in: v.laidOutBox).map { [Double($0.width), Double($0.height)] }
             }
             if nativeAction { n["presentation"] = "native-swipe-action"; n["visible"] = actionView != nil }
             // A waiting scroll (a closed swipe row's) is at its start, with no range until it scrolls.
@@ -317,11 +318,13 @@ extension Agent {
                               "source": bar.source.map { Int($0) } ?? NSNull(),
                               "hidden": bar.hidden, "hiddenSource": bar.hiddenSource.map { Int($0) } ?? NSNull()] as [String: Any]
         #endif
-        // The device's screen, where the viewport sits on it (LLP 1035.002
-        // D4's `screen` space) and the scene's interface orientation: what a
-        // real touch's aim is checked against (LLP 1080.000 D4).
+        // The window's safe area, and the device's screen, where the viewport
+        // sits on it (LLP 1035.002 D4's `screen` space) and the scene's
+        // interface orientation: what a real touch's aim is checked against
+        // (LLP 1080.000 D4).
         if let w = vp.window, let container = vp.superview {
-            reply["safeArea"] = ["bottom": Agent.r2(w.safeAreaInsets.bottom)]
+            let safe = w.safeAreaInsets
+            reply["safeArea"] = ["top": Agent.r2(safe.top), "right": Agent.r2(safe.right), "bottom": Agent.r2(safe.bottom), "left": Agent.r2(safe.left)]
             let screen = w.screen
             let origin = container.convert(presenter.pageFrame.origin, to: screen.coordinateSpace) // the page's area (LLP 1130)
             reply["screen"] = ["w": Agent.r2(screen.bounds.width), "h": Agent.r2(screen.bounds.height), "scale": Agent.r2(screen.scale),
@@ -704,7 +707,8 @@ extension Presenter {
                 // A collection row's origin is the list's (LLP 1080.001 §5).
                 if collections.owns(parent) { sizeOnly = true }
             } else if sv !== root { report.skip("reparented"); continue }
-            report.compare(id, kernel: f.rect, native: v.frame, sizeOnly: sizeOnly)
+            // A box is compared where it is placed, less what reach draws past it (LLP 1123 D13)
+            report.compare(id, kernel: f.rect, native: v.placedFrame, sizeOnly: sizeOnly)
         }
     }
 }

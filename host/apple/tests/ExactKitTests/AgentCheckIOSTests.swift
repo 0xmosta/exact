@@ -783,7 +783,7 @@ final class AgentCheckIOSTests: XCTestCase {
             ["op": "frame", "id": 13, "x": 0.0, "y": 380.0, "w": 400.0, "h": 60.0],
             ["op": "frame", "id": 5, "x": 16.0, "y": 0.0, "w": 430.0, "h": 40.0],   // in a scroller with the same clip, drawn into a band
         ])
-        try XCTUnwrap(session?.presenter.views[13]).setPageBand(UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0))
+        try XCTUnwrap(session?.presenter.views[13]).setReach(UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0))
         let reply = agent.check([:])
         XCTAssertNil(reply["error"], "\(reply)")
         let items = try XCTUnwrap(reply["items"] as? [[String: Any]])

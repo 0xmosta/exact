@@ -1,4 +1,4 @@
-//! Edge-case tests for painted-host owner layout (`owners.rs` and `bars.rs`).
+//! Edge-case tests for the painted host's content owners (`owners.rs` and `bars.rs`).
 use super::super::bars::tests::{barred, tap, Nothing};
 use super::super::*;
 use exact_kernel::HostCover;
@@ -34,7 +34,6 @@ fn boot_owner(source: &str, size: (f32, f32), window: Option<Window>) -> Present
     )
     .unwrap();
     assert!(error.is_none(), "{error:?}");
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     if let Some(w) = window {
         assert_eq!(p.set_window(w), None);
     }
@@ -172,7 +171,6 @@ fn collapsed_parent_edge_cases_padding_percent_hidden_and_max_height_zero() {
         .kernel_mut()
         .set_host_cover(holder, Some(HostCover::Whole))
         .unwrap();
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     let _ = p.after_commit();
     assert_eq!(p.host().kernel().owner_block(id_of(&p, "route")), None);
 }
@@ -186,7 +184,7 @@ fn in_flow_tall_route_does_not_poison_observed_max_and_settles_siblings() {
   view
     main navigationKey="home" navigationBack="back" viewport-fit="cover" width="100%"
       column navigationKey="home" testId="route" -exact-safe-area-ignore="container bottom" height=1200
-        box testId="probe" -exact-safe-area-track="observed-max" height="calc(20px + var(--exact-safe-area-inset-bottom))"
+        box testId="probe" position="absolute" top=860 left=0 right=0 -exact-safe-area-track="observed-max" height="calc(20px + var(--exact-safe-area-inset-bottom))"
 "#;
     let mut p = boot_owner(tall, (412., 916.), Some(PHONE));
     let route = id_of(&p, "route");
@@ -220,7 +218,7 @@ component App
                 text "Open"
           else
             column navigationKey=`${e.id}` testId="tall-route" -exact-safe-area-ignore="container bottom" height=1200
-              box testId="tall-probe" -exact-safe-area-track="observed-max" height="calc(20px + var(--exact-safe-area-inset-bottom))"
+              box testId="tall-probe" position="absolute" top=860 left=0 right=0 -exact-safe-area-track="observed-max" height="calc(20px + var(--exact-safe-area-inset-bottom))"
       row role="tablist" appearance="none" testId="below" height=40
         button role="tab" aria-controls="panel-nav" aria-selected="true"
           text "Nav"
@@ -263,7 +261,6 @@ component App
           text "Home"
 "#;
     let (mut p, _) = barred(source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.host.project_bars();
     let _ = p.after_commit();
     let expected_top = 52. + crate::presenter::bars::look::top_height();
@@ -279,11 +276,11 @@ component App
     );
 }
 
-/// Under the owner layout, toggling a tablist between platform `appearance="auto"` and custom
+/// Toggling a tablist between platform `appearance="auto"` and custom
 /// `appearance="none"`, resizing the window height, and toggling `viewport-fit="cover"` update the
 /// non-owner cover and route band cleanly without feeding a zero pre-layout frame into `vertical(0, 0)`.
 #[test]
-fn custom_tablist_dynamic_appearance_and_viewport_fit_toggles_under_owner_layout() {
+fn custom_tablist_dynamic_appearance_and_viewport_fit_toggles() {
     let source = r#"routes home
   index "/"
 
@@ -312,7 +309,6 @@ component App
           text "Home"
 "#;
     let (mut p, _) = barred(source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.host.project_bars();
     let _ = p.after_commit();
 
@@ -440,7 +436,6 @@ component App
           text "Home"
 "#;
     let (mut p, _) = barred(source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.host.project_bars();
     let _ = p.after_commit();
     assert!(!p.host.motion());
@@ -478,7 +473,14 @@ fn definite_single_route_parent_does_not_double_layout_in_sync_owners() {
     )
     .unwrap();
     assert!(error.is_none(), "{error:?}");
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    let route = id_of(&p, "route");
+    // Reset its block as if newly mounted so we measure `sync_owners` laying it out once.
+    p.host
+        .runner_mut()
+        .kernel_mut()
+        .set_host_block(route, None)
+        .unwrap();
+    p.host.layout().unwrap();
     let before = p.host.layout_calls;
     assert!(p.sync_owners());
     assert_eq!(
@@ -486,7 +488,7 @@ fn definite_single_route_parent_does_not_double_layout_in_sync_owners() {
         1,
         "definite single-route parent should lay out once in sync_owners"
     );
-    let b = p.host().kernel().owner_block(id_of(&p, "route")).unwrap();
+    let b = p.host().kernel().owner_block(route).unwrap();
     assert_eq!((b.width, b.height), (412., 840.));
 }
 
@@ -567,7 +569,6 @@ component App
             column testId="fitted-body" flex-shrink=0 height=(tall ? 400 : 200)
 "#;
     let (mut p, _) = barred(source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.host.project_bars();
     let _ = p.after_commit();
     p.frame();

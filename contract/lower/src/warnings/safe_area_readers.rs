@@ -11,6 +11,8 @@
 //!   incoming safe-area/region read inside a vertical scroller's content
 //!   under a route whose navigation bar has a collapsing large title
 //!   (`aria-level=1`), suggesting `-exact-safe-area-track="observed-max"`.
+//! - `lower-web-unavailable-read` (D17, [`web`]): a read with no fallback of a
+//!   name the web leaves unavailable, in an app that ships the web.
 //!
 //! Only what is certain is named: raw targets (`--exact-window-*`,
 //! `--exact-owner-*`, `--exact-native-*`, `--exact-system-minimum-*`,
@@ -23,6 +25,8 @@
 mod layout;
 #[path = "safe_area_vars.rs"]
 mod vars;
+#[path = "web_unavailable.rs"]
+mod web;
 
 use self::layout::{
     alignment_on_axis, bar_edge, child_layout, effective_position, is_vertical_scroller,
@@ -119,10 +123,12 @@ impl<'a> State<'a> {
 /// Emit `lower-value-moves-reader` and `lower-safe-area-observed-max` over `checking`.
 pub(super) fn check(checking: &Checking<'_>, file: &File, targets: u16, out: &mut Vec<LowerError>) {
     let guards = PlatformGuards::from_authored(checking, &file.components);
-    let root = State::root(VarReach {
+    let reach = VarReach {
         reach: targets,
         guards: &guards,
-    });
+    };
+    web::check(&checking.expanded(), &file.styles, reach, out);
+    let root = State::root(reach);
     let (mut seen_moves, mut seen_max) = (BTreeSet::new(), BTreeSet::new());
     for _ in checking
         .expanded()
@@ -1220,10 +1226,6 @@ fn record_length_row(
     ctx: VarReach<'_>,
     out: &mut BTreeMap<u16, Vec<VarCall>>,
 ) {
-    // Retired `--exact-safe-area-inset-*` overrides are not calc readers (`owner.rs`).
-    if prop.starts_with("--exact-safe-area-inset-") {
-        return;
-    }
     match tags::attr_valued(prop, &attr.value) {
         Some(AttrTarget::Styles(ids)) => {
             let dim_ids: Vec<u16> = ids

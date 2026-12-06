@@ -48,7 +48,7 @@ extension NodeView {
         var listMarkerTouched = false, paragraphPropTouched = false, declaredParentTouched = false
         var textGeomTouched = false, groupedSepTouched = false, symbolTouched = false
         var inertTouched = false, kbDismissTouched = false, materialTouched = false
-        var boxExtCleared = false, boxExtendEdgesCleared = false
+        var boxExtCleared = false
         for k in clear {
             switch k {
             case "action": cancelSurfaceControls()
@@ -60,7 +60,6 @@ extension NodeView {
             case "listMarker": listMarkerTouched = true
             case "declaredParent": declaredParentTouched = true
             case "boxExtension": boxExtCleared = true
-            case "boxExtendEdges": boxExtendEdgesCleared = true
             case "textOffset", "textLeft", "textWidth": textGeomTouched = true
             case "groupedSeparator": groupedSepTouched = true
             case "symbolEffectValue", "symbolColorWritten", "symbolFillRule", "symbolAsset": symbolTouched = true
@@ -109,10 +108,6 @@ extension NodeView {
             setExtension(UIEdgeInsets(top: edges[0], left: edges[3], bottom: edges[2], right: edges[1]))
         } else if boxExtCleared {
             setExtension(.zero)
-        }
-        if set["boxExtendEdges"] != nil { Self.namesExtension.add(self) } else if boxExtendEdgesCleared {
-            Self.namesExtension.remove(self)
-            if storedProps["boxExtension"] == nil { setExtension(.zero) }
         }
         let nativeList = kind == "list" && next["listStyle"] != nil
         if groupedOwner != nativeList { groupedOwner = nativeList; syncScroll() }
@@ -200,8 +195,8 @@ extension NodeView {
         }
         if kind == "iframe" || kind == "native" || web != nil { updateEmbedded() }
         video?.update()
-        let boxPropTouched = boxExtCleared || boxExtendEdgesCleared || listMarkerTouched || groupedSepTouched || materialTouched
-            || set["boxExtension"] != nil || set["boxExtendEdges"] != nil
+        let boxPropTouched = boxExtCleared || listMarkerTouched || groupedSepTouched || materialTouched
+            || set["boxExtension"] != nil
             || (kind == "control" && (storedProps["type"] == "progress" || set["type"] != nil || set["value"] != nil || clear.contains("value")))
         if !boxLayerDisplayed || drawsPaint || kind == "image" || boxPropTouched || hasContentTransition || firstDraw != nil {
             let wordsOnly = isParagraph && set.keys.allSatisfy { $0 == "text" } && clear.allSatisfy { $0 == "text" }

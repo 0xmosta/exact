@@ -9,9 +9,6 @@ extension ScrollAnchoring.Changes {
     /// UIKit includes them in converted bounds, so the spec's transform
     /// suppression must be recorded before the view's value changes.
     mutating func notePresentation(_ op: BatchOp, on view: NodeView) {
-        if ["translate", "layout", "scale", "rotate", "flight"].contains(op.property), footBefore[view.id] == nil {
-            footBefore[view.id] = view.footState(scale: view.presenter?.gridScale ?? 1)
-        }
         let changed: Bool
         switch op.property {
         case "translate":

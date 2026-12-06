@@ -98,18 +98,6 @@ final class ReachIOSTests: XCTestCase {
         XCTAssertGreaterThan(reached, 0, "the device has a band to reach into")
     }
 
-    func testTheScrollViewLiesPastItsBoxByTheLargerOfBandAndReach() throws {
-        guard let scene = hostedWindowScene() else { throw missing("scene", "reach and the band are a scene window's") }
-        let (node, scroll, _) = try scroller(in: scene, at: .middle)
-        node.setPageBand(UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0))
-        node.setReach(UIEdgeInsets(top: 40, left: 0, bottom: 0, right: 0))
-        XCTAssertEqual(scroll.frame.minY, -40, "reach past the band")
-        node.setReach(UIEdgeInsets(top: 10, left: 0, bottom: 0, right: 0))
-        XCTAssertEqual(scroll.frame.minY, -20, "the band past reach")
-        node.setReach(.zero)
-        XCTAssertEqual(scroll.frame.minY, -20, "the band alone")
-    }
-
     func testATouchInTheReachedStripReachesTheScrollView() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "reach and the band are a scene window's") }
         var reached = 0

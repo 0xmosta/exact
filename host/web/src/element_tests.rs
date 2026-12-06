@@ -645,47 +645,6 @@ fn complex_svg_geometry_attributes_take_the_initial_value() {
     }
 }
 
-/// A browser has no layout regions (LLP 1123 D10): each is written as the
-/// safe area it resolves to on every host that reports none, its offset
-/// and any calculation around it kept.
-#[test]
-fn a_layout_region_is_the_browsers_safe_area() {
-    use exact_kernel::{StyleId, StyleValue};
-    for (text, css) in [
-        (
-            "env(-exact-layout-margins-inset-left)",
-            "padding-left:env(safe-area-inset-left)",
-        ),
-        (
-            "env(-exact-readable-content-corners-inset-right)",
-            "padding-left:env(safe-area-inset-right)",
-        ),
-        (
-            "calc(env(-exact-safe-area-corners-inset-top) + 4px)",
-            "padding-left:calc(env(safe-area-inset-top) + 4px)",
-        ),
-        (
-            "max(16px, env(-exact-layout-margins-corners-inset-bottom))",
-            "padding-left:max(16px, env(safe-area-inset-bottom))",
-        ),
-        (
-            "max(16px, env(-exact-readable-content-inset-left, 8px))",
-            "padding-left:max(16px, env(safe-area-inset-left, 8px))",
-        ),
-    ] {
-        let mut style = StyleProps::default();
-        style
-            .set_dynamic(StyleId::PaddingLeft, &StyleValue::Text(text.into()))
-            .unwrap();
-        let (out, _) = crate::css::css_text(&style, &[]);
-        assert!(out.contains(css), "{text}: {out}");
-        assert!(
-            !out.contains("-exact-"),
-            "no name a browser does not know: {out}"
-        );
-    }
-}
-
 /// A node's custom properties (LLP 1123 D5) are the browser's own: each
 /// declaration's length, and a length reads one through `var()`, which the
 /// browser substitutes.
@@ -741,8 +700,8 @@ fn a_local_inset_is_the_browsers_custom_property() {
             "padding-left:max(16px, var(--exact-safe-area-inset-bottom))",
         ),
         (
-            "calc(env(-exact-layout-margins-inset-left) + var(--exact-safe-area-inset-left))",
-            "padding-left:calc(env(safe-area-inset-left) + var(--exact-safe-area-inset-left))",
+            "calc(var(--exact-layout-margins-inset-left, 8px) + var(--exact-safe-area-inset-left))",
+            "padding-left:calc(var(--exact-layout-margins-inset-left, 8px) + var(--exact-safe-area-inset-left))",
         ),
     ] {
         let mut style = StyleProps::default();
@@ -752,15 +711,8 @@ fn a_local_inset_is_the_browsers_custom_property() {
         let (out, _) = crate::css::css_text(&style, &[]);
         assert!(out.contains(css), "{text}: {out}");
     }
-    // An author's own value is the custom property on the element, which
-    // its subtree inherits (D17); main's opt-out of a route clearance the web
-    // never makes writes nothing and is no row skipped, and D4's ignore, which
-    // the browser has no counterpart for, writes nothing and is skipped.
+    // D4's ignore and the other browserless forms write nothing and are skipped (D17).
     let mut style = StyleProps::default();
-    let own = StyleValue::Text("calc(var(--exact-safe-area-inset-top) + 8px)".into());
-    style.set_dynamic(StyleId::LocalInsetBottom, &own).unwrap();
-    let off = StyleValue::Text("top bottom".into());
-    style.set_dynamic(StyleId::SafeArea, &off).unwrap();
     let ignore = StyleValue::Text("container top".into());
     style.set_dynamic(StyleId::SafeAreaIgnore, &ignore).unwrap();
     let align = StyleValue::Text("bottom".into());
@@ -821,8 +773,7 @@ fn a_local_inset_is_the_browsers_custom_property() {
             .unwrap();
     }
     let (out, skipped) = crate::css::css_text(&style, &[]);
-    let own = "--exact-safe-area-inset-bottom:calc(8px + var(--exact-safe-area-inset-top));";
-    assert_eq!(out, own);
+    assert_eq!(out, "");
     let browserless = [StyleId::SafeAreaIgnore, StyleId::SafeAreaIgnoreAlign]
         .into_iter()
         .chain(reserved)
@@ -846,7 +797,7 @@ fn a_local_inset_is_the_browsers_custom_property() {
         style.mask.clear(row);
         style.written.set(row);
     }
-    assert_eq!(crate::css::css_text(&style, &[]).0, own);
+    assert_eq!(crate::css::css_text(&style, &[]).0, "");
 }
 
 /// LLP 1116.018 D3: a live region's `aria-atomic` reaches the page.

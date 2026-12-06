@@ -15,26 +15,6 @@
 #if os(iOS) || os(tvOS)
 import UIKit
 
-/// One keyboard contribution to a scroll view's shared bottom insets.
-package final class KeyboardInset {
-    package private(set) var amount: CGFloat = 0
-    package init() {}
-    package func apply(_ desired: CGFloat, to scroll: UIScrollView) {
-        let change = desired - amount
-        // Record the contribution before UIKit setters can reenter layout
-        amount = desired
-        guard change != 0, !scroll.writerHolds else { return }
-        var inset = scroll.contentInset
-        inset.bottom += change
-        scroll.contentInset = inset
-        var indicators = scroll.verticalScrollIndicatorInsets
-        indicators.bottom += change
-        scroll.verticalScrollIndicatorInsets = indicators
-    }
-    /// Forgets the contribution: its scroll view is gone or another's.
-    package func reset() { amount = 0 }
-}
-
 extension Presenter {
     /// Scroll a node into the part of the viewport the keyboard leaves —
     /// the browser's rule for a focused field — through every scroll

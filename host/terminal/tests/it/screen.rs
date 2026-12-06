@@ -1485,11 +1485,11 @@ fn dashed_and_dotted_borders_draw_their_own_lines() {
     }
 }
 
-/// A corner rounds by its own box's radius, which may read the safe area
-/// where the box is (LLP 1123 D9): here an inset its parent declares.
+/// A corner rounds by its own box's radius, which may read a runtime custom
+/// property its parent declares (LLP 1123 D5).
 #[test]
-fn a_corner_reads_its_boxs_own_inset() {
-    let source = "component App\n  view\n    column --exact-safe-area-inset-top=\"8px\"\n      column width=\"6ch\" height=\"3lh\" border=\"thin solid\" border-radius=\"var(--exact-safe-area-inset-top)\"\n";
+fn a_corner_reads_a_property_its_parent_declares() {
+    let source = "component App\n  view\n    column --corner=\"8px\"\n      column width=\"6ch\" height=\"3lh\" border=\"thin solid\" border-radius=\"var(--corner)\"\n";
     let plan = contract::compile(source).unwrap();
     let mut host = Host::boot(plan, (), Mode::Fullscreen, 20, 6).unwrap();
     let mut vt = Vt::new(&mut host);

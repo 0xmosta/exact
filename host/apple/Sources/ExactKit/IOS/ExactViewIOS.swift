@@ -590,6 +590,9 @@ public final class ExactView: UIView {
         presenter.pageMargins = margins
         presenter.fitDocument()
         presenter.reachPageEdges()
+        // Write the page's scrollers again: they moved in the view D14's writer measures their band in, which no change
+        // of their terms tells (LLP 1123 D14)
+        for node in presenter.views.values { node.writeKeptTerms() }
     }
 
     /// Keep the simulated fold in window coordinates so keyboard dismissal
@@ -940,11 +943,12 @@ public final class ExactView: UIView {
         if keyboard.changed || resized {
             presenter.menus.rehostPopovers()
             #if os(iOS)
-            if session.ownerLayout { presenter.dialogs.refreshFittedSheets() }
+            presenter.dialogs.refreshFittedSheets()
             #endif
             if session.fillInFlight { presenter.owners.revealOnceTold() }
             if presenter.revealEditorAsTheKeysMove() { presenter.owners.clearDeferredTermsChanged() }
         }
+        presenter.owners.syncEmbeddedSafeAreas()
         paintUnderKeys()
     }
 

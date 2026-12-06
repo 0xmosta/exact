@@ -840,6 +840,18 @@ impl<D: DataSource> Runner<D> {
         self.page_box().is_none() && self.kernel.facts_await_layout()
     }
 
+    /// Whether a host lays out now for the geometry facts alone (LLP 1123 D6): a report changed
+    /// what a layout measures, no layout has stood since, and a geometry resource is awake to
+    /// compare against one. With none awake the kernel keeps the wait, so a resource that wakes
+    /// later is still compared only once a layout stands after the report.
+    pub fn facts_owe_layout(&self) -> bool {
+        self.facts_await_layout()
+            && (self.resources.iter().enumerate()).any(|(i, r)| {
+                r.state.as_ref().is_some_and(|s| !s.asleep)
+                    && facts::is_geometry(self.plan.str(self.resource_row(i).source))
+            })
+    }
+
     fn page_box(&self) -> Option<crate::geometry::PageBoxRead> {
         self.links.geometry.and_then(|g| g.page_box)
     }

@@ -187,10 +187,12 @@ impl NodeArena {
     /// style make it (`Kernel::scrollers`, `Kernel::reaching_boxes`, `Kernel::extending_boxes`).
     pub(crate) fn refresh_reach_sets(&mut self, slot: u32) {
         let (scrolls, reaches, extends) = crate::kernel::reach_sets(self, slot);
+        let native = self.node_type(slot) == crate::NodeType::NativeView;
         for (set, member) in [
             (&mut self.reach_slots.0, scrolls),
             (&mut self.reach_slots.1, reaches),
             (&mut self.reach_slots.2, extends),
+            (&mut self.reach_slots.3, native),
         ] {
             if member {
                 set.insert(slot);

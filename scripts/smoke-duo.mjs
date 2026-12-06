@@ -42,6 +42,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const said = (e) => { try { const m = e?.message; return typeof m === 'string' ? m : String(e); } catch { return 'a value that cannot be shown'; } };
 const byTestId = (t, id) => t.nodes.find((n) => n.props.testId === id);
 const box = (l, id) => l.nodes.find((n) => n.testId === id);
+// The frame of scroller `id`'s scroll view, which reaches past its box into the bands it touches (LLP 1123 D13)
+const scrollFrame = async (s, id) => (await s.layout(id, null, { native: { depth: 1, limit: 200 } })).node.native.subviews?.entries?.find((e) => e.role === 'scroll')?.frame;
 /** The native bar standing for the authored tablist, independent of accessibility grouping. */
 const nativeTabBar = async (s) => (await s.layout('tab-bar')).node.native.tabBar;
 const tabBarFrame = async (s) => {
@@ -705,10 +707,10 @@ async function suite({ open: openSession, check: record }, reset) {
           await retained(tag);
           const a = box(l, 'panes-workspace-pane'), b = box(l, 'panes-activity-pane');
           check(a?.w > 0 && a?.h > 0, `${tag}: the primary pane has space`);
-          // UIKit's panes lie under the side bar, their scroll indicators at the display's edge, and their content ends at the bar
+          // UIKit's panes' scroll views reach the display's top and side bar past their boxes; their content ends at the bar
           if (mode !== 'css') {
-            const edge = Math.max(...[a, b].filter(pane => pane?.w > 0).map(pane => pane.x + pane.w));
-            check(Math.abs(edge - l.viewport.w) <= 1, `${tag}: the panes end at the display's edge: ${edge} of ${l.viewport.w}`);
+            const ports = await Promise.all([[a, 'panes-workspace-pane'], [b, 'panes-activity-pane']].filter(([pane]) => pane?.w > 0).map(([, id]) => scrollFrame(s, id)));
+            check(ports.every(port => port) && Math.abs(Math.max(...ports.map(port => port.x + port.w)) - l.viewport.w) <= 1 && Math.abs(Math.min(...ports.map(port => port.y))) <= 0.5, `${tag}: the panes' scroll views reach the display's top and its edge ${l.viewport.w}: ${JSON.stringify(ports)}`);
             const row = box(l, b?.w > 0 && b.x + b.w > l.viewport.w - 1 ? 'panes-activity-row-1' : 'panes-workspace-row-1');
             check(row?.x + row?.w <= l.viewport.w - l.env['safe-area-inset-right'] + 1, `${tag}: the content at that edge ends at the bar: ${JSON.stringify(row)}`);
           }
@@ -773,13 +775,12 @@ async function suite({ open: openSession, check: record }, reset) {
   }
 
   if (leg('reading')) {
-    const gutter = (l, contentId, scrollId, tag) => {
-      const content = box(l, contentId), scroll = box(l, scrollId);
-      const wantLeft = Math.max(l.env['-exact-safe-area-corners-inset-left'] + 16, l.env['-exact-layout-margins-corners-inset-left']);
-      const wantRight = l.viewport.w - Math.max(l.env['-exact-safe-area-corners-inset-right'] + 16, l.env['-exact-layout-margins-corners-inset-right']);
-      check(scroll && Math.abs(scroll.x) <= 0.5 && Math.abs(scroll.w - l.viewport.w) <= 0.5, `${tag}: ${scrollId} spans the viewport width ${l.viewport.w}: ${JSON.stringify(scroll)}`);
+    // The gutter is the plain regions': a box in a route reads a corner variant as its plain region until the host reports the display's corners (LLP 1123 Q3)
+    const gutter = async (s, l, contentId, scrollId, tag) => {
+      const content = box(l, contentId), scroll = box(l, scrollId), port = await scrollFrame(s, scrollId);
+      const want = (edge) => Math.max(l.env[`safe-area-inset-${edge}`] + 16, l.env[`-exact-layout-margins-inset-${edge}`]), wantLeft = want('left'), wantRight = l.viewport.w - want('right');
+      check(port && Math.abs(port.x) <= 0.5 && Math.abs(port.w - l.viewport.w) <= 0.5 && scroll?.rx === 0, `${tag}: ${scrollId}'s scroll view spans the viewport width ${l.viewport.w} with no sideways range: ${JSON.stringify(port)} rx ${scroll?.rx}`);
       check(content && content.w > 0 && Math.abs(content.x - wantLeft) <= 1 && Math.abs(content.x + content.w - wantRight) <= 1, `${tag}: ${contentId} keeps the layout-margins gutter (${wantLeft}…${wantRight}): ${JSON.stringify(content)}`);
-      check(scroll?.rx === 0, `${tag}: ${scrollId} has no sideways range`);
     };
     for (const [tag, deg] of POSES) {
       const s = await open({ host: 'ios', app: 'duo-lab' });
@@ -794,22 +795,21 @@ async function suite({ open: openSession, check: record }, reset) {
           check(row != null, `${phase}: an image row is visible`);
           if (!row) { return; }
           const id = row.testId.slice('image-row-'.length);
-          gutter(l, `image-${id}`, 'image-list', phase);
-          gutter(l, `image-caption-${id}`, 'image-list', phase);
+          for (const part of ['image', 'image-caption']) await gutter(s, l, `${part}-${id}`, 'image-list', phase);
         };
         await imageGutters(`${where}-images`);
         await s.tap('image-list', { wheel: [0, 800] }); await settle(s);
         await imageGutters(`${where}-images-scrolled`);
         await s.type('root', '/reflow'); await settle(s);
-        gutter((await facts(s, where)).l, 'document', 'reflow-scroll', where);
+        await gutter(s, (await facts(s, where)).l, 'document', 'reflow-scroll', where);
         // Open the route after choosing its pose to measure gutters independently of panel-switch navigation
         await s.type('root', '/keyboard'); await settle(s);
         await s.tap('keyboard-open-editor'); await settle(s);
         await s.type('keyboard-editor', 'A sample draft'); await settle(s);
-        gutter(await s.layout(), 'keyboard-editor', 'keyboard-editor-scroll', where);
+        await gutter(s, await s.layout(), 'keyboard-editor', 'keyboard-editor-scroll', where);
         await s.back(); await settle(s);
         await s.tap('keyboard-open-search'); await settle(s);
-        gutter(await s.layout(), 'keyboard-search-description', 'keyboard-search-scroll', where);
+        await gutter(s, await s.layout(), 'keyboard-search-description', 'keyboard-search-scroll', where);
       } catch (e) { check(false, `${where}: ${e.message}`); } finally { await s.close(); }
     }
   }
@@ -977,9 +977,9 @@ async function suite({ open: openSession, check: record }, reset) {
     const authored = await open({ host: 'ios', app: 'duo-lab', plan: plans['pushed-title'], chrome: 'agent', touch: 'agent' });
     try {
       await authored.tap('home-open-edit-overflow'); await settle(authored);
-      const layout = await authored.layout('route-edit');
-      check(layout.node.space.local.h > layout.viewport.h,
-        'authored chrome keeps the overflowing document allocation');
+      const layout = await authored.layout('route-edit'), { keyboard: keys } = await authored.state(), route = layout.node.space.window; // with the keys up its content root ends at their top, as a view pinned to its keyboard layout guide does (LLP 1123 D7)
+      check(keys.visible ? Math.abs(route.y + route.h - keys.top) <= 0.34 : layout.node.space.local.h > layout.viewport.h,
+        `authored chrome keeps the overflowing document allocation (route ${JSON.stringify(route)}, keys ${keys.visible ? keys.top : 'down'}, viewport ${JSON.stringify(layout.viewport)})`);
     } catch (e) { check(false, `authored-navigation: ${e.message}`); } finally { await authored.close(); }
   }
 

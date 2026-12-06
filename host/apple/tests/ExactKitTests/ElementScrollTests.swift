@@ -784,14 +784,13 @@ final class ElementScrollTests: XCTestCase {
     }
 
     #if os(iOS)
-    /// Under the owner layout, `IntoView.elementPageInsets` aligns page reveals inside the kernel's
-    /// `ownerCleared` clearance + `implicitPortInsets` (excluding content-only `implicitRevealRoom`)
-    /// rather than reading retired `RouteGeometry.clearanceOff` / `insetsNoTop`.
-    func testOwnerLayoutElementPageInsetsAlignsInsideOwnerClearedAndRespectsIgnore() throws {
+    /// `IntoView.elementPageInsets` aligns page reveals inside the kernel's `ownerCleared` clearance and
+    /// `implicitPortInsets` (excluding content-only `implicitRevealRoom`).
+    func testElementPageInsetsAlignsInsideOwnerClearedAndRespectsIgnore() throws {
         let env = ProcessInfo.processInfo.environment
         let path = try XCTUnwrap(env["EXACT_FIXTURE_PLAN"], "build.mjs --test --ios compiles EXACT_FIXTURE_PLAN")
         let plan = try Data(contentsOf: URL(fileURLWithPath: path))
-        let session = ExactApp.shared.makeSession(label: "element-scroll-owner-cleared", ownerLayout: true)
+        let session = ExactApp.shared.makeSession(label: "element-scroll-owner-cleared")
         defer { session.destroy() }
         let view = ExactView(session: session), host = UIViewController()
         let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
@@ -837,14 +836,13 @@ final class ElementScrollTests: XCTestCase {
             route.mount()
         }
 
-        // Legacy `RouteGeometry.clearanceOff` says top is off (`-exact-safe-area-ignore` absent, legacy prop set),
-        // yet under `ownerLayout = true` `elementPageInsets` reads `owners.ownerCleared`, not legacy props!
+        // A transparent bar leaves the route's top uncleared, which `elementPageInsets` reads from `owners.ownerCleared`
         route.node.props["navigationBar"] = "transparent"
         let targetYInScroll = target.convert(target.bounds, to: sv).minY
         sv.contentOffset = .zero
         p.scrollElementIntoView(["owner-cleared-target", "start", "nearest", "instant"])
         XCTAssertEqual(sv.contentOffset.y, targetYInScroll - cleared.top, accuracy: 1.0,
-                       "aligns target start below ownerCleared.top instead of reading legacy insetsNoTop")
+                       "aligns target start below ownerCleared.top")
 
         // Adding content-only `implicitRevealRoom` extends scroll range without shrinking the alignment port.
         sv.implicitRevealRoom = 120

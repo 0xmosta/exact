@@ -52,10 +52,9 @@ impl Default for State {
 
 impl<D: DataSource> Presenter<D> {
     /// Whether the session currently needs Android's `WindowInsetsAnimation.Callback`
-    /// for resting samples: the root `main` hears `keyboardgeometrychange` or an
-    /// LLP 1123 owner follows the keys. (A drive holds the callback on its own from start.)
+    /// for resting samples: LLP 1123 owners always follow the keys.
     pub fn wants_keyboard_resting(&self) -> bool {
-        self.host.kernel().owner_layout() || self.keyboard_geometry_root().is_some()
+        true
     }
 
     pub(super) fn keyboard_geometry_root(&self) -> Option<ViewId> {
@@ -464,9 +463,9 @@ mod tests {
     }
 
     #[test]
-    fn wants_keyboard_resting_reflects_root_handler() {
+    fn wants_keyboard_resting_is_always_true_for_owners() {
         let p_without = boot_keyboard_app(false);
-        assert!(!p_without.wants_keyboard_resting());
+        assert!(p_without.wants_keyboard_resting());
         let p_with = boot_keyboard_app(true);
         assert!(p_with.wants_keyboard_resting());
     }

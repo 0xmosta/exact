@@ -51,10 +51,6 @@ fn an_update_of_a_pictures_props_leaves_the_extension_layout_gave_it() {
         .map(|op| op["set"].clone())
         .collect();
     assert!(
-        set.iter().any(|s| s["boxExtendEdges"] == "1 1 0 1"),
-        "{set:?}"
-    );
-    assert!(
         set.iter().any(|s| s["boxExtension"] == "20 0 0 0"),
         "{set:?}"
     );
@@ -68,15 +64,7 @@ fn an_update_of_a_pictures_props_leaves_the_extension_layout_gave_it() {
     );
     for op in &ops {
         let cleared = op["clear"].as_array().unwrap();
-        assert!(
-            !cleared
-                .iter()
-                .any(|k| k == "boxExtendEdges" || k == "boxExtension"),
-            "{op}"
-        );
-        assert!(
-            op["set"].get("boxExtendEdges").is_none() && op["set"].get("boxExtension").is_none(),
-            "{op}"
-        );
+        assert!(!cleared.iter().any(|k| k == "boxExtension"), "{op}");
+        assert!(op["set"].get("boxExtension").is_none(), "{op}");
     }
 }

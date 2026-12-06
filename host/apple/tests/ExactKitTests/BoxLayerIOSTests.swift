@@ -1129,13 +1129,6 @@ final class BoxLayerIOSTests: XCTestCase {
         XCTAssertEqual(at(CGPoint(x: 116, y: 60)), blue, "and the transparent border shows the ground, with no indicator in it")
         XCTAssertEqual(at(CGPoint(x: 60, y: 116)), blue)
 
-        // A keyboard's term moves by its difference, over the border's.
-        let keyboard = KeyboardInset()
-        keyboard.apply(30, to: scroll)
-        XCTAssertEqual(scroll.verticalScrollIndicatorInsets.bottom, had.vertical.bottom + 8 + 30)
-        keyboard.apply(0, to: scroll)
-        insets(UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8), "the keyboard gone")
-
         // Borders of other widths, and a layout transition, which masks at the same edge.
         p.apply(wireBatch([look(["border_radius": 24.0, "border_width": 4.0, "border_width_left": 16.0])]))
         insets(UIEdgeInsets(top: 4, left: 16, bottom: 4, right: 4), "the new widths")

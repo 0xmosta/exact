@@ -118,7 +118,7 @@ impl Painter {
         self.damage.unsupported = true;
     }
 
-    /// Whether `node` is a content owner under the owner layout whose computed background colour is
+    /// Whether `node` is a content owner whose computed background colour is
     /// painted by its block's D3 canvas rather than by the root box itself (LLP 1123 D3, "The
     /// canvas"). A bare sheet route keeps the sheet's ground, a material or CSS `backdrop-filter`
     /// keeps its tint over its backdrop blur, and `background-clip: text` paints on text.
@@ -134,7 +134,7 @@ impl Painter {
             && effective.background_clip != exact_kernel::BackgroundClip::Text
     }
 
-    /// Under the owner layout, paint a content owner root's computed background colour across its
+    /// Paint a content owner root's computed background colour across its
     /// whole allocation outside the root's own effects (transform, opacity, filter, clip-path,
     /// mask, border-radius; LLP 1123 D3, "The canvas").
     pub(super) fn owner_canvas(

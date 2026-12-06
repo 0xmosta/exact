@@ -85,6 +85,24 @@ impl Kernel {
             .collect()
     }
 
+    /// Safe-area terms for every live laid-out native view box (LLP 1123 D15), driving a native
+    /// view's `additionalSafeAreaInsets` clearance and lent scroll views through D14's writer.
+    pub fn all_native_terms(&self) -> Vec<(NodeKey, ScrollTerms)> {
+        self.arena
+            .reach_slots
+            .3
+            .iter()
+            .filter_map(|slot| {
+                let key = self.arena.key(slot);
+                self.laid_out_frame(key)?;
+                let space = area::band_at(self, slot);
+                let mut t = self.scroll_terms_without_pinned(slot, &space)?;
+                t.reach = [0.0; 4];
+                Some((key, t))
+            })
+            .collect()
+    }
+
     fn scroll_terms_cached(
         &self,
         key: NodeKey,
@@ -246,15 +264,6 @@ impl Kernel {
             named = std::array::from_fn(|e| named[e] && !reserving[e]);
         }
         Some(reach_on(arena, slot, &space, &edges, named).0)
-    }
-
-    /// The edges, top right bottom left, the box `key` names to mirror its picture on (D13's
-    /// extension, `start` and `end` resolved), where it names any: what a host that sizes the
-    /// extension from the platform's own safe area reads while the kernel has no band for the box.
-    pub fn extension_edges(&self, key: NodeKey) -> Option<[bool; 4]> {
-        let slot = self.arena.resolve(key)?;
-        let named = extended(&self.arena, slot);
-        named.contains(&true).then_some(named)
     }
 
     /// How far the box `key`'s picture is mirrored past its laid-out border box on each edge, top

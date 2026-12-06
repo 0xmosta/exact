@@ -88,7 +88,8 @@ impl Kernel {
     }
 
     /// Whether an accepted report changed what a layout measures and no layout has stood since:
-    /// the facts wait for one, and a host lays out after such a report though no style owes it.
+    /// the facts wait for one, and a host lays out for it, though no style owes it, while a
+    /// geometry resource is awake to read them (`Runner::facts_owe_layout`).
     pub fn facts_await_layout(&self) -> bool {
         self.reports.awaiting
     }

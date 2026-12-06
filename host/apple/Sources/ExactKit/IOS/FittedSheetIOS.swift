@@ -1,11 +1,11 @@
-// @ref LLP 1123 D7 — fitted-sheet transaction on iOS under the owner layout.
+// @ref LLP 1123 D7 — fitted-sheet transaction on iOS.
 // UIKit stays in charge of the sheet: each sample it gives decides one candidate in D9's private
 // copy (`Kernel::step_owner_fit`), the custom detent's resolver reads only the cached value, and
 // publication sends the accepted stop's allocation, unsettled flag, and carried trial inputs once.
 #if os(iOS)
 import UIKit
 
-/// What `OwnersIOS.take()` should publish for a sheet owner under the owner layout (LLP 1123 D7).
+/// What `OwnersIOS.take()` should publish for a sheet owner (LLP 1123 D7).
 package enum FittedPublication {
     /// First presentation's transaction has not ended yet: keep pending (or keep last block if already placed).
     case waitFirst

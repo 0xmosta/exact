@@ -20,7 +20,9 @@
 //! pass is enough and a second changes nothing.
 
 use crate::arena::NodeArena;
-use crate::generated::{Display, Isolation, MixBlendMode, NodeType, PositionType, PropId, StyleId};
+use crate::generated::{
+    Display, Isolation, MixBlendMode, NodeType, PositionType, PropId, SafeAreaBar, StyleId,
+};
 use crate::id::ViewId;
 use crate::kernel::Kernel;
 
@@ -226,12 +228,32 @@ pub fn own_from(f: Facts<'_>) -> Own {
         || props.str(PropId::SemanticTag) == Some("dialog")
         || props.str(PropId::Popover).is_some();
     let position = crate::style::top_layer::of(s, props);
-    let positioned = position != PositionType::Static || f.root;
+    // A bar (LLP 1123 D12) is out of its parent's flow and the containing block of its own
+    // positioned descendants, and a scroller among the content it reserves for reaches under it
+    // (D13): it paints over that content, at z-index 1 unless authored, as a UIKit bar pinned over
+    // its content and SwiftUI's `safeAreaInset` content draw above it, a scroller that traps its
+    // positioned rows at level 0 included
+    let edges = [
+        SafeAreaBar::Top,
+        SafeAreaBar::Right,
+        SafeAreaBar::Bottom,
+        SafeAreaBar::Left,
+        SafeAreaBar::Start,
+        SafeAreaBar::End,
+    ];
+    let bar = position == PositionType::Static
+        && edges
+            .iter()
+            .filter(|e| s.rare.safe_area_bar & e.keyword_bits() != 0)
+            .count()
+            == 1;
+    let positioned = position != PositionType::Static || f.root || bar;
     let item = matches!(f.parent_display, Some(Display::Flex | Display::Grid));
     let z = (m.has(StyleId::ZIndex) && (positioned || item))
         .then_some(s.z_index)
         .flatten()
-        .map(|z| z.clamp(-Z_MAX, Z_MAX));
+        .map(|z| z.clamp(-Z_MAX, Z_MAX))
+        .or(bar.then_some(1));
     let authored = (m.has(StyleId::Opacity) && s.opacity < 1.0)
         || m.has(StyleId::Translate)
         || m.has(StyleId::Scale)
@@ -549,6 +571,57 @@ mod tests {
 
     std::thread_local! {
         pub(super) static EXCLUSION_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// A bar paints over the content after it in tree order, which a scroller reaches under it
+    /// with (LLP 1123 D12, D13), a box at level 0 among it, as a scroller that traps its
+    /// positioned rows is.
+    #[test]
+    fn a_bar_paints_over_the_in_flow_content_after_it() {
+        use crate::{Op, StyleProps, StyleValue};
+        let mut ops: Vec<_> = (1..=3)
+            .map(|id| Op::CreateView {
+                id,
+                node_type: NodeType::View,
+            })
+            .collect();
+        ops.push(Op::SetChildren {
+            id: 1,
+            children: vec![2, 3],
+        });
+        let mut patch = StyleProps::default();
+        patch
+            .set_dynamic(
+                StyleId::SafeAreaBar,
+                &StyleValue::Text("top edge-effect".into()),
+            )
+            .unwrap();
+        ops.push(Op::SetStyle {
+            id: 2,
+            patch: Box::new(patch),
+        });
+        let mut relative = StyleProps::default();
+        relative
+            .set_dynamic(StyleId::PositionType, &StyleValue::Text("relative".into()))
+            .unwrap();
+        ops.push(Op::SetStyle {
+            id: 3,
+            patch: Box::new(relative),
+        });
+        ops.push(Op::AttachRoot { id: 1 });
+        let mut kernel = Kernel::with_monospace();
+        kernel.apply(0, 1, &ops).unwrap();
+        let order = kernel.paint_order();
+        let rank = |id: u32| {
+            let local = kernel.arena().local_id(kernel.arena().slot_of(id).unwrap());
+            order.iter().find(|(v, _)| *v == local).unwrap().1.rank
+        };
+        assert!(
+            rank(2) > rank(3),
+            "the bar {} over the content {}",
+            rank(2),
+            rank(3)
+        );
     }
 
     #[test]

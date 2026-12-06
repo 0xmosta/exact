@@ -23,7 +23,7 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
     #if os(iOS)
     /// The presentation's navigation controller (or root route controller), used by `ModalFittedIOS`.
     weak var sheetNavigation: UIViewController?
-    /// Fitted-sheet transaction state when `usesOwnerLayout && SheetDetents.hasFitContent(detentValue)`.
+    /// Fitted-sheet transaction state when `SheetDetents.hasFitContent(detentValue)`.
     var fitted: FittedSheetTransaction?
     /// One-shot clear of kernel unsettled state when `fit-content` is removed from a sheet's detents.
     var clearFittedOnPublish = false
@@ -144,15 +144,13 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
         grabberValue = grabber
         choices = next
         var clearedFit = false
-        if usesOwnerLayout {
-            if SheetDetents.hasFitContent(value) {
-                if fitted == nil { fitted = FittedSheetTransaction() }
-                clearFittedOnPublish = false
-            } else if fitted != nil {
-                fitted = nil
-                clearFittedOnPublish = true
-                clearedFit = true
-            }
+        if SheetDetents.hasFitContent(value) {
+            if fitted == nil { fitted = FittedSheetTransaction() }
+            clearFittedOnPublish = false
+        } else if fitted != nil {
+            fitted = nil
+            clearFittedOnPublish = true
+            clearedFit = true
         }
         let configure = {
             var activeCount: Int?
@@ -182,7 +180,7 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
         }
         if viewIfLoaded?.window != nil { sheet.animateChanges(configure) }
         else { configure() }
-        if usesOwnerLayout, viewIfLoaded?.window != nil {
+        if viewIfLoaded?.window != nil {
             if clearedFit {
                 host?.presenter.owners.publish()
             } else if fitted != nil {
@@ -295,7 +293,7 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
         paintSurface()
         registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self, UITraitPreferredContentSizeCategory.self, UITraitDisplayScale.self]) { (controller: ModalController, _: UITraitCollection) in
             controller.paintSurface()
-            if controller.usesOwnerLayout, controller.fitted != nil {
+            if controller.fitted != nil {
                 controller.invalidateMaximumForFit()
             } else {
                 controller.scheduleTerminalSyncIfNeeded()
@@ -359,7 +357,7 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         #if os(iOS)
-        if usesOwnerLayout, fitted != nil {
+        if fitted != nil {
             if !layingOutMountForFit {
                 layingOutMountForFit = true
                 defer { layingOutMountForFit = false }
@@ -963,7 +961,6 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
         let controller = layer.controller
         #if os(iOS)
         if !resetting,
-           controller.usesOwnerLayout,
            controller.fitted != nil || controller.clearFittedOnPublish,
            presenter.views[layer.route.id] === layer.route {
             pendingUnsettledClears.insert(layer.route.id)

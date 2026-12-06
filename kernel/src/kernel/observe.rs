@@ -152,9 +152,6 @@ pub(crate) struct Observations {
     /// Each owner's map into its window, and the document's (D6's `"window"` space).
     pub(crate) window_maps: IdMap<u32, super::window_map::WindowMap>,
     pub(crate) session_window_map: Option<super::window_map::WindowMap>,
-    /// Whether the kernel lays out as LLP 1123's stage 5 does (`Kernel::set_owner_layout`),
-    /// which a reset keeps.
-    pub(crate) owner_layout: bool,
 }
 
 impl Observations {
@@ -266,7 +263,6 @@ impl Observations {
             session_window_map: self.session_window_map,
             session_max: self.session_max,
             session_regions: self.session_regions.clone(),
-            owner_layout: self.owner_layout,
             ..Default::default()
         }
     }
@@ -439,6 +435,18 @@ impl Kernel {
         self.arena.observations.session = band;
         self.arena.observations.invalidate_band(None);
         Ok(self.band_read())
+    }
+
+    /// The session view's band last set, top right bottom left in the document's space.
+    pub fn session_band(&self) -> [f32; 4] {
+        self.arena.observations.session()
+    }
+
+    /// The band last set for `view`'s owner, if any.
+    pub fn owner_band(&self, view: ViewId) -> Option<[f32; 4]> {
+        self.arena
+            .slot_of(view)
+            .and_then(|s| self.arena.observations.band(s))
     }
 
     /// Whether a band's change can move a layout though the content root

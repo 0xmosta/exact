@@ -210,6 +210,50 @@ fn a_band_in_a_session_report_waits_for_a_layout() {
 }
 
 #[test]
+fn a_report_owes_the_facts_a_layout_only_while_a_geometry_resource_is_awake() {
+    // A band no style reads owes no layout, and no host lays out for the facts while no geometry
+    // resource is awake. The kernel keeps the wait, so the resource that wakes after the report
+    // owes the layout, and is compared once it stands
+    use exact_kernel::SessionUpdate;
+    let mut r = boot(
+        "component App
+  state open = false
+  action toggle
+    open = !open
+  resource g = exactGeometry(\"hero\") when open as shape Hero
+  view
+    column
+      column id=\"hero\" width=120 height=40
+",
+    )
+    .unwrap();
+    lay_out(&mut r);
+    assert!(r.refresh_geometry().unwrap().is_none());
+    let banded = SessionUpdate {
+        band: [20.0, 0.0, 0.0, 0.0],
+        ..SessionUpdate::default()
+    };
+    assert!(!r.kernel_mut().update_session(banded).unwrap());
+    assert!(r.kernel().facts_await_layout());
+    assert!(!r.facts_owe_layout(), "no resource is awake to compare");
+    r.act("toggle", vec![]).unwrap();
+    assert!(r.kernel().facts_await_layout(), "the wait is kept");
+    assert!(r.facts_owe_layout(), "the resource that woke owes it");
+    assert!(r.refresh_geometry().unwrap().is_none());
+    lay_out(&mut r);
+    assert!(!r.facts_owe_layout());
+    r.refresh_geometry().unwrap();
+    assert_eq!(shown(&r), (120.0, 1.0, 20.0));
+    r.act("toggle", vec![]).unwrap();
+    let wider = SessionUpdate {
+        band: [30.0, 0.0, 0.0, 0.0],
+        ..SessionUpdate::default()
+    };
+    r.kernel_mut().update_session(wider).unwrap();
+    assert!(!r.facts_owe_layout(), "asleep again");
+}
+
+#[test]
 fn a_report_that_changes_only_what_a_fact_reads_is_compared_at_the_same_layout() {
     // A window map is read as its host gave it: a report that moves an owner's map, or
     // withdraws it, reaches the fact with no layout after it, at the same layout count, and the

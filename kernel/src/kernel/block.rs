@@ -241,17 +241,13 @@ fn is_owner(arena: &NodeArena, held: &Held) -> bool {
     held.given.is_some() && !arena.top_layer_slots.contains(held.slot)
 }
 
-/// The blocks in registration order, and the local insets a host can also give
-/// a route with no block of its own (LLP 1123 D2, D9; `owner.rs`).
+/// The blocks in registration order (LLP 1123 D2).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Blocks {
     list: Vec<Held>,
     /// Membership by arena slot so an ancestor walk can find layout roots
     /// without reading the blocks of other subtrees.
     block_slots: crate::sorted::SlotSet,
-    locals: Vec<(u32, [f32; 4])>,
-    /// The owners in `locals`, for a lookup that finds no owner at once.
-    local_slots: crate::sorted::SlotSet,
     /// The window's aspect-fit guide a host fits the first root to (LLP 1123 D16, `root_fit.rs`).
     root_fits: super::root_fit::RootFits,
     /// How each slot's host shows it against its stack's top, where not in its stack; a slot with no block too, as a
@@ -427,10 +423,9 @@ impl Blocks {
         true
     }
 
-    /// `slot` gone: neither block stands, nor its local insets, nor its wait for one.
+    /// `slot` gone: neither block stands, nor its wait for one.
     pub(crate) fn remove(&mut self, slot: u32) {
         self.remove_block(slot);
-        self.set_local(slot, None);
         self.shown.retain(|(s, _)| *s != slot);
         self.pending.remove(slot);
         self.in_place.remove(slot);
@@ -441,31 +436,6 @@ impl Blocks {
     /// Whether `slot` waits for the block its host will present it in (`Kernel::set_pending`).
     pub(crate) fn pending(&self, slot: u32) -> bool {
         self.pending.contains(slot)
-    }
-
-    /// The local insets a host gave the owner whose root is `slot`.
-    pub(crate) fn local(&self, slot: u32) -> Option<[f32; 4]> {
-        if !self.local_slots.contains(slot) {
-            return None;
-        }
-        self.locals
-            .iter()
-            .find(|(s, _)| *s == slot)
-            .map(|(_, l)| *l)
-    }
-
-    pub(crate) fn set_local(&mut self, slot: u32, local: Option<[f32; 4]>) {
-        self.locals.retain(|(s, _)| *s != slot);
-        self.locals.extend(local.map(|l| (slot, l)));
-        match local {
-            Some(_) => self.local_slots.insert(slot),
-            None => self.local_slots.remove(slot),
-        };
-    }
-
-    /// The owners whose hosts set local insets.
-    pub(crate) fn local_slots(&self) -> &crate::sorted::SlotSet {
-        &self.local_slots
     }
 
     pub(crate) fn held(&self, slot: u32) -> Option<&Held> {

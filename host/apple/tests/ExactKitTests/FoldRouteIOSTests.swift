@@ -38,14 +38,18 @@ final class FoldRouteIOSTests: XCTestCase {
         XCTAssertNotNil(header.window, "\(how): the header is shown", line: line)
         XCTAssertGreaterThan(box(header).height, 0, "\(how): the header takes room: \(facts())", line: line)
         XCTAssertEqual(box(header).minY, lower.minY, accuracy: 0.5, "\(how): the header starts at the segment's top: \(facts())", line: line)
+        // A box observes the unsafe area's reach into its own border box (LLP 1123 D9), which below the fold is none
+        for reader in ["reads-padding", "reads-height"] {
+            XCTAssertEqual(box(try node(reader)).height, 0, accuracy: 0.5, "\(how): \(reader) reads no top inset below the window's: \(facts())", line: line)
+        }
     }
 
     /// The fixture over the whole screen of a device with no fold, folded in two rows as a laptop fold divides a
     /// turned iPhone Duo. Placed by a height of its own, the route's content ends at the window's bottom; placed by
     /// `bottom`, above the home indicator.
-    private func routeStartsAtTheLowerSegment(in scene: UIWindowScene, ownerLayout: Bool) throws {
+    private func routeStartsAtTheLowerSegment(in scene: UIWindowScene) throws {
         let plan = try fixturePlan("FOLD_ROUTE")
-        let session = ExactApp.shared.makeSession(label: "fold-route", ownerLayout: ownerLayout)
+        let session = ExactApp.shared.makeSession(label: "fold-route")
         self.session = session
         let view = ExactView(session: session), host = UIViewController(), window = UIWindow(windowScene: scene)
         window.frame = scene.screen.bounds
@@ -66,25 +70,17 @@ final class FoldRouteIOSTests: XCTestCase {
         XCTAssertNil(view.prefer(ViewportFold(posture: "folded", cols: 1, rows: 2, rects: rows)))
         let lower = rows[1]
         XCTAssertGreaterThan(lower.minY, safe.top, "the lower segment starts below the window's top inset")
-        // Without the owner layout the home indicator's cover adds to the route's padding, which grows a box with a
-        // height of its own by it
-        try assertOnLowerSegment(lower, ends: (end - 0.5)...(end + (ownerLayout ? 0 : safe.bottom) + 0.5), foot: end, "a height of its own")
+        try assertOnLowerSegment(lower, ends: (end - 0.5)...(end + 0.5), foot: end, "a height of its own")
         p.press(try node("pin").id)
-        let bottom = ownerLayout ? end - safe.bottom : end
+        let bottom = end - safe.bottom
         try assertOnLowerSegment(lower, ends: (bottom - 0.5)...(bottom + 0.5), foot: end - safe.bottom, "`bottom`")
     }
 
-    /// The route's box clears the window's top inset, so no cover pads its top (`NavigationHost.routeSafe`).
+    /// The route's own placement clears the top band (LLP 1123 D3, "A root its own placement sets in"), and nothing
+    /// grows the box of a route with a height of its own.
     func testARouteOnALaptopFoldsLowerSegmentStartsAtTheSegmentsTop() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "the window's top inset is a scene window's") }
-        try routeStartsAtTheLowerSegment(in: scene, ownerLayout: false)
-    }
-
-    /// Under the owner layout the route's own placement clears the top band (LLP 1123 D3, "A root its own placement
-    /// sets in"), and no cover grows the box of a route with a height of its own.
-    func testUnderTheOwnerLayoutARouteOnALaptopFoldsLowerSegmentStartsAtTheSegmentsTop() throws {
-        guard let scene = hostedWindowScene() else { throw missing("scene", "the window's top inset is a scene window's") }
-        try routeStartsAtTheLowerSegment(in: scene, ownerLayout: true)
+        try routeStartsAtTheLowerSegment(in: scene)
     }
 }
 #endif

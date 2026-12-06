@@ -302,7 +302,7 @@ fn a_bar_item_is_sent_again_in_the_bars_type() {
 }
 
 #[test]
-fn under_the_owner_layout_a_batch_carries_owner_cleared_and_withdraws_it_with_its_block() {
+fn a_batch_carries_owner_cleared_and_withdraws_it_with_its_block() {
     use exact_kernel::OwnerUpdate;
     let plan = contract::compile(
         "component Page\n  state mode = 0\n  action step\n    mode = mode + 1\n  view\n    main width=\"100%\" height=\"100%\"\n      column navigationKey=\"home\" testId=\"route\" navigationBar=(mode == 1 ? \"transparent\" : \"auto\") -exact-safe-area-ignore=(mode == 2 ? \"container top\" : \"none\") margin-left=80 width=310 height=\"100%\"\n        button testId=\"step\" aria-label=\"Step\" press=step height=40\n",

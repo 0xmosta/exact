@@ -30,42 +30,30 @@ extension NodeView {
     }
 
     /// Whether the scroller hides its edge effect on the physical `edge`
-    /// (LLP 1123 D14). Where `-exact-scroll-edge-effect-hidden` is set, the
-    /// edges it names are hidden, physically or by `start` or `end`; elsewhere
-    /// the retired `-exact-scroll-edge-effect` decides until activation, its
-    /// `none` hiding every edge (§"What it replaces"). The Apple style record
-    /// sends a form only while the kernel holds it set, so a form cleared with
-    /// `unset` gives its aspect back to the retired one.
+    /// (LLP 1123 D14): where `-exact-scroll-edge-effect-hidden` names it,
+    /// physically or by `start` or `end`.
     package func edgeEffectHidden(_ edge: UIRectEdge) -> Bool {
-        guard style["scroll_edge_effect_hidden"] != nil else { return style["scroll_edge_effect"]?.string == "none" }
+        guard style["scroll_edge_effect_hidden"] != nil else { return false }
         return edgeName("scroll_edge_effect_hidden", edge) != nil
     }
 
-    /// The scroller's edge effect style on the physical `edge` (D14). Where
-    /// `-exact-scroll-edge-effect-style` is set, an edge in its soft set is
-    /// soft, one in its hard set hard, and one in neither `automatic`; an edge
-    /// one set names by `start` or `end` and the other by `left` or `right`
-    /// takes the first set's style, and one in both alike is hard (the
-    /// schema's rows). Elsewhere the retired form's word styles every edge,
-    /// its `none` leaving them `automatic`.
+    /// The scroller's edge effect style on the physical `edge` (D14): an edge in
+    /// its soft set is soft, one in its hard set hard, and one in neither `automatic`;
+    /// an edge one set names by `start` or `end` and the other by `left` or `right`
+    /// takes the first set's style, and one in both alike is hard.
     @available(iOS 26.0, tvOS 26.0, *)
     private func edgeEffectStyle(_ edge: UIRectEdge) -> UIScrollEdgeEffect.Style {
         guard style["scroll_edge_effect_soft"] != nil || style["scroll_edge_effect_hard"] != nil else {
-            switch style["scroll_edge_effect"]?.string {
-            case "soft": return .soft
-            case "hard": return .hard
-            default: return .automatic
-            }
+            return .automatic
         }
         let soft = edgeName("scroll_edge_effect_soft", edge), hard = edgeName("scroll_edge_effect_hard", edge)
         if soft == .logical, hard != .logical { return .soft }
         return hard != nil ? .hard : soft != nil ? .soft : .automatic
     }
 
-    /// Whether the box sets any aspect of its edge effect, by the retired form
-    /// or by either of D14's.
+    /// Whether the box sets any aspect of its edge effect (LLP 1123 D14).
     package var setsEdgeEffect: Bool {
-        ["scroll_edge_effect", "scroll_edge_effect_soft", "scroll_edge_effect_hard", "scroll_edge_effect_hidden"]
+        ["scroll_edge_effect_soft", "scroll_edge_effect_hard", "scroll_edge_effect_hidden"]
             .contains { style[$0] != nil }
     }
 

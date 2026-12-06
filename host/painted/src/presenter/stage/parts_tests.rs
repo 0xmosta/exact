@@ -461,7 +461,7 @@ component App
     after(&mut p, 1000.0);
     let sample = |p: &mut Presenter<()>| {
         let pm = p.frame();
-        let px = pm.pixel(150, 250).unwrap();
+        let px = pm.pixel(150, 300).unwrap();
         px.red()
     };
     assert_eq!(sample(&mut p), 255);

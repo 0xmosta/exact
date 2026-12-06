@@ -98,11 +98,6 @@ package final class Presenter {
     #endif
     /// A physical scroll backend changed since the last batch's page pass.
     package var pageGeometryOwed = false
-    /// An edge pass kept a route's side reach and mirrors as they were while their inputs came from two layouts
-    /// (`reachPageEdges`); `releaseHeldSides` runs the pass again once they agree.
-    var sidesHeld = false
-    /// Each route scroller's bands as last read from one layout, which a pass keeps while they are not (`reachPageEdges`)
-    var routeBandsRead: [UInt32: Bands] = [:]
     func propsChanged(_ view: NodeView) {
         chrome.note(view.id, props: view.props)
         ScrollMembership.epoch &+= 1
@@ -122,7 +117,7 @@ package final class Presenter {
     var pendingScrolls: Set<UInt32> = []; package var scrollAskCount: UInt64 = 0 // every ask of a scroller to move (`NodeView.lastScrollAsk`)
     var snapOwed: Set<UInt32> = [] // scrollers that may owe a re-snap (`settleOwedSnaps`)
     /// The batch's suppression triggers for scroll anchoring (`ScrollAnchoring.swift`).
-    package var anchorChanges = ScrollAnchoring.Changes()
+    var anchorChanges = ScrollAnchoring.Changes()
     var materialNodes: Set<UInt32> = [], oneAxisClips: Set<ObjectIdentifier> = []
     let glassGroups = GlassGroups()
     var contextNodes: Set<UInt32> = []
@@ -271,8 +266,6 @@ package final class Presenter {
     var hingeReported = false
     /// The keyboard's overlap with the viewport before avoidance, derived by `ExactView.fit`.
     package var keyboardInset: CGFloat = 0
-    /// The keyboard's own contribution to the viewport's shared insets.
-    let keyboardViewportInset = KeyboardInset()
     /// What scrollers took below their content to show a field above pinned content, while the keyboard is up (`PinnedRoom`).
     package let pinnedRoom = PinnedRoom()
     /// A native prompt outside the session's mounts, associated by its creator.
@@ -1190,9 +1183,6 @@ package final class Presenter {
         if !rowFill {
             pageGeometryOwed = false
             fitDocument()
-            // Under the owner layout the batch's page pass is the one after the lists' sync below: nothing before it
-            // reads what it sets (the routes' registered scrollers, a mirrored picture's extension)
-            if session?.ownerLayout != true { reachPageEdges() }
             paintCanvas()
         }
         documentRoot = root.subviews.first as? NodeView
@@ -1261,7 +1251,6 @@ package final class Presenter {
         if #available(iOS 27.1, *) { arrangements.sync() }
         owners.writeScrollers() // and what the batch's later passes asked for
         #endif
-        keyboardToolbars.finishBackendChange()
         afterBatch { [weak self] in
             guard let self else { return }
             syncAccessibility(changed: named.union(ariaMoved), disabledRoots: disabledRoots); presentTips()

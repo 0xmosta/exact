@@ -24,21 +24,19 @@ extension RouteController: RouteSurface {
     }
     var hosting: (any NavigationHosting)? { host }
     #if os(iOS)
-    func bandEdges(top: UIScrollView?, bottom: UIScrollView?) {
-        if bandedTop !== top { bandedTop = top; projectContentScrollView(automaticTopScroll, for: .top) }
-        if bandedBottom !== bottom { bandedBottom = bottom; projectContentScrollView(automaticBottomScroll, for: .bottom) }
-        // A batch that restyled the node can change what its viewport's top follows
-        refollowTopEdge()
-    }
-
     func registerEdges(top: NodeView?, bottom: NodeView?) {
+        // An app's own selection of an edge is the route's registration there, which Exact's scroller leaves (LLP 1123,
+        // the insets model's rule 4): the node whose scroll view it selected, or none for a view of the app's
+        let top = nativeContentScrollEdges.contains(.top) ? nativeScroller(for: .top) : top
+        let bottom = nativeContentScrollEdges.contains(.bottom) ? nativeScroller(for: .bottom) : bottom
         let log = { (edge: String, node: NodeView?) in
             self.host?.presenter.session?.log("navigation: route \(self.key) registers \(node.map { "scroller \($0.id)" } ?? "no scroller") on its \(edge) edge")
         }
         if collapseScroll !== top || collapseScrollView !== top?.scrollView {
             let old = collapseScroll
+            // The title's origin was measured on the scroll view it leaves, the node's earlier backend included
+            old?.scrollOrigin = 0
             if old !== top {
-                old?.scrollOrigin = 0
                 restingIncomingTop = nil
                 log("top", top)
             }
@@ -88,10 +86,6 @@ extension NavigationHost: NavigationHosting {
     func automaticContentScroller(of route: any RouteSurface) -> NodeView? {
         (route as? RouteController).flatMap { automaticContentScroller(of: $0) }
     }
-    func padsTop(_ route: any RouteSurface) -> Bool {
-        (route as? RouteController).map { padsTop($0) } ?? false
-    }
-
     func holdsOwnerSample(for route: any RouteSurface) -> Bool {
         guard let c = route as? RouteController else { return false }
         if isDeparting(c) || isDismissingModal(c) || c.safeAreaNeedsLayout { return true }
@@ -107,7 +101,6 @@ extension NavigationHost: NavigationHosting {
     }
 
     func syncScrollOrigin(for node: NodeView) {
-        guard presenter.session?.ownerLayout == true else { return }
         guard let c = controllers.values.first(where: { $0.collapseScroll === node }) else { return }
         syncScrollOrigin(of: c)
     }
@@ -119,11 +112,10 @@ extension NavigationHost: NavigationHosting {
         return (allowZero && sv.contentOffset.y < -0.5) || sv.contentOffset.y < -sv.adjustedContentInset.top - 0.5
     }
 
-    /// Maintains `scrollOrigin` on `c.collapseScroll` under the owner layout (LLP 1123 D9,
-    /// `NavigationCoversIOS` replacement): the resting expanded-title inset, updated at rest at the
-    /// top and held steady across pull-to-refresh stretching and large-title collapse.
+    /// Maintains `scrollOrigin` on `c.collapseScroll` (LLP 1123 D9): the resting expanded-title inset, updated at rest
+    /// at the top and held steady across pull-to-refresh stretching and large-title collapse.
     func syncScrollOrigin(of c: RouteController) {
-        guard presenter.session?.ownerLayout == true, c.surface.window != nil, !c.safeAreaNeedsLayout else { return }
+        guard c.surface.window != nil, !c.safeAreaNeedsLayout else { return }
         let departing = isDeparting(c)
         let nav = c.navigationController ?? (departing ? c.lastStack : nil)
         let (search, barAbove, settled) = barSettlement(for: c, in: nav, departing: departing)
@@ -158,7 +150,7 @@ extension NavigationHost: NavigationHosting {
     }
 
     func filterOwnerUpdate(_ update: inout OwnerUpdateIOS, for route: any RouteSurface, view: UIView, commit: Bool) {
-        guard presenter.session?.ownerLayout == true, let c = route as? RouteController else { return }
+        guard let c = route as? RouteController else { return }
         let departing = isDeparting(c)
         let nav = c.navigationController ?? (departing ? c.lastStack : nil)
         let (search, barAbove, settled) = barSettlement(for: c, in: nav, departing: departing)
@@ -347,16 +339,6 @@ extension NavigationHost: NavigationHosting {
         #endif
     }
 
-    func searchContentBlock(in view: UIView) -> CGRect? {
-        #if os(iOS)
-        guard let split, presenter.keyboardPolicy == "resizes-content",
-              let route = ViewPresentation.controller(for: view) as? RouteController, route.surface === view,
-              let nav = route.navigationController, split.holds(nav), let occupancy = searchOccupancy(in: view) else { return nil }
-        return occupancy.contentBlock(view.bounds, policy: presenter.keyboardPolicy, ignoringKeyboard: SearchClearance.ignoresKeyboard(route.node))
-        #else
-        return nil
-        #endif
-    }
     func resignSearch() -> Bool {
         guard let search = searchInUseRoute?.search else { return false }
         search.resign()
@@ -364,12 +346,6 @@ extension NavigationHost: NavigationHosting {
     }
     func routeShowsBar(_ route: any RouteSurface, in nav: UINavigationController) -> Bool {
         (route as? RouteController).map { routeShowsBar($0, in: nav) } ?? false
-    }
-    func arrangementPeers(in route: any RouteSurface) -> [NodeView] {
-        (route as? RouteController).map { arrangementPeers(in: $0) } ?? []
-    }
-    func arrangementInsets(_ scroll: UIScrollView, in route: any RouteSurface) -> Bool {
-        (route as? RouteController).map { arrangementInsets(scroll, in: $0) } ?? false
     }
 
     #if EXACT_AGENT
@@ -462,77 +438,6 @@ extension NavigationHost: NavigationHosting {
         return route.contentViewport
     }
 
-    /// An ordered direct child of a box for scroll-edge discovery, including flat leaves that
-    /// draw as bare `CALayer`s instead of `NodeView`s.
-    enum FlowChild {
-        case view(NodeView)
-        case leaf(FlatLeaf)
-
-        var view: NodeView? { if case .view(let node) = self { node } else { nil } }
-        /// Drawn rect in the parent box's coordinates (matches `NodeView.frame` on the pixel grid).
-        var frame: CGRect {
-            switch self {
-            case .view(let node): node.frame
-            case .leaf(let leaf): leaf.frame
-            }
-        }
-    }
-
-    /// `parent`'s direct children in authored order, including flat leaves when `parent` holds any.
-    static func orderedChildren(of parent: NodeView) -> [FlowChild] {
-        let views = parent.childNodes
-        if let presenter = parent.presenter, let ids = presenter.flats.children(of: parent.id) {
-            let live = Dictionary(views.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            return ids.compactMap { id -> FlowChild? in
-                if let view = live[id] { return .view(view) }
-                if let leaf = presenter.flats.leaves[id] { return .leaf(leaf) }
-                return nil
-            }
-        }
-        return views.map(FlowChild.view)
-    }
-
-    /// Follow neutral wrappers only while the named scroller remains the first content at their top
-    static func topScroller(_ start: NodeView, target: NodeView?) -> NodeView? {
-        guard let target else { return nil }
-        var node = start
-        while node !== target {
-            guard node.scrollView == nil, !node.bounds.isEmpty, node.transform.isIdentity,
-                  CATransform3DIsIdentity(node.layer.transform),
-                  !node.overflowClips, node.clipPath == nil,
-                  node.contentBox().minY <= 0.5 else { return nil }
-            let children = orderedChildren(of: node).filter { child in
-                switch child {
-                case .view(let view): flowingTopContent(view)
-                case .leaf(let leaf): leaf.isInFlow
-                }
-            }
-            guard let first = children.first, case .view(let firstView) = first,
-                  abs(firstView.frame.minY - node.contentBox().minY) < 1,
-                  children.allSatisfy({ $0.view === firstView || $0.frame.minY >= firstView.frame.maxY - 0.5 }) else { return nil }
-            node = firstView
-        }
-        return target.scrollView == nil ? nil : target
-    }
-
-    static func flowingTopContent(_ node: NodeView) -> Bool {
-        (!node.isHidden || node.presenter?.menus.isLaidOut(node) == true) && RouteGeometry.inFlow(node)
-    }
-
-    func arrangementScrollers(in route: RouteController, top: Bool) -> [NodeView] {
-        #if os(iOS)
-        if #available(iOS 27.1, *), !RouteGeometry.insetsNoTop(route.node) { return presenter.arrangements.scrollers(in: route.node, top: top) }
-        #endif
-        return []
-    }
-
-    func arrangementInsets(_ scroll: UIScrollView, in route: RouteController) -> Bool {
-        arrangementPeers(in: route).contains { $0.scrollView === scroll }
-    }
-
-    func arrangementPeers(in route: RouteController) -> [NodeView] {
-        arrangementScrollers(in: route, top: true) + arrangementScrollers(in: route, top: false)
-    }
 
     /// Whether a non-fullscreen modal's animated push or pop holds `node`'s autofocus until the transition ends:
     /// raising a previously split keyboard mid-push inside a presented sheet crashes CoreAutoLayout on iOS 27.

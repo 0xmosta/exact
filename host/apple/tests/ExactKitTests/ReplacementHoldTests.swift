@@ -47,6 +47,8 @@ final class ReplacementHoldTests: XCTestCase {
         hold(false)
         _ = app.replacements.interactionHold
         #endif
+        // A hold the session of an earlier test left would keep every candidate here waiting: name it
+        XCTAssertNil(app.replacements.interactionHold, "an earlier test left a hold; its live sessions: \(app.sessions.filter { $0.state != .destroyed }.map(\.label))")
         let before = try fixturePlan("REPLACEMENT_HOLD")
         saved = app.lifecycle
         app.lifecycle = life

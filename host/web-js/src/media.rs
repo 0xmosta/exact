@@ -138,15 +138,14 @@ pub(crate) fn populate(
             // The rule's last declaration of a row is the one it holds, as the
             // runner applies them in order (`fold_into_doc`).
             let style = if bridge::unsets(row.id, &v) {
-                // A form the browser has no counterpart for clears nothing, nor does the route clearance opt-out
-                // the web has no use for (LLP 1123 D17)
+                // A form the browser has no counterpart for clears nothing (LLP 1123 D17)
                 let style = StyleId::from_bit(row.id as u32);
                 if let Some(style) = style {
                     patch.clear(StyleMask::of(style));
                 }
-                if let Some(style) = style.filter(|s| {
-                    exact_web::css::browserless_form(*s).is_none() && *s != StyleId::SafeArea
-                }) {
+                if let Some(style) =
+                    style.filter(|s| exact_web::css::browserless_form(*s).is_none())
+                {
                     // An empty value clears as `unset` does: a declaration
                     // with no value is invalid, and the browser drops it.
                     let kw = (v.as_str().map(str::trim)).filter(|kw| !kw.is_empty());

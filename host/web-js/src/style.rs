@@ -928,11 +928,7 @@ static CONTROL_SIZE_MAPS: std::sync::LazyLock<[String; 2]> = std::sync::LazyLock
 });
 
 static OBJECT_POSITION_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    let regions = exact_kernel::style::env::Region::ALL.map(|region| region.prefix());
-    format!(
-        r#"v=>typeof v!=='string'?v:/^\s*(unset|initial)?\s*$/i.test(v)?'50% 50%':v.replace(/(env\(\s*)(?:{})(top|right|bottom|left)(?=\s*[,\)])/g,'$1safe-area-inset-$2')"#,
-        regions.join("|")
-    )
+    r#"v=>typeof v!=='string'?v:/^\s*(unset|initial)?\s*$/i.test(v)?'50% 50%':v"#.into()
 });
 
 static TINT_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
@@ -1084,14 +1080,10 @@ pub fn style_writes(id: u16, timeline: bool, written: bool) -> Result<Vec<Write>
         | StyleId::SymbolValue
         | StyleId::SymbolEffect
         | StyleId::ContentTransition
-        | StyleId::ScrollEdgeEffect
         | StyleId::HoverEffect
         | StyleId::SmartInvert
         | StyleId::LiftShape
         | StyleId::LiftBackground => vec![],
-        // @ref LLP 1123 §"What it replaces" — main's route clearance opt-out, not CSS, as
-        // css.rs has it: the web host executes no route clearance for it to turn off.
-        StyleId::SafeArea => vec![],
         // @ref LLP 1123 D17 — no browser counterpart, as on the web host (`owner_rows`); rows.rs warns
         id if owner_rows::unwritten(id) => vec![],
         // @ref LLP 1055 D13 — tree.js `css` gives the list's hold rule this value as an attribute.

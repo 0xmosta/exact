@@ -427,7 +427,9 @@ final class KeyboardDismissIOSTests: XCTestCase {
         let field = try focusSearch(of: route, within: window, in: window, sampler: sampler, touch: touch)
         let keys = try XCTUnwrap(sampler.sample).frame, shown = field.convert(field.bounds, to: window)
         XCTAssertTrue(KeyboardDrag.carriedOnKeys(field, keys: keys, in: window), "field \(shown), keys \(keys)")
-        let gap = keys.minY - shown.minY, across = strip.convert(strip.bounds, to: window), x = window.bounds.midX, stop = shown.maxY - 2
+        // The strip's port: its scroll view reaches under the bar above it, which takes the touches there (LLP 1123 D13)
+        let port = strip.bounds.inset(by: strip.adjustedContentInset)
+        let gap = keys.minY - shown.minY, across = strip.convert(port, to: window), x = window.bounds.midX, stop = shown.maxY - 2
         XCTAssertLessThan(across.maxY, shown.minY - 200, "the strip is above where the list's finger rests")
         // The strip's finger drags it across and holds until after the list's finger lifts; the list's rests 200 points
         // above the field for 0.6 s, then drags to 2 points above its bottom and holds

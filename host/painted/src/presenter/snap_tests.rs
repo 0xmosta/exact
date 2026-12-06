@@ -136,18 +136,20 @@ fn a_snap_padding_and_margin_read_the_boxes_own_inset() {
     let source = SNAPPERS
         .replace(
             "scroll-padding-top=20",
-            r#"scroll-padding-top="var(--exact-safe-area-inset-top)""#,
+            r#"-exact-safe-area-ignore="container left" scroll-padding-top="var(--exact-safe-area-inset-left)""#,
         )
         .replace(
             "scroll-margin-top=(i == 1 ? 10 : 0)",
-            r#"scroll-margin-top=(i == 1 ? "calc(var(--exact-safe-area-inset-top) - 10px)" : "0px")"#,
+            r#"scroll-margin-top=(i == 1 ? "calc(var(--exact-safe-area-inset-left) - 10px)" : "0px")"#,
         );
     let mut p = boot(&source);
     let pager = id(&p, "pager");
-    let kernel = p.host.runner_mut().kernel_mut();
-    let root = kernel.roots()[0];
-    let local = Some([20.0, 0.0, 0.0, 0.0]);
-    kernel.set_local_insets(root, local).unwrap();
+    p.host
+        .runner_mut()
+        .kernel_mut()
+        .set_session_band([0.0, 0.0, 0.0, 20.0])
+        .unwrap();
+    p.host.layout().unwrap();
     let y = p.snap(pager, true).unwrap();
     let want = vec![
         (0., 0., false),
@@ -841,17 +843,19 @@ fn a_reveal_keeps_a_margin_that_reads_the_targets_inset() {
         r#"component App
   view
     column width=400 height=600
-      scroll testId="list" width=400 height=200
+      scroll testId="list" width=400 height=200 -exact-safe-area-ignore="container left"
         column
           view width=400 height=500 flex-shrink=0
-          view id="target" testId="target" width=400 height=40 flex-shrink=0 scroll-margin-bottom="var(--exact-safe-area-inset-bottom)"
+          view id="target" testId="target" width=400 height=40 flex-shrink=0 scroll-margin-bottom="var(--exact-safe-area-inset-left)"
           view width=400 height=500 flex-shrink=0
 "#,
     );
-    let kernel = p.host.runner_mut().kernel_mut();
-    let root = kernel.roots()[0];
-    let local = Some([0.0, 0.0, 30.0, 0.0]);
-    kernel.set_local_insets(root, local).unwrap();
+    p.host
+        .runner_mut()
+        .kernel_mut()
+        .set_session_band([0.0, 0.0, 0.0, 30.0])
+        .unwrap();
+    p.host.layout().unwrap();
     let (list, target) = (id(&p, "list"), id(&p, "target"));
     let (name, end) = (
         exact_plan::Value::str("target"),

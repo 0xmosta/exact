@@ -104,8 +104,6 @@ pub enum Dimension {
     Calc(f32, f32),
     /// The viewport's safe-area inset at an edge, plus points (zero for a bare `env()`).
     Env(Edge, f32),
-    /// A layout region's inset at an edge plus points (LLP 1123 D10; [`env`]).
-    Region(Region, Edge, f32),
     /// A viewport segment's length (LLP 1078 D3): `env(viewport-segment-<var>
     /// <x> <y>)`, plus points. Undefined on a viewport with one segment, or
     /// past its grid: the row's initial value then (CSS-ENV-1 §2.3).
@@ -130,7 +128,6 @@ impl Dimension {
             | Dimension::Percent(v)
             | Dimension::Viewport(_, v)
             | Dimension::Env(_, v)
-            | Dimension::Region(_, _, v)
             | Dimension::Segment(_, _, _, v) => v.is_finite(),
             Dimension::Calc(p, v) => p.is_finite() && v.is_finite(),
         }
@@ -170,7 +167,7 @@ impl Dimension {
     /// [`StyleProps::to_taffy`] substitutes exactly before lowering.
     pub fn resolve(&self, env: &Env) -> Dimension {
         match self.clone() {
-            Dimension::Env(..) | Dimension::Region(..) => env::resolve_inset(self.clone(), env),
+            Dimension::Env(..) => env::resolve_inset(self.clone(), env),
             Dimension::Viewport(unit, n) => Dimension::Points(calc::narrow(
                 f64::from(unit.basis(env)) * f64::from(n) / 100.0,
             )),
@@ -610,14 +607,6 @@ impl StyleValue<'_> {
             return Err(StyleValueError::WrongKind {
                 style,
                 expected: calc::without_percent(style),
-            });
-        }
-        // An inset override resolves where the subtree's insets are made, which
-        // knows no box's query containers (LLP 1123 D16)
-        if value.reads_container() && crate::kernel::owner::OVERRIDES.contains(&style) {
-            return Err(StyleValueError::WrongKind {
-                style,
-                expected: "a length here: a container unit (cqw, cqh, cqi, cqb, cqmin, cqmax) is not built in an inset override; write a viewport unit, px, rem or env()",
             });
         }
         // CSS clamps a math function to the row's range (CSS Values 4 §9.1)

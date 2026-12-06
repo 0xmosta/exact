@@ -131,7 +131,7 @@ impl<D: DataSource> Presenter<D> {
         }
         // What shows of a split's list route is its column, the clip paint gave
         // its box, which no scroll inside it moves: on the legacy layout the
-        // route keeps the page's width, and under the owner layout its block is
+        // route keeps the page's width, and its block is
         // the column.
         if self.host.navigation.split.active.as_ref().map(|s| s.root) == Some(id) {
             if let Some((x, y, w, h)) = b.boxes.get(&id).and_then(|p| p.clip) {

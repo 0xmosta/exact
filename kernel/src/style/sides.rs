@@ -376,10 +376,7 @@ impl Dimension {
     /// safe area's, a layout region's, a viewport segment's), nor a math
     /// tree, which can hold one.
     pub fn directionless(&self) -> bool {
-        !matches!(
-            self,
-            Self::Env(..) | Self::Region(..) | Self::Segment(..) | Self::Compare(..)
-        )
+        !matches!(self, Self::Env(..) | Self::Segment(..) | Self::Compare(..))
     }
 }
 

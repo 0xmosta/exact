@@ -15,8 +15,6 @@ final class GroupedCell: UICollectionViewListCell {
     /// cell runs under the safe area UIKit gives it, while its content, its accessories and its touches stay where the
     /// list lays them out (LLP 1123 D13, D15). UIKit draws a background configuration only inside the cell, a negative
     /// inset included, so the ground past the frame is a strip of the cell's own at each side (`paintGroundReach`).
-    /// Interim, until the kernel's reach (stage 5) lays the collection across the band, as `GroupedListView.sideReach`
-    /// and `SideReachIOS.swift` are.
     var sideReach: (left: CGFloat, right: CGFloat) = (0, 0) {
         didSet { if sideReach != oldValue { paintGroundReach() } }
     }
@@ -52,8 +50,7 @@ final class GroupedCell: UICollectionViewListCell {
     /// edge, with no inset there and square corners, in the color it resolves to now (clear at rest). A strip moves with
     /// the cell in any animation this runs in, as `layoutSubviews` moves it: one made now starts where the last frame
     /// showed the cell's edge, never at an edge no frame showed. A ground inset from that edge stays inside the cell,
-    /// measured from the cell's edge rather than the band's, until the kernel's reach lays the cell across the band (LLP
-    /// 1123 D13).
+    /// measured from the cell's edge rather than the band's.
     private func paintGroundReach() {
         let ground = backgroundConfiguration
         let color = ground.flatMap { $0.cornerRadius > 0 ? nil : $0.resolvedBackgroundColor(for: tintColor) }

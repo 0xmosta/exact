@@ -201,17 +201,6 @@ impl<'a> Reader<'a> {
                 crate::style::ViewportUnit::from_kind(kind).expect("a unit's kind"),
                 value,
             ),
-            // A layout region's inset (LLP 1123 D10): its region and edge follow.
-            25 => {
-                let (region, edge) = (self.u8()?, self.u8()?);
-                match (
-                    crate::style::Region::from_index(region),
-                    Edge::from_index(edge),
-                ) {
-                    (Some(region), Some(edge)) => Dimension::Region(region, edge, value),
-                    _ => return Err(DecodeError::UnknownDimensionKind(kind)),
-                }
-            }
             // The leading `f32` is zero; the tree follows.
             24 if value.to_bits() == 0 => {
                 Dimension::Compare(crate::style::Comparison::decode(self, style)?)
@@ -575,12 +564,6 @@ impl Writer {
                 self.u8(3 + *edge as u8);
                 self.f32(*v);
             }
-            Dimension::Region(region, edge, v) => {
-                self.u8(25);
-                self.f32(*v);
-                self.u8(*region as u8);
-                self.u8(*edge as u8);
-            }
             Dimension::Segment(var, x, y, v) => {
                 self.u8(8 + *var as u8);
                 self.f32(*v);
@@ -784,7 +767,7 @@ mod tests {
         // Recomputed when the schema changes; the digest test prints the value.
         // Apple JSON record and inline style declarations participate (LLP 1172.001 E4),
         // even when the EXWF codec bytes above stay unchanged.
-        assert_eq!(SCHEMA_DIGEST, 0x4ecd63f1b6954e61);
+        assert_eq!(SCHEMA_DIGEST, 0x932b3e20a3b57d69);
     }
 
     #[test]

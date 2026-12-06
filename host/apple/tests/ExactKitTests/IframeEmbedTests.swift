@@ -300,7 +300,8 @@ final class IframeEmbedTests: XCTestCase {
 
     /// LLP 1123 D15: the range a reached frame's obscured insets move through in its owner's
     /// configuration is WebKit's viewport range, so the page's large viewport clears the least of
-    /// the band and its small one the most; another configuration starts the range again.
+    /// the band and its small one the most; another configuration starts the range again. The host
+    /// writes them in the owner's own configuration as the band moves, so the test does too.
     func testAFramesViewportRangeIsItsBandsRangeInItsOwnersConfiguration() throws {
         let session = try session("viewport-range")
         let owner = try XCTUnwrap(window?.rootViewController)
@@ -320,24 +321,26 @@ final class IframeEmbedTests: XCTestCase {
         wait(for: [loaded], timeout: 30)
         session.presenter.setReach(7001, UIEdgeInsets(top: 10, left: 0, bottom: 20, right: 0))
         let web = try XCTUnwrap(node.web as? WKWebView)
-        func band(_ bottom: CGFloat, _ configuration: UInt64) {
+        func band(_ bottom: CGFloat) {
             owner.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 0, bottom: bottom, right: 0)
             owner.view.layoutIfNeeded()
-            node.writeObscured(in: owner.view, configuration: configuration)
+            node.syncWebObscured()
         }
-        band(40, 1)
-        band(20, 1)
-        XCTAssertEqual(web.minimumViewportInset.bottom, 20, "the least of the band")
+        band(0)
+        band(40)
+        band(20)
+        XCTAssertEqual(web.minimumViewportInset.bottom, 0, "the least of the band")
         XCTAssertEqual(web.maximumViewportInset.bottom, 40, "the most of it")
         // The page's large viewport is taller than its small one by the range
         var heights: [Double] = []
         until(5) {
             web.evaluateJavaScript("[large.offsetHeight, small.offsetHeight]") { value, _ in heights = (value as? [Double]) ?? [] }
-            return heights.count == 2 && heights[0] - heights[1] == 20
+            return heights.count == 2 && heights[0] - heights[1] == 40
         }
-        XCTAssertEqual(heights.count == 2 ? heights[0] - heights[1] : nil, 20, "lvh less svh, \(heights)")
+        XCTAssertEqual(heights.count == 2 ? heights[0] - heights[1] : nil, 40, "lvh less svh, \(heights)")
         // Another configuration starts again from the band as it is
-        band(20, 2)
+        let configuration = try XCTUnwrap(OwnerUpdateIOS.configuration(of: owner, view: owner.view, tabs: nil))
+        node.writeObscured(in: owner.view, configuration: configuration &+ 1)
         XCTAssertEqual(web.minimumViewportInset.bottom, 20)
         XCTAssertEqual(web.maximumViewportInset.bottom, 20)
     }

@@ -1,7 +1,6 @@
 // @ref LLP 1123 D9, D17 — in a route on the web, each `var()` that
 // `lower-env-in-owner` names computes to the same safe-area inset as the
-// `env()` it replaces, in literal and bound rows, and is the owner's
-// property: a box that sets one is read.
+// `env()` it replaces, in literal and bound rows.
 import { afterAll, beforeAll, expect } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -41,8 +40,6 @@ ${derives.join('\n')}
     main navigationKey="home" navigationBack="" viewport-fit="cover"
       column navigationKey="home" position="relative"
 ${boxes.join('\n')}
-        view ${edges.map((edge, i) => `--exact-safe-area-inset-${edge}="${9 - i}px"`).join(' ')}
-          view testId="own" padding="${edges.map(insets.var).join(' ')}"
 `;
 
 let dir, server;
@@ -85,7 +82,6 @@ for (const engine of engines) {
       };
       await page.goto(server.url.href);
       await check(['56px', '16px', '16px', '16px', '16px']);
-      expect(await page.getByTestId('own').evaluate(box => getComputedStyle(box).padding)).toBe('9px 8px 7px 6px');
       if (engine === 'chromium') {
         const cdp = await page.context().newCDPSession(page);
         await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 47, right: 24, bottom: 34, left: 32 } });

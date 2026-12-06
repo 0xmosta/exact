@@ -76,7 +76,7 @@ final class SearchKeyboardIOSTests: XCTestCase {
         XCTAssertEqual(search.searchBar.text, "abc")
     }
 
-    func testSearchClearanceUsesOnlyTheResidualOverlapInEachPort() {
+    func testSearchOccupancyCountsOnlyWhatReachesEachPort() {
         let sidebar = CGRect(x: 0, y: 50, width: 300, height: 550)
         let detail = CGRect(x: 300, y: 50, width: 500, height: 550)
         let fitted = CGRect(x: 0, y: 50, width: 300, height: 310)
@@ -84,18 +84,12 @@ final class SearchKeyboardIOSTests: XCTestCase {
         let bar = CGRect(x: 100, y: 360, width: 450, height: 80)
         let docked = SearchClearance.Occupancy(keyboard: keys, docked: true, bar: bar)
         let resized = CGRect(x: 0, y: 50, width: 300, height: 350)
-        XCTAssertEqual(docked.contentBlock(sidebar, policy: "resizes-content", ignoringKeyboard: false), resized)
         XCTAssertEqual(docked.bottomDepth(in: resized), 40, "only the bar remains after the viewport resizes")
-        XCTAssertEqual(docked.contentBlock(sidebar, policy: "resizes-content", ignoringKeyboard: true), sidebar)
-        for policy in ["resizes-visual", "overlays-content"] {
-            XCTAssertEqual(docked.contentBlock(sidebar, policy: policy, ignoringKeyboard: false), sidebar)
-        }
         XCTAssertEqual(docked.bottomDepth(in: sidebar), 240)
         XCTAssertEqual(docked.bottomDepth(in: detail), 240)
         XCTAssertEqual(docked.bottomDepth(in: fitted), 0, "UIKit already fitted this viewport")
         XCTAssertEqual(docked.bottomDepth(in: CGRect(x: 600, y: 50, width: 200, height: 550)), 200, "the bar does not reach this column")
         let floating = SearchClearance.Occupancy(keyboard: CGRect(x: 410, y: 270, width: 180, height: 150))
-        XCTAssertEqual(floating.contentBlock(detail, policy: "resizes-content", ignoringKeyboard: false), detail)
         XCTAssertEqual(floating.bottomDepth(in: detail), 0, "an interior keyboard rectangle adds no bottom inset")
         XCTAssertNil(floating.floatingKeyboard(in: sidebar))
         XCTAssertEqual(floating.floatingKeyboard(in: detail), floating.keyboard)
@@ -103,40 +97,6 @@ final class SearchKeyboardIOSTests: XCTestCase {
         XCTAssertEqual(straddling.floatingKeyboard(in: sidebar), CGRect(x: 240, y: 270, width: 60, height: 150))
         XCTAssertEqual(straddling.floatingKeyboard(in: detail), CGRect(x: 300, y: 270, width: 120, height: 150))
         XCTAssertEqual(SearchClearance.Occupancy().bottomDepth(in: sidebar), 0, "the dismissed guide adds no clearance")
-
-        let presenter = Presenter()
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 650))
-        let view = UIView(frame: window.bounds)
-        window.addSubview(view)
-        let root = NodeView(id: 1, kind: "scroll", presenter: presenter)
-        root.frame = sidebar
-        root.style["overflow_y"] = .string("scroll")
-        view.addSubview(root)
-        let scroll = ScrollView(frame: root.bounds)
-        scroll.contentInsetAdjustmentBehavior = .never
-        root.scroll = scroll
-        root.addSubview(scroll)
-
-        let nested = NodeView(id: 2, kind: "scroll", presenter: presenter)
-        nested.frame = root.bounds
-        nested.style["overflow_y"] = .string("scroll")
-        root.container.addSubview(nested)
-        let inner = ScrollView(frame: nested.bounds)
-        inner.contentInsetAdjustmentBehavior = .never
-        inner.contentInset.bottom = 12
-        nested.scroll = inner
-        nested.addSubview(inner)
-        XCTAssertEqual(inner.convert(inner.bounds, to: view).maxY, sidebar.maxY)
-
-        let clearance = SearchClearance()
-        _ = clearance.fit(root, in: view, allocation: sidebar, occupancy: docked, policy: "resizes-visual", enabled: true)
-        XCTAssertEqual(scroll.contentInset.bottom, 240, "the outer port clears the keyboard and the bar above it")
-        XCTAssertEqual(inner.contentInset.bottom, 12, "the nested port keeps its own inset")
-        root.props["keyboardAvoidance"] = "none"
-        _ = clearance.fit(root, in: view, allocation: sidebar, occupancy: docked, policy: "resizes-visual", enabled: true)
-        XCTAssertEqual(scroll.contentInset.bottom, 200, "the opt-out removes only the bar's clearance")
-        _ = clearance.fit(root, in: view, allocation: sidebar, occupancy: docked, policy: "overlays-content", enabled: true)
-        XCTAssertEqual(scroll.contentInset.bottom, 0, "overlays-content releases the inset with the keyboard still present")
     }
 
     /// A bar's search field shows its bound `value` once its own `input` action assigns what the value reads, the

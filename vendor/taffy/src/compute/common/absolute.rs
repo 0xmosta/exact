@@ -78,14 +78,12 @@ struct Placed {
     output: LayoutOutput,
 }
 
-/// A containing block and the native clearance applied to its physical edges.
+/// A containing block for an absolutely positioned child.
 pub(crate) struct AbsoluteArea {
     /// The containing block's used dimensions.
     pub(crate) size: Size<f32>,
     /// Its origin in the container's border-box coordinates.
     pub(crate) offset: Point<f32>,
-    /// Clearance already included in each edge's position.
-    pub(crate) clearance: Rect<f32>,
 }
 
 /// EXACT PATCH 20 (LLP 1074 T1): a container's pass over the absolutely
@@ -123,7 +121,7 @@ impl AbsolutePass {
                 Point { x: self.area_offset.x + self.clearance.left, y: self.area_offset.y + self.clearance.top },
             )
         };
-        AbsoluteArea { size, offset, clearance: self.clearance }
+        AbsoluteArea { size, offset }
     }
 
     /// Sizes, lays out and places one box, and returns what it adds to the
@@ -158,28 +156,15 @@ impl AbsolutePass {
         area: Option<AbsoluteArea>,
         origin: Point<f32>,
     ) -> ((Point<f32>, Size<f32>), Rect<f32>) {
-        let AbsoluteArea { size: area_size, offset: area_offset, clearance } = area.unwrap_or_else(|| self.inner_area());
+        let AbsoluteArea { size: area_size, offset: area_offset } = area.unwrap_or_else(|| self.inner_area());
         let style = tree.get_core_container_style(node);
         // EXACT PATCH 81: a bar's parent places it in its slot, and adds its overflow there
         if style.is_bar() {
             return ((Point::ZERO, Size::ZERO), Rect::ZERO);
         }
-        let Some(mut absolute) = AbsoluteBox::of(&style, area_size, |val, basis| tree.calc(val, basis)) else {
+        let Some(absolute) = AbsoluteBox::of(&style, area_size, |val, basis| tree.calc(val, basis)) else {
             return ((Point::ZERO, Size::ZERO), Rect::ZERO);
         };
-        // Credit only clearance already applied to this edge. An explicit
-        // grid line keeps the authored inset even inside a covered container.
-        let credit = style.inset_credit();
-        for (inset, clearance, bit) in [
-            (&mut absolute.inset.top, clearance.top, 1),
-            (&mut absolute.inset.right, clearance.right, 2),
-            (&mut absolute.inset.bottom, clearance.bottom, 4),
-            (&mut absolute.inset.left, clearance.left, 8),
-        ] {
-            if credit & bit != 0 && clearance > 0.0 {
-                *inset = inset.map(|n| f32_max(n - clearance, 0.0));
-            }
-        }
         drop(style);
         #[cfg(feature = "content_size")]
         let (overflow, contain, border) = (absolute.overflow, absolute.contain, absolute.border);

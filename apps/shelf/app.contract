@@ -910,12 +910,15 @@ component Scan
   action tryAgain
     skipped = skipped.concat([isbn])
   view
+    // The viewfinder's margins are read here, on the route, where its own margin moves nothing that is read
     column navigationKey=`${entry}`
       testId="route-scan"
       position="absolute"
       inset=0
       display="flex"
       flex-direction="column"
+      --viewfinder-left="var(--exact-layout-margins-inset-left, var(--exact-safe-area-inset-left))"
+      --viewfinder-right="var(--exact-layout-margins-inset-right, var(--exact-safe-area-inset-right))"
       header display="flex"
         align-items="center"
         justify-content="space-between"
@@ -931,8 +934,8 @@ component Scan
         object-fit="cover"
         flex=1
         min-height=0
-        margin-left="max(space.md, env(-exact-layout-margins-inset-left))"
-        margin-right="max(space.md, env(-exact-layout-margins-inset-right))"
+        margin-left="max(space.md, var(--viewfinder-left))"
+        margin-right="max(space.md, var(--viewfinder-right))"
         border-radius="radius.lg"
         corner-shape="-exact-continuous"
         overflow="hidden"

@@ -155,9 +155,9 @@ final class DialogTopLayerIOSTests: XCTestCase {
     }
 
     /// The dialog fixture (`dialog-sheet-reads.contract`) booted in a scene's window.
-    private func boot(_ scene: UIWindowScene, ownerLayout: Bool = false) throws -> ExactSession {
+    private func boot(_ scene: UIWindowScene) throws -> ExactSession {
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_DIALOG_SHEET_READS_PLAN"], "build.mjs --test --ios compiles the fixture's plan")
-        let session = ExactApp.shared.makeSession(label: "dialog-top-layer", ownerLayout: ownerLayout)
+        let session = ExactApp.shared.makeSession(label: "dialog-top-layer")
         self.session = session
         let view = ExactView(session: session), host = UIViewController()
         let window = UIWindow(windowScene: scene)
@@ -346,16 +346,16 @@ final class DialogTopLayerIOSTests: XCTestCase {
         XCTAssertNil(ask.superview)
     }
 
-    /// Under the owner layout, D14's writer claims `DialogSheetController.scroller` in both the
+    /// D14's writer claims `DialogSheetController.scroller` in both the
     /// sheet branch (including `additionalSafeAreaInsets` and barred large-title `inlineTitleDepth`)
     /// and the top-layer branch (including keyboard `covered > 0` -> `0` transitions), with zero
     /// foreign inset writes.
-    func testUnderTheOwnerLayoutBothDialogBranchesUseD14Writer() throws {
+    func testBothDialogBranchesUseD14Writer() throws {
         guard let scene else { throw missing("scene", "a presentation completes only in a scene's window") }
         #if EXACT_INSPECT
         ScrollInsetsIOS.foreignWrites.removeAll()
         #endif
-        let session = try boot(scene, ownerLayout: true), p = session.presenter
+        let session = try boot(scene), p = session.presenter
 
         // 1. Sheet branch with `additionalSafeAreaInsets` beyond the device band.
         p.dialogCommand("showModal", "responsive")
@@ -444,38 +444,6 @@ final class DialogTopLayerIOSTests: XCTestCase {
         #if EXACT_INSPECT
         XCTAssertEqual(ScrollInsetsIOS.foreignWrites, [], "no writer outside D14 touched the dialog scrollers")
         #endif
-    }
-
-    /// Under legacy layout (`ownerLayout == false`), dialog scrollers remain unclaimed by D14's writer
-    /// while preserving UIKit's default indicator adjustment and top-layer keyboard bottom insets.
-    func testUnderLegacyLayoutDialogScrollersStayUnclaimed() throws {
-        guard let scene else { throw missing("scene", "a presentation completes only in a scene's window") }
-        let session = try boot(scene, ownerLayout: false), p = session.presenter
-        p.dialogCommand("showModal", "responsive")
-        spin { !p.menus.inTransition }
-        let sheet = try XCTUnwrap(window?.rootViewController?.presentedViewController as? DialogSheetController)
-        sheet.view.layoutIfNeeded()
-        XCTAssertFalse(sheet.scroller.writtenWhole)
-        XCTAssertTrue(sheet.scroller.automaticallyAdjustsScrollIndicatorInsets)
-
-        p.dialogCommand("showModal", "painted-point")
-        spin { !p.menus.inTransition }
-        let top = try XCTUnwrap(sheet.presentedViewController as? DialogSheetController)
-        top.view.layoutIfNeeded()
-        XCTAssertFalse(top.scroller.writtenWhole)
-        XCTAssertTrue(top.scroller.automaticallyAdjustsScrollIndicatorInsets)
-
-        let field = UITextField(frame: CGRect(x: 20, y: 20, width: 160, height: 36))
-        top.view.addSubview(field)
-        defer { field.removeFromSuperview() }
-        XCTAssertTrue(field.becomeFirstResponder())
-        spin { top.scroller.contentInset.bottom > 100 }
-        let covered = top.scroller.contentInset.bottom
-        XCTAssertGreaterThan(covered, 100, "legacy top-layer branch still sets keyboard bottom inset directly")
-        XCTAssertEqual(top.scroller.verticalScrollIndicatorInsets.bottom, covered, accuracy: 0.5)
-        XCTAssertFalse(top.scroller.writtenWhole)
-        field.resignFirstResponder()
-        spin { top.scroller.contentInset.bottom < 0.5 }
     }
 }
 #endif

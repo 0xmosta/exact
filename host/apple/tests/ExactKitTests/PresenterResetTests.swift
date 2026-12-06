@@ -398,7 +398,6 @@ final class PresenterResetTests: XCTestCase {
         p.regionsUntold[2] = (nil, nil)
         p.presentedText.insert(3)
         p.changedText.insert(3)
-        p.sidesHeld = true
         p.menus.given[2] = []
         p.menus.givenHeaders[2] = ["H"]
         p.menus.presentedMenu[2] = 1
@@ -420,8 +419,6 @@ final class PresenterResetTests: XCTestCase {
         XCTAssertTrue(p.regionsUntold.isEmpty)
         XCTAssertTrue(p.presentedText.isEmpty)
         XCTAssertTrue(p.changedText.isEmpty)
-        XCTAssertFalse(p.sidesHeld)
-        XCTAssertTrue(p.routeBandsRead.isEmpty)
         XCTAssertTrue(p.contextAnchors.isEmpty)
         XCTAssertTrue(p.gridMoved.isEmpty)
         XCTAssertTrue(p.awaitingFrame.isEmpty)
@@ -577,7 +574,7 @@ final class PresenterResetTests: XCTestCase {
             "swipeActions", "rowCells", "accent", "dragOut", "dragIn", "keyboardToolbars",
             "groupedLists", "deferredPresses", "modals", "owners", "arrangementHost", "interactiveWidget",
             "keyboardTop", "keyboardEndFrame", "aspectFitWord", "hasFold", "hingeReported",
-            "keyboardInset", "keyboardViewportInset", "pinnedRoom", "keyboardPrompt",
+            "keyboardInset", "pinnedRoom", "keyboardPrompt",
             "defaultPrevented", "preventedTouches", "authoredFocus", "propagationStopped",
             "deliveringFocus", "elementScrolls", "fragmentSeen", "textSurfaceBuilds",
             "scrollSignpostIntervals", "textIndex", "scrollPump", "pressHeld", "onCanvasColor",
@@ -704,7 +701,6 @@ final class PresenterResetTests: XCTestCase {
         if let vp = p.viewport as? Viewport {
             XCTAssertTrue(vp.authoredBars.isEmpty)
             XCTAssertTrue(vp.edgeBars.isEmpty)
-            XCTAssertTrue(vp.controlBars.isEmpty)
             XCTAssertFalse(vp.edgesOwed)
             XCTAssertNil(vp.documentNode)
             XCTAssertTrue(vp.scrollportBars.isEmpty)

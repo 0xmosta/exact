@@ -67,8 +67,6 @@ package final class Viewport: ScrollView {
     package weak var documentNode: NodeView?
     /// Its bands past the page's area (`Presenter.pageMargins`, LLP 1130 D1).
     var pageMargins = UIEdgeInsets.zero
-    /// The control bars over its page's scrollers, each by its edge (`ControlBars.sync`, LLP 1131).
-    var controlBars: [ObjectIdentifier: ControlBars.Weak] = [:]
     /// The bars an authored `edge-effect` registers, by bar id: the edge and the scroller, `nil` for
     /// none (LLP 1123 D12, `ControlBars.setBarEdgeEffects`).
     var authoredBars: [UInt32: (edge: UIRectEdge, scroller: UInt32?)] = [:]

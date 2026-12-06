@@ -171,7 +171,6 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
                 presenter?.session?.rasters?.affected(under: self)
                 presenter?.session?.rasters?.destinationsChanged(under: self)
             }
-            if scrollView != nil { presenter?.keyboardToolbars.backendChanged() }
         }
     }
     package var handlers: Set<String> = [] {
@@ -349,7 +348,6 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         didSet {
             if scrollView == nil { presenter?.scrollers.remove(id) }
             else { presenter?.scrollers.insert(id) }
-            if scroll !== oldValue && extras?.nativeScrollView == nil { presenter?.keyboardToolbars.backendChanged() }
         }
     }
     package var placementHidden: Bool {
@@ -1245,7 +1243,6 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if scrolls { syncClipBox(false) }
         if extras?.scrollportHolder != nil { ScrollportBars.raise(in: self) }
         if scrolls && scroll == nil && !scrollWaits && !groupedOwner {
-            if pageBand != .zero, extras?.nativeScrollView != nil { setPageBand(.zero) } // the list leaving keeps its scrollTop
             if reach != .zero { setReach(.zero) } // the box's own reach, or a native list's, goes as the scroll view comes
             let sv = ScrollView(frame: bounds)
             sv.holdChildren()
@@ -1262,6 +1259,9 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             scroll = sv
             applyScrollEdge(sv) // a scroll view made when first needed (`needScroll`) has no restyle to give it its edge effects
             forgetReach()
+            // It reaches and is inset by the terms the node kept, as the old backend was, before the kernel sends new ones:
+            // it entered the window before it was the node's scroll view, which `didMoveToWindow` writes for
+            writeKeptTerms()
             scrollWritten = nil
             updateRefresh()
             presenter?.navigation.scrollBackendChanged(self)
@@ -1271,6 +1271,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             presenter?.pinnedRoom.forget(sv, node: self)
             dropZoom()
             KeyboardDrag.bind(sv, to: nil) // no longer the node's scroller
+            ScrollInsetsIOS.release(sv) // the writer lets it go with the node (LLP 1123 D14)
             // Neither axis scrolls any more: the children come back out.
             GlassGroups.moving(in: self) {
                 for child in sv.content?.subviews ?? [] where child is NodeView { addSubview(child) }
@@ -1353,17 +1354,15 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         else if !sv.scrollsY { sv.alwaysBounceHorizontal = true }
     }
 
-    // Moving an unbanded route scroller into or out of the safe area (or changing an
-    // unadjusted edge scroller's safe area) changes its reported bottom inset.
-    package func notifyRouteCoversForSafeArea() {
-        guard let sv = scrollView,
+    // Giving the route's bottom cover to its scroller can extend the frame under
+    // the bar. With automatic adjustment off, only the safe area changes.
+    package override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        guard scrollView?.contentInsetAdjustmentBehavior == .never,
               let route = ViewPresentation.controllers(for: self, layout: true).lazy.compactMap({ $0 as? any RouteSurface }).first,
-              (sv.contentInsetAdjustmentBehavior == .never && route.edgeScroll === self)
-                  || (route.ridingBars.isEmpty && pageBand == .zero && (route.edgeScroll === self || route.collapseScroll === self)) else { return }
+              route.edgeScroll === self else { return }
         SafeAreaSteps.react(self) { [weak route] in route?.hosting?.coversChanged() }
     }
-
-    package override func safeAreaInsetsDidChange() { super.safeAreaInsetsDidChange(); notifyRouteCoversForSafeArea() }
 
     /// Its parts move with its frame: in an animation UIKit has open only if the last frame showed it (`Presenter.moveOrPlace`).
     package override func layoutSubviews() {

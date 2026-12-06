@@ -103,9 +103,10 @@ test "folded like a laptop in Authored mode, Panes' panes meet at a line in the 
   fold 180
   clock settle
 
-// Opened flat, UIKit's split lays Panes' panes out from the display's top, under the 82-point bar, and insets their
-// content 16 points below it, the first pane's starting with what the layout shows, which scrolls away with it; so it
-// does in the pushed route's panes. Side by side in Authored mode the route pads below the bar and the panes start a
+// Opened flat, Panes' panes are laid out below the 82-point bar, in their content roots, and their scroll views reach
+// the display's top under it, as UIKit's split lays its panes out (LLP 1123 D3, D13); their content starts 16 points
+// below the bar, the first pane's with what the layout shows, which scrolls away with it; so it does in the pushed
+// route's panes. Side by side in Authored mode the route pads below the bar and the panes start a
 // hairline below it, under the line that closes the bar off.
 test "opened flat, Panes' panes start under the bar, the first with what the layout shows" on ios
   fold 180
@@ -115,16 +116,16 @@ test "opened flat, Panes' panes start under the bar, the first with what the lay
   tap "tab-panes"
   tap "panes-split"
   clock settle
-  expect layout "panes-workspace-pane" top == 0
-  expect layout "panes-activity-pane" top == 0
+  expect layout "panes-workspace-pane" top == 82
+  expect layout "panes-activity-pane" top == 82
   expect layout "panes-policy" top == 98 within 1
   expect layout "panes-activity-heading" top == 98 within 1
   tap "panes-next"
   clock settle
   tap "pushed-split"
   clock settle
-  expect layout "pushed-workspace-pane" top == 0
-  expect layout "pushed-activity-pane" top == 0
+  expect layout "pushed-workspace-pane" top == 82
+  expect layout "pushed-activity-pane" top == 82
   expect layout "pushed-policy" top == 98 within 1
   back
   clock settle
@@ -139,8 +140,9 @@ test "opened flat, Panes' panes start under the bar, the first with what the lay
   clock settle
   expect layout "panes-policy" top <= 0
 
-// Folded like a book, Split's panes start at the display's top and the first opens with what the layout shows, 16
-// points below the bar; closed upright, where UIKit shows the first pane alone, so does that pane
+// Folded like a book, Split's panes start below the bar, their scroll views reaching the display's top, and the first
+// opens with what the layout shows, 16 points below the bar; closed upright, where UIKit shows the first pane alone, so
+// does that pane
 test "folded and closed, Split's first pane opens with what the layout shows" on ios
   fold 180
   clock settle
@@ -151,8 +153,8 @@ test "folded and closed, Split's first pane opens with what the layout shows" on
   clock settle
   fold 130
   clock settle
-  expect layout "panes-workspace-pane" top == 0
-  expect layout "panes-activity-pane" top == 0
+  expect layout "panes-workspace-pane" top == 82
+  expect layout "panes-activity-pane" top == 82
   expect layout "panes-policy" top == 98 within 1
   fold 180
   clock settle
@@ -160,7 +162,7 @@ test "folded and closed, Split's first pane opens with what the layout shows" on
   clock settle
   fold 0
   clock settle
-  expect layout "panes-workspace-pane" top == 0
+  expect layout "panes-workspace-pane" top == 82
   expect layout "panes-policy" top == 98 within 1
   fold 180
   clock settle
@@ -191,8 +193,9 @@ test "a sheet is centred flat, and folded like a book rises on the leading segme
 
 // Closed on the cover screen, Pictures, A long document and the note header keep UIKit's 20-point leading layout
 // margin (aligned with the large title) and 16 points before the 84-point side strip, rather than UIKit's 52-point
-// asymmetric readable-content inset; turned on its side, the side opposite the strip keeps 16 points inside its
-// 17.33-point corner-adapted safe area (33.33 points) rather than 52.
+// asymmetric readable-content inset; turned on its side, the side opposite the strip keeps the route's 20-point layout
+// margin. A box inside a route reads a corner variant as its plain region until the host reports the display's corners
+// (LLP 1123 Q3), so that side does not yet keep 16 points inside the 17.33-point corner-adapted safe area.
 test "closed, reading screens and the note header keep the layout margin" on ios
   fold 180
   clock settle
@@ -213,12 +216,12 @@ test "closed, reading screens and the note header keep the layout margin" on ios
   expect layout "document" right == 366 within 1
   rotate landscapeLeft
   clock settle
-  expect layout "document" left == 33.33 within 1
+  expect layout "document" left == 20 within 1
   expect layout "document" right == 578 within 1
   rotate landscapeRight
   clock settle
   expect layout "document" left == 100 within 1
-  expect layout "document" right == 644.67 within 1
+  expect layout "document" right == 658 within 1
   rotate portrait
   clock settle
   back

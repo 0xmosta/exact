@@ -15,8 +15,7 @@ pub(super) mod separator;
 use scroll_overflow::scaled_content;
 
 /// The props `emit_layout` derives from a node's layout, not its author's.
-pub(super) const DERIVED_PROPS: [&str; 10] = [
-    "boxExtendEdges",
+pub(super) const DERIVED_PROPS: [&str; 9] = [
     "boxExtension",
     "fitScale",
     "fixedHidden",
@@ -402,9 +401,7 @@ impl<D: DataSource> Host<D> {
             .into_iter()
             .collect();
         pending.sort_unstable();
-        // What this pass laid out anew, and which of those moved, for the
-        // fit-content routes above them (`emit_fitted`).
-        let mut visited: Vec<ViewId> = Vec::new();
+        let mut visited = false;
         let mut moved: IdSet<ViewId> = IdSet::default();
         let mut prop_buf = String::new();
         for key in pending {
@@ -446,24 +443,9 @@ impl<D: DataSource> Host<D> {
             let parent = closed::fixed_frame_parent(&node, block.is_some(), parent_id);
             let parent = parent.and_then(|p| kernel.node(p)).map(|p| p.frame);
             let rel = relative(node.frame, parent);
-            // The detent measures the route alone, independently of the
-            // extent its scroller needs in the current sheet.
             let overflow = style::effective_overflow(&node);
-            let fits = !kernel.owner_layout()
-                && node
-                    .props
-                    .str(PropId::NavigationDetent)
-                    .is_some_and(|d| d.split(' ').any(|w| w == "fit-content"));
-            if fits {
-                if !self.fit_routes.iter().any(|(r, _)| *r == id) {
-                    self.fit_routes.push((id, None));
-                }
-            } else {
-                self.fit_routes.retain(|(r, _)| *r != id);
-                m.fit_height = None;
-            }
-            visited.push(id);
-            let content = (!fits && overflow != (Overflow::Visible, Overflow::Visible))
+            visited = true;
+            let content = (overflow != (Overflow::Visible, Overflow::Visible))
                 .then(|| content_extent(&node, kernel));
             if node.node_type == NodeType::TextInput {
                 for (name, hint) in [
@@ -532,18 +514,6 @@ impl<D: DataSource> Host<D> {
                 &mut prop_buf,
                 batch,
             );
-            // The edges it names to mirror on, for the host to size where the kernel has no band (`Presenter.sideExtension`)
-            let extend_edges = kernel.extension_edges(key).map(|edges| {
-                prop_buf.clear();
-                for (i, on) in edges.into_iter().enumerate() {
-                    if i > 0 {
-                        prop_buf.push(' ');
-                    }
-                    prop_buf.push(if on { '1' } else { '0' });
-                }
-                prop_buf.as_str()
-            });
-            m.derived_prop_str(id, "boxExtendEdges", extend_edges, batch);
             let extension = kernel
                 .extension(key)
                 .filter(|edges| *edges != [0.0; 4])
@@ -587,7 +557,7 @@ impl<D: DataSource> Host<D> {
             if let Some(c) = content {
                 if self.layout_withheld || m.content != Some(c) {
                     m.content = Some(c);
-                    batch.content_at(id, c, m.fit_height);
+                    batch.content_at(id, c, None);
                 }
             }
             // @ref LLP 1063 — a moved box plays from where it was.
@@ -595,8 +565,8 @@ impl<D: DataSource> Host<D> {
                 (motion.observe_layout)(self, key, batch);
             }
         }
-        self.emit_fitted(&visited, &moved, batch);
-        self.emit_extents(!visited.is_empty(), batch);
+        self.prune_fit_maps();
+        self.emit_extents(visited, batch);
         if let Some(motion) = self.turn.motion {
             (motion.snap_layout)(self, batch);
         }
@@ -667,7 +637,8 @@ impl<D: DataSource> Host<D> {
     /// layout would have; its boxes queue nothing here). A whole layout
     /// runs instead while one is owed (the last failed or did not run) or
     /// withheld, while boxes wait in `pending_layout`, for fonts installed
-    /// since the last, and in a native content region, whose lists' next
+    /// since the last, for the geometry facts (`Runner::facts_owe_layout`),
+    /// and in a native content region, whose lists' next
     /// snapshot only layout prepares (`native_prepare_candidate`).
     pub(super) fn inert_layout(
         &mut self,
@@ -679,7 +650,9 @@ impl<D: DataSource> Host<D> {
             .as_ref()
             .is_some_and(|(_, _, installed)| self.runner.runtime_font_count() != *installed);
         let owed = self.layout_owed || self.layout_withheld || !self.pending_layout.is_empty();
-        if owed || fonts || (committed && self.native_mode()) {
+        // A geometry resource the commit woke reads a report only against a layout after it
+        let facts = committed && self.runner.facts_owe_layout();
+        if owed || fonts || facts || (committed && self.native_mode()) {
             return self.layout(batch);
         }
         if !self.height_layout_if_needed(batch)? && committed {
@@ -761,92 +734,7 @@ impl<D: DataSource> Host<D> {
             let m = self.mirror.entry(id).or_default();
             if self.layout_withheld || m.content != Some(c) {
                 m.content = Some(c);
-                batch.content_at(id, c, m.fit_height);
-            }
-        }
-    }
-
-    /// A `fit-content` route's extent (LLP 1075.003 §9.11): the height it
-    /// asks for laid out alone at its width, its own height left to its
-    /// content (`Kernel::fit_content_height`), so the sheet it sizes never
-    /// feeds back into it. A bottom cover is the sheet's safe area, which
-    /// UIKit adds below the detent itself: not counted.
-    ///
-    /// Measured when a node under the route was laid out anew (a row added
-    /// need not move the route's box or extent), or when its width,
-    /// resolved padding, border or cover changed (a block route's
-    /// percentage padding moves nothing it publishes); else the last
-    /// measure stands. A nested scroller of a fixed length height that did not
-    /// move holds what changes inside it, as it does in the trial.
-    fn emit_fitted(&mut self, visited: &[ViewId], moved: &IdSet<ViewId>, batch: &mut Batch) {
-        if self.runner.kernel().owner_layout() {
-            self.prune_fit_maps();
-            return;
-        }
-        let kernel = self.runner.kernel();
-        self.fit_routes.retain(|(id, _)| kernel.node(*id).is_some());
-        if self.fit_routes.is_empty() {
-            return;
-        }
-        let mut refit: Vec<ViewId> = Vec::new();
-        for &id in visited {
-            let mut at = Some(id);
-            while let Some(node) = at.and_then(|a| kernel.node(a)) {
-                if self.fit_routes.iter().any(|(r, _)| *r == node.id) && !refit.contains(&node.id) {
-                    refit.push(node.id);
-                }
-                let overflow = style::effective_overflow(&node);
-                let scrolls = [overflow.0, overflow.1]
-                    .iter()
-                    .any(|o| matches!(o, Overflow::Scroll | Overflow::Auto));
-                if scrolls
-                    && matches!(node.style.height, exact_kernel::Dimension::Points(_))
-                    && !moved.contains(&node.id)
-                {
-                    break;
-                }
-                at = node.parent;
-            }
-        }
-        for i in 0..self.fit_routes.len() {
-            let (id, last) = self.fit_routes[i];
-            let kernel = self.runner.kernel_mut();
-            let Some(node) = kernel.node(id) else {
-                continue;
-            };
-            let key = node.key;
-            // The cover's bottom as layout pads it: none where the route's
-            // bottom-edge scroller takes it as UIKit's inset.
-            let cover = kernel.cover_bottom(key);
-            let (pl, pt, pr, pb) = kernel.layout_padding(key).unwrap_or_default();
-            let (bl, bt, br, bb) = kernel.resolved_border(key).unwrap_or_default();
-            let sig = [node.frame.width, pl, pt, pr, pb, bl, bt, br, bb, cover];
-            if !self.layout_withheld && !refit.contains(&id) && last == Some(sig) {
-                continue;
-            }
-            let overflow = style::effective_overflow(&node);
-            let scrolls = [overflow.0, overflow.1]
-                .iter()
-                .any(|o| matches!(o, Overflow::Scroll | Overflow::Auto));
-            let extent = scrolls.then(|| content_extent(&node, kernel));
-            self.runner.count_kernel_layout();
-            let height = self
-                .runner
-                .kernel_mut()
-                .fit_content_height(key)
-                .map(|h| (h - cover).max(0.0));
-            if height.is_some() {
-                self.fit_routes[i].1 = Some(sig);
-            }
-            let Some(c) = extent.or_else(|| height.map(|h| (0.0, 0.0, sig[0], h))) else {
-                continue;
-            };
-            let m = self.mirror.entry(id).or_default();
-            let fitted = height.or(m.fit_height);
-            if self.layout_withheld || m.fit_height != fitted || (scrolls && m.content != Some(c)) {
-                m.content = Some(c);
-                m.fit_height = fitted;
-                batch.content_at(id, c, m.fit_height);
+                batch.content_at(id, c, None);
             }
         }
     }

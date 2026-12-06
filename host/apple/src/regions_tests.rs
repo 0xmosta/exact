@@ -2,6 +2,7 @@
 //! that reads one is re-sent and laid out again when the host reports them.
 
 use super::Host;
+use crate::host::OwnerReports;
 use exact_kernel::MonospaceMeasurer;
 use exact_runner::{DataError, DataSource};
 
@@ -29,11 +30,12 @@ fn padding_left(h: &Host<NoData>, test_id: &str) -> f32 {
 fn the_host_sets_the_regions_and_the_readers_lay_out_again() {
     let source = r#"component App
   view
-    column width="100%"
-      column testId="margins" width="100%" padding-left="env(-exact-layout-margins-inset-left)"
-        column testId="margins-child" height=10
-      column testId="plain" width="100%" padding-left=4
-        column testId="plain-child" height=10
+    column width="100%" height="100%"
+      column testId="route" width="100%" height="100%" -exact-safe-area-ignore="container"
+        column testId="margins" width="100%" padding-left="var(--exact-layout-margins-inset-left, 0px)"
+          column testId="margins-child" height=10
+        column testId="plain" width="100%" padding-left=4
+          column testId="plain-child" height=10
 "#;
     let plan = contract::compile(source).unwrap().encode();
     let (mut h, _) = Host::boot(
@@ -44,29 +46,80 @@ fn the_host_sets_the_regions_and_the_readers_lay_out_again() {
         800.,
     )
     .unwrap();
-    // No regions: the safe area's
-    assert!(!h.set_insets(0., 0., 34., 6.).is_empty());
-    assert_eq!(padding_left(&h, "margins"), 6.);
-    // The host's: margins (region 1) left is 20
+    // `set_regions` keeps the wire slot on `Env` for agent facts and validates length 20.
     let mut flat = [0f32; 20];
     flat[4 + 3] = 20.;
     let regions = Host::<NoData>::regions_from(&flat);
     assert_eq!(regions.map(|r| r[1][3]), Some(20.));
-    assert!(
-        !h.set_regions(regions).is_empty(),
-        "a batch moves the reader"
-    );
-    assert_eq!(padding_left(&h, "margins"), 20.);
-    assert_eq!(padding_left(&h, "plain"), 4.);
+    let _ = h.set_regions(regions);
     assert_eq!(h.runner().kernel().env().regions, regions);
-    // None again: the safe area's
-    assert!(!h.set_regions(None).is_empty());
-    assert_eq!(padding_left(&h, "margins"), 6.);
+    let _ = h.set_regions(None);
+    assert_eq!(h.runner().kernel().env().regions, None);
     assert_eq!(
         Host::<NoData>::regions_from(&flat[..19]),
         None,
         "only twenty is a report"
     );
+    // Live layout margins come through `OwnerUpdate.margins` (LLP 1123 D2, D8, D10):
+    // a box reading `var(--exact-layout-margins-inset-left)` lays out again when they change.
+    let route = {
+        let k = h.runner().kernel();
+        k.node_by_key(k.find_by_test_id("route")[0]).unwrap().id
+    };
+    let block = exact_kernel::HostBlock {
+        tactic: Default::default(),
+        width: exact_kernel::BlockAxis::Is(400.0),
+        height: exact_kernel::BlockAxis::Is(800.0),
+    };
+    let update = exact_kernel::OwnerUpdate {
+        band: Some([0., 0., 34., 6.]),
+        margins: Some(exact_kernel::OwnerMargins {
+            root: [0., 0., 34., 20.],
+            plain: [0., 0., 0., 16.],
+            minimum: Some([0., 0., 0., 20.]),
+            readable_width: None,
+        }),
+        ..Default::default()
+    };
+    let batch = h.set_claims(
+        &[],
+        &[(route, Some(block))],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        OwnerReports {
+            updates: vec![(route, update)],
+            ..Default::default()
+        },
+    );
+    assert!(!batch.contains("\"error\":\""), "{batch}");
+    // Child box margins: `plain` (16) + inherited safe area (6) = 22.
+    assert_eq!(padding_left(&h, "margins"), 22.);
+    assert_eq!(padding_left(&h, "plain"), 4.);
+    let cleared = exact_kernel::OwnerUpdate {
+        band: Some([0., 0., 34., 6.]),
+        ..Default::default()
+    };
+    let batch = h.set_claims(
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        OwnerReports {
+            updates: vec![(route, cleared)],
+            ..Default::default()
+        },
+    );
+    assert!(!batch.contains("\"error\":\""), "{batch}");
+    // With no margins reported, the region is the box's safe-area observation (LLP 1123 D10, "Other hosts")
+    assert_eq!(padding_left(&h, "margins"), 6.);
 }
 
 /// The window, the insets, the regions and the viewport told at once leave
@@ -76,7 +129,7 @@ fn the_view_told_at_once_is_laid_out_as_told_one_by_one() {
     let source = r#"component App
   view
     column width="100%" height="100%"
-      column testId="margins" width="50vw" padding-left="env(-exact-layout-margins-inset-left)" padding-top="env(safe-area-inset-top)"
+      column testId="margins" width="50vw" padding-left="env(safe-area-inset-left)" padding-top="env(safe-area-inset-top)"
         column testId="margins-child" height=10
       column testId="rest" flex=1
 "#;
@@ -100,13 +153,13 @@ fn the_view_told_at_once_is_laid_out_as_told_one_by_one() {
     };
     let mut apart = boot();
     apart.set_screen(Some((402., 874.)));
-    apart.set_insets(62., 0., 34., 0.);
+    apart.set_insets(62., 0., 34., 20.);
     apart.set_regions(regions);
     apart.resize(402., 874.);
     let mut together = boot();
     let batch = together.set_view(
         Some(Some((402., 874.))),
-        Some([62., 0., 34., 0.]),
+        Some([62., 0., 34., 20.]),
         Some(regions),
         Some((402., 874.)),
         None,

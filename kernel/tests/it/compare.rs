@@ -1190,7 +1190,6 @@ fn substitution_comes_before_the_row_reads_the_value() {
     ) else {
         panic!("a substitution");
     };
-    assert!(c.reads(Edge::Top, &env));
     assert_eq!(Dimension::Compare(c).resolve(&env), Dimension::Points(62.0));
     // A NaN crosses the wire as the one NaN
     let mut style = StyleProps::default();

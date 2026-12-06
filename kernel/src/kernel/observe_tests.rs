@@ -593,20 +593,19 @@ fn an_unavailable_band_makes_the_fallback_apply() {
 }
 
 #[test]
-fn the_wire_carries_a_targets_leaf_and_refuses_the_boxs_safe_area() {
-    // Each target's leaf reads back as written, a registered name holding the family's words
-    // among them; the box's own safe area is the local inset until activation, which takes
-    // no fallback, so its leaf is refused
+fn the_wire_carries_every_targets_and_boxs_safe_area_leaf() {
+    // Each target's leaf and the box's own safe area read back as written,
+    // a registered name holding the family's words among them.
     use crate::style::targets::{Kind, Relation};
-    let admitted = [
+    let targets = [
+        Target::Box,
         Target::Chain(2),
         Target::Chain(255),
         Target::Kind(Kind::Tab),
         Target::Relation(Relation::TabContent),
         Target::Registered("a-safe-area-inset-top".into()),
     ];
-    let targets = (admitted.into_iter().map(|t| (t, true))).chain([(Target::Box, false)]);
-    for (target, admitted) in targets {
+    for target in targets {
         let leaf = observe(target, Edge::Top, Some(3.0));
         let c = crate::style::calc::Comparison::intern(leaf);
         let mut w = crate::wire::codec::Writer::new();
@@ -614,7 +613,7 @@ fn the_wire_carries_a_targets_leaf_and_refuses_the_boxs_safe_area() {
         let bytes = w.into_vec();
         let mut r = crate::wire::codec::Reader::new(&bytes);
         let read = crate::style::calc::Comparison::decode(&mut r, StyleId::PaddingTop);
-        assert_eq!(read.ok(), admitted.then_some(c));
+        assert_eq!(read.ok(), Some(c));
     }
 }
 

@@ -59,5 +59,18 @@ extension NavigationBarIOSTests {
         waitFor("the search dismisses cleanly") { !search.isActive && search.transitionCoordinator == nil }
         XCTAssertFalse(nav.isNavigationBarHidden)
     }
+
+    func testActionsFocusAndBlurTheProjectedSearchField() throws {
+        let session = try fixture("action-search", module: false)
+        let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
+        let search = try XCTUnwrap(nav.topViewController?.navigationItem.searchController)
+        let source = try node(session, "header-search")
+        source.props["id"] = "action-search"
+        session.presenter.focusElement(["action-search"])
+        XCTAssertTrue(search.searchBar.searchTextField.isFirstResponder)
+        session.presenter.blurElement(["action-search"])
+        // In a scene's window UIKit moves the bar into search in a transition, and the blur waits for it (`HeaderSearch.resign`)
+        until("the blur ends the field's editing") { !search.searchBar.searchTextField.isFirstResponder }
+    }
 }
 #endif

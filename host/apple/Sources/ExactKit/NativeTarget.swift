@@ -12,9 +12,9 @@ package typealias TargetController = NSViewController
 /// A native view whose raw safe area a box reads by name (LLP 1123 D9, "Registration"):
 /// `var(--exact-target-<name>-safe-area-inset-<edge>)`. A registration holds its view weakly and
 /// reports the view's insets as they are at `register` and `replace(view:)`, none while the view
-/// is out of a window or gone; a later change reaches the kernel once publication reports it
-/// (stage 5). Its names read their fallbacks once it is disposed of, which releasing it does too.
-/// Main thread only.
+/// is out of a window or gone, and again with the owners' sample after a native layout that
+/// changed them (`changed(in:)`). Its names read their fallbacks once it is disposed of, which
+/// releasing it does too. Main thread only.
 package final class ExactNativeTarget {
     /// Why a registration is refused.
     package enum Refusal: Error, Equatable, CustomStringConvertible {
@@ -43,6 +43,8 @@ package final class ExactNativeTarget {
     private var id: UInt64
     private var generation: UInt64
     private var disposed = false
+    /// The record the kernel was last told for this registration, none before its first report.
+    private var told: Data?
 
     /// Register `view` under `name` for `session`.
     package static func register(name: String, view: TargetView, in session: ExactSession) throws -> ExactNativeTarget {
@@ -136,17 +138,34 @@ package final class ExactNativeTarget {
             // disposal inside this report and send it first
             let live = live(name, in: session)
             defer { withExtendedLifetime(live) {} }
-            let batch = session.runtime.ownerReports(registrations: [encode(name: name, target: live?.current)])
+            let record = encode(name: name, target: live?.current)
+            let batch = session.runtime.ownerReports(registrations: [record])
             if batch.busy {
                 DispatchQueue.main.async { [weak session] in
                     if let session { report(name, in: session) }
                 }
                 return
             }
+            live?.told = record
             session.applyUnlessEmpty(batch)
             #if os(iOS)
-            if batch.ops.isEmpty, session.ownerLayout { session.presenter.owners.noteExternalInput() }
+            if batch.ops.isEmpty { session.presenter.owners.noteExternalInput() }
             #endif
+        }
+    }
+
+    /// The live registrations of `session` whose target is no longer what the kernel was last told, in the
+    /// wire form and by name, each taken as told: the owners' sample sends them with its updates after a
+    /// native layout, so a view's insets that a rotation or a later bar changed publish with the owner
+    /// updates of that layout (LLP 1123 D9). A registration not yet told once is left to its own report.
+    static func changed(in session: ExactSession) -> [Data] {
+        let names = autoreleasepool { (session.nativeTargets.keyEnumerator().allObjects as? [NSString] ?? []).map { $0 as String } }
+        return names.sorted().compactMap { name in
+            guard let live = live(name, in: session), let told = live.told else { return nil }
+            let record = encode(name: name, target: live.current)
+            guard record != told else { return nil }
+            live.told = record
+            return record
         }
     }
 

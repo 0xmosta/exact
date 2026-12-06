@@ -88,21 +88,6 @@ extension ExactSession {
         }
     }
 
-    /// Report content owners' local insets without blocking main while owner
-    /// work or startup data activation is in flight (#1375).
-    func tellLocalInsets(_ changes: [(UInt32?, [CGFloat]?)]) {
-        whenIdle(bound: true) { [unowned self] in
-            if postsViewReports {
-                guard !runtime.holds("localInsetsAsync(_:done:)") else { return }
-                let cause = coversCause
-                coversInFlight += 1
-                runtime.localInsetsAsync(changes) { [weak self] completion in self?.publish(.covers(cause), completion) }
-            } else {
-                applyUnlessEmpty(runtime.localInsets(changes))
-            }
-        }
-    }
-
     func landedCovers(stale: Bool = false) {
         coversLanding -= 1
         guard stale else { return runWaitingWork() }

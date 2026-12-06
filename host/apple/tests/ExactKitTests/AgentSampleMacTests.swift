@@ -902,6 +902,7 @@ final class AgentSampleGlassMacTests: XCTestCase {
             func update(_ owner: NodeView) {}
             func destroy(id: UInt32) {}
             func laidOut(_ owner: NodeView) {}
+            func syncSafeArea(_ owner: NodeView, terms: ScrollTerms?) {}
             func release(_ owner: NodeView) {}
             func recycleFar(hide: CGFloat, release: CGFloat, _ distance: (NodeView) -> CGFloat?) -> [NodeView] { [] }
             var snapshotViews: [UInt32: NativePlatformView] = [:]

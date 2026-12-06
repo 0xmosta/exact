@@ -94,10 +94,9 @@ package final class BlockHost {
     var onUsed: ((UInt32, CGSize) -> Void)?
     /// Each owner's update (LLP 1123 D2), sampled with its block and at each pass of its container's layout while
     /// `samplesOwners`: the update last taken, and those taken since `takeUpdates`. A released or destroyed owner's goes.
-    /// A session made with the owner layout samples them and sends them with the blocks (`reports`); a test can set it
-    /// either way.
+    /// A session samples them and sends them with the blocks (`reports`); a test can turn it off.
     package var samplesOwners: Bool {
-        get { sampling ?? (presenter?.session?.ownerLayout == true) }
+        get { sampling ?? true }
         set { sampling = newValue }
     }
     private var sampling: Bool?
@@ -194,32 +193,17 @@ package final class BlockHost {
                 self.sample(entry.node, in: container)
             }
             guard any else { return }
-            if self.presenter?.session?.ownerLayout == true {
-                if !self.pending.isEmpty { self.tell([]) }
-                self.presenter?.ownerTerms.rewrite(in: container)
-            }
+            if !self.pending.isEmpty { self.tell([]) }
+            self.presenter?.ownerTerms.rewrite(in: container)
         }
         tell([(node.id, block)], placements: [(node.id, placement)], shows: placeholder ? [(node.id, true)] : [])
-        if presenter.session?.ownerLayout == true { presenter.ownerTerms.rewrite(in: container) }
+        presenter.ownerTerms.rewrite(in: container)
     }
 
-    /// @ref LLP 1123 D3, D9 — an owner's local insets: its container's safe
-    /// area (the title bar and toolbar over a full-size content view, none in
-    /// a sheet's window), told when they change, and cleared as the owner's
-    /// cover, which the kernel adds to its authored padding. A container not
-    /// yet in its window has none, which a pane's first resize there corrects.
+    /// Samples the owner's update from its container (LLP 1123 D2).
     private func tellInsets(_ node: NodeView, in container: NSView) {
         guard entries[node.id]?.owner == true else { return }
         sample(node, in: container)
-        let safe = container.safeAreaInsets
-        let insets = [safe.top, safe.right, safe.bottom, safe.left]
-        guard entries[node.id]?.insets != insets else { return }
-        entries[node.id]?.insets = insets
-        presenter?.session?.localInsets([(node.id, insets)])
-        // Under the owner layout its update carries the band, which its content root clears (D3): no cover pads it
-        guard presenter?.session?.ownerLayout != true else { return }
-        let edges = HostCover.Edges(top: safe.top, right: safe.right, bottom: safe.bottom, left: safe.left)
-        presenter?.covers.report("owner \(node.id)", insets.allSatisfy { $0 == 0 } ? [:] : [node.id: .edges(edges)])
     }
 
     /// Take an owner's update from its container where it changed since the last (`samplesOwners`).
@@ -248,7 +232,7 @@ package final class BlockHost {
         let container = node.superview
         if let container { tellInsets(node, in: container) }
         tell([(node.id, block)], placements: [(node.id, placement)])
-        if presenter?.session?.ownerLayout == true, let container { presenter?.ownerTerms.rewrite(in: container) }
+        if let container { presenter?.ownerTerms.rewrite(in: container) }
     }
 
     /// Give the subtree back to the page, where its authored parent has it.
@@ -260,10 +244,6 @@ package final class BlockHost {
         entries[node.id] = nil
         used[node.id] = nil
         (toldUpdates[node.id], pending[node.id]) = (nil, nil)
-        if entry.insets != nil, presenter?.views[node.id] === node {
-            presenter?.session?.localInsets([(node.id, nil)])
-            presenter?.covers.report("owner \(node.id)", [:])
-        }
         if presenter?.views[node.id] === node, let home = entry.home {
             // Before the sibling that followed it, when that is still there;
             // the authored parent's next `children` op settles any other order.
@@ -275,7 +255,7 @@ package final class BlockHost {
             oldBlock.laidOut = nil
         }
         tell([(node.id, nil)], shows: entry.placeholder ? [(node.id, false)] : [])
-        if presenter?.session?.ownerLayout == true { presenter?.ownerTerms.rewrite(in: node) }
+        presenter?.ownerTerms.rewrite(in: node)
     }
 
     /// The batch's `block` op: a block's used size.
@@ -323,15 +303,14 @@ package final class BlockHost {
     /// The node is gone, and its block with it.
     func destroyed(_ id: UInt32) {
         if let node = entries[id]?.node { onDestroyed?(node) }
-        if entries[id]?.insets != nil { presenter?.covers.report("owner \(id)", [:]) }
         entries[id] = nil; used[id] = nil; rects[id] = nil; margined[id] = nil
         (toldUpdates[id], pending[id]) = (nil, nil)
     }
 
-    /// Under the owner layout, publish the session's update whenever it changed, including in a plain window with no
+    /// Publish the session's update whenever it changed, including in a plain window with no
     /// hosted blocks (LLP 1123 D2).
     package func publishSession() {
-        guard samplesOwners, let session = presenter?.session, session.ownerLayout, session.booted,
+        guard samplesOwners, let session = presenter?.session, session.booted,
               let view = session.view, let presenter else { return }
         guard presenter.sessionUpdate(of: view) != toldSession else { return }
         tell([])
@@ -381,17 +360,17 @@ package final class BlockHost {
         }
     }
 
-    /// Under the owner layout, the owners' updates taken since the last telling and the session's update where it
-    /// changed, framed to go with the blocks in one call, which the kernel lays out once (LLP 1123 D2). Without the owner
-    /// layout no update is sent: an owner's cover still pads its root, so its band would be cleared twice.
+    /// The owners' updates taken since the last telling and the session's update where it changed, framed to go with the
+    /// blocks in one call, which the kernel lays out once (LLP 1123 D2).
     private func reports(_ session: ExactSession) -> Data {
-        guard samplesOwners, session.ownerLayout, let presenter else { return Data() }
+        guard samplesOwners, let presenter else { return Data() }
         let updates = takeUpdates().sorted { $0.key < $1.key }.map { ($0.key, $0.value.encode()) }
         let wire = session.view.map { presenter.sessionUpdate(of: $0) }
         let changed = wire != nil && wire != toldSession
         if changed { toldSession = wire }
-        guard !updates.isEmpty || changed else { return Data() }
-        return Runtime.reportRecords(updates: updates, registrations: [], session: changed ? wire?.encode() : nil)
+        let registrations = ExactNativeTarget.changed(in: session)
+        guard !updates.isEmpty || changed || !registrations.isEmpty else { return Data() }
+        return Runtime.reportRecords(updates: updates, registrations: registrations, session: changed ? wire?.encode() : nil)
     }
 }
 #endif

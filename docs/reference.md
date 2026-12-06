@@ -387,7 +387,10 @@ cargo run -q -p contract -- fmt --check apps/messages/app.contract
 `contract migrate <file.contract>` rewrites retired spellings in place. It moves
 `-exact-press-background-color` and `-exact-press-color` into the owner's
 `:active` block, merging with an existing block and retaining expressions and
-comments. It refuses conflicting active rows, directly nested inline text and
+comments. It writes `-exact-safe-area`, `-exact-scroll-edge-effect` and
+`env(-exact-<region>-inset-*)` as their LLP 1123 replacements
+([safe areas](recipes/safe-areas.md)); an author's `--exact-safe-area-inset-*`
+is left for the build to refuse. It refuses conflicting active rows, directly nested inline text and
 explicit `appearance="auto"` controls other than buttons before writing.
 Classes and component uses are checked at compile time. Compile the result with
 `contract build`; use `contract fmt` to format it. Arbitrary strings and

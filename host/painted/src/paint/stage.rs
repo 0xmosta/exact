@@ -543,7 +543,7 @@ impl Painter {
     }
 
     /// The crossing clip/ground rectangle for `node` in its border box's space: its full owner
-    /// block when `node` is a content owner under the owner layout so rounded crossings include
+    /// block when `node` is a content owner so rounded crossings include
     /// its D3 canvas bands, else `(0, 0, rect.2, rect.3)`.
     fn owner_extent(
         &self,

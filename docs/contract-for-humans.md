@@ -1028,18 +1028,14 @@ strings: `width="50%"`, `height="auto"`, `padding-top="env(safe-area-inset-top)"
 percentages, the safe-area insets and viewport lengths: `padding-bottom="clamp(15px,
 env(safe-area-inset-bottom), 60px)"`, `bottom="calc(max(15px,
 env(safe-area-inset-bottom)) + 44px)"`, `width="min(50%, 600px)"`. `env()` is the
-screen's safe area; `var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`,
-`-left`) is the one where the box is: inside a route, its bars included. On native
-hosts whose layout Exact solves, a margin that reads its own box's inset moves the
-edge it reads (`lower-value-moves-reader`), so capture the route's inset on the route,
-`--bar-top="var(--exact-safe-area-inset-top)"`, and
-`margin-top="calc(-1 * var(--bar-top))"` on a box in it takes a background up under
-the navigation bar (LLP 1123 D9); a browser resolves the inset by CSS inheritance
-rather than a layout solver, so a read that only the web can reach does not oscillate
-and is not warned. A route is cleared of its bars by itself, the
-clearance added to its padding unless that padding reads the inset; `-exact-safe-area`
-on the route turns it off per edge (D3, D4). Supported values
-are property-specific; this is not
+document's safe area; `var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`,
+`-left`) is the part of the safe area that reaches the box itself (LLP 1123 D9). A
+route lays its content out inside its safe area, its bars included, so a box inside
+it reads 0 there; `-exact-safe-area-ignore="container top"` on a box lets it extend
+under the bar, where it then reads the bar's depth (D3, D4). On native hosts a margin
+that reads its own box's inset moves the edge it reads (`lower-value-moves-reader`); a
+browser resolves the inset by CSS inheritance, so a read only the web reaches is not
+warned. `docs/recipes/safe-areas.md` has the forms. Supported values are property-specific; this is not
 an unrestricted browser stylesheet. The compiler and kernel reject unsupported
 names or values. `line-height=1.5` is a ratio; `line-height="24px"` is fixed.
 

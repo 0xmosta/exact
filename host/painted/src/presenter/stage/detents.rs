@@ -471,7 +471,7 @@ impl<D: DataSource> Presenter<D> {
 
     /// Recompute each sheet's status-bar overlap and resting corner radii, and
     /// push changed sheet top insets into `Host::set_sheet_top_insets` so
-    /// `HostCover::Edges`, `local_insets`, and `OwnerUpdate.band` stay exact.
+    /// `HostCover::Edges` and `OwnerUpdate.band` stay exact.
     pub(super) fn sync_sheet_top_insets(&mut self) {
         let (_, width) = self.sheet_span();
         let h = self.viewport.1;
@@ -682,14 +682,7 @@ impl<D: DataSource> Presenter<D> {
         let kernel = self.host.kernel();
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         let (incarnation, _, _) = kernel.layout_stamp();
-        (
-            incarnation,
-            self.stage.passes.1,
-            route,
-            modal,
-            kernel.owner_layout(),
-        )
-            .hash(&mut hasher);
+        (incarnation, self.stage.passes.1, route, modal).hash(&mut hasher);
         let bars = self.host.bars();
         let env = kernel.arena().env();
         let mut band =

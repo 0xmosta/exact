@@ -875,7 +875,7 @@ uint32_t exact_native_timers(ExactRuntime rt, uint32_t enabled);
  * presenter drops what it keeps by view, as a new view has none of it. */
 uint32_t exact_row_reuse(ExactRuntime rt, uint32_t on);
 /* The modes of subsequent boots: bit 0 omits layout-only boxes inside quiet collection rows (LLP 1171 D4),
- * bit 1 turns on stage 5's owner layout (LLP 1123, "stage 5, the switch"). */
+ * bit 1 is retired (every boot lays out by LLP 1123's content owners). */
 uint32_t exact_launch_modes(ExactRuntime rt, uint32_t bits);
 /* Deliver only this timer instance. A cancelled generation cannot fire a replacement. */
 uint32_t exact_fire_native_timer(ExactRuntime rt, uint32_t index, uint64_t generation, double now_ms);

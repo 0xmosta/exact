@@ -623,17 +623,6 @@ fn style_json_rows_into(
         out.push(']');
         *first = false;
     }
-    // @ref LLP 1123 D3 — the edges whose padding clears its own inset: what
-    // a route's scroller credits where UIKit's inset is its clearance.
-    let credit = env.map_or(0, |e| exact_kernel::credited_edges(style, e));
-    if credit != 0 {
-        if !*first {
-            out.push(',');
-        }
-        out.push_str("\"inset_credit\":");
-        push_int(out, i64::from(credit));
-        *first = false;
-    }
     skipped
 }
 
@@ -674,7 +663,6 @@ fn push_dimension(out: &mut String, d: Dimension) {
             out.push('}');
         }
         Dimension::Env(..)
-        | Dimension::Region(..)
         | Dimension::Segment(..)
         | Dimension::Viewport(..)
         | Dimension::Compare(..) => {
@@ -1199,9 +1187,7 @@ fn style_json_shown(
     // sentinels; absence selects the platform's placeholder colour or dim,
     // including after a clear. So for the pressed paint: a cleared row is no
     // pressed look (LLP 1061 D7). And for the edge effect's style and hidden
-    // edges: a form the author clears (`unset`) gives its aspect back to the
-    // retired `-exact-scroll-edge-effect` until activation, so each crosses
-    // only while the kernel holds it set (LLP 1123 D14, §"What it replaces").
+    // edges: unset rows stay absent so only authored values cross (LLP 1123 D14).
     static UNWRITTEN_SENTINELS: std::sync::LazyLock<StyleMask> = std::sync::LazyLock::new(|| {
         StyleMask::of(StyleId::PlaceholderColor)
             .union(StyleMask::of(StyleId::BackdropColor))

@@ -22,7 +22,7 @@ pub(crate) use parse::{
     substitutes, without_percent, Refused, ABSOLUTE,
 };
 
-use super::env::{self, Edge, Env, Region, SegmentVar, Side, TitleBarVar};
+use super::env::{self, Edge, Env, SegmentVar, Side, TitleBarVar};
 use super::intern::{Table, Value};
 use super::targets::Target;
 use super::{Dimension, StyleId, ViewportUnit};
@@ -93,24 +93,17 @@ impl Unit {
 }
 
 /// An `env()` variable a length reads: a safe-area inset, a viewport
-/// segment's variable at its indices (CSS Environment Variables 1), a
-/// layout region's inset, or a side of the title-bar area.
+/// segment's variable at its indices (CSS Environment Variables 1), or a side
+/// of the title-bar area.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnvTerm {
     /// `env(safe-area-inset-<edge>)`.
     Inset(Edge),
     /// `env(viewport-segment-<var> <x> <y>)`.
     Segment(SegmentVar, u8, u8),
-    /// `env(-exact-<region>-inset-<edge>)` (LLP 1123 D10).
-    Region(Region, Edge),
     /// `env(titlebar-area-<var>)` (Window Controls Overlay). No compact
     /// [`Dimension`] holds it: a length that reads it is always a tree.
     TitleBar(TitleBarVar),
-    /// `var(--exact-safe-area-inset-<edge>)` (LLP 1123 D5, D9): the local
-    /// inset of the content owner a node is in, which a host sets per
-    /// owner, so it resolves per node ([`Env::local_inset`]). A
-    /// substitution, as `env()` is; always a tree.
-    Local(Edge),
 }
 
 impl EnvTerm {
@@ -120,9 +113,7 @@ impl EnvTerm {
         match self {
             EnvTerm::Inset(edge) => Some(f64::from(env.inset(edge))),
             EnvTerm::Segment(var, x, y) => env::resolve_wide(var, x, y, env),
-            EnvTerm::Region(region, edge) => Some(f64::from(env.region_inset(region, edge))),
             EnvTerm::TitleBar(var) => env.titlebar(var).map(f64::from),
-            EnvTerm::Local(edge) => Some(f64::from(env.local_inset(edge))),
         }
     }
 }
@@ -227,17 +218,14 @@ impl Family {
     }
 
     /// The family and side a host's observation name reads
-    /// (`--exact-safe-area-inset-top`, `--exact-keyboard-inset-start`); `None`
-    /// for any other name. The box's own safe area has no `start` or `end`
-    /// yet: its name is the local inset, by edge, until activation makes it
-    /// D10's leaf (LLP 1123 §"What it replaces").
+    /// (`--exact-safe-area-inset-top`, `--exact-safe-area-inset-start`,
+    /// `--exact-keyboard-inset-start`); `None` for any other name.
     pub fn named(name: &str) -> Option<(Family, Side)> {
         let observed = name.strip_prefix("--exact-")?;
         Family::ALL.into_iter().find_map(|family| {
             let side = Side::from_name(observed.strip_prefix(family.infix())?)?;
             let admitted = match family {
                 Family::Bar => side.logical(),
-                Family::SafeArea => !side.logical(),
                 _ => true,
             };
             admitted.then_some((family, side))
@@ -285,9 +273,8 @@ pub const COMPONENTS: usize = Family::ALL.len() * 4;
 /// reading box's own, as the solve gives it, or a native target's raw
 /// safe-area insets ([`Env::observation`]); else `fallback`,
 /// guaranteed-invalid without one. Each is lowered from its name
-/// (`var(--exact-keyboard-inset-*)`, `var(--exact-native-2-safe-area-inset-*)`)
-/// but the box's own safe area's, which the kernel builds until activation
-/// reads `var(--exact-safe-area-inset-*)` as an observation.
+/// (`var(--exact-safe-area-inset-*)`, `var(--exact-keyboard-inset-*)`,
+/// `var(--exact-native-2-safe-area-inset-*)`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Observe {
     /// Whose: the box's own, or a native target's.
@@ -363,13 +350,12 @@ fn components_of(family: Family, side: Side) -> Components {
     Components::from(side.edges()) << (family as usize * 4)
 }
 
-/// `node` with every local inset (`EnvTerm::Local`), container unit and
-/// owner segment (LLP 1123 D16) replaced by its points under `env`, and
-/// every custom property by its value there (D5); `None` where a property
-/// or a segment has neither a value nor a fallback.
+/// `node` with every observation, container unit and owner segment (LLP 1123
+/// D9, D16) replaced by its points under `env`, and every custom property by
+/// its value there (D5); `None` where a property, observation or segment has
+/// neither a value nor a fallback.
 fn localize(node: &Node, env: &Env) -> Option<Node> {
     let leaves = Leaves {
-        local: &|edge| env.local_inset(edge),
         observed: &|leaf| env.observation(leaf),
         // Replace every container leaf, so `localized` leaves none it fires on: the basis
         // is the small viewport's where `env` has no container
@@ -628,8 +614,7 @@ fn env_dimension(term: EnvTerm, plus: f32) -> Option<Dimension> {
     Some(match term {
         EnvTerm::Inset(edge) => Dimension::Env(edge, plus),
         EnvTerm::Segment(var, x, y) => Dimension::Segment(var, x, y, plus),
-        EnvTerm::Region(region, edge) => Dimension::Region(region, edge, plus),
-        EnvTerm::TitleBar(_) | EnvTerm::Local(_) => return None,
+        EnvTerm::TitleBar(_) => return None,
     })
 }
 
@@ -656,7 +641,6 @@ pub(crate) fn tree_of(d: &Dimension) -> Option<Node> {
             Node::Value(f64::from(*x), Unit::Px),
         ]),
         Dimension::Env(edge, x) => plus(EnvTerm::Inset(*edge), *x),
-        Dimension::Region(region, edge, x) => plus(EnvTerm::Region(*region, *edge), *x),
         Dimension::Segment(var, a, b, x) => plus(EnvTerm::Segment(*var, *a, *b), *x),
         Dimension::Viewport(unit, n) => Node::Value(f64::from(*n), Unit::Viewport(*unit)),
         Dimension::Compare(c) => return c.tree(|t| t.clone()),
@@ -669,8 +653,6 @@ pub(crate) fn tree_of(d: &Dimension) -> Option<Node> {
 /// fallback (CSS Variables 1 §3).
 pub(crate) fn undefined_in(node: &Node, env: &Env) -> bool {
     match node {
-        // A local inset is always defined, and only a node's environment has it
-        Node::Env(EnvTerm::Local(_)) => false,
         Node::Env(term) => term.value(env).is_none(),
         Node::Var(v) => match (env.property(&v.name), &v.fallback) {
             (Some(value), _) => undefined_in(value, env),
@@ -772,10 +754,9 @@ pub(crate) fn length_css(d: &Dimension, out: &mut String) {
     }
 }
 
-/// What a substitution reads at a node: its local insets, and its
-/// observations, `None` where one is unavailable (LLP 1123 D9).
+/// What a substitution reads at a node: its observations, `None` where one
+/// is unavailable (LLP 1123 D9), its query containers and its owner segments.
 pub(crate) struct Leaves<'a> {
-    pub(crate) local: &'a dyn Fn(Edge) -> f32,
     pub(crate) observed: &'a dyn Fn(&Observe) -> Option<f32>,
     /// A container unit's basis in points (LLP 1123 D16); `None` keeps the
     /// leaf, where no node's containers are known.
@@ -784,9 +765,9 @@ pub(crate) struct Leaves<'a> {
     pub(crate) segment: &'a dyn Fn(&SegmentRead) -> Option<f64>,
 }
 
-/// `node` with each local inset and observation as `leaves` gives it and
-/// each custom property as `property` resolves it (LLP 1123 D5); `None`
-/// where a property or an observation has neither a value nor a fallback.
+/// `node` with each observation as `leaves` gives it and each custom
+/// property as `property` resolves it (LLP 1123 D5); `None` where a property
+/// or an observation has neither a value nor a fallback.
 pub(crate) fn substitute(
     node: &Node,
     leaves: &Leaves<'_>,
@@ -798,7 +779,6 @@ pub(crate) fn substitute(
             .collect::<Option<Vec<_>>>()
     };
     Some(match node {
-        Node::Env(EnvTerm::Local(edge)) => Node::Value(f64::from((leaves.local)(*edge)), Unit::Px),
         Node::Var(v) => match property(&v.name) {
             Some(value) => value,
             None => substitute(v.fallback.as_ref()?, leaves, property)?,
@@ -850,13 +830,11 @@ fn text_properties(text: &str, out: &mut Vec<Arc<str>>) {
 }
 
 /// The components of its box's own observations a text's `var()`s read, as
-/// [`Comparison::observed_components`] gives a tree's. The safe area's name
-/// is the local inset until activation (`parse.rs`), so only the other
-/// families' readings count.
+/// [`Comparison::observed_components`] gives a tree's.
 fn text_observations(text: &str) -> Components {
     let mut components = 0;
     text_vars(text, &mut |name| {
-        if let Some((family, side)) = Family::named(name).filter(|(f, _)| *f != Family::SafeArea) {
+        if let Some((family, side)) = Family::named(name) {
             components |= components_of(family, side);
         }
     });
@@ -1058,22 +1036,6 @@ impl Comparison {
         });
     }
 
-    /// Whether it reads the safe-area inset at `edge` under `env`, or the
-    /// corner-adapted safe area's there, which is never less (LLP 1123 D10):
-    /// a text once substituted.
-    pub fn reads(&self, edge: Edge, env: &Env) -> bool {
-        self.tree(|t| {
-            t.any(&|n| {
-                matches!(n, Node::Env(EnvTerm::Inset(e) | EnvTerm::Local(e) | EnvTerm::Region(Region::SafeAreaCorners, e)) if *e == edge)
-            })
-        })
-        .unwrap_or_else(|| match self.substituted(env) {
-            Some(Dimension::Env(e, _) | Dimension::Region(Region::SafeAreaCorners, e, _)) => e == edge,
-            Some(Dimension::Compare(c)) => c.reads(edge, env),
-            _ => false,
-        })
-    }
-
     /// Append the wire form ([`wire::encode`]).
     pub(crate) fn encode(&self, w: &mut crate::wire::codec::Writer) {
         self.with(|e| wire::encode(e, w));
@@ -1103,16 +1065,6 @@ impl Comparison {
             t.any(&|n| matches!(n, Node::Value(_, Unit::Viewport(u)) if !u.is_container()))
         })
         .unwrap_or(false)
-    }
-
-    /// Whether it reads a local inset (`var(--exact-safe-area-inset-*)`,
-    /// LLP 1123 D9), which resolves per node: in a tree, at a leaf; a text
-    /// whose `env()` has a fallback, wherever it names one.
-    pub(crate) fn reads_local(&self) -> bool {
-        self.with(|e| match e {
-            Entry::Tree(t) => t.any(&|n| matches!(n, Node::Env(EnvTerm::Local(_)))),
-            Entry::Text { text, .. } => text.contains(env::LOCAL_PREFIX),
-        })
     }
 
     /// Whether it reads an observation, its box's own or a native target's
@@ -1230,32 +1182,17 @@ impl Comparison {
         }
     }
 
-    /// Whether it reads the local inset at `edge`.
-    pub(crate) fn reads_local_edge(&self, edge: Edge) -> bool {
-        self.with(|e| match e {
-            Entry::Tree(t) => t.any(&|n| matches!(n, Node::Env(EnvTerm::Local(e)) if *e == edge)),
-            Entry::Text { text, .. } => {
-                text.contains(&format!("{}{}", env::LOCAL_PREFIX, edge.name()))
-            }
-        })
-    }
-
-    /// The tree with its local insets, custom properties, observations,
-    /// container units and owner segments as `env` has them, as the
-    /// dimension that holds it, `Auto` (the row's initial value) where a
-    /// property is invalid; `None` when it reads none of them. A tree handed
-    /// to layout, where only the window's environment is known, is localized
-    /// first (LLP 1123 D5, D16).
+    /// The tree with its custom properties, observations, container units and
+    /// owner segments as `env` has them, as the dimension that holds it,
+    /// `Auto` (the row's initial value) where a property or observation is
+    /// invalid; `None` when it reads none of them. A tree handed to layout,
+    /// where only the window's environment is known, is localized first (LLP
+    /// 1123 D5, D9, D16).
     pub(crate) fn localized(&self, env: &Env) -> Option<Dimension> {
         self.tree(|t| {
             t.any(&|n| {
-                matches!(
-                    n,
-                    Node::Env(EnvTerm::Local(_))
-                        | Node::Var(_)
-                        | Node::Observe(_)
-                        | Node::Segment(_)
-                ) || matches!(n, Node::Value(_, Unit::Viewport(u)) if u.is_container())
+                matches!(n, Node::Var(_) | Node::Observe(_) | Node::Segment(_))
+                    || matches!(n, Node::Value(_, Unit::Viewport(u)) if u.is_container())
             })
             .then(|| {
                 let t = localize(t, env).map(simplify::simplify);

@@ -73,26 +73,24 @@ extension GroupedCell {
 }
 extension GroupedListView {
     /// Where a plain list's cells paint on past their frames (`GroupedCell.sideReach`): what the sections stand clear
-    /// of at each side, the side safe area the collection reaches over that UIKit does not give it and a fold's half
-    /// band. A list of cards stands clear of it, and so does a row at a side where the list's own padding keeps it
-    /// clear of the band: the author asked for that room.
+    /// of at each side, the side safe area the collection reaches over that UIKit does not give it. A list of cards
+    /// stands clear of it, and so does a row at a side where the list's own padding keeps it clear of the band: the
+    /// author asked for that room.
     var plainReach: (left: CGFloat, right: CGFloat) {
         guard listAppearance == .plain else { return (0, 0) }
         let band = collection.sideBand
-        return (horizontalPadding.left > 0 ? 0 : band.left + foldReach.left, horizontalPadding.right > 0 ? 0 : band.right + foldReach.right)
+        return (horizontalPadding.left > 0 ? 0 : band.left, horizontalPadding.right > 0 ? 0 : band.right)
     }
 
-    /// Places the collection over the sides the list reaches (`reach`): the kernel's reach once it gives one (LLP 1123
-    /// D13), else, with the owner layout off, the side safe areas and a fold's half band its edges meet where it stands
-    /// now (`sideReach`), so a list mounted out of a window finds its band once it is in one. Called as the list mounts, and as UIKit changes
-    /// the collection's safe area or window. The cells' ground follows (`plainReach`), and the sections, their insets
-    /// and the rows' lines are laid out again where the band they take changed.
+    /// Places the collection over the sides the list reaches (`reach`): the kernel's reach (LLP 1123 D13), which comes
+    /// with the first layout's batch. Called as the list mounts, and as UIKit changes the collection's safe area or
+    /// window. The cells' ground follows (`plainReach`), and the sections, their insets and the rows' lines are laid out
+    /// again where the band they take changed. Not while the batch owes the list a new reach: its write places the
+    /// collection with it (`NodeView.reachOwed`).
     func placeReach() {
-        let fold = foldReach
-        if owner.reachGiven { reach = (owner.reach.left, owner.reach.right); foldReach = (0, 0) }
+        guard !owner.reachOwed else { return }
+        reach = owner.reachGiven ? (owner.reach.left, owner.reach.right) : (0, 0)
         #if os(iOS)
-        // Under the owner layout the kernel's terms, which come with the first layout's batch, give the reach: no fallback
-        if !owner.reachGiven { reach = owner.presenter?.session?.ownerLayout == true ? (0, 0) : sideReach() }
         // The sides the collection lies over, which every writer of its frame reads from it (`NodeView.scrollFrame(for:)`)
         collection.sideSafeArea = reach
         #endif
@@ -101,8 +99,8 @@ extension GroupedListView {
         owner.moveOrPlace { assign(collection, \.frame, owner.scrollFrame(for: collection)) }
         let cells = plainReach
         for case let cell as GroupedCell in collection.visibleCells where cell.sideReach != cells { cell.sideReach = cells }
-        let band = [collection.sideBand.left, collection.sideBand.right, foldReach.left, foldReach.right]
-        if band != placedBand || foldReach != fold {
+        let band = [collection.sideBand.left, collection.sideBand.right]
+        if band != placedBand {
             placedBand = band
             collection.collectionViewLayout.invalidateLayout()
         }

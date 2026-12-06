@@ -34,8 +34,8 @@ package final class ScrollportHolder: UIView {
 
 package enum ScrollportBars {
     /// Replaces which bars lie on their parents' scrollports, by id, and mounts the children of
-    /// each parent that changes again: activation supplies them from the kernel
-    /// (`NodeArena::on_scrollport`, stage 5), and tests set them directly.
+    /// each parent that changes again, as the kernel's `scrollportBars` op gives them
+    /// (`NodeArena::on_scrollport`).
     package static func set(_ bars: Set<UInt32>, in presenter: Presenter) {
         guard let viewport = presenter.viewport as? Viewport, viewport.scrollportBars != bars else { return }
         let changed = viewport.scrollportBars.symmetricDifference(bars)

@@ -1075,12 +1075,10 @@ extension NavigationHost {
     /// the tablist names one, its pass once the batch ends.
     func batchApplied(_ batch: Batch, rowsOnly: Bool) {
         if !rowsOnly || syncOwed { sync(batch) }
-        else {
-            // Page facts can carry no ops after UIKit sized an inactive owner.
-            if batch.ops.isEmpty { fitOwner() }
-            if recordBottomEdgeBatch(batch), syncing || syncContinuation != nil {
-                sync(Batch(ops: [], timers: false, motion: false, clock: nil, error: nil), recorded: true)
-            } else if !syncing, syncContinuation == nil, noteBottomEdgeCommits() { reportCovers() }
+        else if batch.ops.isEmpty, !leaveToTabsChange({ $0.layout = true }) {
+            // Page facts can carry no ops after UIKit sized an inactive owner; a change of UIKit's tabs lays the
+            // container out at its end
+            fitOwner()
         }
         presenter.modalHost.inheritFromAncestors()
         followAuthoredTablist()

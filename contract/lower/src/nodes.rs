@@ -1,7 +1,7 @@
 //! Element lowering keeps its large per-tag temporaries off the recursive view path.
 
 #[path = "custom_props.rs"]
-mod custom_props;
+pub(crate) mod custom_props;
 use super::*;
 
 pub(super) struct ElementStep<'n> {
@@ -1063,23 +1063,6 @@ impl Lowerer<'_> {
                 return err(
                     "lower-hit-slop",
                     format!("`{}` on `{tag}`: the web draws a slop as a pseudo-element, which a replaced element has none of. Put it on the box or button that holds the `{tag}`", a.name),
-                    a.span,
-                );
-            }
-        }
-        // @ref LLP 1123 D4 — the opt-out is a content owner's: a route or a
-        // tab panel, whose host clears its chrome. On any other box it would
-        // turn nothing off.
-        if let Some(a) = expanded.iter().find(|a| a.name == "-exact-safe-area") {
-            let owner = expanded.iter().any(|b| {
-                b.name == "navigationKey"
-                    || (b.name == "role"
-                        && matches!(&b.value, contract_syntax::Expr::Str(r, _) if r == "tabpanel"))
-            });
-            if !owner {
-                return err(
-                    "lower-attr-value",
-                    format!("`{}` turns off a content owner's clearance of its chrome, so it goes on a route (a box with `navigationKey`) or a `tabpanel`; elsewhere pad with `var(--exact-safe-area-inset-*)`", a.name),
                     a.span,
                 );
             }

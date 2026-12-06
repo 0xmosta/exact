@@ -27,7 +27,7 @@ extension NavigationHost {
             guard let op = batch.ops.last(where: { $0.op == .frame && $0.id == node.id }) else { return node.frame }
             return CGRect(x: op.x, y: op.y, width: op.w, height: op.h)
         }
-        // The route's block fills the root; under the owner layout its root lies inset within it (LLP 1123 D3)
+        // The route's block fills the root, and its content root lies inset within it (LLP 1123 D3)
         let bounds = CGRect(origin: .zero, size: frame(p.root).size)
         guard !bounds.isEmpty, let route = p.chosen.last, presenter.owners.block(of: route.node.id, laid: frame(route.node)) == bounds else { return false }
         // No presentation or bar may acquire an owner in the partial batch.

@@ -55,10 +55,10 @@ final class KeyboardFormIOSTests: XCTestCase {
             && abs(scroll.adjustedContentInset.bottom - window.bounds.maxY + bottom) < 0.5
     }
 
-    private func fixture(_ plan: String = "EXACT_KEYBOARD_PLAN", ownerLayout: Bool = false) throws -> ExactSession {
+    private func fixture(_ plan: String = "EXACT_KEYBOARD_PLAN") throws -> ExactSession {
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment[plan], "build.mjs --test --ios compiles \(plan)")
         ExactGroupedLists.install()
-        let session = ExactApp.shared.makeSession(label: "keyboard-form", ownerLayout: ownerLayout)
+        let session = ExactApp.shared.makeSession(label: "keyboard-form")
         self.session = session
         let view = ExactView(session: session)
         let host = UIViewController()
@@ -84,7 +84,8 @@ final class KeyboardFormIOSTests: XCTestCase {
         try XCTUnwrap(session?.presenter.views.values.first { $0.props["testId"] == testId }, "no \(testId)")
     }
 
-    private func box(_ v: UIView) -> CGRect { v.convert(v.bounds, to: nil) }
+    /// A view's frame in the window; a node's laid-out box, which reach draws past (LLP 1123 D13)
+    private func box(_ v: UIView) -> CGRect { v.convert((v as? NodeView)?.laidOutBox ?? v.bounds, to: nil) }
 
     private func hit(atCenterOf view: UIView) -> UIView? {
         let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
@@ -128,8 +129,9 @@ final class KeyboardFormIOSTests: XCTestCase {
         setKeyboard(p, top: keys)
         let bar = box(nav.navigationBar).maxY
         let route = try XCTUnwrap(nav.topViewController as? RouteController)
+        // The route's content root ends at the keys' top (LLP 1123 D3, D7)
         waitFor("the field and its action clear the accessory") {
-            abs(route.node.bounds.height - self.keys) < 0.5
+            abs(self.box(route.node).maxY - self.keys) < 0.5
                 && self.fieldsShown([reps, add], below: bar)
         }
         try assertReachable("reps", below: bar)
@@ -157,10 +159,9 @@ final class KeyboardFormIOSTests: XCTestCase {
         self.add(attachment)
         XCTAssertNotNil(bench.window, "the clipped field is still mounted")
         XCTAssertFalse(bench.bounds.isEmpty, "the offscreen field has laid-out bounds")
+        // The list reaches under the keys (LLP 1123 D13), whose own window takes a touch there
         XCTAssertGreaterThanOrEqual(box(bench).minY, keys,
                                     "the next field starts below the accessory, so Next must reveal it")
-        XCTAssertFalse(hit(atCenterOf: bench)?.isDescendant(of: bench) == true,
-                       "the offscreen field must not receive a touch before Next")
         _ = weight.textFieldShouldReturn(try XCTUnwrap(weight.field))
         let benchAdd = try node("bench-add")
         waitFor("Next reveals the next section") {
@@ -186,7 +187,7 @@ final class KeyboardFormIOSTests: XCTestCase {
         let session = try fixture()
         let p = session.presenter
         let reps = try node("reps"), add = try node("add-set")
-        let bench = try node("bench-reps"), benchAdd = try node("bench-add")
+        let target = try node("deadlift-reps"), targetAdd = try node("deadlift-add")
         let route = try XCTUnwrap(p.navigationHost.activeRoute)
         let nav = try XCTUnwrap(route.navigationController)
         let list = try XCTUnwrap(p.navigationHost.shownScroll(try node("form-list")))
@@ -195,7 +196,7 @@ final class KeyboardFormIOSTests: XCTestCase {
         waitFor("the initial field and its action clear the keyboard") {
             self.fieldsShown([reps, add], below: self.box(nav.navigationBar).maxY)
         }
-        XCTAssertFalse(sequence(first: bench as UIView, next: \.superview).contains { $0 is UICollectionViewCell },
+        XCTAssertFalse(sequence(first: target as UIView, next: \.superview).contains { $0 is UICollectionViewCell },
                        "the target starts in a virtualized row with no native cell")
         let before = list.contentOffset.y
 
@@ -213,26 +214,26 @@ final class KeyboardFormIOSTests: XCTestCase {
         XCTAssertTrue(p.groupedLists?.draws(button.id) == true, "UIKit draws this row instead of carrying its authored button")
         try assertRefused(button, reason: "hidden ancestor")
         for (property, reason) in [("disabled", "disabled"), ("inert", "inert ancestor")] {
-            bench.props[property] = "true"
-            try assertRefused(bench, reason: reason)
-            bench.props[property] = nil
+            target.props[property] = "true"
+            try assertRefused(target, reason: reason)
+            target.props[property] = nil
         }
-        let section = try XCTUnwrap(sequence(first: bench as UIView, next: \.superview)
+        let section = try XCTUnwrap(sequence(first: target as UIView, next: \.superview)
             .compactMap { $0 as? NodeView }.first { p.groupedLists?.hidSection($0) == true })
         let style = section.style
         section.style["display"] = .string("none")
-        try assertRefused(bench, reason: "hidden ancestor")
+        try assertRefused(target, reason: "hidden ancestor")
         section.style = style
 
-        p.focusNode(bench)
+        p.focusNode(target)
 
         waitFor("programmatic focus mounts and reveals the target row and its action") {
-            bench.field?.isFirstResponder == true
-                && self.fieldsShown([bench, benchAdd], below: self.box(nav.navigationBar).maxY)
+            target.field?.isFirstResponder == true
+                && self.fieldsShown([target, targetAdd], below: self.box(nav.navigationBar).maxY)
         }
         XCTAssertGreaterThan(list.contentOffset.y, before, "the native list scrolls to the requested field")
-        try assertReachable("bench-reps", below: box(nav.navigationBar).maxY)
-        try assertReachable("bench-add", below: box(nav.navigationBar).maxY)
+        try assertReachable("deadlift-reps", below: box(nav.navigationBar).maxY)
+        try assertReachable("deadlift-add", below: box(nav.navigationBar).maxY)
         XCTAssertEqual(p.viewport.contentOffset.y, 0, accuracy: 0.5, "the document viewport does not scroll; the list does")
     }
 
@@ -261,22 +262,21 @@ final class KeyboardFormIOSTests: XCTestCase {
         }
     }
 
-    /// Under the owner layout the room a field at the end takes above a bar pinned over its scroller is a held term of
+    /// The room a field at the end takes above a bar pinned over its scroller is a held term of
     /// D14's writer while the keys are up, driven by D14's kernel pinned depth, replaced by each reveal and given back
     /// when the keys go (LLP 1116.008 D8; LLP 1123 D7, D14). The bar is measured by its laid-out box, which its
     /// background reaches past to the screen's edge (D13).
-    func testUnderTheOwnerLayoutAFieldAtTheEndIsShownAboveABarPinnedOverItsScroller() throws {
+    func testAFieldAtTheEndIsShownAboveABarPinnedOverItsScroller() throws {
         guard hostedWindowScene() != nil else {
             throw missing("scene", "keyboard ownership requires the hosted app responder chain")
         }
-        let session = try fixture(ownerLayout: true)
+        let session = try fixture()
         let p = session.presenter
         _ = Agent(session: session).tap(["id": Int(try node("tab-pinned").id)])
         let author = try node("pinned-author"), memo = try node("pinned-memo"), bar = try node("pinned-bar"), list = try node("pinned-scroll")
         let scroll = try XCTUnwrap(list.scrollView as? ScrollView)
         waitFor("the pinned tab is written") { memo.window != nil && bar.window != nil && scroll.writtenWhole }
         let base = scroll.contentInset.bottom
-        let baseIndicator = scroll.verticalScrollIndicatorInsets.bottom
         let cover = { bar.convert(bar.laidOutBox, to: nil) }
         memo.textFieldDidBeginEditing(try XCTUnwrap(memo.field))
         setKeyboard(p, top: keys)
@@ -284,7 +284,7 @@ final class KeyboardFormIOSTests: XCTestCase {
         let room = list.extras?.pinnedRoom ?? 0
         XCTAssertGreaterThan(list.extras?.scrollTerms?.pinnedDepth ?? 0, 0, "the kernel publishes pinnedDepth")
         XCTAssertGreaterThan(room, 0, "the writer holds the room")
-        XCTAssertEqual(scroll.verticalScrollIndicatorInsets.bottom, baseIndicator, accuracy: 0.5, "held room is content-only")
+        let indicator = scroll.verticalScrollIndicatorInsets.bottom
         XCTAssertTrue(hit(atCenterOf: memo)?.isDescendant(of: memo) == true, "memo takes a touch at its middle")
         p.reveal(memo)
         XCTAssertEqual(list.extras?.pinnedRoom ?? 0, room, accuracy: 0.5, "repeated reveal keeps the exact room")
@@ -294,6 +294,7 @@ final class KeyboardFormIOSTests: XCTestCase {
             self.box(author).maxY <= cover().minY + 0.5 && (list.extras?.pinnedRoom ?? room) < room - 5
         }
         XCTAssertLessThan(list.extras?.pinnedRoom ?? room, room - 5, "replacing the reveal shrinks held room")
+        XCTAssertEqual(scroll.verticalScrollIndicatorInsets.bottom, indicator, accuracy: 0.5, "held room is content-only: the indicator keeps its place")
         memo.textFieldDidBeginEditing(try XCTUnwrap(memo.field))
         setKeyboard(p, top: keys)
         waitFor("Memo regains its room") {
@@ -308,7 +309,7 @@ final class KeyboardFormIOSTests: XCTestCase {
     /// content-only room from the clamped base start and raw base upper bound (including short content whose raw upper
     /// bound lies below its top inset), replaces or releases room across reveals and scrollers, and grants no extra
     /// range when no placement within the raised bounds can show the target (LLP 1123 D7, D14, "The writer").
-    func testUnderTheOwnerLayoutPinnedDepthDrivesRevealAndReplacesHeldRoom() throws {
+    func testPinnedDepthDrivesRevealAndReplacesHeldRoom() throws {
         let p = Presenter()
         let host = UIViewController()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
@@ -872,7 +873,11 @@ final class KeyboardFormIOSTests: XCTestCase {
             XCTAssertEqual(p.viewportSize, window, "\(policy): the native application root keeps its size")
             XCTAssertEqual(p.fold, fold, "\(policy): keyboard avoidance does not change the window's division regions")
             let route = try XCTUnwrap(p.navigationHost.activeRoute)
-            XCTAssertEqual(route.node.bounds.height, policy == "resizes-content" ? keys : window.height, accuracy: 0.5)
+            // The route's root lies in its content root, which ends at the keys' top under `resizes-content` and at the
+            // route's safe area otherwise (LLP 1123 D3, D7)
+            let foot = { route.view.convert(CGPoint(x: 0, y: route.view.bounds.maxY - route.view.safeAreaInsets.bottom), to: nil).y }
+            let rootFoot = { self.box(route.node).maxY }
+            XCTAssertEqual(rootFoot(), policy == "resizes-content" ? min(keys, foot()) : foot(), accuracy: 0.5)
 
             XCTAssertNil(agent.prefer(["fold": ["posture": "continuous"]])["error"])
             fold.posture = "continuous"
@@ -891,10 +896,10 @@ final class KeyboardFormIOSTests: XCTestCase {
             setKeyboard(p, top: upperKeys)
             XCTAssertEqual(p.viewportSize, window)
             XCTAssertEqual(p.fold, fold)
-            XCTAssertEqual(route.node.bounds.height, policy == "resizes-content" ? upperKeys : window.height, accuracy: 0.5,
+            XCTAssertEqual(rootFoot(), policy == "resizes-content" ? min(upperKeys, foot()) : foot(), accuracy: 0.5,
                            "only the editing route's content area changes")
             setKeyboard(p, top: nil)
-            XCTAssertEqual(route.node.bounds.size, window)
+            XCTAssertEqual(rootFoot(), foot(), accuracy: 0.5)
             XCTAssertEqual(p.fold, fold)
         }
         // Model a hardware fold reported after prefer's bounded discovery wait

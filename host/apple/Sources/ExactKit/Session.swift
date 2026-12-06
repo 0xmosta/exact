@@ -141,15 +141,11 @@ public final class ExactApp {
     /// Creates platform views: on iOS call from the application/scene/controller
     /// lifecycle, not top-level code before UIApplicationMain (LLP 1012's timing reduction).
     public func makeSession(delegate: ExactSessionDelegate? = nil, label: String = "") -> ExactSession {
-        makeSession(delegate: delegate, label: label, ownerLayout: false)
-    }
-    /// A session whose boots lay out under stage 5's owner layout (`ExactSession.ownerLayout`) when `ownerLayout`.
-    package func makeSession(delegate: ExactSessionDelegate? = nil, label: String = "", ownerLayout: Bool) -> ExactSession {
         // An unnamed session takes the first `session-N` no live session has: the same at each launch that makes
         // its sessions in the same order, which a package keys what it keeps by (`ExactPackageContext.label`).
         let live = Set(sessionRefs.compactMap { $0.session?.label })
         let named = label.isEmpty ? (1...).lazy.map { "session-\($0)" }.first { !live.contains($0) }! : label
-        let s = ExactSession(app: self, label: named, ownerLayout: ownerLayout)
+        let s = ExactSession(app: self, label: named)
         s.delegate = delegate; ModuleSeamLink.listenPush?(); ModuleSeamLink.listenHostEvents?() // before its packages can register or drain
         observeSharedStoreOnce()
         replacements.attach(s)
@@ -313,9 +309,6 @@ public final class ExactSession {
     /// took, which no later registration of any name falls below (`ExactNativeTarget`).
     let nativeTargets = NSMapTable<NSString, AnyObject>.strongToWeakObjects()
     var nativeTargetGeneration: UInt64 = 0
-    /// Whether the session's boots lay out under stage 5's owner layout (LLP 1123, "stage 5, the switch"), fixed when it
-    /// is made, before anything boots or prepares: off, and only tests turn it on until stage 5 turns it on everywhere.
-    package let ownerLayout: Bool
     public private(set) var state: State = .created {
         didSet { if state != oldValue { let changed = state; app.deliver { [weak self] in guard let self else { return }; delegate?.exactSession(self, didChange: changed) } } }
     }
@@ -532,8 +525,7 @@ public final class ExactSession {
     private var colorObserver: NSObjectProtocol?
     #endif
 
-    init(app: ExactApp, label: String, launchPlace: LaunchPlace = LaunchPlace(), ownerLayout: Bool = false) {
-        self.ownerLayout = ownerLayout
+    init(app: ExactApp, label: String, launchPlace: LaunchPlace = LaunchPlace()) {
         let owner = UUID().uuidString
         notificationOwnerID = owner; agentPasteboard = AgentPasteboard.name(owner)
         self.launchPlace = launchPlace
@@ -558,7 +550,7 @@ public final class ExactSession {
         #else
         let flatNodes = false
         #endif
-        runtime.setLaunchModes(flatNodes: flatNodes, ownerLayout: ownerLayout)
+        runtime.setLaunchModes(flatNodes: flatNodes)
         canvases.session = self
         webviews.session = self
         natives.session = self

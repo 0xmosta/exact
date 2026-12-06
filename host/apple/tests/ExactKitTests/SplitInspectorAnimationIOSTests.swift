@@ -65,8 +65,8 @@ extension SplitIOSTests {
     }
 
     /// The owner still answers a reply as UIKit lays the columns out for the inspector, as a press's own reply can be:
-    /// the detail's report of its new safe area is answered inside UIKit's animation all the same, and its content moves
-    /// with the column (`ExactSession.landInsideAnimation`). Answered a turn later, the content jumps to its new width.
+    /// the detail's owner update is answered inside UIKit's animation all the same, and its content moves with the
+    /// column (`ExactSession.landInsideAnimation`; LLP 1123 D2). Answered a turn later, the content jumps to its new width.
     func testTheDetailMovesWithTheInspectorsColumnWhileTheOwnerAnswersAReply() throws {
         guard #available(iOS 26.0, *) else { throw XCTSkip("the inspector's column is iOS 26's") }
         let session = try boot(size: CGSize(width: 951, height: 669))
@@ -78,19 +78,19 @@ extension SplitIOSTests {
         XCTAssertNil(agent.tap(["id": Int(try node(session, "row-a").id)])["error"])
         until("the book is in the detail") { split.shown.count == 2 && !agent.nativeInFlight() }
         let notes = try node(session, "notes-a"), wide = notes.frame
-        // The reply is in flight from the first report a route makes inside an animation UIKit has open
-        let tell = session.presenter.onCovers
+        // The reply is in flight from the first layout UIKit makes of the detail's column inside an animation it has
+        // open, before the route in it reports its update: the probe lies first in the column's view, across its width
         var replying = false
-        session.presenter.onCovers = { covers in
-            if !replying, UIView.inheritedAnimationDuration > 0 {
-                replying = true
-                session.publishCancelledReplyForTests()
-            }
-            tell?(covers)
-        }
+        let column = try XCTUnwrap(split.detail.view)
+        let probe = AnimationLayoutProbe(frame: column.bounds)
+        probe.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        probe.isUserInteractionEnabled = false
+        probe.inside = { replying = true; session.publishCancelledReplyForTests() }
+        column.insertSubview(probe, at: 0)
+        defer { probe.removeFromSuperview() }
         XCTAssertNil(agent.tap(["id": Int(try node(session, "info-a").id)])["error"])
         until("the detail's content is laid out beside the inspector") { notes.frame.width != wide.width }
-        XCTAssertTrue(replying, "the detail reported its safe area inside UIKit's animation")
+        XCTAssertTrue(replying, "the reply was in flight as UIKit laid the columns out inside its animation")
         XCTAssertNotNil(Self.longest(notes.layer), "the detail's content moves inside the column's animation")
     }
 
@@ -270,6 +270,18 @@ extension SplitIOSTests {
         XCTAssertNil(agent.tap(["id": Int(try node(session, "notes-info-a").id)])["error"])
         until("the notes' info is in the inspector's column") { split.inspecting != nil && split.controller.transitionCoordinator == nil && !agent.nativeInFlight() }
         return (session, agent, split)
+    }
+}
+
+/// A view that runs `inside` the first time it is laid out inside an animation UIKit has open: a view that resizes with
+/// its superview is laid out in that superview's layout, before its later siblings.
+private final class AnimationLayoutProbe: UIView {
+    var inside: (() -> Void)?
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let run = inside, UIView.inheritedAnimationDuration > 0 else { return }
+        inside = nil
+        run()
     }
 }
 #endif

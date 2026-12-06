@@ -103,6 +103,8 @@ package protocol NativeModuleHosting: AnyObject {
     func update(_ owner: NodeView)
     func destroy(id: UInt32)
     func laidOut(_ owner: NodeView)
+    /// Syncs a native view's D15 safe-area clearance and lent scroll views from the kernel's terms.
+    func syncSafeArea(_ owner: NodeView, terms: ScrollTerms?)
     func release(_ owner: NodeView)
     func recycleFar(hide: CGFloat, release: CGFloat, _ distance: (NodeView) -> CGFloat?) -> [NodeView]
     var snapshotViews: [UInt32: NativePlatformView] { get }
@@ -189,6 +191,7 @@ final class NoNativeModule: NativeModuleHosting {
     func update(_ owner: NodeView) {}
     func destroy(id: UInt32) {}
     func laidOut(_ owner: NodeView) {}
+    func syncSafeArea(_ owner: NodeView, terms: ScrollTerms?) {}
     func release(_ owner: NodeView) {}
     func recycleFar(hide: CGFloat, release: CGFloat, _ distance: (NodeView) -> CGFloat?) -> [NodeView] { [] }
     var snapshotViews: [UInt32: NativePlatformView] { [:] }
@@ -336,7 +339,7 @@ extension Presenter {
     /// What of `node`'s scroll view changed outside Exact, which owns it.
     package func scrollOwnedChanges(_ node: NodeView) -> [String] {
         guard let scroll = node.scrollView else { return [] }
-        return RouteGeometry.ownedChanges(scroll, of: node, insetByUIKit: navigation.insetByUIKit(node))
+        return RouteGeometry.ownedChanges(scroll, of: node)
     }
     /// Whether a native list is making `id`'s row now.
     package func listCreating(_ id: UInt32) -> Bool { pool.list(creating: id) != nil }

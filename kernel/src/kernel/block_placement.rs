@@ -61,7 +61,6 @@ pub(crate) fn own_placement(arena: &NodeArena, held: &Held) -> ([f32; 4], [bool;
         || (!rows.iter().any(|&r| mask.has(r)) && !has_fixed_size)
         || readers.container.contains(held.slot)
         || readers.observed.contains_key(&held.slot)
-        || readers.local.contains(held.slot)
     {
         return ([0.0; 4], [false; 4]);
     }
@@ -363,14 +362,11 @@ impl crate::Kernel {
             .collect()
     }
 
-    /// Under the owner layout, the allocation rectangle of `view`'s block in its layout space
-    /// (`origin` and `used` size) when `view` is a content owner (LLP 1123 D2, D3). Returns `None`
-    /// when the owner layout is off, `view` is not an owner (including top-layer and bar-item
-    /// boxes), its block is hidden, or its block has zero size.
+    /// The allocation rectangle of `view`'s block in its layout space (`origin` and `used` size)
+    /// when `view` is a content owner (LLP 1123 D2, D3). Returns `None` when `view` is not an
+    /// owner (including top-layer and bar-item boxes), its block is hidden, or its block has zero
+    /// size.
     pub fn owner_block(&self, view: crate::ViewId) -> Option<crate::Frame> {
-        if !self.owner_layout() {
-            return None;
-        }
         let slot = self.arena.slot_of(view)?;
         let held = self.arena.blocks.held(slot)?;
         if !is_owner(&self.arena, held)

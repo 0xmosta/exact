@@ -17,6 +17,7 @@ component KeyboardForm
   state reps = ""
   state weight = ""
   state benchReps = ""
+  state deadliftReps = ""
   state added = 0
   state author = ""
   state memo = ""
@@ -28,6 +29,8 @@ component KeyboardForm
     weight = v
   action editBenchReps(v: string)
     benchReps = v
+  action editDeadliftReps(v: string)
+    deadliftReps = v
   action add
     added = added + 1
   action editAuthor(v: string)
@@ -83,6 +86,24 @@ component KeyboardForm
                           aria-label="Bench reps" text-align="end" testId="bench-reps" flex=1 min-width=0
                       row
                         button press=add testId="bench-add" flex=1
+                          text "Add Set"
+                    // Rows enough that Deadlift lies past the list's bounds, which reach under the keys and the tab
+                    // bar to the window's foot (LLP 1123 D13): its row has no cell until a reveal scrolls to it
+                    section
+                      header
+                        text "Notes"
+                      for i in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] key=i
+                        row
+                          text `Note ${i}`
+                    section
+                      header
+                        text "Deadlift"
+                      row
+                        text "Reps"
+                        input appearance="none" value=deadliftReps input=editDeadliftReps inputmode="numeric" placeholder="5"
+                          aria-label="Deadlift reps" text-align="end" testId="deadlift-reps" flex=1 min-width=0
+                      row
+                        button press=add testId="deadlift-add" flex=1
                           text "Add Set"
                 else if e.name == "pinned"
                   scroll id=`content-${e.id}` flex=1 min-height=0 padding=16 gap=12 testId="pinned-scroll"

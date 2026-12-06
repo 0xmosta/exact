@@ -175,10 +175,6 @@ pub trait CoreStyle {
     fn absolute_clearance(&self) -> Rect<f32> {
         Rect::ZERO
     }
-    /// EXACT PATCH 75: inset edges that clear the same safe area themselves.
-    fn inset_credit(&self) -> u8 {
-        0
-    }
     /// EXACT PATCH 81: whether the box is a bar, which its parent places rather than the
     /// absolute pass of its containing block.
     fn is_bar(&self) -> bool {
@@ -1043,9 +1039,6 @@ impl<S: CheapCloneStr> CoreStyle for Style<S> {
     fn absolute_clearance(&self) -> Rect<f32> {
         self.rare.absolute_clearance
     }
-    fn inset_credit(&self) -> u8 {
-        self.rare.inset_credit
-    }
     fn is_bar(&self) -> bool {
         self.rare.bar.is_some()
     }
@@ -1187,9 +1180,6 @@ impl<T: CoreStyle> CoreStyle for &'_ T {
     }
     fn absolute_clearance(&self) -> Rect<f32> {
         (*self).absolute_clearance()
-    }
-    fn inset_credit(&self) -> u8 {
-        (*self).inset_credit()
     }
     fn is_bar(&self) -> bool {
         (*self).is_bar()

@@ -315,9 +315,17 @@ fn a_modal_route_with_no_detent_rests_below_the_status_bar() {
     after(&mut p, 1000.0);
     let body = rect(&mut p, "form-body");
     assert!(near(body.1, STATUS + SHEET_HANDLE), "{body:?}");
-    // Laid out to the window's foot, the gesture bar's room left out.
-    let route = p.host().kernel().node(id(&p, "route-form")).unwrap().frame;
-    assert!(near(route.height, H - STATUS), "{route:?}");
+    // Laid out to the window's foot: the owner block spans below the status bar,
+    // and its content root clears the sheet handle and bottom gesture bar (LLP 1123 D3).
+    let route_id = id(&p, "route-form");
+    let block = p.host().kernel().owner_block(route_id).unwrap();
+    assert!(near(block.height, H - STATUS), "{block:?}");
+    let route = p.host().kernel().node(route_id).unwrap().frame;
+    assert!(near(route.y, SHEET_HANDLE), "{route:?}");
+    assert!(
+        near(route.height, H - STATUS - SHEET_HANDLE - FOOT),
+        "{route:?}"
+    );
 }
 
 #[test]

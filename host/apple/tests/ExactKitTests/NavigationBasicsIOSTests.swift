@@ -159,31 +159,6 @@ final class NavigationBasicsIOSTests: XCTestCase {
         XCTAssertTrue(hearsTouches(p.viewport) && !hearsTouches(p.documentMount), "light dismissal hears the document where it is")
     }
 
-    func testPageScrollDoesNotChangeRouteClearance() throws {
-        guard hostedWindowScene() != nil else {
-            throw missing("scene", "route clearance follows native bars independently of page scrolling")
-        }
-        let session = try fixture("page-scroll-clearance", plan: "EXACT_PUSHED_TITLE_PLAN"), p = session.presenter
-        // The visual policy keeps a route viewport that scrolls the route's whole page.
-        p.apply(wireBatch([["op": "props", "id": Int(try node(session, "app").id), "set": ["interactiveWidget": "resizes-visual"]]]))
-        try tapNode(session, "home-open-viewport")
-        XCTAssertEqual(Agent(session: session).clock(["settle": true])["settled"] as? Bool, true)
-        let nav = try XCTUnwrap(p.navigationHost.primaryNavigation)
-        let route = try XCTUnwrap(nav.topViewController as? RouteController)
-        let page = try XCTUnwrap(route.contentViewport)
-        bottomToolbar(nav, route, shown: true)
-        p.apply(wireBatch([["op": "content", "id": route.node.id, "w": route.node.bounds.width, "h": page.bounds.height + 200]]))
-        route.fitContentViewport()
-        let cover = try XCTUnwrap(p.navigationHost.covers[route.node.id]), clearance = route.bottomClearance
-        XCTAssertGreaterThan(clearance, 0)
-        XCTAssertGreaterThan(page.contentSize.height, page.bounds.height + 40)
-        page.setContentOffset(CGPoint(x: 0, y: 40), animated: false)
-        XCTAssertEqual(page.contentOffset.y, 40, accuracy: 0.5)
-        p.navigationHost.reportCovers()
-        XCTAssertEqual(p.navigationHost.covers[route.node.id], cover)
-        XCTAssertEqual(route.bottomClearance, clearance)
-    }
-
     /// A route's page viewport takes the route's `keyboardDismissMode` as the route's props commit, and gives it up as
     /// they clear it, while the owners' reports wait behind a slice and with no layout of the route in between
     /// (LLP 1115.000 D9.1).
@@ -247,15 +222,9 @@ final class NavigationBasicsIOSTests: XCTestCase {
         XCTAssertEqual(session.appliedBatches, applied, "a placement-only scroll skips the presentation pass")
         p.hostDocument(fixed: false)
         XCTAssertEqual(p.viewport.contentInset.bottom, p.keyboardInset, "an unpinned document owns keyboard accommodation again")
-        var room = p.viewport.contentInset
-        room.bottom += 40
-        p.viewport.contentInset = room
-        p.hostDocument(fixed: false)
-        XCTAssertEqual(p.viewport.contentInset, room, "unchanged ownership preserves room another inset writer added")
-        p.navigationHost.fitOwner()
-        XCTAssertEqual(p.viewport.contentInset.bottom, 40, "repinning removes only the keyboard's contribution")
+        // D14's writer is the viewport's one inset writer (LLP 1123 D14): dismissal takes the keyboard's term away
         setKeyboard(p, top: nil)
-        XCTAssertEqual(p.viewport.contentInset.bottom, 40, "dismissal preserves the other writer's contribution")
+        XCTAssertEqual(p.viewport.contentInset.bottom, 0, "dismissal removes the keyboard's term")
         XCTAssertEqual(content.contentOffset, .zero, "hiding the keyboard releases its scroll accommodation")
     }
 
@@ -856,17 +825,18 @@ final class NavigationBasicsIOSTests: XCTestCase {
         let (_, nav, chat) = try chat(session)
         let list = try node(session, "list-chat")
         let sv = try XCTUnwrap(list.scroll)
-        XCTAssertTrue(journal(session).contains("scrolls its content under the bar"))
+        XCTAssertTrue(journal(session).contains("registers scroller \(list.id) on its top edge"))
         XCTAssertEqual(sv.contentInsetAdjustmentBehavior, .automatic, "UIKit insets it")
-        XCTAssertEqual(list.convert(list.bounds, to: chat.view).minY, 0, accuracy: 0.5, "it starts under the bar")
+        // Reach outsets its scroll view past its box in the content root (LLP 1123 D13)
+        XCTAssertEqual(sv.convert(sv.bounds, to: chat.view).minY, 0, accuracy: 0.5, "it starts under the bar")
         XCTAssertEqual(sv.adjustedContentInset.top, chat.view.safeAreaInsets.top, accuracy: 0.5, "inset to the bar's bottom")
         XCTAssertFalse(nav.isNavigationBarHidden)
         // Its route's last child, it runs to the screen's bottom edge too, and
         // UIKit insets it by the home indicator (LLP 1116 D2): no band of the
         // route's background under it.
-        XCTAssertTrue(journal(session).contains("scrolls its content to the bottom edge"))
+        XCTAssertTrue(journal(session).contains("registers scroller \(list.id) on its bottom edge"))
         XCTAssertGreaterThan(chat.view.safeAreaInsets.bottom, 0, "a home indicator to go under")
-        XCTAssertEqual(list.convert(list.bounds, to: chat.view).maxY, chat.view.bounds.maxY, accuracy: 0.5, "it ends at the screen's edge")
+        XCTAssertEqual(sv.convert(sv.bounds, to: chat.view).maxY, chat.view.bounds.maxY, accuracy: 0.5, "it ends at the screen's edge")
         XCTAssertEqual(sv.adjustedContentInset.bottom, chat.view.safeAreaInsets.bottom, accuracy: 0.5, "inset by the home indicator")
         XCTAssertTrue(chat.contentScrollView(for: .bottom) === sv, "the bottom edge follows it")
         let css = { sv.contentOffset.y + sv.adjustedContentInset.top }
@@ -879,7 +849,9 @@ final class NavigationBasicsIOSTests: XCTestCase {
 
     /// The bottom edge (LLP 1116 D2): Detail's scroller has the "Open in"
     /// row under it, which keeps its place above the tab bar, the scroller
-    /// no inset of UIKit's.
+    /// clear of the band and inset by none of it (LLP 1123 D14). The route
+    /// names the scroller, so it is the bottom edge's too (the insets model's
+    /// rule 4).
     func testAFooterUnderTheScrollerKeepsTheBottomCover() throws {
         let session = try fixture("basics-footer")
         let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController)
@@ -891,41 +863,10 @@ final class NavigationBasicsIOSTests: XCTestCase {
         let list = try node(session, "list-detail"), footer = try node(session, "open-above-card")
         let sv = try XCTUnwrap(list.scroll)
         if #available(iOS 18.0, *) { XCTAssertFalse(tabs.isTabBarHidden, "Detail shows the tab bar") }
-        XCTAssertEqual(sv.contentInsetAdjustmentBehavior, .never)
         XCTAssertEqual(sv.adjustedContentInset.bottom, 0)
         XCTAssertEqual(footer.convert(footer.bounds, to: detail.view).maxY, detail.view.bounds.maxY - detail.view.safeAreaInsets.bottom,
                        accuracy: 0.5, "the footer stays above the tab bar")
-        XCTAssertNil(detail.contentScrollView(for: .bottom))
-    }
-
-    /// A route's closed menus and confirmations take no place in its flow, as
-    /// a browser lays out neither: one written after its scroller leaves the
-    /// scroller at the bottom edge (euxy's Patterns tab, clipped at the tab
-    /// bar by its sort menu and its "Restore factory presets?" dialog).
-    func testTopLayerBoxesAfterAScrollerLeaveItAtTheBottomEdge() {
-        let p = Presenter()
-        var next: UInt32 = 0
-        func box(_ parent: NodeView?, y: CGFloat, height: CGFloat, props: [String: String] = [:], scrolls: Bool = false) -> NodeView {
-            next += 1
-            let n = NodeView(id: next, kind: "view", presenter: p)
-            n.props = props
-            n.frame = CGRect(x: 0, y: y, width: 400, height: height)
-            if scrolls { n.style["overflow_y"] = .string("scroll"); n.syncScroll() }
-            parent?.container.addSubview(n)
-            return n
-        }
-        let route = box(nil, y: 0, height: 600)
-        _ = box(route, y: 0, height: 100)
-        // Closed, a top-layer box is covered whole: laid out at no size.
-        _ = box(route, y: 0, height: 0, props: ["popover": "auto"])
-        let scroller = box(route, y: 100, height: 500, scrolls: true)
-        let menu = box(route, y: 0, height: 0, props: ["popover": "auto"])
-        let dialog = box(route, y: 0, height: 0, props: ["semanticTag": "dialog"])
-        XCTAssertTrue(NavigationHost.bottomScroller(in: route, scale: 3) === scroller)
-        XCTAssertFalse(RouteGeometry.inFlow(menu))
-        XCTAssertFalse(RouteGeometry.inFlow(dialog))
-        _ = box(route, y: 0, height: 0)
-        XCTAssertNil(NavigationHost.bottomScroller(in: route, scale: 3), "a box in the flow after it still keeps the cover")
+        XCTAssertTrue(detail.contentScrollView(for: .bottom) === sv)
     }
 
     /// A route that paints no background shows what the web shows through
@@ -970,7 +911,8 @@ final class NavigationBasicsIOSTests: XCTestCase {
         XCTAssertTrue(nav.isNavigationBarHidden, "a route that says it has no bar has none")
         XCTAssertLessThan(photo.view.safeAreaInsets.top, chatTop, "only the status bar is left above it")
         let view = try node(session, "photo-view")
-        XCTAssertEqual(view.convert(view.bounds, to: photo.view).minY, photo.view.safeAreaInsets.top, accuracy: 0.5,
+        // Its background reaches under the status bar; its laid-out box starts below it (LLP 1123 D3, D13)
+        XCTAssertEqual(view.convert(view.laidOutBox, to: photo.view).minY, photo.view.safeAreaInsets.top, accuracy: 0.5,
                        "its content starts below the status bar, the page not covering it")
         XCTAssertFalse(journal(session).contains("navigation bar visibility changed outside Exact"))
         // With no bar the edge swipe still pops it.
@@ -1222,9 +1164,6 @@ final class NavigationBasicsIOSTests: XCTestCase {
         let inset = sv.adjustedContentInset
         XCTAssertGreaterThan(inset.top, 0, "under the bar")
         XCTAssertGreaterThan(inset.bottom, 0, "over the home indicator")
-        until("the kernel has the scroller's insets") {
-            session.presenter.navigationHost.covers[list.id] == .inset(top: inset.top, bottom: inset.bottom)
-        }
         let bottom = chat.view.bounds.maxY - chat.view.safeAreaInsets.bottom
         let tall = { session.presenter.views.values.contains { $0.props["testId"] == "tall-chat" } }
         try tapNode(session, "toggle-short-chat")
@@ -1238,7 +1177,7 @@ final class NavigationBasicsIOSTests: XCTestCase {
         try tapNode(session, "toggle-short-chat")
         until("the tall box is back") { tall() }
         spin(0.3)
-        XCTAssertEqual(list.convert(list.bounds, to: chat.view).maxY, chat.view.bounds.maxY, accuracy: 0.5, "it still runs to the edge")
+        XCTAssertEqual(sv.convert(sv.bounds, to: chat.view).maxY, chat.view.bounds.maxY, accuracy: 0.5, "it still runs to the edge")
         list.pendingScrollTop = 100_000
         list.applyPendingScroll()
         spin(0.3)
@@ -1276,7 +1215,7 @@ final class NavigationBasicsIOSTests: XCTestCase {
         }
         XCTAssertTrue(route.edgeScroll === list)
         XCTAssertTrue(route.contentScrollView(for: .bottom) === sv)
-        XCTAssertEqual(list.convert(list.bounds, to: route.view).maxY, route.view.bounds.maxY, accuracy: 0.5)
+        XCTAssertEqual(sv.convert(sv.bounds, to: route.view).maxY, route.view.bounds.maxY, accuracy: 0.5, "its scroll view reaches the foot (LLP 1123 D13)")
         var metrics: [Double]?
         session.presenter.onScroll = { id, values in if id == list.id { metrics = values } }
         list.handlers.insert("scroll")
@@ -1299,7 +1238,8 @@ final class NavigationBasicsIOSTests: XCTestCase {
         try tapNode(session, "toggle-short-chat")
         until("the tall content is gone") { !session.presenter.views.values.contains { $0.props["testId"] == "tall-chat" } }
         bottomToolbar(nav, route, shown: true)
-        func automaticBottom() -> CGFloat { max(0, sv.adjustedContentInset.bottom - sv.contentInset.bottom) }
+        // D14's writer takes the toolbar's band as its occupied depth (LLP 1123 D14), whatever part UIKit adjusts
+        func automaticBottom() -> CGFloat { sv.adjustedContentInset.bottom }
         func fits() -> Bool {
             abs(sv.contentSize.height + sv.adjustedContentInset.top + sv.adjustedContentInset.bottom - sv.bounds.height) < 0.5
         }

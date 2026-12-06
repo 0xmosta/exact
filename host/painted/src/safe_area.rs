@@ -3,8 +3,8 @@
 //! its laid-out border box, its layout, its children and what reads its geometry staying where they are. A scroller's
 //! claim is its reach, which grows its scrollport and the frame that takes its hits while its decoration keeps its box,
 //! and D14's content insets, which widen its scroll range; CSS `scrollTop` and `scrollLeft` stay the offsets the
-//! presenter keeps. Tests set them; activation (stage 5) sets them from the kernel's `Kernel::box_reach` and
-//! `Kernel::scroll_terms` after each layout.
+//! presenter keeps. `Presenter::sync_reach` sets them from the kernel's `Kernel::box_reach` and
+//! `Kernel::all_scroll_terms` after each layout.
 use exact_kernel::{Kernel, NodeKey, ViewId};
 use std::collections::HashMap;
 

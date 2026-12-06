@@ -133,7 +133,7 @@ package final class Presenter {
     package lazy var dialogs = DialogHost(self)
     /// Subtrees shown in a native container's view (LLP 1115.002 D8.2).
     package lazy var blocks = BlockHost(self)
-    /// Under the owner layout, the kernel's reach and scroll terms (LLP 1123 D13, D14).
+    /// The kernel's reach and scroll terms (LLP 1123 D13, D14).
     package lazy var ownerTerms = OwnerTermsMac(self)
     /// Lists whose rows a table holds (LLP 1115.002 D5, stage 3a).
     package lazy var tables = TableHost(self)

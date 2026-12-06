@@ -534,29 +534,6 @@ final class BoxExtensionIOSTests: XCTestCase {
         XCTAssertTrue(seen.contains { $0 > 251 && $0 < 299 }, "the picture was seen between its two widths: \(seen)")
     }
 
-    /// A presenter's edge pass sizes the extensions of the boxes it presents, never another session's: two sessions
-    /// can share a window, as the sample host's do.
-    func testAnEdgePassLeavesAnotherPresentersExtensions() throws {
-        guard let scene = hostedWindowScene() else { throw missing("scene", "a box reaches page edges only in a scene's window") }
-        let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 300, height: 400)
-        self.window = window
-        let first = Presenter(), second = Presenter()
-        for p in [first, second] { p.viewport.frame = window.bounds; window.addSubview(p.viewport) }
-        window.makeKeyAndVisible()
-        let image = NodeView(id: 1, kind: "image", presenter: first)
-        first.views[1] = image; first.viewport.addSubview(image)
-        image.frame = CGRect(x: 40, y: 100, width: 200, height: 100)
-        image.applyProps(set: ["boxExtendEdges": "left right"], clear: [])
-        let asked = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 0)
-        image.setExtension(asked)
-        second.reachPageEdges()
-        XCTAssertEqual(image.extras?.extensionAsked, asked, "another presenter's pass leaves the extension")
-        // Its own pass sizes it: outside any route the box reaches no side
-        first.reachPageEdges()
-        XCTAssertEqual(image.extras?.extensionAsked, .zero, "its own presenter's pass sizes it")
-    }
-
     /// The mirror's box draws the picture as the image's own layer does, which it hides: by the image's
     /// `image-rendering`, its mirrors too, and in its colour range, following a changed `dynamic-range-limit`; a blurred
     /// level, whose pixels are 8-bit, is standard range.

@@ -97,21 +97,23 @@ impl<D: DataSource> Host<D> {
         &mut self,
         size: Option<(f32, f32)>,
         insets: Option<[f32; 4]>,
-        root_local: Option<[f32; 4]>,
+        session_band: Option<[f32; 4]>,
         bar_safe: Option<([f32; 4], bool)>,
         keyboard: Option<f32>,
         segments: Option<(exact_runner::Fold, Vec<exact_kernel::Rect>)>,
     ) -> Result<bool, String> {
         let before = self.runner.kernel().env();
+        let before_session_band = self.runner.kernel().session_band();
         let mut restyled = false;
         if let Some([top, right, bottom, left]) = insets {
             let env = before.with_insets(top, right, bottom, left);
             restyled =
                 (self.runner.kernel_mut().set_env(env)).map_err(|e| format!("safe area: {e:?}"))?;
+            let band = session_band.unwrap_or([top, right, bottom, left]);
             restyled |= self
                 .runner
                 .kernel_mut()
-                .set_root_local_insets(root_local)
+                .set_session_band(band)
                 .map_err(|e| {
                     let _ = self.runner.kernel_mut().set_env(before.clone());
                     format!("safe area: {e:?}")
@@ -152,7 +154,7 @@ impl<D: DataSource> Host<D> {
                     self.runner.kernel_mut().set_env(before.clone()).ok();
                     self.runner
                         .kernel_mut()
-                        .set_root_local_insets(before.root_local)
+                        .set_session_band(before_session_band)
                         .ok();
                     (
                         self.navigation.bars.window_safe,
@@ -172,7 +174,7 @@ impl<D: DataSource> Host<D> {
                 let _ = self
                     .runner
                     .kernel_mut()
-                    .set_root_local_insets(before.root_local);
+                    .set_session_band(before_session_band);
                 let _ = self.runner.kernel_mut().set_segments(
                     before.cols,
                     before.rows,
@@ -194,7 +196,7 @@ impl<D: DataSource> Host<D> {
         }
         if size.is_some()
             || insets.is_some()
-            || root_local.is_some()
+            || session_band.is_some()
             || bar_safe.is_some()
             || keyboard.is_some()
             || fold.is_some()

@@ -86,7 +86,7 @@ private func inkMiddle(_ draw: (CGContext, CGRect) -> Void) throws -> Double {
 /// The kernel's style bits for an atom's paint rows: `background-color`,
 /// `text-decoration-line` and the ring's `outline-width`, `outline-color`
 /// and `outline-offset`.
-private let fillRow = 47, underlineRow = 71, ringRow = 225, ringInkRow = 226, ringOffsetRow = 227
+private let fillRow = 47, underlineRow = 71, ringRow = 224, ringInkRow = 225, ringOffsetRow = 226
 
 /// The RGBA of the pixel at `x`, `y` (from the top) of a 40 by 20 picture `draw` paints.
 private func pixel(_ x: Int, _ y: Int, _ draw: (CGContext, CGRect) -> Void) throws -> [Int] {

@@ -200,40 +200,20 @@ extension NodeView {
             return position(child.siblingPaintRank)
         }.min()
         var pastNavigation = false
-        // Each child's place, and the sibling a control bar is lifted over.
-        let placed = children.map { (child: PaintView) -> (depth: CGFloat, over: NodeView?) in
+        var depths = children.map { (child: PaintView) -> CGFloat in
             let rank = child.siblingPaintRank
             let own = position(rank)!
             // Place a qualifying fixed holder just past its plane so ties (plane 1 vs rank 1) win without reordering subviews.
-            if child is FixedHolder { return (own + 0.00095, nil) }
+            if child is FixedHolder { return own + 0.00095 }
             let node = child as? NodeView
             if let plane, let lowest, own <= plane {
                 if rank == 1 && child.paintForeground {
                     pastNavigation = true
                 } else if node?.navigationPaint == .besideRoutes || (pastNavigation && rank == 1 && node?.navigationPaint != .represented) {
-                    return (plane + 0.0001 + 0.0008 * (plane > lowest ? (own - lowest) / (plane - lowest) : 1), node?.bandOver)
+                    return plane + 0.0001 + 0.0008 * (plane > lowest ? (own - lowest) / (plane - lowest) : 1)
                 }
             }
-            return (own, node?.bandOver)
-        }
-        var depths = placed.map(\.depth)
-        // A control bar (LLP 1131 D3) goes just over its sibling that holds its scroller, as that sibling is
-        // placed: a third of the way to the next place above, the origin's included, where native layers stay
-        // (or of a step past the last place). The sibling's equals after it in the tree painted over it and
-        // stay over the bar, at two thirds, a bar among them included: it is over its sibling already and
-        // keeps its tree order. A bar ranked higher stays there. Bars lifted over one sibling share a place
-        // and keep their tree order. A sibling no longer among these children lifts nothing.
-        var lifts: [Int: [Int]] = [:]
-        for (i, lift) in placed.enumerated() {
-            guard let over = lift.over, let j = children.firstIndex(where: { $0 === over }) else { continue }
-            lifts[j, default: []].append(i)
-        }
-        for (j, bars) in lifts.sorted(by: { $0.key < $1.key }) {
-            let under = depths[j]
-            let step = (((depths + [0]).filter { $0 > under }.min() ?? under + 0.001) - under) / 3
-            let lifted = bars.filter { depths[$0] < under || depths[$0] == under && $0 < j }
-            for k in depths.indices where k > j && depths[k] == under { depths[k] = under + 2 * step }
-            for i in lifted { depths[i] = under + step }
+            return own
         }
         // Leave a container's only sublayer at the origin when its rank would raise it: no sibling is there for a
         // depth to order, and a layer at another depth costs the render server more for its whole subtree
@@ -530,13 +510,7 @@ private protocol ZeroRankProbe: AnyObject {
 }
 
 extension NodeView: ZeroRankProbe {
-    fileprivate var zeroRankBlocked: Bool {
-        #if os(macOS)
-        return false
-        #else
-        return bandOver != nil
-        #endif
-    }
+    fileprivate var zeroRankBlocked: Bool { false }
     fileprivate var zeroRankNeedsReset: Bool {
         #if os(macOS)
         return boxFilter?.picture != nil || shadowStand != nil

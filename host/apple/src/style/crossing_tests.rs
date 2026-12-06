@@ -699,10 +699,9 @@ fn basic_clips_cross_as_relative_geometry() {
 
 #[test]
 fn an_edge_effect_form_crosses_only_while_it_is_set() {
-    // @ref LLP 1123 D14 — each form crosses only while the kernel holds it set, so one the author
-    // clears with `unset` leaves its aspect to the retired `-exact-scroll-edge-effect` until
-    // activation (§"What it replaces"); a written `automatic` or `none` is set, and crosses as no edge
-    let source = "component App\n  view\n    column\n      column testId=\"both\" height=100 overflow-y=\"scroll\" -exact-scroll-edge-effect-style=\"top soft, bottom hard\" -exact-scroll-edge-effect-hidden=\"left start\"\n      column testId=\"written\" height=100 overflow-y=\"scroll\" -exact-scroll-edge-effect-style=\"top automatic\" -exact-scroll-edge-effect-hidden=\"none\"\n      column testId=\"cleared\" height=100 overflow-y=\"scroll\" -exact-scroll-edge-effect=\"none\" -exact-scroll-edge-effect-style=\"unset\" -exact-scroll-edge-effect-hidden=\"unset\"\n";
+    // @ref LLP 1123 D14 — each form crosses only while the kernel holds it set; a written
+    // `automatic` or `none` is set and crosses as 0, while `unset` leaves the rows absent.
+    let source = "component App\n  view\n    column\n      column testId=\"both\" height=100 overflow-y=\"scroll\" -exact-scroll-edge-effect-style=\"top soft, bottom hard\" -exact-scroll-edge-effect-hidden=\"left start\"\n      column testId=\"written\" height=100 overflow-y=\"scroll\" -exact-scroll-edge-effect-style=\"top automatic\" -exact-scroll-edge-effect-hidden=\"none\"\n      column testId=\"cleared\" height=100 overflow-y=\"scroll\" -exact-scroll-edge-effect-style=\"unset\" -exact-scroll-edge-effect-hidden=\"unset\"\n";
     let plan = contract::compile(source).unwrap().encode();
     let (host, boot) = crate::Host::boot(
         &plan,
@@ -742,7 +741,6 @@ fn an_edge_effect_form_crosses_only_while_it_is_set() {
     assert_eq!(rows(&written), [Some(0), Some(0), Some(0)], "{written}");
     let cleared = style("cleared");
     assert_eq!(rows(&cleared), [None, None, None], "{cleared}");
-    assert_eq!(cleared["scroll_edge_effect"], "none", "{cleared}");
 }
 
 #[test]

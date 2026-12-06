@@ -1082,6 +1082,9 @@ final class NativeViews: NativeModuleHosting {
         #endif
         #if os(iOS) || os(tvOS)
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        if let terms = owner.presenter?.owners.nativeTerms[owner.id] { syncSafeArea(owner, terms: terms) }
+        #else
+        if let terms = owner.presenter?.ownerTerms.nativeTerms[owner.id] { syncSafeArea(owner, terms: terms) }
         #endif
     }
 

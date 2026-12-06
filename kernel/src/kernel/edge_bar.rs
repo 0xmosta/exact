@@ -49,6 +49,27 @@ impl Kernel {
         })
     }
 
+    /// Every live laid-out `edge-effect` bar's registration, sorted by bar view id (LLP 1123 D12).
+    pub fn all_bar_edge_effects(&self) -> Vec<(crate::ViewId, Edge, Option<crate::ViewId>)> {
+        let arena = &self.arena;
+        let mut out: Vec<_> = arena
+            .observations
+            .bars
+            .styled
+            .iter()
+            .filter_map(|slot| {
+                let effect = self.bar_edge_effect(arena.key(slot))?;
+                let scroller = effect
+                    .scroller
+                    .and_then(|key| arena.resolve(key))
+                    .map(|s| arena.local_id(s));
+                Some((arena.local_id(slot), effect.edge, scroller))
+            })
+            .collect();
+        out.sort_unstable_by_key(|(id, _, _)| *id);
+        out
+    }
+
     /// The first scroller in tree order in `parent`'s content, its bars' branches left out, beneath
     /// its bar's `slot` on the edge `e` (D12). Another owner's or a top-layer box's layout is no
     /// part of the content, nor a box not laid out or under `display: none` when last laid out, nor

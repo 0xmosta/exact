@@ -530,6 +530,7 @@ final class WebViews: WebHosting {
         owner.addSubview(view)
         owner.web = view
         entry.platformView = view
+        owner.syncWebObscured()
         // Another guest starts its viewport range again from where its bars are now
         if old != nil, let held = entry.viewportRange {
             entry.viewportRange = (held.configuration, entry.obscured, entry.obscured)

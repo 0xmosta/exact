@@ -56,14 +56,13 @@ final class SplitIOSTests: XCTestCase {
 
     /// `fixture` booted in a window of `size` at the size class `width`
     /// (compact collapses the split, regular expands it); `link` starts the
-    /// launch; `ownerLayout` lays it out as LLP 1123's stage 5 does.
+    /// launch.
     func boot(_ fixture: String = "SPLIT_BACK", size: CGSize = CGSize(width: 402, height: 874),
-                      width: UIUserInterfaceSizeClass = .compact, mounted: Bool = true, link: String? = nil,
-                      ownerLayout: Bool = false) throws -> ExactSession {
+                      width: UIUserInterfaceSizeClass = .compact, mounted: Bool = true, link: String? = nil) throws -> ExactSession {
         if ExactEnv.authoredChrome { throw XCTSkip("under the agent's chrome the stack is not split") }
         let plan = try fixturePlan(fixture)
         ExactGroupedLists.install() // split-back's list is a grouped list
-        let session = ExactApp.shared.makeSession(label: "split-\(UUID().uuidString)", ownerLayout: ownerLayout)
+        let session = ExactApp.shared.makeSession(label: "split-\(UUID().uuidString)")
         self.session = session
         let view = ExactView(session: session), host = UIViewController()
         let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
@@ -723,26 +722,6 @@ final class SplitIOSTests: XCTestCase {
         until("collapsed on book b") { split.controller.isCollapsed && split.nested && has(session, "book-b") && !agent.nativeInFlight() }
         XCTAssertNil(agent.back()["error"])
         until("back at the list") { split.shown.count == 1 && !has(session, "book-b") && !agent.nativeInFlight() }
-    }
-
-    /// A split's sidebar over its detail is a side UIKit gives the detail's route, which the route's scroller runs under
-    /// as a hand-built detail's scroll view does (LLP 1188 D2, `platformSides`); what an app adds to a controller's safe
-    /// area is not.
-    func testTheSidebarOverTheDetailIsASideUIKitGivesTheDetail() throws {
-        let session = try boot(size: CGSize(width: 1100, height: 800), width: .regular)
-        let agent = Agent(session: session)
-        let split = try split(session)
-        until("expanded") { !split.controller.isCollapsed && !agent.nativeInFlight() }
-        try tap(session, "row-a")
-        until("book a is the detail") { split.shown.count == 2 && has(session, "book-a") && !agent.nativeInFlight() }
-        let route = try XCTUnwrap(split.detailRoutes.last as? RouteController)
-        let overlap = route.view.safeAreaInsets.left
-        try XCTSkipIf(overlap < 1, "the sidebar sits beside the detail here, not over it")
-        XCTAssertEqual(session.presenter.platformSides(of: route.node)?.left ?? 0, overlap, accuracy: 0.5)
-        route.additionalSafeAreaInsets.left = 10
-        route.view.layoutIfNeeded()
-        XCTAssertEqual(session.presenter.platformSides(of: route.node)?.left ?? 0, overlap, accuracy: 0.5, "what an app adds is not UIKit's")
-        route.additionalSafeAreaInsets.left = 0
     }
 
     /// A detail no row brought, one the app opened at its location as a

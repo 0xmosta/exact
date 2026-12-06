@@ -1039,7 +1039,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         }
         "-exact-press-color" | "press-color" => ":active color",
         "content-transition" => "-exact-content-transition",
-        "scroll-edge-effect" => "-exact-scroll-edge-effect",
+        "scroll-edge-effect" => "-exact-scroll-edge-effect-style",
         "hover-effect" => "-exact-hover-effect",
         "smart-invert" => "-exact-smart-invert",
         // React Native's `hitSlop` (Charlie, 2026-11-10).

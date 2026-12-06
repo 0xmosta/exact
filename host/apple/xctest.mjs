@@ -167,7 +167,6 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   writeFileSync(eagerList, readFileSync(resolve(root, 'scripts/fixtures/collection-fixed-chat.contract'), 'utf8')
     .replace('virtualized=true', 'virtualized=false').replace(' estimated-item-height=40', '').replace(' scrollFollowEnd=true', ''));
   contract([eagerList, '-o', env[`${prefix}_COLLECTION_FIXED_EAGER_PLAN`] = resolve(dir, 'collection-fixed-eager.plan')]);
-  contract([resolve(root, 'host/apple/tests/fixtures/side-reach.contract'), '-o', env[`${prefix}_SIDE_REACH_PLAN`] = resolve(dir, 'side-reach.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/arrangement-sizing.contract'), '-o', env[`${prefix}_ARRANGEMENT_SIZING_PLAN`] = resolve(dir, 'arrangement-sizing.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/canvas-capture.contract'), '-o', env[`${prefix}_CANVAS_CAPTURE_PLAN`] = resolve(dir, 'canvas-capture.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/range-adjust.contract'), '-o', env[`${prefix}_RANGE_ADJUST_PLAN`] = resolve(dir, 'range-adjust.plan')]);
@@ -330,8 +329,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/pushed-barless-route.contract'), '-o', env[`${prefix}_PUSHED_BARLESS_ROUTE_PLAN`] = resolve(dir, 'pushed-barless-route.plan')]);
   // FoldRouteIOSTests': a route with no bar on a laptop fold's lower segment.
   contract([resolve(root, 'host/apple/tests/fixtures/fold-route.contract'), '-o', env[`${prefix}_FOLD_ROUTE_PLAN`] = resolve(dir, 'fold-route.plan')]);
-  // NavigationBottomEdgeIOSTests': bottom-edge scroller swap and fresh-build differential (#3324).
-  contract([resolve(root, 'host/apple/tests/fixtures/bottom-edge-swap.contract'), '-o', env[`${prefix}_BOTTOM_EDGE_SWAP_PLAN`] = resolve(dir, 'bottom-edge-swap.plan')]);
+  // ContentOwnersIOSTests': a virtualized list as an arranged pane that UIKit hides and shows.
+  contract([resolve(root, 'host/apple/tests/fixtures/arranged-list.contract'), '-o', env[`${prefix}_ARRANGED_LIST_PLAN`] = resolve(dir, 'arranged-list.plan')]);
   // HeldStateTests' own (a card that presses over a flat leaf), beside them.
   contract([resolve(root, 'host/apple/tests/fixtures/held-state.contract'), '-o', env[`${prefix}_HELD_STATE_PLAN`] = resolve(dir, 'held-state.plan')]);
   // ScrollTimelineTests': a scroll timeline's and a view timeline's consumers (LLP 1057.003 D5).
@@ -411,6 +410,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/keyboard-sheet.contract'), '-o', env[`${prefix}_KEYBOARD_SHEET_PLAN`] = resolve(dir, 'keyboard-sheet.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/fitted-sheet-owner.contract'), '-o', env[`${prefix}_FITTED_SHEET_OWNER_PLAN`] = resolve(dir, 'fitted-sheet-owner.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/keyboard-toolbar.contract'), '-o', env[`${prefix}_KEYBOARD_TOOLBAR_PLAN`] = resolve(dir, 'keyboard-toolbar.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/keyboard-toolbar-short.contract'), '-o', env[`${prefix}_KEYBOARD_TOOLBAR_SHORT_PLAN`] = resolve(dir, 'keyboard-toolbar-short.plan')]);
   // PushedNoticeIOSTests': a pushed route whose row above navigationScroll mounts mid-push (#2055).
   contract([resolve(root, 'host/apple/tests/fixtures/pushed-notice.contract'), '-o', env[`${prefix}_PUSHED_NOTICE_PLAN`] = resolve(dir, 'pushed-notice.plan')]);
   // PlatformDefaultsIOSTests': Next fields whose submit moves the focus through the runner.

@@ -194,6 +194,8 @@ final class UpdateRecorderIOSTests: XCTestCase {
         let ticker = Ticker {
             guard let info = UIUpdateInfo.current(for: view) else { return }
             scroll.contentOffset.y += 7
+            // As a scroll view's delegate reports each offset, which keeps it the scroller the recording follows
+            FrameSampler.scrolled(scroll, in: session, person: false)
             moved[((info.estimatedPresentationTime - ExactEnv.t0) * 1000 * 100).rounded() / 100] = scroll.contentOffset.y
         }
         let link = CADisplayLink(target: ticker, selector: #selector(Ticker.tick))

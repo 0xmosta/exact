@@ -210,20 +210,21 @@ final class PadBarIOSTests: XCTestCase {
         setKeyboard(p, top: keys)
         let nav = try XCTUnwrap(p.navigationHost.primaryNavigation)
         let route = try XCTUnwrap(nav.topViewController as? RouteController)
-        waitFor("content draws under the accessory while its fields clear it") {
-            abs(route.node.bounds.height - self.keys) < 0.5
-                && abs(box(list).maxY - self.keys - bar.bounds.height) < 0.5
-                && list.adjustedContentInset.bottom >= bar.bounds.height
+        waitFor("content draws under the keys while its fields clear them") {
+            abs(route.node.convert(route.node.laidOutBox, to: nil).maxY - self.keys) < 0.5
+                && abs(box(list).maxY - window.bounds.maxY) < 0.5
+                && abs(list.adjustedContentInset.bottom - (window.bounds.maxY - self.keys)) < 0.5
                 && [from, swap].allSatisfy { box($0).maxY <= self.keys + 0.5 && box($0).minY >= box(nav.navigationBar).maxY - 0.5 }
         }
-        XCTAssertEqual(box(p.documentHost), window.bounds, "the native container remains full-size under the accessory")
-        XCTAssertEqual(box(list).maxY, keys + bar.bounds.height, accuracy: 0.5, "the edge scroller draws under the glass keys")
-        XCTAssertGreaterThanOrEqual(list.adjustedContentInset.bottom, bar.bounds.height, "its content clears the accessory")
+        XCTAssertEqual(box(p.documentHost), window.bounds, "the native container remains full-size under the keys")
+        XCTAssertEqual(route.node.convert(route.node.laidOutBox, to: nil).maxY, keys, accuracy: 0.5, "the route's content root ends at the keys' top (LLP 1123 D3, D7)")
+        XCTAssertEqual(box(list).maxY, window.bounds.maxY, accuracy: 0.5, "the edge scroller draws under the keys to the window's bottom (D13)")
+        XCTAssertEqual(list.adjustedContentInset.bottom, window.bounds.maxY - keys, accuracy: 0.5, "its content clears the keys and their bar")
         XCTAssertNil(route.contentViewport, "the screen uses its authored scroller directly")
         var ancestor = list.superview
         while let view = ancestor {
             if view.clipsToBounds {
-                XCTAssertGreaterThanOrEqual(box(view).maxY, keys + bar.bounds.height - 0.5, "the accessory's drawing band survives ancestor clipping")
+                XCTAssertGreaterThanOrEqual(box(view).maxY, box(list).maxY - 0.5, "the drawing band under the keys survives ancestor clipping")
             }
             ancestor = view.superview
         }
@@ -239,26 +240,27 @@ final class PadBarIOSTests: XCTestCase {
         // The keys gone, the canvas again.
         from.field?.resignFirstResponder()
         setKeyboard(p, top: nil)
+        let band = route.view.safeAreaInsets.bottom
         waitFor("the drawing band and its background leave with the keyboard") {
-            p.keyboardTop == nil && p.views.values.first { $0.props["testId"] == "content" }?.pageBand.bottom == 0
+            p.keyboardTop == nil && abs((p.views.values.first { $0.props["testId"] == "content" }?.reach.bottom ?? 0) - band) < 0.5
                 && view.backgroundColor?.resolvedColor(with: view.traitCollection) == canvas.resolvedColor(with: view.traitCollection)
         }
         XCTAssertEqual(view.backgroundColor?.resolvedColor(with: view.traitCollection), canvas.resolvedColor(with: view.traitCollection))
-        XCTAssertEqual(try node("content").pageBand.bottom, 0, "the accessory inset leaves with the keyboard")
+        XCTAssertEqual(try node("content").reach.bottom, band, accuracy: 0.5, "the list reaches only the home indicator's band again")
     }
 
     private var keysFrame: CGRect?
 
-    /// LLP 1123 D13 under the owner layout: under `resizes-content` the edge list is laid out above the system keys and
+    /// LLP 1123 D13: under `resizes-content` the edge list is laid out above the system keys and
     /// drawn under them to the window's bottom, its content inset clearing the keys and their bar, as a hand-built
     /// `UITableViewController` keeps its table whole under the keys; the focused field stays above them.
-    func testUnderTheOwnerLayoutTheListReachesUnderTheKeysAndItsContentClearsThem() throws {
+    func testTheListReachesUnderTheKeysAndItsContentClearsThem() throws {
         guard let scene = hostedWindowScene() else {
             throw missing("scene", "the system keyboard needs the hosted app's window scene")
         }
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_PAD_BAR_PLAN"], "build.mjs --test --ios compiles the pad-bar fixture")
         ExactGroupedLists.install()
-        let session = ExactApp.shared.makeSession(label: "pad-bar-owner", ownerLayout: true)
+        let session = ExactApp.shared.makeSession(label: "pad-bar-owner")
         self.session = session
         let view = ExactView(session: session), host = UIViewController()
         let window = UIWindow(windowScene: scene)

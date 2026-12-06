@@ -286,7 +286,7 @@ fn the_safe_area_attributes_lower_to_their_rows() {
 #[test]
 fn the_keyboard_readings_lower_with_or_without_a_fallback() {
     // UIKit's default guide composed from the readings (its safe-area term
-    // reads the content owner's inset until activation), the guide that
+    // is the box's own observation), the guide that
     // follows an undocked keyboard too, and a reading with a fallback, which
     // the kernel takes where the reading is unavailable (LLP 1123 D5, D9)
     let guide = "max(var(--exact-keyboard-inset-bottom), var(--exact-safe-area-inset-bottom))";

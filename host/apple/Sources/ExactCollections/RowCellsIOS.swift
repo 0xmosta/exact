@@ -477,7 +477,7 @@ final class RowCells: RowCellsHosting {
     private func drop() { letGo(animated: false) }
 
     /// The cell `row` stands in, in its list's content: the row across the list's scroll view, as a plain list's cell
-    /// spans its collection view, which reaches past the list's box under a side's safe area (`Presenter.sideReach`)
+    /// spans its collection view, which reaches past the list's box under a side's safe area (LLP 1123 D13)
     private func cell(of row: NodeView, in list: NodeView) -> CGRect {
         let content = list.container
         let port = list.scroll.map { content.convert($0.bounds, from: $0) } ?? content.convert(list.bounds, from: list)

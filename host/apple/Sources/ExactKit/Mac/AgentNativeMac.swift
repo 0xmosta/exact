@@ -279,7 +279,8 @@ extension Presenter {
                 } else { report.skip("reparented"); continue }
                 if collections.owns(parent) { sizeOnly = true }
             } else if sv !== root { report.skip("reparented"); continue }
-            report.compare(id, kernel: f.rect, native: v.frame, sizeOnly: sizeOnly)
+            // A box is compared where it is placed, less what reach draws past it (LLP 1123 D13)
+            report.compare(id, kernel: f.rect, native: v.placedFrame, sizeOnly: sizeOnly)
         }
     }
 }

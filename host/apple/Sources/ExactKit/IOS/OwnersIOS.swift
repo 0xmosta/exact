@@ -271,22 +271,30 @@ package final class OwnerBlocks {
     /// Each block's rectangle in its root's coordinates (`BatchOp.blockRect`),
     /// as the last layout sent it: what an open popover is reported by.
     package private(set) var blockRects: [UInt32: CGRect] = [:]
-    /// The block of the owner whose root `id` is laid out at `laid`, in the same coordinates: under the owner layout the
-    /// root lies in its content root, the block less what its host clears (LLP 1123 D3), and the block is where layout
-    /// places the owner; otherwise `laid`
+    /// The block of the owner whose root `id` is laid out at `laid`, in the same coordinates: the
+    /// root lies in its content root, the block less what its host clears (LLP 1123 D3), and the
+    /// block is where layout places the owner.
     package func block(of id: UInt32, laid: CGRect) -> CGRect {
-        guard presenter.session?.ownerLayout == true, let block = blockRects[id] else { return laid }
+        guard let block = blockRects[id] else { return laid }
         return block.offsetBy(dx: laid.minX, dy: laid.minY)
     }
     /// How far in from each edge of its block each owner's root lies by its own placement with nothing cleared, top right
-    /// bottom left (LLP 1123 D3, "A root its own placement sets in"), as the last batch under the owner layout sent it.
+    /// bottom left (LLP 1123 D3, "A root its own placement sets in"), as the last batch sent it.
     package private(set) var rootOffsets: [UInt32: UIEdgeInsets] = [:]
     /// What the host clears from each owner's allocation edges for its content root, top right bottom left
-    /// (`ownerCleared` ops; LLP 1123 D3, D4, D11), read by `IntoView`'s page alignment under the owner layout.
+    /// (`ownerCleared` ops; LLP 1123 D3, D4, D11), read by `IntoView`'s page alignment.
     package private(set) var ownerCleared: [UInt32: UIEdgeInsets] = [:]
     /// The scroller each owner registers on its top and bottom, by the owner's root, as the kernel's solve gives them
     /// (`edgeScrollers` ops; LLP 1123, the insets model's rule 4).
     package private(set) var edgeScrollers: [UInt32: (top: UInt32?, bottom: UInt32?)] = [:]
+    /// Each native view's safe-area terms (`nativeTerms` ops; LLP 1123 D15), by node id.
+    package private(set) var nativeTerms: [UInt32: ScrollTerms] = [:]
+    private var nativeTermsTouched: Set<UInt32> = []
+    /// Each owner root's own `additionalSafeAreaInsets` writes (`ownerWrites` ops; LLP 1123 D11), by owner root id.
+    private var ownerWrites: [UInt32: (additional: UIEdgeInsets, padding: UIEdgeInsets)] = [:]
+    private final class WeakController { weak var value: UIViewController?; init(_ value: UIViewController) { self.value = value } }
+    private var ownerWriteControllers: [UInt32: WeakController] = [:]
+    private var ownerWritesDirty = false
     #if os(iOS)
     /// What the kernel last sent for each box that does not scroll: its own reach (`reach` ops) and the reach it takes as
     /// the box an owner's native container is mounted in (`holderReach` ops; LLP 1123 D13, "A box that holds an owner").
@@ -302,20 +310,17 @@ package final class OwnerBlocks {
     }
     #endif
     /// Where the owner whose root `id` is laid out at `laid` lies by its own placement, in the same coordinates: its block
-    /// set in by its own insets, margins and size with nothing cleared, which a change of its clearance cannot move;
-    /// `laid` without the owner layout
+    /// set in by its own insets, margins and size with nothing cleared, which a change of its clearance cannot move.
     package func placed(_ id: UInt32, laid: CGRect) -> CGRect {
-        guard presenter.session?.ownerLayout == true else { return laid }
-        return block(of: id, laid: laid).inset(by: rootOffsets[id] ?? .zero)
+        block(of: id, laid: laid).inset(by: rootOffsets[id] ?? .zero)
     }
     #if os(iOS) || os(tvOS)
     /// Whether each take also samples the shown owners' updates in the pass that takes their blocks,
     /// after UIKit's layout, so a resize step's blocks, placements, bands and targets describe one
     /// native layout, taken when it is told and never while a report waits (LLP 1123 D2,
-    /// "Windows"): a session made with the owner layout samples them and sends them with the blocks
-    /// (`reports`); a test can set it either way.
+    /// "Windows"): on by default; a test can override it.
     package var samplesOwners: Bool {
-        get { sampling ?? (presenter.session?.ownerLayout == true) }
+        get { sampling ?? true }
         set { sampling = newValue }
     }
     private var sampling: Bool?
@@ -353,14 +358,12 @@ package final class OwnerBlocks {
     }
 
     /// Called when an external input outside `Presenter.apply` changes (e.g. a native target report
-    /// returning an empty batch), so fitted sheets re-evaluate under `ownerLayout` (LLP 1123 D7).
+    /// returning an empty batch), so fitted sheets re-evaluate (LLP 1123 D7).
     package func noteExternalInput() {
         contentEpoch &+= 1
         #if os(iOS)
-        if presenter.session?.ownerLayout == true {
-            presenter.modals.refreshFittedSheets()
-            presenter.dialogs.refreshFittedSheets()
-        }
+        presenter.modals.refreshFittedSheets()
+        presenter.dialogs.refreshFittedSheets()
         #endif
     }
 
@@ -375,10 +378,8 @@ package final class OwnerBlocks {
     /// Called after an outermost batch and its `afterBatch` callbacks finish (`Presenter.apply`).
     func refreshFittedAfterBatch() {
         #if os(iOS)
-        if presenter.session?.ownerLayout == true {
-            presenter.modals.refreshFittedSheets()
-            presenter.dialogs.refreshFittedSheets()
-        }
+        presenter.modals.refreshFittedSheets()
+        presenter.dialogs.refreshFittedSheets()
         #endif
     }
 
@@ -413,29 +414,41 @@ package final class OwnerBlocks {
     /// took kept terms for, in the order asked, with the set of them, and the buffer a drain walks.
     private var termsCame: [UInt32] = [], termsQueued: Set<UInt32> = [], draining: [UInt32] = [], termsChanged: Set<UInt32> = [], deferredTermsChanged: Set<UInt32> = []
 
-    /// Under the owner layout, the owners' updates sampled with these blocks and the session's update where it changed,
-    /// framed to go with the blocks in one call, which the kernel lays out once (LLP 1123 D2; the amendment of
-    /// 2026-11-29, "the insets model", rule 4). Without the owner layout no update is sent: an owner's cover still
-    /// pads its root, so its band would be cleared twice.
+    /// The owners' updates sampled with these blocks and the session's update where it changed,
+    /// framed to go with the blocks in one call, which the kernel lays out once (LLP 1123 D2;
+    /// the amendment of 2026-11-29, "the insets model", rule 4).
     private func reports(_ session: ExactSession) -> Data {
-        guard samplesOwners, session.ownerLayout else { return Data() }
+        guard samplesOwners else { return Data() }
         let updates = takeUpdates().sorted { $0.key < $1.key }.map { ($0.key, $0.value.encode()) }
         let wire = session.view.map { presenter.sessionUpdate(of: $0) }
         let changed = wire != nil && wire != toldSession
         if changed { toldSession = wire }
-        guard !updates.isEmpty || changed else { return Data() }
-        return Runtime.reportRecords(updates: updates, registrations: [], session: changed ? wire?.encode() : nil)
+        #if os(iOS)
+        let registrations = ExactNativeTarget.changed(in: session)
+        #else
+        let registrations: [Data] = []
+        #endif
+        guard !updates.isEmpty || changed || !registrations.isEmpty else { return Data() }
+        return Runtime.reportRecords(updates: updates, registrations: registrations, session: changed ? wire?.encode() : nil)
     }
     #endif
     init(_ presenter: Presenter) { self.presenter = presenter }
 
-    /// The batch's `block` op, one with no size taking the block away, and under the owner layout its `rootOffset`,
-    /// `edgeScrollers`, `reach`, `holderReach` and `scrollTerms` ops (`applyReach`).
+    /// The batch's `block` op, one with no size taking the block away, and its `rootOffset`,
+    /// `ownerCleared`, `edgeScrollers`, `ownerWrites`, `scrollportBars`, `barEdgeEffects`,
+    /// `nativeTerms`, `reach`, `holderReach` and `scrollTerms` ops.
     func applied(_ op: BatchOp) {
         if op.op == .destroy {
             rootOffsets[op.id] = nil
             ownerCleared[op.id] = nil
             edgeScrollers[op.id] = nil
+            nativeTerms[op.id] = nil
+            nativeTermsTouched.remove(op.id)
+            if ownerWrites.removeValue(forKey: op.id) != nil || ownerWriteControllers[op.id] != nil {
+                if let prev = ownerWriteControllers.removeValue(forKey: op.id)?.value {
+                    ContributionsIOS.existing(on: prev)?.writeRoot(op.id, additional: .zero, padding: .zero)
+                }
+            }
             #if os(iOS)
             boxReach[op.id] = nil
             holderReach[op.id] = nil
@@ -452,13 +465,93 @@ package final class OwnerBlocks {
             let c = (op.payload["cleared"] as? [Any])?.compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
             ownerCleared[op.id] = c?.count == 4 ? ScrollInsetsIOS.edgeInsets(c ?? []) : nil
         }
-        if name == "edgeScrollers" {
-            let edges = (op.payload["edges"] as? [Any])?.map { ($0 as? NSNumber)?.uint32Value }
-            edgeScrollers[op.id] = edges.flatMap { $0.count == 2 ? ($0[0], $0[1]) : nil }
+        // An owner whose block is taken back, as a route under a pushed one, keeps its registration, as UIKit keeps a
+        // controller's content scroll views; the kernel registers again once it has a block (LLP 1123, rule 4)
+        if name == "edgeScrollers", let edges = (op.payload["edges"] as? [Any])?.map({ ($0 as? NSNumber)?.uint32Value }), edges.count == 2 {
+            edgeScrollers[op.id] = (edges[0], edges[1])
+        }
+        if name == "ownerWrites" {
+            let a = (op.payload["additional"] as? [Any])?.compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
+            let p = (op.payload["padding"] as? [Any])?.compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
+            let add = a?.count == 4 ? ScrollInsetsIOS.edgeInsets(a ?? []) : .zero
+            let pad = p?.count == 4 ? ScrollInsetsIOS.edgeInsets(p ?? []) : .zero
+            ownerWrites[op.id] = (add == .zero && pad == .zero) ? nil : (add, pad)
+            ownerWritesDirty = true
+        }
+        if name == "scrollportBars" {
+            let ids = (op.payload["bars"] as? [Any])?.compactMap { ($0 as? NSNumber)?.uint32Value } ?? []
+            ScrollportBars.set(Set(ids), in: presenter)
+        }
+        if name == "barEdgeEffects" {
+            let entries = (op.payload["bars"] as? [Any])?.compactMap { item -> (bar: UInt32, edge: UIRectEdge, scroller: UInt32?)? in
+                guard let arr = item as? [Any], arr.count >= 2,
+                      let id = (arr[0] as? NSNumber)?.uint32Value,
+                      let edgeIdx = (arr[1] as? NSNumber)?.intValue else { return nil }
+                let edge: UIRectEdge
+                switch edgeIdx {
+                case 0: edge = .top
+                case 1: edge = .right
+                case 2: edge = .bottom
+                case 3: edge = .left
+                default: return nil
+                }
+                let scroller = arr.count >= 3 ? (arr[2] as? NSNumber)?.uint32Value : nil
+                return (id, edge, scroller)
+            } ?? []
+            ControlBars.setBarEdgeEffects(entries, in: presenter)
+        }
+        if name == "nativeTerms" {
+            nativeTerms[op.id] = ScrollTerms(reply: op.payload)
+            nativeTermsTouched.insert(op.id)
         }
         #if os(iOS) || os(tvOS)
         if let name, name == "reach" || name == "holderReach" || name == "scrollTerms" { applyReach(op, name: name) }
         #endif
+    }
+
+    private func ownerController(for id: UInt32) -> UIViewController? {
+        if let route = presenter.navigation.routeSurfaces[id] { return route }
+        #if os(iOS)
+        if #available(iOS 27.1, *), let pane = presenter.arrangements.shownPanes[id] { return pane }
+        #endif
+        return presenter.views[id].flatMap { ViewPresentation.controller(for: $0, layout: true) }
+    }
+
+    /// Applies pending `ownerWrites` to each owner controller's `ContributionsIOS` ledger (LLP 1123 D11).
+    func syncOwnerWrites() {
+        guard ownerWritesDirty || !ownerWrites.isEmpty else { return }
+        ownerWritesDirty = false
+        let ids = Set(ownerWrites.keys).union(ownerWriteControllers.keys)
+        for id in ids {
+            let wanted = ownerWrites[id]
+            let prev = ownerWriteControllers[id]?.value
+            let target = wanted != nil ? ownerController(for: id) : nil
+            if let prev, prev !== target {
+                ContributionsIOS.existing(on: prev)?.writeRoot(id, additional: .zero, padding: .zero)
+                ownerWriteControllers[id] = nil
+            }
+            if let wanted, let target {
+                ContributionsIOS.of(target).writeRoot(id, additional: wanted.additional, padding: wanted.padding)
+                ownerWriteControllers[id] = WeakController(target)
+            } else if wanted == nil {
+                ownerWriteControllers[id] = nil
+            }
+        }
+    }
+
+    /// Syncs D15 iframes (`writeObscured`) and native views (`syncSafeArea`) after geometry, band,
+    /// or configuration changes.
+    func syncEmbeddedSafeAreas() {
+        for node in presenter.views.values where node.web != nil {
+            node.syncWebObscured()
+        }
+        guard let natives = presenter.session?.natives else { return }
+        let ids = Set(nativeTerms.keys).union(nativeTermsTouched)
+        nativeTermsTouched.removeAll(keepingCapacity: true)
+        for id in ids {
+            guard let node = presenter.views[id] else { continue }
+            natives.syncSafeArea(node, terms: nativeTerms[id])
+        }
     }
 
     /// Writes each queued scroller from its terms, the batch's frames standing (LLP 1123 D14), and those its writes ask
@@ -482,6 +575,8 @@ package final class OwnerBlocks {
             for (_, _, v) in nodes.sorted(by: { ($0.1, $0.0) < ($1.1, $1.0) }) { v.writeTerms() }
             draining.removeAll(keepingCapacity: true)
         }
+        syncOwnerWrites()
+        syncEmbeddedSafeAreas()
         if !termsChanged.isEmpty {
             let changed = termsChanged
             termsChanged.removeAll(keepingCapacity: true)
@@ -570,6 +665,9 @@ package final class OwnerBlocks {
         guard presenter.applying else { presenter.views[id]?.writeTerms(); return }
         if termsQueued.insert(id).inserted { termsCame.append(id) }
     }
+
+    /// Whether the batch has yet to write scroller `id` (`writeScrollers`).
+    func owes(_ id: UInt32) -> Bool { termsQueued.contains(id) }
     #endif
 
     /// Every route a navigation holds, the primary stacks' first and each
@@ -594,7 +692,7 @@ package final class OwnerBlocks {
             guard let route = controller as? any RouteSurface, let view = route.bootSurface ?? route.viewIfLoaded,
                   presenter.views[route.node.id] === route.node else { return nil }
             let block = self.block(in: view, editor: editor)
-            route.fitContentViewport(in: block, editor: editor)
+            route.fitContentViewport(in: block)
             return (route, view, block, view.window != nil && !block.isEmpty, presented)
         }
     }
@@ -609,25 +707,7 @@ package final class OwnerBlocks {
         if ExactEnv.authoredChrome, let document = presenter.navigation.container, view.isDescendant(of: document) {
             let end = view.convert(CGPoint(x: 0, y: document.bounds.height), from: document).y
             block.size.height = max(0, min(block.height, end - block.minY))
-            return block
         }
-        // Under the owner layout the block is the controller's bounds, which the kernel clears the keyboard's occupancy
-        // from (LLP 1123 D3, D7), or a paired search's route takes the keys in its scrollers ("Paired search"); a
-        // block that also ended at the keys would have its bottom band cleared above them
-        if presenter.session?.ownerLayout == true { return block }
-        if let search = presenter.navigation.searchContentBlock(in: view) { return search }
-        // Outside paired search, an editor in the content shortens its own block.
-        guard editor?.isDescendant(of: view) == true else { return block }
-        #if !os(tvOS)
-        if let sheet = presenter.modals.coordinateView, view.isDescendant(of: sheet),
-           let top = presenter.keyboardGuideTop(in: sheet) {
-            let end = view.convert(CGPoint(x: 0, y: top), from: sheet).y
-            block.size.height = max(0, min(block.height, end - block.minY))
-        } else if presenter.keyboardPolicy == "resizes-content", let top = presenter.keyboardTop, let window = view.window {
-            let end = view.convert(CGPoint(x: 0, y: top), from: window).y
-            block.size.height = max(0, min(block.height, end - block.minY))
-        }
-        #endif
         return block
     }
 
@@ -707,6 +787,8 @@ package final class OwnerBlocks {
                 }
                 applyFromOwners { session.applyUnlessEmpty(batch, scrolled: true) }
             }
+            syncOwnerWrites()
+            syncEmbeddedSafeAreas()
         }
         revealIfOwed()
     }
@@ -809,7 +891,7 @@ package final class OwnerBlocks {
         #endif
         for (id, block) in presenter.dialogs.containingBlocks {
             #if os(iOS)
-            if samplesOwners, session.ownerLayout,
+            if samplesOwners,
                let fitted = presenter.dialogs.fittedPublication(for: id, block: block) {
                 switch fitted {
                 case .waitFirst, .holdLast:
@@ -824,7 +906,7 @@ package final class OwnerBlocks {
                     continue
                 }
             }
-            if samplesOwners, session.ownerLayout, let update = presenter.dialogs.ownerUpdate(for: id) {
+            if samplesOwners, let update = presenter.dialogs.ownerUpdate(for: id) {
                 sampled[id] = update
             }
             #endif
@@ -847,7 +929,7 @@ package final class OwnerBlocks {
                 continue
             }
             #if os(iOS)
-            if presented, samplesOwners, session.ownerLayout,
+            if presented, samplesOwners,
                let fitted = presenter.modals.fittedPublication(for: id, view: view, block: block) {
                 switch fitted {
                 case .waitFirst, .holdLast:
@@ -921,7 +1003,7 @@ package final class OwnerBlocks {
         }
         #endif
         #if os(iOS)
-        if samplesOwners, session.ownerLayout {
+        if samplesOwners {
             var seenUnsettled = Set(fitUnsettled.map(\.0))
             for id in presenter.modals.takeClearedFitUnsettled() where seenUnsettled.insert(id).inserted && presenter.views[id] != nil {
                 fitUnsettled.append((id, false))
@@ -975,11 +1057,10 @@ package final class OwnerBlocks {
     }
 
     /// The stacks that show their detail in place, and how that changed since it was last told, a stack no split holds
-    /// any more told off. Told under the owner layout alone, which alone holds such a route for its block (LLP 1123, "A
-    /// route in place of another").
+    /// any more told off (LLP 1123, "A route in place of another").
     private func stacksInPlace() -> (changes: [(UInt32, Bool)], now: Set<UInt32>) {
         #if os(iOS) || os(tvOS)
-        guard samplesOwners, presenter.session?.ownerLayout == true else { return ([], []) }
+        guard samplesOwners else { return ([], []) }
         let now = presenter.navigation.stacksInPlace
         let changes = toldInPlace.symmetricDifference(now).filter { presenter.views[$0] != nil }.map { ($0, now.contains($0)) }
         return (changes, now)
@@ -1049,6 +1130,16 @@ package final class OwnerBlocks {
         toldInPlace = []
         beforeTake = nil
         blockRects = [:]
+        for (id, held) in ownerWriteControllers {
+            if let controller = held.value {
+                ContributionsIOS.existing(on: controller)?.writeRoot(id, additional: .zero, padding: .zero)
+            }
+        }
+        ownerWrites = [:]
+        ownerWriteControllers = [:]
+        ownerWritesDirty = false
+        nativeTerms = [:]
+        nativeTermsTouched = []
         rootOffsets = [:]
         ownerCleared = [:]
         edgeScrollers = [:]

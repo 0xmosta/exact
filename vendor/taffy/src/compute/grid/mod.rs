@@ -926,23 +926,12 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
             tree.set_grid_origin(child, Point { x: grid_area.left, y: grid_area.top });
 
             if contains_child {
-                let (left_index, right_index) = if direction.is_rtl() {
-                    (maybe_col_indexes.end, maybe_col_indexes.start)
-                } else {
-                    (maybe_col_indexes.start, maybe_col_indexes.end)
-                };
                 let area = AbsoluteArea {
                     size: Size {
                         width: f32_max(grid_area.right - grid_area.left, 0.0),
                         height: f32_max(grid_area.bottom - grid_area.top, 0.0),
                     },
                     offset: Point { x: grid_area.left, y: grid_area.top },
-                    clearance: Rect {
-                        top: maybe_row_indexes.start.map_or(absolute_pass.clearance.top, |_| 0.0),
-                        right: right_index.map_or(absolute_pass.clearance.right, |_| 0.0),
-                        bottom: maybe_row_indexes.end.map_or(absolute_pass.clearance.bottom, |_| 0.0),
-                        left: left_index.map_or(absolute_pass.clearance.left, |_| 0.0),
-                    },
                 };
                 #[cfg_attr(not(feature = "content_size"), allow(unused_variables))]
                 let overflow_contribution = absolute_pass.place(tree, child, position, Some(area), Point::ZERO);

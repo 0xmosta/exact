@@ -214,7 +214,6 @@ pub(crate) struct Mirror {
     children: Box<[ViewId]>,
     frame: Option<(f32, f32, f32, f32)>,
     content: Option<(f32, f32, f32, f32)>,
-    fit_height: Option<f32>,
     flow: Box<[exact_kernel::FlowShape]>,
     /// Boxed: only a text field has one, and inline it was a quarter of the mirror.
     field_content: Option<Box<crate::batch::ContentBox>>,
@@ -282,10 +281,7 @@ pub struct Host<D: DataSource> {
     /// ([`Host::advanced`]), a list's feedback, an event's action. Any other
     /// entry changes what layout reads besides the tree.
     inert_entry: bool,
-    /// Routes whose `navigationDetent` names `fit-content` (LLP 1075.003
-    /// §9.11), each with its width, resolved padding, border and bottom cover when last measured.
-    fit_routes: Vec<(ViewId, Option<[f32; 10]>)>,
-    /// Multi-sample fitted transactions in progress under the owner layout (LLP 1123 D7).
+    /// Multi-sample fitted transactions in progress (LLP 1123 D7).
     pub(super) fit_states: IdMap<ViewId, exact_kernel::FitState>,
     /// Readers' inputs carried from each finished fitted transaction for `Kernel::adopt_fit` (D7).
     pub(super) fit_carries: IdMap<ViewId, exact_kernel::FitCarry>,
@@ -728,7 +724,6 @@ impl<D: DataSource> Host<D> {
             layout_withheld: false,
             layout_owed: false,
             inert_entry: false,
-            fit_routes: Vec::new(),
             fit_states: IdMap::default(),
             fit_carries: IdMap::default(),
             stickies: IdMap::default(),

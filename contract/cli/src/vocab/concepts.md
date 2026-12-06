@@ -1645,7 +1645,7 @@ shows them for a moment), while that node's screen is under them, resolved the s
 `fullscreen` route's wins over the stack, a `medium` sheet's does not (iOS), and a
 descendant's `false` shows them again. A notch's or Dynamic Island's inset and the home
 indicator's stay while the bars hide, and a route's content stays clear of them: a route
-that must fill the screen (a game's canvas) takes `-exact-safe-area="none"` and places its
+that must fill the screen (a game's canvas) takes `-exact-safe-area-ignore="container"` and places its
 controls with `var(--exact-safe-area-inset-*)`.
 
 More: docs/contract-for-agents.md (`status-bar-style`, `system-bars-hidden`)
@@ -2011,31 +2011,29 @@ A keyboard's height, a bar's, a device's name or its size is none of the layout'
 More: `contract vocab safe-area`, docs/recipes/foldables.md, docs/recipes/keyboard-and-focus.md
 
 ## safe-area: the notch, the status bar and the home indicator
-names: env(), safe-area-inset, safe-area-inset-top, safe-area-inset-bottom, safe-area-inset-left, safe-area-inset-right, SafeAreaView, useSafeAreaInsets, react-native-safe-area-context, safeAreaInsets, notch, home indicator, home-indicator, --exact-safe-area-inset-top, --exact-safe-area-inset-bottom, --exact-safe-area-inset-left, --exact-safe-area-inset-right, bar height, navigation bar height, headerHeight, useHeaderHeight, -exact-safe-area, ignoresSafeArea, contentInsetAdjustmentBehavior
+names: env(), safe-area-inset, safe-area-inset-top, safe-area-inset-bottom, safe-area-inset-left, safe-area-inset-right, SafeAreaView, useSafeAreaInsets, react-native-safe-area-context, safeAreaInsets, notch, home indicator, home-indicator, --exact-safe-area-inset-top, --exact-safe-area-inset-bottom, --exact-safe-area-inset-left, --exact-safe-area-inset-right, bar height, navigation bar height, headerHeight, useHeaderHeight, -exact-safe-area-ignore, ignoresSafeArea, contentInsetAdjustmentBehavior
 
 Inside a route, leave it unsaid: the host keeps the route's content clear of the status bar
-and its bars (UIKit's inset on the route's scroller, else the route's padding), and a
+and its bars (UIKit's inset on the route's scroller, else the route's safe-area band), and a
 scroller's end clear of the home indicator, as a hand-built screen is. `env()` is CSS's, in
 any length (`padding-bottom="calc(env(safe-area-inset-bottom) + 16px)"`). On a native host
 under the default `viewport-fit="auto"` it is 0, so `env()` padding inside a route adds
 nothing; under the root's `viewport-fit="cover"` it is the device's insets. While an edge
 stays cleared, `env()` padding on a box inside the route adds that device inset again.
-After `-exact-safe-area` turns that edge's clearance off, padding by either `env()` or
-`var(--exact-safe-area-inset-*)` clears the inset once; the latter includes the route's
-bars. On the web `env()` is the browser's. `env(-exact-layout-margins-inset-left)` is
+After `-exact-safe-area-ignore` opts a box into an edge's unsafe band, padding by either
+`env()` or `var(--exact-safe-area-inset-*)` clears the inset once; the latter includes the
+route's bars. On the web `env()` is the browser's. `var(--exact-layout-margins-inset-left)` is
 UIKit's layout margin.
 
-`var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`, `-left`) is the safe area where
-the box is (LLP 1123 D9): inside a route, a tab or a sheet its own, the status bar, the bars
-and a large title included, as UIKit's `safeAreaInsets` and React Navigation's
+`var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`, `-left`, `-start`, `-end`) is the
+safe area where the box is (LLP 1123 D9): inside a route, a tab or a sheet its own, the status
+bar, the bars and a large title included, as UIKit's `safeAreaInsets` and React Navigation's
 `useHeaderHeight` give it; outside every route the screen's, even where `env()` is 0. A
-background under the navigation bar is `margin-top="calc(-1 * var(--exact-safe-area-inset-top))"
-padding-top="var(--exact-safe-area-inset-top)"` on a box at the route's top. A route's
-clearance adds to its own padding unless that padding reads the inset (then the larger
-counts), and `-exact-safe-area="top"` (or `none`, or other edges) on the route turns it off,
-as SwiftUI's `ignoresSafeArea`: a scroller at the route's top then starts under the bar, and
-its first box pads `var(--exact-safe-area-inset-top)` itself. A box may set
-`--exact-safe-area-inset-bottom="0px"` for its subtree.
+background under the navigation bar uses `-exact-safe-area-ignore="container top"` (or
+`-exact-safe-area-extend-bounds="top"`) on the box at the route's top, or `-exact-safe-area-ignore`
+on the route with `padding-top="var(--exact-safe-area-inset-top)"` on its content. Use
+`-exact-safe-area-bar` to reserve space for a bar, `-exact-additional-safe-area` to add safe
+area for descendants, and `-exact-safe-area-padding` to pad by the observed safe area.
 On Android a bar of your own needs neither `cover` nor that margin: a box at the top or bottom
 of the page, with square corners there and nothing above it that clips or scrolls, paints its
 background on under the status or navigation bar (LLP 1115.001 D3.7).
@@ -2044,9 +2042,9 @@ Backgrounds and pictures reach the display's edges; text and controls stay insid
 area. The paragraphs above cover the top and the bottom. The sides are zero on an upright
 phone, so a screen written there shows nothing wrong until an iPhone Duo's side bar or a
 phone on its side insets them: a hero picture then stops short and leaves a strip of the
-page's colour. Turn
-the sides' clearance off on the route and pad the boxes that hold text and controls; the
-picture, a gradient, and a strip that scrolls sideways keep the full width:
+page's colour. Opt the route or hero into the side bands with `-exact-safe-area-ignore="container left right"`
+and pad the boxes that hold text and controls; the picture, a gradient, and a strip that
+scrolls sideways keep the full width:
 
 ```contract
 routes nav
@@ -2057,7 +2055,7 @@ component App
   view
     main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` navigationScroll="page" navigationBar="transparent" -exact-safe-area="left right" position="absolute" inset=0 display="flex" flex-direction="column"
+        column navigationKey=`${e.id}` navigationScroll="page" navigationBar="transparent" -exact-safe-area-ignore="container left right" position="absolute" inset=0 display="flex" flex-direction="column"
           header
             h2 "Two Sisters"
           scroll id="page" flex=1 min-height=0
@@ -2066,9 +2064,6 @@ component App
               text "Pierre-Auguste Renoir, 1881" font="-exact-headline"
               text "Oil on canvas, in Gallery 201" color="-exact-secondary-label"
 ```
-
-The build warns for a route that turns a side off where nothing in it reads that side's
-inset (`lower-safe-area-unpadded`).
 
 - A scroller's last row sits its `padding-bottom` above UIKit's inset: subtract the inset
   from the original's gap rather than adding `env(safe-area-inset-bottom)`.

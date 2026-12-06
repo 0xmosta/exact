@@ -75,7 +75,7 @@ extension XCTestCase {
         window.addSubview(session.presenter.viewport)
         window.makeKeyAndVisible()
         #endif
-        session.runtime.setLaunchModes(flatNodes: false, ownerLayout: false, markInputs: marked)
+        session.runtime.setLaunchModes(flatNodes: false, markInputs: marked)
         XCTAssertNil(session.boot(plan: plan, size: CGSize(width: 400, height: 400)).error)
         func node(_ id: String) -> NodeView? { session.presenter.views.values.first { $0.props["testId"] == id } }
         // The box's width once the corrections stop: the same for half a second
@@ -151,7 +151,7 @@ final class PersonActTouchIOSTests: XCTestCase {
         let view = ExactView(session: session)
         host.view.addSubview(view)
         view.frame = host.view.bounds
-        session.runtime.setLaunchModes(flatNodes: false, ownerLayout: false, markInputs: true)
+        session.runtime.setLaunchModes(flatNodes: false, markInputs: true)
         XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
         view.layoutIfNeeded()
         func node(_ id: String) -> NodeView? { session.presenter.views.values.first { $0.props["testId"] == id } }
@@ -224,7 +224,7 @@ final class PersonActNativeIOSTests: XCTestCase {
         let view = ExactView(session: session)
         host.view.addSubview(view)
         view.frame = host.view.bounds
-        session.runtime.setLaunchModes(flatNodes: false, ownerLayout: false, markInputs: true)
+        session.runtime.setLaunchModes(flatNodes: false, markInputs: true)
         XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
         view.layoutIfNeeded()
         func settled() -> Double {

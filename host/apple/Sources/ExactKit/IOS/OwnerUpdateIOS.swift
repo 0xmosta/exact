@@ -193,6 +193,12 @@ package struct OwnerUpdateIOS: Equatable {
             update.keyboard = .dismissed
             if var keys = sampler.sample {
                 keys.frame = view.convert(keys.frame, from: window).offsetBy(dx: -origin.x, dy: -origin.y)
+                // An owner the page's viewport scrolls is judged where it lies at the page's scroll offset zero, as
+                // a box outside every owner is (LLP 1123 D3, "The session's allocation"), so no scroll moves its keys
+                if let page = sequence(first: view.superview, next: { $0?.superview }).lazy.compactMap({ $0 as? Viewport }).first(where: { $0.documentNode == nil }) {
+                    let inset = page.adjustedContentInset
+                    keys.frame = keys.frame.offsetBy(dx: -page.contentOffset.x - inset.left, dy: -page.contentOffset.y - inset.top)
+                }
                 update.keyboard = .shown(keys)
             }
         }

@@ -303,19 +303,23 @@ fn a_claimed_list_follows_the_claims_end() {
     let source = r#"component App
   resource rows = rows() as shape number[]
   state end = 83
+  state claimed = false
   action grow
     end = end + 26
+  action claim
+    claimed = !claimed
   view
-    column
-      button "Grow" press=grow testId="grow"
-      list virtualized=true scrollFollowEnd=true height=180 width=200 padding-bottom=end box-sizing="border-box" testId="feed"
+    column padding-top=40 height=280 box-sizing="border-box"
+      button "Grow" press=grow testId="grow" position="absolute" top=0 left=220 height=20
+      button "Claim" press=claim testId="claim" position="absolute" top=0 left=300 height=20
+      list virtualized=true scrollFollowEnd=true height=180 width=200 padding-bottom=end -exact-scroll-content-inset=(claimed ? "0 0 40 0" : "0") box-sizing="border-box" testId="feed"
         for x in rows key=x
           text `row ${x}` height=24
 "#;
     let (mut p, error) = Presenter::boot_with_fixture_fonts(
         &crate::test_plan(source),
         Rows,
-        (400., 500.),
+        (400., 280.),
         1.,
         std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/caltrain")),
         PainterChoice::Cpu,
@@ -340,7 +344,12 @@ fn a_claimed_list_follows_the_claims_end() {
     settle(&mut p);
     let end = p.collection_scroll_limits()[&view];
     assert_eq!(p.scroll_of(view).1, end, "at the end");
-    assert!(p.set_scroll_claim(view, Some(([40., 0., 60., 0.], [40., 0., 100., 0.]))));
+    p.host
+        .runner_mut()
+        .kernel_mut()
+        .set_session_band([40., 0., 60., 0.])
+        .unwrap();
+    p.tap(named(&p, "claim")).unwrap();
     settle(&mut p);
     // Every row measured, its range is 40 more: its insets' 140 less its reach's 100
     let claimed = p.collection_scroll_limits()[&view];
@@ -364,7 +373,12 @@ fn a_claimed_list_follows_the_claims_end() {
         grown,
         "followed to the grown end under the claim"
     );
-    assert!(p.set_scroll_claim(view, None));
+    p.host
+        .runner_mut()
+        .kernel_mut()
+        .set_session_band([0.; 4])
+        .unwrap();
+    p.tap(named(&p, "claim")).unwrap();
     settle(&mut p);
     let released = p.collection_scroll_limits()[&view];
     assert_eq!(released, grown - 40.);

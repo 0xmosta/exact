@@ -17,8 +17,8 @@ pub(super) fn push(out: &mut String, style: &StyleProps, id: StyleId, press: boo
         | TimelineScope | SafeAreaProperties | LayoutTransition | PressScale | PressHaptic
         | ControlSize | ControlCornerStyle | Fit | LineClamp | RotateAxis | TranslateZ
         | TranslatePercent | SymbolRendering | TintAdjustment | SymbolPalette | SymbolValue
-        | SymbolEffect | ContentTransition | ScrollEdgeEffect | HoverEffect | SmartInvert
-        | AnimationTrigger | AnchorTop | AnchorBottom => return false,
+        | SymbolEffect | ContentTransition | HoverEffect | SmartInvert | AnimationTrigger
+        | AnchorTop | AnchorBottom => return false,
         // The name and the drag code's copy of it (css.rs).
         ScrollTimelineName => {
             out.push_str("scroll-timeline-name:unset;--exact-scroll-timeline:unset;")
@@ -30,9 +30,6 @@ pub(super) fn push(out: &mut String, style: &StyleProps, id: StyleId, press: boo
         // A clear is unsaid, as `auto` is (selection.rs): no declaration, so the
         // page's sheet decides.
         UserSelect => {}
-        // The route clearance opt-out writes nothing (css.rs), as the web clears no route (LLP 1123 D17), so neither
-        // does a clear
-        SafeArea => {}
         // Which names a pair's sides take writes nothing (css.rs), so neither does a clear.
         PaddingInlineSides | MarginInlineSides => {}
         // The absent part uses the shell's platform placeholder fallback.

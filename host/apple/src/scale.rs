@@ -65,8 +65,6 @@ impl<D: DataSource> Host<D> {
 #[derive(Clone, Default)]
 pub(crate) struct LaunchLayout {
     pub flat_nodes: bool,
-    /// Stage 5's owner layout (LLP 1123, "stage 5, the switch"), on from the first layout.
-    pub owner_layout: bool,
     /// The host marks the person's acts, so the session keeps D6's budget of geometry corrections
     /// from its boot (LLP 1123 D6, `Runner::mark_inputs`).
     pub mark_inputs: bool,
@@ -89,7 +87,6 @@ pub(crate) struct LaunchGeometry {
 impl LaunchLayout {
     pub const NONE: Self = Self {
         flat_nodes: false,
-        owner_layout: false,
         mark_inputs: false,
         root_font_size: None,
         display_scale: None,
@@ -106,9 +103,6 @@ impl LaunchLayout {
     }
 
     pub fn prepare(&self, kernel: &mut Kernel) -> Result<(), HostError> {
-        if self.owner_layout {
-            kernel.set_owner_layout(true);
-        }
         if let Some(size) = self.root_font_size {
             kernel
                 .set_root_font_size(size)

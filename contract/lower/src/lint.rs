@@ -1062,6 +1062,12 @@ fn lint_components(
                                 &a.name, &a.value,
                             ) {
                                 None => Err(unknown_attr(tag, a)),
+                                // A custom property is one declaration of its node's row (LLP 1123 D5)
+                                Some(tags::AttrTarget::Styles([StyleId::SafeAreaProperties])) => {
+                                    let mut value = a.value.clone();
+                                    crate::values::call_tokens(&mut value, &mut None);
+                                    crate::nodes::custom_props::refusal(&a.name, &value).map_or(Ok(()), Err)
+                                }
                                 // A family is resolved against declared fonts.
                                 Some(tags::AttrTarget::Styles(rows))
                                     if rows != [StyleId::FontFamily] =>
@@ -1235,6 +1241,14 @@ pub(crate) fn css_hint(name: &str) -> Option<String> {
             "; leave it off: {}",
             crate::edits::MARKER_POSITION
         )),
+        "-exact-safe-area" => Some(
+            "; `-exact-safe-area` was retired in favour of `-exact-safe-area-ignore`: `none` is `-exact-safe-area-ignore=\"container\"`, edges are `-exact-safe-area-ignore=\"container <edges>\"`, and `auto` is the default, as `contract migrate` rewrites them. A bar is `-exact-safe-area-bar=\"<edge>\"`"
+                .into(),
+        ),
+        "-exact-scroll-edge-effect" => Some(
+            "; `-exact-scroll-edge-effect` was split per edge: `soft` is `-exact-scroll-edge-effect-style=\"top right bottom left soft\"` (or `hard`), `none` is `-exact-scroll-edge-effect-hidden=\"top right bottom left\"`, and `automatic` is the default. `contract migrate` rewrites them"
+                .into(),
+        ),
         _ => None,
     }
 }

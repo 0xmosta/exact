@@ -824,7 +824,7 @@ macro_rules! host {
         }
 
         /// The modes of subsequent boots: bit 0 omits layout-only boxes inside quiet collection rows (LLP 1171 D4),
-        /// bit 1 turns on stage 5's owner layout (LLP 1123, "stage 5, the switch").
+        /// bit 1 is retired (owner layout is always on), bit 2 marks person inputs (LLP 1123 D6), bit 3 enables binary wire.
         #[no_mangle]
         pub extern "C" fn exact_launch_modes(rt: u32, bits: u32) -> u32 {
             $crate::abi::with_runtime(&EXACT_RUNTIMES, rt, false, |b, _| { b.set_launch_modes(bits); 0 }, |n| n)

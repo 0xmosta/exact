@@ -2,19 +2,23 @@ import ExactKit
 #if os(iOS) || os(tvOS)
 import UIKit
 
-/// A grouped list's layout: UIKit's list layout, keeping the height each row and header last gave it, as UIKit's table
-/// keeps its rows'. UIKit's list layout drops every height its cells gave at a change of its width or a whole
-/// invalidation and lays the list out again from its estimate: on the iPhone Duo simulator (iOS 27.1), 60 rows of 80
-/// points, 4,855 points of content, were 3,427 after either, and the offset at the end moved from 4,355 to 2,737,
-/// where a hand-built table keeps its offset and its content's height. While a scene is in the background UIKit lays
-/// it out at other widths for the system's snapshots, so a list came back moved. The collection gives the heights back
-/// in the pass that dropped them, and its offset with them (`GroupedCollectionView.layoutSubviews`).
+/// A grouped list's layout: UIKit's list layout, keeping the height each row and header gave at each width it was
+/// measured at, as UIKit's table keeps its rows'. UIKit's list layout drops every height its cells gave at a change of
+/// its width or a whole invalidation and lays the list out again from its estimate: on the iPhone Duo simulator (iOS
+/// 27.1), 60 rows of 80 points, 4,855 points of content, were 3,427 after either, and the offset at the end moved from
+/// 4,355 to 2,737, where a hand-built table keeps its offset and its content's height. While a scene is in the
+/// background UIKit lays it out at other widths for the system's snapshots, so a list came back moved. The collection
+/// gives the heights back in the pass that dropped them, and its offset with them
+/// (`GroupedCollectionView.layoutSubviews`). A height answers only for the width it was measured at: a row whose text
+/// wraps is taller in a narrower column, so at a width it was never measured at it takes UIKit's estimate until its
+/// cell is measured, as a self-sizing cell is.
 final class GroupedLayout: UICollectionViewCompositionalLayout {
     /// What an element shows: a row's id, or a section's id and its header's or footer's kind.
     enum Key: Hashable { case row(UInt32), section(UInt32, String) }
     /// The key of the element at `attributes`; nil for one the list does not know.
     var key: (UICollectionViewLayoutAttributes) -> Key? = { _ in nil }
-    private var heights: [Key: CGFloat] = [:]
+    /// Each element's heights, by the width it was measured at (`widthKey`)
+    private var heights: [Key: [Int: CGFloat]] = [:]
     /// The count of heights past which those of elements the list no longer holds go.
     private var pruneAt = 256
 
@@ -22,7 +26,7 @@ final class GroupedLayout: UICollectionViewCompositionalLayout {
     override func shouldInvalidateLayout(forPreferredLayoutAttributes preferred: UICollectionViewLayoutAttributes,
                                          withOriginalAttributes original: UICollectionViewLayoutAttributes) -> Bool {
         if let key = key(preferred) {
-            heights[key] = preferred.size.height
+            heights[key, default: [:]][Self.widthKey(preferred)] = preferred.size.height
             if heights.count > pruneAt { prune() }
         }
         return super.shouldInvalidateLayout(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original)
@@ -43,14 +47,15 @@ final class GroupedLayout: UICollectionViewCompositionalLayout {
         super.invalidateLayout(with: context)
     }
 
-    /// Gives back each kept height the laid-out elements no longer have, as their cells give one (UIKit's own
-    /// self-sizing invalidation), which UIKit takes for an element with no cell too; whether it gave any. An element
-    /// never measured keeps UIKit's estimate.
+    /// Gives back each kept height the laid-out elements no longer have at their width, as their cells give one
+    /// (UIKit's own self-sizing invalidation), which UIKit takes for an element with no cell too; whether it gave any.
+    /// An element never measured at its width keeps UIKit's estimate.
     func giveHeights() -> Bool {
         guard !heights.isEmpty else { return false }
         var gave = false
         each { original in
-            guard let key = key(original), let height = heights[key], abs(original.size.height - height) > 0.25 else { return }
+            guard let key = key(original), let height = heights[key]?[Self.widthKey(original)],
+                  abs(original.size.height - height) > 0.25 else { return }
             let preferred = original.copy() as! UICollectionViewLayoutAttributes
             preferred.size.height = height
             // Asked first, as UIKit asks for a cell's: the layout takes the size there
@@ -59,6 +64,11 @@ final class GroupedLayout: UICollectionViewCompositionalLayout {
             gave = true
         }
         return gave
+    }
+
+    /// An element's width in quarter points, by which its heights are kept.
+    private static func widthKey(_ attributes: UICollectionViewLayoutAttributes) -> Int {
+        Int((attributes.size.width * 4).rounded())
     }
 
     /// The attributes of each row, header and footer the list holds.

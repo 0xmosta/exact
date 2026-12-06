@@ -119,9 +119,9 @@ pub struct NodeArena {
     pub(crate) pinned_slots: SlotSet,
     /// Live `Text` slots whose `AccessibilityHeadingLevel` is `Int(1)` (LLP 1208.000 D3).
     pub(crate) heading_slots: IdSet<u32>,
-    /// Scrollers, boxes whose style can reach past their border box, and boxes with `-exact-safe-area-extend`
-    /// (LLP 1123 D13, D14).
-    pub(crate) reach_slots: (SlotSet, SlotSet, SlotSet),
+    /// Scrollers, boxes whose style can reach past their border box, boxes with `-exact-safe-area-extend`,
+    /// and native views (LLP 1123 D13, D14, D15).
+    pub(crate) reach_slots: (SlotSet, SlotSet, SlotSet, SlotSet),
     /// Slots whose node carries `navigationBack`, attached or not (bars.rs).
     pub(crate) navigation_slots: SlotSet,
     /// Slots whose node carries `toolbarPlacement`, attached or not (LLP 1123 D7's keyboard toolbars).
@@ -912,6 +912,7 @@ impl NodeArena {
         self.reach_slots.0.remove(slot);
         self.reach_slots.1.remove(slot);
         self.reach_slots.2.remove(slot);
+        self.reach_slots.3.remove(slot);
         self.top_layer_slots.remove(slot);
         self.layout_dirty.remove(slot);
         if !self.flow.is_empty() {
@@ -1388,8 +1389,7 @@ mod tests {
             (StyleId::TextUnderlineOffset, text("2px")),
         ];
         let mut covered = StyleMask::EMPTY;
-        let insets = crate::kernel::owner::OVERRIDES.map(|id| (id, number(8.0)));
-        for (id, value) in samples.into_iter().chain(insets) {
+        for (id, value) in samples {
             covered.set(id);
             let mut arena = NodeArena::new();
             let root = arena.alloc(1, NodeType::View).unwrap();

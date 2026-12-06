@@ -26,6 +26,8 @@ extension SplitMacTests {
         if viewerEntrance {
             source = "keyframes enter\n  from opacity=0 translate=\"100% 0\"\n  to opacity=1 translate=\"0 0\"\n\n" + source
         }
+        // A viewer that covers the window whole runs under its bars (LLP 1123 D4)
+        let ignore = sidebarOnly ? #" -exact-safe-area-ignore="container""# : ""
         if sidebarOnly {
             source = source.replacingOccurrences(of: #"testId="app""#, with: #"testId="app" viewport-fit="cover""#)
                 .replacingOccurrences(of: #"testId="route-library""#, with: #"testId="route-library" navigationSplit="none""#)
@@ -82,10 +84,10 @@ extension SplitMacTests {
         return replacing(#"if e.name == "notes""#, with: [
             #"if e.name == "viewer""#,
             #"  if e.params.mode == "tinted""#,
-            ##"    column navigationKey=`${e.id}` navigationPresentation="fullscreen" position="absolute" inset=0 testId="route-viewer" background-color="#00000055""##
+            ##"    column navigationKey=`${e.id}` navigationPresentation="fullscreen" position="absolute" inset=0 testId="route-viewer" background-color="#00000055""## + ignore
         ] + body.map { "  " + $0 } + [
             "  else",
-            #"    column navigationKey=`${e.id}` navigationPresentation="fullscreen" closedby=(e.params.mode == "locked" ? "none" : "closerequest") position="absolute" inset=0 testId="route-viewer""#
+            #"    column navigationKey=`${e.id}` navigationPresentation="fullscreen" closedby=(e.params.mode == "locked" ? "none" : "closerequest") position="absolute" inset=0 testId="route-viewer""# + ignore
         ] + body.map { "  " + $0 } + [#"if e.name == "notes""#], in: source)
     }
 

@@ -54,7 +54,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// Child lists, commands and the greatest published sequence held for the next projection.
     private var heldSync: Batch?
     /// The queued continuation owns `heldSync` after the synchronous pass limit.
-    private(set) var syncContinuation: DispatchWorkItem?
+    private var syncContinuation: DispatchWorkItem?
     private var syncYieldReported = false
     /// A pop UIKit committed with no call Exact heard is followed in the next turn (`followPopsNextTurn`).
     var followOwed = false
@@ -201,9 +201,8 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// The bars of the dialogs' sheets, by dialog (DialogBarIOS.swift).
     var dialogBars: [UInt32: DialogBar] = [:]
     #endif
-    /// The covers the kernel was last told (`deliverCovers`), each route's local insets (LLP 1123 D9), and
-    /// the clearance its scrollers' insets hold (D3, ClearanceIOS.swift).
-    var delivered: [UInt32: HostCover] = [:], localInsets = LocalInsetsReport(), clearance: [ObjectIdentifier: ClearanceInset] = [:]
+    /// The covers the kernel was last told (`deliverCovers`).
+    var delivered: [UInt32: HostCover] = [:]
     var deliveringCovers = false, deliverAgain = false
     /// The chain of corrections the reports not yet told are told in, nil with none (`countReport`)
     var untoldChain: CoversChain?
@@ -220,7 +219,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     private(set) var bootCoverSeen = false
     var reportedDiagnostics: Set<String> = []
     var replayingHatches = false
-    var coversPending = false
+    private var coversPending = false
     /// Whether the session's view last took the whole of its own for a bar.
     var tookWholeView = false
     /// A visible projection waits for a transition or a cover answer.
@@ -563,10 +562,9 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         presenter.session?.view?.setNeedsLayout()
     }
 
-    func sync(_ batch: Batch, recorded: Bool = false) {
+    func sync(_ batch: Batch) {
         presenter.listRowDependencies = nil
         syncCalls += 1
-        if !recorded { recordBottomEdgeBatch(batch) }
         // Keep child lists for lifted nodes, commands for boot ownership and sequences for press attribution.
         // The next pass reads everything else from the tree.
         if syncing || syncContinuation != nil {
@@ -610,7 +608,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             syncContinuation = nil
             guard let held = heldSync else { return }
             heldSync = nil
-            sync(held, recorded: true)
+            sync(held)
         }
         syncContinuation = continuation
         DispatchQueue.main.async(execute: continuation)
@@ -725,7 +723,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             if let transition = split?.controller.transitionCoordinator { runHeld(after: transition) }
             owePress()
             refreshScrollEdgesInTransition()
-            reportCoversAfterCommit()
+            reportCovers()
             return
         }
         projectionHeld = false
@@ -881,7 +879,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         if p.tabs != nil { replayTabs() }
         // Before the covers, run the edge passes owed (a route hatch's selection may owe some), unless a transition holds them
         runOwedScrollEdges()
-        reportCoversAfterCommit()
+        reportCovers()
         refitForBars()
         // A route that left every stack gives its block back (LLP 1123 D2)
         if !left {
@@ -1129,8 +1127,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         return ["route": root?.props["navigationKey"] ?? NSNull(), "stack": stack, "transition": transition,
                 "nativeBack": nativeBack ?? NSNull(), "barHeight": InspectionValue.r2((bar?.nav ?? navigation)?.navigationBar.bounds.height ?? 0),
                 "contentScroller": top.flatMap { contentScroller(of: $0).map { Int($0.id) } } ?? NSNull(),
-                "collapseScroller": top?.collapseScroll.map { Int($0.id) } ?? NSNull(),
-                "arrangedScrollers": top.map { arrangementScrollers(in: $0, top: true).map { Int($0.id) } } ?? []]
+                "collapseScroller": top?.collapseScroll.map { Int($0.id) } ?? NSNull()]
     }
 
     /// Whether a route or a logical ancestor of it (`eventParent`) is
@@ -1460,10 +1457,10 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         #else
         let kept: [UInt32: HostCover] = [:]
         #endif
-        if covers != kept || delivered != kept || !localInsets.wanted.isEmpty {
-            // Clearing the covers or local insets changes them as a report does, and is answered as one
-            if covers != kept || !localInsets.wanted.isEmpty { countReport() }
-            covers = kept; localInsets.wanted = [:]
+        if covers != kept || delivered != kept {
+            // Clearing the covers changes them as a report does, and is answered as one
+            if covers != kept { countReport() }
+            covers = kept
             presenter.afterBatch { [weak self, weak presenter = presenterRef] in
                 guard let self, presenter != nil else { return }
                 deliverCovers()

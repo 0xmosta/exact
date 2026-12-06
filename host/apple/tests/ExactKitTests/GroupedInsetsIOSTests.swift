@@ -31,21 +31,6 @@ final class GroupedInsetsIOSTests: GroupedListFixture {
         XCTAssertEqual(layout.configuration.contentInsetsReference, .automatic)
     }
 
-    /// While UIKit's adjustment is off, a list's horizontal indicator keeps its track within the side safe area its
-    /// cards are inset from, and its vertical indicator takes none of it, as a plain scroller's do: UIKit's
-    /// adjustment, on, would add the side again to a side inset written (`SafeIndicatorTerm`).
-    func testAListsHorizontalIndicatorKeepsWithinItsSideSafeArea() throws {
-        let p = presenter { self.model() }
-        let l = try list(p)
-        l.collection.automaticallyAdjustsScrollIndicatorInsets = false
-        let vertical = l.collection.verticalScrollIndicatorInsets, horizontal = l.collection.horizontalScrollIndicatorInsets
-        l.collection.sideSafeArea = (0, 84)
-        XCTAssertEqual(l.collection.horizontalScrollIndicatorInsets.right - horizontal.right, 84, accuracy: 0.5)
-        XCTAssertEqual(l.collection.verticalScrollIndicatorInsets.right, vertical.right, "the vertical one takes no side")
-        l.collection.sideSafeArea = (0, 0)
-        XCTAssertEqual(l.collection.horizontalScrollIndicatorInsets, horizontal, "and gone with it")
-    }
-
     /// LLP 1123 D13: the side safe area a list reaches over insets its cards through its sections, as UIKit insets a
     /// hand-built list's under that safe area, while its own safe area stays UIKit's: a reported one UIKit did not give
     /// lays the list out again on each frame its bars move, against a person's pan.

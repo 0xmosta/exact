@@ -68,8 +68,7 @@ package enum ScrollportBars {
     }
 
     /// Replaces which bars lie on their parents' scrollports, by id, and places the children of each parent that
-    /// changes again: activation supplies them from the kernel (`NodeArena::on_scrollport`, stage 5), and tests set
-    /// them directly.
+    /// changes again, as the kernel's `scrollportBars` op gives them (`NodeArena::on_scrollport`).
     package static func set(_ bars: Set<UInt32>, in presenter: Presenter) {
         let state = state(of: presenter)
         guard state.bars != bars else { return }

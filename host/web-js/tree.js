@@ -3,7 +3,6 @@ import { markdownText } from './markdown.js';
 import { oneActivation, suppressedInvocation, releaseAsset as rel, assetUrl } from './elements.js';
 import { listRow, listOwner, fieldText, renderMarkup, adoptVirtualRowPosition, linkHref, htmlAnchor, writeLinkHref, refreshLinkHrefs } from './navigation.js';
 import { Refusal } from './shape.js';
-import { regions } from './regions.js';
 import { declare } from './declarations.js';
 import { backdropValue as backdropCss } from './backdrop.js';
 import { onEnd, onMount, effect, untracked, say, inflight, After, Paint, Probes, Media, Links, Scrolls, Selects } from './rt.js';
@@ -626,8 +625,7 @@ export function normal(prop, t) {
 }
 // A row's CSS text: authored blanks explicitly clear (LLP 1115.000 D2); internal custom properties may carry an empty
 // token (text-style presence); `auto` on a maximum is CSS's unbounded `none` (LLP 1102 §3.11); a bound
-// `-exact-hairline` is the sheet's one device pixel, as css.rs writes a literal one (LLP 1115.000 D10.3); a layout
-// region is its safe area (LLP 1123 D10).
+// `-exact-hairline` is the sheet's one device pixel, as css.rs writes a literal one (LLP 1115.000 D10.3).
 export const cssText = (prop, unit, v) => {
   const t =
     v == null
@@ -638,7 +636,7 @@ export const cssText = (prop, unit, v) => {
           ? 'unset'
           : /^\s*-exact-hairline\s*$/i.test(v)
             ? 'var(--exact-hairline, 1px)'
-            : regions(String(v));
+            : String(v);
   return t === 'auto' && (prop === 'max-width' || prop === 'max-height') ? 'none' : t;
 };
 export const GPU_PLACEMENT = true; // The build clears this for apps without a GPU module.

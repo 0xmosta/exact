@@ -138,6 +138,7 @@ routes nav
   recipeResponsiveColumns "/recipes/responsive-columns" render=build activate=idle
   recipeRestBackend "/recipes/rest-backend" render=build activate=idle
   recipeRollingStat "/recipes/rolling-stat" render=build activate=idle
+  recipeSafeAreas "/recipes/safe-areas" render=build activate=idle
   recipeScreenCapture "/recipes/screen-capture" render=build activate=idle
   recipeSecondWindow "/recipes/second-window" render=build activate=idle
   recipeSequencer "/recipes/sequencer" render=build activate=idle
@@ -494,7 +495,7 @@ component App
         // home indicator. The route clears no safe area: each box that holds text or controls pads by its own inset.
         // `border-box` keeps the route's padding for the top bar inside the window's height where the shell gives a
         // document-scrolled route `min-height: 100%`.
-        column navigationKey=`${e.id}` navigationScroll=`page-${e.id}` navigationBar="none" position="absolute" inset=0 box-sizing="border-box" overflow-x="clip" inert=(menu and not wide) -exact-safe-area="none"
+        column navigationKey=`${e.id}` navigationScroll=`page-${e.id}` navigationBar="none" position="absolute" inset=0 box-sizing="border-box" overflow-x="clip" inert=(menu and not wide) -exact-safe-area-ignore="container"
           padding-top=below(wideFrom(), "57px")
           if e.name == "notfound"
             head title=`${page.title} - ${site.siteName}` description=page.description image=site.shareImage status=404

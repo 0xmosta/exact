@@ -1,5 +1,5 @@
-// FittedSheetOwnerIOSTests (LLP 1123 D7): iOS fitted-sheet transactions under
-// the owner layout — pure `fit-content`, `fit-content large`, terminal
+// FittedSheetOwnerIOSTests (LLP 1123 D7): iOS fitted-sheet transactions —
+// pure `fit-content`, `fit-content large`, terminal
 // `medium fit-content`, a safe-area reader inside a barred sheet, dynamic
 // detent changes onto and off `fit-content`, `navigationSelectedDetent`,
 // unsettled fitted routes in `exactSafeAreaUnsettled()`, a docked keyboard

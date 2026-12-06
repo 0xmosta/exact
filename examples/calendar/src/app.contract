@@ -918,7 +918,7 @@ component Calendar
 
   view
     main navigationKey=(editorOpen ? "editor" : "calendar") navigationBack="cancel-editor" id="calendar" testId="calendar" viewport-fit="cover" interactive-widget="resizes-content" position="relative" display="flex" flex-direction="row" width="100%" height="100%" min-height=0 box-sizing="border-box" overflow="hidden" background-color=themeBase color=themeInk accent-color=themeAccent font-family="system-ui"
-      row navigationKey="calendar" -exact-safe-area="none" position="absolute" inset=0
+      row navigationKey="calendar" -exact-safe-area-ignore="container" position="absolute" inset=0
         head title=(clockReady ? monthTitle : "Calendar")
         if theme != 0
           image themeWallpaper testId="theme-wallpaper" position="absolute" left=0 top=0 width="100%" height="100%" object-fit="cover" inert=true aria-hidden=true

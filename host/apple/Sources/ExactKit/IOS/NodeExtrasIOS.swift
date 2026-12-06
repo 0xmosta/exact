@@ -272,7 +272,6 @@ final class NodeExtras {
     var pendingScrollTransfer = false
     var afterScrollAnimation: (() -> CGPoint?)?
     var lastScrollAsk: UInt64 = 0
-    package var controlRide: CGFloat = 0
     /// A scroller under a route's bar (LLP 1075.003 Stage 3): the inset where
     /// `scrollTop` 0 lays its content out, with a large title open, as it last
     /// rested at its top; 0 for every other scroller.
@@ -282,17 +281,10 @@ final class NodeExtras {
     weak var nativeScrollDelegate: (any UIScrollViewDelegate)?
     /// Content room implemented as native insets, not a smaller CSS viewport.
     var nativeScrollContentInsets = UIEdgeInsets.zero
-    /// The status bar's and the home indicator's bands its scroll view
-    /// reaches into past its box, inset by as much (LLP 1130 D3).
-    var pageBand = UIEdgeInsets.zero
-    /// The part of the band its scroll view's `contentInset` holds (LLP 1131 D2).
-    package var bandInset = UIEdgeInsets.zero
     /// How far D13's reach outsets its scroll view past its box on each edge, as the kernel's
-    /// terms give it (LLP 1123 D13); D14's writer holds the insets that go with it. Until the kernel
-    /// gives one, the side reach the host gives it (`setSideReach`), whose insets are `sideInset`.
+    /// terms give it (LLP 1123 D13); D14's writer holds the insets that go with it.
     var reach = UIEdgeInsets.zero
-    /// Whether the kernel has given its reach (`setReach`), zero included: until then a grouped list reaches by its own
-    /// rule (`GroupedListView.sideReach`).
+    /// Whether the kernel has given its reach (`setReach`), zero included.
     var reachGiven = false
     /// The kernel's terms for its scroller, which D14's writer writes it from (`NodeView.writeTerms`).
     var scrollTerms: ScrollTerms?
@@ -301,9 +293,6 @@ final class NodeExtras {
     /// Room below its content while a revealed field at its end rests above content pinned over it (`PinnedRoom`), which
     /// D14's writer holds on the bottom edge (LLP 1116.008 D8).
     var pinnedRoom: CGFloat = 0
-    /// A control bar over a scroller's content (LLP 1131 D3, D4): its sibling that holds the scroller, which
-    /// it is placed above, and UIKit's edge effect.
-    weak var bandOver: NodeView?
     var navigationPaint = NavigationPaintRole.sibling
     var edgeInteraction: AnyObject?
     var scrollportHolder: ScrollportHolder?
@@ -643,7 +632,6 @@ extension NodeView {
     #endif
 }
 extension NodeView {
-    package var controlRide: CGFloat { get { extras?.controlRide ?? 0 } set { if newValue != 0 || extras != nil { more.controlRide = newValue } } }
     package var scrollOrigin: CGFloat { get { extras?.scrollOrigin ?? 0 } set { if newValue != 0 || extras != nil { more.scrollOrigin = newValue } } }
     /// Asked when UIKit's scroll animation on its scroller ends (`scrollViewDidEndScrollingAnimation`), once: where
     /// the scroll goes on to, or nil where it ends. A drag, a reveal or another write drops it.
@@ -670,11 +658,9 @@ extension NodeView {
     /// so a change of its reach alone, before the writer writes the inset that goes with it, keeps the offset.
     package func scrollTopInset(_ sv: UIScrollView) -> CGFloat {
         let base = sv.writerHolds || scrollOrigin > 0 || sv.contentInsetAdjustmentBehavior != .never
-            ? sv.adjustedContentInset.top : (extras?.nativeScrollContentInsets.top ?? 0) + bandInset.top
+            ? sv.adjustedContentInset.top : (extras?.nativeScrollContentInsets.top ?? 0)
         return base - ((sv as? ScrollView)?.contentShift.y ?? 0)
     }
-    /// Its page band (`NodeExtras.pageBand`), zero for most.
-    package var pageBand: UIEdgeInsets { extras?.pageBand ?? .zero }
     /// Its reach (`NodeExtras.reach`).
     package var reach: UIEdgeInsets { extras?.reach ?? .zero }
     /// Its extension (`setExtension`), nil while its picture is not mirrored.
@@ -688,29 +674,24 @@ extension NodeView {
     package var reachGiven: Bool { extras?.reachGiven ?? false }
     /// Whether it reaches past its top or bottom.
     var reachesDown: Bool { reach.top > 0 || reach.bottom > 0 }
-    /// A scroll view that comes or goes reaches no band, and has no reach, until asked (LLP 1130 D3, LLP 1123 D13).
+    /// A scroll view that comes or goes has no reach until asked (LLP 1123 D13).
     func forgetReach() {
-        guard let extras, pageBand != .zero || bandInset != .zero || reach != .zero || reachGiven else { return }
-        (extras.pageBand, extras.bandInset, extras.reach, extras.reachGiven) = (.zero, .zero, .zero, false)
+        guard let extras, reach != .zero || reachGiven else { return }
+        (extras.reach, extras.reachGiven) = (.zero, false)
     }
-    /// How far its scroll view lies past its box on each edge: its page band's top and bottom, or
-    /// its reach, whichever is larger, the page band reaching no side. A grouped list's collection
+    /// How far its scroll view lies past its box on each edge (`reach`). A grouped list's collection
     /// also lies over its list's own sides (`scrollFrame(for:)`).
-    package var scrollOutset: UIEdgeInsets {
-        let band = pageBand, reach = reach
-        return UIEdgeInsets(top: max(band.top, reach.top), left: reach.left, bottom: max(band.bottom, reach.bottom), right: reach.right)
-    }
-    /// The part of each of `sv`'s insets it draws its content through (LLP 1123 D13, LLP 1130 D3): with reach, the smaller
-    /// of how far it lies past its box (`scrollOutset`) and its inset less native content room (`scrollPortInsets`), never
-    /// below zero; on a top and bottom with none, the page band, which counts whole as it lands, while the inset holding
-    /// it may still lag. A windowed list counts it as port and as padding before its first row and after its last, and the
-    /// rest of the inset narrows its port.
+    package var scrollOutset: UIEdgeInsets { reach }
+    /// The part of each of `sv`'s insets it draws its content through (LLP 1123 D13): the smaller
+    /// of how far it lies past its box (`scrollOutset`) and its inset less native content room
+    /// (`scrollPortInsets`), never below zero. A windowed list counts it as port and as padding
+    /// before its first row and after its last, and the rest of the inset narrows its port.
     package func scrollDrawnThrough(_ sv: UIScrollView) -> UIEdgeInsets {
-        guard reach != .zero else { return pageBand }
-        let o = scrollOutset, a = scrollPortInsets(sv)
+        let o = reach
+        guard o != .zero else { return .zero }
+        let a = scrollPortInsets(sv)
         let t = { (o: CGFloat, a: CGFloat) in max(0, min(o, a)) }
-        return UIEdgeInsets(top: reachesDown ? t(o.top, a.top) : pageBand.top, left: t(o.left, a.left),
-                            bottom: reachesDown ? t(o.bottom, a.bottom) : pageBand.bottom, right: t(o.right, a.right))
+        return UIEdgeInsets(top: t(o.top, a.top), left: t(o.left, a.left), bottom: t(o.bottom, a.bottom), right: t(o.right, a.right))
     }
     /// The outset a scroll event counts into CSS's scroll position: all of it but what the scroll view's own layout
     /// consumes of a side reach (`BandConsumer`), across which its content stays put, as a grouped list's cards do.
@@ -724,14 +705,12 @@ extension NodeView {
         return o
     }
     /// Where CSS's `scrollLeft` 0 is in UIKit's offsets: past the scroller's left inset when UIKit
-    /// insets it, or past native content room and its side reach, as `scrollTopInset` is for `scrollTop`.
+    /// insets it, or past native content room, as `scrollTopInset` is for `scrollTop`.
     package func scrollLeftInset(_ sv: UIScrollView) -> CGFloat {
         let base = sv.writerHolds || sv.contentInsetAdjustmentBehavior != .never
-            ? sv.adjustedContentInset.left : (extras?.nativeScrollContentInsets.left ?? 0) + sideInset.left
+            ? sv.adjustedContentInset.left : (extras?.nativeScrollContentInsets.left ?? 0)
         return base - ((sv as? ScrollView)?.contentShift.x ?? 0)
     }
-    package var bandInset: UIEdgeInsets { extras?.bandInset ?? .zero }
-    var bandOver: NodeView? { get { extras?.bandOver } set { if newValue != nil || extras != nil { more.bandOver = newValue } } }
     var edgeInteraction: AnyObject? { get { extras?.edgeInteraction } set { if newValue != nil || extras != nil { more.edgeInteraction = newValue } } }
     /// The view holding its bars on its scrollport, over its scroll view (`ScrollportBars`, LLP 1123 D12).
     package var scrollportHolder: ScrollportHolder? { get { extras?.scrollportHolder } set { if newValue != nil || extras != nil { more.scrollportHolder = newValue } } }
@@ -840,11 +819,10 @@ extension NodeView {
         return false
         #endif
     }
-    /// Whether this is the first root of a document D1 fits inside the session view's safe area, under the owner layout:
-    /// the session's canvas, the viewport, paints its ground over the whole view (`Presenter.paintCanvas`), so it paints
+    /// Whether this is the first root of a document D1 fits inside the session view's safe area: the session's canvas, the viewport, paints its ground over the whole view (`Presenter.paintCanvas`), so it paints
     /// no colour of its own and a translucent ground paints once (LLP 1123 D13, "The session's margins").
     package var groundIsSessionCanvas: Bool {
-        guard let presenter, presenter.root.subviews.first === self, presenter.session?.ownerLayout == true else { return false }
+        guard let presenter, presenter.root.subviews.first === self, presenter.session != nil else { return false }
         return !presenter.documentFixed && presenter.pageMargins != .zero
     }
 

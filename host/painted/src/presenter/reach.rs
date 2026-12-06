@@ -1,11 +1,11 @@
-//! @ref LLP 1123 D13 — the painted presenter's executor for a box's reach (`crate::safe_area`): tests set it, and
-//! activation (stage 5) sets it from `Kernel::box_reach` after each layout.
+//! @ref LLP 1123 D13 — the painted presenter's executor for a box's reach (`crate::safe_area`), which `sync_reach`
+//! sets from `Kernel::box_reach` after each layout.
 use super::*;
 
 type ScrollClaimUpdate = (ViewId, Option<([f32; 4], [f32; 4])>);
 
 impl<D: DataSource> Presenter<D> {
-    /// Under the owner layout (LLP 1123 D13, D14): each box that can reach takes the reach the kernel gives it, each
+    /// Each box that can reach takes the reach the kernel gives it (LLP 1123 D13, D14), each
     /// extending box takes its colour-only extension (`Kernel::extension`), and each scroller its claim, its reach and
     /// D14's content insets, as the last layout leaves them; boxes and scrollers that leave those sets lose their old
     /// reach, extension or claim. The painted host has no native adjustment (*P* is 0) and no native layout that clears
@@ -14,9 +14,6 @@ impl<D: DataSource> Presenter<D> {
     /// the scroller (`Kernel::scroll_band`), and its keyboard term, with no container term on an edge whose container
     /// region it ignores. Whether anything changed.
     pub(crate) fn sync_reach(&mut self) -> bool {
-        if !self.host.kernel().owner_layout() {
-            return false;
-        }
         // Prune dead keys once before collecting live stale keys and updating maps in O(1) each,
         // so dead-node eviction always bumps generation and repaints consistently.
         let mut area = std::mem::take(&mut self.host.safe_area);

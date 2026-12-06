@@ -12,7 +12,6 @@ extension Presenter {
                 v.authoredBars = [:]
                 v.edgeBars.values.forEach { $0.value.map(ControlBars.detach) }
                 v.edgeBars = [:]
-                v.controlBars = [:]
                 v.edgesOwed = false
                 v.documentNode = nil
                 v.scrollportBars = []
@@ -76,7 +75,6 @@ extension Presenter {
             popoverEvents.reset(); anchorChanges.reset()
 
             scrollers.removeAll(); pendingScrolls.removeAll(); snapOwed.removeAll(); materialNodes.removeAll(); oneAxisClips.removeAll(); contextNodes.removeAll(); contextAnchors.removeAll()
-            routeBandsRead.removeAll(); sidesHeld = false
             for entry in awaitingFrame { entry.view?.awaitingShown = false }
             geometryApplied.removeAll(); placedAnew.removeAll(); gridMoved.removeAll(); awaitingFrame.removeAll()
             announcedModal = nil; modalViews.removeAllObjects()
@@ -153,11 +151,7 @@ extension Presenter {
         if !flightHost.isEmpty { flightHost.batchApplied() }
         glassGroups.reconcile()
         if !contextNodes.isEmpty { positionContexts() }
-        let footMoved: Set<UInt32> = anchorChanges.footBefore.isEmpty ? [] : Set(anchorChanges.footBefore.compactMap { id, before in
-            views[id].flatMap { $0.footState(scale: gridScale).mayAffectFoot(from: before) ? id : nil }
-        })
         applying = false
-        if !footMoved.isEmpty { navigation.presentFootChanged(footMoved) }
         if spatial, !fixedGradients.allObjects.isEmpty { reaimFixedGradients() }
         if let boxFilters, !boxFilters.isEmpty { boxFilters.render() }
         if spatial { videoVisibility?.changed() }

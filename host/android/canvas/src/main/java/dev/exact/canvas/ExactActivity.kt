@@ -640,16 +640,6 @@ open class ExactActivity : Activity() {
     private var keyboardGeometry: KeyboardGeometryTracker? = null
     private var api30KeyboardProgress = false
 
-    /** Tell the host the keyboard as its inset animation moves it, which the inset dispatch gives only at its ends (LLP
-     * 1123 D7), while this reader reads. On API 31+ LLP 1039 D11 manages the `WindowInsetsAnimation.Callback` lazily:
-     * installed only while the app hears `keyboardgeometrychange`, a drive runs (from its start), or an owner follows
-     * the keys, and removed when nothing does; API 30 installs [KeyboardProgress] on the same condition. */
-    internal fun followKeyboard() {
-        if (Build.VERSION.SDK_INT < 30) return
-        hostWantsKeyboardResting = true
-        syncKeyboardGeometryCallback()
-    }
-
     internal fun keyboardGeometryDragStart() {
         keyboardGeometry?.onControlledDragStart()
     }
@@ -663,6 +653,10 @@ open class ExactActivity : Activity() {
         view.owner?.keyboardProgress(depth) ?: Native.keyboardProgress(depth)
     }
 
+    /** Install the keyboard's progress callback while something follows the keys, and remove it when nothing does: on
+     * API 31+ the `WindowInsetsAnimation.Callback` (LLP 1039 D11) while the app hears `keyboardgeometrychange`, a drive
+     * runs, or the host's chrome asks for the keyboard's resting samples, as every owner does (LLP 1123 D7); on API 30
+     * [KeyboardProgress] on the same condition. */
     private fun syncKeyboardGeometryCallback() {
         if (Build.VERSION.SDK_INT < 30 || !::root.isInitialized) return
         val want = hostWantsKeyboardResting || agentCarried() || driver is AgentDrive

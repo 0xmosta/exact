@@ -391,13 +391,13 @@ mod tests {
             .unwrap();
         arena.patch_style(a, &local_left);
         assert!(!arena.shared.unshared.contains(a));
-        assert!(arena.readers.local.contains(a));
+        assert!(arena.readers.observers.contains(a));
         arena.patch_style(
             a,
             &patch(|p| p.left = Dimension::Points(8.), &[StyleId::Left]),
         );
         assert!(!arena.shared.unshared.contains(a));
-        assert!(!arena.readers.local.contains(a));
+        assert!(!arena.readers.observers.contains(a));
         assert_eq!(arena.style(a).left, Dimension::Points(8.));
 
         // A box that ignores a region takes the general path, which measures it again.

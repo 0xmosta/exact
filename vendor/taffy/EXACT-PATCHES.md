@@ -2379,15 +2379,13 @@ old offer; a fresh layout under the new offer gives 45.
 ## Patch 75: native clearance narrows the absolute containing block — Exact only
 
 The kernel supplies a container's `absolute_clearance` separately from its
-padding: main's clearance of an owner's chrome (expo/exact#36), which LLP 1123
-D3's content root replaces at activation, with `inset_credit`. The shared absolute solver sizes and places descendants
-inside that clearance, including percentage sizes, constraints, insets, padding
-and margins. Grid areas retain their explicit track edges; automatic edges use
-the cleared padding box. An inset marked by `inset_credit` already references
-the same edge's safe area, so its resolved length credits only the clearance
-applied to that edge of its containing block. Explicit grid lines keep the
-authored inset.
-Host blocks lay out separately and do not inherit an ancestor's clearance.
+padding for non-owner edge covers (`HostCover::Edges`), while owner roots clear
+their chrome through LLP 1123 D3's content root without credit (`inset_credit`
+retired at Stage 5 activation). The shared absolute solver sizes and places
+descendants inside that clearance, including percentage sizes, constraints,
+insets, padding and margins. Grid areas retain their explicit track edges;
+automatic edges use the cleared padding box. Host blocks lay out separately and
+do not inherit an ancestor's clearance.
 
 **Held by** `kernel/tests/it/cover.rs`, `kernel/tests/it/cover/sizing.rs` and
 `kernel/src/kernel/owner_tests.rs`, including literal Chrome inner-box geometry,

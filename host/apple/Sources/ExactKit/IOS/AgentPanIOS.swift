@@ -516,6 +516,11 @@ extension Agent {
     /// when the scroll goes past it, as a pull does: that opens a large title
     /// the bar had closed, and no offset strays further from the range
     /// (measured against `setContentOffset(_:animated: true)` on iOS 27).
+    /// A pull first sets the offset at the top and lays out, so the rows that
+    /// come into view size themselves within the range: a size that changes
+    /// while the offset is past the range makes UIKit animate the offset back
+    /// by that distance, which, added after the offset is set back here,
+    /// would leave the content that far below its top.
     static func place(_ sv: UIScrollView, at want: CGPoint, x: Bool, y: Bool) {
         let range = { () -> (min: CGPoint, max: CGPoint) in
             let i = sv.adjustedContentInset
@@ -526,14 +531,19 @@ extension Agent {
             return CGPoint(x: x ? min(max(want.x, r.min.x), r.max.x) : sv.contentOffset.x,
                            y: y ? min(max(want.y, r.min.y - (pull ? 1 : 0)), r.max.y) : sv.contentOffset.y)
         }
-        sv.setContentOffset(held(y && want.y < range().min.y && bar(following: sv) != nil), animated: false)
-        sv.window?.layoutIfNeeded()
-        for _ in 0..<4 {
-            let settled = held(false)
-            if abs(sv.contentOffset.x - settled.x) <= 0.5 && abs(sv.contentOffset.y - settled.y) <= 0.5 { break }
-            sv.setContentOffset(settled, animated: false)
+        let hold = { (pull: Bool) in
+            sv.setContentOffset(held(pull), animated: false)
             sv.window?.layoutIfNeeded()
+            for _ in 0..<4 {
+                let settled = held(false)
+                if abs(sv.contentOffset.x - settled.x) <= 0.5 && abs(sv.contentOffset.y - settled.y) <= 0.5 { break }
+                sv.setContentOffset(settled, animated: false)
+                sv.window?.layoutIfNeeded()
+            }
         }
+        let pull = y && want.y < range().min.y && bar(following: sv) != nil
+        if pull { hold(false) }
+        hold(pull)
     }
 
     /// The view controller whose navigation bar follows `sv`'s offset at its top edge (UIKit's `contentScrollView(for: .top)`)

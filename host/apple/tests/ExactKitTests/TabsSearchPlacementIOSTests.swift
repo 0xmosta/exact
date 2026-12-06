@@ -408,6 +408,7 @@ private final class SearchHatchStub: NativeModuleHosting {
     func toolbarHatch(_ toolbar: AnyObject, window: AnyObject) {}
     func create(owner: NodeView) {}
     func update(_ owner: NodeView) {}
+    func syncSafeArea(_ owner: NodeView, terms: ScrollTerms?) {}
     func destroy(id: UInt32) {}
     func laidOut(_ owner: NodeView) {}
     func release(_ owner: NodeView) {}

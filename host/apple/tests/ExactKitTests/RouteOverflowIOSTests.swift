@@ -99,9 +99,10 @@ final class RouteOverflowIOSTests: XCTestCase {
         waitFor("keyboard avoidance reaches the route") { p.keyboardInset > 100 }
         settle(session)
         let home = try named("route-home")
-        if case .size(let height) = p.owners.told[home.id]?.block.height {
-            XCTAssertLessThan(height, view.bounds.height - 100)
-        } else { XCTFail("the route has a keyboard-sized native block") }
+        // The route's owner is told the keys, and its content root ends at their top (LLP 1123 D3, D7)
+        waitFor("the route's owner is told the keys") { p.owners.toldUpdates[home.id]?.keyboard.shown != nil }
+        settle(session)
+        XCTAssertLessThan(home.bounds.height, view.bounds.height - 100, "the route ends at the keys' top")
         let body = try named("body-home")
         XCTAssertGreaterThan(body.convert(body.bounds, to: home).maxY, home.bounds.height)
         XCTAssertEqual(warnings(session), 1, "the keyboard must not journal overflow")

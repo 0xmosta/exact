@@ -141,10 +141,8 @@ fn a_radius_reads_its_routes_inset() {
     .unwrap();
     assert!(error.is_none(), "{error:?}");
     let kernel = p.host.runner_mut().kernel_mut();
-    let route = kernel.find_by_test_id("route")[0];
-    let route = kernel.node_by_key(route).unwrap().id;
-    let local = Some([12.0, 0.0, 0.0, 0.0]);
-    kernel.set_local_insets(route, local).unwrap();
+    kernel.set_session_band([12.0, 0.0, 0.0, 0.0]).unwrap();
+    p.host.layout().unwrap();
     let kernel = p.host().kernel();
     let scene = Scene {
         kernel,

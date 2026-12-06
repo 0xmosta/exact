@@ -24,7 +24,6 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-route-untitled"
         | "lower-head-before-header"
         | "lower-env-in-owner"
-        | "lower-safe-area-unpadded"
         | "lower-value-moves-reader"
         | "lower-safe-area-observed-max"
         | "lower-navigation-key"

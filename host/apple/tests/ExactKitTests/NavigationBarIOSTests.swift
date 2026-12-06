@@ -358,13 +358,23 @@ final class NavigationBarIOSTests: XCTestCase {
             XCTAssertFalse(p.hasKeyboardEditor)
         } else {
             let view = try XCTUnwrap(session.view)
-            settle("the destination's editor and keyboard to own the layout") {
-                destination.isFirstResponder && p.keyboardInset > 0 &&
-                    abs(returning.node.bounds.height - view.keyboardLayoutGuide.layoutFrame.minY) < 0.5
-            }
+            settle("the destination's editor to take the keyboard") { destination.isFirstResponder && p.keyboardInset > 0 }
             XCTAssertEqual(p.viewportSize, full, "a focus handoff leaves the native container's size unchanged")
             XCTAssertNil(p.pendingFocusNode, "the focus request is delivered during the transition")
-            XCTAssertLessThan(returning.node.bounds.height, full.height)
+            let rootBottom = { returning.node.convert(returning.node.laidOutBox, to: view).maxY }
+            if legacy {
+                // With an animator that is not interruptible UIKit leaves the keyboard guide beside the window until
+                // editing ends (measured on the iPhone Duo, iOS 27.1: the guide at x 466 of a 466-point window while the
+                // notification's end frame is at x 0), so the keys occupy none of the route (LLP 1123 D7)
+                waitFor("UIKit's guide to rest beside the window", cap: 5) { view.keyboardLayoutGuide.layoutFrame.minX >= view.bounds.maxX - 0.5 }
+                let safeBottom = returning.view.convert(CGPoint(x: 0, y: returning.view.bounds.maxY - returning.view.safeAreaInsets.bottom), to: view).y
+                XCTAssertEqual(rootBottom(), safeBottom, accuracy: 0.5, "the content root follows UIKit's guide, which lies beside the route")
+            } else {
+                // The route's content root ends at the keys (LLP 1123 D3, D7)
+                waitFor("the returning route's content root to end at the keys", cap: 5) {
+                    abs(rootBottom() - view.keyboardLayoutGuide.layoutFrame.minY) < 0.5
+                }
+            }
         }
         // The cancel's own end anchors what follows: the pop must report itself cancelled (one that completed
         // instead fails here), the stack unchanged, then the source's responder and keyboard as they were.
@@ -1400,19 +1410,6 @@ final class NavigationBarIOSTests: XCTestCase {
         let plain = buttons.map { HeaderShape.Item($0) }
         XCTAssertNotEqual(shape[0].source, plain[0].source, "regrouping invalidates the projected bar")
         XCTAssertEqual(presenter.navigationHost.barItems(plain, route).count, 4)
-    }
-
-    func testActionsFocusAndBlurTheProjectedSearchField() throws {
-        let session = try fixture("action-search", module: false)
-        let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
-        let search = try XCTUnwrap(nav.topViewController?.navigationItem.searchController)
-        let source = try node(session, "header-search")
-        source.props["id"] = "action-search"
-        session.presenter.focusElement(["action-search"])
-        XCTAssertTrue(search.searchBar.searchTextField.isFirstResponder)
-        session.presenter.blurElement(["action-search"])
-        // In a scene's window UIKit moves the bar into search in a transition, and the blur waits for it (`HeaderSearch.resign`)
-        until("the blur ends the field's editing") { !search.searchBar.searchTextField.isFirstResponder }
     }
 
     /// iOS 26 lifts a bottom search field above the keyboard only with no

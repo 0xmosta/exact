@@ -41,8 +41,8 @@ package final class ContributionsIOS {
     }
 
     /// Write the owner's root's own contributions (LLP 1123 D11, D3): its additional insets, then its
-    /// safe-area padding, each apart and none where zero; activation supplies them from
-    /// `Kernel::owner_writes` (stage 5), and tests set them directly.
+    /// safe-area padding, each apart and none where zero, as the kernel's `ownerWrites` ops give them
+    /// (`Kernel::owner_writes`).
     package func writeRoot(_ node: UInt32, additional: UIEdgeInsets, padding: UIEdgeInsets) {
         let inset = Identity(node: node, operation: .additionalInsets), pad = Identity(node: node, operation: .safeAreaPadding)
         guard additional != insets(of: inset) || padding != insets(of: pad) else { return }

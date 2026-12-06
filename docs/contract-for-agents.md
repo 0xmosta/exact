@@ -5392,11 +5392,9 @@ height or a maximum height does not scroll. Give a pane that should fill its
 allocation a height such as `height="100%"`.
 
 UIKit lays an arrangement out under the iPhone Duo's side bar, its halves meeting at the
-hinge, and each pane clears the bar itself. A route pads its content clear of the bar, so
-let the arrangement span the display with `-exact-safe-area="left right"` on the route
-and inset each pane's content by `var(--exact-safe-area-inset-left)` and
-`var(--exact-safe-area-inset-right)`, which in a pane are the pane's own. A pane scroller's
-indicator then lies at the display's edge.
+hinge, and each pane clears the bar itself. Write nothing for the bar: the box an arrangement
+is mounted in reaches its route's edges, and each pane is a content owner that clears its own
+band, so a pane scroller's indicator lies at the display's edge and its content clear of the bar.
 
 Use a bounded scroller in each child for independent scrolling. The first visible
 vertical scroller is the default title and scroll-to-top target; `navigationScroll`
@@ -9325,10 +9323,9 @@ indicator, a sheet's edges. Outside every route it is what the page itself reach
 iOS the status bar and the home indicator whenever a root stack or `tablist` takes
 the whole screen, even where `env()` is 0. On the web and a host that draws no bars
 it is `env()`'s, and a web sheet's top is 0. It takes no fallback, and it follows
-the bars as the host lays them out (a rotation, a bar shown or hidden). Any box may
-set it for its subtree, spelled as it is read:
-`--exact-safe-area-inset-bottom="0px"` (a length, no percentage; one that reads
-itself is ignored, as a CSS cycle is).
+the bars as the host lays them out (a rotation, a bar shown or hidden). It is read
+only: a box changes what its subtree reads by taking the band
+(`-exact-safe-area-ignore`) or adding to it (`-exact-additional-safe-area`).
 A box may also declare its own custom property, `--name="<length>"`, on the node or
 in a `style` class. The name must not start with `--exact-`. A length in its subtree reads
 the property as `var(--name)` or `var(--name, 5px)`, and the nearest node that declares
@@ -9368,19 +9365,16 @@ Use `var(--exact-bar-inset-start)` and `var(--exact-bar-inset-end)` for the widt
 
 In a left-to-right box, `padding-left="max(10px, calc(22px - max(env(safe-area-inset-left), var(--exact-bar-inset-start))))"` leaves 22 points where both insets are zero and 10 where either reaches 12 points. For the same physical left padding in a right-to-left box, use `--exact-bar-inset-end`.
 
-The host clears a route's content of the chrome it did not write (LLP 1123 D3), on
-every host with bars: on each edge it pads the route by that inset, or the route's
-scroller takes it as its content inset where the scroller starts at the route's top
-or ends at its bottom. The clearance adds to the route's own padding
-(`padding-top=16` under a 106-point bar puts the content at 122), except where that
-padding reads the inset itself (`env(safe-area-inset-top)` or
-`var(--exact-safe-area-inset-top)`, alone or in `calc()`, `min()`, `max()`,
-`clamp()`): then the edge is the larger of the two, so
-`padding-bottom="max(16px, var(--exact-safe-area-inset-bottom))"` is "at least 16, or
-the home indicator". Padding on a box inside the route always adds. A header the
-bar replaces neither clears nor counts. `-exact-safe-area` on the route (or a
-`tabpanel`) turns the clearance off: `none`, or the edges to turn off
-(`-exact-safe-area="top"`), the rest staying cleared; anywhere else it is refused.
+The host lays each route out in its content root, the route's area less its safe area
+(LLP 1123 D3), on every host with bars: nothing is added to the route's padding, so
+`padding-top=16` under a 106-point bar puts the content at 122, and a box inside the route
+reads `var(--exact-safe-area-inset-top)` as 0, as a `UIView` inside the safe region
+reports none. A scroller at the route's top or bottom reaches into the band there and
+takes it as its content inset. `-exact-safe-area-ignore` on the route or a box inside it
+takes the band back: `container` for every edge, `container top` for one, `keyboard` for
+the keyboard's region. A box that takes an edge is extended to the band's outer side and
+reads the band's depth there, so it pads its content clear of the chrome with
+`padding-top="var(--exact-safe-area-inset-top)"`. A header the bar replaces takes no space.
 
 In an Android sheet, the route clears the visible grabber and the header that the
 sheet's bar replaces. This clearance moves the origin of an absolutely positioned
@@ -9394,35 +9388,33 @@ own `frame()` measures its border box, including the area behind the chrome.
 The route's `background-color` already fills under the bars. For a background or
 picture under the bar:
 
-- Where the route is padded, capture the route's top inset on the route
-  (`--bar-top="var(--exact-safe-area-inset-top)"`), then pull a box at its top
-  up and pad it back: `margin-top="calc(-1 * var(--bar-top))"
-  padding-top="var(--bar-top)"`. Its content starts below the bar and the boxes
-  beside it stay where they were. Reading a box's own inset where that length
-  moves the box itself (its `margin` or `relative`/`absolute`/`fixed` inset on
-  that edge, a centred or end-aligned box on that axis, or a box an ancestor or
-  content-sized route sizes to) warns `lower-value-moves-reader`. A read that
-  only the web can reach is not warned, because browsers resolve the property by
-  CSS inheritance.
+- At the route's top, take the band on the box that paints:
+  `-exact-safe-area-ignore="container top"` and
+  `padding-top="var(--exact-safe-area-inset-top)"`. Its background reaches the
+  screen's top and its content starts below the bar; the boxes after it stay where
+  they were. Reading a box's own inset where that length moves the box itself (its
+  `margin` or `relative`/`absolute`/`fixed` inset on that edge, a centred or
+  end-aligned box on that axis, or a box an ancestor or content-sized route sizes to)
+  warns `lower-value-moves-reader`. A read that only the web can reach is not warned,
+  because browsers resolve the property by CSS inheritance.
 - Where a scroller fills the route's width: on iOS it reaches the display's sides unasked,
   as UIKit's does, its indicator outside the iPhone Duo's side bar and its content clear of
   it. `-exact-safe-area-reach` sets the sides it reaches on: `auto`, the default, `none`, or
   edges such as `left`. Padding around the scroller, a border or rounded corners on it, or a box around it
   that clips keeps it in its own box. To draw its content's background or picture under
-  the bar, opt the sides out (`-exact-safe-area="left right"` on the route) and inset the
-  rest of the content: `padding-left="var(--exact-safe-area-inset-left)"`, and the same on
-  the right. The sides are zero on an upright phone, so a screen that turns them off and
-  pads nothing shows no fault there: the build names a route that turns a side off where
-  nothing in it reads that side's inset (`lower-safe-area-unpadded`).
-- Where the route's scroller starts at its top (a list under a large title), opt the
-  top out and pad the scroller's first box: `-exact-safe-area="top"` on the route,
-  and `padding-top="var(--exact-safe-area-inset-top)"` with
-  `-exact-safe-area-track="observed-max"` on the hero (reading it live in a
-  vertical scroller under a large title warns `lower-safe-area-observed-max`).
-  The scroller then starts under the bar, at its start the hero's background
-  reaches the screen's top and its text rests below the bar.
-  `navigationBar="transparent"` does the same and also hides the bar's
-  background until the content scrolls under it.
+  the side bands, take them on the route (`-exact-safe-area-ignore="container left right"`)
+  and inset the rest of the content: `padding-left="var(--exact-safe-area-inset-left)"`,
+  and the same on the right. The sides are zero on an upright phone, so check such a
+  screen with a side inset: an unfolded iPhone Duo or a phone held sideways.
+- Where the route's scroller starts at its top (a list under a large title), take the
+  top on the scroller and pad its first box: `-exact-safe-area-ignore="container top"`
+  on the scroller, and `padding-top="var(--exact-safe-area-inset-top)"` with
+  `-exact-safe-area-track="observed-max"` on the hero (reading it live in a vertical
+  scroller under a large title warns `lower-safe-area-observed-max`). The scroller then
+  starts under the bar, at its start the hero's background reaches the screen's top
+  and its text rests below the bar. On the route alone, the scroller still insets its
+  content by the bar. `navigationBar="transparent"` does the same and also hides the
+  bar's background until the content scrolls under it.
 
 To know the area a box drawn across the whole route covers, measure that box
 with `resize=<action>` (as `resize=fit` below), not the route or
@@ -10334,7 +10326,7 @@ the one that went); a style change still fades by its own winner's. On a phone w
 leave the safe area, so the content of a route moves up to the screen's top;
 elsewhere the top inset stays, as the home indicator's does at the bottom, and
 nothing moves: a route whose content must reach the screen's edges (the game's
-canvas) takes `-exact-safe-area="none"` and places its controls with
+canvas) takes `-exact-safe-area-ignore="container"` and places its controls with
 `var(--exact-safe-area-inset-*)`. On Android it hides the
 status and navigation bars (immersive mode): a swipe from the screen's edge
 shows them over the page for a moment, and the safe area loses the bars'

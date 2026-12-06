@@ -18,6 +18,12 @@ extension NodeView {
         return CGRect(origin: .zero, size: place.drawn.size)
     }
 
+    /// Its frame as placed on the pixel grid, less what reach draws past it.
+    package var placedFrame: CGRect {
+        guard scroll == nil, !NSEdgeInsetsEqual(reach, NSEdgeInsetsZero), let place = grid else { return frame }
+        return frameInScrollDocument(place.drawn)
+    }
+
     /// Draws the box past its laid-out frame by `reach`, top right bottom left (`Kernel::box_reach`,
     /// `Kernel::scroll_terms` for a scroller), or at it again at zero; a scroller's scroll view reaches instead.
     package func setReach(_ reach: NSEdgeInsets) {
@@ -82,8 +88,8 @@ final class BoxReach {
 }
 
 extension Presenter {
-    /// Gives the box `id` its reach (LLP 1123 D13), each edge's distance past its laid-out border box. Activation
-    /// supplies it from `Kernel::box_reach` (stage 5), and tests set it directly.
+    /// Gives the box `id` its reach (LLP 1123 D13), each edge's distance past its laid-out border box, as the
+    /// runtime's `reach` op gives it (`Kernel::box_reach`).
     package func setReach(_ id: UInt32, _ reach: NSEdgeInsets) {
         views[id]?.setReach(reach)
     }

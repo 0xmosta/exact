@@ -137,7 +137,7 @@ package final class FlatLeaves {
         return at
     }
     /// The view a flat leaf is drawn in.
-    package func host(of id: UInt32) -> NodeView? { hostID(of: id).flatMap { presenter.views[$0] } }
+    func host(of id: UInt32) -> NodeView? { hostID(of: id).flatMap { presenter.views[$0] } }
     /// The nearest of a leaf and the flat boxes it is drawn in that is hidden or at `opacity: 0`.
     func hiddenBox(of id: UInt32) -> UInt32? {
         var at = leaves[id]
@@ -251,7 +251,6 @@ package final class FlatLeaves {
     package func style(_ id: UInt32, _ op: BatchOp) -> Bool {
         guard let leaf = leaves[id] else { return false }
         let style = op.style
-        presenter.anchorChanges.note(id, from: leaf.style, to: style, popover: false)
         guard let flat = op.flat ?? FlatPaint(style), !(flat.clips && holdsLeaves(id)),
               !isRoot(leaf) || (leaf.rank == 0 && !flat.positioned) else { promote(id, style: style); return false }
         leaf.style = style

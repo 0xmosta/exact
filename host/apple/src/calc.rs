@@ -285,19 +285,18 @@ mod tests {
         assert_eq!(context.length(100.), 40.);
     }
 
-    /// LLP 1123 D10: a deferred calculation reads the layout regions the
-    /// snapshot carries, and the safe area without them.
+    /// LLP 1123 D10: a deferred calculation's wire format still carries the
+    /// optional 20-float regions slot and validates its count (0 or 20).
     #[test]
     fn a_snapshot_carries_the_layout_regions() {
-        let n = "min(50%, env(-exact-layout-margins-inset-left))";
+        let n = "min(50%, env(safe-area-inset-left))";
         let mut env = exact_kernel::Env::new(0., 0., 0., 3.);
         env.viewport_width = 300.;
         env.viewport_height = 600.;
         let values = |env: &exact_kernel::Env| -> Vec<f64> {
-            let exact_kernel::Dimension::Compare(c) = exact_kernel::Dimension::parse_calc(
-                "min(50%, env(-exact-layout-margins-inset-left))",
-            )
-            .unwrap() else {
+            let exact_kernel::Dimension::Compare(c) =
+                exact_kernel::Dimension::parse_calc("min(50%, env(safe-area-inset-left))").unwrap()
+            else {
                 panic!("expected comparison");
             };
             let mut json = String::new();
@@ -311,12 +310,12 @@ mod tests {
                 .collect()
         };
         let none = super::Context::new(n, &values(&env)).unwrap();
-        assert_eq!(none.length(100.), 3., "the safe area without regions");
+        assert_eq!(none.length(100.), 3.);
         let mut regions = [[0f32; 4]; 5];
         regions[1][3] = 20.;
         let with = super::Context::new(n, &values(&env.with_regions(Some(regions)))).unwrap();
-        assert_eq!(with.length(100.), 20.);
-        assert_eq!(with.length(30.), 15.);
+        assert_eq!(with.length(100.), 3.);
+        assert_eq!(with.env.regions, Some(regions));
         let mut short = values(&env.with_regions(Some(regions)));
         short.remove(9);
         assert!(super::Context::new(n, &short).is_none(), "nineteen regions");

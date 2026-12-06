@@ -479,7 +479,7 @@ final class GroupedListHost: GroupedLists {
     }
 
     // LLP 1080.001 D3: what the inspection walk accounts for.
-    func inspectionOwns(_ view: UIView) -> Bool { lists.values.contains { $0.collection === view || $0.owns(skirt: view) } }
+    func inspectionOwns(_ view: UIView) -> Bool { lists.values.contains { $0.collection === view } }
     func hidSection(_ node: NodeView) -> Bool { lists.values.contains { $0.hiddenSection(node) } }
     func hides(_ node: NodeView) -> Bool { lists.values.contains { $0.hidesAuthored(node) } }
     func projects(_ view: UIView) -> Bool { lists.values.contains { $0.carried.keys.contains((view as? NodeView)?.id ?? 0) } }
@@ -569,11 +569,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     var reach: (left: CGFloat, right: CGFloat) = (0, 0)
     /// CSS padding applied inside the sections, separate from UIKit's card margins.
     private(set) var horizontalPadding = UIEdgeInsets.zero
-    /// Of `reach`, what is a fold's half band: UIKit counts it as safe area
-    /// but sets no margin past it there, where a hand-built split view's
-    /// card has its 20 (`section`).
-    var foldReach: (left: CGFloat, right: CGFloat) = (0, 0)
-    /// The band the sections were last laid out by, UIKit's safe area aside, and the fold's half band (`placeReach`)
+    /// The band the sections were last laid out by, UIKit's safe area aside (`placeReach`)
     var placedBand: [CGFloat] = []
     /// Only the host-hidden bit: CSS display remains authoritative.
     private var hiddenRoots: [UInt32: (node: NodeView, hidden: Bool)] = [:]
@@ -587,20 +583,6 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     private var unsized: Set<UInt32> = []
     /// Each custom row's marked leading symbol and line start (`GroupedCustomRowsIOS.swift`).
     var customLooks: [UInt32: CustomLook] = [:]
-    #if os(iOS)
-    /// The list's background past the viewport's edges (`hem`), and the
-    /// list's colours it was painted from.
-    var skirt: UIView?
-    var skirtKey: (colours: [CGColor?], writes: Bool, material: Bool)?
-    #endif
-    /// Whether `view` is this list's background past the viewport's edges.
-    func owns(skirt view: UIView) -> Bool {
-        #if os(iOS)
-        return skirt === view
-        #else
-        return false
-        #endif
-    }
 
     init(owner: NodeView, host: GroupedListHost) {
         self.owner = owner; self.host = host
@@ -738,11 +720,11 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
                     self.topWithSearchClosed = insets.top
                 }
             }
-            // The side safe area UIKit does not give the collection, a fold's half band, as a hand-built split view's
-            // card stands clear of it, and the list's padding. The leading inset is on the left in either direction.
+            // The side safe area UIKit does not give the collection, and the list's padding. The leading inset is on
+            // the left in either direction.
             let band = self.collection.sideBand
-            insets.leading += band.left + self.foldReach.left + self.horizontalPadding.left
-            insets.trailing += band.right + self.foldReach.right + self.horizontalPadding.right
+            insets.leading += band.left + self.horizontalPadding.left
+            insets.trailing += band.right + self.horizontalPadding.right
             if let space, s?.hasHeader != true { insets.top = space }
             if s?.footer == nil {
                 if index + 1 < model.sections.count { if self.section(at: index + 1)?.spaceAbove != nil { insets.bottom = 0 } }
@@ -763,11 +745,10 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
                 }
             }
             // A plain list's header and footer ignore the section's insets
-            // unless told; the fold's band and the padding are the list's, so
-            // they stay inside them as its rows do. (An item inset on them
-            // moves the cell's text margin by it too, and the label has no
-            // width left.)
-            if [self.foldReach.left, self.foldReach.right, self.horizontalPadding.left, self.horizontalPadding.right].contains(where: { $0 > 0 }) {
+            // unless told; the padding is the list's, so they stay inside it
+            // as its rows do. (An item inset on them moves the cell's text
+            // margin by it too, and the label has no width left.)
+            if self.horizontalPadding.left > 0 || self.horizontalPadding.right > 0 {
                 section.supplementariesFollowContentInsets = true
             }
             return section
@@ -932,9 +913,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         // A short settings list bounces, as UIKit's collection default would not.
         assign(collection, \.alwaysBounceVertical, owner.scrollsVertically)
         assign(collection, \.bounces, owner.style["overscroll_behavior_y"]?.string != "none")
-        // With the page's bands it reaches (LLP 1130 D3), and the side safe areas its edges meet, where UIKit insets
-        // the cards by its own rule. Once the kernel gives the owner its reach (LLP 1123 D13), zero included, the frame
-        // already lies over them and the list's own reach, a fold's half band among it, gives way to the kernel's
+        // Over the side bands the kernel's reach takes it (LLP 1123 D13), where UIKit insets the cards by its own rule
         placeReach()
         #if os(iOS)
         // UIKit puts an inset-grouped list's cards at its layout margins: a hand-built list is its controller's root,
@@ -967,9 +946,6 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
             section.isHidden = true
         }
         remeasure()
-        #if os(iOS)
-        hem()
-        #endif
         if resized { resized = false; collection.collectionViewLayout.invalidateLayout() }
         // Settle UIKit's dirty layout before the core applies pending offsets.
         // This is a no-op when unchanged, including a simple remount.
@@ -1362,7 +1338,8 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         if heights.updateValue(height, forKey: id).map({ $0 != height }) ?? (sized && abs(cell.frame.height - height) > 0.5) { resized = true }
         if height > 0 { unsized.remove(id) } else { unsized.insert(id) }
         cell.contentView.clipsToBounds = true
-        if row.superview !== cell.contentView {
+        let arrives = row.superview !== cell.contentView
+        if arrives {
             cell.contentView.addSubview(row)
             // A paragraph drawn while its row was home, under the hidden
             // scroll, painted nothing and may have found no room for a
@@ -1370,7 +1347,9 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
             // cell comes back, so the pump paints it (`refreshVisibleText`).
             host.presenter.requestTextPublication()
         }
-        row.frame = seated(drawn, id, in: cell)
+        // Seat an arriving row at once: a batch inside an animation of UIKit's, as the keys' is, sends each row home and
+        // carries it back, and a row that eased between the two places would move in its cell
+        if arrives { UIView.performWithoutAnimation { row.frame = seated(drawn, id, in: cell) } } else { row.frame = seated(drawn, id, in: cell) }
     }
 
     /// A row whose cell was sized to nothing and that has a box now (the
@@ -1411,9 +1390,6 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         restore()
         for id in Array(customLooks.keys) { forgetLook(id) }
         owner.mountNativeScrollView(nil)
-        #if os(iOS)
-        skirt?.removeFromSuperview()
-        #endif
         collection.removeFromSuperview()
     }
 
