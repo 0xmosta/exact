@@ -32,6 +32,18 @@ package final class TableHost {
         pressCell = nil
     }
 
+    /// The click that a table's action or delegate call for `row` was sent
+    /// for: the application's current event while AppKit tracks a left
+    /// click on that row (the table's `clickedRow`, which is -1 once the
+    /// tracking has ended), the click's down or its release. Nil for a
+    /// press from the keyboard, VoiceOver, spring-loading or code, whatever
+    /// click is still current.
+    package func click(on row: Int, of table: NSTableView) -> NSEvent? {
+        guard row >= 0, table.clickedRow == row, let event = NSApp.currentEvent,
+              event.type == .leftMouseDown || event.type == .leftMouseUp, event.window === table.window else { return nil }
+        return event
+    }
+
     /// Observe AppKit's contact without replacing the table's tracking loop.
     func pointer(_ event: NSEvent) {
         switch event.type {

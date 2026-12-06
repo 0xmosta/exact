@@ -1435,6 +1435,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     func select(_ id: UInt32) -> Bool {
         guard pressable(id), let path = source.indexPath(for: id) else { return false }
         collection.selectItem(at: path, animated: false, scrollPosition: [])
+        collection.lifting = nil
         collectionView(collection, didSelectItemAt: path)
         return true
     }

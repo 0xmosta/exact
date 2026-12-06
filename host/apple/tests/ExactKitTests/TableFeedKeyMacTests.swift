@@ -685,6 +685,81 @@ final class TableFeedKeyMacTests: XCTestCase {
         XCTAssertTrue(try f.node("title-2").inEmphasizedRow)
     }
 
+    func testARowClickCarriesItsModifiersAndClientPoint() throws {
+        let f = try keyed(count: 20)
+        let title = try f.node("title-3")
+        let row = try f.node("row-3")
+        let point = title.convert(NSPoint(x: title.bounds.midX, y: title.bounds.midY), to: nil)
+        let client = f.presenter.client(point)
+        let onPress = f.presenter.onPress
+        var presses: [(id: UInt32, modifiers: String, point: CGPoint?)] = []
+        f.presenter.onPress = { [weak presenter = f.presenter] id in
+            guard let presenter else { return }
+            presses.append((id, presenter.pressHeld, presenter.pressPoint))
+            onPress?(id)
+        }
+        // Both events are retrieved from AppKit's queue, so its table action sees the current event.
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [.command, .shift],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: f.window.windowNumber, context: nil,
+                eventNumber: 19, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
+            NSApp.postEvent(event, atStart: false)
+        }
+        pump { !presses.isEmpty }
+        f.settle()
+        XCTAssertEqual(presses.count, 1)
+        let click = try XCTUnwrap(presses.first)
+        XCTAssertEqual(click.id, row.id)
+        XCTAssertEqual(click.modifiers, "Shift+Meta+")
+        let sent = try XCTUnwrap(click.point)
+        XCTAssertEqual(sent.x, client.x, accuracy: 0.5)
+        XCTAssertEqual(sent.y, client.y, accuracy: 0.5)
+
+        XCTAssertTrue(f.feed.pressRow(3))
+        XCTAssertEqual(presses.count, 2)
+        XCTAssertEqual(presses.last?.modifiers, "", "programmatic presses do not inherit the current event")
+        XCTAssertNil(presses.last?.point)
+    }
+
+    func testAnActionOutsideTheTablesTrackingCarriesNoClick() throws {
+        let f = try keyed(count: 20)
+        let onPress = f.presenter.onPress
+        var presses: [(modifiers: String, point: CGPoint?)] = []
+        f.presenter.onPress = { [weak presenter = f.presenter] id in
+            guard let presenter else { return }
+            presses.append((presenter.pressHeld, presenter.pressPoint))
+            onPress?(id)
+        }
+        /// A Command-Shift click in the middle of `view`, from AppKit's queue, delivered; then
+        /// `delivered`, while its release is the current event (macOS 27 can make a later
+        /// `.kitDefined` event current once the queue is read again).
+        func click(_ view: NSView, number: Int, delivered: () -> Void) throws {
+            let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                NSApp.postEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [.command, .shift],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: f.window.windowNumber, context: nil,
+                    eventNumber: number, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)), atStart: false)
+            }
+            let limit = Date().addingTimeInterval(3)
+            while let event = NSApp.nextEvent(matching: .any, until: limit, inMode: .default, dequeue: true) {
+                NSApp.sendEvent(event)
+                if let current = NSApp.currentEvent, current.type == .leftMouseUp, current.eventNumber == number { return delivered() }
+            }
+            XCTFail("click \(number) was not delivered")
+        }
+        try click(f.node("title-3"), number: 21) {
+            // The table's tracking has ended: its click is still the current event, but no longer the table's.
+            XCTAssertNil(f.presenter.tables.click(on: 3, of: f.table))
+        }
+        XCTAssertEqual(presses.map(\.modifiers), ["Shift+Meta+"])
+        try click(f.node("status"), number: 22) {
+            // An unrelated click in the same window is current, and the table's action comes from code.
+            XCTAssertNil(f.presenter.tables.click(on: 3, of: f.table))
+            f.table.sendAction(f.table.action, to: f.table.target)
+        }
+        XCTAssertEqual(presses.count, 1, "outside its tracking the table has no clicked row, and presses none")
+    }
+
     func testAContextClickAndADoubleClickOnARowAreTheRowsOwn() throws {
         let f = try keyed(count: 20, source: Self.acting)
         /// A press of a mouse button and its release in the middle of `view`, as `click` sends the left one.

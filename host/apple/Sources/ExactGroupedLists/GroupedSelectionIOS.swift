@@ -44,6 +44,8 @@ extension GroupedListView {
     /// (`clearsSelectionOnViewWillAppear`; LLP 1115.000 D11.3). A row that
     /// pushed nothing, or opened a sheet, lets go once its press has run.
     func collectionView(_ view: UICollectionView, didSelectItemAt path: IndexPath) {
+        let lifted = collection.lifting
+        collection.lifting = nil
         let letGo = { for selected in view.indexPathsForSelectedItems ?? [] { view.deselectItem(at: selected, animated: !ExactEnv.agentFreezes) } }
         guard let id = source.itemIdentifier(for: path), pressable(id), let node = host.presenter.views[id] else { return letGo() }
         // For `retainFocus`, selecting a carried row follows its authored parent
@@ -57,7 +59,7 @@ extension GroupedListView {
         if let row = rows[id], let target = radio(row) { host.presenter.checkRadio(target) }
         guard rows[id]?.pressable == true else { return letGo() }
         // UIKit selected the cell already
-        pressSelected(id, on: screen) { host.presenter.press(id) }
+        pressSelected(id, on: screen) { host.presenter.press(id, held: lifted?.held ?? "", at: lifted?.point) }
     }
 
     /// The screen the list is on.

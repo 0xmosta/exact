@@ -500,6 +500,65 @@ final class SidebarMacTests: XCTestCase {
         XCTAssertEqual(try cell(split, 1).textField?.isEnabled, true)
     }
 
+    func testARowsClickCarriesItsModifiersAndClientPointAndAKeyNone() throws {
+        let session = try boot(size: CGSize(width: 700, height: 500))
+        let p = session.presenter
+        let split = compose(ExactView(session: session))
+        let window = try XCTUnwrap(self.window)
+        /// Events from the application's queue, delivered, until `done` or the queue is empty after it.
+        func pump(_ done: () -> Bool) {
+            let limit = Date().addingTimeInterval(3)
+            while Date() < limit {
+                if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.01), inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
+                else if done() { return }
+            }
+        }
+        NSApp.setActivationPolicy(.accessory)
+        window.setFrameTopLeftPoint(NSPoint(x: 80, y: (NSScreen.main?.visibleFrame.maxY ?? 800) - 40))
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        pump { window.isKeyWindow && NSApp.isActive }
+        try XCTSkipUnless(window.isKeyWindow && NSApp.isActive, "this process cannot bring a window to the front and make it key")
+        let onPress = p.onPress
+        var presses: [(id: UInt32, modifiers: String, point: CGPoint?)] = []
+        p.onPress = { [weak p] id in
+            guard let p else { return }
+            presses.append((id, p.pressHeld, p.pressPoint))
+            onPress?(id)
+        }
+        /// A Command-Shift click in the middle of row `row`'s label, from AppKit's queue, delivered.
+        func click(_ row: Int, number: Int) throws -> CGPoint {
+            let label = try XCTUnwrap(try cell(split, row).textField)
+            let point = label.convert(NSPoint(x: label.bounds.midX, y: label.bounds.midY), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                NSApp.postEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [.command, .shift],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: number, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)), atStart: false)
+            }
+            pump { NSApp.currentEvent?.type == .leftMouseUp && NSApp.currentEvent?.eventNumber == number }
+            return p.client(point)
+        }
+        let history = try node("tab-history").id
+        // A click on a row presses its tab on the way down; its release is the same click.
+        var client = try click(1, number: 31)
+        XCTAssertEqual(split.table.selectedRowIndexes, [1])
+        XCTAssertEqual(presses.map(\.id), [history])
+        XCTAssertEqual(presses.last?.modifiers, "Shift+Meta+")
+        XCTAssertEqual(try XCTUnwrap(presses.last?.point).x, client.x, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(presses.last?.point).y, client.y, accuracy: 0.5)
+        // A click on the selected row presses its tab again, as the table's action.
+        client = try click(1, number: 32)
+        XCTAssertEqual(presses.map(\.id), [history, history])
+        XCTAssertEqual(presses.last?.modifiers, "Shift+Meta+")
+        XCTAssertEqual(try XCTUnwrap(presses.last?.point).x, client.x, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(presses.last?.point).y, client.y, accuracy: 0.5)
+        // A choice that is no click, the last click still current: the press carries neither.
+        choose(split, 0)
+        XCTAssertEqual(presses.count, 3)
+        XCTAssertEqual(presses.last?.modifiers, "")
+        XCTAssertNil(presses.last?.point)
+    }
+
     func testAppearanceNoneRestoresTheAuthoredBarAndKeepsEachTabsStack() throws {
         let session = try boot(size: CGSize(width: 700, height: 500))
         let p = session.presenter, view = ExactView(session: session)

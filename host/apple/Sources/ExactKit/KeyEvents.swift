@@ -400,7 +400,7 @@ extension KeyCodes {
     /// The modifiers of a keyDown as the chord prefix its `key` event
     /// carries (`Event::key`): `KeyboardEvent`'s `shiftKey`, `ctrlKey`,
     /// `altKey` (Option) and `metaKey` (Command).
-    static func held(_ flags: NSEvent.ModifierFlags) -> String {
+    package static func held(_ flags: NSEvent.ModifierFlags) -> String {
         held(shift: flags.contains(.shift), control: flags.contains(.control), alt: flags.contains(.option), meta: flags.contains(.command))
     }
 }
@@ -440,7 +440,7 @@ extension NodeView {
 #else
 extension KeyCodes {
     /// A hardware key's modifiers as its `key` event's chord prefix.
-    static func held(_ flags: UIKeyModifierFlags) -> String {
+    package static func held(_ flags: UIKeyModifierFlags) -> String {
         held(shift: flags.contains(.shift), control: flags.contains(.control), alt: flags.contains(.alternate), meta: flags.contains(.command))
     }
 }

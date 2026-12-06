@@ -4,10 +4,21 @@ import UIKit
 
 /// A grouped list's collection view, by type, for the agent's wheel.
 final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsumer, SafeIndicators {
+    /// The touch UIKit is ending, while it selects the row the touch lifted
+    /// on (`didSelectItemAt`): where it lifted in the window, and the
+    /// modifiers held. None for a selection from the keyboard, the remote or
+    /// VoiceOver. The selection it ends takes it (`didSelectItemAt`), so a
+    /// selection made from code inside that one does not inherit it.
+    var lifting: (point: CGPoint, held: String)?
     #if os(iOS)
     weak var reorderList: GroupedListView?
     private var contact: GroupedReorderContact?
     private var interactive = false
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        lifting = touches.first.map { ($0.location(in: nil), KeyCodes.held(event?.modifierFlags ?? [])) }
+        defer { lifting = nil }
+        super.touchesEnded(touches, with: event)
+    }
 
     func offerReorder(_ offered: Bool) {
         if offered && contact == nil {

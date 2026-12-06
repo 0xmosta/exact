@@ -209,6 +209,38 @@ final class GroupedPressIOSTests: GroupedListFixture {
         XCTAssertEqual(ink(), .blue)
     }
 
+    /// A tap on a standard row presses it with where the touch lifted, its
+    /// `MouseEvent`'s `clientX`/`clientY`; a selection that is no touch (the
+    /// keyboard's, VoiceOver's) carries no point.
+    func testATapOnAStandardRowCarriesWhereItLifted() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "a real touch reaches a scene's window") }
+        guard ProcessInfo.processInfo.environment["EXACT_TOUCH_PORT"] != nil else {
+            throw missing("touch", "build.mjs --test --ios starts the XCTest touch runner")
+        }
+        let p = presenter { self.model() }
+        window.windowScene = scene
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        var presses: [(id: UInt32, point: CGPoint?, held: String)] = []
+        p.onPress = { [weak p] id in presses.append((id, p?.pressPoint, p?.pressHeld ?? "")) }
+        let row = try cell(p, 10)
+        let touch = try TouchRunner(self)
+        touch.waitForWindow(window)
+        let point = row.convert(CGPoint(x: row.bounds.midX, y: row.bounds.midY), to: nil)
+        XCTAssertEqual(try touch.ask(TouchRunner.aim(point, in: window).merging(["op": "tap"]) { _, new in new })["done"] as? Bool, true)
+        waitFor("the tap presses row 10", cap: 5) { !presses.isEmpty }
+        XCTAssertEqual(presses.map(\.id), [10])
+        let lifted = try XCTUnwrap(presses.first?.point, "the press carries where the touch lifted")
+        let client = p.client(point)
+        XCTAssertEqual(lifted.x, client.x, accuracy: 1)
+        XCTAssertEqual(lifted.y, client.y, accuracy: 1)
+        XCTAssertEqual(presses.first?.held, "")
+        let l = try list(p)
+        l.collectionView(l.collection, didSelectItemAt: try XCTUnwrap(l.source.indexPath(for: 11)))
+        XCTAssertEqual(presses.map(\.id), [10, 11])
+        XCTAssertNil(presses.last?.point)
+    }
+
     /// A row's press ends the editing under way, unless the row or its
     /// section retains the focus, a carried row's too: then the field stays
     /// first responder and commits only as it resigns.
