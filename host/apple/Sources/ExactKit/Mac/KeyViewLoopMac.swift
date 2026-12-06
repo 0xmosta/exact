@@ -44,6 +44,11 @@ extension NodeView {
     }
 }
 
+enum DeferredKeyViewLoop {
+    case nativeDelivery
+    case editor(NSTextView)
+}
+
 extension Presenter {
     /// The same editing descendant takes explicit, sequential and modal focus.
     func keyView(of v: NodeView) -> NSView {
@@ -54,21 +59,32 @@ extension Presenter {
         return v.textArea ?? v.field ?? v.nativeValueControl ?? v
     }
 
-    /// Plain text insertion doesn't read the key-view loop. If AppKit
-    /// interprets a text key as a command, the editor prepares it there.
-    /// Return the editor when preparation is deferred to it.
-    func prepareKeyViewLoop(for event: NSEvent, in window: NSWindow?) -> NSTextView? {
+    /// A printable key handled by the page never reaches AppKit traversal.
+    /// For native delivery, prepare the loop unless the same editor still
+    /// has focus. Its text commands prepare the loop when AppKit calls them.
+    func prepareKeyViewLoop(for event: NSEvent, in window: NSWindow?) -> DeferredKeyViewLoop? {
         guard event.type == .keyDown else { return nil }
         let editor = window?.firstResponder as? NSTextView
-        let owner = (editor as? TextArea)?.owner ?? (editor as? FieldEditor)?.owner
-        if owner?.presenter === self, editor?.hasMarkedText() == false,
-           event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift, .function]),
+        if event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift, .function]),
            let characters = event.characters, !characters.isEmpty,
            characters.unicodeScalars.allSatisfy({ $0.properties.generalCategory != .control && $0.properties.generalCategory != .privateUse }) {
-            return editor
+            guard let editor else { return .nativeDelivery }
+            let owner = (editor as? TextArea)?.owner ?? (editor as? FieldEditor)?.owner
+            if owner?.presenter === self, !editor.hasMarkedText() { return .editor(editor) }
         }
         flushKeyViewLoop()
         return nil
+    }
+
+    func finishKeyViewLoopPreparation(_ deferred: DeferredKeyViewLoop?, in window: NSWindow?) {
+        switch deferred {
+        case .nativeDelivery:
+            flushKeyViewLoop()
+        case .editor(let editor) where window?.firstResponder !== editor:
+            flushKeyViewLoop()
+        default:
+            break
+        }
     }
 
     /// Rebuild the key-view loop if a batch left it stale, or the Keyboard

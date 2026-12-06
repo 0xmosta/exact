@@ -436,7 +436,7 @@ public final class ExactView: NSView {
                     return event
                 }
                 let presenter = self.session.presenter
-                let deferredEditor = presenter.prepareKeyViewLoop(for: event, in: event.window)
+                let deferredKeyViewLoop = presenter.prepareKeyViewLoop(for: event, in: event.window)
                 let focused = self.ownsShortcutFocus(in: event.window)
                 let code=KeyCodes.mac[Int(event.keyCode)] ?? "Unidentified"
                 if focused, event.modifierFlags.intersection([.command,.control]).isEmpty,
@@ -444,7 +444,7 @@ public final class ExactView: NSView {
                 // Shortcuts, then the `key` handlers (before a field editor can
                 // take the key), then the menus' and dialogs' defaults.
                 guard !presenter.routeKey(event, focused: focused) else { return nil }
-                if let deferredEditor, event.window?.firstResponder !== deferredEditor { presenter.flushKeyViewLoop() }
+                presenter.finishKeyViewLoopPreparation(deferredKeyViewLoop, in: event.window)
                 return presenter.dialogs.appKitEvent(event)
             }
         }

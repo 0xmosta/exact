@@ -162,7 +162,47 @@ final class KeyboardNavigationMacTests: XCTestCase {
         }
     }
 
-    func testPreparationRebuildsForModifiersMarkedTextAndOtherResponders() throws {
+    func testPrintableKeyRebuildsTheLoopOnlyWhenItReachesAppKit() throws {
+        keyboardNavigation(false)
+        for viaAgent in [false, true] {
+            window?.close()
+            let session = typingPage(), p = session.presenter
+            let source = try XCTUnwrap(p.views[2]?.textArea)
+            let first = try XCTUnwrap(p.views[3]?.field)
+            let second = try XCTUnwrap(p.views[4]?.field)
+            let button = try XCTUnwrap(p.views[5])
+            button.handlers.insert("key")
+            p.focusElement(["native"])
+            XCTAssertTrue(window.firstResponder === p.controls.controls[5])
+            p.apply(wireBatch([["op": "props", "id": 3, "set": ["tabIndex": "1"]]]))
+            XCTAssertTrue(source.nextKeyView === first)
+
+            func sendLetter() throws {
+                if viaAgent {
+                    XCTAssertNil(Agent(session: session).type(["id": 5, "key": "a", "phase": "down"])["error"])
+                } else {
+                    NSApp.sendEvent(try letter())
+                }
+            }
+            var keys: [String] = []
+            p.onKey = { [weak p] _, key in
+                keys.append(key.chord)
+                p?.defaultPrevented = true
+            }
+            try sendLetter()
+            XCTAssertEqual(keys, ["a"])
+            XCTAssertTrue(p.keyViewLoopStale)
+            XCTAssertTrue(source.nextKeyView === first)
+
+            p.onKey = { _, key in keys.append(key.chord) }
+            try sendLetter()
+            XCTAssertEqual(keys, ["a", "a"])
+            XCTAssertFalse(p.keyViewLoopStale)
+            XCTAssertTrue(source.nextKeyView === second)
+        }
+    }
+
+    func testPreparationRebuildsForModifiersAndMarkedText() throws {
         keyboardNavigation(false)
         let p = typingPage().presenter
         let source = try XCTUnwrap(p.views[2]?.textArea)
@@ -176,10 +216,6 @@ final class KeyboardNavigationMacTests: XCTestCase {
             p.apply(wireBatch([["op": "props", "id": 3, "set": ["tabIndex": "0"]]]))
             p.flushKeyViewLoop()
         }
-
-        p.focusElement(["native"])
-        XCTAssertTrue(window.firstResponder === p.controls.controls[5])
-        expectEagerRebuild(try letter(), "another responder")
 
         p.focusElement(["editor"])
         XCTAssertTrue(window.firstResponder === source)
