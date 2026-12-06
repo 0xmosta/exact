@@ -404,9 +404,17 @@ pub(crate) fn compile(
             ty
         }
         Expr::Call(name, args, span) => {
+            if name == crate::symbols::ROSTER_STARTS_WITH {
+                let [value, prefix] = args.as_slice() else {
+                    unreachable!("roster startsWith takes two arguments");
+                };
+                compile(l, asm, value, scope, locals)?;
+                compile(l, asm, prefix, scope, locals)?;
+                asm.call(Stdlib::StartsWith);
+                return Ok(Ty::Bool);
+            }
             if name == "path" && !l.fns.contains_key(name.as_str()) {
-                let template = l.path_expr(args, *span, scope)?;
-                return compile(l, asm, &template, scope, locals);
+                return l.path_call(asm, args, *span, scope, locals);
             }
             if !l.fns.contains_key(name.as_str())
                 && contract_types::strings::is_text_call(name, *span, scope, &l.types.shapes)
