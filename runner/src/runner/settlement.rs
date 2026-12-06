@@ -257,7 +257,7 @@ impl<D: DataSource> Runner<D> {
             passes += 1;
             // Over a list (`each.rs`), read anew in each pass: each family's
             // members in its list's order, and the members no element keys.
-            let mut lists = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+            let mut lists = std::collections::BTreeMap::<usize, (Vec<usize>, _)>::new();
             let mut leaving = Vec::new();
             let mut resource_args = vec![Vec::new(); states.len()];
             // What `current(x)` reads in this pass, set as each resource settles.
@@ -408,7 +408,7 @@ impl<D: DataSource> Runner<D> {
                                 all = false;
                                 continue;
                             }
-                            Some(order) => order.contains(&i),
+                            Some((order, rows)) => super::each::has_member(order, rows, i),
                         };
                         if !listed {
                             // One let go earlier holds nothing, whatever a reply to
@@ -424,7 +424,7 @@ impl<D: DataSource> Runner<D> {
                         }
                     }
                     if self.is_family(i) {
-                        if let Some(order) = lists.get(&i) {
+                        if let Some((order, _)) = lists.get(&i) {
                             if order.iter().any(|&m| !settled_res[m]) {
                                 all = false;
                                 continue;
@@ -514,7 +514,7 @@ impl<D: DataSource> Runner<D> {
                                 Err(error) => return Err(error),
                             }
                         };
-                        let (order, gone, added) = self.join(i, elements);
+                        let (order, rows, gone, added) = self.join(i, elements);
                         let n = self.resources.len();
                         states.resize(n, None);
                         effects.resize_with(n, || RequestEffect::None);
@@ -551,7 +551,7 @@ impl<D: DataSource> Runner<D> {
                             }
                         }
                         leaving.extend(gone);
-                        lists.insert(i, order);
+                        lists.insert(i, (order, rows));
                         all = false;
                         progress = true;
                         continue;

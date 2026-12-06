@@ -15,6 +15,12 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+- **Settlement scans `pending` for every resource row** (#3126, 2026-12-05; `runner/src/runner/settlement.rs:860`, `runner/src/runner/uploads.rs:208`, `runner/src/runner/in_flight.rs:36`, `runner/src/runner/module_work.rs:378`). With `N` keyed-family members in flight, those four scans account for the rest of the quadratic settlement cost; index in-flight tickets by `Target` so each lookup is O(1).
+- **Mounting new keyed-family members scans `resources` per key for a free row** (#3126, 2026-12-06; `runner/src/runner/each.rs:342`). When `join` calls `add_member` for `N` new keys with no reusable `gone` rows, each call scans the growing `resources` table (and `pending` for any `gone` candidate); collect reusable slots once per `join` pass.
+- **Commit checkpoints clone every resource row and in-flight ticket** (#3126, 2026-12-05; `runner/src/runner/commit.rs:94`, `:102`). At 1,200 keyed-family members, cloning `resources` and `pending` costs about 1.85 ms per answer; record rollback deltas or avoid full-table clones on commits that stand.
+- **Unwritten `shown` and settlement's publishing loop allocate per row on every settlement** (#3126, 2026-12-05; `runner/src/runner/writes.rs:344`, `runner/src/runner/settlement.rs:1449`). `shown` allocates two strings and a list for each row even when no write is recorded, and the publishing loop allocates `source` as a `String` for every row including `RequestEffect::None` and `Answered`.
+- **Refused commits drop launch exemptions and leak router refusals, and `storage.fs.stat`/`exactBodyTo` serialize per-item image fetches** (#3126, 2026-12-05; read, not run; `runner/src/runner/commit.rs:1098`, `runner/src/runner/router.rs:1214`, `runner/src/request.rs:419`). `force_refresh` clears `launch` outside `Checkpoint`, so a refused commit that refreshed drops launch exemptions; a refused commit leaves queued router refusals in `conclude_router` for the next commit that stands; and `storage.fs.stat` and `exactBodyTo` run on the ordered lane, so per-item authenticated image sources complete one item at a time.
+
 
 
 

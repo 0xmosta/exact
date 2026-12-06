@@ -110,7 +110,13 @@ impl Fake {
             .resources
             .iter()
             .find(|r| plan.str(r.source) == source)
-            .map(|r| r.ty)
+            .map(|r| {
+                if r.each.len != 0 {
+                    plan.type_(r.ty).elem.expect("list element")
+                } else {
+                    r.ty
+                }
+            })
             .or_else(|| {
                 plan.mutations
                     .iter()
@@ -732,6 +738,37 @@ component Card
           text "no note"
 "#;
 
+/// A keyed resource over a scrolling list (issue #3126), with timer and
+/// button shifts, repeated keys, per-cell `files.at(i)`, and status reads.
+const GRID: &str = r#"
+component Grid
+  state top = 0
+  state dup = false
+  derive shown = range(12).map(i => top * 3 + (dup && i == 1 ? 0 : i))
+  resource files = mediaPath(i) for i in shown key=i as shape string
+  task clock mount
+    every(250, tick)
+  action tick
+    top = top + 1
+  action shift
+    top = top + 1
+  action toggleDup
+    dup = not dup
+  view
+    column
+      text `${pending(files)}:${current(files)}`
+      button press=shift
+        text "shift"
+      button press=toggleDup
+        text "dup"
+      list id="grid" virtualized=true height=340 estimated-item-height=170
+        for r in range(4) key=r
+          row height=170
+            for c in range(3) key=c
+              column width=170 height=170
+                text match files.at(r * 3 + c) { case some(p) => p, case none => "" }
+"#;
+
 #[test]
 fn every_app_plan_updates_incrementally_exactly_as_it_does_in_full() {
     let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps");
@@ -744,6 +781,7 @@ fn every_app_plan_updates_incrementally_exactly_as_it_does_in_full() {
     names.sort();
     assert!(names.len() > 10, "{names:?}");
     names.insert(0, "deck (synthetic)".into());
+    names.insert(1, "grid (synthetic)".into());
     // One thread per app and seed: each builds its own runners.
     let total: usize = std::thread::scope(|scope| {
         let apps = &apps;
@@ -751,11 +789,15 @@ fn every_app_plan_updates_incrementally_exactly_as_it_does_in_full() {
             .iter()
             .map(|app| {
                 scope.spawn(move || {
-                    let plan = if app.starts_with("deck") {
-                        contract::compile(DECK).unwrap_or_else(|e| panic!("{app}: {e}"))
-                    } else {
-                        contract::compile_path(&apps.join(app).join("app.contract"))
-                            .unwrap_or_else(|e| panic!("{app}: {e}"))
+                    let plan = match app.as_str() {
+                        "deck (synthetic)" => {
+                            contract::compile(DECK).unwrap_or_else(|e| panic!("{app}: {e}"))
+                        }
+                        "grid (synthetic)" => {
+                            contract::compile(GRID).unwrap_or_else(|e| panic!("{app}: {e}"))
+                        }
+                        _ => contract::compile_path(&apps.join(app).join("app.contract"))
+                            .unwrap_or_else(|e| panic!("{app}: {e}")),
                     };
                     // Seeds 2 and 4 boot a baked plan against a source that
                     // is not ready, and activate it a third of the way in.

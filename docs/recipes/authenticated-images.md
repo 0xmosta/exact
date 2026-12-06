@@ -76,3 +76,7 @@ test "authenticated avatar downloads and renders"
   clock settle
   expect tree has "avatar"
 ```
+
+## 4. Long lists and grids
+
+With one resource per row (`mediaPath(...) for m in rows key=m.id`), each asynchronously returned path commits on its own and settles every row's request again. For a long list or grid, ask one resource per page of rows and answer the page's paths together.
