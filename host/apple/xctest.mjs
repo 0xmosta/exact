@@ -161,6 +161,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/scroll-clock.contract'), '-o', env[`${prefix}_SCROLL_CLOCK_PLAN`] = resolve(dir, 'scroll-clock.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/scroll-snap.contract'), '-o', env[`${prefix}_SCROLL_SNAP_PLAN`] = resolve(dir, 'scroll-snap.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/fixed-page.contract'), '-o', env[`${prefix}_FIXED_PAGE_PLAN`] = resolve(dir, 'fixed-page.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/fixed-overlay-route.contract'), '-o', env[`${prefix}_FIXED_OVERLAY_ROUTE_PLAN`] = resolve(dir, 'fixed-overlay-route.plan')]);
   contract([resolve(root, 'scripts/fixtures/collection-fixed-chat.contract'), '-o', env[`${prefix}_COLLECTION_FIXED_PLAN`] = resolve(dir, 'collection-fixed.plan')]);
   const eagerList = resolve(dir, 'collection-fixed-eager.contract');
   writeFileSync(eagerList, readFileSync(resolve(root, 'scripts/fixtures/collection-fixed-chat.contract'), 'utf8')

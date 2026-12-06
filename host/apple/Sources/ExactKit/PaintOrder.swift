@@ -43,10 +43,13 @@ package enum PaintOrder {
     }
     /// A capture within an open batch must see every rank written so far.
     static func flush() {
-        guard !dirty.isEmpty else { return }
-        let parents = dirty.values
-        dirty = [:]
-        for parent in parents { NodeView.rankChildren(of: parent) }
+        for _ in 0..<2 {
+            guard !dirty.isEmpty else { break }
+            let parents = dirty.values
+            dirty = [:]
+            for parent in parents { NodeView.rankChildren(of: parent) }
+        }
+        assert(dirty.isEmpty)
     }
     package static func changed(_ parent: PaintView) {
         if depth > 0 { dirty[ObjectIdentifier(parent)] = parent }
@@ -125,6 +128,9 @@ extension NodeView {
     }
 
     fileprivate static func rankChildren(of parent: PaintView) {
+        #if os(iOS) || os(tvOS)
+        if let holder = parent as? FixedHolder { holder.onChildrenChanged?() }
+        #endif
         let all = parent.subviews
         if DensePaintRanks.existing(parent) == nil {
             var allZero = true
@@ -188,7 +194,7 @@ extension NodeView {
         // A child beside the routes can clear the native navigation view, whose box extends beyond them.
         // Its peers at the navigation rank already in front of that view share the top of the same step.
         // Tab panels that the native view represents stay on its plane. Equal authored ranks paint in subview order.
-        let plane = position(1)
+        let plane = children.contains(where: { $0.siblingPaintRank == 1 && !($0 is FixedHolder) }) ? position(1) : nil
         let lowest = plane == nil ? nil : children.lazy.compactMap { child -> CGFloat? in
             guard (child as? NodeView)?.navigationPaint == .besideRoutes, child.siblingPaintRank <= 1 else { return nil }
             return position(child.siblingPaintRank)
@@ -198,6 +204,8 @@ extension NodeView {
         let placed = children.map { (child: PaintView) -> (depth: CGFloat, over: NodeView?) in
             let rank = child.siblingPaintRank
             let own = position(rank)!
+            // Place a qualifying fixed holder just past its plane so ties (plane 1 vs rank 1) win without reordering subviews.
+            if child is FixedHolder { return (own + 0.00095, nil) }
             let node = child as? NodeView
             if let plane, let lowest, own <= plane {
                 if rank == 1 && child.paintForeground {
@@ -331,7 +339,7 @@ extension PaintView {
     }
 
     fileprivate var paintForeground: Bool { paintPlane != nil }
-    private var paintPlane: Int64? { objc_getAssociatedObject(self, &paintForegroundKey) as? Int64 }
+    var paintPlane: Int64? { objc_getAssociatedObject(self, &paintForegroundKey) as? Int64 }
     /// A flight's clip ranks as the view it holds (LLP 1013.000 D4.4).
     fileprivate var siblingPaintRank: Int64 { paintPlane ?? (self as? NodeView)?.paintRank ?? (self as? FlightClip)?.subviews.lazy.compactMap { ($0 as? NodeView)?.paintRank }.first ?? 0 }
 
@@ -357,7 +365,7 @@ extension PaintView {
     /// (LLP 1123 D13).
     package func setPaintBehind() { setPaintPlane(Int64.min) }
 
-    private func setPaintPlane(_ plane: Int64?) {
+    func setPaintPlane(_ plane: Int64?) {
         objc_setAssociatedObject(self, &paintForegroundKey, plane, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         // A view leaving the plane leaves the ranking too: back to the origin.
         if plane == nil, !(self is NodeView) { setPaintPosition(0) }

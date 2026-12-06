@@ -1,0 +1,86 @@
+// expo/exact#3084: a route with a scroll of rows and a position="fixed" overlay
+// written after it — root route, pushed route, navigationScroll route, and a
+// differential toggle adding a second fixed box inside the scroll.
+routes nav
+  home "/"
+    detail "/detail"
+    navscroll "/navscroll"
+
+component Repro
+  state shown = false
+  state innerFixed = false
+  state closedCount = 0
+  action follow(url: string)
+    nav = go(nav, url)
+  action show
+    shown = true
+  action hide
+    shown = false
+    closedCount = closedCount + 1
+  action toggleInner
+    innerFixed = not innerFixed
+  action pushDetail
+    shown = false
+    innerFixed = false
+    nav = push(nav, "/detail")
+  action pushNavScroll
+    shown = false
+    innerFixed = false
+    nav = push(nav, "/navscroll")
+  view
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 display="flex" flex-direction="column" box-sizing="border-box" padding-top="var(--exact-safe-area-inset-top)" background-color="#FFFFFF" testId="route-home"
+            row gap=8 padding=16
+              button press=show testId="show"
+                text "Show overlay"
+              button press=pushDetail testId="go-detail"
+                text "Detail"
+              button press=pushNavScroll testId="go-navscroll"
+                text "NavScroll"
+              button press=toggleInner testId="toggle-inner"
+                text "Inner"
+            scroll id="rows" testId="rows" flex=1 min-height=0 overflow-y="auto"
+              column
+                for i in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] key=i
+                  row height=64 padding="0 16px" align-items="center" background-color=(i % 2 == 0 ? "#FFE0EA" : "#E0F0FF") testId=`row-${i}`
+                    text `Row ${i + 1}` font-size=18
+                if innerFixed
+                  box position="fixed" top=200 left=20 width=120 height=60 z-index=1 background-color="#FF0000" testId="inner-fixed"
+            if shown
+              column position="fixed" inset=0 z-index=2 background-color="rgba(0, 0, 0, 0.6)" justify-content="flex-end" testId="overlay"
+                column background-color="#FFFFFF" height="35%" padding=16 testId="panel"
+                  button press=hide testId="close"
+                    text "Close overlay"
+                  text `closed:${closedCount}` testId="closed-count"
+        if e.name == "detail"
+          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 display="flex" flex-direction="column" box-sizing="border-box" padding-top="var(--exact-safe-area-inset-top)" background-color="#FFFFFF" testId="route-detail"
+            button press=show testId="detail-show" margin=16
+              text "Show overlay"
+            scroll id="detail-rows" testId="detail-rows" flex=1 min-height=0 overflow-y="auto"
+              column
+                for i in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] key=i
+                  row height=64 padding="0 16px" align-items="center" background-color=(i % 2 == 0 ? "#FFE0EA" : "#E0F0FF") testId=`detail-row-${i}`
+                    text `Row ${i + 1}` font-size=18
+            if shown
+              column position="fixed" inset=0 z-index=2 background-color="rgba(0, 0, 0, 0.6)" justify-content="flex-end" testId="detail-overlay"
+                column background-color="#FFFFFF" height="35%" padding=16 testId="detail-panel"
+                  button press=hide testId="detail-close"
+                    text "Close overlay"
+        if e.name == "navscroll"
+          column navigationKey=`${e.id}` navigationScroll="ns-rows" position="absolute" inset=0 display="flex" flex-direction="column" background-color="#FFFFFF" testId="route-navscroll"
+            header
+              text "NavScroll" role="heading" aria-level=1
+            button press=show testId="ns-show" margin=16
+              text "Show overlay"
+            scroll id="ns-rows" testId="ns-rows" flex=1 min-height=0 overflow-y="auto"
+              column
+                for i in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] key=i
+                  row height=64 padding="0 16px" align-items="center" background-color=(i % 2 == 0 ? "#FFE0EA" : "#E0F0FF") testId=`ns-row-${i}`
+                    text `Row ${i + 1}` font-size=18
+            if shown
+              column position="fixed" inset=0 z-index=2 background-color="rgba(0, 0, 0, 0.6)" justify-content="flex-end" testId="ns-overlay"
+                column background-color="#FFFFFF" height="35%" padding=16 testId="ns-panel"
+                  button press=hide testId="ns-close"
+                    text "Close overlay"
