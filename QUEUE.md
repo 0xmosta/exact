@@ -16,6 +16,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 ## New
 
 
+
 - **The JS target commits once per media notification, changed or not** (2026-12-06, #2794; `host/web-js/facts.js` `changed`). Two queries that flip together commit twice; the wasm target commits once, at the runner's compare. Compare the facts at `changed` before committing.
 - **The bake accepts a viewport field whose enum is narrower than the host's answers** (2026-12-06, #2794; `fact_shape`, `contract/cli/src/surface.rs`). `pointer: enum<"fine">` bakes and refuses at run time on a touch screen.
 - **`prefer` is not one transaction: a refused step leaves `pointer` moved on the painted host and the web driver, and the JS target commits twice for one attachment** (2026-12-06; `scripts/agent-prefer.mjs`, `host/painted/src/agent.rs`).
