@@ -774,8 +774,13 @@ fn step_json(step: &Step, s: &mut String) {
                 s.push_str(&format!(",\"tolerance\":{tolerance}"));
             }
         }
-        Step::ExpectText { target, value, .. } => {
-            s.push_str("{\"op\":\"expect-text\",\"target\":");
+        Step::ExpectText { target, value, .. } | Step::ExpectName { target, value, .. } => {
+            let subject = if matches!(step, Step::ExpectName { .. }) {
+                "name"
+            } else {
+                "text"
+            };
+            s.push_str(&format!("{{\"op\":\"expect-{subject}\",\"target\":"));
             q(target, s);
             s.push_str(",\"value\":");
             q(value, s);
@@ -1228,6 +1233,23 @@ fn state_literal(value: &Expr, s: &mut String) {
         }
         Expr::None(_) => s.push_str("null"),
         _ => unreachable!("state expectations contain only literals"),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_name_expectation_compares_the_whole_accessible_name() {
+    let parsed =
+        crate::tests("test \"remove\"\n  expect name \"remove\" == \"Remove item\"\n").unwrap();
+    let json: serde_json::Value = serde_json::from_str(&crate::tests_json(&parsed)).unwrap();
+    assert_eq!(
+        json[0]["steps"][0],
+        serde_json::json!({"op": "expect-name", "target": "remove", "value": "Remove item", "line": 2})
+    );
+    for op in ["!=", "contains", ">="] {
+        let source = format!("test \"remove\"\n  expect name \"remove\" {op} \"Remove\"\n");
+        let error = crate::tests(&source).unwrap_err();
+        assert!(error.message.contains("=="), "{error:?}");
     }
 }
 

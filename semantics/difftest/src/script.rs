@@ -489,10 +489,10 @@ fn deliver(step: &Step) -> Result<Option<Item>, String> {
         Step::ExpectWakelock { .. } => Item::Observe(step.span()),
         // What a drag carries is the host's props, which Lean has no model of (LLP 1094.000 D10).
         Step::ExpectDrag { .. } => Item::Observe(step.span()),
-        // A control's `disabled` and the focus are read from the host's tree (LLP 1116.010 D3), and a box from its
-        // layout, which Lean has no model of.
+        // Lean has no model of the host's controls, accessibility tree, layout or pixels.
         Step::ExpectDisabled { .. }
         | Step::ExpectFocused { .. }
+        | Step::ExpectName { .. }
         | Step::ExpectLayout { .. }
         | Step::ExpectSample { .. }
         | Step::ExpectScreenshot { .. } => Item::Observe(step.span()),
@@ -542,6 +542,7 @@ fn delivered_kind(kind: &str) -> bool {
             | "Clock"
             | "ExpectState"
             | "ExpectText"
+            | "ExpectName"
             | "ExpectTree"
             | "ExpectSound"
             | "ExpectWakelock"

@@ -2646,6 +2646,11 @@ An authored test may set a package substitute with `prefer extension`. The drive
 owns its value for the test, starts replay from defaults, applies changes to
 later calls and supplies current values at relaunch (expo/exact#1610).
 
+**Admitted (Charlie, 2026-12-05, "lets just go w all your recs"; LLP 1017.000 P7).**
+An authored test may read a node's accessible name with `expect name "testId" ==
+"…"`. It is test grammar reading `tree --ax`'s reply, not an operation. An empty
+name fails and an empty expectation does not parse (expo/exact#3366). Take waived.
+
 **Ruled (Charlie, 2026-10-02: "it's probably worth a waiver to a 10th op I think";
 LLP 1079 D7):** `perf` is the tenth operation and takes none away: a subtree's work
 by plan site, and a host's presented frames. A new measurement is a form of `perf`,

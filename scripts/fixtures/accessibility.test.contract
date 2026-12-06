@@ -1,0 +1,7 @@
+test "accessible names come from the rendered tree"
+  expect name "first" == "Increment"
+  expect name "compose-picture" == "Compose icon"
+  expect name "unnamed" == "Add"
+  expect name "decorative-picture" == "Decoration"
+  tap "name-it"
+  expect name "unnamed" == "Add"

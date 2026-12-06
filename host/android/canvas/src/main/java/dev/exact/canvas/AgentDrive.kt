@@ -163,7 +163,7 @@ class AgentDrive(name: String, private val waitSeed: Boolean = false) : Drive {
      * `tree --ax` (LLP 1080.002; LLP 1115.001 D13): the accessibility tree Android has for the app, which exact2's
      * own handler cannot answer (it has no window). The reader answers a driver as it answers a service: exact2 is
      * asked for the tree, and each node's own `AccessibilityNodeInfo` is read back on the main thread
-     * ([ExactActivity.ax]), stamped with the runner's epoch, incarnation and clock as every reply is.
+     * ([ExactActivity.ax]), stamped with the runner's generation, epoch, incarnation and clock.
      */
     private fun ax(line: String): String {
         val activity = Exact.reader?.get() ?: return Exact.agent(line)
@@ -172,7 +172,8 @@ class AgentDrive(name: String, private val waitSeed: Boolean = false) : Drive {
         // A turn of exact2's thread: it publishes the tree, which the main thread takes before the read below.
         val tags = org.json.JSONObject(Exact.agent("{\"op\":\"tags\"}"))
         val ax = main { activity.ax(limit) }
-        return org.json.JSONObject().put("epoch", tags.opt("epoch")).put("incarnation", tags.opt("incarnation"))
+        return JSONObject().put("generation", tags.opt("generation"))
+            .put("epoch", tags.opt("epoch")).put("incarnation", tags.opt("incarnation"))
             .put("clock", tags.opt("clock")).put("ax", ax).toString()
     }
 

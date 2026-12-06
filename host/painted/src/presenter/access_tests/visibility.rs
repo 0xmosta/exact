@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn authored_accessibility_fixture_exposes_names_in_landscape() {
+    if !crate::presenter::control::material_tests::material_process() {
+        return;
+    }
+    let source = include_str!("../../../../../contract/corpus/accessibility.contract");
+    let mut p = boot(source, (800., 360.), 0);
+    let picture = id(&p, "compose-picture");
+    let decorative = id(&p, "decorative-picture");
+    let decoration = id(&p, "decoration");
+    let unnamed = id(&p, "unnamed");
+    let nodes = read(&mut p);
+    assert_eq!(named(&nodes, "Increment").view, id(&p, "first"));
+    assert_eq!(named(&nodes, "Compose icon").view, picture);
+    assert!(!nodes.iter().any(|node| node.view == decorative));
+    assert!(!nodes.iter().any(|node| node.view == decoration));
+    assert!(nodes
+        .iter()
+        .find(|node| node.view == unnamed)
+        .is_some_and(|node| node.name.trim().is_empty()));
+    tap(&mut p, "name-it");
+    assert_eq!(named(&read(&mut p), "Add").view, unnamed);
+}
+
+#[test]
 fn reader_access_reemits_whole_tree_when_scale_changes_in_place() {
     let mut p = boot(CONTROLS, (320., 600.), 0);
     let at_2x = told(&p.reader_access(2.0, true).expect("initial statement"));

@@ -10,7 +10,7 @@ import { storeBase } from './agent-test.mjs';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { HOST_DEV, resolveApp } from './app.mjs';
@@ -380,4 +380,75 @@ export async function replacementGenerations(s, { root, source, plan, original, 
   }
   const report = await s.op({ op: 'perf', frames: true, report: true });
   check(report.generation === before.generation, 'raw frame reports carry the generation');
+}
+
+export async function accessibilitySmoke({ host, root, open, runTests, check }) {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-accessibility-'));
+  const plan = resolve(dir, 'accessibility.plan');
+  const source = resolve(root, 'contract/corpus/accessibility.contract');
+  const options = { host, plan, ...(host === 'macos' ? { env: { EXACT_DEV_PLAN: plan } } : {}) };
+  try {
+    const built = spawnSync('cargo', ['run', '-q', '--profile', HOST_DEV, '-p', 'contract', '--', 'build', source, '-o', plan], { cwd: root, encoding: 'utf8' });
+    if (!check(built.status === 0, `accessibility fixture compiles: ${built.error?.message ?? built.stderr}`)) return;
+    if (open) await inspectAccessibility(await open({ ...options, browser: 'chrome' }), { host, root, dir, plan, source, check });
+    if (!runTests) return;
+    const file = resolve(root, 'scripts/fixtures/accessibility.test.contract');
+    const verdicts = await runTests({ ...options, file, ...(host === 'android' ? { reader: true } : {}) });
+    const failures = verdicts.results.flatMap(t => t.failures);
+    const expected = host === 'linux'
+      ? [[2, 'first'], [3, 'compose-picture'], [4, 'unnamed'], [5, 'decorative-picture'], [7, 'unnamed']].map(([line, id]) => `line ${line}: accessible name of "${id}" is unavailable (no AT-SPI tree`)
+      : [
+        'line 4: accessible name of "unnamed" is empty (the host exposes the element with no name), expected "Add"',
+        'line 5: accessible name of "decorative-picture" is unavailable (the host\'s accessibility tree has no element for this view)',
+      ];
+    check(failures.length === expected.length && expected.every((message, i) => failures[i].includes(message)), `authored accessible names: ${JSON.stringify(failures)}`);
+  } catch (error) {
+    check(false, `the accessibility fixture stopped: ${error.message}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function inspectAccessibility(s, { host, root, dir, plan, source, check }) {
+  try {
+    let tree = await s.tree();
+    check(byTestId(tree, 'first')?.focused === true, 'autofocus takes focus after mount');
+    const { ax } = await s.tree(null, { ax: true }); // LLP 1080.002
+    if (host === 'linux') check(ax.unavailable, 'Linux has no platform accessibility tree');
+    else {
+      check(ax.elements?.find(e => e.testId === 'first')?.name === 'Increment', 'the platform exposes the button text as its name');
+      check(ax.elements?.find(e => e.testId === 'labelled')?.name === '20 sheckles', 'the platform exposes the label as the text name');
+    }
+    check(byTestId(tree, 'toggle')?.props.autofocus === false, 'autofocus=false remains false');
+    check(byTestId(tree, 'live-count')?.props.accessibilityLive === 'polite' && byTestId(tree, 'live-container')?.props.accessibilityLive === 'assertive', 'both live region priorities are in tree');
+    await s.tap('first');
+    check(byTestId(await s.tree(), 'live-count')?.props.text === 'Count 1', 'live text changes through an action');
+    // AppKit button activation keeps the old responder, so move focus before the retention check.
+    if (host === 'macos') {
+      await s.type('first', { key: 'Tab' });
+      check(byTestId(await s.tree(), 'other')?.focused === true, 'Other owns focus before the update');
+    }
+    await s.tap('other');
+    tree = await s.tree();
+    check(byTestId(tree, 'live-count')?.props.text === 'Count 2', 'Other activates the text update');
+    check(byTestId(tree, 'other')?.focused === true, 'a text update does not steal focus back');
+    const pressed = byTestId(tree, 'pressed')?.props, mixed = byTestId(tree, 'mixed')?.props;
+    check(pressed?.accessibilityPressed === 'true' && mixed?.accessibilityPressed === 'mixed', `aria-pressed is in the tree: ${JSON.stringify([pressed, mixed])}`);
+    await s.clock('+1000');
+    check(byTestId(await s.tree(), 'pressed')?.props.accessibilityPressed === 'false', 'aria-pressed follows its bool');
+    await s.clock('+1000');
+    tree = await s.tree();
+    check(byTestId(tree, 'other')?.focused === true, 'remount does not steal focus from Other');
+    check((await s.state()).focus.logical === byTestId(tree, 'other')?.id, 'state agrees with tree focus');
+    if (host === 'macos') {
+      await replacementGenerations(s, { root, source: resolve(dir, 'reload.contract'), plan, original: readFileSync(source, 'utf8'), check });
+      const reloaded = await s.tree();
+      check(byTestId(reloaded, 'first')?.focused !== true, 'reload does not steal focus for First');
+      check(byTestId(reloaded, 'other')?.focused === true, 'reload keeps the focus on Other, at its place in the tree');
+    }
+  } catch (error) {
+    check(false, `the accessibility fixture stopped: ${error.message}`);
+  } finally {
+    await s.close();
+  }
 }

@@ -139,7 +139,9 @@ function collectWeb(nodes, snapshot, limit) {
       const el = d !== undefined && isElement(d) ? attrs(d) : {};
       const tag = d !== undefined ? str(doc.nodes.nodeName[d]) : null;
       if (tag === 'INPUT' && el.type === 'password') states.protected = true;
-      const e = { i, parent: parent ?? null, id, via, role: cut(role, truncated) ?? 'unknown', name: cut(n.name?.value ?? '', truncated) };
+      const name = String(n.name?.value ?? '');
+      const e = { i, parent: parent ?? null, id, via, role: cut(role, truncated) ?? 'unknown', name: cut(name, truncated) };
+      if (e.name !== name) e.nameTruncated = true;
       // A hatch's part, by ownership: the element is the part's bound one or inside it, below its node (LLP 1075.003.000.001 §3.5).
       let part = d === undefined && parent != null ? elements[parent].part : undefined;
       for (let a = d ?? -1; a >= 0 && part === undefined; a = parentOf(a)) {
@@ -454,34 +456,85 @@ export function renderAx(r) {
   return lines.join('\n');
 }
 
+async function readAx(s, { limit, excluded, scoped }, resolve = () => null) {
+  if (s.carrier.host === 'web') {
+    let resolved = null;
+    const { reply, plain } = await webAx(s.carrier, { limit }, async () => {
+      const tree = await s.op({ op: 'tree' });
+      resolved = await resolve(tree);
+      return tree;
+    });
+    if (reply.error) throw new Error(`tree: ${reply.error}`);
+    return { reply, plain, resolved };
+  }
+  for (let retries = 2; ; retries--) {
+    const plain = await s.op({ op: 'tree' });
+    const resolved = await resolve(plain);
+    const target = scoped ? resolved?.id : undefined;
+    const request = { op: 'tree', ax: true,
+      ...(limit != null ? { limit } : {}), ...(excluded ? { excluded: true } : {}), ...(target != null ? { target } : {}) };
+    let refusal;
+    const reply = await s.op(request).catch(error => {
+      if (target == null || !error.reply?.error) throw error;
+      // A replacement can retire the selected ID between reads.
+      refusal = error;
+      return error.reply;
+    });
+    if (!refusal && (!reply.ax || reply.ax.unavailable)) return { reply, plain, resolved };
+    const after = await s.op({ op: 'tags' });
+    const sameTree = r => r.generation === plain.generation && r.epoch === plain.epoch && r.incarnation === plain.incarnation;
+    if (!sameTree(after) || (!refusal && !sameTree(reply))) {
+      if (retries > 0) continue;
+      return { reply: { ...reply, spanned: true }, plain, resolved };
+    }
+    if (refusal) throw refusal;
+    return { reply, plain, resolved };
+  }
+}
 
-/** `tree(target, {ax: true})` (D1): the host's or the browser's tree, with
- * the intent and findings from a plain `tree` read in the same bracket. The
- * driver reads the whole session and scopes the target itself, so findings
- * see the whole tree (a native host scopes `target` on the wire on its own). */
+/** Scope after the whole-session read so findings still see the whole tree. */
 export async function axTree(s, target, { limit, excluded, shallow } = {}) {
   if (shallow) throw new Error('tree --ax: shallow is refused with ax');
   axLimit(limit);
   if (excluded != null && typeof excluded !== 'boolean') throw new Error('tree --ax: excluded is a boolean');
   const wanted = target == null ? null : typeof target === 'number' || /^\d+$/.test(String(target)) ? Number(target) : target;
-  // The host resolves the target as it does for every operation (the runner
-  // prefers the active route's view), inside the bracket; the reply is then
-  // scoped by the id it resolved.
   const resolve = async () => wanted == null ? null : (await s.op({ op: 'tree', target: wanted, shallow: true })).roots?.[0] ?? null;
-  if (s.carrier.host === 'web') {
-    let resolved = null;
-    const { reply, plain } = await webAx(s.carrier, { limit }, async () => { const p = await s.op({ op: 'tree' }); resolved = await resolve(); return p; });
-    if (reply.error) throw new Error(`tree: ${reply.error}`);
-    return plain ? axFinish(reply, plain, resolved) : reply;
-  }
-  for (let attempt = 0; ; attempt++) {
-    const plain = await s.op({ op: 'tree' });
-    const resolved = await resolve();
-    const reply = await s.op({ op: 'tree', ax: true, ...(limit != null ? { limit } : {}), ...(excluded ? { excluded: true } : {}) });
-    const after = await s.op({ op: 'tree', target: plain.roots?.[0] ?? 1, shallow: true }).catch(() => plain);
-    const same = [reply, after].every(r => r.generation === plain.generation && r.epoch === plain.epoch && r.incarnation === plain.incarnation);
-    if (!same && attempt < 2) continue;
-    if (!same) reply.spanned = true;
-    return axFinish(reply, plain, resolved);
-  }
+  const { reply, plain, resolved } = await readAx(s, { limit, excluded }, resolve);
+  return plain ? axFinish(reply, plain, resolved) : reply;
+}
+
+/** Coverage gaps in `ax` that could change the accessibility answer for one authored view.
+ * Returns null when no gap affects that view, else a reason string (possibly empty). */
+function targetCoverageGap(ax) {
+  if (ax.coverage?.complete === true) return null;
+  const excluded = ax.coverage?.excluded;
+  if (!Array.isArray(excluded) || !excluded.length) return '';
+  // Guest iframe documents carry no authored Exact views (`documents[0]` only),
+  // and an iframe element's own name comes from its attributes in the main document.
+  const affecting = excluded.filter(x => x.frame == null);
+  return affecting.length ? affecting.map(x => `${x.root ?? 'unknown'}: ${x.reason}`).join(', ') : null;
+}
+
+export async function nameExpectation(s, { target, value }, selectTarget) {
+  const scoped = ['ios', 'host-ios', 'macos', 'host'].includes(s.carrier.host);
+  const { reply, resolved: node } = await readAx(s, { limit: 2000, scoped },
+    plain => selectTarget(plain.nodes, target));
+  const { ax } = reply;
+  const subject = `accessible name of ${JSON.stringify(target)}`;
+  if (reply.spanned) return `${subject} is unavailable (the view changed during the accessibility read)`;
+  if (!ax || ax.unavailable) return `${subject} is unavailable (${ax?.reason ?? 'the host reports no accessibility tree'})`;
+  if (!node) return `${subject} is absent (no view carries that testId)`;
+  if (node.unshown) return `${subject} is unavailable (${node.unshown})`;
+  if (axCoverageTruncated(ax)) return `${subject} is unavailable (the accessibility read was truncated)`;
+  const gap = targetCoverageGap(ax);
+  if (gap !== null) return `${subject} is unavailable (incomplete coverage${gap ? `: ${gap}` : ''})`;
+  const matches = ax.elements.filter(e => e.id === node.id && !e.excluded?.length);
+  const direct = matches.filter(e => e.via === 'self');
+  const preferred = direct.length ? direct : matches.filter(e => e.via === 'owner');
+  if (preferred.length > 1) return `${subject} is ambiguous (${preferred.length} ${direct.length ? 'direct' : 'owned'} accessibility elements)`;
+  if (!preferred.length) return `${subject} is unavailable (the host's accessibility tree has no element for this view)`;
+  const { name, nameTruncated } = preferred[0];
+  if (!name?.trim()) return `${subject} is empty (the host exposes the element with no name), expected ${JSON.stringify(value)}`;
+  if (nameTruncated) return `${subject} is unavailable (the accessibility name was truncated)`;
+  return name === value ? null : `${subject} is ${JSON.stringify(name)}, expected ${JSON.stringify(value)}`;
 }

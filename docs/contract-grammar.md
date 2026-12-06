@@ -1100,6 +1100,7 @@ step          = "tap" "midi" STRING ( HEX { HEX } | "clock" NUMBER NUMBER ) NL
                                                      (* the border box, in viewport points *)
               | "expect" "refusal" STRING NL          (* one observed refusal of the named mutation slot *)
               | "expect" "text" STRING "==" STRING NL
+              | "expect" "name" STRING "==" STRING NL
               | "expect" "state" state-path
                   ( ( "==" | "!=" ) ( state-literal | "state" state-path )
                   | ( ">=" | "<=" ) ( [ "-" ] NUMBER | "state" state-path )
@@ -1784,6 +1785,23 @@ reads as `""`. A `text` that has a value and holds runs reads as the host draws
 it: the web draws the value and then the runs, and the other hosts draw the
 value alone, so write such a line as a `text` with no value whose runs carry
 every word.
+`expect name "remove" == "Remove item"` compares the whole accessible name
+of a node by its `testId`, using the platform's `tree --ax` read. This can
+come from `aria-label`, an image's `alt`, or the node's content. The step
+never passes on an empty name (empty after trimming): a node the host exposes
+with no name fails as empty, a node with no joined accessibility element fails
+as unavailable, and an empty or blank expectation (`== ""`) is refused when
+the test is parsed. A test cannot assert that a node has no name with this
+step; `verify` reports an exposed control without one (`unnamed`). The
+assertion also fails if the node is unshown, multiple platform elements share
+the best join, the name was truncated, or a coverage gap can affect the
+selected node (an element that could be the node, or an ancestor or owned
+projection that could supply or override its name); gaps elsewhere in the
+tree, such as a guest iframe or siblings outside a UIKit modal container
+holding the node, do not refuse it. The step uses Chromium on the web, UIKit
+on iOS, AppKit on macOS and the Android reader. Headless Linux reports that
+its accessibility tree is unavailable. The terminal driver has its own screen
+commands.
 `expect state name.field` reads a field of a record at any
 depth, and `name.0` a list index (a whole number from 0); a missing field fails
 naming the fields there. A leading dot (`expect state.badge == 3`,

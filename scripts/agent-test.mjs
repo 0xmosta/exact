@@ -11,6 +11,7 @@ import { packageClock, preferExtension, preferGroups } from './agent-prefer.mjs'
 import { open } from './agent.mjs';
 import { evaluateDragCheckpoints, planDragStep } from './agent-drag-during.mjs';
 import { dragExpectation } from './agent-drag-out.mjs';
+import { nameExpectation } from './agent-ax.mjs';
 import { equalJson } from '../host/web-js/declared-values.js';
 import { compareBox, offsetBoxMeasure, samplePoints } from './agent-compare.mjs';
 import { perfDelta, readBox } from './agent-inspect.mjs';
@@ -725,7 +726,7 @@ export function faultGrants({ host, url, webDist, env = process.env } = {}) {
   return dist ? fetchOrigins(resolve(dist)) : [];
 }
 
-export async function runTests({ host, browser, file, plan, app, size, env, webDist, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax, onMissingCompiler } = {}) {
+export async function runTests({ host, browser, file, plan, app, size, env, webDist, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax: launchAx, onMissingCompiler } = {}) {
   const selected = resolveApp(app);
   // The APK carrier runs at the phone's size (agent-stdio.mjs reads `reader` the same way).
   const apk = host === 'android' && (reader ?? !!process.env.EXACT_ANDROID_READER);
@@ -873,6 +874,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     const heads = await Promise.all(shared.map((o) => backendHead(o)));
     // An authored drag, swipe, or tap on an app's own Apple native view uses XCTest on iOS (LLP 1057.001 §8.3, #2722). Other taps opt in with `--touch platform` (LLP 1080.000 §11).
     const fingers = iosTestTouch(host, touch, t.steps, selected);
+    const readsName = t.steps.some(s => s.op === 'expect-name' || s.steps?.some(inner => inner.op === 'expect-name'));
+    const ax = launchAx ?? (readsName ? 'try' : undefined);
     // The date a relaunch starts at: this launch's date at the clock's zero plus the virtual time the test has reached
     // (every `clock +N`, settle and timer), as the runner reports it; whole milliseconds, which every host takes.
     const first = facts.epoch; // the test's launch date, which a `reload` moves `facts.epoch` on from
@@ -1250,6 +1253,11 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             const f = textExpectation((await s.tree()).nodes, st.target, st.value);
             if (f?.unshown) failures.push(`${at}: ${f.message}`);
             else if (f) await fail(`${at}: ${f.message}`);
+            break;
+          }
+          case 'expect-name': {
+            const message = await nameExpectation(s, st, targetNode);
+            if (message) await fail(`${at}: ${message}`);
             break;
           }
           case 'expect-state': {

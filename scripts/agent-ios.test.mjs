@@ -26,6 +26,40 @@ function run(script, dir) {
   assert.equal(r.status, 0, r.stdout + r.stderr + (r.error ?? ''));
 }
 
+test('an authored name assertion requests UIKit accessibility without making launch depend on it', () => {
+  const dir = fixture(), file = resolve(dir, 'accessibility.test.contract');
+  try { run(`
+    import assert from 'node:assert/strict';
+    import { mock } from 'bun:test';
+    import * as tools from './scripts/tools.mjs';
+    const authored = { properties: [], tests: [{ name: 'name', steps: [
+      { op: 'clock', arg: 'settle', line: 2 },
+      { op: 'expect-name', target: 'title', value: 'Hello', line: 3 },
+    ] }] };
+    mock.module('./scripts/tools.mjs', () => ({ ...tools,
+      contractTool: () => ({ cmd: process.execPath, pre: ['-e', 'console.log(' + JSON.stringify(JSON.stringify(authored)) + ')', '--'] }),
+    }));
+    const stamp = { generation: 1, epoch: 1, incarnation: 1 };
+    const nodes = [{ id: 1, props: { testId: 'title' } }];
+    const coverage = { complete: false, excluded: [{ root: 'process', reason: 'UIKit accessibility runtime is not loaded' }] };
+    mock.module('./scripts/agent.mjs', () => ({ open: async ({ ax }) => {
+      assert.equal(ax, 'try');
+      return { host: 'ios', carrier: { host: 'ios' }, now: 0, clock: async () => ({}),
+        state: async () => ({ mutationRequests: 0 }), logs: async () => ({ lines: [] }),
+        op: async (req) => ({ ...stamp, nodes, ...(req.ax ? { ax: { coverage, elements: [] } } : {}) }), close: async () => {} };
+    } }));
+    const { runTests } = await import('./scripts/agent-test.mjs');
+    for (const ax of [undefined, 'try']) {
+      const lines = [];
+      const result = await runTests({ host: 'ios', file: ${JSON.stringify(file)}, ax, atLine: step => lines.push(step.line) });
+      assert.deepEqual(lines, [2, 3]);
+      assert.deepEqual(result.results[0].failures, [
+        'name: line 3: accessible name of "title" is unavailable (incomplete coverage: process: UIKit accessibility runtime is not loaded)',
+      ]);
+    }
+  `, dir); } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 function withPlanBuild(script) {
   const dir = fixture();
   try { run(`

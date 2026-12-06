@@ -5,12 +5,12 @@
 // Caltrain with complete coverage and no findings. It compiles the fixture
 // and needs a wasm Caltrain dist, so the async lane's web-build-test step
 // runs it; the glue step skips it.
-import { test, expect } from 'bun:test';
+import { afterAll, test, expect } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { open, assertWebDistApp } from '../../../scripts/agent.mjs';
+import { open, assertWebDistApp, runTests } from '../../../scripts/agent.mjs';
 import { chromium, refuseStale, webChanges } from '../../../scripts/agent-launch.mjs';
 import { axClean, axParity } from '../../../scripts/agent-ax.mjs';
 import { resolveApp } from '../../../scripts/app.mjs';
@@ -40,6 +40,7 @@ const check = process.env.EXACT_GLUE_FAST === '1' ? notApplicable('the async glu
   : need(...(missing ?? ['chrome', null]));
 
 let tmp, plan;
+afterAll(() => { if (tmp) rmSync(tmp, { recursive: true, force: true }); });
 function fixture() {
   if (plan) return plan;
   tmp = mkdtempSync(resolve(tmpdir(), 'exact-ax-'));
@@ -74,8 +75,8 @@ async function fixtureControls(s) {
   const rows = destinations.childIds.map(id => byId.get(id)).filter(n => !n.ignored);
   expect(rows.map(n => n.role.value)).toEqual(['listitem', 'listitem', 'listitem']);
   expect(rows.map(n => n.childIds.map(id => byId.get(id)).find(c => !c.ignored && c.role?.value === 'link')?.name.value)).toEqual(['Orchard', 'Harbor', 'Meadow']);
-  // The decoration is aria-hidden, the inert box is inert: neither is exposed.
-  for (const t of ['decoration', 'inert-box', 'inert-button']) expect(find(r, t)).toBeUndefined();
+  // The decoration is aria-hidden, the decorative image has empty alt, and the inert box is inert: none is exposed.
+  for (const t of ['decoration', 'decorative-picture', 'inert-box', 'inert-button']) expect(find(r, t)).toBeUndefined();
   // A focusable button inside an image role: present exactly when Chrome exposes it.
   const raw = nodes.some(n => !n.ignored && n.role?.value === 'button' && n.name?.value === 'Inside');
   expect(Boolean(find(r, 'chart-button'))).toBe(raw);
@@ -130,6 +131,17 @@ check('tree --ax: a reload between the brackets is retried, never joined across 
   expect({ findings, unjoined }).toEqual({ findings: [], unjoined: [] });
 }, 240000);
 
+check('a Contract test reads accessible names on the browser', async () => {
+  const file = resolve(ROOT, 'scripts/fixtures/accessibility.test.contract');
+  for (const webDist of [wasmDist, jsDist].filter(Boolean)) {
+    const result = await runTests({ host: 'web', app: app.dir, plan: fixture(), file, webDist });
+    expect(result.results.map(t => t.failures)).toEqual([[
+      'accessible names come from the rendered tree: line 4: accessible name of "unnamed" is empty (the host exposes the element with no name), expected "Add"',
+      'accessible names come from the rendered tree: line 5: accessible name of "decorative-picture" is unavailable (the host\'s accessibility tree has no element for this view)',
+    ]]);
+  }
+}, 180000);
+
 check('tree --ax on Caltrain: complete coverage, the station controls named, no findings', async () => {
   const s = await open({ host: 'web', webDist: wasmDist });
   try {
@@ -142,7 +154,7 @@ check('tree --ax on Caltrain: complete coverage, the station controls named, no 
     expect(axClean(r, ['station-search'])).toBe(true);
     expect(find(r, 'station-search')?.name).toBe('Search stations');
     expect(r.ax.findings).toEqual([]);
-  } finally { await s.close(); if (tmp) rmSync(tmp, { recursive: true, force: true }); }
+  } finally { await s.close(); }
 }, 120000);
 
 const target = resolve(process.env.CARGO_TARGET_DIR ?? resolve(ROOT, 'target'));

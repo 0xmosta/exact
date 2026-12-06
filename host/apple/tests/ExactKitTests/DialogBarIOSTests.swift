@@ -211,5 +211,54 @@ final class DialogBarIOSTests: XCTestCase {
         }
         XCTAssertTrue(nav.topViewController?.navigationItem.rightBarButtonItems?.first === item)
     }
+
+    func testScopedAccessibilityCoverageIgnoresTheSheetsModalGapOutsideItsSiblings() throws {
+        guard let scene = Self.scene else { throw missing("scene", "a sheet presents only in a scene's window") }
+        let (p, controller) = try page(in: scene)
+        p.apply(wireBatch([
+            ["op": "create", "id": 4, "kind": "button", "handlers": ["press"], "props": ["testId": "open", "accessibilityLabel": "Open"]],
+            ["op": "frame", "id": 4, "x": 20.0, "y": 20.0, "w": 100.0, "h": 40.0],
+            ["op": "children", "id": 1, "ids": [4, 2]],
+        ]))
+        p.dialogCommand("showModal", "invite")
+        spin { controller.presentedViewController?.viewIfLoaded?.window != nil && !p.menus.inTransition }
+        let nav = try XCTUnwrap(controller.presentedViewController as? UINavigationController)
+        let cancelItem = try XCTUnwrap(nav.topViewController?.navigationItem.leftBarButtonItems?.first)
+        spin { RouteGeometry.shownBar(cancelItem.projectedControl(in: self.window)) != nil }
+
+        func modalLimits(_ ax: [String: Any]) -> [[String: Any]] {
+            let coverage = ax["coverage"] as? [String: Any] ?? [:]
+            return (coverage["excluded"] as? [[String: Any]] ?? []).filter {
+                ($0["reason"] as? String)?.hasPrefix("a modal view UIKit owns") == true
+            }
+        }
+
+        let whole = p.axElements(roots: p.accessibilitySurfaces)
+        XCTAssertFalse(modalLimits(whole).isEmpty, "whole-tree coverage still reports UIKit's modal container")
+        XCTAssertEqual((whole["coverage"] as? [String: Any])?["complete"] as? Bool, false)
+
+        let insideButton = p.axElements(roots: p.accessibilitySurfaces, scope: [31])
+        XCTAssertTrue(modalLimits(insideButton).isEmpty, "a bar button inside the sheet is not covered by its sibling-hiding gap")
+        if Presenter.axRuntimeLoaded {
+            XCTAssertEqual((insideButton["coverage"] as? [String: Any])?["complete"] as? Bool, true)
+            let elements = insideButton["elements"] as? [[String: Any]] ?? []
+            let cancel = try XCTUnwrap(elements.first { $0["id"] as? UInt32 == 31 && $0["via"] as? String == "owner" })
+            XCTAssertEqual(cancel["name"] as? String, "Cancel")
+        }
+
+        let insideBody = p.axElements(roots: p.accessibilitySurfaces, scope: [3])
+        XCTAssertTrue(modalLimits(insideBody).isEmpty, "a control in the sheet body is not covered by its sibling-hiding gap")
+        if Presenter.axRuntimeLoaded {
+            XCTAssertEqual((insideBody["coverage"] as? [String: Any])?["complete"] as? Bool, true)
+        }
+
+        // The page behind the sheet is hidden by `accessibilityElementsHidden`, not a sibling of `nav.view`.
+        let outsideButton = p.axElements(roots: p.accessibilitySurfaces, scope: [4])
+        XCTAssertTrue((outsideButton["elements"] as? [[String: Any]] ?? []).isEmpty, "the button behind the sheet is hidden")
+        XCTAssertTrue(modalLimits(outsideButton).isEmpty, "a view outside the modal's superview is not in its sibling gap")
+        if Presenter.axRuntimeLoaded {
+            XCTAssertEqual((outsideButton["coverage"] as? [String: Any])?["complete"] as? Bool, true)
+        }
+    }
 }
 #endif

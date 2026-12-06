@@ -1120,6 +1120,17 @@ final class AccessibilityTreeMacTests: XCTestCase {
         let p = try fixture()
         let ax = p.axElements(roots: [p.viewport], scope: [2])
         XCTAssertEqual(elements(ax).compactMap { $0["testId"] as? String }, ["named"])
+
+        // A node-scoped gap elsewhere does not invalidate `named`; one covering `named` or the session still refuses.
+        let unrelated = Presenter.AxCoverageGap(root: "toolbar", reason: "unjoined toolbar", affects: .nodes([3]))
+        let affecting = Presenter.AxCoverageGap(root: "toolbar", reason: "unjoined toolbar", affects: .nodes([1]))
+        let sessionWide = Presenter.AxCoverageGap(root: "sheet", reason: "foreign sheet", affects: .session)
+        let clean = p.axElements(roots: [p.viewport], scope: [2], gaps: [unrelated])
+        XCTAssertEqual((clean["coverage"] as? [String: Any])?["complete"] as? Bool, true)
+        let byAncestor = p.axElements(roots: [p.viewport], scope: [2], gaps: [affecting])
+        XCTAssertEqual((byAncestor["coverage"] as? [String: Any])?["complete"] as? Bool, false)
+        let bySession = p.axElements(roots: [p.viewport], scope: [2], gaps: [sessionWide])
+        XCTAssertEqual((bySession["coverage"] as? [String: Any])?["complete"] as? Bool, false)
     }
 
     /// D3: a sheet is this session's only when it holds this session's views;

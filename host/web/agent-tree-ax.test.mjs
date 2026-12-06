@@ -2,7 +2,7 @@
 // 1,500-line cap).
 import { test, expect } from 'bun:test';
 // @ref LLP 1080.002 D7–D9 — the findings, parity and transcript over hand-written replies.
-import { axFindings, axParity, axClean, axFinish, renderAx, webAx, axTree } from '../../scripts/agent-ax.mjs';
+import { axFindings, axParity, axClean, axFinish, renderAx, webAx, axTree, nameExpectation } from '../../scripts/agent-ax.mjs';
 const axReply = (elements, extra = {}) => ({ epoch: 3, incarnation: 1, clock: 0, ax: { source: 'chrome-cdp', platform: 'Chrome 1', order: 'tree',
   coverage: { roots: ['document'], complete: true, visited: elements.length }, modal: { present: false }, elements, ...extra } });
 const el = (i, role, name, more = {}) => ({ i, parent: null, id: i + 10, via: 'self', role, name, states: {}, interactive: ['button', 'link', 'textbox', 'checkbox'].includes(role), native: { role }, ...more });
@@ -20,6 +20,76 @@ test('tree --ax: unnamed fires on an interactive element with no name and is sil
   expect(axFinish(axReply([el(0, 'button', 'Play')]), axPlain, null).ax.findings).toEqual([]);
   // Text is not interactive: an empty name there is no finding.
   expect(axFinish(axReply([el(0, 'StaticText', '')]), axPlain, null).ax.findings).toEqual([]);
+});
+
+test('a name expectation uses joined platform elements from the same tree generation', async () => {
+  const stamp = { generation: 2, epoch: 3, incarnation: 1 };
+  const plain = { ...stamp, ...axPlain };
+  const native = { ...axReply([el(0, 'button', 'Native name', { via: 'owner' }), el(1, 'text', 'Descendant', { id: 10, via: 'ancestor' })]), ...stamp };
+  let reply = native;
+  const s = { carrier: { host: 'android' }, async op(req) { return req.ax ? { ...reply } : plain; } };
+  const read = value => nameExpectation(s, { target: 'play', value }, (nodes, target) => nodes.find(n => n.props.testId === target));
+  expect(await read('Native name')).toBeNull();
+  expect(await read('Descendant')).toContain('is "Native name", expected "Descendant"');
+  reply = { ...native, ax: { ...native.ax, elements: [el(0, 'button', '')] } };
+  expect(await read('Add')).toBe('accessible name of "play" is empty (the host exposes the element with no name), expected "Add"');
+  reply = { ...native, ax: { ...native.ax, elements: [el(0, 'button', ' \t ')] } };
+  expect(await read('Add')).toBe('accessible name of "play" is empty (the host exposes the element with no name), expected "Add"');
+  reply = { ...native, ax: { ...native.ax, elements: [] } };
+  const missing = await read('Add');
+  expect(missing).toBe('accessible name of "play" is unavailable (the host\'s accessibility tree has no element for this view)');
+  expect(missing).not.toContain('is empty');
+  const truncated = { elements: 0, fields: 1 };
+  reply = { ...native, ax: { ...native.ax, truncated } };
+  expect(await read('Native name')).toBeNull();
+  const cutName = 'n'.repeat(199) + '…';
+  reply.ax.elements = [el(0, 'button', cutName)];
+  expect(await read(cutName)).toBeNull();
+  reply.ax.elements = [el(0, 'button', cutName, { nameTruncated: true })];
+  expect(await read(cutName)).toContain('the accessibility name was truncated');
+  reply = { ...native, generation: 1 };
+  expect(await read('Native name')).toContain('view changed during the accessibility read');
+  reply = { ax: { unavailable: true, reason: 'no AT-SPI tree' } };
+  expect(await read('Add')).toContain('is unavailable (no AT-SPI tree)');
+});
+
+test('a UIKit name expectation scopes coverage to the selected view and resolves it again after replacement', async () => {
+  const reads = [];
+  let generation = 1;
+  const s = { carrier: { host: 'ios' }, async op(req) {
+    const stamp = { generation, epoch: 3, incarnation: 1 };
+    if (req.op === 'tags') return stamp;
+    const id = generation + 10;
+    if (!req.ax) return { ...stamp, nodes: [{ id: 10, inactive: true, props: { testId: 'widget' } }, { id, props: { testId: 'widget' } }] };
+    reads.push(req.target);
+    if (req.target === 11) {
+      generation++;
+      throw Object.assign(new Error('tree: no view matches 11'), { reply: { error: 'no view matches 11' } });
+    }
+    const coverage = req.target === id ? { complete: true }
+      : { complete: false, excluded: [{ root: 'bar-items', reason: 'UIKit could not join Reshape' }] };
+    return { ...axReply([el(0, 'button', 'Widget', { id, via: 'owner' })], { source: 'uikit', coverage }), ...stamp };
+  } };
+  const result = await nameExpectation(s, { target: 'widget', value: 'Widget' },
+    (nodes, target) => nodes.find(n => n.props.testId === target && !n.inactive));
+  expect(result).toBeNull();
+  expect(reads).toEqual([11, 12]);
+});
+
+test.each([
+  ['an unshown view', { node: { unshown: 'the native navigation bar leaves this text out' }, elements: [el(0, 'text', 'Edit item')] }, 'the native navigation bar leaves this text out'],
+  ['an incomplete read', { coverage: { complete: false, excluded: [{ root: 'process', reason: 'UIKit accessibility runtime is not loaded' }] }, elements: [el(0, 'text', 'Edit item')] }, 'incomplete coverage: process: UIKit accessibility runtime is not loaded'],
+  ['an unexplained incomplete read', { coverage: { complete: false }, elements: [el(0, 'text', 'Edit item')] }, 'incomplete coverage)'],
+  ['a UIKit modal gap outside the target', { coverage: { complete: false, excluded: [{ root: 'UILayoutContainerView', reason: 'a modal view UIKit owns: which elements VoiceOver skips beside it is not reproduced' }] }, elements: [el(0, 'text', 'Edit item')] }, 'incomplete coverage: UILayoutContainerView: a modal view UIKit owns'],
+  ['two owners with the same name', { elements: [el(0, 'text', 'Edit item', { via: 'owner' }), el(1, 'text', 'Edit item', { id: 10, via: 'owner' })] }, 'is ambiguous (2 owned accessibility elements)'],
+  ['a direct element and an owner', { elements: [el(0, 'text', 'Edit item'), el(1, 'text', 'Secondary', { id: 10, via: 'owner' })] }, null],
+])('a name expectation handles %s', async (_description, { node, coverage, elements }, refusal) => {
+  const plain = { epoch: 3, incarnation: 1, nodes: [{ ...axPlain.nodes[0], ...node }] };
+  const reply = axReply(elements, { source: 'uikit', ...(coverage && { coverage }) });
+  const s = { carrier: { host: 'ios' }, async op(req) { return req.ax ? reply : plain; } };
+  const result = await nameExpectation(s, { target: 'play', value: 'Edit item' }, nodes => nodes[0]);
+  if (refusal === null) expect(result).toBeNull();
+  else expect(result).toContain(refusal);
 });
 
 test('tree --ax: exposed-hidden fires under an inert ancestor in intent and is silent outside it', () => {
@@ -106,6 +176,21 @@ const fakeChrome = ({ nodes, stamps, plain }) => {
     readPlain: async () => { order.push('plain'); return plain.shift(); } };
 };
 const button = { nodeId: 'b', ignored: false, role: { value: 'button' }, name: { value: 'Go' }, backendDOMNodeId: 100, childIds: [] };
+
+test('a web name expectation distinguishes a clipped name from a clipped description', async () => {
+  const stamp = { nonce: 1, epoch: 1, incarnation: 1 };
+  const plain = { ...stamp, nodes: [{ id: 1, props: { testId: 'play' } }] };
+  const value = 'n'.repeat(199) + '…';
+  const read = name => {
+    const f = fakeChrome({ stamps: [stamp, stamp], nodes: [{
+      ...button, name: { value: name }, description: { value: 'd'.repeat(201) },
+    }] });
+    const s = { carrier: { ...f.carrier, host: 'web' }, async op() { return plain; } };
+    return nameExpectation(s, { target: 'play', value }, nodes => nodes[0]);
+  };
+  expect(await read(value)).toBeNull();
+  expect(await read(value + 'n')).toContain('the accessibility name was truncated');
+});
 
 test('tree --ax (web): the plain tree is read inside the document bracket, and a reload between retries the whole read', async () => {
   const stamp = (nonce, epoch = 1) => ({ nonce, epoch, incarnation: 1, clock: 0 });
@@ -197,14 +282,17 @@ test('tree --ax: sixty long guest-frame URLs still leave a reply within 256 KB, 
   const carrier = { browser: 'chrome', axEnabled: 'Chrome 1', async evaluate() { return 'Chrome/1'; },
     async call(m) { return m === 'Accessibility.getFullAXTree' ? { nodes: [{ nodeId: 'r', role: { value: 'RootWebArea' }, childIds: ['b'] }, button] } : snapshot; },
     async ask() { return { nonce: 1, epoch: 1, incarnation: 1, clock: 0 }; } };
-  const { reply } = await webAx(carrier, {}, async () => ({ epoch: 1, incarnation: 1, nodes: [{ id: 1, props: {}, children: [] }] }));
-  const r = axFinish(reply, { nodes: [{ id: 1, props: {}, children: [] }] }, null);
+  const plain = { epoch: 1, incarnation: 1, nodes: [{ id: 1, props: { testId: 'play' }, children: [] }] };
+  const { reply } = await webAx(carrier, {}, async () => plain);
+  const r = axFinish(reply, plain, null);
   expect(Buffer.byteLength(JSON.stringify(r))).toBeLessThanOrEqual(256 * 1024);
   expect(r.ax.coverage.excluded.length).toBe(8);
   expect(r.ax.coverage.excludedMore).toBe(52);
   expect(r.ax.coverage.excluded.every(x => x.frame.length <= 200)).toBe(true);
   expect(r.ax.coverage.complete).toBe(false);
   expect(r.ax.elements.length).toBe(1);
+  const s = { carrier: { ...carrier, host: 'web' }, async op() { return plain; } };
+  expect(await nameExpectation(s, { target: 'play', value: 'Go' }, nodes => nodes[0])).toBeNull();
   // And a reply whose metadata alone is too big gives the metadata up, counted, never the bound.
   const huge = axReply([], { coverage: { roots: ['document'], complete: true, visited: 0, excluded: Array.from({ length: 60 }, () => ({ frame: 'x'.repeat(5000), reason: 'r' })) } });
   const h = axFinish(huge, { nodes: [] }, null);

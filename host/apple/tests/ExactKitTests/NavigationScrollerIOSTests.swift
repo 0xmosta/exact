@@ -301,6 +301,15 @@ final class NavigationScrollerIOSTests: XCTestCase {
             XCTAssertTrue(unjoined.elements.contains { $0["name"] as? String == "Reshape" })
             XCTAssertFalse(unjoined.elements.contains { $0["id"] as? UInt32 == reshape.id })
             checkBarButton("Widget", testId: "widget", id: widget.id, in: unjoined.elements)
+
+            let scoped = try readAX(agent, target: widget.id)
+            XCTAssertEqual(scoped.coverage["complete"] as? Bool, true)
+            checkBarButton("Widget", testId: "widget", id: widget.id, in: scoped.elements)
+            XCTAssertFalse(scoped.elements.contains { $0["name"] as? String == "Reshape" })
+
+            let scopedUnjoined = try readAX(agent, target: reshape.id)
+            XCTAssertEqual(scopedUnjoined.coverage["complete"] as? Bool, false)
+            XCTAssertEqual(barItemLimits(scopedUnjoined.coverage).count, 1)
         }
         do {
             // Accessibility hidden above the control: no element is owed.
@@ -331,8 +340,10 @@ final class NavigationScrollerIOSTests: XCTestCase {
         XCTAssertTrue(barItemLimits(shown.coverage).isEmpty)
     }
 
-    private func readAX(_ agent: Agent) throws -> (elements: [[String: Any]], coverage: [String: Any]) {
-        let ax = try XCTUnwrap(agent.accessibilityElementsTree(["ax": true])["ax"] as? [String: Any])
+    private func readAX(_ agent: Agent, target: UInt32? = nil) throws -> (elements: [[String: Any]], coverage: [String: Any]) {
+        var request: [String: Any] = ["ax": true]
+        if let target { request["target"] = target }
+        let ax = try XCTUnwrap(agent.accessibilityElementsTree(request)["ax"] as? [String: Any])
         return (try XCTUnwrap(ax["elements"] as? [[String: Any]]), try XCTUnwrap(ax["coverage"] as? [String: Any]))
     }
 

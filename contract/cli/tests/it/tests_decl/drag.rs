@@ -114,6 +114,7 @@ fn drag_during_admits_single_reply_expectations_and_refuses_others_by_name() {
     );
 
     for (op, expected) in [
+        ("expect name \\\"a\\\" == \\\"Play\\\"", "expect name"),
         ("expect layout \\\"a\\\" top >= 10", "expect layout"),
         (
             "expect sample \\\"a\\\" at 1 1 == \\\"#ff0000\\\"",

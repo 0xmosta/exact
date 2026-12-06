@@ -1200,6 +1200,23 @@ impl Parser {
                             span,
                         }
                     }
+                    "name" => {
+                        let target = self.str_lit("a testId")?;
+                        self.expect_punct("==")?;
+                        let value_span = self.peek().span;
+                        let value = self.str_lit("the accessible name")?;
+                        // Match the driver's ECMAScript trim for observed names.
+                        if value.chars().all(|c| {
+                            c == '\u{feff}' || (c.is_whitespace() && c != '\u{0085}')
+                        }) {
+                            return Err(SyntaxError {
+                                id: "syntax-expected-step",
+                                message: "`expect name` takes a non-empty name: a node with an empty accessible name always fails this step".into(),
+                                span: value_span,
+                            });
+                        }
+                        Step::ExpectName { target, value, span }
+                    }
                     "wakelock" => {
                         let held = if self.at_ident("held") {
                             true
@@ -1237,7 +1254,7 @@ impl Parser {
                         };
                         return self.err(
                             "syntax-expected-step",
-                            format!("`expect` reads `tree`, `text`, `state`, `sent`, `fetch`, `disabled`, `enabled`, `focused`, `layout`, `refusal`, `sound`, `midi`, `wakelock`, `mediasession`, `drag`, `perf`, or `no failures`, not `{other}`{hint}"),
+                            format!("`expect` reads `tree`, `text`, `name`, `state`, `sent`, `fetch`, `disabled`, `enabled`, `focused`, `layout`, `refusal`, `sound`, `midi`, `wakelock`, `mediasession`, `drag`, `perf`, or `no failures`, not `{other}`{hint}"),
                         );
                     }
                 }

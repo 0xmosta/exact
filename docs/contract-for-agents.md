@@ -9031,7 +9031,8 @@ node holding the keyboard focus), `expect layout "status-mark" height <= 24`
 (reads the presented box in viewport points), `expect layout "row" top >= layout "row-at" top + 2`
 (checks a minimum gap between boxes), `expect text "id" == "…"`
 (the node's text; a control's value, so a `select` reads its chosen value, not its
-options, and a checkbox with a `checked` binding `true` or `false`; else its descendants' — a button's label — else a field's value), and
+options, and a checkbox with a `checked` binding `true` or `false`; else its descendants' — a button's label — else a field's value),
+`expect name "id" == "…"` (the host's accessible name from `tree --ax`), and
 `expect state name == <literal>`, where `name` may go on into a record's fields
 (`board.active.present`) or a list index (`rows.0`). A literal is a number (negative
 allowed), string, bool, `none`, `some(literal)`, list (`["a", "b"]`, `[[1, -2], []]`),

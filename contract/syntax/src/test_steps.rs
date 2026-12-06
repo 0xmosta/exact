@@ -695,6 +695,15 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// `expect name "testId" == "value"`: the host's accessible name.
+    ExpectName {
+        /// The node, by `testId`.
+        target: String,
+        /// The expected name.
+        value: String,
+        /// Where.
+        span: Span,
+    },
     /// `reload`: the app restarts on the scratch store it had, so what it
     /// kept is what it reads (mail F19, kanban F25, weather F3).
     Reload {

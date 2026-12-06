@@ -94,6 +94,7 @@ tap "id" [contextmenu/dblclick] [at <x> <y>]
 type "id" "text", type "id" key "Enter"
 tap "@browser" dismissed, type "@date" "…"
 expect text "id" == "…"
+expect name "id" == "…"
 expect tree has "id" (missing) · expect disabled "id" (enabled) · expect focused "id" · expect state draft == ""
 clock data · clock settle · clock +5000 · reload
 tap "intro" drag 0 -170 over 400 hold 200

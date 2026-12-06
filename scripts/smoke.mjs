@@ -2,6 +2,7 @@
 // Drive an app through the agent API (LLP 1012), its app.test.contract and generic host
 // fixtures; Caltrain's interactions run when its fixture root is present.
 // `bun scripts/smoke.mjs <web|macos|ios|linux> [--shot <png>]`; ios --device selects a phone.
+// `bun scripts/smoke.mjs android --app caltrain` drives the accessibility fixture through the reader APK.
 // Build native apps first with host/apple/build.mjs [--ios] or cargo build --profile host-dev
 // -p <app>-linux. The web builds here. --app-only skips bare-plan host fixtures and their
 // all-capabilities web build (LLP 1047 D7), keeping the app drive and its Contract tests.
@@ -14,7 +15,7 @@ import { basename, resolve } from 'node:path';
 import { browserDiagnosticNoise, open as openAgent, render, runTests as runAgentTests } from './agent.mjs';
 import { pollUntil } from './agent-launch.mjs';
 import { HOST_DEV, authoredTests, resolveApp, withAppFixture } from './app.mjs';
-import { agree, appDriveStore, explainNode, hostSections, httpFrameSmoke, formControlsSmoke, poolingDrive, messageKeys, rebooted, replacementGenerations, isDeckURL, webSmokeBuild, webSmokeSweep } from './smoke-inspect.mjs';
+import { accessibilitySmoke, agree, appDriveStore, explainNode, hostSections, httpFrameSmoke, formControlsSmoke, poolingDrive, messageKeys, rebooted, isDeckURL, webSmokeBuild, webSmokeSweep } from './smoke-inspect.mjs';
 import { DirectoryOrigin, parseWebRoot, webReleasePath, webRootPath } from './origin.mjs';
 import { jsTargetBuild, readStaticFile, serveStatic } from '../host/web/serve.mjs';
 import { canonicalBytes, readAssetIndex, webRelease } from './deploy.mjs';
@@ -57,8 +58,8 @@ const transcript = () => {
 };
 const pinned = resolve(ROOT, 'scripts/fixtures/transcript.txt');
 if (argv.includes('--record')) { writeFileSync(pinned, transcript()); console.log(`recorded ${pinned.replace(ROOT + '/', '')}`); process.exit(0); }
-const host = argv[0] === 'macos' || argv[0] === 'mac' ? 'macos' : argv[0] === 'web' ? 'web' : argv[0] === 'ios' ? 'ios' : argv[0] === 'linux' ? 'linux' : argv[0] === 'host' ? 'host' : argv[0] === 'host-ios' ? 'host-ios' : argv[0] === 'deploy' ? 'deploy' : argv[0] === 'svg' ? 'svg' : argv[0] === 'canvas' ? 'canvas' : argv[0] === 'motion' ? 'motion' : argv[0] === 'duo' ? 'duo' : argv[0] === 'shortcuts' ? 'shortcuts' : null;
-if (!host) { console.error('usage: bun scripts/smoke.mjs <web|macos|ios|linux|host|host-ios|deploy|svg|canvas|motion|duo|shortcuts> [--app <name>] [--shot <png>] [--hosts linux,macos,ios] | --record'); process.exit(2); }
+const host = argv[0] === 'mac' ? 'macos' : argv[0];
+if (!['web', 'macos', 'ios', 'android', 'linux', 'host', 'host-ios', 'deploy', 'svg', 'canvas', 'motion', 'duo', 'shortcuts'].includes(host)) { console.error('usage: bun scripts/smoke.mjs <web|macos|ios|android|linux|host|host-ios|deploy|svg|canvas|motion|duo|shortcuts> [--app <name>] [--shot <png>] [--hosts linux,macos,ios] | --record'); process.exit(2); }
 
 // The two Apple presenters share one Canvases: children captured through the
 // surface, placements (LLP 1014 D2, D5) — what the canvas steps below assert.
@@ -71,6 +72,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), failures = [], chec
 const t0 = Date.now();
 const byTestId = (t, id) => t.nodes.find((n) => n.props.testId === id);
 const box = (l, id) => l.nodes.find((n) => n.testId === id);
+if (host === 'android') {
+  await accessibilitySmoke({ host, root: ROOT, runTests, check });
+  for (const failure of failures) console.error(failure);
+  if (!failures.length) console.log('android smoke: authored accessible names passed');
+  process.exit(failures.length ? 1 : 0);
+}
 if (host === 'shortcuts') { /* LLP 1132 D11: a world's focused canvas never hears a shown button's shortcut, each host's run of the fixture's proof (continuous, Save and FreshGame on linux and web) */ const simulator = process.platform === 'darwin' && /\((?:iPhone|iPad)|^\s+(?:iPhone|iPad)/m.test(spawnSync('xcrun', ['simctl', 'list', 'devices', 'available'], { encoding: 'utf8' }).stdout ?? ''); if (process.platform === 'darwin' && !argv.includes('--hosts') && !simulator) console.log('shortcuts smoke: ios skipped: no available iOS simulator (xcrun simctl list devices available)'); const hosts = (argv.includes('--hosts') ? argv[argv.indexOf('--hosts') + 1] : process.platform === 'darwin' ? `linux,web,macos${simulator ? ',ios' : ''}` : 'linux,web').split(','); for (const h of hosts) check(spawnSync(process.execPath, [resolve(ROOT, 'game/games/shortcut-fixture/proof.mjs'), h, ...(['linux', 'web'].includes(h) ? ['--paranoid'] : [])], { stdio: 'inherit' }).status === 0, `shortcut fixture on ${h}`); console.log(`shortcuts smoke: ${failures.length ? `${failures.length} failure(s)` : 'ok'} in ${((Date.now() - t0) / 1000).toFixed(1)} s`); for (const f of failures) console.error('  ' + f); process.exit(failures.length ? 1 : 0); }
 if (host === 'duo') { const { duoSmoke } = await import('./smoke-duo.mjs'); const r = await duoSmoke({ open: (o) => openAgent({ device, phone, ...o }), check }); console.log(`duo smoke: ${r === 'unsupported' ? 'unsupported' : failures.length ? `${failures.length} failure(s)` : 'ok'} in ${((Date.now() - t0) / 1000).toFixed(1)} s`); for (const f of failures) console.error('  ' + f); process.exit(failures.length ? 1 : 0); }
 
@@ -1309,46 +1316,9 @@ if (deckFixture) {
 
 }
 
-// Live regions, computed names, and once-per-session autofocus.
 if ((host === 'web' || apple || host === 'linux') && !argv.includes('--app-only')) {
-  const tmp = mkdtempSync(resolve(tmpdir(), 'exact-accessibility-'));
-  const plan = resolve(tmp, 'accessibility.plan');
-  const c = spawnSync('cargo', ['run', '-q', '--profile', HOST_DEV, '-p', 'contract', '--', 'build', resolve(ROOT, 'contract/corpus/accessibility.contract'), '-o', plan], { cwd: ROOT, encoding: 'utf8' });
-  check(c.status === 0, 'accessibility fixture compiles: ' + c.stderr);
-  if (c.status === 0) {
-    const f = await openFixture({host, browser: 'chrome', plan, ...(host === 'macos' ? {env:{EXACT_DEV_PLAN:plan}} : {})});
-    try {
-      let t = await f.tree();
-      check(byTestId(t, 'first')?.focused === true, 'autofocus takes focus after mount');
-      const axName = async (id) => { const ax = (await f.tree(null, {ax: true})).ax; return ax.unavailable ? (host === 'linux' ? 'unavailable' : null) : ax.elements.find(e => e.testId === id)?.name; }; // LLP 1080.002
-      check(await axName('first') === (host === 'linux' ? 'unavailable' : 'Increment'), 'button name is its text, as the platform exposes it'); check(host === 'linux' || await axName('labelled') === '20 sheckles', 'a label names a text, as the platform exposes it');
-      check(byTestId(t, 'toggle')?.props.autofocus === false, 'autofocus=false remains false');
-      check(byTestId(t, 'live-count')?.props.accessibilityLive === 'polite' && byTestId(t, 'live-container')?.props.accessibilityLive === 'assertive', 'both live region priorities are in tree');
-      await f.tap('first');
-      t = await f.tree();
-      check(byTestId(t, 'live-count')?.props.text === 'Count 1', 'live text changes through an action');
-      // AppKit button activation keeps the old responder; Tab moves focus for this autofocus-retention check.
-      if (host === 'macos') { await f.type('first', { key: 'Tab' }); check(byTestId(await f.tree(), 'other')?.focused === true, 'Other owns focus before the update'); }
-      await f.tap('other'); t = await f.tree();
-      check(byTestId(t, 'live-count')?.props.text === 'Count 2', 'Other activates the text update'); check(byTestId(t, 'other')?.focused === true, 'a text update does not steal focus back');
-      check(byTestId(t, 'pressed')?.props.accessibilityPressed === 'true' && byTestId(t, 'mixed')?.props.accessibilityPressed === 'mixed', `aria-pressed is in the tree: ${JSON.stringify([byTestId(t, 'pressed')?.props, byTestId(t, 'mixed')?.props])}`); await f.clock('+1000'); check(byTestId(await f.tree(), 'pressed')?.props.accessibilityPressed === 'false', 'aria-pressed follows its bool'); await f.clock('+1000');
-      t = await f.tree();
-      check(byTestId(t, 'other')?.focused === true, 'remount does not steal focus from Other');
-      check((await f.state()).focus.logical === byTestId(t, 'other')?.id, 'state agrees with tree focus');
-      if (host === 'macos') {
-        const source = resolve(tmp, 'reload.contract');
-        await replacementGenerations(f, { root: ROOT, source, plan, original: readFileSync(resolve(ROOT, 'contract/corpus/accessibility.contract'), 'utf8'), check });
-        const reloaded = await f.tree();
-        check(byTestId(reloaded, 'first')?.focused !== true, 'reload does not steal focus for First');
-        check(byTestId(reloaded, 'other')?.focused === true, 'reload keeps the focus on Other, at its place in the tree');
-      }
-    } catch (error) {
-      failures.push(`the accessibility fixture stopped: ${error.message}`);
-    } finally { await f.close(); }
-  }
-  rmSync(tmp, {recursive:true, force:true});
+  await accessibilitySmoke({ host, root: ROOT, open: openFixture, runTests: !device && (apple || host === 'linux') ? runTests : null, check });
 }
-
 // `share` (LLP 1069.003 D6): under the agent no host shows a sheet; the request is held,
 // answered by ticket, and its outcome is a journal line. A relative URL is refused by name.
 if ((host === 'web' || apple || host === 'linux') && !argv.includes('--app-only')) {

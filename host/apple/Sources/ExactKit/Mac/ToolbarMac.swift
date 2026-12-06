@@ -926,6 +926,20 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         return available(node)
     }
 
+    /// Authored nodes whose projection lives in this window toolbar.
+    var projectedNodeIDs: Set<UInt32> {
+        var ids: Set<UInt32> = []
+        if let inputs { ids.formUnion(inputs.projected.keys) }
+        ids.formUnion(items.keys)
+        if let owner { ids.insert(owner.id) }
+        if let heading { ids.insert(heading.id) }
+        for part in besideParts { ids.insert(part.node.id) }
+        if let searchNode = search.node { ids.insert(searchNode.id) }
+        if let tablist = segments.tablist { ids.insert(tablist) }
+        ids.formUnion(segments.tabs)
+        return ids
+    }
+
     /// Only this session's installed toolbar is an inspection root.
     var accessibilityRoot: NSView? {
         guard let window, let toolbar, window.toolbar === toolbar else { return nil }
