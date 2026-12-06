@@ -1024,8 +1024,14 @@ tree, so it is written twice; it belongs in shared Rust.
   Windows (`alert.rs`, LLP 1115.004 D10.7). The page under it is inert, Back is its close request, `closedby="any"`
   closes it on a tap outside its box, a field in it is the reader's `EditText` like any other (it rides above the
   keyboard), and the focus returns to its invoker when it closes.
-- Anything else (a chooser with no text, a sheet, a `dialog` its author lays out on the platform's surface, a popover
-  that is no menu) is refused in the journal, and nothing opens.
+- *A non-menu popover whose author painted its surface* (its own `background-color` or `background-image`, not shaped
+  as an alert or menu) opens the same way in the page's top layer (`alert.rs`, LLP 1035.001 D11, #3179): laid out as
+  written, with no scrim and a live page beneath. For `popover="auto"`, Back, Escape and a press outside close it
+  (the outside press still reaches what is under it); `popover="manual"` stays open until hidden. Showing one while a
+  confirmation or modal dialog is open is refused in the journal, and a painted card whose children are buttons stays a
+  native menu. Checked in the presenter's windowed-shell tests on Linux; not run on an Android device yet.
+- Anything else (a chooser with no text, a sheet, a `dialog` its author lays out on the platform's surface, an unpainted
+  popover that is no menu) is refused in the journal, and nothing opens.
 
 **How a window is painted: a second stream, in a second view.** A surface is no part of the page's stream. exact2
 measures and paints it through a recorder of its own, and the words go to the reader inside the statement of the surface (request kind 7, above), where the window's view (`Pane`) replays them with a `Player` of its own. The stream is whole each time: it defines every face it draws with, shares no row, group, layer or picture with the page, and a reader made again needs nothing the last one was sent. The kernel does not lay a surface out: its size is Material's, computed from the window exact2 was told (`Native.window`) and the person's font scale, and exact2 tells the reader the size the window is to be.

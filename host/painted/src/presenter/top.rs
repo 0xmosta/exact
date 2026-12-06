@@ -116,7 +116,7 @@ pub mod event {
 }
 
 /// The surface that is open.
-struct Open {
+pub(super) struct Open {
     serial: u32,
     /// Moved on whenever its picture or its place changes.
     revision: u32,
@@ -124,10 +124,10 @@ struct Open {
     measured: u32,
     key: NodeKey,
     node: ViewId,
-    kind: SurfaceKind,
+    pub(super) kind: SurfaceKind,
     /// Opened by `show-modal`, not as a popover: HTML's popover commands
     /// leave it open, and its dialog `close` closes only this mode.
-    modal: bool,
+    pub(super) modal: bool,
     /// Opened as a `<select>` control's option list (not authored `showPopover`).
     select_list: bool,
     /// What opened it: where a menu hangs.
@@ -180,7 +180,7 @@ pub(super) struct State {
     overlay: overlay::State,
     /// The shell's painter: `Some` on a host whose shell makes windows.
     painter: Option<Box<dyn SurfacePainter>>,
-    open: Option<Open>,
+    pub(super) open: Option<Open>,
     toggles: Vec<(NodeKey, bool, bool)>,
     closes: Vec<NodeKey>,
     /// The last serial given.
@@ -503,6 +503,11 @@ impl<D: DataSource> Presenter<D> {
         let mut pop = (target.and_then(|key| self.host.kernel().node_by_key(key)))
             .map(|node| (node.id, node.key, node.parent));
         let mut plan = pop.and_then(|(id, ..)| self.surface_plan(id, modal));
+        let blocked = !modal && self.alert_or_modal_open();
+        let id = pop.map(|(id, ..)| id);
+        if blocked && plan.is_none() && !self.menu_role(id) && self.block_painted(id, name, true) {
+            return false;
+        }
         let (toggled, replaced) = if !modal && plan.is_none() {
             self.eager_open_popover_toggle(target, invoker, now_ms)
         } else {
@@ -514,14 +519,16 @@ impl<D: DataSource> Presenter<D> {
             plan = pop.and_then(|(id, ..)| self.surface_plan(id, modal));
         }
         let point = point.or_else(|| self.popover_inset_point(target, modal));
-        let painted = modal
-            && pop
-                .and_then(|(id, ..)| self.host.kernel().node(id))
-                .is_some_and(|n| {
-                    n.style.written.has(exact_kernel::StyleId::BackgroundColor)
-                        || n.style.written.has(exact_kernel::StyleId::BackgroundImage)
-                });
+        let painted = self.painted_surface(pop.map(|(id, ..)| id), modal);
         if plan.is_none() && (self.top.overlay.enabled || (painted && self.has_windows())) {
+            if !modal && self.block_painted(pop.map(|(id, ..)| id), name, blocked) {
+                if toggled {
+                    self.settle_eager_toggle(target, false);
+                }
+                return false;
+            }
+            let clear = !blocked && !self.alert_or_modal_open();
+            debug_assert!(modal || self.top.overlay.enabled || !painted || clear);
             return self.present_overlay(
                 target,
                 name,
@@ -537,7 +544,7 @@ impl<D: DataSource> Presenter<D> {
             (None, _) => Some("no live node has that id"),
             (Some((_, _, parent)), _) if !shows(parent) => Some("it is on a route that does not show"),
             (_, Some(Plan::Menu { .. })) if modal => Some("it is a menu, which its invoker opens"),
-            (_, None) => Some("this host presents an alert-shaped alertdialog (text, one cancel, at most three buttons) and a menu popover (button rows); this host presents an authored dialog only when its author painted its surface (a background colour or image, LLP 1035.001 D11); a chooser, a plain dialog and a popover that is no menu are not built (LLP 1115.001 D10)"),
+            (_, None) => Some("this host presents an alert-shaped alertdialog (text, one cancel, at most three buttons) and a menu popover (button rows); this host presents an authored dialog or popover only when its author painted its surface (a background colour or image, LLP 1035.001 D11); a chooser, a plain dialog and an unpainted popover that is no menu are not built (LLP 1115.001 D10)"),
             _ => None,
         };
         let (Some((id, key, _)), Some(_), None) = (pop, plan, refusal) else {

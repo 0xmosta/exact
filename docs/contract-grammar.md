@@ -1746,7 +1746,9 @@ answers with `close()`, takes the session with it, and a step after it fails
 naming the line. macOS and the web; iOS and Linux close no window and refuse it.
 `back` is the platform's Back, as a person takes it, from what is on top: an
 open dialog's cancel (a modal `dialog` or `role="alertdialog"` popover: Escape
-on the web and macOS, the alert's Cancel on iOS), else the top sheet dismissed
+on the web and macOS, the alert's Cancel on iOS) or, on painted hosts, an open
+`popover="auto"` or menu popover dismissed (a `popover="manual"` presented in
+the page leaves Back to what lies beneath), else the top sheet dismissed
 (a `navigationPresentation="modal"` route: iOS's swipe down), else the pushed
 route popped (iOS's Back button, the browser's Back, ⌘[ on macOS, Alt+Left on
 Linux). A route goes back as those do: its Back control pressed, else the root's

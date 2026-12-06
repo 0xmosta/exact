@@ -138,6 +138,39 @@ impl<D: DataSource> Presenter<D> {
     pub(crate) fn top_inert(&self, id: ViewId) -> bool {
         self.shape_surface_open() || !self.alert_allows(id)
     }
+    /// Whether an alert or modal dialog is open, in the window slot or page.
+    pub(super) fn alert_or_modal_open(&self) -> bool {
+        let slot = self.top.open.as_ref();
+        self.alert_inert() || slot.is_some_and(|o| o.kind == top::SurfaceKind::Alert || o.modal)
+    }
+    /// Dialog or popover with a written background surface (LLP 1035.001 D11, #1020, #3179).
+    pub(super) fn painted_surface(&self, id: Option<ViewId>, modal: bool) -> bool {
+        use exact_kernel::StyleId::{BackgroundColor, BackgroundImage};
+        id.and_then(|id| self.host.kernel().node(id))
+            .is_some_and(|n| {
+                let s = n.style.written;
+                (modal || n.props.str(PropId::Popover).is_some())
+                    && (s.has(BackgroundColor) || s.has(BackgroundImage))
+            })
+    }
+    /// Menu-roled popovers may mount rows on their opening `toggle` (#1877).
+    pub(super) fn menu_role(&self, id: Option<ViewId>) -> bool {
+        id.and_then(|id| self.host.kernel().node(id))
+            .and_then(|n| n.props.str(PropId::AccessibilityRole))
+            .is_some_and(|r| matches!(r, "menu" | "listbox"))
+    }
+    /// Refuse a painted non-menu popover when an alert or modal dialog blocks it.
+    pub(super) fn block_painted(&mut self, id: Option<ViewId>, name: &str, was: bool) -> bool {
+        let modal_open = was || self.alert_or_modal_open();
+        let windowed = self.has_windows() && !self.desktop_overlays();
+        if !modal_open || !windowed || !self.painted_surface(id, false) {
+            return false;
+        }
+        self.host.log(format!(
+            "popover \"{name}\" refused: an alert or a modal dialog is open"
+        ));
+        true
+    }
     pub(super) fn open_holds_key(&self, key: NodeKey, id: ViewId) -> bool {
         let mut at = self.host.kernel().node(id);
         while let Some(node) = at {
@@ -217,9 +250,13 @@ impl<D: DataSource> Presenter<D> {
         else {
             if !modal && self.neutral_alerts() {
                 self.host.log(crate::navigation::POPOVER_UNSUPPORTED);
-            } else {
+            } else if modal {
                 self.host.log(format!(
                     "showModal {name:?} refused: no available dialog has that id"
+                ));
+            } else {
+                self.host.log(format!(
+                    "popover {name:?} refused: no available popover has that id"
                 ));
             }
             return false;
@@ -1160,3 +1197,7 @@ mod popover_tests;
 #[cfg(test)]
 #[path = "press_point_tests.rs"]
 mod press_point_tests;
+
+#[cfg(test)]
+#[path = "painted_popover_tests.rs"]
+mod painted_popover_tests;
