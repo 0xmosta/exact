@@ -19,6 +19,9 @@ import {
   offerTypes,
   parseDropAcceptBound,
   parseDropAcceptLiteral,
+  ruleAllowsAnyFile,
+  ruleAllowsFile,
+  ruleAllowsFileMime,
   utf8ByteLength,
   winningCustomType,
 } from './drag-accept.js';
@@ -44,7 +47,7 @@ test('Apple raw identifier bijection and reservation match cases.json', () => {
 });
 
 test('literal and bound dropAccept parsing match cases.json', () => {
-  for (const c of cases.drop_accept_literals) {
+  for (const c of [...cases.drop_accept_literals, ...cases.ending_literals]) {
     const res = parseDropAcceptLiteral(c.input);
     expect(res.ok, c.input).toBe(c.ok);
     if (c.ok) {
@@ -56,7 +59,7 @@ test('literal and bound dropAccept parsing match cases.json', () => {
       }
     }
   }
-  for (const c of cases.drop_accept_bound) {
+  for (const c of [...cases.drop_accept_bound, ...cases.ending_bound]) {
     const { rule, refused } = parseDropAcceptBound(c.input);
     expect(rule.kind, String(c.input)).toBe(c.kind);
     expect(rule.tokens.map((t) => t.value), String(c.input)).toEqual(c.tokens);
@@ -79,7 +82,7 @@ test('DropReject wire encoding, decoding, and exact byte equality match cases.js
 });
 
 test('per-item offer matching, offerTypes, and item counting match cases.json', () => {
-  for (const c of cases.offer_matching) {
+  for (const c of [...cases.offer_matching, ...cases.ending_matching]) {
     const { rule } = parseDropAcceptBound(c.accept);
     expect(offerAccepts(c.items, rule, c.reject ?? [], Boolean(c.local_provenance)), c.name).toBe(c.expected);
     if (c.expected_types) {
@@ -138,4 +141,23 @@ test('utf8ByteLength matches TextEncoder across BMP, surrogate pairs, and lone s
   expect(isValidCustomData('😀'.repeat(16384) + 'a')).toBe(false);
   expect(isValidCustomData('a\ud800b')).toBe(false);
   expect(isValidCustomData('\udfff')).toBe(false);
+});
+
+test('ruleAllowsFile decides release by concrete MIMEs and delivered filename', () => {
+  const csvOnly = parseDropAcceptLiteral('.csv').rule;
+  expect(ruleAllowsAnyFile(csvOnly)).toBe(true);
+  expect(ruleAllowsFileMime(csvOnly, 'text/csv')).toBe(false);
+  expect(ruleAllowsFile(csvOnly, ['application/vnd.ms-excel'], 'rows.csv')).toBe(true);
+  expect(ruleAllowsFile(csvOnly, [], 'ROWS.CSV')).toBe(true);
+  expect(ruleAllowsFile(csvOnly, ['text/csv'], 'notes.txt')).toBe(false);
+  expect(ruleAllowsFile(csvOnly, ['text/csv'], null)).toBe(false);
+
+  const both = parseDropAcceptLiteral('text/csv, .csv').rule;
+  expect(ruleAllowsFile(both, 'text/csv', 'export.dat')).toBe(true);
+  expect(ruleAllowsFile(both, 'application/vnd.ms-excel', 'rows.csv')).toBe(true);
+  expect(ruleAllowsFile(both, 'text/plain', 'notes.txt')).toBe(false);
+
+  const kelvin = parseDropAcceptLiteral('.k').rule;
+  expect(ruleAllowsFile(kelvin, [], 'report.\u212a')).toBe(false);
+  expect(ruleAllowsFile(kelvin, [], 'report.K')).toBe(true);
 });

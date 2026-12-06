@@ -385,7 +385,7 @@ pub(crate) fn check_node(
                 Err(_) => {
                     return err(
                         "lower-drop-accept",
-                        "`dropAccept` takes `none` alone, or a comma-separated list of `files`, `text/plain`, `text/uri-list`, IANA file MIME types (`image/*`, `application/pdf`), and `x-exact/<name>`",
+                        "`dropAccept` takes `none` alone, or a comma-separated list of `files`, `text/plain`, `text/uri-list`, IANA file MIME types (`image/*`, `application/pdf`), file endings (`.csv`), and `x-exact/<name>`",
                         *span,
                     );
                 }

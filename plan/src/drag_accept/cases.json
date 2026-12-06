@@ -330,5 +330,166 @@
       "1,2,3,4\ncopy\n{}",
       "1,2,3,4\ncopy\n[]\nextra"
     ]
-  }
+  },
+  "ending_literals": [
+    { "input": "text/csv, .CSV, .csv", "ok": true, "tokens": ["text/csv", ".csv"] },
+    { "input": ".tar.gz", "ok": true, "tokens": [".tar.gz"] },
+    { "input": ".123456789012345", "ok": true, "tokens": [".123456789012345"] },
+    { "input": ".c++, ..a, .7", "ok": true, "tokens": [".c++", "..a", ".7"] },
+    { "input": ".", "ok": false },
+    { "input": "csv", "ok": false },
+    { "input": "*.csv", "ok": false },
+    { "input": ".csv.", "ok": false },
+    { "input": ".c sv", "ok": false },
+    { "input": ".é", "ok": false },
+    { "input": ".1234567890123456", "ok": false },
+    { "input": "none,.csv", "ok": false }
+  ],
+  "ending_bound": [
+    { "input": ".csv, *.x", "kind": "tokens", "tokens": [".csv"], "refusals": 1 },
+    { "input": "*.x", "kind": "none", "tokens": [], "refusals": 1 },
+    { "input": "none, .csv", "kind": "none", "tokens": [], "refusals": 1 },
+    { "input": ".CSV, .csv, .tar.gz", "kind": "tokens", "tokens": [".csv", ".tar.gz"], "refusals": 0 }
+  ],
+  "ending_matching": [
+    {
+      "name": "rows.csv typed application/vnd.ms-excel matches .csv without adding ending to types",
+      "accept": ".csv",
+      "items": [{ "has_file": true, "file_mimes": ["application/vnd.ms-excel"], "file_name": "rows.csv" }],
+      "expected": true,
+      "expected_types": ["application/vnd.ms-excel", "files"],
+      "expected_count": 1
+    },
+    {
+      "name": "ROWS.CSV matches .csv case-insensitively",
+      "accept": ".csv",
+      "items": [{ "has_file": true, "file_name": "ROWS.CSV" }],
+      "expected": true,
+      "expected_types": ["files"],
+      "expected_count": 1
+    },
+    {
+      "name": "notes.txt does not match .csv",
+      "accept": ".csv",
+      "items": [{ "has_file": true, "file_mimes": ["text/plain"], "file_name": "notes.txt" }],
+      "expected": false,
+      "expected_types": ["files", "text/plain"],
+      "expected_count": 0
+    },
+    {
+      "name": "README without an ending does not match .csv",
+      "accept": ".csv",
+      "items": [{ "has_file": true, "file_name": "README" }],
+      "expected": false,
+      "expected_types": ["files"],
+      "expected_count": 0
+    },
+    {
+      "name": "folder named data.csv carries no file_name and does not match .csv",
+      "accept": ".csv",
+      "items": [{ "has_file": true }],
+      "expected": false,
+      "expected_types": ["files"],
+      "expected_count": 0
+    },
+    {
+      "name": "bare plain text does not match .csv",
+      "accept": ".csv",
+      "items": [{ "has_text": true }],
+      "expected": false,
+      "expected_types": ["text/plain"],
+      "expected_count": 0
+    },
+    {
+      "name": "non-file link does not match .csv",
+      "accept": ".csv",
+      "items": [{ "has_url": true }],
+      "expected": false,
+      "expected_types": ["text/uri-list"],
+      "expected_count": 0
+    },
+    {
+      "name": "Kelvin sign U+212A does not ASCII-fold to .k",
+      "accept": ".k",
+      "items": [{ "has_file": true, "file_name": "report.\u212a" }],
+      "expected": false,
+      "expected_types": ["files"],
+      "expected_count": 0
+    },
+    {
+      "name": "backup.tar.gz matches .tar.gz",
+      "accept": ".tar.gz",
+      "items": [{ "has_file": true, "file_name": "backup.tar.gz" }],
+      "expected": true,
+      "expected_types": ["files"],
+      "expected_count": 1
+    },
+    {
+      "name": "backup.tar.gz matches .gz",
+      "accept": ".gz",
+      "items": [{ "has_file": true, "file_name": "backup.tar.gz" }],
+      "expected": true,
+      "expected_types": ["files"],
+      "expected_count": 1
+    },
+    {
+      "name": "backup.gz does not match .tar.gz",
+      "accept": ".tar.gz",
+      "items": [{ "has_file": true, "file_name": "backup.gz" }],
+      "expected": false,
+      "expected_types": ["files"],
+      "expected_count": 0
+    },
+    {
+      "name": "backup.gz matches .gz",
+      "accept": ".gz",
+      "items": [{ "has_file": true, "file_name": "backup.gz" }],
+      "expected": true,
+      "expected_types": ["files"],
+      "expected_count": 1
+    },
+    {
+      "name": "unseen name typed image/png matches .csv provisionally",
+      "accept": ".csv",
+      "items": [{ "has_file": true, "file_mimes": ["image/png"], "unknown_file_name": true }],
+      "expected": true,
+      "expected_types": ["files", "image/png"],
+      "expected_count": 1
+    },
+    {
+      "name": "unseen name typed image/png does not match text/csv",
+      "accept": "text/csv",
+      "items": [{ "has_file": true, "file_mimes": ["image/png"], "unknown_file_name": true }],
+      "expected": false,
+      "expected_types": ["files", "image/png"],
+      "expected_count": 0
+    },
+    {
+      "name": "seen notes.txt of unknown type does not match .csv",
+      "accept": ".csv",
+      "items": [{ "has_file": true, "unknown_file_type": true, "file_name": "notes.txt" }],
+      "expected": false,
+      "expected_types": ["files"],
+      "expected_count": 0
+    },
+    {
+      "name": "provisional_uri_list matches .csv provisionally",
+      "accept": ".csv",
+      "items": [{ "provisional_uri_list": true }],
+      "expected": true,
+      "expected_types": ["text/uri-list"],
+      "expected_count": 1
+    },
+    {
+      "name": "rows.csv beside notes.txt counts 1 and omits ending from types",
+      "accept": ".csv",
+      "items": [
+        { "has_file": true, "file_mimes": ["application/vnd.ms-excel"], "file_name": "rows.csv" },
+        { "has_file": true, "file_mimes": ["text/plain"], "file_name": "notes.txt" }
+      ],
+      "expected": true,
+      "expected_types": ["application/vnd.ms-excel", "files", "text/plain"],
+      "expected_count": 1
+    }
+  ]
 }

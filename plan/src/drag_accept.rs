@@ -28,6 +28,9 @@ pub const MAX_DROP_CUSTOM_BYTES: usize = 1_048_576;
 /// Maximum number of physical items inspected for custom extraction per drop.
 pub const MAX_DROP_CUSTOM_ITEMS: usize = 256;
 
+/// Maximum UTF-8 byte length of a file ending token (`.csv`, `.tar.gz`, D2).
+pub const MAX_FILE_ENDING_BYTES: usize = 16;
+
 /// The ten registered IANA file top-level media type families accepted in
 /// `dropAccept` file MIME predicates (D2).
 pub const IANA_FILE_FAMILIES: [&str; 10] = [
@@ -99,6 +102,21 @@ pub fn is_valid_custom_data(data: &str) -> bool {
     data.len() <= MAX_CUSTOM_DATA_BYTES
 }
 
+/// Whether `ending` is a canonical lowercase file ending (`.csv`, `.tar.gz`):
+/// starts with `.`, 2 to 16 ASCII bytes of lowercase letters, digits, `+` or `.`,
+/// and does not end with `.`. Shared by `dropAccept`, `file_handlers`, and picker
+/// `accept` lowering (LLP 1094.002 D2).
+pub fn is_valid_file_ending(ending: &str) -> bool {
+    let bytes = ending.as_bytes();
+    bytes.len() >= 2
+        && bytes.len() <= MAX_FILE_ENDING_BYTES
+        && bytes[0] == b'.'
+        && bytes[bytes.len() - 1] != b'.'
+        && bytes[1..]
+            .iter()
+            .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'+' | b'.'))
+}
+
 /// Whether `sub` is a valid lowercase MIME subtype (`^[a-z0-9][a-z0-9.+-]*$`).
 fn is_valid_mime_subtype(sub: &str) -> bool {
     let bytes = sub.as_bytes();
@@ -128,6 +146,8 @@ pub enum AcceptToken {
     /// Concrete file MIME (`<family>/<sub>`, lowercase, excluding `text/plain`
     /// and `text/uri-list`).
     FileMimeExact(String),
+    /// File ending predicate (`.csv`, `.tar.gz`, lowercase).
+    Ending(String),
     /// Custom typed string channel (`x-exact/<name>`).
     Custom(String),
 }
@@ -141,15 +161,16 @@ impl AcceptToken {
             Self::Files => "files".into(),
             Self::FileMimeWildcard(family) => format!("{family}/*"),
             Self::FileMimeExact(mime) => mime.clone(),
+            Self::Ending(ending) => ending.clone(),
             Self::Custom(ty) => ty.clone(),
         }
     }
 
-    /// Whether this token matches a file channel (`files` or file MIME predicate).
+    /// Whether this token matches a file channel (`files`, file MIME, or file ending).
     pub fn is_file_predicate(&self) -> bool {
         matches!(
             self,
-            Self::Files | Self::FileMimeWildcard(_) | Self::FileMimeExact(_)
+            Self::Files | Self::FileMimeWildcard(_) | Self::FileMimeExact(_) | Self::Ending(_)
         )
     }
 
@@ -167,7 +188,20 @@ impl AcceptToken {
                 .split_once('/')
                 .is_some_and(|(fam, sub)| fam == family && !sub.is_empty()),
             Self::FileMimeExact(want) => lower == *want,
-            Self::TextPlain | Self::TextUriList | Self::Custom(_) => false,
+            Self::TextPlain | Self::TextUriList | Self::Ending(_) | Self::Custom(_) => false,
+        }
+    }
+
+    /// Whether a file's name matches this file ending predicate (ASCII case-insensitive suffix).
+    pub fn matches_file_name(&self, name: &str) -> bool {
+        match self {
+            Self::Ending(ending) => {
+                debug_assert!(is_valid_file_ending(ending));
+                name.len() >= ending.len()
+                    && name.as_bytes()[name.len() - ending.len()..]
+                        .eq_ignore_ascii_case(ending.as_bytes())
+            }
+            _ => false,
         }
     }
 }
@@ -179,6 +213,9 @@ fn parse_single_token(lower: &str) -> Option<AcceptToken> {
         "text/plain" => return Some(AcceptToken::TextPlain),
         "text/uri-list" => return Some(AcceptToken::TextUriList),
         _ => {}
+    }
+    if lower.starts_with('.') {
+        return is_valid_file_ending(lower).then(|| AcceptToken::Ending(lower.to_owned()));
     }
     if lower.starts_with(CUSTOM_TYPE_PREFIX) {
         return is_valid_custom_type(lower).then(|| AcceptToken::Custom(lower.to_owned()));
@@ -239,7 +276,7 @@ impl DropAcceptRule {
         }
     }
 
-    /// Whether this rule permits any file delivery (`files` or file MIME).
+    /// Whether this rule permits any file delivery (`files`, file MIME, or file ending).
     pub fn allows_any_file(&self) -> bool {
         match self {
             Self::Omitted => true,
@@ -254,6 +291,23 @@ impl DropAcceptRule {
             Self::Omitted => true,
             Self::None => false,
             Self::Tokens(tokens) => tokens.iter().any(|t| t.matches_file_mime(mime)),
+        }
+    }
+
+    /// Whether this rule accepts a regular file at release time by its concrete
+    /// MIME types or its delivered name (D4). Directories are decided separately.
+    pub fn allows_file(&self, mimes: &[&str], name: Option<&str>) -> bool {
+        match self {
+            Self::Omitted => true,
+            Self::None => false,
+            Self::Tokens(tokens) => tokens.iter().any(|t| match t {
+                AcceptToken::Files => true,
+                AcceptToken::FileMimeWildcard(_) | AcceptToken::FileMimeExact(_) => {
+                    mimes.iter().any(|m| t.matches_file_mime(m))
+                }
+                AcceptToken::Ending(_) => name.is_some_and(|n| t.matches_file_name(n)),
+                AcceptToken::TextPlain | AcceptToken::TextUriList | AcceptToken::Custom(_) => false,
+            }),
         }
     }
 
@@ -457,6 +511,14 @@ pub struct OfferItem {
     /// last line (`DragIn.kt`); matches `text/plain` and `text/uri-list` only,
     /// never `files` or file MIME predicates.
     pub provisional_text_link: bool,
+    /// The name the file is delivered under when the host can read it (a file URL's
+    /// last path component on macOS, a same-page lift on the web, every host at drop).
+    /// A folder has none.
+    pub file_name: Option<String>,
+    /// True when the item is a file whose name the host cannot read until drop
+    /// (HTML protected mode, UIKit without `suggestedName`, AppKit file promise).
+    /// Matches ending tokens only.
+    pub unknown_file_name: bool,
     /// Validated `x-exact/<name>` custom types verified by D1's carrier-kind
     /// check (populated only for physical indices `0..<256` when known).
     pub custom_types: Vec<String>,
@@ -491,6 +553,15 @@ impl OfferItem {
                         || self.provisional_uri_list
                         || (self.has_file
                             && self.file_mimes.iter().any(|m| tok.matches_file_mime(m)))
+                }
+                AcceptToken::Ending(_) => {
+                    self.unknown_file_name
+                        || self.provisional_uri_list
+                        || (self.has_file
+                            && self
+                                .file_name
+                                .as_deref()
+                                .is_some_and(|n| tok.matches_file_name(n)))
                 }
                 AcceptToken::Custom(_) => false,
             }),
@@ -685,6 +756,9 @@ mod tests {
         offer_matching: Vec<OfferMatchCase>,
         golden_items: Vec<GoldenItemsCase>,
         budget_ordering: Vec<BudgetCase>,
+        ending_literals: Vec<DropAcceptLiteralCase>,
+        ending_bound: Vec<DropAcceptBoundCase>,
+        ending_matching: Vec<OfferMatchCase>,
     }
 
     #[derive(Deserialize)]
@@ -746,6 +820,10 @@ mod tests {
         #[serde(default)]
         provisional_text_link: bool,
         #[serde(default)]
+        file_name: Option<String>,
+        #[serde(default)]
+        unknown_file_name: bool,
+        #[serde(default)]
         custom_types: Vec<String>,
         #[serde(default)]
         local_custom_data: Option<[String; 2]>,
@@ -761,6 +839,8 @@ mod tests {
                 unknown_file_type: j.unknown_file_type,
                 provisional_uri_list: j.provisional_uri_list,
                 provisional_text_link: j.provisional_text_link,
+                file_name: j.file_name,
+                unknown_file_name: j.unknown_file_name,
                 custom_types: j.custom_types,
                 local_custom_data: j.local_custom_data.map(|[a, b]| (a, b)),
             }
@@ -855,7 +935,11 @@ mod tests {
             );
         }
 
-        for c in cases.drop_accept_literals {
+        for c in cases
+            .drop_accept_literals
+            .into_iter()
+            .chain(cases.ending_literals)
+        {
             let parsed = parse_drop_accept_literal(&c.input);
             assert_eq!(parsed.is_ok(), c.ok, "literal {:?}", c.input);
             if let Ok(rule) = parsed {
@@ -871,7 +955,11 @@ mod tests {
             }
         }
 
-        for c in cases.drop_accept_bound {
+        for c in cases
+            .drop_accept_bound
+            .into_iter()
+            .chain(cases.ending_bound)
+        {
             let (rule, refusals) = parse_drop_accept_bound(c.input.as_deref());
             assert_eq!(refusals.len(), c.refusals, "bound refusals {:?}", c.input);
             match c.kind.as_str() {
@@ -909,7 +997,11 @@ mod tests {
             );
         }
 
-        for c in cases.offer_matching {
+        for c in cases
+            .offer_matching
+            .into_iter()
+            .chain(cases.ending_matching)
+        {
             let (rule, _) = parse_drop_accept_bound(c.accept.as_deref());
             let items: Vec<OfferItem> = c.items.into_iter().map(Into::into).collect();
             assert_eq!(
@@ -1000,6 +1092,33 @@ mod tests {
         assert_eq!(admitted.len(), 1);
         assert_eq!(admitted[0].index, 16);
         assert_eq!(admitted[0].data, "1017");
+    }
+
+    #[test]
+    fn allows_file_decides_release_by_mime_and_name() {
+        let csv_only = parse_drop_accept_literal(".csv").unwrap();
+        assert!(csv_only.allows_any_file());
+        assert!(csv_only.explicit_takes_files_or_custom());
+        assert!(!csv_only.allows_file_mime("text/csv"));
+        assert!(csv_only.allows_file(&["application/vnd.ms-excel"], Some("rows.csv")));
+        assert!(csv_only.allows_file(&[], Some("ROWS.CSV")));
+        assert!(!csv_only.allows_file(&["text/csv"], Some("notes.txt")));
+        assert!(!csv_only.allows_file(&["text/csv"], None));
+        assert!(!csv_only.allows_file(&[], Some("README")));
+
+        let both = parse_drop_accept_literal("text/csv, .csv").unwrap();
+        assert!(both.allows_file(&["text/csv"], Some("export.dat")));
+        assert!(both.allows_file(&["application/vnd.ms-excel"], Some("rows.csv")));
+        assert!(!both.allows_file(&["text/plain"], Some("notes.txt")));
+
+        let kelvin = parse_drop_accept_literal(".k").unwrap();
+        assert!(!kelvin.allows_file(&[], Some("report.\u{212A}")));
+        assert!(kelvin.allows_file(&[], Some("report.K")));
+
+        let files = parse_drop_accept_literal("files").unwrap();
+        assert!(files.allows_file(&[], None));
+        assert!(DropAcceptRule::Omitted.allows_file(&[], None));
+        assert!(!DropAcceptRule::None.allows_file(&["text/csv"], Some("rows.csv")));
     }
 
     #[test]

@@ -754,3 +754,129 @@ test('dragEvent and receive register async file drops with track before a throwi
   expect(fired.length).toBe(1);
   expect(fired[0][0]).toBe(38);
 });
+
+test('file ending dropAccept hovers copy provisionally, delivers rows.csv typed ms-excel, refuses notes.txt with dragleave, and excludes folders', async () => {
+  const { installPreGlueDropGuard, stopPreGlueDropGuard } = await import('./drag-in.js');
+  const registered = new Map();
+  const doc = {
+    addEventListener(type, fn, opts) {
+      registered.set(type, fn);
+      opts?.signal?.addEventListener('abort', () => {
+        if (registered.get(type) === fn) registered.delete(type);
+      });
+    },
+  };
+  const log = [];
+  const zone = {
+    localName: 'div',
+    isConnected: true,
+    getAttribute: (k) => (k === 'data-dropaccept' ? 'text/csv,.csv' : null),
+    hasAttribute: (k) => k === 'data-dropaccept',
+    closest: () => null,
+    contains: (el) => el === zone,
+    exactDrop: { allowed: () => true, capture: () => '1,1' },
+    exactEarlyDrags: {
+      allowed: () => true,
+      capture: () => '1,1',
+      kinds: new Map([
+        ['dragenter', (e) => log.push(['enter', e.exactTypes])],
+        ['dragleave', (e) => log.push(['leave', e.exactTypes])],
+      ]),
+    },
+    parentNode: null,
+  };
+  installPreGlueDropGuard(doc);
+  try {
+    const csvFile = new File([], 'rows.csv', { type: 'application/vnd.ms-excel' });
+    const txtFile = new File([], 'notes.txt', { type: 'text/plain' });
+    const makeEv = (type, dt) => ({
+      type,
+      isTrusted: true,
+      target: zone,
+      clientX: 10,
+      clientY: 10,
+      defaultPrevented: false,
+      stopped: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { this.stopped = true; },
+      dataTransfer: { effectAllowed: 'copy', dropEffect: 'none', getData: () => '', ...dt },
+    });
+
+    // Protected-mode hover hides `files`: both ms-excel (.csv) and text/plain (.txt) hover as copy.
+    const hoverCsv = makeEv('dragover', { types: ['Files'], items: [{ kind: 'file', type: 'application/vnd.ms-excel' }], files: [] });
+    registered.get('dragenter')(makeEv('dragenter', hoverCsv.dataTransfer));
+    registered.get('dragover')(hoverCsv);
+    expect([hoverCsv.defaultPrevented, hoverCsv.dataTransfer.dropEffect]).toEqual([true, 'copy']);
+
+    // Release with rows.csv delivers it and omits `.csv` from e.types.
+    const dropCsv = makeEv('drop', { types: ['Files'], items: [{ kind: 'file', type: 'application/vnd.ms-excel' }], files: [csvFile] });
+    registered.get('drop')(dropCsv);
+    expect(dropCsv.exactDropAt?.el).toBe(zone);
+    const delivered = [];
+    await receive(
+      dropCsv,
+      async () => ({ dropped: async (_h, files) => files.map((f) => `doc:/1/${f.name}`) }),
+      (...args) => { delivered.push(args); return true; },
+      () => {},
+      zone,
+    );
+    expect(delivered).toEqual([[['doc:/1/rows.csv'], '', '', ['application/vnd.ms-excel', 'files'], []]]);
+
+    // Hover for notes.txt is also provisional copy, then drop refuses it and fires dragleave.
+    log.length = 0;
+    const hoverTxt = makeEv('dragover', { types: ['Files'], items: [{ kind: 'file', type: 'text/plain' }], files: [] });
+    registered.get('dragenter')(makeEv('dragenter', hoverTxt.dataTransfer));
+    registered.get('dragover')(hoverTxt);
+    expect([hoverTxt.defaultPrevented, hoverTxt.dataTransfer.dropEffect]).toEqual([true, 'copy']);
+    expect(log).toEqual([['enter', ['files', 'text/plain']]]);
+
+    const dropTxt = makeEv('drop', { types: ['Files'], items: [{ kind: 'file', type: 'text/plain' }], files: [txtFile] });
+    registered.get('drop')(dropTxt);
+    expect([dropTxt.defaultPrevented, dropTxt.stopped, dropTxt.dataTransfer.dropEffect, dropTxt.exactDropAt?.el]).toEqual([true, true, 'none', null]);
+    expect(log).toEqual([['enter', ['files', 'text/plain']], ['leave', ['files', 'text/plain']]]);
+
+    // Driver probe must not read File.name (even though synthetic DataTransfer populates dt.files).
+    const probeItems = offerItemsOf(
+      { types: ['Files'], items: [{ kind: 'file', type: '' }], files: [txtFile] },
+      null,
+      [{ name: 'notes.txt', isDirectory: false, mime: '', unknown: true }],
+    );
+    expect([probeItems[0].file_name, probeItems[0].unknown_file_name]).toEqual([null, true]);
+    const dirProbe = offerItemsOf(
+      { types: ['Files'], items: [{ kind: 'file', type: '' }], files: [new File([], 'data.csv')] },
+      null,
+      [{ name: 'data.csv', isDirectory: true, mime: '', unknown: false }],
+    );
+    expect([dirProbe[0].file_name, dirProbe[0].unknown_file_name]).toEqual([null, false]);
+
+    // A folder named data.csv carries neither file_name nor unknown_file_name and is refused by `.csv`.
+    const dirDt = {
+      types: ['Files'],
+      items: [{ kind: 'file', type: '', webkitGetAsEntry: () => ({ isDirectory: true, name: 'data.csv' }) }],
+      files: [new File([], 'data.csv')],
+      effectAllowed: 'copy',
+    };
+    expect(evaluateAt(zone, offerFromTransfer(dirDt, null, true)).verdict).toBe('forbidden');
+
+    // Over an editable field inside a `.csv` ancestor, unseen-name hover is provisional, and notes.txt yields at drop.
+    const field = { localName: 'input', isConnected: true, getAttribute: () => null, closest: (s) => (s.includes('input') ? field : null), contains: (el) => el === field, parentNode: zone };
+    zone.contains = (el) => el === zone || el === field;
+    const mixedHover = offerFromTransfer({ effectAllowed: 'copy', types: ['Files', 'text/plain'], items: [{ kind: 'file', type: 'text/plain' }, { kind: 'string', type: 'text/plain' }], files: [] }, null, false);
+    const fieldHover = evaluateAt(field, mixedHover);
+    expect([fieldHover.verdict, fieldHover.provisionalFieldClaim]).toEqual(['copy', true]);
+    const mixedDrop = offerFromTransfer({ effectAllowed: 'copy', types: ['Files', 'text/plain'], items: [{ kind: 'file', type: 'text/plain' }, { kind: 'string', type: 'text/plain' }], files: [txtFile] }, null, true);
+    expect(evaluateAt(field, mixedDrop).verdict).toBe('cancel');
+
+    // Same-page lift carries file_name in filesMeta, matching `.csv` definitively during hover and release.
+    began([{ href: 'https://app.example/assets/rows.csv', name: 'rows.csv', type: 'application/vnd.ms-excel' }]);
+    try {
+      const liftDt = { effectAllowed: 'copy', types: ['text/uri-list', 'text/plain'], items: [{ kind: 'string', type: 'text/uri-list' }, { kind: 'string', type: 'text/plain' }], files: [] };
+      const liftRes = evaluateAt(field, offerFromTransfer(liftDt, undefined, false));
+      expect([liftRes.verdict, liftRes.provisionalFieldClaim]).toEqual(['copy', false]);
+    } finally {
+      ended();
+    }
+  } finally {
+    stopPreGlueDropGuard(doc);
+  }
+});

@@ -26,7 +26,7 @@ pub fn accepts(prop: PropId) -> Option<&'static str> {
         PropId::TransformDragAxis => Some("both (default: free two-axis pan and pinch), x, or y, on a transformDragFor target; on x or y, pinch is disabled, perpendicular pans yield before recognition, and transformgeometry is optional"),
         PropId::TransformDragBounds => Some("two CSS length-percentages `\"<min> <max>\"` (e.g. `\"0px 320px\"`, `\"-100% 0\"`, `\"0 calc(100% - 64px)\"`) on a transformDragFor target with transformDragAxis \"x\" or \"y\"; percentages resolve against the target's border box along the axis at hold begin"),
         PropId::Decoding => Some("async (the default), sync (wait briefly on discrete-input reveals for small on-device stills; never lazy on web), or auto (HTML's hint on web; native hosts take it as async)"),
-        PropId::DropAccept => Some("`none` alone, or a comma-separated list of `files`, `text/plain`, `text/uri-list`, IANA file MIME predicates (`image/*`, `application/pdf`), and custom `x-exact/<name>` types (LLP 1094.002 D2)"),
+        PropId::DropAccept => Some("`none` alone, or a comma-separated list of `files`, `text/plain`, `text/uri-list`, IANA file MIME predicates (`image/*`, `application/pdf`), file endings (`.csv`, 2–16 ASCII bytes of letters, digits, `+` or `.`, not ending in `.`), and custom `x-exact/<name>` types (LLP 1094.002 D2)"),
         PropId::DropReject => Some("list of `string` values excluded from accepted `x-exact/*` `data=` payloads by exact UTF-8 byte equality (LLP 1094.002 D2)"),
         PropId::Springload => Some("bool on `link`, `button`, or `tab` (`role=\"tab\"`) enabling native UIKit/AppKit spring loading under a hovering drag (LLP 1094.002 D5)"),
         _ => None,

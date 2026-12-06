@@ -13,6 +13,7 @@ export const APPLE_CUSTOM_TYPE_PREFIX = 'dev.exact.type.';
 export const MAX_CUSTOM_DATA_BYTES = 65_536;
 export const MAX_DROP_CUSTOM_BYTES = 1_048_576;
 export const MAX_DROP_CUSTOM_ITEMS = 256;
+export const MAX_FILE_ENDING_BYTES = 16;
 
 export const IANA_FILE_FAMILIES = new Set([
   'application',
@@ -153,12 +154,29 @@ export const isValidCustomData = (data) =>
   && utf8ByteLength(data, MAX_CUSTOM_DATA_BYTES) <= MAX_CUSTOM_DATA_BYTES
   && isWellFormedUnicode(data);
 
+/** Whether `ending` is a canonical lowercase file ending (`.csv`, `.tar.gz`):
+ * starts with `.`, 2 to 16 ASCII bytes of lowercase letters, digits, `+` or `.`,
+ * and does not end with `.` (LLP 1094.002 D2). */
+export function isValidFileEnding(ending) {
+  return (
+    typeof ending === 'string'
+    && ending.length >= 2
+    && ending.length <= MAX_FILE_ENDING_BYTES
+    && ending.charCodeAt(0) === 0x2e
+    && ending.charCodeAt(ending.length - 1) !== 0x2e
+    && /^\.[a-z0-9+.]+$/.test(ending)
+  );
+}
+
 const isValidMimeSubtype = (sub) => /^[a-z0-9][a-z0-9.+-]*$/.test(sub);
 
 function parseSingleToken(lower) {
   if (lower === 'files') return { kind: 'files', value: 'files' };
   if (lower === 'text/plain') return { kind: 'text', value: 'text/plain' };
   if (lower === 'text/uri-list') return { kind: 'url', value: 'text/uri-list' };
+  if (lower.startsWith('.')) {
+    return isValidFileEnding(lower) ? { kind: 'ending', value: lower } : null;
+  }
   if (lower.startsWith(CUSTOM_TYPE_PREFIX)) {
     return isValidCustomType(lower) ? { kind: 'custom', value: lower } : null;
   }
@@ -171,7 +189,8 @@ function parseSingleToken(lower) {
   return isValidMimeSubtype(sub) ? { kind: 'mime', value: lower } : null;
 }
 
-const isFilePredicate = (tok) => tok.kind === 'files' || tok.kind === 'wildcard' || tok.kind === 'mime';
+const isFilePredicate = (tok) =>
+  tok.kind === 'files' || tok.kind === 'wildcard' || tok.kind === 'mime' || tok.kind === 'ending';
 
 /** Strips optional MIME parameters (`;...`) and ASCII-lowercases a file MIME string. */
 export function normalizeMime(mime) {
@@ -191,6 +210,12 @@ export function tokenMatchesFileMime(tok, mime) {
   }
   if (tok.kind === 'mime') return lower === tok.value;
   return false;
+}
+
+/** Whether a file's name matches one parsed file ending token (ASCII case-insensitive suffix). */
+export function tokenMatchesFileName(tok, name) {
+  if (tok.kind !== 'ending' || typeof name !== 'string' || name.length < tok.value.length) return false;
+  return toAsciiLower(name).endsWith(tok.value);
 }
 
 /** Parses a compile-time literal `dropAccept` string strictly per D2 and D8. */
@@ -368,6 +393,19 @@ export function ruleAllowsFileMime(rule, mime) {
   return rule.tokens.some((tok) => tokenMatchesFileMime(tok, mime));
 }
 
+/** Whether `rule` accepts a regular file at release time by its concrete MIME types or delivered name (D4). */
+export function ruleAllowsFile(rule, mimes, name = null) {
+  if (!rule || rule.kind === 'omitted') return true;
+  if (rule.kind === 'none') return false;
+  const list = Array.isArray(mimes) ? mimes : (mimes ? [mimes] : []);
+  return rule.tokens.some((tok) => {
+    if (tok.kind === 'files') return true;
+    if (tok.kind === 'wildcard' || tok.kind === 'mime') return list.some((m) => tokenMatchesFileMime(tok, m));
+    if (tok.kind === 'ending') return name != null && tokenMatchesFileName(tok, name);
+    return false;
+  });
+}
+
 /** Selects the first matching custom token in `rule` declaration order from `offeredCustomTypes`. */
 export function winningCustomType(rule, offeredCustomTypes) {
   if (rule?.kind !== 'tokens' || !offeredCustomTypes?.length) return null;
@@ -392,6 +430,13 @@ export function itemMatchesFile(item, rule) {
         item.unknown_file_type
         || item.provisional_uri_list
         || (item.has_file && (item.file_mimes ?? []).some((m) => tokenMatchesFileMime(tok, m))),
+      );
+    }
+    if (tok.kind === 'ending') {
+      return Boolean(
+        item.unknown_file_name
+        || item.provisional_uri_list
+        || (item.has_file && item.file_name != null && tokenMatchesFileName(tok, item.file_name)),
       );
     }
     return false;
@@ -420,6 +465,13 @@ export function itemMatchesNonCustom(item, rule) {
         item.unknown_file_type
         || item.provisional_uri_list
         || (item.has_file && (item.file_mimes ?? []).some((m) => tokenMatchesFileMime(tok, m))),
+      );
+    }
+    if (tok.kind === 'ending') {
+      return Boolean(
+        item.unknown_file_name
+        || item.provisional_uri_list
+        || (item.has_file && item.file_name != null && tokenMatchesFileName(tok, item.file_name)),
       );
     }
     return false;

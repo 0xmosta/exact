@@ -3239,10 +3239,17 @@ folders (not on iOS or Android), custom items, text and a link, at least one of 
 What a `drop` node takes is its own to say (LLP 1094.002; [dragging between
 parts of the app](recipes/drag-between.md)). `dropAccept` lists it,
 comma-separated: `files`, `text/plain`, `text/uri-list`, file types such as
-`image/*` and `application/pdf`, and custom types `x-exact/<name>`; left out,
-the node takes files, plain text and links, as above, and `"none"` refuses every
-drag. `dropReject` names custom values the node refuses though `dropAccept`
-takes their type, compared byte for byte. A source carries a custom value with
+`image/*` and `application/pdf`, file endings such as `.csv` and `.tar.gz` (2 to
+16 ASCII bytes of letters, digits, `+` or `.`, not ending in `.`, matched
+case-insensitively against each dropped file's name and never a folder), and
+custom types `x-exact/<name>`; left out, the node takes files, plain text and
+links, as above, and `"none"` refuses every drag. When a host cannot read a
+dragged file's name while the drag moves (a browser hides file names until the
+drop), an ending matches provisionally as copy and the drop decides from each
+delivered file's name before minting; an ending never joins `DragEvent.types`.
+macOS and iOS do not read an ending yet. `dropReject` names custom values the
+node refuses though `dropAccept` takes their type, compared byte for byte. A
+source carries a custom value with
 `DataTransfer(type="x-exact/<name>", data=…)`, `data` up to 64 KiB, beside what
 other apps read. As a drag moves, the platform shows copy over a node that
 takes it, forbidden over one that refuses it, and nothing elsewhere; only UIKit

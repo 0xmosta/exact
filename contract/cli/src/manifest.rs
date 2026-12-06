@@ -814,12 +814,7 @@ fn canonicalize_document_handlers(json: &mut serde_json::Value) -> Result<(), St
                     if written.starts_with('.') { "" } else { "." },
                     written.to_ascii_lowercase()
                 );
-                let valid = canonical.len() <= 16
-                    && !canonical.ends_with('.')
-                    && canonical
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'.'));
-                if !valid {
+                if !exact_plan::drag_accept::is_valid_file_ending(&canonical) {
                     return Err(format!(
                         "file_handlers[{handler_index}].accept.{mime}[{extension_index}]: {} is not a file suffix: use at most 16 ASCII alphanumeric, \"+\" or \".\" code points, with an optional leading dot and no trailing dot",
                         serde_json::to_string(&written).unwrap_or_default()

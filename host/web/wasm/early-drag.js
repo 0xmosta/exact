@@ -10,6 +10,7 @@ const EARLY_TEXT_CONTROL = ':is(input:is(:not([type]),[type=text i],[type=search
 const EARLY_CE = ':is([contenteditable=""],[contenteditable="true" i],[contenteditable="plaintext-only" i]):not(:disabled,[readonly])';
 const EARLY_IANA_FAMILIES = new Set(["application", "audio", "font", "haptics", "image", "message", "model", "multipart", "text", "video"]);
 const EARLY_FILE_MIME_RE = /^(?:application|audio|font|haptics|image|message|model|multipart|text|video)\/(?:\*|[a-z0-9][a-z0-9.+-]*)$/;
+const EARLY_ENDING_RE = /^\.[a-z0-9+.]+$/;
 const EARLY_CUSTOM_RE = /^x-exact\/[a-z0-9][a-z0-9.-]*$/;
 const earlyIsOfferFileMime = (m) => { const s = m.indexOf("/"); return s > 0 && EARLY_IANA_FAMILIES.has(m.slice(0, s)) && s + 1 < m.length; };
 const EARLY_EXT_MIMES = {
@@ -69,7 +70,8 @@ function earlyMime(file, entryType) {
 function earlyIsDir(item) {
   try { return Boolean(item?.webkitGetAsEntry?.()?.isDirectory); } catch { return false; }
 }
-const earlyIsFileTok = (p) => p === "files" || (EARLY_FILE_MIME_RE.test(p) && p !== "text/plain" && p !== "text/uri-list");
+const earlyIsEnding = (p) => p.length >= 2 && p.length <= 16 && p.charCodeAt(0) === 0x2e && p.charCodeAt(p.length - 1) !== 0x2e && EARLY_ENDING_RE.test(p);
+const earlyIsFileTok = (p) => p === "files" || earlyIsEnding(p) || (EARLY_FILE_MIME_RE.test(p) && p !== "text/plain" && p !== "text/uri-list");
 const earlyIsValidTok = (p) => p === "text/plain" || p === "text/uri-list" || earlyIsFileTok(p) || (EARLY_CUSTOM_RE.test(p) && p.length <= 100);
 const earlyDropRefused = (globalThis[Symbol.for("exact.dropRefused")] ??= new WeakMap());
 function earlyLogRefusal(el, line) {
@@ -101,8 +103,9 @@ function earlyRejectSet(el) {
   if (!raw || !raw.endsWith("\n")) return [];
   try { return raw.slice(0, -1).split("\n").map(decodeURIComponent); } catch { return []; }
 }
-function earlyMatchesFileToken(tok, mime) {
+function earlyMatchesFileToken(tok, mime, name = null) {
   if (tok === "files") return true;
+  if (tok.charCodeAt(0) === 0x2e) return typeof name === "string" && name.length >= tok.length && earlyAsciiLower(name).endsWith(tok);
   if (!mime) return false;
   if (tok.endsWith("/*")) {
     const s = mime.indexOf("/");
@@ -244,7 +247,7 @@ export function earlyDeliverDrop(el, e, info, { fire, live, track: trackFn, glue
     dropTypes = [...typeSet].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     if (allowFiles) {
       const fileToks = isOmitted ? ["files"] : toks.filter(earlyIsFileTok);
-      filteredOwn = own.filter((f) => fileToks.some((tok) => earlyMatchesFileToken(tok, earlyTrimLower(String(f.type || "").split(";")[0]))));
+      filteredOwn = own.filter((f) => fileToks.some((tok) => earlyMatchesFileToken(tok, earlyTrimLower(String(f.type || "").split(";")[0]), f.name ?? null)));
       const count = fileItems.length || dtFiles.length;
       for (let i = 0; i < count; i++) {
         const item = fileItems[i], file = dtFiles[i];
@@ -254,7 +257,7 @@ export function earlyDeliverDrop(el, e, info, { fire, live, track: trackFn, glue
           if (!allowDirs) continue;
         } else {
           const mime = earlyMime(file, item?.type);
-          if (!fileToks.some((tok) => earlyMatchesFileToken(tok, mime))) continue;
+          if (!fileToks.some((tok) => earlyMatchesFileToken(tok, mime, file?.name ?? null))) continue;
         }
         handles.push(item?.getAsFileSystemHandle?.().catch(() => null) ?? null);
         entries.push(entry);
@@ -449,37 +452,42 @@ function earlyClearOver(state, point, leave = true) {
   for (const end of ends) { try { end?.(); } catch (err) { if (!threw) { threw = true; firstErr = err; } } }
   if (threw) throw firstErr;
 }
-function earlyBuildOffer({ fileItems, dtFiles, ownFilesMeta, types, hasText, hasUrl, customTypes, offerTypes, copyAllowed, lift, probeFiles = null }) {
+function earlyBuildOffer({ fileItems, dtFiles, ownFilesMeta, types, hasText, hasUrl, customTypes, offerTypes, copyAllowed, lift, probeFiles = null, isProbe = Boolean(probeFiles) }) {
   const items = [];
   if (fileItems.length) {
     for (let i = 0; i < fileItems.length; i++) {
       const probeMeta = Array.isArray(probeFiles) ? probeFiles[i] : null;
       const isDir = probeMeta ? Boolean(probeMeta.isDirectory) : earlyIsDir(fileItems[i]);
+      const file = !isProbe && !isDir ? dtFiles[i] : null;
       const rawType = isDir
         ? ""
         : probeMeta
           ? (probeMeta.unknown ? "" : earlyTrimLower(String(probeMeta.mime || "").split(";")[0]))
-          : (dtFiles[i] ? earlyMime(dtFiles[i]) : earlyTrimLower(String(fileItems[i].type || "").split(";")[0]));
-      items.push({ has_text: false, has_url: false, has_file: true, file_mimes: rawType ? [rawType] : [], unknown_file_type: !isDir && (probeMeta?.unknown ? true : !rawType), provisional_uri_list: false, provisional_text_link: false, custom_types: [], local_custom_data: null });
+          : (file ? earlyMime(file) : earlyTrimLower(String(fileItems[i].type || "").split(";")[0]));
+      const fileName = !isDir && file && typeof file.name === "string" && file.name ? file.name : null;
+      items.push({ has_text: false, has_url: false, has_file: true, file_mimes: rawType ? [rawType] : [], unknown_file_type: !isDir && (probeMeta?.unknown ? true : !rawType), provisional_uri_list: false, provisional_text_link: false, file_name: fileName, unknown_file_name: !isDir && !file, custom_types: [], local_custom_data: null });
     }
   } else if (types.includes("Files")) {
-    if (dtFiles.length) {
-      for (const f of dtFiles) {
+    const files = !isProbe ? dtFiles : [];
+    if (files.length) {
+      for (const f of files) {
         const rawType = earlyMime(f);
-        items.push({ has_text: false, has_url: false, has_file: true, file_mimes: rawType ? [rawType] : [], unknown_file_type: !rawType, provisional_uri_list: false, provisional_text_link: false, custom_types: [], local_custom_data: null });
+        const fileName = typeof f.name === "string" && f.name ? f.name : null;
+        items.push({ has_text: false, has_url: false, has_file: true, file_mimes: rawType ? [rawType] : [], unknown_file_type: !rawType, provisional_uri_list: false, provisional_text_link: false, file_name: fileName, unknown_file_name: false, custom_types: [], local_custom_data: null });
       }
     } else {
-      items.push({ has_text: false, has_url: false, has_file: true, file_mimes: [], unknown_file_type: true, provisional_uri_list: false, provisional_text_link: false, custom_types: [], local_custom_data: null });
+      items.push({ has_text: false, has_url: false, has_file: true, file_mimes: [], unknown_file_type: true, provisional_uri_list: false, provisional_text_link: false, file_name: null, unknown_file_name: true, custom_types: [], local_custom_data: null });
     }
   } else if (ownFilesMeta.length) {
     for (const f of ownFilesMeta) {
       const rawType = earlyTrimLower(String(f.type || "").split(";")[0]);
-      items.push({ has_text: false, has_url: false, has_file: true, file_mimes: rawType ? [rawType] : [], unknown_file_type: !rawType, provisional_uri_list: false, provisional_text_link: false, custom_types: [], local_custom_data: null });
+      const fileName = typeof f.name === "string" && f.name ? f.name : null;
+      items.push({ has_text: false, has_url: false, has_file: true, file_mimes: rawType ? [rawType] : [], unknown_file_type: !rawType, provisional_uri_list: false, provisional_text_link: false, file_name: fileName, unknown_file_name: fileName === null, custom_types: [], local_custom_data: null });
     }
   }
   if (hasText || hasUrl || customTypes.length) {
     const localCustomData = lift && lift.customType != null && lift.customData != null && customTypes.includes(lift.customType) ? [lift.customType, lift.customData] : null;
-    items.push({ has_text: hasText, has_url: hasUrl, has_file: false, file_mimes: [], unknown_file_type: false, provisional_uri_list: false, provisional_text_link: false, custom_types: customTypes, local_custom_data: localCustomData });
+    items.push({ has_text: hasText, has_url: hasUrl, has_file: false, file_mimes: [], unknown_file_type: false, provisional_uri_list: false, provisional_text_link: false, file_name: null, unknown_file_name: false, custom_types: customTypes, local_custom_data: localCustomData });
   }
   return { items, types: offerTypes, copy: copyAllowed, liftRef: lift ? new WeakRef(lift) : null, localProvenance: Boolean(lift), dataTransfer: null };
 }
@@ -511,7 +519,7 @@ export function guardEarlyRefusal(doc) {
     const hasExactItems = items.length > 0;
     const copyAllowed = Boolean(offer?.copy);
     const lift = offer?.liftRef?.deref() ?? null;
-    const hasFiles = items.some((it) => it.has_file || it.unknown_file_type);
+    const hasFiles = items.some((it) => it.has_file || it.unknown_file_type || it.unknown_file_name);
     const hasText = items.some((it) => it.has_text);
     const hasUrl = items.some((it) => it.has_url);
     const customTypes = [];
@@ -524,11 +532,13 @@ export function guardEarlyRefusal(doc) {
       const toks = rule.tokens;
       const acceptsAnyFile = isOmitted || toks.includes("files");
       const fileToks = isOmitted ? ["files"] : toks.filter(earlyIsFileTok);
-      const fileClaim = hasFiles && fileToks.length > 0 && (acceptsAnyFile || items.some((it) => {
-        if (!it.has_file && !it.unknown_file_type) return false;
-        if (it.unknown_file_type) return true;
-        return (it.file_mimes ?? []).some((m) => fileToks.some((tok) => earlyMatchesFileToken(tok, m)));
-      }));
+      const fileClaim = hasFiles && fileToks.length > 0 && (acceptsAnyFile || items.some((it) =>
+        fileToks.some((tok) => {
+          if (tok === "files") return Boolean(it.has_file || it.unknown_file_type);
+          if (tok.charCodeAt(0) === 0x2e) return Boolean(it.unknown_file_name || (it.has_file && earlyMatchesFileToken(tok, "", it.file_name)));
+          return Boolean(it.unknown_file_type || (it.has_file && (it.file_mimes ?? []).some((m) => earlyMatchesFileToken(tok, m))));
+        })
+      ));
       const winner = toks.find((p) => customTypes.includes(p)) ?? null;
       const reject = winner != null ? earlyRejectSet(el) : [];
       const customVal = isDrop && winner != null ? dt?.getData?.(winner) : null;
@@ -554,7 +564,12 @@ export function guardEarlyRefusal(doc) {
             continue;
           }
           const definitiveLocalFile = Boolean(offer?.localProvenance && items.some((it) =>
-            it.has_file && !it.unknown_file_type && (it.file_mimes ?? []).some((m) => Boolean(m) && fileToks.some((tok) => earlyMatchesFileToken(tok, m)))
+            it.has_file && fileToks.some((tok) =>
+              tok === "files"
+              || (tok.charCodeAt(0) === 0x2e
+                ? earlyMatchesFileToken(tok, "", it.file_name)
+                : (it.file_mimes ?? []).some((m) => Boolean(m) && earlyMatchesFileToken(tok, m)))
+            )
           ));
           const definitiveLocalCustom = Boolean(offer?.localProvenance && lift && winner != null && lift.customType === winner && lift.customData != null && customFieldClaim);
           if (!isDrop && !(acceptsAnyFile && hasFiles) && !definitiveLocalFile && !definitiveLocalCustom) provisionalFieldClaim = true;
@@ -689,7 +704,7 @@ export function guardEarlyRefusal(doc) {
     const copyAllowed = Boolean(ev.exactProbe) || EARLY_COPY_ALLOWED.has(dt?.effectAllowed ?? "uninitialized");
     const t = ev.target?.nodeType === 3 ? ev.target.parentElement : ev.target;
     const probeFiles = ev.exactProbe && Array.isArray(ev.exactProbeFiles) ? ev.exactProbeFiles : null;
-    const curOffer = earlyBuildOffer({ fileItems, dtFiles, ownFilesMeta, types, hasText, hasUrl, customTypes, offerTypes, copyAllowed, lift, probeFiles });
+    const curOffer = earlyBuildOffer({ fileItems, dtFiles, ownFilesMeta, types, hasText, hasUrl, customTypes, offerTypes, copyAllowed, lift, probeFiles, isProbe: Boolean(ev.exactProbe) });
     const res = evalOfferAt(t, curOffer, isDrop, isDrop ? dt : null);
     if (!isDrop) {
       if (!hasExactItems) {

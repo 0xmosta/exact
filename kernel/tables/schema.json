@@ -2353,7 +2353,7 @@
       "id": 369,
       "name": "dropAccept",
       "kind": "str",
-      "_comment": "@ref LLP 1094.002 D2: declared drop acceptance on a `drop` node (`none`, or comma-separated `files`, `text/plain`, `text/uri-list`, IANA file MIME predicates, and `x-exact/<name>` custom types)."
+      "_comment": "@ref LLP 1094.002 D2: declared drop acceptance on a `drop` node (`none`, or comma-separated `files`, `text/plain`, `text/uri-list`, IANA file MIME predicates, file endings (`.csv`), and `x-exact/<name>` custom types)."
     },
     {
       "id": 370,

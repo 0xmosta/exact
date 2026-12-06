@@ -175,6 +175,7 @@ pub(crate) fn emit(
             "iconFillRules",
             "atomFace",
             "eventRecordFields",
+            "dropAcceptEndings",
         ] {
             let value = &entry_graph["artifacts"][0]["requires"][key];
             if !value.is_null() {
@@ -961,6 +962,9 @@ fn artifact_graph(
     if plan.needs_extended_event_records() {
         requires.insert("eventRecordFields".into(), json!(true));
     }
+    if exact_runner::commands::plan_uses_drop_accept_endings(plan) {
+        requires.insert("dropAcceptEndings".into(), json!(true));
+    }
     // The plan's source table covers resource calls and sends, including
     // branches not mounted during bake. Installed cohorts retain their own
     // implementations of matching names/shapes (1030 D3's stated caveat).
@@ -1362,6 +1366,8 @@ fn hash(bytes: &[u8]) -> String {
     exact_update::sha256_hex(bytes)
 }
 
+#[cfg(test)]
+mod drop_accept_tests;
 mod launch;
 #[cfg(test)]
 mod launch_tests;

@@ -525,7 +525,47 @@ fn drop_acceptance_and_springload_compile_time_refusals() {
         (
             col("drop=dropped dropAccept=\"bogus/type\""),
             "lower-drop-accept",
-            "`dropAccept` takes `none` alone",
+            "file endings (`.csv`)",
+        ),
+        (
+            col("drop=dropped dropAccept=\".\""),
+            "lower-drop-accept",
+            "file endings (`.csv`)",
+        ),
+        (
+            col("drop=dropped dropAccept=\"csv\""),
+            "lower-drop-accept",
+            "file endings (`.csv`)",
+        ),
+        (
+            col("drop=dropped dropAccept=\"*.csv\""),
+            "lower-drop-accept",
+            "file endings (`.csv`)",
+        ),
+        (
+            col("drop=dropped dropAccept=\".csv.\""),
+            "lower-drop-accept",
+            "file endings (`.csv`)",
+        ),
+        (
+            col("drop=dropped dropAccept=\".c sv\""),
+            "lower-drop-accept",
+            "file endings (`.csv`)",
+        ),
+        (
+            col("drop=dropped dropAccept=\".é\""),
+            "lower-drop-accept",
+            "file endings (`.csv`)",
+        ),
+        (
+            col("drop=dropped dropAccept=\".1234567890123456\""),
+            "lower-drop-accept",
+            "file endings (`.csv`)",
+        ),
+        (
+            col("drop=dropped dropAccept=\"none,.csv\""),
+            "lower-drop-accept",
+            "file endings (`.csv`)",
         ),
         (
             col("dropReject=ids"),
@@ -576,15 +616,25 @@ fn drop_acceptance_and_springload_compile_time_refusals() {
     }
 
     // Valid forms compile cleanly: custom-only with empty data, dropAccept + dropReject,
-    // bound dropAccept + dropReject, springload on link/button/tab.
+    // file endings, bound dropAccept + dropReject, springload on link/button/tab.
     for ok_src in [
         col("draggable=true dataTransfer=DataTransfer(type=\"x-exact/tag\", data=\"\")"),
         col("drop=dropped dropAccept=\"x-exact/landmark, image/*, haptics/ivs\" dropReject=ids"),
+        col("drop=dropped dropAccept=\"text/csv,.csv\""),
+        col("drop=dropped dropAccept=\".tar.gz, .123456789012345\""),
+        "component App\n  state taken = 0\n  action took(e: DragEvent)\n    taken = e.files.length\n  view\n    main\n      view drop=took dropAccept=\"text/csv,.csv\" width=\"12rem\" height=\"6rem\"\n        text \"Drop a CSV\"\n      text `${taken}`\n"
+            .to_string(),
         "component A\n  state acc = \"x-exact/a\"\n  state ids = [\"1\"]\n  action dropped(e: DragEvent)\n    acc = e.types.join(\",\")\n  view\n    column drop=dropped dropAccept=acc dropReject=ids\n      link href=\"/a\" springload=true\n        text \"Go\"\n      button springload=true\n        text \"Open\"\n      column role=\"tab\" springload=true\n        text \"Tab\"\n"
             .to_string(),
     ] {
         contract::compile(&ok_src).unwrap_or_else(|e| panic!("{ok_src}\nfailed: {e}"));
     }
+    assert!(
+        contract_lower::vocab::accepts(exact_kernel::PropId::DropAccept)
+            .unwrap()
+            .contains("file endings (`.csv`"),
+        "contract vocab dropAccept names file endings"
+    );
 }
 
 #[test]

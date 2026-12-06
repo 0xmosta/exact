@@ -1413,3 +1413,76 @@ test('a file drop that brings nothing is refused, and faulted when a leave of it
     globalThis[key] = prev;
   }
 });
+
+test('WASM early-drag guard handles file endings provisionally at hover and filters by delivered name at drop', async () => {
+  const { readFileSync } = await import('node:fs');
+  const vm = await import('node:vm');
+  const src = readFileSync(new URL('./wasm/early-drag.js', import.meta.url), 'utf8')
+    .replace(/^\s*import\s+[^;]+;\s*$/gm, '')
+    .replace(/\bexport\s+(?=(?:async\s+)?(?:function|const|let|var|class)\b)/g, '');
+  const handlers = new Map(), log = [];
+  const doc = { addEventListener: (name, fn) => handlers.set(name, fn) };
+  const ctx = vm.createContext({
+    document: doc, AbortController, Map, Set, WeakMap, WeakSet, WeakRef, Symbol, Promise,
+    setTimeout, clearTimeout, JSON, Object, Array, String, Number, Boolean, Error, File,
+    encoder: new TextEncoder(), performance, console, log: () => {},
+    getComputedStyle: () => ({ borderLeftWidth: '0', paddingLeft: '0', borderTopWidth: '0', paddingTop: '0' }),
+  });
+  vm.runInContext(`${src}\nthis.__install = guardEarlyRefusal;\nthis.__deliver = earlyDeliverDrop;`, ctx);
+  ctx.__install(doc);
+  const zone = {
+    localName: 'div', isConnected: true, parentNode: null, closest: () => null, contains(el) { return el === this; },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 40 }), offsetWidth: 100, offsetHeight: 40,
+    hasAttribute: (k) => k === 'data-dropaccept', getAttribute: (k) => (k === 'data-dropaccept' ? 'text/csv,.csv' : null),
+    exactDrop: { allowed: () => true },
+    exactEarlyDrags: { allowed: () => true, capture: () => '1,1', kinds: new Map([['dragenter', () => log.push('enter')], ['dragleave', () => log.push('leave')]]) },
+  };
+  const makeEv = (type, dt) => ({
+    type, isTrusted: true, target: zone, clientX: 10, clientY: 10, defaultPrevented: false, stopped: false,
+    preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; },
+    dataTransfer: { effectAllowed: 'copy', dropEffect: 'none', getData: () => '', ...dt },
+  });
+  const csvFile = new File([], 'rows.csv', { type: 'application/vnd.ms-excel' });
+  const txtFile = new File([], 'notes.txt', { type: 'text/plain' });
+
+  // Hover is copy for both ms-excel (.csv) and text/plain (.txt); drop delivers rows.csv and refuses notes.txt with dragleave.
+  const hoverCsv = makeEv('dragover', { types: ['Files'], items: [{ kind: 'file', type: 'application/vnd.ms-excel' }], files: [] });
+  handlers.get('dragenter')(makeEv('dragenter', hoverCsv.dataTransfer));
+  handlers.get('dragover')(hoverCsv);
+  expect([hoverCsv.defaultPrevented, hoverCsv.dataTransfer.dropEffect]).toEqual([true, 'copy']);
+
+  const dropCsv = makeEv('drop', { types: ['Files'], items: [{ kind: 'file', type: 'application/vnd.ms-excel' }], files: [csvFile] });
+  handlers.get('drop')(dropCsv);
+  expect(dropCsv.exactEarlyDrop?.el).toBe(zone);
+  const fired = [];
+  let pending;
+  ctx.__deliver(zone, dropCsv, dropCsv.exactEarlyDrop, {
+    fire: (kind, payload) => fired.push([kind, payload]),
+    live: () => true,
+    track: (p) => { pending = p; },
+    glue: async () => ({ dropped: async (_h, files) => files.map((f) => `doc:/1/${f.name}`) }),
+    say: () => {},
+  });
+  await pending;
+  expect(JSON.parse(fired[0][1].split('\n')[1])).toEqual([['doc:/1/rows.csv'], '', '', ['application/vnd.ms-excel', 'files'], []]);
+
+  log.length = 0;
+  const hoverTxt = makeEv('dragover', { types: ['Files'], items: [{ kind: 'file', type: 'text/plain' }], files: [] });
+  handlers.get('dragenter')(makeEv('dragenter', hoverTxt.dataTransfer));
+  handlers.get('dragover')(hoverTxt);
+  expect([hoverTxt.defaultPrevented, hoverTxt.dataTransfer.dropEffect]).toEqual([true, 'copy']);
+  const dropTxt = makeEv('drop', { types: ['Files'], items: [{ kind: 'file', type: 'text/plain' }], files: [txtFile] });
+  handlers.get('drop')(dropTxt);
+  expect([dropTxt.defaultPrevented, dropTxt.stopped, dropTxt.dataTransfer.dropEffect, dropTxt.exactEarlyDrop]).toEqual([true, true, 'none', undefined]);
+  expect(log).toEqual(['enter', 'leave']);
+
+  // Folder named data.csv is refused by `.csv`, and driver probe ignores File.name.
+  const dirDrop = makeEv('drop', { types: ['Files'], items: [{ kind: 'file', type: '', webkitGetAsEntry: () => ({ isDirectory: true, name: 'data.csv' }) }], files: [new File([], 'data.csv')] });
+  handlers.get('drop')(dirDrop);
+  expect([dirDrop.defaultPrevented, dirDrop.dataTransfer.dropEffect, dirDrop.exactEarlyDrop]).toEqual([true, 'none', undefined]);
+  const probeEv = makeEv('dragover', { types: ['Files'], items: [{ kind: 'file', type: '' }], files: [txtFile] });
+  probeEv.exactProbe = true;
+  probeEv.exactProbeFiles = [{ name: 'notes.txt', isDirectory: false, mime: '', unknown: true }];
+  handlers.get('dragover')(probeEv);
+  expect(probeEv.exactProbeVerdict).toBe('copy');
+});

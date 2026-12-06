@@ -24,7 +24,7 @@ import {
   offerTypes,
   parseDropAcceptBound,
   ruleAllowsAnyFile,
-  ruleAllowsFileMime,
+  ruleAllowsFile,
   ruleAllowsText,
   ruleAllowsUrl,
   utf8ByteLength,
@@ -85,8 +85,10 @@ export function readTargetPolicy(el, logRefusal = null) {
 
 /** Builds the canonical per-item `OfferItem[]` snapshot from `dataTransfer` and verified same-page `lift`
  * without calling `dataTransfer.getData()` (safe during hover protected mode, D1/D2/D4). */
-export function offerItemsOf(dataTransfer, lift = currentLift(), probeFiles = null) {
+export function offerItemsOf(dataTransfer, lift = currentLift(), probe = null) {
   if (!dataTransfer) return [];
+  const isProbe = Boolean(probe);
+  const probeFiles = Array.isArray(probe) ? probe : null;
   const types = [...(dataTransfer.types ?? [])];
   const hasItems = dataTransfer.items != null;
   const rawItems = hasItems ? [...dataTransfer.items] : [];
@@ -100,18 +102,20 @@ export function offerItemsOf(dataTransfer, lift = currentLift(), probeFiles = nu
     const dtFiles = dataTransfer.files ? [...dataTransfer.files] : [];
     for (let i = 0; i < fileEntries.length; i++) {
       const entry = fileEntries[i];
-      const probeMeta = Array.isArray(probeFiles) ? probeFiles[i] : null;
+      const probeMeta = probeFiles ? probeFiles[i] : null;
       const isDir = probeMeta ? Boolean(probeMeta.isDirectory) : isDirectoryItem(entry);
-      // During hover protected mode `dtFiles` is empty, so an unlabeled file stays `unknown_file_type: true` (D2).
-      // At release `dtFiles[i]` carries the filename, so filename-extension fallback resolves its concrete MIME
-      // (e.g. `Cargo.lock` -> `application/octet-stream`) before ownership/field-precedence evaluation (D2, D4).
-      // A directory (e.g. `Pictures.png`) has no file MIME and is not an unknown-type regular file: it matches
-      // `files`/omitted only and never claims a MIME-filtered drop away from an editable field (D2, D4).
+      // During hover protected mode `dtFiles` is empty, and during the driver's synthetic probe
+      // `dtFiles` must not be read (the real browser hides file names until drop), so a regular
+      // file carries `unknown_file_name: true` until release (D2, D4).
+      // A directory (e.g. `data.csv` or `Pictures.png`) carries neither MIME nor filename: it
+      // matches `files`/omitted only and never claims a MIME- or ending-filtered drop (D2, D4).
+      const file = !isProbe && !isDir ? dtFiles[i] : null;
       const rawType = isDir
         ? ''
         : probeMeta
           ? (probeMeta.unknown ? '' : normalizeMime(probeMeta.mime || ''))
-          : (dtFiles[i] ? mimeOfFile(dtFiles[i]) : normalizeMime(entry.type || ''));
+          : (file ? mimeOfFile(file) : normalizeMime(entry.type || ''));
+      const fileName = !isDir && file && typeof file.name === 'string' && file.name ? file.name : null;
       items.push({
         has_text: false,
         has_url: false,
@@ -120,12 +124,14 @@ export function offerItemsOf(dataTransfer, lift = currentLift(), probeFiles = nu
         unknown_file_type: !isDir && (probeMeta?.unknown ? true : !rawType),
         provisional_uri_list: false,
         provisional_text_link: false,
+        file_name: fileName,
+        unknown_file_name: !isDir && !file,
         custom_types: [],
         local_custom_data: null,
       });
     }
   } else if (types.includes('Files')) {
-    const dtFiles = dataTransfer.files ? [...dataTransfer.files] : [];
+    const dtFiles = !isProbe && dataTransfer.files ? [...dataTransfer.files] : [];
     if (dtFiles.length) {
       for (const f of dtFiles) {
         const rawType = mimeOfFile(f);
@@ -137,6 +143,8 @@ export function offerItemsOf(dataTransfer, lift = currentLift(), probeFiles = nu
           unknown_file_type: !rawType,
           provisional_uri_list: false,
           provisional_text_link: false,
+          file_name: typeof f.name === 'string' && f.name ? f.name : null,
+          unknown_file_name: false,
           custom_types: [],
           local_custom_data: null,
         });
@@ -150,6 +158,8 @@ export function offerItemsOf(dataTransfer, lift = currentLift(), probeFiles = nu
         unknown_file_type: true,
         provisional_uri_list: false,
         provisional_text_link: false,
+        file_name: null,
+        unknown_file_name: true,
         custom_types: [],
         local_custom_data: null,
       });
@@ -158,6 +168,7 @@ export function offerItemsOf(dataTransfer, lift = currentLift(), probeFiles = nu
     // Same-page drag carries shipped files as links in `text/uri-list` during hover.
     for (const f of lift.filesMeta) {
       const rawType = normalizeMime(f.type || '');
+      const fileName = typeof f.name === 'string' && f.name ? f.name : null;
       items.push({
         has_text: false,
         has_url: false,
@@ -166,6 +177,8 @@ export function offerItemsOf(dataTransfer, lift = currentLift(), probeFiles = nu
         unknown_file_type: !rawType,
         provisional_uri_list: false,
         provisional_text_link: false,
+        file_name: fileName,
+        unknown_file_name: fileName === null,
         custom_types: [],
         local_custom_data: null,
       });
@@ -198,6 +211,8 @@ export function offerItemsOf(dataTransfer, lift = currentLift(), probeFiles = nu
       unknown_file_type: false,
       provisional_uri_list: false,
       provisional_text_link: false,
+      file_name: null,
+      unknown_file_name: false,
       custom_types: customTypes,
       local_custom_data: localCustomData,
     });
@@ -210,8 +225,7 @@ export function offerItemsOf(dataTransfer, lift = currentLift(), probeFiles = nu
  * Pass `atRelease = true` on `drop` so release-time ownership and field precedence can consult
  * unlocked `dataTransfer.getData()` for permitted custom `x-exact/*` types against `dropReject`. */
 export function offerFromTransfer(dataTransfer, lift = currentLift(), atRelease = false, probe = false) {
-  const probeFiles = Array.isArray(probe) ? probe : null;
-  const items = offerItemsOf(dataTransfer, lift, probeFiles);
+  const items = offerItemsOf(dataTransfer, lift, probe);
   const allowed = dataTransfer?.effectAllowed ?? 'uninitialized';
   const localProvenance = liftMatchesTransfer(lift, dataTransfer);
   return {
@@ -339,7 +353,7 @@ export function evaluateOwner(owner, hit, offer, logRefusal = null) {
           const definitiveClaim = items.some((it) => {
             const definitiveFile =
               (ruleAcceptsAnyFile && it.has_file)
-              || (localProvenance && !it.unknown_file_type && !it.provisional_uri_list && itemMatchesFile(it, rule));
+              || (localProvenance && it.has_file && !it.provisional_uri_list && ruleAllowsFile(rule, it.file_mimes, it.file_name));
             const definitiveCustom =
               localProvenance && it.local_custom_data != null && itemMatchesCustom(it, rule, reject, true);
             return definitiveFile || definitiveCustom;
@@ -569,7 +583,7 @@ export function receive(event, glue, deliver, say, target = null, track = null) 
     filteredOwn = [];
     if (allowFiles) {
       const allowDirs = ruleAllowsDirectories(rule);
-      filteredOwn = own.filter((f) => ruleAllowsFileMime(rule, f.type));
+      filteredOwn = own.filter((f) => ruleAllowsFile(rule, f.type, f.name ?? null));
       if (fileItems.length) {
         for (let i = 0; i < fileItems.length; i++) {
           const item = fileItems[i];
@@ -579,7 +593,7 @@ export function receive(event, glue, deliver, say, target = null, track = null) 
             if (!allowDirs) continue;
           } else {
             const mime = file ? mimeOfFile(file) : normalizeMime(item.type || '');
-            if (!ruleAllowsFileMime(rule, mime)) continue;
+            if (!ruleAllowsFile(rule, mime, file?.name ?? null)) continue;
           }
           items.push(item);
           handles.push(item.getAsFileSystemHandle?.().catch(() => null) ?? null);
@@ -588,7 +602,7 @@ export function receive(event, glue, deliver, say, target = null, track = null) 
         }
       } else if (allDtFiles.length) {
         for (const file of allDtFiles) {
-          if (!ruleAllowsFileMime(rule, mimeOfFile(file))) continue;
+          if (!ruleAllowsFile(rule, mimeOfFile(file), file?.name ?? null)) continue;
           items.push(file);
           handles.push(null);
           entries.push(null);

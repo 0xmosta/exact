@@ -140,6 +140,14 @@ fn the_bake_bounds_accept_and_refuses_capture() {
         refused(&view("accept=\"application/octet-stream\"")),
         "bake-picker-accept"
     );
+    assert_eq!(refused(&view("accept=\".csv\"")), "bake-picker-accept");
+    for bad in [".", ".csv.", ".c sv", ".é", ".1234567890123456", ".a/b"] {
+        assert_eq!(
+            refused(&view(&format!("accept=\"{bad}\""))),
+            "lower-picker-accept",
+            "malformed picker ending {bad:?}"
+        );
+    }
     let bound = "component App\n  state kinds = \"image/*\"\n  view\n    input type=\"file\" accept=kinds\n";
     assert_eq!(refused(bound), "lower-picker-accept");
     assert_eq!(

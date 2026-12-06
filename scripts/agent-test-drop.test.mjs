@@ -3,7 +3,7 @@
 import { afterAll, test, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -168,3 +168,78 @@ test "the page reads a custom value only at the drop"
     await new Promise((resolve) => server.close(resolve));
   }
 }, 180_000);
+
+engineTest.chromium('file endings in dropAccept accept matching files and refuse others on both web targets', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-drop-endings-'));
+  scratches.push(dir);
+  mkdirSync(join(dir, 'upper'), { recursive: true });
+  writeFileSync(join(dir, 'rows.csv'), 'id,amount\n1,10\n');
+  writeFileSync(join(dir, 'upper/ROWS.CSV'), 'id,amount\n2,20\n');
+  writeFileSync(join(dir, 'notes.txt'), 'not a csv\n');
+  writeFileSync(join(dir, 'README'), 'no ending\n');
+  const contract = join(dir, 'app.contract'), file = join(dir, 'app.test.contract'), plan = join(dir, 'app.plan'), jsDist = join(dir, 'dist');
+  writeFileSync(contract, `component App
+  state taken = 0
+  action took(e: DragEvent)
+    taken = taken + e.files.length
+  view
+    main
+      view testId="zone" drop=took dropAccept="text/csv,.csv" width="12rem" height="6rem"
+        text "Drop a CSV"
+      text \`\${taken}\`
+`);
+  writeFileSync(file, `test "file endings deliver matching files and refuse non-matching ones"
+  tap "zone" drop file "rows.csv"
+  expect state taken == 1
+  tap "zone" drop file "upper/ROWS.CSV"
+  expect state taken == 2
+  tap "zone" drop file "notes.txt" refused
+  expect state taken == 2
+  tap "zone" drop file "README" refused
+  expect state taken == 2
+`);
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const compiler = join(process.env.CARGO_TARGET_DIR ?? join(root, 'target'), 'debug', 'contract');
+  const compile = spawnSync(compiler, ['build', contract, '-o', plan], { cwd: root, encoding: 'utf8' });
+  expect(compile.status, compile.stderr).toBe(0);
+  writeFileSync(join(dir, 'app.json'), JSON.stringify({ name: 'DropEndings', app: { id: 'test.dropendings', name: 'DropEndings' }, host: { web: {} }, rust: false }));
+  writeFileSync(join(dir, 'app.ts'), "export const appId = 'test.dropendings';\nexport const grants = '';\nexport function answer(): never { throw new Error('no sources'); }\n");
+  const jsBuild = spawnSync(process.execPath, ['host/web-js/build.mjs', 'dropendings', '--plan', plan, '--out', jsDist, '--render', 'none'],
+    { cwd: root, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8' });
+  expect(jsBuild.status, jsBuild.stderr).toBe(0);
+
+  const runTarget = async (dist, reloadPlan = null) => {
+    const server = createServer((req, res) => {
+      if (reloadPlan && req.url === '/__plan') {
+        res.writeHead(200, { 'content-type': 'application/octet-stream' });
+        res.end(readFileSync(reloadPlan));
+        return;
+      }
+      serveBuildTree(dist, req, res);
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const r = await runTests({
+        host: 'web', file, app: dir, webDist: dist,
+        ...(reloadPlan ? { plan: reloadPlan } : {}),
+        url: `http://127.0.0.1:${server.address().port}/`,
+      });
+      expect(r.results[0].failures).toEqual([]);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  };
+
+  await runTarget(jsDist);
+
+  const envWasm = process.env.EXACT_WEB_DIST;
+  if (envWasm && existsSync(join(envWasm, 'app.wasm'))) {
+    await runTarget(envWasm, plan);
+  } else {
+    const wasmDist = join(dir, 'wasm-dist');
+    const wasmBuild = spawnSync(process.execPath, ['host/web/build.mjs', '--wasm'],
+      { cwd: root, env: { ...process.env, EXACT_APP_DIR: dir, EXACT_WEB_DIST: wasmDist, EXACT_WEB_LINK: 'all' }, encoding: 'utf8' });
+    expect(wasmBuild.status, wasmBuild.stderr).toBe(0);
+    await runTarget(wasmDist);
+  }
+}, 240_000);
