@@ -471,6 +471,9 @@ impl Collection {
         // D8): the layout moved by what they gave.
         let instant = changed
             && (self.incoming.is_some() || self.preview.as_ref().is_some_and(|p| p.grouped));
+        let mut rebase_from = (changed && data_changed && !fresh)
+            .then(|| self.reading_rebase_start())
+            .flatten();
         if changed {
             self.end_preview(u)?;
             self.unsettle_incoming();
@@ -592,6 +595,7 @@ impl Collection {
                 self.start_asked = false;
             }
             let anchor = self.committed_anchor(anchor, drop_anchor);
+            rebase_from = rebase_from.filter(|_| self.has_reading_rebase_anchor(anchor.as_ref()));
             self.cancel_if_row_left();
             self.restore_unless_unknown(anchor, true)?;
         }
@@ -608,7 +612,8 @@ impl Collection {
         let mounts = remount
             && !changed
             && (self.kept_rows().iter()).any(|p| !self.mounted.iter().any(|m| m.position == *p));
-        let realized = self.realize_window(u, frames, true);
+        let fill = self.reading_rebase_fill(rebase_from);
+        let realized = self.realize_window_with_row(u, frames, true, fill, None, Leaving::Own);
         self.instant = false;
         realized?;
         if mounts {
@@ -766,8 +771,8 @@ impl Collection {
     /// farthest first, more when the rows kept past the window would
     /// outnumber the window's own, and every row more than
     /// [`far_viewports`] from what shows (@ref LLP 1050.000 §6). An
-    /// unlimited report and a data update realize the whole window. What a
-    /// limit leaves undone is `pending`. A requested row is owed even when
+    /// unlimited report and an ordinary data update realize the whole window.
+    /// What a limit leaves undone is `pending`. A requested row is owed even when
     /// its measured height or port is zero.
     fn realize_window_with_row(
         &mut self,
@@ -779,7 +784,7 @@ impl Collection {
         leaving_rows: Leaving,
     ) -> Result<(), InstanceError> {
         self.fixed_window()?;
-        let limit = fill.limit.filter(|_| !update);
+        let limit = fill.limit;
         let glimpse = fill.glimpse && limit.is_some();
         let mut owed: Vec<std::ops::Range<usize>> = Vec::new();
         let mut port = None;

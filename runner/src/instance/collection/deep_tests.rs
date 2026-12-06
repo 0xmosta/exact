@@ -321,3 +321,104 @@ fn a_kept_row_far_behind_a_deep_window_leaves_travel_on_the_fast_path() {
     assert_eq!(h.tree.collection_walks, walks);
     assert_eq!(ends(&h).0, 0, "row 0 is still kept");
 }
+
+/// A moving reader stays on the same visible keys when a new page reuses
+/// the second half of the old one. New overscan belongs to the host's pump.
+#[test]
+fn a_deep_scroll_rebase_lands_visible_and_pinned_rows_before_new_overscan() {
+    for (deep, reading, sliced) in [
+        (true, true, true),
+        (true, false, false),
+        (false, true, false),
+    ] {
+        let mut h = Harness::new(200, false, false);
+        let resting = CollectionFill {
+            deep,
+            ..Default::default()
+        };
+        h.send_filled(h.feedback(3200.0), resting);
+        let pin = h
+            .snapshot()
+            .rows
+            .into_iter()
+            .find(|row| row.index == 105)
+            .unwrap()
+            .root;
+        let mut later = h.feedback(5890.0);
+        later.focus_view = Some(pin);
+        h.send_filled(later, resting);
+
+        let mut measured = h.feedback(5890.0);
+        measured.focus_view = Some(pin);
+        let old = h.snapshot();
+        measured.measurements = old
+            .rows
+            .iter()
+            .map(|row| RowMeasurement {
+                view: row.view,
+                epoch: row.epoch,
+                size: 32.0,
+            })
+            .collect();
+        let reading = CollectionFill {
+            scrolling: reading,
+            ..resting
+        };
+        h.send_filled(measured, reading);
+        assert!(h.collection().live);
+
+        h.slots[0] = Value::list((100..300).map(|i| Value::Number(f64::from(i))).collect());
+        h.update().unwrap();
+        let new = h.snapshot();
+        let correction = new.correction.unwrap();
+        assert_eq!((correction.from, correction.offset), (Some(5890.0), 2690.0));
+        assert_eq!(new.pending, sliced);
+        let row = |index| new.rows.iter().find(|row| row.index == index);
+        assert_eq!(
+            row(5).unwrap().root,
+            pin,
+            "the offscreen focus pin stays mounted"
+        );
+        for index in 84..=94 {
+            let prior = old
+                .rows
+                .iter()
+                .find(|row| row.index == index + 100)
+                .unwrap();
+            assert_eq!(row(index).unwrap().view, prior.view, "visible key {index}");
+        }
+        let retained = old.rows.iter().find(|row| row.index == 198).unwrap();
+        assert_eq!(
+            row(98).unwrap().view,
+            retained.view,
+            "mounted overscan stays"
+        );
+        assert_eq!(row(100).is_none(), sliced, "only absent overscan waits");
+        if !sliced {
+            continue;
+        }
+
+        let mut slice = h.feedback(2690.0);
+        slice.focus_view = Some(pin);
+        h.send_filled(
+            slice,
+            CollectionFill {
+                limit: Some(2),
+                ..reading
+            },
+        );
+        let next = h.snapshot();
+        assert!(next.pending);
+        assert_eq!(
+            next.rows.iter().filter(|row| row.index >= 100).count(),
+            2,
+            "the first budgeted host slice adds two offscreen rows",
+        );
+        let mut rest = h.feedback(2690.0);
+        rest.focus_view = Some(pin);
+        h.send_filled(rest, resting);
+        let complete = h.snapshot();
+        assert!(!complete.pending);
+        assert!(complete.rows.iter().any(|row| row.index == 110));
+    }
+}

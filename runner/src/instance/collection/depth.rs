@@ -56,3 +56,46 @@ pub(super) fn keep_viewports(fill: CollectionFill) -> f64 {
         KEEP_VIEWPORTS
     }
 }
+
+impl Collection {
+    /// Deep windows use the Mac's bounded fill pump. Capture the reader's
+    /// port before a keyed update can move the whole window under it.
+    pub(super) fn reading_rebase_start(&self) -> Option<f64> {
+        if self.deep
+            && self.live
+            && self.scrolling
+            && !self.animating
+            && !self.port_unknown
+            && self.target.is_none()
+            && self.fixed.is_none()
+            && self.incoming.is_none()
+            && self.preview.is_none()
+        {
+            self.geometry.as_ref().map(|g| g.offset)
+        } else {
+            None
+        }
+    }
+
+    /// Deleting the anchor can select a surviving neighbor. Only a rebase
+    /// with its original visible anchor can defer newly absent overscan.
+    pub(super) fn has_reading_rebase_anchor(&self, anchor: Option<&index::Anchor>) -> bool {
+        anchor
+            .and_then(index::SizeIndex::anchor_key)
+            .is_some_and(|key| self.index.position(key).is_some())
+    }
+
+    pub(super) fn reading_rebase_fill(&self, from: Option<f64>) -> CollectionFill {
+        let mut fill = self.own_fill();
+        if from
+            .zip(self.geometry.as_ref())
+            .is_some_and(|(from, g)| g.port_main > 0.0 && (g.offset - from).abs() >= g.port_main)
+            && self.correction.as_ref().is_some_and(|c| c.from.is_some())
+        {
+            // Keep the rows it already has and land visible and pinned rows
+            // now. The host's next fill slices build any newly exposed lead.
+            fill.limit = Some(0);
+        }
+        fill
+    }
+}
