@@ -115,7 +115,7 @@ impl Sharing {
             arm: None,
             instance: 0,
             regions: ex.region_instances.clone(),
-            parents: ex.instances.iter().map(|i| i.parent).collect(),
+            parents: ex.instances.iter().map(|i| i.group.or(i.parent)).collect(),
         }
     }
 }

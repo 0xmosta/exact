@@ -593,7 +593,7 @@ pub(crate) fn check_component(
     // to preserve action invocation diagnostics (LLP 1006 §3).
     let scope = types.component_scope(c, &ct);
     if owners.is_none() {
-        for b in &c.provides {
+        for b in c.provides.iter().chain(&c.exposes) {
             sink.keep(infer(&b.expr, &scope, shapes));
         }
     }
@@ -722,6 +722,7 @@ fn expression_call(c: &Component, name: &str) -> Option<Span> {
         .iter()
         .chain(&c.states)
         .chain(&c.provides)
+        .chain(&c.exposes)
         .find_map(|b| in_expr(&b.expr, name))
         .or_else(|| in_nodes(&c.view, name))
 }

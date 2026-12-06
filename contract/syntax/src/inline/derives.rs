@@ -526,7 +526,7 @@ pub(super) fn read_outside_derives(c: &Component) -> BTreeSet<&str> {
     }
     let mut out = BTreeSet::new();
     nodes(&c.view, &mut out);
-    for b in c.states.iter().chain(&c.provides) {
+    for b in c.states.iter().chain(&c.provides).chain(&c.exposes) {
         expr(&b.expr, &mut out);
     }
     for a in &c.actions {

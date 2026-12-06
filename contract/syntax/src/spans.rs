@@ -159,7 +159,7 @@ structs! {
     ShapeDecl { name, fields, span }
     EnumDecl { name, values, span }
     Field { name, ty, span }
-    Component { name, props, injects, provides, slot, states, persist, derives, resources,
+    Component { name, props, injects, provides, exposes, slot, states, persist, derives, resources,
         mutations, actions, tools, tasks, sequences, view, params, anatomy, members, span }
     Tool { name, consequence, additive, idempotent, closed, description, action, returns, fails,
         available, span }

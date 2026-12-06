@@ -830,3 +830,5 @@ fn enum_match_assignments_check_each_arms_scope() {
         assert_eq!(error.id, "type-assign");
     }
 }
+
+mod slot_expose;

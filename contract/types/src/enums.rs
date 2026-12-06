@@ -283,7 +283,7 @@ pub(super) fn check_authored_root(
         );
         let scope = types.component_scope(&expanded.root, &types.components[0]);
         super::uses::check_uses(&root.view, &scope, types, file, &mut source);
-        for b in &root.provides {
+        for b in root.provides.iter().chain(&root.exposes) {
             source.keep(infer(&b.expr, &scope, &types.shapes));
         }
         for error in source.errors {

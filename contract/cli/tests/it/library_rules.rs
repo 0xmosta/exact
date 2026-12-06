@@ -791,3 +791,30 @@ fn a_library_button_is_named_and_says_the_state_its_look_shows() {
     );
     assert!(all.is_empty(), "{all:?}");
 }
+
+#[test]
+fn a_library_packages_slot_exposes_nothing_yet() {
+    let id = "lower-library-slot-expose";
+    let exported = "component Card\n  state current = \"a\"\n  slot\n    cardValue = current\n  view\n    column\n      children\n";
+    let all = build("slot-expose-exported", exported, APP, PLAIN);
+    let found = ids(&all, id);
+    assert_eq!(found.len(), 1, "{all:?}");
+    assert!(
+        found[0]
+            .message
+            .contains("a library package's component cannot do yet"),
+        "{found:?}"
+    );
+
+    // So is a helper component the package does not export (LLP 1139 D6).
+    let helper = "component Card\n  slot\n  view\n    Inner()\n      children\n\ncomponent Inner\n  state current = \"a\"\n  slot\n    innerValue = current\n  view\n    column\n      children\n";
+    let all = build("slot-expose-helper", helper, APP, PLAIN);
+    let found = ids(&all, id);
+    assert_eq!(found.len(), 1, "{all:?}");
+    assert!(
+        found[0]
+            .message
+            .contains("a library package's component cannot do yet"),
+        "{found:?}"
+    );
+}

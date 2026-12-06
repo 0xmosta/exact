@@ -51,6 +51,9 @@ pub(super) fn check_injects(
         }
         provided.push(provider);
     }
+    for b in &root.exposes {
+        sink.keep(infer(&b.expr, scope, &types.shapes));
+    }
     let mut errors = InjectErrors {
         sink,
         refused,
@@ -184,11 +187,17 @@ fn check_inject_nodes<'a>(
                     );
                 }
                 let target_scope = types.component_scope(target_c, target_t);
-                let child_fill = target_c.slot.then(|| Fill {
-                    nodes: children,
-                    scope: scope.clone(),
-                    provides: provides.clone(),
-                    outer: fill.cloned().map(Box::new),
+                let child_fill = target_c.slot.then(|| {
+                    let mut fill_provides = provides.clone();
+                    for b in &target_c.exposes {
+                        fill_provides.push(Provider::new(b, &target_scope, types, file));
+                    }
+                    Fill {
+                        nodes: children,
+                        scope: scope.clone(),
+                        provides: fill_provides,
+                        outer: fill.cloned().map(Box::new),
+                    }
                 });
                 let outer = provides.len();
                 for b in &target_c.provides {

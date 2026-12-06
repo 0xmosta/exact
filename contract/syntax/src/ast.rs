@@ -133,7 +133,10 @@ impl Component {
     /// to call its actions.
     pub fn hands_on(&self, named: impl Fn(&str) -> bool) -> bool {
         let names = |e: &Expr| matches!(e, Expr::Ident(n, _) | Expr::Call(n, ..) if named(n));
-        self.provides.iter().any(|p| names(&p.expr))
+        self.provides
+            .iter()
+            .chain(&self.exposes)
+            .any(|p| names(&p.expr))
             || Node::walk(&self.view).any(
                 |n| matches!(n, Node::Use { args, .. } if args.iter().any(|a| names(&a.value))),
             )
@@ -540,6 +543,9 @@ pub struct Component {
     /// unless a nearer component's section provides it too. A bare name is
     /// `name = name`; the span is the name's.
     pub provides: Vec<Binding>,
+    /// Bindings listed under `slot` (LLP 1006 §2): same form as `provides`,
+    /// reaching only the `inject`s of components in that use's fill.
+    pub exposes: Vec<Binding>,
     /// Whether the component declares `slot`: the nodes indented under a use
     /// of it fill its `children` node (LLP 1017 P4b).
     pub slot: bool,

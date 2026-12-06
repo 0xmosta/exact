@@ -412,6 +412,7 @@ impl Rewriter<'_> {
             props,
             injects,
             provides,
+            exposes,
             slot: _,
             states,
             persist: _,
@@ -455,7 +456,7 @@ impl Rewriter<'_> {
                 .chain(mutations.iter().map(|m| m.name.clone())),
         );
         self.bind_callable(actions.iter().map(|a| a.name.clone()));
-        for b in provides.iter_mut().chain(derives) {
+        for b in provides.iter_mut().chain(exposes).chain(derives) {
             self.expr(&mut b.expr)?;
         }
         for res in resources {

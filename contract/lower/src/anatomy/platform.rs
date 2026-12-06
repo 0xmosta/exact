@@ -99,6 +99,7 @@ fn visit(scan: &Scan, c: &Component, held: &[String], params: &[(String, usize)]
         .iter()
         .chain(&c.derives)
         .chain(&c.provides)
+        .chain(&c.exposes)
         .map(|b| &b.expr)
         .chain(c.resources.iter().flat_map(|r| &r.args))
     {

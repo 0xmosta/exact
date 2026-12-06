@@ -904,7 +904,7 @@ impl<'a> Resolver<'a> {
             }
             // A provided name is a declaration; its value reads the
             // component's scope (a bare name reads the name it spells).
-            for b in &c.provides {
+            for b in c.provides.iter().chain(&c.exposes) {
                 self.graph
                     .define("provide", &b.name, b.span, Some(c.name.as_str()), None);
                 self.expr(&b.expr);

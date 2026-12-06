@@ -6,6 +6,7 @@ use contract_checking::{Checking, View};
 use contract_syntax::{Expr, Span};
 use contract_types::{Ref, Scope, Ty};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::rc::Rc;
 
 /// A non-action provider still shadows an outer action of the same name.
 type Providers = HashMap<String, Option<Binding>>;
@@ -117,17 +118,38 @@ pub(super) fn check(checking: &Checking<'_>) -> Result<(), AnalyzeError> {
     if graph.interfaces.is_empty() {
         return Ok(());
     }
+    // A component that never renders `children` never mounts its fill
+    // (LLP 1017 P4b). A `slot` line reads its own component's scope, as a
+    // `provide` line does, and joins the providers of each rendered fill
+    // (LLP 1006 §2).
+    let discarded = checking.discarded_slots();
+    debug_assert_eq!(discarded.len(), checking.declarations().len());
+    let exposures: Vec<Vec<(String, Option<Binding>)>> = checking
+        .declarations()
+        .enumerate()
+        .map(|(ci, c)| {
+            if c.exposes().is_empty() || discarded[ci] {
+                return Vec::new();
+            }
+            let view = checking.authored(ci);
+            let scope = view.scope();
+            c.exposes()
+                .iter()
+                .map(|b| (b.name.clone(), graph.binding(ci, &b.expr, scope, b.span)))
+                .collect()
+        })
+        .collect();
     for (ci, c) in checking.declarations().enumerate() {
         let view = checking.authored(ci);
         let scope = view.scope();
         // The component's `provide` section covers its whole view (LLP
-        // 1035.005.000 D9); a slot fill is walked in its caller's view.
+        // 1035.005.000 D9); a rendered slot fill is walked in its caller's view.
         let providers = c
             .provides()
             .iter()
             .map(|b| (b.name.clone(), graph.binding(ci, &b.expr, scope, b.span)))
             .collect();
-        graph.nodes(ci, &view, &providers)?;
+        graph.nodes(ci, &view, providers, &discarded, &exposures)?;
     }
     while let Some(id) = graph.queue.pop_front() {
         let need = graph.interfaces[id]
@@ -377,9 +399,28 @@ impl Graph<'_> {
         &mut self,
         ci: usize,
         nodes: &View<'_>,
-        providers: &Providers,
+        providers: Providers,
+        discarded: &[bool],
+        exposures: &[Vec<(String, Option<Binding>)>],
     ) -> Result<(), AnalyzeError> {
-        for (node, scope) in nodes.scoped() {
+        for (node, scope, providers) in
+            nodes.scoped_pruning(Rc::new(providers), |visit, _, active, _| {
+                let Some((Some(target), _, _)) = visit.component_use() else {
+                    return Some(Rc::clone(active));
+                };
+                if discarded[target] {
+                    return None;
+                }
+                if exposures[target].is_empty() {
+                    return Some(Rc::clone(active));
+                }
+                let mut inner = (**active).clone();
+                for (name, binding) in &exposures[target] {
+                    inner.insert(name.clone(), binding.clone());
+                }
+                Some(Rc::new(inner))
+            })
+        {
             let scope = &scope;
             if let Some((tag, _, attrs)) = node.element() {
                 let control = contract_syntax::payload_control(tag, attrs);

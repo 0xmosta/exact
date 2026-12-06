@@ -504,7 +504,8 @@ pub(crate) fn unknown_params(
         .collect()
 }
 
-/// Each host read in a component of a library package (LLP 1139 D6).
+/// Each host read in a component of a library package, and each name one
+/// lists under `slot` (LLP 1139 D6).
 pub(crate) fn platform(file: &File) -> Vec<LowerError> {
     let components: Vec<(&Component, &str)> = file
         .components
@@ -518,7 +519,22 @@ pub(crate) fn platform(file: &File) -> Vec<LowerError> {
             Some((c, p.as_str()))
         })
         .collect();
-    platform::check(file, &components)
+    let mut out = platform::check(file, &components);
+    // `platform::check` follows a `provide` line to the injects it reaches,
+    // not yet a `slot` line, so a package lists none.
+    for (c, _) in components {
+        if let Some(first) = c.exposes.first() {
+            out.push(LowerError {
+                id: "lower-library-slot-expose",
+                message: format!(
+                    "`{}` lists `{}` under `slot`, which a library package's component cannot do yet: pass the value to each part as a prop (LLP 1139 D6)",
+                    c.name, first.name
+                ),
+                span: first.span,
+            });
+        }
+    }
+    out
 }
 
 /// A `button` named as a part (LLP 1139 D6), which lowering judges where it

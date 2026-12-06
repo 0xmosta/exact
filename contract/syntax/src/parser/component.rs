@@ -69,6 +69,7 @@ impl Parser {
             props: Vec::new(),
             injects: Vec::new(),
             provides: Vec::new(),
+            exposes: Vec::new(),
             slot: false,
             states: Vec::new(),
             persist: Vec::new(),
@@ -153,34 +154,12 @@ impl Parser {
                                 c.injects = list;
                             }
                         }
-                        // @ref LLP 1035.005.000 D9 — one binding per line; a
-                        // bare name provides the in-scope value of that name.
-                        "provide" => {
-                            self.next();
-                            self.newline()?;
-                            let mut provides = Vec::new();
-                            let mut names = std::collections::HashMap::new();
-                            for b in self.block(|p| {
-                                let (name, span) = p.ident()?;
-                                let expr = if p.eat_punct("=") {
-                                    p.expr()?
-                                } else {
-                                    Expr::Ident(name.clone(), span)
-                                };
-                                p.newline()?;
-                                Ok(Binding { name, expr, span })
-                            })? {
-                                if let Some(first) = names.insert(b.name.clone(), b.span) {
-                                    return duplicate("provided name", &b.name, b.span, first);
-                                }
-                                provides.push(b);
-                            }
-                            c.provides = provides;
-                        }
+                        // @ref LLP 1035.005.000 D9, LLP 1006 §2 — one binding per line; a
+                        // bare name supplies the in-scope value of that name.
+                        "provide" => c.provides = self.provider_block()?,
                         "slot" => {
-                            self.next();
-                            self.newline()?;
                             c.slot = true;
+                            c.exposes = self.provider_block()?;
                         }
                         // @ref LLP 1091.002 D1 — the loader splices the
                         // file's members in where this line stands.
@@ -356,6 +335,29 @@ impl Parser {
             _ => c.sequences.push(self.sequence()?),
         }
         Ok(())
+    }
+
+    fn provider_block(&mut self) -> R<Vec<Binding>> {
+        self.next();
+        self.newline()?;
+        let mut bindings = Vec::new();
+        let mut names = std::collections::HashMap::new();
+        for b in self.block(|p| {
+            let (name, span) = p.ident()?;
+            let expr = if p.eat_punct("=") {
+                p.expr()?
+            } else {
+                Expr::Ident(name.clone(), span)
+            };
+            p.newline()?;
+            Ok(Binding { name, expr, span })
+        })? {
+            if let Some(first) = names.insert(b.name.clone(), b.span) {
+                return duplicate("provided name", &b.name, b.span, first);
+            }
+            bindings.push(b);
+        }
+        Ok(bindings)
     }
 
     /// Past a refused member that began at token `start`: to the next token

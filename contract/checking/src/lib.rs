@@ -57,6 +57,18 @@ impl<'a> Checking<'a> {
         }
     }
 
+    /// Whether each declaration's view never renders a use's fill (LLP 1017 P4b),
+    /// indexed as [`Self::declarations`].
+    pub fn discarded_slots(&self) -> Vec<bool> {
+        let discarded = contract_syntax::inline::discarded_slots(self.checked.file);
+        self.checked
+            .file
+            .components
+            .iter()
+            .map(|c| discarded.contains(&c.name))
+            .collect()
+    }
+
     /// Declared sound paths, in source order.
     pub fn sounds(&self) -> impl Iterator<Item = &'a str> {
         self.checked
@@ -66,13 +78,14 @@ impl<'a> Checking<'a> {
             .map(|sound| sound.source.as_str())
     }
 
-    /// Expanded root states, derives and providers, in that order.
+    /// Expanded root states, derives, providers and slot exposures, in that order.
     pub fn root_bindings(&self) -> impl Iterator<Item = &'a contract_syntax::Binding> {
         let root = &self.checked.expanded.root;
         root.states
             .iter()
             .chain(&root.derives)
             .chain(&root.provides)
+            .chain(&root.exposes)
     }
 
     /// Expanded root state initializers, in declaration order.
@@ -246,6 +259,18 @@ impl<'a> View<'a> {
         context: C,
         mut descend: impl FnMut(Visit<'a>, &Scope, &C, contract_syntax::Binds<'a>) -> C,
     ) -> impl Iterator<Item = (Visit<'a>, Arc<Scope>, C)> {
+        self.scoped_pruning(context, move |visit, scope, context, binds| {
+            Some(descend(visit, scope, context, binds))
+        })
+    }
+
+    /// Scoped descent with one fact per arm and optional pruning: `None` skips
+    /// that region's descendants without inferring their nested scopes.
+    pub fn scoped_pruning<C: Clone>(
+        &self,
+        context: C,
+        mut descend: impl FnMut(Visit<'a>, &Scope, &C, contract_syntax::Binds<'a>) -> Option<C>,
+    ) -> impl Iterator<Item = (Visit<'a>, Arc<Scope>, C)> {
         let declarations = self.declarations;
         let shapes = self.shapes;
         Node::walk_with(
@@ -257,9 +282,12 @@ impl<'a> View<'a> {
                 let lists = node.scoped_child_lists();
                 let mut i = 0;
                 frames.map(|frame| {
-                    let binds = lists[i].1;
+                    let (list, binds) = lists[i];
                     i += 1;
-                    frame.map(|frame| (frame, descend(visit, scope, context, binds)))
+                    if list.is_empty() {
+                        return None;
+                    }
+                    frame.and_then(|frame| Some((frame, descend(visit, scope, context, binds)?)))
                 })
             },
         )
@@ -530,6 +558,10 @@ impl<'a> Declaration<'a> {
     /// Provider expressions evaluated in this declaration's scope.
     pub fn provides(self) -> &'a [contract_syntax::Binding] {
         &self.component.provides
+    }
+    /// The bindings listed under `slot`, read in this declaration's scope.
+    pub fn exposes(self) -> &'a [contract_syntax::Binding] {
+        &self.component.exposes
     }
     /// Inferred explicit and injected parameter types, in scope order.
     pub fn prop_types(self) -> &'a [contract_types::Ty] {

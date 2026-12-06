@@ -74,6 +74,7 @@ pub(super) fn inline_use(
     };
     let outer_fill = std::mem::replace(&mut ctx.fill, prepared.fill);
     let outer_instance = std::mem::replace(&mut ctx.instance, prepared.instance);
+    let outer_group = ctx.group.take();
     // The child's `provide` section covers its whole view, after
     // the fill took the use site's (LLP 1035.005.000 D9).
     let outer_provides = ctx.provides.len();
@@ -88,6 +89,7 @@ pub(super) fn inline_use(
     ctx.provides.truncate(outer_provides);
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
+    ctx.group = outer_group;
     body
 }
 
@@ -212,11 +214,17 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
     let n = *ctx.counter;
     let owner = ctx.arms.last().copied().unwrap_or(Owner::Instance);
     let instance = if ctx.capture_sites {
+        // A group is a sibling of the uses in its fill, so sharing through it
+        // reaches the same ancestors and the group besides.
+        debug_assert!(ctx
+            .group
+            .is_none_or(|g| ctx.instances[g as usize].parent == Some(ctx.instance)));
         let instance = ctx.instances.len() as u32;
         ctx.instances.push(Instance {
             component: name.clone(),
             parent: Some(ctx.instance),
             span: *span,
+            group: ctx.group,
         });
         instance
     } else {
@@ -546,6 +554,7 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             instance,
         ));
     }
+    debug_assert!(c.slot || c.exposes.is_empty());
     if !children.is_empty() && !c.slot {
         ctx.refuse(
             "syntax-no-slot",
@@ -553,16 +562,55 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             children[0].span(),
         );
     }
+    // An equal span (file included) is this same line from an enclosing use
+    // of the same component, which the nearer use shadows (LLP 1006 §2).
+    let taken: Vec<_> = c
+        .exposes
+        .iter()
+        .filter(|b| {
+            let supplier = ctx.provides.iter().rev().find(|p| p.name == b.name);
+            supplier.is_some_and(|p| p.span != b.span)
+        })
+        .map(|b| format!("`{}`", b.name))
+        .collect();
+    if !taken.is_empty() {
+        let names = taken.join(", ");
+        let them = if taken.len() == 1 { "it" } else { "them" };
+        let message = format!(
+            "`{name}`'s `slot` lists {names}, and a `provide` section or another component's \
+             `slot` already supplies {them} at this use: a slot never overrides a name its \
+             caller supplies, so rename {them} in one of the two"
+        );
+        ctx.refuse("syntax-slot-name-taken", message, *span);
+    }
     // The fill is the use site's: inlined in this scope, at each
     // `children` node of the child's view that renders it.
     let fill = (c.slot && !ctx.discarded_slots.contains(name)).then(|| {
+        let mut provides = ctx.provides.clone();
+        let nodes = if c.exposes.is_empty() {
+            children.clone()
+        } else {
+            provides.extend(substitute_providers(&c.exposes, &mut child));
+            rename_nodes(
+                children,
+                &BTreeMap::new(),
+                n,
+                ctx.discarded_slots,
+                &mut ctx.source_keys,
+            )
+        };
         Rc::new(Fill {
-            nodes: children.clone(),
+            nodes,
             subst: subst.map().clone(),
             value_only: subst.value_only.clone(),
-            provides: ctx.provides.clone(),
+            provides,
             outer: ctx.fill.clone(),
             instance: ctx.instance,
+            group: if c.exposes.is_empty() {
+                ctx.group
+            } else {
+                Some(instance)
+            },
             path: ctx.path.clone(),
         })
     });
@@ -723,11 +771,14 @@ fn share_view_props(
     }
 }
 
+/// The components whose views never render the fill of a use: one without
+/// `slot`, or one whose every `children` node is in the fill of a use of a
+/// component that discards it.
 // The least fixed point matters for cycles: a slot reached again through a
 // recursive component only renders a fill if another path reaches `children`.
 // Each component is scanned once per newly proven renderer, so empty fills
 // cannot cause an unbounded recursive search during the depth preflight.
-pub(super) fn discarded_slots(file: &crate::File) -> BTreeSet<String> {
+pub fn discarded_slots(file: &crate::File) -> BTreeSet<String> {
     let mut rendered = BTreeSet::new();
     loop {
         let mut changed = false;

@@ -1,0 +1,61 @@
+// Accept fixture: a `slot` section's exposures (LLP 1006 §2; expo/exact#3272) —
+// each binding fills the same-named `inject` of components in that use's fill,
+// so two sibling groups hold independent selections.
+component App
+  view
+    column gap=12 padding=16 testId="root"
+      ToggleGroup(label="Formatting", initial="bold", prefix="fmt")
+        ToggleItem(value="bold", label="Bold")
+        ToggleItem(value="italic", label="Italic")
+      ToggleGroup(label="Alignment", initial="left", prefix="align")
+        ToggleItem(value="left", label="Left")
+        ToggleItem(value="right", label="Right")
+
+component ToggleGroup
+  props
+    label: string
+    initial: string
+    prefix: string
+  state current = initial
+  action select(v: string)
+    current = v
+  slot
+    groupValue = current
+    groupSelect = select
+    groupPrefix = prefix
+  view
+    column gap=4 testId=`group-${prefix}`
+      row role="group"
+        aria-label=label
+        gap=4
+        background-color="-exact-secondary-background"
+        padding=4
+        border-radius=8
+        children
+      text current testId=`selected-${prefix}`
+
+component ToggleItem
+  props
+    value: string
+    label: string
+  inject
+    groupValue: string
+    groupSelect: action
+    groupPrefix: string
+  derive on = groupValue == value
+  view
+    button label aria-pressed=on
+      testId=`${groupPrefix}-${value}`
+      background-color=(on ? "-exact-label" : "transparent")
+      color=(on ? "-exact-background" : "-exact-secondary-label")
+      press=groupSelect(value)
+
+test "sibling groups hold independent selections"
+  expect text "selected-fmt" == "bold"
+  expect text "selected-align" == "left"
+  tap "fmt-italic"
+  expect text "selected-fmt" == "italic"
+  expect text "selected-align" == "left"
+  tap "align-right"
+  expect text "selected-fmt" == "italic"
+  expect text "selected-align" == "right"

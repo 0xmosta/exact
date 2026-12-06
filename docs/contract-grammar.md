@@ -440,7 +440,7 @@ component     = "component" IDENT block(section) ;
 section       = "props" block(field)
               | "inject" block(field)
               | "provide" block(provider)
-              | "slot" NL
+              | "slot" block(provider)
               | "state" IDENT [ ":" type ] "=" expr [ "persist" [ "window" ] ] NL
               | "derive" IDENT "=" expr NL
               | resource | mutation | action | task | sequence
@@ -504,6 +504,17 @@ declared in it, beside the block; another file, the root among them, names
 such a declaration on a `use` line. The
 component's rules hold for its members wherever they are written: a child's
 members file may declare resources, mutations and tasks at bounded uses.
+
+A `slot` section may list bindings in `provide`'s form, `name = expr` or a bare
+`name`, read in the component's own scope (LLP 1006 §2). At each use, a binding
+fills the same-named `inject` of the components in that use's fill, at any depth;
+it is never a variable there, and it does not reach the component's own view. A
+use is refused (`syntax-slot-name-taken`) when a `provide` section or another
+component's slot already supplies one of its slot's names there; under a use of
+the same component, the nearer use's value is read. An action a slot lists is
+typed as any action is, from the component's own view and the components it
+uses, and never from a fill, which is its caller's: a parameter nothing there
+types must declare its type.
 
 There is one `props`, `inject`, `provide`, `slot`, and `view` section at most in
 a component. Any component may own resources, mutations and tasks (LLP 1035.005.004): each instance of a child asks for its own

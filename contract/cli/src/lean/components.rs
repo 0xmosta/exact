@@ -36,6 +36,14 @@ fn emit_file(
     name: &str,
     strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
 ) -> Result<String, CompileError> {
+    // `Contract.Components` has no `slot` lines yet (LLP 1006 §2); the
+    // expanded program `contract lean` emits holds none.
+    if let Some(first) = file.components.iter().find_map(|c| c.exposes.first()) {
+        return Err(super::refuse(
+            "the Lean component model does not hold a `slot`'s names yet; `contract lean` emits the expanded program",
+            first.span,
+        ));
+    }
     let checked = contract_types::check_all(file, false, contract_lower::tags::style, strings)
         .map_err(|mut all| CompileError::from(all.swap_remove(0)))?;
     let e = Emitter {
