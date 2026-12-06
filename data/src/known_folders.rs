@@ -120,7 +120,6 @@ impl AgentFolders {
     /// Create and open each component relative to its retained parent,
     /// refusing links. The caller must use the returned descriptor.
     pub fn resolve(&self, name: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
-        use std::os::fd::{AsRawFd, FromRawFd};
         let leaf = match name {
             "desktop" => "Desktop",
             "documents" => "Documents",
@@ -133,26 +132,7 @@ impl AgentFolders {
         };
         let mut parent = self.home.try_clone()?;
         for part in leaf.split('/') {
-            let part = std::ffi::CString::new(part)?;
-            // SAFETY: the retained parent and terminated component live
-            // through both calls. Existing entries are opened without following links.
-            let directory = unsafe {
-                if libc::mkdirat(parent.as_raw_fd(), part.as_ptr(), 0o700) != 0
-                    && std::io::Error::last_os_error().kind() != std::io::ErrorKind::AlreadyExists
-                {
-                    return Err(std::io::Error::last_os_error());
-                }
-                libc::openat(
-                    parent.as_raw_fd(),
-                    part.as_ptr(),
-                    libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
-                )
-            };
-            if directory < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            // SAFETY: openat returned a new owned descriptor.
-            parent = unsafe { std::fs::File::from_raw_fd(directory) };
+            parent = crate::storage::mkdir_open_unix(&parent, part)?;
         }
         Ok((self.path.join(leaf), parent))
     }

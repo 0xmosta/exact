@@ -667,6 +667,7 @@ impl<D: DataSource> Presenter<D> {
                 .iter()
                 .filter(|path| path.is_absolute() && path.exists())
                 .filter_map(|path| exact_data::documents::mint(path, 0))
+                .map(picked_document)
                 .collect()
         })
     }
@@ -685,19 +686,22 @@ impl<D: DataSource> Presenter<D> {
         self.landed(id, dropped, |_| {
             checked
                 .into_iter()
-                .filter_map(|checked| exact_data::documents::mint_checked(checked, 0))
+                .filter_map(|c| {
+                    let sized = c.size();
+                    exact_data::documents::mint_checked(c, 0).map(|p| picked_with_size(p, sized))
+                })
                 .collect()
         })
         .taken()
     }
 
-    /// Land drop `id`, its files the handles `mint` gives for its paths, when
+    /// Land drop `id`, its files the records `mint` gives for its paths, when
     /// it has a target.
     fn landed(
         &mut self,
         id: u32,
         dropped: &Dropped,
-        mint: impl FnOnce(&[PathBuf]) -> Vec<String>,
+        mint: impl FnOnce(&[PathBuf]) -> Vec<exact_runner::Picked>,
     ) -> Landing {
         let Some(at) = self.drag_in.pending.iter().position(|p| p.id == id) else {
             return Landing::Missed;
@@ -1312,7 +1316,7 @@ impl<D: DataSource> Presenter<D> {
         &mut self,
         target: ViewId,
         drop: &Pending,
-        files: Vec<String>,
+        files: Vec<exact_runner::Picked>,
         text: String,
         url: String,
     ) -> bool {
@@ -1340,6 +1344,23 @@ impl<D: DataSource> Presenter<D> {
         }
         true
     }
+}
+
+fn picked_with_size(
+    path: String,
+    sized: Option<exact_data::documents::Size>,
+) -> exact_runner::Picked {
+    let mut picked = exact_runner::Picked::from_document(path);
+    if let Some(sized) = sized {
+        picked.apply_document_size(sized.bytes, sized.folder);
+    }
+    picked
+}
+
+/// Build a `Picked` for a `doc:` handle owned by this presenter (owner 0).
+pub(super) fn picked_document(path: String) -> exact_runner::Picked {
+    let sized = exact_data::documents::size(&path, 0).ok();
+    picked_with_size(path, sized)
 }
 
 #[cfg(test)]

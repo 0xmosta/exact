@@ -139,6 +139,8 @@ pub struct Host<D: DataSource> {
     content_region: Option<crate::content_region::ContentRegionState>,
     #[cfg(test)]
     pub(crate) layout_calls: usize,
+    #[cfg(test)]
+    pub(crate) last_event: Option<Event>,
     data_activated: bool,
     pub(crate) sound: crate::sound::Pending,
     /// Reader-owned [`lower::LOWERED`] animations and their change count.
@@ -404,6 +406,8 @@ impl<D: DataSource> Host<D> {
             content_region: None,
             #[cfg(test)]
             layout_calls: 0,
+            #[cfg(test)]
+            last_event: None,
             data_activated: false,
             sound: crate::sound::Pending::default(),
             lowering: false,

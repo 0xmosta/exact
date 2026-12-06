@@ -137,6 +137,10 @@ impl<D: DataSource> Host<D> {
         committed: Option<Box<dyn FnOnce(exact_runner::InputCommit) + Send>>,
     ) -> Option<String> {
         let event = self.document_value(view, event);
+        #[cfg(test)]
+        {
+            self.last_event = Some(event.clone());
+        }
         let pan = matches!(event, Event::Pan(..));
         let pan_release = matches!(event, Event::PanRelease(..));
         let press = matches!(event, Event::Press | Event::PressWith(_));

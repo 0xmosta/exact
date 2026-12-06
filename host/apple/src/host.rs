@@ -338,6 +338,8 @@ pub struct Host<D: DataSource> {
     height_target_passes: usize,
     #[cfg(test)]
     pub(crate) layout_calls: usize,
+    #[cfg(test)]
+    pub(crate) last_event: Option<Event>,
     viewport: (f32, f32),
     route_overflow: route_overflow::Journal,
     now_ms: f64,
@@ -768,6 +770,8 @@ impl<D: DataSource> Host<D> {
             height_target_passes: 0,
             #[cfg(test)]
             layout_calls: 0,
+            #[cfg(test)]
+            last_event: None,
             viewport: (viewport.width as f32, viewport.height as f32),
             route_overflow: Default::default(),
             now_ms: 0.0,
@@ -1161,6 +1165,10 @@ impl<D: DataSource> Host<D> {
     /// motion the change started. A refusal is reported in the batch's
     /// `error`, and the presenter is untouched (as the kernel was).
     pub fn dispatch_at(&mut self, view: ViewId, event: Event, now_ms: f64) -> String {
+        #[cfg(test)]
+        {
+            self.last_event = Some(event.clone());
+        }
         self.now_ms = now_ms.max(self.now_ms);
         // At the event's time: an action's `performanceNow()` is the host's (LLP 1096 D3).
         let a = self.runner.dispatch_at(view, event, self.now_ms);

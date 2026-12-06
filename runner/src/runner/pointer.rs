@@ -241,8 +241,8 @@ pub struct DropEvent {
     pub offset_x: f64,
     /// From the top of the node's content box, CSS px.
     pub offset_y: f64,
-    /// The dropped files' handles, in the order the platform gave them.
-    pub files: Vec<String>,
+    /// The dropped files, in the order the platform gave them.
+    pub files: Vec<super::Picked>,
     /// The drag's plain text, `""` when it carries none.
     pub text: String,
     /// The drag's first link that is not a file, `""` when it carries none.
@@ -351,7 +351,7 @@ impl DropEvent {
         if tuple.len() != 5 {
             return None;
         }
-        let files: Vec<String> = serde_json::from_value(tuple[0].clone()).ok()?;
+        let raw_files: Vec<String> = serde_json::from_value(tuple[0].clone()).ok()?;
         let text: String = serde_json::from_value(tuple[1].clone()).ok()?;
         let url: String = serde_json::from_value(tuple[2].clone()).ok()?;
         let types: Vec<String> = serde_json::from_value(tuple[3].clone()).ok()?;
@@ -398,11 +398,15 @@ impl DropEvent {
                 data: val.to_owned(),
             });
         }
-        let carries = !files.is_empty() || !text.is_empty() || !url.is_empty() || !items.is_empty();
-        (carries && files.iter().all(|f| f.starts_with("doc:/"))).then_some(DropEvent {
+        let carries =
+            !raw_files.is_empty() || !text.is_empty() || !url.is_empty() || !items.is_empty();
+        (carries && raw_files.iter().all(|f| f.starts_with("doc:/"))).then(|| DropEvent {
             offset_x,
             offset_y,
-            files,
+            files: raw_files
+                .into_iter()
+                .map(super::Picked::from_document)
+                .collect(),
             text,
             url,
             drop_effect: DropEffect::Copy,
@@ -488,7 +492,7 @@ impl DropEvent {
         Value::record(vec![
             Value::Number(self.offset_x),
             Value::Number(self.offset_y),
-            Value::list(self.files.iter().map(|f| Value::str(f)).collect()),
+            Value::list(self.files.iter().map(|f| Value::str(&f.path)).collect()),
             Value::str(&self.text),
             Value::str(&self.url),
             Value::str(self.drop_effect.as_str()),
@@ -591,7 +595,8 @@ mod tests {
             "5,6,105,206,Shift\n[[\"doc:/1/a.board\",\"doc:/2/b, c\\n.board\"],\"\",\"\",[\"files\"],[]]",
         )
         .unwrap();
-        assert_eq!(d.files, ["doc:/1/a.board", "doc:/2/b, c\n.board"]);
+        let paths: Vec<&str> = d.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["doc:/1/a.board", "doc:/2/b, c\n.board"]);
         assert!(d.held.shift && d.text.is_empty() && d.url.is_empty());
         assert_eq!(d.types, ["files"]);
         assert!(d.items.is_empty());
@@ -730,6 +735,102 @@ mod tests {
             serde_json::json!([[], "", "", ["x-exact/a"], items_over_1m])
         );
         assert!(DropEvent::parse(&payload_1m).is_none());
+    }
+
+    #[test]
+    fn kind_38_parses_files_as_picked_and_delivers_origin_main_record() {
+        let payload = "5,6,105,206,Shift\n[[\"doc:/1/photo.png\",\"doc:/2/b, c\\t\\n.txt\",\"doc:/3/blob.unknown\",\"doc:/4/photos/\",\"doc:/5/dir/sub/shot.PNG\"],\"hi\",\"https://example.com\",[\"files\"],[]]";
+        let Event::Drop(mut drop) = Event::of_host_kind(38, payload).unwrap() else {
+            panic!("drop event")
+        };
+        assert_eq!(drop.files.len(), 5);
+        assert_eq!(
+            (
+                drop.files[0].path.as_str(),
+                drop.files[0].name.as_str(),
+                drop.files[0].mime.as_str(),
+                drop.files[0].size_unread(),
+                drop.files[0].width,
+                drop.files[0].height,
+                drop.files[0].duration,
+            ),
+            (
+                "doc:/1/photo.png",
+                "photo.png",
+                "image/png",
+                true,
+                None,
+                None,
+                None
+            )
+        );
+        assert_eq!(
+            (
+                drop.files[1].path.as_str(),
+                drop.files[1].name.as_str(),
+                drop.files[1].mime.as_str(),
+                drop.files[1].size_unread(),
+            ),
+            ("doc:/2/b, c\t\n.txt", "b, c\t\n.txt", "text/plain", true)
+        );
+        assert_eq!(
+            (
+                drop.files[2].name.as_str(),
+                drop.files[2].mime.as_str(),
+                drop.files[3].name.as_str(),
+                drop.files[3].mime.as_str(),
+                drop.files[4].name.as_str(),
+                drop.files[4].mime.as_str(),
+            ),
+            (
+                "blob.unknown",
+                "application/octet-stream",
+                "photos",
+                "application/octet-stream",
+                "shot.PNG",
+                "image/png",
+            )
+        );
+
+        let expected = Value::record(vec![
+            Value::Number(5.0),
+            Value::Number(6.0),
+            Value::list(vec![
+                Value::str("doc:/1/photo.png"),
+                Value::str("doc:/2/b, c\t\n.txt"),
+                Value::str("doc:/3/blob.unknown"),
+                Value::str("doc:/4/photos/"),
+                Value::str("doc:/5/dir/sub/shot.PNG"),
+            ]),
+            Value::str("hi"),
+            Value::str("https://example.com"),
+            Value::str("copy"),
+            Value::Bool(true),
+            Value::Bool(false),
+            Value::Bool(false),
+            Value::Bool(false),
+            Value::Number(105.0),
+            Value::Number(206.0),
+            Value::list(vec![Value::str("files")]),
+            Value::list(Vec::new()),
+        ]);
+        assert_eq!(drop.value(), expected);
+
+        drop.files[0].apply_document_size(128, false);
+        drop.files[1].apply_document_size(0, true);
+        assert_eq!(
+            (drop.files[0].size, drop.files[0].size_unread()),
+            (128.0, false)
+        );
+        assert_eq!(
+            (
+                drop.files[1].mime.as_str(),
+                drop.files[1].size,
+                drop.files[1].size_unread()
+            ),
+            ("", 0.0, false)
+        );
+        assert_eq!(Event::Drop(drop).record(), Some(expected));
     }
 }
 

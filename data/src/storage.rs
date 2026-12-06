@@ -134,7 +134,7 @@ fn open_dir_root_unix(root: &std::path::Path) -> std::io::Result<std::fs::File> 
 }
 
 #[cfg(unix)]
-fn openat_unix(
+pub(crate) fn openat_unix(
     dir: &std::fs::File,
     name: &str,
     flags: i32,
@@ -157,6 +157,41 @@ fn openat_unix(
         // SAFETY: `fd` was just returned as a fresh owned file descriptor by `openat`.
         Ok(unsafe { std::fs::File::from_raw_fd(fd) })
     }
+}
+
+#[cfg(unix)]
+pub(crate) fn mkdir_open_unix(dir: &std::fs::File, name: &str) -> std::io::Result<std::fs::File> {
+    use std::os::fd::AsRawFd;
+    let cname = c_component(name)?;
+    // SAFETY: `dir` is an open directory fd and `cname` is NUL-terminated.
+    if unsafe { libc::mkdirat(dir.as_raw_fd(), cname.as_ptr(), 0o700) } != 0 {
+        let err = std::io::Error::last_os_error();
+        if err.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(err);
+        }
+    }
+    openat_unix(dir, name, libc::O_RDONLY | libc::O_DIRECTORY, 0)
+}
+
+#[cfg(unix)]
+pub(crate) fn fstatat_unix(dir: &std::fs::File, name: &str) -> std::io::Result<libc::stat> {
+    use std::os::fd::AsRawFd;
+    let cname = c_component(name)?;
+    let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: `dir` is open, `cname` is NUL-terminated, and `stat` is writable.
+    if unsafe {
+        libc::fstatat(
+            dir.as_raw_fd(),
+            cname.as_ptr(),
+            stat.as_mut_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    } != 0
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `fstatat` returned 0 and initialized `stat`.
+    Ok(unsafe { stat.assume_init() })
 }
 
 #[cfg(unix)]
@@ -193,30 +228,11 @@ fn write_atomic_unix(
     std::fs::create_dir_all(root)?;
     let mut dir = open_dir_root_unix(root)?;
     for part in parents {
-        let cname = c_component(part)?;
-        // SAFETY: `dir` is an open directory fd and `cname` is NUL-terminated.
-        let rc = unsafe { libc::mkdirat(dir.as_raw_fd(), cname.as_ptr(), 0o700) };
-        if rc != 0 {
-            let err = std::io::Error::last_os_error();
-            if err.kind() != std::io::ErrorKind::AlreadyExists {
-                return Err(err);
-            }
-        }
-        dir = openat_unix(&dir, part, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
+        dir = mkdir_open_unix(&dir, part)?;
     }
     let leaf_c = c_component(leaf)?;
     // Refuse replacing an existing symlink or directory at the target leaf.
-    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
-    // SAFETY: `dir` is open, `leaf_c` is NUL-terminated, `stat` is valid writable storage.
-    if unsafe {
-        libc::fstatat(
-            dir.as_raw_fd(),
-            leaf_c.as_ptr(),
-            &mut stat,
-            libc::AT_SYMLINK_NOFOLLOW,
-        )
-    } == 0
-    {
+    if let Ok(stat) = fstatat_unix(&dir, leaf) {
         let kind = stat.st_mode & libc::S_IFMT;
         if kind == libc::S_IFLNK {
             return Err(std::io::Error::new(

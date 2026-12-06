@@ -14,16 +14,16 @@ pub mod shared;
 use exact_kernel::{NodeType, PropId, ViewId};
 use exact_plan::Value;
 
-/// One picked file, as `change` delivers it (the `Picked` shape).
+/// One picked file, or a dropped or pasted document inside the runner.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Picked {
-    /// `app:/tmp/picked/<id>.<ext>`.
+    /// `app:/tmp/picked/<id>.<ext>`, or a `doc:` handle on a drop or paste.
     pub path: String,
     /// The original name, for display.
     pub name: String,
     /// The MIME type of what is at `path`.
     pub mime: String,
-    /// Bytes at `path`.
+    /// Bytes at `path`, or [`Picked::UNREAD_SIZE`] when unread.
     pub size: f64,
     /// Pixels, orientation applied, when read.
     pub width: Option<f64>,
@@ -34,8 +34,48 @@ pub struct Picked {
 }
 
 impl Picked {
+    /// Sentinel size for a dropped or pasted document whose size was not read.
+    pub const UNREAD_SIZE: f64 = -1.0;
+
+    /// Whether [`Self::size`] has not been read from disk.
+    pub fn size_unread(&self) -> bool {
+        !self.size.is_finite() || self.size < 0.0
+    }
+
+    /// Record for a `doc:` handle before a host seam reads its size.
+    pub fn from_document(path: String) -> Self {
+        debug_assert!(path.starts_with("doc:/"));
+        let rest = path
+            .strip_prefix("doc:/")
+            .unwrap_or(&path)
+            .trim_end_matches('/');
+        let name = rest.rsplit_once('/').map_or("", |(_, n)| n).to_owned();
+        let mime = mime_for(&name).to_owned();
+        Self {
+            path,
+            name,
+            mime,
+            size: Self::UNREAD_SIZE,
+            width: None,
+            height: None,
+            duration: None,
+        }
+    }
+
+    /// Record the on-disk byte size and folder flag for a `doc:` handle.
+    pub fn apply_document_size(&mut self, bytes: u64, folder: bool) {
+        debug_assert!(self.size_unread(), "document size applied twice");
+        debug_assert!(!folder || bytes == 0);
+        if folder {
+            self.mime.clear();
+        }
+        self.size = if folder { 0.0 } else { bytes as f64 };
+        debug_assert!(!self.size_unread());
+    }
+
     /// The record, in the `Picked` shape's field order.
     pub(super) fn value(&self) -> Value {
+        debug_assert!(!self.size_unread(), "Picked::value called with unread size");
         let maybe = |n: Option<f64>| n.map_or(Value::NONE, |n| Value::some(Value::Number(n)));
         Value::record(vec![
             Value::str(&self.path),

@@ -446,7 +446,7 @@ impl Event {
             if !file.starts_with("doc:/") {
                 return None;
             }
-            files.push(file.to_owned());
+            files.push(super::Picked::from_document(file.to_owned()));
             rest = after;
         }
         Some(Self::Clipboard(EventKind::Paste, rest.into(), files))
@@ -513,11 +513,16 @@ mod tests {
         assert!(matches!(
             Event::of_host_kind(57, "2\ndoc:/1/a.png\ndoc:/2/b c.txt\nline\nnext"),
             Ok(Event::Clipboard(exact_plan::EventKind::Paste, text, files))
-                if text == "line\nnext" && files == ["doc:/1/a.png", "doc:/2/b c.txt"]
+                if text == "line\nnext"
+                    && files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>()
+                        == ["doc:/1/a.png", "doc:/2/b c.txt"]
         ));
         assert!(matches!(
             Event::of_host_kind(57, "1\ndoc:/3/image.png"),
-            Ok(Event::Clipboard(_, text, files)) if text.is_empty() && files == ["doc:/3/image.png"]
+            Ok(Event::Clipboard(_, text, files))
+                if text.is_empty()
+                    && files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>()
+                        == ["doc:/3/image.png"]
         ));
         for bad in ["0\n", "1\n/tmp/a.png\n", "2\ndoc:/1/a", "x\ndoc:/1/a\n", ""] {
             assert_eq!(
@@ -692,6 +697,84 @@ mod tests {
         assert_eq!(
             Event::of_host_kind(99, "").err(),
             Some("unknown event kind")
+        );
+    }
+
+    #[test]
+    fn kind_57_parses_files_as_picked_and_delivers_origin_main_record() {
+        let payload = "3\ndoc:/1/photo.png\ndoc:/2/b, c\t.txt\ndoc:/3/raw.unknown\nline\nnext";
+        let Event::Clipboard(exact_plan::EventKind::Paste, text, mut files) =
+            Event::of_host_kind(57, payload).unwrap()
+        else {
+            panic!("paste event")
+        };
+        assert_eq!(text, "line\nnext");
+        assert_eq!(files.len(), 3);
+        assert_eq!(
+            (
+                files[0].path.as_str(),
+                files[0].name.as_str(),
+                files[0].mime.as_str(),
+                files[0].size_unread(),
+                files[0].width,
+                files[0].height,
+                files[0].duration,
+            ),
+            (
+                "doc:/1/photo.png",
+                "photo.png",
+                "image/png",
+                true,
+                None,
+                None,
+                None
+            )
+        );
+        assert_eq!(
+            (
+                files[1].path.as_str(),
+                files[1].name.as_str(),
+                files[1].mime.as_str(),
+                files[1].size_unread(),
+            ),
+            ("doc:/2/b, c\t.txt", "b, c\t.txt", "text/plain", true)
+        );
+        assert_eq!(
+            (
+                files[2].name.as_str(),
+                files[2].mime.as_str(),
+                files[2].size_unread(),
+            ),
+            ("raw.unknown", "application/octet-stream", true)
+        );
+
+        let expected = Value::record(vec![
+            Value::str("line\nnext"),
+            Value::list(vec![
+                Value::str("doc:/1/photo.png"),
+                Value::str("doc:/2/b, c\t.txt"),
+                Value::str("doc:/3/raw.unknown"),
+            ]),
+        ]);
+        assert_eq!(
+            Event::Clipboard(exact_plan::EventKind::Paste, text.clone(), files.clone()).record(),
+            Some(expected.clone())
+        );
+
+        files[0].apply_document_size(4096, false);
+        files[1].apply_document_size(0, true);
+        assert_eq!((files[0].size, files[0].size_unread()), (4096.0, false));
+        assert_eq!(
+            (
+                files[1].mime.as_str(),
+                files[1].size,
+                files[1].size_unread()
+            ),
+            ("", 0.0, false)
+        );
+        assert_eq!(
+            Event::Clipboard(exact_plan::EventKind::Paste, text, files).record(),
+            Some(expected)
         );
     }
 }

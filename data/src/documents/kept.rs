@@ -48,23 +48,7 @@ impl Identity {
     pub fn at(directory: &std::fs::File, relative: &str) -> Option<(Identity, bool)> {
         #[cfg(unix)]
         {
-            use std::os::fd::AsRawFd;
-            let name = std::ffi::CString::new(relative).ok()?;
-            let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
-            // SAFETY: an open descriptor, a NUL-terminated name, and room
-            // for the stat, which fstatat filled when it returned 0.
-            let stat = unsafe {
-                if libc::fstatat(
-                    directory.as_raw_fd(),
-                    name.as_ptr(),
-                    stat.as_mut_ptr(),
-                    libc::AT_SYMLINK_NOFOLLOW,
-                ) != 0
-                {
-                    return None;
-                }
-                stat.assume_init()
-            };
+            let stat = crate::storage::fstatat_unix(directory, relative).ok()?;
             // As `MetadataExt::dev` widens it, so the two compare.
             #[allow(clippy::unnecessary_cast)]
             let device = stat.st_dev as u64;
@@ -88,13 +72,8 @@ impl Identity {
     fn folder(directory: &std::fs::File, relative: &str) -> Option<std::fs::File> {
         #[cfg(unix)]
         {
-            use std::os::fd::{AsRawFd, FromRawFd};
-            let name = std::ffi::CString::new(relative).ok()?;
-            let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-            // SAFETY: an open descriptor and a NUL-terminated name; a
-            // descriptor openat returns is owned by the File made from it.
-            let fd = unsafe { libc::openat(directory.as_raw_fd(), name.as_ptr(), flags) };
-            (fd >= 0).then(|| unsafe { std::fs::File::from_raw_fd(fd) })
+            crate::storage::openat_unix(directory, relative, libc::O_RDONLY | libc::O_DIRECTORY, 0)
+                .ok()
         }
         #[cfg(not(unix))]
         {

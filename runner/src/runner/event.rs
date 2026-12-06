@@ -270,8 +270,8 @@ pub enum Event {
     /// F14): the clipboard's plain text as the event carries it — what is
     /// pasted; empty on copy and cut, whose action writes the clipboard
     /// (`copyText`), as a DOM listener's `setData` does — and a paste's files
-    /// (`clipboardData.files`), each a `doc:` handle the host minted.
-    Clipboard(EventKind, String, Vec<String>),
+    /// (`clipboardData.files`), each a `Picked` whose `path` is a `doc:` handle.
+    Clipboard(EventKind, String, Vec<super::Picked>),
     /// The part of the reader's text selection inside a `text` changed (the
     /// web's `selectionchange`, the reader diary): the selected text and its
     /// UTF-16 start and end in the node's own text; nothing selected there
@@ -564,7 +564,7 @@ impl Event {
             Event::Scroll(s) => Some(s.value(None)),
             Event::Clipboard(_, text, files) => Some(Value::record(vec![
                 Value::str(text),
-                Value::list(files.iter().map(|f| Value::str(f)).collect()),
+                Value::list(files.iter().map(|f| Value::str(&f.path)).collect()),
             ])),
             Event::SelectionChange {
                 text,

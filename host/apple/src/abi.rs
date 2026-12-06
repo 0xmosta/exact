@@ -29,7 +29,7 @@ pub use hooks::Hooks;
 /// The buffers and the host behind the exports.
 pub struct Bridge<D: DataSource> {
     document_owner: u64,
-    host: Option<Host<D>>,
+    pub(crate) host: Option<Host<D>>,
     region: Option<crate::content_region::ContentRegionRegistration>,
     prepared: Option<PreparedHost<D>>,
     painted: bool,
@@ -915,7 +915,7 @@ impl<D: DataSource> Bridge<D> {
             });
             return self.emit(out);
         }
-        let event = match kind {
+        let mut event = match kind {
             // A press, with the modifiers held as a chord prefix (gallery F20).
             0 => {
                 let Some(event) = Event::press(&payload) else {
@@ -1014,7 +1014,10 @@ impl<D: DataSource> Bridge<D> {
             _ => return self.refuse(&format!("unknown event kind {kind}")),
         };
         let out = match self.host.as_mut() {
-            Some(h) => h.dispatch_at(view, event.acted(act), now_ms),
+            Some(h) => {
+                crate::documents::size_event(&mut event, self.document_owner);
+                h.dispatch_at(view, event.acted(act), now_ms)
+            }
             None => not_booted(),
         };
         self.emit(out)
