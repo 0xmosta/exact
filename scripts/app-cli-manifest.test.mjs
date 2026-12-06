@@ -100,9 +100,19 @@ test('app.json with a byte-order mark is refused by name', () => {
 });
 
 // scripts/app.mjs keeps the same check for readManifest and gameDefaults.
-test('the SDK side names a byte-order mark the same way', async () => {
+test('the SDK side names a byte-order mark and repeated members the same way', async () => {
   const { parseManifest: sdk } = await import('./app.mjs');
-  expect(() => sdk('﻿{}')).toThrow('byte-order mark (U+FEFF)');
+  for (const parse of [parseManifest, sdk]) {
+    expect(() => parse('﻿{}')).toThrow('byte-order mark (U+FEFF)');
+    expect(() => parse('{"k":"a","k":"b"}')).toThrow('the member name "k" repeats');
+    expect(() => parse('{"deploy":{"signing":{"keys":{"k":"comp","\\u006b":"ed"}}}}')).toThrow('the member name "k" repeats');
+    expect(() => parse('{"icons":[{"src":"a","src":"b"}]}')).toThrow('the member name "src" repeats');
+    expect(() => parse('{"__proto__":1,"__proto__":2}')).toThrow('the member name "__proto__" repeats');
+    expect(parse('{"a":[{"b":"x\\\\\\"y"},{"b":"z\\\\\\\\"}],"$serde_json::private::RawValue":"ok"}')).toEqual({
+      a: [{ b: 'x\\"y' }, { b: 'z\\\\' }],
+      '$serde_json::private::RawValue': 'ok',
+    });
+  }
 });
 
 test('lock reports a missing Android verification file and leaves the Maven lock for review', () => {

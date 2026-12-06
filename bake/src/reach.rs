@@ -412,9 +412,9 @@ fn privacy_policy(
     if !health || !matches!(platform, "linux" | "android" | "ios") {
         return Ok(());
     }
-    let manifest: Value = std::fs::read_to_string(app_dir.join("app.json"))
+    let manifest: Value = std::fs::read(app_dir.join("app.json"))
         .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
+        .and_then(|bytes| exact_update::document::read(&bytes).ok())
         .unwrap_or_default();
     if (manifest["privacy_policy"].as_str()).is_some_and(|u| u.starts_with("https://")) {
         return Ok(());

@@ -57,7 +57,7 @@ import { BESIDE_APP_MARKER, gpuModules, packageGpuDir, packageGpuRoot } from './
 import { gpuShellsDir, shellsDir } from './cargo-check.mjs';
 import { writeAppleBatchReader } from '../kernel/build/apple-batch.mjs';
 import { streamBundle, unbundledTextures } from './texture-families.mjs';
-import { channelOf, channelOrigin, openOrigin, OriginUnavailable, sha256, streamPath, parseWebRoot, webRootPath, webRootStream, webReleasePath, validateChannel } from './origin.mjs';
+import { channelOf, channelOrigin, checkAppdropSigning, openOrigin, OriginUnavailable, sha256, streamPath, parseWebRoot, webRootPath, webRootStream, webReleasePath, validateChannel } from './origin.mjs';
 import { admitHead, cohortReceipt, originFloor, recoverCohort } from './deploy-heads.mjs';
 import { allocateSeq, behindMarkNotice, readMark, resolveKeysDir, verifyMarksWritable } from './deploy-marks.mjs';
 export { admitHead, cohortReceipt, inspectHead } from './deploy-heads.mjs';
@@ -1255,6 +1255,7 @@ async function deployCaptured(opts, capsule) {
   const originSpec = opts.origin ?? channelOrigin(app.manifest, channel) ?? app.origin;
   if (!originSpec) refuse(`no origin for the channel ${channel}: pass --origin <dir|url> or name deploy.channels.${channel} in app.json`);
   const origin = openOrigin(originSpec);
+  if (opts.origin && origin.kind === 'appdrop') checkAppdropSigning(app.manifest);
   // An origin that holds only update streams (AppDrop) publishes no web root.
   if (origin.servesWeb === false && (opts.only === 'origin' || opts.platform.includes('web'))) refuse(`${origin.describe()} holds update streams, not a web app: publish the web root to another origin`);
   // Nor does a variant, on any origin: it would replace the site with the variant's build (LLP 1030.008 D7).

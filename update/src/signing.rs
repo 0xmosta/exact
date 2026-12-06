@@ -195,6 +195,14 @@ impl TrustRoot {
         }
     }
 
+    /// Raw 32-byte Ed25519 public keys sorted by key id, or `None` when empty or composite.
+    pub fn ed25519_keys(&self) -> Option<&[(String, [u8; ED25519_PUBLIC_KEY_BYTES])]> {
+        match &self.0 {
+            TrustRootInner::Ed25519(keys) => Some(keys),
+            TrustRootInner::Empty | TrustRootInner::Composite(_) => None,
+        }
+    }
+
     pub(crate) const fn admits_unsigned(&self, trust: crate::store::Trust) -> bool {
         matches!(trust, crate::store::Trust::Development)
             && !matches!(self.0, TrustRootInner::Composite(_))

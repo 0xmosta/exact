@@ -127,6 +127,46 @@ impl ModulePair {
     }
 }
 
+/// Typed projection over `compat.json` so delivery policy reads skip
+/// `inputs.keys` without deserializing it through `serde_json::Value` (which
+/// misinterprets a literal `$serde_json::private::RawValue` key ID under
+/// `serde_json/raw_value`).
+#[derive(Default, serde::Deserialize)]
+struct CompatDelivery {
+    #[serde(default)]
+    target: Option<String>,
+    #[serde(default)]
+    inputs: Option<CompatInputs>,
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CompatInputs {
+    #[serde(default)]
+    executors: Option<Vec<String>>,
+    #[serde(default)]
+    rust_mode: Option<String>,
+    #[serde(default)]
+    android_linked: Option<AndroidLinked>,
+}
+
+#[derive(serde::Deserialize)]
+struct AndroidLinked {
+    #[serde(default)]
+    uses: Option<Vec<String>>,
+    #[serde(default)]
+    extensions: Option<Vec<String>>,
+    #[serde(default)]
+    permissions: Option<Vec<String>>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ModuleReceipt {
+    #[serde(default)]
+    android_permissions: Option<Vec<String>>,
+}
+
 impl Module {
     /// The generation's module pair, both halves read before either is
     /// admitted into a data source (LLP 1030.006 D4, the Apple loader's
@@ -182,19 +222,20 @@ impl Module {
             (0, _) => "typescript",
             _ => return Err("a generation carries one module pair, not two".into()),
         };
-        let compat: serde_json::Value =
+        let compat: CompatDelivery =
             serde_json::from_str(compat).map_err(|e| format!("the binary's compat.json: {e}"))?;
-        let inputs = &compat["inputs"];
+        let inputs = compat.inputs.unwrap_or_default();
         if dir == "typescript"
-            && !inputs["executors"]
-                .as_array()
+            && !inputs
+                .executors
+                .as_deref()
                 .is_some_and(|e| e.iter().any(|e| e == "hermes"))
         {
             return Err("this binary runs no TypeScript module".into());
         }
         if dir == "rust"
             && !matches!(
-                inputs["rustMode"].as_str(),
+                inputs.rust_mode.as_deref(),
                 Some("wasm" | "native" | "tiered")
             )
         {
@@ -223,11 +264,17 @@ impl Module {
         if !rust.exists() {
             return Ok(None);
         }
-        let json: serde_json::Value = serde_json::from_str(compat).map_err(|e| e.to_string())?;
-        let mode = json["inputs"]["rustMode"].as_str().unwrap_or("off");
+        let compat: CompatDelivery = serde_json::from_str(compat).map_err(|e| e.to_string())?;
+        let mode = compat
+            .inputs
+            .as_ref()
+            .and_then(|inputs| inputs.rust_mode.as_deref())
+            .unwrap_or("off");
         let prefix = match mode {
             "wasm" => "rust/wasm".to_string(),
-            "native" | "tiered" => format!("rust/{mode}/{}", json["target"].as_str().unwrap_or("")),
+            "native" | "tiered" => {
+                format!("rust/{mode}/{}", compat.target.as_deref().unwrap_or(""))
+            }
             _ => return Err("Rust replacement is disabled in this binary".into()),
         };
         let root = root.to_path_buf();
@@ -313,11 +360,14 @@ pub fn within_ceiling(plan: &exact_plan::Plan, compat: &str) -> Result<(), Strin
 /// the module's source shows are in its signed receipt. A binary that
 /// records no composition refuses nothing here.
 pub fn within_linked(plan: &[u8], receipt: Option<&str>, compat: &str) -> Result<(), String> {
-    let compat: serde_json::Value = serde_json::from_str(compat).unwrap_or_default();
-    let linked = &compat["inputs"]["androidLinked"];
-    if linked.is_null() {
+    if compat.trim().is_empty() {
         return Ok(());
     }
+    let compat: CompatDelivery =
+        serde_json::from_str(compat).map_err(|e| format!("the binary's compat.json: {e}"))?;
+    let Some(linked) = compat.inputs.and_then(|inputs| inputs.android_linked) else {
+        return Ok(());
+    };
     let plan = exact_plan::Plan::decode(plan).map_err(|e| format!("{e:?}"))?;
     let uses: Vec<String> = exact_runner::uses(&plan)
         .iter()
@@ -331,19 +381,18 @@ pub fn within_linked(plan: &[u8], receipt: Option<&str>, compat: &str) -> Result
         .chain(plan.module_events.iter().map(|e| e.extension))
         .map(|name| plan.str(name).to_string())
         .collect();
-    let permissions: Vec<String> = receipt
-        .and_then(|r| serde_json::from_str::<serde_json::Value>(r).ok())
-        .and_then(|r| r["androidPermissions"].as_array().cloned())
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|p| p.as_str().map(str::to_string))
-        .collect();
-    for (key, needs) in [
-        ("uses", uses),
-        ("extensions", extensions),
-        ("permissions", permissions),
+    let permissions: Vec<String> = match receipt {
+        Some(r) => serde_json::from_str::<ModuleReceipt>(r)
+            .map_err(|e| format!("module pairing receipt: {e}"))?
+            .android_permissions
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+    for (have, needs) in [
+        (linked.uses.as_deref(), uses),
+        (linked.extensions.as_deref(), extensions),
+        (linked.permissions.as_deref(), permissions),
     ] {
-        let have = linked[key].as_array();
         if let Some(missing) = needs
             .iter()
             .find(|need| !have.is_some_and(|have| have.iter().any(|h| h == need.as_str())))
@@ -547,6 +596,33 @@ mod tests {
             within_linked(&plan, Some(&module(&[calendar]).receipt), "{}"),
             Ok(())
         );
+        // A literal `$serde_json::private::RawValue` key ID must not disable `androidLinked`
+        // or break module resolution, and corrupt compat/receipt JSON must be refused.
+        let raw_id = "$serde_json::private::RawValue";
+        let composite = format!("MLDSA65-Ed25519-SHA512:{}", "A".repeat(2644));
+        let raw_key_compat = serde_json::json!({
+            "inputs": {
+                "executors": ["hermes", "native"],
+                "rustMode": "off",
+                "keys": { raw_id: &composite },
+                "androidLinked": { "uses": [], "extensions": [], "permissions": [] }
+            }
+        })
+        .to_string();
+        let error = within_linked(&plan, None, &raw_key_compat).unwrap_err();
+        assert!(error.contains(uses[0]), "{error}");
+        let ts = resolve(
+            &[
+                ("typescript/app.module.json", b"{\"appId\":\"a\"}"),
+                ("typescript/app.hbc", b"bytecode"),
+            ],
+            &raw_key_compat,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(ts.bytes, b"bytecode");
+        assert!(within_linked(&plan, None, "{not json").is_err());
+        assert!(within_linked(&plan, Some("{not json"), &compat(&uses, &[])).is_err());
     }
 
     #[test]

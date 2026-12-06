@@ -237,6 +237,7 @@ export function loadSigner(app, keysDir) {
     keyId,
     path,
     keysDir: resolvedDir,
+    signing: app.manifest.deploy?.signing,
     publicKey: rawPublic(createPublicKey(privateKey)).toString('base64'),
     /** An Ed25519 signature over `bytes`: how an AppDrop origin authenticates a write. */
     signBytes(bytes) { return sign(null, bytes, privateKey); },

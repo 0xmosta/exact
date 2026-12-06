@@ -707,6 +707,21 @@ fn ed25519_base64_validation_order_and_table_errors() {
             .unwrap(),
         TrustRoot::parse_table("compat.inputs.keys", [("k1", canon)]).unwrap()
     );
+
+    assert_eq!(TrustRoot::empty().ed25519_keys(), None);
+    let comp = format!("{COMPOSITE_KEY_PREFIX}{}", encode_base64(&[0x11; 1984]));
+    assert_eq!(
+        TrustRoot::parse_table("deploy.signing.keys", [("c1", comp.as_str())])
+            .unwrap()
+            .ed25519_keys(),
+        None
+    );
+    let ed_root =
+        TrustRoot::parse_table("deploy.signing.keys", [("b", canon), ("a", canon)]).unwrap();
+    let ed_keys = ed_root.ed25519_keys().unwrap();
+    assert_eq!(ed_keys.len(), 2);
+    assert_eq!(ed_keys[0].0, "a");
+    assert_eq!(ed_keys[1].0, "b");
 }
 
 struct DiffCase {

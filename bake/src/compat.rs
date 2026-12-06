@@ -149,6 +149,9 @@ impl Compat {
     }
 }
 
+#[path = "compat_signing.rs"]
+mod signing;
+pub use signing::{appdrop_origin_json, check_appdrop_signing_json};
 #[path = "compat_sources.rs"]
 mod sources;
 pub use sources::{
@@ -552,20 +555,36 @@ pub(crate) fn compatibility_with_trust(
             "the Windows host has no update store; set deploy.store.windows to \"0\"".into(),
         );
     }
-    let keys = if binary_only {
-        Value::Null
-    } else {
-        manifest.keys()?
+    // Validate any declared key table and reject composite roots with any
+    // declared AppDrop origin before deciding whether this platform embeds
+    // keys or which channel it selects; resolve `"appdrop"`'s key id only when
+    // this build actually selects `"appdrop"` (LLP 1026 D11).
+    let declared_keys = manifest.keys()?;
+    let declared_root = match declared_keys {
+        Some(map) => exact_update::TrustRoot::parse_json_object("deploy.signing.keys", map)?,
+        None => exact_update::TrustRoot::empty(),
+    };
+    if signing::declares_appdrop(manifest) {
+        signing::refuse_composite_appdrop(&declared_root)?;
+    }
+    let (keys, trust_root) = match declared_keys {
+        Some(map) if !binary_only => (Value::Object(map.clone()), declared_root),
+        _ => (Value::Null, exact_update::TrustRoot::empty()),
     };
     let (channel, origin) = if binary_only {
         (String::new(), None)
     } else {
-        manifest.channel()?
+        let (channel, raw_origin) = manifest.channel();
+        let origin = match raw_origin.as_deref() {
+            Some("appdrop") => Some(signing::appdrop_origin(manifest, &trust_root)?),
+            _ => raw_origin,
+        };
+        (channel, origin)
     };
     if trust == "production"
         && (store != "0" || origin.is_some())
         && !binary_only
-        && keys.as_object().is_none_or(|keys| keys.is_empty())
+        && trust_root.is_empty()
     {
         return Err("production updater requires deploy.signing.keys with at least one verification key; use EXACT_UPDATE_TRUST=development only for a development artifact".into());
     }
@@ -1287,17 +1306,19 @@ fn gpu_surfaces(app_dir: &Path, manifest: &Manifest) -> Result<serde_json::Value
         println!("cargo:rerun-if-changed={}", gate.display());
     }
     let code = r#"
+        import {readFileSync} from 'node:fs';
         import {pathToFileURL} from 'node:url';
         const {shaderFiles,shaderRoots,shaderPreludeFiles} = await import(pathToFileURL(process.argv[1]));
-        const app={dir:process.argv[2],manifest:JSON.parse(process.argv[3])};
+        const app={dir:process.argv[2],manifest:JSON.parse(readFileSync(0,'utf8'))};
         process.stdout.write(JSON.stringify({roots:[...shaderRoots(app),...shaderPreludeFiles(app)],files:[...shaderFiles(app)].map(([name,bytes])=>[name,bytes.toString('utf8')])}));
     "#;
-    let result = crate::bun()
+    let manifest_json = crate::shader_manifest_json(manifest);
+    let mut command = crate::bun();
+    command
         .args(["--input-type=module", "-e", code])
         .arg(gate)
-        .arg(app_dir)
-        .arg(manifest.json.to_string())
-        .output()
+        .arg(app_dir);
+    let result = crate::bun_output_with_stdin(&mut command, manifest_json.as_bytes())
         .map_err(|e| format!("shader inventory: {}", crate::bun_error(e)))?;
     if !result.status.success() {
         return Err(format!(
@@ -1400,3 +1421,7 @@ mod watch_sync_tests;
 #[cfg(test)]
 #[path = "compat_windows_tests.rs"]
 mod windows_tests;
+
+#[cfg(test)]
+#[path = "compat_signing_tests.rs"]
+mod signing_tests;

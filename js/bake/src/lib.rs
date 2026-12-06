@@ -654,7 +654,7 @@ fn mounts(root: &Path) -> Result<Vec<(String, PathBuf)>, String> {
     if !manifest.exists() {
         return Ok(Vec::new());
     }
-    let json: serde_json::Value = serde_json::from_slice(
+    let json = contract::Manifest::read_json(
         &std::fs::read(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?,
     )
     .map_err(|e| format!("{}: {e}", manifest.display()))?;
@@ -800,8 +800,8 @@ fn sources(root: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>, String> {
     let mounts = mounts(root)?;
     let manifest = root.join("app.json");
     let native: Vec<Identity> = if manifest.exists() {
-        let json: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(manifest).map_err(|e| e.to_string())?)
+        let json =
+            contract::Manifest::read_json(&std::fs::read(manifest).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
         // The trees `host.macos.resources` and `host.ios.resources` copy
         // into a bundle are no source (`resourceIdentities` in

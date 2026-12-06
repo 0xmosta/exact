@@ -1280,6 +1280,9 @@ fn verify_head_answers_alike_for_every_order_of_one_key_table() {
     }
 }
 
+#[path = "cli/signing.rs"]
+mod signing;
+
 #[cfg(unix)]
 #[path = "../../contract/cli/tests/it/nonblocking_output.rs"]
 mod nonblocking_output;

@@ -2849,6 +2849,30 @@ publishes or confirms current as before, records the mark and says so once. Two
 machines signing the same stream each keep their own mark and are not
 coordinated here.
 
+### Signing keys
+
+`deploy.signing.keys` holds verification keys of one of two kinds (LLP 1026 D11;
+LLP 1030 D3a):
+
+- **Ed25519**: bare canonical padded base64 of the 32-byte public key (RFC 8032).
+- **Composite (`MLDSA65-Ed25519-SHA512`)**: `MLDSA65-Ed25519-SHA512:` followed
+  by canonical padded base64 of 1,984 bytes — the 1,952-byte FIPS 204 ML-DSA-65
+  public key, then the 32-byte Ed25519 public key (RFC 10073
+  `id-MLDSA65-Ed25519-SHA512`). A binary trusting a composite key accepts a head
+  only when both signatures verify over its canonical bytes, and refuses
+  Ed25519-only or unsigned heads (including in development builds).
+
+Every key in `deploy.signing.keys` — and in a binary's baked
+`compat.inputs.keys` — must be of the same kind. Mixing Ed25519 and
+`MLDSA65-Ed25519-SHA512` keys in one table is refused at bake and when a binary
+loads its compatibility metadata; a release that trusts both kinds is not built.
+
+Moving an app between key kinds is a new binary. Because `deploy.signing.keys`
+is a compatibility input, replacing the table with keys of the other kind moves
+the compatibility id: the next release binary is a new cohort with its own
+stream, while already-installed binaries stay on their old stream and continue
+verifying heads signed with their own keys, a sunset card included.
+
 ### The origin a binary checks
 
 A build's channel is `deploy.channel`, else the only key of
@@ -2863,7 +2887,10 @@ An `https://` origin is read-only to them, so `deploy --yes` and `push` need
 The channel `"appdrop"` is AppDrop's origin for the signing key, with no
 account and no server. Run `deploy` and `push` without `--origin`: with a
 directory they publish there while installed apps check AppDrop. AppDrop
-holds update streams only, so `deploy` publishes no web root to it.
+holds update streams only, so `deploy` publishes no web root to it. AppDrop
+authenticates writes with a bare Ed25519 key, so `"appdrop"` and explicit
+`<base>/u/<32 hex>` AppDrop URLs take an Ed25519 trust root only and refuse
+`MLDSA65-Ed25519-SHA512` keys at bake and in the publisher (LLP 1026 D11).
 
 `bun exact.mjs serve --origin <dir>` serves a directory that `deploy`
 published a web root to, or that only `push` wrote update streams to, on this

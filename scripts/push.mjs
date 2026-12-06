@@ -29,7 +29,7 @@ import { needsMarkAdvance, readMark, resolveKeysDir, verifyMarksWritable } from 
 import { binaryCommand, defaultRelease, headChanges, publishStream, publishTools, streamCandidates, streams, sunsetFor } from './publisher.mjs';
 import { classifyArtifacts, readBuilds, resolveApp } from './app.mjs';
 import { RustBaker } from './rust.mjs';
-import { channelOf, channelOrigin, openOrigin, validateChannel } from './origin.mjs';
+import { channelOf, channelOrigin, checkAppdropSigning, openOrigin, validateChannel } from './origin.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const USAGE = 'usage: bun scripts/push.mjs <app> [--origin <dir|url>] [--channel <name>] [--variant <name>] [--keys <dir>] [--seq-above <n>] [--stream <compat id>] [--check] [--watch]';
@@ -81,6 +81,7 @@ export async function pusher(opts) {
   const check = Boolean(opts.check || process.env.EXACT_PUSH_CHECK === '1');
   if (check && opts.watch) refuse('--check cannot be combined with --watch');
   const origin = openOrigin(spec);
+  if (opts.origin && origin.kind === 'appdrop') checkAppdropSigning(app.manifest);
   if (!check && !origin.writable) refuse(`${origin.describe()} is read-only: pass --origin <the directory it serves>`);
   const keys = resolveKeysDir(opts.keys, null, process.env);
   const signer = loadSigner(app, keys);

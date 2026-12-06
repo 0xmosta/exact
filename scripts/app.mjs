@@ -19,9 +19,9 @@ import { spawnSync } from '../host/apple/toolchain.mjs';
 import { checkDesignName } from './forma-design-path.mjs';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, delimiter, dirname, isAbsolute, relative, resolve, sep, toNamespacedPath } from 'node:path';
-import { pathFrom, preservePaths, samePath, within } from './paths.mjs';
+import { assertOwnTarget, parseManifest, pathFrom, preservePaths, samePath, within } from './paths.mjs';
 import { parseColour, schemeColours } from './scheme-colours.mjs';
-export { INHERITING_KEYS, cargoCheckout, checkoutPathDependencies, checkoutPathRefusal, pathFrom } from './paths.mjs';
+export { INHERITING_KEYS, assertOwnTarget, cargoCheckout, checkoutPathDependencies, checkoutPathRefusal, parseManifest, pathFrom } from './paths.mjs';
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { BINARYEN, packageGpuWasm, webGpuTools } from '../host/web/stages.mjs';
@@ -331,20 +331,6 @@ export function webGpuArtifacts(app, stage, { cargo = false, check = false, env 
   return { note: note || 'no GPU crate', built: artifacts.length > 0 };
 }
 
-/** The checkout containing `dir` and its repository's common git directory. */
-function checkoutOf(dir) {
-  for (let at = dir; ; at = dirname(at)) {
-    const git = resolve(at, '.git');
-    if (existsSync(git)) {
-      if (statSync(git).isDirectory()) return { top: at, common: realpathSync(git) };
-      const own = resolve(at, /^gitdir: (.+)$/m.exec(readFileSync(git, 'utf8'))?.[1].trim() ?? '.');
-      const common = existsSync(resolve(own, 'commondir')) ? resolve(own, readFileSync(resolve(own, 'commondir'), 'utf8').trim()) : own;
-      return { top: at, common: existsSync(common) ? realpathSync(common) : common };
-    }
-    if (dirname(at) === at) return null;
-  }
-}
-
 /** The web build's output directory: `EXACT_WEB_DIST` when set; for an app
  * selected by path or `EXACT_APP_DIR`, its own `target/web-dist` — a checkout's
  * `host/web/dist` is one slot every in-repo build writes (the checks rebuild
@@ -364,19 +350,6 @@ export function webBuildCommand(app, dist, flags = '', otherwise = null) {
   if (own && app.outside && !process.env.EXACT_WEB_DIST && existsSync(own) && !within(ROOT, own))
     return `cd ${quote(app.dir)} && bun exact.mjs web-build${flags}`;
   return otherwise ?? `EXACT_APP_DIR=${quote(app.dir)} EXACT_WEB_DIST=${quote(resolve(dist))} bun host/web/build.mjs ${app.crate('web')}${flags}`;
-}
-
-/** Refuse a target directory inside another checkout of the same repository:
- * worktrees sharing one target/ have failed with inputs that have no captured
- * source identity and with stale generated files. A private CARGO_TARGET_DIR
- * outside any checkout, or another repository's (an app consuming exact2 by
- * path), is fine. */
-export function assertOwnTarget(target, workspace) {
-  if (!existsSync(target)) return;
-  const real = realpathSync(target), mine = checkoutOf(realpathSync(workspace)), theirs = checkoutOf(real);
-  if (mine && theirs && theirs.common === mine.common && theirs.top !== mine.top) {
-    throw new Error(`target directory ${target} resolves to ${real}, inside ${theirs.top}, another checkout of this repository. Give ${mine.top} its own target/ (remove the symlink), or set CARGO_TARGET_DIR to a directory outside every checkout.`);
-  }
 }
 
 /** Cargo's package kind for an OS, including apps with a shared Apple crate. */
@@ -544,13 +517,6 @@ export function authoredTests(dir) {
   return [...(existsSync(resolve(dir, 'app.test.contract')) ? ['app.test.contract'] : []), ...others].map((n) => resolve(dir, n)).concat(nested);
 }
 
-/** app.json's text as JSON. A byte-order mark, which some Windows editors write and JSON does not allow, is named
- * with its fix rather than left to the parser's "Unrecognized token" (expo/exact-build#190). app-cli.mjs, which
- * copied SDKs carry alone, keeps its own copy. */
-export function parseManifest(text) {
-  if (text.charCodeAt(0) === 0xfeff) throw new Error('starts with a byte-order mark (U+FEFF), which JSON does not allow; save it as UTF-8 without a BOM');
-  return JSON.parse(text);
-}
 /** `app.json` from `dir`, validated — or the defaults an app had before the manifest: `com.exact.<name>`, the name capitalized. */
 export function readManifest(dir, name) {
   checkDesignName(dir);

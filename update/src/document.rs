@@ -6,10 +6,14 @@
 //! - Every member name is literal. Once a build enables `raw_value`, serde_json's `Value` reads
 //!   an object whose first member is `$serde_json::private::RawValue` as a wrapper.
 
-use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
-use serde_json::{value::RawValue, Map, Number, Value};
+use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde_json::value::RawValue;
 use std::collections::BTreeMap;
 use std::fmt;
+
+#[path = "document_read.rs"]
+mod document_read;
+pub use document_read::read;
 
 /// The most arrays and objects that nest: serde_json refuses a 128th, and so does [`members`].
 const MAX_CONTAINERS: usize = 127;
@@ -20,75 +24,6 @@ fn repeated<E: de::Error>(name: impl fmt::Debug) -> E {
 
 fn overflow<E: de::Error>() -> E {
     E::custom("a container has more members than its document has bytes")
-}
-
-/// Read `bytes` as `serde_json::from_slice::<Value>` does, in its words, but refuse a repeated
-/// member name at any depth and take every member name literally.
-pub fn read(bytes: &[u8]) -> Result<Value, serde_json::Error> {
-    let mut deserializer = serde_json::Deserializer::from_slice(bytes);
-    let value = Literal(bytes.len()).deserialize(&mut deserializer)?;
-    deserializer.end()?;
-    Ok(value)
-}
-
-/// Reads one value of a document `.0` bytes long.
-#[derive(Clone, Copy)]
-struct Literal(usize);
-
-impl<'de> DeserializeSeed<'de> for Literal {
-    type Value = Value;
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
-        deserializer.deserialize_any(self)
-    }
-}
-
-impl<'de> Visitor<'de> for Literal {
-    type Value = Value;
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("any JSON value")
-    }
-    fn visit_bool<E: de::Error>(self, value: bool) -> Result<Value, E> {
-        Ok(Value::Bool(value))
-    }
-    fn visit_i64<E: de::Error>(self, value: i64) -> Result<Value, E> {
-        Ok(Value::Number(value.into()))
-    }
-    fn visit_u64<E: de::Error>(self, value: u64) -> Result<Value, E> {
-        Ok(Value::Number(value.into()))
-    }
-    fn visit_f64<E: de::Error>(self, value: f64) -> Result<Value, E> {
-        Ok(Number::from_f64(value).map_or(Value::Null, Value::Number))
-    }
-    fn visit_str<E: de::Error>(self, value: &str) -> Result<Value, E> {
-        Ok(Value::String(value.to_owned()))
-    }
-    fn visit_unit<E: de::Error>(self) -> Result<Value, E> {
-        Ok(Value::Null)
-    }
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
-        let mut items = Vec::new();
-        for _ in 0..=self.0 {
-            let Some(item) = seq.next_element_seed(self)? else {
-                return Ok(Value::Array(items));
-            };
-            items.push(item);
-        }
-        Err(overflow())
-    }
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
-        let mut object = Map::new();
-        for _ in 0..=self.0 {
-            let Some(name) = map.next_key::<String>()? else {
-                return Ok(Value::Object(object));
-            };
-            if object.contains_key(&name) {
-                return Err(repeated(name));
-            }
-            let value = map.next_value_seed(self)?;
-            object.insert(name, value);
-        }
-        Err(overflow())
-    }
 }
 
 /// A JSON object's members as written: each name literal and each value its original text.
@@ -188,6 +123,7 @@ impl<'de> Visitor<'de> for Undecoded {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
 
     #[test]
     fn a_repeated_name_is_refused_at_every_depth_by_both_readers() {

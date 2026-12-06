@@ -27,6 +27,7 @@ import { extname, resolve } from 'node:path';
 import { within } from './paths.mjs';
 import { canonical, matchPattern } from '../host/web-js/route-pattern.js';
 import { filesystem, filesystemLock } from './filesystem.mjs';
+import { resolveAppdropOrigin } from './verify-heads.mjs';
 
 /** SHA-256, lowercase hex — the digest every card and blob name carries (LLP 1023 D2). */
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -189,25 +190,27 @@ export function openOrigin(spec) {
 
 const APPDROP_PATH = /^https?:\/\/[^/]+\/u\/[0-9a-f]{32}\/?$/;
 
-/** AppDrop's key id for a raw Ed25519 public key: the first 32 hex digits of its sha256. */
-export const appdropKeyId = (rawPublicKey) => sha256(rawPublicKey).slice(0, 32);
-
 /** AppDrop's origin for the app's update key (`deploy.signing.key`, or the
  * only key): `<base>/u/<key id>`, the base `https://appdrop.app` unless
- * `EXACT_APPDROP_ORIGIN` names another. Matches `Manifest::appdrop_origin`
- * in contract/cli, which bakes the same URL into the binary. */
+ * `EXACT_APPDROP_ORIGIN` names another. Resolved by `exact-bake appdrop-origin`
+ * through `exact_update::TrustRoot` so the publisher and bake share one parser
+ * and refuse mixed, composite, or malformed key tables identically (LLP 1026 D11). */
 export function appdropOrigin(manifest) {
-  const keys = manifest.deploy?.signing?.keys ?? {};
-  const id = manifest.deploy?.signing?.key ?? (Object.keys(keys).length === 1 ? Object.keys(keys)[0] : null);
-  if (!id || !keys[id]) throw new Error('the origin "appdrop" is named after the update key: set deploy.signing.key and deploy.signing.keys');
-  const base = (process.env.EXACT_APPDROP_ORIGIN ?? 'https://appdrop.app').replace(/\/+$/, '');
-  return `${base}/u/${appdropKeyId(Buffer.from(keys[id], 'base64'))}`;
+  return resolveAppdropOrigin(manifest?.deploy?.signing);
 }
 
-/** The origin spec a channel names in app.json (`deploy.channels.<channel>`, else `app.origin`), with `"appdrop"` resolved. */
+/** Validate a manifest's complete `deploy.signing` table for AppDrop (both
+ * `"appdrop"` and explicit `<base>/u/<32 hex>` URLs) through `exact-update`. */
+export function checkAppdropSigning(manifest) {
+  resolveAppdropOrigin(manifest?.deploy?.signing, { check: true });
+}
+
+/** The origin spec a channel names in app.json (`deploy.channels.<channel>`, else `app.origin`), with `"appdrop"` resolved and explicit AppDrop URLs validated against the complete manifest key table. */
 export function channelOrigin(manifest, channel) {
   const spec = manifest.deploy?.channels?.[channel] ?? manifest.app?.origin ?? null;
-  return spec === 'appdrop' ? appdropOrigin(manifest) : spec;
+  if (spec === 'appdrop') return appdropOrigin(manifest);
+  if (typeof spec === 'string' && APPDROP_PATH.test(spec)) checkAppdropSigning(manifest);
+  return spec;
 }
 
 /** The channel the manifest bakes in: `deploy.channel`, else the only key of `deploy.channels`, else `prod` — the same rule as `Manifest::channel` in contract/cli. */
@@ -379,10 +382,14 @@ export class AppDropOrigin extends HttpsOrigin {
     this.keyId = this.url.split('/').at(-1);
   }
 
-  /** Sign writes with the deploy signer, refused when its key isn't the one this origin is named after. */
-  useSigner(signer) {
-    const raw = Buffer.from(signer.publicKey, 'base64');
-    if (appdropKeyId(raw) !== this.keyId) throw new Error(`${this.url} belongs to another update key; ${signer.keyId} publishes to ${this.url.replace(/[0-9a-f]{32}$/, appdropKeyId(raw))}`);
+  /** Sign writes with the deploy signer, refused when its key isn't the one this origin is named after or when the manifest's signing table fails AppDrop's Ed25519-only check. */
+  useSigner(signer, manifest) {
+    const signing = manifest?.deploy?.signing ?? signer?.signing;
+    if (signing !== undefined) resolveAppdropOrigin(signing, { check: true });
+    const id = typeof signer?.keyId === 'string' && signer.keyId ? signer.keyId : 'signer';
+    const keyId = resolveAppdropOrigin({ key: id, keys: { [id]: signer?.publicKey ?? null } }).split('/').at(-1);
+    if (!/^[0-9a-f]{32}$/.test(keyId)) throw new Error(`exact-bake appdrop-origin returned an unexpected key id: ${keyId}`);
+    if (keyId !== this.keyId) throw new Error(`${this.url} belongs to another update key; ${signer.keyId} publishes to ${this.url.replace(/[0-9a-f]{32}$/, keyId)}`);
     this.signer = signer;
     return this;
   }

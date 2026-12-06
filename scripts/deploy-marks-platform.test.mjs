@@ -12,7 +12,7 @@ import { behindMarkNotice, markPath, needsMarkAdvance, readMark, recordCurrentMa
 import { Refusal, canonicalBytes, loadSigner } from './deploy-signing.mjs';
 import { headChanges, publishStream, streamHead, streams, sunsetFor } from './publisher.mjs';
 import { streamBundle } from './texture-families.mjs';
-import { AppDropOrigin, OriginUnavailable, appdropKeyId, channelOf, sha256, streamPath, validateChannel } from './origin.mjs';
+import { AppDropOrigin, OriginUnavailable, channelOf, sha256, streamPath, validateChannel } from './origin.mjs';
 import { within } from './paths.mjs';
 
 const PUSH_SOURCE = readFileSync(fileURLToPath(new URL('./push.mjs', import.meta.url)), 'utf8');
@@ -234,7 +234,7 @@ test('AppDrop publish enforces the durable mark with an isolated cache and harde
   const cache = join(keys, 'cache');
   const prevXdg = process.env.XDG_CACHE_HOME;
   const { privateKey, raw, app, stream, row, bundleOf, buildOf } = makeFixture('com.exact.appdrop');
-  const server = startAppDropServer(appdropKeyId(Buffer.from(raw, 'base64')));
+  const server = startAppDropServer(sha256(Buffer.from(raw, 'base64')).slice(0, 32));
   process.env.XDG_CACHE_HOME = cache;
   try {
     writeFileSync(join(keys, 'test.pem'), privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });

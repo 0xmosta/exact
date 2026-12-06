@@ -26,8 +26,8 @@ mod widgets;
 mod windows_resources;
 
 pub use compat::{
-    compatibility_id, compatibility_id_pinned, compatibility_id_sources,
-    compatibility_id_sources_with_entries, Compat,
+    appdrop_origin_json, check_appdrop_signing_json, compatibility_id, compatibility_id_pinned,
+    compatibility_id_sources, compatibility_id_sources_with_entries, Compat,
 };
 /// Whether a source's type declares the host work it hands out (LLP 1047.001
 /// D12), for a build script's call of [`compatibility_id`].
@@ -140,6 +140,47 @@ pub fn bun_error(e: std::io::Error) -> String {
     } else {
         format!("{bun}: {e}")
     }
+}
+
+/// Run a `bun()` command with `input` piped on stdin, writing in a scoped
+/// thread so large inputs never deadlock against stdout or stderr.
+pub(crate) fn bun_output_with_stdin(
+    command: &mut std::process::Command,
+    input: &[u8],
+) -> std::io::Result<std::process::Output> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(move || {
+            let result = stdin.write_all(input);
+            drop(stdin);
+            result
+        });
+        let output = child.wait_with_output();
+        let write_result = writer.join().expect("stdin writer panicked");
+        let output = output?;
+        if output.status.success() {
+            write_result?;
+        }
+        Ok(output)
+    })
+}
+
+/// The manifest subset `shaderRoots`, `shaderPreludeFiles` and `shaderFiles`
+/// read (`game` and `gpu`), passed on stdin rather than argv so a large key
+/// table or manifest never hits Linux's `MAX_ARG_STRLEN` (`E2BIG`).
+pub(crate) fn shader_manifest_json(manifest: &contract::Manifest) -> String {
+    let subset: serde_json::Map<_, _> = ["game", "gpu"]
+        .into_iter()
+        .filter_map(|k| manifest.json.get(k).map(|v| (k.into(), v.clone())))
+        .collect();
+    serde_json::Value::Object(subset).to_string()
 }
 
 /// A test's directory, removed when dropped, so a test that fails or panics

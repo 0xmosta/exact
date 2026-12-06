@@ -1273,7 +1273,7 @@
           "items": {"type": "object", "required": ["channel", "compatibilityId"], "properties": {"channel": {"type": "string"}, "compatibilityId": {"type": "string"}}, "additionalProperties": false}
         },
         "channels": {
-          "description": "Each channel's update origin: a directory or URL, or \"appdrop\" for AppDrop's origin named after deploy.signing.key (https://appdrop.app/u/<key id>), which needs no account or server.",
+          "description": "Each channel's update origin: a directory or URL, or \"appdrop\" for AppDrop's origin named after deploy.signing.key (https://appdrop.app/u/<key id>), which needs no account or server. AppDrop takes an Ed25519 trust root only.",
           "type": "object",
           "additionalProperties": { "type": "string" }
         },
@@ -1295,7 +1295,7 @@
           "type": "object",
           "properties": {
             "key": {"type": "string", "description": "The id of the key `exact deploy` signs with, by reference: the private key lives in the publisher's key directory (`EXACT_SIGNING_KEY_DIR`, default `~/.config/exact/keys/<id>.pem`), never here."},
-            "keys": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Verification keys by id, each an Ed25519 public key as base64 of its 32 raw bytes; baked into the binary and part of the compatibility id (LLP 1026 D11; 1030 D3a)."}
+            "keys": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Verification keys by id, all of one kind: bare canonical base64 of 32 Ed25519 bytes, or `MLDSA65-Ed25519-SHA512:<base64 of 1,984 bytes>` (ML-DSA-65 then Ed25519; RFC 10073); baked into the binary and part of the compatibility id (LLP 1026 D11; 1030 D3a)."}
           },
           "additionalProperties": false
         },

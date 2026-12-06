@@ -12,7 +12,8 @@ mod verify_head;
 const USAGE: &str = "usage:
   exact-bake compat <app-dir> --platform <ios|macos|linux|android|web> [--target <triple>] [--grants <text>] [--rust-grants <text>] [--settings <json>] [--json]
   exact-bake graph <app.plan> <compat.json> <target> <app-dir> [--entry <name>]
-  exact-bake verify-head <request-json>  (framed heads on stdin, one JSON reply per head)";
+  exact-bake verify-head <request-json>  (framed heads on stdin, one JSON reply per head)
+  exact-bake appdrop-origin [--check]  (length-framed deploy.signing JSON on stdin; resolves or checks AppDrop trust)";
 
 fn main() -> ExitCode {
     contract::output::blocking_output();
@@ -34,6 +35,19 @@ fn main() -> ExitCode {
                 ExitCode::from(1)
             }
         },
+        Some("appdrop-origin") if args.len() == 1 || (args.len() == 2 && args[1] == "--check") => {
+            match appdrop_origin(args.len() == 2) {
+                Ok(Some(url)) => {
+                    println!("{url}");
+                    ExitCode::SUCCESS
+                }
+                Ok(None) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("exact-bake appdrop-origin: {error}");
+                    ExitCode::from(1)
+                }
+            }
+        }
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -166,12 +180,44 @@ fn compat(args: &[String]) -> ExitCode {
     }
 }
 
+/// `exact-bake appdrop-origin [--check]`: resolve `"appdrop"` or check an
+/// explicit AppDrop URL's `deploy.signing` table from length-framed JSON on
+/// stdin (4-byte big-endian byte length, then payload).
+fn appdrop_origin(check_only: bool) -> Result<Option<String>, String> {
+    use std::io::Read;
+    let mut stdin = std::io::stdin().lock();
+    let read_err = |error| format!("reading deploy.signing JSON: {error}");
+    let mut length = [0u8; 4];
+    stdin.read_exact(&mut length).map_err(read_err)?;
+    let length = u32::from_be_bytes(length) as usize;
+    let mut input = Vec::new();
+    let read = stdin
+        .by_ref()
+        .take(length as u64)
+        .read_to_end(&mut input)
+        .map_err(read_err)?;
+    if read != length {
+        return Err(format!(
+            "deploy.signing JSON frame ended after {read} of {length} bytes"
+        ));
+    }
+    if stdin.read(&mut [0u8; 1]).map_err(read_err)? != 0 {
+        return Err("trailing bytes after deploy.signing JSON frame".into());
+    }
+    if check_only {
+        exact_bake::check_appdrop_signing_json(&input)?;
+        Ok(None)
+    } else {
+        exact_bake::appdrop_origin_json(&input).map(Some)
+    }
+}
+
 /// `exact-bake graph <app.plan> <compat.json> <target> <app-dir> [--entry <name>]`: the graph as JSON.
 fn graph(plan: &str, compat: &str, target: &str, app: &str, entry: Option<&str>) -> ExitCode {
     let result = std::fs::read(plan)
         .map_err(|e| format!("{plan}: {e}"))
         .and_then(|plan| {
-            let compat: serde_json::Value = serde_json::from_slice(
+            let compat = exact_update::document::read(
                 &std::fs::read(compat).map_err(|e| format!("{compat}: {e}"))?,
             )
             .map_err(|e| format!("{compat}: {e}"))?;

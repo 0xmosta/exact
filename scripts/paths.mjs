@@ -2,7 +2,7 @@
 // never matches a path `resolve` made there, whose separator is `\`; these take
 // the platform's path module, a parameter so a test can pass `path.win32`.
 import nodePath, { basename, delimiter, dirname, isAbsolute, parse, relative, resolve, sep } from 'node:path';
-import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -377,6 +377,67 @@ export function systemChrome({ environment = process.env, platform = process.pla
 }
 /** How "…, or set CHROME" ends: with the browser `systemChrome` found, or as advice to name one. */
 export const chromeHere = (here) => (here ? `='${here}' to use the Chrome installed here (not the pinned revision)` : ' to a browser');
+
+/** The checkout containing `dir` and its repository's common git directory. */
+function gitCheckoutOf(dir) {
+  for (let at = dir; ; at = dirname(at)) {
+    const git = resolve(at, '.git');
+    if (existsSync(git)) {
+      if (statSync(git).isDirectory()) return { top: at, common: realpathSync(git) };
+      const own = resolve(at, /^gitdir: (.+)$/m.exec(readFileSync(git, 'utf8'))?.[1].trim() ?? '.');
+      const common = existsSync(resolve(own, 'commondir')) ? resolve(own, readFileSync(resolve(own, 'commondir'), 'utf8').trim()) : own;
+      return { top: at, common: existsSync(common) ? realpathSync(common) : common };
+    }
+    if (dirname(at) === at) return null;
+  }
+}
+
+/** Refuse a target directory inside another checkout of the same repository:
+ * worktrees sharing one target/ have failed with inputs that have no captured
+ * source identity and with stale generated files. A private CARGO_TARGET_DIR
+ * outside any checkout, or another repository's (an app consuming exact2 by
+ * path), is fine. */
+export function assertOwnTarget(target, workspace) {
+  if (!existsSync(target)) return;
+  const real = realpathSync(target), mine = gitCheckoutOf(realpathSync(workspace)), theirs = gitCheckoutOf(real);
+  if (mine && theirs && theirs.common === mine.common && theirs.top !== mine.top) {
+    throw new Error(`target directory ${target} resolves to ${real}, inside ${theirs.top}, another checkout of this repository. Give ${mine.top} its own target/ (remove the symlink), or set CARGO_TARGET_DIR to a directory outside every checkout.`);
+  }
+}
+
+/** Refuse any repeated object member name at any depth in validated JSON `text`
+ * (RFC 7493 §2.3; LLP 1026 D11), matching Rust's `exact_update::document::read`. */
+function refuseRepeatedJsonMembers(text) {
+  const token = /[{}[\],]|"(?:[^"\\]+|\\.)*"/g;
+  const stack = [];
+  for (let match, steps = 0; (match = token.exec(text)) !== null; ) {
+    if (++steps > text.length) throw new Error('JSON member check exceeded input length');
+    const tok = match[0];
+    if (tok === '{') stack.push({ keys: new Set(), expectKey: true });
+    else if (tok === '[') stack.push(null);
+    else if (tok === '}' || tok === ']') stack.pop();
+    else if (tok === ',') { const top = stack[stack.length - 1]; if (top) top.expectKey = true; }
+    else {
+      const top = stack[stack.length - 1];
+      if (top?.expectKey) {
+        const name = tok.includes('\\') ? JSON.parse(tok) : tok.slice(1, -1);
+        if (top.keys.has(name)) throw new Error(`the member name ${JSON.stringify(name)} repeats`);
+        top.keys.add(name);
+        top.expectKey = false;
+      }
+    }
+  }
+}
+
+/** app.json's text as JSON. A byte-order mark, which some Windows editors write and JSON does not allow, is named
+ * with its fix rather than left to the parser's "Unrecognized token" (expo/exact-build#190). Repeated member names
+ * at any depth are refused before JavaScript can silently drop an earlier key (LLP 1026 D11). */
+export function parseManifest(text) {
+  if (text.charCodeAt(0) === 0xfeff) throw new Error('starts with a byte-order mark (U+FEFF), which JSON does not allow; save it as UTF-8 without a BOM');
+  const value = JSON.parse(text);
+  refuseRepeatedJsonMembers(text);
+  return value;
+}
 
 /** Wait for `stream.write` to flush buffered pipe bytes before an immediate `process.exit`, leaving write errors unchanged. */
 export const writeStream = (stream, text) => (!text?.length ? Promise.resolve() : new Promise((done) => stream.write(text, () => done())));

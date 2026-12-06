@@ -369,10 +369,10 @@ pub fn android_entry(
             r#"include_str!(concat!(env!("OUT_DIR"), "/compat.json"))"#,
         )
     };
-    let admit_agent = std::fs::read_to_string(out_dir.join("compat.json"))
-        .ok()
-        .and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok())
-        .is_none_or(|c| c["embedded"]["trust"].as_str() != Some("production"));
+    let compat = read_optional_compat(out_dir)?;
+    let admit_agent = compat
+        .as_ref()
+        .is_some_and(|c| c["embedded"]["trust"].as_str() == Some("development"));
     android_source(
         &out_dir.join("baked.rs"),
         &format!(
@@ -396,7 +396,19 @@ pub fn android_entry(
     };
     android_source(&out_dir.join("hatches.rs"), &text)?;
     widgets::write(app_root, manifest, out_dir)?;
-    android_reach(app_root, plan, out_dir)
+    android_reach_with_compat(app_root, plan, out_dir, compat.as_ref())
+}
+
+fn read_optional_compat(out_dir: &Path) -> Result<Option<serde_json::Value>, String> {
+    let path = out_dir.join("compat.json");
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    Manifest::read_json(&bytes)
+        .map(Some)
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// What the APK's build reads beside an Android plan, from an app's
@@ -407,6 +419,16 @@ pub fn android_reach(
     app_root: &Path,
     plan: &exact_plan::Plan,
     out_dir: &Path,
+) -> Result<(), String> {
+    let compat = read_optional_compat(out_dir)?;
+    android_reach_with_compat(app_root, plan, out_dir, compat.as_ref())
+}
+
+fn android_reach_with_compat(
+    app_root: &Path,
+    plan: &exact_plan::Plan,
+    out_dir: &Path,
+    compat: Option<&serde_json::Value>,
 ) -> Result<(), String> {
     let transfer = if plan.package_extensions().get("background-transfer")
         == Some(&"@exact/background-transfer")
@@ -420,11 +442,8 @@ pub fn android_reach(
     std::fs::write(out_dir.join("uses.txt"), uses.join("\n")).map_err(|e| e.to_string())?;
     // The grant ceiling of the compatibility id the build script wrote
     // beside it, when it wrote one.
-    let compat = std::fs::read_to_string(out_dir.join("compat.json")).ok();
-    let ceiling = compat
-        .and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok())
-        .and_then(|c| c["inputs"]["grantCeiling"].as_str().map(str::to_owned));
-    let permissions = android_permissions(plan, ceiling.as_deref(), &app_text(app_root));
+    let ceiling = compat.and_then(|c| c["inputs"]["grantCeiling"].as_str());
+    let permissions = android_permissions(plan, ceiling, &app_text(app_root));
     std::fs::write(out_dir.join("permissions.txt"), permissions.join("\n"))
         .map_err(|e| e.to_string())
 }
@@ -1024,5 +1043,94 @@ fn check_modules(
         Ok(placed)
     } else {
         Err(errors)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn android_entry_reads_literal_raw_value_keys_and_fails_closed_on_trust() {
+        let dir = std::env::temp_dir().join(format!(
+            "exact-native-admit-agent-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let manifest = Manifest {
+            json: serde_json::json!({}),
+            id: "test.android".into(),
+            name: "Android".into(),
+            declared: true,
+        };
+        let plan = crate::compile("component App\n  view\n    text \"Hi\"\n").unwrap();
+        let raw_id = "$serde_json::private::RawValue";
+        let composite = format!("MLDSA65-Ed25519-SHA512:{}", "A".repeat(2644));
+        let run = |compat: Option<&str>| -> Result<String, String> {
+            let path = out.join("compat.json");
+            match compat {
+                Some(text) => std::fs::write(&path, text).unwrap(),
+                None => {
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+            android_entry(&dir, &manifest, &plan, &out)?;
+            std::fs::read_to_string(out.join("baked.rs")).map_err(|e| e.to_string())
+        };
+
+        let prod_compat = serde_json::json!({
+            "inputs": { "keys": { raw_id: &composite }, "grantCeiling": "net.fetch https://a.example" },
+            "embedded": { "trust": "production" },
+        })
+        .to_string();
+        assert!(
+            run(Some(&prod_compat))
+                .unwrap()
+                .contains("const ADMIT_AGENT: bool = false;"),
+            "production build with literal RawValue key ID must not admit agent"
+        );
+
+        let dev_compat = serde_json::json!({
+            "inputs": { "keys": { raw_id: &composite } },
+            "embedded": { "trust": "development" },
+        })
+        .to_string();
+        assert!(
+            run(Some(&dev_compat))
+                .unwrap()
+                .contains("const ADMIT_AGENT: bool = true;"),
+            "explicit development build with literal RawValue key ID admits agent"
+        );
+
+        assert!(
+            run(None)
+                .unwrap()
+                .contains("const ADMIT_AGENT: bool = false;"),
+            "missing compat.json must fail closed"
+        );
+        assert!(
+            run(Some(r#"{"embedded":{}}"#))
+                .unwrap()
+                .contains("const ADMIT_AGENT: bool = false;"),
+            "missing embedded.trust must fail closed"
+        );
+        assert!(
+            run(Some("{not json")).is_err(),
+            "malformed compat.json must be refused"
+        );
+        assert!(
+            run(Some(
+                r#"{"embedded":{"trust":"production","trust":"development"}}"#
+            ))
+            .is_err(),
+            "repeated keys in compat.json must be refused"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -75,9 +75,9 @@ pub(crate) fn derive(
             );
         }
     }
-    let manifest: Value = std::fs::read_to_string(app_dir.join("app.json"))
+    let manifest: Value = std::fs::read(app_dir.join("app.json"))
         .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
+        .and_then(|bytes| exact_update::document::read(&bytes).ok())
         .unwrap_or_default();
     if manifest["file_handlers"]
         .as_array()

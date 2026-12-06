@@ -649,6 +649,29 @@ fn native_resource_trees_are_not_captured_as_typescript_or_assets() {
     assert!(captured.contains_key(std::path::Path::new("app.json")));
 }
 
+#[test]
+fn sources_capture_reads_manifest_with_literal_raw_value_composite_key_id() {
+    let app = Scratch::new(&std::env::temp_dir()).unwrap();
+    let composite = format!("MLDSA65-Ed25519-SHA512:{}", "A".repeat(2644));
+    std::fs::write(
+        app.0.join("app.json"),
+        serde_json::json!({
+            "name": "RawKey",
+            "app": { "id": "test.rawkey", "name": "RawKey" },
+            "deploy": {
+                "store": { "linux": "A" },
+                "signing": { "keys": { "$serde_json::private::RawValue": composite } }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(app.0.join("app.ts"), "export const x = 1;\n").unwrap();
+    let captured = sources(&app.0).unwrap();
+    assert!(captured.contains_key(std::path::Path::new("app.json")));
+    assert!(captured.contains_key(std::path::Path::new("app.ts")));
+}
+
 /// A tree only iOS declares (`host.ios.resources`) is not captured either:
 /// a file in it over the capture's per-file cap does not fail the bake.
 #[test]
