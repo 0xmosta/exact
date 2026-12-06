@@ -831,3 +831,73 @@ fn a_folded_rows_base_and_parts_are_edited_apart() {
     assert_eq!(on, [8], "the `:checked` part's line alone: {written}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `@media` rows stay source code for Forma: `set-row` refuses both bare and
+/// media-qualified targets (never calling `@media` a shorthand or mutating it),
+/// and `compare` keeps `@media` rows in a style's order.
+#[test]
+fn set_row_and_history_treat_media_rows_as_code() {
+    let dir = app("set-row-media", DESIGN);
+    let view = "style Post\n  opacity=0.5\n  @media (min-width: 900px)\n    opacity=0.8\n\ncomponent App\n  view\n    view class=Post color=\"#222222\"\n      @media (min-width: 900px)\n        color=\"#111111\"\n";
+    let file = dir.join("app.contract");
+    std::fs::write(&file, view).unwrap();
+    let mut s = Serve::start(&dir, &[]);
+    let sha = digest(&file);
+    let ask = |s: &mut Serve, ops: Value| s.ask(json!({"method": "propose", "ops": ops})).0;
+    let media_col = view.lines().nth(9).unwrap().find("color").unwrap() as u64 + 1;
+    let base_col = view.lines().nth(7).unwrap().find("color").unwrap() as u64 + 1;
+
+    let bare_at_media = ask(
+        &mut s,
+        json!([{"op": "set-row", "file": "app.contract", "at": {"line": 10, "col": media_col}, "sha256": sha, "row": "color", "value": "#333333"}]),
+    );
+    let msg = bare_at_media["error"]["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        msg.contains("@media") && !msg.contains("shorthand"),
+        "expected @media refusal, got: {bare_at_media}"
+    );
+
+    let qualified_at_media = ask(
+        &mut s,
+        json!([{"op": "set-row", "file": "app.contract", "at": {"line": 10, "col": media_col}, "sha256": sha, "row": "@media (min-width:900px) color", "value": "#333333"}]),
+    );
+    assert!(
+        qualified_at_media.get("error").is_some(),
+        "qualified row must not mutate @media: {qualified_at_media}"
+    );
+
+    let qualified_at_base = ask(
+        &mut s,
+        json!([{"op": "set-row", "file": "app.contract", "at": {"line": 8, "col": base_col}, "sha256": sha, "row": "@media (min-width:900px) color", "value": "#333333"}]),
+    );
+    let base_msg = qualified_at_base["error"]["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        base_msg.contains("the attribute there is `color`") && !base_msg.contains("shorthand"),
+        "expected selection mismatch, got: {qualified_at_base}"
+    );
+
+    let qualified_style = ask(
+        &mut s,
+        json!([{"op": "set-row", "style": "Post", "row": "@media (min-width:900px) opacity", "value": 0.4}]),
+    );
+    let style_msg = qualified_style["error"]["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        style_msg.contains("writes no"),
+        "expected missing style row refusal, got: {qualified_style}"
+    );
+
+    // Moving a style's own row across a `@media` block changes order: code: true.
+    let reordered = "style Post\n  @media (min-width: 900px)\n    opacity=0.8\n  opacity=0.5\n\ncomponent App\n  view\n    view class=Post color=\"#222222\"\n      @media (min-width: 900px)\n        color=\"#111111\"\n";
+    let (compared, _) = s.ask(json!({
+        "method": "compare",
+        "pairs": [{"file": "app.contract", "before": view, "after": reordered}]
+    }));
+    assert_eq!(compared["ok"]["files"][0]["code"], true, "{compared}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

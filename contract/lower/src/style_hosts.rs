@@ -7,7 +7,7 @@
 use crate::control_roles::Rows;
 use crate::{vocab, LowerError};
 use contract_checking::View;
-use contract_syntax::{Attr, Expr, Span, StyleDecl};
+use contract_syntax::{Expr, Span, StyleDecl};
 use exact_kernel::StyleId;
 
 /// One row a declaration sets where a host does not draw it.
@@ -52,19 +52,6 @@ fn sets(row: StyleId, value: &Expr) -> bool {
     }
 }
 
-/// The rows an attribute writes, a state part's (`:hover filter`) being the
-/// row it names.
-fn rows(a: &Attr) -> Vec<StyleId> {
-    let base = contract_syntax::media::base_attr(&a.name);
-    if base != a.name {
-        return crate::tags::rows(&Attr {
-            name: base.to_string(),
-            ..a.clone()
-        });
-    }
-    crate::tags::rows(a)
-}
-
 /// Every undrawn row, once a row, scope and reason, naming each target.
 pub(crate) fn undrawn(view: &View<'_>, styles: &[StyleDecl], out: &mut Vec<LowerError>) {
     let targets = crate::icons::shipped();
@@ -86,7 +73,10 @@ pub(crate) fn undrawn(view: &View<'_>, styles: &[StyleDecl], out: &mut Vec<Lower
             let scope = if here { "svg" } else { "box" };
             let node_rows = Rows::of(attrs, styles);
             for a in node_rows.all().filter(|a| a.written) {
-                for row in rows(a).into_iter().filter(|row| sets(*row, &a.value)) {
+                for row in crate::tags::rows(a)
+                    .into_iter()
+                    .filter(|row| sets(*row, &a.value))
+                {
                     if matches!(row, StyleId::AnchorTop | StyleId::AnchorBottom)
                         && !crate::anchor_inset::is_winning_side(attrs, a)
                     {

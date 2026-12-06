@@ -5,7 +5,15 @@ use crate::{err, tags::AttrTarget, ButtonSite, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, Node, Span};
 use exact_kernel::StyleId;
 
-use crate::tags::rows;
+/// Base and mapped `:active` style rows; `@media`, other `:state` blocks, and
+/// unmapped `:active` rows stay for their own passes.
+fn rows(a: &Attr) -> Vec<StyleId> {
+    let n = a.name.as_str();
+    if crate::states::row_name(n) != n {
+        return Vec::new();
+    }
+    crate::tags::rows(a)
+}
 
 /// Rows that place, size or show a native button without changing its face,
 /// and the layout transition that moves it between its places (LLP 1069.011

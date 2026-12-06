@@ -18,6 +18,12 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The reservation properties (D11): what a box adds to the unsafe area inside it.
 const RESERVATIONS: &[&str] = &["-exact-additional-safe-area", "-exact-safe-area-padding"];
 
+/// The reservation property `name` writes (base or inside `@media`), if any.
+fn reservation_name(name: &str) -> Option<&str> {
+    let prop = contract_syntax::media::media_of(name).map_or(name, |(_, p)| p);
+    RESERVATIONS.contains(&prop).then_some(prop)
+}
+
 /// A refusal for each reservation in `checked`'s expanded view and its styles that reads a
 /// raw observation.
 pub(crate) fn check(checked: &Checked<'_>) -> Vec<LowerError> {
@@ -26,12 +32,9 @@ pub(crate) fn check(checked: &Checked<'_>) -> Vec<LowerError> {
     let elements = (view.walk()).filter_map(|v| v.element().map(|(_, _, attrs)| attrs));
     let styles = checked.file.styles.iter().map(|s| s.attrs.as_slice());
     let attrs: Vec<&Attr> = (elements.chain(styles).flatten())
-        .filter(|a| is_author_name(&a.name) || RESERVATIONS.contains(&a.name.as_str()))
+        .filter(|a| is_author_name(&a.name) || reservation_name(&a.name).is_some())
         .collect();
-    if !attrs
-        .iter()
-        .any(|a| RESERVATIONS.contains(&a.name.as_str()))
-    {
+    if !attrs.iter().any(|a| reservation_name(&a.name).is_some()) {
         return Vec::new();
     }
     // Each custom property one of whose declarations reads a raw observation, or another
@@ -51,19 +54,19 @@ pub(crate) fn check(checked: &Checked<'_>) -> Vec<LowerError> {
     }
     let mut seen = BTreeSet::new();
     (attrs.iter())
-        .filter(|a| RESERVATIONS.contains(&a.name.as_str()))
         .filter_map(|a| {
+            let prop = reservation_name(&a.name)?;
             let read = texts(&a.value).find_map(|t| raw_read(t, &|n| raw.contains_key(n)))?;
             let span = a.span;
             seen.insert((span.source_id, span.line, span.col))
-                .then(|| refusal(a, &read, raw.get(read.as_str())))
+                .then(|| refusal(a, prop, &read, raw.get(read.as_str())))
         })
         .collect()
 }
 
 /// The refusal of `a`, which reads `read`, a raw observation, or a custom property `declared`
 /// there declares from one.
-fn refusal(a: &Attr, read: &str, declared: Option<&Span>) -> LowerError {
+fn refusal(a: &Attr, prop: &str, read: &str, declared: Option<&Span>) -> LowerError {
     let what = match declared {
         Some(at) => format!(", and a declaration of `{read}` on line {} reads a raw observation. Lowering checks a custom property by its name, wherever it is declared: if this reservation reads another declaration of `{read}`, give that one a name of its own", at.line),
         None => ", a raw observation".to_string(),
@@ -71,8 +74,7 @@ fn refusal(a: &Attr, read: &str, declared: Option<&Span>) -> LowerError {
     LowerError {
         id: "lower-reservation-reads-raw",
         message: format!(
-            "`{}` reads `var({read})`{what}. A reservation reads only incoming observations (LLP 1123 D5): a native target's safe area counts what Exact reserves, so a reservation that read it would grow by what it reserves, and the system minimum is raw as well. Read the box's own `var(--exact-safe-area-inset-*)`, its keyboard's or its layout regions'",
-            a.name
+            "`{prop}` reads `var({read})`{what}. A reservation reads only incoming observations (LLP 1123 D5): a native target's safe area counts what Exact reserves, so a reservation that read it would grow by what it reserves, and the system minimum is raw as well. Read the box's own `var(--exact-safe-area-inset-*)`, its keyboard's or its layout regions'",
         ),
         span: a.span,
     }

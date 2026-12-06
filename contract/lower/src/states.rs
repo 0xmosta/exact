@@ -81,6 +81,15 @@ pub(crate) fn active_target(row: &str) -> Option<tags::AttrTarget> {
     Some(tags::AttrTarget::Styles(rows))
 }
 
+/// The attribute name to resolve style rows for: keeps `:active` where
+/// [`active_target`] maps it to press rows, and strips any other `:state` or `@media` qualifier.
+pub(crate) fn row_name(name: &str) -> &str {
+    match state_of(name) {
+        Some(("active", row)) if active_target(row).is_some() => name,
+        _ => contract_syntax::media::base_attr(name),
+    }
+}
+
 pub(crate) fn transition_shorthand_hint(state: &str, row: &str) -> Option<&'static str> {
     (state == "active"
         && matches!(

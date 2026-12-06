@@ -31,21 +31,17 @@ impl Lowerer<'_> {
                     self.errors.push(e);
                     continue;
                 }
-                attrs.push(a.clone());
                 if let Some((query, row)) = media_of(&a.name) {
-                    if !crate::media_rules::is_admitted_style(row, &a.value) {
-                        self.errors.push(LowerError {
-                            id: "lower-media-attr",
-                            message: format!(
-                                "`{row}` cannot be used inside `@media {query}` in `style {}`: `@media` sets CSS style properties only{}",
-                                s.name,
-                                crate::lint::css_hint(row).unwrap_or_default()
-                            ),
-                            span: a.span,
-                        });
+                    if let Some(e) =
+                        crate::media_rules::refuse_attr(row, query, &a.value, a.span, Some(&s.name))
+                    {
+                        self.errors.push(e);
+                        continue;
                     }
+                    attrs.push(a.clone());
                     continue;
                 }
+                attrs.push(a.clone());
                 // A state part's row is checked as the row it is; which rows a
                 // state takes is the fold's (`states`, LLP 1121 D8).
                 let name = state_of(&a.name).map_or(a.name.as_str(), |(_, row)| row);

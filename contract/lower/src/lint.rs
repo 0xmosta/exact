@@ -1045,15 +1045,10 @@ fn lint_components(
                             } else if let Some((query, name)) =
                                 contract_syntax::media::media_of(&a.name)
                             {
-                                if !crate::media_rules::is_admitted_style(name, &a.value) {
-                                    errors.push(LowerError {
-                                        id: "lower-media-attr",
-                                        message: format!(
-                                            "`{name}` cannot be used inside `@media {query}`: `@media` sets CSS style properties only{}",
-                                            css_hint(name).unwrap_or_default()
-                                        ),
-                                        span: a.span,
-                                    });
+                                if let Some(e) = crate::media_rules::refuse_attr(
+                                    name, query, &a.value, a.span, None,
+                                ) {
+                                    errors.push(e);
                                     continue;
                                 }
                                 row = contract_syntax::Attr {

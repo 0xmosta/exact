@@ -591,6 +591,7 @@ fn style_row(a: &Attr) -> bool {
     let n = a.name.as_str();
     !(n.contains("transition")
         || n.contains("animation")
+        || crate::states::row_name(n) != n
         || crate::tags::rows(a).is_empty()
         || (n != "font"
             && matches!(

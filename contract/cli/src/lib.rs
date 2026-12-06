@@ -25,9 +25,12 @@ mod fence;
 pub use excerpt::excerpt;
 
 /// Whether an attribute writes paint rows alone (LLP 1122 D14): `set-row`
-/// edits one; a layout row, a prop or a handler is the author's. The source
-/// map marks a written row that is not (`layout`).
+/// edits one; a `@media` row, a layout row, a prop or a handler is the author's.
+/// The source map marks a written row that is not (`layout`).
 pub fn paint_row(a: &contract_syntax::Attr) -> bool {
+    if contract_syntax::media::media_of(&a.name).is_some() {
+        return false;
+    }
     let rows = contract_lower::tags::rows(a);
     !rows.is_empty() && !rows.iter().any(|r| r.affects_layout())
 }

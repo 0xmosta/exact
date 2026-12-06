@@ -263,6 +263,38 @@ fn a_native_controls_part_is_the_control_group_alone() {
     );
     let src = spell("", &[("go", "control")], "    button \"Go\" part=\"go\" font-weight=\"600\" border-top-left-radius=\"8px\" appearance=\"auto\"\n");
     assert!(with(&src, id).is_empty(), "{:?}", with(&src, id));
+    // `:active background-color` checks the authored property on a `control` part, not `PressBackgroundColor`.
+    let src = spell(
+        "",
+        &[("go", "control")],
+        "    button \"Go\" part=\"go\"\n      :active\n        background-color=\"#aabbcc\"\n",
+    );
+    let got = with(&src, id);
+    assert!(
+        got.iter().any(|(_, m)| m.contains("background-color")),
+        "{got:?}"
+    );
+    // On an authored pressable, a class's `:active` rows follow their authored groups.
+    let src = "style Press\n  :active\n    background-color=\"#aabbcc\"\n\n".to_string()
+        + &spell(
+            "",
+            &[("face", "paint")],
+            "    button \"Go\" part=\"face\" appearance=\"none\" class=Press\n",
+        );
+    assert!(with(&src, "lower-anatomy-row").is_empty());
+    let src = "style PressInk\n  :active\n    color=\"#aabbcc\"\n\n".to_string()
+        + &spell(
+            "",
+            &[("face", "paint")],
+            "    button \"Go\" part=\"face\" appearance=\"none\" class=PressInk\n",
+        );
+    assert!(
+        with(&src, "lower-anatomy-row")
+            .iter()
+            .any(|(_, m)| m.contains("color")),
+        "{:?}",
+        with(&src, "lower-anatomy-row")
+    );
 }
 
 /// LLP 1139 D5: the Forma IR file's `library` block, each component that

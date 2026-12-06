@@ -2414,3 +2414,29 @@ component A
     main
       view class=(on ? TabOn : Tab) press=flip role="tab" aria-selected=on
         text "Tab"
+---
+== lower-state-row
+# expo/exact#3611: a length reading a node's custom property inside `:hover` fails as a state row, not as a design token error.
+style Scroller
+  --inset-top="var(--exact-safe-area-inset-top)"
+style Spacer
+  padding-top="calc(56px + var(--inset-top))"
+  :hover
+    padding-top="calc(68px + var(--inset-top))"
+component A
+  view
+    main class=Scroller
+      view class=Spacer
+      text "Content"
+---
+== lower-media-attr
+# LLP 1048.003 D3, expo/exact#3611: a custom property cannot be declared inside `@media`.
+style Spacer
+  --head="56px"
+  @media (min-width: 900px)
+    --head="68px"
+  padding-top="var(--head)"
+component A
+  view
+    view class=Spacer
+      text "Content"

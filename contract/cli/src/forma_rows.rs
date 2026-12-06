@@ -102,6 +102,11 @@ pub(crate) fn check(
     state: Option<&str>,
     all: &[String],
 ) -> Result<(), String> {
+    if let Some((query, prop)) = contract_syntax::media::media_of(&a.name) {
+        return Err(format!(
+            "`{prop}` is inside `@media {query}`: set-row edits a base or `:state` row; edit `@media` rows in the source"
+        ));
+    }
     let (said, property) = match contract_syntax::state::state_of(&a.name) {
         Some((s, p)) => (Some(s), p),
         None => (None, a.name.as_str()),
@@ -115,7 +120,11 @@ pub(crate) fn check(
         // A longhand of the shorthand written there (LLP 1122 D6): the
         // shorthand is edited whole, unless it is a layout row; its
         // current text lets the tool compose the new one.
-        let longhand = contract_lower::tags::rows(&bare(row));
+        let longhand = if contract_syntax::media::base_attr(row) == row {
+            contract_lower::tags::rows(&bare(row))
+        } else {
+            Vec::new()
+        };
         if said == state && !longhand.is_empty() && longhand.iter().all(|r| rows.contains(r)) {
             if rows.iter().any(|r: &StyleId| r.affects_layout()) {
                 return Err(layout(property));
@@ -266,6 +275,9 @@ pub(crate) fn style_row(
         .ok_or_else(|| format!("no `style {style}` in this file"))?;
     // The row, or the shorthand it is written in (refused below, named).
     let longhand = |a: &Attr| {
+        if contract_syntax::media::base_attr(row) != row {
+            return false;
+        }
         let wanted = contract_lower::tags::rows(&Attr {
             name: row.to_string(),
             ..a.clone()
@@ -273,7 +285,7 @@ pub(crate) fn style_row(
         let have = contract_lower::tags::rows(a);
         !wanted.is_empty() && wanted.iter().all(|r| have.contains(r))
     };
-    let own = |a: &&Attr| a.written && contract_syntax::state::state_of(&a.name).is_none();
+    let own = |a: &&Attr| a.written && contract_syntax::media::base_attr(&a.name) == a.name;
     // The row as written (the last of that name: a revert names it), else
     // the last shorthand that writes it, as lowering keeps the last binding.
     let a = decl

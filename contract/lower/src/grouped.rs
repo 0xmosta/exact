@@ -447,6 +447,7 @@ fn section(
     if let Some(a) = attrs
         .iter()
         .chain(&classed)
+        .filter(|a| contract_syntax::media::base_attr(&a.name) == a.name)
         .find(|a| !tags::rows(a).iter().all(|row| drawn(a, row)))
     {
         return err(

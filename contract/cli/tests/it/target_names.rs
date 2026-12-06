@@ -95,4 +95,37 @@ fn a_reservation_reads_only_incoming_observations() {
     // The box's own keyboard reading is incoming, and a raw one may pad an ordinary box
     let incoming = "column -exact-safe-area-padding=\"0 0 var(--exact-keyboard-inset-bottom) 0\"\ncolumn padding-top=\"var(--exact-native-1-safe-area-inset-top, 0px)\"";
     assert_eq!(refused("", incoming), None);
+    // `@media` reservations follow the same provenance rule, naming the property without the carrier
+    for (styles, body, prop, read) in [
+        (
+            "",
+            "column --x=\"var(--exact-native-1-safe-area-inset-top)\"\n  column\n    @media (min-width: 900px)\n      -exact-safe-area-padding=\"var(--x)\"",
+            "-exact-safe-area-padding",
+            "--x",
+        ),
+        (
+            "style Raw\n  --x=\"var(--exact-native-1-safe-area-inset-top)\"\n\nstyle Pad\n  @media (min-width: 900px)\n    -exact-safe-area-padding=\"var(--x)\"\n\n",
+            "column class=Raw\n  column class=Pad",
+            "-exact-safe-area-padding",
+            "--x",
+        ),
+        (
+            "",
+            "column\n  @media (min-width: 900px)\n    -exact-additional-safe-area=\"var(--exact-native-2-safe-area-inset-top)\"",
+            "-exact-additional-safe-area",
+            "--exact-native-2-safe-area-inset-top",
+        ),
+    ] {
+        let (id, message) = refused(styles, body).expect(body);
+        assert_eq!(id, "lower-reservation-reads-raw", "{body}: {message}");
+        assert!(
+            message.starts_with(&format!("`{prop}` reads `var({read})`"))
+                && !message.contains("@media"),
+            "{body}: {message}"
+        );
+    }
+    // `:hover` keeps its own state-row refusal rather than provenance's
+    let hover = "column\n  :hover\n    -exact-safe-area-padding=\"var(--exact-native-1-safe-area-inset-top)\"";
+    let (id, _) = refused("", hover).expect("hover reservation");
+    assert_eq!(id, "lower-state-row");
 }

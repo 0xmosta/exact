@@ -406,12 +406,12 @@ pub fn attr_valued(name: &str, value: &contract_syntax::Expr) -> Option<AttrTarg
     }
     attr(name)
 }
-/// The style rows an attribute writes: its own, a shorthand's longhands,
-/// none for a prop or a handler.
+/// The style rows an attribute writes: its own, a shorthand's longhands, none for a prop or handler.
 pub fn rows(a: &contract_syntax::Attr) -> Vec<StyleId> {
-    match attr_valued(&a.name, &a.value) {
+    let name = crate::states::row_name(&a.name);
+    match attr_valued(name, &a.value) {
         Some(AttrTarget::Styles(ids)) => crate::anchor_inset::rows_or(a, ids),
-        Some(AttrTarget::Shorthand) => crate::shorthands::rows(&a.name).to_vec(),
+        Some(AttrTarget::Shorthand) => crate::shorthands::rows(name).to_vec(),
         Some(AttrTarget::Flex) => vec![StyleId::FlexGrow, StyleId::FlexShrink, StyleId::FlexBasis],
         _ => Vec::new(),
     }

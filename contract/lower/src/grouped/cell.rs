@@ -520,6 +520,9 @@ fn without_box(
     // clear a class's corner, and a longhand can replace part of a shorthand.
     let mut seen = exact_kernel::StyleMask::default();
     for a in classed.iter().chain(attrs).rev() {
+        if contract_syntax::media::base_attr(&a.name) != a.name {
+            continue;
+        }
         let mut written = exact_kernel::StyleMask::default();
         for id in crate::tags::rows(a) {
             if !seen.has(id) && a.written {

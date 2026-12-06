@@ -1346,3 +1346,30 @@ fn removing_a_dotted_length_token_matches_build_for_whole_rows_and_arms() {
         removed,
     );
 }
+
+/// Unmapped `:active` rows stay outside `theme::rows`'s write check while a
+/// background build is held, matching `origin/main` and post-verified builds.
+#[test]
+fn unmapped_active_rows_do_not_block_design_writes() {
+    for (tag, contract, op) in [
+        (
+            "rows-unmapped-active-pad",
+            "component App\n  view\n    view\n      :active\n        padding=\"var(--gap)\"\n",
+            json!({"op": "set-token", "name": "gap", "value": "#444444"}),
+        ),
+        (
+            "rows-unmapped-active-border",
+            "component App\n  view\n    view\n      :active\n        border=\"1px solid var(--ink)\"\n",
+            json!({"op": "set-token", "name": "ink", "value": "8px"}),
+        ),
+    ] {
+        let dir = reading(tag);
+        std::fs::write(dir.join("app.forma"), DESIGN).unwrap();
+        std::fs::write(dir.join("app.contract"), contract).unwrap();
+        let (mut s, _release) = held(&dir);
+        let written = transaction(&mut s, &dir, op);
+        assert!(written.get("ok").is_some(), "{tag}: {written}");
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

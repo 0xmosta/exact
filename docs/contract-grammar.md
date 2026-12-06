@@ -256,8 +256,10 @@ element before its children (never nested, and never inside a `:state` part):
 `@media (min-width: 900px)`, `@media (max-width: 899px)`, `@media (min-width: 600px) and (max-width: 1199px)`,
 or Media Queries Level 4 ranges (`@media (width >= 900px)`, `@media (600px <= width < 1200px)`).
 Widths are non-negative `px` (or unitless `0`). Only literal style rows (theme
-tokens and `unset` included) are admitted. A non-style attribute raises
-`lower-media-attr`. An authored computed expression raises `contract-style-literal`,
+tokens and `unset` included) are admitted. A length row may read a node's custom
+property with `var(--name)`, as outside `@media`; a custom property declaration
+(`--name="..."`) cannot be set inside `@media` (`lower-media-attr`). A non-style
+attribute also raises `lower-media-attr`. An authored computed expression raises `contract-style-literal`,
 and a non-literal row that reaches lowering raises `lower-media-value`. A row that
 differs across the arms of a conditional `class=` raises `lower-media-class`. Use a
 plain `class=Name` or move the breakpoint into the class condition. App components

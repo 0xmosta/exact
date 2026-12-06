@@ -245,14 +245,21 @@ pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
     let mut out = Rewritten::default();
     let rewritten = &mut file.names.var_rewritten;
     for s in &mut file.styles {
-        rows(&mut s.attrs, tokens, &mut out, rewritten, true);
+        rows(
+            &mut s.attrs,
+            tokens,
+            &mut out,
+            rewritten,
+            Some(&s.name),
+            true,
+        );
     }
     for s in file.decorations.iter_mut().chain(&mut file.atoms) {
-        rows(&mut s.attrs, tokens, &mut out, rewritten, false);
+        rows(&mut s.attrs, tokens, &mut out, rewritten, None, false);
     }
     for k in &mut file.keyframes {
         for frame in &mut k.frames {
-            rows(&mut frame.attrs, tokens, &mut out, rewritten, false);
+            rows(&mut frame.attrs, tokens, &mut out, rewritten, None, false);
         }
     }
     // A `fn`'s or a `derive`'s value that is one `var()` naming a token, through `?:` and `match`, is that token,
@@ -495,7 +502,7 @@ fn nodes(
             Node::Element {
                 attrs, children, ..
             } => {
-                rows(attrs, tokens, out, rewritten, true);
+                rows(attrs, tokens, out, rewritten, None, true);
                 nodes(children, tokens, out, rewritten);
             }
             Node::Use { args, children, .. } => {
@@ -515,15 +522,25 @@ fn nodes(
 }
 
 /// A list's style rows rewritten; one with a `var()` no token answers is
-/// refused and dropped, as is a custom property named as a token is.
+/// refused and dropped, as is a custom property named as a token is or
+/// declared inside `@media`.
 fn rows(
     list: &mut Vec<Attr>,
     tokens: &Tokens,
     out: &mut Rewritten,
     rewritten: &mut std::collections::BTreeSet<Span>,
+    style: Option<&str>,
     hint_mode: bool,
 ) {
     list.retain_mut(|a| {
+        if let Some((query, prop)) =
+            contract_syntax::media::media_of(&a.name).filter(|(_, p)| is_author_name(p))
+        {
+            let e = crate::media_rules::refuse_attr(prop, query, &a.value, a.span, style)
+                .expect("custom property in @media is always refused");
+            out.refused.push(e);
+            return false;
+        }
         if !tags::style(&a.name) {
             return true;
         }
@@ -1095,7 +1112,8 @@ fn refusal(
     tokens: &Tokens,
     hint_mode: bool,
 ) -> LowerError {
-    let written = format!("`{}=\"{literal}\"`", a.name);
+    let prop = contract_syntax::media::base_attr(&a.name);
+    let written = format!("`{prop}=\"{literal}\"`");
     let (id, message) = match why {
         Why::Unnamed => (
             "lower-attr-value",
@@ -1103,7 +1121,7 @@ fn refusal(
         ),
         Why::Computed => (
             "lower-attr-value",
-            format!("{written}: a `var()` names its token whole; a token's name from data is the value itself (`{}=name`), which the runtime reads against the design", a.name),
+            format!("{written}: a `var()` names its token whole; a token's name from data is the value itself (`{prop}=name`), which the runtime reads against the design"),
         ),
         Why::Host(name) => (
             "lower-attr-value",
@@ -1111,11 +1129,11 @@ fn refusal(
         ),
         Why::Segment(name) if tags::rows(a).into_iter().any(local_inset) => (
             "lower-attr-value",
-            format!("{written}: `{}` sets the content owner's inset, which no report of the owner's segments reaches, so it reads no owner segment (`--{name}`); write the length it holds, or read the segment in the lengths that pad by the inset", a.name),
+            format!("{written}: `{prop}` sets the content owner's inset, which no report of the owner's segments reaches, so it reads no owner segment (`--{name}`); write the length it holds, or read the segment in the lengths that pad by the inset"),
         ),
         Why::Segment(name) => (
             "lower-attr-value",
-            format!("{written}: `--{name}` is a field of the owner's segment, a length that a length (`padding`, `width`, …) or a declaration reads; `{}` reads none", a.name),
+            format!("{written}: `--{name}` is a field of the owner's segment, a length that a length (`padding`, `width`, …) or a declaration reads; `{prop}` reads none"),
         ),
         Why::NotLength(name) => (
             "lower-attr-value",
@@ -1123,11 +1141,11 @@ fn refusal(
         ),
         Why::Token(name) => (
             "lower-attr-value",
-            format!("`{}`: `{name}` is a token of this app's design, and `var(--{name})` reads the token, so no node declares a custom property of that name; name the property otherwise", a.name),
+            format!("`{prop}`: `{name}` is a token of this app's design, and `var(--{name})` reads the token, so no node declares a custom property of that name; name the property otherwise"),
         ),
         Why::Runtime(name) if tags::rows(a).into_iter().any(local_inset) => (
             "lower-attr-value",
-            format!("{written}: `{}` sets the content owner's inset, which the kernel resolves before any custom property, so it reads none; write the length `--{name}` holds", a.name),
+            format!("{written}: `{prop}` sets the content owner's inset, which the kernel resolves before any custom property, so it reads none; write the length `--{name}` holds"),
         ),
         Why::Runtime(name) => {
             let mode = if hint_mode && color_row(a) {
@@ -1137,7 +1155,7 @@ fn refusal(
             };
             (
                 "lower-attr-value",
-                format!("{written}: `--{name}` is a custom property a node declares, which a length (`padding`, `width`, …) or another declaration reads; `{}` names a token of the design (`var(--name)` of a token, or a role){mode}", a.name),
+                format!("{written}: `--{name}` is a custom property a node declares, which a length (`padding`, `width`, …) or another declaration reads; `{prop}` names a token of the design (`var(--name)` of a token, or a role){mode}"),
             )
         }
         Why::Unknown(name, fallback) => {
@@ -1169,7 +1187,7 @@ fn refusal(
                 .map(|(n, _)| format!("; `var(--{n})` names `{n}`"))
                 .unwrap_or_default();
             let role = crate::theme::role_named(&format!("-{name}"))
-                .map(|(_, row)| format!("; `{row}` is a role, which a row names bare (`{}=\"{row}\"`)", a.name))
+                .map(|(_, row)| format!("; `{row}` is a role, which a row names bare (`{prop}=\"{row}\"`)"))
                 .unwrap_or_default();
             let fallback = if fallback {
                 "; the fallback is not used for a name the design lacks, so a misspelt name never ships it"
@@ -1226,10 +1244,7 @@ fn kinds(a: &Attr) -> Vec<forma::Kind> {
         "font-family" => return vec![T::Family],
         _ => {}
     }
-    let rows = tags::rows(&Attr {
-        name: name.to_string(),
-        ..a.clone()
-    });
+    let rows = tags::rows(a);
     [
         (K::Color, T::Color),
         (K::Length, T::Length),

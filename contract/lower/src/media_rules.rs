@@ -29,12 +29,39 @@ pub(crate) struct MediaBlock {
     pub attrs: Vec<Attr>,
 }
 
-/// Whether `name` with `value` is a CSS style property admitted inside `@media`.
-pub(crate) fn is_admitted_style(name: &str, value: &Expr) -> bool {
-    matches!(
-        tags::attr_valued(name, value),
+/// Refusal when `prop` with `value` is not admitted inside `@media {query}`.
+/// `style` names the enclosing `style` declaration when checked there.
+pub(crate) fn refuse_attr(
+    prop: &str,
+    query: &str,
+    value: &Expr,
+    span: Span,
+    style: Option<&str>,
+) -> Option<LowerError> {
+    let in_style = style.map_or(String::new(), |s| format!(" in `style {s}`"));
+    if exact_kernel::style::safe_area_properties::is_author_name(prop) {
+        return Some(LowerError {
+            id: "lower-media-attr",
+            message: format!(
+                "`{prop}` cannot be declared inside `@media {query}`{in_style}: a node's custom property declarations are lowered as one row, which a `@media` block would replace; write the varying length in the reader's own `@media` row"
+            ),
+            span,
+        });
+    }
+    if matches!(
+        tags::attr_valued(prop, value),
         Some(AttrTarget::Styles(_) | AttrTarget::Flex | AttrTarget::Shorthand)
-    )
+    ) {
+        return None;
+    }
+    Some(LowerError {
+        id: "lower-media-attr",
+        message: format!(
+            "`{prop}` cannot be used inside `@media {query}`{in_style}: `@media` sets CSS style properties only{}",
+            crate::lint::css_hint(prop).unwrap_or_default()
+        ),
+        span,
+    })
 }
 
 fn is_media_literal(e: &Expr) -> bool {
@@ -91,15 +118,8 @@ pub(crate) fn extract(
                 a.span,
             );
         }
-        if !is_admitted_style(prop, &a.value) {
-            return err(
-                "lower-media-attr",
-                format!(
-                    "`{prop}` cannot be used inside `@media {query_str}`: `@media` sets CSS style properties only{}",
-                    crate::lint::css_hint(prop).unwrap_or_default()
-                ),
-                a.span,
-            );
+        if let Some(e) = refuse_attr(prop, query_str, &a.value, a.span, None) {
+            return Err(e);
         }
         let unwrapped = Attr {
             name: prop.to_string(),

@@ -202,14 +202,17 @@ fn classes(attrs: &[Attr]) -> Vec<(&str, Span)> {
     out
 }
 
-/// The style rows an attribute writes, a state part's as its row's
-/// (`:disabled background-color` is `background-color`'s).
+/// The style rows an attribute writes, as authored (`:active background-color`
+/// checks `background-color` for part admission while lowering keeps its
+/// press-row mapping).
 pub(crate) fn rows_of(a: &Attr) -> Vec<StyleId> {
-    let row = contract_syntax::media::base_attr(&a.name);
-    tags::rows(&Attr {
-        name: row.to_string(),
-        ..a.clone()
-    })
+    match contract_syntax::state::state_of(&a.name) {
+        Some(("active", row)) => tags::rows(&Attr {
+            name: row.to_string(),
+            ..a.clone()
+        }),
+        _ => tags::rows(a),
+    }
 }
 
 /// Each refusal of `c`'s anatomy, its styles found in `file`.

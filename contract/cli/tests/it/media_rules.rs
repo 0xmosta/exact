@@ -608,3 +608,209 @@ component Card
         .replace("on ? Wide", "on and snapshot_viewport.width >= 900 ? Wide");
     contract::snapshot::compile(&with_inject, &widget).expect("viewport inject compiles");
 }
+
+#[test]
+fn media_length_reads_ancestor_custom_property() {
+    let class_form = r#"style Scroller
+  --inset-top="var(--exact-safe-area-inset-top)"
+
+style Spacer
+  padding-top="calc(56px + var(--inset-top))"
+  @media (min-width: 900px)
+    padding-top="calc(68px + var(--inset-top))"
+
+component App
+  view
+    main class=Scroller
+      view class=Spacer testId="spacer"
+        view height=10 testId="probe"
+      text "Content"
+"#;
+    let element_form = r#"component App
+  view
+    main --inset-top="10px"
+      view padding-top="calc(56px + var(--inset-top))" testId="spacer"
+        @media (min-width: 900px)
+          padding-top="calc(68px + var(--inset-top))"
+        view height=10 testId="probe"
+      text "Content"
+"#;
+    let class_plan = contract::compile(class_form).expect("class-level @media reading custom prop");
+    assert_eq!(class_plan.media.len(), 1);
+    let elem_plan =
+        contract::compile(element_form).expect("element-level @media reading custom prop");
+    assert_eq!(elem_plan.media.len(), 1);
+
+    // Runner + kernel: resolves to the matching @media block's length at >= 900px and base otherwise.
+    let plan = Plan::decode(&elem_plan.encode()).unwrap();
+    let mut runner = exact_runner::Runner::boot(
+        plan,
+        crate::source::boxed(()),
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let probe_y = |r: &mut exact_runner::Runner<crate::source::Source>, width: f64| -> f32 {
+        r.set_viewport(width, 800.0).unwrap();
+        r.kernel_mut()
+            .compute_layout(1, exact_kernel::Offer::definite(width as f32, 800.0))
+            .unwrap();
+        let k = r.kernel();
+        k.node_by_key(k.find_by_test_id("probe")[0])
+            .unwrap()
+            .frame
+            .y
+    };
+    assert_eq!(probe_y(&mut runner, 600.0), 66.0);
+    assert_eq!(probe_y(&mut runner, 1000.0), 78.0);
+    assert_eq!(probe_y(&mut runner, 600.0), 66.0);
+}
+
+#[test]
+fn media_refuses_custom_property_declaration_and_non_length_var() {
+    let style_decl = r#"style Spacer
+  --head="56px"
+  @media (min-width: 900px)
+    --head="68px"
+  padding-top="var(--head)"
+
+component App
+  view
+    view class=Spacer
+      text "Content"
+"#;
+    let elem_decl = r#"component App
+  view
+    view --head="56px" padding-top="var(--head)"
+      @media (min-width: 900px)
+        --head="68px"
+      text "Content"
+"#;
+    for (label, src) in [("style", style_decl), ("element", elem_decl)] {
+        let err = contract::compile(src).expect_err(&format!("{label}: declaration in @media"));
+        assert_eq!(err.id, "lower-media-attr", "{label}: {err}");
+        assert!(
+            err.message.contains("one row")
+                && err.message.contains("replace")
+                && err.message.contains("reader's own `@media` row"),
+            "{label}: {}",
+            err.message
+        );
+        assert!(
+            !err.message
+                .contains("expected `--name: <length>` declarations"),
+            "{label}: {}",
+            err.message
+        );
+    }
+
+    // Non-length rows inside @media still refuse a node's custom property with the base row's message.
+    for (row, value) in [
+        ("color", "var(--inset-top)"),
+        ("box-shadow", "0 0 var(--inset-top) #000"),
+    ] {
+        let base_src = format!(
+            "component App\n  view\n    main --inset-top=\"10px\"\n      view {row}=\"{value}\"\n"
+        );
+        let media_src = format!(
+            "component App\n  view\n    main --inset-top=\"10px\"\n      view\n        @media (min-width: 900px)\n          {row}=\"{value}\"\n"
+        );
+        let base_err = contract::compile(&base_src).expect_err(row);
+        let media_err = contract::compile(&media_src).expect_err(row);
+        assert_eq!(media_err.id, "lower-attr-value", "{row}: {media_err}");
+        assert_eq!(media_err.message, base_err.message, "{row}");
+        assert!(!media_err.message.contains("@media"), "{row}: {media_err}");
+    }
+
+    // `:hover` and `:active` holding a length with a node's custom property fail with `lower-state-row`.
+    for state in ["hover", "active"] {
+        let src = format!(
+            "style Scroller\n  --inset-top=\"var(--exact-safe-area-inset-top)\"\n\nstyle Spacer\n  padding-top=\"calc(56px + var(--inset-top))\"\n  :{state}\n    padding-top=\"calc(68px + var(--inset-top))\"\n\ncomponent App\n  view\n    main class=Scroller\n      view class=Spacer\n      text \"Content\"\n"
+        );
+        let err = contract::compile(&src).expect_err(state);
+        assert_eq!(err.id, "lower-state-row", ":{state}: {err}");
+    }
+
+    // Unknown token inside `@media`, `:hover`, or unmapped `:active` names the property and kind, never the carrier name.
+    for (label, block, kind_word) in [
+        (
+            "@media",
+            "@media (min-width: 900px)\n          padding-top=\"var(--missing)\"",
+            "length",
+        ),
+        (
+            ":hover",
+            ":hover\n          color=\"var(--missing)\"",
+            "colour",
+        ),
+        (
+            ":active",
+            ":active\n          border-color=\"var(--missing)\"",
+            "colour",
+        ),
+    ] {
+        let src = format!(
+            "theme\n  ink=\"#111111\"\ncomponent App\n  view\n    view\n      view\n        {block}\n"
+        );
+        let err = contract::compile(&src).expect_err(label);
+        assert_eq!(err.id, "forma-unknown-token", "{label}: {err}");
+        assert!(
+            !err.message.contains(label) && err.message.contains(kind_word),
+            "{label}: unexpected diagnostic: {}",
+            err.message
+        );
+    }
+
+    // Custom property declaration inside `@media` referencing itself or an unknown name reports `lower-media-attr`, not `forma-unknown-token`.
+    let style_self_var = r#"style Spacer
+  @media (min-width: 900px)
+    --head="var(--head)"
+
+component App
+  view
+    view class=Spacer
+      text "Content"
+"#;
+    let elem_self_var = r#"component App
+  view
+    view
+      @media (min-width: 900px)
+        --head="var(--head)"
+      text "Content"
+"#;
+    for (label, src) in [("style-self", style_self_var), ("elem-self", elem_self_var)] {
+        let err = contract::compile(src).expect_err(label);
+        assert_eq!(err.id, "lower-media-attr", "{label}: {err}");
+        assert!(
+            err.message.contains("one row") && err.message.contains("reader's own `@media` row"),
+            "{label}: {}",
+            err.message
+        );
+    }
+
+    // One-sidedness: a grouped list section with `@media` layout rows and no `var()` still builds.
+    let grouped_section = r#"component App
+  view
+    list appearance="auto"
+      section
+        @media (min-width: 900px)
+          padding-top=0
+        view
+          text "Row"
+"#;
+    contract::compile(grouped_section).expect("grouped section @media without var builds");
+
+    // Unmapped `:active` rows on a `buttonStyle` button report `lower-state-row`, not `lower-button-style`.
+    for (style, row) in [
+        ("plain", "border-color=\"#abcdef\""),
+        ("bordered", "border-color=\"red\""),
+        ("bordered", "border=\"1px solid red\""),
+    ] {
+        let src = format!(
+            "component App\n  view\n    button \"Go\" buttonStyle=\"{style}\"\n      :active\n        {row}\n"
+        );
+        let err = contract::compile(&src).expect_err(row);
+        assert_eq!(err.id, "lower-state-row", "{style} {row}: {err}");
+    }
+}
