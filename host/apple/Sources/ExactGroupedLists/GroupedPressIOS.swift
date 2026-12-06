@@ -19,7 +19,9 @@ extension GroupedCell {
             value.channels(dark: traits.userInterfaceStyle == .dark).map(TextEngine.color) ?? .clear
         } }
         configurationUpdateHandler = { cell, state in
-            let down = enabled && state.isHighlighted
+            // Paints the authored press only while a touch or `forcedPressed` holds the row: the spring cue is no
+            // press, and shows UIKit's own highlight (Contract `:active`)
+            let down = enabled && (cell.isHighlighted || (cell as? GroupedCell)?.forcedPressed == true)
             nativeUpdate?(cell, state)
             var ground = nativeUpdate == nil ? background.updated(for: state) : cell.backgroundConfiguration ?? .clear()
             var shown = content.updated(for: state)

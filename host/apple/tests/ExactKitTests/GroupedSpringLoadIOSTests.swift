@@ -135,6 +135,188 @@ final class GroupedSpringLoadIOSTests: GroupedListFixture {
         drops.dropInteraction(inter, sessionDidEnd: activeSession)
     }
 
+    /// A sidebar row springs with the cue UIKit's sidebar list gives its own rows: nothing while the drag may spring
+    /// it, then two blinks of the cell's own highlight while UIKit activates it, apart from UIKit's touch highlight. A
+    /// carried custom row keeps UIKit's default effect.
+    func testASidebarRowSpringsWithTwoBlinksOfItsCellsOwnHighlight() throws {
+        ExactNavigation.install()
+        // Card-less sections, whose rows draw their highlight through the list's configuration handler
+        var tenIsCustom = false
+        let p = presenter {
+            var m = self.model("sidebar", custom: true)
+            for i in m.sections.indices { m.sections[i].card = false }
+            if tenIsCustom { m.sections[0].rows[0] = Row(view: 10, custom: true, pressable: true) }
+            return m
+        }
+        defer { window.isHidden = true }
+        let l = try list(p)
+        p.apply(wireBatch([
+            ["op": "props", "id": 10, "set": ["springload": "true"]],
+            ["op": "props", "id": 21, "set": ["springload": "true"]],
+        ]))
+        func springs(_ cell: GroupedCell) -> [UISpringLoadedInteraction] { cell.interactions.compactMap { $0 as? UISpringLoadedInteraction } }
+        // Row 10, a standard row with an icon
+        let row = try XCTUnwrap(try cell(p, 10) as? GroupedCell)
+        let interaction = try XCTUnwrap(springs(row).first)
+        let effect = try XCTUnwrap(interaction.interactionEffect as? GroupedSpringLoadEffect, "the row's interaction carries its own effect, not UIKit's default")
+        let context = MockSpringContext(point: row.convert(CGPoint(x: row.bounds.midX, y: row.bounds.midY), to: nil))
+        func tell(_ state: UISpringLoadedInteractionEffectState, _ effect: GroupedSpringLoadEffect, _ interaction: UISpringLoadedInteraction) {
+            context.state = state
+            effect.interaction(interaction, didChangeWith: context)
+        }
+        // UIKit's own highlight of the row, as a touch gives it: a sidebar row's icon and title fade
+        func look() -> [AnyHashable?] {
+            row.layoutIfNeeded()
+            return [row.backgroundConfiguration.map(AnyHashable.init), (row.contentConfiguration as? UIListContentConfiguration).map(AnyHashable.init)]
+        }
+        let resting = look()
+        row.isHighlighted = true
+        let highlighted = look()
+        row.isHighlighted = false
+        XCTAssertNotEqual(highlighted, resting, "UIKit's highlight changes the row's look")
+        XCTAssertEqual(look(), resting)
+
+        tell(.possible, effect, interaction)
+        XCTAssertNil(row.springBlink, "a drag that may spring the row cues nothing yet")
+        tell(.activating, effect, interaction)
+        let blink = try XCTUnwrap(row.springBlink)
+        XCTAssertEqual(blink.timeInterval, 0.1)
+        XCTAssertFalse(row.configurationState.isHighlighted, "the first blink comes 0.1 s into the activation")
+        // The run loop gives the first edge, so the timer is scheduled; the test fires the rest
+        let deadline = Date().addingTimeInterval(2)
+        while !row.springHighlighted, Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+        var edges = [row.configurationState.isHighlighted]
+        XCTAssertEqual(look(), highlighted, "the row's own highlight")
+        for _ in 0..<4 {
+            blink.fire()
+            edges.append(row.configurationState.isHighlighted)
+        }
+        XCTAssertEqual(edges, [true, false, true, false, false], "two blinks, ending clear")
+        XCTAssertFalse(blink.isValid)
+        XCTAssertFalse(row.isHighlighted, "UIKit's own highlight stays UIKit's")
+        tell(.activating, effect, interaction)
+        XCTAssertTrue(row.springBlink === blink, "a repeated activation does not blink again")
+        tell(.activated, effect, interaction)
+        XCTAssertNil(row.springBlink, "UIKit activating the row ends the cue")
+        XCTAssertEqual(look(), resting)
+
+        // A drag that leaves while the highlight is on clears it
+        tell(.activating, effect, interaction)
+        try XCTUnwrap(row.springBlink).fire()
+        XCTAssertTrue(row.configurationState.isHighlighted)
+        tell(.inactive, effect, interaction)
+        XCTAssertNil(row.springBlink)
+        XCTAssertFalse(row.configurationState.isHighlighted)
+
+        // UIKit's touch highlight and the spring cue each keep the other, in either order
+        row.isHighlighted = true
+        tell(.activating, effect, interaction)
+        try XCTUnwrap(row.springBlink).fire()
+        tell(.inactive, effect, interaction)
+        XCTAssertTrue(row.configurationState.isHighlighted, "the drag leaving keeps a touch's highlight")
+        row.isHighlighted = false
+        tell(.activating, effect, interaction)
+        try XCTUnwrap(row.springBlink).fire()
+        row.isHighlighted = true
+        row.isHighlighted = false
+        XCTAssertTrue(row.configurationState.isHighlighted, "a touch ending keeps the spring cue")
+        tell(.inactive, effect, interaction)
+        XCTAssertFalse(row.configurationState.isHighlighted)
+
+        // A new incarnation of the row gets a new interaction from the next batch; a late callback from the old one
+        // neither starts a blink nor stops the new one's
+        try XCTUnwrap(p.views[10]).incarnation &+= 1
+        p.apply(wireBatch([["op": "props", "id": 10, "set": ["springload": "true", "testId": "row10b"]]]))
+        l.collection.layoutIfNeeded()
+        let renewed = try XCTUnwrap(springs(row).first)
+        XCTAssertFalse(renewed === interaction, "the new incarnation gets a new interaction")
+        let renewedEffect = try XCTUnwrap(renewed.interactionEffect as? GroupedSpringLoadEffect)
+        tell(.activating, effect, interaction)
+        XCTAssertNil(row.springBlink, "a late activation from the old interaction cues nothing")
+        tell(.activating, renewedEffect, renewed)
+        tell(.inactive, effect, interaction)
+        XCTAssertNotNil(row.springBlink, "a late end from the old interaction leaves the new one's blink")
+
+        // The batch that turns `springload` off takes the interaction and its cue off in the middle of a blink
+        try XCTUnwrap(row.springBlink).fire()
+        XCTAssertTrue(row.springHighlighted)
+        p.apply(wireBatch([["op": "props", "id": 10, "set": ["springload": "false"]]]))
+        l.collection.layoutIfNeeded()
+        XCTAssertTrue(springs(row).isEmpty)
+        XCTAssertNil(row.springBlink)
+        XCTAssertFalse(row.configurationState.isHighlighted, "a row that stops spring loading keeps no cue from it")
+
+        // A lit standard row that turns custom in the same cell takes UIKit's default effect, and its cue goes
+        p.apply(wireBatch([["op": "props", "id": 10, "set": ["springload": "true"]]]))
+        l.collection.layoutIfNeeded()
+        let standardSpring = try XCTUnwrap(springs(row).first)
+        tell(.activating, try XCTUnwrap(standardSpring.interactionEffect as? GroupedSpringLoadEffect), standardSpring)
+        let litBlink = try XCTUnwrap(row.springBlink)
+        litBlink.fire()
+        XCTAssertTrue(row.springHighlighted)
+        tenIsCustom = true
+        p.apply(wireBatch([["op": "props", "id": 10, "set": ["testId": "row10c"]]]))
+        l.collection.layoutIfNeeded()
+        XCTAssertTrue(try cell(p, 10) === row, "the same cell")
+        XCTAssertEqual(springs(row).count, 1)
+        XCTAssertFalse(try XCTUnwrap(springs(row).first).interactionEffect is GroupedSpringLoadEffect)
+        XCTAssertFalse(litBlink.isValid)
+        XCTAssertFalse(row.springHighlighted)
+
+        // Carried custom row 21 keeps UIKit's default effect, which darkens its views too, and a style batch giving it
+        // a ground of its own keeps its interaction
+        let custom = try XCTUnwrap(try cell(p, 21) as? GroupedCell)
+        let customSpring = try XCTUnwrap(springs(custom).first)
+        XCTAssertFalse(customSpring.interactionEffect is GroupedSpringLoadEffect, "a carried custom row keeps UIKit's default effect")
+        p.apply(wireBatch([["op": "style", "id": 21, "style": ["text_color": [0, 0, 0, 255], "background_color": [255, 255, 255, 255], "written": ["background_color"]]]]))
+        l.collection.layoutIfNeeded()
+        XCTAssertEqual(springs(custom).count, 1)
+        XCTAssertTrue(springs(custom).first === customSpring, "a style batch keeps the row's interaction")
+    }
+
+    /// The spring cue is no press: a row's authored `:active` paint shows only while a touch holds the row, and the
+    /// cue shows UIKit's own highlight (Contract `:active`).
+    func testTheSpringCueLeavesARowsAuthoredPressPaintToATouch() throws {
+        ExactNavigation.install()
+        let p = presenter { self.model() }
+        defer { window.isHidden = true }
+        let row = try XCTUnwrap(try cell(p, 10) as? GroupedCell)
+        func fill() -> UIColor? {
+            row.layoutIfNeeded()
+            return row.backgroundConfiguration?.backgroundColor?.resolvedColor(with: row.traitCollection)
+        }
+        // UIKit's own highlight of the row, before it has authored press paint
+        let resting = fill()
+        row.isHighlighted = true
+        let highlighted = fill()
+        row.isHighlighted = false
+        XCTAssertNotEqual(highlighted, resting)
+        p.apply(wireBatch([
+            ["op": "props", "id": 10, "set": ["springload": "true"]],
+            ["op": "style", "id": 10, "style": ["press_background_color": [255, 0, 0, 255]]],
+        ]))
+        waitForMainQueue()
+        XCTAssertTrue(try cell(p, 10) === row, "the same cell")
+        let spring = try XCTUnwrap(row.interactions.compactMap { $0 as? UISpringLoadedInteraction }.first)
+        let effect = try XCTUnwrap(spring.interactionEffect as? GroupedSpringLoadEffect)
+        row.isHighlighted = true
+        XCTAssertEqual(fill(), .red, "a touch shows the authored press paint")
+        row.isHighlighted = false
+        let context = MockSpringContext(point: .zero)
+        context.state = .activating
+        effect.interaction(spring, didChangeWith: context)
+        try XCTUnwrap(row.springBlink).fire()
+        XCTAssertTrue(row.configurationState.isHighlighted)
+        XCTAssertEqual(fill(), highlighted, "a lit cue shows UIKit's highlight, not the authored press paint")
+        row.isHighlighted = true
+        XCTAssertEqual(fill(), .red, "a touch over the lit cue shows the authored press paint")
+        row.isHighlighted = false
+        XCTAssertTrue(row.configurationState.isHighlighted)
+        XCTAssertEqual(fill(), highlighted, "the touch ending leaves the cue without it")
+        context.state = .inactive
+        effect.interaction(spring, didChangeWith: context)
+    }
+
     /// A grouped row whose spring press pushes onto a `UINavigationController` stays
     /// selected through the push, and Exact's `RouteController.viewWillAppear`, through
     /// `groupedLists.appearing`, clears the selection on return.
@@ -178,7 +360,20 @@ final class GroupedSpringLoadIOSTests: GroupedListFixture {
             pressed.append(id)
             if id == 20 { nav.pushViewController(detail, animated: false) }
         }
-        cell20.activateSpringLoad(MockSpringContext(point: pushedPoint))
+        // UIKit activates the row while its cue is lit, telling the effect first and then the handler, as the probe
+        // recorded: the cue ends, and the press selects the row
+        let spring = try XCTUnwrap(cell20.interactions.compactMap { $0 as? UISpringLoadedInteraction }.first)
+        let effect = try XCTUnwrap(spring.interactionEffect as? GroupedSpringLoadEffect)
+        let context = MockSpringContext(point: pushedPoint)
+        context.state = .activating
+        effect.interaction(spring, didChangeWith: context)
+        try XCTUnwrap(cell20.springBlink).fire()
+        XCTAssertTrue(cell20.configurationState.isHighlighted)
+        context.state = .activated
+        effect.interaction(spring, didChangeWith: context)
+        cell20.activateSpringLoad(context, interaction: spring)
+        XCTAssertFalse(cell20.springHighlighted)
+        XCTAssertTrue(l.collection.indexPathsForSelectedItems?.contains(path20) == true, "the press selects the row")
         window.layoutIfNeeded()
         until("the spring press pushes the detail") { nav.topViewController === detail }
         XCTAssertEqual(pressed, [20])

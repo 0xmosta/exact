@@ -1338,7 +1338,7 @@ final class DropAcceptIOSTests: XCTestCase {
 final class MockSpringContext: NSObject, UISpringLoadedInteractionContext {
     let point: CGPoint
     init(point: CGPoint) { self.point = point }
-    var state: UISpringLoadedInteractionEffectState { .inactive }
+    var state: UISpringLoadedInteractionEffectState = .inactive
     var targetView: UIView?
     var targetItem: Any?
     func location(in view: UIView?) -> CGPoint { view.map { $0.convert(point, from: nil) } ?? point }

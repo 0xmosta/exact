@@ -131,9 +131,12 @@ final class GroupedCell: UICollectionViewListCell {
         (superview as? GroupedCollectionView)?.marginsChanged()
     }
     var forcedPressed = false { didSet { if forcedPressed != oldValue { setNeedsUpdateConfiguration() } } }
+    /// The spring-loading cue's blink (`GroupedSpringLoadEffect`), apart from UIKit's own highlight so that neither
+    /// clears the other
+    var springHighlighted = false { didSet { if springHighlighted != oldValue { setNeedsUpdateConfiguration() } } }
     override var configurationState: UICellConfigurationState {
         var state = super.configurationState
-        state.isHighlighted = state.isHighlighted || forcedPressed
+        state.isHighlighted = state.isHighlighted || forcedPressed || springHighlighted
         return state
     }
     #if os(iOS)
@@ -188,6 +191,8 @@ final class GroupedCell: UICollectionViewListCell {
     }
     weak var menuSource: NodeView?
     var springLoadInteraction: UISpringLoadedInteraction?
+    var springBlink: Timer?
+    var springBlinkEdges = 0
     var springLoadOwner: (id: UInt32, incarnation: UInt64)?
     weak var springLoadList: GroupedListView?
     private var detailButton: UIButton?
