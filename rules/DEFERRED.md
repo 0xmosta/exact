@@ -1874,7 +1874,9 @@ reading. Nothing that isn't HTML is added by it.
   `MapMarker.image` + `anchor` stay refused/deferred.
   **Expanded (Charlie, 2026-12-05, #3305; LLP 1133.021 D4–D5):** `exact-map`
   accepts `apple.mapType` (`standard`, `satellite`, `hybrid`, `mutedStandard`)
-  and `apple.emphasisStyle` (`default`, `muted`) on iOS, macOS and tvOS.
+  and `apple.emphasisStyle` (`default`, `muted`) on iOS, macOS and tvOS, and
+  `android.mapType` (`normal`, `satellite`, `hybrid`, `terrain`) and
+  `android.mapId` (creation-time Google Cloud map ID) on Android.
 - **Expanded (Charlie, 2026-10-26, "Accept r5, services first
   (Recommended)", waived; LLP 1133.033 §13 question 9):** a foreground
   service the host keeps on Android, claimed by a package for a capture

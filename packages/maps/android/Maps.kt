@@ -12,7 +12,10 @@
 //   is `{"exact:event": "moveend", "args": [camera]}`, LLP 1133.021 §9 item 2); `change` is a marker the person
 //   tapped, or `""` when they tap the map away from one, never a selection a prop asked for.
 // - Under the agent (unless bound with `--bind maps`) the map type is `none` under a tile overlay of plain tiles
-//   (§12), so nothing is fetched and a screenshot is stable; the markers stay the SDK's.
+//   (§12), so nothing is fetched and a screenshot is stable; the markers stay the SDK's and plain tiles win over
+//   authored `android.mapType`.
+// - `android.mapId` passes through `GoogleMapOptions().mapId(id)` at creation (changes after mount are refused once);
+//   `android.mapType` validates before creation, applies before `MapsModule.hatch`, and restores its snapshot on clear.
 // - The reader forwards each hosted view's activity lifecycle, including saved state (LLP 1133.021 §9 item 4).
 // - The hatch (D5) is given the `GoogleMap` at `onMapReady`, after the module's own setup.
 package exact.maps
@@ -31,9 +34,12 @@ import android.util.LruCache
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.TextView
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.GoogleMap
+import com.google.android.gms.maps.GoogleMapOptions
 import com.google.android.gms.maps.MapView
 import com.google.android.gms.maps.model.BitmapDescriptor
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
@@ -63,52 +69,90 @@ class MapsModule(context: ExtensionContext) : ExactExtension(context) {
         @JvmStatic var hatch: ((GoogleMap) -> Unit)? = null
     }
 
-    private val maps = LinkedHashMap<MapView, OneMap>()
+    private val entries = LinkedHashMap<View, Entry>()
     override fun later(name: String, args: JSONObject, reply: (JSONObject) -> Unit) = reply(JSONObject().put("error", "NotSupportedError"))
+
+    private fun refuse(line: String) {
+        this.context.log(line)
+        try { this.context.journal(line) } catch (_: UnsatisfiedLinkError) {}
+    }
+
+    private fun validate(entry: Entry, props: JSONObject, checkMapId: Boolean): Boolean {
+        if (checkMapId) {
+            val next = parseMapId(props)
+            if (next != entry.lastMapId) {
+                entry.lastMapId = next
+                if (next != entry.mapId) refuse("map ${entry.id}: android.mapId is set only at creation and cannot change after mount")
+            }
+        }
+        val raw = if (props.isNull("android.mapType")) null else props.opt("android.mapType")?.toString() ?: ""
+        val parsed = raw?.let(MAP_TYPES::get)
+        if (raw != null && parsed == null) {
+            if (entry.lastBadType != raw) {
+                entry.lastBadType = raw
+                refuse("map ${entry.id}: invalid android.mapType `$raw`: expected normal, satellite, hybrid, or terrain")
+            }
+            return false
+        }
+        entry.lastBadType = null
+        entry.mapType = parsed
+        return true
+    }
+
+    private fun attachMap(entry: Entry, context: Context, container: FrameLayout?, props: JSONObject): OneMap {
+        val mapId = parseMapId(props).also { entry.mapId = it; entry.lastMapId = it }
+        val view = if (mapId != null) HostedMapView(context, GoogleMapOptions().mapId(mapId)) else HostedMapView(context)
+        container?.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        return OneMap(entry.id, view, this.context.agent, props, entry.mapType, entry.emit!!, this.context::log).also {
+            view.owner = it
+            entry.map = it
+            entries[container ?: view] = entry
+        }
+    }
+
+    private fun startMap(host: View, map: OneMap, state: android.os.Bundle?) {
+        map.restore(state)
+        map.view.onCreate(state)
+        map.view.getMapAsync(map::ready)
+        if (entries[host]?.map === map) map.emit("load", "")
+    }
 
     override fun view(tag: String, session: String, id: String, context: Context, props: JSONObject, emit: (String, String) -> Unit): View {
         require(tag == "exact-map") { "no view $tag" }
-        if (!this.context.config.has("apiKey")) {
+        val entry = Entry(id, parseMapId(props), emit.takeIf { this.context.config.has("apiKey") })
+        val valid = validate(entry, props, checkMapId = false)
+        if (entry.emit == null) {
             this.context.log("map $id: no Maps SDK key in this build, so no map")
             return TextView(context).apply {
                 text = "No Google Maps key in this development build: set the variable app.json names for @exact/maps' apiKey"
                 gravity = Gravity.CENTER
                 setPadding(32, 32, 32, 32)
-            }
+            }.also { entries[it] = entry }
         }
-        var owner: OneMap? = null
-        val view = object : MapView(context) {
-            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-                // Reserve the map's pan before a parent can intercept the move that crosses touch slop.
-                if (event.actionMasked == MotionEvent.ACTION_DOWN) parent?.requestDisallowInterceptTouchEvent(true)
-                return super.dispatchTouchEvent(event)
-            }
-
-            override fun onConfigurationChanged(newConfig: Configuration) {
-                super.onConfigurationChanged(newConfig)
-                owner?.refreshBadges(newConfig)
-            }
-        }
-        val map = OneMap(id, view, this.context.agent, emit, this.context::log)
-        owner = map
-        maps[view] = map
-        map.set(props)
-        return view
+        return if (valid) attachMap(entry, context, null, props).view else FrameLayout(context).also { entries[it] = entry }
     }
 
-    override fun update(view: View, props: JSONObject) { maps[view]?.set(props) }
+    override fun update(view: View, props: JSONObject) {
+        val entry = entries[view] ?: return
+        val pending = entry.map == null && entry.emit != null
+        if (pending && entry.phase < 0 || !validate(entry, props, checkMapId = !pending)) return
+        entry.map?.let { it.set(props, entry.mapType); return }
+        if (!pending) return
+        val created = attachMap(entry, view.context, view as FrameLayout, props)
+        if (entry.phase >= 1) {
+            startMap(view, created, entry.savedState.also { entry.savedState = null })
+            if (entries[view]?.map === created && entry.phase >= 2) created.view.onStart()
+            if (entries[view]?.map === created && entry.phase >= 3) created.view.onResume()
+        }
+    }
 
-    override fun destroyView(view: View) { maps.remove(view) }
+    override fun destroyView(view: View) { entries.remove(view) }
 
     override fun viewLifecycle(view: View, event: ViewLifecycle, state: android.os.Bundle?) {
-        val map = maps[view] ?: return
+        val entry = entries[view] ?: return
+        val map = entry.map ?: run { if (entry.emit != null) entry.pendingLifecycle(event, state); return }
         when (event) {
-            ViewLifecycle.CREATE -> {
-                map.restore(state)
-                map.view.onCreate(state)
-                map.view.getMapAsync(map::ready)
-                map.emit("load", "")
-            }
+            ViewLifecycle.CREATE -> startMap(view, map, state)
             ViewLifecycle.START -> map.view.onStart()
             ViewLifecycle.RESUME -> map.view.onResume()
             ViewLifecycle.PAUSE -> map.view.onPause()
@@ -355,10 +399,58 @@ internal object BadgeStyle {
     }
 }
 
+private val MAP_TYPES = mapOf(
+    "normal" to GoogleMap.MAP_TYPE_NORMAL, "satellite" to GoogleMap.MAP_TYPE_SATELLITE,
+    "hybrid" to GoogleMap.MAP_TYPE_HYBRID, "terrain" to GoogleMap.MAP_TYPE_TERRAIN,
+)
+
+private fun parseMapId(props: JSONObject): String? =
+    if (props.isNull("android.mapId")) null else props.opt("android.mapId")?.toString()?.trim()?.ifEmpty { null }
+
+private class Entry(val id: String, var mapId: String?, val emit: ((String, String) -> Unit)?) {
+    var lastMapId: String? = mapId
+    var lastBadType: String? = null
+    var mapType: Int? = null
+    var map: OneMap? = null
+    var phase = 0 // Pending lifecycle: 0=uncreated, 1=created, 2=started, 3=resumed, -1=destroyed.
+    var savedState: android.os.Bundle? = null
+    fun pendingLifecycle(event: ViewLifecycle, state: android.os.Bundle?) {
+        if (phase < 0) return
+        when (event) {
+            ViewLifecycle.CREATE -> if (phase == 0) { phase = 1; savedState = state?.let { android.os.Bundle(it) } }
+            ViewLifecycle.START -> if (phase == 1) phase = 2
+            ViewLifecycle.RESUME -> if (phase >= 1) phase = 3
+            ViewLifecycle.PAUSE -> if (phase == 3) phase = 2
+            ViewLifecycle.STOP -> if (phase >= 2) phase = 1
+            ViewLifecycle.DESTROY -> { phase = -1; savedState = null }
+            ViewLifecycle.SAVE_INSTANCE_STATE -> if (state != null) savedState?.let(state::putAll)
+            ViewLifecycle.LOW_MEMORY -> {}
+        }
+    }
+}
+
+private class HostedMapView : MapView {
+    var owner: OneMap? = null
+    constructor(context: Context) : super(context)
+    constructor(context: Context, options: GoogleMapOptions) : super(context, options)
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        // Reserve the map's pan before a parent can intercept the move that crosses touch slop.
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) parent?.requestDisallowInterceptTouchEvent(true)
+        return super.dispatchTouchEvent(event)
+    }
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        owner?.refreshBadges(newConfig)
+    }
+}
+
 /** One map: its props, its markers, and what it tells the app. */
-private class OneMap(val id: String, val view: MapView, val plain: Boolean, val emit: (String, String) -> Unit, val log: (String) -> Unit) {
+private class OneMap(
+    val id: String, val view: MapView, val plain: Boolean, initialProps: JSONObject,
+    private var pendingMapType: Int?, val emit: (String, String) -> Unit, val log: (String) -> Unit,
+) {
     private var map: GoogleMap? = null
-    private var props = JSONObject()
+    private var props = JSONObject(initialProps.toString())
     private var first = true
     private var restoredCameraProps: JSONObject? = null
     private val markers = LinkedHashMap<String, Marker>()
@@ -366,10 +458,14 @@ private class OneMap(val id: String, val view: MapView, val plain: Boolean, val 
     private val iconCache = LruCache<BadgeKey, Pair<BitmapDescriptor, Float>>(256)
     private val warnedColors = HashSet<String>()
     private var currentSelected = ""
+    private var appliedMapType: Int? = null
+    private var savedMapType: Int? = null
+    init { check(pendingMapType == null || pendingMapType in MAP_TYPES.values) }
 
     // Compare authored camera values across reader replacement, independently of the SDK's saved camera.
     fun restore(state: android.os.Bundle?) {
         restoredCameraProps = state?.getString("exact.maps.cameraProps")?.let(::JSONObject)
+        savedMapType = if (state?.containsKey("exact.maps.savedMapType") == true) state.getInt("exact.maps.savedMapType") else null
     }
 
     fun save(state: android.os.Bundle) {
@@ -377,6 +473,7 @@ private class OneMap(val id: String, val view: MapView, val plain: Boolean, val 
             for (key in listOf("latitude", "longitude", "zoomLevel")) props.opt(key)?.let { saved.put(key, it) }
         }
         camera?.let { state.putString("exact.maps.cameraProps", it.toString()) }
+        savedMapType?.let { state.putInt("exact.maps.savedMapType", it) }
     }
 
     fun ready(m: GoogleMap) {
@@ -416,7 +513,7 @@ private class OneMap(val id: String, val view: MapView, val plain: Boolean, val 
         val kept = props
         props = JSONObject()
         first = true
-        set(kept)
+        set(kept, pendingMapType)
         MapsModule.hatch?.invoke(m)
     }
 
@@ -528,9 +625,25 @@ private class OneMap(val id: String, val view: MapView, val plain: Boolean, val 
         }
     }
 
-    fun set(next: JSONObject) {
+    private fun applyMapType(m: GoogleMap, nextType: Int?) {
+        if (plain) return
+        if (nextType != null && nextType != appliedMapType) {
+            if (savedMapType == null) savedMapType = m.mapType
+            m.mapType = nextType
+        } else if (nextType == null && savedMapType != null) {
+            m.mapType = savedMapType!!
+            savedMapType = null
+        }
+        appliedMapType = nextType
+        check((savedMapType != null) == (appliedMapType != null))
+    }
+
+    fun set(next: JSONObject, nextMapType: Int?) {
+        check(nextMapType == null || nextMapType in MAP_TYPES.values)
+        pendingMapType = nextMapType
         val m = map
-        if (m == null) { props = next; return }
+        if (m == null) { props = JSONObject(next.toString()); return }
+        applyMapType(m, nextMapType)
         val changed = { k: String -> first || next.opt(k)?.toString() != props.opt(k)?.toString() }
         val restored = restoredCameraProps
         val cameraChanged = { k: String ->

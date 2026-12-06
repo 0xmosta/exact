@@ -72,7 +72,7 @@ on iPhone/iPad, Mac and Apple TV:
    `apple.mapType="mutedStandard" apple.emphasisStyle="default"`: default
    emphasis wins over `mutedStandard`.
 3. **Clear.** Bind the map to an optional enum starting at `"satellite"` and add
-   a button that sets it to `none` in `apps/map-demo/app.contract`:
+   a button that sets it to `none` in an Android app created with `bun exact.mjs new <dir> --with android` (with `@exact/maps` and a Maps SDK key configured):
    ```contract
    state mapType: option<enum<"standard", "satellite">> = some("satellite")
    action clearStyle
@@ -114,3 +114,19 @@ build checks.
    without losing selection; TalkBack announces `<title>, <label>`.
 6. **A phone without Play services** (if one is at hand): the SDK's own
    message in the map's box.
+7. **Map style on real tiles (`android.mapType`, `android.mapId`).** Under the
+   agent, plain tiles (`MAP_TYPE_NONE`) replace Google Maps content
+   (LLP 1133.021 §12), so check both words in a live non-agent launch with a
+   Maps SDK key:
+   - Launch with `android.mapType="satellite"`, then `"hybrid"`, then
+     `"terrain"`: real satellite, hybrid road-labelled imagery and terrain tiles
+     draw under the markers with Google's logo visible.
+   - Bind `android.mapType` to an optional enum starting at `"satellite"` with a
+     button that clears it to `none` in `apps/map-demo/app.contract`: pressing
+     the button switches the same map back to normal road tiles (or the map
+     type `MapsModule.hatch` set before the first write) without dropping the
+     camera or markers.
+   - Launch with `android.mapId="<Google Cloud map ID>"`: the map renders the
+     cloud style configured for that ID. Changing `android.mapId` at run time
+     logs one refusal naming `android.mapId` and keeps the existing map, camera
+     and markers.

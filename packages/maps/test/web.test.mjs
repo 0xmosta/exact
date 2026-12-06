@@ -395,21 +395,26 @@ test('badged markers adapt live to color-scheme, stack by zIndex, and preserve p
   }
 });
 
-engineTest.chromium('a web map mounted with apple.mapType and apple.emphasisStyle draws its markers and reports the same state (#3305)', async () => {
+engineTest.chromium('a web map mounted with Apple or Android style words draws its markers and reports the same state (#3305)', async () => {
   const browser = await suiteBrowser();
   try {
     const read = p => p.evaluate(() => ({
       markers: [...document.querySelectorAll('.marker')].map(el => ({ id: el.dataset.marker, label: el.getAttribute('aria-label') })),
       camera: map.camera(), state: map.implementation.state(),
     }));
-    const plain = await mapPage(browser), styled = await mapPage(browser, { extraProps: { 'apple.mapType': 'satellite', 'apple.emphasisStyle': 'muted' } });
+    const plain = await mapPage(browser);
+    const appleStyled = await mapPage(browser, { extraProps: { 'apple.mapType': 'satellite', 'apple.emphasisStyle': 'muted' } });
+    const androidStyled = await mapPage(browser, { extraProps: { 'android.mapType': 'terrain', 'android.mapId': '8e0a97af9386fef' } });
     const initial = await read(plain);
     expect(initial.markers).toEqual([{ id: 'pin', label: 'pin' }]);
-    expect(await read(styled)).toEqual(initial);
+    expect(await read(appleStyled)).toEqual(initial);
+    expect(await read(androidStyled)).toEqual(initial);
     await plain.evaluate(() => map.setProps(map.last));
-    await styled.evaluate(() => map.setProps({ ...map.last, 'apple.mapType': 'hybrid' }));
+    await appleStyled.evaluate(() => map.setProps({ ...map.last, 'apple.mapType': 'hybrid' }));
+    await androidStyled.evaluate(() => map.setProps({ ...map.last, 'android.mapType': 'satellite', 'android.mapId': 'other-id' }));
     const updated = await read(plain);
     expect(updated.state.maps[0].markers).toEqual(['pin']);
-    expect(await read(styled)).toEqual(updated);
+    expect(await read(appleStyled)).toEqual(updated);
+    expect(await read(androidStyled)).toEqual(updated);
   } finally { await browser.close(); }
 });
