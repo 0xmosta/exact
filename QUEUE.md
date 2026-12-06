@@ -22,6 +22,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 
 
+
 - **On the iPhone Duo's rail (iOS 27.2), a search tab whose root field gains `autofocus`, loses it and gains it again throws** (2026-12-05, #3326; run on a simulator at `239dd0052b`). `followSearchTab` (`host/apple/Sources/ExactNavigation/IOS/TabsIOS.swift`) writes `automaticallyActivatesSearch` true, false, true, and UIKit raises `NSInternalInconsistencyException` "View has already been loaned out". Plain UIKit throws the same when a rail's search tab loses prominence and takes it again, by either property, and never when it is set once (#3326's earlier probes).
 - **iOS: a search root's header field removed in the action that pushes a route stays attached while the root is covered** (2026-12-04, #3326 review; read, not run; `host/apple/Sources/ExactNavigation/IOS/NavigationBarIOS.swift` `searchField`). It detaches only when `field != nil || !covered || search.paired`, so a covered root that is not paired keeps `navigationItem.searchController` until the pushed route pops back.
 - **Web wasm target ignores `compositionstart=` and `compositionend=` until its slice** (#2787, 2026-12-05). The web JS target delivers both composition events and native bakes refuse them by name; the wasm target still needs its own listener module, the two host event kinds and runner event dispatch.
