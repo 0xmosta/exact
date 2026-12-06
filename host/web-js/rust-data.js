@@ -3,7 +3,7 @@ import { rustGrantSet } from './admission-data.js';
 import { boundedHttpBody, longPollRefusal, streamed } from './http-body.js';
 import { rt } from './rt-link.js'; // (rt.js's own, as a lazy chunk takes them)
 import { heldReply } from './held.js';
-// A Rust data module on the JS runtime (LLP 1029.000's seam, ABI 14,
+// A Rust data module on the JS runtime (LLP 1029.000's seam, ABI 15,
 // `logic/abi/src/lib.rs`): the app's module wasm (importing at most the closed
 // deterministic host table, which rust-host.js supplies where the module
 // imports from it; LLP 1069.005 D5) and its plan's source
@@ -11,7 +11,13 @@ import { heldReply } from './held.js';
 // activated, every answer is a synchronous call, as the runner's
 // `DataSource::answer` is. Until then the runtime shows its compiled value or
 // placeholder and asks again at `ready`.
-const ABI = 14, utf8 = new TextEncoder(), text = new TextDecoder(), CALL = Symbol('call'), TARGET = Symbol('target');
+const ABI = 15, utf8 = new TextEncoder(), text = new TextDecoder(), CALL = Symbol('call'), TARGET = Symbol('target'), CALL_ID = Symbol.for('exact.call-id');
+// The page's call ids (LLP 1029.000 §3), outside every module instance, so a replacement never sees one twice.
+let lastCall = 0n;
+const newCall = () => {
+  if (lastCall === 0xffff_ffff_ffff_ffffn) throw new Error('logic ABI: the page has used every u64 call id');
+  return ++lastCall;
+};
 // shape.js's `FailureClass`, by its registered key, so this module imports nothing more.
 const FAILURE_CLASS = Symbol.for('exact.failure-class');
 const FAILURE_CLASSES = ['offline', 'timeout', 'refused', 'shape', 'storage', 'error'];
@@ -242,7 +248,7 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
       throw new Error(`logic ABI: target index ${owner.index} is out of u32 range`);
     return [mutation ? owner.parallel ? 3 : 2 : 1, owner.index, send ?? owner.sends];
   };
-  const targeted = (out, target) => { if (out.req && target) out.req[TARGET] = target; return out; };
+  const targeted = (out, target, callId) => { if (out.req && target) { out.req[TARGET] = target; if (callId != null) out.req[CALL_ID] = callId; } return out; };
   const live = s => sockets.has(s) && s.transport.readyState === 1 && !s.controller.signal.aborted && s.controller.active?.() !== false;
   // What a call staged (`turn`: a mutation's, or `own` socket's mapper), each operation addressed to its socket now,
   // refused whole if one is not open, as natively. The batch goes once the commit stands, checked whole again, as
@@ -322,19 +328,20 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
     const invalid = r.u8(), why = r.str();
     return { ops, invalid: invalid === 1 ? why : null };
   };
-  // One call (`call_request`): source, arguments by type, target, admitted secret names, the store's
+  // One call (`call_request`): source, arguments by type, target, call id, admitted secret names, the store's
   // snapshot, its socket turn; its reply (`call_reply`): a store read, the topics it watched, its draws of randomness,
   // writes, socket operations, the result.
   // Whether the module's last call read the store before it failed: its resource is a store reader (LLP 1146 §2.3);
   // and what it watched: its resource watches it too, as the runner's failed ask does.
   let threwRead = false, threwWatches = null;
-  const callWith = (code, source, args, store, outcome, turn, target) => {
+  const callWith = (code, source, args, store, outcome, turn, target, callId) => {
     threwRead = false; threwWatches = null;
     const r = op(code, w => {
       w.str(source); w.u8(6); w.u32(args.length);
       const t = (sources[source] ?? '').split('|')[0]; let i = 0; for (const a of args) i = encode(w, a, t, i);
       w.u8(target?.[0] ?? 0);
       if (target) { w.u32(target[1]); if (target[0] === 3) w.u64(target[2]); }
+      if (callId == null) w.u8(0); else { w.u8(1); w.u64(callId); }
       const names = globalThis.__exactRender ? [] : rustGrantSet.entries.filter(([, , grant]) => grant?.[0] === 'secret-keep').map(([, , grant]) => grant[1]);
       w.u32(names.length); for (const name of names) w.str(name);
       const pairs = globalThis.__exactRender ? [] : [...store.map].filter(([k]) => admitsSecret(rustGrantSet, k));
@@ -401,8 +408,8 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
     return true;
   };
   const rust = (source, args, store, name, mutation, forced, owner, send) => {
-    const target = targetOf(mutation, owner, send);
-    const out = targeted(callWith(3, source, args, store, null, mutation ? { mutation, verb: 'send', name } : null, target), target), call = {};
+    const target = targetOf(mutation, owner, send), callId = target ? newCall() : null;
+    const out = targeted(callWith(3, source, args, store, null, mutation ? { mutation, verb: 'send', name } : null, target, callId), target, callId), call = {};
     if (!globalThis.__exactRender && carry(out.req, call)) out.call = call;
     return out;
   };
@@ -417,17 +424,17 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
   // one's answer theirs; one that answers with a request (the stream asked again) ends them there.
   // A two-way socket's `open` or frame is its own mapper's turn (LLP 1016.003 D4): it may send on that socket.
   data.parse = (source, args, outcome, store, req) => {
-    // Locally refused requests never reach data.fetch; their ticket still carries the target.
-    const target = req?.[TARGET];
+    // Locally refused requests never reach data.fetch; their ticket still carries the target and call id.
+    const target = req?.[TARGET], callId = req?.[CALL_ID] ?? null;
     if (!outcome.streamed) {
-      const out = targeted(callWith(4, source, args, store, outcome, undefined, target), target);
+      const out = targeted(callWith(4, source, args, store, outcome, undefined, target, callId), target, callId);
       carry(out.req, outcome[CALL]);
       return out;
     }
     let out, read = false;
     const effects = [];
     for (const m of outcome.streamed) {
-      out = targeted(callWith(4, source, args, store, { streamed: m }, m.socket && { own: m.socket, verb: 'mapper', name: m.socket.name }, target), target);
+      out = targeted(callWith(4, source, args, store, { streamed: m }, m.socket && { own: m.socket, verb: 'mapper', name: m.socket.name }, target, callId), target, callId);
       read ||= !!out.store;
       effects.push(...(out.effects ?? []));
       if (out.req) break;

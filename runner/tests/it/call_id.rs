@@ -1,0 +1,122 @@
+use exact_kernel::Kernel;
+use exact_runner::{DataSource, Dispatch, Message, Outcome, Response, Runner, Work};
+
+#[path = "../../../logic/tests/fixtures/call_ids.rs"]
+mod call_ids;
+
+const APP: &str = "component App
+  state tag = \"first\"
+  state ktag = \"k1\"
+  state div = 1
+  resource item = chain(\"http://127.0.0.1/reply\", tag) as shape string
+  resource kept = keep(\"http://127.0.0.1/keep\", ktag) as shape string
+  resource f = feed(ktag) as shape string
+  resource c = cont() as shape string
+  resource g = guard(1 / div) as shape string
+  mutation kick as shape string
+  mutation par as shape string parallel
+  action rr
+    refresh item
+    div = 0
+  action ks
+    ktag = \"k2\"
+  action kr
+    ktag = \"k3\"
+    div = 0
+  action rep
+    send kick = replace()
+  action fr
+    tag = \"after\"
+    refresh item
+  action ps
+    send par = cont()
+  view
+    text `${item} ${kept} ${f} ${c} ${g}`
+";
+
+fn next<D: DataSource>(r: &mut Runner<D>, ticket: u64, out: Outcome) -> exact_runner::RequestOut {
+    r.fulfill(ticket, out).unwrap();
+    r.take_requests().remove(0)
+}
+
+fn run_cont<D: DataSource>(r: &mut Runner<D>, q: &exact_runner::RequestOut) {
+    let Dispatch::Run(Work::Now(w)) = r.dispatch_work(q.request.continuation.unwrap()) else {
+        panic!("expected continuation");
+    };
+    r.fulfill(q.ticket, w()).unwrap();
+}
+
+#[test]
+fn runner_call_ids_survive_refused_refresh_kept_request_replacement_and_stream_turns() {
+    let mut src = call_ids::CallIds::default();
+    src.reset_on_replace = true;
+    let log = src.log.clone();
+    let plan = contract::compile(APP).unwrap();
+    let (h, k) = (crate::boxed(src), Kernel::with_monospace());
+    let mut r = Runner::boot(plan, h, k, Default::default(), "/").unwrap();
+    let state = |r: &Runner<_>| {
+        serde_json::from_str::<serde_json::Value>(&exact_runner::agent::state(r)).unwrap()
+    };
+    let io = |b: &str| Outcome::Storage(b.into());
+    let ok = |b: &str| {
+        let body = b.into();
+        Outcome::Response(Response {
+            status: 200,
+            headers: vec![],
+            body,
+        })
+    };
+    let msg = |d: &str| {
+        Outcome::Message(Message {
+            data: d.into(),
+            ..Default::default()
+        })
+    };
+    let [read, kept, stream, cont]: [_; 4] = r.take_requests().try_into().unwrap();
+    // Boot asked item=1, kept=2, f=3, c=4, g=5. `dispatch` runs with no call
+    // id, even while c's token is reused by parallel send call 6; c's reply
+    // still carries call 4.
+    let Dispatch::Run(Work::Now(first)) = r.dispatch_work(1) else {
+        panic!("expected continuation");
+    };
+    r.act("ps", vec![]).unwrap();
+    let send = r.take_requests().remove(0);
+    run_cont(&mut r, &send);
+    r.fulfill(cont.ticket, first()).unwrap();
+    assert_eq!(state(&r)["resources"]["c"], "Some(4)");
+    // (a) storage read -> fetch -> refused refresh (asks item=7 before g traps) -> reply meets call 1.
+    let fetch = next(&mut r, read.ticket, io("{}"));
+    assert!(r.act("rr", vec![]).is_err());
+    let write = next(&mut r, fetch.ticket, ok("a"));
+    r.fulfill(write.ticket, io("null")).unwrap();
+    assert_eq!(state(&r)["resources"]["item"], "Resource(0):1:first:a");
+    // f's mapper yields a turn under call 3; ks keeps kept (8) and f (9); kr's keep (10, 11) is refused.
+    // The turn's dispatch sees None and its reply stays call 3's; f's next frame is call 9's.
+    let turn = next(&mut r, stream.ticket, msg("yield"));
+    r.act("ks", vec![]).unwrap();
+    assert!(r.take_requests().is_empty() && r.act("kr", vec![]).is_err());
+    run_cont(&mut r, &turn);
+    r.fulfill(stream.ticket, msg("next")).unwrap();
+    let want = "ask:Some(3),dispatch:None,dispatch:None,frame1:Some(3),ask:Some(9),ask:Some(11),dispatch:None,turn:Some(3),frame2:Some(9)";
+    assert_eq!(log.lock().unwrap().join(","), want);
+    // (b) kept's reply meets the call that kept it (8), restored after refused call 10.
+    let write = next(&mut r, kept.ticket, ok("b"));
+    r.fulfill(write.ticket, io("null")).unwrap();
+    assert_eq!(state(&r)["resources"]["kept"], "Resource(1):8:k2:b");
+    // (c) An instance replaced between ask (12) and reply fails call 12; the next id is higher.
+    let ask = |r: &mut Runner<_>| {
+        r.act("fr", vec![]).unwrap();
+        let read = r.take_requests().remove(0).ticket;
+        next(r, read, io("{}"))
+    };
+    let stale = ask(&mut r);
+    assert!(r.act("rep", vec![]).is_err());
+    r.fulfill(stale.ticket, ok("stale")).unwrap();
+    assert_eq!(r.failed_resources()[0].1, "unknown call 12");
+    let fetch = ask(&mut r);
+    let write = next(&mut r, fetch.ticket, ok("new"));
+    r.fulfill(write.ticket, io("null")).unwrap();
+    let item = state(&r)["resources"]["item"].as_str().unwrap().to_owned();
+    let call: u64 = item.split(':').nth(1).unwrap().parse().unwrap();
+    assert!(call > 12 && item.ends_with(":after:new"), "{item}");
+}

@@ -181,6 +181,7 @@ impl<D: DataSource + 'static> Placed<D> {
                         snapshot,
                         clock,
                         epoch,
+                        call,
                         guard,
                         reply,
                     ) = match job {
@@ -295,11 +296,12 @@ impl<D: DataSource + 'static> Placed<D> {
                             snapshot,
                             clock,
                             epoch,
+                            call,
                             guard,
                             reply,
                         } => (
-                            instance, target, source, args, None, snapshot, clock, epoch, guard,
-                            reply,
+                            instance, target, source, args, None, snapshot, clock, epoch, call,
+                            guard, reply,
                         ),
                         Job::Resume {
                             instance,
@@ -312,6 +314,7 @@ impl<D: DataSource + 'static> Placed<D> {
                             snapshot,
                             clock,
                             epoch,
+                            call,
                             guard,
                             reply,
                         } => (
@@ -323,6 +326,7 @@ impl<D: DataSource + 'static> Placed<D> {
                             snapshot,
                             clock,
                             epoch,
+                            call,
                             guard,
                             reply,
                         ),
@@ -330,6 +334,7 @@ impl<D: DataSource + 'static> Placed<D> {
                     let mut local = Store::new(&grants, snapshot);
                     local.set_clock_ms(clock);
                     local.set_epoch_at_zero(epoch);
+                    local.set_call(call);
                     let result = match &mut source {
                         Err(e) => Err(e.clone()),
                         Ok(source) => match instance.as_ref().and_then(|i| i.failure()) {
@@ -355,9 +360,11 @@ impl<D: DataSource + 'static> Placed<D> {
                         Vec::new()
                     };
                     // The envelope carries tokens. Move their independent host work
-                    // out of the module while it is still on its owner thread.
+                    // out of the module while it is still on its owner thread;
+                    // `dispatch` always sees `store.call() == None`.
                     if let (Ok(source), Ok(Some(Answer::Later(first)))) = (source.as_mut(), &result)
                     {
+                        local.set_call(None);
                         for request in std::iter::once(first).chain(&more) {
                             if let Some(token) = request.continuation.filter(|token| {
                                 request.is_independent_continuation()

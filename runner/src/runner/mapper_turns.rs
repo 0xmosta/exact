@@ -44,6 +44,9 @@ struct Behind {
     out: Option<(u64, bool)>,
     /// The mapper request's fetch, distinct from the stream's.
     fetch: Option<u64>,
+    /// The call the turn's request belongs to: the one that asked for the
+    /// turn, though a newer call has since kept the stream.
+    call: Option<u64>,
     continuation: Option<u64>,
     held: VecDeque<Outcome>,
     /// The messages held, a batch counting each of its own, and their bytes.
@@ -172,6 +175,7 @@ impl<D: DataSource> Runner<D> {
         behind.target = Some(target);
         behind.completion = None;
         behind.fetch = request.fetch;
+        behind.call = if held { None } else { request.call.0 };
         behind.continuation = if held { None } else { request.continuation };
         self.requests.push(RequestOut {
             completion: None,
@@ -257,8 +261,9 @@ impl<D: DataSource> Runner<D> {
         let (_, held) = behind.out.take().expect("found by turn_stream");
         behind.completion = None;
         let fetch = behind.fetch.take();
+        let call = behind.call.take();
         let result = if !held {
-            self.run_turn(stream, fetch, outcome)
+            self.run_turn(stream, fetch, call, outcome)
         } else if let Some(next) = behind.next() {
             self.fulfill_now(stream, next, None)
         } else {
@@ -287,6 +292,7 @@ impl<D: DataSource> Runner<D> {
         &mut self,
         stream: u64,
         fetch: Option<u64>,
+        call: Option<u64>,
         outcome: Outcome,
     ) -> Result<Option<CommitReceipt>, RunnerError> {
         let was_poisoned = self.poisoned;
@@ -295,6 +301,7 @@ impl<D: DataSource> Runner<D> {
             (self.pending.iter().position(|p| p.ticket == stream)).expect("found by turn_stream");
         let mut p = self.pending[pos].clone();
         p.fetch = fetch;
+        p.call = call;
         let target = p.target;
         let what = super::lines::fulfilling(stream, &self.target_name(target), "mapper turn");
         let cause = self.ticket_cause(stream);

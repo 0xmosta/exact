@@ -17,7 +17,7 @@ beforeAll(() => {
   // The same source and calls run in process, through wasmi and in a native library.
   // Its source is logic/tests/fixtures/targets.rs.
   const built = spawnSync('cargo', ['test', '--offline', '-p', 'exact-logic',
-    'target_aware_calls_survive_wasm_and_native_modules', '--', '--ignored'],
+    '--', '--ignored', 'target_aware_calls_survive_wasm_and_native_modules', 'call_ids_survive_wasm_and_native_modules'],
   { cwd: root, encoding: 'utf8', timeout: 180_000 });
   expect(built.status, built.stdout + built.stderr).toBe(0);
   const input = resolve(fixture, 'grants.txt');
@@ -347,8 +347,37 @@ function createReplyQueue() {
   return { waiters, push, waitForCount, replyTarget, replyExact, closeAll };
 }
 
+async function withDevApp(contractSource, { build = {}, onFetch } = {}, run) {
+  const { dir, dist } = buildDevApp(contractSource, build);
+  const queue = createReplyQueue();
+  let server, browser;
+  try {
+    server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+      const path = new URL(request.url).pathname;
+      const handled = onFetch && await onFetch(request, path, queue);
+      if (handled) return handled;
+      if (path === '/reply') return new Promise(done => queue.push(request.headers.get('x-exact-call'), done));
+      const file = Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1)));
+      return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
+    } });
+    browser = await suiteBrowser();
+    const page = await browser.newPage(), errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await run({ page, server, queue, errors });
+    expect(errors).toEqual([]);
+  } finally {
+    queue.closeAll();
+    await browser?.close();
+    server?.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 chromeTest('development build targets two identical cards, retried parallel sends and swapped component mutations', async () => {
-  const { dir, dist } = buildDevApp(`component App
+  let releaseWasm;
+  const wasmReady = new Promise(done => { releaseWasm = done; });
+  try {
+    await withDevApp(`component App
   state phase = 0
   state showW1 = true
   state showW2 = true
@@ -400,30 +429,7 @@ component Writer
     column
       text match save { case some(v) => v, case none => "" } testId="val-" + label
       button label testId="send-" + label press=fire
-`);
-  const queue = createReplyQueue();
-  let releaseWasm;
-  const wasmReady = new Promise(done => { releaseWasm = done; });
-  let server, browser;
-  try {
-    server = Bun.serve({
-      hostname: '127.0.0.1',
-      port: 0,
-      async fetch(request) {
-        const path = new URL(request.url).pathname;
-        if (path === '/rust/wasm/app.module.wasm') await wasmReady;
-        if (path === '/reply') {
-          const call = request.headers.get('x-exact-call');
-          return new Promise(done => queue.push(call, done));
-        }
-        const file = Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1)));
-        return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
-      },
-    });
-    browser = await suiteBrowser();
-    const page = await browser.newPage();
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
+`, { onFetch: async (_, path) => { if (path === '/rust/wasm/app.module.wasm') await wasmReady; } }, async ({ page, server, queue }) => {
     const wasmRequest = page.waitForRequest(
       req => new URL(req.url()).pathname === '/rust/wasm/app.module.wasm',
       { timeout: 10_000 },
@@ -524,18 +530,14 @@ component Writer
       [`${w2}:from-w2`, `${w3}:from-w3`],
       { timeout: 10_000 },
     );
-    expect(errors).toEqual([]);
+    });
   } finally {
     releaseWasm();
-    queue.closeAll();
-    await browser?.close();
-    server?.stop(true);
-    rmSync(dir, { recursive: true, force: true });
   }
 }, 60_000);
 
 chromeTest("development build double send reaches the module as Mutation(0) both times", async () => {
-  const { dir, dist } = buildDevApp(`component App
+  await withDevApp(`component App
   state count = 0
   mutation save as shape string
   action fire
@@ -545,27 +547,7 @@ chromeTest("development build double send reaches the module as Mutation(0) both
     column
       text match save { case some(v) => v, case none => "" } testId="val"
       button "Send" testId="send" press=fire
-`);
-  const queue = createReplyQueue();
-  let server, browser;
-  try {
-    server = Bun.serve({
-      hostname: '127.0.0.1',
-      port: 0,
-      async fetch(request) {
-        const path = new URL(request.url).pathname;
-        if (path === '/reply') {
-          const call = request.headers.get('x-exact-call');
-          return new Promise(done => queue.push(call, done));
-        }
-        const file = Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1)));
-        return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
-      },
-    });
-    browser = await suiteBrowser();
-    const page = await browser.newPage();
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
+`, {}, async ({ page, server, queue }) => {
     await page.goto(server.url.href);
     await page.getByTestId('send').click();
     await queue.waitForCount(1);
@@ -585,13 +567,7 @@ chromeTest("development build double send reaches the module as Mutation(0) both
       secondCall,
       { timeout: 10_000 },
     );
-    expect(errors).toEqual([]);
-  } finally {
-    queue.closeAll();
-    await browser?.close();
-    server?.stop(true);
-    rmSync(dir, { recursive: true, force: true });
-  }
+  });
 }, 60_000);
 
 chromeTest('development build socket re-ask delivers subsequent frames to parse_for(Resource(0))', async () => {
@@ -690,3 +666,70 @@ chromeTest('development build socket re-ask delivers subsequent frames to parse_
     rmSync(scratch, { recursive: true, force: true });
   }
 }, 120_000);
+
+test('the page refuses a call id past u64 rather than repeat one', async () => {
+  const src = await Bun.file(resolve(root, 'host/web-js/rust-data.js')).text();
+  const page = new Function(`${src.replace(/^import .*$/gm, '').replace(/^export /gm, '')}
+    return last => { lastCall = last; return newCall; };`)();
+  const newCall = page(0xffff_ffff_ffff_fffen);
+  expect(newCall()).toBe(0xffff_ffff_ffff_ffffn);
+  expect(newCall).toThrow('the page has used every u64 call id');
+});
+
+chromeTest('development build call ids survive refused refresh, kept fetch and module replacement', async () => {
+  const wasmPath = resolve(fixture, 'target/wasm32-unknown-unknown/debug/logic_call_id_fixture.wasm');
+  await withDevApp(`component App
+  state tag = "first"
+  state ktag = "k1"
+  state div = 1
+  resource item = chain("/reply", tag) as shape string else empty()
+  resource kept = keep("/keep", ktag) as shape string else empty()
+  resource g = guard(1 / div) as shape string else empty()
+  mutation kick as shape string
+  action rr
+    refresh item
+    div = 0
+  action ks
+    ktag = "k2"
+  action kr
+    ktag = "k3"
+    div = 0
+  action rep
+    send kick = replace()
+  action fr
+    tag = "after"
+    refresh item
+  view
+    column
+      text \`\${item}|\${kept}|\${g}|\${match failure(item) { case some(f) => f.message, case none => "" }}\` testId="s"
+      button "RR" testId="rr" press=rr
+      button "KS" testId="ks" press=ks
+      button "KR" testId="kr" press=kr
+      button "Rep" testId="rep" press=rep
+      button "Fr" testId="fr" press=fr
+`, {
+    build: { wasmPath, appId: 'test.callids', appName: 'CallIds', pkg: 'logic-call-id-fixture' },
+    onFetch: (_, p, q) => (p === '/reply' || p === '/keep') ? new Promise(d => q.push(p, d)) : null,
+  }, async ({ page, server, queue }) => {
+    const click = id => page.getByTestId(id).click();
+    const waitId = async (re, idx) => {
+      await page.waitForFunction(s => new RegExp(s).test(document.querySelector('[data-testid="s"]')?.textContent ?? ''), re, { timeout: 10_000 });
+      return Number((await page.getByTestId('s').textContent()).split('|')[idx].split(/[: ]/).find(x => /^\d+$/.test(x)));
+    };
+    await page.goto(server.url.href);
+    await queue.waitForCount(2);
+    await click('rr'); queue.replyExact('/reply', 'a'); // (a) refused refresh asks item before g traps
+    const firstId = await waitId('^Resource\\(0\\):\\d+:first:a\\|', 0);
+    await click('ks'); await click('kr'); // (b) standing keep + refused keep
+    expect(queue.waiters.filter(w => w.call === '/keep').length).toBe(1);
+    queue.replyExact('/keep', 'b');
+    const keptId = await waitId('\\|Resource\\(1\\):\\d+:k2:b\\|', 1);
+    expect(keptId).toBeGreaterThan(firstId + 2);
+    await click('fr'); await queue.waitForCount(3); // (c) replacement between ask and reply
+    await click('rep'); queue.replyExact('/reply', 'stale');
+    const oldId = await waitId('\\|unknown call \\d+$', 3);
+    expect(oldId).toBeGreaterThan(keptId + 1);
+    await click('fr'); await queue.waitForCount(4); queue.replyExact('/reply', 'new');
+    expect(await waitId('^Resource\\(0\\):\\d+:after:new\\|', 0)).toBeGreaterThan(oldId);
+  });
+}, 60_000);

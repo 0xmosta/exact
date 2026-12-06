@@ -219,6 +219,7 @@ impl DataSource for Fixture {
                 "world",
                 vec![0, 128, 255],
             ))),
+            "call-id" => Ok(Answer::Now(Value::str(&format!("{:?}", store.call())))),
             _ => Ok(Answer::Now(Value::record(vec![
                 Value::str(&old),
                 Value::Number(self.0.into()),
@@ -228,10 +229,13 @@ impl DataSource for Fixture {
     fn parse(
         &mut self,
         store: &mut Store,
-        _: &str,
+        source: &str,
         _: &[Value],
         outcome: Outcome,
     ) -> Result<Answer, DataError> {
+        if source == "call-id" {
+            return Ok(Answer::Now(Value::str(&format!("{:?}", store.call()))));
+        }
         store.observe_external_read();
         match outcome {
             Outcome::Message(_) | Outcome::Messages(_) | Outcome::Closed { .. } => {
@@ -846,8 +850,8 @@ if (process.argv[2] === 'true') {
   api.encode(w, value, '{s?s[s}'); w.u32(1); w.u64(7); w.str('save'); w.str('save');
   w.u8(6); w.u32(1); api.encode(w, 'a|b', 's'); w.u8(1); api.encode(w, value, '{s?s[s}'); w.u8(1);
 } else {
-  // No target, secret names or store pairs; no socket call or open socket.
-  w.u8(0); w.u32(0); w.u32(0); w.u8(0); w.u32(0);
+  // No target, call id, secret names or store pairs; no socket call or open socket.
+  w.u8(0); w.u8(0); w.u32(0); w.u32(0); w.u8(0); w.u32(0);
 }
 process.stdout.write(w.done());
 "#;
@@ -961,7 +965,7 @@ fn a_locked_name_crosses_the_seam_as_occupancy_alone() {
 
 #[test]
 fn cache_modes_cross_the_rust_module_seam() {
-    assert_eq!(ABI, 14);
+    assert_eq!(ABI, 15);
     let mut old = header(0).into_vec();
     old[..4].copy_from_slice(&(ABI - 1).to_le_bytes());
     assert!(matches!(reader(&old), Err(e) if e == "logic ABI version differs"));
@@ -1057,6 +1061,34 @@ fn invalid_call_targets_are_refused_before_dispatch() {
             Target::Sent(usize::MAX, 1),
         ] {
             assert!(call_request(Some(target), &Store::default(), "read", &[], None).is_err());
+        }
+    }
+    for tail in [&[1u8][..], &[1, 2, 3, 4]] {
+        let mut w = prefix();
+        w.u8(0);
+        w.bytes(tail);
+        assert!(module.dispatch(&w.into_vec()).is_err());
+    }
+    let mut w = prefix();
+    w.bytes(&[0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(
+        module.dispatch(&w.into_vec()).unwrap_err(),
+        "invalid call id tag"
+    );
+    let (mut m, ok) = (Session::new(Fixture(0)), Outcome::Storage(vec![]));
+    for (t, c) in [
+        (None, None),
+        (Some(Target::Resource(3)), Some(1)),
+        (Some(Target::Mutation(2)), Some(0)),
+        (Some(Target::Sent(1, 9)), Some(u64::MAX)),
+    ] {
+        let mut s = Store::new("secret.keep token", []);
+        s.set_call(c);
+        for out in [None, Some(&ok)] {
+            m.dispatch(&call_request(t, &s, "call-id", &[], out).unwrap())
+                .unwrap();
+            let got = call_reply(m.output(), &mut s).unwrap();
+            assert_eq!(got, Answer::Now(Value::str(&format!("{c:?}"))));
         }
     }
 }

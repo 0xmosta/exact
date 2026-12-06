@@ -364,6 +364,7 @@ pub(crate) fn from_fetch(request: &mut Request) {
         fetch: request.fetch,
         due_ms: request.due_ms,
         wake_ms: request.wake_ms,
+        call: request.call,
         ..converted
     };
 }

@@ -172,6 +172,47 @@ impl<D: DataSource> Runner<D> {
         self.store.set_epoch_at_zero(self.time.epoch_at_zero);
     }
 
+    /// Run one call into the data source with the store's clock and `call` set,
+    /// clearing `call` after it.
+    pub(super) fn with_source_store<T>(
+        &mut self,
+        call: Option<u64>,
+        run: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        debug_assert_eq!(self.store.call(), None);
+        self.sync_store_clock();
+        self.store.set_call(call);
+        let out = run(self);
+        self.store.set_call(None);
+        out
+    }
+
+    /// Ask for `target` as a new call, whose id the request it answers with
+    /// carries to its ticket.
+    pub(super) fn answer_call(
+        &mut self,
+        target: Target,
+        source: &str,
+        args: &[Value],
+    ) -> Result<Answer, DataError> {
+        let call = self.next_call;
+        self.next_call = call.checked_add(1).expect("call id counter exhausted");
+        let mut answer = self.with_source_store(Some(call), |r| {
+            r.data.answer_for(target, &mut r.store, source, args)
+        })?;
+        if let Answer::Later(request) = &mut answer {
+            request.call = crate::CallId(Some(call));
+        }
+        Ok(answer)
+    }
+
+    pub(super) fn keepable(target: Target, request: &Request) -> bool {
+        matches!(target, Target::Resource(_))
+            && request.continuation.is_none()
+            && request.storage.is_none()
+            && request.surface.is_none()
+    }
+
     /// Effective `(clock, entropy)` taint for resource `i`, combining its own
     /// runtime flags with its owning module's sticky ambient taint (LLP 1195.000 D2.5).
     pub(super) fn resource_ambient_taint(&self, i: usize) -> (bool, bool) {

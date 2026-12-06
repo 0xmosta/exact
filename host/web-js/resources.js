@@ -50,6 +50,7 @@ import {
 import { booting, checkpoint, READER, keptAnswer } from './mount.js';
 /** Resource instances, including list members; list aggregates have no entry. */
 export const Resources = [];
+const CALL_ID = Symbol.for('exact.call-id');
 const plainRead = req => typeof req?.url === 'string' && !req.stream && !req.socket && req.listen == null && !req.longPoll &&
   req.storage === undefined && !req.canvas && (!req.http || req.http === 'ordered' || req.http === 'ordered held');
 /** A source change during an ordinary request waits for its reply. Several changes
@@ -663,6 +664,7 @@ export function res(
             };
           }
           r.ticket.args = a;
+          if (ans.req && r.ticket.req && CALL_ID in ans.req) r.ticket.req[CALL_ID] = ans.req[CALL_ID];
           r.ticket.generation = r.inspection?.request;
           return data.uploads.kept(r, a, ans);
         }
@@ -786,6 +788,7 @@ export function res(
       r.deferred,
       r.ticket?.cause,
       r.ticket?.madeBy,
+      r.ticket?.req?.[CALL_ID],
     ],
     restore: x => {
       [r.value, r.settled, r.ticket] = x;
@@ -795,6 +798,8 @@ export function res(
         r.ticket.generation = x[16];
         if (x[31]) r.ticket.cause = x[31];
         r.ticket.madeBy = x[32];
+        if (r.ticket.req && x[33] !== undefined) r.ticket.req[CALL_ID] = x[33];
+        else if (r.ticket.req) delete r.ticket.req[CALL_ID];
       }
       r.store = x[4];
       r.failed = x[5];

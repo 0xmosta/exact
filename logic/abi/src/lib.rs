@@ -18,7 +18,7 @@ mod random;
 pub mod sources;
 
 /// Seam version, independent of the plan format version.
-pub const ABI: u32 = 14;
+pub const ABI: u32 = 15;
 /// Maximum request or response bytes, enforced on both sides.
 pub const MAX_MESSAGE: usize = exact_runner::MAX_HOST_WORK_BYTES;
 
@@ -141,6 +141,10 @@ pub fn call_request(
             w.u32(u32::try_from(i).map_err(error)?);
             w.u64(send);
         }
+    }
+    w.u8(u8::from(store.call().is_some()));
+    if let Some(id) = store.call() {
+        w.u64(id);
     }
     w.u32(store.granted().len() as u32);
     for name in store.granted() {
@@ -915,6 +919,7 @@ fn read_http(r: &mut Reader<'_>, tag: u8) -> Result<Request, String> {
         prefetch: false,
         held: false,
         mutation_ticket: None,
+        call: Default::default(),
         reach: Default::default(),
         listen: None,
         due_ms: None,
@@ -1138,6 +1143,11 @@ impl<D: DataSource> Session<D> {
                     )),
                     _ => return Err("invalid call target tag".into()),
                 };
+                let call = match r.u8().map_err(error)? {
+                    0 => None,
+                    1 => Some(r.u64().map_err(error)?),
+                    _ => return Err("invalid call id tag".into()),
+                };
                 let count = r.count().map_err(error)?;
                 let scope = (0..count)
                     .map(|_| {
@@ -1148,6 +1158,7 @@ impl<D: DataSource> Session<D> {
                     .collect::<Result<Vec<_>, _>>()?
                     .join("\n");
                 let mut store = Store::module_mirror(self.data.grants(), read_store_pairs(&mut r)?);
+                store.set_call(call);
                 let outcome = if op == 4 {
                     Some(read_outcome(&mut r)?)
                 } else {

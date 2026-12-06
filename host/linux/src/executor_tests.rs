@@ -293,10 +293,11 @@ uint32_t exact_logic_call(uintptr_t h, uintptr_t p, uint32_t len) {{
   }}
   if (op == 4) {{
     // Skip source, empty args list (u8 tag 6 + u32 0), target tag 0 (u8),
-    // empty granted names (u32 0), empty store pairs (u32 0) to reach outcome tag.
+    // call id tag 0 (u8), empty granted names (u32 0), empty store pairs (u32 0)
+    // to reach outcome tag.
     uint32_t at = 5;
     at += 4 + rd32(b + at);
-    at += 1 + 4 + 1 + 4 + 4;
+    at += 1 + 4 + 1 + 1 + 4 + 4;
     if (at < len && b[at] == 9) {{ s->out = OK_TO; s->len = sizeof(OK_TO); }}
     else if (at < len && b[at] == 2) {{ s->out = OK_REF; s->len = sizeof(OK_REF); }}
     else {{ s->out = OTHER; s->len = sizeof(OTHER); }}

@@ -24,6 +24,7 @@ enum Recorded {
     WorkerTurn { key: Key, child: u64 },
     Answer {
         rust: bool,
+        call: Option<u64>,
         target: Option<Target>,
         source: String,
         args: Vec<Value>,
@@ -31,6 +32,7 @@ enum Recorded {
     Resume {
         continuation: Option<u64>,
         fetch: Option<u64>,
+        call: Option<u64>,
         rust: bool,
         target: Option<Target>,
         source: String,
@@ -51,33 +53,7 @@ enum Stage {
 /// then by owner, source and arguments: two targets asking one source with
 /// equal arguments are two calls.
 type Key = (bool, Option<Target>, String, Vec<u8>);
-
-fn key(rust: bool, target: Option<Target>, source: &str, args: &[Value]) -> Key {
-    let mut bytes = Vec::new();
-    for a in args {
-        bytes.extend(a.to_bytes());
-    }
-    (rust, target, source.to_string(), bytes)
-}
-
-fn recorded_key(recorded: &Recorded) -> Key {
-    match recorded {
-        Recorded::WorkerTurn { key, .. } => key.clone(),
-        Recorded::Answer {
-            rust,
-            target,
-            source,
-            args,
-        }
-        | Recorded::Resume {
-            rust,
-            target,
-            source,
-            args,
-            ..
-        } => key(*rust, *target, source, args),
-    }
-}
+use turns::{key, recorded_key};
 
 /// One ordered set (LLP 1027.002 D3, change 2): its members, the turn it
 /// has reserved, and the calls waiting behind it, in order.
@@ -436,9 +412,11 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
         let Some((_, recorded)) = self.recorded.remove(&token) else {
             return Dispatch::Missing;
         };
-        let rust = match &recorded {
-            Recorded::WorkerTurn { key, .. } => key.0,
-            Recorded::Answer { rust, .. } | Recorded::Resume { rust, .. } => *rust,
+        let (rust, call) = match &recorded {
+            Recorded::WorkerTurn { key, .. } => (key.0, None),
+            Recorded::Answer { rust, call, .. } | Recorded::Resume { rust, call, .. } => {
+                (*rust, *call)
+            }
         };
         self.sets[set].busy = true;
         self.sets[set].running = Some(Running::Turn {
@@ -449,6 +427,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
         let grants = self.child_grants(rust);
         if self.child_placement(rust) == Placement::Worker {
             let mut scratch = Store::new(&grants, []);
+            scratch.set_call(call);
             let answer = match recorded {
                 Recorded::WorkerTurn { child, .. } => Ok(Answer::Later(Request::continuation::<
                     crate::host_work::WorkerTurn,
@@ -505,11 +484,16 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                     if let Some(Running::Turn { child: c, .. }) = self.sets[set].running.as_mut() {
                         *c = Some(child);
                     }
+                    // `dispatch` always sees `store.call() == None`; a child's
+                    // recorded ask or resume already got `call` on `scratch`.
+                    let outer = store.call();
+                    store.set_call(None);
                     let dispatch = if rust {
                         self.rust.dispatch(child, store)
                     } else {
                         self.javascript.dispatch(child, store)
                     };
+                    store.set_call(outer);
                     if matches!(dispatch, Dispatch::Missing | Dispatch::Held) {
                         self.sets[set].busy = false;
                         self.sets[set].running = None;
@@ -525,9 +509,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                 }
             };
         }
-        let mut local = Store::new(&grants, envelope::snapshot(store, &grants));
-        local.set_clock_ms(store.clock_ms());
-        local.set_epoch_at_zero(store.epoch_at_zero());
+        let mut local = turns::child_store(&grants, store, call);
         let result = match recorded {
             Recorded::WorkerTurn { .. } => unreachable!("a worker turn belongs to a worker"),
             Recorded::Answer {
@@ -1084,7 +1066,7 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
         }
         match self.recorded.remove(&token) {
             Some((_, recorded)) => {
-                if let Recorded::WorkerTurn { key, child } = &recorded {
+                if let Recorded::WorkerTurn { key, child, .. } = &recorded {
                     if key.0 {
                         self.rust.discard(*child);
                     } else {

@@ -45,6 +45,8 @@ enum Job {
         clock: f64,
         /// The launch wall-clock epoch at `clock == 0` (`Store::epoch_at_zero`).
         epoch: f64,
+        /// The host's id for the call (`Store::call`).
+        call: Option<u64>,
         guard: TurnGuard,
         reply: Reply,
     },
@@ -59,6 +61,7 @@ enum Job {
         snapshot: Vec<(String, Vec<u8>)>,
         clock: f64,
         epoch: f64,
+        call: Option<u64>,
         guard: TurnGuard,
         reply: Reply,
     },
@@ -197,12 +200,14 @@ fn decode_args(args: &[Vec<u8>]) -> Result<Vec<Value>, DataError> {
 enum Recorded {
     Answer {
         instance: Option<exact_runner::ModuleInstance>,
+        call: Option<u64>,
         target: Option<Target>,
         source: String,
         args: Vec<Value>,
     },
     Resume {
         instance: Option<exact_runner::ModuleInstance>,
+        call: Option<u64>,
         fetch: Option<u64>,
         continuation: Option<u64>,
         target: Option<Target>,
@@ -1042,15 +1047,17 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
         let snapshot = envelope::snapshot(store, &self.grants);
         // Everything the closure carries is `Send`: names, bytes, the
         // outcome, the snapshot. The reply arrives on the host's I/O worker.
-        let (instance, target, source, args, outcome) = match recorded {
+        let (instance, call, target, source, args, outcome) = match recorded {
             Recorded::Answer {
                 instance,
+                call,
                 target,
                 source,
                 args,
-            } => (instance, target, source, encode_args(&args), None),
+            } => (instance, call, target, source, encode_args(&args), None),
             Recorded::Resume {
                 instance,
+                call,
                 fetch,
                 continuation,
                 target,
@@ -1059,6 +1066,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
                 outcome,
             } => (
                 instance,
+                call,
                 target,
                 source,
                 encode_args(&args),
@@ -1085,6 +1093,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
                     snapshot,
                     clock,
                     epoch,
+                    call,
                     guard: turn_guard,
                     reply,
                 },
@@ -1099,6 +1108,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
                     snapshot,
                     clock,
                     epoch,
+                    call,
                     guard: turn_guard,
                     reply,
                 },

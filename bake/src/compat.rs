@@ -48,8 +48,9 @@ pub const GPU_MODULE_ABI: u32 = 1;
 /// admitted secret names before the store snapshot (LLP 1048.000 D9), two-way
 /// sockets (LLP 1016.003), cache-mode tag 12 (LLP 1162 D4), stream
 /// protocol names (LLP 1016.000), preload-name tag 13 (LLP 1162.000 D1),
-/// prefetch tag 14 (D5), held-mark tag 15 (LLP 1016.000 D9), and request and
-/// stream idle deadline tags 19 and 20 (LLP 1016 D4, LLP 1016.000 D11).
+/// prefetch tag 14 (D5), held-mark tag 15 (LLP 1016.000 D9), request and
+/// stream idle deadline tags 19 and 20 (LLP 1016 D4, LLP 1016.000 D11), and
+/// the host's call id on operations 3 and 4 (LLP 1029.000 §3, #3534).
 pub(crate) const RUST_ABI: u32 = exact_logic_abi::ABI;
 /// The domain separator over the canonical inputs.
 const DOMAIN: &str = "exact2 compatibility id v1\n";

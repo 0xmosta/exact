@@ -81,7 +81,7 @@ pub enum HttpScheduling {
 }
 
 pub use crate::upload::StreamHead;
-pub use http::{CacheMode, Redirect};
+pub use http::{CacheMode, CallId, Redirect};
 #[path = "request_preload.rs"]
 mod preload;
 pub use preload::{
@@ -225,6 +225,9 @@ pub struct Request {
     /// ([`super::DataSource::take_aborted`]), so it reaches this request and
     /// no later one of the same target.
     pub fetch: Option<u64>,
+    /// The host's id for the call this request belongs to ([`crate::Store::call`]),
+    /// stamped by the runner when the ask returns. It never tells two requests apart.
+    pub call: CallId,
 }
 
 /// The event of a long poll's message that is a reply but no event (LLP
@@ -348,6 +351,7 @@ impl Request {
             due_ms: None,
             wake_ms: None,
             fetch: None,
+            call: CallId(None),
         }
     }
     /// An auth session (`openAuthSession`, LLP 1069.006 D1): the body is
@@ -499,6 +503,7 @@ impl Request {
             due_ms: None,
             wake_ms: None,
             fetch: None,
+            call: CallId(None),
         }
     }
     /// A two-way WebSocket to a `ws:` or `wss:` URL (LLP 1016.003 D1): a
@@ -551,6 +556,7 @@ impl Request {
             due_ms: None,
             wake_ms: None,
             fetch: None,
+            call: CallId(None),
         }
     }
     /// Host storage work as a bounded protocol payload (LLP 1027.001 D2).

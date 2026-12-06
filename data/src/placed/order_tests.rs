@@ -405,3 +405,96 @@ fn an_abandoned_worker_turn_reports_in_flight_until_done_then_counts_draws_and_c
     placed.dropped_reply(&mut store, &outcome);
     assert_eq!((store.entropy_draws(), store.clock_reads()), (3, 1));
 }
+
+#[test]
+fn a_worker_s_independent_continuation_dispatches_with_no_call_id() {
+    struct IndWork;
+    impl exact_runner::HostWork for IndWork {}
+
+    type Seen = Arc<Mutex<Vec<(&'static str, Option<u64>)>>>;
+    struct Independent(Seen);
+    impl DataSource for Independent {
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            Ok(Value::Unit)
+        }
+        fn answer(&mut self, store: &mut Store, _: &str, _: &[Value]) -> Result<Answer, DataError> {
+            self.0.lock().unwrap().push(("ask", store.call()));
+            Ok(Answer::Later(
+                Request::continuation::<IndWork>(7).independent(64 * 1024),
+            ))
+        }
+        fn parse(
+            &mut self,
+            store: &mut Store,
+            _: &str,
+            _: &[Value],
+            _: Outcome,
+        ) -> Result<Answer, DataError> {
+            self.0.lock().unwrap().push(("parse", store.call()));
+            Ok(Answer::Now(Value::str("done")))
+        }
+        fn host_continuation(&self, token: u64) -> bool {
+            token == 7
+        }
+        fn dispatch(&mut self, _: u64, store: &Store) -> Dispatch {
+            self.0.lock().unwrap().push(("dispatch", store.call()));
+            Dispatch::Run(Work::Now(Box::new(|| Outcome::Storage(Vec::new()))))
+        }
+    }
+
+    let send_turn = |dispatch: Dispatch| {
+        let Dispatch::Run(Work::Later(work)) = dispatch else {
+            panic!("expected worker turn");
+        };
+        let (tx, rx) = channel();
+        work(Reply::new(move |o| {
+            let _ = tx.send(o);
+        }));
+        rx.recv_timeout(Duration::from_secs(5)).unwrap()
+    };
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut placed = Placed::new(Independent(seen.clone()), Placement::Worker);
+    placed.activate().unwrap();
+    let mut store = Store::new("", []);
+    let target = Target::Resource(0);
+    store.set_call(Some(42));
+    let Answer::Later(turn) = placed.answer_for(target, &mut store, "ind", &[]).unwrap() else {
+        panic!("expected worker turn");
+    };
+    store.set_call(None);
+    let env = send_turn(placed.dispatch(turn.continuation.unwrap(), &store));
+    store.set_call(Some(42));
+    let Answer::Later(handoff) = placed
+        .parse_for(target, &mut store, "ind", &[], env)
+        .unwrap()
+    else {
+        panic!("expected independent continuation");
+    };
+    store.set_call(None);
+    let Dispatch::Run(Work::Now(work)) = placed.dispatch(handoff.continuation.unwrap(), &store)
+    else {
+        panic!("expected handed-off host work");
+    };
+    let reply = work();
+    store.set_call(Some(42));
+    let Answer::Later(resume) = placed
+        .parse_for(target, &mut store, "ind", &[], reply)
+        .unwrap()
+    else {
+        panic!("expected resume turn");
+    };
+    store.set_call(None);
+    let done = send_turn(placed.dispatch(resume.continuation.unwrap(), &store));
+    store.set_call(Some(42));
+    assert_eq!(
+        placed
+            .parse_for(target, &mut store, "ind", &[], done)
+            .unwrap(),
+        Answer::Now(Value::str("done"))
+    );
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [("ask", Some(42)), ("dispatch", None), ("parse", Some(42))]
+    );
+}

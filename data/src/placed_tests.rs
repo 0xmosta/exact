@@ -723,6 +723,7 @@ fn coalesced_retirements_let_go_what_retiring_each_in_order_does() {
                         snapshot: Vec::new(),
                         clock: 0.0,
                         epoch: 0.0,
+                        call: None,
                         guard: TurnGuard(Arc::new(TurnRecord::default())),
                         reply,
                     };
@@ -1131,13 +1132,15 @@ impl DataSource for Bump {
     fn answer(&mut self, store: &mut Store, _: &str, _: &[Value]) -> Result<Answer, DataError> {
         let count: u32 = store.get("count").unwrap_or("0").parse().unwrap();
         store.set("count", &(count + 1).to_string())?;
-        Ok(Answer::Now(Value::Number(f64::from(count + 1))))
+        let out = store.call().map_or(f64::from(count + 1), |c| c as f64);
+        Ok(Answer::Now(Value::Number(out)))
     }
 }
 
 /// Two `bump` turns through a worker, the second dispatched before the
 /// first's reply is parsed (the Apple pump hands out every request before
-/// their replies commit), or after it. Returns the kept count.
+/// their replies commit), or after it. Each turn answers with the call id
+/// it ran under, its own though released with none set. Returns the kept count.
 fn two_bumps(second_after_first_reply: bool) -> String {
     let mut placed = Placed::new(Bump, Placement::Worker);
     placed.activate().unwrap();
@@ -1151,32 +1154,45 @@ fn two_bumps(second_after_first_reply: bool) -> String {
     let parse = |placed: &mut Placed<Bump>,
                  store: &mut Store,
                  target,
-                 rx: std::sync::mpsc::Receiver<Outcome>| {
+                 rx: std::sync::mpsc::Receiver<Outcome>,
+                 want: f64| {
         let outcome = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        placed
+        let ans = placed
             .parse_for(target, store, "bump", &[], outcome)
             .unwrap();
+        assert_eq!(ans, Answer::Now(Value::Number(want)));
     };
     let (first, second) = (Target::Mutation(0), Target::Mutation(1));
+    store.set_call(Some(11));
     let a = turn(&mut placed, &mut store, first);
+    store.set_call(None);
     let first_reply = send(placed.dispatch(a, &store));
     if second_after_first_reply {
-        parse(&mut placed, &mut store, first, first_reply);
+        store.set_call(Some(11));
+        parse(&mut placed, &mut store, first, first_reply, 11.0);
+        store.set_call(Some(22));
         let b = turn(&mut placed, &mut store, second);
+        store.set_call(None);
         let second_reply = send(placed.dispatch(b, &store));
-        parse(&mut placed, &mut store, second, second_reply);
+        store.set_call(Some(22));
+        parse(&mut placed, &mut store, second, second_reply, 22.0);
     } else {
         // Dispatched before the first's reply is parsed, the second waits
         // for it, and `release` hands it out once that reply is parsed.
+        store.set_call(Some(22));
         let b = turn(&mut placed, &mut store, second);
+        store.set_call(None);
         assert!(matches!(placed.dispatch(b, &store), Dispatch::Held));
-        parse(&mut placed, &mut store, first, first_reply);
+        store.set_call(Some(11));
+        parse(&mut placed, &mut store, first, first_reply, 11.0);
+        store.set_call(None);
         let mut released = placed.release(&store);
         assert_eq!(released.len(), 1);
         let (token, dispatch) = released.remove(0);
         assert_eq!(token, b);
         let second_reply = send(dispatch);
-        parse(&mut placed, &mut store, second, second_reply);
+        store.set_call(Some(22));
+        parse(&mut placed, &mut store, second, second_reply, 22.0);
     }
     store.get("count").unwrap_or("").to_string()
 }

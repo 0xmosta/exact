@@ -446,3 +446,170 @@ exact-logic-abi = {{ path = "{}/logic/abi" }}
         drive(&mut module);
     }
 }
+
+#[path = "../tests/fixtures/call_ids.rs"]
+mod call_ids_fixture;
+use call_ids_fixture::CallIds;
+
+/// The issue's case through `d`, the host's part played here: a call parked
+/// under `store.call()` across a storage read, a fetch and a storage write
+/// meets its own state after (a) a refused refresh asked in between and (b) a
+/// kept request took the newer call's id; for a module (`replaceable`), (c) an
+/// instance replaced between ask and reply fails the old call by name.
+fn drive_call_ids(d: &mut impl DataSource, replaceable: bool) {
+    let (mut s, r0, r1) = (Store::default(), Target::Resource(0), Target::Resource(1));
+    let now = |v| Answer::Now(Value::str(v));
+    let st = |b: &str| Some(Outcome::Storage(b.into()));
+    let ok = |b: &str| {
+        let body = b.into();
+        Some(Outcome::Response(exact_runner::Response {
+            status: 200,
+            headers: vec![],
+            body,
+        }))
+    };
+    let later = |r: Result<Answer, DataError>| assert!(matches!(r, Ok(Answer::Later(_))));
+    // Call `id`'s ask (no outcome) or one of its replies.
+    let mut go = |t, id, src, tag, out| {
+        s.set_call(Some(id));
+        let a = [Value::str("http://127.0.0.1/reply"), Value::str(tag)];
+        match out {
+            None => d.answer_for(t, &mut s, src, &a),
+            Some(o @ Outcome::Response(_)) => d
+                .parse_fetch_for(t, None, &mut s, src, &a, o)
+                .map(Option::unwrap),
+            Some(o) => d.parse_for(t, &mut s, src, &a, o),
+        }
+    };
+    for (id, o) in [(1, None), (1, st("{}")), (2, None), (1, ok("a"))] {
+        later(go(r0, id, "chain", "first", o));
+    }
+    let v = go(r0, 1, "chain", "first", st("null"));
+    assert_eq!(v, Ok(now("Resource(0):1:first:a")));
+    // Equal requests: the runner keeps call 3's and gives it call 4's id.
+    assert_eq!(go(r1, 3, "keep", "k1", None), go(r1, 4, "keep", "k2", None));
+    later(go(r1, 4, "keep", "k2", ok("b")));
+    let v = go(r1, 4, "keep", "k2", st("null"));
+    assert_eq!(v, Ok(now("Resource(1):4:k2:b")));
+    if !replaceable {
+        return;
+    }
+    for o in [None, st("{}")] {
+        later(go(r0, 5, "chain", "pre", o));
+    }
+    // An answer over the message limit discards the instance.
+    assert!(matches!(
+        go(r0, 6, "replace", "", None),
+        Err(DataError::Interface(_))
+    ));
+    let stale = go(r0, 5, "chain", "pre", ok("stale"));
+    assert_eq!(stale, Err(DataError::Unavailable("unknown call 5".into())));
+    for o in [None, st("{}"), ok("fresh")] {
+        later(go(r0, 7, "chain", "post", o));
+    }
+    let v = go(r0, 7, "chain", "post", st("null"));
+    assert_eq!(v, Ok(now("Resource(0):7:post:fresh")));
+}
+
+struct LocalCallIds(abi::Session<CallIds>);
+
+impl Default for LocalCallIds {
+    fn default() -> Self {
+        Self(abi::Session::new(CallIds::default()))
+    }
+}
+
+impl Executor for LocalCallIds {
+    fn call(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        self.0.dispatch(bytes)?;
+        Ok(self.0.output().to_vec())
+    }
+}
+
+#[test]
+fn call_ids_survive_the_module_adapter() {
+    drive_call_ids(&mut Swappable::off(CallIds::default()), false);
+    // Each activation gets a fresh instance, as a loader's does.
+    let mut module = Swappable::configured(
+        CallIds::default(),
+        "local",
+        Some(|_| Ok(Box::<LocalCallIds>::default())),
+    );
+    module.embedded = None;
+    module.bytes = Some(Vec::new());
+    module.executor = Some(Box::<LocalCallIds>::default());
+    drive_call_ids(&mut module, true);
+}
+
+#[test]
+#[ignore = "async lane: builds Rust logic modules"]
+fn call_ids_survive_wasm_and_native_modules() {
+    use std::{env::consts, fs, process::Command};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    // TOML reads `\` as an escape: a Windows checkout's path is written with `/`.
+    let r = root.to_string_lossy().replace('\\', "/");
+    let dir = root.join("target/logic-call-id-fixture");
+    fs::create_dir_all(&dir).unwrap();
+    let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let patches = (manifest.split("[patch.crates-io]").nth(1).unwrap().lines())
+        .take_while(|l| !l.starts_with('['))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace("path = \"", &format!("path = \"{r}/"));
+    // Without debug info the wasm is small enough for Chromium to compile
+    // synchronously when rust-targets.test.mjs replaces its instance.
+    let toml = format!(
+        r#"[workspace]
+[package]
+name = "logic-call-id-fixture"
+version = "0.1.0"
+edition = "2021"
+[lib]
+path = "{r}/logic/tests/fixtures/call_ids.rs"
+crate-type = ["cdylib"]
+[profile.dev]
+strip = "debuginfo"
+[dependencies]
+exact-runner = {{ path = "{r}/runner" }}
+exact-logic-abi = {{ path = "{r}/logic/abi" }}
+[patch.crates-io]{patches}
+"#
+    );
+    fs::write(dir.join("Cargo.toml"), toml).unwrap();
+    fs::copy(root.join("Cargo.lock"), dir.join("Cargo.lock")).unwrap();
+    // The target fixture's build directory: the two share every dependency.
+    let target_dir = root.join("target/logic-target-fixture/target");
+    for target in ["wasm32-unknown-unknown", TARGET] {
+        let out = Command::new("cargo")
+            .args(["build", "--offline", "--manifest-path"])
+            .arg(dir.join("Cargo.toml"))
+            .arg("--target-dir")
+            .arg(&target_dir)
+            .args(["--target", target])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{stderr}");
+        let wasm = target == "wasm32-unknown-unknown";
+        let file = match wasm {
+            true => "logic_call_id_fixture.wasm".to_string(),
+            false => format!(
+                "{}logic_call_id_fixture{}",
+                consts::DLL_PREFIX,
+                consts::DLL_SUFFIX
+            ),
+        };
+        let bytes = fs::read(target_dir.join(target).join("debug").join(file)).unwrap();
+        let data = CallIds::default();
+        let mut module = if wasm {
+            Swappable::wasm(data)
+        } else {
+            Swappable::native(data)
+        };
+        (module.embedded, module.bytes, module.preloader) = (None, Some(bytes), None);
+        module.activate_module().unwrap();
+        drive_call_ids(&mut module, true);
+    }
+}

@@ -64,6 +64,7 @@ impl<D: DataSource> Runner<D> {
             refused: false,
             continuation: None,
             fetch: None,
+            call: None,
             keepable: None,
             sent: false,
             grant: None,

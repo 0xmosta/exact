@@ -289,6 +289,8 @@ struct PendingReq {
     /// The module's own ticket for the fetch this request is
     /// ([`crate::Request::fetch`]): what an app's abort names it by.
     fetch: Option<u64>,
+    /// The host's id for the call (`Store::call`): the newer call's once kept.
+    call: Option<u64>,
     /// The request itself when a re-ask may keep it: a resource's plain
     /// HTTP request (LLP 1054.000.000 D3).
     keepable: Option<Request>,
@@ -526,6 +528,8 @@ pub struct Runner<D: DataSource> {
         Option<Value>,
     )>,
     next_ticket: u64,
+    /// Monotonic host call id (`Store::call`); never reset or restored.
+    next_call: u64,
     completion_identity: std::cell::OnceCell<completion::Identity>,
     /// The module's background work's round, when one is out (LLP 1097 D5).
     background: background::Background,
@@ -977,6 +981,7 @@ impl<D: DataSource> Runner<D> {
             owned_sends: Vec::new(),
             send_undo: Vec::new(),
             next_ticket: 1,
+            next_call: 1,
             background: Default::default(),
             module_work: Default::default(),
             mapper_turns: Default::default(),

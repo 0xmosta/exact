@@ -1148,6 +1148,7 @@ impl<D: DataSource> Runner<D> {
                     // (new arguments: a new streak after a turn over its budget)
                     p.reasks = 0;
                 }
+                p.call = request.call.0;
                 p.inspection_generation = self.resources[i].inspection.request;
                 let (ticket, upload) = (p.ticket, p.upload);
                 // An upload kept for newer arguments is asked at them too (D10).
@@ -1197,13 +1198,6 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
-    fn keepable(target: Target, request: &Request) -> bool {
-        matches!(target, Target::Resource(_))
-            && request.continuation.is_none()
-            && request.storage.is_none()
-            && request.surface.is_none()
-    }
-
     /// `refresh`: the executor bypasses what it holds for the request;
     /// `launch`: the launch's own ask, which a re-ask after a turn over its
     /// budget keeps (`hold_overrun_reply`).
@@ -1251,6 +1245,7 @@ impl<D: DataSource> Runner<D> {
             asked_args: None,
             continuation: request.continuation,
             fetch: request.fetch,
+            call: request.call.0,
             keepable: keepable.then(|| request.clone()),
             stream: sockets::stream_count(&request),
             stream_url: super::faults::stream_url(&request),
@@ -1342,9 +1337,11 @@ impl<D: DataSource> Runner<D> {
         first: Request,
     ) -> Result<Vec<Request>, DataError> {
         let module = first.module.clone();
+        let call = first.call;
         let mut requests = vec![first];
         requests.extend(self.data.more_for(target).into_iter().map(|mut request| {
             request.module = module.clone();
+            request.call = call;
             request
         }));
         if target.mutation().is_some() && requests.len() > 1 {
@@ -1410,8 +1407,7 @@ impl<D: DataSource> Runner<D> {
         if let Some(dispatch) = self.module_dispatch(token).or(Self::held_dispatch(token)) {
             return dispatch;
         }
-        self.sync_store_clock();
-        self.data.dispatch(token, &self.store)
+        self.with_source_store(None, |r| r.data.dispatch(token, &r.store))
     }
 
     /// Where this app's long native calls go: the source's own slot, or,

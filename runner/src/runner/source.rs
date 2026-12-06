@@ -468,7 +468,8 @@ pub enum Reporter {
 /// What a request answers: a runtime resource row, a plan mutation, or one
 /// send of a `parallel` mutation. The runner keeps one answer
 /// in flight per target, with a set of requests for a resource (LLP 1162 D2).
-/// Two targets may ask one source with equal arguments.
+/// Two targets may ask one source with equal arguments; overlapping asks on one
+/// target are told apart by [`Store::call`], so key a parked call by `store.call()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Target {
     /// A declared resource or a runtime member of a resource over a list.
@@ -744,7 +745,9 @@ data_source! {
     /// as committed then (LLP 1027.002 D3, change 1). A worker's proxy takes
     /// its scoped snapshot here. The default is `continuation`'s closure on
     /// the host's I/O worker, which is what every source did before
-    /// placement existed.
+    /// placement existed. `store.call()` is `None` in `dispatch`; save
+    /// `store.call()` beside the token in `answer_for` or `parse_for`, where
+    /// the token is handed out.
     fn dispatch(&mut self, token: u64, store: &Store) -> Dispatch {
         let _ = store;
         match self.continuation(token) {
@@ -1023,9 +1026,11 @@ data_source! {
         Err(DataError::UnknownSource(source.to_string()))
     }
 
-    /// [`answer`] for `target`, which is how the runner asks. A source that
-    /// parks a call until its reply keys it by target; one that forwards to
-    /// another source forwards this and [`parse_for`] too. The default
+    /// [`answer`] for `target`, which is how the runner asks. Key a parked call
+    /// by `store.call()` (each targeted ask has its own host id; it is `None`
+    /// in `dispatch`, so save `store.call()` beside the token in `answer_for`
+    /// or `parse_for`, where the token is handed out). A source that forwards
+    /// to another source forwards this and [`parse_for`] too. The default
     /// forgets the target.
     ///
     /// [`answer`]: DataSource::answer

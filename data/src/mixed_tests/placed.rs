@@ -355,6 +355,100 @@ fn a_private_app_keeps_no_worker_or_mixed_answer_that_called_native_code() {
     }
 }
 
+/// A worker child that logs the call id each ask, dispatch and parse sees
+/// (and `shared` at dispatch, reading the clock there): its first turn waits
+/// on a timer, whose turn answers.
+#[derive(Default)]
+struct Timed(Rc<RefCell<Vec<String>>>);
+
+impl DataSource for Timed {
+    fn placement(&self) -> Placement {
+        Placement::Worker
+    }
+    fn app_id(&self) -> &str {
+        "com.exact.test"
+    }
+    fn grants(&self) -> &str {
+        "secret.keep shared"
+    }
+    fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+        Ok(Value::Unit)
+    }
+    fn answer(&mut self, store: &mut Store, _: &str, _: &[Value]) -> Result<Answer, DataError> {
+        self.0.borrow_mut().push(format!("ask:{:?}", store.call()));
+        Ok(Answer::Later(Request::continuation::<TestWork>(1)))
+    }
+    fn parse(
+        &mut self,
+        store: &mut Store,
+        _: &str,
+        _: &[Value],
+        outcome: Outcome,
+    ) -> Result<Answer, DataError> {
+        self.0
+            .borrow_mut()
+            .push(format!("parse:{:?}", store.call()));
+        envelope::apply(outcome, store, &mut Vec::new())
+    }
+    fn dispatch(&mut self, token: u64, store: &Store) -> Dispatch {
+        store.observe_clock();
+        let shared = store.get("shared").unwrap_or("-");
+        self.0
+            .borrow_mut()
+            .push(format!("dispatch:{:?}:{shared}", store.call()));
+        let answer = match token {
+            1 => Answer::Later(Request::continuation::<TestWork>(2).due(10)),
+            _ => Answer::Now(Value::Unit),
+        };
+        let outcome = envelope::encode(Ok(answer), &mut Store::new(self.grants(), []), vec![]);
+        Dispatch::Run(Work::Now(Box::new(move || outcome)))
+    }
+}
+
+#[test]
+fn a_held_worker_turn_asks_under_its_call_and_dispatches_with_none() {
+    use exact_runner::Target;
+    let timed = Timed::default();
+    let seen = timed.0.clone();
+    let mut mixed = Mixed::new(timed, Source::new("rust"), &["timed"], &["rustsecret"]).unwrap();
+    let mut store = Store::new("secret.keep rust\nsecret.keep shared", []);
+    let (worker, main) = (Target::Resource(0), Target::Resource(1));
+    // The worker's turn `held`, of call 1, waits behind a main child's turn
+    // and is released, as the runner releases it, with no call set.
+    let behind_main = |mixed: &mut Mixed<Timed, Source>, store: &mut Store, held, shared| {
+        store.set_call(Some(2));
+        let first = token(mixed.answer_for(main, store, "rustsecret", &[]).unwrap());
+        store.set_call(None);
+        let first = mixed.dispatch(first, store);
+        assert!(matches!(mixed.dispatch(held, store), Dispatch::Held));
+        store.set_call(Some(2));
+        value_of(mixed.parse_for(main, store, "rustsecret", &[], run(first)));
+        store.set("shared", shared).unwrap();
+        store.set_call(None);
+        let (released, dispatch) = mixed.release(store).pop().expect("the held turn");
+        assert_eq!(released, held);
+        store.set_call(Some(1));
+        mixed.parse_for(worker, store, "timed", &[], run(dispatch))
+    };
+    store.set_call(Some(1));
+    let asked = token(mixed.answer_for(worker, &mut store, "timed", &[]).unwrap());
+    let timer = token(behind_main(&mut mixed, &mut store, asked, "v1").unwrap());
+    let answer = behind_main(&mut mixed, &mut store, timer, "v2");
+    assert_eq!(value_of(answer), Value::Unit);
+    assert_eq!(
+        *seen.borrow(),
+        [
+            "ask:Some(1)",
+            "dispatch:None:v1",
+            "parse:Some(1)",
+            "dispatch:None:v2",
+            "parse:Some(1)",
+        ]
+    );
+    // Each dispatch read the clock of the store it was handed, the committed one.
+    assert_eq!(store.clock_reads(), 2);
+}
+
 #[test]
 fn mixed_inline_main_child_preserves_fetch_body_pull_in_ordered_set() {
     use exact_runner::response_body::{BodyDelivery, BodyPull, BodyReader, PullMode};

@@ -146,7 +146,7 @@ impl<D: DataSource> Runner<D> {
         args: &[Value],
     ) -> Result<Answer, DataError> {
         self.store.set_socket_call(crate::SocketCall::Mutation);
-        let answer = self.data.answer_for(target, &mut self.store, source, args);
+        let answer = self.answer_call(target, source, args);
         let answer = answer.map_err(|error| match error {
             DataError::BadArguments(why) | DataError::Unavailable(why)
                 if !exact_plan::runner_owned_source(source) =>
@@ -175,18 +175,21 @@ impl<D: DataSource> Runner<D> {
             _ => crate::SocketCall::None,
         };
         self.store.set_socket_call(call);
-        let parsed = self.data.parse_fetch_for(
-            p.target,
-            p.fetch,
-            &mut self.store,
-            &p.source,
-            p.source_args(),
-            outcome,
-        );
+        let parsed = self.with_source_store(p.call, |r| {
+            r.data.parse_fetch_for(
+                p.target,
+                p.fetch,
+                &mut r.store,
+                &p.source,
+                p.source_args(),
+                outcome,
+            )
+        });
         let parsed = parsed.map(|answer| {
             answer.map(|mut answer| {
                 if let Answer::Later(request) = &mut answer {
                     request.module = p.module.clone();
+                    request.call = crate::CallId(p.call);
                 }
                 answer
             })

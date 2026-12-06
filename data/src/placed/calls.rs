@@ -39,6 +39,7 @@ impl<D: DataSource + 'static> Placed<D> {
             key(target, source, args),
             Recorded::Answer {
                 instance: self.generation.clone(),
+                call: store.call(),
                 target,
                 source: source.to_string(),
                 args: args.to_vec(),
@@ -128,11 +129,13 @@ impl<D: DataSource + 'static> Placed<D> {
                 let Some(Answer::Later(request)) = answer else {
                     return Ok(answer);
                 };
-                let request = self.yield_request(call_key.clone(), args, request, &mut handoffs)?;
+                let call = store.call();
+                let request =
+                    self.yield_request(call_key.clone(), args, request, call, &mut handoffs)?;
                 if let Some(target) = target {
                     let more = more
                         .into_iter()
-                        .map(|r| self.yield_request(call_key.clone(), args, r, &mut handoffs))
+                        .map(|r| self.yield_request(call_key.clone(), args, r, call, &mut handoffs))
                         .collect::<Result<Vec<_>, _>>()?;
                     if !more.is_empty() {
                         self.more.insert(target, more);
@@ -148,6 +151,7 @@ impl<D: DataSource + 'static> Placed<D> {
                     call_key,
                     Recorded::Resume {
                         instance: self.generation.clone(),
+                        call: store.call(),
                         fetch,
                         continuation: child,
                         target,
@@ -167,6 +171,7 @@ impl<D: DataSource + 'static> Placed<D> {
         k: Key,
         args: &[Value],
         mut request: Request,
+        call: Option<u64>,
         handoffs: &mut HashMap<u64, worker::Handoff>,
     ) -> Result<Request, DataError> {
         if let Some(fetch) = request.fetch.filter(|fetch| {
@@ -194,6 +199,7 @@ impl<D: DataSource + 'static> Placed<D> {
         if let Some(due) = request.due_ms {
             let resume = Recorded::Resume {
                 instance: self.generation.clone(),
+                call,
                 fetch: request.fetch,
                 continuation: request.continuation,
                 target: k.0,

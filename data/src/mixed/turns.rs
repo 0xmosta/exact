@@ -1,6 +1,44 @@
 //! Child turns and their request sets, scoped to their executor.
 use super::*;
 
+pub(super) fn key(rust: bool, target: Option<Target>, source: &str, args: &[Value]) -> Key {
+    let mut bytes = Vec::new();
+    for a in args {
+        bytes.extend(a.to_bytes());
+    }
+    (rust, target, source.to_string(), bytes)
+}
+
+pub(super) fn recorded_key(recorded: &Recorded) -> Key {
+    match recorded {
+        Recorded::WorkerTurn { key, .. } => key.clone(),
+        Recorded::Answer {
+            rust,
+            target,
+            source,
+            args,
+            ..
+        }
+        | Recorded::Resume {
+            rust,
+            target,
+            source,
+            args,
+            ..
+        } => key(*rust, *target, source, args),
+    }
+}
+
+/// The store a child is called with: `store`'s entries its `grants` admit,
+/// the runner's clock, and the id of the call being made.
+pub(super) fn child_store(grants: &str, store: &Store, call: Option<u64>) -> Store {
+    let mut local = Store::new(grants, envelope::snapshot(store, grants));
+    local.set_clock_ms(store.clock_ms());
+    local.set_epoch_at_zero(store.epoch_at_zero());
+    local.set_call(call);
+    local
+}
+
 impl<J: DataSource, R: DataSource> Mixed<J, R> {
     pub(super) fn sync_generations(&mut self) {
         for rust in [false, true] {
@@ -169,9 +207,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             child: None,
         });
         let grants = self.javascript.grants();
-        let mut local = Store::new(grants, envelope::snapshot(store, grants));
-        local.set_clock_ms(store.clock_ms());
-        local.set_epoch_at_zero(store.epoch_at_zero());
+        let mut local = child_store(grants, store, None);
         let result = self
             .javascript
             .module_delivery(&mut local, kept, outcome)
@@ -298,6 +334,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                 key(rust, target, source, args),
                 Recorded::Answer {
                     rust,
+                    call: store.call(),
                     target,
                     source: source.to_string(),
                     args: args.to_vec(),
@@ -488,6 +525,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                         Recorded::Resume {
                             fetch,
                             continuation,
+                            call: store.call(),
                             rust,
                             target,
                             source: source.to_string(),

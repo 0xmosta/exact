@@ -118,6 +118,7 @@ impl Request {
             due_ms: None,
             wake_ms: None,
             fetch: None,
+            call: Default::default(),
         }
     }
 
