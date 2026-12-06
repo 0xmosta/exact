@@ -88,7 +88,7 @@ extension NodeView {
         #else
         layerPaintCache = nil
         needsLayout = true; needsDisplay = true
-        if moved, hasInlineLinkCursorRects { presenter?.noteInlineCursorRects(self) }
+        if moved, hasInlineLinkCursorRects { presenter?.noteCursorRects(self) }
         #endif
     }
 

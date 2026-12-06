@@ -160,7 +160,7 @@ extension Presenter {
         #endif
         #if os(macOS)
         // Its `href` runs' pointing hand (`resetCursorRects`).
-        if hadLinks || rows.contains(where: \.isLink) { noteInlineCursorRects(node) }
+        if hadLinks || rows.contains(where: \.isLink) { noteCursorRects(node) }
         keyViewLoopStale = true
         if !node.inlineKeyViews.isEmpty { _ = node.syncInlineKeyViews() }
         #endif

@@ -92,6 +92,7 @@ package final class InputGates {
         defer { if outermost { NodeView.hitInert = nil } }
         for node in nodes {
             let inert = node.inert
+            if node.setCursorInert(inert) { presenter.noteCursorRects(node) }
             let unreachable = inert || node.isHiddenOrHasHiddenAncestor
             // Read before a field is disabled below, which can end its editing.
             let window = node.window, responder = window?.firstResponder as? NSView

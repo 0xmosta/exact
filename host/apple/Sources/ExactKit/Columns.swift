@@ -64,7 +64,7 @@ extension NodeView {
         #if os(macOS)
         needsDisplay = true
         layer?.setNeedsDisplay()
-        if hasInlineLinkCursorRects { presenter?.noteInlineCursorRects(self) }
+        if hasInlineLinkCursorRects { presenter?.noteCursorRects(self) }
         #else
         setNeedsDisplay()
         layer.setNeedsDisplay()

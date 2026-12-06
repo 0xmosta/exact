@@ -45,7 +45,10 @@ extension Presenter {
             home.addSubview(view, positioned: .above, relativeTo: cell.feed?.table)
             view.frame = frame
         }
-        for member in members { release(member.id, forget: false) }
+        for member in members {
+            if member.setCursorInert(true) { member.window?.invalidateCursorRects(for: member) }
+            release(member.id, forget: false)
+        }
         for root in [view] + held {
             root.routeInert = true
             root.setAccessibilityHidden(true)

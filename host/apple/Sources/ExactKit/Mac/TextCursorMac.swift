@@ -35,10 +35,10 @@ extension Presenter {
         }
     }
 
-    /// Defer inline-link cursor-rect invalidation until the enclosing batch has
-    /// applied its final geometry, styles, and props so `resetCursorRects()`
+    /// Defer cursor-rect invalidation until the enclosing batch has applied
+    /// its final geometry, styles, and input gates so `resetCursorRects()`
     /// never reads stale mid-batch state in a key window.
-    func noteInlineCursorRects(_ node: NodeView) {
+    func noteCursorRects(_ node: NodeView) {
         if applying {
             dirtyCursorRects.insert(node.id)
         } else if !node.held {
@@ -46,7 +46,7 @@ extension Presenter {
         }
     }
 
-    func flushInlineCursorRects() {
+    func flushCursorRects() {
         guard !dirtyCursorRects.isEmpty else { return }
         let ids = dirtyCursorRects
         dirtyCursorRects.removeAll(keepingCapacity: true)
@@ -58,6 +58,14 @@ extension Presenter {
 }
 
 extension NodeView {
+    /// An inert node is skipped by pointer hit testing and cannot claim its cursor.
+    /// True when the caller needs to invalidate rectangles for the new input gate.
+    func setCursorInert(_ inert: Bool) -> Bool {
+        guard cursorInert != inert else { return false }
+        cursorInert = inert
+        return hasCursorRects
+    }
+
     var boxCursor: NSCursor? {
         if let name = style["cursor"]?.string, name != "auto", let cursor = CSSCursor.value(name) { return cursor }
         return props["accessibilityRole"] == "link" || !(props["href"] ?? "").isEmpty ? .pointingHand : nil
@@ -77,11 +85,12 @@ extension NodeView {
     /// The box's cursor covers its bounds. Else an inline link uses its
     /// pointing hand, and the rest falls through to the nearest ancestor's cursor.
     func cursorRect(at windowPoint: NSPoint) -> NSCursor? {
+        guard !cursorInert else { return nil }
         if let cursor = boxCursor { return cursor }
         if isParagraph, inlineText.contains(where: { $0.isLink && !$0.hidden }), inlineLink(at: local(windowPoint)) != nil { return .pointingHand }
         var view: NSView = self
         while let parent = view.superview {
-            if let node = parent as? NodeView, let cursor = node.boxCursor { return cursor }
+            if let node = parent as? NodeView, !node.cursorInert, let cursor = node.boxCursor { return cursor }
             view = parent
         }
         return nil

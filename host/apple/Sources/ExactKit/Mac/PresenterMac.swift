@@ -1125,7 +1125,7 @@ package final class Presenter {
             PaintOrder.end()
             if outermost {
                 applying = false
-                flushInlineCursorRects()
+                flushCursorRects()
                 videoVisibility?.changed()
                 let q = waiting
                 waiting = []
