@@ -30,7 +30,7 @@ function page(chords, { shown = true, marked = null, modals = [], ariaModals = [
     getComputedStyle: el => ({ visibility: el?.visibility ?? 'visible' }),
     // What the input glue reads as it starts that no chord here touches: its sheets' observers, hover, looks.
     MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } },
-    queueMicrotask, Element: class {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
+    queueMicrotask, TextEncoder, TextDecoder, Element: class {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
     addEventListener() {}, removeEventListener() {},
     root: { querySelectorAll, addEventListener() {}, contains: () => true },
   };
@@ -196,9 +196,9 @@ test('Shift+Digit0..9, Option/Alt, AltGr, arrow controls, repeats and popover la
   expect(controls.key('ArrowRight', 'ArrowRight', { metaKey: false, composedPath: () => [menuItem] })).toBe(false);
   expect(controls.clicks).toEqual(['s', 'Meta+ArrowRight']);
 
-  // Topmost open popover outranks earlier popovers and page; auto popover lets plain Escape light-dismiss behind-popover buttons.
-  const autoPop = { exactOpened: 1, matches: () => false, getAttribute: k => k === 'popover' ? 'auto' : null, contains: el => el === popK };
-  const manualPop = { exactOpened: 2, matches: () => false, getAttribute: k => k === 'popover' ? 'manual' : null, contains: el => el === manualK };
+  // Topmost open popover outranks earlier popovers and page; auto and hint popovers let plain Escape light-dismiss behind-popover buttons.
+  const autoPop = { exactOpened: 1, matches: () => false, popover: 'auto', getAttribute: k => k === 'popover' ? 'auto' : null, contains: el => el === popK };
+  const manualPop = { exactOpened: 2, matches: () => false, popover: 'manual', getAttribute: k => k === 'popover' ? 'manual' : null, contains: el => el === manualK };
   const layered = page([
     ['Control+K', { name: 'page-k' }],
     ['Control+K', { name: 'auto-k' }],
@@ -212,15 +212,24 @@ test('Shift+Digit0..9, Option/Alt, AltGr, arrow controls, repeats and popover la
   expect(layered.key('k', 'KeyK', { metaKey: false, ctrlKey: true, repeat: true })).toBe(true);
   expect(layered.clicks).toEqual(['manual-k']);
 
-  // An Escape shortcut inside the topmost auto popover still fires; manual popovers alone do not block page Escape.
-  const autoWithEsc = { exactOpened: 1, matches: () => false, getAttribute: k => k === 'popover' ? 'auto' : null, contains: el => el === innerEsc };
-  const escInAuto = page([['Escape', { name: 'page-esc' }], ['Escape', { name: 'inner-esc' }]], { modals: [autoWithEsc] });
-  const [, innerEsc] = escInAuto.buttons;
-  expect(escInAuto.key('Escape', 'Escape', { metaKey: false })).toBe(true);
-  expect(escInAuto.clicks).toEqual(['inner-esc']);
+  // An Escape shortcut inside the topmost auto or hint popover still fires; manual popovers (including bogus attributes that reflect as manual) do not block page Escape.
+  for (const kind of ['auto', 'hint']) {
+    const dismissible = { exactOpened: 1, matches: () => false, popover: kind, getAttribute: k => k === 'popover' ? kind : null, contains: el => el === innerEsc };
+    const escInside = page([['Escape', { name: 'page-esc' }], ['Escape', { name: 'inner-esc' }]], { modals: [dismissible] });
+    const [, innerEsc] = escInside.buttons;
+    expect(escInside.key('Escape', 'Escape', { metaKey: false })).toBe(true);
+    expect(escInside.clicks).toEqual(['inner-esc']);
 
-  const manualOnly = { exactOpened: 1, matches: () => false, getAttribute: k => k === 'popover' ? 'manual' : null, contains: () => false };
-  const escWithManual = page([['Escape', { name: 'page-esc' }]], { modals: [manualOnly] });
-  expect(escWithManual.key('Escape', 'Escape', { metaKey: false })).toBe(true);
-  expect(escWithManual.clicks).toEqual(['page-esc']);
+    const behind = { exactOpened: 1, matches: () => false, popover: kind, getAttribute: k => k === 'popover' ? kind : null, contains: () => false };
+    const escBehind = page([['Escape', { name: 'page-esc' }]], { modals: [behind] });
+    expect(escBehind.key('Escape', 'Escape', { metaKey: false })).toBe(false);
+    expect(escBehind.clicks).toEqual([]);
+  }
+
+  for (const attr of ['manual', 'bogus']) {
+    const manualOnly = { exactOpened: 1, matches: () => false, popover: 'manual', getAttribute: k => k === 'popover' ? attr : null, contains: () => false };
+    const escWithManual = page([['Escape', { name: 'page-esc' }]], { modals: [manualOnly] });
+    expect(escWithManual.key('Escape', 'Escape', { metaKey: false })).toBe(true);
+    expect(escWithManual.clicks).toEqual(['page-esc']);
+  }
 });

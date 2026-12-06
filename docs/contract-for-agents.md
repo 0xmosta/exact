@@ -3475,6 +3475,8 @@ window` to include the sheet and the dimmed parent window. The screenshot
 reply lists the windows it drew in `attached`. Both presentations support
 `tap`, `type` and `tree`.
 
+`popover` takes HTML's four values — `""` (same as `"auto"`), `"auto"`, `"hint"`, or `"manual"`. The compiler refuses (`lower-attr-value`) another word, compared by exact spelling (so `"Hint"` is refused), written as a string literal (including a template whose interpolations fold to a constant before this check runs, such as `` `bogus` `` or `` `bo${tail()}` `` when `tail()` returns a constant), as a string literal among the attribute expression's result leaves (arms of `?:` or `match`, an ascription, a read `let`, or the result leaves of a `some(…)` leaf), or as a member when the expression's inferred type is an `enum` or `option<enum>`. A `popover` word the compiler reaches only through a name (a `derive`, a `fn` call, a binding, a runtime-interpolated template, or an enum a conditional widens to `string`), or in a component nothing uses, is not checked at build; at run time on the web, the browser matches HTML's four keywords ASCII case-insensitively (so a runtime string `"Hint"` acts as `"hint"`) and falls back to `"manual"` (HTML's invalid value default) only for words that match none of the four. On the web, showing a `"hint"` hides open hints that are not its ancestors (those that hold it or its source) along with any `"auto"` popovers opened from inside a dismissed hint, leaving independent `"auto"` popovers (such as an open menu) open; showing an `"auto"` popover hides open hints that are not its ancestors (when opened from inside a hint, it keeps its ancestor hints open and stacks with them) and leaves `"manual"` popovers open. Both `"auto"` and `"hint"` light dismiss on a press outside and close on Escape (a browser without `"hint"` shows it as `"manual"`), while native hosts still read `"hint"` and any runtime word other than exact `"manual"` as `"auto"`.
+
 `popover` alone also accepts an optional string. For example,
 `popover=(expanded ? some("manual") : none)` keeps the same mounted box:
 `some("manual")` adds the property, and `none` removes it. An empty string
@@ -3718,7 +3720,7 @@ visit on top stays, with the entry's fragment, where it is at that address and t
 entry's visit is not beneath it, and any other entry is a new visit at its address. One
 Back to a visit that a `replace` moved in the action that pushed over it shows the visit
 where `replace` put it. On the wasm target a link and a traversal there are still the
-runner's `go`. On both, a move to another path in such a page closes an open `popover="auto"`, a menu
+runner's `go`. On both, a move to another path in such a page closes an open `popover="auto"` or `popover="hint"`, a menu
 included, as a browser's load of that page shows none. The move itself closes no
 `popover="manual"` and no `dialog`, and a move to another query or fragment closes none; a
 popover whose opener leaves the screen closes there as anywhere. A native host's Forward goes to the nearest location that Back

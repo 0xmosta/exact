@@ -1060,6 +1060,9 @@ pub(crate) fn check_prop_value(
         crate::roles::check(value)?;
     }
     let want = tags::prop_ty(prop);
+    if prop == PropId::Popover {
+        popover::check(value, ty)?;
+    }
     if prop == PropId::Popover
         && matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::String | Ty::Enum(_) | Ty::Unknown))
     {
@@ -1488,6 +1491,7 @@ pub(crate) fn flex_basis_bounds(basis: &str) -> bool {
     !(intrinsic || zero_percent)
 }
 mod multicol;
+mod popover;
 mod sizing;
 #[cfg(test)]
 mod tests;

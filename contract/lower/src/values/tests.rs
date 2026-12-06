@@ -196,3 +196,84 @@ fn pressed_translation_checks_bound_literal_arms() {
         assert!(error.message.contains("a press is a 2D offset"), "{error}");
     }
 }
+
+#[test]
+fn popover_checks_let_ascription_some_and_enum_types() {
+    let attr_span = Span::point(1, 1);
+    let expr_span = Span::point(7, 12);
+    let check =
+        |value: &Expr, ty: &Ty| check_prop_value("popover", value, attr_span, PropId::Popover, ty);
+
+    // Direct literal uses the leaf's own span (caller span when substituted via prop).
+    let literal_err = check(&Expr::Str("bogus".into(), expr_span), &Ty::String).unwrap_err();
+    assert_eq!(
+        (literal_err.id, literal_err.span),
+        ("lower-attr-value", expr_span)
+    );
+
+    // Read `let` initializer is refused; unread initializer is ignored.
+    let read_let = Expr::Let {
+        name: "k".into(),
+        value: Box::new(Expr::Str("bogus".into(), expr_span)),
+        body: Box::new(Expr::Ident("k".into(), expr_span)),
+        span: expr_span,
+    };
+    let read_err = check(&read_let, &Ty::String).unwrap_err();
+    assert_eq!(
+        (read_err.id, read_err.span),
+        ("lower-attr-value", expr_span)
+    );
+
+    let unread_let = Expr::Let {
+        name: "k".into(),
+        value: Box::new(Expr::Str("bogus".into(), expr_span)),
+        body: Box::new(Expr::Str("hint".into(), expr_span)),
+        span: expr_span,
+    };
+    assert!(check(&unread_let, &Ty::String).is_ok());
+
+    // Ascription's value and `some(…)` payload leaves are checked.
+    let typed = Expr::Typed(
+        Box::new(Expr::Str("bogus".into(), expr_span)),
+        contract_syntax::TypeExpr::Named("string".into(), expr_span),
+        expr_span,
+    );
+    assert_eq!(
+        check(&typed, &Ty::String).unwrap_err().id,
+        "lower-attr-value"
+    );
+
+    let some_let = Expr::Some(Box::new(read_let), expr_span);
+    assert_eq!(
+        check(&some_let, &Ty::Option(Box::new(Ty::String)))
+            .unwrap_err()
+            .id,
+        "lower-attr-value"
+    );
+
+    // Enum and option<enum> types check every declared member at the value's span.
+    let bad_enum = Ty::Enum(contract_types::EnumTy::unnamed(vec![
+        "auto".into(),
+        "tip".into(),
+    ]));
+    let ident = Expr::Ident("k".into(), expr_span);
+    let enum_err = check(&ident, &bad_enum).unwrap_err();
+    assert_eq!(
+        (enum_err.id, enum_err.span),
+        ("lower-attr-value", expr_span)
+    );
+    let opt_enum_err = check(&ident, &Ty::Option(Box::new(bad_enum))).unwrap_err();
+    assert_eq!(
+        (opt_enum_err.id, opt_enum_err.span),
+        ("lower-attr-value", expr_span)
+    );
+
+    let ok_enum = Ty::Enum(contract_types::EnumTy::unnamed(vec![
+        "".into(),
+        "auto".into(),
+        "hint".into(),
+        "manual".into(),
+    ]));
+    assert!(check(&ident, &ok_enum).is_ok());
+    assert!(check(&ident, &Ty::Option(Box::new(ok_enum))).is_ok());
+}

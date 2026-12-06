@@ -10,6 +10,10 @@ const arrowKeys = /* @__PURE__ */ new Set([
   "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown",
 ]);
 const usCodes = /* @__PURE__ */ "Backquote Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Digit0 Minus Equal BracketLeft BracketRight Backslash Semicolon Quote Comma Period Slash".split(" ");
+// Read reflected popover state from HTMLElement.prototype so a <form> control named "popover" cannot shadow it.
+const popoverGetter = /* @__PURE__ */ (() =>
+  globalThis.HTMLElement?.prototype && Object.getOwnPropertyDescriptor(HTMLElement.prototype, "popover")?.get
+)();
 // Narrow `editing` to text inputs/editors, never checkbox/radio/range/button controls.
 const EDITING = "textarea, input:not([type=checkbox i]):not([type=radio i]):not([type=range i]):not([type=button i]):not([type=submit i]):not([type=reset i]):not([type=file i]):not([type=image i]):not([type=color i]):not([type=hidden i]), [role=textbox], [role=searchbox], [role=combobox]";
 // Non-text controls that consume Arrow/Home/End/PageUp/PageDown keys.
@@ -81,7 +85,8 @@ export function performShortcut(event, root, inertAncestor, backButton, focus = 
   if (plainEscape) {
     for (let i = 0; i < activePopovers.length; i++) {
       const p = activePopovers[i];
-      if (p.getAttribute?.("popover") !== "manual") autoFloor = Math.max(autoFloor, orderOf(p, i));
+      const mode = popoverGetter ? popoverGetter.call(p) : p.popover;
+      if (mode === "auto" || mode === "hint") autoFloor = Math.max(autoFloor, orderOf(p, i));
     }
   }
   const activates = focus?.matches?.(ACTIVATES);

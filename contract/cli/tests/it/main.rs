@@ -255,6 +255,7 @@ mod placeholder;
 mod plan_surface;
 mod pointer;
 mod popover_surface;
+mod popover_values;
 mod portal;
 mod post_message;
 mod prefer_platform;
