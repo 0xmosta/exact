@@ -1,24 +1,42 @@
+use super::super::faults::Faults;
 use super::super::*;
 use crate::failure::FailureCode;
-use crate::{Answer, Completion, DataError, FailureKind, Outcome, Request, Response, Store};
+use crate::{
+    Answer, Completion, DataError, FailureKind, Message, Outcome, Request, ResourceChange,
+    Response, Store,
+};
 use exact_kernel::{Kernel, NodeType};
-use exact_plan::{asm::Asm, builder::PlanBuilder, Opcode, RegionKind, TypeKind, Value};
+use exact_plan::{
+    asm::Asm, builder::PlanBuilder, BindingKind, BindingsRow, Opcode, RegionKind, TypeKind, Value,
+};
 use std::sync::{Arc, Mutex};
 
-/// Each source answers later with a GET of `/<source>/<first argument>` and
-/// parses a body as a string, or as an option (`NONE`, `SOME:<s>`), or
-/// `OVERRUN` as a turn over its budget; `feed` answers at once while `now` or
-/// `fail_now` is set. `cache` and `peek` read `token` when asked, and `cache`
-/// writes it when answered, as does a body ending in `!`. `open` answers at
-/// once whether `token` is unwritten; once it is written, it refuses its
-/// commit while `refuse` is set. `in_flight` counts what it last heard is in flight.
-#[derive(Default)]
+#[path = "kept_diff_tests.rs"]
+mod diff;
+
+/// Each source answers later with a GET of `/<source>/<args>` and parses a body
+/// as a string, or as an option (`NONE`, `SOME:<s>`), `BAD_SHAPE` as a number,
+/// or `OVERRUN` as a turn over its budget; `feed` answers at once while `now` or
+/// `fail_now` is set and watches `watch_topic` when set. `post_get` POSTs then
+/// GETs on `NEXT:<id>`; `stream` and `upload` stream. `observe` answers at once
+/// and records its joined arguments in `observed`. `cache` and `peek` read
+/// `token` when asked, and `cache` writes it when answered, as does a body
+/// ending in `!`. `open` answers at once whether `token` is unwritten; once it
+/// is written, it refuses its commit while `refuse` is set. `in_flight` counts
+/// what it last heard is in flight.
+#[derive(Default, Clone)]
 struct Fixture {
     now: bool,
     fail_now: bool,
     refuse: bool,
     wake_ms: Option<u64>,
     in_flight: Option<usize>,
+    watch_topic: Option<&'static str>,
+    catch_timeout: bool,
+    held_source: Option<&'static str>,
+    overlay_writes: bool,
+    timer_fired: usize,
+    observed: Vec<String>,
 }
 
 fn failed(code: FailureCode, message: String) -> DataError {
@@ -42,13 +60,53 @@ impl DataSource for Fixture {
                 return Err(DataError::BadArguments("written".into()))
             }
             "open" => return Ok(Answer::Now(Value::Bool(store.get("token").is_none()))),
+            "observe" => {
+                let snap = args
+                    .iter()
+                    .map(|v| v.as_str().unwrap_or(""))
+                    .collect::<Vec<_>>()
+                    .join("|");
+                self.observed.push(snap.clone());
+                return Ok(Answer::Now(Value::str(&snap)));
+            }
             "feed" if self.now => return Ok(Answer::Now(Value::str("now"))),
             "feed" if self.fail_now => return Err(failed(FailureCode::Error, "down".into())),
+            "feed" => {
+                if let Some(topic) = self.watch_topic {
+                    store.observe_topic(topic);
+                }
+            }
             _ => {}
         }
-        let arg = args.first().and_then(Value::as_str).unwrap_or("");
-        let mut request = Request::get(&format!("https://example.test/{source}/{arg}"));
-        request.wake_ms = self.wake_ms;
+        let arg = match args {
+            [] => String::new(),
+            [one] => one.as_str().unwrap_or("").to_owned(),
+            many => many
+                .iter()
+                .map(|v| v.as_str().unwrap_or(""))
+                .collect::<Vec<_>>()
+                .join("/"),
+        };
+        let mut request = match source {
+            "post_get" => Request::post_json(&format!("https://example.test/post_get/{arg}"), "{}"),
+            "stream" => {
+                return Ok(Answer::stream(Request::get(&format!(
+                    "https://example.test/stream/{arg}"
+                ))))
+            }
+            "upload" => {
+                return Ok(Answer::stream(
+                    Request::post_json(&format!("https://example.test/upload/{arg}"), "{}")
+                        .upload_progress(),
+                ))
+            }
+            _ => Request::get(&format!("https://example.test/{source}/{arg}")),
+        };
+        if self.held_source == Some(source) {
+            request.held = true;
+        } else {
+            request.wake_ms = self.wake_ms;
+        }
         Ok(Answer::Later(request))
     }
 
@@ -64,6 +122,11 @@ impl DataSource for Fixture {
         o: Outcome,
     ) -> Result<Answer, DataError> {
         let body = match o {
+            Outcome::Message(m) => return Ok(Answer::Now(Value::str(&m.data))),
+            Outcome::Failed {
+                kind: FailureKind::Timeout,
+                ..
+            } if self.catch_timeout => return Ok(Answer::Now(Value::str("caught-timeout"))),
             Outcome::Response(r) if r.body == b"OVERRUN" => {
                 return Err(DataError::Overrun("over its budget".into()))
             }
@@ -73,6 +136,14 @@ impl DataSource for Fixture {
             }
             other => panic!("unexpected outcome {other:?}"),
         };
+        if let ("post_get", Some(next)) = (source, body.strip_prefix("NEXT:")) {
+            return Ok(Answer::Later(Request::get(&format!(
+                "https://example.test/post_get/get/{next}"
+            ))));
+        }
+        if body == "BAD_SHAPE" {
+            return Ok(Answer::Now(Value::Number(42.0)));
+        }
         if source == "cache" || body.ends_with('!') {
             store.set("token", "written")?;
         }
@@ -83,6 +154,42 @@ impl DataSource for Fixture {
                 _ => Value::str(&body),
             },
         ))
+    }
+
+    fn overlay(
+        &mut self,
+        source: &str,
+        _: &[Value],
+        answer: &Value,
+        writes: &[crate::Write<'_>],
+    ) -> Result<Option<crate::Overlaid>, DataError> {
+        if !self.overlay_writes || source != "feed" {
+            return Ok(None);
+        }
+        let mut shown = answer.as_str().unwrap_or("").to_owned();
+        for w in writes.iter().filter(|w| !w.answered) {
+            let label = w
+                .reply
+                .and_then(Value::as_str)
+                .or_else(|| w.args.first().and_then(Value::as_str))
+                .unwrap_or("w");
+            shown.push('+');
+            shown.push_str(label);
+        }
+        Ok(Some(crate::Overlaid {
+            value: Value::str(&shown),
+            keep: Vec::new(),
+        }))
+    }
+
+    fn timer_before_reply(
+        &mut self,
+        _: &Store,
+        _: crate::InFlight<'_>,
+        _: Option<u64>,
+    ) -> Option<(u64, Request)> {
+        self.timer_fired += 1;
+        Some((99, Request::get("https://example.test/raced")))
     }
 
     fn forgotten(&mut self, _: &Store, in_flight: &[crate::InFlight<'_>]) {
@@ -277,6 +384,10 @@ fn a_kept_results_turn_settles_what_it_wrote_and_the_result_stands_until_release
 /// poisons the runner; with the region, `b` is asked only while `a != none`.
 /// A module row links the modules, so a reply's handles are watched.
 fn trapping(poisons: bool) -> Plan {
+    trapping_plan(poisons, false)
+}
+
+fn trapping_plan(poisons: bool, gate_refusal: bool) -> Plan {
     let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
     let string = b.primitive(TypeKind::String);
     let boolean = b.primitive(TypeKind::Bool);
@@ -322,6 +433,30 @@ fn trapping(poisons: bool) -> Plan {
     go.refresh(first).refresh(second);
     let go = b.code(go);
     b.action("go", &[], &[], go);
+    if gate_refusal {
+        let ok = b.str("ok");
+        let gate_init = b.constant(&Value::some(Value::str("ok")));
+        let gate_ok = b.slot("gate_ok", option, gate_init);
+        let mut gate_code = Asm::new();
+        gate_code
+            .load_slot(gate_ok)
+            .simple(Opcode::Unwrap)
+            .str(ok)
+            .simple(Opcode::Eq);
+        let gate_code = b.code(gate_code);
+        let noop = b.constant(&Value::Unit);
+        let noop_act = b.action("noop", &[], &[], noop);
+        let timer = b.timer(1000, noop_act, true);
+        b.set_timer_name(timer, "gate_check");
+        b.set_timer_gate(timer, Some(gate_code), None);
+        let mut fail = Asm::new();
+        fail.refresh(first)
+            .refresh(second)
+            .simple(Opcode::None)
+            .store_slot(gate_ok);
+        let fail = b.code(fail);
+        b.action("go_refuse_gate", &[], &[gate_ok], fail);
+    }
     b.finish().unwrap()
 }
 
@@ -485,4 +620,640 @@ fn a_kept_result_is_no_invocations_work_and_publishes_unowned_under_its_origin()
     assert!(asked.len() == 1 && asked[0].request.url.ends_with("/other/B"));
     assert_eq!(asked[0].request.reach.origin, crate::CallOrigin::Tool);
     assert!(!r.invocation_owns(one));
+}
+
+fn tree_nodes(r: &Runner<Fixture>) -> serde_json::Value {
+    let json: serde_json::Value =
+        serde_json::from_str(&crate::agent::handle(r, r#"{"op":"tree"}"#)).unwrap();
+    json["nodes"].clone()
+}
+
+fn tree_texts(r: &Runner<Fixture>) -> Vec<String> {
+    tree_nodes(r)
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["type"] == "Text")
+        .map(|n| n["props"]["text"].as_str().unwrap_or("").to_owned())
+        .collect()
+}
+
+fn network_fail(message: &str) -> Outcome {
+    Outcome::Failed {
+        kind: FailureKind::Network,
+        message: message.into(),
+    }
+}
+
+fn hold_hits(r: &Runner<Fixture>, source: &str) -> u64 {
+    let entries: serde_json::Value = serde_json::from_str(&r.faults().json()).unwrap();
+    entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["family"] == "holdSource" && e["prefix"] == source)
+        .unwrap()["hits"]
+        .as_u64()
+        .unwrap()
+}
+
+#[test]
+fn source_and_topic_changes_while_kept_reask_at_release() {
+    let source = r#"component App
+  resource a = feed("a") as shape string
+  action redo
+    refresh a
+  view
+    column
+      text a
+      text (pending(a) ? "pending" : "ready")
+      text (current(a) ? "current" : "stale")
+      text (failed(a) ? "failed" : "ok")
+"#;
+    let mut r = boot(
+        contract::compile(source).unwrap(),
+        Fixture {
+            watch_topic: Some("news"),
+            ..Default::default()
+        },
+    );
+    let sent = r.take_requests();
+    r.faults().hold_source("feed").unwrap();
+    assert!(r
+        .fulfill(ticket(&sent, "a"), reply("v1"))
+        .unwrap()
+        .is_some());
+    assert_eq!(tree_texts(&r), ["", "pending", "stale", "ok"]);
+    // Source change while kept marks the kept ask without sending a request.
+    assert!(r.changed(ResourceChange::Source("feed")).unwrap().is_none());
+    assert!(r.take_requests().is_empty());
+    // Release publishes `v1` and asks again (answered later): `v1` is current
+    // for the same argument while the re-ask is pending.
+    let released = r.release_source("feed").unwrap();
+    assert!(released.error.is_none() && released.receipts.len() == 1);
+    assert_eq!(tree_texts(&r), ["v1", "pending", "current", "ok"]);
+    let reasked = r.take_requests();
+    assert!(reasked.len() == 1 && reasked[0].target == "a" && reasked[0].forced);
+    assert!(r.fulfill(reasked[0].ticket, reply("v2")).unwrap().is_some());
+    assert!(r.take_requests().is_empty());
+    assert_eq!(tree_texts(&r), ["v2", "ready", "current", "ok"]);
+
+    // Hold armed after an answer changes nothing until the next ask, which keeps
+    // the standing value pending; a watched-topic change re-asks at release, and
+    // when that unheld re-ask answers at once only the new value shows.
+    r.faults().hold_source("feed").unwrap();
+    assert!(r.take_requests().is_empty() && r.kept_requests().is_empty());
+    r.act("redo", vec![]).unwrap();
+    let sent = r.take_requests();
+    r.fulfill(ticket(&sent, "a"), reply("v3")).unwrap();
+    assert_eq!(tree_texts(&r), ["v2", "pending", "current", "ok"]);
+    assert!(r.changed(ResourceChange::Topic("news")).unwrap().is_none());
+    assert!(r.take_requests().is_empty());
+    r.data().now = true;
+    let released = r.release_source("feed").unwrap();
+    assert!(released.error.is_none() && released.receipts.len() == 1);
+    assert!(r.take_requests().is_empty());
+    assert_eq!(tree_texts(&r), ["now", "ready", "current", "ok"]);
+
+    // A kept failure without a source change fails `a` on release and emits no request.
+    r.data().now = false;
+    r.faults().hold_source("feed").unwrap();
+    r.act("redo", vec![]).unwrap();
+    let sent = r.take_requests();
+    r.fulfill(ticket(&sent, "a"), network_fail("offline"))
+        .unwrap();
+    assert!(r.failed_resources().is_empty());
+    assert_eq!(tree_texts(&r), ["now", "pending", "current", "ok"]);
+    let released = r.release_source("feed").unwrap();
+    assert!(released.error.is_none() && released.receipts.len() == 1);
+    assert!(r.take_requests().is_empty());
+    assert_eq!(r.failed_resources(), [("a", "offline")]);
+    assert_eq!(tree_texts(&r), ["now", "ready", "current", "failed"]);
+
+    // A source change while a failure is kept logs the failure at release and
+    // immediately issues a forced re-ask (clearing `failed(a)` while pending).
+    r.faults().hold_source("feed").unwrap();
+    r.act("redo", vec![]).unwrap();
+    let sent = r.take_requests();
+    let j0 = r.journal().count();
+    r.fulfill(ticket(&sent, "a"), network_fail("offline-reask"))
+        .unwrap();
+    assert!(!r
+        .journal()
+        .skip(j0)
+        .any(|l| l.contains("failed and is no longer pending")));
+    assert_eq!(tree_texts(&r), ["now", "pending", "current", "ok"]);
+    assert!(r.changed(ResourceChange::Source("feed")).unwrap().is_none());
+    assert!(r.take_requests().is_empty());
+    let j1 = r.journal().count();
+    let released = r.release_source("feed").unwrap();
+    assert!(released.error.is_none() && released.receipts.len() == 1);
+    assert!(r
+        .journal()
+        .skip(j1)
+        .any(|l| l.contains("failed and is no longer pending") && l.contains("offline-reask")));
+    assert!(r.failed_resources().is_empty());
+    assert_eq!(tree_texts(&r), ["now", "pending", "current", "ok"]);
+    let reasked = r.take_requests();
+    assert!(reasked.len() == 1 && reasked[0].target == "a" && reasked[0].forced);
+    r.fulfill(reasked[0].ticket, reply("recovered")).unwrap();
+    assert!(r.take_requests().is_empty());
+    assert_eq!(tree_texts(&r), ["recovered", "ready", "current", "ok"]);
+
+    // Releasing before the reply arrives removes the hold so the reply lands directly.
+    r.faults().hold_source("feed").unwrap();
+    r.act("redo", vec![]).unwrap();
+    let sent = r.take_requests();
+    let released = r.release_source("feed").unwrap();
+    assert!(released.error.is_none() && released.receipts.is_empty());
+    assert!(r
+        .fulfill(sent[0].ticket, reply("direct"))
+        .unwrap()
+        .is_some());
+    assert!(r.take_requests().is_empty());
+    assert_eq!(tree_texts(&r), ["direct", "ready", "current", "ok"]);
+}
+
+#[test]
+fn a_family_members_arg_change_retires_only_its_own_kept_ask() {
+    let source = r#"component App
+  state keys = ["a", "b"]
+  state rev_a = "1"
+  state rev_b = "1"
+  resource items = feed(k, k == "a" ? rev_a : rev_b) for k in keys key=k as shape string
+  action set_a(v: string)
+    rev_a = v
+  action show(xs: string[])
+    keys = xs
+  view
+    column
+      text items.join(",")
+      text (pending(items) ? "pending" : "ready")
+      text (current(items) ? "current" : "stale")
+"#;
+    let mut r = boot(contract::compile(source).unwrap(), Fixture::default());
+    let sent = r.take_requests();
+    assert_eq!(sent.len(), 2);
+    let by_url = |qs: &[crate::RequestOut], suffix: &str| {
+        qs.iter()
+            .find(|q| q.request.url.ends_with(suffix))
+            .unwrap()
+            .ticket
+    };
+    r.faults().hold_source("feed").unwrap();
+    r.fulfill(by_url(&sent, "/feed/a/1"), reply("A1")).unwrap();
+    r.fulfill(by_url(&sent, "/feed/b/1"), reply("B1")).unwrap();
+    assert_eq!(r.kept_requests().len(), 2);
+    assert_eq!(tree_texts(&r), [",", "pending", "stale"]);
+
+    // Changing only member `a`'s argument retires `a`'s kept ask and keeps `b`'s.
+    r.act("set_a", vec![Value::str("2")]).unwrap();
+    let asked = r.take_requests();
+    assert!(asked.len() == 1 && asked[0].request.url.ends_with("/feed/a/2"));
+    assert_eq!(r.kept_requests().len(), 1);
+    r.fulfill(asked[0].ticket, reply("A2")).unwrap();
+    assert_eq!(r.kept_requests().len(), 2);
+
+    // A source change on the family marks both kept members without re-sending either.
+    r.changed(ResourceChange::Source("feed")).unwrap();
+    assert!(r.take_requests().is_empty());
+
+    // Member `b` leaves the list (its kept ask is retired); member `c` joins in transport.
+    r.act(
+        "show",
+        vec![Value::list(vec![Value::str("a"), Value::str("c")])],
+    )
+    .unwrap();
+    let joined = r.take_requests();
+    assert!(joined.len() == 1 && joined[0].request.url.ends_with("/feed/c/1"));
+    assert_eq!(r.kept_requests().len(), 1);
+
+    // Release publishes only `a`'s kept `A2` (and re-asks `a` from the source change);
+    // `c`, still in transport, lands directly when its reply arrives.
+    let released = r.release_source("feed").unwrap();
+    assert!(released.error.is_none() && released.receipts.len() == 1);
+    let reasked = r.take_requests();
+    assert!(reasked.len() == 1 && reasked[0].request.url.ends_with("/feed/a/2"));
+    assert_eq!(tree_texts(&r), ["A2,", "pending", "stale"]);
+    r.fulfill(joined[0].ticket, reply("C1")).unwrap();
+    r.fulfill(reasked[0].ticket, reply("A3")).unwrap();
+    assert!(r.take_requests().is_empty());
+    assert_eq!(tree_texts(&r), ["A3,C1", "ready", "current"]);
+}
+
+#[test]
+fn a_mutations_declared_refresh_retires_kept_asks_and_the_mutation_passes() {
+    let source = r#"component App
+  state done = 0
+  resource a = feed("a") as shape string
+  mutation save as shape string refreshes a then after_save
+  action send_save(v: string)
+    send save = feed(v)
+  action after_save
+    done = done + 1
+  action redo
+    refresh a
+  view
+    column
+      text a
+      text (pending(a) ? "pending" : "ready")
+      text `${done}`
+"#;
+    let mut r = boot(
+        contract::compile(source).unwrap(),
+        Fixture {
+            overlay_writes: true,
+            ..Default::default()
+        },
+    );
+    let boot_sent = r.take_requests();
+    r.fulfill(ticket(&boot_sent, "a"), reply("v0")).unwrap();
+    assert_eq!(tree_texts(&r), ["v0", "ready", "0"]);
+
+    r.faults().hold_source("feed").unwrap();
+    r.act("redo", vec![]).unwrap();
+    let first = r.take_requests();
+    r.fulfill(ticket(&first, "a"), reply("stale")).unwrap();
+    assert_eq!(r.kept_requests().len(), 1);
+    assert_eq!(tree_texts(&r), ["v0", "pending", "0"]);
+
+    // The mutation calls the same held source name: its own reply, write and `then`
+    // are not held, and its declared `refreshes a` retires `stale` unpublished.
+    r.act("send_save", vec![Value::str("edit")]).unwrap();
+    let sent = r.take_requests();
+    assert!(sent.len() == 1 && sent[0].target == "save");
+    assert_eq!(tree_texts(&r), ["v0+edit", "pending", "0"]);
+    assert!(r.fulfill(sent[0].ticket, reply("saved")).unwrap().is_some());
+    assert!(r.kept_requests().is_empty());
+    let refreshed = r.take_requests();
+    assert!(refreshed.len() == 1 && refreshed[0].target == "a" && refreshed[0].forced);
+    let adv = r.advance(r.now_ms()).unwrap();
+    assert_eq!(adv.len(), 1);
+    assert_eq!(tree_texts(&r), ["v0+saved", "pending", "1"]);
+
+    // The refreshed ask's reply is kept while the landed overlay still shows;
+    // releasing publishes `v1` (asked after the landing) and retires the overlay.
+    r.fulfill(refreshed[0].ticket, reply("v1")).unwrap();
+    assert_eq!(r.kept_requests().len(), 1);
+    assert_eq!(tree_texts(&r), ["v0+saved", "pending", "1"]);
+    let released = r.release_source("feed").unwrap();
+    assert!(released.error.is_none() && released.receipts.len() == 1);
+    assert!(r.take_requests().is_empty());
+    assert_eq!(tree_texts(&r), ["v1", "ready", "1"]);
+}
+
+#[test]
+fn post_then_get_caught_timeouts_shape_failures_and_streams_under_a_hold() {
+    let source = r#"component App
+  resource pg = post_get("item") as shape string
+  resource st = stream("s") as shape string
+  resource up = upload("u") as shape string
+  action redo
+    refresh pg
+  view
+    column
+      text pg
+      text st
+      text up
+      text (pending(pg) ? "pending" : "ready")
+"#;
+    let mut r = boot(
+        contract::compile(source).unwrap(),
+        Fixture {
+            catch_timeout: true,
+            ..Default::default()
+        },
+    );
+    let sent = r.take_requests();
+    for src in ["post_get", "stream", "upload"] {
+        r.faults().hold_source(src).unwrap();
+    }
+    // Streams and upload streams are not held: messages and endings publish at once.
+    let msg = Outcome::Message(Message {
+        data: "m1".into(),
+        id: "m1".into(),
+        ..Message::default()
+    });
+    assert!(r.fulfill(ticket(&sent, "st"), msg).unwrap().is_some());
+    assert_eq!(tree_texts(&r), ["", "m1", "", "pending"]);
+    assert!(r
+        .fulfill(ticket(&sent, "st"), reply("end"))
+        .unwrap()
+        .is_some());
+    assert!(r
+        .fulfill(ticket(&sent, "up"), reply("200"))
+        .unwrap()
+        .is_some());
+    assert!(r.kept_requests().is_empty());
+    assert_eq!((hold_hits(&r, "stream"), hold_hits(&r, "upload")), (0, 0));
+    assert_eq!(tree_texts(&r), ["", "end", "200", "pending"]);
+
+    // POST then GET: the POST turn asks for the GET and is not kept; only the
+    // terminal GET is kept, and release sends neither again.
+    let post = sent.iter().find(|q| q.target == "pg").unwrap();
+    assert_eq!(post.request.method, "POST");
+    assert!(r
+        .fulfill(post.ticket, reply("NEXT:item"))
+        .unwrap()
+        .is_some());
+    assert!(r.kept_requests().is_empty() && hold_hits(&r, "post_get") == 0);
+    let get = r.take_requests();
+    assert!(get.len() == 1 && get[0].request.method == "GET");
+    assert!(r.fulfill(get[0].ticket, reply("final")).unwrap().is_some());
+    assert!(r.kept_requests().len() == 1 && hold_hits(&r, "post_get") == 1);
+    assert_eq!(tree_texts(&r), ["", "end", "200", "pending"]);
+    let released = r.release_source("post_get").unwrap();
+    assert!(released.error.is_none() && released.receipts.len() == 1);
+    assert!(r.take_requests().is_empty());
+    assert_eq!(tree_texts(&r), ["final", "end", "200", "ready"]);
+
+    // A timeout caught by `parse` keeps what the source made of it as a value.
+    r.faults().hold_source("post_get").unwrap();
+    r.act("redo", vec![]).unwrap();
+    let post = r.take_requests();
+    r.fulfill(post[0].ticket, reply("NEXT:t")).unwrap();
+    let get = r.take_requests();
+    let timeout = Outcome::Failed {
+        kind: FailureKind::Timeout,
+        message: "500 ms".into(),
+    };
+    r.fulfill(get[0].ticket, timeout).unwrap();
+    assert!(r.failed_resources().is_empty() && r.kept_requests().len() == 1);
+    let released = r.release_source("post_get").unwrap();
+    assert!(released.error.is_none() && released.receipts.len() == 1);
+    assert!(r.failed_resources().is_empty());
+    assert_eq!(tree_texts(&r), ["caught-timeout", "end", "200", "ready"]);
+
+    // A shape mismatch on a held later reply is kept as a failure and fails at release.
+    r.faults().hold_source("post_get").unwrap();
+    r.act("redo", vec![]).unwrap();
+    let post = r.take_requests();
+    r.fulfill(post[0].ticket, reply("NEXT:bad")).unwrap();
+    let get = r.take_requests();
+    r.fulfill(get[0].ticket, reply("BAD_SHAPE")).unwrap();
+    assert!(r.failed_resources().is_empty() && r.kept_requests().len() == 1);
+    let released = r.release_source("post_get").unwrap();
+    assert!(released.error.is_none() && released.receipts.len() == 1);
+    assert!(r.failed_resources().len() == 1 && r.failed_resources()[0].0 == "pg");
+    assert_eq!(tree_texts(&r), ["caught-timeout", "end", "200", "ready"]);
+}
+
+#[test]
+fn rollback_while_kept_and_earlier_publication_retiring_a_dependent_reader() {
+    // 1. A commit whose settlement refreshes `a` and `b` (retiring both kept
+    //    asks) and then refuses in the subsequent gate step rolls back cleanly:
+    //    both retired kept asks and their handle mappings survive rollback,
+    //    deliver on release, and dispose once each if retired afterwards.
+    let mut r = boot(trapping_plan(false, true), Fixture::default());
+    let disposed = disposals(&r);
+    let assert_refused_gate_rollback =
+        |r: &mut Runner<Fixture>, before_kept: &[(String, u64)], handles: (&str, &str)| {
+            let expected_handles = vec![
+                (
+                    before_kept[0].1,
+                    ("tracks".to_owned(), vec![handles.0.to_owned()]),
+                ),
+                (
+                    before_kept[1].1,
+                    ("tracks".to_owned(), vec![handles.1.to_owned()]),
+                ),
+            ];
+            assert_eq!(r.kept_handles, expected_handles);
+            let j0 = r.journal().count();
+            let err = r.act("go_refuse_gate", vec![]).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    RunnerError::Evaluation { ref evaluation, .. }
+                        if evaluation == r#"task "gate_check" gate"#
+                ),
+                "{err:?}"
+            );
+            // Settlement replaced both kept tickets before the gate step refused.
+            for (name, ticket) in before_kept {
+                let needle = format!("forget request {ticket} ({name})");
+                assert!(
+                    r.journal().skip(j0).any(|l| l.contains(&needle)),
+                    "expected `{needle}` in rollback journal"
+                );
+            }
+            assert_eq!(r.kept_requests(), before_kept);
+            assert_eq!(r.kept_handles, expected_handles);
+            assert!(r.take_requests().is_empty());
+        };
+    r.faults().hold_source("feed").unwrap();
+    answer_both(&mut r, ("SOME:a", "SOME:b"), 0);
+    let before_kept = r.kept_requests();
+    assert_eq!(before_kept.len(), 2);
+    assert_refused_gate_rollback(&mut r, &before_kept, ("a0", "b0"));
+    assert!(disposed.lock().unwrap().is_empty());
+    let released = r.release_source("feed").unwrap();
+    assert!(released.error.is_none() && released.receipts.len() == 2);
+    assert!(r.kept_handles.is_empty());
+    assert!(disposed.lock().unwrap().is_empty());
+    assert!(r.take_requests().is_empty());
+    assert_eq!(
+        (r.resource("a"), r.resource("b")),
+        (
+            Some(&Value::some(Value::str("a"))),
+            Some(&Value::some(Value::str("b")))
+        )
+    );
+    // Retiring restored asks after rollback disposes each original handle once,
+    // without touching the previously delivered `a0`/`b0` handles.
+    r.faults().hold_source("feed").unwrap();
+    answer_both(&mut r, ("SOME:a", "SOME:b"), 1);
+    let before_kept = r.kept_requests();
+    assert_eq!(before_kept.len(), 2);
+    assert_refused_gate_rollback(&mut r, &before_kept, ("a1", "b1"));
+    assert!(disposed.lock().unwrap().is_empty());
+    r.act("go", vec![]).unwrap();
+    assert!(r.kept_requests().is_empty() && r.kept_handles.is_empty());
+    assert_eq!(*disposed.lock().unwrap(), ["a1", "b1"]);
+    drop(r);
+    assert_eq!(*disposed.lock().unwrap(), ["a1", "b1"]);
+
+    // 2. When `a` becomes ready before dependent `second = feed(a)`, releasing
+    //    publishes `a` first, retiring `second`'s kept ask unpublished in 1 commit.
+    let source = r#"component App
+  resource a = feed("1") as shape string
+  resource second = feed(a) as shape string
+  view
+    column
+      text a
+      text second
+      text (pending(second) ? "pending" : "ready")
+"#;
+    let mut r = boot(contract::compile(source).unwrap(), Fixture::default());
+    let sent = r.take_requests();
+    r.faults().hold_source("feed").unwrap();
+    r.fulfill(ticket(&sent, "a"), reply("F")).unwrap();
+    r.fulfill(ticket(&sent, "second"), reply("S")).unwrap();
+    assert_eq!(r.kept_requests().len(), 2);
+    assert_eq!(tree_texts(&r), ["", "", "pending"]);
+    let released = r.release_source("feed").unwrap();
+    assert!(released.error.is_none() && released.receipts.len() == 1);
+    assert!(r.kept_requests().is_empty());
+    assert_eq!(tree_texts(&r), ["F", "", "pending"]);
+    let asked = r.take_requests();
+    assert!(asked.len() == 1 && asked[0].request.url.ends_with("/feed/F"));
+    r.fulfill(asked[0].ticket, reply("SF")).unwrap();
+    assert_eq!(tree_texts(&r), ["F", "SF", "ready"]);
+}
+
+#[test]
+fn clocks_race_timers_baked_standins_and_reload_without_the_source() {
+    let source = r#"component App
+  state ticked = 0
+  resource a = feed("a") as shape string
+  resource srv = server("s") as shape string
+  task t mount
+    after(100, tick)
+  action tick
+    ticked = ticked + 1
+  view
+    column
+      text a
+      text srv
+      text `${ticked}`
+"#;
+    let mut r = boot(
+        contract::compile(source).unwrap(),
+        Fixture {
+            wake_ms: Some(50),
+            held_source: Some("server"),
+            ..Default::default()
+        },
+    );
+    let sent = r.take_requests();
+    r.faults().hold_source("feed").unwrap();
+    r.faults().hold_source("server").unwrap();
+    // Waiting for transport: `a` is in flight with its race timer, `srv` is server-held.
+    assert!(r.has_pending() && r.in_flight().len() == 1 && r.held_requests().len() == 1);
+    assert_eq!(r.data_timer_due_ms(), Some(50.0));
+    r.fulfill(ticket(&sent, "a"), reply("A")).unwrap();
+    // Once kept, no clock waits on `a`, its race timer is gone, and `op:held` skips it.
+    assert!(!r.has_pending() && r.in_flight().is_empty() && r.data_timer_due_ms().is_none());
+    let held_json = crate::agent::handle(&r, r#"{"op":"held"}"#);
+    assert!(held_json.contains(r#""name":"srv""#) && !held_json.contains(r#""name":"a""#));
+    let adv = r.advance_until_request(200.0);
+    assert!(adv.error.is_none() && !adv.stopped_on_request && adv.receipts.len() == 1);
+    assert_eq!(r.data().timer_fired, 0);
+    assert_eq!(tree_texts(&r), ["", "", "1"]);
+    // A server-held request whose reply is kept counts its reply once at arrival,
+    // leaves `held_requests`, and is not counted again at release.
+    r.fulfill(ticket(&sent, "srv"), reply("S")).unwrap();
+    assert!(r.held_requests().is_empty() && r.held_replies() == [("srv".into(), 1)]);
+    let held_json = crate::agent::handle(&r, r#"{"op":"held"}"#);
+    assert!(held_json.contains(r#""held":[]"#), "{held_json}");
+    assert_eq!(r.release_source("server").unwrap().receipts.len(), 1);
+    assert_eq!(r.held_replies(), [("srv".into(), 1)]);
+    assert_eq!(r.release_source("feed").unwrap().receipts.len(), 1);
+    assert_eq!(tree_texts(&r), ["A", "S", "1"]);
+
+    // Reload carrying a hold into a plan lacking that source: inert and still releasable.
+    r.faults().hold_source("feed").unwrap();
+    let carried = r.carry();
+    let other_plan = contract::compile("component App\n  view\n    text \"plain\"\n").unwrap();
+    let mut next = Runner::boot_carrying(
+        other_plan,
+        Fixture::default(),
+        Kernel::with_monospace(),
+        &carried,
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    assert!(next.faults().source_held("feed"));
+    assert!(next.release_source("feed").unwrap().receipts.is_empty());
+    assert!(!next.faults().source_held("feed"));
+
+    // Stand-in row held at launch: baked stand-in is not asked and shows while
+    // `feed` is held; an unbaked stand-in answering later refuses boot naming `s`.
+    let standin_plan = |baked_fb: bool, baked_main: bool| {
+        let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+        let string = b.primitive(TypeKind::String);
+        let fb = b.resource("fb", "fallback", &[], string, None);
+        if baked_fb {
+            b.set_resource_initial(fb, &Value::str("baked-standin"));
+            b.set_resource_initial_args(fb, &[]);
+        }
+        let arg = b.constant(&Value::str("x"));
+        let s = b.resource("s", "feed", &[arg], string, None);
+        b.set_resource_placeholder(s, fb);
+        if baked_main {
+            b.set_resource_initial(s, &Value::str("baked-main"));
+            b.set_resource_initial_args(s, &[Value::str("x")]);
+        }
+        let mut read = Asm::new();
+        read.load_resource(s);
+        let text = b.code(read);
+        let text_prop = BindingsRow {
+            kind: BindingKind::Prop,
+            id: exact_kernel::PropId::Text as u16,
+            expr: text,
+            written: true,
+        };
+        b.node(NodeType::Text as u8, None, None, 0, &[text_prop], &[], None);
+        b.finish().unwrap()
+    };
+    let launch_faults = Faults::default();
+    launch_faults.hold_source("fallback").unwrap();
+    launch_faults.hold_source("feed").unwrap();
+    let launch_boot = |plan: Plan| {
+        crate::time::launching_with(
+            crate::time::Launch {
+                faults: Some(launch_faults.spec()),
+                ..crate::time::Launch::NONE
+            },
+            || {
+                Runner::boot(
+                    plan,
+                    Fixture::default(),
+                    Kernel::with_monospace(),
+                    Default::default(),
+                    "/",
+                )
+            },
+        )
+    };
+    let mut baked = launch_boot(standin_plan(true, false)).unwrap();
+    let sent = baked.take_requests();
+    assert!(sent.len() == 1 && sent[0].target == "s");
+    assert_eq!(tree_texts(&baked), ["baked-standin"]);
+    baked.fulfill(sent[0].ticket, reply("live")).unwrap();
+    assert_eq!(tree_texts(&baked), ["baked-standin"]);
+    assert_eq!(hold_hits(&baked, "fallback"), 0);
+    assert_eq!(baked.release_source("feed").unwrap().receipts.len(), 1);
+    assert_eq!(tree_texts(&baked), ["live"]);
+    assert!(baked
+        .release_source("fallback")
+        .unwrap()
+        .receipts
+        .is_empty());
+
+    // A baked main resource is not asked at launch either, even while held.
+    let mut baked_main = launch_boot(standin_plan(true, true)).unwrap();
+    assert!(baked_main.take_requests().is_empty() && !baked_main.resources[1].pending);
+    assert_eq!(tree_texts(&baked_main), ["baked-main"]);
+    assert!(baked_main
+        .release_source("feed")
+        .unwrap()
+        .receipts
+        .is_empty());
+
+    match launch_boot(standin_plan(false, false)) {
+        Err(RunnerError::Data {
+            resource,
+            error: DataError::Unavailable(why),
+        }) => {
+            assert_eq!(resource, "s");
+            assert_eq!(
+                why,
+                "its placeholder answers later; a placeholder answers now"
+            );
+        }
+        Err(other) => panic!("expected Data::Unavailable naming `s`, got {other:?}"),
+        Ok(_) => panic!("expected boot refusal for later-answering placeholder"),
+    }
 }
