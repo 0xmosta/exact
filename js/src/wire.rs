@@ -198,6 +198,51 @@ pub(crate) fn message_to_json(outcome: Outcome) -> (String, Vec<u8>) {
     }
 }
 
+/// Heap-owned [`HostState`] held behind a raw pointer instead of `Box` so
+/// Hermes's saved `ctx` pointer and short-lived Rust accesses share one
+/// provenance without `Box`'s uniqueness claim spanning `Engine::call`.
+///
+/// [`crate::Module`] declares `engine` before `host` and drops `engine` in
+/// `drop_runtime`, so `ctx` is never dereferenced after this drops.
+pub(super) struct HostBox(std::ptr::NonNull<HostState>);
+
+impl HostBox {
+    pub(super) fn new(state: HostState) -> Self {
+        let ptr = Box::into_raw(Box::new(state));
+        Self(std::ptr::NonNull::new(ptr).expect("Box::into_raw is non-null"))
+    }
+
+    pub(super) fn as_ptr(&self) -> *mut HostState {
+        self.0.as_ptr()
+    }
+}
+
+impl std::ops::Deref for HostBox {
+    type Target = HostState;
+
+    fn deref(&self) -> &HostState {
+        // SAFETY: Valid until `HostBox::drop`, and no Hermes callback runs
+        // concurrently with a Rust access on the owning thread.
+        unsafe { self.0.as_ref() }
+    }
+}
+
+impl std::ops::DerefMut for HostBox {
+    fn deref_mut(&mut self) -> &mut HostState {
+        // SAFETY: Valid until `HostBox::drop`, and no `&mut HostState` is held
+        // across an `Engine::call` that re-enters through `ctx`.
+        unsafe { self.0.as_mut() }
+    }
+}
+
+impl Drop for HostBox {
+    fn drop(&mut self) {
+        // SAFETY: Allocated with `Box::into_raw` in `HostBox::new`; `Module`
+        // drops `engine` before `host`, leaving no live Hermes `ctx`.
+        unsafe { drop(Box::from_raw(self.0.as_ptr())) };
+    }
+}
+
 /// A fetched body crosses beside the metadata (LLP 1204 §7).
 pub(super) struct FetchWire {
     pub(super) metadata: String,
@@ -251,7 +296,10 @@ impl FetchWire {
     pub(super) fn fulfill(
         self,
         engine: &mut Engine,
-        host: &mut HostState,
+        // Hermes calls back into the same HostState through `ctx` to take the
+        // reader or bytes. Borrow the raw-pointer owner so no `&mut HostState`
+        // or `Box` uniqueness claim spans `engine.call`.
+        host: &mut HostBox,
         ticket: u64,
     ) -> Result<String, String> {
         let ticket = ticket.to_string();

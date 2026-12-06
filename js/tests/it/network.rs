@@ -503,6 +503,37 @@ fn a_worker_s_body_pull_needs_no_lane_worker_bytes_or_ticket() {
 }
 
 #[test]
+fn overlapping_fetches_keep_their_own_response_bodies() {
+    let server = Server::start();
+    let (mut runner, executor) = boot(
+        &server,
+        r#"component App
+  resource left = one("ORIGIN", "left", "GET") as shape Result
+  resource right = one("ORIGIN", "right", "GET") as shape Result
+  view
+    column
+      text left.text
+      text right.text
+"#,
+    );
+    submit(&mut runner, &executor);
+    let mut replies = server.take(2);
+    for reply in &mut replies {
+        write!(reply.stream, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", reply.path.len()).unwrap();
+    }
+    for mut reply in replies.into_iter().rev() {
+        reply.stream.write_all(reply.path.as_bytes()).unwrap();
+    }
+    settle(&mut runner, &executor);
+    for name in ["left", "right"] {
+        let Some(Value::Record(fields)) = runner.resource(name) else {
+            panic!("{name} did not finish");
+        };
+        assert_eq!(fields[0].as_str(), Some(name));
+    }
+}
+
+#[test]
 fn a_whole_body_consumer_reads_a_large_response_in_bounded_batches() {
     let server = Server::start();
     let (mut runner, executor) = boot(

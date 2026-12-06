@@ -9,7 +9,7 @@ const SAMPLES: usize = 200;
 
 fn sample() -> [Duration; 6] {
     // The module's ordinary host doors stay alive until after the runtime.
-    let mut module = Module::new(Vec::new(), "phase-cost", "");
+    let module = Module::new(Vec::new(), "phase-cost", "");
     let started = Instant::now();
     let session = storage::Session::open("", storage::WAIT, 0, None).expect("storage context");
     let context_ready = Instant::now();
@@ -17,7 +17,7 @@ fn sample() -> [Duration; 6] {
         module.max_heap,
         host_door,
         crypto::bytes_door,
-        &mut *module.host as *mut HostState as *mut c_void,
+        module.host.as_ptr().cast::<c_void>(),
         &session.context,
     )
     .expect("production lean runtime and Ibex binding install");

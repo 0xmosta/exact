@@ -404,7 +404,7 @@ pub struct Module {
     watch: Arc<Watch>,
     storage: Option<storage::Session>,
     directories: Option<storage::Directories>,
-    host: Box<HostState>,
+    host: wire::HostBox,
     native_factory: Option<NativeFactory>,
     /// Where the host sends `native.later` requests; shared with an instance
     /// built from this template, which fills it on its owner.
@@ -508,7 +508,7 @@ impl Module {
             watch: Arc::default(),
             storage: None,
             directories: None,
-            host: Box::new(HostState {
+            host: wire::HostBox::new(HostState {
                 auth_callback,
                 launch,
                 max_heap: DEFAULT_MAX_HEAP as usize,
@@ -814,7 +814,7 @@ impl Module {
         self.storage.as_mut().unwrap().worker_retired = self.worker_retired.clone();
         self.host.max_heap = self.max_heap as usize;
         self.host.watch = Some(self.watch.clone());
-        let ctx = &mut *self.host as *mut HostState as *mut c_void;
+        let ctx = self.host.as_ptr().cast::<c_void>();
         let host: HostFn = host_door;
         let bytes: engine::BytesFn = crypto::bytes_door;
         let engine = Engine::new(
