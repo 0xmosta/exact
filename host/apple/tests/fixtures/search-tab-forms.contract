@@ -1,0 +1,56 @@
+// TabsIOSTests (LLP 1141.002 D3, #3326): three root tabs, the last `rel="search"`, whose
+// root route's header holds no field at launch. Each route's buttons give that root a
+// field or a field with `autofocus`.
+routes nav
+  tab home "/"
+  tab saved "/saved"
+  tab find "/find"
+
+component SearchTabForms
+  state query = ""
+  state mode = "none"
+  action pick(name: string)
+    nav = select(nav, name)
+  action follow(url: string)
+    nav = go(nav, url)
+  action edit(v: string)
+    query = v
+  action setMode(next: string)
+    mode = next
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow testId="app" width="100%" height="100%"
+      display="flex" flex-direction="column"
+      column flex=1 min-height=0 position="relative"
+        for t in nav.tabs key=t.name
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
+            for e in t.stack key=e.id
+              column navigationKey=`${e.id}` testId=`route-${e.name}` position="absolute" inset=0
+                display="flex" flex-direction="column"
+                header display="flex" align-items="center" padding="8px 16px"
+                  text (e.name == "home" ? "Home" : e.name == "saved" ? "Saved" : "Speakers")
+                    role="heading" aria-level=1
+                  if e.name == "find" and mode == "plain"
+                    input type="search" value=query input=edit placeholder="Search speakers"
+                      testId="speaker-search"
+                  if e.name == "find" and mode == "autofocus"
+                    input type="search" autofocus value=query input=edit placeholder="Search speakers"
+                      testId="speaker-search"
+                scroll flex=1 min-height=0 testId=`content-${e.name}`
+                  button press=setMode("plain") testId=`mode-plain-${e.name}`
+                    text "Plain"
+                  button press=setMode("autofocus") testId=`mode-autofocus-${e.name}`
+                    text "Autofocus"
+      nav
+        row role="tablist" testId="tabs"
+          button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home")
+            testId="tab-home" flex=1
+            image "symbol:home"
+            text "Home"
+          button role="tab" aria-controls="panel-saved" aria-selected=(nav.tab == "saved") press=pick("saved")
+            testId="tab-saved" flex=1
+            image "symbol:bookmark"
+            text "Saved"
+          button role="tab" rel="search" aria-controls="panel-find" aria-selected=(nav.tab == "find") press=pick("find")
+            testId="tab-find" flex=1
+            image "symbol:people"
+            text "Speakers"

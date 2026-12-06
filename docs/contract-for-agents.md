@@ -5959,10 +5959,16 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   last. On iOS 18 and later, in a bar of five tabs or fewer, it is a `UISearchTab` with
   the tab's own symbol and label (none: UIKit's magnifying glass and "Search"); the first `input type="search"` in its
   root route's header is its field, which UIKit moves into the bar when the tab is
-  selected. `autofocus` on that field is `automaticallyActivatesSearch`: iOS 26 sets the
-  tab apart at the trailing end of the bar and opens the field on every selection;
-  without it the tab is one among the others. The web, the Mac's sidebar, Android and
-  the other hosts keep it where it is written. A header field on a list is that list's
+  selected. On iOS 26 and later, `autofocus` on that field is
+  `automaticallyActivatesSearch`, which opens the field on every selection. Where the
+  tab is drawn is UIKit's default: iOS 26 sets it apart at the trailing end of the bar,
+  with a field or without; iOS 27 and later set it apart with `autofocus`, and draw it
+  among the others without it or with no field (the HIG's standard search tab, over a
+  landing page). An app that wants it apart on iOS 27 with no field names it in
+  `prominentTabIdentifier` from its `tabs` hatch, once, and never clears it (`contract
+  vocab search`); a hatch runs after first pixel, so at a cold launch the bar's first
+  frame can show the tab among the others. The web, the Mac's sidebar, Android and the
+  other hosts keep it where it is written. A header field on a list is that list's
   filter; a search tab searches the app. `contract vocab search` has the details;
   Expo's `role="search"` trigger and SwiftUI's `Tab(role: .search)` are `rel="search"`.
 - **A mini player above the tab bar** (docs/recipes/mini-player.md):

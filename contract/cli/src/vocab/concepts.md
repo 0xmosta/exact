@@ -1230,12 +1230,15 @@ component App
 More: docs/recipes/list-rows.md
 
 **A search tab.** The root tab that says `rel="search"` (HTML's link type for "an interface
-for searching") is the app's search tab, a destination of its own: it stays `role="tab"`, and is written last. On iOS 18 and later it is a
-`UISearchTab` with the tab's own symbol and label; its root route's header `input
-type="search"` is its field, which UIKit moves into the bar when the tab is selected. With
-`autofocus` on that field, iOS 26 sets the tab apart at the bar's trailing end and opens the
-field each time the tab is selected; without it, the tab is one among the others. The web,
-the Mac's sidebar and the other hosts keep the tab where it is written.
+for searching") is the app's search tab, a destination of its own: it stays `role="tab"`, and is written last. On iOS 18 and later, in a bar of five tabs or
+fewer, it is a `UISearchTab` with the tab's own symbol and label; its root route's header
+`input type="search"` is its field, which UIKit moves into the bar when the tab is
+selected. On iOS 26 and later, `autofocus` on that field opens it each time the tab is
+selected. Where the tab is drawn is UIKit's default: iOS 26 sets it apart at the bar's
+trailing end, with a field or without; iOS 27 and later set it apart with `autofocus`, and
+draw it among the others without it or with no field (the HIG's standard search tab, over
+a landing page). The web, the Mac's sidebar and the other hosts keep the tab where it is
+written.
 
 ```contract
 routes nav
@@ -1281,6 +1284,20 @@ component App
 - `role="search"` on a tab (Expo's trigger) is refused: a tablist owns only tabs. A second
   `rel="search"`, or one not on the last tab, is a warning.
 - A test taps the tab and types its field: `tap "tab-find"`, `type "speaker-search" "Ada"`.
+- To set the tab apart on iOS 27 with no field, name it in the `tabs` hatch of the app's
+  Swift module (`AppHatches`, which `bun exact.mjs hatch --app` writes), once. A bar of
+  more than five tabs has no `UISearchTab` to name. Never clear it: on the iPhone Duo's
+  rail, a bar that drops prominence and takes it again throws. A hatch runs after first
+  pixel, so at a cold launch the bar's first frame can show the tab among the others.
+
+```swift
+#if os(iOS)
+override func tabs(_ tabs: ExactTabs) {
+    guard #available(iOS 27.0, *), let search = tabs.controller.tabs.first(where: { $0 is UISearchTab }) else { return }
+    tabs.controller.prominentTabIdentifier = search.identifier
+}
+#endif
+```
 
 More: docs/recipes/tabs.md
 

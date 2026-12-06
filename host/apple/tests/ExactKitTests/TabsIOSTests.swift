@@ -15,7 +15,7 @@ import XCTest
 /// sidebar's footer under a root that scrolls. Over the native fixture and
 /// its module, a settle while a tab controller of the app's replaces its list.
 final class TabsIOSTests: XCTestCase {
-    private var window: UIWindow?
+    var window: UIWindow?
     private var sessions: [ExactSession] = []
     private var animationsWereEnabled = true
     private var turned = false
@@ -38,18 +38,25 @@ final class TabsIOSTests: XCTestCase {
 
     private func spin(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
 
-    private func until(_ what: String, _ seconds: Double = 5, _ done: () -> Bool) {
+    func until(_ what: String, _ seconds: Double = 5, _ done: () -> Bool) {
         let deadline = Date().addingTimeInterval(seconds)
         while !done(), Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
         XCTAssertTrue(done(), what)
     }
 
-    /// The fixture `key` names in a window the size of the scene's screen.
-    private func fixture(_ key: String) throws -> ExactSession {
+    /// The fixture `key` names in a window the size of the scene's screen, with its module
+    /// `natives` and its view `standalone` as the app's adapter mounts it where given;
+    /// `firstFrame` hears its tab bar once its first commit is made.
+    func fixture(_ key: String, natives: (any NativeModuleHosting)? = nil, standalone: Bool = false,
+                 firstFrame: ((UITabBarController) -> Void)? = nil) throws -> ExactSession {
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment[key], "build.mjs --test --ios compiles \(key)")
+        let make = NativeModuleLink.make
+        if let natives { NativeModuleLink.make = { natives } }
         let session = ExactApp.shared.makeSession(label: key)
+        NativeModuleLink.make = make
         sessions.append(session)
         let view = ExactView(session: session)
+        view.standaloneWindow = standalone
         let host = UIViewController()
         let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
         let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
@@ -63,6 +70,11 @@ final class TabsIOSTests: XCTestCase {
         XCTAssertNil(session.boot(plan: try Data(contentsOf: URL(fileURLWithPath: path)), size: frame.size).error)
         view.frame = host.view.bounds
         view.layoutIfNeeded()
+        if let firstFrame {
+            let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController, "the first frame's tab bar")
+            CATransaction.flush()
+            firstFrame(tabs)
+        }
         until("the navigation is ready") {
             let selected = session.presenter.navigationHost.tabController?.selectedViewController ?? session.presenter.navigationHost.primaryNavigation
             return selected?.viewIfLoaded?.window != nil && !Agent(session: session).nativeInFlight()
@@ -70,12 +82,12 @@ final class TabsIOSTests: XCTestCase {
         return session
     }
 
-    private func node(_ session: ExactSession, _ testId: String) throws -> NodeView {
+    func node(_ session: ExactSession, _ testId: String) throws -> NodeView {
         try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == testId && $0.window != nil }
             ?? session.presenter.views.values.first { $0.props["testId"] == testId }, "no \(testId)")
     }
 
-    private func topRoute(_ session: ExactSession) -> String? {
+    func topRoute(_ session: ExactSession) -> String? {
         let navigation = session.presenter.navigationHost
         let stack = navigation.tabController?.selectedViewController ?? navigation.primaryNavigation
         return (stack?.stackRoutes.last as? RouteController)?.node.props["testId"]

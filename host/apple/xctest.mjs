@@ -428,6 +428,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/painted-groups.contract'), '-o', env[`${prefix}_PAINTED_GROUPS_PLAN`] = resolve(dir, 'painted-groups.plan')]);
   if (prefix === 'EXACT') contract([resolve(root, 'host/apple/tests/fixtures/painted-menu.contract'), '-o', env.EXACT_PAINTED_MENU_PLAN = resolve(dir, 'painted-menu.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/top-layer-pins.contract'), '-o', env[`${prefix}_TOP_LAYER_PINS_PLAN`] = resolve(dir, 'top-layer-pins.plan')]);
+  // TabsIOSTests' search tab whose root has no field, a field, or one with `autofocus` (#3326).
+  contract([resolve(root, 'host/apple/tests/fixtures/search-tab-forms.contract'), '-o', env[`${prefix}_SEARCH_TAB_FORMS_PLAN`] = resolve(dir, 'search-tab-forms.plan')]);
   // PositionAreaRegionIOSTests' pages: Chrome's position-area table, and mirrored.
   contract([resolve(root, 'host/apple/tests/fixtures/position-area-region.contract'), '-o', env[`${prefix}_POSITION_AREA_PLAN`] = resolve(dir, 'position-area-region.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/position-area-region-rtl.contract'), '-o', env[`${prefix}_POSITION_AREA_RTL_PLAN`] = resolve(dir, 'position-area-region-rtl.plan')]);
