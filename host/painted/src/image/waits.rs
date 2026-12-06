@@ -162,6 +162,60 @@ impl Images {
                     )
             })
     }
+    /// Part (3) of the budget-wait rule (LLP 1010 §6.3) for the parked views
+    /// `waiting` names, most urgent first: releases their old pictures, least
+    /// urgent first, until one can run, and none if all would not let one.
+    /// Whether a second pass of the poll may ask for something else.
+    pub(super) fn release_parked(&mut self, waiting: &[(ViewId, png_decode::Header, u64)]) -> bool {
+        let (session, views) = (&self.backend.session, &self.views);
+        let holds = |free| {
+            (waiting.iter()).any(|&(id, h, peak)| peak <= free || view_fits(h, &views[&id], free))
+        };
+        let (stats, budget) = (session.stats(), session.budget());
+        let held = stats.pinned_bytes + stats.retiring_bytes;
+        let free_after = |returned: u64| budget.saturating_sub(held.saturating_sub(returned));
+        // A release before a pending paint that a renderer still holds returns
+        // its bytes at that paint: another now would blank a view for nothing.
+        let unpainted = stats.retiring_bytes > 0 && !self.posters_changed.is_empty();
+        let picture = |id| {
+            let lease = views[id].lease.as_ref().filter(|_| !unpainted)?;
+            let bitmap = lease.payload::<Arc<Bitmap>>();
+            Some(Arc::as_ptr(bitmap.expect("a view's lease is its picture")))
+        };
+        let mut by_picture = BTreeMap::<_, Vec<ViewId>>::new();
+        for (id, ..) in waiting {
+            if let Some(bitmap) = picture(id) {
+                by_picture.entry(bitmap).or_default().push(*id);
+            }
+        }
+        // Releasing nothing, then each picture at its least urgent view, with
+        // the bytes the releases so far return (a picture's are its own, so
+        // they add up). More bytes never take a hold away: bisect for one.
+        let (mut steps, mut returned) = (vec![(0, Vec::new())], 0);
+        for (id, ..) in waiting.iter().rev() {
+            let Some(group) = picture(id).and_then(|bitmap| by_picture.remove(&bitmap)) else {
+                continue;
+            };
+            let bytes =
+                session.releasable_bytes(group.iter().filter_map(|id| views[id].lease.as_ref()));
+            if bytes > 0 {
+                returned += bytes;
+                steps.push((returned, group));
+            }
+        }
+        let first = steps.partition_point(|&(returned, _)| !holds(free_after(returned)));
+        let Some(released) = steps.get(..=first) else {
+            // Part (4) asks one over the budget again, within it.
+            return waiting.iter().any(|&(.., peak)| peak > budget);
+        };
+        for &id in released.iter().flat_map(|(_, group)| group) {
+            let view = self.views.get_mut(&id).unwrap();
+            (view.lease, view.size_reported) = (None, false);
+            self.bitmaps.remove(&id);
+            self.posters_changed.push(id);
+        }
+        true
+    }
     /// Poll until `done` holds or `timeout` passes, waiting on the workers
     /// between polls.
     pub(crate) fn wait_until(

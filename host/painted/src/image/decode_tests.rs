@@ -768,6 +768,7 @@ fn windows_reduces_a_jpeg_in_its_decoder_and_a_worker_opens_one_factory() {
         b"\xff\xd8\xff\xe1\0\x22Exif\0\0II\x2a\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0"
             .to_vec();
     turned.extend_from_slice(&upright[2..]);
+    let opened_before = super::jpeg_decode::observed().0;
     let _worker = super::jpeg_decode::Worker::enter();
     // The box drawn in, the plan's size for it, and the size asked of the
     // decoder in the file's own grid: the smallest of its reductions that is
@@ -807,7 +808,7 @@ fn windows_reduces_a_jpeg_in_its_decoder_and_a_worker_opens_one_factory() {
     decode_rows(Cursor::new(&uneven), &plan, || false).unwrap();
     let (opened, asked) = super::jpeg_decode::observed();
     assert_eq!(asked, Some((260, 195)));
-    assert_eq!(opened, 1);
+    assert_eq!(opened - opened_before, 1);
 }
 
 fn pixel(x: u32, y: u32) -> [u8; 4] {
@@ -1340,3 +1341,7 @@ fn a_part_is_the_whole_decodes_pixels() {
         "a part of a part"
     );
 }
+
+#[cfg(windows)]
+#[path = "wic_budget_tests.rs"]
+mod wic_budget_tests;

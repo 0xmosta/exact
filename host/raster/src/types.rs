@@ -99,11 +99,14 @@ pub mod variant {
     /// 8-bit sRGB in a platform GPU buffer. A CPU canvas requests SRGB8
     /// to keep its own directly readable pixels within the same budget.
     pub const HARDWARE_SRGB8: u32 = 6;
+    /// 8-bit sRGB from a WIC JPEG scaled from source rows when the DCT
+    /// bitmap does not fit. The scaler and DCT filters produce different pixels.
+    pub const WIC_STREAMED_SRGB8: u32 = 7;
 
     /// Bytes per pixel of a variant's output, or `None` for an unknown one.
     pub fn bytes_per_pixel(variant: u32) -> Option<u64> {
         match variant {
-            SRGB8 | OWN8 | REDUCED8 | HARDWARE_SRGB8 => Some(4),
+            SRGB8 | OWN8 | REDUCED8 | HARDWARE_SRGB8 | WIC_STREAMED_SRGB8 => Some(4),
             DEEP | HDR => Some(8),
             _ => None,
         }

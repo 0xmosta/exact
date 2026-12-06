@@ -48,7 +48,7 @@ thread_local! {
     /// The apartments this thread has opened.
     #[cfg(test)]
     static OPENED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    /// The size the last reduced decode on this thread asked of the decoder.
+    /// The reduction requested by this thread's most recent decode, if any.
     #[cfg(test)]
     static REDUCED: std::cell::Cell<Option<(u32, u32)>> = const { std::cell::Cell::new(None) };
 }
@@ -80,7 +80,24 @@ pub(in crate::image) fn decode<R: Read + Seek>(
     plan: &DecodePlan,
     cancelled: impl Fn() -> bool,
 ) -> Result<Pixmap, Refusal> {
+    #[cfg(test)]
+    REDUCED.set(None);
     let bytes = read_all(input, plan, &cancelled)?;
+    // A source can change between admission and decode. Check the bytes WIC
+    // will read before relying on a reservation for streaming rows.
+    if plan.header.is_wic_baseline_jpeg() {
+        let encoded_bytes = bytes.len() as u64;
+        if encoded_bytes != plan.header.metadata.encoded_bytes || !super::is_jpeg(&bytes) {
+            return Err(Refusal::ConflictingMetadata);
+        }
+        let current = super::inspect(&mut std::io::Cursor::new(&bytes), encoded_bytes)?;
+        if current.format() != plan.header.format()
+            || current.metadata.natural != plan.header.metadata.natural
+            || current.orientation != plan.header.orientation
+        {
+            return Err(Refusal::ConflictingMetadata);
+        }
+    }
     KEPT.with_borrow_mut(|kept| match kept {
         Some(kept) => {
             let wic = match kept {
@@ -127,12 +144,8 @@ fn decode_in(
             return Err(Refusal::ConflictingMetadata);
         }
         let full = plan.full();
-        // The plan's size in the stored grid, before the turn.
-        let stored = if swaps_axes {
-            (full.height, full.width)
-        } else {
-            (full.width, full.height)
-        };
+        let pixels = (full.width, full.height);
+        let stored = plan.header.wic_stored_size(pixels);
         let whole: IWICBitmapSource = frame.cast().map_err(|_| Refusal::DecodeFailed)?;
         let colour_jpeg = decoder.GetContainerFormat() == Ok(GUID_ContainerFormatJpeg)
             && frame.GetPixelFormat() == Ok(GUID_WICPixelFormat24bppBGR);
@@ -140,7 +153,10 @@ fn decode_in(
             // No alpha to weigh the colours by: scaling the three stored
             // channels and converting the result gives the same pixels as
             // converting every source pixel first.
-            let source = match reduced(factory, &frame, (width, height), stored) {
+            let bitmap = plan
+                .wic_reduction()
+                .and_then(|size| reduced(factory, &frame, size));
+            let source = match bitmap {
                 Some(bitmap) => bitmap.cast().map_err(|_| Refusal::DecodeFailed)?,
                 None => whole,
             };
@@ -256,40 +272,27 @@ unsafe fn scale(
     }
 }
 
-/// A colour JPEG's `frame` decoded at the smallest size its decoder reduces
-/// to while decoding (an eighth, a quarter or a half) that is still at least
-/// twice `wanted`, for the scaler to take the rest of the way; `None` when
-/// no reduced size is.
+/// A colour JPEG's `frame` decoded at the size reserved by the plan, if
+/// the codec supports that reduction.
 ///
-/// Twice, because the decoder's reduction and the scaler's filter differ:
-/// reduced to just cover `wanted`, a detailed photograph came out with a
-/// tenth of its pixels more than 8/255 from the whole frame scaled, and at
-/// twice with under half a percent. And only a size that divides the frame
-/// exactly: the decoder rounds any other up, 540 rows to 68 at an eighth,
-/// and scaling those as if they were the whole picture moves it by up to
-/// half a pixel.
+/// The plan leaves at least twice the output for the scaler because the
+/// decoder's filter differs. On a detailed photograph, reducing to the
+/// output size moved a tenth of pixels more than 8/255 from the full-frame
+/// result. At twice the size fewer than half a percent moved that much.
+/// The plan also requires exact divisors so the decoder's rounding does
+/// not shift the scaled picture.
 ///
 /// `IWICBitmapSourceTransform` is how a decoder is asked for a size:
 /// https://learn.microsoft.com/windows/win32/api/wincodec/nn-wincodec-iwicbitmapsourcetransform
-///
-/// The bitmap holds at most a quarter of the frame's pixels, within the
-/// whole frame the plan's scratch allows a WIC decoder.
 ///
 /// # Safety
 /// The caller is in the apartment `factory` was made in.
 unsafe fn reduced(
     factory: &IWICImagingFactory,
     frame: &IWICBitmapFrameDecode,
-    natural: (u32, u32),
-    wanted: (u32, u32),
+    (width, height): (u32, u32),
 ) -> Option<IWICBitmap> {
     unsafe {
-        let least = (wanted.0.checked_mul(2)?, wanted.1.checked_mul(2)?);
-        let (width, height) = [8, 4, 2]
-            .into_iter()
-            .filter(|by| natural.0 % by == 0 && natural.1 % by == 0)
-            .map(|by| (natural.0 / by, natural.1 / by))
-            .find(|size| size.0 >= least.0 && size.1 >= least.1)?;
         let transform: IWICBitmapSourceTransform = frame.cast().ok()?;
         let mut closest = (width, height);
         transform
@@ -333,8 +336,7 @@ unsafe fn reduced(
     }
 }
 
-/// The apartments this thread has opened, and the size its last reduced
-/// decode asked of the decoder.
+/// The apartments this thread has opened and the last decode's DCT reduction.
 #[cfg(test)]
 pub(in crate::image) fn observed() -> (u32, Option<(u32, u32)>) {
     (OPENED.get(), REDUCED.take())

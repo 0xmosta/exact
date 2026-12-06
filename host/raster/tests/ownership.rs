@@ -1139,6 +1139,7 @@ fn a_variant_names_its_bytes_per_pixel_and_an_unknown_one_is_refused() {
         variant::OWN8,
         variant::REDUCED8,
         variant::HARDWARE_SRGB8,
+        variant::WIC_STREAMED_SRGB8,
     ] {
         let mut d = base;
         d.key.variant = v;
@@ -1158,7 +1159,7 @@ fn a_variant_names_its_bytes_per_pixel_and_an_unknown_one_is_refused() {
         d.key.pixels.height /= 2;
         assert!(session.request(d).is_ok(), "variant {v} at 8 bytes a pixel");
     }
-    for v in [0, 7, u32::MAX] {
+    for v in [0, 8, u32::MAX] {
         let mut d = base;
         d.key.variant = v;
         d.view.view = 100 + u64::from(v % 1000);
@@ -1450,4 +1451,39 @@ fn running_limit_scales_by_cores_caps_live_admission_and_wakes_all_waiters() {
     assert_eq!(gate.running_limit(), 1);
     gate.set_running_limit(usize::MAX);
     assert_eq!(gate.running_limit(), MAX_RUNNING_DECODES);
+}
+
+#[test]
+fn releasable_bytes_counts_only_allocations_whose_every_pin_is_given() {
+    let (gate, done) = (Gate::new(), std::sync::atomic::AtomicBool::new(false));
+    let (s, o) = (gate.session(), gate.session());
+    let a = |ss: &RasterSession, v, src, c| {
+        let mut d = demand(v, src, 1, 0);
+        d.cost.copy_bytes = c;
+        ss.request(d).unwrap()
+    };
+    let (r0, r1) = ((&s, a(&s, 1, 1, MIB)), (&s, a(&s, 20, 1, MIB)));
+    let rs = [r0, r1, (&s, a(&s, 2, 2, 0)), (&o, a(&o, 1, 1, 0))];
+    while let Some(p) = gate.next_decode() {
+        let (output, copy) = (p.cost().output_bytes, p.cost().copy_bytes);
+        assert!(p.complete(1u8, ResidentBytes { output, copy }).unwrap());
+    }
+    let ls: Vec<_> = rs.iter().map(|(s, r)| s.take_ready(*r).unwrap()).collect();
+    assert_eq!(s.releasable_bytes(&ls), 0, "live requests hold one pin");
+    rs.into_iter().for_each(|(s, r)| assert!(s.cancel(r)));
+    let r = |x: &[usize]| s.releasable_bytes(x.iter().map(|&i| &ls[i]));
+    let got = [r(&[0]), r(&[0, 0]), r(&[3]), r(&[0, 1]), r(&[0, 1, 2, 3])];
+    assert!(got == [0, 0, 0, 2 * MIB, 3 * MIB] && s.stats().pinned_bytes == 3 * MIB);
+    std::thread::scope(|sc| {
+        sc.spawn(|| {
+            (0..4000).for_each(|_| drop(ls[0].clone()));
+            done.store(true, Ordering::Release);
+        });
+        while !done.load(Ordering::Acquire) {
+            let b = s.releasable_bytes([&ls[0], &ls[1]]);
+            assert!(s.releasable_bytes([&ls[1]]) == 0 && (b == 0 || b == 2 * MIB));
+        }
+    });
+    drop(ls);
+    assert_eq!(s.stats().pinned_bytes, 0);
 }

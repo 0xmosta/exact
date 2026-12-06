@@ -80,7 +80,7 @@ mod package;
 mod priority_tests;
 #[path = "image/plan.rs"]
 mod sizing;
-use sizing::{drawn_pixels, plain_box, plan_view, resize_changes_view, PARTS};
+use sizing::{drawn_pixels, plain_box, plan_view, resize_changes_view, view_fits, Parked, PARTS};
 #[cfg(test)]
 use sizing::{drawn_size, plan, resize_changes_decode};
 pub(crate) mod sampling;
@@ -894,6 +894,10 @@ impl Images {
     }
     /// Consume bounded completions and retry metadata/decode admission once.
     pub fn poll(&mut self) -> Vec<Report> {
+        self.poll_pass(true)
+    }
+    /// One pass of [`Images::poll`]; a second follows part (3) of the budget-wait rule.
+    fn poll_pass(&mut self, allow_release: bool) -> Vec<Report> {
         self.backend.drain_wake();
         if !self.canvas_reads.is_empty() {
             self.start_canvas_reads();
@@ -942,6 +946,7 @@ impl Images {
         }
         self.poll_order.sort_unstable();
         let mut reports = Vec::new();
+        let mut waiting = Vec::new();
         let device_scale = self.scale;
         for idx in 0..self.poll_order.len() {
             let (ord, id) = self.poll_order[idx];
@@ -1152,8 +1157,8 @@ impl Images {
             view.no_destination = false;
             // Ask for the intended bucket first: a cache hit requires no new
             // output/scratch reservation. Only a real budget wait downsizes.
-            let mut admission_budget = SESSION_BYTES;
-            if let Some((request, pixels)) = view.request {
+            let (mut admission_budget, mut wait_budget) = (SESSION_BYTES, false);
+            if let Some((request, _)) = view.request {
                 let staged = (view.accepted != Some(request))
                     .then(|| self.reveal.take_staged(request))
                     .flatten();
@@ -1204,18 +1209,7 @@ impl Images {
                             }
                             continue;
                         }
-                        Some(RequestStatus::WaitingBudget) => {
-                            // Once the decodes in flight land it may fit, at the
-                            // size it asked for: only what views hold shrinks it.
-                            admission_budget =
-                                admission_budget.min(self.backend.session.unheld_bytes());
-                            let smaller = plan_view(header, view, scale, admission_budget);
-                            if smaller.as_ref().is_ok_and(|p| p.pixels != pixels) {
-                                self.backend.cancel(request);
-                                view.request = None;
-                                view.requested_demand = None;
-                            }
-                        }
+                        Some(RequestStatus::WaitingBudget) => wait_budget = true,
                         None => {
                             self.backend.forget(request);
                             view.request = None;
@@ -1258,6 +1252,18 @@ impl Images {
                     view.requested_demand = None;
                 }
             }
+            if let Some((request, _)) = view.request.filter(|_| wait_budget) {
+                let peak = view.requested_demand.unwrap().cost.peak().unwrap();
+                match sizing::parked(&self.backend.session, peak, |l| view_fits(header, view, l)) {
+                    Parked::Wait(_) if allow_release => waiting.push((id, header, peak)),
+                    Parked::Hold | Parked::Wait(None) => {}
+                    Parked::Replace(l) | Parked::Wait(Some(l)) => {
+                        admission_budget = SESSION_BYTES.min(l);
+                        self.backend.cancel(request);
+                        (view.request, view.requested_demand) = (None, None);
+                    }
+                }
+            }
             if view.request.is_none() && !matches!(view.refusal, Some(Refusal::DecodeFailed)) {
                 let decode = match plan_view(header, view, scale, admission_budget) {
                     Ok(plan) => plan,
@@ -1288,6 +1294,8 @@ impl Images {
                 let decode = held
                     .filter(|p| *p != decode.pixels)
                     .and_then(|p| png_decode::DecodePlan::new(header, (p.width, p.height)).ok())
+                    .map(|p| p.for_budget(admission_budget))
+                    .filter(|p| p.storage() == decode.storage())
                     .filter(|p| p.peak_bytes() <= admission_budget)
                     .unwrap_or(decode);
                 // No whole picture to share: one that a box clips to itself
@@ -1382,6 +1390,9 @@ impl Images {
                 view.displayed_source.clear();
                 view.size_reported = false;
             }
+        }
+        if allow_release && !waiting.is_empty() && self.release_parked(&waiting) {
+            reports.extend(self.poll_pass(false));
         }
         self.loaded = self
             .views

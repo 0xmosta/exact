@@ -1,6 +1,7 @@
 //! Decode sizing and resize thresholds for painted image views.
 use super::{png_decode, svg_picture, View};
-use exact_raster::{PixelSize, Refusal, SESSION_BYTES};
+use exact_raster::{PixelSize, RasterSession, Refusal, SESSION_BYTES};
+use png_decode::{DecodePlan, Header};
 
 /// `EXACT_PICTURE_PARTS=0`: every picture is decoded whole, to compare.
 pub(super) static PARTS: std::sync::LazyLock<bool> =
@@ -90,28 +91,84 @@ pub(super) fn plan(
         wanted.div_ceil(128).saturating_mul(128)
     }
     .min(longest);
-    let mut pixels = (
-        (u64::from(natural.width) * u64::from(bucket)).div_ceil(u64::from(longest)) as u32,
-        (u64::from(natural.height) * u64::from(bucket)).div_ceil(u64::from(longest)) as u32,
-    );
-    // If even the smallest decode (1x1) exceeds `available`, halving `pixels`
-    // can never make it fit; return the requested size so a larger session
-    // budget accepts real resolution and a smaller one refuses cleanly as
-    // `TooLarge` instead of crushing a photo to 1x1. When scratch shrinks with
-    // `pixels` (e.g. macOS thumbnails), keep halving to find a size that fits.
-    if png_decode::DecodePlan::new(header, (1, 1)).is_ok_and(|min| min.peak_bytes() > available) {
-        return png_decode::DecodePlan::new(header, pixels);
+    let pixels = at_side(natural, bucket);
+    fit(header, pixels, available).map_or_else(|| DecodePlan::new(header, pixels), Ok)
+}
+
+fn at_side(natural: PixelSize, side: u32) -> (u32, u32) {
+    let longest = u64::from(natural.width.max(natural.height));
+    let scale = |axis| (u64::from(axis) * u64::from(side)).div_ceil(longest) as u32;
+    (scale(natural.width), scale(natural.height))
+}
+/// First of `pixels` and its halvings down to 1×1 peaking within `available`.
+pub(super) fn fit(header: Header, mut pixels: (u32, u32), available: u64) -> Option<DecodePlan> {
+    if pixels.0 == 0 || pixels.1 == 0 {
+        return None;
     }
-    loop {
-        let candidate = png_decode::DecodePlan::new(header, pixels);
-        if candidate
-            .as_ref()
-            .is_ok_and(|p| p.peak_bytes() <= available)
-            || pixels == (1, 1)
-        {
-            return candidate;
+    #[cfg(windows)]
+    if header.is_wic_baseline_jpeg() {
+        return fit_wic_jpeg(header, pixels, available);
+    }
+    for _ in 0..=u32::BITS {
+        match DecodePlan::new(header, pixels) {
+            Ok(plan) if plan.peak_bytes() <= available => return Some(plan),
+            _ if pixels == (1, 1) => return None,
+            _ => pixels = (pixels.0.div_ceil(2), pixels.1.div_ceil(2)),
         }
-        pixels = (pixels.0.div_ceil(2), pixels.1.div_ceil(2));
+    }
+    unreachable!("halving positive u32 dimensions reaches 1 within 32 steps")
+}
+#[cfg(windows)]
+fn fit_wic_jpeg(header: Header, pixels: (u32, u32), available: u64) -> Option<DecodePlan> {
+    let within = |px| Some(DecodePlan::new(header, px).ok()?.for_budget(available));
+    let requested = within(pixels)?;
+    if requested.peak_bytes() <= available {
+        return Some(requested);
+    }
+    let mut best = within((1, 1))?;
+    if best.peak_bytes() > available {
+        return None;
+    }
+    // Streaming is available at every size, so peak grows monotonically with size.
+    let (mut fits, mut too_large) = (1u32, pixels.0.max(pixels.1));
+    debug_assert!(fits < too_large);
+    for _ in 0..=u32::BITS {
+        if too_large - fits == 1 {
+            debug_assert!(best.peak_bytes() <= available);
+            return Some(best);
+        }
+        let side = fits.midpoint(too_large);
+        let candidate = within(at_side(header.metadata.natural, side))?;
+        if candidate.peak_bytes() <= available {
+            (fits, best) = (side, candidate);
+        } else {
+            too_large = side;
+        }
+    }
+    unreachable!("binary search of u32 sizes converges within 32 steps")
+}
+/// Whether `plan_view` offers a decode within `limit` (capped at `SESSION_BYTES`).
+pub(super) fn view_fits(header: Header, view: &View, limit: u64) -> bool {
+    let cap = SESSION_BYTES.min(limit);
+    plan_view(header, view, view.scale, cap).is_ok_and(|p| p.peak_bytes() <= cap)
+}
+pub(super) enum Parked {
+    Hold,
+    Replace(u64),
+    Wait(Option<u64>),
+}
+/// Parts (1), (2) and (4) of the budget-wait rule (LLP 1010 §6.3) for a decode
+/// of `peak` bytes; `fits` says whether its planner offers a size within some
+/// bytes. `Replace` asks again within them; `Wait` waits for releases, then asks
+/// within the budget if it names one. The budget refuses what no size fits.
+pub(super) fn parked(s: &RasterSession, peak: u64, mut fits: impl FnMut(u64) -> bool) -> Parked {
+    let (u, b) = (s.unheld_bytes(), s.budget());
+    match (peak <= u, peak <= b) {
+        (true, _) => Parked::Hold,
+        (false, _) if fits(u) => Parked::Replace(u),
+        (false, true) => Parked::Wait(None),
+        (false, false) if fits(b) => Parked::Wait(Some(b)),
+        (false, false) => Parked::Replace(b),
     }
 }
 

@@ -7,12 +7,13 @@ use exact_raster::{
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use tiny_skia::{IntSize, Pixmap};
 
-/// Container format for `PLATFORM` images so pure-Rust targets can choose
-/// the matching decoder and charge an honest scratch budget.
+/// Container format for selecting a decoder and reserving its scratch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PlatformFormat {
     None,
     Jpeg,
+    #[cfg(windows)]
+    JpegNonBgr,
     JpegProgressive,
     Webp,
     WebpAlpha,
@@ -29,10 +30,7 @@ pub(super) struct Header {
     interlaced: bool,
     pub(super) orientation: u8,
     pub(super) animated: bool,
-    #[cfg(any(
-        not(any(target_os = "android", windows, target_os = "macos")),
-        all(target_os = "macos", test)
-    ))]
+    #[cfg(not(any(target_os = "android", all(target_os = "macos", not(test)))))]
     format: PlatformFormat,
     #[cfg(windows)]
     pub(super) icon: Option<super::windows_bitmap::IconEntry>,
@@ -73,22 +71,54 @@ impl Header {
             interlaced: false,
             orientation: 1,
             animated: matches!(_format, PlatformFormat::WebpAnimated | PlatformFormat::Gif),
-            #[cfg(any(
-                not(any(target_os = "android", windows, target_os = "macos")),
-                all(target_os = "macos", test)
-            ))]
+            #[cfg(not(any(target_os = "android", all(target_os = "macos", not(test)))))]
             format: _format,
             #[cfg(windows)]
             icon: None,
         }
     }
 
-    #[cfg(any(
-        not(any(target_os = "android", windows, target_os = "macos")),
-        all(target_os = "macos", test)
-    ))]
+    #[cfg(not(any(target_os = "android", all(target_os = "macos", not(test)))))]
     pub(super) fn format(&self) -> PlatformFormat {
         self.format
+    }
+
+    #[cfg(windows)]
+    pub(super) fn is_wic_baseline_jpeg(&self) -> bool {
+        matches!(
+            self.format,
+            PlatformFormat::Jpeg | PlatformFormat::JpegNonBgr
+        )
+    }
+
+    #[cfg(windows)]
+    pub(super) fn wic_stored_size(&self, (width, height): (u32, u32)) -> (u32, u32) {
+        if self.orientation >= 5 {
+            (height, width)
+        } else {
+            (width, height)
+        }
+    }
+
+    /// The smallest exact DCT reduction that leaves the scaler at least
+    /// twice the requested resolution, in the file's stored grid. Baseline
+    /// JPEGs use a BGR bitmap only for three components and up to 8 MiB.
+    #[cfg(windows)]
+    fn wic_reduced_size(&self, (wanted_width, wanted_height): (u32, u32)) -> Option<(u32, u32)> {
+        if self.format == PlatformFormat::JpegNonBgr {
+            return None;
+        }
+        let PixelSize { width, height } = self.metadata.natural;
+        let least = (wanted_width.checked_mul(2)?, wanted_height.checked_mul(2)?);
+        [8, 4, 2]
+            .into_iter()
+            .filter(|by| width % by == 0 && height % by == 0)
+            .map(|by| (width / by, height / by))
+            .find(|&(w, h)| w >= least.0 && h >= least.1)
+            .map(|size| self.wic_stored_size(size))
+            .filter(|&size| {
+                !self.is_wic_baseline_jpeg() || wic_reduced_bytes(size) <= SESSION_BYTES / 4
+            })
     }
 
     /// An SVG's header: its natural size the document's (LLP 1011.001 D1),
@@ -231,10 +261,7 @@ pub(super) fn inspect_png(
                 interlaced: head[28] == 1,
                 orientation: 1,
                 animated,
-                #[cfg(any(
-                    not(any(target_os = "android", windows, target_os = "macos")),
-                    all(target_os = "macos", test)
-                ))]
+                #[cfg(not(any(target_os = "android", all(target_os = "macos", not(test)))))]
                 format: PlatformFormat::None,
                 #[cfg(windows)]
                 icon: None,
@@ -272,9 +299,15 @@ pub(super) struct DecodePlan {
     pub cost: DecodeCost,
     /// The part of a raster that `pixels` covers, or an SVG's raster scale.
     pub crop: Crop,
+    #[cfg(windows)]
+    wic_streamed: bool,
 }
 impl DecodePlan {
     pub(super) fn storage(&self) -> u32 {
+        #[cfg(windows)]
+        if self.wic_streamed {
+            return exact_raster::variant::WIC_STREAMED_SRGB8;
+        }
         #[cfg(target_os = "android")]
         if self.header.color == PLATFORM && super::hardware::enabled() {
             return exact_raster::variant::HARDWARE_SRGB8;
@@ -305,11 +338,18 @@ impl DecodePlan {
             .ok_or(Refusal::Overflow)?;
         // A JPEG's platform decode holds the whole file and its own row
         // buffers (two source rows of 4 bytes a pixel) beside the output.
+        let row_width = natural.width;
+        #[cfg(windows)]
+        let row_width = if header.is_wic_baseline_jpeg() {
+            header.wic_stored_size((natural.width, natural.height)).0
+        } else {
+            row_width
+        };
         let scratch = if header.color == PLATFORM {
             header
                 .metadata
                 .encoded_bytes
-                .checked_add(u64::from(natural.width) * 8 + 1024 * 1024)
+                .checked_add(u64::from(row_width) * 8 + 1024 * 1024)
                 .ok_or(Refusal::Overflow)?
         } else {
             scratch
@@ -326,13 +366,16 @@ impl DecodePlan {
         } else {
             scratch
         };
-        // WIC codecs may cache a complete source frame (notably GIF/WebP).
-        // Charge that backing even when the requested thumbnail is small.
+        // WIC streams baseline JPEG rows (#3222). Progressive JPEGs retain
+        // their coefficients and other codecs may cache the source frame.
         #[cfg(windows)]
         let scratch = if header.color == PLATFORM {
-            scratch
-                .checked_add(u64::from(natural.width) * u64::from(natural.height) * 4)
-                .ok_or(Refusal::Overflow)?
+            let backing = if header.is_wic_baseline_jpeg() {
+                header.wic_reduced_size(pixels).map_or(0, wic_reduced_bytes)
+            } else {
+                u64::from(natural.width) * u64::from(natural.height) * 4
+            };
+            scratch.checked_add(backing).ok_or(Refusal::Overflow)?
         } else {
             scratch
         };
@@ -397,7 +440,34 @@ impl DecodePlan {
             },
             cost,
             crop: Crop::default(),
+            #[cfg(windows)]
+            wic_streamed: false,
         })
+    }
+    pub(super) fn for_budget(self, _available: u64) -> Self {
+        #[cfg(windows)]
+        if self.peak_bytes() > _available {
+            return self.streamed().unwrap_or(self);
+        }
+        self
+    }
+
+    #[cfg(windows)]
+    fn streamed(mut self) -> Option<Self> {
+        if !self.header.is_wic_baseline_jpeg() {
+            return None;
+        }
+        self.cost.scratch_bytes -= wic_reduced_bytes(self.wic_reduction()?);
+        self.wic_streamed = true;
+        Some(self)
+    }
+
+    #[cfg(windows)]
+    pub(super) fn wic_reduction(&self) -> Option<(u32, u32)> {
+        let full = self.full();
+        (!self.wic_streamed)
+            .then(|| self.header.wic_reduced_size((full.width, full.height)))
+            .flatten()
     }
     /// An SVG's plan (LLP 1011.001 D1): drawn at `pixels`, which may exceed
     /// the natural size, up to the island's side. The output is the
@@ -423,6 +493,8 @@ impl DecodePlan {
             },
             cost,
             crop: Crop::default(),
+            #[cfg(windows)]
+            wic_streamed: false,
         })
     }
     /// This plan cut to `pixels` of it from (`x`, `y`): the same decode,
@@ -459,15 +531,26 @@ impl DecodePlan {
     }
     /// The plan a key names: its pixels, of the whole picture or a part.
     pub fn of_key(header: Header, key: &exact_raster::RasterKey) -> Result<Self, Refusal> {
+        let full = if key.crop.whole() {
+            key.pixels
+        } else {
+            key.crop.full
+        };
+        let plan = Self::new(header, (full.width, full.height))?;
+        #[cfg(windows)]
+        let plan = if key.variant == exact_raster::variant::WIC_STREAMED_SRGB8 {
+            plan.streamed().ok_or(Refusal::ConflictingMetadata)?
+        } else {
+            plan
+        };
         if key.crop.whole() {
-            return Self::new(header, (key.pixels.width, key.pixels.height));
+            return Ok(plan);
         }
-        let full = Self::new(header, (key.crop.full.width, key.crop.full.height))?;
         // The whole decode's size is the planner's own, not any size at all.
-        if full.pixels != key.crop.full {
+        if plan.pixels != full {
             return Err(Refusal::InvalidDimensions);
         }
-        full.part(
+        plan.part(
             key.crop.x,
             key.crop.y,
             (key.pixels.width, key.pixels.height),
@@ -578,6 +661,12 @@ pub(super) fn pure_platform_scratch(header: Header, pixels: (u32, u32)) -> Resul
         .and_then(|n| n.checked_add(row_buf))
         .and_then(|n| n.checked_add(area))
         .ok_or(Refusal::Overflow)
+}
+
+#[cfg(windows)]
+fn wic_reduced_bytes((width, height): (u32, u32)) -> u64 {
+    // The WIC bitmap stores DWORD-aligned 24bpp BGR rows.
+    (u64::from(width) * 3).next_multiple_of(4) * u64::from(height)
 }
 
 fn area_scratch(header: Header, pixels: (u32, u32)) -> u64 {

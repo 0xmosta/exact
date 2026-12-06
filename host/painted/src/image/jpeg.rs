@@ -252,14 +252,16 @@ pub(super) fn inspect(
                 return Err(Refusal::SourcePixels);
             }
             let num_components = f[5];
-            let format = if matches!(m, 0xC2 | 0xCA) {
-                PlatformFormat::JpegProgressive
-            } else if jpeg_first_scan_is_complete(input, at + len, encoded_bytes, num_components) {
-                PlatformFormat::Jpeg
-            } else {
-                // Non-interleaved multi-scan baseline (or SOS past MAX_HEADER_BYTES):
-                // zune-jpeg allocates full padded i16 planes just like progressive.
-                PlatformFormat::JpegProgressive
+            // WIC's row reservation applies only to single-scan baseline JPEG.
+            let needs_full_frame = matches!(m, 0xC2 | 0xCA) || (cfg!(windows) && m != 0xC0);
+            let single_scan = !needs_full_frame
+                && jpeg_first_scan_is_complete(input, at + len, encoded_bytes, num_components);
+            let format = match single_scan {
+                #[cfg(windows)]
+                true if num_components != 3 => PlatformFormat::JpegNonBgr,
+                true => PlatformFormat::Jpeg,
+                // Multi-scan baseline can retain a full frame like progressive.
+                false => PlatformFormat::JpegProgressive,
             };
             let header = Header::platform_format(
                 Metadata {

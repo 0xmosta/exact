@@ -3,7 +3,7 @@ use super::*;
 
 pub(super) struct Read {
     source: Option<Arc<SourceOwner>>,
-    request: Option<(RequestId, PixelSize)>,
+    pub(super) request: Option<(RequestId, u64)>,
     /// This read's own view in the cache, so what a worker asked for it is
     /// never another read's.
     view: u64,
@@ -51,24 +51,17 @@ fn demand(
     available: u64,
 ) -> Result<Demand, Refusal> {
     let natural = header.metadata.natural;
-    let mut pixels = (natural.width, natural.height);
-    let decode = loop {
-        let plan = png_decode::DecodePlan::new(header, pixels);
-        if plan
-            .as_ref()
-            .is_ok_and(|plan| plan.peak_bytes() <= available)
-            || pixels == (1, 1)
-        {
-            break plan?;
-        }
-        pixels = (pixels.0.div_ceil(2), pixels.1.div_ceil(2));
-    };
+    let decode =
+        sizing::fit(header, (natural.width, natural.height), available).ok_or(Refusal::TooLarge)?;
     Ok(Demand {
         view,
         key: RasterKey {
             source,
             generation,
             pixels: decode.pixels,
+            #[cfg(windows)]
+            variant: decode.storage(),
+            #[cfg(not(windows))]
             variant: exact_raster::variant::SRGB8,
             crop: if header.is_svg() {
                 svg_picture::scale_crop(1.0)
@@ -173,7 +166,7 @@ impl Read {
                     ..published
                 };
                 if let Ok(request) = backend.session.request_cached(demand) {
-                    self.request = Some((request, published.key.pixels));
+                    self.request = Some((request, published.cost.peak()?));
                     return Ok(backend.session.take_ready(request));
                 }
             }
@@ -186,7 +179,7 @@ impl Read {
             self.source = Some(source);
         }
         let source = self.source.as_ref().unwrap().id;
-        let available = match self.request {
+        let mut available = match self.request {
             Some((request, _)) => match backend.session.status(request) {
                 Some(RequestStatus::Ready) => return Ok(backend.session.take_ready(request)),
                 Some(RequestStatus::Failed(e)) => {
@@ -194,7 +187,7 @@ impl Read {
                     self.request = None;
                     return Err(e);
                 }
-                Some(RequestStatus::WaitingBudget) => backend.session.unheld_bytes(),
+                Some(RequestStatus::WaitingBudget) => backend.session.budget(),
                 Some(_) => return Ok(None),
                 None => {
                     backend.forget(request);
@@ -230,17 +223,21 @@ impl Read {
                 return Ok(None);
             }
         };
-        let demand = demand(header, view, source, generation, available)?;
-        if let Some((request, wanted)) = self.request {
-            if wanted == demand.key.pixels {
-                return Ok(None);
+        if let Some((_, peak)) = self.request {
+            let n = header.metadata.natural;
+            let fits = |l| sizing::fit(header, (n.width, n.height), l).is_some();
+            match sizing::parked(&backend.session, peak, fits) {
+                Parked::Hold | Parked::Wait(None) => return Ok(None),
+                Parked::Replace(l) | Parked::Wait(Some(l)) => available = l,
             }
+        }
+        let demand = demand(header, view, source, generation, available)?;
+        if let Some((request, _)) = self.request {
             backend.cancel(request);
             self.request = None;
         }
-        let pixels = demand.key.pixels;
         let request = backend.request(demand, true)?;
-        self.request = Some((request, pixels));
+        self.request = Some((request, demand.cost.peak()?));
         Ok(backend.session.take_ready(request))
     }
 }

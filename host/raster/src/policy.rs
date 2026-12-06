@@ -9,6 +9,8 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+#[path = "policy_release.rs"]
+mod release;
 #[path = "policy_reveal.rs"]
 mod reveal;
 use reveal::{demote_if_needed, has_reveal_interest};

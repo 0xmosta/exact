@@ -1297,3 +1297,5 @@ fn a_canvas_read_that_leaves_before_its_header_cancels_the_ask() {
         "{stats:?}"
     );
 }
+#[path = "budget_wait_tests.rs"]
+mod budget_waits;
