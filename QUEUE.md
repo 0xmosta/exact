@@ -17,6 +17,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 
 
+
 - **A data module's request is never kept across a `with` change or a waiting member's re-ask** (2026-12-06, #3597; `runner/src/runner/commit.rs:1167`, `js/src/lib.rs:1259`). LLP 1162 D2 keeps an equal request's ticket when only context moves, but a TypeScript module stamps each ask with a fresh `Request::fetch`, which the comparison includes, so the answer is let go and asked again, as it was before #3219. Keeping it needs the module's parked call, `forgotten` and stream mappers to follow the kept ticket.
 - **The JS target commits once per media notification, changed or not** (2026-12-06, #2794; `host/web-js/facts.js` `changed`). Two queries that flip together commit twice; the wasm target commits once, at the runner's compare. Compare the facts at `changed` before committing.
 - **The bake accepts a viewport field whose enum is narrower than the host's answers** (2026-12-06, #2794; `fact_shape`, `contract/cli/src/surface.rs`). `pointer: enum<"fine">` bakes and refuses at run time on a touch screen.
