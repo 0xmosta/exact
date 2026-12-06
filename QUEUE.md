@@ -15,6 +15,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+
 - **A dev loop offers a `scrollBy(x, y)` plan to a client whose host refuses it (#2785, 2026-12-06).** `host/web/dev.mjs` advertises every generation to every client; an Apple or wasm client refuses the plan at admission by name. Withhold by platform if this is met in practice.
 - **`scrollBy(x, y)` and a followed `scroll document` (#2785, 2026-12-06).** `scrollFollowers` in `host/web/navigation/scroll.js` follows the marked element, not the document's port, so a followed page neither follows growth nor yields to the command.
 - **The wasm web target's build accepts `scrollBy(x, y)` (#2785, 2026-12-06).** `exact-bake` is given `web` and `wasm32-unknown-unknown` for both web targets (`buildBake` in `scripts/app.mjs`), so only `admit` in `host/web/src/link.rs` refuses. Run the command in `host/web/wasm/commit.js`, beside the element form the wasm host also lacks, or tell the bake which host its plan is for.
