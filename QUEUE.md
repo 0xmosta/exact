@@ -16,6 +16,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 ## New
 
 
+
 - **Windows: a second view discards a streamed thumbnail that fits when a fresh decode would not** (2026-12-05, Astra in round-4 review of #3222; `host/painted/src/image.rs`). With 3 MiB pinned, a 27 MiB 8000×6000 baseline JPEG loads in one view as a streamed 256×192 thumbnail. With 2 MiB more pinned, a second view of it at that size misses the cache under its preferred (DCT) key, and its budget wait keeps that request instead of taking the resident streamed picture. Try `request_cached` for the streamed key before the view waits.
 - **Painted hosts do not re-decode a picture decoded smaller under budget pressure when the pressure clears** (2026-12-05, #3222; `host/painted/src/image/plan.rs`). `resize_changes_decode` plans only at `SESSION_BYTES`, so a picture that downsized during a budget wait stays at the smaller size after other pictures leave until its box changes size.
 - **Windows: a baseline JPEG whose box-size decode peaks over 32 MiB stays capped at 32 MiB in a larger session** (2026-12-05, #3222; `host/painted/src/image/plan.rs`). A rotated 12 MiB 4000×3000 photo in a 1401×1868 box decodes at 1365×1820 instead of 1440×1920; a cap that follows the session's budget needs `resize_changes_view`, `reveal.rs` and the ready lookup to share it.
