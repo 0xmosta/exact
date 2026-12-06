@@ -1107,3 +1107,30 @@ fn the_wire_refuses_a_ratio_that_would_round() {
     let mut writer = crate::wire::codec::Writer::new();
     writer.line_height(LineHeight::Number(22.0 / 17.0));
 }
+
+#[test]
+fn letter_spacing_takes_normal_as_no_added_space() {
+    // CSS Text 3 §7.2: `letter-spacing: normal | <length>`, where `normal`
+    // computes to zero and replaces any prior relative length.
+    for text in ["normal", " NORMAL\n"] {
+        let mut style = StyleProps::default();
+        style
+            .set_dynamic(StyleId::LetterSpacing, &StyleValue::Text("0.1em".into()))
+            .unwrap();
+        assert!(style.relative.get_spec(StyleId::LetterSpacing).is_some());
+        style
+            .set_dynamic(StyleId::LetterSpacing, &StyleValue::Text(text.into()))
+            .unwrap_or_else(|e| panic!("{text:?}: {e:?}"));
+        assert_eq!(
+            style.get(StyleId::LetterSpacing),
+            crate::RowValue::Number(0.0)
+        );
+        assert!(style.relative.get_spec(StyleId::LetterSpacing).is_none());
+    }
+    for refused in ["norma", "normal 1px", "auto", "none"] {
+        let mut style = StyleProps::default();
+        assert!(style
+            .set_dynamic(StyleId::LetterSpacing, &StyleValue::Text(refused.into()))
+            .is_err());
+    }
+}
