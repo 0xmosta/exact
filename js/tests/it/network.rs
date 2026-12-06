@@ -4,6 +4,7 @@
 use exact_js::Module;
 use exact_kernel::Kernel;
 use exact_plan::Value;
+mod body_pull;
 mod executor;
 use exact_runner::{DataSource, Dispatch, Runner};
 use executor::Executor;
@@ -16,7 +17,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 const HBC: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/network.hbc"));
-const MODULE_GRANTS: &str = "net.fetch http:\nfs.read app:/data\nfs.write app:/data\n";
+const MODULE_GRANTS: &str =
+    "net.fetch http:\nfs.read app:/data\nfs.write app:/data\nsecret.keep token\nsecret.keep seen\n";
 const LIMIT: Duration = Duration::from_secs(30);
 const SHAPE: &str = "shape Result\n  text: string\n  order: string\n";
 

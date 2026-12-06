@@ -144,10 +144,18 @@
     if (!shouldCallPull(c)) return;
     if (c._pulling) { c._pullAgain = true; return; }
     c._pulling = true;
-    upon(c._pull(), function () {
+    upon(pullFor(c), function () {
       c._pulling = false;
       if (c._pullAgain) { c._pullAgain = false; callPullIfNeeded(c); }
     }, function (e) { readableControllerError(c, e); });
+  }
+  // A pull a waiting read asked for runs as the code that asked (prelude.js `__exact_async_context`), not as the
+  // turn the pull before it settled in: a fetch body's read is that code's answer's.
+  function pullFor(c) {
+    var reader = c._stream._reader, waiting = reader && reader._readRequests[0], context = global.__exact_async_context;
+    if (!waiting || !context || waiting.at === context.current()) return c._pull();
+    var before = context.swap(waiting.at);
+    try { return c._pull(); } finally { context.swap(before); }
   }
   function shouldCallPull(c) {
     var s = c._stream;
@@ -189,6 +197,8 @@
       else callPullIfNeeded(c);
       request.chunk(chunk);
     } else {
+      var context = global.__exact_async_context;
+      if (context) request.at = context.current();
       c._stream._reader._readRequests.push(request);
       callPullIfNeeded(c);
     }

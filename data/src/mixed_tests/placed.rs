@@ -354,3 +354,78 @@ fn a_private_app_keeps_no_worker_or_mixed_answer_that_called_native_code() {
         }
     }
 }
+
+#[test]
+fn mixed_inline_main_child_preserves_fetch_body_pull_in_ordered_set() {
+    use exact_runner::response_body::{BodyDelivery, BodyPull, BodyReader, PullMode};
+
+    struct PullWork;
+    impl exact_runner::HostWork for PullWork {}
+
+    struct StubReader;
+    impl BodyReader for StubReader {
+        fn read(&self, _: PullMode) -> Outcome {
+            Outcome::FetchBody(BodyDelivery::Chunk(Vec::new()))
+        }
+        fn pull(&self, _: PullMode, reply: exact_runner::Reply) {
+            reply.send(Outcome::FetchBody(BodyDelivery::Chunk(Vec::new())));
+        }
+        fn cancel(&self) {}
+    }
+
+    struct BodyPullSource;
+    impl DataSource for BodyPullSource {
+        fn app_id(&self) -> &str {
+            "com.exact.test"
+        }
+        fn grants(&self) -> &str {
+            "secret.keep shared\n"
+        }
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            Ok(Value::Unit)
+        }
+        fn answer(&mut self, _: &mut Store, _: &str, _: &[Value]) -> Result<Answer, DataError> {
+            let mut request = Request::continuation::<PullWork>(7).independent(64 * 1024);
+            request.fetch = Some(7);
+            request.fetch_body_pull = Some(BodyPull {
+                body: Arc::new(StubReader),
+                mode: PullMode::Collect,
+            });
+            Ok(Answer::Later(request))
+        }
+    }
+
+    struct WorkerRust;
+    impl DataSource for WorkerRust {
+        fn app_id(&self) -> &str {
+            "com.exact.test"
+        }
+        fn grants(&self) -> &str {
+            "secret.keep shared\n"
+        }
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            Ok(Value::Unit)
+        }
+    }
+
+    let mut worker = Placed::new(WorkerRust, Placement::Worker);
+    worker.activate().unwrap();
+    let mut mixed = Mixed::new(BodyPullSource, worker, &["js"], &["rust"]).unwrap();
+    let mut store = Store::new("secret.keep shared\n", []);
+    let target = exact_runner::Target::Resource(0);
+    let Answer::Later(turn) = mixed.answer_for(target, &mut store, "js", &[]).unwrap() else {
+        panic!("expected ordered turn for Main child sharing secret.keep with Worker child");
+    };
+    let outcome = run(mixed.dispatch(turn.continuation.unwrap(), &store));
+    let Answer::Later(pull) = mixed
+        .parse_fetch_for(target, turn.fetch, &mut store, "js", &[], outcome)
+        .unwrap()
+        .unwrap()
+    else {
+        panic!("expected body pull after ordered turn");
+    };
+    assert!(
+        pull.fetch_body_pull.is_some(),
+        "Mixed must preserve fetch_body_pull across an inline Main child's ordered turn envelope"
+    );
+}

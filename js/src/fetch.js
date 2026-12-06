@@ -86,24 +86,45 @@
             close();
             throw signal.reason;
           }
-          var call = env.current() || moduleCall, ticket = env.nextId(),
-            modulePull = !!moduleCall && call === moduleCall;
-          if (!call || (call.letGo && !moduleCall)) {
+          // A live answer's read is its own: it races that answer's timers and is let go with it. Any other read of
+          // a body that ran on as module work (its fetch or an earlier read was adopted) runs on as module work. Any
+          // other read is refused: no answer would take its reply.
+          var current = env.current(),
+            live = !!current && current !== background && !current.letGo && !current.replied,
+            call = live ? current : moduleCall;
+          if (!call) {
             close();
-            throw new Error("fetch body read outside a live answer");
+            throw new Error(
+              current === background
+                ? "fetch body read from background work: it was never run. Read the body inside an answer"
+                : "fetch body read outside a live answer"
+            );
           }
+          var ticket = env.nextId(), entry;
           host(32, (collecting ? "collect:" : "") + ticket, handle);
-          if (modulePull) {
-            host(29, String(ticket), "");
-            work.adopted();
-          } else call.tickets.push(ticket);
-          return new Promise(function (resolve, reject) {
-            pending.set(ticket, {
+          var read = new Promise(function (resolve, reject) {
+            // `early`: a read continues its response's GET, so it is its call's own, whoever else is pending, even
+            // once that call has returned.
+            entry = {
               call: call, resolve: resolve, reject: reject, release: function () {},
-              signal: signal, timed: timed, set: true, early: call.status === "pending",
-              module: modulePull, claimed: modulePull, reportBody: modulePull && report,
-            });
-          }).then(function (bytes) {
+              signal: signal, timed: timed, set: true, early: true, module: false, claimed: false,
+            };
+            pending.set(ticket, entry);
+          });
+          // A body that runs on as module work: a read of it that its live answer finishes without awaiting runs on
+          // as module work too (`runOnUnawaited` below).
+          if (moduleCall)
+            entry.runOn = function () {
+              entry.module = entry.claimed = true;
+              entry.reportBody = report;
+              host(29, String(ticket), "");
+              work.adopted();
+            };
+          if (live) call.tickets.push(ticket);
+          else entry.runOn();
+          return read.then(function (bytes) {
+            // A read its answer's timer outran ran on as module work (`__exact_adopt`), as an adopted fetch does.
+            if (entry.module) moduleCall = entry.call;
             if (signal && signal.aborted) throw signal.reason;
             if (bytes.length) controller.enqueue(bytes);
             else { close(); controller.close(); }
@@ -626,6 +647,14 @@
       settled: settled,
       withdrawFetches: withdrawFetches,
       body: responseBody,
+      // A finished answer's unawaited reads of a body that runs on as module work run on as module work too, so the
+      // answer gives its value now rather than when the server sends more.
+      runOnUnawaited: function (call) {
+        call.tickets.forEach(function (ticket) {
+          var p = pending.get(ticket);
+          if (p && !p.claimed && p.call === call && p.runOn) p.runOn();
+        });
+      },
       // A report's reply landed: its slot is free.
       reportLanded: function () {
         reporting--;

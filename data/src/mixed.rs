@@ -10,8 +10,8 @@ mod turns;
 use crate::envelope;
 use exact_plan::{Plan, Value};
 use exact_runner::{
-    Answer, DataError, DataSource, Dispatch, InFlight, Interrupt, Outcome, Placement, Request,
-    Store, Target, Work,
+    response_body::BodyPull, Answer, DataError, DataSource, Dispatch, InFlight, Interrupt, Outcome,
+    Placement, Request, Store, Target, Work,
 };
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -131,7 +131,9 @@ pub struct Mixed<J, R> {
     delivery_phases: BTreeMap<u64, bool>,
     delivery_routes: BTreeMap<u64, u64>,
     stages: HashMap<(Key, Option<u64>), VecDeque<Stage>>,
-    turn_obs: HashMap<u64, (bool, usize, usize)>,
+    /// A main child's turn run at dispatch, by token: whether it is Rust's, its
+    /// entropy draws and clock reads, and the body read it asks for (in process only).
+    turn_obs: HashMap<u64, (bool, usize, usize, Option<BodyPull>)>,
     delivery_obs: HashMap<u64, (usize, usize)>,
     abandoned_draws: usize,
     abandoned_clocks: usize,
@@ -554,7 +556,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                 outcome,
             ),
         };
-        self.record_turn_obs(token, rust, &local);
+        self.record_turn_obs(token, rust, &local, &result);
         let outcome = envelope::encode_optional(result, vec![], &mut local, Vec::new());
         Dispatch::Run(Work::Now(Box::new(move || outcome)))
     }
@@ -1410,12 +1412,10 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
     /// are (`route_answer`); its replies come back through `module_delivery`,
     /// which delivers to that member. A Rust member makes none.
     fn take_reports(&mut self) -> Vec<exact_runner::Report> {
-        let grants = self.javascript.grants().to_string();
-        let mut reports = DataSource::take_reports(&mut self.javascript);
-        for report in &mut reports {
-            report.request.grants = Some(grants.clone());
-        }
-        reports
+        let reports = DataSource::take_reports(&mut self.javascript);
+        (reports.into_iter())
+            .map(|report| self.route_report(report))
+            .collect()
     }
 
     fn continuation(&mut self, token: u64) -> Option<Box<dyn FnOnce() -> Outcome + Send>> {

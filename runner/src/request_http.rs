@@ -123,6 +123,12 @@ impl super::Request {
         self
     }
 
+    /// Whether it stands as a request of its own: no continuation, or a
+    /// GET's body read, which stands as the GET it continues (LLP 1195.000 D5).
+    pub fn stands_as_request(&self) -> bool {
+        self.continuation.is_none() || self.fetch_body_pull.is_some()
+    }
+
     /// Whether this request is a valid lane-1 independent handoff continuation.
     pub fn is_independent_continuation(&self) -> bool {
         self.independent_continuation.is_some() && self.independent_continuation_refusal().is_none()

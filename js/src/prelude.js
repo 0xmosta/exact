@@ -662,6 +662,7 @@
       calls.forEach(function (c) {
         if (c !== call && !c.letGo && c.status === "pending") others = true;
       });
+    if (finished) fetches.runOnUnawaited(call);
     for (var i = 0; i < call.tickets.length; i++) {
       var own = pending.get(call.tickets[i]);
       if (own && !own.claimed && own.call === call && (own.early || !others)) {

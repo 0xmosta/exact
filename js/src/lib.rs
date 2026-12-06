@@ -1262,9 +1262,10 @@ impl Module {
                 let key = Module::key(target, source, args);
                 // Tool invocations are independent even with equal arguments.
                 // A targeted continuation also stays until `forgotten` or
-                // `discard` identifies which call the runner kept after commit.
+                // `discard` identifies which call the runner kept after commit;
+                // a body read replaces as the GET it continues does.
                 let replaced = if !is_package_handler(source)
-                    && (target.is_none() || request.continuation.is_none())
+                    && (target.is_none() || request.stands_as_request())
                 {
                     self.replace_on(&key)
                 } else {
