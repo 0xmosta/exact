@@ -42,7 +42,7 @@ pub struct Retained {
     pub stale: bool,
     /// The style rows whose values are literal, which the design server's
     /// write check judges again (`contract_lower::rows`).
-    pub rows: Vec<contract_lower::rows::Row>,
+    pub rows: contract_lower::rows::Rows,
     /// Each source's path, by source id: where a row is.
     pub paths: Vec<std::path::PathBuf>,
     /// What those rows leave to the build.

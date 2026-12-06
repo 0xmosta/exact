@@ -10,12 +10,30 @@ use contract_syntax::state::state_of;
 use contract_syntax::{Attr, Expr, Node, Span};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Per-row provenance from a conditional `class=` expansion.
+/// Per-row provenance from a `class=` expansion.
 #[derive(Default)]
 pub(crate) struct ClassMeta {
     pub fallbacks: BTreeSet<(String, Span)>,
     /// Winning declaration span in the declaring arm for each ternary row.
     pub choices: BTreeMap<(String, Span), Span>,
+    /// Originating `(style-declaration span, emitted StyleId)` pairs actually
+    /// retained by this expansion (`None` for non-style styleable props).
+    pub origins: BTreeSet<(Span, Option<exact_kernel::StyleId>)>,
+}
+
+fn record_origin(
+    origins: &mut BTreeSet<(Span, Option<exact_kernel::StyleId>)>,
+    attr: &Attr,
+    spans: impl IntoIterator<Item = Span>,
+) {
+    let ids = crate::tags::rows(attr);
+    for span in spans {
+        if ids.is_empty() {
+            origins.insert((span, None));
+        } else {
+            origins.extend(ids.iter().map(|&id| (span, Some(id))));
+        }
+    }
 }
 
 type ClassRowsWithFallbacks = (String, Vec<Attr>, ClassMeta);
@@ -133,7 +151,7 @@ pub(crate) fn rows<'s>(
     attrs: &[Attr],
     style: &dyn Fn(&str) -> Option<&'s [Attr]>,
 ) -> Result<Option<(String, Vec<Attr>)>, LowerError> {
-    Ok(rows_with_fallbacks(attrs, style)?.map(|(label, rows, _)| (label, rows)))
+    Ok(expand_rows(attrs, style, false)?.map(|(label, rows, _)| (label, rows)))
 }
 
 /// The declarations that can supply one state row after class folding and
@@ -166,6 +184,24 @@ pub(crate) fn state_row_sources<'a>(
 pub(crate) fn rows_with_fallbacks<'s>(
     attrs: &[Attr],
     style: &dyn Fn(&str) -> Option<&'s [Attr]>,
+) -> Result<Option<ClassRowsWithFallbacks>, LowerError> {
+    expand_rows(attrs, style, false)
+}
+
+/// [`rows_with_fallbacks`], also recording originating declaration spans in
+/// `ClassMeta::origins` when `record_origins` is true (`theme::scan` untyped regions).
+pub(crate) fn rows_with_origins<'s>(
+    attrs: &[Attr],
+    style: &dyn Fn(&str) -> Option<&'s [Attr]>,
+    record_origins: bool,
+) -> Result<Option<ClassRowsWithFallbacks>, LowerError> {
+    expand_rows(attrs, style, record_origins)
+}
+
+fn expand_rows<'s>(
+    attrs: &[Attr],
+    style: &dyn Fn(&str) -> Option<&'s [Attr]>,
+    record_origins: bool,
 ) -> Result<Option<ClassRowsWithFallbacks>, LowerError> {
     let Some(c) = attrs.iter().find(|a| a.name == "class") else {
         return Ok(None);
@@ -206,12 +242,18 @@ pub(crate) fn rows_with_fallbacks<'s>(
     match &folded {
         Expr::None(_) => Ok(Some(("none".to_string(), Vec::new(), ClassMeta::default()))),
         Expr::Ident(name, span) => {
-            let rows = style(name, *span)?
+            let rows: Vec<Attr> = style(name, *span)?
                 .iter()
                 .filter(|s| !own(&s.name))
                 .cloned()
                 .collect();
-            Ok(Some((name.clone(), rows, ClassMeta::default())))
+            let mut meta = ClassMeta::default();
+            if record_origins {
+                for r in &rows {
+                    record_origin(&mut meta.origins, r, [r.span]);
+                }
+            }
+            Ok(Some((name.clone(), rows, meta)))
         }
         Expr::Ternary(..) => {
             let folded_leaves = syntax_class::leaves(&folded).expect("folded class tree is valid");
@@ -269,7 +311,11 @@ pub(crate) fn rows_with_fallbacks<'s>(
                         s.span,
                     );
                 }
-                let value = build_row_expr(&folded, &|name| lookup(name).map(|r| r.value.clone()));
+                let (value, retained_spans) = build_row_expr(
+                    &folded,
+                    &|name| lookup(name).map(|r| (r.value.clone(), r.span)),
+                    record_origins,
+                );
                 if omitted && s.written {
                     meta.fallbacks.insert((s.name.clone(), s.span));
                 }
@@ -277,7 +323,11 @@ pub(crate) fn rows_with_fallbacks<'s>(
                     let span = lookup(arm_name).expect("row came from this arm").span;
                     meta.choices.insert((s.name.clone(), s.span), span);
                 }
-                rows.push(Attr { value, ..s.clone() });
+                let emitted = Attr { value, ..s.clone() };
+                if record_origins {
+                    record_origin(&mut meta.origins, &emitted, retained_spans);
+                }
+                rows.push(emitted);
             }
             Ok(Some((label, rows, meta)))
         }
@@ -287,20 +337,42 @@ pub(crate) fn rows_with_fallbacks<'s>(
 
 /// Project one attribute across a validated `class=` choice tree, collapsing
 /// identical literals bottom-up so shared rows stay static and redundant arms
-/// disappear.
-fn build_row_expr(tree: &Expr, lookup: &impl Fn(&str) -> Option<Expr>) -> Expr {
+/// disappear. Returns originating attribute spans only when `record_origins` is true.
+fn build_row_expr(
+    tree: &Expr,
+    lookup: &impl Fn(&str) -> Option<(Expr, Span)>,
+    record_origins: bool,
+) -> (Expr, Vec<Span>) {
     match tree {
-        Expr::Ident(name, span) => lookup(name).unwrap_or(Expr::None(*span)),
-        Expr::None(span) => Expr::None(*span),
+        Expr::Ident(name, span) => match lookup(name) {
+            Some((value, origin)) => (
+                value,
+                if record_origins {
+                    vec![origin]
+                } else {
+                    Vec::new()
+                },
+            ),
+            None => (Expr::None(*span), Vec::new()),
+        },
+        Expr::None(span) => (Expr::None(*span), Vec::new()),
         Expr::Ternary(cond, yes, no, span) => {
-            let va = build_row_expr(yes, lookup);
-            let vb = build_row_expr(no, lookup);
+            let (va, mut sa) = build_row_expr(yes, lookup, record_origins);
+            let (vb, sb) = build_row_expr(no, lookup, record_origins);
             match (&va, &vb) {
-                (Expr::Str(x, _), Expr::Str(y, _)) if x == y => va,
-                (Expr::Number(x, _), Expr::Number(y, _)) if x == y => va,
-                (Expr::Bool(x, _), Expr::Bool(y, _)) if x == y => va,
-                (Expr::None(_), Expr::None(_)) => va,
-                _ => Expr::Ternary(cond.clone(), Box::new(va), Box::new(vb), *span),
+                (Expr::Str(x, _), Expr::Str(y, _)) if x == y => (va, sa),
+                (Expr::Number(x, _), Expr::Number(y, _)) if x == y => (va, sa),
+                (Expr::Bool(x, _), Expr::Bool(y, _)) if x == y => (va, sa),
+                (Expr::None(_), Expr::None(_)) => (va, sa),
+                _ => {
+                    if record_origins {
+                        sa.extend(sb);
+                    }
+                    (
+                        Expr::Ternary(cond.clone(), Box::new(va), Box::new(vb), *span),
+                        sa,
+                    )
+                }
             }
         }
         _ => unreachable!("validated class tree"),

@@ -425,6 +425,9 @@ fn a_worst_case_write_is_checked_within_the_budget() {
                 fonts: None,
                 computed: None,
                 within: None,
+                box_transform: None,
+                within_transforms: None,
+                within_icons: None,
                 whole: true,
             }
         })
@@ -1369,6 +1372,109 @@ fn unmapped_active_rows_do_not_block_design_writes() {
         let (mut s, _release) = held(&dir);
         let written = transaction(&mut s, &dir, op);
         assert!(written.get("ok").is_some(), "{tag}: {written}");
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Box `transform` is judged under the bound design: `calc` expressions
+/// depending on real token values (`offset = 1px`), CSS `pi` vs a `pi = 8px`
+/// token, retyping, and choices all match `contract build`, while valid
+/// updates and composed transforms pass.
+#[test]
+fn box_transform_rows_match_build_with_bound_theme() {
+    let base =
+        "forma t\n\ntheme\n  ink = #111111\n  gap = 8px\n  offset = 1px\n  space.row = 12px\n";
+    let calc_app = "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column transform=\"translate(calc(50% + (offset - 1px) / 3))\" padding=\"gap\"\n      Card()\n";
+    same_words(
+        &reading("rows-tx-calc-remove"),
+        base,
+        calc_app,
+        json!({"op": "remove-token", "name": "offset"}),
+        &base.replace("  offset = 1px\n", ""),
+    );
+    same_words(
+        &reading("rows-tx-calc-sibling"),
+        base,
+        calc_app,
+        json!({"op": "set-token", "name": "gap", "value": "#444444"}),
+        &base.replace("gap = 8px", "gap = #444444"),
+    );
+    let pi_const_app = "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column transform=\"translate(calc(space.row * pi))\" padding=\"gap\"\n      Card()\n";
+    same_words(
+        &reading("rows-tx-pi-const"),
+        base,
+        pi_const_app,
+        json!({"op": "set-token", "name": "gap", "value": "#444444"}),
+        &base.replace("gap = 8px", "gap = #444444"),
+    );
+    same_words(
+        &reading("rows-tx-pi-shadow"),
+        base,
+        pi_const_app,
+        json!({"op": "add-token", "name": "pi", "value": "8px"}),
+        &format!("{base}  pi = 8px\n"),
+    );
+    let with_pi = format!("{base}  pi = 8px\n");
+    same_words(
+        &reading("rows-tx-pi-token"),
+        &with_pi,
+        "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column transform=\"translate(calc(pi + 4px))\"\n      Card()\n",
+        json!({"op": "remove-token", "name": "pi"}),
+        base,
+    );
+    same_words(
+        &reading("rows-tx-choice"),
+        base,
+        "use Card from \"@acme/reading\"\ncomponent App\n  state on = true\n  view\n    column transform=(on ? \"translate(space.row)\" : \"none\")\n      Card()\n",
+        json!({"op": "set-token", "name": "space.row", "value": "#444444"}),
+        &base.replace("space.row = 12px", "space.row = #444444"),
+    );
+    let dir = reading("rows-tx-valid-and-env");
+    std::fs::write(dir.join("app.forma"), base).unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column transform=\"translate(space.row)\" width=\"calc(8px + env(/**/safe-area-inset-top))\"\n      view transform=\"translate(1in)\" scale=2\n      Card()\n",
+    )
+    .unwrap();
+    let mut s = Serve::start(&dir, &[]);
+    s.ask(json!({"method": "propose", "ops": [{"op": "set-token", "name": "ink", "value": "#444444"}]}));
+    for op in [
+        json!({"op": "set-token", "name": "space.row", "value": "24px"}),
+        json!({"op": "add-token", "name": "translate", "value": "#444444"}),
+    ] {
+        let w = transaction(&mut s, &dir, op);
+        assert!(w.get("ok").is_some(), "{w}");
+    }
+    drop(s);
+    contract::compile_path(&dir.join("app.contract")).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An already-failing box `transform` (`missing` or Forma-reserved `red`) on a
+/// failing element leaves its sibling rows to the build while the background
+/// build is held, so unrelated token writes are not falsely refused.
+#[test]
+fn failing_box_transform_leaves_unreachable_sibling_while_build_is_held() {
+    let design = "forma t\n\ntheme\n  ink = #111111\n  gap = 8px\n";
+    for (tag, bad) in [
+        ("rows-tx-bad-missing", "translate(missing)"),
+        ("rows-tx-bad-red", "translate(red)"),
+    ] {
+        let dir = reading(tag);
+        std::fs::write(dir.join("app.forma"), design).unwrap();
+        std::fs::write(
+            dir.join("app.contract"),
+            format!("use Card from \"@acme/reading\"\ncomponent App\n  view\n    column\n      button \"X\" appearance=\"invalid\" transform=\"{bad}\" padding=\"gap\"\n      Card()\n"),
+        )
+        .unwrap();
+        let (mut s, _release) = held(&dir);
+        let w = transaction(
+            &mut s,
+            &dir,
+            json!({"op": "set-token", "name": "gap", "value": "#444444"}),
+        );
+        assert!(w.get("ok").is_some(), "{tag}: {w}");
         drop(s);
         let _ = std::fs::remove_dir_all(&dir);
     }

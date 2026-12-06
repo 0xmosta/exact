@@ -57,106 +57,181 @@ fn tint(id: StyleId) -> bool {
     id == StyleId::AccentColor
 }
 
-impl Lowerer<'_> {
-    /// Decide from authored class-then-own rows, before any grouped-list UA
-    /// sheet. A sheet is not author CSS and cannot disable native appearance.
-    pub(crate) fn button_appearance(
-        &mut self,
-        tag: &str,
-        class: &[Attr],
-        own: &[Attr],
-        children: &[Node],
-        context: Option<&str>,
-        span: Span,
-    ) -> Result<Option<ButtonSite>, LowerError> {
-        if tag != "button" {
-            return Ok(None);
+/// Validate a `button`'s authored `appearance` attribute (`"auto"` or `"none"`).
+pub(crate) fn explicit_appearance(attrs: &[Attr]) -> Result<Option<&str>, LowerError> {
+    match attrs.iter().rev().find(|a| a.name == "appearance") {
+        None => Ok(None),
+        Some(a) => match &a.value {
+            Expr::Str(v, _) if v == "auto" || v == "none" => Ok(Some(v.as_str())),
+            _ => err("lower-appearance", "a `button`'s `appearance` is a literal: `\"auto\"` (the platform's own button) or `\"none\"` (the bare box). To switch between them, write `if` with two buttons", a.span),
+        },
+    }
+}
+
+/// Whether `tag` with `attrs` puts its descendants in a navigation bar or
+/// toolbar (allowing a native button's badge), shared by lowering and `scan`.
+pub(crate) fn bar_context(tag: &str, attrs: &[Attr], parent: bool) -> bool {
+    if tag == "header"
+        || attrs
+            .iter()
+            .rev()
+            .find(|a| a.name == "toolbarPlacement")
+            .is_some_and(|a| {
+                matches!(&a.value, Expr::Str(v, _) if matches!(v.as_str(), "bottom" | "window" | "navigation"))
+            })
+    {
+        true
+    } else if matches!(tag, "popover" | "dialog")
+        || attrs.iter().any(|a| a.name == "popover")
+        || attrs
+            .iter()
+            .rev()
+            .find(|a| a.name == "role")
+            .is_some_and(|a| matches!(&a.value, Expr::Str(v, _) if v == "menu"))
+    {
+        false
+    } else {
+        parent
+    }
+}
+
+/// Caller mode for [`button_appearance`]: full lowering or design-server scan.
+pub(crate) enum ButtonMode<'a, 'b, 's> {
+    Lower(&'a Lowerer<'b>),
+    Scan(
+        &'a crate::controls::NativeButtonCtx<'b, 's>,
+        &'a [(String, String)],
+    ),
+}
+
+/// Decide a `button`'s appearance from authored class-then-own rows before any
+/// grouped-list UA sheet; shared between lowering and `theme::scan` so buttons
+/// rejected before lowering are left to the build.
+pub(crate) fn button_appearance(
+    mode: ButtonMode<'_, '_, '_>,
+    tag: &str,
+    class: &[Attr],
+    own: &[Attr],
+    children: &[Node],
+    context: Option<&str>,
+    span: Span,
+) -> Result<Option<ButtonSite>, LowerError> {
+    if tag != "button" {
+        return Ok(None);
+    }
+    let attrs: Vec<_> = class.iter().chain(own).cloned().collect();
+    let explicit = explicit_appearance(&attrs)?;
+    if explicit == Some("none") {
+        return Ok(Some(ButtonSite {
+            native: false,
+            bare_reason: None,
+            migrate: false,
+        }));
+    }
+    let face = crate::grouped::unsheet(children);
+    let children = face.as_deref().unwrap_or(children);
+    let lower_motion;
+    let (lower, motion_tokens): (Option<&Lowerer<'_>>, &[(String, String)]) = match mode {
+        ButtonMode::Lower(l) => {
+            lower_motion = crate::theme::motion_tokens();
+            (Some(l), &lower_motion)
         }
-        let attrs: Vec<_> = class.iter().chain(own).cloned().collect();
-        let explicit = match attrs.iter().rev().find(|a| a.name == "appearance") {
-            None => None,
-            Some(a) => match &a.value {
-                Expr::Str(v, _) if v == "auto" || v == "none" => Some(v.as_str()),
-                _ => return err("lower-appearance", "a `button`'s `appearance` is a literal: `\"auto\"` (the platform's own button) or `\"none\"` (the bare box). To switch between them, write `if` with two buttons", a.span),
-            },
-        };
-        if explicit == Some("none") {
-            return Ok(Some(ButtonSite {
-                native: false,
-                bare_reason: None,
-                migrate: false,
-            }));
+        ButtonMode::Scan(_, motion_tokens) => (None, motion_tokens),
+    };
+    let timed = crate::motion::attrs(&attrs, motion_tokens);
+    let timed_ref = timed.as_deref().unwrap_or(&attrs);
+    let composed = crate::svg::compose_animation(timed_ref)?;
+    let checked = composed.as_deref().unwrap_or(timed_ref);
+    let check_native = |checked: &[Attr]| match mode {
+        ButtonMode::Lower(l) => {
+            let styles = |name: &str| l.styles.get_key_value(name).map(|(_, v)| v.as_slice());
+            let is_guarded = |e: &Expr| crate::controls::guarded(e, l.guards.iter());
+            let has_icon = |r: &str| crate::icons::named(r).is_some();
+            let check_animation = |a: &Attr| l.check_native_animation(a);
+            crate::controls::check_native_button(
+                checked,
+                children,
+                span,
+                &crate::controls::NativeButtonCtx {
+                    button_context: l.button_context,
+                    bar_context: l.bar_context,
+                    styles: &styles,
+                    is_guarded: &is_guarded,
+                    has_icon: &has_icon,
+                    check_animation: &check_animation,
+                },
+            )
         }
-        let face = crate::grouped::unsheet(children);
-        let children = face.as_deref().unwrap_or(children);
-        let timed = crate::motion::attrs(&attrs, &crate::theme::motion_tokens());
-        let timed = timed.as_deref().unwrap_or(&attrs);
-        let composed = self.compose_animation(timed)?;
-        let checked = composed.as_deref().unwrap_or(timed);
-        let disabled = attrs.iter().find_map(|a| {
-            rows(a)
-                .into_iter()
-                .find(|id| crate::fields::disables(*id))
-                .map(|id| {
-                    let longhand = crate::vocab::attrs()
-                        .into_iter()
-                        .find_map(|(name, target)| {
-                            matches!(target, AttrTarget::Styles(ids) if ids == [id])
-                                .then_some(name.to_string())
-                        })
-                        .expect("a disabling row has a CSS longhand");
-                    // The reason names the longhand; the edit, what the author wrote.
-                    (longhand, a.name.clone())
-                })
-        });
-        if explicit == Some("auto") {
-            self.check_native_button(checked, children, span)?;
-            return Ok(Some(ButtonSite {
-                native: true,
-                bare_reason: None,
-                migrate: false,
-            }));
+        ButtonMode::Scan(ctx, _) => {
+            crate::controls::check_native_button(checked, children, span, ctx)
         }
-        let bare = if let Some(context) = context {
-            Some((Bare::Place, context.to_owned()))
-        } else if let Some((longhand, written)) = disabled {
-            Some((Bare::Drops(written), longhand))
-        } else {
-            self.check_native_button(checked, children, span)
-                .err()
-                .map(|e| {
-                    let kind = match e.id {
-                        "lower-button-content" | "lower-button-style-attr" => Bare::Face,
-                        "lower-button-style" => Bare::Style,
-                        _ => Bare::Place,
-                    };
-                    (kind, e.message)
-                })
-        };
-        if let Some((kind, reason)) = &bare {
-            if let Some(style) = attrs.iter().find(|a| a.name == "buttonStyle") {
-                return err(
-                    "lower-button-style",
-                    button_style_edit(kind, reason),
-                    style.span,
-                );
-            }
+    };
+    let disabled = attrs.iter().find_map(|a| {
+        rows(a)
+            .into_iter()
+            .find(|id| crate::fields::disables(*id))
+            .map(|id| {
+                let longhand = crate::vocab::attrs()
+                    .into_iter()
+                    .find_map(|(name, target)| {
+                        matches!(target, AttrTarget::Styles(ids) if ids == [id])
+                            .then_some(name.to_string())
+                    })
+                    .expect("a disabling row has a CSS longhand");
+                // The reason names the longhand; the edit, what the author wrote.
+                (longhand, a.name.clone())
+            })
+    });
+    if explicit == Some("auto") {
+        check_native(checked)?;
+        return Ok(Some(ButtonSite {
+            native: true,
+            bare_reason: None,
+            migrate: false,
+        }));
+    }
+    let bare = if let Some(context) = context {
+        Some((Bare::Place, context.to_owned()))
+    } else if let Some((longhand, written)) = disabled {
+        Some((Bare::Drops(written), longhand))
+    } else {
+        check_native(checked).err().map(|e| {
+            let kind = match e.id {
+                "lower-button-content" | "lower-button-style-attr" => Bare::Face,
+                "lower-button-style" => Bare::Style,
+                _ => Bare::Place,
+            };
+            (kind, e.message)
+        })
+    };
+    if let Some((kind, reason)) = &bare {
+        if let Some(style) = attrs.iter().find(|a| a.name == "buttonStyle") {
+            return err(
+                "lower-button-style",
+                button_style_edit(kind, reason),
+                style.span,
+            );
         }
-        let bare_reason = bare.map(|(_, reason)| reason);
-        let native = bare_reason.is_none();
-        let migrate = native
-            && self.sites.is_some()
-            && (attrs
+    }
+    let bare_reason = bare.map(|(_, reason)| reason);
+    let native = bare_reason.is_none();
+    let migrate = match lower {
+        Some(l) if native && l.sites.is_some() => {
+            attrs
                 .iter()
                 .any(|a| rows(a).iter().any(|id| !layout(*id) && !tint(*id)))
-                || self.styled_button_face(children)?);
-        Ok(Some(ButtonSite {
-            native,
-            bare_reason,
-            migrate,
-        }))
-    }
+                || l.styled_button_face(children)?
+        }
+        _ => false,
+    };
+    Ok(Some(ButtonSite {
+        native,
+        bare_reason,
+        migrate,
+    }))
+}
 
+impl Lowerer<'_> {
     fn styled_button_face(&self, nodes: &[Node]) -> Result<bool, LowerError> {
         for node in nodes {
             let styled = match node {

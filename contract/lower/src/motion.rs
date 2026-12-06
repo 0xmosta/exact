@@ -87,6 +87,17 @@ pub fn tokens(
     // A component's duration and easing params are written in as its rows
     // read them (LLP 1121 D15), the app's value (its `params` line) if set.
     crate::params::add_to(&mut design, params, components);
+    tokens_in(&design)
+}
+
+/// The duration and easing tokens of a laid `design` (packages merged and
+/// params added), shared between [`tokens`] and `theme::scan`.
+pub(crate) fn tokens_in(design: &forma::Design) -> Vec<(String, String)> {
+    // Motion tokens must have dotted names (`forma-motion-name`).
+    if !design.tokens.iter().any(|t| t.name.value.contains('.')) {
+        return Vec::new();
+    }
+    let mut design = design.clone();
     crate::theme::stand_in_profiles(&mut design);
     let Ok(folding) = forma::check_design(design, &crate::theme::vocab()) else {
         return Vec::new();

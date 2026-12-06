@@ -8,16 +8,400 @@
 //! valid list beside one of those rows) stays as the `transform` row.
 
 use crate::LowerError;
-use contract_syntax::{Attr, Expr, Span};
+use contract_syntax::{Attr, Expr, Span, TemplatePart, TypeExpr};
 use exact_kernel::style::parse_css_number;
 use exact_kernel::svg::transform::strip_unit;
 use exact_kernel::{StyleId, StyleValue};
+use std::collections::HashMap;
+use std::sync::Arc;
 
 const ROWS: [&str; 3] = ["translate", "rotate", "scale"];
+
+/// Whether a box's `transform` stands alone (eligible for the row rewrite) or
+/// sits beside `translate`, `rotate` or `scale` (stays on `StyleId::Transform`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BoxTransform {
+    /// No sibling `translate`, `rotate` or `scale` row is present.
+    Alone,
+    /// A sibling `translate`, `rotate` or `scale` row keeps `transform` on `StyleId::Transform`.
+    Composed,
+}
+
+/// The lowered form of a box's `transform` attribute.
+pub(crate) enum Lowered {
+    Rows(Vec<Attr>),
+    List(Option<Expr>),
+}
 
 /// Whether `tag` is an SVG element whose `transform` uses SVG's grammar.
 pub(crate) fn is_svg(tag: &str, in_svg: bool) -> bool {
     crate::svg::is_element(tag) || tag == "svg" || (tag == "text" && in_svg)
+}
+
+/// The first box `transform` in `attrs` (the one [`lower`] transforms) and its
+/// lowering mode, or `None` on SVG elements or when `attrs` has no box `transform`.
+pub(crate) fn find_in<'a>(
+    tag: &str,
+    in_svg: bool,
+    attrs: impl Iterator<Item = &'a Attr> + Clone,
+) -> Option<(usize, BoxTransform)> {
+    if is_svg(tag, in_svg) {
+        return None;
+    }
+    let index = attrs
+        .clone()
+        .position(|a| a.name == "transform" && !crate::native::leftover(tag, a))?;
+    let mode = if attrs
+        .into_iter()
+        .any(|a| ROWS.contains(&a.name.as_str()) && !crate::native::leftover(tag, a))
+    {
+        BoxTransform::Composed
+    } else {
+        BoxTransform::Alone
+    };
+    Some((index, mode))
+}
+
+/// Canonical span-free key for `value` so identical transforms (including
+/// dynamic choices) on different source lines share one bucket in `theme::rows`.
+pub(crate) fn attr_key(value: &Expr) -> String {
+    let mut out = String::new();
+    value_key(value, &mut out);
+    out
+}
+
+fn type_key(ty: &TypeExpr, out: &mut String) {
+    use std::fmt::Write;
+    match ty {
+        TypeExpr::Enum(cases, _) => {
+            let _ = write!(out, "E{}(", cases.len());
+            for c in cases {
+                let _ = write!(out, "{}:{c},", c.len());
+            }
+            out.push(')');
+        }
+        TypeExpr::Named(name, _) => {
+            let _ = write!(out, "N{}:{name}", name.len());
+        }
+        TypeExpr::Option(inner, _) => {
+            out.push_str("O(");
+            type_key(inner, out);
+            out.push(')');
+        }
+        TypeExpr::List(inner, _) => {
+            out.push_str("L(");
+            type_key(inner, out);
+            out.push(')');
+        }
+    }
+}
+
+/// Append an exhaustive span-free structural key for `value` (no `Debug`
+/// formatting of `Expr`, so source `Span`s can never leak into keys).
+pub(crate) fn value_key(value: &Expr, out: &mut String) {
+    use std::fmt::Write;
+    match value {
+        Expr::Str(s, _) => {
+            let _ = write!(out, "S{}:{s}", s.len());
+        }
+        Expr::None(_) => out.push('N'),
+        Expr::Number(n, _) => {
+            let _ = write!(out, "D{:?};", n.to_bits());
+        }
+        Expr::Bool(b, _) => out.push(if *b { 'T' } else { 'F' }),
+        Expr::Ident(s, _) => {
+            let _ = write!(out, "I{}:{s}", s.len());
+        }
+        Expr::Template(parts, _) => {
+            let _ = write!(out, "P{}(", parts.len());
+            for part in parts {
+                match part {
+                    TemplatePart::Text(s) => {
+                        let _ = write!(out, "t{}:{s},", s.len());
+                    }
+                    TemplatePart::Expr(e) => {
+                        out.push('e');
+                        value_key(e, out);
+                        out.push(',');
+                    }
+                }
+            }
+            out.push(')');
+        }
+        Expr::List(items, _) => {
+            let _ = write!(out, "[{}:", items.len());
+            for item in items {
+                value_key(item, out);
+                out.push(',');
+            }
+            out.push(']');
+        }
+        Expr::Some(inner, _) => {
+            out.push_str("U(");
+            value_key(inner, out);
+            out.push(')');
+        }
+        Expr::Member(obj, field, _) => {
+            out.push_str(".(");
+            value_key(obj, out);
+            let _ = write!(out, ",{}:{field})", field.len());
+        }
+        Expr::Call(name, args, _) => {
+            let _ = write!(out, "C{}:{name}[{}:", name.len(), args.len());
+            for arg in args {
+                value_key(arg, out);
+                out.push(',');
+            }
+            out.push(']');
+        }
+        Expr::NamedArg(name, val, _) => {
+            let _ = write!(out, "K{}:{name}(", name.len());
+            value_key(val, out);
+            out.push(')');
+        }
+        Expr::Unary(op, inner, _) => {
+            let _ = write!(out, "u{op:?}(");
+            value_key(inner, out);
+            out.push(')');
+        }
+        Expr::Binary(op, lhs, rhs, _) => {
+            let _ = write!(out, "b{op:?}(");
+            value_key(lhs, out);
+            out.push(',');
+            value_key(rhs, out);
+            out.push(')');
+        }
+        Expr::Ternary(c, a, b, _) => {
+            out.push_str("?(");
+            value_key(c, out);
+            out.push(',');
+            value_key(a, out);
+            out.push(',');
+            value_key(b, out);
+            out.push(')');
+        }
+        Expr::Match {
+            subject,
+            var,
+            some,
+            none,
+            ..
+        } => {
+            let _ = write!(out, "M{}:{var}(", var.len());
+            value_key(subject, out);
+            out.push(',');
+            value_key(some, out);
+            out.push(',');
+            value_key(none, out);
+            out.push(')');
+        }
+        Expr::Arrow { params, body, .. } => {
+            let _ = write!(out, "A{}(", params.len());
+            for p in params {
+                let _ = write!(out, "{}:{p},", p.len());
+            }
+            value_key(body, out);
+            out.push(')');
+        }
+        Expr::Let {
+            name, value, body, ..
+        } => {
+            let _ = write!(out, "L{}:{name}(", name.len());
+            value_key(value, out);
+            out.push(',');
+            value_key(body, out);
+            out.push(')');
+        }
+        Expr::Typed(inner, ty, _) => {
+            out.push_str("Y(");
+            type_key(ty, out);
+            out.push(',');
+            value_key(inner, out);
+            out.push(')');
+        }
+    }
+}
+
+/// Persistent interned chain of enclosing box `transform`s. Each depth pushes
+/// one link sharing its parent via `Arc` (O(1) push, O(depth) space, O(1) id).
+#[derive(Debug, Clone)]
+pub struct TransformChain(Arc<TransformLink>);
+
+#[derive(Debug)]
+struct TransformLink {
+    id: u32,
+    elem_id: u32,
+    attr: Attr,
+    mode: BoxTransform,
+    parent: Option<TransformChain>,
+}
+
+impl PartialEq for TransformChain {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+            || (self.0.id == other.0.id
+                && self.0.elem_id == other.0.elem_id
+                && self.0.mode == other.0.mode
+                && self.0.attr == other.0.attr
+                && self.0.parent == other.0.parent)
+    }
+}
+
+impl TransformChain {
+    /// Construct a single-link chain (used by unit tests).
+    pub fn single(attr: Attr, mode: BoxTransform) -> Self {
+        Self(Arc::new(TransformLink {
+            id: 0,
+            elem_id: 0,
+            attr,
+            mode,
+            parent: None,
+        }))
+    }
+
+    /// Interned chain identity within one scan (0 for uninterned test chains).
+    pub(crate) fn id(&self) -> u32 {
+        self.0.id
+    }
+
+    /// Allocation identity of this chain's head link (for memoization & tests).
+    pub fn link_ptr(&self) -> usize {
+        Arc::as_ptr(&self.0) as usize
+    }
+
+    /// Number of links in this chain.
+    pub fn depth(&self) -> usize {
+        let mut n = 0;
+        let mut cur = Some(self);
+        while let Some(link) = cur {
+            n += 1;
+            cur = link.0.parent.as_ref();
+        }
+        n
+    }
+
+    /// Parent link, if any.
+    pub fn parent(&self) -> Option<&TransformChain> {
+        self.0.parent.as_ref()
+    }
+}
+
+/// Per-scan interner deduplicating semantically identical transform chains.
+#[derive(Default)]
+pub(crate) struct TransformInterner {
+    elems: HashMap<(String, BoxTransform), u32>,
+    chains: HashMap<(u32, u32), TransformChain>,
+}
+
+impl TransformInterner {
+    pub(crate) fn push(
+        &mut self,
+        parent: Option<&TransformChain>,
+        attr: Attr,
+        mode: BoxTransform,
+    ) -> TransformChain {
+        let key = attr_key(&attr.value);
+        let next_elem = (self.elems.len() + 1) as u32;
+        let elem_id = *self.elems.entry((key, mode)).or_insert(next_elem);
+        if let Some(p) = parent.filter(|p| p.0.elem_id == elem_id) {
+            return p.clone();
+        }
+        let parent_id = parent.map_or(0, TransformChain::id);
+        if let Some(existing) = self.chains.get(&(parent_id, elem_id)) {
+            return existing.clone();
+        }
+        let id = (self.chains.len() + 1) as u32;
+        let chain = TransformChain(Arc::new(TransformLink {
+            id,
+            elem_id,
+            attr,
+            mode,
+            parent: parent.cloned(),
+        }));
+        self.chains.insert((parent_id, elem_id), chain.clone());
+        chain
+    }
+}
+
+/// Judge a box `transform` attribute under `mode` with the currently bound
+/// theme, checking every emitted row with `values::check_style_value`.
+/// On error, the boolean is `true` when `lower_attr` itself rejected the
+/// attribute (`nodes.rs`'s pre-row check, preceding every row on the element).
+pub(crate) fn judge(
+    a: &Attr,
+    mode: BoxTransform,
+    uses: &[crate::FontUse],
+    scope: &contract_types::Scope,
+    shapes: &contract_types::Shapes,
+    literal_ty: fn(&Expr) -> contract_types::Ty,
+) -> Result<bool, (LowerError, bool)> {
+    match lower_attr(a, mode).map_err(|e| (e, true))? {
+        Lowered::Rows(rows) => {
+            for row in &rows {
+                let ids = crate::tags::rows(row);
+                let ty = literal_ty(&row.value);
+                crate::values::check_style_value(row, &ids, &ty, uses, scope, shapes)
+                    .map_err(|e| (e, false))?;
+            }
+        }
+        Lowered::List(normalized) => {
+            let attr;
+            let checked = match normalized {
+                Some(value) => {
+                    attr = Attr { value, ..a.clone() };
+                    &attr
+                }
+                None => a,
+            };
+            let ids = crate::tags::rows(checked);
+            let ty = literal_ty(&checked.value);
+            crate::values::check_style_value(checked, &ids, &ty, uses, scope, shapes)
+                .map_err(|e| (e, false))?;
+        }
+    }
+    Ok(true)
+}
+
+/// Whether every transform in `chain` lowers and passes style-row validation
+/// under the currently bound theme, evaluated iteratively and memoized per
+/// link in `cache`.
+pub(crate) fn chain_ok(
+    chain: &TransformChain,
+    scope: &contract_types::Scope,
+    shapes: &contract_types::Shapes,
+    literal_ty: fn(&Expr) -> contract_types::Ty,
+    cache: &mut HashMap<usize, bool>,
+) -> bool {
+    let mut stack = Vec::new();
+    let mut cur = Some(chain);
+    let mut ok = true;
+    while let Some(node) = cur {
+        let ptr = node.link_ptr();
+        if let Some(&cached) = cache.get(&ptr) {
+            ok = cached;
+            break;
+        }
+        stack.push(node);
+        cur = node.0.parent.as_ref();
+    }
+    for node in stack.into_iter().rev() {
+        ok = ok && judge(&node.0.attr, node.0.mode, &[], scope, shapes, literal_ty).is_ok();
+        cache.insert(node.link_ptr(), ok);
+    }
+    ok
+}
+
+/// Whether `value` is a literal or literal choice that [`lower_attr`] can read.
+pub(crate) fn is_literal(value: &Expr) -> bool {
+    match value {
+        Expr::Str(..) | Expr::None(_) => true,
+        Expr::Ternary(_, a, b, _)
+        | Expr::Match {
+            some: a, none: b, ..
+        } => is_literal(a) && is_literal(b),
+        Expr::Let { body, .. } => is_literal(body),
+        _ => false,
+    }
 }
 
 fn trim_css(s: &str) -> &str {
@@ -30,6 +414,10 @@ pub(crate) fn rewrite_rows(attrs: &[Attr], transform: &Attr) -> Option<Vec<Attr>
     if attrs.iter().any(|a| ROWS.contains(&a.name.as_str())) {
         return None;
     }
+    rewrite_rows_alone(transform)
+}
+
+fn rewrite_rows_alone(transform: &Attr) -> Option<Vec<Attr>> {
     Some(
         ROWS.into_iter()
             .zip(split(&transform.value).ok()?)
@@ -57,6 +445,20 @@ pub(crate) fn lowers_to_rows<'a>(
         && split(&a.value).is_ok()
 }
 
+/// Lower one box `transform` attribute under `mode`. Shared by element
+/// lowering and the design server's row check so both run under a bound theme.
+pub(crate) fn lower_attr(transform: &Attr, mode: BoxTransform) -> Result<Lowered, LowerError> {
+    if mode == BoxTransform::Alone {
+        if let Some(rows) = rewrite_rows_alone(transform) {
+            return Ok(Lowered::Rows(rows));
+        }
+    }
+    Ok(Lowered::List(normalize_box(
+        &transform.value,
+        transform.span,
+    )?))
+}
+
 /// Rewrite a box's `transform` to individual rows when expressible alone, or
 /// validate and normalize it as a box-grammar 2D list on `StyleId::Transform`.
 pub(crate) fn lower(
@@ -64,31 +466,24 @@ pub(crate) fn lower(
     in_svg: bool,
     attrs: &[Attr],
 ) -> Result<Option<Vec<Attr>>, LowerError> {
-    if is_svg(tag, in_svg) {
-        return Ok(None);
-    }
-    let Some(index) = attrs
-        .iter()
-        .position(|a| a.name == "transform" && !crate::native::leftover(tag, a))
-    else {
+    let Some((index, mode)) = find_in(tag, in_svg, attrs.iter()) else {
         return Ok(None);
     };
-    let transform = &attrs[index];
-    if let Some(rows) = rewrite_rows(attrs, transform) {
-        let mut out = attrs.to_vec();
-        out.remove(index);
-        for row in rows {
-            out.insert(index, row);
+    match lower_attr(&attrs[index], mode)? {
+        Lowered::Rows(rows) => {
+            let mut out = attrs.to_vec();
+            out.remove(index);
+            for row in rows {
+                out.insert(index, row);
+            }
+            Ok(Some(out))
         }
-        return Ok(Some(out));
-    }
-    Ok(
-        normalize_box(&transform.value, transform.span)?.map(|value| {
+        Lowered::List(value) => Ok(value.map(|value| {
             let mut out = attrs.to_vec();
             out[index].value = value;
             out
-        }),
-    )
+        })),
+    }
 }
 
 fn zip3(
@@ -459,5 +854,244 @@ fn box_arg(tag: u8, name: &str, arg: &str) -> Result<Option<String>, String> {
                 false => format!("`{name}({arg})` is not a CSS angle; write an angle in `deg`, `rad`, `grad` or `turn` (or `0`)"),
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::rows::{check, Place, Row};
+    use exact_forma as forma;
+
+    fn attr(name: &str, value: &str) -> Attr {
+        Attr {
+            name: name.into(),
+            value: Expr::Str(value.into(), Span::default()),
+            span: Span::default(),
+            written: true,
+        }
+    }
+
+    fn transform_row(value: &str, mode: BoxTransform) -> Row {
+        Row {
+            attr: attr("transform", value),
+            places: vec![Place::plain(Span::default())],
+            fonts: None,
+            computed: None,
+            within: None,
+            box_transform: Some(mode),
+            within_transforms: None,
+            within_icons: None,
+            whole: true,
+        }
+    }
+
+    fn sibling_padding(transform: &str, mode: BoxTransform) -> Row {
+        Row {
+            attr: attr("padding", "gap"),
+            places: vec![Place::plain(Span::default())],
+            fonts: None,
+            computed: None,
+            within: None,
+            box_transform: None,
+            within_transforms: Some(TransformChain::single(attr("transform", transform), mode)),
+            within_icons: None,
+            whole: true,
+        }
+    }
+
+    #[test]
+    fn find_in_distinguishes_alone_composed_and_svg() {
+        let t = attr("transform", "translate(10px)");
+        let s = attr("scale", "2");
+        assert_eq!(
+            find_in("view", false, [&t].into_iter()),
+            Some((0, BoxTransform::Alone))
+        );
+        assert_eq!(
+            find_in("view", false, [&s, &t].into_iter()),
+            Some((1, BoxTransform::Composed))
+        );
+        assert_eq!(find_in("rect", true, [&t].into_iter()), None);
+        assert_eq!(find_in("svg", false, [&t].into_iter()), None);
+    }
+
+    #[test]
+    fn rows_check_judges_box_transform_under_real_bound_themes() {
+        let parse = |src: &str| forma::parse(src).unwrap();
+        let fold =
+            |d: &forma::Design| forma::check_design(d.clone(), &crate::theme::vocab()).unwrap();
+
+        // `calc(50% + (offset - 1px) / 3)` resolves `offset = 1px` under the
+        // bound theme so both `offset` removal and sibling `gap` retyping match.
+        let before = parse("forma t\n\ntheme\n  offset = 1px\n  gap = 8px\n");
+        let removed = parse("forma t\n\ntheme\n  gap = 8px\n");
+        let retyped_gap = parse("forma t\n\ntheme\n  offset = 1px\n  gap = #444444\n");
+        let expr = "translate(calc(50% + (offset - 1px) / 3))";
+        let broken = check(
+            &[transform_row(expr, BoxTransform::Alone)],
+            &["offset"],
+            &removed,
+            &fold(&removed),
+            || Some(before.clone()),
+            &[],
+            &[],
+        );
+        assert_eq!(broken.len(), 1, "{broken:?}");
+        assert_eq!(broken[0].error.id, "lower-attr-tag");
+        let sibling_broken = check(
+            &[sibling_padding(expr, BoxTransform::Alone)],
+            &["gap"],
+            &retyped_gap,
+            &fold(&retyped_gap),
+            || Some(before),
+            &[],
+            &[],
+        );
+        assert_eq!(sibling_broken.len(), 1, "{sibling_broken:?}");
+
+        // CSS math constant `pi` vs Forma token `pi = 8px`: removing token `pi`
+        // breaks `calc(pi + 4px)`, while adding token `pi = 8px` breaks
+        // `calc(space.row * pi)`.
+        let with_pi = parse("forma t\n\ntheme\n  pi = 8px\n  space.row = 12px\n");
+        let without_pi = parse("forma t\n\ntheme\n  space.row = 12px\n");
+        assert_eq!(
+            check(
+                &[transform_row(
+                    "translate(calc(pi + 4px))",
+                    BoxTransform::Alone
+                )],
+                &["pi"],
+                &without_pi,
+                &fold(&without_pi),
+                || Some(with_pi.clone()),
+                &[],
+                &[],
+            )
+            .len(),
+            1
+        );
+        assert_eq!(
+            check(
+                &[transform_row(
+                    "translate(calc(space.row * pi))",
+                    BoxTransform::Alone,
+                )],
+                &["pi"],
+                &with_pi,
+                &fold(&with_pi),
+                || Some(without_pi),
+                &[],
+                &[],
+            )
+            .len(),
+            1
+        );
+
+        // An already-failing box transform (`missing` or reserved `red`) leaves
+        // sibling rows to the build instead of blaming unrelated token writes.
+        let gap_before = parse("forma t\n\ntheme\n  gap = 8px\n");
+        let gap_after = parse("forma t\n\ntheme\n  gap = #444444\n");
+        let gap_folded = fold(&gap_after);
+        for bad in ["translate(missing)", "translate(red)"] {
+            assert!(
+                check(
+                    &[sibling_padding(bad, BoxTransform::Alone)],
+                    &["gap"],
+                    &gap_after,
+                    &gap_folded,
+                    || Some(gap_before.clone()),
+                    &[],
+                    &[],
+                )
+                .is_empty(),
+                "{bad}"
+            );
+        }
+
+        // Composed `transform` (`translate(1in)` beside `scale`) accepts adding
+        // an unrelated token named `translate`.
+        let added = parse("forma t\n\ntheme\n  translate = #444444\n");
+        assert!(check(
+            &[transform_row("translate(1in)", BoxTransform::Composed)],
+            &["translate"],
+            &added,
+            &fold(&added),
+            || Some(gap_before),
+            &[],
+            &[],
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn distinct_transforms_group_linearly_and_nested_chains_share_links() {
+        use crate::theme::rows::{grouped, Said};
+        use std::collections::HashSet;
+
+        // 4,000 distinct literal transforms group in O(n) via hash lookup.
+        let said: Vec<Said> = (0..4_000u32)
+            .map(|i| {
+                let span = Span::point(i + 1, 1);
+                Said {
+                    attr: Attr {
+                        name: "transform".into(),
+                        value: Expr::Str(format!("scale(1.{i:04})"), span),
+                        span,
+                        written: true,
+                    },
+                    fonts: None,
+                    computed: None,
+                    within: None,
+                    box_transform: Some(BoxTransform::Alone),
+                    within_transforms: None,
+                    within_icons: None,
+                    element: 0,
+                    order: i as usize + 1,
+                    index: 0,
+                    authored_whole: true,
+                }
+            })
+            .collect();
+        let rows = grouped(said);
+        assert_eq!(rows.len(), 4_000);
+
+        // 128 nested identical transforms collapse to 1 link; 128 distinct
+        // nested transforms allocate 128 shared links (O(depth), not O(depth²)).
+        let mut intern = TransformInterner::default();
+        let mut same_chain: Option<TransformChain> = None;
+        for i in 0..128u32 {
+            let a = Attr {
+                name: "transform".into(),
+                value: Expr::Str("scale(2)".into(), Span::point(i + 1, 1)),
+                span: Span::point(i + 1, 1),
+                written: true,
+            };
+            same_chain = Some(intern.push(same_chain.as_ref(), a, BoxTransform::Alone));
+        }
+        assert_eq!(same_chain.as_ref().unwrap().depth(), 1);
+
+        let mut distinct_chains = Vec::with_capacity(128);
+        let mut cur: Option<TransformChain> = None;
+        for i in 0..128u32 {
+            let a = Attr {
+                name: "transform".into(),
+                value: Expr::Str(format!("scale(1.{i:03})"), Span::point(i + 1, 1)),
+                span: Span::point(i + 1, 1),
+                written: true,
+            };
+            let next = intern.push(cur.as_ref(), a, BoxTransform::Alone);
+            distinct_chains.push(next.clone());
+            cur = Some(next);
+        }
+        let mut unique = HashSet::new();
+        for c in &distinct_chains {
+            let mut p = Some(c);
+            while let Some(node) = p {
+                unique.insert(node.link_ptr());
+                p = node.parent();
+            }
+        }
+        assert_eq!(unique.len(), 128);
     }
 }

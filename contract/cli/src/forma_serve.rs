@@ -221,7 +221,7 @@ struct Server {
     #[allow(clippy::type_complexity)]
     rows: Option<(
         String,
-        Vec<contract_lower::rows::Row>,
+        contract_lower::rows::Rows,
         Vec<PathBuf>,
         contract_lower::rows::Left,
     )>,

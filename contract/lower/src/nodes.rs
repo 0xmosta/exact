@@ -275,7 +275,8 @@ impl Lowerer<'_> {
             .filter(|a| a.written)
             .map(|a| a.span)
             .collect();
-        let button = self.button_appearance(
+        let button = crate::buttons::button_appearance(
+            crate::buttons::ButtonMode::Lower(self),
             tag,
             expanded.as_deref().unwrap_or(&[]),
             attrs,
@@ -344,7 +345,7 @@ impl Lowerer<'_> {
         // compose with their shorthand.
         let timed = crate::motion::attrs(expanded, &crate::theme::motion_tokens());
         let expanded = timed.as_deref().unwrap_or(expanded);
-        let composed = self.compose_animation(expanded)?;
+        let composed = svg::compose_animation(expanded)?;
         if shadow_part == Some(false) {
             grouped::shadow::check_animations(expanded, &self.keyframes, &self.constants(scope))?;
         }
@@ -1432,22 +1433,7 @@ impl Lowerer<'_> {
         );
         // A nested popover supplies its own rows; it is no row of its parent's.
         let menu_row = self.menu_parent.is_some() && menu_parent.is_none();
-        let bar_context = if tag == "header"
-            || expanded.iter().rev().find(|a| a.name == "toolbarPlacement").is_some_and(|a| {
-                matches!(&a.value, Expr::Str(v, _) if matches!(v.as_str(), "bottom" | "window" | "navigation"))
-            })
-        {
-            true
-        } else if matches!(tag.as_str(), "popover" | "dialog")
-            || expanded.iter().any(|a| a.name == "popover")
-            || expanded.iter().rev().find(|a| a.name == "role").is_some_and(|a| {
-                matches!(&a.value, Expr::Str(v, _) if v == "menu")
-            })
-        {
-            false
-        } else {
-            self.bar_context
-        };
+        let bar_context = crate::buttons::bar_context(tag, expanded, self.bar_context);
         Ok(ElementStep {
             id,
             children,

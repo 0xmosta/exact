@@ -16,6 +16,7 @@ pub(crate) mod packages;
 use bind::Lowering;
 pub(crate) use bind::{bind, fold, profiles, Refusals, Sink};
 pub(crate) mod retained;
+mod row_index;
 pub mod rows;
 pub(crate) mod scan;
 mod scheme;
@@ -320,10 +321,12 @@ impl Lowerer<'_> {
         crate::params::add_to(&mut design, &kinded, &identities);
         let scope = self.types.component_scope(root, &self.types.components[0]);
         let typing = rows::Typing::new(scope.clone(), self.types.shapes.clone());
-        let declared = std::sync::Arc::new(rows::Declared::new(
-            self.declared_fonts.clone(),
-            self.font_files.clone(),
-        ));
+        let declared = std::sync::Arc::new(
+            rows::Declared::new(self.declared_fonts.clone(), self.font_files.clone()).with_assets(
+                asset_root.map(std::path::Path::to_path_buf),
+                file.package_designs.clone(),
+            ),
+        );
         let mut said = retained::scan(
             file,
             root,

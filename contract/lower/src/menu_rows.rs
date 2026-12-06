@@ -31,13 +31,13 @@ fn literal<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
 
 /// A popover and its immediate sections can each supply native menu rows (LLP 1021 D3).
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Parent {
+pub(crate) enum Parent {
     Popover,
     Section,
 }
 
 impl Parent {
-    pub(super) fn of_children(parent: Option<Self>, button: bool, attrs: &[Attr]) -> Option<Self> {
+    pub(crate) fn of_children(parent: Option<Self>, button: bool, attrs: &[Attr]) -> Option<Self> {
         if has(attrs, "popover") {
             Some(Self::Popover)
         } else if parent == Some(Self::Popover)

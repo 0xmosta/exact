@@ -244,6 +244,22 @@ pub fn draws(icon: &forma::Icon, root: &Path, home: Home) -> Vec<(String, Option
         .collect()
 }
 
+/// Shipped targets for `root`, computed once before resolving multiple icons.
+pub(crate) fn app_targets(root: Option<&Path>) -> Vec<Target> {
+    targets(root)
+}
+
+/// Whether `icon`'s SVG reads cleanly under `home` and every target in `targets`
+/// has a source, matching [`declare`].
+pub(crate) fn resolves(icon: &forma::Icon, home: Home<'_>, targets: &[Target]) -> bool {
+    let Ok(svg) = svg_of(icon, home) else {
+        return false;
+    };
+    targets
+        .iter()
+        .all(|t| drawn(&t.name, icon, svg.as_ref()).is_some())
+}
+
 /// The targets the app at `root` ships, by name, in order (what `draws` is
 /// keyed by).
 pub fn shipped_targets(root: &Path) -> Vec<String> {

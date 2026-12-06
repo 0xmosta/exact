@@ -53,6 +53,18 @@ impl<'a> Context<'a> {
         }
     }
 
+    /// Borrow a tighter scope while sharing this context's function table.
+    pub(crate) fn with_borrowed_scope<'b>(&self, scope: &'b Scope) -> Context<'b>
+    where
+        'a: 'b,
+    {
+        Context {
+            fns: Rc::clone(&self.fns),
+            scope: Cow::Borrowed(scope),
+            shapes: self.shapes,
+        }
+    }
+
     pub(crate) fn for_each(&self, var: &str, index: Option<&str>, list: &Expr) -> Self {
         let ty = contract_types::infer(list, &self.scope, self.shapes).unwrap_or(Ty::Unknown);
         let mut scope = self.scope.as_ref().clone();
@@ -736,6 +748,359 @@ pub(crate) fn tokens(value: &str, theme: &[crate::theme::ThemeEntry]) -> Result<
     Ok(out)
 }
 
+/// Summary of a declared `keyframes` rule used by animation admission checks,
+/// shared between lowering (`Lowerer`) and `theme::scan`.
+#[derive(Clone, Default)]
+pub(crate) struct KeyframeSummary {
+    pub properties: Vec<exact_motion::Property>,
+    pub spatial_rotation: bool,
+    pub takes_axis: bool,
+    /// True when `scan_keyframes` rejected the declaration so elements
+    /// referencing it leave their rows to the build.
+    pub invalid: bool,
+}
+
+impl KeyframeSummary {
+    pub(crate) fn from_keyframes(frames: &exact_motion::Keyframes) -> Self {
+        Self {
+            properties: frames.properties(),
+            spatial_rotation: frames.spatial_rotation(),
+            takes_axis: frames.0.iter().any(|f| {
+                f.values.iter().any(|(p, v)| {
+                    *p == exact_motion::Property::Rotate && [v.y, v.z, v.w] == [0.0; 3]
+                })
+            }),
+            invalid: false,
+        }
+    }
+}
+
+/// Collect declared `keyframes` summaries from `file` without binding theme
+/// colours, running `exact_motion::Keyframes::parse` so per-`(offset, easing)`
+/// last-wins merge and validation match `Lowerer::declare_keyframes`.
+pub(crate) fn scan_keyframes(
+    file: &contract_syntax::File,
+    constants: &Context<'_>,
+    motion_tokens: &[(String, String)],
+) -> std::collections::HashMap<String, KeyframeSummary> {
+    use exact_motion::{Keyframes, Property};
+    let mut out = std::collections::HashMap::new();
+    for decl in &file.keyframes {
+        if out.contains_key(&decl.name) {
+            continue;
+        }
+        let mut css = String::new();
+        let mut ok = true;
+        for frame in &decl.frames {
+            let selectors: Vec<String> = frame
+                .selectors
+                .iter()
+                .map(|s| format!("{}%", exact_num::Shortest(*s)))
+                .collect();
+            css.push_str(&selectors.join(","));
+            css.push('{');
+            for a in &frame.attrs {
+                let sides = [
+                    "border-top-color",
+                    "border-right-color",
+                    "border-bottom-color",
+                    "border-left-color",
+                ];
+                let names: &[&str] = match a.name.as_str() {
+                    "border-color" => &sides,
+                    name => &[name],
+                };
+                let known = a.name == "animation-timing-function"
+                    || names.iter().all(|n| {
+                        Property::from_author_name(n).is_some_and(|p| p != Property::Height)
+                    });
+                if !known {
+                    ok = false;
+                    continue;
+                }
+                let Ok(value) = constants.constant(&a.value) else {
+                    ok = false;
+                    continue;
+                };
+                let value = crate::motion::folded(&a.name, &value, motion_tokens).unwrap_or(value);
+                for name in names {
+                    let css_val = match Property::from_author_name(name) {
+                        Some(p) if p.is_color() => "transparent",
+                        Some(Property::BoxShadow) => "none",
+                        _ => value.as_str(),
+                    };
+                    css.push_str(&format!("{name}:{css_val};"));
+                }
+            }
+            css.push('}');
+        }
+        let invalid = KeyframeSummary {
+            invalid: true,
+            ..Default::default()
+        };
+        let summary = if ok {
+            Keyframes::parse(&css)
+                .ok()
+                .map(|rule| KeyframeSummary::from_keyframes(&rule))
+                .unwrap_or(invalid)
+        } else {
+            invalid
+        };
+        out.insert(decl.name.clone(), summary);
+    }
+    out
+}
+
+/// Validate `animation` and `-exact-exit-animation` on an element against
+/// `keyframes`, shared between `Lowerer::check_svg` and `theme::scan`.
+pub(crate) fn check_element_animation(
+    keyframes: &dyn Fn(&str) -> Option<KeyframeSummary>,
+    tag: &str,
+    in_svg: bool,
+    attrs: &[contract_syntax::Attr],
+    a: &contract_syntax::Attr,
+) -> Result<(), crate::LowerError> {
+    if matches!(a.name.as_str(), "animation" | "-exact-exit-animation") {
+        check_animation_names(keyframes, tag, in_svg, attrs, &a.value)?;
+    }
+    if a.name == "animation" && timeline_bound(attrs) {
+        check_timeline_rows(keyframes, &a.value)?;
+    }
+    if a.name == "-exact-exit-animation" {
+        exit_ends(&a.value)?;
+    }
+    Ok(())
+}
+
+/// Validate a native button's `animation` or `-exact-exit-animation`:
+/// keyframes looked up by name that touch only opacity and transforms.
+pub(crate) fn check_native_animation(
+    keyframes: &dyn Fn(&str) -> Option<KeyframeSummary>,
+    a: &contract_syntax::Attr,
+) -> Result<(), crate::LowerError> {
+    let Some(texts) = crate::controls::literals(&a.value) else {
+        return crate::err(
+            "lower-button-style-attr",
+            "a native button's animation is a literal, so its keyframes can be checked; write a custom `button` for other motion",
+            a.span,
+        );
+    };
+    for text in texts {
+        let Ok(anims) = exact_motion::Animations::parse(text) else {
+            continue;
+        };
+        for anim in &anims.0 {
+            let ok = anim.name == "none"
+                || keyframes(&anim.name).is_some_and(|frames| {
+                    !frames.invalid
+                        && frames
+                            .properties
+                            .into_iter()
+                            .all(crate::controls::native_motion)
+                });
+            if !ok {
+                return crate::err(
+                    "lower-button-style-attr",
+                    format!("a native button animates only its `opacity` and transforms; `{}` animates more (or is not declared here); write a custom `button` for other motion", anim.name),
+                    a.span,
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether `a` (after motion token substitution) is a malformed literal
+/// `transition` / `animation` attribute that `values::check_style_value` will
+/// reject before row judgment. CSS clears (`""`, `"unset"`) match `values.rs`.
+pub(crate) fn malformed_motion_literal(a: &contract_syntax::Attr) -> bool {
+    let Some(crate::tags::AttrTarget::Styles(rows)) = crate::tags::attr_valued(&a.name, &a.value)
+    else {
+        return false;
+    };
+    let is_transition = rows.contains(&exact_kernel::StyleId::Transition)
+        || rows.contains(&exact_kernel::StyleId::PressTransition);
+    let is_animation = rows.contains(&exact_kernel::StyleId::Animation)
+        || rows.contains(&exact_kernel::StyleId::ExitAnimation);
+    if !is_transition && !is_animation {
+        return false;
+    }
+    contract_checking::value_leaves(&a.value).any(|leaf| match leaf {
+        Expr::Str(text, _) => {
+            if rows
+                .iter()
+                .all(|&row| exact_kernel::StyleValue::text_unsets(text, row))
+            {
+                return false;
+            }
+            if is_transition {
+                exact_motion::Transitions::parse(text).is_err()
+            } else {
+                exact_motion::Animations::parse(text).is_err()
+            }
+        }
+        _ => false,
+    })
+}
+
+fn each_literal(
+    value: &Expr,
+    check: &mut dyn FnMut(&str, contract_syntax::Span) -> Result<(), crate::LowerError>,
+) -> Result<(), crate::LowerError> {
+    for leaf in contract_checking::value_leaves(value) {
+        if let Expr::Str(text, span) = leaf {
+            check(text, *span)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_animation_names(
+    keyframes: &dyn Fn(&str) -> Option<KeyframeSummary>,
+    tag: &str,
+    in_svg: bool,
+    attrs: &[contract_syntax::Attr],
+    value: &Expr,
+) -> Result<(), crate::LowerError> {
+    use exact_motion::{Animations, Property};
+    each_literal(value, &mut |text, span| {
+        let Ok(list) = Animations::parse(text) else {
+            return Ok(());
+        };
+        for a in &list.0 {
+            let Some(frames) = keyframes(&a.name) else {
+                return crate::err(
+                    "lower-animation-name",
+                    format!(
+                        "`animation` names `{}`, and no `keyframes {}` is declared",
+                        a.name, a.name
+                    ),
+                    span,
+                );
+            };
+            if frames.invalid {
+                return crate::err(
+                    "lower-keyframes",
+                    format!("`keyframes {}` is invalid", a.name),
+                    span,
+                );
+            }
+            let mut spatial_axis = false;
+            for row in attrs.iter().filter(|a| a.name == "rotate") {
+                each_literal(&row.value, &mut |text, _| {
+                    spatial_axis |= exact_motion::rotation::parse(text)
+                        .is_some_and(|v| v.y != 0.0 || v.z != 0.0);
+                    Ok(())
+                })?;
+            }
+            if in_svg && (frames.spatial_rotation || spatial_axis && frames.takes_axis) {
+                return crate::err(
+                    "lower-animation-target",
+                    format!("`keyframes {}` rotates outside the screen plane, which an SVG element cannot draw on Apple or painted hosts (Linux, Android, Windows); animate a box around the `svg` instead", a.name),
+                    span,
+                );
+            }
+            if frames.properties.contains(&Property::R)
+                && !matches!(tag, "circle")
+                && crate::svg::is_element(tag)
+            {
+                return crate::err(
+                    "lower-animation-target",
+                    format!(
+                        "`keyframes {}` animates `r`, which only a `circle` has",
+                        a.name
+                    ),
+                    span,
+                );
+            }
+        }
+        Ok(())
+    })
+}
+
+fn check_timeline_rows(
+    keyframes: &dyn Fn(&str) -> Option<KeyframeSummary>,
+    value: &Expr,
+) -> Result<(), crate::LowerError> {
+    use exact_motion::{Animations, Property};
+    each_literal(value, &mut |text, span| {
+        let Ok(list) = Animations::parse(text) else {
+            return Ok(());
+        };
+        for a in &list.0 {
+            if a.iterations.is_infinite() {
+                return crate::err(
+                    "lower-timeline-endless",
+                    format!(
+                        "`{}` repeats forever, and this `animation` follows an `animation-timeline`: a timeline spans an animation's whole length, so it must end (LLP 1057.003)",
+                        a.name
+                    ),
+                    span,
+                );
+            }
+            let unpainted = keyframes(&a.name).and_then(|frames| {
+                frames.properties.into_iter().find(|p| {
+                    !matches!(
+                        p,
+                        Property::Opacity
+                            | Property::Translate
+                            | Property::Scale
+                            | Property::Rotate
+                    ) && !Property::PAINT.contains(p)
+                })
+            });
+            if let Some(p) = unpainted {
+                return crate::err(
+                    "lower-timeline-row",
+                    format!(
+                        "`keyframes {}` animates `{}`, and this `animation` follows an `animation-timeline`: a timeline drives paint rows only (opacity, translate, scale, rotate, the colours, box-shadow), never layout or geometry (LLP 1057.003 Q1)",
+                        a.name,
+                        p.name()
+                    ),
+                    span,
+                );
+            }
+        }
+        Ok(())
+    })
+}
+
+fn timeline_bound(attrs: &[contract_syntax::Attr]) -> bool {
+    let detached_or_clock = |v: &str| {
+        let t = v.trim();
+        t.is_empty()
+            || t.eq_ignore_ascii_case("auto")
+            || t.eq_ignore_ascii_case("none")
+            || t.eq_ignore_ascii_case("unset")
+            || t.starts_with("-exact-clock(")
+    };
+    attrs
+        .iter()
+        .filter(|a| a.name == "animation-timeline")
+        .any(|a| {
+            let mut leaves = contract_checking::value_leaves(&a.value).peekable();
+            leaves.peek().is_none()
+                || !leaves.all(|leaf| match leaf {
+                    Expr::None(_) => true,
+                    Expr::Str(v, _) => detached_or_clock(v),
+                    _ => false,
+                })
+        })
+}
+
+fn exit_ends(value: &Expr) -> Result<(), crate::LowerError> {
+    each_literal(value, &mut |text, span| {
+        match exact_motion::Animations::parse(text) {
+            Ok(list) if list.validate_ending().is_err() => crate::err(
+                "lower-exit-endless",
+                "an `-exact-exit-animation` must end: its node is removed when it does, so it cannot be `infinite` or `paused`",
+                span,
+            ),
+            _ => Ok(()),
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1067,5 +1432,16 @@ fn value(): string = slot(2)
                 "{src}"
             );
         }
+    }
+
+    #[test]
+    fn with_borrowed_scope_shares_the_function_table() {
+        let file = contract_syntax::parse("fn id(x: number): number = x\n").unwrap();
+        let root_scope = Scope::default();
+        let inner_scope = Scope::default();
+        let shapes = Shapes::default();
+        let ctx = Context::new(&file.fns, &root_scope, &shapes);
+        let borrowed = ctx.with_borrowed_scope(&inner_scope);
+        assert!(Rc::ptr_eq(&ctx.fns, &borrowed.fns));
     }
 }

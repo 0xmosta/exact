@@ -213,3 +213,56 @@ fn refusals_come_in_the_order_the_build_reaches_them() {
         &written,
     );
 }
+
+/// Overriding a style's row on an unjudged element (`button`, conditional
+/// `class=`) or constant-folding away an untaken style arm tracks originating
+/// declaration spans (`ClassMeta::origins`) so another element's effective use
+/// of that style row stays judged.
+#[test]
+fn overridden_or_folded_class_rows_keep_effective_uses_judged() {
+    let tx_design = "forma t\n\ntheme\n  ink = #111111\n  space.row = 12px\n";
+    let tx_removed = "forma t\n\ntheme\n  ink = #111111\n";
+    let rm = json!({"op": "remove-token", "name": "space.row"});
+    for (tag, contract) in [
+        (
+            "rows-style-tx-button-override",
+            "use Card from \"@acme/reading\"\nstyle Moved\n  transform = \"translate(space.row)\"\ncomponent App\n  view\n    column\n      view class=Moved\n      button \"X\" class=Moved transform=\"none\"\n      Card()\n",
+        ),
+        (
+            "rows-style-tx-choice-override",
+            "use Card from \"@acme/reading\"\nstyle Moved\n  transform = \"translate(space.row)\"\ncomponent App\n  state on = false\n  view\n    column\n      view class=Moved\n      view class=(on ? Moved : none) transform=\"none\"\n      Card()\n",
+        ),
+        (
+            "rows-style-tx-folded-view",
+            "use Card from \"@acme/reading\"\nstyle Moved\n  transform = \"translate(space.row)\"\nstyle Still\n  transform = \"none\"\ncomponent App\n  view\n    column\n      view class=Moved\n      view class=(true ? Still : Moved)\n      Card()\n",
+        ),
+        (
+            "rows-style-tx-folded-button",
+            "use Card from \"@acme/reading\"\nstyle Moved\n  transform = \"translate(space.row)\"\nstyle Still\n  transform = \"none\"\ncomponent App\n  view\n    column\n      view class=Moved\n      button \"X\" class=(true ? Still : Moved)\n      Card()\n",
+        ),
+        (
+            "rows-style-tx-identical-arms",
+            "use Card from \"@acme/reading\"\nstyle First\n  transform = \"translate(space.row)\"\nstyle Second\n  transform = \"translate(space.row)\"\ncomponent App\n  state on = false\n  view\n    column\n      button \"X\" class=(on ? First : Second)\n      view class=Second\n      Card()\n",
+        ),
+    ] {
+        same_words(&reading(tag), tx_design, contract, rm.clone(), tx_removed);
+    }
+    for (tag, contract) in [
+        (
+            "rows-style-pad-folded-button",
+            "use Card from \"@acme/reading\"\nstyle Wide\n  padding = \"gap\"\nstyle Left\n  padding-left = \"8px\"\ncomponent App\n  view\n    column\n      view class=Wide\n      button \"X\" class=(true ? Left : Wide)\n      Card()\n",
+        ),
+        (
+            "rows-style-pad-partial-override",
+            "use Card from \"@acme/reading\"\nstyle Wide\n  padding = \"4px 4px 4px gap\"\nstyle Narrow\n  padding-left = \"2px\"\ncomponent App\n  state on = false\n  view\n    column\n      view class=Wide\n      button \"X\" class=(on ? Wide : Narrow) padding-left=\"8px\"\n      Card()\n",
+        ),
+    ] {
+        same_words(
+            &reading(tag),
+            DESIGN,
+            contract,
+            json!({"op": "set-token", "name": "gap", "value": "#444444"}),
+            &DESIGN.replace("gap = 8px", "gap = #444444"),
+        );
+    }
+}

@@ -691,7 +691,7 @@ pub(crate) fn native_row(id: StyleId) -> bool {
 }
 
 /// The motion a native button may carry: its opacity and transforms.
-fn native_motion(p: exact_motion::Property) -> bool {
+pub(crate) fn native_motion(p: exact_motion::Property) -> bool {
     use exact_motion::Property as P;
     matches!(p, P::Opacity | P::Translate | P::Scale | P::Rotate)
 }
@@ -824,287 +824,307 @@ impl Lowerer<'_> {
         self.nav_place = place;
         lowered
     }
+}
 
-    /// A native button's attributes, face and place (LLP 1069.011 D2, D5,
-    /// D6, D11), after class merging.
-    pub(crate) fn check_native_button(
-        &self,
-        attrs: &[contract_syntax::Attr],
-        children: &[contract_syntax::Node],
-        span: Span,
-    ) -> Result<(), LowerError> {
-        let alternative = "write a custom `button` (without `appearance=\"auto\"`) there";
-        if let Some(place) = self.button_context {
-            return err(
-                "lower-button-context",
-                format!("a native button cannot be inside {place} in this version: {alternative}"),
-                span,
-            );
-        }
-        for a in attrs {
-            let name = a.name.as_str();
-            let refuse = |id: &'static str, why: String| err(id, why, a.span);
-            match name {
-                // A menu's invoker is a custom button in this version (LLP 1069.011.000
-                // D5); a row that only closes its popover or dialog — a confirmation's
-                // action or cancel — is not an invoker.
-                "popovertarget" => {}
-                "commandfor" if attrs.iter().find(|a| a.name == "command").is_some_and(|a| {
-                    literals(&a.value).is_some_and(|commands| commands.iter().all(|c| matches!(*c, "close" | "show-modal" | "show-popover" | "toggle-popover")))
-                }) => {}
-                "commandfor" | "href" | "action" | "swipeContent"
-                | "swipeLeading" | "swipeTrailing" | "swipeIndicator" | "popover" => {
-                    return refuse(
-                        "lower-button-context",
-                        format!("a native button takes no `{name}` in this version: {alternative}"),
-                    )
-                }
-                "type" if !matches!(&a.value, Expr::Str(v, _) if v == "button") => {
-                    return refuse(
-                        "lower-button-context",
-                        "a native button's `type` is `\"button\"`: it is what makes it one".into(),
-                    )
-                }
-                // Its fixed role yields to a tab's, a radio's (a radio group's
-                // segment, LLP 1116.004 D5.2) or a menu item's (LLP 1069.011.000 D4, D5).
-                "role"
-                    if !literals(&a.value).is_some_and(|roles| {
-                        roles.iter().all(|r| {
-                            matches!(
-                                *r,
-                                "button"
-                                    | "tab"
-                                    | "radio"
-                                    | "menuitem"
-                                    | "menuitemcheckbox"
-                                    | "menuitemradio"
-                            )
+/// Context for checking a native button's place, attributes and face, shared
+/// between lowering and `theme::scan`.
+pub(crate) struct NativeButtonCtx<'a, 's> {
+    pub button_context: Option<&'static str>,
+    pub bar_context: bool,
+    pub styles: &'a dyn Fn(&str) -> Option<&'s [contract_syntax::Attr]>,
+    pub is_guarded: &'a dyn Fn(&Expr) -> bool,
+    pub has_icon: &'a dyn Fn(&str) -> bool,
+    pub check_animation: &'a dyn Fn(&contract_syntax::Attr) -> Result<(), LowerError>,
+}
+
+/// Validate a native button's attributes, delegating animation checks to
+/// `check_animation` so lowering and `theme::scan` share one admission rule.
+fn check_native_button_attrs(
+    attrs: &[contract_syntax::Attr],
+    check_animation: &dyn Fn(&contract_syntax::Attr) -> Result<(), LowerError>,
+) -> Result<(), LowerError> {
+    let alternative = "write a custom `button` (without `appearance=\"auto\"`) there";
+    for a in attrs {
+        let name = a.name.as_str();
+        let refuse = |id: &'static str, why: String| err(id, why, a.span);
+        match name {
+            // A menu's invoker is a custom button in this version (LLP 1069.011.000
+            // D5); a row that only closes its popover or dialog — a confirmation's
+            // action or cancel — is not an invoker.
+            "popovertarget" => {}
+            "commandfor"
+                if attrs
+                    .iter()
+                    .find(|a| a.name == "command")
+                    .is_some_and(|a| {
+                        literals(&a.value).is_some_and(|commands| {
+                            commands.iter().all(|c| {
+                                matches!(
+                                    *c,
+                                    "close" | "show-modal" | "show-popover" | "toggle-popover"
+                                )
+                            })
                         })
-                    }) =>
-                {
-                    return refuse(
-                        "lower-button-context",
-                        format!("a native button's role is `button`, `tab`, `radio`, `menuitem`, `menuitemcheckbox` or `menuitemradio`, written as a literal or a choice: {alternative}"),
-                    )
-                }
-                "backgroundMaterial" | "glassGroup" | "glassInteractive" | "-exact-glass-tint" => {
-                    return refuse(
-                        "lower-button-style-attr",
-                        format!("a native button draws its own glass: no `{name}` on it (put a `glassGroup` on its parent); {alternative}"),
-                    )
-                }
-                "display"
-                    if !literals(&a.value)
-                        .is_some_and(|ds| ds.iter().all(|d| matches!(*d, "flex" | "none"))) =>
-                {
-                    return refuse(
-                        "lower-button-style-attr",
-                        format!("a native button's `display` is its own `\"flex\"` or `\"none\"` (or a choice between them): {alternative}"),
-                    )
-                }
-                "align-items" | "justify-content" if !literals(&a.value).is_some_and(|vs| vs.iter().all(|v| *v == "center")) => {
-                    return refuse("lower-button-style-attr", format!("a native button's `{name}` only accepts `center`; use `text-align` to place the face, or {alternative}"));
-                }
-                "flex-direction" if !literals(&a.value).is_some_and(|vs| vs.iter().all(|v| matches!(*v, "row" | "column"))) => {
-                    return refuse("lower-button-style-attr", format!("a native button's `flex-direction` is `row` or `column`: {alternative}"));
-                }
-                "-exact-press-haptic" => {
-                    let kind = match &a.value {
-                        Expr::Str(k, _) if !exact_plan::HAPTIC_KINDS.contains(&k.as_str()) => {
-                            return refuse("lower-button-style-attr", "a native button plays no `-exact-press-haptic`: remove `-exact-press-haptic`".into());
-                        }
-                        Expr::Str(k, _) => k.as_str(),
-                        _ => "impact-light",
-                    };
-                    return refuse("lower-button-style-attr", format!("a native button plays no `-exact-press-haptic`: play it from its `press` action, `haptic(\"{kind}\")`; or {alternative}"));
-                }
-                "buttonStyle" => match literals(&a.value) {
-                    Some(names) => {
-                        if let Some(bad) = names
-                            .iter()
-                            .find(|n| exact_kernel::generated::button_style(n).is_none())
-                        {
-                            return refuse(
-                                "lower-button-style",
-                                format!(
-                                    "`buttonStyle=\"{bad}\"` is not a button style; styles: {}",
-                                    exact_kernel::generated::BUTTON_STYLES.join(", ")
-                                ),
-                            );
-                        }
+                    }) => {}
+            "commandfor" | "href" | "action" | "swipeContent" | "swipeLeading"
+            | "swipeTrailing" | "swipeIndicator" | "popover" => {
+                return refuse(
+                    "lower-button-context",
+                    format!("a native button takes no `{name}` in this version: {alternative}"),
+                )
+            }
+            "type" if !matches!(&a.value, Expr::Str(v, _) if v == "button") => {
+                return refuse(
+                    "lower-button-context",
+                    "a native button's `type` is `\"button\"`: it is what makes it one".into(),
+                )
+            }
+            // Its fixed role yields to a tab's, a radio's (a radio group's
+            // segment, LLP 1116.004 D5.2) or a menu item's (LLP 1069.011.000 D4, D5).
+            "role"
+                if !literals(&a.value).is_some_and(|roles| {
+                    roles.iter().all(|r| {
+                        matches!(
+                            *r,
+                            "button"
+                                | "tab"
+                                | "radio"
+                                | "menuitem"
+                                | "menuitemcheckbox"
+                                | "menuitemradio"
+                        )
+                    })
+                }) =>
+            {
+                return refuse(
+                    "lower-button-context",
+                    format!("a native button's role is `button`, `tab`, `radio`, `menuitem`, `menuitemcheckbox` or `menuitemradio`, written as a literal or a choice: {alternative}"),
+                )
+            }
+            "backgroundMaterial" | "glassGroup" | "glassInteractive" | "-exact-glass-tint" => {
+                return refuse(
+                    "lower-button-style-attr",
+                    format!("a native button draws its own glass: no `{name}` on it (put a `glassGroup` on its parent); {alternative}"),
+                )
+            }
+            "display"
+                if !literals(&a.value)
+                    .is_some_and(|ds| ds.iter().all(|d| matches!(*d, "flex" | "none"))) =>
+            {
+                return refuse(
+                    "lower-button-style-attr",
+                    format!("a native button's `display` is its own `\"flex\"` or `\"none\"` (or a choice between them): {alternative}"),
+                )
+            }
+            "align-items" | "justify-content"
+                if !literals(&a.value)
+                    .is_some_and(|vs| vs.iter().all(|v| *v == "center")) =>
+            {
+                return refuse("lower-button-style-attr", format!("a native button's `{name}` only accepts `center`; use `text-align` to place the face, or {alternative}"));
+            }
+            "flex-direction"
+                if !literals(&a.value)
+                    .is_some_and(|vs| vs.iter().all(|v| matches!(*v, "row" | "column"))) =>
+            {
+                return refuse("lower-button-style-attr", format!("a native button's `flex-direction` is `row` or `column`: {alternative}"));
+            }
+            "-exact-press-haptic" => {
+                let kind = match &a.value {
+                    Expr::Str(k, _) if !exact_plan::HAPTIC_KINDS.contains(&k.as_str()) => {
+                        return refuse("lower-button-style-attr", "a native button plays no `-exact-press-haptic`: remove `-exact-press-haptic`".into());
                     }
-                    None => {
+                    Expr::Str(k, _) => k.as_str(),
+                    _ => "impact-light",
+                };
+                return refuse("lower-button-style-attr", format!("a native button plays no `-exact-press-haptic`: play it from its `press` action, `haptic(\"{kind}\")`; or {alternative}"));
+            }
+            "buttonStyle" => match literals(&a.value) {
+                Some(names) => {
+                    if let Some(bad) = names
+                        .iter()
+                        .find(|n| exact_kernel::generated::button_style(n).is_none())
+                    {
                         return refuse(
                             "lower-button-style",
-                            "`buttonStyle` is a style's name, or a choice between names, so each can be checked".into(),
-                        )
-                    }
-                },
-                _ => {}
-            }
-            match crate::tags::attr_valued(name, &a.value) {
-                Some(crate::tags::AttrTarget::Styles(rows)) => {
-                    if rows.iter().any(|r| !NATIVE_ROWS.contains(r)) {
-                        return refuse(
-                            "lower-button-style-attr",
-                            format!("a native button draws its own `{name}`: {alternative}"),
+                            format!(
+                                "`buttonStyle=\"{bad}\"` is not a button style; styles: {}",
+                                exact_kernel::generated::BUTTON_STYLES.join(", ")
+                            ),
                         );
                     }
-                    if rows.contains(&StyleId::PressTransition) {
-                        self.check_native_transition(a, true)?;
-                    } else if rows.contains(&StyleId::Transition) {
-                        self.check_native_transition(a, false)?;
-                    }
-                    if rows.contains(&StyleId::Animation) || rows.contains(&StyleId::ExitAnimation)
-                    {
-                        self.check_native_animation(a)?;
-                    }
                 }
-                Some(crate::tags::AttrTarget::Shorthand)
-                    if crate::shorthands::rows(name)
-                        .iter()
-                        .any(|r| !NATIVE_ROWS.contains(r)) =>
-                {
+                None => {
+                    return refuse(
+                        "lower-button-style",
+                        "`buttonStyle` is a style's name, or a choice between names, so each can be checked".into(),
+                    )
+                }
+            },
+            _ => {}
+        }
+        match crate::tags::attr_valued(name, &a.value) {
+            Some(crate::tags::AttrTarget::Styles(rows)) => {
+                if rows.iter().any(|r| !NATIVE_ROWS.contains(r)) {
                     return refuse(
                         "lower-button-style-attr",
                         format!("a native button draws its own `{name}`: {alternative}"),
                     );
                 }
-                // Nothing fires `toggle` at a button: say that, not that a native one refuses it.
-                Some(crate::tags::AttrTarget::Handler("toggle")) => {
-                    if let Some(e) = crate::handlers::unheard_toggle("button", attrs, a) {
-                        return Err(e);
-                    }
+                if rows.contains(&StyleId::PressTransition) {
+                    check_native_transition(a, true)?;
+                } else if rows.contains(&StyleId::Transition) {
+                    check_native_transition(a, false)?;
                 }
-                Some(crate::tags::AttrTarget::Handler(h))
-                    if !matches!(
-                        h,
-                        "press"
-                            | "focus"
-                            | "blur"
-                            | "focusin"
-                            | "focusout"
-                            | "keycapture"
-                            | "key"
-                            | "keyup"
-                            | "hover"
-                    ) =>
-                {
-                    return refuse(
-                        "lower-button-context",
-                        format!("a native button takes `press`, `focus`, `blur`, `focusin`, `focusout`, `key`, `keycapture`, `keyup` and `hover` handlers, not `{name}`: {alternative}"),
-                    );
+                if rows.contains(&StyleId::Animation) || rows.contains(&StyleId::ExitAnimation) {
+                    check_animation(a)?;
                 }
-                _ => {}
             }
+            Some(crate::tags::AttrTarget::Shorthand)
+                if crate::shorthands::rows(name)
+                    .iter()
+                    .any(|r| !NATIVE_ROWS.contains(r)) =>
+            {
+                return refuse(
+                    "lower-button-style-attr",
+                    format!("a native button draws its own `{name}`: {alternative}"),
+                );
+            }
+            // Nothing fires `toggle` at a button: say that, not that a native one refuses it.
+            Some(crate::tags::AttrTarget::Handler("toggle")) => {
+                if let Some(e) = crate::handlers::unheard_toggle("button", attrs, a) {
+                    return Err(e);
+                }
+            }
+            Some(crate::tags::AttrTarget::Handler(h))
+                if !matches!(
+                    h,
+                    "press"
+                        | "focus"
+                        | "blur"
+                        | "focusin"
+                        | "focusout"
+                        | "keycapture"
+                        | "key"
+                        | "keyup"
+                        | "hover"
+                ) =>
+            {
+                return refuse(
+                    "lower-button-context",
+                    format!("a native button takes `press`, `focus`, `blur`, `focusin`, `focusout`, `key`, `keycapture`, `keyup` and `hover` handlers, not `{name}`: {alternative}"),
+                );
+            }
+            _ => {}
         }
-        let labelled = attrs.iter().any(|a| {
-            a.name == "aria-label"
-                && (!may_be_empty(&a.value) || guarded(&a.value, self.guards.iter()))
-        });
-        // A tab that names its panel, or a button in a navigation bar/toolbar,
-        // may hold one badge beside its face (LLP 1075.003 §9.9, #2489).
-        let panel_tab = attrs.iter().any(|a| a.name == "aria-controls")
-            && attrs
-                .iter()
-                .rev()
-                .find(|a| a.name == "role")
-                .and_then(|a| literals(&a.value))
-                .is_some_and(|roles| roles == ["tab"]);
-        let allows_badge = panel_tab || self.bar_context;
-        if allows_badge && badges(&self.styles, children) > 1 {
-            return err(
-                "lower-button-style-attr",
-                "a tab or bar button shows one badge: a filled box (empty for an indicator dot, or holding one `text`); write a custom `button` for more",
-                span,
-            );
-        }
-        let faces = face_counts(self, children, allows_badge)?;
-        if faces.contains(&(0, 0)) {
-            return err(
-                "lower-button-content",
-                "a native button shows a title (`text`), a symbol (`image \"symbol:…\"`), or both: this one can show neither",
-                span,
-            );
-        }
-        if faces.iter().any(|f| f.0 > 2 || f.1 > 1) {
-            return err(
-                "lower-button-style-attr",
-                "a native button shows at most two `text`s and one `image` at a time; write a custom `button` (without `appearance=\"auto\"`) for more",
-                span,
-            );
-        }
-        if !labelled && faces.contains(&(0, 1)) {
-            return err(
-                "lower-button-content",
-                "a native button that shows only an image needs an `aria-label` that is never empty",
-                span,
-            );
-        }
-        Ok(())
     }
+    Ok(())
+}
 
-    /// A native button's `transition`: only its opacity and transforms.
-    fn check_native_transition(
-        &self,
-        a: &contract_syntax::Attr,
-        allow_absent: bool,
-    ) -> Result<(), LowerError> {
-        let Some(texts) = string_literals(&a.value, allow_absent) else {
-            return err(
-                "lower-button-style-attr",
-                "a native button's `transition` is a literal, so its properties can be checked; write a custom `button` for other motion",
-                a.span,
-            );
+/// A native button's attributes, face and place (LLP 1069.011 D2, D5, D6,
+/// D11), after class merging; shared between lowering and `theme::scan`.
+pub(crate) fn check_native_button(
+    attrs: &[contract_syntax::Attr],
+    children: &[contract_syntax::Node],
+    span: Span,
+    ctx: &NativeButtonCtx<'_, '_>,
+) -> Result<(), LowerError> {
+    let alternative = "write a custom `button` (without `appearance=\"auto\"`) there";
+    if let Some(place) = ctx.button_context {
+        return err(
+            "lower-button-context",
+            format!("a native button cannot be inside {place} in this version: {alternative}"),
+            span,
+        );
+    }
+    check_native_button_attrs(attrs, ctx.check_animation)?;
+    let labelled = attrs
+        .iter()
+        .any(|a| a.name == "aria-label" && (!may_be_empty(&a.value) || (ctx.is_guarded)(&a.value)));
+    // A tab that names its panel, or a button in a navigation bar/toolbar,
+    // may hold one badge beside its face (LLP 1075.003 §9.9, #2489).
+    let panel_tab = attrs.iter().any(|a| a.name == "aria-controls")
+        && attrs
+            .iter()
+            .rev()
+            .find(|a| a.name == "role")
+            .and_then(|a| literals(&a.value))
+            .is_some_and(|roles| roles == ["tab"]);
+    let allows_badge = panel_tab || ctx.bar_context;
+    if allows_badge && badges(ctx.styles, children) > 1 {
+        return err(
+            "lower-button-style-attr",
+            "a tab or bar button shows one badge: a filled box (empty for an indicator dot, or holding one `text`); write a custom `button` for more",
+            span,
+        );
+    }
+    let faces = face_counts(ctx.styles, ctx.has_icon, children, allows_badge)?;
+    if faces.contains(&(0, 0)) {
+        return err(
+            "lower-button-content",
+            "a native button shows a title (`text`), a symbol (`image \"symbol:…\"`), or both: this one can show neither",
+            span,
+        );
+    }
+    if faces.iter().any(|f| f.0 > 2 || f.1 > 1) {
+        return err(
+            "lower-button-style-attr",
+            "a native button shows at most two `text`s and one `image` at a time; write a custom `button` (without `appearance=\"auto\"`) for more",
+            span,
+        );
+    }
+    if !labelled && faces.contains(&(0, 1)) {
+        return err(
+            "lower-button-content",
+            "a native button that shows only an image needs an `aria-label` that is never empty",
+            span,
+        );
+    }
+    Ok(())
+}
+
+/// A native button's `transition`: only its opacity and transforms.
+fn check_native_transition(
+    a: &contract_syntax::Attr,
+    allow_absent: bool,
+) -> Result<(), LowerError> {
+    let Some(texts) = string_literals(&a.value, allow_absent) else {
+        return err(
+            "lower-button-style-attr",
+            "a native button's `transition` is a literal, so its properties can be checked; write a custom `button` for other motion",
+            a.span,
+        );
+    };
+    for text in texts {
+        let Ok(ts) = exact_motion::Transitions::parse(text) else {
+            continue; // the row's own check names the error
         };
-        for text in texts {
-            let Ok(ts) = exact_motion::Transitions::parse(text) else {
-                continue; // the row's own check names the error
-            };
-            for t in &ts.0 {
-                let ok = matches!(t.property, exact_motion::TransitionProperty::Property(p) if native_motion(p));
-                if !ok {
-                    return err(
-                        "lower-button-style-attr",
-                        "a native button transitions only its `opacity` and transforms (`translate`, `scale`, `rotate`): write a custom `button` for other motion",
-                        a.span,
-                    );
-                }
+        for t in &ts.0 {
+            let ok = matches!(t.property, exact_motion::TransitionProperty::Property(p) if native_motion(p));
+            if !ok {
+                return err(
+                    "lower-button-style-attr",
+                    "a native button transitions only its `opacity` and transforms (`translate`, `scale`, `rotate`): write a custom `button` for other motion",
+                    a.span,
+                );
             }
         }
-        Ok(())
     }
+    Ok(())
+}
 
+impl Lowerer<'_> {
     /// A native button's `animation` or `-exact-exit-animation`: keyframes, looked
     /// up by name, that touch only its opacity and transforms.
-    fn check_native_animation(&self, a: &contract_syntax::Attr) -> Result<(), LowerError> {
-        let Some(texts) = literals(&a.value) else {
-            return err(
-                "lower-button-style-attr",
-                "a native button's animation is a literal, so its keyframes can be checked; write a custom `button` for other motion",
-                a.span,
-            );
+    pub(crate) fn check_native_animation(
+        &self,
+        a: &contract_syntax::Attr,
+    ) -> Result<(), LowerError> {
+        let keyframes = |name: &str| {
+            self.keyframes
+                .get(name)
+                .map(crate::keyframes::KeyframeSummary::from_keyframes)
         };
-        for text in texts {
-            let Ok(anims) = exact_motion::Animations::parse(text) else {
-                continue;
-            };
-            for anim in &anims.0 {
-                let ok = anim.name == "none"
-                    || self
-                        .keyframes
-                        .get(&anim.name)
-                        .is_some_and(|frames| frames.properties().into_iter().all(native_motion));
-                if !ok {
-                    return err(
-                        "lower-button-style-attr",
-                        format!("a native button animates only its `opacity` and transforms; `{}` animates more (or is not declared here); write a custom `button` for other motion", anim.name),
-                        a.span,
-                    );
-                }
-            }
-        }
-        Ok(())
+        crate::keyframes::check_native_animation(&keyframes, a)
     }
 }
 
@@ -1124,6 +1144,16 @@ fn symbol_source(source: &Expr) -> bool {
 /// indicator dot). It stands beside the button's face.
 pub(crate) fn is_badge(
     styles: &std::collections::BTreeMap<String, Vec<contract_syntax::Attr>>,
+    candidate: &contract_syntax::Node,
+) -> bool {
+    is_badge_with(
+        &|style_name| styles.get_key_value(style_name).map(|(_, v)| v.as_slice()),
+        candidate,
+    )
+}
+
+fn is_badge_with<'s>(
+    styles: &dyn Fn(&str) -> Option<&'s [contract_syntax::Attr]>,
     node: &contract_syntax::Node,
 ) -> bool {
     use contract_syntax::Node;
@@ -1158,23 +1188,23 @@ fn attr_sets_bg(a: &contract_syntax::Attr) -> bool {
     )
 }
 
-fn class_expr_has_bg(
-    styles: &std::collections::BTreeMap<String, Vec<contract_syntax::Attr>>,
+fn class_expr_has_bg<'s>(
+    lookup_style: &dyn Fn(&str) -> Option<&'s [contract_syntax::Attr]>,
     expr: &Expr,
 ) -> bool {
     match expr {
-        Expr::Ident(style_name, _) => styles
-            .get_key_value(style_name.as_str())
-            .is_some_and(|(_, rows)| rows.iter().any(attr_sets_bg)),
+        Expr::Ident(style_name, _) => {
+            lookup_style(style_name.as_str()).is_some_and(|rows| rows.iter().any(attr_sets_bg))
+        }
         Expr::Ternary(_, yes, no, _) => {
-            class_expr_has_bg(styles, yes) || class_expr_has_bg(styles, no)
+            class_expr_has_bg(lookup_style, yes) || class_expr_has_bg(lookup_style, no)
         }
         _ => false,
     }
 }
 
-fn has_background_fill(
-    styles: &std::collections::BTreeMap<String, Vec<contract_syntax::Attr>>,
+fn has_background_fill<'s>(
+    styles: &dyn Fn(&str) -> Option<&'s [contract_syntax::Attr]>,
     badge_attrs: &[contract_syntax::Attr],
 ) -> bool {
     badge_attrs.iter().any(attr_sets_bg)
@@ -1185,8 +1215,8 @@ fn has_background_fill(
 }
 
 /// The most badges any arm of `nodes` shows.
-fn badges(
-    styles: &std::collections::BTreeMap<String, Vec<contract_syntax::Attr>>,
+fn badges<'s>(
+    styles: &dyn Fn(&str) -> Option<&'s [contract_syntax::Attr]>,
     nodes: &[contract_syntax::Node],
 ) -> usize {
     use contract_syntax::Node;
@@ -1197,7 +1227,7 @@ fn badges(
                 then, otherwise, ..
             } => badges(styles, then).max(badges(styles, otherwise)),
             Node::Match { some, none, .. } => badges(styles, &some.1).max(badges(styles, none)),
-            node => usize::from(is_badge(styles, node)),
+            node => usize::from(is_badge_with(styles, node)),
         })
         .sum()
 }
@@ -1206,8 +1236,9 @@ fn badges(
 /// saturated above two texts/one image; refusing what a face cannot hold (LLP 1069.011.001 D3, D12): repeated/arbitrary children and non-face
 /// rows, after each child's class merge. A tab that names its panel
 /// (`badge`) may also hold a badge, which is no part of its face.
-fn face_counts(
-    lower: &Lowerer<'_>,
+fn face_counts<'s>(
+    styles: &dyn Fn(&str) -> Option<&'s [contract_syntax::Attr]>,
+    has_icon: &dyn Fn(&str) -> bool,
     nodes: &[contract_syntax::Node],
     badge: bool,
 ) -> Result<Vec<(u8, u8)>, LowerError> {
@@ -1227,7 +1258,7 @@ fn face_counts(
     };
     for node in nodes {
         let here: Vec<(u8, u8)> = match node {
-            node if badge && is_badge(&lower.styles, node) => vec![(0, 0)],
+            node if badge && is_badge_with(styles, node) => vec![(0, 0)],
             Node::Element {
                 tag,
                 positional,
@@ -1243,7 +1274,9 @@ fn face_counts(
                         *span,
                     );
                 }
-                let class = lower.class_rows(attrs)?.map(|(_, rows)| rows).unwrap_or_default();
+                let class = crate::class::rows(attrs, styles)?
+                    .map(|(_, rows)| rows)
+                    .unwrap_or_default();
                 for a in class.iter().chain(attrs) {
                     // An image's `disclosure` is its row's chevron's, which `disclosure.rs` judges
                     if matches!(a.name.as_str(), "class" | "testId") || tag == "image" && a.name == "disclosure" { continue; }
@@ -1307,7 +1340,7 @@ fn face_counts(
                                     || {
                                         exact_kernel::generated::symbol_role(r).is_some()
                                             || r.starts_with("icon|")
-                                            || crate::icons::named(r).is_some()
+                                            || has_icon(r)
                                     },
                                     |name| !name.is_empty(),
                                 )
@@ -1342,8 +1375,8 @@ fn face_counts(
             Node::When {
                 then, otherwise, ..
             } => {
-                let mut out = face_counts(lower, then, badge)?;
-                for f in face_counts(lower, otherwise, badge)? {
+                let mut out = face_counts(styles, has_icon, then, badge)?;
+                for f in face_counts(styles, has_icon, otherwise, badge)? {
                     if !out.contains(&f) {
                         out.push(f);
                     }
@@ -1351,8 +1384,8 @@ fn face_counts(
                 out
             }
             Node::Match { some, none, .. } => {
-                let mut out = face_counts(lower, &some.1, badge)?;
-                for f in face_counts(lower, none, badge)? {
+                let mut out = face_counts(styles, has_icon, &some.1, badge)?;
+                for f in face_counts(styles, has_icon, none, badge)? {
                     if !out.contains(&f) {
                         out.push(f);
                     }

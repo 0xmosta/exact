@@ -106,6 +106,50 @@ pub(crate) struct Read {
     pub left: super::rows::Left,
 }
 
+/// Persistent label-guard chain matching `Lowerer::under_guard` and
+/// `Lowerer::under_bindings` in O(1) per push/shadow instead of O(depth^2)
+/// cloning across nested `if` / `for` / `match` regions.
+enum GuardLink<'a> {
+    Guard(&'a Expr, Option<std::rc::Rc<GuardLink<'a>>>),
+    Shadow(
+        contract_syntax::Binds<'a>,
+        Option<std::rc::Rc<GuardLink<'a>>>,
+    ),
+}
+
+fn guard_chain_matches(chain: Option<&std::rc::Rc<GuardLink<'_>>>, expr: &Expr) -> bool {
+    let Some(link) = chain else {
+        return false;
+    };
+    let target = crate::controls::without_ascriptions(expr);
+    let mut shadowed: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut cur = Some(link);
+    while let Some(link) = cur {
+        match link.as_ref() {
+            GuardLink::Guard(g, parent) => {
+                if crate::controls::without_ascriptions(g) == target {
+                    if !shadowed.is_empty() {
+                        let mut reads = Vec::new();
+                        crate::disabled_look::free_reads(g, &mut Vec::new(), &mut reads);
+                        if reads.iter().any(|name| shadowed.contains(name.as_str())) {
+                            // Any outer matching guard has the same free reads under a
+                            // superset of `shadowed`, so none can survive either.
+                            return false;
+                        }
+                    }
+                    return crate::controls::guarded(expr, std::iter::once(*g));
+                }
+                cur = parent.as_ref();
+            }
+            GuardLink::Shadow(binds, parent) => {
+                shadowed.extend(binds.iter());
+                cur = parent.as_ref();
+            }
+        }
+    }
+    false
+}
+
 /// What a node of the walk sits in: whether an `svg` encloses it, its
 /// parent's tag, the typing of the `for` or `match` arm around it (none
 /// where a subject's type isn't known by its form), whether its rows are
@@ -118,6 +162,12 @@ struct Around<'a> {
     typing: Option<super::rows::Typing>,
     left: bool,
     within: Option<std::sync::Arc<Vec<super::rows::Fonts>>>,
+    within_transforms: Option<super::rows::TransformChain>,
+    within_icons: Option<super::rows::RequiredIcons>,
+    button_context: Option<&'static str>,
+    bar_context: bool,
+    menu_parent: Option<crate::menu_rows::Parent>,
+    guards: Option<std::rc::Rc<GuardLink<'a>>>,
     grouped: Grouped,
     /// The nodes of the section rows around it that lowering styles as the
     /// grouped row (`grouped::row`, which yields a marked node's look), by
@@ -219,63 +269,68 @@ fn has_class_family(file: &File, attrs: &[Attr]) -> bool {
     matches!(crate::class::rows(attrs, &style), Ok(Some((_, rows))) if rows.iter().any(|a| a.name == "font-family"))
 }
 
-/// Whether lowering's `check_svg` passes the element `tag` with `attrs`
-/// under `parent` (as `nodes.rs` gives it: its class's rows, then its own,
-/// lengths coerced; `coerced`, its own so); an unknown class, or any
-/// animation, is no.
+/// Context updated by an element that passed pre-row admission checks.
+type PreparedContext = (Option<&'static str>, bool, Option<crate::menu_rows::Parent>);
+
+/// Whether lowering's animation and SVG admission checks pass the element
+/// `tag` with its folded, SVG-coerced `class_own` and `own` rows under
+/// `parent`; returns the descendant button/bar/menu context on success, or
+/// `None` on refusal.
 #[expect(clippy::too_many_arguments)]
 fn prepared(
-    file: &File,
     tag: &str,
     in_svg: bool,
     parent: Option<&str>,
-    attrs: &[Attr],
-    coerced: &[Attr],
+    class_own: &[Attr],
+    own: &[Attr],
     span: Span,
+    native_button: bool,
     constants: &crate::keyframes::Context<'_>,
-) -> bool {
-    let style = |name: &str| {
-        file.styles
-            .iter()
-            .rfind(|s| s.name == name)
-            .map(|s| s.attrs.as_slice())
-    };
-    let Ok(class) = crate::class::rows(attrs, &style) else {
-        return false;
-    };
+    motion_tokens: &[(String, String)],
+    keyframes: &dyn Fn(&str) -> Option<crate::keyframes::KeyframeSummary>,
+    around: &Around<'_>,
+) -> Option<PreparedContext> {
     let joined: Vec<Attr>;
-    let rejoined: Vec<Attr>;
-    let reboxed: Vec<Attr>;
-    let expanded = match class {
-        Some((_, rows)) => {
-            joined = rows
-                .into_iter()
-                .chain(attrs.iter().filter(|a| a.name != "class").cloned())
-                .collect();
-            rejoined = crate::svg::coerce_lengths(tag, in_svg, &joined, None)
-                .unwrap_or_else(|| joined.clone());
-            match crate::box_transform::lower(tag, in_svg, &rejoined) {
-                Ok(Some(rows)) => {
-                    reboxed = rows;
-                    &reboxed
-                }
-                Ok(None) => &rejoined,
-                Err(_) => return false,
-            }
-        }
-        None => coerced,
+    let base = if class_own.is_empty() && !own.iter().any(|a| a.name == "class") {
+        own
+    } else {
+        joined = class_own
+            .iter()
+            .chain(own.iter().filter(|a| a.name != "class"))
+            .cloned()
+            .collect();
+        &joined
     };
-    // Motion is checked against the keyframes, and composed before this
-    // (`compose_animation`): any is taken as refused.
-    let refused = |a: &Attr| match a.name.contains("animation") || a.name.contains("transition") {
-        true => Err(crate::LowerError {
-            id: "",
-            message: String::new(),
-            span: a.span,
-        }),
-        false => Ok(()),
-    };
-    crate::svg::check_svg_with(tag, in_svg, parent, expanded, span, constants, &refused).is_ok()
+    let timed = crate::motion::attrs(base, motion_tokens);
+    let timed_ref = timed.as_deref().unwrap_or(base);
+    let composed = crate::svg::compose_animation(timed_ref).ok()?;
+    let expanded = composed.as_deref().unwrap_or(timed_ref);
+    if expanded
+        .iter()
+        .any(crate::keyframes::malformed_motion_literal)
+    {
+        return None;
+    }
+    crate::svg::check_svg_with(tag, in_svg, parent, expanded, span, constants, &|a| {
+        crate::keyframes::check_element_animation(keyframes, tag, in_svg, expanded, a)
+    })
+    .ok()?;
+    let canonical_type = crate::controls::canonical_type_attrs(tag, expanded);
+    let expanded = canonical_type.as_deref().unwrap_or(expanded);
+    crate::controls::check_search_results_placement(tag, parent, expanded).ok()?;
+    let control = crate::controls::control(tag, expanded, native_button).ok()?;
+    crate::media::check_session(tag, expanded).ok()?;
+    crate::media::audio_rows(tag, expanded, span).ok()?;
+    let next_menu_parent = crate::menu_rows::Parent::of_children(
+        around.menu_parent,
+        matches!(tag, "button" | "link"),
+        expanded,
+    );
+    let menu_row = around.menu_parent.is_some() && next_menu_parent.is_none();
+    let next_button_context =
+        crate::controls::button_context(tag, control, menu_row).or(around.button_context);
+    let next_bar_context = crate::buttons::bar_context(tag, expanded, around.bar_context);
+    Some((next_button_context, next_bar_context, next_menu_parent))
 }
 
 impl Read {
@@ -290,8 +345,11 @@ impl Read {
         declared: &std::sync::Arc<super::rows::Declared>,
         typing: &super::rows::Typing,
         declaration_arms: &HashSet<(u32, u8)>,
+        motion_tokens: &[(String, String)],
     ) -> Read {
         let constants = typing.constants(&file.fns);
+        let keyframes = crate::keyframes::scan_keyframes(file, &constants, motion_tokens);
+        let kf_lookup = |name: &str| keyframes.get(name).cloned();
         let whole_literals = super::WholeLiterals::collect_file(file);
         let mut literals: Vec<(String, Span, bool)> = Vec::new();
         let mut computed = false;
@@ -338,7 +396,16 @@ impl Read {
         // (`left`). A chain lowering keeps is judged at its own elements.
         let mut lowered = std::collections::HashMap::new();
         order(&root.view, &mut lowered);
-        let mut unjudged: std::collections::HashSet<Span> = Default::default();
+        let mut tx_intern = crate::box_transform::TransformInterner::default();
+        let mut unjudged: HashSet<(Span, Option<StyleId>)> = Default::default();
+        let insert_unjudged = |unjudged: &mut HashSet<(Span, Option<StyleId>)>, attr: &Attr| {
+            let ids = crate::tags::rows(attr);
+            if ids.is_empty() {
+                unjudged.insert((attr.span, None));
+            } else {
+                unjudged.extend(ids.into_iter().map(|id| (attr.span, Some(id))));
+            }
+        };
         let mut stack: Vec<(&Node, Around)> = root
             .view
             .iter()
@@ -357,6 +424,12 @@ impl Read {
                 typing: here,
                 left,
                 within,
+                within_transforms,
+                within_icons,
+                button_context,
+                bar_context,
+                menu_parent,
+                guards,
                 grouped,
                 yielding,
             } = around.clone();
@@ -370,21 +443,87 @@ impl Read {
                     ..
                 } => {
                     attrs(a);
+                    // Reuse `constants`'s shared function table; only borrow a
+                    // tighter scope when `here` differs from root `typing`.
+                    let scoped;
+                    let fold_ctx = match &here {
+                        Some(t) if t != typing => {
+                            scoped = constants.with_borrowed_scope(t.scope());
+                            &scoped
+                        }
+                        _ => &constants,
+                    };
+                    let fold_fn =
+                        |e: &Expr, string_only| fold_ctx.template_constant(e, string_only);
+                    let mut folded_a = std::borrow::Cow::Borrowed(a.as_slice());
+                    crate::values::fold_attr_templates(&mut folded_a, &fold_fn);
+                    let a_folded = folded_a.as_ref();
+                    let split = crate::native::split_declared(tag, a_folded);
+                    let (declared_props, rest) = match &split {
+                        Some((d, r)) => (d.as_slice(), r.as_slice()),
+                        None => (&[][..], a_folded),
+                    };
+                    for r in declared_props {
+                        leave(&mut uses_left, r);
+                    }
                     let in_svg = crate::svg::in_svg(svg, parent);
-                    let coerced = crate::svg::coerce_lengths(tag, in_svg, a, None);
-                    // A box's `transform` as the rows lowering checks
-                    // instead (`box_transform::lower`); refused, the build's.
-                    let boxed =
-                        crate::box_transform::lower(tag, in_svg, coerced.as_deref().unwrap_or(a));
-                    // An element lowering refuses before its rows (its SVG
-                    // content model and attribute placement, its class's rows
-                    // with its own, `svg::check_svg_with`; an animation's
-                    // names, the keyframes', taken as refused) is the build's,
+                    let svg_typing = here.as_ref().map(|t| (t.scope(), t.shapes()));
+                    let coerced = crate::svg::coerce_lengths(tag, in_svg, rest, svg_typing);
+                    // An element lowering refuses before its rows (its button
+                    // admission, animations, SVG content model and attribute
+                    // placement, its class's rows with its own) is the build's,
                     // with everything inside it.
-                    let own = coerced.as_deref().unwrap_or(a);
-                    let own = match &boxed {
-                        Ok(Some(rows)) => rows.as_slice(),
-                        _ => own,
+                    let own = coerced.as_deref().unwrap_or(rest);
+                    let style = |name: &str| {
+                        file.styles
+                            .iter()
+                            .rfind(|s| s.name == name)
+                            .map(|s| s.attrs.as_slice())
+                    };
+                    let class_result =
+                        crate::class::rows_with_origins(rest, &style, here.is_none());
+                    let class_raw: &[Attr] = match &class_result {
+                        Ok(Some((_, rows, _))) => rows.as_slice(),
+                        _ => &[],
+                    };
+                    let mut folded_class = std::borrow::Cow::Borrowed(class_raw);
+                    crate::values::fold_attr_templates(&mut folded_class, &fold_fn);
+                    let class_coerced =
+                        crate::svg::coerce_lengths(tag, in_svg, &folded_class, svg_typing);
+                    let class_own = class_coerced.as_deref().unwrap_or(&folded_class);
+                    // A box's `transform` is lowered and checked under the
+                    // bound design (`rows::judge`), matching `nodes.rs`'s
+                    // combined class+own order so `Alone` vs `Composed` agrees.
+                    let mut class_box_transform = None;
+                    let mut own_box_transform = None;
+                    let mut element_transform = None;
+                    let combined = class_own
+                        .iter()
+                        .chain(own.iter().filter(|r| r.name != "class"));
+                    if let Some((pos, mode)) = crate::box_transform::find_in(tag, in_svg, combined)
+                    {
+                        let chosen = if pos < class_own.len() {
+                            class_box_transform = Some((pos, mode));
+                            class_own[pos].clone()
+                        } else {
+                            let own_pos = own
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, r)| r.name != "class")
+                                .nth(pos - class_own.len())
+                                .expect("transform came from own")
+                                .0;
+                            own_box_transform = Some((own_pos, mode));
+                            own[own_pos].clone()
+                        };
+                        element_transform = Some((chosen, mode));
+                    }
+                    let parent_transforms = within_transforms;
+                    let element_transforms = match &element_transform {
+                        Some((attr, mode)) => {
+                            Some(tx_intern.push(parent_transforms.as_ref(), attr.clone(), *mode))
+                        }
+                        None => parent_transforms.clone(),
                     };
                     // A look a marked section row yields to a grouped list's
                     // is dropped there (`row_look::yielded`, from
@@ -420,27 +559,103 @@ impl Read {
                         }
                         false => yielding,
                     };
-                    let yields = yielding
+                    let is_grouped_row = yielding
                         .as_ref()
-                        .is_some_and(|y| y.contains(&(node as *const Node as usize)))
-                        && a.iter().any(|a| a.name == crate::row_look::ROW_LOOK);
-                    // An `audio`'s `display` is lowering's to write
-                    // (`media::audio_rows`, from its class's rows with its
-                    // own): never kept; one it refuses is the build's.
-                    let audio = crate::media::audio_rows(tag, own, *span);
-                    let left = left
-                        || boxed.is_err()
-                        || audio.is_err()
-                        || !prepared(file, tag, in_svg, parent, a, own, *span, &constants);
+                        .is_some_and(|y| y.contains(&(node as *const Node as usize)));
+                    let yields =
+                        is_grouped_row && rest.iter().any(|a| a.name == crate::row_look::ROW_LOOK);
+                    let mut element_icons = within_icons;
+                    let (button_ok, native_button) =
+                        if !left && tag == "button" && class_result.is_ok() {
+                            let required_icons = std::cell::RefCell::new(Vec::new());
+                            let is_guarded = |e: &Expr| guard_chain_matches(guards.as_ref(), e);
+                            let has_icon = |r: &str| {
+                                if exact_forma::is_name(r) {
+                                    required_icons.borrow_mut().push(r.to_string());
+                                    true
+                                } else {
+                                    false
+                                }
+                            };
+                            let check_anim =
+                                |a: &Attr| crate::keyframes::check_native_animation(&kf_lookup, a);
+                            let ctx = crate::controls::NativeButtonCtx {
+                                button_context,
+                                bar_context,
+                                styles: &style,
+                                is_guarded: &is_guarded,
+                                has_icon: &has_icon,
+                                check_animation: &check_anim,
+                            };
+                            let site = crate::buttons::button_appearance(
+                                crate::buttons::ButtonMode::Scan(&ctx, motion_tokens),
+                                tag,
+                                &folded_class,
+                                rest,
+                                children,
+                                crate::grouped::button_context(rest),
+                                *span,
+                            );
+                            let ok = site.is_ok();
+                            let native = site.ok().flatten().is_some_and(|b| b.native);
+                            if ok {
+                                let requires_native = {
+                                    let all: Vec<Attr> =
+                                        folded_class.iter().chain(rest).cloned().collect();
+                                    matches!(
+                                        crate::buttons::explicit_appearance(&all),
+                                        Ok(Some("auto"))
+                                    ) || all.iter().any(|a| a.name == "buttonStyle")
+                                };
+                                let icons = required_icons.into_inner();
+                                if requires_native && !icons.is_empty() {
+                                    let mut all = element_icons
+                                        .as_ref()
+                                        .map(|s| s.names.to_vec())
+                                        .unwrap_or_default();
+                                    for icon in icons {
+                                        if !all.contains(&icon) {
+                                            all.push(icon);
+                                        }
+                                    }
+                                    element_icons =
+                                        Some(super::rows::RequiredIcons::new(all, declared));
+                                }
+                            }
+                            (ok, native)
+                        } else {
+                            (true, false)
+                        };
+                    let prep = (!left && button_ok && class_result.is_ok())
+                        .then(|| {
+                            prepared(
+                                tag,
+                                in_svg,
+                                parent,
+                                class_own,
+                                own,
+                                *span,
+                                native_button,
+                                fold_ctx,
+                                motion_tokens,
+                                &kf_lookup,
+                                &around,
+                            )
+                        })
+                        .flatten();
+                    let left = left || prep.is_none();
+                    let (next_button_context, next_bar_context, next_menu_parent) =
+                        prep.unwrap_or((button_context, bar_context, menu_parent));
                     // Its `font-family` and those around it: one lowering
                     // can't read (`fonts::font_use`) stops the element there,
                     // under the design a write leaves too (`rows::judge`).
-                    let within = match a.iter().any(|a| a.name == "font-family")
-                        || has_class_family(file, a)
+                    let within = match rest.iter().any(|a| a.name == "font-family")
+                        || has_class_family(file, rest)
                     {
                         false => within,
                         true => {
-                            match super::rows::Fonts::of(file, a, !children.is_empty(), declared) {
+                            match super::rows::Fonts::of(file, rest, !children.is_empty(), declared)
+                            {
                                 Some(f) => {
                                     let mut all = within.as_deref().cloned().unwrap_or_default();
                                     all.push(f);
@@ -469,10 +684,18 @@ impl Read {
                             && !(yields && crate::row_look::look(r))
                             && crate::native::refused(tag, r).is_none()
                     }) {
-                        let computed = match super::rows::kept(r) {
+                        let box_transform = own_box_transform
+                            .filter(|(i, _)| *i == index)
+                            .map(|(_, mode)| mode);
+                        let checked = if box_transform.is_some() {
+                            element_transform.as_ref().map_or(r, |(t, _)| t)
+                        } else {
+                            r
+                        };
+                        let computed = match super::rows::kept(checked, box_transform.is_some()) {
                             Some(false) => None,
                             Some(true) => match here.as_ref().and_then(|t| {
-                                super::rows::typed(&r.value, t).map(|ty| (ty, t.clone()))
+                                super::rows::typed(&checked.value, t).map(|ty| (ty, t.clone()))
                             }) {
                                 Some(typed) => Some(typed),
                                 None => continue,
@@ -482,7 +705,7 @@ impl Read {
                         let fonts = match super::rows::font_row(&r.name) {
                             false => None,
                             true => match fonts.get_or_insert_with(|| {
-                                super::rows::Fonts::of(file, a, !children.is_empty(), declared)
+                                super::rows::Fonts::of(file, rest, !children.is_empty(), declared)
                             }) {
                                 Some(f) => Some(f.clone()),
                                 None => continue,
@@ -490,10 +713,17 @@ impl Read {
                         };
                         judged_own.push(index);
                         rows.push(super::rows::Said {
-                            attr: r.clone(),
+                            attr: checked.clone(),
                             fonts,
                             computed,
                             within: within.clone(),
+                            box_transform,
+                            within_transforms: if box_transform.is_some() {
+                                parent_transforms.clone()
+                            } else {
+                                element_transforms.clone()
+                            },
+                            within_icons: element_icons.clone(),
                             element: 0,
                             index,
                             order: lowered
@@ -504,12 +734,23 @@ impl Read {
                         });
                     }
                     // The element's rows as written, where lowering rewrites
-                    // none of them, are each judged or left; all are left
-                    // where it does.
-                    let rewritten = coerced.is_some() || matches!(boxed, Ok(Some(_)));
-                    for (index, r) in a.iter().enumerate() {
-                        if rewritten || !judged_own.contains(&index) {
-                            leave(&mut uses_left, r);
+                    // none of them, are each judged or left; plain box
+                    // `transform` on standard tags is judged directly by
+                    // `first_failing` (only module tags needing `name_the_fix`
+                    // or choice transforms fall back to the build).
+                    let rewritten = coerced.is_some();
+                    for (index, r) in rest.iter().enumerate() {
+                        let is_tx = own_box_transform.is_some_and(|(i, _)| i == index);
+                        let attr = if is_tx {
+                            element_transform.as_ref().map_or(r, |(t, _)| t)
+                        } else {
+                            r
+                        };
+                        let leave_tx = is_tx
+                            && (crate::native::is_module_tag(tag)
+                                || !matches!(attr.value, Expr::Str(..)));
+                        if rewritten || !judged_own.contains(&index) || leave_tx {
+                            leave(&mut uses_left, attr);
                         }
                     }
                     // A style's rows where an element applies it, as lowering
@@ -518,71 +759,102 @@ impl Read {
                     // element's fonts and typing, keyed by the element too.
                     // Left to the build: a choice of styles, an element whose
                     // class rows lowering rewrites or judges otherwise first
-                    // (an SVG element's, coerced; a box's `transform`; a
-                    // grouped list's, or one `grouped::style` refuses, and its
-                    // rows and sheet; a `button`'s, which `button_appearance`
-                    // reads first, a native one refusing rows of its own; an
-                    // `audio`'s `display`; a row a `delete=` swipe expands,
-                    // whose rows go before the class's), and one in a `for`
-                    // or `match` arm that isn't typed. A style row applied at any
-                    // such element is the build's at every element (`unjudged`,
-                    // below): there it may be the build's first refusal of it,
-                    // in its words.
-                    let plain_class = a
-                        .iter()
-                        .find(|r| r.name == "class")
-                        .is_some_and(|c| matches!(c.value, Expr::Ident(..)));
+                    // (an SVG element's, coerced; a grouped list's, or one
+                    // `grouped::style` refuses, and its rows and sheet; a
+                    // `button`'s, which `button_appearance` reads first, a
+                    // native one refusing rows of its own; an `audio`'s
+                    // `display`; a row a `delete=` swipe expands, whose rows go
+                    // before the class's), and one in a `for` or `match` arm
+                    // that isn't typed. A style row applied at any such element
+                    // is the build's at every element (`unjudged`, below):
+                    // there it may be the build's first refusal of it, in its
+                    // words.
+                    let plain_class = rest.iter().find(|r| r.name == "class").is_some_and(|c| {
+                        matches!(contract_syntax::class::fold_expr(&c.value), Expr::Ident(..))
+                    });
                     let class_left = left
                         || here.is_none()
                         || !plain_class
-                        || in_svg
-                        || tag == "svg"
                         || grouped != Grouped::No
-                        || yielding.is_some()
-                        || tag == "button"
-                        || tag == "audio"
-                        || a.iter().any(|r| r.name == "delete");
-                    let style = |name: &str| {
-                        file.styles
-                            .iter()
-                            .rfind(|s| s.name == name)
-                            .map(|s| s.attrs.as_slice())
-                    };
+                        || is_grouped_row
+                        || rest.iter().any(|r| r.name == "delete");
                     let class = match class_left {
                         true => None,
-                        false => crate::class::rows(a, &style).ok().flatten(),
+                        false => class_result
+                            .as_ref()
+                            .ok()
+                            .and_then(|c| c.as_ref())
+                            .map(|_| class_own),
                     };
-                    let judged = class.as_ref().is_some_and(|(_, rows)| {
-                        let joined: Vec<Attr> = rows.iter().chain(own).cloned().collect();
+                    let judged = class.is_some_and(|rows| {
                         let plain: Vec<Attr> = rows
                             .iter()
-                            .chain(a.iter().filter(|a| a.name != "class"))
+                            .chain(rest.iter().filter(|a| a.name != "class"))
                             .cloned()
                             .collect();
-                        matches!(crate::box_transform::lower(tag, in_svg, &joined), Ok(None))
-                            && matches!(crate::grouped::style(tag, &plain), Ok(None))
+                        matches!(crate::grouped::style(tag, &plain), Ok(None))
                     });
                     if !judged {
-                        for name in class_names(a) {
-                            unjudged.extend(style(name).into_iter().flatten().map(|r| r.span));
+                        // Only an untyped region (`here.is_none()`) suppresses a
+                        // style's rows globally across other elements; other
+                        // unjudged uses (`class=(c ? A : B)`, `delete=`, failing
+                        // elements) leave the style in `uses_left` without
+                        // erasing independently judged uses elsewhere.
+                        let suppress_globally = here.is_none();
+                        match &class_result {
+                            Ok(Some((_, rows, meta))) => {
+                                if suppress_globally {
+                                    unjudged.extend(meta.origins.iter().copied());
+                                }
+                                for r in rows {
+                                    leave(&mut uses_left, r);
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(_) => {
+                                for name in class_names(rest) {
+                                    for r in style(name).into_iter().flatten() {
+                                        if suppress_globally {
+                                            insert_unjudged(&mut unjudged, r);
+                                        }
+                                        leave(&mut uses_left, r);
+                                    }
+                                }
+                            }
+                        }
+                    } else if class_coerced.is_some() {
+                        for r in folded_class.iter() {
+                            leave(&mut uses_left, r);
                         }
                     }
                     let (mut tried, mut pushed) = (Vec::new(), Vec::new());
-                    for (index, r) in class
-                        .iter()
-                        .filter(|_| judged)
-                        .flat_map(|(_, rows)| rows)
-                        .enumerate()
-                    {
-                        if crate::native::refused(tag, r).is_some() {
-                            unjudged.insert(r.span);
+                    for (index, r) in class.into_iter().filter(|_| judged).flatten().enumerate() {
+                        if crate::native::refused(tag, r).is_some()
+                            || (tag == "audio" && r.name == "display")
+                        {
+                            leave(&mut uses_left, r);
+                            continue;
+                        }
+                        let box_transform = class_box_transform
+                            .filter(|(i, _)| *i == index)
+                            .map(|(_, mode)| mode);
+                        // Leave a button's non-transform class rows to the build
+                        // (preserving `rows-style-button`), while judging a plain
+                        // `class=Moved` box `transform` like direct `button transform=`.
+                        if tag == "button" && box_transform.is_none() {
+                            leave(&mut uses_left, r);
                             continue;
                         }
                         tried.push(r.span);
-                        let computed = match super::rows::kept(r) {
+                        let checked = if box_transform.is_some() {
+                            element_transform.as_ref().map_or(r, |(t, _)| t)
+                        } else {
+                            r
+                        };
+                        let computed = match super::rows::kept(checked, box_transform.is_some()) {
                             Some(false) => None,
                             Some(true) => match here.as_ref().and_then(|t| {
-                                super::rows::typed(&r.value, t).map(|ty| (ty, t.clone()))
+                                super::rows::typed(&checked.value, t).map(|ty| (ty, t.clone()))
                             }) {
                                 Some(typed) => Some(typed),
                                 None => continue,
@@ -592,18 +864,31 @@ impl Read {
                         let fonts = match super::rows::font_row(&r.name) {
                             false => None,
                             true => match fonts.get_or_insert_with(|| {
-                                super::rows::Fonts::of(file, a, !children.is_empty(), declared)
+                                super::rows::Fonts::of(file, rest, !children.is_empty(), declared)
                             }) {
                                 Some(f) => Some(f.clone()),
                                 None => continue,
                             },
                         };
                         pushed.push(r.span);
+                        if box_transform.is_some()
+                            && (crate::native::is_module_tag(tag)
+                                || !matches!(checked.value, Expr::Str(..)))
+                        {
+                            style_left.insert(r.span);
+                        }
                         rows.push(super::rows::Said {
-                            attr: r.clone(),
+                            attr: checked.clone(),
                             fonts,
                             computed,
                             within: within.clone(),
+                            box_transform,
+                            within_transforms: if box_transform.is_some() {
+                                parent_transforms.clone()
+                            } else {
+                                element_transforms.clone()
+                            },
+                            within_icons: element_icons.clone(),
                             element: lowered
                                 .get(&(node as *const Node as usize))
                                 .copied()
@@ -626,12 +911,12 @@ impl Read {
                     // (`grouped::style`, `grouped::sections`).
                     let grouped = match grouped {
                         Grouped::Sections if tag == "section" => Grouped::Row,
-                        _ if tag == "list" && grouped_list(file, tag, a) => Grouped::Sections,
+                        _ if tag == "list" && grouped_list(file, tag, rest) => Grouped::Sections,
                         _ => Grouped::No,
                     };
                     // A list `grouped::style` refuses is lowered no further:
                     // its children are the build's (`prepare_element`).
-                    let left = left || (tag == "list" && grouped_refused(file, tag, a));
+                    let left = left || (tag == "list" && grouped_refused(file, tag, rest));
                     let inner = Around {
                         svg: inside,
                         parent: Some(tag.as_str()),
@@ -642,6 +927,12 @@ impl Read {
                         },
                         left,
                         within,
+                        within_transforms: element_transforms,
+                        within_icons: element_icons,
+                        button_context: next_button_context,
+                        bar_context: next_bar_context,
+                        menu_parent: next_menu_parent,
+                        guards,
                         grouped,
                         yielding,
                     };
@@ -659,7 +950,21 @@ impl Read {
                         typing: here.as_ref().map(|t| t.pushed(|s| s.push_none())),
                         ..around.clone()
                     };
-                    stack.extend(then.iter().chain(otherwise).map(|c| (c, arm.clone())))
+                    let ruled = crate::controls::ruled_out(cond);
+                    let then_arm = if ruled.is_empty() {
+                        arm.clone()
+                    } else {
+                        let mut next = guards;
+                        for g in ruled {
+                            next = Some(std::rc::Rc::new(GuardLink::Guard(g, next)));
+                        }
+                        Around {
+                            guards: next,
+                            ..arm.clone()
+                        }
+                    };
+                    stack.extend(then.iter().map(|c| (c, then_arm.clone())));
+                    stack.extend(otherwise.iter().map(|c| (c, arm.clone())));
                 }
                 // A `for`'s item, and its position when named, typed as
                 // lowering types them from the list's type; a `match`'s
@@ -682,8 +987,16 @@ impl Read {
                         let list = super::rows::typed(list, t)?;
                         Some(t.pushed(|s| s.push_each_of(var, index.as_deref(), list)))
                     });
+                    let binds = node.scoped_child_lists()[0].1;
+                    let guards = match guards {
+                        Some(g) if !binds.is_empty() => {
+                            Some(std::rc::Rc::new(GuardLink::Shadow(binds, Some(g))))
+                        }
+                        other => other,
+                    };
                     let bound = Around {
                         typing,
+                        guards,
                         ..around.clone()
                     };
                     stack.extend(body.iter().map(|c| (c, bound.clone())))
@@ -698,10 +1011,18 @@ impl Read {
                     let subject = here
                         .as_ref()
                         .and_then(|t| Some((t, super::rows::typed(subject, t)?)));
+                    let binds = node.scoped_child_lists()[0].1;
+                    let some_guards = match guards {
+                        Some(g) if !binds.is_empty() => {
+                            Some(std::rc::Rc::new(GuardLink::Shadow(binds, Some(g))))
+                        }
+                        other => other,
+                    };
                     let some_arm = Around {
                         typing: subject
                             .clone()
                             .map(|(t, ty)| t.pushed(|s| s.push_some_of(&some.0, ty))),
+                        guards: some_guards,
                         ..around.clone()
                     };
                     let none_arm = Around {
@@ -717,16 +1038,23 @@ impl Read {
                 Node::Children { .. } => {}
             }
         }
+        let all_unjudged = |attr: &Attr| {
+            let ids = crate::tags::rows(attr);
+            if ids.is_empty() {
+                unjudged.contains(&(attr.span, None))
+            } else {
+                ids.iter()
+                    .all(|id| unjudged.contains(&(attr.span, Some(*id))))
+            }
+        };
         // A style row applied where the check leaves class rows to the build
-        // is the build's everywhere.
-        rows.retain(|r| r.element == 0 || !unjudged.contains(&r.attr.span));
+        // is the build's everywhere (only when every row the declaration writes
+        // is unjudged; a partial shorthand override keeps the remaining sides).
+        rows.retain(|r| r.element == 0 || !all_unjudged(&r.attr));
         // A style row is the build's unless judged at every element that
         // applies it.
         for r in file.styles.iter().flat_map(|s| &s.attrs) {
-            if !style_judged.contains(&r.span)
-                || style_left.contains(&r.span)
-                || unjudged.contains(&r.span)
-            {
+            if !style_judged.contains(&r.span) || style_left.contains(&r.span) || all_unjudged(r) {
                 leave(&mut uses_left, r);
             }
         }

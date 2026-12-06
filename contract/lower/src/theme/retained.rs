@@ -18,8 +18,9 @@ pub struct DesignScan {
     declared: Arc<rows::Declared>,
     views: std::collections::BTreeMap<String, crate::DeclaredView>,
     carried_rows: Vec<Attr>,
+    motion_tokens: Vec<(String, String)>,
     read: Read,
-    rows: Vec<rows::Row>,
+    rows: rows::Rows,
 }
 
 #[derive(Default)]
@@ -74,27 +75,48 @@ pub(super) fn scan(
     declaration_arms: &HashSet<(u32, u8)>,
     carried_rows: &[Attr],
 ) -> Said {
+    let motion_tokens = crate::motion::tokens_in(design);
     let keep = SCANNING.with(|s| s.borrow().keep);
     if !keep {
-        let mut read = Read::of(file, root, declared, typing, declaration_arms);
+        let mut read = Read::of(
+            file,
+            root,
+            declared,
+            typing,
+            declaration_arms,
+            &motion_tokens,
+        );
         rows::note(std::mem::take(&mut read.rows));
         rows::note_left(read.left.clone());
         return read.bind(design);
     }
     // The expansion is scanned independently of the design, but for the rows
-    // `var_tokens::carry` wrote by its token names. Fonts are read anew:
-    // a changed font file can change a row's font checks without moving
-    // the program whose types the driver validated.
+    // `var_tokens::carry` wrote by its token names and motion tokens carried
+    // in through component props. Fonts are read anew: a changed font file can
+    // change a row's font checks without moving the program whose types the
+    // driver validated.
     let views = crate::native_typed::declarations();
-    let offered = take_design_scan()
-        .filter(|s| s.declared == *declared && s.views == views && s.carried_rows == carried_rows);
+    let offered = take_design_scan().filter(|s| {
+        s.declared == *declared
+            && s.views == views
+            && s.carried_rows == carried_rows
+            && s.motion_tokens == motion_tokens
+    });
     let scan = offered.unwrap_or_else(|| {
-        let mut read = Read::of(file, root, declared, typing, declaration_arms);
+        let mut read = Read::of(
+            file,
+            root,
+            declared,
+            typing,
+            declaration_arms,
+            &motion_tokens,
+        );
         let rows = rows::grouped(std::mem::take(&mut read.rows));
         DesignScan {
             declared: declared.clone(),
             views,
             carried_rows: carried_rows.to_vec(),
+            motion_tokens,
             read,
             rows,
         }

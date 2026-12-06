@@ -53,8 +53,11 @@
 //! here ([`Left`]) and the build before it passed, and only a build
 //! otherwise.
 
+pub(crate) use super::row_index::FontFile;
+pub use super::row_index::{Declared, RequiredIcons, RowSet, Rows};
 use super::{bind, fold, profiles, scan, Origin, Refusals, Sink, ThemeEntry};
-use crate::{DeclaredFont, LowerError};
+pub use crate::box_transform::{BoxTransform, TransformChain};
+use crate::LowerError;
 use contract_syntax::{Attr, Expr, Span};
 use exact_forma as forma;
 use std::cell::RefCell;
@@ -63,7 +66,7 @@ use std::sync::Arc;
 
 thread_local! {
     /// The literal rows the last design lowered on this thread names.
-    static ROWS: RefCell<Vec<Row>> = const { RefCell::new(Vec::new()) };
+    static ROWS: RefCell<Rows> = RefCell::new(Rows::default());
     /// What those rows leave to the build.
     static LEFT: RefCell<Left> = RefCell::new(Left::default());
 }
@@ -117,6 +120,15 @@ pub struct Row {
     /// lowering reads them before any row (`fonts::font_use`): one it can't
     /// read under a design leaves the row to the build there.
     pub within: Option<Arc<Vec<Fonts>>>,
+    /// When this row is a box's `transform`, its lowering mode under the bound
+    /// design (`box_transform::lower_attr`).
+    pub box_transform: Option<BoxTransform>,
+    /// Interned box `transform` chain on this element and its ancestors; one
+    /// already failing under the pre-write design leaves the row to the build.
+    pub within_transforms: Option<TransformChain>,
+    /// Forma icon names required by an enclosing explicit native button's face;
+    /// an unresolved icon under `before` leaves the row to the build.
+    pub within_icons: Option<RequiredIcons>,
     /// Whether this row's authored value was one whole literal, rather than an
     /// arm split from a choice (`?:` or `match`).
     pub whole: bool,
@@ -149,6 +161,14 @@ impl Typing {
         crate::keyframes::Context::new(fns, &self.scope, &self.shapes)
     }
 
+    pub(super) fn scope(&self) -> &contract_types::Scope {
+        &self.scope
+    }
+
+    pub(super) fn shapes(&self) -> &contract_types::Shapes {
+        &self.shapes
+    }
+
     /// This typing with its scope as `push` leaves it.
     pub(crate) fn pushed(&self, push: impl FnOnce(&mut contract_types::Scope)) -> Typing {
         let mut scope = (*self.scope).clone();
@@ -173,44 +193,9 @@ impl PartialEq for Typing {
 /// fonts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fonts {
-    attrs: Vec<Attr>,
+    pub(super) attrs: Vec<Attr>,
     children: bool,
-    declared: Arc<Declared>,
-}
-
-/// The app's declared fonts as a build read them, and each file whose
-/// faces' weights it read from the file itself (an `auto` face): its path,
-/// length and time, so a check after the file changes leaves font rows to
-/// the build (Astra's D1 round 2).
-#[derive(Debug, Default, PartialEq)]
-pub struct Declared {
-    fonts: BTreeMap<String, DeclaredFont>,
-    files: Vec<FontFile>,
-}
-
-/// A font file a build read: its path as the app names it, the file that
-/// path resolved to (a link followed), and that file's length and time.
-pub(crate) type FontFile = (
-    std::path::PathBuf,
-    std::path::PathBuf,
-    u64,
-    Option<std::time::SystemTime>,
-);
-
-impl Declared {
-    pub(crate) fn new(fonts: BTreeMap<String, DeclaredFont>, files: Vec<FontFile>) -> Declared {
-        Declared { fonts, files }
-    }
-
-    /// Whether a file the build read has changed since, or its path now
-    /// resolves to another (a link retargeted: Astra's D1 round 3).
-    fn stale(&self) -> bool {
-        self.files.iter().any(|(path, resolved, len, time)| {
-            path.canonicalize().ok().as_ref() != Some(resolved)
-                || std::fs::metadata(resolved)
-                    .map_or(true, |m| m.len() != *len || m.modified().ok() != *time)
-        })
-    }
+    pub(super) declared: Arc<Declared>,
 }
 
 impl Fonts {
@@ -290,50 +275,94 @@ impl Place {
     }
 }
 
-/// `attrs` as [`Row`]s: each literal a row may write (every arm of a `?:`
-/// or `match`, which the build checks each of, whatever the condition), as
+/// `attrs` as indexed [`Rows`]: each literal a row may write (every arm of a
+/// `?:` or `match`, which the build checks each of, whatever the condition), as
 /// a row of its own; those alike, with alike fonts, as one.
-pub(crate) fn grouped(attrs: Vec<Said>) -> Vec<Row> {
+pub(crate) fn grouped(attrs: Vec<Said>) -> Rows {
     let mut out: Vec<Row> = Vec::new();
     let mut at: std::collections::HashMap<(String, bool, bool, String, usize), usize> =
         Default::default();
+    let mut tx_at: std::collections::HashMap<(String, BoxTransform, bool, usize), usize> =
+        Default::default();
     let mut whole: std::collections::HashMap<(String, Span, usize), Vec<usize>> =
         Default::default();
-    // Each distinct node's fonts, by what lowering reads of them (an
-    // expanded app repeats most).
     let mut seen: std::collections::HashMap<String, usize> = Default::default();
+    let mut tx_seen: std::collections::HashMap<u32, usize> = Default::default();
+    let mut next_node = 1usize;
     for Said {
         attr: a,
         fonts,
         computed,
         within,
+        box_transform,
+        within_transforms,
+        within_icons,
         element,
         order,
         index,
         authored_whole,
     } in attrs
     {
-        let node = match (&fonts, &within) {
-            (None, None) => 0,
+        let node = match (&fonts, &within, &within_transforms, &within_icons) {
+            (None, None, None, None) => 0,
+            (None, None, Some(chain), None) => *tx_seen.entry(chain.id()).or_insert_with(|| {
+                let id = next_node;
+                next_node += 1;
+                id
+            }),
             _ => {
-                let next = seen.len() + 1;
                 let around: Vec<&Vec<Attr>> = within
                     .iter()
                     .flat_map(|w| w.iter().map(|f| &f.attrs))
                     .collect();
+                let tx = within_transforms.as_ref().map_or(0, TransformChain::id);
+                let icons: &[String] = within_icons.as_ref().map_or(&[], |i| &i.names);
                 let key = match &fonts {
-                    Some(f) => format!("{:?} {} {around:?}", f.attrs, f.children),
-                    None => format!("- {around:?}"),
+                    Some(f) => format!("{:?} {} {around:?} {tx} {icons:?}", f.attrs, f.children),
+                    None => format!("- {around:?} {tx} {icons:?}"),
                 };
-                *seen.entry(key).or_insert(next)
+                *seen.entry(key).or_insert_with(|| {
+                    let id = next_node;
+                    next_node += 1;
+                    id
+                })
             }
         };
-        // A computed row is judged whole, as the build judges it, and so is
-        // a `font` or `font-family` row, whose tokens `tokens_named` judges
-        // together (one longhand set, one axis rule): refused where the
-        // build's refusal is said. Alike, one value and one type.
-        // So is a written shorthand or `flex`: its longhands judged over the
-        // whole choice, as the build expands and judges it (Astra's round 1).
+        if let Some(mode) = box_transform {
+            let place = Place {
+                row: a.span,
+                at: a.span,
+                literal: a.value.span(),
+                element,
+                order,
+                index,
+            };
+            let is_whole = authored_whole && matches!(a.value, Expr::Str(..));
+            let k = (
+                crate::box_transform::attr_key(&a.value),
+                mode,
+                is_whole,
+                node,
+            );
+            match tx_at.get(&k) {
+                Some(&i) => out[i].places.push(place),
+                None => {
+                    tx_at.insert(k, out.len());
+                    out.push(Row {
+                        attr: a,
+                        places: vec![place],
+                        fonts,
+                        computed,
+                        within,
+                        box_transform: Some(mode),
+                        within_transforms,
+                        within_icons,
+                        whole: is_whole,
+                    });
+                }
+            }
+            continue;
+        }
         if computed.is_some()
             || matches!(a.name.as_str(), "font" | "font-family")
             || expanded(&a).is_some()
@@ -346,8 +375,6 @@ pub(crate) fn grouped(attrs: Vec<Said>) -> Vec<Row> {
                 order,
                 index,
             };
-            // Found by where its value is written, then compared whole (an
-            // expansion writes one row many times over, alike).
             let k = (a.name.clone(), a.value.span(), node);
             let alike = whole.entry(k).or_default();
             let same = |r: &Row| {
@@ -366,6 +393,9 @@ pub(crate) fn grouped(attrs: Vec<Said>) -> Vec<Row> {
                         fonts,
                         computed,
                         within,
+                        box_transform: None,
+                        within_transforms,
+                        within_icons,
                         whole: is_whole,
                     });
                 }
@@ -408,13 +438,16 @@ pub(crate) fn grouped(attrs: Vec<Said>) -> Vec<Row> {
                         fonts: fonts.clone(),
                         computed: None,
                         within: within.clone(),
+                        box_transform: None,
+                        within_transforms: within_transforms.clone(),
+                        within_icons: within_icons.clone(),
                         whole: is_whole,
                     });
                 }
             }
         }
     }
-    out
+    Rows::new(out)
 }
 
 /// Whether the retention walk keeps `a`, an element's style row [`check`]
@@ -431,7 +464,10 @@ pub(crate) fn grouped(attrs: Vec<Said>) -> Vec<Row> {
 /// whose type tokens are judged whole ([`font_row`]); not a transition's
 /// or an animation's, whose motion
 /// tokens the loader writes in before this map is read.
-pub(crate) fn kept(a: &Attr) -> Option<bool> {
+pub(crate) fn kept(a: &Attr, box_transform: bool) -> Option<bool> {
+    if box_transform {
+        return crate::box_transform::is_literal(&a.value).then_some(false);
+    }
     let mut leaves = Vec::new();
     match written(&a.value, &mut leaves) {
         true => (style_row(a) || expanded(a).is_some()).then_some(false),
@@ -470,7 +506,7 @@ fn cleared(v: &Expr) -> bool {
 
 /// Longhand `index` of shorthand or `flex` row `a`, by the build's own
 /// expansion (`bind_shorthand`'s `component`, the Flex arm's).
-fn component_of(a: &Attr, index: usize) -> Result<Expr, LowerError> {
+pub(super) fn component_of(a: &Attr, index: usize) -> Result<Expr, LowerError> {
     match crate::tags::attr_valued(&a.name, &a.value) {
         Some(crate::tags::AttrTarget::Flex) => crate::values::flex_component(&a.value, index),
         _ => crate::shorthands::component(&a.value, &a.name, index),
@@ -480,7 +516,7 @@ fn component_of(a: &Attr, index: usize) -> Result<Expr, LowerError> {
 /// A shorthand or `flex` row's longhands, as lowering expands it before
 /// judging each (`bind_shorthand`, `values::flex_component`): `None` for
 /// any other row, and for a transition's or an animation's.
-fn expanded(a: &Attr) -> Option<Vec<exact_kernel::StyleId>> {
+pub(super) fn expanded(a: &Attr) -> Option<Vec<exact_kernel::StyleId>> {
     let n = a.name.as_str();
     // A `font` is a type token's or a text style, never a design's longhands
     // (`type_font`; `shorthands::font` names only text styles).
@@ -627,6 +663,9 @@ pub(crate) struct Said {
     pub fonts: Option<Fonts>,
     pub computed: Option<(contract_types::Ty, Typing)>,
     pub within: Option<Arc<Vec<Fonts>>>,
+    pub box_transform: Option<BoxTransform>,
+    pub within_transforms: Option<TransformChain>,
+    pub within_icons: Option<RequiredIcons>,
     /// The element applying a style's row (`Place::element`), 0 for its own.
     pub element: usize,
     /// The element's number in lowering's order (`Place::order`).
@@ -643,13 +682,13 @@ pub(crate) fn note(rows: Vec<Said>) {
     ROWS.with(|r| *r.borrow_mut() = grouped(rows));
 }
 
-pub(crate) fn note_grouped(rows: Vec<Row>) {
+pub(crate) fn note_grouped(rows: Rows) {
     ROWS.with(|r| *r.borrow_mut() = rows);
 }
 
 /// The literal rows the last build on this thread names, taken: the map
 /// the design server checks a write's rows from.
-pub fn rows() -> Vec<Row> {
+pub fn rows() -> Rows {
     ROWS.with(|r| std::mem::take(&mut *r.borrow_mut()))
 }
 
@@ -670,7 +709,7 @@ pub struct Broken {
 /// synthetic tokens, `params` its params as tokens (a refusal names one in
 /// full). `before` is folded only when a row fails after.
 pub fn check(
-    rows: &[Row],
+    rows: &(impl RowSet + ?Sized),
     touched: &[&str],
     after: &forma::Design,
     folded: &forma::Folding,
@@ -678,17 +717,17 @@ pub fn check(
     exprs: &[(String, bool)],
     params: &[crate::params::ParamToken],
 ) -> Vec<Broken> {
-    let (reached, _) = reached(rows, &reach(touched, folded));
+    let (reached, _) = rows.reached_rows(&reach(touched, folded));
     if reached.is_empty() {
         return Vec::new();
     }
-    let Some(failing) = judged(after, Some(folded), &reached, exprs, params) else {
+    let Some(failing) = judged(after, Some(folded), &reached, exprs, params, false) else {
         return Vec::new();
     };
-    let failing: Vec<(&Row, LowerError)> = reached
+    let failing: Vec<(&Row, LowerError, bool)> = reached
         .into_iter()
         .zip(failing)
-        .filter_map(|(a, r)| r.err().map(|e| (a, e)))
+        .filter_map(|(a, r)| r.err().map(|(e, pre)| (a, e, pre)))
         .collect();
     if failing.is_empty() {
         return Vec::new();
@@ -699,21 +738,19 @@ pub fn check(
     let Some(before) = before() else {
         return Vec::new();
     };
-    // A place is its authored row and, for a style's row, the element
-    // applying it (theme2's 02:08 Q1): passes before, fails after, per key.
-    let key = |p: &Place| (p.row, p.element);
-    let authored: std::collections::HashSet<(Span, usize)> = failing
+    // A place is its authored row and element instance (theme2's 02:08 Q1):
+    // passes before, fails after, per expanded element so one component
+    // instance under a failing transform never hides an independent sibling.
+    let key = |p: &Place| (p.row, p.element, p.order);
+    let authored: std::collections::HashSet<(Span, usize, usize)> = failing
         .iter()
-        .flat_map(|(r, _)| r.places.iter().map(key))
+        .flat_map(|(r, _, _)| r.places.iter().map(key))
         .collect();
-    let theirs: Vec<&Row> = rows
-        .iter()
-        .filter(|r| r.places.iter().any(|p| authored.contains(&key(p))))
-        .collect();
-    let Some(was) = judged(&before, None, &theirs, exprs, params) else {
+    let theirs: Vec<&Row> = rows.rows_at_places(&authored);
+    let Some(was) = judged(&before, None, &theirs, exprs, params, true) else {
         return Vec::new();
     };
-    let failed_before: std::collections::HashSet<(Span, usize)> = theirs
+    let failed_before: std::collections::HashSet<(Span, usize, usize)> = theirs
         .iter()
         .zip(&was)
         // Failing, or not judged here (a `font` naming no type token, the
@@ -730,25 +767,25 @@ pub fn check(
 /// check cannot say it: a reached row it does not judge, a font file read
 /// since changed, or a design that does not fold.
 pub fn first_failing(
-    rows: &[Row],
+    rows: &(impl RowSet + ?Sized),
     touched: &[&str],
     after: &forma::Design,
     folded: &forma::Folding,
     exprs: &[(String, bool)],
     params: &[crate::params::ParamToken],
 ) -> Option<Broken> {
-    let (reached, stale) = reached(rows, &reach(touched, folded));
+    let (reached, stale) = rows.reached_rows(&reach(touched, folded));
     if stale {
         return None;
     }
-    let verdicts = judged(after, Some(folded), &reached, exprs, params)?;
+    let verdicts = judged(after, Some(folded), &reached, exprs, params, false)?;
     if verdicts.iter().any(|v| matches!(v, Ok(false))) {
         return None;
     }
     let failing = reached
         .into_iter()
         .zip(verdicts)
-        .filter_map(|(a, r)| r.err().map(|e| (a, e)))
+        .filter_map(|(a, r)| r.err().map(|(e, pre)| (a, e, pre)))
         .collect();
     in_order(failing, |_| false).into_iter().next()
 }
@@ -778,68 +815,20 @@ pub(crate) fn reach(
     hit
 }
 
-/// The rows `hit` reaches, and whether a font file the build read has
-/// changed since: font rows are then the build's, and left out.
-fn reached<'r>(rows: &'r [Row], hit: &std::collections::HashSet<String>) -> (Vec<&'r Row>, bool) {
-    let reaches = |w: &str| hit.contains(w);
-    // A font file the build read has changed: font rows are the build's.
-    let stale = rows
-        .iter()
-        .find_map(|r| r.fonts.as_ref())
-        .is_some_and(|f| f.declared.stale());
-    // A row's own literals, and its node's `font-family`'s (a write to a
-    // family token reaches `font-weight=700` beside it).
-    let reached: Vec<&Row> = rows
-        .iter()
-        .filter(|r| {
-            if stale && r.fonts.is_some() {
-                return false;
-            }
-            if reads_numbers(r) {
-                return true;
-            }
-            let mut leaves = Vec::new();
-            super::leaves(&r.attr.value, &mut Vec::new(), &mut leaves);
-            for a in r.fonts.iter().flat_map(|f| &f.attrs) {
-                super::leaves(&a.value, &mut Vec::new(), &mut leaves);
-            }
-            // A longhand's own text too, which an expansion may write
-            // (`flex="none"`'s basis `auto`; Astra's round 3).
-            // One that doesn't expand here, unbound (a word only the design
-            // gives), is reached: judged under the design, as the build does
-            // (Astra's narrow re-check).
-            let longhands: Vec<Expr> = match expanded(&r.attr).map(|rows| {
-                (0..rows.len())
-                    .map(|i| component_of(&r.attr, i))
-                    .collect::<Result<Vec<_>, _>>()
-            }) {
-                Some(Err(_)) => return true,
-                Some(Ok(all)) => all,
-                None => Vec::new(),
-            };
-            for v in &longhands {
-                super::leaves(v, &mut Vec::new(), &mut leaves);
-            }
-            leaves.iter().any(|l| match l {
-                Expr::Str(text, _) => scan::words(text).any(reaches),
-                _ => false,
-            })
-        })
-        .collect();
-    (reached, stale)
-}
-
 /// Each place of each failing row not `skipped`, as the build reaches it.
-fn in_order(failing: Vec<(&Row, LowerError)>, skipped: impl Fn(&Place) -> bool) -> Vec<Broken> {
+fn in_order(
+    failing: Vec<(&Row, LowerError, bool)>,
+    skipped: impl Fn(&Place) -> bool,
+) -> Vec<Broken> {
     // Each place the row is written whose authored row passed, refused
     // there: where the representative's refusal was, moved alike. A style's
     // row newly failing at several elements is one refusal, the build's
     // (theme2's 02:08 condition 2): at the row, said once.
-    // Said as the build reaches them: by element, an element's style rows
-    // before its own (lowering expands the class first), each in its order.
+    // Said as the build reaches them: by element, pre-row `box_transform::lower`
+    // refusals (0) before style rows (1) before own rows (2), each in order.
     let mut out: Vec<(Reached, Broken)> = Vec::new();
     let mut style: BTreeMap<(u32, u32, u32, u32), (Reached, Broken)> = BTreeMap::new();
-    for (row, error) in failing {
+    for (row, error, pre_row) in failing {
         let first = row.places[0];
         for p in row.places.iter().filter(|p| !skipped(p)) {
             let at = if error.span == first.literal {
@@ -863,13 +852,13 @@ fn in_order(failing: Vec<(&Row, LowerError)>, skipped: impl Fn(&Place) -> bool) 
             // it that the build lowers, in that one's words.
             if p.element != 0 {
                 let k = (p.row.source_id, p.row.line, p.row.col, p.row.end_col);
-                let at = (p.element, 0, p.index);
+                let at = (p.element, if pre_row { 0 } else { 1 }, p.index);
                 if style.get(&k).is_none_or(|(e, _)| at < *e) {
                     style.insert(k, (at, broken));
                 }
                 continue;
             }
-            out.push(((p.order, 1, p.index), broken));
+            out.push(((p.order, if pre_row { 0 } else { 2 }, p.index), broken));
         }
     }
     out.extend(style.into_values());
@@ -895,7 +884,7 @@ type Reached = (usize, u8, usize);
 /// touches: a string against each (`theme::measure_row`), its string arms
 /// where there is none (`values::style_value`'s `number_tokens`). Every
 /// write reaches it, one removing or retyping the last number token too.
-fn reads_numbers(r: &Row) -> bool {
+pub(super) fn reads_numbers(r: &Row) -> bool {
     r.computed.is_some()
         && crate::tags::rows(&r.attr).iter().all(|id| {
             exact_kernel::style::theme::admits(exact_kernel::style::theme::Kind::Number, *id)
@@ -923,6 +912,31 @@ impl Sink for Quiet {
     }
 }
 
+/// Resolve only the icons listed in `rows`'s `within_icons`, never reading
+/// SVGs for unrelated icons in `icons`.
+fn resolve_referenced_icons<'a>(
+    rows: &[&Row],
+    icons: &'a [forma::Icon],
+    mut resolves: impl FnMut(&'a forma::Icon, &Declared) -> bool,
+) -> std::collections::HashSet<&'a str> {
+    let mut needed: std::collections::HashSet<&str> = Default::default();
+    let mut declared = None;
+    for r in rows {
+        if let Some(req) = &r.within_icons {
+            declared.get_or_insert(&req.declared);
+            needed.extend(req.names.iter().map(String::as_str));
+        }
+    }
+    let Some(declared) = declared.filter(|_| !needed.is_empty()) else {
+        return Default::default();
+    };
+    icons
+        .iter()
+        .filter(|icon| needed.contains(icon.name.as_str()) && resolves(icon, declared))
+        .map(|i| i.name.as_str())
+        .collect()
+}
+
 /// Each of `rows` judged as the compiler judges it, `design` bound as the
 /// compiler binds it (`folded`, its fold, when the caller has it); `None`
 /// when the design doesn't fold (no row is the write's then: the build
@@ -934,7 +948,8 @@ fn judged(
     rows: &[&Row],
     exprs: &[(String, bool)],
     params: &[crate::params::ParamToken],
-) -> Option<Vec<Result<bool, LowerError>>> {
+    check_transforms: bool,
+) -> Option<Vec<Result<bool, (LowerError, bool)>>> {
     let original = design;
     let mut design = design.clone();
     let origin = Origin::Inline(Vec::new());
@@ -974,9 +989,31 @@ fn judged(
     let (_, _scope) = bind(&mut Quiet, folding, &names, &profiled, &origin);
     let shapes = contract_types::Shapes::default();
     let scope = contract_types::Scope::default();
+    let mut tx_cache = std::collections::HashMap::new();
+    let resolved_icons: std::collections::HashSet<&str> = if check_transforms {
+        let mut shipped = None;
+        resolve_referenced_icons(rows, &folding.icons, |icon, declared| {
+            let root = declared.asset_root.as_deref();
+            let targets = shipped.get_or_insert_with(|| crate::icons::app_targets(root));
+            let home = crate::icons::Home::of(icon, root, &declared.package_designs, params);
+            crate::icons::resolves(icon, home, targets)
+        })
+    } else {
+        Default::default()
+    };
     let out = rows
         .iter()
-        .map(|r| judge(r, &scope, &shapes).map_err(|e| super::shown_errors(vec![e]).remove(0)))
+        .map(|r| {
+            judge(
+                r,
+                &scope,
+                &shapes,
+                check_transforms,
+                &resolved_icons,
+                &mut tx_cache,
+            )
+            .map_err(|(e, pre)| (super::shown_errors(vec![e]).remove(0), pre))
+        })
         .collect();
     Some(out)
 }
@@ -992,12 +1029,35 @@ fn judge(
     r: &Row,
     scope: &contract_types::Scope,
     shapes: &contract_types::Shapes,
-) -> Result<bool, LowerError> {
+    check_transforms: bool,
+    resolved_icons: &std::collections::HashSet<&str>,
+    tx_cache: &mut std::collections::HashMap<usize, bool>,
+) -> Result<bool, (LowerError, bool)> {
     let (a, fonts) = (&r.attr, r.fonts.as_ref());
     // A `font-family` lowering can't read stops its element before any
     // row, and every element inside it.
     let unread = |f: &Fonts| crate::fonts::font_use(&f.declared.fonts, &f.attrs).is_err();
     if r.within.iter().flat_map(|w| w.iter()).any(unread) {
+        return Ok(false);
+    }
+    if check_transforms
+        && r.within_icons.as_ref().is_some_and(|icons| {
+            icons
+                .names
+                .iter()
+                .any(|name| !resolved_icons.contains(name.as_str()))
+        })
+    {
+        return Ok(false);
+    }
+    // `nodes.rs` records a failing box `transform` and continues lowering
+    // sibling and child rows: only treat a failing ancestor/sibling transform
+    // as pre-existing failure under `before`, never suppressing `after`.
+    if check_transforms
+        && r.within_transforms.as_ref().is_some_and(|c| {
+            !crate::box_transform::chain_ok(c, scope, shapes, literal_ty, tx_cache)
+        })
+    {
         return Ok(false);
     }
     // A family list lowering refuses stops the element before any font
@@ -1007,6 +1067,9 @@ fn judge(
         Some(Ok(uses)) => uses,
         None => Vec::new(),
     };
+    if let Some(mode) = r.box_transform {
+        return crate::box_transform::judge(a, mode, &uses, scope, shapes, literal_ty);
+    }
     let kind = match a.name.as_str() {
         "font" => Some((forma::Kind::Type, &uses[..])),
         "font-family" => Some((forma::Kind::Family, &[][..])),
@@ -1014,10 +1077,11 @@ fn judge(
     };
     if let (Some((kind, uses)), Some(f)) = (kind, fonts) {
         return crate::type_tokens::tokens_named(a, kind, uses, &f.declared.fonts, f.children)
-            .map(|named| named.is_some());
+            .map(|named| named.is_some())
+            .map_err(|e| (e, false));
     }
     if let Some(rows) = expanded(a).filter(|_| r.computed.is_none()) {
-        return judge_expanded(a, &rows, &uses, scope, shapes);
+        return judge_expanded(a, &rows, &uses, scope, shapes).map_err(|e| (e, false));
     }
     let rows = crate::tags::rows(a);
     let mut leaves = Vec::new();
@@ -1035,7 +1099,7 @@ fn judge(
     } else {
         crate::values::check_style_value(a, &rows, &ty, &uses, scope, shapes)
     };
-    checked.map(|()| true)
+    checked.map(|()| true).map_err(|e| (e, false))
 }
 
 /// The tables [`bind`] and the params set, as they were before a check,
@@ -1083,6 +1147,25 @@ impl Drop for Kept {
 mod tests {
     use super::*;
 
+    fn plain_row(name: &str, value: &str, whole: bool) -> Row {
+        Row {
+            attr: Attr {
+                name: name.into(),
+                value: Expr::Str(value.into(), Span::default()),
+                span: Span::default(),
+                written: true,
+            },
+            places: vec![Place::plain(Span::default())],
+            fonts: None,
+            computed: None,
+            within: None,
+            box_transform: None,
+            within_transforms: None,
+            within_icons: None,
+            whole,
+        }
+    }
+
     /// A check leaves the thread's tables as they were (Astra's round 1):
     /// the design server's later builds read none of its binding.
     #[test]
@@ -1098,20 +1181,15 @@ mod tests {
         crate::scale::declare(vec!["kept".into()]);
         let design = forma::parse("forma t\n\ntheme\n  gap = 10px\n").unwrap();
         let folded = forma::check_design(design.clone(), &super::super::vocab()).unwrap();
-        let row = Row {
-            attr: Attr {
-                name: "padding".into(),
-                value: Expr::Str("gap".into(), Span::default()),
-                span: Span::default(),
-                written: true,
-            },
-            places: vec![Place::plain(Span::default())],
-            fonts: None,
-            computed: None,
-            within: None,
-            whole: true,
-        };
-        let broken = check(&[row], &["gap"], &design, &folded, || None, &[], &[]);
+        let broken = check(
+            &[plain_row("padding", "gap", true)],
+            &["gap"],
+            &design,
+            &folded,
+            || None,
+            &[],
+            &[],
+        );
         assert!(broken.is_empty());
         assert_eq!(
             super::super::MEASURES.with(|m| m.borrow().clone()),
@@ -1127,21 +1205,8 @@ mod tests {
         let before = forma::parse("forma t\n\ntheme\n  space.row = 10px\n").unwrap();
         let after = forma::parse("forma t\n\ntheme\n  ink = #111111\n").unwrap();
         let after_folded = forma::check_design(after.clone(), &super::super::vocab()).unwrap();
-        let width_row = Row {
-            attr: Attr {
-                name: "width".into(),
-                value: Expr::Str("space.row".into(), Span::default()),
-                span: Span::default(),
-                written: true,
-            },
-            places: vec![Place::plain(Span::default())],
-            fonts: None,
-            computed: None,
-            within: None,
-            whole: true,
-        };
         let removed = check(
-            &[width_row],
+            &[plain_row("width", "space.row", true)],
             &["space.row"],
             &after,
             &after_folded,
@@ -1159,21 +1224,8 @@ mod tests {
             "{}",
             removed[0].error.message
         );
-        let arm_row = Row {
-            attr: Attr {
-                name: "width".into(),
-                value: Expr::Str("space.row".into(), Span::default()),
-                span: Span::default(),
-                written: true,
-            },
-            places: vec![Place::plain(Span::default())],
-            fonts: None,
-            computed: None,
-            within: None,
-            whole: false,
-        };
         let removed_arm = check(
-            &[arm_row],
+            &[plain_row("width", "space.row", false)],
             &["space.row"],
             &after,
             &after_folded,
@@ -1213,6 +1265,9 @@ mod tests {
             fonts: None,
             computed: None,
             within: None,
+            box_transform: None,
+            within_transforms: None,
+            within_icons: None,
             whole: true,
         };
         let design = |gap: &str| {
@@ -1283,7 +1338,7 @@ mod tests {
         let m = std::fs::metadata(&file).unwrap();
         let fonts = [(
             "F".to_string(),
-            DeclaredFont {
+            crate::DeclaredFont {
                 stack: exact_plan::StacksId(0),
                 faces: vec![(400, false)],
             },
@@ -1302,21 +1357,12 @@ mod tests {
         let after = parse("forma t\n\ntheme\n  body = 700 1rem \"F\"\n");
         let folded = forma::check_design(after.clone(), &super::super::vocab()).unwrap();
         let row = Row {
-            attr: Attr {
-                name: "font".into(),
-                value: Expr::Str("body".into(), Span::default()),
-                span: Span::default(),
-                written: true,
-            },
-            places: vec![Place::plain(Span::default())],
             fonts: Some(Fonts {
                 attrs: Vec::new(),
                 children: false,
                 declared,
             }),
-            computed: None,
-            within: None,
-            whole: true,
+            ..plain_row("font", "body", true)
         };
         let rows = [row];
         let check = || {
@@ -1384,21 +1430,12 @@ mod tests {
         let after = parse("forma t\n\ntheme\n  choice: family = Georgia\n");
         let folded = forma::check_design(after.clone(), &super::super::vocab()).unwrap();
         let row = Row {
-            attr: Attr {
-                name: "font".into(),
-                value: Expr::Str("choice".into(), Span::default()),
-                span: Span::default(),
-                written: true,
-            },
-            places: vec![Place::plain(Span::default())],
             fonts: Some(Fonts {
                 attrs: Vec::new(),
                 children: false,
                 declared: Default::default(),
             }),
-            computed: None,
-            within: None,
-            whole: true,
+            ..plain_row("font", "choice", true)
         };
         let broken = check(
             &[row],
@@ -1410,5 +1447,28 @@ mod tests {
             &[],
         );
         assert!(broken.is_empty(), "{broken:?}");
+    }
+
+    /// Only icons listed in `within_icons` are resolved; unrelated icons in
+    /// `folding.icons` are never touched.
+    #[test]
+    fn resolve_referenced_icons_ignores_unrelated_icons() {
+        let design = forma::parse(
+            "forma t\n\nicons\n  icon.go = icon(sf \"star\")\n  icon.bad_a = icon(svg \"absent-a.svg\")\n  icon.bad_b = icon(svg \"absent-b.svg\")\n",
+        )
+        .unwrap();
+        let folded = forma::check_design(design, &super::super::vocab()).unwrap();
+        let declared = Arc::new(Declared::default());
+        let row = Row {
+            within_icons: Some(RequiredIcons::new(vec!["icon.go".into()], &declared)),
+            ..plain_row("transform", "translate(space.row)", true)
+        };
+        let mut visited = Vec::new();
+        let ok = resolve_referenced_icons(&[&row], &folded.icons, |icon, _| {
+            visited.push(icon.name.clone());
+            icon.svg.is_none()
+        });
+        assert_eq!(visited, vec!["icon.go"]);
+        assert!(ok.contains("icon.go"));
     }
 }
