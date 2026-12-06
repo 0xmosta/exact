@@ -8798,14 +8798,16 @@ Every web build includes `/.exact/install/`, with explicit `web/`, `ios/` and
 `macos/` pages. Each shows stacked Web, iOS and macOS sections; unavailable
 platforms are gray. Web works by default and shows its destination URL. Native
 methods appear only when configured. The header shows the build id, available
-source facts and serving context. Development builds record their build time;
-release builds leave it unrecorded. Optional `brand.logo` and `brand.wordmark`
-reuse app images or a text wordmark with an asset font; the footer uses the gray
-Exact mark.
-Beside the pages, `/.exact/install.json` carries the same content as data (the
-app, its build, each platform's methods in order with labels resolved, and what
-it can reach), for a native client such as Exact2 Go to draw its own install
-sheet. Both web targets write them; a deploy's JS root carries its bake's.
+source facts and serving context. Development builds record their build time
+(using `SOURCE_DATE_EPOCH` when set, a non-negative whole number of seconds
+since the Unix epoch); release builds leave it unrecorded, and an invalid
+`SOURCE_DATE_EPOCH` fails either build. Optional `brand.logo` and
+`brand.wordmark` reuse app images or a text wordmark with an asset font; the
+footer uses the gray Exact mark. Beside the pages, `/.exact/install.json`
+carries the same content as data (the app, its build, each platform's methods in
+order with labels resolved, and what it can reach), for a native client such as
+Exact2 Go to draw its own install sheet. Both web targets write them; a deploy's
+JS root carries its bake's.
 
 Configure `install.<platform>.methods` in the app’s `app.json`; use
 `recommended` to name a configured method. The schema is

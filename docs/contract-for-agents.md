@@ -8042,11 +8042,13 @@ a dirty flag), the build kind, the device, and the app's release notes.
 `host/apple/build.mjs` stamps these into the bundle's Info.plist on every build,
 `--archive` included: development builds record the build machine's hostname,
 while release and distributed builds retain the commit metadata and omit the
-hostname.
-Release notes are `release-notes.md` beside `app.contract`: UTF-8 text, shown as
-written, up to 16 KB; no file, no section. A deploy script that publishes the
-build under a revision sets `EXACT_DISTRIBUTION_REVISION` for the build to show
-it. Copy (iOS and macOS) takes all of it as text.
+hostname. When `SOURCE_DATE_EPOCH` is set (a non-negative whole number of
+seconds since the Unix epoch), it is the recorded build time; another value
+fails the build. Release notes are `release-notes.md` beside `app.contract`:
+UTF-8 text, shown as written, up to 16 KB; no file, no section. A deploy script
+that publishes the build under a revision sets `EXACT_DISTRIBUTION_REVISION` for
+the build to show it; release and distributed builds refuse an absolute path or
+`file:` URL. Copy (iOS and macOS) takes all of it as text.
 
 On iOS, the developer menu's **Frame Health** row opens a native card in a window of its
 own above the app's, so above every sheet, alert and cover, whichever opened first, and
