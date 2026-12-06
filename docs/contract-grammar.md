@@ -239,7 +239,9 @@ style Press
 take `background-color`, `color`, `border-color`, `opacity`, `box-shadow` and `scale` (which stands in for the
 node's and moves on its `transition`). Active targets may compute or clear
 with `none`; hover and focus targets are literals (`lower-state-literal`; a
-token's name is one). Another row is `lower-state-row`;
+token's name is one), and a hover or focus row that differs across the arms of
+a conditional `class=` is refused (`lower-state-class`: give every arm the same
+look, or choose between two elements with `if`/`else`). Another row is `lower-state-row`;
 native buttons and list rows accept `:active` and keep their other native states.
 A host rejects properties its projected native component cannot express, names
 them in the journal and keeps the native component.

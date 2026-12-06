@@ -8,9 +8,17 @@ use contract_syntax::class::{self as syntax_class, ClassError, ClassLeaf};
 use contract_syntax::media::{media_attr, media_of};
 use contract_syntax::state::state_of;
 use contract_syntax::{Attr, Expr, Node, Span};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-type ClassRowsWithFallbacks = (String, Vec<Attr>, BTreeSet<(String, Span)>);
+/// Per-row provenance from a conditional `class=` expansion.
+#[derive(Default)]
+pub(crate) struct ClassMeta {
+    pub fallbacks: BTreeSet<(String, Span)>,
+    /// Winning declaration span in the declaring arm for each ternary row.
+    pub choices: BTreeMap<(String, Span), Span>,
+}
+
+type ClassRowsWithFallbacks = (String, Vec<Attr>, ClassMeta);
 
 impl Lowerer<'_> {
     /// Validate and record `file.styles` by name: style rows and styleable
@@ -200,14 +208,14 @@ pub(crate) fn rows_with_fallbacks<'s>(
     }
     let folded = syntax_class::fold_expr(&c.value);
     match &folded {
-        Expr::None(_) => Ok(Some(("none".to_string(), Vec::new(), BTreeSet::new()))),
+        Expr::None(_) => Ok(Some(("none".to_string(), Vec::new(), ClassMeta::default()))),
         Expr::Ident(name, span) => {
             let rows = style(name, *span)?
                 .iter()
                 .filter(|s| !own(&s.name))
                 .cloned()
                 .collect();
-            Ok(Some((name.clone(), rows, BTreeSet::new())))
+            Ok(Some((name.clone(), rows, ClassMeta::default())))
         }
         Expr::Ternary(..) => {
             let folded_leaves = syntax_class::leaves(&folded).expect("folded class tree is valid");
@@ -224,7 +232,7 @@ pub(crate) fn rows_with_fallbacks<'s>(
                 }
             }
             if names.is_empty() {
-                return Ok(Some(("none".to_string(), Vec::new(), BTreeSet::new())));
+                return Ok(Some(("none".to_string(), Vec::new(), ClassMeta::default())));
             }
             let raw: Vec<(&str, &[Attr])> = names
                 .iter()
@@ -241,8 +249,11 @@ pub(crate) fn rows_with_fallbacks<'s>(
             }
             let label = label_parts.join("/");
             let mut rows: Vec<Attr> = Vec::new();
-            let mut fallbacks: BTreeSet<(String, Span)> = BTreeSet::new();
-            for s in expanded.iter().flat_map(|(_, attrs)| attrs.iter()) {
+            let mut meta = ClassMeta::default();
+            for (arm_name, s) in expanded
+                .iter()
+                .flat_map(|(name, attrs)| attrs.iter().map(move |s| (*name, s)))
+            {
                 if own(&s.name) || rows.iter().any(|r| r.name == s.name) {
                     continue;
                 }
@@ -250,12 +261,7 @@ pub(crate) fn rows_with_fallbacks<'s>(
                     expanded
                         .iter()
                         .find(|(n, _)| *n == name)
-                        .and_then(|(_, attrs)| {
-                            attrs
-                                .iter()
-                                .rfind(|r| r.name == s.name)
-                                .map(|r| r.value.clone())
-                        })
+                        .and_then(|(_, attrs)| attrs.iter().rfind(|r| r.name == s.name))
                 };
                 let omitted = has_none || names.iter().any(|name| lookup(name).is_none());
                 // @ref LLP 1069.011 D12 — a prop has no `none` to fall to.
@@ -267,13 +273,17 @@ pub(crate) fn rows_with_fallbacks<'s>(
                         s.span,
                     );
                 }
-                let value = build_row_expr(&folded, &lookup);
+                let value = build_row_expr(&folded, &|name| lookup(name).map(|r| r.value.clone()));
                 if omitted && s.written {
-                    fallbacks.insert((s.name.clone(), s.span));
+                    meta.fallbacks.insert((s.name.clone(), s.span));
+                }
+                if s.written && matches!(value, Expr::Ternary(..)) {
+                    let span = lookup(arm_name).expect("row came from this arm").span;
+                    meta.choices.insert((s.name.clone(), s.span), span);
                 }
                 rows.push(Attr { value, ..s.clone() });
             }
-            Ok(Some((label, rows, fallbacks)))
+            Ok(Some((label, rows, meta)))
         }
         _ => unreachable!("validated class tree"),
     }

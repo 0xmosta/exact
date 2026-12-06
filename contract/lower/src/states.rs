@@ -21,7 +21,7 @@
 //!   other native controls keep their platform states.
 
 use super::*;
-use contract_syntax::state::state_of;
+use contract_syntax::state::{state_attr, state_of};
 use contract_syntax::BinOp;
 
 /// The rows a runner-known state takes, as written (a `border-color` is its
@@ -420,7 +420,7 @@ impl Lowerer<'_> {
         &mut self,
         expanded: &[Attr],
         target: Option<StateTarget>,
-        class_fallbacks: &std::collections::BTreeSet<(String, Span)>,
+        class_meta: &crate::class::ClassMeta,
         class_len: usize,
         scope: &Scope,
         locals: u16,
@@ -469,7 +469,22 @@ impl Lowerer<'_> {
             if row.name == "border-color" {
                 shorthands::computed_list(self, scope, &row.name, &row.value)?;
             }
-            if let Some(e) = refusal(state, row, true) {
+            if let Some(mut e) = refusal(state, row, true) {
+                if e.id == "lower-state-literal" && row.written {
+                    let attr = state_attr(&format!(":{state}"), &row.name);
+                    if let Some(&winner) = class_meta.choices.get(&(attr.clone(), row.span)) {
+                        debug_assert!(matches!(*state, "hover" | "focus-visible"));
+                        debug_assert!(matches!(row.value, Expr::Ternary(..)));
+                        let o = row.value.span();
+                        let key = (o.source_id, o.line, o.col, attr);
+                        let span = *self.state_class_spans.entry(key).or_insert(winner);
+                        e = LowerError {
+                            id: "lower-state-class",
+                            message: format!("`{}` in `:{state}` differs across the arms of a conditional `class=`: the host applies a hover or focus look on its own with no computed value, so one node has one look per state. Give every arm the same look, or choose between two elements with `if`/`else`", row.name),
+                            span,
+                        };
+                    }
+                }
                 return Err(e);
             }
         }
@@ -582,7 +597,7 @@ impl Lowerer<'_> {
                                         parts: Vec::new(),
                                     };
                                     let fallback =
-                                        class_fallbacks.contains(&(a.name.clone(), a.span));
+                                        class_meta.fallbacks.contains(&(a.name.clone(), a.span));
                                     (value, *class, fold, fallback)
                                 }
                                 None => (Expr::None(row.span), *class, Fold::default(), true),

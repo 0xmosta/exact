@@ -251,10 +251,10 @@ impl Lowerer<'_> {
             None => (&[][..], attrs),
         };
         let styles = |name: &str| self.styles.get(name).map(Vec::as_slice);
-        let (class_label, mut expanded, class_fallbacks) =
+        let (class_label, mut expanded, class_meta) =
             match crate::class::rows_with_fallbacks(attrs, &styles)? {
-                Some((label, rows, fallbacks)) => (Some(label), Some(rows), fallbacks),
-                None => (None, None, std::collections::BTreeSet::new()),
+                Some((label, rows, meta)) => (Some(label), Some(rows), meta),
+                None => (None, None, Default::default()),
             };
         for a in expanded.iter_mut().flatten() {
             values::fold_attr_template(a, &constant);
@@ -673,8 +673,7 @@ impl Lowerer<'_> {
         let (non_media, media_blocks, class_len) =
             crate::media_rules::extract(expanded, class_len, &class_spans)?;
         let expanded = non_media.as_slice();
-        let states =
-            self.fold_states(expanded, target, &class_fallbacks, class_len, scope, locals)?;
+        let states = self.fold_states(expanded, target, &class_meta, class_len, scope, locals)?;
         let expanded = states.as_ref().map_or(expanded, |s| s.attrs.as_slice());
         let mut bindings: Vec<BindingsRow> = Vec::new();
         let mut handlers: Vec<(EventKind, exact_plan::ActionsId, Vec<Code>)> = Vec::new();
@@ -889,7 +888,7 @@ impl Lowerer<'_> {
                     s.fallbacks[index - s.base_len]
                 }
                 Some(s) if index >= s.pressed => false,
-                _ => a.written && class_fallbacks.contains(&(a.name.clone(), a.span)),
+                _ => a.written && class_meta.fallbacks.contains(&(a.name.clone(), a.span)),
             };
             fallbacks.resize(bindings.len(), fallback);
             if let Some(origins) = &mut origins {

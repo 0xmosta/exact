@@ -355,3 +355,609 @@ fn a_focus_scale_stands_beside_the_hovers_and_a_computed_one_is_refused() {
         assert!(e.contains(id), "{part}: {e}");
     }
 }
+
+#[test]
+fn refuses_conditional_class_with_differing_hover_or_focus_looks() {
+    let cases = [
+        (
+            "opacity",
+            ":hover",
+            9,
+            5,
+            r#"style Tab
+  opacity=0.6
+  :hover
+    opacity=0.8
+
+style TabOn
+  opacity=1
+  :hover
+    opacity=1
+
+component App
+  state on = false
+  action flip
+    on = not on
+  view
+    main
+      view class=(on ? TabOn : Tab) press=flip role="tab" aria-selected=on
+        text "Tab"
+"#,
+        ),
+        (
+            "opacity",
+            ":hover",
+            4,
+            5,
+            r#"style Tab
+  opacity=0.6
+  :hover
+    opacity=0.8
+
+style TabOn
+  opacity=1
+
+component App
+  state on = false
+  action flip
+    on = not on
+  view
+    main
+      view class=(on ? TabOn : Tab) press=flip role="tab" aria-selected=on
+        text "Tab"
+"#,
+        ),
+        (
+            "opacity",
+            ":hover",
+            4,
+            5,
+            r#"style Tab
+  opacity=0.6
+  :hover
+    opacity=0.8
+
+component App
+  state on = false
+  view
+    view class=(on ? Tab : none)
+      text "Tab"
+"#,
+        ),
+        (
+            "opacity",
+            ":focus-visible",
+            9,
+            5,
+            r#"style Tab
+  opacity=0.6
+  :focus-visible
+    opacity=0.8
+
+style TabOn
+  opacity=1
+  :focus-visible
+    opacity=1
+
+component App
+  state on = false
+  action flip
+    on = not on
+  view
+    main
+      view class=(on ? TabOn : Tab) press=flip role="tab" aria-selected=on
+        text "Tab"
+"#,
+        ),
+        (
+            "background-color",
+            ":focus-visible",
+            4,
+            5,
+            r##"style Tab
+  opacity=0.6
+  :focus-visible
+    background-color="#eeeeee"
+
+style TabOn
+  opacity=1
+
+component App
+  state on = false
+  view
+    view class=(on ? TabOn : Tab)
+      text "Tab"
+"##,
+        ),
+        (
+            "border-color",
+            ":hover",
+            3,
+            5,
+            r##"style A
+  :hover
+    border-color="#111111 #222222"
+
+style B
+  :hover
+    border-color="#333333"
+
+component App
+  state on = true
+  view
+    box class=(on ? A : B)
+      text "a"
+"##,
+        ),
+        (
+            "border-right-color",
+            ":hover",
+            3,
+            5,
+            r##"style A
+  :hover
+    border-color="#111111"
+
+style B
+  :hover
+    border-top-color="#111111"
+
+component App
+  state on = true
+  view
+    box class=(on ? A : B)
+      text "a"
+"##,
+        ),
+        (
+            "border-top-color",
+            ":hover",
+            4,
+            5,
+            r##"style A
+  :hover
+    border-color="#111111"
+    border-top-color="#222222"
+
+style B
+  :hover
+    border-color="#111111"
+
+component App
+  state on = true
+  view
+    box class=(on ? A : B)
+      text "a"
+"##,
+        ),
+        (
+            "border-top-color",
+            ":hover",
+            4,
+            5,
+            r##"style A
+  :hover
+    border-top-color="#222222"
+    border-color="#111111"
+
+style B
+  :hover
+    border-color="#333333"
+
+component App
+  state on = true
+  view
+    box class=(on ? A : B)
+      text "a"
+"##,
+        ),
+        (
+            "border-top-color",
+            ":hover",
+            7,
+            5,
+            r##"style A
+  opacity=1
+
+style B
+  :hover
+    border-color="#111111"
+    border-top-color="#222222"
+
+component App
+  state on = true
+  view
+    box class=(on ? A : B)
+      text "a"
+"##,
+        ),
+        (
+            "border-top-color",
+            ":focus-visible",
+            4,
+            5,
+            r##"style A
+  :focus-visible
+    border-color="#111111"
+    border-top-color="#222222"
+
+style B
+  :focus-visible
+    border-color="#111111"
+
+component App
+  state on = true
+  view
+    box class=(on ? A : B)
+      text "a"
+"##,
+        ),
+        (
+            "border-right-color",
+            ":hover",
+            3,
+            5,
+            r##"style A
+  :hover
+    border-color="#111111"
+    border-top-color="#111111"
+
+style B
+  :hover
+    border-color="#111111 #222222"
+
+component App
+  state on = true
+  view
+    box class=(on ? A : B)
+      text "a"
+"##,
+        ),
+        (
+            "border-top-color",
+            ":hover",
+            3,
+            28,
+            r##"style A
+  :hover
+    border-color="#111111" border-top-color="#222222"
+
+style B
+  :hover
+    border-color="#111111"
+
+component App
+  state on = true
+  view
+    box class=(on ? A : B)
+      text "a"
+"##,
+        ),
+        (
+            "opacity",
+            ":hover",
+            3,
+            5,
+            r#"style A
+  :hover
+    opacity=0.8
+
+style B
+  :hover
+    opacity=0.9
+
+style C
+  opacity=1
+
+component App
+  state a = true
+  state b = false
+  view
+    box class=(a ? A : b ? B : C)
+      text "a"
+"#,
+        ),
+        (
+            "opacity",
+            ":hover",
+            3,
+            5,
+            r#"style Narrow
+  :hover
+    opacity=0.8
+
+style Wide
+  opacity=1
+
+component App
+  state on = true
+  view
+    list appearance="auto" class=(on ? Narrow : Wide)
+      section
+        text "a"
+"#,
+        ),
+    ];
+    for (prop, state, line, col, src) in cases {
+        let err = contract::compile(src).expect_err("differing conditional look must fail");
+        assert_eq!(err.id, "lower-state-class", "{err}");
+        assert_eq!((err.span.line, err.span.col), (line, col), "{err}");
+        assert!(
+            err.message.contains(&format!("`{prop}`")),
+            "{}",
+            err.message
+        );
+        assert!(err.message.contains(state), "{}", err.message);
+        assert!(
+            err.message.contains("conditional `class=`"),
+            "{}",
+            err.message
+        );
+        assert!(err.message.contains("if`/`else"), "{}", err.message);
+        assert!(!err.message.contains("is computed"), "{}", err.message);
+    }
+}
+
+#[test]
+fn keeps_lower_state_literal_for_authored_computed_looks() {
+    let expected = "`opacity` in `:hover` is computed: the host applies its state on its own, with no round trip to the runner, so its rows are literals (a token's name is one)";
+    let own_ternary = r#"component App
+  state on = false
+  action flip
+    on = not on
+  view
+    main
+      view press=flip role="tab" aria-selected=on
+        :hover
+          opacity=(on ? 1 : 0.8)
+        text "Tab"
+"#;
+    let own_none = r#"component App
+  view
+    view
+      :hover
+        opacity=none
+      text "Tab"
+"#;
+    let own_overrides_class = r#"style Tab
+  :hover
+    opacity=0.8
+
+style TabOn
+  :hover
+    opacity=1
+
+component App
+  state on = false
+  view
+    view class=(on ? TabOn : Tab)
+      :hover
+        opacity=(on ? 0.5 : 0.3)
+      text "Tab"
+"#;
+    for (line, src) in [(9, own_ternary), (5, own_none), (14, own_overrides_class)] {
+        let err = contract::compile(src).expect_err("authored computed look must fail");
+        assert_eq!(err.id, "lower-state-literal", "{err}");
+        assert_eq!(err.span.line, line, "{err}");
+        assert_eq!(err.message, expected);
+    }
+}
+
+#[test]
+fn allows_conditional_class_with_equal_hover_and_focus_looks() {
+    let src = r##"style Tab
+  opacity=0.6
+  :hover
+    opacity=0.8
+  :focus-visible
+    background-color="#eeeeee"
+
+style TabOn
+  opacity=1
+  :hover
+    opacity=0.8
+  :focus-visible
+    background-color="#eeeeee"
+
+component App
+  state on = false
+  action flip
+    on = not on
+  view
+    main
+      view class=(on ? TabOn : Tab) press=flip role="tab" aria-selected=on testId="card"
+        text "Tab"
+"##;
+    let r = booted(contract::compile(src).expect("equal looks across arms must compile"));
+    let k = r.kernel();
+    let node = k.node_by_key(k.find_by_test_id("card")[0]).unwrap();
+    let states: Vec<u8> = node.looks().iter().map(|(s, _)| *s).collect();
+    assert_eq!(states, [LOOK_HOVER, exact_kernel::LOOK_FOCUS_VISIBLE]);
+
+    let matching_override = r##"style A
+  :hover
+    border-color="#111111"
+    border-top-color="#111111"
+
+style B
+  :hover
+    border-color="#111111"
+
+component App
+  state on = true
+  view
+    box class=(on ? A : B)
+      text "a"
+"##;
+    contract::compile(matching_override)
+        .expect("override matching the other arm's shorthand must compile");
+}
+
+#[test]
+fn deduplicates_lower_state_class_across_distinct_arm_sets() {
+    let mut src = String::from("style Panel\n  opacity=0.6\n  :hover\n    opacity=0.8\n\n");
+    for i in 0..contract::MAX_DIAGNOSTICS {
+        src.push_str(&format!("style Other{i}\n  opacity=1\n\n"));
+    }
+    src.push_str("component App\n  state on = true\n  view\n    column\n");
+    for i in 0..contract::MAX_DIAGNOSTICS {
+        src.push_str(&format!(
+            "      box class=(on ? Panel : Other{i})\n        text \"{i}\"\n"
+        ));
+    }
+    src.push_str("      box\n        :hover\n          width=\"10px\"\n        text \"tail\"\n");
+    let errs = contract::compile_path_source_all(std::path::Path::new("app.contract"), &src, false)
+        .err()
+        .expect("must report lower-state-class and trailing lower-state-row");
+    let ids: Vec<&str> = errs.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec!["lower-state-class", "lower-state-row"],
+        "{errs:?}"
+    );
+    assert_eq!(errs[0].span.line, 4);
+}
+
+#[test]
+fn deduplicates_repeated_component_class_expansions_before_diagnostic_cap() {
+    let mut src = String::from(
+        r#"style A
+  :hover
+    opacity=0.8
+
+style B
+  :hover
+    opacity=0.9
+
+component App
+  state v = false
+  view
+    column
+      Item(first=true)
+      Item(first=false)
+"#,
+    );
+    for i in 0..(contract::MAX_DIAGNOSTICS - 2) {
+        src.push_str(&format!(
+            "      box\n        :hover\n          opacity=(v ? 1 : 0.{})\n        text \"{i}\"\n",
+            (i % 9) + 1
+        ));
+    }
+    src.push_str(
+        r#"      box border="bad"
+        text "tail"
+
+component Item
+  props
+    first: bool
+  state on = false
+  view
+    box class=(on ? (first ? A : B) : none)
+      text "x"
+"#,
+    );
+    let errs = contract::compile_path_source_all(std::path::Path::new("app.contract"), &src, false)
+        .err()
+        .expect("must report lower-state-class, authored literals, and trailing shorthand error");
+    assert_eq!(errs.len(), contract::MAX_DIAGNOSTICS, "{errs:?}");
+    assert_eq!(errs[0].id, "lower-state-class", "{errs:?}");
+    assert_eq!((errs[0].span.line, errs[0].span.col), (3, 5), "{errs:?}");
+    assert_eq!(
+        errs.iter().filter(|e| e.id == "lower-state-class").count(),
+        1,
+        "{errs:?}"
+    );
+    assert_eq!(
+        errs.last().map(|e| e.id.as_str()),
+        Some("lower-css-shorthand"),
+        "{errs:?}"
+    );
+
+    // Distinct states, distinct properties, and distinct class expressions keep their own refusals.
+    let distinct_cases = [
+        r#"style A
+  :hover
+    opacity=0.8
+
+style B
+  :focus-visible
+    opacity=0.9
+
+component App
+  view
+    column
+      Item(first=true)
+      Item(first=false)
+
+component Item
+  props
+    first: bool
+  state on = false
+  view
+    box class=(on ? (first ? A : B) : none)
+      text "x"
+"#,
+        r##"style A
+  :hover
+    opacity=0.8
+
+style B
+  :hover
+    color="#111111"
+
+component App
+  view
+    column
+      Item(first=true)
+      Item(first=false)
+
+component Item
+  props
+    first: bool
+  state on = false
+  view
+    box class=(on ? (first ? A : B) : none)
+      text "x"
+"##,
+        r#"style A
+  :hover
+    opacity=0.8
+
+style B
+  :hover
+    opacity=0.9
+
+component App
+  state v = false
+  view
+    column
+      Item(first=true)
+      Item(first=false)
+      box class=(v ? B : none)
+        text "direct"
+
+component Item
+  props
+    first: bool
+  state on = false
+  view
+    box class=(on ? (first ? A : B) : none)
+      text "x"
+"#,
+    ];
+    for case in distinct_cases {
+        let errs =
+            contract::compile_path_source_all(std::path::Path::new("app.contract"), case, false)
+                .err()
+                .expect("distinct refusals must fail");
+        let places: Vec<(&str, u32, u32)> = errs
+            .iter()
+            .map(|e| (e.id.as_str(), e.span.line, e.span.col))
+            .collect();
+        assert_eq!(
+            places,
+            vec![("lower-state-class", 3, 5), ("lower-state-class", 7, 5)],
+            "{errs:?}"
+        );
+    }
+}

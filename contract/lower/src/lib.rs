@@ -321,6 +321,8 @@ pub(crate) struct Lowerer<'a> {
     /// Whether the element being lowered is inside a navigation bar or toolbar (not a popover/dialog/menu inside it).
     bar_context: bool,
     host_transforms: std::collections::BTreeSet<(Span, u32)>,
+    /// First displayed style span per conditional-class state refusal site.
+    state_class_spans: BTreeMap<(u32, u32, u32, String), Span>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -531,6 +533,7 @@ fn lower_with_sites(
         nav_place: Default::default(),
         bar_context: false,
         host_transforms: Default::default(),
+        state_class_spans: BTreeMap::new(),
         arm_scopes: BTreeMap::new(),
         declaration_arms: prune::declaration_arms(ex),
         font_stacks: BTreeMap::new(),

@@ -2378,3 +2378,39 @@ component A
     saved = none
   view
     text "a"
+---
+== lower-state-class
+# LLP 1121 D8: a conditional class expands differing `:hover` rows as a choice expression.
+style Tab
+  opacity=0.6
+  :hover
+    opacity=0.8
+style TabOn
+  opacity=1
+  :hover
+    opacity=1
+component A
+  state on = false
+  action flip
+    on = not on
+  view
+    main
+      view class=(on ? TabOn : Tab) press=flip role="tab" aria-selected=on
+        text "Tab"
+---
+== lower-state-class
+# LLP 1121 D8: a `:hover` row absent from another arm of a conditional class becomes a choice expression.
+style Tab
+  opacity=0.6
+  :hover
+    opacity=0.8
+style TabOn
+  opacity=1
+component A
+  state on = false
+  action flip
+    on = not on
+  view
+    main
+      view class=(on ? TabOn : Tab) press=flip role="tab" aria-selected=on
+        text "Tab"
