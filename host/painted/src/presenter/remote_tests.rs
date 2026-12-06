@@ -410,3 +410,180 @@ fn a_pressable_row_holding_a_control_is_a_stop() {
     assert_eq!(text(&p, "log"), "go;");
     assert_eq!(arrow(&mut p, "ArrowDown"), "next");
 }
+
+/// Boot `source` on a touch device (off a TV, as an Android phone or tablet).
+fn boot_touch(source: &str) -> Presenter<()> {
+    let (mut p, error) = Presenter::boot_with(
+        &crate::test_plan(source),
+        (),
+        (600., 400.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    let phone = boot(false).device().unwrap().clone();
+    assert!(p.set_device(&phone).is_none());
+    p.advance(16.);
+    p
+}
+
+/// Off a TV (touch device), an arrow key reaches `key=` handlers, and
+/// `preventDefault()` cancels the focused control's or role group's default
+/// (LLP 1115.001.003 D3, #3271).
+#[test]
+fn on_a_touch_device_key_handlers_hear_arrows_and_prevent_stops_the_default() {
+    let mut p = boot(false);
+    p.set_focus(Some(id(&p, "a")), 0.);
+    assert_eq!(arrow(&mut p, "ArrowRight"), "a");
+    assert_eq!(text(&p, "log"), "ArrowRight;");
+
+    let mut prevented = boot_touch(
+        r#"component App
+  state level = 4
+  state log = ""
+  action moved(v: number)
+    level = v
+  action heard(k: string)
+    log = `${log}${k};`
+    if k == "ArrowRight"
+      preventDefault()
+  view
+    column width=600 height=400
+      input type="range" min=0 max=10 step=2 value=level input=moved change=moved key=heard testId="range" width=200
+      text `${level}` testId="level"
+      text log testId="log"
+"#,
+    );
+    prevented.set_focus(Some(id(&prevented, "range")), 0.);
+    press(&mut prevented, "ArrowRight", "ArrowRight");
+    assert_eq!(text(&prevented, "log"), "ArrowRight;");
+    assert_eq!(
+        text(&prevented, "level"),
+        "4",
+        "preventDefault stops range step"
+    );
+    press(&mut prevented, "ArrowLeft", "ArrowLeft");
+    assert_eq!(text(&prevented, "log"), "ArrowRight;ArrowLeft;");
+    assert_eq!(
+        text(&prevented, "level"),
+        "2",
+        "unprevented arrow steps range"
+    );
+}
+
+/// Off a TV, a painted `radiogroup` and `tablist` follow the `roles` table
+/// (wrapping, skipping disabled members, and mirroring right to left), and a
+/// range steps and a text field moves its caret.
+#[test]
+fn on_a_touch_device_arrows_work_role_groups_ranges_and_text_fields() {
+    let mut p = boot_touch(
+        r#"component App
+  state pick = "r1"
+  state tabPresses = 0
+  state level = 4
+  action choose(v: string)
+    pick = v
+  action pressTab
+    tabPresses = tabPresses + 1
+  action moved(v: number)
+    level = v
+  view
+    column width=600 height=400 gap=8
+      row role="radiogroup" aria-label="Choice"
+        button "R1" role="radio" aria-checked=(pick == "r1") press=choose("r1") testId="r1" width=60 height=30
+        button "R2" role="radio" aria-checked=(pick == "r2") disabled=true press=choose("r2") testId="r2" width=60 height=30
+        button "R3" role="radio" aria-checked=(pick == "r3") press=choose("r3") testId="r3" width=60 height=30
+      row role="tablist" aria-label="Tabs" direction="rtl"
+        button "T1" role="tab" aria-selected=true press=pressTab testId="t1" width=60 height=30
+        button "T2" role="tab" aria-selected=false disabled=true press=pressTab testId="t2" width=60 height=30
+        button "T3" role="tab" aria-selected=false press=pressTab testId="t3" width=60 height=30
+      input type="range" min=0 max=10 step=2 value=level input=moved change=moved testId="range" width=200
+      input value="abcd" testId="field" width=200 height=30
+      text pick testId="pick"
+      text `${tabPresses}` testId="tabPresses"
+      text `${level}` testId="level"
+"#,
+    );
+    // Radiogroup: ArrowRight skips disabled r2 and presses r3, then wraps to r1.
+    p.set_focus(Some(id(&p, "r1")), 0.);
+    assert_eq!(arrow(&mut p, "ArrowRight"), "r3");
+    assert_eq!(text(&p, "pick"), "r3");
+    assert_eq!(arrow(&mut p, "ArrowRight"), "r1");
+    assert_eq!(text(&p, "pick"), "r1");
+
+    // RTL tablist: ArrowLeft moves forward past disabled t2 without pressing, then wraps.
+    p.set_focus(Some(id(&p, "t1")), 0.);
+    assert_eq!(arrow(&mut p, "ArrowLeft"), "t3");
+    assert_eq!(arrow(&mut p, "ArrowLeft"), "t1");
+    assert_eq!(text(&p, "tabPresses"), "0");
+
+    // Range: horizontal and vertical arrows step by `step`.
+    p.set_focus(Some(id(&p, "range")), 0.);
+    press(&mut p, "ArrowRight", "ArrowRight");
+    assert_eq!(text(&p, "level"), "6");
+    press(&mut p, "ArrowDown", "ArrowDown");
+    assert_eq!(text(&p, "level"), "4");
+
+    // Text field: arrows move the caret.
+    let field = id(&p, "field");
+    p.set_focus(Some(field), 0.);
+    let end = exact_runner::FieldSelection::caret(4);
+    assert_eq!(p.field_selection(field), end);
+    press(&mut p, "ArrowLeft", "ArrowLeft");
+    assert_eq!(
+        p.field_selection(field),
+        exact_runner::FieldSelection::caret(3)
+    );
+    press(&mut p, "ArrowRight", "ArrowRight");
+    assert_eq!(p.field_selection(field), end);
+}
+
+/// Off a TV, an arrow on plain buttons matches the Linux host's focus and
+/// scroll outcome identically (LLP 1115.001.003 D3, first slice).
+#[test]
+fn on_a_touch_device_plain_button_arrows_match_linux() {
+    const PAGE_SRC: &str = r#"component App
+  view
+    scroll testId="scroller" width=600 height=200
+      column width=600 height=800 gap=12
+        button "First" testId="first" width=120 height=40
+        button "Second" testId="second" width=120 height=40
+"#;
+    let plan = crate::test_plan(PAGE_SRC);
+    let (mut linux, error) = Presenter::boot_with(
+        &plan,
+        (),
+        (600., 400.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    linux.advance(16.);
+    let mut touch = boot_touch(PAGE_SRC);
+
+    linux.set_focus(Some(id(&linux, "first")), 0.);
+    touch.set_focus(Some(id(&touch, "first")), 0.);
+    let scroller_linux = id(&linux, "scroller");
+    let scroller_touch = id(&touch, "scroller");
+    for key in ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"] {
+        assert_eq!(
+            arrow(&mut touch, key),
+            arrow(&mut linux, key),
+            "focus after {key}"
+        );
+        assert_eq!(
+            touch.scroll_of(scroller_touch),
+            linux.scroll_of(scroller_linux),
+            "scroller offset after {key}"
+        );
+        assert_eq!(
+            touch.scroll_of(PAGE),
+            linux.scroll_of(PAGE),
+            "page offset after {key}"
+        );
+    }
+}

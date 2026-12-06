@@ -56,8 +56,8 @@ impl<D: DataSource + Default> CanvasHost<D> {
         self.force = true;
     }
 
-    /// A key by its web names, down and up: Tab, and a remote's D-pad arrows
-    /// and Select (LLP 1115.001.003 D3). They take the Linux display's
+    /// A key by its web names, down and up: Tab, arrows (without Ctrl, Alt or
+    /// Meta off a TV), and a TV remote's Select (LLP 1115.001.003 D3). They take the Linux display's
     /// named-key path ([`crate::presenter::Presenter::hardware_key`]).
     /// Android tells Shift with the key, not as a press of its own, so it is
     /// held for this key alone, as a field's Shift+Tab holds it

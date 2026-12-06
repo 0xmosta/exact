@@ -420,7 +420,7 @@ fn boot_as(plan: &[u8], size: (f32, f32), platform: exact_runner::page::Platform
 /// Hand-painted composite group (#3271): drives the exact `Toolbar` example
 /// from `docs/contract-for-agents.md` on the shared painted presenter for
 /// roving `tabindex`, `exactPage().dir` RTL mirroring, multi-instance ID
-/// isolation, `android`/`tvos` all-stops `tabindex`, focused and unfocused
+/// isolation, `android` roving `tabindex` vs `tvos` all-stops `tabindex`, focused and unfocused
 /// removal, wrapper-box `key=` Tab stop, and unprojected `toolbarPlacement`.
 #[test]
 fn hand_painted_toolbar_guide_example_roves_mirrors_rtl_and_recovers_focus() {
@@ -518,10 +518,37 @@ fn hand_painted_toolbar_guide_example_roves_mirrors_rtl_and_recovers_focus() {
         ],
     );
 
-    // On android and tvos, enabled members keep tabindex=0 (disabled Off stays -1) so Tab/focus
+    // On android, arrows reach key=, so the toolbar keeps one roving Tab stop.
+    {
+        let mut pa = boot_as(&plan, (480., 600.), Platform::Android);
+        for (name, expected) in [
+            ("tools-Cut", Some(0)),
+            ("tools-Off", Some(-1)),
+            ("tools-Copy", Some(-1)),
+            ("tools-Pin", Some(-1)),
+        ] {
+            let tab_index = pa
+                .host
+                .kernel()
+                .node(id(&pa, name))
+                .and_then(|n| n.props.get(PropId::TabIndex).and_then(|v| v.as_int()));
+            assert_eq!(tab_index, expected, "Android {name} tabindex");
+        }
+        focus(&mut pa, "tools-prev");
+        keys(
+            &mut pa,
+            &[
+                ("Tab", "tools-Cut"),
+                ("ArrowRight", "tools-Copy"),
+                ("Tab", "tools-out"),
+            ],
+        );
+    }
+
+    // On tvos, enabled members keep tabindex=0 (disabled Off stays -1) so focus
     // reaches every enabled control without arrow keys.
-    for platform in [Platform::Android, Platform::Tvos] {
-        let mut pp = boot_as(&plan, (480., 600.), platform);
+    {
+        let mut pp = boot_as(&plan, (480., 600.), Platform::Tvos);
         for (name, expected) in [
             ("tools-Cut", Some(0)),
             ("tools-Off", Some(-1)),
@@ -533,7 +560,7 @@ fn hand_painted_toolbar_guide_example_roves_mirrors_rtl_and_recovers_focus() {
                 .kernel()
                 .node(id(&pp, name))
                 .and_then(|n| n.props.get(PropId::TabIndex).and_then(|v| v.as_int()));
-            assert_eq!(tab_index, expected, "{platform:?} {name} tabindex");
+            assert_eq!(tab_index, expected, "Tvos {name} tabindex");
         }
         focus(&mut pp, "tools-prev");
         keys(

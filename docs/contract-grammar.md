@@ -3833,7 +3833,7 @@ the update's focus commands or autofocus. A nested focus transition
 from commit processing does not cancel the outgoing event.
 
 `key` is the DOM's `keydown` and `keyup` its `keyup`, on every host (web,
-macOS, iOS and iPadOS with a hardware keyboard, Linux):
+macOS, iOS, iPadOS and Android with a hardware keyboard, Linux, Windows):
 
 - **Where.** The key goes to the focused element: a field or textarea being
   edited, a `button`, or any element with a `press`, `focus`, `blur` or `key`
@@ -3847,7 +3847,7 @@ macOS, iOS and iPadOS with a hardware keyboard, Linux):
   whose target is `<body>`, and a `preventDefault()` there cancels the key's
   default (Tab's move to the first stop; the terminal's scroll). Hearing a
   key this way does not focus the root: it gets no `focus` event and no
-  ring. So on the web, macOS, iOS, Linux and Windows. Nor is the first root
+  ring. So on the web, macOS, iOS, Linux, Windows and Android. Nor is the first root
   a Tab stop for what it hears this way: a `key`, `keyup`, `copy`, `cut` or
   `paste` handler alone gives it no `tabindex` on the web and no focus on
   the other hosts, so a click on the page's text does not focus the root
@@ -3855,8 +3855,10 @@ macOS, iOS and iPadOS with a hardware keyboard, Linux):
   `tabindex`, makes it a stop as it makes any element one. On tvOS, where
   a node hears the remote only while it holds the focus, such a root stays
   a stop. The terminal's root hears `key` alone, and first, as its focused
-  node's handler does: before the shortcuts and a dialog's Escape. Android
-  hands keys only to a focused field.
+  node's handler does: before the shortcuts and a dialog's Escape. On Android,
+  keys forwarded to the page (**What** below) reach the focused element or the
+  first root; a hosted text field keeps its own keys (apart from Tab and its
+  action key).
   On the Mac a click on a `button`, or on a box that is only pressable, leaves
   the focus where it is, as a click on an AppKit button does: a field beside
   it keeps its caret, and its pending `change` is committed before the `press`
@@ -3868,7 +3870,14 @@ macOS, iOS and iPadOS with a hardware keyboard, Linux):
   included (`"a"`, `"A"`, `"7"`, `" "`, `"/"`), or the key's name (`"Enter"`,
   `"Escape"`, `"Tab"`, `"Backspace"`, `"Delete"`, `"ArrowUp"`…, `"Home"`,
   `"End"`, `"PageUp"`, `"PageDown"`, `"F1"`…, `"Shift"`). Every key is heard,
-  printable ones in a field included. On macOS and iOS, keys an input
+  printable ones in a field included. On Android's page, printable characters,
+  Enter and Backspace reach `key` and `keycapture` (keydown only) at the focused
+  element or the first root, and Tab (without Ctrl, Alt or Meta), the four
+  arrows (without Ctrl, Alt or Meta off a TV) and a TV remote's Select reach
+  `key`, `keycapture` and `keyup`; Home, End, PageUp, PageDown, Delete, Escape,
+  function keys, standalone modifiers, and Ctrl/Alt/Meta chords on Tab, off-TV
+  arrows and (apart from AltGr characters) printable keys do not. On macOS and
+  iOS, keys an input
   method is composing are its own, but for two: a modifier's own press and
   release (so a Shift let go mid-syllable is still a keyup), and a ⌘ chord,
   whose keydown commits the composed text first: the chord's `key` handlers

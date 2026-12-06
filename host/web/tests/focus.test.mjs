@@ -684,10 +684,10 @@ ${combobox.replace('      else if k == "Escape"\n', `      else if k == "Escape"
 // Hand-painted composite group (#3271): drives the Toolbar example from
 // docs/contract-for-agents.md for roving tabindex (forward and backward Tab
 // re-entry), disabled-item skipping, exactPage().dir RTL mirroring,
-// multi-instance ID isolation, android/tvos all-stops tabindex, focus
+// multi-instance ID isolation, android roving tabindex vs tvos all-stops tabindex, focus
 // recovery on member removal through the empty-group fallback, and
 // unprojected toolbarPlacement having no built-in arrow keys.
-webGuideTest('hand-painted toolbar example keeps one Tab stop, isolates instances, mirrors RTL, and keeps android/tvos stops', async () => {
+webGuideTest('hand-painted toolbar example keeps one Tab stop on web and android, isolates instances, mirrors RTL, and keeps tvos stops', async () => {
   const guide = readTextFile(resolve(ROOT, 'docs/contract-for-agents.md'), 'utf8');
   const toolbar = guide.match(/#### A hand-painted group[\s\S]*?```contract\n([\s\S]*?)\n```/)?.[1];
   expect(toolbar, 'hand-painted group Toolbar contract block').toBeTruthy();
@@ -791,10 +791,33 @@ ${toolbar}`;
       await page.keyboard.press('Tab');
       expect(await active()).toBe(`placed-${kind}-two`);
     }
-    // On android and tvos, every enabled member stays tabindex=0 (disabled Off stays -1) so Tab/focus reaches all of them.
-    for (const platform of ['android', 'tvos']) {
+    // On android, arrows reach key=, so the toolbar keeps one roving Tab stop.
+    {
+      const pAndroid = await browser.newPage();
+      await pAndroid.goto(`${served.url}?agent=1&platform=android`);
+      await pAndroid.locator('[data-testid="tools-prev"]').waitFor();
+      expect(await pAndroid.evaluate(() => ['Cut', 'Off', 'Copy', 'Pin'].map(name => {
+        const el = document.getElementById(`tools-${name}`);
+        return { name, tabIndex: el.tabIndex, disabled: el.disabled };
+      }))).toEqual([
+        { name: 'Cut', tabIndex: 0, disabled: false },
+        { name: 'Off', tabIndex: -1, disabled: true },
+        { name: 'Copy', tabIndex: -1, disabled: false },
+        { name: 'Pin', tabIndex: -1, disabled: false },
+      ]);
+      await pAndroid.locator('[data-testid="tools-prev"]').focus();
+      await pAndroid.keyboard.press('Tab');
+      expect(await active(pAndroid)).toBe('tools-Cut');
+      await pAndroid.keyboard.press('ArrowRight');
+      expect(await active(pAndroid)).toBe('tools-Copy');
+      await pAndroid.keyboard.press('Tab');
+      expect(await active(pAndroid)).toBe('tools-out');
+      await pAndroid.close();
+    }
+    // On tvos, every enabled member stays tabindex=0 (disabled Off stays -1) so focus reaches all of them.
+    {
       const p2 = await browser.newPage();
-      await p2.goto(`${served.url}?agent=1&platform=${platform}`);
+      await p2.goto(`${served.url}?agent=1&platform=tvos`);
       await p2.locator('[data-testid="tools-prev"]').waitFor();
       expect(await p2.evaluate(() => ['Cut', 'Off', 'Copy', 'Pin'].map(name => {
         const el = document.getElementById(`tools-${name}`);

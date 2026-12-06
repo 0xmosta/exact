@@ -20,8 +20,9 @@ macro_rules! canvas_jni_keys {
             with(|h| h.key(ch, backspace == JNI_TRUE));
         }
 
-        /// A key, down or up, by the web's `code` and `key`: Tab, or a
-        /// remote's D-pad arrow or Select (LLP 1115.001.003 D3).
+        /// A key, down or up, by the web's `code` and `key`: Tab, arrows
+        /// (without Ctrl, Alt or Meta off a TV), or a TV remote's Select
+        /// (LLP 1115.001.003 D3).
         #[no_mangle]
         pub unsafe extern "system" fn Java_dev_exact_canvas_Native_namedKey(
             env: *mut JNIEnv,

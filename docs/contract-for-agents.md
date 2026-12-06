@@ -3983,9 +3983,9 @@ real`; `clock settle` can return just before them.
 
 A composite widget's focus and keys come from its structure — a built-in tag or an ARIA
 `role` — rather than focus-behaviour attributes or traversal commands (LLP 1115,
-LLP 1166.000). On the web, macOS, iOS (with a hardware keyboard), Linux and Windows, a
-painted `radiogroup`, `tablist` or `menu` follows one kernel table (`roles` in
-[`schema.json`](../kernel/tables/schema.json), held to
+LLP 1166.000). On the web, macOS, iOS and Android off a TV (with a hardware keyboard),
+Linux and Windows, a painted `radiogroup`, `tablist` or `menu` follows one kernel table
+(`roles` in [`schema.json`](../kernel/tables/schema.json), held to
 [`role-key-cases.json`](../kernel/tables/role-key-cases.json)) for its members, arrow keys,
 wrapping, right-to-left mirroring, skipping ineligible members, and — for `radiogroup` and
 `tablist`, where Tab reaches buttons — its single Tab stop; built-in role keys match a
@@ -3993,9 +3993,9 @@ lowercase role written alone.
 
 | Widget | Write | Supplied by | Recipe / notes |
 | --- | --- | --- | --- |
-| Segmented control | `row role="radiogroup"` of `button role="radio" aria-checked=…` | Tag or role | [Remembered setting](recipes/persisted-setting.md). Platform control where projected; otherwise the kernel `roles` table on the five hosts above. |
-| Tabs | `row role="tablist"` of `button role="tab" aria-selected=…` | Tag or role | [Tabs](recipes/tabs.md). Platform control where projected; otherwise the kernel `roles` table on the five hosts above. |
-| Menu | `popover="auto" role="menu"` opened by `popovertarget` or `contextPopover` | Tag or role | [List rows](recipes/list-rows.md). Platform menu or menu surface where projected; otherwise the kernel `roles` table on the five hosts above. |
+| Segmented control | `row role="radiogroup"` of `button role="radio" aria-checked=…` | Tag or role | [Remembered setting](recipes/persisted-setting.md). Platform control where projected; otherwise the kernel `roles` table on the six hosts above. |
+| Tabs | `row role="tablist"` of `button role="tab" aria-selected=…` | Tag or role | [Tabs](recipes/tabs.md). Platform control where projected; otherwise the kernel `roles` table on the six hosts above. |
+| Menu | `popover="auto" role="menu"` opened by `popovertarget` or `contextPopover` | Tag or role | [List rows](recipes/list-rows.md). Platform menu or menu surface where projected; otherwise the kernel `roles` table on the six hosts above. |
 | Single-choice picker | `select` of `option`s | Tag or role | [Grouped form](recipes/grouped-form.md). Built-in control. |
 | Date or time picker | `input type="date"`, `"time"`, `"datetime-local"` | Tag or role | [Grouped form](recipes/grouped-form.md). Built-in control. |
 | List | `list` (plain or `appearance="auto"`) | Tag or role | [List rows](recipes/list-rows.md), [grouped form](recipes/grouped-form.md). Built-in control. |
@@ -4011,11 +4011,11 @@ prefix for its member IDs, fallback ID and `focus()` targets, mirror `ArrowLeft`
 `ArrowRight` with the page's writing direction (`exactPage().dir`), track current focus
 separately from the remembered stop so unfocused removal does not steal focus, and call
 `focus(id)` on a surviving neighbour — or a fallback control outside the group — when the
-focused item is removed. Roving `tabindex` keeps the group to one Tab stop on the web and
-Linux (the terminal walks every eligible control whatever its `tabindex`, while running
-arrow movement and removal recovery). On an Android phone with a hardware keyboard and on
-tvOS, arrow keys do not reach `key=`, so the example keeps every enabled member at
-`tabindex=0` when `exactPage().platform` is `"android"` or `"tvos"`:
+focused item is removed. Roving `tabindex` keeps the group to one Tab stop on the web, macOS, iOS and Android (with
+a hardware keyboard), Linux and Windows (the terminal walks every eligible control whatever
+its `tabindex`, while running arrow movement and removal recovery). On tvOS, arrow keys do
+not reach `key=`, so the example keeps every enabled member at `tabindex=0` when
+`exactPage().platform` is `"tvos"`:
 
 ```contract
 shape Page
@@ -4034,7 +4034,7 @@ component Toolbar
   state at = "Cut"
   state cur = ""
   derive ok = xs.filter(t => t != "Off")
-  derive allStops = page.platform == "android" or page.platform == "tvos"
+  derive allStops = page.platform == "tvos"
   action on(x: string)
     at = x
     cur = x
@@ -4096,8 +4096,8 @@ test "keys" on web, linux
   type "tools-Cut" key "Space"
   expect focused "tools-out"
 
-test "all stops on android" on web, linux
-  prefer platform android
+test "all stops on tvos" on web, linux
+  prefer platform tvos
   type "tools-prev" key "Tab"
   expect focused "tools-Cut"
   type "tools-Cut" key "Tab"

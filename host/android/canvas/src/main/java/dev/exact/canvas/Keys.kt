@@ -1,9 +1,13 @@
 package dev.exact.canvas
 
 import android.content.Context
+import android.hardware.input.InputManager
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -21,10 +25,20 @@ import android.view.inputmethod.InputMethodManager
  */
 class Keys(private val view: ExactView) {
     private val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-    /** The device is a TV, whose remote's D-pad is exact2's ([named]). */
+    /** The device is a TV, whose remote's Select is exact2's ([named]). */
     private val tv = Device.tv(view.context)
     /** What exact2 last asked for ([show]): 0 none, 1 an input, 3 a textarea. */
     private var shown = 0
+    /** Named keys whose down exact2 took, keyed by `(deviceId, keyCode)` ([pressKey]), so each device's release goes
+     * through even if modifiers change or focus moves while held, and a declined chord sends no stray keyup. */
+    private val pressed = LinkedHashMap<Long, Pair<String, String>>(8)
+    private val input = (view.context.applicationContext ?: view.context).getSystemService(Context.INPUT_SERVICE) as? InputManager
+    private var listening = false
+    private val devices = object : InputManager.InputDeviceListener {
+        override fun onInputDeviceAdded(deviceId: Int) {}
+        override fun onInputDeviceChanged(deviceId: Int) {}
+        override fun onInputDeviceRemoved(deviceId: Int) { pressed.keys.removeAll { (it ushr 32).toInt() == deviceId } }
+    }
 
     init {
         view.isFocusable = true
@@ -32,7 +46,30 @@ class Keys(private val view: ExactView) {
         // The app draws its own focus; the platform's highlight is a grey wash over the whole view whenever the window
         // is not in touch mode (a launch by `am start`, a keyboard): 223 for 254 white in every recording.
         view.defaultFocusHighlightEnabled = false
+        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = listen(true)
+            override fun onViewDetachedFromWindow(v: View) { listen(false); pressed.clear() }
+        })
+        if (view.isAttachedToWindow) listen(true)
     }
+
+    private fun listen(on: Boolean) {
+        if (on == listening) return
+        listening = on
+        if (on) input?.registerInputDeviceListener(devices, Handler(Looper.getMainLooper()))
+        else input?.unregisterInputDeviceListener(devices)
+    }
+
+    internal fun record(e: KeyEvent, pair: Pair<String, String>) {
+        val key = pressKey(e)
+        if (!pressed.containsKey(key) && pressed.size >= MAX_PRESSED) pressed.entries.iterator().let { it.next(); it.remove() }
+        pressed[key] = pair
+        check(pressed.size <= MAX_PRESSED) { "unexpected named key count: ${pressed.size}" }
+    }
+
+    internal fun hasPressed(e: KeyEvent): Boolean = pressed.containsKey(pressKey(e))
+
+    internal fun forget(e: KeyEvent) { pressed.remove(pressKey(e)) }
 
     fun editing() = shown != 0
 
@@ -55,10 +92,12 @@ class Keys(private val view: ExactView) {
     /** A key down: a key exact2 hears by name ([named]), or a character, Enter or Backspace typed at the focused
      * field. Whether it was taken. */
     fun down(e: KeyEvent): Boolean {
-        named(e, tv)?.let { (code, key) ->
-            Exact.namedKey(code, key, true, e.repeatCount > 0, e.isShiftPressed)
+        named(e, tv)?.let { pair ->
+            record(e, pair)
+            Exact.namedKey(pair.first, pair.second, true, e.repeatCount > 0, e.isShiftPressed)
             return true
         }
+        if (e.repeatCount == 0) forget(e)
         when (e.keyCode) {
             KeyEvent.KEYCODE_DEL -> Exact.key(0, true)
             KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> Exact.key('\n'.code, false)
@@ -71,29 +110,48 @@ class Keys(private val view: ExactView) {
         return true
     }
 
-    /** A key up: the release of a key exact2 hears by name ([named]). Whether it was taken. */
+    /** A key up: the release of a named key whose down exact2 took. Whether it was taken. */
     fun up(e: KeyEvent): Boolean {
-        val (code, key) = named(e, tv) ?: return false
+        val (code, key) = pressed.remove(pressKey(e)) ?: return false
         Exact.namedKey(code, key, false, false, e.isShiftPressed)
         return true
     }
 
     companion object {
-        /** A key exact2 hears by the web's `code` and `key`, not as a character, or null. Tab, whose character is
-         * U+0009, moves exact2's focus (LLP 1115.001 D7.6), and Shift+Tab moves it back; with Ctrl, Alt or Meta held
-         * it is Android's. On a TV ([tv]) a remote's keys (LLP 1115.001.003 D3): the D-pad's arrows, and Select, which a `key` handler
-         * hears as Enter, as Chrome on Android sends DPAD_CENTER. A phone keyboard's arrows keep Android's handling. */
-        internal fun named(e: KeyEvent, tv: Boolean): Pair<String, String>? = when (e.keyCode) {
-            KeyEvent.KEYCODE_TAB -> if (e.isCtrlPressed || e.isAltPressed || e.isMetaPressed) null else "Tab" to "Tab"
-            else -> if (tv) remote(e.keyCode) else null
+        internal const val MAX_PRESSED = 64
+
+        internal fun pressKey(e: KeyEvent): Long =
+            (e.deviceId.toLong() shl 32) or (e.keyCode.toLong() and 0xffffffffL)
+
+        /** A key exact2 hears by the web's `code` and `key`, not as a character, or null. Tab (whose character is
+         * U+0009; LLP 1115.001 D7.6) goes by name on every device unless Ctrl, Alt or Meta is held. The four arrows
+         * (LLP 1115.001.003 D3) go by name on every device, keeping Ctrl, Alt and Meta chords on Android off a TV;
+         * Shift is forwarded with the key. On a TV ([tv]), Select goes as `Select` / `Enter`, as Chrome on Android
+         * sends DPAD_CENTER. */
+        internal fun named(e: KeyEvent, tv: Boolean): Pair<String, String>? {
+            val chord = e.isCtrlPressed || e.isAltPressed || e.isMetaPressed
+            return when (e.keyCode) {
+                KeyEvent.KEYCODE_TAB -> if (chord) null else "Tab" to "Tab"
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_BUTTON_SELECT -> if (tv) "Select" to "Enter" else null
+                else -> if (!tv && chord) null else arrow(e.keyCode)
+            }
         }
 
-        private fun remote(keyCode: Int): Pair<String, String>? = when (keyCode) {
+        private fun arrow(keyCode: Int): Pair<String, String>? = when (keyCode) {
             KeyEvent.KEYCODE_DPAD_UP -> "ArrowUp" to "ArrowUp"
             KeyEvent.KEYCODE_DPAD_DOWN -> "ArrowDown" to "ArrowDown"
             KeyEvent.KEYCODE_DPAD_LEFT -> "ArrowLeft" to "ArrowLeft"
             KeyEvent.KEYCODE_DPAD_RIGHT -> "ArrowRight" to "ArrowRight"
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_BUTTON_SELECT -> "Select" to "Enter"
+            else -> null
+        }
+
+        /** Focus direction for a key exact2 takes out of a media controller, or null when Android keeps it. */
+        internal fun focusDirection(e: KeyEvent, tv: Boolean): Int? = when (named(e, tv)?.first) {
+            "Tab" -> if (e.isShiftPressed) View.FOCUS_BACKWARD else View.FOCUS_FORWARD
+            "ArrowUp" -> View.FOCUS_UP
+            "ArrowDown" -> View.FOCUS_DOWN
+            "ArrowLeft" -> View.FOCUS_LEFT
+            "ArrowRight" -> View.FOCUS_RIGHT
             else -> null
         }
 

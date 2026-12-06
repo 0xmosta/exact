@@ -427,40 +427,40 @@ class Natives internal constructor(
     fun controller(id: Int): View? = elements[id]?.takeIf { it.kind == 0 && !it.parked }?.let { players[it.view]?.controller }
 
     var reader: View? = null // Takes the window focus back from a media controller (LLP 1042.001 D4).
+    /** Edge arrows forwarded to a non-[ExactView] [reader] off a TV, keyed by [Keys.pressKey]. */
+    private val forwarded = LinkedHashSet<Long>(4)
 
-    /**
-     * A key that the view holding the focus did not take and that would move the focus out of a media controller
-     * (Tab, Shift+Tab, an arrow at its edge) is exact2's: the reader's view takes the focus back and hears the key, so
-     * exact2 moves its own focus on from the video (LLP 1042.001 D4). A key the reader does not take either (a
-     * phone's arrows: only a TV's remote moves exact2's focus by them) leaves the focus in the controller.
-     */
+    /** Keys leaving a media controller (LLP 1042.001 D4) and releases of presses exact2 took go to [reader];
+     * off a TV an edge arrow keeps controller focus until exact2 moves it away. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val keys = (reader as? ExactView)?.keys
+        if (event.action == KeyEvent.ACTION_UP) {
+            val ours = keys?.hasPressed(event) ?: forwarded.remove(Keys.pressKey(event))
+            return if (ours) reader?.dispatchKeyEvent(event) == true else super.dispatchKeyEvent(event)
+        }
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) keys?.forget(event) ?: forwarded.remove(Keys.pressKey(event))
         if (super.dispatchKeyEvent(event)) return true
         if (event.action != KeyEvent.ACTION_DOWN) return false
-        val direction = direction(event) ?: return false
+        val tv = Device.tv(context)
+        val direction = Keys.focusDirection(event, tv) ?: return false
         val focused = findFocus() ?: return false
         val e = place(focused)?.let { elements[it] }?.takeIf { it.kind == 0 } ?: return false
         var next = focused.focusSearch(direction)
         while (next != null && next !== e.view) next = next.parent as? View
         if (next != null) return false
-        val reader = reader?.takeIf { it.requestFocus() } ?: return false
+        val reader = reader ?: return false
+        if (direction != View.FOCUS_FORWARD && direction != View.FOCUS_BACKWARD && !tv) {
+            if (reader.dispatchKeyEvent(event) && focused.isFocused && keys == null) {
+                if (forwarded.size >= Keys.MAX_PRESSED) forwarded.iterator().let { it.next(); it.remove() }
+                forwarded.add(Keys.pressKey(event))
+            }
+            return true
+        }
+        if (!reader.requestFocus()) return false
+        forwarded.clear()
         if (reader.dispatchKeyEvent(event)) return true
         focused.requestFocus()
         return true
-    }
-
-    /** The way [event] moves the focus, as the window's own navigation reads it, or null. */
-    private fun direction(event: KeyEvent): Int? = when (event.keyCode) {
-        KeyEvent.KEYCODE_TAB -> when {
-            event.isCtrlPressed || event.isAltPressed || event.isMetaPressed -> null
-            event.isShiftPressed -> View.FOCUS_BACKWARD
-            else -> View.FOCUS_FORWARD
-        }
-        KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
-        KeyEvent.KEYCODE_DPAD_DOWN -> View.FOCUS_DOWN
-        KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
-        KeyEvent.KEYCODE_DPAD_RIGHT -> View.FOCUS_RIGHT
-        else -> null
     }
 
     /** A controller reports itself only where its node stands ([Access]), not again among the layer's views. */
@@ -1294,7 +1294,7 @@ class Natives internal constructor(
                 p.update(json, e.w, e.h, from)
                 e.started = true
                 // exact2's focus left the controller: the reader's view takes the window's focus back (D4).
-                if (!json.optBoolean("focused") && view.hasFocus()) reader?.requestFocus()
+                if (!json.optBoolean("focused") && view.hasFocus()) { forwarded.clear(); reader?.requestFocus() }
                 // Until the reader says where its row is, a lazy video waits to be seen ([near] shows it).
                 val shown = !e.hidden && (e.inView || !lazyVideo || !lazy || e.rows.contains(0))
                 if (shown != e.playing) { e.playing = shown; p.shown(shown) }

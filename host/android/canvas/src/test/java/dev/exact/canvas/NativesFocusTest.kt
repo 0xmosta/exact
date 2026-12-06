@@ -51,24 +51,46 @@ class NativesFocusTest {
         override fun release() { released = true }
     }
 
-    /** The reader's view, which takes Tab, as exact2 moves its focus by it, and no arrow, as on a phone. */
-    private class Reader(context: android.content.Context) : View(context) {
+    /** The reader's view, which takes Tab and optionally arrows. */
+    private class Reader(
+        context: android.content.Context,
+        private val takesArrows: Boolean = false,
+        private val onArrowDown: (() -> Unit)? = null,
+    ) : View(context) {
         val heard = ArrayList<Int>()
+        val heardUp = ArrayList<Int>()
+        var attempts = 0
         init { isFocusable = true; isFocusableInTouchMode = true }
+        private fun takes(keyCode: Int) = keyCode == KeyEvent.KEYCODE_TAB || takesArrows && keyCode in setOf(
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+        )
         override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-            if (keyCode != KeyEvent.KEYCODE_TAB) return false
+            attempts++
+            if (!takes(keyCode)) return false
             heard += keyCode
+            if (keyCode != KeyEvent.KEYCODE_TAB) onArrowDown?.invoke()
+            return true
+        }
+        override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+            if (!takes(keyCode)) return false
+            heardUp += keyCode
             return true
         }
     }
 
     private class Setup(val activity: Activity, val reader: Reader, val natives: Natives, val player: Player)
 
-    private fun setup(): Setup {
+    private fun setup(takesArrows: Boolean = false, tv: Boolean = false, onArrowDown: (() -> Unit)? = null): Setup {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        if (tv) {
+            activity.resources.configuration.uiMode =
+                (activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK.inv()) or
+                    android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+        }
         var made: Player? = null
         val natives = Natives(activity, { File(".") }, emptyMap(), { context -> Player(context).also { made = it } })
-        val reader = Reader(activity)
+        val reader = Reader(activity, takesArrows, onArrowDown)
         natives.reader = reader
         activity.setContentView(FrameLayout(activity).apply { addView(reader, 400, 400); addView(natives, 400, 400) })
         natives.ensure(1, 0, 100, 50, props(focused = true), 0)
@@ -87,6 +109,11 @@ class NativesFocusTest {
         return s.activity.window.decorView.dispatchKeyEvent(down)
     }
 
+    private fun release(s: Setup, code: Int, meta: Int = 0): Boolean {
+        val up = KeyEvent(0, 0, KeyEvent.ACTION_UP, code, 0, meta)
+        return s.activity.window.decorView.dispatchKeyEvent(up)
+    }
+
     @Test fun tabOutOfTheControllerGoesToTheReader() {
         for (meta in listOf(0, KeyEvent.META_SHIFT_ON)) {
             val s = setup()
@@ -98,10 +125,132 @@ class NativesFocusTest {
     }
 
     @Test fun anArrowTheReaderDoesNotTakeLeavesTheFocusInTheController() {
-        val s = setup()
+        val s = setup(tv = true)
         assertTrue(press(s, KeyEvent.KEYCODE_DPAD_LEFT))
+        assertEquals(1, s.reader.attempts)
         assertTrue(s.player.button.isFocused)
         assertEquals(emptyList<Int>(), s.reader.heard)
+    }
+
+    @Test fun anArrowAtTheControllersEdgeForwardsOffATvWhileKeepingFocusAndHandsOffOnATv() {
+        // Off a TV, a handler that records the arrow leaves window focus in the controller and hears down + up.
+        val phone = setup(takesArrows = true, tv = false)
+        assertTrue(press(phone, KeyEvent.KEYCODE_DPAD_LEFT))
+        assertTrue(phone.player.button.isFocused)
+        assertEquals(listOf(KeyEvent.KEYCODE_DPAD_LEFT), phone.reader.heard)
+        assertTrue(release(phone, KeyEvent.KEYCODE_DPAD_LEFT))
+        assertTrue(phone.player.button.isFocused)
+        assertEquals(listOf(KeyEvent.KEYCODE_DPAD_LEFT), phone.reader.heardUp)
+        // Modified arrow chords off a TV stay Android's and do not reach the reader.
+        for (chord in listOf(KeyEvent.META_CTRL_ON, KeyEvent.META_ALT_ON, KeyEvent.META_META_ON)) {
+            assertFalse(press(phone, KeyEvent.KEYCODE_DPAD_LEFT, chord))
+        }
+        assertEquals(listOf(KeyEvent.KEYCODE_DPAD_LEFT), phone.reader.heard)
+
+        // Off a TV, when the handler calls focus(id), the media-focus update transfers window focus to the reader.
+        lateinit var moving: Setup
+        moving = setup(takesArrows = true, tv = false) {
+            moving.natives.ensure(1, 0, 100, 50, props(focused = false), 0)
+        }
+        assertTrue(press(moving, KeyEvent.KEYCODE_DPAD_LEFT))
+        assertEquals(listOf(KeyEvent.KEYCODE_DPAD_LEFT), moving.reader.heard)
+        assertTrue(moving.reader.isFocused)
+        assertTrue(release(moving, KeyEvent.KEYCODE_DPAD_LEFT))
+        assertEquals(listOf(KeyEvent.KEYCODE_DPAD_LEFT), moving.reader.heardUp)
+
+        // On a TV, an edge arrow hands window focus to the reader (preserving modified arrows on TV too).
+        for (meta in listOf(0, KeyEvent.META_CTRL_ON)) {
+            val tv = setup(takesArrows = true, tv = true)
+            assertTrue(press(tv, KeyEvent.KEYCODE_DPAD_LEFT, meta))
+            assertTrue(tv.reader.isFocused)
+            assertEquals(listOf(KeyEvent.KEYCODE_DPAD_LEFT), tv.reader.heard)
+        }
+    }
+
+    @Test @Config(shadows = [KeysTest.NamedHost::class])
+    fun aPhonesMediaControllerEdgeArrowDeliversDownAndUpThroughExactViewEvenIfCtrlIsPressedBeforeRelease() {
+        KeysTest.NamedHost.sent.clear()
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        var made: Player? = null
+        val natives = Natives(activity, { File(".") }, emptyMap(), { context -> Player(context).also { made = it } })
+        val reader = ExactView(activity, false) {}.also { it.keys = Keys(it) }
+        natives.reader = reader
+        activity.setContentView(FrameLayout(activity).apply { addView(reader, 400, 400); addView(natives, 400, 400) })
+        natives.ensure(1, 0, 100, 50, props(focused = true), 0)
+        shadowOf(Looper.getMainLooper()).idle()
+        val player = made!!
+        assertTrue(player.button.requestFocus())
+
+        assertTrue(activity.window.decorView.dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, 0, 0)))
+        assertTrue(player.button.isFocused)
+        assertTrue(activity.window.decorView.dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT, 0, KeyEvent.META_CTRL_ON)))
+        assertTrue(player.button.isFocused)
+        assertEquals(
+            listOf("ArrowLeft:ArrowLeft:true:false:false", "ArrowLeft:ArrowLeft:false:false:false"),
+            KeysTest.NamedHost.sent,
+        )
+        assertFalse(activity.window.decorView.dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, 0, KeyEvent.META_ALT_ON)))
+        assertFalse(activity.window.decorView.dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT, 0, 0)))
+        assertEquals(2, KeysTest.NamedHost.sent.size)
+    }
+
+    /** Pressing an arrow on ExactView that focuses a video controller still delivers keyup to Exact,
+     * while an arrow pressed inside the controller stays with the controller. */
+    @Test @Config(shadows = [KeysTest.NamedHost::class])
+    fun readerAcceptedPressDeliversKeyUpAfterFocusMovesToMediaController() {
+        KeysTest.NamedHost.sent.clear()
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val controllerUps = ArrayList<Int>()
+        class TwoButtonPlayer : VideoPlayer {
+            val control = object : Button(activity) {
+                override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) true else super.onKeyDown(keyCode, event)
+                override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) { controllerUps += event.deviceId; return true }
+                    return super.onKeyUp(keyCode, event)
+                }
+            }.apply { isFocusable = true; isFocusableInTouchMode = true }
+            override val view: View = FrameLayout(activity).apply { addView(control, 100, 50) }
+            override val lendable = false
+            override val engaged = false
+            override val controller: View get() = view
+            override var backgroundPlayback = false
+            override fun bind(sink: MediaSink) {}
+            override fun update(props: JSONObject, width: Int, height: Int, from: MediaRecord.Resume?) {}
+            override fun shown(inView: Boolean) {}
+            override fun snapshot(): MediaRecord.Resume? = null
+            override fun stop() {}
+            override fun release() {}
+        }
+        var made: TwoButtonPlayer? = null
+        val natives = Natives(activity, { File(".") }, emptyMap(), { TwoButtonPlayer().also { made = it } })
+        val reader = ExactView(activity, false) {}.also { it.keys = Keys(it) }
+        natives.reader = reader
+        activity.setContentView(FrameLayout(activity).apply { addView(reader, 400, 400); addView(natives, 400, 400) })
+        natives.ensure(1, 0, 100, 50, props(focused = false), 0)
+        shadowOf(Looper.getMainLooper()).idle()
+        val player = made!!
+        fun ev(dev: Int, action: Int, code: Int, meta: Int = 0) =
+            KeyEvent(0, 0, action, code, 0, meta, dev, 0, 0, android.view.InputDevice.SOURCE_KEYBOARD)
+        try {
+            assertTrue(reader.requestFocus())
+            KeysTest.NamedHost.onNamedKey = { _, down -> if (down) assertTrue(player.control.requestFocus()) }
+            assertTrue(activity.window.decorView.dispatchKeyEvent(ev(10, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT)))
+            assertTrue("handler moved focus into the controller", player.control.isFocused)
+            // A separate keyboard pressing and releasing inside the controller keeps the controller's handling.
+            assertTrue(activity.window.decorView.dispatchKeyEvent(ev(11, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT)))
+            assertTrue(activity.window.decorView.dispatchKeyEvent(ev(11, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT)))
+            assertEquals(listOf(11), controllerUps)
+            // Releasing keyboard 10's reader-accepted press returns keyup to Exact instead of the controller.
+            assertTrue(activity.window.decorView.dispatchKeyEvent(ev(10, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.META_CTRL_ON)))
+            assertEquals(listOf(11), controllerUps)
+            assertEquals(
+                listOf("ArrowRight:ArrowRight:true:false:false", "ArrowRight:ArrowRight:false:false:false"),
+                KeysTest.NamedHost.sent,
+            )
+        } finally {
+            KeysTest.NamedHost.onNamedKey = null
+        }
     }
 
     @Test fun exact2MovingItsFocusAwayGivesTheReaderTheWindowsFocus() {

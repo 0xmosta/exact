@@ -452,8 +452,15 @@ internal class Fields(context: Context) : FrameLayout(context) {
             true
         }
         text.setOnKeyListener { _, code, event ->
+            val keys = view?.keys
+            if (event.action == KeyEvent.ACTION_UP) {
+                if (keys?.up(event) == true) { view?.turned(); return@setOnKeyListener true }
+                return@setOnKeyListener keys == null && code == KeyEvent.KEYCODE_TAB &&
+                    !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed
+            }
             // Any key down is real input, which lets a held state go (LLP 1122 D8).
             if (event.action == KeyEvent.ACTION_DOWN) {
+                if (event.repeatCount == 0) keys?.forget(event)
                 val ime = event.flags and (KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE) != 0
                 val kind = if (ime || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) 0 else 2
                 Exact.fieldInput(f.id, f.generation, kind)
@@ -461,6 +468,7 @@ internal class Fields(context: Context) : FrameLayout(context) {
             if (code != KeyEvent.KEYCODE_TAB || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return@setOnKeyListener false
             // Tab is the page's: exact2 moves the focus through its own order, which knows the painted controls.
             if (event.action == KeyEvent.ACTION_DOWN) {
+                keys?.record(event, "Tab" to "Tab")
                 flush()
                 Exact.fieldAction(f.id, f.generation, if (event.isShiftPressed) BACKTAB else TAB)
             }

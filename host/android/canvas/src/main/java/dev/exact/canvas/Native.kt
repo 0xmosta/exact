@@ -342,8 +342,9 @@ object Native {
      * its 4 axes; [connected] false when it went away. [at] is the event's `eventTime`
      * (`SystemClock.uptimeMillis()`), 0 for a send no event caused: the host stamps it on arrival then. */
     @JvmStatic external fun pad(index: Int, connected: Boolean, values: FloatArray, at: Long)
-    /** A key, down or up, by the web's `code` and `key` ([Keys.named]): Tab, or a remote's D-pad arrow or Select.
-     * [shift]: Shift is held with it, which Android tells with the key rather than as a key of its own. */
+    /** A key, down or up, by the web's `code` and `key` ([Keys.named]): Tab, arrows (without Ctrl, Alt or Meta off a
+     * TV), or a TV remote's Select. [shift]: Shift is held with it, which Android tells with the key rather than as a
+     * key of its own. */
     @JvmStatic external fun namedKey(code: String, key: String, down: Boolean, repeat: Boolean, shift: Boolean)
     /** Subscribe to presentation requests, including the layers already open. False means the host has not booted. */
     @JvmStatic external fun hostedBack(on: Boolean): Boolean
