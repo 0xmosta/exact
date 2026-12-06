@@ -15,6 +15,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+
 - **#1583 slice 2: input evidence carries kinds and a 5 s window** (2026-12-05, #1583; `runner/src/runner/provenance.rs`, `runner/src/device.rs`, `runner/src/runner/modules/listed.rs`). Replace `Cause.input: bool` with `Evidence { kinds, at_ms }` so `shortcut` and `pointer` stand while `0 <= now - at_ms < 5_000`, joins keep union of kinds and the earlier time, and scheduled work keeps `window` while dropping timed kinds.
 - **#1583 slice 3: compile listed `"origin": {"input": [...]}` for native, refuse `web-listed-input` on web, and cohort plans with a listed row** (2026-12-05, #1583; `contract/cli/src/declaration.rs`, `bake/src/compat.rs`, `bake/src/host.rs`, `host/web-js/src/main.rs`). Call `exact_runner::runner::read_listed` from the compiler and web build, and add the reader's revision to `compat.rs` only when a plan has a listed row.
 - **#1583 slice 4: admit a listed name under its interface's one permission (`elementAtPoint`, #1584)** (2026-12-05, #1583; `runner/src/runner/modules/listed.rs`). Allow one `permission` object with `whilePrompt` error (no `requires`, no `choices`, never asking) on a listed row and check its state after input evidence in `decide_listed` without opening a ticket.
