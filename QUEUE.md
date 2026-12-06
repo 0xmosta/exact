@@ -16,6 +16,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 ## New
 
 
+
 - **Authored tests: `expect state.<record> == none` passes on a host whose module does not support the command** (2026-12-05, #3527; `packages/notifications/exact.json:131`, `runner/src/runner/modules/declared.rs:805`). A declared `set` record still emits `null` on unsupported hosts (`setAppBadge` on Linux, tvOS, Android, Windows and the terminal), so `expect state.badge == none` passes there without proving the command ran.
 - **Authored tests: `clock until state.<record>` is not accepted while `clock until state <record>` reads records by fallback** (2026-12-05, #3527; `contract/syntax/src/parser/steps.rs:445`, `scripts/agent-held.mjs:79`). Extend `clock until` to take `expect state`'s leading dot so a state named like a reply record cannot shadow the record in `clock until`.
 - **Authored tests: `expect state.<record>` cannot address a reply key that is not a Contract identifier** (2026-12-05, #3527; `contract/syntax/src/parser/state_step.rs:7`). `state_path` accepts only non-reserved identifiers and whole-number indexes (hyphenated letter segments like `extensions.language-model` parse, while keys with punctuation, digits after a hyphen, or reserved words—such as `failed` entries keyed by call arguments—cannot be written).
