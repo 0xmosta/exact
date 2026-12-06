@@ -16,6 +16,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 ## New
 
 
+
 - **A logical side whose value names an edge across a long template's parts still builds** (2026-12-06, #2788 review; `contract/lower/src/logical_sides.rs` `spell`). ``padding-inline-start=`calc(env(safe-area-inset-${(on ? "left" : "right")})…)` `` with six `${(on ? " + 1px" : "")}` interpolations in place of `…` spells more than 64 texts, so each part is read alone and the `env()` name split across them escapes `reads_edge`. Keep token boundaries across parts past the bound, or refuse a value that may read an edge there.
 - **`padding-inline` after a logical side that may be `none` is refused though it writes both sides** (2026-12-06, #2788 review; `contract/lower/src/logical_sides.rs`, the `none`-after check). `padding=4 padding-inline-start=(on ? 16 : none) padding-inline=8` gives both inline sides 8 in either state, so no fallback is needed. Refuse only where the optional declaration is the last to write its side.
 - **Placing a left-to-right style's sides allocates its rare rows** (2026-12-06, #2788 review; `kernel/src/style/sides.rs` `place_sides`). It writes each pair's mark unconditionally, so `rare.is_initial()` turns false for an ordinary node's Apple style record. Write the mark only where it is not already physical.
