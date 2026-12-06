@@ -42,7 +42,7 @@ range(n) -> number[]
 rangeFrame(id, start, end) -> Geometry  (action)
 text.replaceAll(find, with) -> string
 round(n) -> number  (half up)
-scrollMetrics(id) -> option<ScrollMetrics>
+scrollMetrics(id) -> option<ScrollMetrics>  (action)
 searchParam(entry, name) -> string
 select(router, tabName) -> Router
 sharedFiles(entry, name) -> SharedFiles

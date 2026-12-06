@@ -2,7 +2,7 @@ export { liveById, sheetLeaves, panelsOf, overPage, pushingList, splitOf, unsele
 export { live, listRow, viewChildren, viewParent, listOwner, listItem, syncListItemRoles, unwrapListItem, adoptVirtualRowPosition, syncVirtualRow, syncVirtualRowsFor, watchVirtualLists, virtualRowFor, virtualRowRoleAttr, menuItemSelector, syncMenuItem } from "./navigation/lists.js";
 export { afterPaint, afterPaintPieces, presenceLoader, animationClock, animationClocks } from "./navigation/motion.js";
 export { carry } from "./navigation/inputs.js";
-export { scrollFollowers, scrollDrag, scrollPadding, pageScroller, scrollPort, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked } from "./navigation/scroll.js";
+export { scrollFollowers, scrollDrag, scrollPadding, pageScroller, scrollPort, scrollValues, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked } from "./navigation/scroll.js";
 export { PAGE, pageOffer, holdPage, onPageOffer, placeOf, keepPlace } from "./navigation/page-scroll.js";
 export { canonical, cleanURL, dec, enc, fragmentOf, leavesApp, locationOf, mountedHref, withBase } from "./navigation/urls.js";
 export { linkHref, authoredHref, htmlAnchor, linkDestination, writeLinkHref, refreshLinkHref, refreshLinkHrefs, declaredScheme, navigableURL, navigates, opaqueSandbox, dataURL, frameURL, pageGivenFiles, refuseURL, commitGuestOrigin, guestMessageAuthorized } from "./navigation/urls.js";

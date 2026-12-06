@@ -139,6 +139,10 @@ export const pageScroller = (el) =>
 export const scrollPort = (el) =>
   pageScroller(el) ? (document.scrollingElement ?? document.documentElement) : el;
 
+/** The six CSS-pixel scroll metrics (`ScrollEvent` and `scrollMetrics`), read from one port. */
+export const scrollValues = (port) =>
+  [port.scrollLeft, port.scrollTop, port.scrollWidth, port.scrollHeight, port.clientWidth, port.clientHeight];
+
 /** Whether a window `scroll` or `scrollend` event came from the document itself. */
 export const isDocumentScroll = (event) => {
   const doc = globalThis.document;

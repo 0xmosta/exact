@@ -41,8 +41,10 @@ const APP = [
   'component App',
   '  state widths = []',
   '  state hidden = 0',
+  '  state extents: number[] = []',
   '  action measure(w: number, h: number)',
   '    widths = [frame("tab-a").width, frame("tab-b").width]',
+  '    extents = match scrollMetrics("feed") { case some(m) => [m.scrollTop, m.scrollHeight, m.clientHeight], case none => [] }',
   '  action unseen(w: number, h: number)',
   '    hidden = hidden + 1',
   '  view',
@@ -50,6 +52,8 @@ const APP = [
   '      row testId="tabs" resize=measure gap=8',
   '        text "Following" id="tab-a" testId="tab-a"',
   '        text "Discover" id="tab-b" testId="tab-b"',
+  '      scroll id="feed" height=100',
+  '        box height=300',
   '      // No box: no first report comes, and a settle does not wait for one.',
   '      box testId="unseen" display="none" resize=unseen',
   '',
@@ -135,6 +139,7 @@ check("the wasm host: an agent's settle waits for a view's first size, however l
     expect(held.ms).toBeGreaterThanOrEqual(300);
     expect(held.slots.widths.length).toBe(2);
     expect(held.slots.widths.every((w) => w > 10)).toBe(true);
+    expect(held.slots.extents).toEqual([0, 300, 100]);
     // The box with no layout, never reported and with no bound to end its wait, held nothing.
     expect(held.slots.hidden).toBe(0);
     await page.close();
@@ -168,6 +173,7 @@ check("the wasm host: an agent's settle waits for a view's first size, however l
     expect(slow.settled).toMatchObject({ settled: true });
     expect(slow.slots.widths.length).toBe(2);
     expect(slow.slots.widths.every((w) => w > 10)).toBe(true);
+    expect(slow.slots.extents).toEqual([0, 300, 100]);
   } finally {
     await browser?.close();
     server?.stop(true);

@@ -509,3 +509,115 @@ fn inline_paragraph_fragments_compose_through_paragraphs_client_map() {
         );
     }
 }
+
+#[test]
+fn page_scroll_metrics_link_forwards_any_view_while_kernel_link_stays_textarea_only() {
+    use crate::{Delivery, ModuleLinks, Runner, RunnerLinks};
+    use exact_plan::Value;
+
+    #[derive(Debug)]
+    struct MetricsRead;
+    impl InlineGeometry for MetricsRead {
+        fn answer(&self, _: &Kernel, _: NodeKey, _: ViewId) -> InlineAnswer {
+            InlineAnswer::Unavailable
+        }
+        fn scroll_metrics(&self, _: &Kernel, _: ViewId, _: (f64, f64)) -> Option<[f64; 6]> {
+            Some([0.0, 10.0, 200.0, 600.0, 200.0, 100.0])
+        }
+    }
+
+    let source = r#"component App
+  state feed: number[] = []
+  state field: number[] = []
+  state bad: number[] = []
+  action read
+    feed = match scrollMetrics("feed") { case some(m) => [m.scrollLeft, m.scrollTop, m.scrollWidth, m.scrollHeight, m.clientWidth, m.clientHeight], case none => [] }
+    field = match scrollMetrics("editor") { case some(m) => [m.scrollLeft, m.scrollTop, m.scrollWidth, m.scrollHeight, m.clientWidth, m.clientHeight], case none => [] }
+    bad = match scrollMetrics("bad") { case some(m) => [m.scrollLeft, m.scrollTop, m.scrollWidth, m.scrollHeight, m.clientWidth, m.clientHeight], case none => [] }
+  view
+    column
+      scroll id="feed" width=200 height=100
+        box height=600
+      textarea id="editor" width=200 height=60
+      scroll id="bad" width=200 height=100
+        box height=600
+"#;
+    let plan = contract::compile(source).unwrap();
+
+    // Native KERNEL link keeps origin/main's textarea-only restriction.
+    let mut native = Runner::boot(
+        plan.clone(),
+        (),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    native.set_inline_geometry(Some(Rc::new(MetricsRead)));
+    let root = native.roots()[0];
+    native
+        .kernel_mut()
+        .compute_layout(root, Offer::definite(400.0, 400.0))
+        .unwrap();
+    native.act("read", vec![]).unwrap();
+    assert_eq!(native.slot("feed"), Some(&Value::list(vec![])));
+    assert_eq!(
+        native.slot("field"),
+        Some(&Value::list(
+            [0.0, 10.0, 200.0, 600.0, 200.0, 100.0]
+                .into_iter()
+                .map(Value::Number)
+                .collect()
+        ))
+    );
+
+    // Page link (used by web-geometry) forwards non-textarea views and filters invalid metrics.
+    fn page_read(kernel: &Kernel, _: &Scrolled, view: ViewId) -> Option<[f64; 6]> {
+        match kernel
+            .node(view)
+            .and_then(|n| n.props.str(exact_kernel::PropId::Id))
+        {
+            Some("feed") => Some([0.0, 20.0, 200.0, 600.0, 200.0, 100.0]),
+            Some("editor") => Some([5.0, 0.0, 700.0, 60.0, 200.0, 60.0]),
+            Some("bad") => Some([0.0, 0.0, -1.0, 600.0, 200.0, 100.0]),
+            _ => None,
+        }
+    }
+    static PAGE: GeometryLinks = KERNEL.with_scroll_metrics(page_read);
+    let mut page = Runner::boot_with_delivery_linked(
+        RunnerLinks {
+            geometry: Some(&PAGE),
+            ..RunnerLinks::ALL
+        },
+        ModuleLinks::ALL,
+        plan,
+        (),
+        Kernel::with_monospace(),
+        None,
+        Vec::new(),
+        Delivery::default(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    page.act("read", vec![]).unwrap();
+    assert_eq!(
+        page.slot("feed"),
+        Some(&Value::list(
+            [0.0, 20.0, 200.0, 600.0, 200.0, 100.0]
+                .into_iter()
+                .map(Value::Number)
+                .collect()
+        ))
+    );
+    assert_eq!(
+        page.slot("field"),
+        Some(&Value::list(
+            [5.0, 0.0, 700.0, 60.0, 200.0, 60.0]
+                .into_iter()
+                .map(Value::Number)
+                .collect()
+        ))
+    );
+    assert_eq!(page.slot("bad"), Some(&Value::list(vec![])));
+}

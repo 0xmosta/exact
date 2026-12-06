@@ -12,7 +12,17 @@
 // lays the node out at `height: auto` within the call, then puts both back.
 // `fact` is a geometry fact's box (LLP 1123 D6), as the JS target answers it.
 import { size } from './presence-glue.js';
-import { drawnBox } from './navigation.js';
+import { drawnBox, pageScroller, scrollPort, scrollValues } from './navigation.js';
+
+// CSS Overflow 3 §3: computed `display` values that can establish a scrollport.
+const SCROLLPORT_DISPLAY = /^(block|flow-root|inline-block|list-item|flex|inline-flex|grid|inline-grid|table-caption|-webkit-box|-webkit-inline-box)$/;
+// Replaced elements (including Contract's canvas wrapper) and non-scrolling controls establish no scrollport.
+const NON_SCROLLPORT = 'hr,img,video,audio,canvas,:has(> canvas[data-surface]),iframe,embed,object,progress,meter,option,[data-exact-progress]';
+// Single-line text inputs own an internal scrolling editor whose computed overflow stays `clip`.
+const TEXT_INPUT_TYPES = /^(text|search|tel|url|email|password|number)$/;
+// Offscreen probe style for host-dependent scrollports (listbox `<select>`).
+const PROBE_CACHE_LIMIT = 64;
+const PROBE_STYLE = 'position:fixed!important;left:-9999px!important;top:0!important;width:40px!important;height:24px!important;min-width:0!important;max-width:none!important;min-height:0!important;max-height:none!important;border:0!important;padding:0!important;margin:0!important;font-size:16px!important;line-height:normal!important;direction:ltr!important;writing-mode:horizontal-tb!important;scroll-behavior:auto!important;visibility:hidden!important;pointer-events:none!important;contain:none!important;';
 
 // Reply bits: answered, provisional, and for `fact` placed in its space.
 const ANSWERED = 1, PROVISIONAL = 2, FRAMED = 4;
@@ -249,15 +259,58 @@ function createGeometry(root) {
     return { x: r.x, y: r.y, width: r.width, height: r.height };
   };
 
+  const selectProbe = new Map();
+  // Measure listbox `<select>` scrollport behavior once per style tuple on an inert offscreen probe
+  // so engine-specific rules (such as Firefox scrolling under `overflow: clip`) hold before and after scrolling.
+  const selectScrolls = (el, display, overflowX, overflowY) => {
+    // Single drop-down selects establish no scrollport.
+    if (!el.multiple && el.size <= 1) return false;
+    const size = el.size === 1 ? 1 : el.size > 1 ? 2 : 0;
+    const key = `${el.multiple ? 1 : 0}|${size}|${display}|${overflowX}|${overflowY}`;
+    if (selectProbe.has(key)) return selectProbe.get(key);
+    const host = document.body ?? document.documentElement;
+    if (!host || typeof document.createElement !== 'function') return false;
+    const s = document.createElement('select');
+    if (el.multiple) s.multiple = true;
+    if (size) s.size = size;
+    s.setAttribute('aria-hidden', 'true');
+    s.setAttribute('inert', '');
+    s.style.cssText = `${PROBE_STYLE}display:${display}!important;overflow-x:${overflowX}!important;overflow-y:${overflowY}!important;`;
+    for (let i = 0; i < 6; i++) {
+      const o = document.createElement('option');
+      o.textContent = 'M'.repeat(40);
+      s.appendChild(o);
+    }
+    host.appendChild(s);
+    let ok = false;
+    try {
+      s.scrollTop = 1;
+      s.scrollLeft = 1;
+      ok = s.scrollTop !== 0 || s.scrollLeft !== 0;
+    } finally {
+      s.remove();
+    }
+    if (selectProbe.size < PROBE_CACHE_LIMIT) selectProbe.set(key, ok);
+    return ok;
+  };
+
   return {
     point, points, namedPoints,
     // The painted caret as `caretProbe` finds it, for the tests that hold it
     // to Chrome's own carets on lines with text.
     caretAt(el, offset) { return caretProbe(el, offset); },
     scrollMetrics(el) {
-      if (!el?.isConnected || !root.contains(el) || (el.localName !== 'textarea' && !el.exactMarkup)
-        || !el.getClientRects().length || getComputedStyle(el).visibility === 'hidden') return null;
-      return [el.scrollLeft, el.scrollTop, el.scrollWidth, el.scrollHeight, el.clientWidth, el.clientHeight];
+      if (!el?.isConnected || !root.contains(el) || !el.getClientRects().length || el.closest('[data-exiting]')) return null;
+      const { visibility, display, overflowX, overflowY } = getComputedStyle(el);
+      if (visibility !== 'visible') return null;
+      if (el.localName === 'textarea' || el.exactMarkup) return scrollValues(el);
+      if (!(el instanceof HTMLElement)) return null;
+      if (el.localName === 'input') return TEXT_INPUT_TYPES.test(el.type) ? scrollValues(el) : null;
+      if (el.localName === 'select') return selectScrolls(el, display, overflowX, overflowY) ? scrollValues(el) : null;
+      if (el.matches(NON_SCROLLPORT) || !SCROLLPORT_DISPLAY.test(display)) return null;
+      if (pageScroller(el)) return scrollValues(scrollPort(el));
+      const scrolls = axis => axis === 'auto' || axis === 'scroll' || axis === 'hidden';
+      return scrolls(overflowX) || scrolls(overflowY) ? scrollValues(el) : null;
     },
     // `rangeFrame` (LLP 1114.007): a plain textarea's range through
     // `createValueRange` (OpaqueRange), the Markdown editor's through its own

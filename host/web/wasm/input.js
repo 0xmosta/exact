@@ -1,5 +1,5 @@
 import { host, root, views, authoredDisabled, motion, focusAutofocus, messageFrames, retiredViews, writeIn, now, moduleReady, messageViews, focus, compositionFlush, composing, heldValues, markupPending, iframeLoading, frameNav, loadAfterPaint, log, track, documentsGlue, agentMode, picker, inflight, encoder, keyChord, notifyKeyboardGeometry } from "../glue.js";
-import { guestMessageAuthorized, scrollDrag, pageScroller, scrollPort, sourceField, controlEvent, onSelection, inertAncestor, pressPointerType } from "../navigation.js";
+import { guestMessageAuthorized, scrollDrag, pageScroller, scrollPort, scrollValues, sourceField, controlEvent, onSelection, inertAncestor, pressPointerType } from "../navigation.js";
 import { send } from "./commit.js";
 import { writeValue, syncMarkup, imageEvents } from "./views.js";
 import { loadOnce } from '../load-once.js';
@@ -261,8 +261,7 @@ export function attach(el, id, handlers) {
     } else if (kind === "scroll") {
       // The offsets, then the extents an action's `ScrollEvent` reads (chat F4).
       const sendScroll = () => {
-        const port = scrollPort(el);
-        const n = writeIn(`${port.scrollLeft},${port.scrollTop},${port.scrollWidth},${port.scrollHeight},${port.clientWidth},${port.clientHeight}`);
+        const n = writeIn(scrollValues(scrollPort(el)).join(","));
         send(host.wasm.exact_dispatch(id, 13, n, now()));
       };
       on("scroll", () => { if (!pageScroller(el)) sendScroll(); });

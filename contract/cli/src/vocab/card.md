@@ -42,6 +42,7 @@ parseNumber: (none for "12px")
 performanceNow: (ms since launch)
 rangeFrame: (action)
 round: (half up)
+scrollMetrics: (action)
 slice: s.slice(start, end?) -> text|list
 sortBy: sortBy(xs, x => key, "desc"?) -> T[]  (stable)
 t: t("key", name=value) -> string  (localized)

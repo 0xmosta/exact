@@ -315,6 +315,16 @@ fn set_range_text_has_no_undo_mode_and_range_geometry_is_action_only() {
     );
     let error = contract::compile("component App\n  derive width = rangeFrame(\"editor\", 0, 1).width\n  view\n    text width\n").unwrap_err();
     assert_eq!(error.id, "type-geometry-outside-action");
+    for source in [
+        "component App\n  derive h = match scrollMetrics(\"feed\") { case some(m) => m.scrollHeight, case none => 0 }\n  view\n    scroll id=\"feed\" height=100\n      text `${h}`\n",
+        "component App\n  view\n    scroll id=\"feed\" height=100\n      text (match scrollMetrics(\"feed\") { case some(m) => `${m.scrollHeight}`, case none => \"none\" })\n",
+    ] {
+        assert_eq!(
+            contract::compile(source).unwrap_err().id,
+            "type-geometry-outside-action",
+            "{source}"
+        );
+    }
 }
 
 #[test]

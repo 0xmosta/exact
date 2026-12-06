@@ -769,12 +769,10 @@ fn read(env: &GeometryEnv<'_>, plan: &Plan, f: Stdlib, args: &[Value]) -> Option
     let id = args.first()?.as_str()?;
     if f == Stdlib::ScrollMetrics {
         let metrics = view_of(env.kernel, id)
-            .and_then(|view| env.kernel.node(view))
-            .filter(|node| {
-                node.node_type == exact_kernel::NodeType::TextInput
-                    && node.props.str(exact_kernel::PropId::SemanticTag) == Some("textarea")
-            })
-            .and_then(|node| (env.links.scroll_metrics)(env.kernel, env.scrolled, node.id));
+            .and_then(|view| (env.links.scroll_metrics)(env.kernel, env.scrolled, view))
+            .filter(|values| {
+                values.iter().all(|v| v.is_finite()) && values[2..].iter().all(|v| *v >= 0.0)
+            });
         return Some(metrics.map_or(Value::NONE, |values| {
             Value::some(Value::record(values.map(Value::Number).into()))
         }));

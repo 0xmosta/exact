@@ -15,6 +15,7 @@ import {
   scrollDrag,
   pageScroller,
   scrollPort,
+  scrollValues,
   contextAt,
   liveById,
   isInputClick,
@@ -445,31 +446,22 @@ export const onMessage = (e, kind, f, l) => {
 // `scroll` and `scrollend` at `document` (bubbling to `window`), so `document-scroll.js` forwards them here.
 export const onScroll = (e, kind, f, l) => {
   const own = Owner;
-  const fire = fromDoc => {
+  const fire = () => {
     if (own?.gone) return;
     if (e.$bootScroll) {
       e.$bootScroll = false;
       return;
     }
     e.$bootScrollEnd = false;
-    const port = fromDoc ? scrollPort(e) : e;
-    f(port.scrollLeft, port.scrollTop, [
-      port.scrollLeft,
-      port.scrollTop,
-      port.scrollWidth,
-      port.scrollHeight,
-      port.clientWidth,
-      port.clientHeight,
-      ...(e.$list?.scrollAnchor() ?? [null, 0]),
-      e.$zoom ?? 1,
-    ]);
+    const values = scrollValues(scrollPort(e));
+    values.push(...(e.$list?.scrollAnchor() ?? [null, 0]), e.$zoom ?? 1);
+    f(values[0], values[1], values);
   };
   const slot = kind === 'scrollend' ? '$docScrollEnd' : '$docScroll';
-  const doc = () => fire(true);
-  (e[slot] ??= new Set()).add(doc);
-  onEnd(() => e[slot]?.delete(doc));
+  (e[slot] ??= new Set()).add(fire);
+  onEnd(() => e[slot]?.delete(fire));
   return l(kind, ev => {
-    if (!pageScroller(e) || ev?.$zoom) fire(false);
+    if (!pageScroller(e) || ev?.$zoom) fire();
     else if (kind === 'scrollend') e.$bootScrollEnd = false;
     else e.$bootScroll = false;
   });
