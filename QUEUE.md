@@ -18,6 +18,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 
 
+
 - **The iOS audio session writes `active`, `applied` and `activatedConfiguration` optimistically in several places, and a failed or superseded activation does not always undo them (follow-up to #3561)** (2026-12-05; `host/apple/Sources/ExactAudioHost/AudioSession.swift:505-536`, `:602`, `:657`). Fix it with one function that derives the session from the claims.
 - **Settlement scans `pending` for every resource row** (#3126, 2026-12-05; `runner/src/runner/settlement.rs:860`, `runner/src/runner/uploads.rs:208`, `runner/src/runner/in_flight.rs:36`, `runner/src/runner/module_work.rs:378`). With `N` keyed-family members in flight, those four scans account for the rest of the quadratic settlement cost; index in-flight tickets by `Target` so each lookup is O(1).
 - **Mounting new keyed-family members scans `resources` per key for a free row** (#3126, 2026-12-06; `runner/src/runner/each.rs:342`). When `join` calls `add_member` for `N` new keys with no reusable `gone` rows, each call scans the growing `resources` table (and `pending` for any `gone` candidate); collect reusable slots once per `join` pass.
