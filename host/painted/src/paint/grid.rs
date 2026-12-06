@@ -170,6 +170,131 @@ pub(super) fn sticky_shift(
         .offset(scroll)
 }
 
+/// Active horizontal ancestor clip in unsnapped viewport points tracked along
+/// the paint walk and saved across `position: fixed` containing blocks.
+pub(super) type FieldClip = Option<(f64, f64)>;
+
+/// Unsnapped horizontal editing bounds and effective ancestor clip in viewport
+/// points, recorded during the paint walk so keyboard-inset reveal compares
+/// laid-out edges against laid-out clips even on pixel-grid backends.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct EditingFitX {
+    pub(crate) editing: (f64, f64),
+    pub(crate) hosted: (f64, f64),
+    pub(crate) clip: FieldClip,
+}
+
+fn map_x(ts: Transform, x: f64, y: f64, w: f64, h: f64) -> (f64, f64) {
+    let sx = f64::from(ts.sx);
+    let tx = f64::from(ts.tx);
+    if ts.kx == 0.0 {
+        let a = sx * x + tx;
+        let b = sx * (x + w) + tx;
+        return (a.min(b), a.max(b));
+    }
+    let kx = f64::from(ts.kx);
+    let mut min = f64::INFINITY;
+    let mut max = f64::NEG_INFINITY;
+    for (px, py) in [(x, y), (x + w, y), (x, y + h), (x + w, y + h)] {
+        let vx = sx * px + kx * py + tx;
+        min = min.min(vx);
+        max = max.max(vx);
+    }
+    (min, max)
+}
+
+fn intersect_x(a: FieldClip, b: FieldClip) -> FieldClip {
+    match (a, b) {
+        (Some((al, ar)), Some((bl, br))) => Some((al.max(bl), ar.min(br))),
+        (Some(x), None) | (None, Some(x)) => Some(x),
+        (None, None) => None,
+    }
+}
+
+pub(super) fn clip_layout_x(
+    current: FieldClip,
+    frame: Frame,
+    offset: PaintOffset,
+    ts: Transform,
+) -> FieldClip {
+    let own = map_x(
+        ts,
+        f64::from(frame.x) - offset.0,
+        f64::from(frame.y) - offset.1,
+        f64::from(frame.width),
+        f64::from(frame.height),
+    );
+    intersect_x(current, Some(own))
+}
+
+pub(super) fn clip_rect_x(current: FieldClip, rect: Rect4, ts: Transform) -> FieldClip {
+    let own = map_x(
+        ts,
+        f64::from(rect.0),
+        f64::from(rect.1),
+        f64::from(rect.2),
+        f64::from(rect.3),
+    );
+    intersect_x(current, Some(own))
+}
+
+impl EditingFitX {
+    pub(super) fn from_layout(
+        border: Frame,
+        frame: Frame,
+        offset: PaintOffset,
+        ts: Transform,
+        clip: FieldClip,
+    ) -> Self {
+        debug_assert!(border.width >= 0.0 && border.height >= 0.0);
+        debug_assert!(frame.width >= 0.0 && frame.height >= 0.0);
+        let editing = map_x(
+            ts,
+            f64::from(frame.x) - offset.0,
+            f64::from(frame.y) - offset.1,
+            f64::from(frame.width),
+            f64::from(frame.height),
+        );
+        // `reader_fields` places a transformed hosted EditText at the
+        // transformed border box's left edge plus the unscaled content inset
+        // and width (`presenter/hosted.rs`).
+        let hosted = if changes_axes(ts) {
+            let border_l = map_x(
+                ts,
+                f64::from(border.x) - offset.0,
+                f64::from(border.y) - offset.1,
+                f64::from(border.width),
+                f64::from(border.height),
+            )
+            .0;
+            let left = border_l + (f64::from(frame.x) - f64::from(border.x));
+            (left, left + f64::from(frame.width))
+        } else {
+            editing
+        };
+        Self {
+            editing,
+            hosted,
+            clip,
+        }
+    }
+
+    pub(super) fn translate(&mut self, dx: f64) {
+        self.editing.0 += dx;
+        self.editing.1 += dx;
+        self.hosted.0 += dx;
+        self.hosted.1 += dx;
+        if let Some((l, r)) = &mut self.clip {
+            *l += dx;
+            *r += dx;
+        }
+    }
+
+    pub(super) fn clip_within(&mut self, outer: FieldClip) {
+        self.clip = intersect_x(self.clip, outer);
+    }
+}
+
 /// Physical pixel extent of a layout `size` at display `scale`, independent of
 /// origin so hosted text-field measurement and placement agree on one width.
 pub(crate) fn snapped_extent(size: f32, scale: f32) -> f64 {

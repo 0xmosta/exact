@@ -28,6 +28,7 @@ impl Painter {
             walk.dialog = Some(node.id);
             // Lifted out of its ancestors, it keeps their scheme.
             let previous = self.dark;
+            let prev_field_clip = walk.field_clip.replace((0.0, f64::from(self.viewport.0)));
             self.dark =
                 scheme_of(walk.scene.kernel, walk.scene.presented, node.id).unwrap_or(previous);
             self.node(
@@ -37,6 +38,7 @@ impl Painter {
                 (alert.offset.0.into(), alert.offset.1.into()),
                 Some((0., 0., self.viewport.0, self.viewport.1)),
             );
+            walk.field_clip = prev_field_clip;
             self.dark = previous;
             walk.dialog = None;
         }

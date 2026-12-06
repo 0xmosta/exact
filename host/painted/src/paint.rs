@@ -218,31 +218,6 @@ impl BoxPaint {
             padding: [top, right, bottom, left],
         }
     }
-    fn geometry(&self, rect: Rect4) -> BoxGeometry {
-        let (x, y, w, h) = rect;
-        let widths = self.widths;
-        let pad = self.padding;
-        BoxGeometry {
-            inset: (pad[3] + widths[3], pad[0] + widths[0]),
-            bleed: [0.0; 4],
-            outer: Shape::elliptical(rect, self.outer_radii(w, h)).with_corners(self.corners),
-            content: (
-                x + widths[3] + pad[3],
-                y + widths[0] + pad[0],
-                self.content_width(w),
-                (h - widths[0] - widths[2] - pad[0] - pad[2]).max(0.0),
-            ),
-        }
-    }
-    /// The background colour: within its `background-clip` (LLP 1077 D6).
-    fn emit(&self, geometry: &BoxGeometry, mut emit: impl FnMut(Shape, [u8; 4])) {
-        let Some(shape) = self.background_shape(geometry) else {
-            return;
-        };
-        if self.background[3] > 0 && shape.rect.2 > 0.0 && shape.rect.3 > 0.0 {
-            emit(shape, self.background);
-        }
-    }
 }
 type ProjectiveHit = ([f32; 9], Rect4, Option<Rect4>, [[f32; 3]; 2]);
 
@@ -262,6 +237,9 @@ pub struct PaintedBox {
     /// A text field's editing (content) box in the same local plane as its
     /// border box (`paint/field.rs`).
     pub(crate) editing: Option<Rect4>,
+    /// Horizontal clip and editing bounds measured on the same geometry during
+    /// paint (`paint/grid.rs`), for keyboard-inset reveals.
+    pub(crate) editing_fit: Option<Box<grid::EditingFitX>>,
     /// The clip, `None` when unclipped.
     pub clip: Option<Rect4>,
     /// The scroll offset for a scroll container.
@@ -428,6 +406,7 @@ struct Walk<'a, 'b> {
     scrollbar_cover: bool,
     scroll_grids: Vec<(ViewId, Option<f32>)>,
     hit_space: Option<(Transform, Option<Rect4>)>,
+    field_clip: grid::FieldClip,
     in_drag_transform: bool,
     boxes: Vec<PaintedBox>,
     text: BTreeMap<exact_kernel::NodeKey, Rc<Paragraph>>,
@@ -748,6 +727,7 @@ impl Painter {
             scrollbar_cover: self.scrollbars.enabled,
             scroll_grids: grid::page_scroll_grid(self.grid()),
             hit_space: None,
+            field_clip: None,
             in_drag_transform: false,
             boxes: Vec::with_capacity(self.boxes_hint),
             text: BTreeMap::new(),
@@ -969,6 +949,7 @@ impl Painter {
             text_origin: (node.node_type == NodeType::Text)
                 .then(|| grid::paint_origin((node.frame.x, node.frame.y), offset)),
             editing: None,
+            editing_fit: None,
             rounded_border: None,
             shape_clips: Vec::new(),
             id,
@@ -1057,6 +1038,7 @@ impl Painter {
             offset,
             clip_rect,
             walk.hit_space,
+            walk.field_clip,
         );
         if hidden {
             self.unpainted(walk, &node);
@@ -1278,6 +1260,9 @@ impl Painter {
             NodeType::TextInput => {
                 let editing = self.field_content_rect(node, &paint, offset);
                 walk.boxes[owner].editing = Some(editing);
+                walk.boxes[owner].editing_fit = Some(Box::new(
+                    self.field_editing_fit(walk, node, &paint, offset, ts),
+                ));
                 self.text_input(
                     walk,
                     node,
@@ -1388,14 +1373,25 @@ impl Painter {
         if paints_self {
             self.alert_title(walk, node, ts, child_offset);
         }
-        let pushed_cb =
-            walk.fixed
-                .enter_children(node, clips, ts, child_offset, child_rect, walk.hit_space);
+        let prev_field_clip = walk.field_clip;
+        let child_field_clip =
+            self.child_field_clip(walk, node, paint.widths, shown, ox, offset, ts);
+        let pushed_cb = walk.fixed.enter_children(
+            node,
+            clips,
+            ts,
+            child_offset,
+            child_rect,
+            walk.hit_space,
+            child_field_clip,
+        );
+        walk.field_clip = child_field_clip;
         let child_start = walk.boxes.len();
         self.children(walk, node, ts, child_offset, child_rect);
         if pushed_cb {
             self.flush_fixed(walk);
         }
+        walk.field_clip = prev_field_clip;
         if clips {
             walk.fixed.pop_clip();
         }

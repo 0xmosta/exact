@@ -18,6 +18,7 @@ pub(super) struct Frame {
     pub(super) offset: PaintOffset,
     pub(super) clip: Option<Rect4>,
     pub(super) hit_space: Option<(Transform, Option<Rect4>)>,
+    pub(super) field_clip: grid::FieldClip,
     pub(super) clips_pushed: u32,
     pub(super) deferred: Vec<Deferred>,
 }
@@ -40,6 +41,7 @@ pub(super) enum FixedTarget {
         PaintOffset,
         Option<Rect4>,
         Option<(Transform, Option<Rect4>)>,
+        grid::FieldClip,
     ),
     /// An intermediate overflow clip lies between CB and node: deferred to CB flush.
     Deferred,
@@ -54,10 +56,12 @@ impl FixedWalk {
             (0.0, 0.0),
             None,
             None,
+            None,
         );
     }
 
     /// Push a host-block containing block if `node` owns a `HostBlock` and is not a CSS fixed CB.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn push_block(
         &mut self,
         kernel: &Kernel,
@@ -66,6 +70,7 @@ impl FixedWalk {
         offset: PaintOffset,
         clip: Option<Rect4>,
         hit_space: Option<(Transform, Option<Rect4>)>,
+        field_clip: grid::FieldClip,
     ) -> bool {
         if kernel.host_block(node.id).is_some() && !node.is_fixed_containing_block() {
             self.push(
@@ -74,6 +79,7 @@ impl FixedWalk {
                 offset,
                 clip,
                 hit_space,
+                field_clip,
             );
             true
         } else {
@@ -82,6 +88,7 @@ impl FixedWalk {
     }
 
     /// Push clip/CB tracking before painting `node`'s children.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn enter_children(
         &mut self,
         node: &NodeRef<'_>,
@@ -90,6 +97,7 @@ impl FixedWalk {
         child_offset: PaintOffset,
         child_rect: Option<Rect4>,
         hit_space: Option<(Transform, Option<Rect4>)>,
+        field_clip: grid::FieldClip,
     ) -> bool {
         if clips {
             self.push_clip();
@@ -101,6 +109,7 @@ impl FixedWalk {
                 child_offset,
                 child_rect,
                 hit_space,
+                field_clip,
             );
             true
         } else {
@@ -115,6 +124,7 @@ impl FixedWalk {
         offset: PaintOffset,
         clip: Option<Rect4>,
         hit_space: Option<(Transform, Option<Rect4>)>,
+        field_clip: grid::FieldClip,
     ) {
         self.stack.push(Frame {
             cb,
@@ -122,6 +132,7 @@ impl FixedWalk {
             offset,
             clip,
             hit_space,
+            field_clip,
             clips_pushed: 0,
             deferred: Vec::new(),
         });
@@ -174,7 +185,13 @@ impl FixedWalk {
         let is_top = idx + 1 == self.stack.len();
         let frame = &mut self.stack[idx];
         if is_top && frame.clips_pushed == 0 {
-            FixedTarget::InPlace(frame.ts, frame.offset, frame.clip, frame.hit_space)
+            FixedTarget::InPlace(
+                frame.ts,
+                frame.offset,
+                frame.clip,
+                frame.hit_space,
+                frame.field_clip,
+            )
         } else {
             frame.deferred.push(Deferred {
                 id,
@@ -214,12 +231,14 @@ impl Painter {
             walk.discard_players,
         ) {
             FixedTarget::Missing => false,
-            FixedTarget::InPlace(ts, offset, clip, hit_space) => {
+            FixedTarget::InPlace(ts, offset, clip, hit_space, field_clip) => {
                 self.row_refuse();
                 self.damage.unsupported = true;
                 let prev_painting = walk.fixed.painting.replace(node.id);
                 let prev_hit = std::mem::replace(&mut walk.hit_space, hit_space);
+                let prev_field_clip = std::mem::replace(&mut walk.field_clip, field_clip);
                 self.node_content(walk, node.id, ts, offset, clip);
+                walk.field_clip = prev_field_clip;
                 walk.hit_space = prev_hit;
                 walk.fixed.painting = prev_painting;
                 true
@@ -245,10 +264,12 @@ impl Painter {
         let prev_dark = self.dark;
         let prev_reveal = walk.reveal;
         let prev_hit = walk.hit_space;
+        let prev_field_clip = walk.field_clip;
         for item in frame.deferred {
             self.dark = item.dark;
             walk.reveal = item.reveal;
             walk.hit_space = frame.hit_space;
+            walk.field_clip = frame.field_clip;
             let prev_painting = walk.fixed.painting.replace(item.id);
             self.with_discarded_players(walk, item.discard_players, |painter, walk| {
                 painter.node_content(walk, item.id, frame.ts, frame.offset, frame.clip);
@@ -258,5 +279,6 @@ impl Painter {
         self.dark = prev_dark;
         walk.reveal = prev_reveal;
         walk.hit_space = prev_hit;
+        walk.field_clip = prev_field_clip;
     }
 }

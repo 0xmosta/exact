@@ -223,6 +223,7 @@ impl Painter {
             baseline: None,
             text_origin: None,
             editing: None,
+            editing_fit: None,
             rounded_border: None,
             shape_clips: Vec::new(),
             id: node.id,

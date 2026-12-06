@@ -970,6 +970,7 @@ impl<'a> Replay<'a> {
                             baseline: None,
                             text_origin: matches!(n.payload, Payload::Text(..)).then_some((x, y)),
                             editing: None,
+                            editing_fit: None,
                             rounded_border: if walk.scrollbar_cover {
                                 g.outer.rounded_outline()
                             } else {
@@ -1142,6 +1143,7 @@ mod hit_tests {
                 baseline: None,
                 text_origin: None,
                 editing: None,
+                editing_fit: None,
                 rounded_border: None,
                 shape_clips: Vec::new(),
                 pointer_hit: true,

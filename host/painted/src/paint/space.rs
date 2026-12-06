@@ -899,20 +899,26 @@ pub(crate) fn content_extent_with(
 }
 
 impl PaintedBox {
-    pub(super) fn clip_within(&mut self, clip: Option<Rect4>) {
+    pub(super) fn clip_within(&mut self, clip: Option<Rect4>, field_clip: super::grid::FieldClip) {
         self.clip = super::rows::within(self.clip, clip);
         if let Some(hit) = self.hit.as_mut() {
             hit.clip = super::rows::within(hit.clip, clip);
         }
+        if let Some(fit) = self.editing_fit.as_deref_mut() {
+            fit.clip_within(field_clip);
+        }
     }
 
-    pub(super) fn place_row(&mut self, dx: f32, dy: f32) {
+    pub(super) fn place_row(&mut self, dx: f32, dy: f32, fit_dx: f64) {
         let translate = |(x, y, w, h): Rect4| (x + dx, y + dy, w, h);
         let mapping = |(ts, rect): (Transform, Rect4)| (ts.post_translate(dx, dy), rect);
         let unplace = [1., 0., -dx, 0., 1., -dy, 0., 0., 1.];
         self.translate_clips(dx, dy);
         self.rect = translate(self.rect);
         self.clip = self.clip.map(translate);
+        if let Some(fit) = self.editing_fit.as_deref_mut() {
+            fit.translate(fit_dx);
+        }
         if let Some((inv, ..)) = self.projective.as_deref_mut() {
             *inv = mul3(inv, &unplace);
         } else {

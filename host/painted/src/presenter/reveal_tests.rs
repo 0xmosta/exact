@@ -3,6 +3,8 @@ use super::*;
 
 #[path = "reveal_tests/caret_and_clip.rs"]
 mod caret_and_clip;
+#[path = "reveal_tests/centered_field.rs"]
+mod centered_field;
 
 fn boot_at(source: &str, size: (f32, f32), scale: f32) -> Presenter<()> {
     let (p, error) = Presenter::boot_with(
@@ -803,17 +805,32 @@ fn android_round(v: f32) -> i32 {
 fn android_reader_fits(field_px: [f32; 4], clip_px: [f32; 4], vw_px: f32) -> bool {
     let at_x = android_round(field_px[0]);
     let w = android_round(field_px[2]).max(0);
+    w > 0 && android_reader_visible_x(field_px, clip_px, vw_px) == Some((at_x, at_x + w))
+}
+
+fn android_reader_visible_x(
+    field_px: [f32; 4],
+    clip_px: [f32; 4],
+    vw_px: f32,
+) -> Option<(i32, i32)> {
+    let at_x = android_round(field_px[0]);
+    let w = android_round(field_px[2]).max(0);
     let (cl, cr) = if clip_px[2] >= 0.0 {
         (clip_px[0].max(0.0), (clip_px[0] + clip_px[2]).min(vw_px))
     } else {
         (0.0, vw_px)
     };
     let (left, right) = ((at_x as f32).max(cl), ((at_x + w) as f32).min(cr));
-    w > 0 && right > left && android_round(left) == at_x && android_round(right - left) == w
+    let width = android_round(right - left);
+    (right > left && width > 0).then(|| (android_round(left), android_round(left) + width))
 }
 
 fn reader_field_geometry(p: &mut Presenter<()>, id: ViewId, scale: f32) -> ([f32; 4], [f32; 4]) {
     let words = p.reader_fields(scale).expect("hosted field statement");
+    reader_field_geometry_in(&words, id)
+}
+
+fn reader_field_geometry_in(words: &[i32], id: ViewId) -> ([f32; 4], [f32; 4]) {
     let px =
         |at: usize| -> [f32; 4] { std::array::from_fn(|i| f32::from_bits(words[at + i] as u32)) };
     let skip_str = |at: usize| -> usize { at + 1 + (words[at] as usize).div_ceil(4) };

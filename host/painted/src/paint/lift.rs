@@ -158,11 +158,24 @@ impl Painter {
         let port = (x + l, y + t, (w - l - r).max(0.), (h - t - b).max(0.));
         let own = super::bbox(ts, port);
         let clip = child_rect.map_or(own, |c| super::intersect(c, own));
+        let prev_field_clip = walk.field_clip;
+        walk.field_clip = super::grid::clip_layout_x(
+            walk.field_clip,
+            exact_kernel::Frame {
+                x: node.frame.x + l,
+                y: node.frame.y + t,
+                width: (node.frame.width - l - r).max(0.),
+                height: (node.frame.height - t - b).max(0.),
+            },
+            offset,
+            ts,
+        );
         self.backend.push_clip(&Shape::rect(port), ts);
         for &bar in bars {
             self.node(walk, bar, ts, offset, Some(clip));
         }
         self.backend.pop_clip();
+        walk.field_clip = prev_field_clip;
     }
 
     /// Whether `id` is, or contains, a visible vertical scroller that can open

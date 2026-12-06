@@ -1166,8 +1166,8 @@ impl Painter {
             };
             for b in &row.boxes {
                 let mut b = b.clone();
-                b.place_row(dx, dy);
-                b.clip_within(clip_rect);
+                b.place_row(dx, dy, f64::from(dx));
+                b.clip_within(clip_rect, walk.field_clip);
                 walk.boxes.push(b);
             }
             for (k, p) in &row.text {
@@ -1267,13 +1267,15 @@ impl Painter {
         if local {
             self.kept.to_page = page.pre_translate(origin.0, origin.1);
         }
+        let outer_field_clip = walk.field_clip.take();
         self.node(walk, id, walk_ts, walk_offset, None);
+        walk.field_clip = outer_field_clip;
         self.kept.to_page = page;
         let capture = self.rows.recording.take().expect("recording");
         let boxes = walk.boxes[start..].to_vec();
         if local {
             for b in &mut walk.boxes[start..] {
-                b.place_row(origin.0, origin.1);
+                b.place_row(origin.0, origin.1, walk_offset.0 - offset.0);
                 if b.projective.is_none() {
                     if let Some(field) = walk.fields.get_mut(&b.id) {
                         let field = Rc::make_mut(field);
@@ -1294,7 +1296,7 @@ impl Painter {
         let row_unsupported = std::mem::replace(&mut self.damage.unsupported, unsupported);
         self.damage.unsupported |= row_unsupported;
         for b in &mut walk.boxes[start..] {
-            b.clip_within(clip_rect);
+            b.clip_within(clip_rect, outer_field_clip);
         }
         let covered = boxes
             .iter()

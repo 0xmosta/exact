@@ -357,7 +357,7 @@ impl State<'_, '_> {
 
         let pushed_block =
             self.fixed
-                .push_block(self.scene.kernel, &node, ts, offset, clip_rect, None);
+                .push_block(self.scene.kernel, &node, ts, offset, clip_rect, None, None);
         self.without_grid(transformed, |this| {
             let (ox, oy) = effective_overflow(&node);
             let widths = node.style.border_widths();
@@ -386,7 +386,7 @@ impl State<'_, '_> {
             };
             let pushed_cb =
                 this.fixed
-                    .enter_children(&node, clips, ts, child_offset, child_rect, None);
+                    .enter_children(&node, clips, ts, child_offset, child_rect, None, None);
 
             let native_btn = node.node_type == NodeType::Control
                 && node.props.str(PropId::Type) == Some("button");
@@ -449,7 +449,7 @@ impl State<'_, '_> {
         }
         match self.fixed.enter(id, cb, false, None, 0, false) {
             fixed::FixedTarget::Missing => false,
-            fixed::FixedTarget::InPlace(ts, offset, clip, _) => {
+            fixed::FixedTarget::InPlace(ts, offset, clip, _, _) => {
                 let prev = self.fixed.replace_painting(Some(id));
                 self.walk_content(id, ts, offset, clip, zoom);
                 self.fixed.replace_painting(prev);

@@ -448,16 +448,13 @@ impl PaintedBox {
 }
 
 impl Painter {
-    /// `node`'s editing (content) box in the same local plane as its border box,
-    /// with position-independent [`grid::snapped_extent`] dimensions so hosted
-    /// text-field measurement, placement, and keyboard-inset reveals share one
-    /// physical width.
-    pub(super) fn field_content_rect(
+    /// `node`'s laid-out editing (content) box in document coordinates before
+    /// scroll offsets or pixel-grid snapping.
+    pub(super) fn field_layout_rect(
         &self,
         node: &NodeRef<'_>,
         paint: &BoxPaint,
-        offset: PaintOffset,
-    ) -> Rect4 {
+    ) -> exact_kernel::Frame {
         let (x, y, width, height) = match node.field_content_rect() {
             Some(c) => (c.x, c.y, c.width, c.height),
             None => {
@@ -471,15 +468,81 @@ impl Painter {
             }
         };
         debug_assert!(width >= 0.0 && height >= 0.0);
-        let frame = exact_kernel::Frame {
+        exact_kernel::Frame {
             x: node.frame.x + x,
             y: node.frame.y + y,
             width,
             height,
-        };
+        }
+    }
+
+    /// `node`'s editing (content) box in the same local plane as its border box,
+    /// with position-independent [`grid::snapped_extent`] dimensions so hosted
+    /// text-field measurement and placement share one physical width.
+    pub(super) fn field_content_rect(
+        &self,
+        node: &NodeRef<'_>,
+        paint: &BoxPaint,
+        offset: PaintOffset,
+    ) -> Rect4 {
+        let frame = self.field_layout_rect(node, paint);
         let size_scale =
             (crate::fields::hosts(node) && self.backend.name() != "tape").then_some(self.scale);
         grid::field_rect_on_grid(frame, offset, self.grid(), size_scale)
+    }
+
+    /// Unsnapped horizontal editing and ancestor-clip bounds for `node` in
+    /// viewport points, measured on the same geometry as its clipping ancestors.
+    pub(super) fn field_editing_fit(
+        &self,
+        walk: &Walk<'_, '_>,
+        node: &NodeRef<'_>,
+        paint: &BoxPaint,
+        offset: PaintOffset,
+        ts: Transform,
+    ) -> grid::EditingFitX {
+        let frame = self.field_layout_rect(node, paint);
+        let ts = if walk.in_drag_transform {
+            walk.hit_space.map_or(ts, |(hit_ts, _)| hit_ts)
+        } else {
+            ts
+        };
+        grid::EditingFitX::from_layout(node.frame, frame, offset, ts, walk.field_clip)
+    }
+
+    /// Advance `walk.field_clip` for `node`'s horizontal overflow clip.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn child_field_clip(
+        &self,
+        walk: &Walk<'_, '_>,
+        node: &NodeRef<'_>,
+        widths: [f32; 4],
+        shown: &Presented,
+        ox: Overflow,
+        offset: PaintOffset,
+        ts: Transform,
+    ) -> grid::FieldClip {
+        if ox == Overflow::Visible {
+            return walk.field_clip;
+        }
+        let ts = if walk.in_drag_transform {
+            walk.hit_space.map_or(ts, |(hit_ts, _)| hit_ts)
+        } else {
+            ts
+        };
+        let raw = shown.port_reached(shown.reached(shown.surface((
+            node.frame.x,
+            node.frame.y,
+            node.frame.width,
+            node.frame.height,
+        ))));
+        let port = exact_kernel::Frame {
+            x: raw.0 + widths[3],
+            y: raw.1 + widths[0],
+            width: (raw.2 - widths[3] - widths[1]).max(0.0),
+            height: (raw.3 - widths[0] - widths[2]).max(0.0),
+        };
+        grid::clip_layout_x(walk.field_clip, port, offset, ts)
     }
 
     /// Paint `node`, a text field, in `rect`: `surface` is its box as

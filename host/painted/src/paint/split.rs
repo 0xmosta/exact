@@ -103,6 +103,8 @@ impl Painter {
                 .fill(&Shape::rect(pane), page_color(self.dark), ts);
             if let Some(placeholder) = s.placeholder {
                 self.note_native_pass(walk, placeholder, true);
+                let prev_field_clip = walk.field_clip;
+                walk.field_clip = grid::clip_rect_x(walk.field_clip, pane, ts);
                 self.node_at(
                     walk,
                     placeholder,
@@ -110,6 +112,7 @@ impl Painter {
                     (-f64::from(pane.0), -f64::from(pane.1)),
                     clipped,
                 );
+                walk.field_clip = prev_field_clip;
             } else if s.detail.is_none() {
                 self.split_empty(walk, &s, pane, ts);
             }

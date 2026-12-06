@@ -819,6 +819,9 @@ impl<D: DataSource> Presenter<D> {
         let Some(editing) = b.editing else {
             return false;
         };
+        let Some(fit) = b.editing_fit.as_deref().copied() else {
+            return false;
+        };
         if editing.2 <= 0.0
             || !b.flat()
             || b.has_shape_clips()
@@ -907,29 +910,72 @@ impl<D: DataSource> Presenter<D> {
                 }
             }
         }
-        match self.brush.grid().filter(|_| b.on_pixel_grid()) {
-            Some(scale) => {
-                debug_assert!(scale.is_finite() && scale > 0.0);
-                // Match Android `Fields.kt` (`told`/`position`) and `Player.kt`
-                // op 28 placement rounding (`Math.round`, half toward +∞).
-                let round_px = |v: f32| (f64::from(v) + 0.5).floor() as i64;
-                let at_x = round_px(e.0 * scale);
-                let w = round_px(e.2 * scale);
-                if w <= 0 {
-                    return false;
-                }
-                let (clip_l, clip_r) = match b.clip {
-                    Some(c) => (
-                        (c.0 * scale).max(0.0),
-                        (c.0 * scale + c.2 * scale).min(vw * scale),
-                    ),
-                    None => (0.0, vw * scale),
-                };
-                let left = (at_x as f32).max(clip_l);
-                let right = ((at_x + w) as f32).min(clip_r);
-                right > left && round_px(left) == at_x && round_px(right - left) == w
+        // Compare unsnapped layout editing bounds against unsnapped ancestor clips
+        // while preserving Android's placed EditText and visual box checks.
+        let (cl, cr) = match fit.clip {
+            Some((l, r)) => (l.max(0.0), r.min(f64::from(vw))),
+            None => (0.0, f64::from(vw)),
+        };
+        let eps = f64::from(EPS);
+        let interval_fits = |(l, r): (f64, f64)| {
+            l.is_finite()
+                && r.is_finite()
+                && cl.is_finite()
+                && cr.is_finite()
+                && cr > cl
+                && r > l
+                && l >= cl - eps
+                && r <= cr + eps
+        };
+        let layout_fits = interval_fits(fit.editing);
+        let reader_fit = |hx: f32, hw: f32, scale: f32| -> (bool, bool) {
+            debug_assert!(scale.is_finite() && scale > 0.0);
+            // Match Android `Fields.kt` (`told`/`position`) and `Player.kt`
+            // op 28 placement rounding (`Math.round`, half toward +∞).
+            let round_px = |v: f32| (f64::from(v) + 0.5).floor() as i64;
+            let at_x = round_px(hx * scale);
+            let w = round_px(hw * scale);
+            if w <= 0 {
+                return (false, false);
             }
-            None => e.0 >= clip_l_pt - EPS && e.0 + e.2 <= clip_r_pt + EPS,
+            let (clip_l, clip_r) = match b.clip {
+                Some(c) => (
+                    (c.0 * scale).max(0.0),
+                    (c.0 * scale + c.2 * scale).min(vw * scale),
+                ),
+                None => (0.0, vw * scale),
+            };
+            let left = (at_x as f32).max(clip_l);
+            let right = ((at_x + w) as f32).min(clip_r);
+            let visible = right > left && round_px(right - left) > 0;
+            let unclipped = visible && round_px(left) == at_x && round_px(right - left) == w;
+            (unclipped, visible)
+        };
+        let e_fits_pt = e.0 >= clip_l_pt - EPS && e.0 + e.2 <= clip_r_pt + EPS;
+        if self.hosts_field(id) {
+            let scale = self.brush.scale;
+            let (hx, hw) = if b.on_pixel_grid() {
+                (e.0, e.2)
+            } else {
+                let r = b.scroll_rect();
+                (b.rect.0 + (editing.0 - r.0), editing.2)
+            };
+            if !hx.is_finite() || !hw.is_finite() || hw <= 0.0 || !scale.is_finite() || scale <= 0.0
+            {
+                return false;
+            }
+            let (placed_fits, visible_px) = reader_fit(hx, hw, scale);
+            let hosted_fits = placed_fits || (interval_fits(fit.hosted) && visible_px);
+            if b.on_pixel_grid() {
+                hosted_fits
+            } else {
+                hosted_fits && (e_fits_pt || layout_fits)
+            }
+        } else if let Some(scale) = self.brush.grid().filter(|_| b.on_pixel_grid()) {
+            let (placed_fits, visible_px) = reader_fit(e.0, e.2, scale);
+            placed_fits || (layout_fits && visible_px)
+        } else {
+            e_fits_pt || layout_fits
         }
     }
 
