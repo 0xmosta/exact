@@ -49,11 +49,11 @@ for (const [longitude, marker, zoom, expected] of [
   });
 }
 
-async function mapPage(browser, options = {}) {
+async function mapPage(browser, { extraProps = {}, ...options } = {}) {
   const page = await browser.newPage({ viewport: { width: 600, height: 600 }, ...options });
   await page.setContent('<exact-map id="map" style="position:absolute;left:100px;top:100px;width:400px;height:400px"></exact-map>');
   await page.addStyleTag({ content: hostStyle });
-  await page.evaluate(async source => {
+  await page.evaluate(async ({ source, extraProps }) => {
     const { roster, implementation } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
     window.moves = [];
     window.changes = [];
@@ -64,6 +64,7 @@ async function mapPage(browser, options = {}) {
       props: {
         latitude: '0', longitude: '0', zoomLevel: '15',
         markers: JSON.stringify([{ id: 'pin', latitude: 0, longitude: 0 }]),
+        ...extraProps,
       },
       events: {
         load() {},
@@ -71,7 +72,7 @@ async function mapPage(browser, options = {}) {
         emit: (name, camera) => moves.push({ name, camera }),
       },
     });
-  }, mapSource);
+  }, { source: mapSource, extraProps });
   await page.waitForFunction(() => map.size.w === 400);
   await page.clock.setFixedTime(1000);
   await page.clock.pauseAt(1000);
@@ -392,4 +393,23 @@ test('badged markers adapt live to color-scheme, stack by zIndex, and preserve p
   } finally {
     await browser.close();
   }
+});
+
+engineTest.chromium('a web map mounted with apple.mapType and apple.emphasisStyle draws its markers and reports the same state (#3305)', async () => {
+  const browser = await suiteBrowser();
+  try {
+    const read = p => p.evaluate(() => ({
+      markers: [...document.querySelectorAll('.marker')].map(el => ({ id: el.dataset.marker, label: el.getAttribute('aria-label') })),
+      camera: map.camera(), state: map.implementation.state(),
+    }));
+    const plain = await mapPage(browser), styled = await mapPage(browser, { extraProps: { 'apple.mapType': 'satellite', 'apple.emphasisStyle': 'muted' } });
+    const initial = await read(plain);
+    expect(initial.markers).toEqual([{ id: 'pin', label: 'pin' }]);
+    expect(await read(styled)).toEqual(initial);
+    await plain.evaluate(() => map.setProps(map.last));
+    await styled.evaluate(() => map.setProps({ ...map.last, 'apple.mapType': 'hybrid' }));
+    const updated = await read(plain);
+    expect(updated.state.maps[0].markers).toEqual(['pin']);
+    expect(await read(styled)).toEqual(updated);
+  } finally { await browser.close(); }
 });

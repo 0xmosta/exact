@@ -1,7 +1,7 @@
 {
   "kind": "interface",
   "name": "@exact/maps",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "substitute": "implementation",
   "agent": { "tiles": "string" },
   "shapes": {
@@ -58,7 +58,9 @@
         "longitude": "number",
         "zoomLevel": "option<number>",
         "markers": "option<MapMarker[]>",
-        "selected": "option<string>"
+        "selected": "option<string>",
+        "apple.mapType": "option<enum<standard|satellite|hybrid|mutedStandard>>",
+        "apple.emphasisStyle": "option<enum<default|muted>>"
       },
       "events": [
         "change",

@@ -15,8 +15,11 @@
 // - Each marker is a part named by its id (§9 item 3): the map answers
 //   `exactPartIds` with those ids and `exactPart:` with the marker's
 //   annotation view, where a drive's real input lands.
+// - Authored `apple.mapType` and `apple.emphasisStyle` set `preferredConfiguration`
+//   before the first hatch call and restore the prior configuration when cleared.
 // - The hatch (D5) is given the `MKMapView` after it is made and after each
-//   props change; the module owns its delegate and the annotations it added.
+//   props change; the module owns its delegate, the annotations it added, and
+//   `preferredConfiguration` while either style word is authored.
 import ExactPackage
 import Foundation
 import ImageIO
@@ -46,7 +49,8 @@ public final class MapsModule: NSObject, ExactPackage {
 
     public func view(_ tag: String, id: String, props: [String: String], events: ExactPackageEvents) throws -> ExactPackageView {
         guard tag == "exact-map" else { throw ExactPackageRefusal("no view \(tag)") }
-        let map = MapView(id: id, plain: context.agent, events: events, log: context.log)
+        let style = try MapStyle.parse(props)
+        let map = MapView(id: id, plain: context.agent, style: style, events: events, log: context.log)
         maps[id] = map
         try map.setProps(props)
         events.load()
@@ -414,6 +418,51 @@ final class BadgeAnnotationView: MKAnnotationView {
     }
 }
 
+enum MapStyle: Equatable {
+    case none
+    case standard(muted: Bool)
+    case satellite
+    case hybrid
+
+    var isAuthored: Bool { self != .none }
+
+    static func parse(_ props: [String: String]) throws -> MapStyle {
+        enum MapType: String { case standard, satellite, hybrid, mutedStandard }
+        enum Emphasis: String { case `default`, muted }
+        let mapType: MapType? = try props["apple.mapType"].map { raw in
+            guard let parsed = MapType(rawValue: raw) else {
+                throw ExactPackageRefusal("invalid apple.mapType `\(raw)`: expected standard, satellite, hybrid, or mutedStandard")
+            }
+            return parsed
+        }
+        let emphasis: Emphasis? = try props["apple.emphasisStyle"].map { raw in
+            guard let parsed = Emphasis(rawValue: raw) else {
+                throw ExactPackageRefusal("invalid apple.emphasisStyle `\(raw)`: expected default or muted")
+            }
+            return parsed
+        }
+        switch mapType {
+        case .satellite: return .satellite
+        case .hybrid: return .hybrid
+        case .standard: return .standard(muted: emphasis == .muted)
+        case .mutedStandard: return .standard(muted: emphasis != .default)
+        case nil: return emphasis.map { .standard(muted: $0 == .muted) } ?? .none
+        }
+    }
+
+    func configuration() -> MKMapConfiguration? {
+        switch self {
+        case .none: return nil
+        case .satellite: return MKImageryMapConfiguration()
+        case .hybrid: return MKHybridMapConfiguration()
+        case .standard(let muted):
+            let config = MKStandardMapConfiguration()
+            config.emphasisStyle = muted ? .muted : .default
+            return config
+        }
+    }
+}
+
 /// The map view, answering a drive's parts.
 final class PartedMap: MKMapView {
     var markers: () -> [Marker] = { [] }
@@ -463,10 +512,12 @@ final class MapView: NSObject, ExactPackageView, MKMapViewDelegate {
     /// The camera props asked for and not yet laid out: a map with no size
     /// yet cannot place a zoom.
     private var pending: (CLLocationCoordinate2D?, Double?)?
+    private var appliedStyle = MapStyle.none
+    private var savedConfiguration: MKMapConfiguration?
     private var applying = false
     private var first = true
 
-    init(id: String, plain: Bool, events: ExactPackageEvents, log: @escaping (String) -> Void) {
+    init(id: String, plain: Bool, style: MapStyle, events: ExactPackageEvents, log: @escaping (String) -> Void) {
         self.id = id; self.events = events; self.log = log
         super.init()
         map.delegate = self
@@ -484,8 +535,27 @@ final class MapView: NSObject, ExactPackageView, MKMapViewDelegate {
             tiles.canReplaceMapContent = true
             map.addOverlay(tiles, level: .aboveLabels)
         }
+        applyStyle(style)
         log("map \(id): \(plain ? "plain" : "live") tiles")
         MapsModule.hatch?(map)
+    }
+
+    private func applyStyle(_ style: MapStyle) {
+        guard style != appliedStyle else { return }
+        if let config = style.configuration() {
+            if savedConfiguration == nil {
+                // Copy so later edits to a hatch-retained configuration do not alter what clear restores.
+                let snapshot = map.preferredConfiguration.copy() as? MKMapConfiguration
+                assert(snapshot != nil)
+                savedConfiguration = snapshot ?? map.preferredConfiguration
+            }
+            map.preferredConfiguration = config
+        } else if let saved = savedConfiguration {
+            map.preferredConfiguration = saved
+            savedConfiguration = nil
+        }
+        appliedStyle = style
+        assert((savedConfiguration != nil) == appliedStyle.isAuthored)
     }
 
     var view: ExactPackagePlatformView { map }
@@ -497,8 +567,10 @@ final class MapView: NSObject, ExactPackageView, MKMapViewDelegate {
     private var markers: [Marker] { map.annotations.compactMap { $0 as? Marker } }
 
     func setProps(_ next: [String: String]) throws {
+        let style = try MapStyle.parse(next)
         applying = true
         defer { applying = false }
+        applyStyle(style)
         let changed = { (k: String) in self.first || next[k] != self.props[k] }
         var centre: CLLocationCoordinate2D?
         if changed("latitude") || changed("longitude"), let lat = Double(next["latitude"] ?? ""), let lon = Double(next["longitude"] ?? "") {

@@ -21,7 +21,7 @@ import java.io.File
 /** Run the package and hosted lifecycle; replace only the SDK's remote map with a saved camera. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [31], manifest = Config.NONE,
-    shadows = [MapsLifecycleTest.Engine::class, MapsLifecycleTest.MapSdk::class, MapsLifecycleTest.MapSurface::class, MapsLifecycleTest.Updates::class],
+    shadows = [MapsLifecycleTest.Engine::class, MapsLifecycleTest.MapSdk::class, MapsLifecycleTest.MarkerShadow::class, MapsLifecycleTest.MapSurface::class, MapsLifecycleTest.Updates::class],
     instrumentedPackages = ["com.google.android.gms.maps", "dev.exact.canvas.Native"])
 class MapsLifecycleTest {
     @Implements(Native::class)
@@ -32,11 +32,42 @@ class MapsLifecycleTest {
         }
     }
 
+    @Implements(Marker::class)
+    class MarkerShadow {
+        var tagVal: Any? = null
+        var pos = LatLng(0.0, 0.0)
+        var titleVal: String? = null
+        var removed = false
+        var infoWindowOps = 0
+        @Implementation fun setTag(t: Any?) { tagVal = t }
+        @Implementation fun getTag() = tagVal
+        @Implementation fun setPosition(p: LatLng) { pos = p }
+        @Implementation fun getPosition() = pos
+        @Implementation fun setTitle(t: String?) { titleVal = t }
+        @Implementation fun getTitle() = titleVal
+        @Implementation fun setZIndex(z: Float) {}
+        @Implementation fun setIcon(i: BitmapDescriptor?) {}
+        @Implementation fun setAnchor(u: Float, v: Float) {}
+        @Implementation fun setInfoWindowAnchor(u: Float, v: Float) {}
+        @Implementation fun showInfoWindow() { infoWindowOps++ }
+        @Implementation fun hideInfoWindow() { infoWindowOps++ }
+        @Implementation fun remove() { removed = true }
+    }
+
     @Implements(GoogleMap::class)
     class MapSdk {
         var camera = CameraPosition(LatLng(0.0, 0.0), 0f, 0f, 0f)
         var moves = 0
+        var mapTypeWrites = 0
+        val markers = mutableListOf<Marker>()
         @Implementation fun getCameraPosition() = camera
+        @Implementation fun setMapType(type: Int) { mapTypeWrites++ }
+        @Implementation fun addMarker(options: MarkerOptions): Marker = Shadow.newInstanceOf(Marker::class.java).also {
+            val shadow = Shadow.extract<MarkerShadow>(it)
+            shadow.pos = options.position
+            shadow.titleVal = options.title
+            markers.add(it)
+        }
         @Implementation fun moveCamera(update: CameraUpdate) {
             camera = Updates.changes.getValue(update)(camera); moves++
         }
@@ -94,9 +125,10 @@ class MapsLifecycleTest {
             it.lifecycle.restore(state)
             it.lifecycle.event(ViewLifecycle.START); it.lifecycle.event(ViewLifecycle.RESUME)
         }
-        fun show(host: Natives, zoom: Number? = null, latitude: Double = 1.0, longitude: Double = 2.0, decimalJson: Boolean = false) {
+        fun show(host: Natives, zoom: Number? = null, latitude: Double = 1.0, longitude: Double = 2.0, decimalJson: Boolean = false, extra: Map<String, String> = emptyMap()) {
             val props = JSONObject().put("latitude", latitude).put("longitude", longitude)
             zoom?.let { props.put("zoomLevel", it) }
+            for ((k, v) in extra) props.put(k, v)
             val json = if (decimalJson) "{\"latitude\":$latitude,\"longitude\":$longitude,\"zoomLevel\":$zoom}" else props.toString()
             val row = JSONObject().put("module", "map").put("slot", 2).put("generation", 3).put("props", json)
             host.ensure(7, 2, 200, 300, row.toString(), 0)
@@ -223,5 +255,32 @@ class MapsLifecycleTest {
         val cy = lightBmp.bitmap.height / 2
         assertNotEquals("light vs dark pill center differs", lightBmp.bitmap.getPixel(cx, cy), darkBmp.bitmap.getPixel(cx, cy))
         assertNotEquals("unselected vs selected pill center differs", lightBmp.bitmap.getPixel(cx, cy), selBmp.bitmap.getPixel(cx, cy))
+    }
+
+    @Test fun appleStylePropsLeaveAndroidMapMarkersCameraAndTypeUnchanged() {
+        val base = mapOf("markers" to """[{"id":"ferry","latitude":37.7955,"longitude":-122.3937,"title":"Ferry Building"}]""", "selected" to "ferry")
+        fun snap(sdk: MapSdk) = Triple(sdk.camera, sdk.mapTypeWrites,
+            sdk.markers.filterNot { Shadow.extract<MarkerShadow>(it).removed }.map { Triple(it.tag, it.position, it.title) })
+        val plain = Fixture()
+        val plainHost = plain.host()
+        plain.show(plainHost, zoom = 15, latitude = 37.7946, longitude = -122.404, extra = base)
+        val expected = snap(plain.current!!.sdk)
+        assertEquals(0, expected.second)
+        assertEquals(listOf(Triple<Any?, LatLng, String?>("ferry", LatLng(37.7955, -122.3937), "Ferry Building")), expected.third)
+        plain.finish(plainHost)
+        val styled = Fixture()
+        val styledHost = styled.host()
+        styled.show(styledHost, zoom = 15, latitude = 37.7946, longitude = -122.404, extra = base + mapOf("apple.mapType" to "satellite", "apple.emphasisStyle" to "muted"))
+        val sdk = styled.current!!.sdk
+        assertEquals(expected, snap(sdk))
+        val marker = sdk.markers.single()
+        val opsBefore = Shadow.extract<MarkerShadow>(marker).infoWindowOps
+        assertTrue(opsBefore > 0)
+        styled.show(styledHost, zoom = 15, latitude = 37.7946, longitude = -122.404, extra = base + mapOf("apple.mapType" to "hybrid", "apple.emphasisStyle" to "muted"))
+        assertEquals(expected, snap(sdk))
+        assertSame(marker, sdk.markers.single())
+        assertEquals(opsBefore, Shadow.extract<MarkerShadow>(marker).infoWindowOps)
+        assertEquals(1, sdk.moves)
+        styled.finish(styledHost)
     }
 }

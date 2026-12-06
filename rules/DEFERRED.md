@@ -1839,6 +1839,9 @@ reading. Nothing that isn't HTML is added by it.
   (`MapMarker.zIndex`) across Web, Apple (iOS/macOS/tvOS), and Android.
   Arbitrary Contract-subtree marker views (LLP 1133.021 §11) and
   `MapMarker.image` + `anchor` stay refused/deferred.
+  **Expanded (Charlie, 2026-12-05, #3305; LLP 1133.021 D4–D5):** `exact-map`
+  accepts `apple.mapType` (`standard`, `satellite`, `hybrid`, `mutedStandard`)
+  and `apple.emphasisStyle` (`default`, `muted`) on iOS, macOS and tvOS.
 - **Expanded (Charlie, 2026-10-26, "Accept r5, services first
   (Recommended)", waived; LLP 1133.033 §13 question 9):** a foreground
   service the host keeps on Android, claimed by a package for a capture

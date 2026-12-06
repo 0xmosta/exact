@@ -15,6 +15,15 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+- **An `enum<…>` package view prop refuses a conditional of its cases** (#3305, 2026-12-05; `contract/lower/src/native.rs:299`, `contract/lower/src/native_typed.rs:99`). `(on ? "satellite" : "hybrid")` infers to `string` instead of an enum of its branches, so `native_bindings` refuses it as `contract-view-prop` unless stored in an enum-typed `state`.
+- **`contract fmt` writes spaces around `=` on dotted platform attributes (`apple.mapType = "satellite"`)** (#3305, 2026-12-05; verified with `contract fmt`; `contract/syntax/src/parser/names.rs:290`). `platform_attr_name` keeps only the leading platform key's span (`apple`), so formatting emits spaces around `=` and diagnostics underline only the platform key.
+- **`@exact/maps` LLP 1133.021 D4 unbuilt platform words** (#3305, 2026-12-05). `apple.pointOfInterestFilter`, `apple.showsTraffic`, the camera words (`apple.heading`, `apple.pitch`, `android.bearing`, `android.tilt`), and per-marker platform words (`apple.markerTintColor`, `apple.glyphText`, `android.snippet`, `android.hue`) are not yet declared or wired.
+- **`packages/maps/test/map-demo.mjs` drive 5 stops at `refuseLoose` before `maps-tiles-missing`** (#3305, 2026-12-05; `packages/maps/test/map-demo.mjs:99`, `scripts/app.mjs:431`; not checked here). Copying `apps/map-demo` into `target/maps-tiles-*` inside the checkout runs `host/web/build.mjs` against a loose workspace directory without a `Cargo.toml`, tripping `refuseLoose` before the missing-tiles check runs.
+- **Tapping a map marker without binding `selected` clears selection on a subsequent unrelated props update** (#3305, 2026-12-05; `packages/maps/apple/Maps.swift:586`, `packages/maps/android/Maps.kt:392,597`). Tap handlers write the tapped marker's ID into `props["selected"]`, so a later update with `selected` omitted (such as changing a computed `apple.emphasisStyle`) mistakes the omitted prop for an authored clear and deselects the marker. Track the last authored `selected` separately from user-initiated selection.
+- **Web `buildBake` unconditionally fingerprints root `bun.lock` into every app's `bake.json` receipt** (#3305, 2026-12-05; `scripts/app.mjs:1121`). Bumping an unrelated workspace package version in `bun.lock` moves `binary.sha256` in web WASM receipts for apps that do not depend on that package; narrow the receipt fingerprint to the app's own dependency graph.
+- **Web `ExactMap` runs its initial `setProps` before registering the map with `implementation.made`** (#3305, 2026-12-05; `packages/maps/web/index.js:192`). Mounting an unstyled web map with markers draws the pins, but `implementation.state()` reports empty markers and an unset camera until a subsequent `setProps`; register the map before running the initial `setProps`.
+- **Apple `MapView.destroy()` never removes its entry from `MapsModule.maps`** (#3305, 2026-12-05; `packages/maps/apple/Maps.swift:54`). Destroyed map views remain retained in `MapsModule.maps` until `MapsModule.destroy` clears the table; remove the view's ID in `MapView.destroy()`.
+
 
 
 

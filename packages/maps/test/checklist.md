@@ -56,6 +56,38 @@ buttons show (no pointer); press Zoom in: the map zooms one step and the
 "Zoom:" line reads one more. Swipe on the remote to pan. The map neither
 rotates nor tilts.
 
+## Apple map style on real tiles (iOS, macOS, tvOS)
+
+Under the agent, plain tiles replace MapKit's map content (LLP 1133.021 §12),
+so check `apple.mapType` and `apple.emphasisStyle` in a live non-agent launch
+on iPhone/iPad, Mac and Apple TV:
+
+1. **Satellite and hybrid.** Launch Map Demo with `apple.mapType="satellite"`:
+   real satellite imagery draws under the markers and Apple's legal label stays
+   visible. Repeat with `apple.mapType="hybrid"`: satellite imagery draws with
+   road and place labels.
+2. **Muted standard and emphasis.** Launch with `apple.mapType="mutedStandard"`,
+   then with `apple.emphasisStyle="muted"` alone: both show muted standard road
+   tiles in Light and Dark Mode. Launch with
+   `apple.mapType="mutedStandard" apple.emphasisStyle="default"`: default
+   emphasis wins over `mutedStandard`.
+3. **Clear.** Bind the map to an optional enum starting at `"satellite"` and add
+   a button that sets it to `none` in `apps/map-demo/app.contract`:
+   ```contract
+   state mapType: option<enum<"standard", "satellite">> = some("satellite")
+   action clearStyle
+     mapType = none
+   ```
+   Replace any style props from step 2 on `exact-map` with `apple.mapType=mapType`
+   and add a button in the button row:
+   ```contract
+   button press=clearStyle
+     text "Clear style"
+   ```
+   Launch with satellite tiles visible, then press **Clear style**: the same map
+   switches visibly from satellite imagery back to the standard default road tiles
+   (or the configuration `MapsModule.hatch` set before the first write).
+
 ## Android phone with Google Play services
 
 Needs a Maps SDK key restricted to `com.exact.mapdemo` and the debug

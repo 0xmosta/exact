@@ -516,3 +516,164 @@ fn a_views_declared_event_runs_its_action_without_the_person_for_the_geometry_fe
         "{errors:?}"
     );
 }
+
+const MAP_STYLE: &str = r#" apple.mapType="satellite" apple.emphasisStyle="muted""#;
+fn map_src(extra: &str) -> String {
+    format!("use MapMarker from \"@exact/maps\"\ncomponent App\n  derive pins = [MapMarker(id=\"ferry\", latitude=37.7955, longitude=-122.3937, title=some(\"Ferry\"), badge=none, zIndex=none)]\n  view\n    column\n      exact-map testId=\"board\" latitude=37.7946 longitude=-122.404 zoomLevel=15 markers=pins{extra} width=\"100%\" height=240\n")
+}
+fn put(path: PathBuf, body: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, body).unwrap();
+}
+fn maps_app(name: &str, src: &str, legacy: bool) -> App {
+    let app = App::new(name, src);
+    let m = app.0.join("node_modules/@exact/maps");
+    let pkg = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/maps");
+    let ver = if legacy { "1.1.0" } else { "1.2.0" };
+    let load = |f| std::fs::read_to_string(pkg.join(f)).unwrap();
+    let mut iface: serde_json::Value = serde_json::from_str(&load("exact.json")).unwrap();
+    if legacy {
+        iface["version"] = json!(ver);
+        let p = &mut iface["views"]["exact-map"]["props"];
+        p.as_object_mut().unwrap().remove("apple.mapType");
+        p.as_object_mut().unwrap().remove("apple.emphasisStyle");
+    }
+    put(m.join("exact.json"), &iface.to_string());
+    let pkg_json = load("package.json").replace("1.2.0", ver);
+    put(m.join("package.json"), &pkg_json);
+    for rel in ["apple/exact.json", "web/exact.json", "android/exact.json"] {
+        put(m.join(rel), &load(rel));
+    }
+    let deps = format!(r#"{{"name":"app","dependencies":{{"@exact/maps":"{ver}"}}}}"#);
+    put(app.0.join("package.json"), &deps);
+    app
+}
+fn check_styled(plan: exact_plan::Plan) -> Result<(), ()> {
+    let k = exact_kernel::Kernel::with_monospace();
+    let p = props(&Runner::boot(plan, boxed(NoData), k, Default::default(), "/").unwrap());
+    assert!(p["apple.mapType"] == "satellite" && p["apple.emphasisStyle"] == "muted");
+    Ok(())
+}
+fn add_second_provider(app: &App) {
+    let d = app.0.join("node_modules/@acme/maps-ios");
+    let pkg = r#"{"name":"@acme/maps-ios","version":"1.0.0","exports":{".":"./exact.json"},"forma":"maps-ios.forma"}"#;
+    let decl = r#"{"kind":"implementation","implements":"@exact/maps@^1.0","platform":"apple","targets":["ios"],"views":["exact-map"]}"#;
+    let deps = r#"{"name":"app","dependencies":{"@exact/maps":"1.2.0","@acme/maps-ios":"1.0.0"}}"#;
+    put(d.join("package.json"), pkg);
+    put(d.join("maps-ios.forma"), "color accent = #123456\n");
+    put(d.join("exact.json"), decl);
+    put(app.0.join("package.json"), deps);
+}
+fn same_as_legacy(name: &str, setup: impl FnOnce(&App, &App)) {
+    let src = map_src("");
+    let base = maps_app(&format!("{name}-base"), &src, true);
+    let app = maps_app(name, &src, false);
+    setup(&base, &app);
+    let (a, b) = (app.compile().unwrap(), base.compile().unwrap());
+    assert_eq!(a.encode(), b.encode());
+}
+
+#[test]
+fn an_unstyled_map_builds_when_app_json_names_a_missing_ios_provider() {
+    same_as_legacy("maps-missing-ios", |base, app| {
+        let plain = r#"{"app":{"id":"com.exact.maptest","name":"Map Test"}}"#;
+        let missing = r#"{"app":{"id":"com.exact.maptest","name":"Map Test"},"implementations":{"@exact/maps":{"ios":"@missing/maps-ios"}}}"#;
+        put(base.0.join("app.json"), plain);
+        put(app.0.join("app.json"), missing);
+    });
+}
+
+#[test]
+fn an_unused_second_maps_provider_with_its_own_design_changes_nothing() {
+    same_as_legacy("maps-second-provider", |_, app| add_second_provider(app));
+}
+
+#[test]
+fn a_styled_map_reads_no_file_an_unstyled_one_does_not() {
+    let app = maps_app("maps-sources", &map_src(""), false);
+    add_second_provider(&app);
+    let path = app.0.join("app.contract");
+    let unstyled = contract::source_graph(&path);
+    std::fs::write(&path, map_src(MAP_STYLE)).unwrap();
+    let styled = contract::source_graph(&path);
+    assert!(unstyled.errors.is_empty() && styled.errors.is_empty());
+    assert!(styled.sources == unstyled.sources && styled.consulted == unstyled.consulted);
+    let iface = app.0.join("node_modules/@exact/maps/exact.json");
+    assert!(styled.sources.iter().any(|s| s.path == iface));
+    let ok =
+        |p: &PathBuf| !p.ends_with("apple/exact.json") && !p.to_string_lossy().contains("@acme");
+    assert!(styled.sources.iter().all(|s| ok(&s.path)) && styled.consulted.iter().all(ok));
+}
+
+#[test]
+fn a_word_under_a_platform_test_has_no_executor_guard() {
+    use exact_runner::page::Platform;
+    use exact_runner::time::{launching_with, Launch};
+    let src = format!("shape Page\n  platform: string\ncomponent App\n  resource page = exactPage() as shape Page\n  view\n    column\n      exact-map testId=\"outside\" latitude=37.7946 longitude=-122.404 zoomLevel=15{MAP_STYLE}\n      if page.platform == \"ios\"\n        exact-map testId=\"board\" latitude=37.7946 longitude=-122.404 zoomLevel=15{MAP_STYLE}\n");
+    let app = maps_app("maps-platform-branch", &src, false);
+    let plan = app.compile().unwrap();
+    let mut codes = Vec::new();
+    for b in plan.bindings.iter() {
+        if b.kind == exact_plan::BindingKind::Prop && b.id == PropId::NativeViewProps as u16 {
+            codes.push(plan.read_code(plan.code(b.expr)).0);
+        }
+    }
+    assert!(codes.len() == 2 && codes[0] == codes[1]);
+    let mut launch = Launch::NONE;
+    launch.platform = Some(Platform::Ios);
+    let run = || launching_with(launch, || check_styled(plan));
+    Platform::Macos.boot(run).unwrap();
+}
+
+#[test]
+fn a_styled_plan_is_the_same_for_every_target() {
+    let (s_env, o_env) = ("EXACT_MAP_STYLE_TARGET_SRC", "EXACT_MAP_STYLE_TARGET_OUT");
+    if let (Some(src), Some(out)) = (std::env::var_os(s_env), std::env::var_os(o_env)) {
+        let (plan, _) = contract::compile_path_all(std::path::Path::new(&src), false).unwrap();
+        let bytes = contract::bake(plan, boxed(NoData)).unwrap().encode();
+        return std::fs::write(out, bytes).unwrap();
+    }
+    let app = maps_app("maps-target-invariant", &map_src(MAP_STYLE), false);
+    let (src, exe) = (app.0.join("app.contract"), std::env::current_exe().unwrap());
+    let test = "module_view_typed::a_styled_plan_is_the_same_for_every_target";
+    let build = |target: &str| {
+        let out = app.0.join(format!("{target}.plan"));
+        let envs = std::env::vars_os()
+            .filter(|(k, _)| !k.to_string_lossy().starts_with("CARGO_CFG_TARGET_"));
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.args(["--exact", test, "--test-threads=1"]);
+        cmd.env_clear().envs(envs);
+        cmd.env(s_env, &src).env(o_env, &out).env("TARGET", target);
+        assert!(cmd.output().unwrap().status.success(), "{target}");
+        std::fs::read(&out).unwrap()
+    };
+    let ios = build("aarch64-apple-ios-sim");
+    assert_eq!(ios, build("aarch64-linux-android"));
+    check_styled(exact_plan::Plan::decode(&ios).unwrap()).unwrap();
+}
+
+#[test]
+fn apple_map_style_props_follow_the_interface_enum_declaration() {
+    let (mt, mts) = ("apple.mapType", "standard|satellite|hybrid|mutedStandard");
+    let cond = "(on ? \"satellite\" : \"hybrid\")";
+    for (st, name, val, want) in [
+        ("", mt, "\"roadmap\"", mts),
+        ("", "apple.emphasisStyle", "\"bold\"", "default|muted"),
+        ("  state k = \"satellite\"\n", mt, "k", ""),
+        ("  state on = true\n", mt, cond, ""),
+    ] {
+        let src = format!("component App\n{st}  view\n    column\n      exact-map testId=\"board\" latitude=37.8 longitude=-122.4 {name}={val}\n");
+        let err = maps_app("maps-bad", &src, false).compile().unwrap_err();
+        let ok = |e: &contract::CompileError| {
+            e.id == "contract-view-prop" && e.message.contains(name) && e.message.contains(want)
+        };
+        assert!(err.iter().any(ok), "{err:?}");
+    }
+    let dyn_src = "component App\n  state k: option<enum<\"standard\", \"satellite\">> = some(\"satellite\")\n  action clear\n    k = none\n  view\n    column\n      exact-map testId=\"board\" latitude=37.8 longitude=-122.4 apple.mapType=k\n      button testId=\"clear\" press=clear\n        text \"Clear\"\n";
+    let mut r = boot(&maps_app("maps-dyn", dyn_src, false));
+    assert_eq!(props(&r)["apple.mapType"], "satellite");
+    let key = r.kernel().find_by_test_id("clear")[0];
+    let btn = r.kernel().node_by_key(key).unwrap().id;
+    r.dispatch(btn, Event::Press).unwrap();
+    assert!(props(&r).get("apple.mapType").is_none());
+}
