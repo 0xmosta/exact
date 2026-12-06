@@ -15,6 +15,57 @@ use std::sync::{Arc, Mutex};
 
 const REGISTRATIONS_MAX: usize = 64;
 
+/// The extension roster a host hands to boot (`Launch`, LLP 1133 D7).
+pub(crate) struct BootRoster {
+    pub(crate) target: &'static str,
+    pub(crate) real: Vec<String>,
+    pub(crate) agent: Vec<String>,
+}
+
+/// The painted host's default module target (`"linux"` for headless builds on macOS too).
+pub(crate) fn default_target() -> &'static str {
+    match () {
+        _ if cfg!(target_os = "windows") => "windows",
+        _ if cfg!(target_os = "android") => "android",
+        _ => "linux",
+    }
+}
+
+/// Split `names` into `(real, agent)` (`EXACT_AGENT_BIND` stays real under `agent`).
+pub(crate) fn partition_extensions<'a>(
+    names: impl IntoIterator<Item = &'a str>,
+    agent: bool,
+) -> (Vec<String>, Vec<String>) {
+    let bound = std::env::var("EXACT_AGENT_BIND").unwrap_or_default();
+    names
+        .into_iter()
+        .map(str::to_owned)
+        .partition(|name| !agent || bound.split(',').any(|b| b == name))
+}
+
+/// The target and `(real, agent)` extension roster for `Launch` from a host
+/// shell's roster (Android) and/or composed desktop packages.
+pub(crate) fn boot_roster(
+    shell: Option<BootRoster>,
+    packages: &[Entry],
+    config_agent: bool,
+) -> (Option<&'static str>, Vec<String>, Vec<String>) {
+    let (shell_target, mut real, mut under) = match shell {
+        Some(roster) => (Some(roster.target), roster.real, roster.agent),
+        None => (None, Vec::new(), Vec::new()),
+    };
+    if !packages.is_empty() {
+        let agent = config_agent || std::env::var("EXACT_AGENT").as_deref() == Ok("1");
+        let (pkg_real, pkg_under) =
+            partition_extensions(packages.iter().map(|entry| entry.extension), agent);
+        real.extend(pkg_real);
+        under.extend(pkg_under);
+    }
+    let target =
+        shell_target.or_else(|| (!real.is_empty() || !under.is_empty()).then(default_target));
+    (target, real, under)
+}
+
 /// A call whose `admit` status probe is in flight or queued for the next turn.
 struct PendingAdmit {
     extension: String,
@@ -54,9 +105,20 @@ pub(in crate::presenter) struct Packages {
 
 /// Generation-stamped inbox for module calls handed off from worker threads.
 #[derive(Default)]
-pub(super) struct ModuleInbox {
+pub(crate) struct ModuleInbox {
     pub(super) generation: u64,
     pub(super) queued: Vec<(Vec<u8>, exact_runner::Reply)>,
+}
+
+/// Queue `answers: null` package statements emitted by `ContentRegionRegistration.activate`.
+pub(crate) fn install_boot_inbox<D: exact_runner::DataSource>(
+    runner: &exact_runner::Runner<D>,
+    inbox: Option<Arc<Mutex<ModuleInbox>>>,
+) {
+    if let Some(inbox) = inbox.filter(|_| runner.has_boot_roster()) {
+        let handler = inbox_handler(inbox, Arc::new(|| {}));
+        runner.native_slot().host_packages(Some(handler));
+    }
 }
 
 /// Native slot handler stamped with the inbox's current replacement generation.
@@ -554,6 +616,25 @@ fn admission(request: &Json) -> Option<(String, String, String)> {
 }
 
 impl<D: exact_runner::DataSource> super::Presenter<D> {
+    /// Register an Android shell and install boot-routed module handlers ahead
+    /// of boot's first `after_commit` (LLP 1133 D7).
+    pub(crate) fn prepare_boot_modules(&mut self, shell: bool) {
+        self.requests.shell |= shell;
+        if self.host.runner().has_boot_roster() {
+            self.handle_modules();
+            let queued = !self
+                .requests
+                .inbox
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .queued
+                .is_empty();
+            if queued {
+                (self.executor.waker())();
+            }
+        }
+    }
+
     /// Before binding the replacement's reads, finish the outgoing calls in
     /// inbox order with announcements directed to the replacement runner.
     pub(super) fn reset_package_registrations(&mut self) {

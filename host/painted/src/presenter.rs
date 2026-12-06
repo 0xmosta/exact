@@ -137,7 +137,7 @@ pub(crate) mod palette;
 pub mod preferences;
 mod reach;
 pub(crate) mod remote;
-mod requests;
+pub(crate) mod requests;
 mod retained_action;
 mod reveal;
 #[cfg(test)]
@@ -605,6 +605,7 @@ impl<D: DataSource> Presenter<D> {
         let mut images = (services.open_images)(assets.clone());
         images.enable_journal();
         images.fit(viewport, scale);
+        let requests = requests::State::new();
         let (mut host, error) = Host::boot_decoded(
             decoded,
             data,
@@ -618,6 +619,7 @@ impl<D: DataSource> Presenter<D> {
             Some(text.clone()),
             (painted_boot && !assets.is_selected()).then_some((&mut images, scale)),
             false,
+            Some(requests.inbox.clone()),
         )?;
         // Mark before the first delivery, which the presenter makes: the budget runs from the boot
         if services.marked {
@@ -765,7 +767,7 @@ impl<D: DataSource> Presenter<D> {
             window: Default::default(),
             reader: Default::default(),
             colors: Default::default(),
-            requests: requests::State::new(),
+            requests,
             hosted: Default::default(),
             top: Default::default(),
             alerts: Vec::new(),
@@ -823,6 +825,7 @@ impl<D: DataSource> Presenter<D> {
         // whenever the host runs the boot's commands.
         let kept = preferences::app_dark(p.host.runner().asked().scheme.as_ref());
         p.app_scheme(kept);
+        p.prepare_boot_modules(services.shell);
         let e = p.after_commit();
         p.booting = false;
         if let Some(reason) = p.assets.take_refusal() {

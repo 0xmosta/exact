@@ -88,6 +88,19 @@ pub trait Modules<D: DataSource> {
         Ok(())
     }
 
+    /// Install `Launch`'s extension roster before the first settle (LLP 1133 D7).
+    fn launch_roster(&self, r: &mut Runner<D>) {}
+
+    /// Whether settlement declines compiled `row.initial` for `source` (LLP 1133 D7).
+    fn declines_compiled(&self, r: &Runner<D>, source: &str) -> bool {
+        false
+    }
+
+    /// Whether boot installed a host extension roster.
+    fn has_boot_roster(&self, r: &Runner<D>) -> bool {
+        false
+    }
+
     /// Invocation `id`'s held calls end `AbortError` with `message`.
     fn abort_held_of(&self, r: &mut Runner<D>, id: u64, message: &str) {}
 

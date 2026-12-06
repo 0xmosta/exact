@@ -941,6 +941,7 @@ impl<D: DataSource> Runner<D> {
                             && (launch || !ready && self.owned_row(i).is_none())
                             && !(hold && ready && states[i].is_some())
                             && !self.answers_unready(self.plan.str(row.source))
+                            && !self.declines_compiled(self.plan.str(row.source))
                             && row.initial.len > 0
                             && !self.secrets_unseen(i, &row, &resources)
                             && (!ready
@@ -1260,7 +1261,8 @@ impl<D: DataSource> Runner<D> {
                                     }
                                     let kept =
                                         states[i].as_ref().map(|s| s.value.clone()).or_else(|| {
-                                            (row.initial.len > 0
+                                            (!self.declines_compiled(self.plan.str(row.source))
+                                                && row.initial.len > 0
                                                 && Value::from_bytes(
                                                     self.plan.bytes(row.initial_args),
                                                 )

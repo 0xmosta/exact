@@ -263,6 +263,8 @@ impl<D: DataSource> Runner<D> {
         // The implementation answers: bound as in production, or, for an
         // interface that is its own substitute, told it runs under the agent.
         if self.route(row) != super::Route::Substitute {
+            let extension = self.plan.str(row.extension).to_owned();
+            self.ensure_boot_preferred(&extension);
             let mut request = self.as_cause(cause, |r| r.bound_request(row, args, None));
             if row.send {
                 request.body = super::bound::with_authority(&request.body, self.module_grants());

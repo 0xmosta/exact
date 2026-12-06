@@ -130,6 +130,12 @@ pub(super) struct Extensions {
     /// under the agent: they answer an interface that is its own substitute
     /// (`admit.rs`).
     agent: BTreeSet<String>,
+    /// Kept across binds so `declines_compiled` stays gated on hosts that gave boot a roster.
+    boot_roster: bool,
+    /// True until the first bind or target change consumes boot's installed routes.
+    boot_routed: bool,
+    /// `Route::Agent` extensions told initial preferences at boot before their first call.
+    boot_preferred: BTreeSet<String>,
     /// The bound live sources that have had a reader, until released.
     live: BTreeSet<String>,
     /// What the declared substitute keeps (LLP 1133.004 §7): keyed lists,
@@ -1049,7 +1055,8 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// `body` for the bound implementation, through the native slot.
-    fn to_implementation(&self, body: Vec<u8>) -> Dispatch {
+    fn send_to_implementation(&mut self, body: Vec<u8>) -> Dispatch {
+        self.ensure_boot_preferred_body(&body);
         let handler = self.native_slot().extension_handler();
         Dispatch::Run(Work::Later(Box::new(move |reply| match handler {
             Some(handler) => handler(body, reply),
@@ -1089,7 +1096,7 @@ impl<D: DataSource> Runner<D> {
         };
         match held.reply {
             Some(slot) => {
-                let Dispatch::Run(Work::Later(work)) = self.to_implementation(body) else {
+                let Dispatch::Run(Work::Later(work)) = self.send_to_implementation(body) else {
                     return;
                 };
                 work(Reply::new(move |outcome| Pending::complete(&slot, outcome)));
@@ -1179,7 +1186,7 @@ impl<D: DataSource> Runner<D> {
                     let work = match request {
                         Some(ticket) => this.watched(body, ticket, cause),
                         None => {
-                            let work = this.to_implementation(body.clone());
+                            let work = this.send_to_implementation(body.clone());
                             this.granting(&row, &body, cause, work)
                         }
                     };

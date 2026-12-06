@@ -86,8 +86,27 @@ impl<D: DataSource + Default> CanvasHost<D> {
         if config.entry.is_some() {
             crate::executor::drop_launch_preloads();
         }
-        let (mut p, error) =
-            crate::app::boot_presenter_with_painter::<D>(&mut config, viewport, painter)?;
+        use crate::canvas::jni::jni_extensions as jni_ext;
+        use crate::presenter::requests::packages;
+        let (real, agent) = jni_ext::peek_bound()
+            .map(|names| {
+                packages::partition_extensions(
+                    names.lines().filter(|n| !n.is_empty()),
+                    jni_ext::agent(),
+                )
+            })
+            .unwrap_or_default();
+        let roster = packages::BootRoster {
+            target: "android",
+            real,
+            agent,
+        };
+        let (mut p, error) = crate::app::boot_presenter_with_roster::<D>(
+            &mut config,
+            viewport,
+            painter,
+            Some(roster),
+        )?;
         if crate::executor::take_adopted_launch_preloads() {
             if let Some(e) = p.pump(0.0) {
                 eprintln!("exact: {e}");

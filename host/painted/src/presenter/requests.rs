@@ -26,7 +26,7 @@ use exact_runner::ControlValue;
 #[cfg(target_os = "android")]
 pub(super) mod android;
 mod open_url;
-mod packages;
+pub(crate) mod packages;
 #[cfg(test)]
 mod packages_tests;
 
@@ -331,7 +331,7 @@ pub(super) struct State {
     orientation_said: bool,
     /// Module calls the runner handed the native slot, from any thread,
     /// until a turn queues them (`modules_in`).
-    inbox: Inbox,
+    pub(super) inbox: Inbox,
     /// Module calls the shell took, by id, until it answers.
     modules: BTreeMap<u32, exact_runner::Reply>,
     /// Of those, the tells: calls with no `source` or `send`.
@@ -615,11 +615,10 @@ impl<D: DataSource> Presenter<D> {
         self.requests.packages.set(table, agent, development);
         // Said with no package composed too: a substitute's per-target answer
         // is this target's, not that of the OS the binary was built on.
-        let target = if cfg!(target_os = "windows") {
-            "windows"
-        } else {
-            "linux"
-        };
+        let target = self
+            .requests
+            .target
+            .unwrap_or_else(packages::default_target);
         self.say_target(target);
         if self.requests.packages.is_empty() {
             return;
@@ -683,7 +682,7 @@ impl<D: DataSource> Presenter<D> {
 
     /// The native slot's one handler: every module call queued, with its
     /// reply, for the loop's turn (`modules_in`), and the loop woken.
-    fn handle_modules(&mut self) {
+    pub(super) fn handle_modules(&mut self) {
         if std::mem::replace(&mut self.requests.handling, true) {
             return;
         }

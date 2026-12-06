@@ -160,6 +160,10 @@ pub struct Launch {
     /// The host's module target at boot (`web`, `ios`, `macos`, `android`, etc.).
     /// `None` uses the runner's build target until `set_module_target`.
     pub module_target: Option<&'static str>,
+    /// Extensions answered in production at boot (LLP 1133 D7, "At boot").
+    pub bound_extensions: Vec<String>,
+    /// Extensions answered under the agent at boot (LLP 1133 D7, "At boot").
+    pub agent_extensions: Vec<String>,
     /// What `exactPage()` says at the first settlement, given the plan the
     /// boot runs, where the host knows it at launch: a resource whose
     /// arguments read a fact is asked with the device's answer, not the
@@ -211,6 +215,8 @@ impl Launch {
         natural_text: false,
         faults: None,
         module_target: None,
+        bound_extensions: Vec::new(),
+        agent_extensions: Vec::new(),
         page: None,
     };
 }
@@ -262,6 +268,8 @@ pub fn launching_with<T>(launch: Launch, boot: impl FnOnce() -> T) -> T {
         natural_text: launch.natural_text,
         faults: launch.faults,
         module_target: launch.module_target,
+        bound_extensions: launch.bound_extensions,
+        agent_extensions: launch.agent_extensions,
         page: launch.page,
     };
     let _restore = Restore(Some(LAUNCH.with(|l| l.replace(launch))));
@@ -371,6 +379,17 @@ pub(crate) fn launch_faults() -> Option<String> {
 
 pub(crate) fn launch_module_target() -> Option<String> {
     LAUNCH.with(|l| l.borrow().module_target.map(str::to_owned))
+}
+
+/// The extension roster a boot under [`launching_with`] was told: `(real, agent)`.
+pub(crate) fn launch_extensions() -> (Vec<String>, Vec<String>) {
+    LAUNCH.with(|l| {
+        let launch = l.borrow();
+        (
+            launch.bound_extensions.clone(),
+            launch.agent_extensions.clone(),
+        )
+    })
 }
 
 /// Where the viewer is, when a boot under [`launching_with`] was told.

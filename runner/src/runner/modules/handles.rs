@@ -122,13 +122,13 @@ impl<D: DataSource> Runner<D> {
                 p.dispatched = true;
                 self.watched(body, ticket, self.ticket_cause(ticket))
             }
-            None => self.to_implementation(body),
+            None => self.send_to_implementation(body),
         }
     }
 
     /// `body`, a call under `cause`, for the implementation, its reply's
     /// handles noted as it leaves, and the host woken to look at them.
-    pub(super) fn watched(&self, body: Vec<u8>, ticket: u64, cause: Cause) -> Dispatch {
+    pub(super) fn watched(&mut self, body: Vec<u8>, ticket: u64, cause: Cause) -> Dispatch {
         let source = &self.extensions.provisional[&ticket].source;
         let row = self.module_row(source);
         let sent: Json = serde_json::from_slice(&body).unwrap_or_default();
@@ -137,6 +137,7 @@ impl<D: DataSource> Runner<D> {
             .map(|(_, member)| member)
             .unwrap_or_else(|| row.clone());
         let extension = self.plan.str(implementation.extension).to_owned();
+        self.ensure_boot_preferred(&extension);
         let paths: Vec<String> = (self.substitute(&implementation)["handles"].as_object())
             .map(|h| h.keys().cloned().collect())
             .unwrap_or_default();

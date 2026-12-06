@@ -267,7 +267,7 @@ impl<D: DataSource> Host<D> {
         let plan = Plan::decode(plan_bytes).map_err(HostError::Plan)?;
         Self::boot_decoded(
             plan, data, measurer, width, height, carried, delivery, launch, region, None, None,
-            true,
+            true, None,
         )
     }
 
@@ -286,6 +286,7 @@ impl<D: DataSource> Host<D> {
         let plan = Plan::decode(plan_bytes).map_err(HostError::Plan)?;
         Self::boot_decoded(
             plan, data, measurer, width, height, carried, delivery, "/", None, None, None, false,
+            None,
         )
     }
 
@@ -305,6 +306,9 @@ impl<D: DataSource> Host<D> {
         font_sync: Option<crate::text::Shared>,
         mut boot_images: Option<(&mut crate::image::Images, f32)>,
         commit_presence: bool,
+        boot_inbox: Option<
+            std::sync::Arc<std::sync::Mutex<crate::presenter::requests::packages::ModuleInbox>>,
+        >,
     ) -> Result<(Host<D>, Option<String>), HostError> {
         // @ref LLP 1075.003.000 §3.3 — whether the plan marks nodes for a hatch.
         let hatched = plan.bindings.iter().any(|b| {
@@ -373,6 +377,7 @@ impl<D: DataSource> Host<D> {
         #[cfg(any(windows, target_os = "macos"))]
         crate::app::boot_phase(c"runner-ready");
         runner.forget_unread_kept(&unread_kept);
+        crate::presenter::requests::packages::install_boot_inbox(&runner, boot_inbox);
         if let Some(action) = region.and_then(|r| r.activate) {
             runner.act(action, Vec::new()).map_err(HostError::Runner)?;
         }

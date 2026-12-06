@@ -1080,6 +1080,7 @@ impl<D: DataSource> Runner<D> {
             conformed: Default::default(),
         };
         runner.seams.modules.launch_substitutes(&mut runner)?;
+        runner.seams.modules.launch_roster(&mut runner);
         runner.record_replacement(carried);
         runner.restore_carried_share(carried);
         runner.init_slots(carried, launch)?;

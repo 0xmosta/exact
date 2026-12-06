@@ -66,6 +66,18 @@ impl<D: DataSource> Modules<D> for LinkedModules {
         Ok(())
     }
 
+    fn launch_roster(&self, r: &mut Runner<D>) {
+        r.launch_roster_linked();
+    }
+
+    fn declines_compiled(&self, r: &Runner<D>, source: &str) -> bool {
+        r.declines_compiled_linked(source)
+    }
+
+    fn has_boot_roster(&self, r: &Runner<D>) -> bool {
+        r.extensions.boot_roster
+    }
+
     fn abort_held_of(&self, r: &mut Runner<D>, id: u64, message: &str) {
         r.abort_held_of_linked(id, message)
     }

@@ -361,11 +361,10 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// agent, which answer only an interface that is its own substitute
     /// (LLP 1124 D7, LLP 1133.006 D8).
     pub fn bind_extensions(&mut self, names: &str) {
-        let under_agent = crate::canvas::jni::jni_extensions::under_agent;
-        let (under, real): (Vec<String>, Vec<String>) = (names.lines())
-            .filter(|n| !n.is_empty())
-            .map(str::to_owned)
-            .partition(|n| under_agent(n));
+        let (real, under) = crate::presenter::requests::packages::partition_extensions(
+            names.lines().filter(|n| !n.is_empty()),
+            crate::canvas::jni::jni_extensions::agent(),
+        );
         // An interface's `owned` and `images.owned` are by target (LLP
         // 1133.019 D11 item 4).
         self.p.say_target("android");

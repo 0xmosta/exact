@@ -748,3 +748,6 @@ fn android_identity_admission_can_read_a_bound_package_with_or_without_an_app_mo
         assert_eq!(serde_json::from_slice::<Json>(&answer).unwrap(), caps);
     }
 }
+
+#[path = "packages_boot_roster_tests.rs"]
+mod boot_roster;

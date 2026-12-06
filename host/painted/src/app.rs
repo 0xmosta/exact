@@ -222,6 +222,7 @@ pub struct Services {
     /// The shell marks the person's acts in its window ([`Presenter::person`]), so the session
     /// keeps the budget of geometry corrections from its boot (LLP 1123 D6).
     pub(crate) marked: bool,
+    pub(crate) shell: bool,
 }
 
 impl Services {
@@ -231,15 +232,15 @@ impl Services {
             start_executor,
             open_images: crate::image::Images::with_assets,
             marked: false,
+            shell: false,
         }
     }
 
     /// Decode local pictures for a fixed plan that cannot name a remote source.
     pub const fn with_local_images(start_executor: crate::executor::Start) -> Self {
         Self {
-            start_executor,
             open_images: crate::image::Images::local,
-            marked: false,
+            ..Self::with_image_downloads(start_executor)
         }
     }
 
@@ -755,6 +756,15 @@ pub(crate) fn boot_presenter_with_painter<D: DataSource + Default>(
     viewport: (f32, f32),
     painter: PainterBoot,
 ) -> Result<(Presenter<D>, Option<String>), String> {
+    boot_presenter_with_roster(config, viewport, painter, None)
+}
+
+pub(crate) fn boot_presenter_with_roster<D: DataSource + Default>(
+    config: &mut Config,
+    viewport: (f32, f32),
+    painter: PainterBoot,
+    shell: Option<crate::presenter::requests::packages::BootRoster>,
+) -> Result<(Presenter<D>, Option<String>), String> {
     exact_runner::delivery::refuse_analysis(&config.compat).map_err(str::to_string)?;
     AGENT_BOOT.set(config.agent);
     let mut updates = config.updates.take();
@@ -807,6 +817,10 @@ pub(crate) fn boot_presenter_with_painter<D: DataSource + Default>(
     } else {
         config.page.clone()
     };
+    let shell_target = shell.as_ref().map(|roster| roster.target);
+    config.services.shell |= shell_target.is_some();
+    let (module_target, bound_extensions, agent_extensions) =
+        crate::presenter::requests::packages::boot_roster(shell, &config.packages, config.agent);
     let launch_facts = exact_runner::time::Launch {
         preferences: config.preferences,
         page,
@@ -816,6 +830,9 @@ pub(crate) fn boot_presenter_with_painter<D: DataSource + Default>(
         }),
         place: Some(place.clone()),
         external_launch: config.launch_external && cold_share.is_none(),
+        module_target,
+        bound_extensions,
+        agent_extensions,
         ..cold_share.map_or(exact_runner::time::Launch::NONE, |(_, launch)| launch)
     };
     let (dev_url, dev_said) = (config.dev_url.clone(), config.dev_said.clone());
@@ -829,6 +846,9 @@ pub(crate) fn boot_presenter_with_painter<D: DataSource + Default>(
         // adapter must never reintroduce intermediate embedded answers.
         booted.0.set_updates(updates);
         booted.0.set_hatches(hatches);
+        if let Some(target) = shell_target {
+            booted.0.say_target(target);
+        }
         booted.0.serve_packages(packages.clone());
         // Menus, popovers and confirmations painted over the page in the desktop's window.
         #[cfg(any(windows, target_os = "linux"))]

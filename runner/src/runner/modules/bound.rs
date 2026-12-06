@@ -30,12 +30,74 @@ pub(super) fn with_authority(body: &[u8], scope: &str) -> Vec<u8> {
 }
 
 impl<D: DataSource> Runner<D> {
+    /// Install the host's boot extension roster from [`crate::time::Launch`]
+    /// before the first settle: the two sets only, none of `bind_extensions`'s
+    /// other effects (LLP 1133 D7).
+    pub(super) fn launch_roster_linked(&mut self) {
+        let (real, agent) = crate::time::launch_extensions();
+        if real.is_empty() && agent.is_empty() {
+            debug_assert!(!self.extensions.boot_roster && !self.extensions.boot_routed);
+            return;
+        }
+        self.extensions.bound = real.into_iter().collect();
+        self.extensions.agent = agent
+            .into_iter()
+            .filter(|e| !self.extensions.bound.contains(e))
+            .collect();
+        self.extensions.boot_roster = true;
+        self.extensions.boot_routed = true;
+    }
+
+    /// Deliver initial agent preferences once for a boot-routed `Route::Agent`
+    /// extension before its first call reaches the host (LLP 1133 D7).
+    pub(in crate::runner::modules) fn ensure_boot_preferred(&mut self, extension: &str) {
+        if !self.extensions.boot_routed
+            || !self.extensions.agent.contains(extension)
+            || self.extensions.bound.contains(extension)
+            || self.extensions.boot_preferred.contains(extension)
+            || self.native_slot().extension_handler().is_none()
+        {
+            return;
+        }
+        if self.extensions.boot_preferred.insert(extension.to_owned()) {
+            self.tell_preferred(extension);
+        }
+    }
+
+    pub(in crate::runner::modules) fn ensure_boot_preferred_body(&mut self, body: &[u8]) {
+        if !self.extensions.boot_routed {
+            return;
+        }
+        if let Some(ext) = serde_json::from_slice::<Json>(body)
+            .ok()
+            .and_then(|v| v["extension"].as_str().map(str::to_owned))
+        {
+            self.ensure_boot_preferred(&ext);
+        }
+    }
+
+    /// Decline compiled `row.initial` for bound module rows on boot-roster hosts.
+    pub(super) fn declines_compiled_linked(&self, source: &str) -> bool {
+        self.extensions.boot_roster
+            && self
+                .plan
+                .module_named(source)
+                .is_some_and(|row| self.route(row) != Route::Substitute)
+    }
+
     /// The host's implementations answer `real` as in production, and
     /// `agent`, told they run under the agent, answer an interface that is
     /// its own substitute: their names' readers are asked again, of the
     /// module now, and each `agent` implementation is given the preferred
     /// values the agent set.
     pub(super) fn bind_extensions_linked(&mut self, real: &[&str], agent: &[&str]) {
+        let from_boot = std::mem::take(&mut self.extensions.boot_routed);
+        let boot_preferred = std::mem::take(&mut self.extensions.boot_preferred);
+        let previous: Vec<Route> = if from_boot {
+            self.plan.modules.iter().map(|m| self.route(m)).collect()
+        } else {
+            Vec::new()
+        };
         self.extensions.bound = real.iter().map(|e| e.to_string()).collect();
         self.extensions.agent = (agent.iter())
             .filter(|e| !real.contains(e))
@@ -71,7 +133,9 @@ impl<D: DataSource> Runner<D> {
             ));
         }
         for extension in &answering {
-            self.tell_preferred(extension);
+            if !boot_preferred.contains(extension) {
+                self.tell_preferred(extension);
+            }
         }
         self.retell_views(&[real, agent].concat());
         self.hand_over_all();
@@ -79,9 +143,12 @@ impl<D: DataSource> Runner<D> {
             self.tell_foreground();
         }
         self.publish_sync();
-        let keys: Vec<String> = (self.plan.modules.iter())
-            .filter(|m| self.route(m) != Route::Substitute)
-            .map(|m| self.key(m))
+        let keys: Vec<String> = (self.plan.modules.iter().enumerate())
+            .filter(|(i, m)| {
+                let route = self.route(m);
+                route != Route::Substitute && (!from_boot || route != previous[*i])
+            })
+            .map(|(_, m)| self.key(m))
             .collect();
         for key in keys {
             self.announce(&key);

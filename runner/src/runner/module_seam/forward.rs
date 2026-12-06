@@ -101,6 +101,16 @@ impl<D: DataSource> Runner<D> {
         self.seams.modules.bound_here(self, extension)
     }
 
+    /// Whether settlement declines compiled `row.initial` for `source` (LLP 1133 D7).
+    pub(in crate::runner) fn declines_compiled(&self, source: &str) -> bool {
+        self.seams.modules.declines_compiled(self, source)
+    }
+
+    /// Whether boot installed a host extension roster (`Launch`).
+    pub fn has_boot_roster(&self) -> bool {
+        self.seams.modules.has_boot_roster(self)
+    }
+
     /// Admission without counting a draw: hosts recheck refused pictures
     /// after commits that may have changed admission.
     pub fn check_picture(&mut self, source: &str, target: &str) -> Option<Json> {

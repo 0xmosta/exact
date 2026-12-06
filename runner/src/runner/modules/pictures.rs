@@ -80,6 +80,9 @@ impl<D: DataSource> Runner<D> {
                     self.extensions.pictures.last_refusal.remove(&extension);
                 }
                 let agent = self.route(&row) == Route::Agent;
+                if agent {
+                    self.ensure_boot_preferred(&extension);
+                }
                 let mut out = json!({ "extension": extension, "scheme": scheme, "agent": agent });
                 if owned {
                     out["owned"] = json!(true);
@@ -151,6 +154,8 @@ impl<D: DataSource> Runner<D> {
     /// The host's target changed: the substitutes read for the old one go
     /// (`Runner::substitute`), and every module's readers ask again.
     pub(super) fn retarget_linked(&mut self) {
+        self.extensions.boot_routed = false;
+        self.extensions.boot_preferred.clear();
         self.extensions.substitutes.get_mut().clear();
         let keys: Vec<String> = (self.plan.modules.iter()).map(|m| self.key(m)).collect();
         for key in keys {
