@@ -102,16 +102,46 @@ const again = t => {
     }
   },
   openEnded = t => !!(t.stream || t.req?.stream || t.req?.longPoll || t.call?.held > 0),
-  reads = r => r.store || !!r.ticket?.call?.seen?.read,
-  // A store write outside a commit asks every store reader again (one whose answer has read the store so far, landed
-  // or not), a failed one too, as the runner's commit after a module turn does (LLP 1146 D2): one in flight once its
-  // reply lands, marked before that commit's checkpoint so a refusal keeps the mark, and one whose request may never
-  // land (a stream, a long poll, a held fetch) now. A reader in flight is kept under `wrote` too, the cause of the
-  // app's own write (null for one with no cause, as another tab's), since its next ask reads what was written (the
-  // runner's `note_kept`).
-  lateReaders = (wrote = null) => {
+  callOf = t => t?.madeBy ?? t?.call ?? null,
+  hasMatchingRead = (r, match) => {
+    const c = callOf(r.ticket);
+    if (r.storeReads === true || (r.store && r.storeReads == null) || (c?.seen?.read && !c?.reads)) return match(null);
+    for (const set of [r.storeReads, c?.reads]) if (set instanceof Set) for (const n of set) if (match(n)) return true;
+    return false;
+  },
+  noteReads = (r, read, names) => {
+    r.storeRev = Store.rev;
+    if (read) r.store = true;
+    if (r.storeReads === true) return;
+    if (names) {
+      if (!(r.storeReads instanceof Set)) r.storeReads = new Set();
+      for (const n of names) r.storeReads.add(n);
+    } else if (read) r.storeReads = true;
+    else r.storeReads ??= new Set();
+  },
+  readsWritten = (r, names) => {
+    const own = callOf(r.ticket),
+      same = n => {
+        const w = names.get(n);
+        if (!w) return false;
+        return r.ticket ? w === own : r.lastCall === w && (Store.changedAt.get(n) ?? 0) <= r.storeRev;
+      },
+      other = n => names.has(n) && !same(n);
+    return hasMatchingRead(r, n => (n === null ? [...names.keys()].some(other) : other(n)));
+  },
+  storeStale = (r, changed) => {
+    const since = r.storeRev, moved = n => changed.has(n) && (Store.changedAt.get(n) ?? 0) > since;
+    return Store.rev > since && changed.size > 0 && hasMatchingRead(r, n => (n === null ? [...changed].some(moved) : moved(n)));
+  },
+  // A store write outside a commit asks only readers of the written secrets (one whose answer has read a written name
+  // so far, landed or not), a failed one too, as the runner's commit after a module turn does (LLP 1146 D2): one in
+  // flight once its reply lands, marked before that commit's checkpoint so a refusal keeps the mark, and one whose
+  // request may never land (a stream, a long poll, a held fetch) now. A reader in flight is kept under `wrote` too,
+  // the cause of the app's own write (null for one with no cause, as another tab's), since its next ask reads what was
+  // written (the runner's `note_kept`).
+  lateReaders = (names, wrote = null) => {
     for (const r of Resources) {
-      if (!reads(r)) continue;
+      if (!readsWritten(r, names)) continue;
       const t = r.ticket;
       if (t && !openEnded(t)) {
         t.again = { ...t.again, refresh: true };
@@ -127,12 +157,27 @@ const again = t => {
       }
     }
   },
-  // An idle reader is asked under the commit's cause; a commit with none (another tab's write) asks it under its last
-  // ask's.
-  lateIdle = () => {
-    for (const r of Resources) if (reads(r) && (!r.ticket || openEnded(r.ticket))) R(r);
+  flushLate = (names, cause, what) => {
+    lateReaders(names, cause?.none ? null : cause);
+    const run = () => recommit(() => { for (const r of Resources) if (readsWritten(r, names) && (!r.ticket || openEnded(r.ticket))) R(r); }, what);
+    cause ? Origin.as(cause, run) : Origin.asNone(run);
   };
-export { lateReaders, lateIdle };
+let lateStoreCause = null, lateStoreNames = null;
+const notifyStoreWrite = (k, wrote, writer) => {
+  const cause = !wrote && Origin.current?.none ? Origin.current : Origin.noInput(Origin.join(Origin.dataCause(), wrote));
+  const owed = lateStoreCause;
+  lateStoreCause = Origin.join(owed, cause);
+  lateStoreNames ??= new Map();
+  lateStoreNames.set(k, lateStoreNames.has(k) && lateStoreNames.get(k) !== writer ? null : writer);
+  if (owed) return;
+  queueMicrotask(() => {
+    const cause = lateStoreCause, names = lateStoreNames;
+    lateStoreCause = lateStoreNames = null;
+    Store.persist();
+    flushLate(names, cause, 'a store write outside a commit');
+  });
+};
+const notifyPeerStore = k => flushLate(new Map([[k, null]]), null, "another tab's store write");
 function sameBytes(a, b) {
   if (a === b) return true;
   if (!a || !b || a.byteLength !== b.byteLength) return false;
@@ -323,9 +368,12 @@ export function res(
     stand: kept ? 'page' : !carried && initial !== undefined ? 'build' : null,
     stale: false,
     ticket: null,
+    lastCall: null,
     forced: false,
     rev: false,
     store: !!kept?.[3],
+    storeReads: null,
+    storeRev: Store.rev,
     origin: 0,
     marks: [],
     context: args.context ?? 0,
@@ -339,6 +387,7 @@ export function res(
       }
     },
     release = () => {
+      r.lastCall = null;
       if (r.ticket) {
         Invocation.letGo(r.ticket);
         say(`forget ticket ${r.ticket.id} (${name})`);
@@ -382,6 +431,7 @@ export function res(
         r.stand = null;
       }
       r.landing = null;
+      r.lastCall = null;
       r.deferred = null;
       r.asleep = r.slept = true;
       r.forced = r.rev = r.reconciling = r.launch = false;
@@ -439,8 +489,10 @@ export function res(
         r,
         t,
         (p, o, a = o.ask?.args ?? t.args) => {
-          if (t.call?.seen?.read || p.store) r.store = t.read = true;
-          if (t.call?.clockRead || p.clock) r.clock = true;
+          const c = o.ask?.call ?? callOf(t);
+          if (c?.seen?.read || p.store) t.read = true;
+          noteReads(r, !!(c?.seen?.read || p.store), c?.reads ?? p.reads);
+          if (c?.clockRead || p.clock) r.clock = true;
           if (p.req) {
             // A request its reply asks for is the same answer's, asked by the same origin.
             const req = { ...p.req, forced: t.forced, origin: t.req?.origin };
@@ -475,7 +527,10 @@ export function res(
           if (stood) revalidated(name, ...stood);
           r.failed = null;
           r.error = r.code = r.reason = undefined;
-          if (!o.more) r.ticket = null;
+          if (!o.more) {
+            r.lastCall = c;
+            r.ticket = null;
+          }
           again(t);
           // an upload is pending until its reply
           W(pend, !!(o.more && t.upload));
@@ -484,8 +539,10 @@ export function res(
         },
         'it keeps its last value',
         (error, code, reason, a = t.args) => {
-          if (t.call?.seen?.read || t.read || data.threwRead?.()) r.store = true;
-          if (t.call?.clockRead || data.threwClock?.()) r.clock = true;
+          const threwRead = !!data.threwRead?.(), threwNames = data.threwReads?.(), c = callOf(t);
+          noteReads(r, !!(c?.seen?.read || t.read || threwRead), c?.reads ?? (t.read ? null : threwNames));
+          if (c?.clockRead || data.threwClock?.()) r.clock = true;
+          r.lastCall = c;
           r.ticket = null;
           r.failed = a;
           r.error = error;
@@ -577,6 +634,7 @@ export function res(
         const pendingRefresh = !!r.landing?.refresh;
         const pendingCause = r.landing?.cause;
         r.landing = null;
+        r.lastCall = null;
         let ans;
         Inspections.begin(r);
         // the launch's own ask is sent as an ordinary one (LLP 1162.000 D1; `Runner::launch` in the runner)
@@ -601,7 +659,8 @@ export function res(
           Out.push(...(ans?.effects ?? []));
         } catch (e) {
           // a failed ask watched what it read, the shown answer's topics kept
-          if (data.threwRead?.()) r.store = true;
+          const threwRead = !!data.threwRead?.(), threwNames = data.threwReads?.();
+          noteReads(r, threwRead, threwNames);
           if (data.threwClock?.()) r.clock = true;
           for (const t of data.threwWatches?.() ?? []) (r.watches ??= new Set()).add(t);
           if (e instanceof Refusal && !(reconciling && e instanceof Failed)) throw e;
@@ -611,7 +670,7 @@ export function res(
           return Origin.as(cause, () => fails(a, String(e?.message ?? e), failureCode(e), failureReason(e)));
         }
         // a fresh answer's topics replace the last's (LLP 1016.002 D2), a later turn's joining them
-        if (ans && ans.store) r.store = true;
+        if (ans) noteReads(r, !!ans.store, ans.reads ?? callOf(ans)?.reads);
         if (ans && ans.clock) r.clock = true;
         r.watches = ans?.watches;
         if (ans && 'v' in ans) {
@@ -789,6 +848,9 @@ export function res(
       r.ticket?.cause,
       r.ticket?.madeBy,
       r.ticket?.req?.[CALL_ID],
+      r.storeReads instanceof Set ? new Set(r.storeReads) : r.storeReads,
+      r.storeRev,
+      r.lastCall,
     ],
     restore: x => {
       [r.value, r.settled, r.ticket] = x;
@@ -802,6 +864,9 @@ export function res(
         else if (r.ticket.req) delete r.ticket.req[CALL_ID];
       }
       r.store = x[4];
+      r.storeReads = x[34];
+      r.storeRev = x[35];
+      r.lastCall = x[36];
       r.failed = x[5];
       r.baked = x[6];
       r.error = x[7];
@@ -859,6 +924,9 @@ export function res(
     r.gone = true;
     r.landing = null;
   });
+  Store.onWrite = notifyStoreWrite;
+  Store.onPeer = notifyPeerStore;
+  Store.isStale = storeStale;
   Resources.push(r);
   m.p = () => (m(), pend());
   m.c = () => (m(), cur());

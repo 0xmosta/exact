@@ -100,7 +100,8 @@ self.__exact_host = (op, name, value) => {
     if (name === 'callback') return device(`${location.origin}/.exact/auth/callback`);
     return;
   }
-  if (op >= 18 && op <= 20) { context.externalRead = true; return presenceRead(context.store, op, name); }
+  if (op === 18 || op === 19) { context.reads.push(name); return presenceRead(context.store, op, name); }
+  if (op === 20) { context.externalRead = true; return presenceRead(context.store, op, name); }
   // The answer's write to the name it holds, or its request with effects, while
   // it holds its lease (store.js `secretWrite`, `secretEffect`): each arms the
   // lease's recovery (module-glue.js `publish`). A write of the value the name

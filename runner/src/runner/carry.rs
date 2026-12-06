@@ -63,10 +63,10 @@ pub struct Carried {
     /// (`kept::keeps_answers`). A reload keeps only their kept entries.
     pub keepers: Vec<(String, String)>,
     /// Of `store_readers`, those asked in the run that carried them, and
-    /// whether each read what the store holds: one that only drew randomness
-    /// is not asked again by a store change after the reload either
-    /// (LLP 1069.005 D2).
-    pub read_contents: Vec<(String, String, bool)>,
+    /// which secret names each read: one that only drew randomness or read
+    /// external storage is not asked again by a secret change after reload
+    /// (LLP 1069.005 D2, LLP 1146).
+    pub read_contents: Vec<(String, String, crate::StoreReadSet)>,
     /// (Resource name, source name) pairs whose answer read the ambient clock
     /// (LLP 1195.000 D2.2): excluded from carry across a launch whose epoch changed.
     pub clock_readers: Vec<(String, String)>,
@@ -281,7 +281,7 @@ impl<D: super::DataSource> super::Runner<D> {
                     (
                         self.plan.str(resource.name).to_string(),
                         self.plan.str(resource.source).to_string(),
-                        self.resources[i].contents_reader,
+                        self.resources[i].secret_reads.clone(),
                     )
                 })
                 .collect(),

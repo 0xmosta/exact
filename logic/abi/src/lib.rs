@@ -1047,7 +1047,7 @@ pub fn call_reply(data: &[u8], store: &mut Store) -> Result<Answer, DataError> {
     let (observed, topics, entropy, writes, (ops, overload), result) =
         decode().map_err(DataError::Unavailable)?;
     if observed {
-        store.observe_external_read();
+        store.observe_any_secret_read();
     }
     // What the answer watched and drew, as an embedded source's store
     // records it: the runner takes them after the reply (LLP 1016.002, LLP

@@ -75,10 +75,9 @@ pub(crate) struct ResourceRow {
     pub(super) native_caller: bool,
     /// The host has been handed a stream for this resource in this runner.
     pub(super) streamed: bool,
-    /// Its own ask read what the store holds (a secret, a file, a
-    /// database), not only randomness.
-    pub(super) contents_reader: bool,
-    /// `contents_reader` is known: it was asked in this run, or a reload
+    /// Granted secret names read by this resource's asks in this run.
+    pub(super) secret_reads: crate::StoreReadSet,
+    /// `secret_reads` is known: it was asked in this run, or a reload
     /// carried, or a rendered page says, what its last ask read.
     pub(super) reads_known: bool,
     /// Topics watched by this answer; an announcement asks this row again.
@@ -135,15 +134,26 @@ impl<D: DataSource> Runner<D> {
         row.args.len as usize - usize::from(row.context)
     }
 
-    /// Whether a change to the store asks resource `i` again: its own ask
-    /// read what the store holds, not only randomness, since a draw asks
-    /// nothing again (LLP 1069.005 D2). A reader the plan marked, whose reads
-    /// are not yet known, counts as one that read. A resource whose
-    /// arguments read such a reader is asked when they change, as any
-    /// resource is: a store change gives it nothing new to read.
-    pub(super) fn asks_on_store_change(&self, i: usize) -> bool {
+    /// Secret names whose changes ask resource `i` again (LLP 1146 / 1069.005).
+    /// A plan-marked or page-checkpoint reader whose names this run has not
+    /// recorded yet counts as reading every name (`StoreReadSet::All`).
+    pub(super) fn effective_secret_reads(&self, i: usize) -> &crate::StoreReadSet {
         let row = &self.resources[i];
-        row.store_reader && (row.contents_reader || !row.reads_known)
+        if row.store_reader && !row.reads_known {
+            &crate::StoreReadSet::All
+        } else {
+            &row.secret_reads
+        }
+    }
+
+    /// Whether any secret resource `i` reads changed after `since_rev`.
+    pub(super) fn store_stale(&self, i: usize, since_rev: u64) -> bool {
+        self.store.stale(self.effective_secret_reads(i), since_rev)
+    }
+
+    /// Whether any secret change could ask resource `i` again.
+    pub(super) fn asks_on_store_change(&self, i: usize) -> bool {
+        !matches!(self.effective_secret_reads(i), crate::StoreReadSet::None)
     }
 
     /// Whether settlement detected an invalidation of waiting member `i`
@@ -158,9 +168,7 @@ impl<D: DataSource> Runner<D> {
     ) -> bool {
         exact_plan::runner_owned_source(self.plan.str(row.source))
             || self.resources[i].state.as_ref().is_none_or(|s| {
-                (self.asks_on_store_change(i)
-                    && s.store_revision != self.store.revision()
-                    && !self.asks_again_after_reply(i))
+                (self.store_stale(i, s.store_revision) && !self.asks_again_after_reply(i))
                     || (s.value.is_compiled() && secrets_unseen)
             })
     }
@@ -226,12 +234,16 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// What an ask of resource `i` read, from the store's counts before it:
-    /// any read makes it the device's, one beyond its draws of randomness a
-    /// reader of what the store holds, and an ambient clock read sets
-    /// `clock_reader` without making it a store-contents reader (LLP 1195.000 D2.2).
-    /// Returns whether this ask read what the store holds.
-    pub(super) fn note_reads(&mut self, i: usize, before: (usize, usize, usize, usize)) -> bool {
+    /// any read makes it the device's, only secret reads enter `secret_reads`,
+    /// and an ambient clock read sets `clock_reader` (LLP 1195.000 D2.2).
+    /// Returns the secret names read during this ask.
+    pub(super) fn note_reads(
+        &mut self,
+        i: usize,
+        before: (usize, usize, usize, usize),
+    ) -> crate::StoreReadSet {
         let (reads, draws, clocks, natives) = self.store.observations();
+        let secrets = self.store.take_secret_reads();
         let reads = reads - before.0;
         let draws = draws - before.1;
         let clocks = clocks - before.2;
@@ -241,8 +253,11 @@ impl<D: DataSource> Runner<D> {
         row.entropy_reader |= draws > 0;
         row.clock_reader |= clocks > 0;
         row.native_caller |= natives > before.3;
-        row.contents_reader |= reads > draws;
+        row.secret_reads.merge(&secrets);
         row.reads_known = true;
+        if let crate::StoreReadSet::Names(names) = &row.secret_reads {
+            debug_assert!(names.len() <= self.store.granted().len());
+        }
         if first_clock {
             let source = self.plan.str(self.resource_row(i).source);
             if !exact_plan::runner_owned_source(source) {
@@ -256,17 +271,17 @@ impl<D: DataSource> Runner<D> {
                 }
             }
         }
-        reads > draws
+        secrets
     }
 
     /// What resource `i`'s answer from a rendered page read, which the render
-    /// knew: what the store holds when the page lists it in `readers` (LLP
-    /// 1048.000 D6), else nothing a store change asks it again for.
+    /// knew: secret names are not carried in `Checkpoint`, so a page reader
+    /// stays conservative (`reads_known = false`) until this run asks it.
     pub(super) fn seed_reads(&mut self, i: usize, contents: bool) {
         let row = &mut self.resources[i];
         row.store_reader |= contents;
-        row.contents_reader = contents;
-        row.reads_known = true;
+        row.secret_reads = crate::StoreReadSet::None;
+        row.reads_known = !contents;
     }
 
     /// The names the store holds a value for — never the values (LLP 1018

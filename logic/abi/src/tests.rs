@@ -105,6 +105,12 @@ fn a_draw_crosses_the_seam_as_a_draw_not_a_read_of_the_store() {
             .unwrap();
         call_reply(module.output(), &mut host).unwrap();
         assert_eq!((source, read(&host)), (source, read(&embedded)));
+        let expected_reads = if source == "draw" {
+            exact_runner::StoreReadSet::None
+        } else {
+            exact_runner::StoreReadSet::All
+        };
+        assert_eq!((source, host.take_secret_reads()), (source, expected_reads));
     }
 }
 

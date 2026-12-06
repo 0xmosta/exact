@@ -752,3 +752,80 @@ fn a_presence_call_respects_narrowed_request_grants() {
         r#"{"value":"alice"}"#
     );
 }
+
+#[test]
+fn presence_recovery_reasks_only_readers_of_the_recovered_secret() {
+    let src = "component App\n  resource tok = tok() as shape string\n  resource other = other() as shape string\n  view\n    text `${tok} ${other}`\n";
+    let asks = Arc::new(Mutex::new((0usize, 0usize)));
+    struct Two(Arc<Mutex<(usize, usize)>>);
+    impl DataSource for Two {
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            unreachable!()
+        }
+        fn answer(
+            &mut self,
+            store: &mut Store,
+            source: &str,
+            _: &[Value],
+        ) -> Result<Answer, DataError> {
+            let mut n = self.0.lock().unwrap();
+            match source {
+                "tok" => {
+                    n.0 += 1;
+                    Ok(Answer::Now(Value::str(if store.locked("token") {
+                        "locked"
+                    } else {
+                        "plain"
+                    })))
+                }
+                "other" => {
+                    n.1 += 1;
+                    Ok(Answer::Now(Value::str(
+                        store.get("other").unwrap_or("none"),
+                    )))
+                }
+                _ => Err(DataError::UnknownSource(source.into())),
+            }
+        }
+        fn ready(&self) -> bool {
+            true
+        }
+        fn grants(&self) -> &str {
+            "secret.keep token user-presence optional\nsecret.keep other\ndevice.local-auth purpose.lock"
+        }
+    }
+    let mut memory = MemoryVault::default();
+    memory.put_plain("token", Some(b"alice")).unwrap();
+    let failure = Arc::new(Mutex::new(Some("generations")));
+    let vault = crate::presence::tests::UnavailableVault {
+        memory,
+        failure: failure.clone(),
+    };
+    let policy = crate::grants::parse(GRANTS)
+        .unwrap()
+        .presence()
+        .next()
+        .unwrap()
+        .1;
+    let backend = Backend::new(Box::new(vault), vec![("token".into(), Some(policy))]);
+    let mut r = Runner::boot_stored(
+        contract::compile(src).unwrap(),
+        Two(asks.clone()),
+        Kernel::with_monospace(),
+        backend.snapshot_entries(true),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    r.install_presence(backend, None);
+    assert_eq!(*asks.lock().unwrap(), (1, 1));
+    let due = r.timer_due_ms().unwrap();
+    *failure.lock().unwrap() = None;
+    r.advance(due).unwrap();
+    assert_eq!(
+        *asks.lock().unwrap(),
+        (2, 1),
+        "only `tok` re-asked on `token` recovery"
+    );
+    assert_eq!(r.resource("tok"), Some(&Value::str("plain")));
+}

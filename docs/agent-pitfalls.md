@@ -1327,6 +1327,14 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   Signal clone kept its signal-cli bearer token in a plain config file because
   `secret.keep` read like the P-256 key store of LLP 1069.005. (2026-10-06.)
 
+- **Expecting a secret write to re-ask unrelated resources or storage readers.**
+  `store.set` and `store.forget` ask again only resources whose asks read the
+  written secret name (never the writer's own answer). Keep independent caches
+  under distinct `secret.keep` names so one answer's write does not cancel
+  another's in-flight request. Resources that read files, SQLite, native calls,
+  watched topics, or device facts are not invalidated by secret writes; refresh
+  them via watched topics (LLP 1030.004 D2), `refresh`, or argument changes.
+
 - **A superseded send's fetch rejects natively and completes on the web
   build.** A newer `send x = command(…)` replaces the pending one; natively
   (and in the web's wasm module realm) its `await fetch(…)` then rejects with

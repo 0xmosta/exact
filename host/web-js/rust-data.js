@@ -333,9 +333,9 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
   // writes, socket operations, the result.
   // Whether the module's last call read the store before it failed: its resource is a store reader (LLP 1146 §2.3);
   // and what it watched: its resource watches it too, as the runner's failed ask does.
-  let threwRead = false, threwWatches = null;
+  let threwRead = false, threwNameless = false, threwWatches = null;
   const callWith = (code, source, args, store, outcome, turn, target, callId) => {
-    threwRead = false; threwWatches = null;
+    if (!turn?.mutation) { threwRead = false; threwNameless = false; threwWatches = null; }
     const r = op(code, w => {
       w.str(source); w.u8(6); w.u32(args.length);
       const t = (sources[source] ?? '').split('|')[0]; let i = 0; for (const a of args) i = encode(w, a, t, i);
@@ -379,7 +379,8 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
     const { ops, invalid } = socketOps(r);
     let out;
     try { out = result(r); } catch (error) {
-      threwRead = observed; threwWatches = topics.length ? new Set(topics) : null; if ((error.refuse || error.coded) && !globalThis.__exactRender) for (const [k, v] of writes) store.set(k, v);
+      if (!turn?.mutation) { threwRead = observed; threwNameless = observed; threwWatches = topics.length ? new Set(topics) : null; }
+      if ((error.refuse || error.coded) && !globalThis.__exactRender) for (const [k, v] of writes) store.set(k, v);
       if (turn?.mutation && error.refuse && !error.unknown) error.refuse = false;
       if (ops.length) { said(turn, error.message); failDiscarded(ops, error.message); }
       throw error;
@@ -413,13 +414,14 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
     if (!globalThis.__exactRender && carry(out.req, call)) out.call = call;
     return out;
   };
-  const ts = data.ts, tsThrewRead = data.threwRead, tsThrewWatches = data.threwWatches;
+  const ts = data.ts, tsThrewRead = data.threwRead, tsThrewReads = data.threwReads, tsThrewWatches = data.threwWatches;
   data.threwRead = () => { const read = [threwRead, !!tsThrewRead?.()]; threwRead = false; return read[0] || read[1]; };
+  data.threwReads = () => { const nameless = threwNameless, names = tsThrewReads?.() ?? null; threwNameless = false; return nameless ? null : names; };
   data.threwWatches = () => { const w = threwWatches ?? tsThrewWatches?.() ?? null; threwWatches = null; return w; };
   // Beside app.ts, each source goes to the module its name gives (ts-data.js `install`): one the crate's RUST_SOURCES
   // lists to Rust, even when Rust calls it unknown, as natively; every other to app.ts.
   const owns = data.rustSources;
-  data.answer = ts ? (...a) => owns.has(a[0]) ? rust(...a) : ts(...a) : rust;
+  data.answer = ts ? (...a) => owns.has(a[0]) ? rust(...a) : (!a[4] && (threwRead = threwNameless = false, threwWatches = null), ts(...a)) : rust;
   // A stream's messages that arrived together (request-send.js): each parsed in order (LLP 1016.000 D4), the last
   // one's answer theirs; one that answers with a request (the stream asked again) ends them there.
   // A two-way socket's `open` or frame is its own mapper's turn (LLP 1016.003 D4): it may send on that socket.

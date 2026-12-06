@@ -650,7 +650,7 @@ export function install(data, rustSources = null, modules = null) {
   // paint (rt.js `painted`), whether or not anything asks `later`.
   load = modules && (() => rt.painted().then(modules));
   if (modules && typeof requestAnimationFrame === 'function') pageModule().catch(e => rt.journal.push(`t=${rt.clock.now} native: ${e.message}`));
-  let asking = '', thrown = null, threwRead = false, threwClock = false, threwWatches = null;
+  let asking = '', thrown = null, threwRead = false, threwReads = null, threwClock = false, threwWatches = null;
   // The answer an async function was called under, put back around each of
   // its steps by the bundle's async helper (js/bake/src/typescript.mjs
   // `asyncContextHelper`, LLP 1133.002 D14), as Hermes's prelude does with
@@ -704,12 +704,15 @@ export function install(data, rustSources = null, modules = null) {
     const types = sourceTypes[name], [params, result] = types ?? [[], 'u'];
     // The cause of the commit that asked it (LLP 1133.002 D12), which a fetch it makes carries (LLP 1133.036 D6).
     const cause = rt.Origin.cause?.() ?? null, origin = cause?.origin ?? rt.Origin.now();
-    const call = { stream: null, mutation, forced, owner, name: target ?? name, turn: true, input: mutation && (cause ? cause.input : rt.Origin.input === true), cause, origin, invocation: cause?.owner ?? rt.Invocation?.id ?? 0, watches: new Set() };
-    // The store as the module sees it (LLP 1018): a read marks the answer.
-    const seen = createSecretFacade(store, tsGrantSet, kept, () => rt.Origin.join?.(call.ticket?.cause, cause) ?? cause);
+    const readNames = new Set();
+    const call = { stream: null, mutation, forced, owner, name: target ?? name, turn: true, input: mutation && (cause ? cause.input : rt.Origin.input === true), cause, origin, invocation: cause?.owner ?? rt.Invocation?.id ?? 0, watches: new Set(), reads: readNames };
+    // The store as the module sees it (LLP 1018): a read marks the answer (after an `await` or in a stream mapper too:
+    // LLP 1146 §2.3); `readNames` stays off the user facade.
+    const seen = createSecretFacade(store, tsGrantSet, kept, () => rt.Origin.join?.(call.ticket?.cause, cause) ?? cause, readNames, call);
+    call.seen = seen;
     // A call that read the store and then threw read it too: its resource is a store reader (LLP 1146 §2.3).
-    threwRead = false; threwClock = false; threwWatches = null;
-    try { return answerWith(name, args, types, params, result, seen, call); } catch (e) { threwRead = !!seen.read; throw e; }
+    if (!mutation) { threwRead = false; threwReads = null; threwClock = false; threwWatches = null; }
+    try { return answerWith(name, args, types, params, result, seen, call); } catch (e) { if (!mutation) { threwRead = !!seen.read; threwReads = readNames; } throw e; }
   };
   const answerWith = (name, args, types, params, result, seen, call) => {
     const { mutation, name: target_ } = call;
@@ -729,7 +732,7 @@ export function install(data, rustSources = null, modules = null) {
     };
     let r;
     thrown = null;
-    try { r = source.answer(name, args.map((a, i) => named(a, params[i])), seen, globalThis.__exactRender ? renderStorage(call) : storage, modules ? native : null); } catch (e) { call.settled = true; threwClock = !!call.clockRead || answering.moduleClock; threwWatches = call.watches; if (!mutation) thrown = effectsOf(true); else answering.discardSocketOps?.(call.socketOps, e?.message ?? e); throw e; } finally { call.turn = false; asking = ''; watching = null; answering.call = null; }
+    try { r = source.answer(name, args.map((a, i) => named(a, params[i])), seen, globalThis.__exactRender ? renderStorage(call) : storage, modules ? native : null); } catch (e) { call.settled = true; if (!mutation) { threwClock = !!call.clockRead || answering.moduleClock; threwWatches = call.watches; thrown = effectsOf(true); } else answering.discardSocketOps?.(call.socketOps, e?.message ?? e); throw e; } finally { call.turn = false; asking = ''; watching = null; answering.call = null; }
     const shaped = types ? v => checked(name, v, result) : v => v;
     // A stream's answer has replied once it returns (LLP 1016.000): what runs on is background work.
     // Socket operations go out only with a value given now: not with a
@@ -745,7 +748,6 @@ export function install(data, rustSources = null, modules = null) {
     if (call.stream) { call.settled = true; return { stream: opener(call.stream, v => conv(shaped(v), result, target_), target_), upload: requestKey(call.stream), store: seen.read, clock: clocked, effects, watches: call.watches, madeBy: call }; }
     if (r && typeof r.then === 'function') {
       pendingAnswers++;
-      call.seen = seen; // a read after an `await` makes a store reader too: rt.js looks when the answer lands (LLP 1146 §2.3)
       // Once: an answer let go while its timers were armed never settles, and ends here (ts-fetch.js `dropTimers`).
       // `abandoned`: it ended without answering, let go or given up, so a package call it left waiting is not made.
       const settle = abandoned => { if (call.settled) return; call.abandoned = abandoned === true || letGo(call); call.settled = true; dropTimers(call); answering.untraced.delete(call); pendingAnswers--; if (!pendingAnswers && owed) { owed = false; leftOpen(); } };
@@ -819,6 +821,7 @@ export function install(data, rustSources = null, modules = null) {
   // A resource's source that sent and then threw: what it sent, which rt.js `ask` queues with the commit.
   data.thrown = () => { const t = thrown ?? []; thrown = null; return t; };
   data.threwRead = () => { const read = threwRead; threwRead = false; return read; };
+  data.threwReads = () => { const reads = threwReads; threwReads = null; return reads; };
   data.threwClock = () => { const clocked = threwClock; threwClock = false; return clocked; };
   // What a call that threw watched: its resource watches it too, as the runner's failed ask does.
   data.threwWatches = () => { const w = threwWatches; threwWatches = null; return w; };

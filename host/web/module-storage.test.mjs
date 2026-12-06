@@ -577,20 +577,24 @@ for (const placement of ['main', 'worker']) test(`${placement}: module read flag
   const environment = secretEnvironment('old');
   const w = await moduleRealm(`if (source === 'plain') return source;
     if (source === 'entropy') crypto.randomUUID();
-    if (source === 'external') store.has('token');
+    if (source === 'external') exactHost();
+    if (source === 'has') store.has('token');
+    if (source === 'locked-check') store.locked('token');
     return store.exclusive('token', () => {
-      if (source === 'after') { crypto.randomUUID(); store.has('token'); }
+      if (source === 'after') { crypto.randomUUID(); exactHost(); store.has('token'); }
       return source;
     });`, { placement, secrets: true });
   try {
-    for (const [source, entropy, externalRead] of [
-      ['plain', false, false], ['locked', false, false], ['entropy', true, false],
-      ['external', false, true], ['after', true, true], ['plain', false, false],
+    for (const [source, entropy, externalRead, reads] of [
+      ['plain', false, false, []], ['locked', false, false, []], ['entropy', true, false, []],
+      ['external', false, true, []], ['has', false, false, ['token']], ['locked-check', false, false, ['token']],
+      ['after', true, true, ['token']], ['plain', false, false, []],
     ]) {
       const result = await w.ask(source);
       expect(result.value).toBe(source);
       expect(result.entropy).toBe(entropy);
       expect(result.externalRead).toBe(externalRead);
+      expect(result.reads).toEqual(reads);
     }
   } finally { w.done(); environment.restore(); }
 }, 20000);

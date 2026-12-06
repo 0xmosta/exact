@@ -340,6 +340,7 @@ impl<D: DataSource> Runner<D> {
             Target::Mutation(m) | Target::Sent(m, _) => self.mutation_row(m).ty,
         };
         self.store.take_topics();
+        self.store.take_secret_reads();
         self.snapshot_sockets();
         // A live module source's answer may name when it goes stale (LLP
         // 1133.015 D7), whether Contract or data code reads it.
@@ -357,6 +358,16 @@ impl<D: DataSource> Runner<D> {
         self.sync_store_clock();
         let obs_before = self.store.observations();
         let revision_before = self.store.revision();
+        let (stale_before_parse, module_wait_active) = match p.target {
+            Target::Resource(i) => (
+                self.resources[i]
+                    .state
+                    .as_ref()
+                    .is_some_and(|s| self.store_stale(i, s.store_revision)),
+                p.module_again.is_some_and(|m| !self.store_stale(i, m)),
+            ),
+            _ => (false, false),
+        };
         let parsed = if Self::activity_send(&p.source) {
             Self::activity_reply(&self.plan, ty, outcome).map(Some)
         } else if self.plan.module_named(&p.source).is_some() {
@@ -384,7 +395,7 @@ impl<D: DataSource> Runner<D> {
             self.module_work.standing = Some(self.store.checkpoint());
         }
         if self.store.revision() != revision_before {
-            self.ask_failed_readers(Some(p.target));
+            self.ask_failed_readers(Some(p.target), revision_before);
         }
         // Only a socket's mapper answering a frame stages for this commit
         // (LLP 1016.000 D7); a turn of an answer sends whatever it answered
@@ -402,9 +413,9 @@ impl<D: DataSource> Runner<D> {
             // as one in the first does (LLP 1146 §2.3).
             if self.store.reads() > obs_before.0 || self.store.clock_reads() > obs_before.2 {
                 let store_read = self.store.reads() > obs_before.0;
-                let contents = self.note_reads(i, obs_before);
+                let secrets = self.note_reads(i, obs_before);
                 if store_read {
-                    self.module_work.reply_reader = Some((i, contents));
+                    self.module_work.reply_reader = Some((i, secrets));
                 }
             }
             for topic in self.store.take_topics() {
@@ -434,7 +445,7 @@ impl<D: DataSource> Runner<D> {
                 });
             }
             self.continue_answer(&p);
-            return self.update();
+            return self.finish_continuing_turn(&p, stale_before_parse, module_wait_active);
         };
         let value = match parsed {
             Answer::Now(value) => value,
@@ -449,7 +460,7 @@ impl<D: DataSource> Runner<D> {
                     });
                 }
                 self.mapper_turn(p.ticket, request);
-                return self.update();
+                return self.finish_continuing_turn(&p, stale_before_parse, module_wait_active);
             }
             Answer::Later(request) if message && !request.stream => {
                 // A message commits as its own settlement; a request that is
@@ -507,10 +518,39 @@ impl<D: DataSource> Runner<D> {
                         self.uploads.continue_at(p.ticket, next, p.sent);
                     }
                 }
-                return self.update();
+                return self.finish_continuing_turn(&p, stale_before_parse, module_wait_active);
             }
         };
         self.land_answer(p, value, (name, ty), message, turn, messages)
+    }
+
+    /// Advance the owning resource's store revision across a continuing `parse`
+    /// turn so its own writes or newly read secrets do not self-cancel on a
+    /// subsequent commit.
+    fn finish_continuing_turn(
+        &mut self,
+        p: &PendingReq,
+        stale_before_parse: bool,
+        module_wait_active: bool,
+    ) -> Result<CommitReceipt, RunnerError> {
+        let rev = self.store.revision();
+        if let Target::Resource(i) = p.target {
+            if !stale_before_parse {
+                if let Some(state) = &mut self.resources[i].state {
+                    state.store_revision = rev;
+                }
+            } else if module_wait_active {
+                debug_assert!(p.module_again.is_some());
+                for next in self
+                    .pending
+                    .iter_mut()
+                    .filter(|n| n.target == p.target && n.module_again.is_some())
+                {
+                    next.module_again = Some(rev);
+                }
+            }
+        }
+        self.update()
     }
 
     pub(super) fn land_answer(

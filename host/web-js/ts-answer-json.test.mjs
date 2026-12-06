@@ -28,7 +28,8 @@ beforeAll(async () => {
   writeFileSync(app, `import { fetch as streamFetch } from './ts-fetch.js';
 export const appId = 'test.answer.json', grants = '';
 export const tools = { ping: () => 'pong', get 'script.message'() { throw new Error('read the host event receiver'); } };
-export function answer(name) {
+export function answer(name, _args, store) {
+  if (name === 'boom') { store.get('a'); throw new Error('boom'); }
   if (name === 'rows-stream') return streamFetch('https://example.test/', {
     exactStream(event) {
       if (event.type === 'message') globalThis.answering[0].n = Number(event.data);
@@ -65,6 +66,11 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 test('web tool dispatch never looks up the script.message receiver', async () => {
   expect(data.tool('script.message', {}, new Map(), 'tool')).toBeNull();
   expect(await data.tool('ping', {}, new Map(), 'tool')).toBe('pong');
+});
+
+test('a throwing TypeScript mutation leaves threwRead and threwReads untouched', () => {
+  expect(() => data.answer('boom', [], new Map(), 'm', true)).toThrow('boom');
+  expect([data.threwRead(), data.threwReads()]).toEqual([false, null]);
 });
 
 // What `source` answering `value` converts to, or the refusal's message; each target is its own, so no answer is
@@ -130,6 +136,7 @@ test('a stream may return the same mutable list and rows for successive snapshot
   const rows = [{ at: 'a', n: 0 }, { at: 'b', n: 10 }];
   globalThis.answering = rows;
   const values = [], answer = data.answer('rows-stream', [], new Map(), 'mutable stream');
+  expect(answer.madeBy.seen).toBeDefined();
   const ended = await answer.stream(o => values.push(o.v), new AbortController());
   expect(values).toEqual([[['a', 1], ['b', 10]], [['a', 2], ['b', 10]], [['a', 3], ['b', 10]]]);
   expect(ended.v).toEqual([['a', 3], ['b', 10]]);

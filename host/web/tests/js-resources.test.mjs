@@ -120,16 +120,16 @@ test('the boot after a refused adoption asks again an answer that sent on a sock
 // A refused commit puts the store back (rt.js `Store.restore`), and the boot may write it before it asks. An answer is
 // the boot's only while each store name its source read or wrote holds the value it had as the source answered: else
 // the boot calls the source, which reads the store that stands and writes it again. The call keeps those names, as the
-// module's store and a declared fetch's header do (admission.js, fetches.js). `asked` holds what each call read; a
-// write asks the store's readers once more (a module's source that read, not a declared fetch still in flight).
+// module's store and a declared fetch's header do (admission.js, fetches.js). `asked` holds what each call read; neither
+// a source's own write nor a write made before it is asked re-asks it.
 // `adopt` and `boot`: a name each commit writes before it reads the resource.
 test.each([
-  ['asks again a source that read a name and wrote it', ['read', 'write'], 'seen', null, null, ['none', 'none', 'mark'], 'mark'],
+  ['asks again a source that read a name and wrote it', ['read', 'write'], 'seen', null, null, ['none', 'none'], 'mark'],
   ['asks again a source that wrote a name', ['write'], 'seen', null, null, ['unread', 'unread'], 'mark'],
   ['asks again a source that wrote the value the refused commit had written', ['write'], 'seen', 'seen', null, ['unread', 'unread'], 'mark'],
   ['asks again a source that read the name the refused commit wrote', ['read'], 'seen', 'seen', null, ['mark', 'none'], undefined],
   ['hears a source that read a name the refused commit did not write', ['read'], 'token', 'seen', null, ['none'], undefined],
-  ['asks again a source that read a name the boot writes before it asks', ['read'], 'token', null, 'token', ['none', 'mark', 'mark'], undefined],
+  ['asks again a source that read a name the boot writes before it asks', ['read'], 'token', null, 'token', ['none', 'mark'], undefined],
   ['asks again a source that read the store and kept no names', ['read', 'unnamed'], 'token', null, null, ['none', 'none'], undefined],
   ['asks again a declared fetch whose header took the name the refused commit wrote', ['declared'], 'seen', 'seen', null, ['mark', 'none'], undefined],
   ['hears a declared fetch whose header took a name the refused commit did not write', ['declared'], 'token', 'seen', null, ['none'], undefined],

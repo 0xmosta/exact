@@ -40,9 +40,9 @@ pub(super) struct ModuleWork {
     /// a refused commit goes back to here, not to before the reply.
     pub(super) standing: Option<StoreCheckpoint>,
     /// The resource whose reply's turn read the store in the commit being
-    /// made, and whether it read what the store holds, not only randomness:
-    /// a refusal keeps that read, as it keeps the reply's failure.
-    pub(super) reply_reader: Option<(usize, bool)>,
+    /// made, and which secrets it read: a refusal keeps that read, as it
+    /// keeps the reply's failure.
+    pub(super) reply_reader: Option<(usize, crate::StoreReadSet)>,
     /// Kept tickets the host refused at admission, settled as failures, and
     /// whether each was ordered.
     refused: Vec<(u64, String, bool)>,
@@ -278,10 +278,10 @@ impl<D: DataSource> Runner<D> {
     /// outside every commit: each store reader that failed, but `except`, is
     /// asked again (LLP 1146 §2.3). A write an action makes in a commit
     /// leaves a failure standing until its arguments change or `refresh`.
-    pub(super) fn ask_failed_readers(&mut self, except: Option<Target>) {
+    pub(super) fn ask_failed_readers(&mut self, except: Option<Target>, since_rev: u64) {
         for i in 0..self.resources.len() {
             // (an upload's failure is never asked again at its arguments: D10)
-            let failed = self.asks_on_store_change(i)
+            let failed = self.store_stale(i, since_rev)
                 && self.resources[i].failed_args.is_some()
                 && !self.upload_failed(i);
             if failed && except != Some(Target::Resource(i)) {
@@ -365,7 +365,7 @@ impl<D: DataSource> Runner<D> {
             r.take_data_logs();
             // Its writes are in the store before the commit's checkpoint, which journals only those after
             r.log_store_writes(writes);
-            r.module_commit(r.store.revision() != revision).map(Some)
+            r.module_commit(revision).map(Some)
         })
     }
 
@@ -375,27 +375,28 @@ impl<D: DataSource> Runner<D> {
     /// topic's reader waits for its reply too, but another write asks it
     /// again at once.
     pub(super) fn asks_again_after_reply(&self, i: usize) -> bool {
-        let revision = Some(self.store.revision());
-        self.pending
-            .iter()
-            .any(|p| p.target == Target::Resource(i) && p.module_again == revision)
+        self.pending.iter().any(|p| {
+            p.target == Target::Resource(i)
+                && p.module_again.is_some_and(|rev| !self.store_stale(i, rev))
+        })
     }
 
     /// The commit after a module turn. When the turn wrote to the store, its
-    /// readers are asked again: those not in flight now, those in flight
-    /// once their reply lands, so a reader that awaits the kept request's
-    /// work is not replaced while that work finishes. A stream, a long poll
-    /// or a held request may never land, so its reader is asked again now. A
-    /// turn that wrote nothing asks nothing again. Its refusal leaves the
-    /// turn's writes standing: they were in the store before its checkpoint.
-    fn module_commit(&mut self, wrote: bool) -> Result<CommitReceipt, RunnerError> {
+    /// readers of changed secrets are asked again: those not in flight now,
+    /// those in flight once their reply lands, so a reader that awaits the
+    /// kept request's work is not replaced while that work finishes. A stream,
+    /// a long poll or a held request may never land, so its reader is asked
+    /// again now. A turn that wrote nothing asks nothing again. Its refusal
+    /// leaves the turn's writes standing: they were in the store before its
+    /// checkpoint.
+    fn module_commit(&mut self, since_rev: u64) -> Result<CommitReceipt, RunnerError> {
         let mut now = Vec::new();
         // A turn with no lineage asks its readers again with none (LLP 1123 D6).
         let untraced = !self.cause().independent();
-        if wrote {
+        if self.store.revision() != since_rev {
             let revision = self.store.revision();
             // An upload is asked once for its arguments (LLP 1016.000 D10).
-            let readers: Vec<usize> = (self.store_readers().into_iter())
+            let readers: Vec<usize> = (self.stale_store_readers(Some(since_rev)).into_iter())
                 .filter(|i| !self.upload_stands(*i))
                 .collect();
             for i in readers {

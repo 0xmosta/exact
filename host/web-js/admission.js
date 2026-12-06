@@ -392,7 +392,7 @@ const unsupported = name => Object.assign(new Error(`NotSupportedError: ${name} 
 /** `writeCause()`: the cause of the answer the facade is for as it stands at a write: the commit that asked it, with
  * what its ticket was kept under since. What follows a write outside a commit has no more than it (rt.js
  * `Store.set`). */
-export function createSecretFacade(store, admitted, keys, writeCause = null) {
+export function createSecretFacade(store, admitted, keys, writeCause = null, readNames = null, writer = null) {
   const refused = name => {
     const parse = grantError(admitted);
     return `secret ${name} is not granted${parse ? ': ' + parse : ''}`;
@@ -409,6 +409,7 @@ export function createSecretFacade(store, admitted, keys, writeCause = null) {
       effect('store.get()'); name = String(name);
       if (name.startsWith('exact.kept.')) return null;
       seen.read = true; seen.names.add(name);
+      if (admitsSecret(admitted, name)) readNames?.add(name);
       return !globalThis.__exactRender && admitsSecret(admitted, name) && !mustLock(admitted, name) ? store.get(name) ?? null : null;
     },
     exclusive(name, work) {
@@ -433,7 +434,7 @@ export function createSecretFacade(store, admitted, keys, writeCause = null) {
       return leased.finally(() => { if (call?.lease === lease) delete call.lease; });
     },
     has(name) { return seen.get(name) !== null; },
-    locked(name) { effect('store.locked()'); seen.read = true; seen.names.add(String(name)); return false; },
+    locked(name) { effect('store.locked()'); name = String(name); seen.read = true; seen.names.add(name); if (admitsSecret(admitted, name)) readNames?.add(name); return false; },
     unlock(name) { try { return Promise.resolve(seen.get(name)); } catch (e) { return Promise.reject(e); } },
     protect(name) { return overlaying.on ? Promise.reject(inOverlay('store.protect()')) : Promise.reject(unsupported(name)); },
     unprotect() { return overlaying.on ? Promise.reject(inOverlay('store.unprotect()')) : Promise.resolve(); },
@@ -442,11 +443,11 @@ export function createSecretFacade(store, admitted, keys, writeCause = null) {
       name = String(name); value = String(value);
       allowed(name);
       if (mustLock(admitted, name)) throw unsupported(name);
-      seen.names.add(name); store.set(name, value, writeCause?.()); keeping(store).delete(name);
+      seen.names.add(name); store.set(name, value, writeCause?.(), writer); keeping(store).delete(name);
     },
     forget(name) {
       effect('store.forget()'); name = String(name); allowed(name);
-      seen.names.add(name); store.set(name, null, writeCause?.()); keeping(store).delete(name);
+      seen.names.add(name); store.set(name, null, writeCause?.(), writer); keeping(store).delete(name);
     },
     // The name holds the new handle only once the key service has the pair, so a refused write leaves the key it
     // held; a later keepKey, set or forget of the name while the pair is written supersedes it.
@@ -464,7 +465,7 @@ export function createSecretFacade(store, admitted, keys, writeCause = null) {
       }
       if (latest.get(key) !== handle) return;
       latest.delete(key);
-      store.set(name, handle, writeCause?.());
+      store.set(name, handle, writeCause?.(), writer);
     },
     key(name) { if (overlaying.on) return Promise.reject(inOverlay('store.key()')); const handle = seen.get(name); return handle == null ? Promise.resolve(null) : keys().then(service => service.get(handle) ?? null); },
   };

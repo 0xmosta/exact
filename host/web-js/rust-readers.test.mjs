@@ -472,20 +472,35 @@ test("a Rust source's store read reaches rt.js whether its call answers or fails
     expect(data.threwRead()).toBe(false);
     // A mixed app: each source goes to the module the crate's RUST_SOURCES gives it (`exact_data::Mixed`). A
     // TypeScript source reads and throws: one failure, its read told once and nothing of it left for the next.
-    let tsRead = false, tsForced = false;
-    const mixed = { q: [], rustSources: new Set(['reader']), overlay: (source) => `${source}: app.ts's overlay`, ts: (_source, _args, _store, _target, _mutation, forced) => { tsForced = forced; tsRead = true; throw new Error('the TypeScript source threw'); }, threwRead: () => [tsRead, tsRead = false][0] };
+    let tsRead = false, tsReads = null, tsForced = false;
+    const mixed = {
+      q: [],
+      rustSources: new Set(['reader']),
+      overlay: (source) => `${source}: app.ts's overlay`,
+      ts: (_source, _args, _store, _target, _mutation, forced) => { tsForced = forced; tsRead = true; tsReads = new Set(['a']); throw new Error('the TypeScript source threw'); },
+      threwRead: () => [tsRead, tsRead = false][0],
+      threwReads: () => [tsReads, tsReads = null][0],
+    };
     await module.install(mixed, { reader: '', note: '' }, loadEmpty);
     expect(() => mixed.answer('note', [], store, 'resource', false, true)).toThrow('the TypeScript source threw');
     expect(tsForced).toBe(true);
     expect([mixed.threwRead(), mixed.threwRead()]).toEqual([true, false]);
+    expect([mixed.threwReads(), mixed.threwReads()]).toEqual([new Set(['a']), null]);
     expect(mixed.overlay('note', [], null, [])).toBe("note: app.ts's overlay");
     // A Rust source Rust calls unknown fails as natively: the TypeScript module is not asked in its place.
+    // A nameless Rust store read overrides any stale TS `threwReads` set and drains it.
+    tsReads = new Set();
     [read, fails, unknown] = [true, false, true];
     expect(() => mixed.answer('reader', [], store)).toThrow('reader');
     expect([tsRead, mixed.threwRead(), mixed.threwRead()]).toEqual([false, true, false]);
+    expect([mixed.threwReads(), tsReads]).toEqual([null, null]);
+    // A Rust mutation throw does not leave stale resource threwRead/threwReads behind.
+    [read, fails, unknown] = [true, true, false];
+    expect(() => mixed.answer('reader', [], store, 'receipt', true)).toThrow('nothing kept');
+    expect([mixed.threwRead(), mixed.threwReads()]).toEqual([false, null]);
     [read, fails, unknown] = [false, true, false];
     expect(() => mixed.answer('reader', [], store)).toThrow('nothing kept');
-    expect(mixed.threwRead()).toBe(false);
+    expect([mixed.threwRead(), mixed.threwReads()]).toEqual([false, null]);
     // Even a module that returns writes cannot replace its result with a render store error.
     globalThis.__exactRender = true;
     store.map.set('k', 'hidden'); writes = true;

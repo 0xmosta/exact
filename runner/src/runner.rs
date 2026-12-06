@@ -867,13 +867,13 @@ impl<D: DataSource> Runner<D> {
                         }))
             })
             .collect();
-        // What each carried reader's last ask read (LLP 1069.005 D2): whether a store change asks it again.
-        let read_contents: Vec<Option<bool>> = (plan.resources.iter())
+        // What each carried reader's asks read (LLP 1146 / 1069.005 D2).
+        let read_contents: Vec<Option<crate::StoreReadSet>> = (plan.resources.iter())
             .map(|resource| {
                 let (name, source) = (plan.str(resource.name), plan.str(resource.source));
                 (carried.filter(|_| same_logic)?.read_contents.iter())
                     .find(|(reader, origin, _)| reader == name && origin == source)
-                    .map(|(_, _, contents)| *contents)
+                    .map(|(_, _, reads)| reads.clone().retain_granted(store.granted()))
             })
             .collect();
         let router = match links.router {
@@ -925,10 +925,10 @@ impl<D: DataSource> Runner<D> {
             resources: store_readers
                 .into_iter()
                 .zip(read_contents)
-                .map(|(store_reader, contents)| resources::ResourceRow {
+                .map(|(store_reader, reads)| resources::ResourceRow {
                     store_reader,
-                    contents_reader: contents.unwrap_or(false),
-                    reads_known: contents.is_some(),
+                    reads_known: reads.is_some(),
+                    secret_reads: reads.unwrap_or_default(),
                     ..Default::default()
                 })
                 .collect(),

@@ -579,20 +579,24 @@ impl<D: DataSource> PresenceSecrets<D> for LinkedPresence {
     fn tick_presence(&self, r: &mut Runner<D>) -> Result<Option<CommitReceipt>, RunnerError> {
         r.pump_presence();
         let mut changed = false;
-        let mut recovered_plain = false;
+        let mut recovered_plain = Vec::new();
         if let Some(backend) = r.presence.backend.as_ref() {
             for (name, occupancy) in backend.occupancies() {
                 let before = r.store.occupancy(&name);
                 changed |= before != Some(occupancy);
-                recovered_plain |=
-                    before == Some(Occupancy::Pending) && occupancy == Occupancy::Plain;
+                if before == Some(Occupancy::Pending) && occupancy == Occupancy::Plain {
+                    recovered_plain.push(name);
+                }
             }
         }
         if changed {
             // Unlike an explicit unprotect, boot recovery has no caller's
             // reply to tell readers that the plain value is available.
             let readers = (0..r.resources.len())
-                .filter(|&i| recovered_plain && r.asks_on_store_change(i))
+                .filter(|&i| {
+                    !exact_plan::runner_owned_source(r.plan.str(r.resource_row(i).source))
+                        && r.effective_secret_reads(i).intersects(&recovered_plain)
+                })
                 .collect();
             r.commit_again(readers, "presence").map(Some)
         } else {

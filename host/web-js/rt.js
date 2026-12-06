@@ -71,7 +71,7 @@ export function useLinks(l) {
 }
 // The runtime's other parts, each its own file, which import what they share from here.
 import { clock, time, armedAt, agentMode, every, advance, drive, unpark, fire, pauseTimers } from './clock.js';
-import { Resources, Mutations, lateReaders, lateIdle } from './resources.js';
+import { Resources, Mutations } from './resources.js';
 import { Hooks, Views, viewId } from './tree.js';
 import { KeyEvent, Propagating, withoutContextmenu } from './events.js';
 import { Pres, Present, Sh, Input, pressFeedback } from './pieces.js';
@@ -98,10 +98,7 @@ export let Listener = null,
   Queue = [],
   FocusQueue = [],
   Flushing = false,
-  Rev = 0,
-  // A store write outside a commit (an answer's after an `await`, a let-go answer's code) owes a commit of its own
-  // (LLP 1146 D2): the join of the causes of the writes that commit carries, null while none is owed.
-  LateStoreCause = null;
+  Rev = 0;
 const CLEAN = 0,
   CHECK = 1,
   DIRTY = 2;
@@ -944,12 +941,16 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
       if (RouterValid && !RouterValid()) throw new Refusal('invalid router value');
       step = 'settling its derives and resources';
       settle();
-      // A store write re-asks the resources that read the store, until quiet.
+      // A store write re-asks only resources whose read secrets changed, until quiet.
       for (let k = 0; Store.dirty && k < 4; k++) {
+        const changed = Store.changed;
+        Store.changed = new Set();
         Store.dirty = false;
-        for (const r of Resources) if (r.store) r.revise(undo);
+        for (const r of Resources) if (Store.isStale?.(r, changed)) r.revise(undo);
         settle();
       }
+      Store.dirty = false;
+      Store.changed.clear();
       // gated tasks and sequences over the settled state, inside the rollback (LLP 1092 D8, LLP 1125 D2)
       step = 'arming its tasks and sequences';
       Tabs.prepare?.();
@@ -1410,13 +1411,16 @@ export const Store = {
   writes: [],
   pending: new Map(),
   dirty: false,
+  rev: 0,
+  changedAt: new Map(),
+  changed: new Set(),
   get(k) {
     return globalThis.__exactRender ? undefined : this.map.get(k);
   },
   // Outside a render, keeping what is already kept is no write, as the runner's `Store::set`.
   // `wrote`: the cause of the answer that writes, from its store facade (admission.js `createSecretFacade`); null
-  // where no answer can be named.
-  set(k, v, wrote = null) {
+  // where no answer can be named. `writer`: the answer's internal `call` object so its own write does not re-ask it.
+  set(k, v, wrote = null, writer = null) {
     if (globalThis.__exactRender) throw new Error("a render's store is empty and refuses writes"); // LLP 1048.000 D9
     const same = v == null ? !this.map.has(k) : this.map.get(k) === v;
     if (v != null && same) return;
@@ -1424,47 +1428,42 @@ export const Store = {
     if (v == null) this.map.delete(k);
     else this.map.set(k, v);
     this.writes.push([k, v]);
-    if (Writes) this.dirty = true;
+    if (same) {
+      if (!Writes) queueMicrotask(() => Store.persist());
+      return;
+    }
+    this.changedAt.set(k, ++this.rev);
+    if (Writes) {
+      this.dirty = true;
+      this.changed.add(k);
+    }
     Rev++;
-    if (Writes) return;
-    // The runner asks the store's readers again under the cause of the answer that wrote, in its reply's commit or its
-    // let-go continuation's (`reply.rs`, `module_work.rs`). Here data code runs outside every commit and the answer
-    // that wrote is not known for certain, so the commit that follows has what a data-code call made at the write is
-    // admitted under (LLP 1133.023 D7a, "Data code"), joined with `wrote`: never more than the answer whose facade
-    // wrote, and no input. A write no answer made, from a commit with no cause, has none.
-    const cause = !wrote && Origin.current?.none ? Origin.current : Origin.noInput(Origin.join(Origin.dataCause(), wrote));
-    const owed = LateStoreCause;
-    LateStoreCause = Origin.join(owed, cause);
-    if (owed) return;
-    queueMicrotask(() => {
-      const cause = LateStoreCause;
-      LateStoreCause = null;
-      Store.persist();
-      lateReaders(cause.none ? null : cause);
-      Origin.as(cause, () => recommit(lateIdle, 'a store write outside a commit'));
-    });
-  }, // kept now, whatever that commit's settlement does; the commit asks the store's readers again
+    if (!Writes) (this.onWrite ? this.onWrite(k, wrote, writer) : queueMicrotask(() => Store.persist()));
+  }, // kept now, whatever that commit's settlement does; the commit asks readers of changed secrets again
   save() {
-    return [new Map(this.map), this.writes.length];
+    return [new Map(this.map), this.writes.length, this.rev, new Map(this.changedAt)];
   },
-  restore([m, n]) {
+  restore([m, n, rev = 0, changedAt]) {
     this.map = m;
     this.writes.length = n;
+    this.rev = rev;
+    this.changedAt = changedAt ?? new Map();
     this.dirty = false;
+    this.changed.clear();
   },
   // Kept across visits by store.js, which a plan whose data module reads or writes the store links; without one,
   // nothing writes it and there is nothing to load.
   persist() {},
   load() {},
   /** Another tab's write of key `k` (`v`, or null removed): taken, unless this tab's own write of it is owed, and the
-   * store's readers asked again, as after a write outside a commit (the runner's `store_changed`). */
+   * readers of `k` asked again, as after a write outside a commit (the runner's `store_changed`). */
   peer(k, v) {
     if (this.pending.has(k) || this.writes.some(w => w[0] === k) || (this.map.get(k) ?? null) === v) return;
     if (v == null) this.map.delete(k);
     else this.map.set(k, v);
+    this.changedAt.set(k, ++this.rev);
     Rev++;
-    lateReaders();
-    Origin.asNone(() => recommit(lateIdle, "another tab's store write"));
+    this.onPeer?.(k);
   },
 };
 // A release build's DEVELOPMENT_STORE is null: it inspects nothing, and its bundle drops the inspection's code.

@@ -164,6 +164,7 @@ impl<D: DataSource> Runner<D> {
                 self.refuse_batches(c.sockets, &crate::failure::Failure::of(e).message);
                 // What the refused commit asked is let go with it.
                 self.forgot = true;
+                let store_rev = c.store.revision;
                 let kept = self.restore_store_refused(c.store);
                 self.slots = c.slots;
                 let mut resources = c.resources;
@@ -179,9 +180,9 @@ impl<D: DataSource> Runner<D> {
                 self.release_sampled();
                 // A spent reply's turn read the store: its failure stands, and so does the read,
                 // which a draw of randomness alone doesn't make a contents read (LLP 1069.005 D2).
-                if let Some((i, contents)) = self.module_work.reply_reader.take() {
+                if let Some((i, secrets)) = self.module_work.reply_reader.take() {
                     self.resources[i].store_reader = true;
-                    self.resources[i].contents_reader |= contents;
+                    self.resources[i].secret_reads.merge(&secrets);
                 }
                 self.uploads = c.uploads;
                 self.failed_mut = c.failed_mut;
@@ -194,7 +195,7 @@ impl<D: DataSource> Runner<D> {
                 }
                 self.refresh_next = c.refresh_next;
                 if kept {
-                    self.ask_failed_readers(None);
+                    self.ask_failed_readers(None, store_rev);
                 }
                 // Ids stay unique: a rolled-back send's id is never reused.
                 let seq = self.writes.seq;

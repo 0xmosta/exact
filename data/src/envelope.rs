@@ -6,6 +6,7 @@ use exact_plan::Value;
 use exact_runner::failure::FailureCode;
 use exact_runner::{
     Answer, CacheMode, DataError, HttpScheduling, Outcome, Redirect, Request, Response, Store,
+    StoreReadSet,
 };
 use serde_json::{json, Value as Json};
 
@@ -49,9 +50,15 @@ pub fn encode_optional(
             ])
         })
         .collect();
+    let secret_reads = match local.take_secret_reads() {
+        StoreReadSet::None => Json::Array(Vec::new()),
+        StoreReadSet::Names(names) => json!(names),
+        StoreReadSet::All => Json::String("*".into()),
+    };
     let mut body = json!({
         "turn": 1,
         "reads": local.reads(),
+        "secret_reads": secret_reads,
         "draws": local.entropy_draws(),
         "clocks": local.clock_reads(),
         "native_calls": local.native_calls(),
@@ -162,9 +169,22 @@ pub fn apply_optional(
     // Synchronous native calls cross as native calls (LLP 1069.008.000 D7), each a read too.
     let native_calls = json["native_calls"].as_u64().unwrap_or(0);
     store.observe_native_calls(usize::try_from(native_calls).unwrap_or(usize::MAX));
+    let secret_counted: u64 = match &json["secret_reads"] {
+        Json::String(s) if s == "*" => {
+            store.observe_any_secret_read();
+            1
+        }
+        Json::Array(names) => names
+            .iter()
+            .filter_map(|v| v.as_str())
+            .inspect(|name| store.observe_secret_read(name))
+            .count() as u64,
+        _ => 0,
+    };
     let counted = (topics.len() as u64)
         .saturating_add(draws)
-        .saturating_add(native_calls);
+        .saturating_add(native_calls)
+        .saturating_add(secret_counted);
     for _ in counted..json["reads"].as_u64().unwrap_or(0) {
         store.observe_external_read();
     }
@@ -562,6 +582,10 @@ mod tests {
             Answer::Now(v) => assert_eq!(v.to_bytes(), value.to_bytes()),
             _ => panic!("a value"),
         }
+        assert_eq!(
+            live.take_secret_reads(),
+            StoreReadSet::Names(vec!["a".into()])
+        );
         assert_eq!(live.get("a"), Some("2"));
         assert_eq!(live.reads(), 2);
         // A draw crosses as a draw, beside a read of what the store holds
@@ -587,6 +611,15 @@ mod tests {
         apply(outcome, &mut applied, &mut logs).unwrap();
         assert_eq!(applied.observations(), (5, 1, 1, 2));
         assert_eq!(applied.native_calls(), 2);
+        assert_eq!(applied.take_secret_reads(), StoreReadSet::None);
+
+        // Nameless wildcard secret reads round-trip as `All`.
+        let mut wildcard = Store::new("secret.keep a", []);
+        wildcard.observe_any_secret_read();
+        let outcome = encode(Ok(Answer::Now(value.clone())), &mut wildcard, vec![]);
+        let mut applied_all = Store::new("secret.keep a", []);
+        apply(outcome, &mut applied_all, &mut logs).unwrap();
+        assert_eq!(applied_all.take_secret_reads(), StoreReadSet::All);
 
         // An envelope whose `native_calls` exceeds `reads` saturates without panicking.
         let malformed = Outcome::Response(Response {

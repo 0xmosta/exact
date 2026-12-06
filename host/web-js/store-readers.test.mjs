@@ -144,6 +144,30 @@ test('a saved goal is visible before the original GET delivers its captured repl
 `, "return store.get('readers.value') ?? '';", { method: 'PUT' });
 }, 180_000);
 
+// Per-name invalidation (#3597): two concurrent async resources reading and writing disjoint secrets settle with
+// one fetch each without cancelling or re-asking each other.
+test("concurrent disjoint async secret writers settle without re-asking each other", async () => {
+  expect(await drive(
+    `store.get('readers.value');
+     return fetch(origin + '/slow').then(r => r.text()).then(t => {
+       store.set('readers.value', t + ':' + (++seq));
+       return 'seen:' + (++seenCount);
+     });`,
+    `test "disjoint writers settle with one ask each"
+  clock data
+  expect text "seen" == "seen:1"
+  expect text "other" == "other:1"
+`,
+    `store.get('readers.other');
+     return fetch(origin + '/value').then(r => r.text()).then(async t => {
+       store.set('readers.other', t + ':' + (++seq));
+       await fetch(origin + '/release');
+       return 'other:' + (++otherCount);
+     });`,
+    { gate: true, extraGrant: '\nsecret.keep readers.other', otherElse: ' else empty()' },
+  )).toBe(1);
+}, 180_000);
+
 function slowReader(options) {
   return `store.get('readers.value');
     if (out > 0) overlapped = true;
@@ -155,7 +179,7 @@ function slowReader(options) {
 // module's) and whose `other` source is `other`'s, with `renew` as above, and run `steps` on the web host. How many
 // times `/slow` was asked: the server holds the first until `/release`, or answers it at once after one. With `gate`,
 // it answers `/value` only once a `/slow` has arrived.
-async function drive(seen, steps, other = "return 'none';", { gate = false, method = 'GET' } = {}) {
+async function drive(seen, steps, other = "return 'none';", { gate = false, method = 'GET', extraGrant = '', otherElse = '' } = {}) {
   if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(import.meta.dir, '../..'), dir = mkdtempSync(resolve(root, 'target/store-readers-test-'));
   const cors = { headers: { 'Access-Control-Allow-Origin': '*' } }, held = [];
@@ -179,7 +203,7 @@ async function drive(seen, steps, other = "return 'none';", { gate = false, meth
 component Readers
   state round = 0
   resource seen = seen(round) as shape string else empty()
-  resource other = other() as shape string
+  resource other = other() as shape string${otherElse}
   mutation renewed as shape Done
   action renew
     send renewed = renew()
@@ -195,10 +219,10 @@ component Readers
         text "Next"
 `);
   writeFileSync(resolve(dir, 'app.ts'), `export const appId = 'test.store-readers';
-export const grants = ${JSON.stringify(`net.fetch ${server.url.origin}\nsecret.keep readers.value`)};
+export const grants = ${JSON.stringify(`net.fetch ${server.url.origin}\nsecret.keep readers.value${extraGrant}`)};
 type Store = { get(name: string): string | null; set(name: string, value: string): void };
 const origin = ${JSON.stringify(server.url.origin)};
-let out = 0, overlapped = false, cancelling: AbortController | null = null, refusedOnce = false;
+let out = 0, overlapped = false, cancelling: AbortController | null = null, refusedOnce = false, seq = 0, seenCount = 0, otherCount = 0;
 export function answer(name: string, _args: unknown[], store: Store): any {
   if (name === 'seen') {
     ${seen}

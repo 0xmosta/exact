@@ -770,12 +770,13 @@ impl<D: DataSource> Runner<D> {
     ) -> Result<Option<CommitReceipt>, RunnerError> {
         let was_poisoned = self.poisoned;
         let checkpoint = self.checkpoint();
+        let since_rev = self.store.revision();
         let result = self.restore_store(snapshot).and_then(|change| {
             if !change.any {
                 return Ok(None);
             }
             if change.read {
-                let readers = self.store_readers();
+                let readers = self.stale_store_readers(Some(since_rev));
                 self.owe(&readers);
                 self.refresh_next.extend(readers);
             }
@@ -861,12 +862,19 @@ impl<D: DataSource> Runner<D> {
         Ok(change)
     }
 
-    /// The resources a change to the store asks again.
-    pub(super) fn store_readers(&self) -> Vec<usize> {
+    /// The resources whose read secrets changed after `since_rev` (or after each
+    /// resource's own settled revision when `since_rev` is `None`).
+    pub(super) fn stale_store_readers(&self, since_rev: Option<u64>) -> Vec<usize> {
         (0..self.resources.len())
             .filter(|&i| {
-                self.asks_on_store_change(i)
-                    && !exact_plan::runner_owned_source(self.plan.str(self.resource_row(i).source))
+                let rev = since_rev.unwrap_or_else(|| {
+                    self.resources[i]
+                        .state
+                        .as_ref()
+                        .map_or(0, |s| s.store_revision)
+                });
+                !exact_plan::runner_owned_source(self.plan.str(self.resource_row(i).source))
+                    && self.store_stale(i, rev)
             })
             .collect()
     }
@@ -931,7 +939,7 @@ impl<D: DataSource> Runner<D> {
         // 1133.010 D4), so the store's readers see it from this commit on.
         self.presence_ready();
         let readers = if change.read {
-            self.store_readers()
+            self.stale_store_readers(None)
         } else {
             Vec::new()
         };

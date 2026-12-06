@@ -379,7 +379,7 @@ impl Module {
         if let Some(reads) = response["reads"].as_array() {
             for name in reads {
                 if let Some(name) = name.as_str() {
-                    store.get(name);
+                    store.observe_secret_read(name);
                 }
             }
         }
@@ -1488,3 +1488,7 @@ mod overlay_probe_tests {
         assert!(overlay_present(b"not json").is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "read_tests.rs"]
+mod read_tests;

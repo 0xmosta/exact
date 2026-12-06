@@ -52,9 +52,15 @@ pub struct Store {
     writes: Vec<StoreWrite>,
     /// Monotonic within a transaction; restored with a refused transaction.
     revision: u64,
+    /// Last revision at which each granted secret changed, bounded by `granted.len()`.
+    changed_at: exact_kernel::SortedMap<String, u64>,
+    /// Previous `changed_at` entries changed since the open checkpoint.
+    undo_changed: Vec<(String, Option<u64>)>,
     /// Device-state observations: secrets and external storage both make
     /// resources device-dependent at bake (LLP 1018 D4 / LLP 1027 D4).
     reads: std::cell::Cell<usize>,
+    /// Granted secret names read since the last `take_secret_reads()`.
+    secret_reads: std::cell::RefCell<StoreReadSet>,
     /// Of those, draws of secure randomness (LLP 1069.005 D2).
     entropy: std::cell::Cell<usize>,
     /// Ambient wall/monotonic clock reads (LLP 1195.000 D2.2): tracked
@@ -220,9 +226,66 @@ impl From<StoreError> for DataError {
 }
 
 pub(crate) struct StoreCheckpoint {
-    revision: u64,
+    pub(crate) revision: u64,
     /// How many writes stood at the checkpoint: the ones after it are new.
     pub(crate) writes: usize,
+}
+
+/// Which granted secret names an ask (or resource) observed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum StoreReadSet {
+    /// No secret name read (pure, or only entropy/file/db/native/topic/device-fact reads).
+    #[default]
+    None,
+    /// Specific granted secret names, sorted and deduplicated, bounded by `granted.len()`.
+    Names(Vec<String>),
+    /// Wildcard: unknown reader before this run's first ask, or a nameless seam (`logic/abi`).
+    All,
+}
+
+impl StoreReadSet {
+    pub(crate) fn record(&mut self, name: &str) {
+        match self {
+            Self::All => {}
+            Self::None => *self = Self::Names(vec![name.to_owned()]),
+            Self::Names(names) => {
+                if let Err(at) = names.binary_search_by(|n| n.as_str().cmp(name)) {
+                    names.insert(at, name.to_owned());
+                }
+                debug_assert!(names.windows(2).all(|w| w[0] < w[1]));
+            }
+        }
+    }
+
+    pub(crate) fn merge(&mut self, other: &Self) {
+        match other {
+            Self::None => {}
+            Self::All => *self = Self::All,
+            Self::Names(src) => src.iter().for_each(|name| self.record(name)),
+        }
+    }
+
+    pub(crate) fn intersects(&self, names: &[String]) -> bool {
+        match self {
+            Self::None => false,
+            Self::All => !names.is_empty(),
+            Self::Names(read) => names.iter().any(|n| read.binary_search(n).is_ok()),
+        }
+    }
+
+    pub(crate) fn retain_granted(self, granted: &[String]) -> Self {
+        let Self::Names(mut names) = self else {
+            return self;
+        };
+        names.retain(|n| granted.iter().any(|g| g == n));
+        names.sort();
+        names.dedup();
+        if names.is_empty() {
+            Self::None
+        } else {
+            Self::Names(names)
+        }
+    }
 }
 
 /// What a host's store snapshot changed (LLP 1126.001 WP12): anything at all,
@@ -354,7 +417,10 @@ impl Store {
             failed_read: Default::default(),
             writes: Vec::new(),
             revision: 0,
+            changed_at: exact_kernel::SortedMap::new(),
+            undo_changed: Vec::new(),
             reads: std::cell::Cell::new(0),
+            secret_reads: Default::default(),
             entropy: std::cell::Cell::new(0),
             clock_reads: std::cell::Cell::new(0),
             native_calls: std::cell::Cell::new(0),
@@ -577,6 +643,7 @@ impl Store {
         if !self.is_granted(name) {
             return Ok(None);
         }
+        self.record_secret_read(name);
         if self.occupancy(name).is_some_and(|o| o.locked()) {
             return Err(StoreError::Locked(name.to_owned()));
         }
@@ -622,6 +689,7 @@ impl Store {
         self.values.insert(name.to_string(), value.into());
         self.written_plain(name);
         self.revision += 1;
+        self.mark_changed(name, self.revision);
         self.writes.push(StoreWrite {
             durable: false,
             name: name.to_string(),
@@ -656,6 +724,7 @@ impl Store {
             self.values.remove(name);
             self.absent(name);
             self.revision += 1;
+            self.mark_changed(name, self.revision);
         }
         self.writes.push(StoreWrite {
             durable: false,
@@ -767,15 +836,16 @@ impl Store {
         let mut names: Vec<String> = self.values.keys().chain(next.keys()).cloned().collect();
         names.sort();
         names.dedup();
-        let mut change = StoreChange::default();
+        let (mut change, next_rev) = (StoreChange::default(), self.revision + 1);
         for name in names {
             if self.values.get(&name) == next.get(&name) {
                 continue;
             }
             change.any = true;
-            change.read |= !Self::runner_owned(&name)
-                || name.starts_with(Store::PRESENCE)
-                || name.starts_with(Store::UNAVAILABLE);
+            if let Some(secret) = Self::secret_name(&name) {
+                change.read = true;
+                self.mark_changed(secret, next_rev);
+            }
             self.remember(&name);
             match next.get(&name) {
                 Some(value) => {
@@ -790,7 +860,7 @@ impl Store {
         // a reader's input: two sessions keeping different answers to one
         // reader would otherwise re-ask each other without end.
         if change.read {
-            self.revision += 1;
+            self.revision = next_rev;
         }
         change
     }
@@ -818,11 +888,65 @@ impl Store {
     }
 
     /// Observe app filesystem or database access without reading a secret.
-    /// The existing resource dependency marker also governs external storage:
-    /// bake emits a placeholder, then the host refreshes after first pixel.
-    /// This changes neither the store revision nor its persisted values.
+    /// Marks the resource device-dependent at bake/SSR without adding any secret
+    /// name to its invalidation set.
     pub fn observe_external_read(&self) {
         self.reads.set(self.reads.get() + 1);
+    }
+
+    /// Record a secret read by name (for example from a worker turn envelope).
+    pub fn observe_secret_read(&self, name: &str) {
+        if Store::is_kept(name) {
+            return;
+        }
+        self.reads.set(self.reads.get() + 1);
+        if self.is_granted(name) {
+            self.record_secret_read(name);
+        }
+    }
+
+    /// Record a read through a nameless seam (`logic/abi`) as reading every granted secret.
+    pub fn observe_any_secret_read(&self) {
+        self.reads.set(self.reads.get() + 1);
+        *self.secret_reads.borrow_mut() = StoreReadSet::All;
+    }
+
+    /// Granted secret names read since the last take.
+    pub fn take_secret_reads(&self) -> StoreReadSet {
+        std::mem::take(&mut *self.secret_reads.borrow_mut())
+    }
+
+    pub(super) fn record_secret_read(&self, name: &str) {
+        debug_assert!(self.is_granted(name));
+        self.secret_reads.borrow_mut().record(name);
+    }
+
+    fn secret_name(name: &str) -> Option<&str> {
+        name.strip_prefix(Store::PRESENCE)
+            .or_else(|| name.strip_prefix(Store::UNAVAILABLE))
+            .filter(|s| !s.is_empty() && !Self::runner_owned(s))
+            .or_else(|| (!Self::runner_owned(name)).then_some(name))
+    }
+
+    pub(super) fn mark_changed(&mut self, name: &str, rev: u64) {
+        debug_assert!(!Self::runner_owned(name));
+        let prev = self.changed_at.insert(name.to_owned(), rev);
+        self.undo_changed.push((name.to_owned(), prev));
+    }
+
+    /// Whether any secret name in `reads` changed after `since_rev`.
+    pub(crate) fn stale(&self, reads: &StoreReadSet, since_rev: u64) -> bool {
+        debug_assert!(since_rev <= self.revision);
+        if self.revision <= since_rev {
+            return false;
+        }
+        match reads {
+            StoreReadSet::None => false,
+            StoreReadSet::All => true,
+            StoreReadSet::Names(names) => names
+                .iter()
+                .any(|name| self.changed_at.get(name).copied().unwrap_or(0) > since_rev),
+        }
     }
 
     /// The answer being made drew secure randomness (LLP 1069.005 D2): a
@@ -1036,6 +1160,7 @@ impl Store {
     /// Open a checkpoint (the last one's undo entries are no longer needed).
     pub(crate) fn checkpoint(&mut self) -> StoreCheckpoint {
         self.undo.clear();
+        self.undo_changed.clear();
         StoreCheckpoint {
             revision: self.revision,
             writes: self.writes.len(),
@@ -1050,8 +1175,15 @@ impl Store {
                 None => self.values.remove(&name),
             };
         }
+        while let Some((name, old)) = self.undo_changed.pop() {
+            match old {
+                Some(rev) => self.changed_at.insert(name, rev),
+                None => self.changed_at.remove(&name),
+            };
+        }
         self.revision = c.revision;
         self.writes.truncate(c.writes);
+        debug_assert!(self.changed_at.values().all(|&rev| rev <= c.revision));
     }
 
     /// Record `name`'s value before a write, for `restore`.

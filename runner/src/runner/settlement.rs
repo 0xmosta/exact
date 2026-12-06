@@ -393,6 +393,8 @@ impl<D: DataSource> Runner<D> {
                         if self.owned_row(i).is_some() || self.plan.resources[i].owner.is_some() {
                             states[i] = None;
                             self.resources[i].store_reader = false;
+                            self.resources[i].secret_reads = crate::StoreReadSet::None;
+                            self.resources[i].reads_known = false;
                         }
                         settled_res[i] = true;
                         current_res[i] = false;
@@ -417,6 +419,8 @@ impl<D: DataSource> Runner<D> {
                             if gone {
                                 states[i] = None;
                                 self.resources[i].store_reader = false;
+                                self.resources[i].secret_reads = crate::StoreReadSet::None;
+                                self.resources[i].reads_known = false;
                             }
                             settled_res[i] = true;
                             progress = true;
@@ -863,9 +867,9 @@ impl<D: DataSource> Runner<D> {
                             .find(|p| p.target == Target::Resource(i))
                             .map(|p| &p.args),
                     };
-                    // A store-reading resource is reusable only at the exact
-                    // store revision it observed. `answer` and `parse` both
-                    // write through Store, so this is the one dirtying point.
+                    // A store-reading resource is reusable while none of the
+                    // secrets it reads changed after the revision it observed.
+                    // `answer` and `parse` both write through Store.
                     // Host facts always come from this candidate, never a baked
                     // or carried delivery answer (LLP 1030 D7).
                     let upload = mark.is_some() || self.uploading(i);
@@ -880,8 +884,7 @@ impl<D: DataSource> Runner<D> {
                                 && !exact_plan::runner_owned_source(self.plan.str(row.source))
                                 && (upload
                                     || !forced
-                                        && (!self.asks_on_store_change(i)
-                                            || s.store_revision == self.store.revision()
+                                        && (!self.store_stale(i, s.store_revision)
                                             || self.asks_again_after_reply(i)))
                                 // @ref LLP 1054.000.002 D4 — a placeholder stands
                                 // in only while its answer is on the way.
@@ -1021,6 +1024,7 @@ impl<D: DataSource> Runner<D> {
                             self.replace_effect(&mut effects[i], RequestEffect::None);
                             pending_res[i] = self.resources[i].pending;
                             self.store.take_topics();
+                            self.store.take_secret_reads();
                             let reconciling = self.reconciling.contains(&i);
                             self.reconciling.retain(|r| *r != i);
                             self.inspect_request(i);
@@ -1394,11 +1398,10 @@ impl<D: DataSource> Runner<D> {
             // (LLP 1161.002 D2).
             let stale_store_reader = states.iter().enumerate().any(|(i, state)| {
                 resources[i].is_some()
-                    && self.asks_on_store_change(i)
                     && !self.asks_again_after_reply(i)
-                    && state
-                        .as_ref()
-                        .is_none_or(|state| !state.asleep && state.store_revision != revision)
+                    && state.as_ref().is_some_and(|state| {
+                        !state.asleep && self.store_stale(i, state.store_revision)
+                    })
             });
             if stale_store_reader {
                 // Bounded by the first pass's rows, so passes that each add rows end.
