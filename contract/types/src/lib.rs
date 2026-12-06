@@ -24,6 +24,7 @@ mod bounds;
 mod calls;
 mod checks;
 mod component;
+mod declared;
 mod decorations;
 mod each;
 mod enums;
@@ -284,6 +285,8 @@ pub struct Shapes {
     pub declared: std::collections::BTreeSet<String>,
     /// `fn` name → (parameter types, result type) (LLP 1017 P5).
     pub fns: BTreeMap<String, (Vec<Ty>, Ty)>,
+    /// A declared `source` name → its parameters' types (`declared.rs`).
+    pub(crate) declared_sources: BTreeMap<String, Vec<Option<Ty>>>,
     /// `fn` name → its parameters' names and its body, which a drag's
     /// `html=` reads for markup (LLP 1094.000 D19).
     pub(crate) fn_bodies: BTreeMap<String, (Vec<String>, contract_syntax::Expr)>,
@@ -636,12 +639,16 @@ impl Types {
 
 /// A source's argument. The seam's signature (LLP 1027 D2) is built from
 /// the call sites, so a literal `[]` or `none` (or `some(…)` of one) passed
-/// to a source has nothing to complete its `?` and is refused here, at the
-/// argument. Any other argument is inferred as it stands: a state a later
-/// action writes is `?` now and complete once every body has been checked,
-/// which the seam's final pass confirms.
+/// to a source with no declared parameter typing it has nothing to complete
+/// its `?` and is refused here, at the argument. Any other argument is
+/// inferred as it stands: a state a later action writes is `?` now and
+/// complete once every body has been checked, which the seam's final pass
+/// confirms.
+///
+/// A declared parameter types the argument at `index` it accepts (`declared.rs`).
 pub(crate) fn source_argument(
     arg: &Expr,
+    index: usize,
     source: &str,
     scope: &Scope,
     shapes: &Shapes,
@@ -655,6 +662,9 @@ pub(crate) fn source_argument(
         }
     }
     let t = infer(arg, scope, shapes)?;
+    if let Some(declared) = declared::argument(arg, index, source, &t, scope, shapes) {
+        return Ok(declared);
+    }
     if t.is_complete() || !untyped_literal(arg) {
         return Ok(t);
     }
@@ -1183,6 +1193,7 @@ pub fn check_declarations(
     for s in &file.shapes {
         shapes.bounded(&Ty::Record(s.name.clone()), s.span)?;
     }
+    declared::record(file, &mut shapes);
     // Check `fn` signatures before bodies, which see only their parameters (LLP 1017 P5).
     // Calls expand bodies in place, so cycles are refused.
     // A `fn` shadows its roster namesake so adding a roster entry preserves existing calls.

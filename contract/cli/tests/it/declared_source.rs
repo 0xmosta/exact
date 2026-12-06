@@ -111,6 +111,57 @@ fn a_declaration_outside_the_root_file_is_refused() {
     assert_eq!(error.id, "contract-source-root", "{}", error.message);
 }
 
+/// A call's argument is typed by the declared parameter it fills: a member
+/// literal for an enum, and `none` or `[]` for a typed option or list.
+#[test]
+fn a_call_argument_takes_its_declared_parameter_type() {
+    use crate::source::{boxed, NoData};
+    let enums = r#"shape R
+  n: number
+
+source search(kind: enum<"a", "b">) as shape R
+  url "https://api.example.com/s?k={kind}"
+
+source save(kind: enum<"a", "b">) as shape R
+  url "https://api.example.com/save"
+  method "POST"
+  body json
+
+component App
+  resource r = search("a") as shape R else empty()
+  mutation m as shape R
+  action go
+    send m = save("b")
+  view
+    text `${r.n}`
+"#;
+    let plan = contract::compile(enums).unwrap_or_else(|e| panic!("{} {}", e.id, e.message));
+    contract::bake(plan, boxed(NoData)).unwrap();
+    let typed = |param: &str, arg: &str| {
+        format!(
+            "shape R\n  n: number\n\nsource search({param}) as shape R\n  url \"https://api.example.com/s\"\n  method \"POST\"\n  body json\n\ncomponent App\n  resource r = search({arg}) as shape R else empty()\n  view\n    text `${{r.n}}`\n"
+        )
+    };
+    for (param, arg) in [
+        ("tag: option<string>", "none"),
+        ("ids: string[]", "[]"),
+        ("ids: option<string[]>", "some([])"),
+    ] {
+        if let Err(e) = contract::compile(&typed(param, arg)) {
+            panic!("search({arg}) with `{param}`: {} {}", e.id, e.message);
+        }
+    }
+    // A literal that is no member, or a dynamic string, is still refused.
+    let message = refused(&enums.replace("search(\"a\")", "search(\"z\")"));
+    assert!(message.contains("type-source-declared"), "{message}");
+    let message = refused(
+        &enums
+            .replace("  mutation m", "  state q: string = \"a\"\n  mutation m")
+            .replace("search(\"a\")", "search(q)"),
+    );
+    assert!(message.contains("type-source-declared"), "{message}");
+}
+
 #[test]
 fn a_declaration_formats_unchanged() {
     assert_eq!(contract_syntax::fmt::format(APP).unwrap(), APP);
@@ -196,4 +247,58 @@ component App
     text `${reported.ok}`
 "#;
     assert!(refused(wide_string).contains("type-source-declared"));
+}
+
+/// A route's `pages=` call and a resource's placeholder call take their
+/// arguments' types from the declared parameters, as a resource's own call
+/// does: a member of an enum parameter is that enum there too.
+#[test]
+fn pages_and_placeholder_calls_take_their_declared_parameter_types() {
+    let pages = |arg: &str| {
+        format!(
+            "source ids(kind: enum<\"a\", \"b\">) as shape string[]\n  url \"https://api.example.com/ids?k={{kind}}\"\n\nroutes nav\n  home \"/\"\n  item \"/item/:id\" render=build pages=ids({arg})\n\ncomponent App\n  view\n    text \"a\"\n"
+        )
+    };
+    if let Err(e) = contract::compile(&pages("\"a\"")) {
+        panic!("pages=ids(\"a\"): {} {}", e.id, e.message);
+    }
+    let message = refused(&pages("\"z\""));
+    assert!(message.contains("type-source-declared"), "{message}");
+    // A number or a bool is no member of the enum either.
+    let message = refused(&pages("1"));
+    assert!(message.contains("type-source-declared"), "{message}");
+
+    let placeholder = |arg: &str| {
+        format!(
+            "shape R\n  n: number\n\nsource search(kind: enum<\"a\", \"b\">) as shape R\n  url \"https://api.example.com/s?k={{kind}}\"\n\ncomponent App\n  resource r = search(\"a\") as shape R else search({arg})\n  view\n    text `${{r.n}}`\n"
+        )
+    };
+    if let Err(e) = contract::compile(&placeholder("\"b\"")) {
+        panic!("else search(\"b\"): {} {}", e.id, e.message);
+    }
+    let message = refused(&placeholder("\"z\""));
+    assert!(message.contains("type-source-declared"), "{message}");
+}
+
+#[test]
+fn a_resource_argument_whose_state_resolves_later_still_reports_branch_errors() {
+    let src = r#"shape R
+  n: number
+
+source search(kind: enum<"a", "b">) as shape R
+  url "https://api.example.com/s?k={kind}"
+
+component App
+  state pick = none
+  resource r = search(match pick { case some(v) => v, case none => "a" }) as shape R else empty()
+  action set(v)
+    pick = some(v)
+  view
+    column
+      button press=set(1)
+        text "Set"
+      text `${r.n}`
+"#;
+    let error = contract::compile(src).unwrap_err();
+    assert_eq!(error.id, "type-branches", "{}", error.message);
 }
