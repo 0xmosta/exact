@@ -1,6 +1,6 @@
 import { navigation, clickFromInput, suppressPointerClick, focusStack, openLayers, viewChildren, knowsPopoverOpen, withOpenPopovers, linkDestination } from './navigation.js';
 import { dragEvent, installPreGlueDropGuard } from './drag-in.js';
-import { performShortcut, replayShortcuts, radioUsable, roveAllowed, rove, radioStops, radioArrow } from './shortcut-keys.js';
+import { performShortcut, replayShortcuts, radioUsable, roveAllowed, rove, radioStops, radioArrow, openMenuButton } from './shortcut-keys.js';
 // Input-only glue: loaded after the baked first pixel, independently of data readiness.
 import "./prompt-glue.js"; // a prompt's Return
 import "./alert-message.js"; // a grouped alert's message box
@@ -196,6 +196,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     const el = event.target;
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key === "Process" || event.metaKey || event.ctrlKey || event.altKey || !ready()) return;
     if (RADIO_GROUPS && radioArrow(root, event) || ROVING && (roveArrow(root, event) || typeAhead(root, event)) || event.repeat) return;
+    if (ROVING && openMenuButton(root, event, ready)) return;
     // @ref LLP 1115.000 D4.14 — Space holds a `<button>` down until its keyup,
     // when the browser clicks it. Its press shows meanwhile, as under a pointer:
     // the unsaid dim, a native button's highlight, a `-exact-press-scale`, a pressed paint.

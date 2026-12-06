@@ -16,6 +16,9 @@
 // open.
 import { inertAncestor, knowsPopoverOpen, live, navigation, openPopover, popoverSource, routeInactive, menuItemSelector, syncMenuItem } from "./navigation.js";
 
+// Written false on the JS target when the plan has no menu, tablist or chooser (glue.mjs `stageHostGlue`, LLP 1047.002 D4.2).
+const ROVING = true;
+
 /** HTML's popover commands, and what each does. */
 const POPOVER_COMMANDS = new Map([["show-popover", "show"], ["hide-popover", "hide"], ["toggle-popover", "toggle"]]);
 
@@ -139,31 +142,46 @@ function menuRows() {
     focused = e.target;
     for (const pop of opened.keys()) pop.removeAttribute("data-exact-quiet");
   }, true);
-  const usable = el => el?.isConnected && !el.matches(':disabled, [aria-disabled="true"]')
+  const usable = el => el?.isConnected && !el.matches(":disabled")
+    && el.closest('[aria-disabled="true"], [aria-disabled="false"]')?.getAttribute("aria-disabled") !== "true"
     && !inertAncestor(el) && el.checkVisibility({ visibilityProperty: true });
+  const claimOf = pop => { const c = globalThis.exact?.menuArrow?.get(pop); return c && c.opened === pop.exactOpened ? c : null; };
   addEventListener("beforetoggle", e => {
     const menu = e.target;
     if (e.newState === "open" && dismissable(menu)) pages.set(menu, page()); // as it opens: its `toggle` can come after the page has moved
     if (!menu.matches('[popover][role="menu"]')) return;
-    if (e.newState === "open") focus.set(menu, { before: document.activeElement, source: e.source, quiet: quietOpening() });
-    else {
+    if (e.newState === "open") {
+      if (ROVING) globalThis.exact?.menuArrow?.delete(menu);
+      focus.set(menu, { before: document.activeElement, source: e.source, quiet: quietOpening() });
+    } else {
       const state = focus.get(menu);
       if (state) state.restore = menu.contains(document.activeElement);
     }
   }, true);
   const menuFocus = (menu, open) => {
-    if (!open) menu.removeAttribute("data-exact-quiet");
+    if (!open) {
+      menu.removeAttribute("data-exact-quiet");
+      if (ROVING) globalThis.exact?.menuArrow?.delete(menu);
+    }
     const state = focus.get(menu);
     if (!state) return;
     const at = document.activeElement;
     if (open) {
-      // An authored autofocus or focus handler owns the focus it set while the menu opened.
-      if (menu.contains(at) || ![document.body, state.before, state.source].includes(at)) return;
-      const first = [...menu.querySelectorAll('button, a[href], [role^="menuitem"]')]
-        .find(el => el.closest('[role="menu"]') === menu && usable(el));
-      if (first) {
-        first.focus({ preventScroll: true });
-        menu.toggleAttribute("data-exact-quiet", state.quiet && document.activeElement === first && first.matches("button[data-button-style]"));
+      const claim = ROVING ? claimOf(menu) : null;
+      if (ROVING) globalThis.exact?.menuArrow?.delete(menu);
+      // An authored autofocus or focus handler owns the focus it set while the menu opened;
+      // for an arrow opening, enter only while the original invoker still holds focus.
+      if (ROVING && claim) {
+        if (!claim.isTop() || at !== claim.invoker || menu.contains(at)) return;
+        state.before = claim.invoker;
+      } else if (menu.contains(at) || ![document.body, state.before, state.source].includes(at)) return;
+      const items = [...menu.querySelectorAll('button, a[href], [role^="menuitem"]')];
+      const eligible = el => el.closest('[role="menu"]') === menu && usable(el);
+      const row = ROVING && claim?.end === -1 ? items.findLast(eligible) : items.find(eligible);
+      if (row) {
+        row.focus({ preventScroll: true });
+        if (ROVING && claim && document.activeElement === row) claim.reveal(menu, row);
+        menu.toggleAttribute("data-exact-quiet", !(ROVING && claim) && state.quiet && document.activeElement === row && row.matches("button[data-button-style]"));
       } else {
         state.tabindex = menu.getAttribute("tabindex");
         if (state.tabindex === null) menu.tabIndex = -1;
@@ -233,8 +251,16 @@ function menuRows() {
   for (const pop of knowsPopoverOpen() ? document.querySelectorAll("[popover]:popover-open") : []) {
     const at = document.activeElement ?? document.body;
     const source = popoverSource(pop) ?? (pop.id && [at.getAttribute("popovertarget"), at.getAttribute("commandfor")].includes(pop.id) ? at : null);
-    if (pop.matches('[role="menu"]') && (at === document.body || at === source)) focus.set(pop, { before: at, source, quiet: quietOpening() });
+    const claim = ROVING ? claimOf(pop) : null;
     pages.set(pop, page());
+    // Wait for the browser's queued opening `toggle` so focusing a row that closes the menu never coalesces `closed->open`.
+    if (ROVING && claim?.pending) {
+      if (pop.matches('[role="menu"]')) focus.set(pop, { before: pop.contains(at) ? claim.invoker : at, source, quiet: false });
+      continue;
+    }
+    if (pop.matches('[role="menu"]') && (ROVING && claim ? at === claim.invoker : at === document.body || at === source))
+      focus.set(pop, { before: ROVING && claim ? claim.invoker : at, source, quiet: ROVING && claim ? false : quietOpening() });
+    else if (ROVING) globalThis.exact?.menuArrow?.delete(pop);
     toggled(pop, true, source);
   }
 }

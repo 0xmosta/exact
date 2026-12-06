@@ -3433,11 +3433,15 @@ changing it the other way leaves the popover nested.
 
 On the web, a menu that a pointer opens highlights no row until the pointer or a key
 moves to one, as on the Mac and iOS (a row with no button style, or any row under forced
-colours, shows the browser's focus ring at once); a menu that a key opens highlights its first row.
-However it opens, a menu focuses its first usable row, or itself when it has none, and
-returns focus to its invoker on dismissal or removal (to the control focused before, when
-a context menu's source cannot take focus); focus that an authored handler or `autofocus`
-set, or that a light dismissal moved, stays where it is.
+colours, shows the browser's focus ring at once); a menu that a key opens highlights its focused row.
+ArrowDown on a focused button that opens a closed menu opens it on its first usable row,
+and ArrowUp opens it on its last, unless a `key` or `keycapture` handler prevents the key.
+Until the page's input script has loaded, which on a page that wakes at the first interaction
+is after that interaction, an arrow on a menu's button does nothing; Enter and Space wake the
+page and open the menu. Otherwise a menu focuses its first usable row when it opens, or itself
+when it has none, and returns focus to its invoker on dismissal or removal (to the control
+focused before, when a context menu's source cannot take focus); focus that an authored handler
+or `autofocus` set, or that a light dismissal moved, stays where it is.
 
 On the web, a `button` or `a[href]` row of a `role="menu"` with no role of its own
 takes the role `menuitem`, as the rows of NSMenu and UIMenu are menu items. A role

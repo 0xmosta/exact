@@ -39,20 +39,22 @@ const navigation = async (unused) => {
   return shipped('page', (id) => id === 'nav' ? module
     : id === 'page' ? "import { navigation, sheetLeaves, panelsOf } from 'nav'; globalThis.used = [navigation, sheetLeaves, panelsOf];" : null);
 };
-// The input piece as a page stages it (`stageHostGlue`).
-const piece = async (unused) => {
+// The input piece or menu-rows glue as a page stages it (`stageHostGlue`).
+const piece = async (unused, file = 'input-glue.js') => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-left-out-'));
   try {
     stageHostGlue(ROOT, dir, unused);
-    return await shipped(resolve(dir, 'input-glue.js'));
+    return await shipped(resolve(dir, file));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 };
 
 test('a behaviour left out leaves none of its code in a production page', async () => {
-  const [keptNavigation, cutNavigation, keptInput, cutInput] = await Promise.all([navigation([]), navigation(NAVIGATION), piece([]), piece(INPUT)]);
-  for (const [marks, kept, cut] of [[NAVIGATION_MARKS, keptNavigation, cutNavigation], [INPUT_MARKS, keptInput, cutInput]]) {
+  const [keptNavigation, cutNavigation, keptInput, cutInput, keptMenuRows, cutMenuRows] = await Promise.all([
+    navigation([]), navigation(NAVIGATION), piece([]), piece(INPUT), piece([], 'menu-rows.js'), piece(['ROVING'], 'menu-rows.js'),
+  ]);
+  for (const [marks, kept, cut] of [[NAVIGATION_MARKS, keptNavigation, cutNavigation], [INPUT_MARKS, keptInput, cutInput], [{ ROVING: 'menuArrow' }, keptMenuRows, cutMenuRows]]) {
     for (const [name, mark] of Object.entries(marks)) {
       expect(kept.includes(mark), name).toBe(true);
       expect(cut.includes(mark), name).toBe(false);

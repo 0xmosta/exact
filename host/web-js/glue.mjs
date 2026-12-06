@@ -82,11 +82,15 @@ export function copyBytes(from, to, stat = statSync(from)) {
 
 /** Copy the host/web glue from the repository at `root` into `dir`, the input piece without the wasm host's paths
  * (input-glue.js `WASM_HOST`, LLP 1047.002 D4.1): this runtime hears its own pointers and routes its own links. Nor
- * has it the behaviours `unused` names (input.flag, LLP 1047.002 D4.2). */
+ * has it the behaviours `unused` names (input.flag, LLP 1047.002 D4.2), including `menu-rows.js`'s `ROVING` cut. */
 export function stageHostGlue(root, dir, unused = []) {
   for (const f of HOST_WEB_GLUE) copyBytes(resolve(root, 'host/web', f), resolve(dir, f));
   const piece = resolve(dir, 'input-glue.js');
   writeFileSync(piece, writeFalse(readFileSync(piece, 'utf8'), 'host/web/input-glue.js', ['WASM_HOST', ...unused]));
+  if (unused.includes('ROVING')) {
+    const rows = resolve(dir, 'menu-rows.js');
+    writeFileSync(rows, writeFalse(readFileSync(rows, 'utf8'), 'host/web/menu-rows.js', ['ROVING']));
+  }
 }
 
 /**

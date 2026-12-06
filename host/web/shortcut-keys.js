@@ -1,6 +1,6 @@
 // Declared `aria-keyshortcuts` matching, layer selection, and WAI-ARIA radio-group keyboard handling for input-glue.js.
 // Tree-shaken when `SHORTCUTS` or `RADIO_GROUPS` is rewritten false on the JS target (left-out.test.mjs).
-import { clickFromInput, openLayers, shortcutKeyboard, viewChildren, viewParent } from "./navigation.js";
+import { clickFromInput, inertAncestor, knowsPopoverOpen, openLayers, openPopover, shortcutKeyboard, viewChildren, viewParent } from "./navigation.js";
 
 const shortcutKeys = /* @__PURE__ */ new Set([
   "Enter", "Tab", "Escape", "Backspace", "Delete", "Insert",
@@ -190,5 +190,135 @@ export function radioArrow(root, event) {
   const all = radiosOf(group), live = all.filter(r => r === el || radioUsable(r));
   const next = live[(live.indexOf(el) + step + live.length) % live.length];
   if (next !== el) { rove(all, next); next.focus(); clickFromInput(next, event.isTrusted); }
+  return true;
+}
+
+const MENUS = '[role="menu"], [data-exact-chooser]';
+const ariaDisabled = el => el.closest('[aria-disabled="true"], [aria-disabled="false"]')?.getAttribute("aria-disabled") === "true";
+const menuButtonUsable = el => el?.isConnected && !el.matches(":disabled") && !ariaDisabled(el)
+  && !inertAncestor(el) && el.checkVisibility?.({ visibilityProperty: true }) !== false;
+const linearTransform = (from, stop) => {
+  const L = new DOMMatrix();
+  for (let n = from; n && n !== stop; n = n.parentElement) {
+    const cs = getComputedStyle(n), M = new DOMMatrix();
+    if (cs.rotate && cs.rotate !== "none") {
+      const t = cs.rotate.split(/\s+/);
+      M.multiplySelf(new DOMMatrix(t.length === 1 ? `rotate(${t[0]})` : t.length === 2 ? `rotate${t[0].toUpperCase()}(${t[1]})` : `rotate3d(${t[0]},${t[1]},${t[2]},${t[3]})`));
+    }
+    if (cs.scale && cs.scale !== "none") {
+      const [sx, sy = sx, sz = 1] = cs.scale.split(/\s+/).map(s => (s.endsWith("%") ? parseFloat(s) / 100 : Number(s)));
+      M.scaleSelf(sx, sy, sz);
+    }
+    if (cs.transform && cs.transform !== "none") M.multiplySelf(new DOMMatrix(cs.transform));
+    L.preMultiplySelf(M);
+  }
+  return L;
+};
+/** Scrolls only scroll containers within and including `menu` so `row`'s rendered bounds are visible in each container's coordinates. */
+function revealInMenu(menu, row) {
+  if (typeof DOMMatrix !== "function") return;
+  const step = (hi, a, b) => {
+    const d = a < 0 ? a : b > hi ? Math.min(b - hi, a) : 0;
+    return Math.abs(d) < 1e-6 ? 0 : d;
+  };
+  for (let box = row.parentElement; box && menu.contains(box); box = box === menu ? null : box.parentElement) {
+    const cs = getComputedStyle(box);
+    const y = box.scrollHeight > box.clientHeight && /^(auto|scroll|hidden|overlay)$/.test(cs.overflowY);
+    const x = box.scrollWidth > box.clientWidth && /^(auto|scroll|hidden|overlay)$/.test(cs.overflowX);
+    if (!x && !y) continue;
+    const B = linearTransform(box, menu.parentElement), bz = box.currentCSSZoom || 1;
+    B.preMultiplySelf(new DOMMatrix().scaleSelf(bz, bz));
+    const det = B.a * B.d - B.b * B.c;
+    if (!Number.isFinite(det) || Math.abs(det) < 1e-9) continue;
+    const inv = (vx, vy) => [(B.d * vx - B.c * vy) / det, (-B.b * vx + B.a * vy) / det];
+    const br = box.getBoundingClientRect(), rr = row.getBoundingClientRect();
+    const bcx = (br.left + br.right) / 2, bcy = (br.top + br.bottom) / 2;
+    const ox = box.offsetWidth / 2 - box.clientLeft, oy = box.offsetHeight / 2 - box.clientTop;
+    const axisAligned = Math.abs(B.b) + Math.abs(B.c) < 1e-9 || Math.abs(B.a) + Math.abs(B.d) < 1e-9;
+    let x0, x1, y0, y1;
+    if (!axisAligned && typeof row.offsetWidth === "number" && row.getClientRects().length <= 1) {
+      const [cx, cy] = inv((rr.left + rr.right) / 2 - bcx, (rr.top + rr.bottom) / 2 - bcy);
+      const R = linearTransform(row, box), rz = (row.currentCSSZoom || 1) / bz;
+      const rw = row.offsetWidth * rz, rh = row.offsetHeight * rz;
+      const hx = (Math.abs(R.a) * rw + Math.abs(R.c) * rh) / 2;
+      const hy = (Math.abs(R.b) * rw + Math.abs(R.d) * rh) / 2;
+      x0 = cx + ox - hx; x1 = cx + ox + hx; y0 = cy + oy - hy; y1 = cy + oy + hy;
+    } else {
+      const pts = [[rr.left, rr.top], [rr.right, rr.top], [rr.left, rr.bottom], [rr.right, rr.bottom]].map(([px, py]) => inv(px - bcx, py - bcy));
+      x0 = Math.min(...pts.map(q => q[0])) + ox; x1 = Math.max(...pts.map(q => q[0])) + ox;
+      y0 = Math.min(...pts.map(q => q[1])) + oy; y1 = Math.max(...pts.map(q => q[1])) + oy;
+    }
+    const dy = y ? step(box.clientHeight, y0, y1) : 0;
+    const dx = x ? step(box.clientWidth, x0, x1) : 0;
+    if (Number.isFinite(dx) && Number.isFinite(dy) && (dx || dy)) box.scrollBy({ left: dx, top: dy, behavior: "instant" });
+  }
+}
+function closedMenuOf(root, el) {
+  if (!el || el.localName !== "button" || el !== (el.getRootNode?.().activeElement ?? document.activeElement)
+    || !root.contains(el) || el.isContentEditable || el.closest(`[role="tablist"], ${MENUS}`)
+    || !menuButtonUsable(el) || (el.form && el.getAttribute("type")?.toLowerCase() !== "button")) return null;
+  const byId = id => (id ? el.getRootNode().getElementById?.(id) ?? null : null);
+  const commanded = "commandForElement" in el ? el.commandForElement : byId(el.getAttribute("commandfor"));
+  const raw = commanded ? ("command" in el ? el.command : (el.getAttribute("command") ?? "").toLowerCase()) : "";
+  const command = raw.startsWith("--") || /^(show|hide|toggle)-popover$/.test(raw) && commanded instanceof HTMLElement
+    || /^(show-modal|close|request-close)$/.test(raw) && commanded instanceof HTMLDialogElement ? raw : "";
+  if (command && command !== "show-popover" && command !== "toggle-popover") return null;
+  const target = command ? commanded : ("popoverTargetElement" in el ? el.popoverTargetElement : byId(el.getAttribute("popovertarget")));
+  const action = "popoverTargetAction" in el ? el.popoverTargetAction : (el.getAttribute("popovertargetaction") ?? "").toLowerCase();
+  if (!command && action === "hide") return null;
+  return target?.isConnected && root.contains(target) && target.matches('[popover][role="menu"]')
+    && !openPopover(target) && typeof target.showPopover === "function" ? target : null;
+}
+let trackingToggle = false, pendingMenuKey = null;
+/** ArrowDown and ArrowUp on a focused menu button activate it at the end of window bubbling and hand the top still-open menu's entry end to menu-rows.js (WAI-ARIA APG Menu Button pattern). */
+export function openMenuButton(root, event, ready = () => true) {
+  if ((event.key !== "ArrowDown" && event.key !== "ArrowUp")
+    || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.repeat
+    || event.target?.localName !== "button" || !root.contains(event.target)) return false;
+  if (pendingMenuKey?.event.eventPhase === 0) {
+    removeEventListener("keydown", pendingMenuKey);
+    pendingMenuKey = null;
+  }
+  const after = e => {
+    if (e !== event) {
+      if (event.eventPhase === 0) {
+        removeEventListener("keydown", after);
+        if (pendingMenuKey === after) pendingMenuKey = null;
+      }
+      return;
+    }
+    removeEventListener("keydown", after);
+    if (pendingMenuKey === after) pendingMenuKey = null;
+    if (e.defaultPrevented || !ready() || !closedMenuOf(root, e.target)
+      || (knowsPopoverOpen() && root.querySelector?.(`:is(${MENUS}):popover-open`))) return;
+    e.preventDefault();
+    const invoker = e.target, end = e.key === "ArrowUp" ? -1 : 0, opened = new Set();
+    const track = ev => { if (ev.newState === "open" && root.contains(ev.target) && ev.target.matches('[popover][role="menu"]')) opened.add(ev.target); };
+    addEventListener("beforetoggle", track, true);
+    try { clickFromInput(invoker, e.isTrusted); }
+    finally {
+      removeEventListener("beforetoggle", track, true);
+      const live = [...opened]
+        .filter(m => m.isConnected && openPopover(m))
+        .sort((a, b) => (a.exactOpened ?? 0) - (b.exactOpened ?? 0))
+        .map(m => [m, m.exactOpened]);
+      if (live.length) {
+        if (!trackingToggle) {
+          trackingToggle = true;
+          addEventListener("toggle", ev => {
+            if (!ev.isTrusted) return;
+            const c = globalThis.exact?.menuArrow?.get(ev.target);
+            if (c) c.pending = false;
+          }, true);
+        }
+        const claims = ((globalThis.exact ??= {}).menuArrow ??= new WeakMap());
+        const topOf = () => live.findLast(([m, o]) => m.isConnected && openPopover(m) && m.exactOpened === o)?.[0] ?? null;
+        for (const [m, o] of live) claims.set(m, { invoker, end, opened: o, reveal: revealInMenu, pending: true, isTop: () => topOf() === m });
+      }
+    }
+  };
+  after.event = event;
+  pendingMenuKey = after;
+  addEventListener("keydown", after);
   return true;
 }
