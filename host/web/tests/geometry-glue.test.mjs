@@ -25,7 +25,7 @@ function page() {
   const state = {
     innerWidth: 402, innerHeight: 874, JSON,
     screen: { orientation: Object.assign(new EventTarget(), {type: "portrait-primary", angle: 0}) },
-    queries: () => [], updates: () => [], document: { body: {} }, visualViewport,
+    queries: () => [], updates: () => [], anyInputs: () => [], document: { body: {} }, visualViewport,
     addEventListener: window.addEventListener.bind(window),
     readOut: value => value, applyBatch: () => {}, presence: { resize: x => x },
     now: () => 0, preferences: () => 0, foldBits: () => 0, requestAnimationFrame: () => {}, positionContexts: () => {},

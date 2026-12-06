@@ -119,20 +119,6 @@ impl<D: DataSource> Bridge<D> {
             .map(|(digest, page)| (digest.to_string(), page.to_string()));
     }
 
-    /// Display preferences occupy bits 0–7, gamut 26–27, HDR 28 and display mode 29–31.
-    /// Bit 8 is folded, 9–16 are the segment columns and 17–24 the rows (zero means one).
-    /// The browser resolves segment lengths (LLP 1078 D6). Bit 25 is reserved.
-    /// Screen orientation, screen reader and `update` arrive separately.
-    pub fn set_preferences(&mut self, bits: u32) {
-        self.preferences = exact_runner::Preferences {
-            orientation: self.preferences.orientation,
-            update: self.preferences.update,
-            screen_reader: self.preferences.screen_reader,
-            ..exact_runner::Preferences::from_bits((bits & 0xff) | ((bits >> 26) << 8))
-        };
-        self.fold = fold_bits(bits);
-    }
-
     /// Screen orientation for the next boot or resize.
     pub fn set_orientation(&mut self, code: u32) {
         self.preferences.orientation = exact_runner::ScreenOrientation::from_code(code);
@@ -1273,6 +1259,12 @@ macro_rules! host {
         #[no_mangle]
         pub extern "C" fn exact_set_update(code: u32) {
             EXACT_BRIDGE.with(|b| b.borrow_mut().set_update(code))
+        }
+
+        /// The page's `any-pointer` (bit 0 coarse, bit 1 fine) and `any-hover` (bit 2 hover).
+        #[no_mangle]
+        pub extern "C" fn exact_set_any_input(code: u32) {
+            EXACT_BRIDGE.with(|b| b.borrow_mut().set_any_input(code))
         }
 
         /// The agent's substitute for the screen reader's state, which a

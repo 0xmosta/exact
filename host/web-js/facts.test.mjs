@@ -588,3 +588,181 @@ test('exactPage answers lang and dir from resolved tables or manifest lang and r
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('anyPointer and anyHover join primary and any-* queries with commit parity and refusal recovery', async () => {
+  const matches = new Map();
+  const listeners = new Map();
+  const keys = [...pageGlobals, 'exact'];
+  const prior = keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+  Object.assign(globalThis, {
+    exact: {},
+    location: { search: '?agent', href: 'http://127.0.0.1/?agent' },
+    document: { createElement: () => ({}), addEventListener() {}, documentElement: { style: { setProperty() {} } } },
+    addEventListener() {},
+    matchMedia: query => ({
+      get matches() { return matches.get(query) ?? false; },
+      addEventListener: (_, f) => listeners.set(query, f),
+      removeEventListener: () => listeners.delete(query),
+    }),
+    screen: { orientation: Object.assign(new EventTarget(), { type: 'portrait-primary', angle: 0 }) },
+    innerWidth: 390, innerHeight: 844, devicePixelRatio: 2,
+  });
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-any-input-'));
+  try {
+    copyFileSync(resolve(import.meta.dir, 'facts.js'), resolve(dir, 'facts.js'));
+    writeFileSync(resolve(dir, 'navigation.js'), await bundleHostModule(resolve(import.meta.dir, '../..'), 'navigation.js'));
+    writeFileSync(resolve(dir, 'rt.js'), `export const deferForReplacement = () => false; export const data = {}, Sounds = {}, Resources = [{ name: 'vp', source: 'exactViewport' }], answers = {}, commits = []; export let refuse = false; export const setRefuse = v => { refuse = v; }; export function R(r) { answers[r.name] = data.reserved[r.source](null, null, r.name); } export const commit = (f, why) => { commits.push(why); const saved = { ...answers }; f(); if (refuse) { Object.assign(answers, saved); return false; } return true; }; export const Refusal = Error; export const Kept = kind => 'exact.' + kind + '.'; export const say = () => {};`);
+    const { viewport } = await import(resolve(dir, 'facts.js'));
+    const { Resources, answers, commits, R, setRefuse } = await import(resolve(dir, 'rt.js'));
+    const setMedia = entries => { matches.clear(); for (const [q, v] of entries) matches.set(q, v); };
+    setMedia([['(any-pointer: fine)', true], ['(any-hover: hover)', true]]);
+    viewport({ vp: [['pointer', 'hover', 'anyPointer', 'anyHover']] });
+    expect(listeners.has('(any-pointer: coarse)')).toBe(true);
+    expect(listeners.has('(any-pointer: fine)')).toBe(true);
+    expect(listeners.has('(any-hover: hover)')).toBe(true);
+
+    // Mouse only (initial boot settlement through R)
+    R(Resources[0]);
+    expect(answers.vp).toEqual(['fine', 'hover', ['fine'], 'hover']);
+
+    // Commit parity: flipping primary (pointer: coarse) + (hover: none) together commits twice,
+    // and an unchanged notification commits once — matching origin/main.
+    const beforePrimary = commits.length;
+    setMedia([['(pointer: coarse)', true], ['(hover: none)', true], ['(any-pointer: coarse)', true]]);
+    listeners.get('(pointer: coarse)')();
+    listeners.get('(hover: none)')();
+    const primaryFlipCount = commits.length - beforePrimary;
+    expect(primaryFlipCount).toBe(2);
+    expect(answers.vp).toEqual(['coarse', 'none', ['coarse'], 'none']);
+
+    const beforePrimaryNoop = commits.length;
+    listeners.get('(pointer: coarse)')();
+    const primaryNoopCount = commits.length - beforePrimaryNoop;
+    expect(primaryNoopCount).toBe(1);
+    expect(answers.vp).toEqual(['coarse', 'none', ['coarse'], 'none']);
+
+    // Both with touch primary: flipping (any-pointer: fine) + (any-hover: hover) matches primary commit parity.
+    const beforeAny = commits.length;
+    setMedia([
+      ['(pointer: coarse)', true], ['(hover: none)', true],
+      ['(any-pointer: coarse)', true], ['(any-pointer: fine)', true], ['(any-hover: hover)', true],
+    ]);
+    listeners.get('(any-pointer: fine)')();
+    listeners.get('(any-hover: hover)')();
+    expect(commits.length - beforeAny).toBe(primaryFlipCount);
+    expect(answers.vp).toEqual(['coarse', 'none', ['coarse', 'fine'], 'hover']);
+
+    const beforeAnyNoop = commits.length;
+    listeners.get('(any-pointer: fine)')();
+    expect(commits.length - beforeAnyNoop).toBe(primaryNoopCount);
+    expect(answers.vp).toEqual(['coarse', 'none', ['coarse', 'fine'], 'hover']);
+
+    // Both with mouse primary
+    setMedia([['(any-pointer: coarse)', true], ['(any-pointer: fine)', true], ['(any-hover: hover)', true]]);
+    listeners.get('(pointer: coarse)')();
+    expect(answers.vp).toEqual(['fine', 'hover', ['coarse', 'fine'], 'hover']);
+
+    // Primary none with no extra pointers
+    setMedia([['(pointer: none)', true], ['(hover: none)', true]]);
+    listeners.get('(pointer: none)')();
+    expect(answers.vp).toEqual(['none', 'none', [], 'none']);
+
+    // After a refused commit, vp retains its prior settled answer; the next notification of any query
+    // settles the page's current mixed-input reading through R.
+    setMedia([['(pointer: coarse)', true], ['(hover: none)', true], ['(any-pointer: coarse)', true]]);
+    listeners.get('(pointer: coarse)')();
+    expect(answers.vp).toEqual(['coarse', 'none', ['coarse'], 'none']);
+    setRefuse(true);
+    setMedia([
+      ['(pointer: coarse)', true], ['(hover: none)', true],
+      ['(any-pointer: coarse)', true], ['(any-pointer: fine)', true], ['(any-hover: hover)', true],
+    ]);
+    const beforeRefused = commits.length;
+    listeners.get('(any-pointer: fine)')();
+    expect(commits.length - beforeRefused).toBe(1);
+    expect(answers.vp).toEqual(['coarse', 'none', ['coarse'], 'none']);
+    setRefuse(false);
+    listeners.get('(any-hover: hover)')();
+    expect(commits.length - beforeRefused).toBe(2);
+    expect(answers.vp).toEqual(['coarse', 'none', ['coarse', 'fine'], 'hover']);
+  } finally {
+    for (const [key, descriptor] of prior) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('any-* media queries subscribe only when a viewport reader declares anyPointer or anyHover', async () => {
+  const keys = [...pageGlobals, 'exact'];
+  const prior = keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+  const root = mkdtempSync(resolve(tmpdir(), 'exact-any-input-gate-'));
+  const navBundle = await bundleHostModule(resolve(import.meta.dir, '../..'), 'navigation.js');
+  const setup = async (sub, fields) => {
+    const matches = new Map();
+    const listeners = new Map();
+    Object.assign(globalThis, {
+      exact: {},
+      location: { search: '?agent', href: 'http://127.0.0.1/?agent' },
+      document: { createElement: () => ({}), addEventListener() {}, documentElement: { style: { setProperty() {} } } },
+      addEventListener() {},
+      matchMedia: query => ({
+        get matches() { return matches.get(query) ?? false; },
+        addEventListener: (_, f) => listeners.set(query, f),
+        removeEventListener: () => listeners.delete(query),
+      }),
+      screen: { orientation: Object.assign(new EventTarget(), { type: 'portrait-primary', angle: 0 }) },
+      innerWidth: 390, innerHeight: 844, devicePixelRatio: 2,
+    });
+    const dir = mkdtempSync(resolve(root, `${sub}-`));
+    copyFileSync(resolve(import.meta.dir, 'facts.js'), resolve(dir, 'facts.js'));
+    writeFileSync(resolve(dir, 'navigation.js'), navBundle);
+    writeFileSync(resolve(dir, 'rt.js'), `export const deferForReplacement = () => false; export const data = {}, Sounds = {}, Resources = [{ name: 'vp', source: 'exactViewport' }], answers = {}, commits = []; export function R(r) { answers[r.name] = data.reserved[r.source](null, null, r.name); } export const commit = (f, why) => { commits.push(why); f(); return true; }; export const Refusal = Error; export const Kept = kind => 'exact.' + kind + '.'; export const say = () => {};`);
+    const { viewport } = await import(resolve(dir, 'facts.js'));
+    const rt = await import(resolve(dir, 'rt.js'));
+    viewport({ vp: [fields] });
+    return { matches, listeners, rt };
+  };
+  try {
+    // Primary-only reader: no any-* listeners are registered, keeping mouse->touch at two commits and
+    // secondary touchscreen notifications at zero.
+    const primary = await setup('primary', ['pointer', 'hover']);
+    expect(primary.listeners.has('(any-pointer: coarse)')).toBe(false);
+    expect(primary.listeners.has('(any-pointer: fine)')).toBe(false);
+    expect(primary.listeners.has('(any-hover: hover)')).toBe(false);
+    primary.matches.set('(pointer: coarse)', true);
+    primary.matches.set('(hover: none)', true);
+    primary.listeners.get('(pointer: coarse)')();
+    primary.listeners.get('(hover: none)')();
+    expect(primary.rt.commits).toEqual(['viewport', 'viewport']);
+    expect(primary.rt.answers.vp).toEqual(['coarse', 'none']);
+
+    // Declaring either anyPointer or anyHover alone subscribes all three any-* queries.
+    const anyPtr = await setup('any-pointer', ['anyPointer']);
+    expect(anyPtr.listeners.has('(any-pointer: coarse)')).toBe(true);
+    expect(anyPtr.listeners.has('(any-pointer: fine)')).toBe(true);
+    expect(anyPtr.listeners.has('(any-hover: hover)')).toBe(true);
+    anyPtr.matches.set('(any-pointer: coarse)', true);
+    anyPtr.listeners.get('(any-pointer: coarse)')();
+    expect(anyPtr.rt.commits).toEqual(['viewport']);
+    expect(anyPtr.rt.answers.vp).toEqual([['coarse', 'fine']]);
+
+    const anyHov = await setup('any-hover', ['anyHover']);
+    expect(anyHov.listeners.has('(any-pointer: coarse)')).toBe(true);
+    expect(anyHov.listeners.has('(any-pointer: fine)')).toBe(true);
+    expect(anyHov.listeners.has('(any-hover: hover)')).toBe(true);
+    anyHov.matches.set('(pointer: coarse)', true);
+    anyHov.matches.set('(hover: none)', true);
+    anyHov.matches.set('(any-hover: hover)', true);
+    anyHov.listeners.get('(any-hover: hover)')();
+    expect(anyHov.rt.commits).toEqual(['viewport']);
+    expect(anyHov.rt.answers.vp).toEqual(['hover']);
+  } finally {
+    for (const [key, descriptor] of prior) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -30,6 +30,8 @@ pub const FIELDS: &[&str] = &[
     "verticalViewportSegments",
     "pointer",
     "hover",
+    "anyPointer",
+    "anyHover",
     "gpuTier",
     "accessibilityTextSize",
     "screenReader",
@@ -224,7 +226,7 @@ impl ScreenOrientation {
 /// `prefers-color-scheme`. The runner has no policy of its own
 /// (`rules/DEFERRED.md` §Motion): the app reads these and chooses.
 /// @ref LLP 1061 D5; LLP 1069.000 D1
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Eq)]
 pub struct Preferences {
     /// The screen containing the window, when the host has one.
     pub orientation: Option<ScreenOrientation>,
@@ -246,6 +248,9 @@ pub struct Preferences {
     pub pointer: Pointer,
     /// `hover`: whether the primary input can hover.
     pub hover: Hover,
+    /// Additional pointing capabilities beyond `pointer` and `hover` (bits 25–27:
+    /// `EXTRA_COARSE` | `EXTRA_FINE` | `EXTRA_HOVER`; LLP 1069.000 D1).
+    pub extra_input: u8,
     /// `color-gamut`: the widest of `srgb`, `p3`, `rec2020` the display
     /// covers (Media Queries 5 §6.4; LLP 1100 D9).
     pub gamut: Gamut,
@@ -460,7 +465,23 @@ impl Contrast {
     }
 }
 
+impl PartialEq for Preferences {
+    fn eq(&self, other: &Self) -> bool {
+        self.bits() == other.bits()
+    }
+}
+
 impl Preferences {
+    /// Bit 0 of `extra_input` (wire bit 25): another coarse pointer is present.
+    pub const EXTRA_COARSE: u8 = 1;
+    /// Bit 1 of `extra_input` (wire bit 26): another fine pointer is present.
+    pub const EXTRA_FINE: u8 = 2;
+    /// Bit 2 of `extra_input` (wire bit 27): another input can hover.
+    pub const EXTRA_HOVER: u8 = 4;
+    /// Wire bits 25–27: the canonical `extra_input` mask in [`Self::bits`].
+    pub(crate) const EXTRA_INPUT_MASK: u32 =
+        ((Self::EXTRA_COARSE | Self::EXTRA_FINE | Self::EXTRA_HOVER) as u32) << 25;
+
     /// No preference stated, a light system: what a host that reads nothing
     /// reports.
     pub const NONE: Preferences = Preferences {
@@ -473,6 +494,7 @@ impl Preferences {
         dark: false,
         pointer: Pointer::Fine,
         hover: Hover::Hover,
+        extra_input: 0,
         gamut: Gamut::Srgb,
         high_dynamic_range: false,
         display_mode: DisplayMode::Standalone,
@@ -487,10 +509,11 @@ impl Preferences {
     /// (0 sRGB, 1 P3, 2 rec2020), bit 10 a high dynamic range, bits 11–13
     /// the [`DisplayMode`] discriminant, bit 14 Bold Text, bits 15–16
     /// `update` (0 `fast`, 1 `slow`, 2 `none`), bits 17–18 screen reader
-    /// (0 unknown, 1 off, 2 on), bit 19 Android's large-text range, bits 20–24 the screen orientation.
-    /// Zero is a mouse's `fine` and `hover` on a screen.
+    /// (0 unknown, 1 off, 2 on), bit 19 Android's large-text range, bits 20–24 the screen orientation,
+    /// bits 25–27 additional `any-pointer: coarse`, `any-pointer: fine` and `any-hover: hover`.
+    /// Zero is a mouse's `fine` and `hover` (`["fine"]`, `hover`) on a screen.
     pub fn from_bits(bits: u32) -> Self {
-        Self {
+        let mut prefs = Self {
             orientation: ScreenOrientation::from_code(bits >> 20),
             screen_reader: ScreenReader::from_bits((bits >> 17) & 3),
             accessibility_text_size: bits & (1 << 19) != 0,
@@ -513,6 +536,7 @@ impl Preferences {
             } else {
                 Hover::Hover
             },
+            extra_input: ((bits >> 25) & 7) as u8,
             gamut: match (bits >> 8) & 3 {
                 1 => Gamut::P3,
                 2 | 3 => Gamut::Rec2020,
@@ -526,7 +550,46 @@ impl Preferences {
                 2 | 3 => Update::None,
                 _ => Update::Fast,
             },
+        };
+        prefs.extra_input &= !prefs.primary_input_mask();
+        prefs
+    }
+
+    fn primary_input_mask(self) -> u8 {
+        let pointer = match self.pointer {
+            Pointer::Coarse => Self::EXTRA_COARSE,
+            Pointer::Fine => Self::EXTRA_FINE,
+            Pointer::None => 0,
+        };
+        pointer
+            | if self.hover == Hover::Hover {
+                Self::EXTRA_HOVER
+            } else {
+                0
+            }
+    }
+
+    /// Derive `(anyPointer, anyHover)` from the primary pair joined with `extra_input`
+    /// (LLP 1069.000 D1). `Viewport::field` is its only caller.
+    fn any_input(self) -> (Vec<Value>, Hover) {
+        let mask = (self.extra_input & 7) | self.primary_input_mask();
+        let mut pointers = Vec::with_capacity(2);
+        if mask & Self::EXTRA_COARSE != 0 {
+            pointers.push(Value::str("coarse"));
         }
+        if mask & Self::EXTRA_FINE != 0 {
+            pointers.push(Value::str("fine"));
+        }
+        let hover = if mask & Self::EXTRA_HOVER != 0 {
+            Hover::Hover
+        } else {
+            Hover::None
+        };
+        debug_assert!(
+            self.pointer == Pointer::None || pointers.contains(&Value::str(self.pointer.keyword()))
+        );
+        debug_assert!(self.hover != Hover::Hover || hover == Hover::Hover);
+        (pointers, hover)
     }
 
     /// The inverse of [`Preferences::from_bits`].
@@ -537,6 +600,9 @@ impl Preferences {
             Contrast::Less => 8,
             Contrast::Custom => 12,
         };
+        let extra = self.extra_input & !self.primary_input_mask() & 7;
+        debug_assert_eq!(extra & !7, 0);
+        debug_assert_eq!(extra & self.primary_input_mask(), 0);
         u32::from(self.reduced_motion)
             | (self.orientation.map_or(0, ScreenOrientation::code) << 20)
             | ((self.screen_reader as u32) << 17)
@@ -550,6 +616,7 @@ impl Preferences {
                 Pointer::None => 64,
             }
             | (u32::from(self.hover == Hover::None) << 7)
+            | (u32::from(extra) << 25)
             | (match self.gamut {
                 Gamut::Srgb => 0,
                 Gamut::P3 => 1,
@@ -650,6 +717,8 @@ impl Viewport {
             "verticalViewportSegments" => Some(Value::Number(f64::from(self.fold.rows))),
             "pointer" => Some(Value::str(self.preferences.pointer.keyword())),
             "hover" => Some(Value::str(self.preferences.hover.keyword())),
+            "anyPointer" => Some(Value::list(self.preferences.any_input().0)),
+            "anyHover" => Some(Value::str(self.preferences.any_input().1.keyword())),
             "update" => Some(Value::str(self.preferences.update.keyword())),
             _ => None,
         }
@@ -888,6 +957,80 @@ mod tests {
         );
         for bits in [32, 64, 128, 32 | 128, 64 | 128 | 16] {
             assert_eq!(Preferences::from_bits(bits).bits(), bits);
+        }
+    }
+
+    #[test]
+    fn any_pointer_and_any_hover_table_and_canonical_equality() {
+        use super::Hover;
+        assert!(FIELDS.contains(&"anyPointer") && FIELDS.contains(&"anyHover"));
+        let zero = Viewport {
+            preferences: Preferences::from_bits(0),
+            ..Viewport::default()
+        };
+        assert_eq!(
+            zero.field("anyPointer"),
+            Some(Value::list(vec![Value::str("fine")]))
+        );
+        assert_eq!(zero.field("anyHover"), Some(Value::str("hover")));
+
+        let mut cases = Vec::new();
+        for (p_bits, primary) in [
+            (0u32, Pointer::Fine),
+            (32, Pointer::Coarse),
+            (64, Pointer::None),
+        ] {
+            for (h_bits, hover) in [(0u32, Hover::Hover), (128, Hover::None)] {
+                for extra in 0u32..8 {
+                    let raw = p_bits | h_bits | (extra << 25);
+                    let from_raw = Preferences::from_bits(raw);
+                    let literal = Preferences {
+                        pointer: primary,
+                        hover,
+                        extra_input: extra as u8,
+                        ..Preferences::NONE
+                    };
+                    assert_eq!(from_raw.pointer, primary);
+                    assert_eq!(from_raw.hover, hover);
+                    assert_eq!(from_raw, literal, "raw={raw:#x}");
+                    assert_eq!(from_raw.bits(), literal.bits(), "raw={raw:#x}");
+                    assert_eq!(Preferences::from_bits(from_raw.bits()), from_raw);
+                    let expect_coarse = primary == Pointer::Coarse || (extra & 1 != 0);
+                    let expect_fine = primary == Pointer::Fine || (extra & 2 != 0);
+                    let expect_hover = hover == Hover::Hover || (extra & 4 != 0);
+                    let mut list = Vec::new();
+                    if expect_coarse {
+                        list.push(Value::str("coarse"));
+                    }
+                    if expect_fine {
+                        list.push(Value::str("fine"));
+                    }
+                    let expected_hover = if expect_hover { "hover" } else { "none" };
+                    for prefs in [from_raw, literal] {
+                        let v = Viewport {
+                            preferences: prefs,
+                            ..Viewport::default()
+                        };
+                        assert_eq!(v.field("anyPointer"), Some(Value::list(list.clone())));
+                        assert_eq!(v.field("anyHover"), Some(Value::str(expected_hover)));
+                    }
+                    cases.push((from_raw, literal, (primary, hover, list, expected_hover)));
+                }
+            }
+        }
+        assert_eq!(cases.len(), 48);
+        for (a_raw, a_lit, a_ans) in &cases {
+            for (b_raw, b_lit, b_ans) in &cases {
+                if a_ans == b_ans {
+                    assert_eq!(a_raw, b_raw);
+                    assert_eq!(a_lit, b_lit);
+                    assert_eq!(a_raw.bits(), b_raw.bits());
+                    assert_eq!(a_lit.bits(), b_lit.bits());
+                } else {
+                    assert_ne!(a_raw, b_raw);
+                    assert_ne!(a_raw.bits(), b_raw.bits());
+                }
+            }
         }
     }
 }

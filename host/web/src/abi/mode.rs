@@ -145,6 +145,26 @@ impl<D: DataSource> Bridge<D> {
         serde_json::from_slice(&self.input[..len.min(self.input.len())]).ok()
     }
 
+    /// Display preferences occupy bits 0–7, gamut 26–27, HDR 28 and display mode 29–31.
+    /// Bit 8 is folded, 9–16 are the segment columns and 17–24 the rows (zero means one).
+    /// Screen orientation, screen reader, `update` and `any-pointer`/`any-hover` arrive separately.
+    pub fn set_preferences(&mut self, bits: u32) {
+        self.preferences = exact_runner::Preferences {
+            orientation: self.preferences.orientation,
+            update: self.preferences.update,
+            screen_reader: self.preferences.screen_reader,
+            extra_input: self.preferences.extra_input,
+            ..exact_runner::Preferences::from_bits((bits & 0xff) | ((bits >> 26) << 8))
+        };
+        self.fold = super::fold_bits(bits);
+    }
+
+    /// The page's `any-pointer` (bit 0 coarse, bit 1 fine) and `any-hover` (bit 2 hover)
+    /// for the next boot or resize (LLP 1069.000 D1).
+    pub fn set_any_input(&mut self, code: u32) {
+        self.preferences.extra_input = (code & 7) as u8;
+    }
+
     /// [`Bridge::resize`] with the page's geometry, `len` bytes of the input
     /// buffer as [`Bridge::viewport_geometry`] reads them (none for 0), in
     /// the size's commit (LLP 1039 D9): a rotation's insets never pair with

@@ -1973,6 +1973,7 @@ reading. Nothing that isn't HTML is added by it.
   Android, and motion activity; ambient light; and the Windows, visionOS,
   watchOS and Linux cells.
 - **Screen orientation (Charlie, 2026-11-24, "recs ok").** LLP 1133.029 §12 unblocks Pocket Lab’s turn history with live `orientationType` and `orientationAngle` fields on `exactViewport()`.
+- **Every pointer present (Charlie, 2026-12-05, "lets just go w all your recs"; expo/exact#2794).** LLP 1069.000 D1 unblocks controls a component library draws itself, which must keep a finger's size while an iPad's trackpad is attached: `anyPointer`, the list of pointer accuracies present, and `anyHover`, on `exactViewport()`. Take waived. Still out: a `@media (any-pointer)` rule, the visual viewport, `canonicalLocale`, and an element's inherited `lang`.
 - **Expanded (Charlie, 2026-10-26, "Converged: build (Recommended)", on LLP
   1133.029 §13 question 4):** an orientation lock held while an element
   is displayed: `orientationlock=` on any element, with the Screen

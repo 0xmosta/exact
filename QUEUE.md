@@ -16,6 +16,10 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 ## New
 
 
+- **The JS target commits once per media notification, changed or not** (2026-12-06, #2794; `host/web-js/facts.js` `changed`). Two queries that flip together commit twice; the wasm target commits once, at the runner's compare. Compare the facts at `changed` before committing.
+- **The bake accepts a viewport field whose enum is narrower than the host's answers** (2026-12-06, #2794; `fact_shape`, `contract/cli/src/surface.rs`). `pointer: enum<"fine">` bakes and refuses at run time on a touch screen.
+- **`prefer` is not one transaction: a refused step leaves `pointer` moved on the painted host and the web driver, and the JS target commits twice for one attachment** (2026-12-06; `scripts/agent-prefer.mjs`, `host/painted/src/agent.rs`).
+- **Native hosts' `anyPointer` and `anyHover` still answer the primary input alone** (2026-12-06, #2794). Report pointing capabilities beyond the primary on an iPad with a trackpad attached, Android with a mouse or touchpad, and Linux and Windows touch screens, and add `prefer any-pointer` / `prefer any-hover` once `prefer` is one transaction.
 - **A native run does not resolve fetch faults against a Rust crate's grants (#3609, 2026-12-06).** `nativeFetchOrigins` in `scripts/agent-origins.mjs` reads `app.contract`'s `url` lines and `app.ts` only, so `fail fetch "/api/"` in a Rust-only app finds no origin and a literal prefix draws a false "matches no granted origin" warning; the interactive drive (`scripts/agent.mjs`) reads the web grants. It needs the build to record the grants beside the binary each host's launcher selects.
 - **A test file with nothing in scope still starts the app's server (#3609, 2026-12-06).** `scripts/agent.mjs` starts the per-file server, and `runTests` (`scripts/agent-test.mjs`) runs `backendPreflight` and `requestServer`, before any test's `on` scope is read, so `test ios web.test.contract` can be refused for a held port or a server it would never use.
 

@@ -410,6 +410,11 @@ fn query(fact: &str, op: Opcode, constant: &Constant) -> Option<String> {
             feature("pointer", s, &["fine", "coarse", "none"]).map(|q| not(q, eq))
         }
         ("hover", Constant::Str(s)) => feature("hover", s, &["hover", "none"]).map(|q| not(q, eq)),
+        ("anyHover", Constant::Str(s)) => match s.as_str() {
+            "hover" => Some(not("(any-hover: hover)".into(), eq)),
+            "none" => Some(not("(any-hover: hover)".into(), !eq)),
+            _ => None,
+        },
         ("displayMode", Constant::Str(s)) => feature(
             "display-mode",
             s,
@@ -586,5 +591,63 @@ mod tests {
             .collect();
         assert_eq!(all, vec!["(width >= 900px)", "(width >= 640px)"]);
         assert_eq!(code, vec!["(width >= 640px)"]);
+    }
+
+    #[test]
+    fn any_hover_maps_both_values_through_any_hover_hover() {
+        use crate::viewport::{Hover, Pointer, Preferences};
+        let check = |op: Opcode, value: &str| {
+            let mut b = PlanBuilder::new(0, 1);
+            let string = b.primitive(TypeKind::String);
+            let boolean = b.primitive(TypeKind::Bool);
+            let viewport = b.record("Viewport", &[("anyHover", string)]);
+            let resource = b.resource("viewport", SOURCE, &[], viewport, None);
+            let mut a = Asm::default();
+            let s = b.str(value);
+            a.load_resource(resource).field(0).str(s).op(op, &[]);
+            let body = b.code(a);
+            b.derive("check", boolean, body);
+            Reads::of(&b.finish().unwrap()).media()
+        };
+
+        let eq_none = check(Opcode::Eq, "none").unwrap();
+        assert_eq!(eq_none.len(), 1);
+        assert_eq!(eq_none[0].query, "not all and (any-hover: hover)");
+        let ne_none = check(Opcode::Ne, "none").unwrap();
+        assert_eq!(ne_none.len(), 1);
+        assert_eq!(ne_none[0].query, "(any-hover: hover)");
+        assert_eq!(
+            check(Opcode::Eq, "hover").unwrap()[0].query,
+            "(any-hover: hover)"
+        );
+        assert_eq!(
+            check(Opcode::Ne, "hover").unwrap()[0].query,
+            "not all and (any-hover: hover)"
+        );
+        assert!(check(Opcode::Eq, "other").is_none());
+
+        // On a mixed-input device (touchscreen + hovering mouse), `anyHover` is `"hover"`
+        // even though CSS `(any-hover: none)` also matches.
+        let mixed = Viewport {
+            preferences: Preferences {
+                pointer: Pointer::Coarse,
+                hover: Hover::None,
+                extra_input: Preferences::EXTRA_FINE | Preferences::EXTRA_HOVER,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let touch_only = Viewport {
+            preferences: Preferences {
+                pointer: Pointer::Coarse,
+                hover: Hover::None,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(!eq_none[0].holds(&mixed));
+        assert!(eq_none[0].holds(&touch_only));
+        assert!(ne_none[0].holds(&mixed));
+        assert!(!ne_none[0].holds(&touch_only));
     }
 }

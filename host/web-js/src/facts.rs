@@ -384,7 +384,10 @@ pub fn activation(plan: &Plan) -> String {
         serde_json::to_string(&waits).unwrap(),
         runtime_kept(plan) || exact_runner::activation::wake_code(plan).is_none(),
         exact_runner::viewport_reads::Reads::of_code(plan).any(),
-        reads.reads("pointer") || reads.reads("hover"),
+        reads.reads("pointer")
+            || reads.reads("hover")
+            || reads.reads("anyPointer")
+            || reads.reads("anyHover"),
         exact_runner::activation::offers_tools(plan)
     )
 }

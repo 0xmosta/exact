@@ -1738,7 +1738,9 @@ is the family's size, through the reserved inject `snapshot_viewport`: write
 uses; every injecting component names one shape), and the entry's plan
 declares `exactViewport()` for it and provides it. `width` and `height` are the
 family's content size in points, inside the system margins, given at boot and
-again when the family's size changes; the preference fields are a still page's.
+again when the family's size changes. The preference fields are a still page's.
+`anyPointer` and `anyHover` require a live host that observes pointing devices
+and are refused in snapshots.
 Choose a layout by them as `docs/recipes/responsive-columns.md` does for a page
 (a Lock Screen row is under 100 pt tall; a medium widget is over 250 wide), so
 one entry serves every family it declares. The app's own plan is untouched: an

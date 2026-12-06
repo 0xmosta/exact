@@ -2104,7 +2104,7 @@ component App
 More: docs/recipes/forma.md, docs/recipes/theme.md
 
 ## media: a layout by width, where CSS has `@media`
-names: @media, responsive, media-query, media-queries, breakpoint, breakpoints, matchMedia, container-query
+names: @media, responsive, media-query, media-queries, breakpoint, breakpoints, matchMedia, container-query, exactViewport, any-pointer, any-hover, anyPointer, anyHover
 
 Use `@media` blocks inside a `style` declaration or directly under an element to switch CSS style
 properties by viewport width (`min-width`, `max-width`, `width`, or Level 4 ranges such as
@@ -2115,7 +2115,12 @@ resize. With a conditional `class=`, put the breakpoint in the condition using `
 in app components or the injected `snapshot_viewport.width` in snapshots.
 For fluid columns without breakpoints, use a grid of
 `repeat(auto-fill, minmax(min(100%, 12rem), 1fr))` or wrapping flex items; for structural
-branching (mounting different subtrees or reading preferences), read `exactViewport()`.
+branching (mounting different subtrees or reading preferences), read `exactViewport()`. For
+pointing input, read `pointer` (`"fine" | "coarse" | "none"`), `hover` (`"hover" | "none"`),
+`anyPointer` (`string[]` with `"coarse"` and `"fine"` for whichever are
+present), and `anyHover` (`"hover" | "none"`). Read
+`anyPointer.includes("coarse")` to keep custom controls finger-sized. The two
+`any` fields require a live host and are refused in snapshots.
 
 ```contract
 style Layout

@@ -586,3 +586,194 @@ fn page_lang_and_dir_answer_from_resolved_table_or_manifest() {
         Some(&Value::record(vec![Value::str("pt-BR"), Value::str("ltr")]))
     );
 }
+
+#[test]
+fn any_pointer_and_any_hover_commit_once_and_equal_answers_commit_nothing() {
+    use exact_runner::{Hover, Pointer, Preferences};
+    let source = concat!(
+        "shape VP\n  pointer: string\n  hover: string\n  anyPointer: string[]\n  anyHover: string\n",
+        "component App\n  resource vp = exactViewport() as shape VP\n  view\n",
+        "    text `${vp.pointer} ${vp.anyPointer.includes(\"coarse\")} ${vp.anyHover}` testId=\"out\"\n",
+    );
+    let plan = contract::compile(source).unwrap();
+    let text = |r: &Runner<Deferred>| {
+        let k = r.kernel();
+        k.node_by_key(k.find_by_test_id("out")[0])
+            .unwrap()
+            .props
+            .str(exact_kernel::PropId::Text)
+            .unwrap()
+            .to_owned()
+    };
+
+    // Every two words with equal answers boot and transition with zero commits,
+    // even when one carries redundant primary bits in `extra_input`.
+    let mut all = Vec::new();
+    for (p_bits, pointer) in [
+        (0u32, Pointer::Fine),
+        (32, Pointer::Coarse),
+        (64, Pointer::None),
+    ] {
+        for (h_bits, hover) in [(0u32, Hover::Hover), (128, Hover::None)] {
+            for extra in 0u32..8 {
+                let raw = p_bits | h_bits | (extra << 25);
+                let literal = Preferences {
+                    pointer,
+                    hover,
+                    extra_input: extra as u8,
+                    ..Preferences::NONE
+                };
+                let vp = Viewport {
+                    preferences: literal,
+                    ..Viewport::default()
+                };
+                let answer = (
+                    pointer,
+                    hover,
+                    vp.field("anyPointer").unwrap(),
+                    vp.field("anyHover").unwrap(),
+                );
+                all.push((raw, literal, answer));
+            }
+        }
+    }
+    for (raw_a, lit_a, ans_a) in &all {
+        let mut r = Runner::boot(
+            plan.clone(),
+            Deferred::default(),
+            Kernel::with_monospace(),
+            Viewport {
+                preferences: *lit_a,
+                ..Viewport::default()
+            },
+            "/",
+        )
+        .unwrap();
+        for (raw_b, lit_b, ans_b) in &all {
+            if ans_a == ans_b {
+                assert_eq!(
+                    Preferences::from_bits(*raw_a),
+                    Preferences::from_bits(*raw_b)
+                );
+                assert_eq!(lit_a.bits(), lit_b.bits());
+                assert!(
+                    r.set_preferences(*lit_b).unwrap().is_none(),
+                    "equal answers {raw_a:#x} -> {raw_b:#x} must not commit"
+                );
+                assert!(
+                    r.set_preferences(Preferences::from_bits(*raw_b))
+                        .unwrap()
+                        .is_none(),
+                    "equal answers {raw_a:#x} -> from_bits({raw_b:#x}) must not commit"
+                );
+            }
+        }
+    }
+
+    // A real change commits once and updates both the text and resource record.
+    let mut r = Runner::boot(
+        plan,
+        Deferred::default(),
+        Kernel::with_monospace(),
+        Viewport::default(),
+        "/",
+    )
+    .unwrap();
+    assert_eq!(text(&r), "fine false hover");
+    let mut next = r.viewport().preferences;
+    next.extra_input = Preferences::EXTRA_COARSE;
+    assert!(r.set_preferences(next).unwrap().is_some(), "commits once");
+    assert_eq!(text(&r), "fine true hover");
+    assert_eq!(
+        r.resource("vp"),
+        Some(&Value::record(vec![
+            Value::str("fine"),
+            Value::str("hover"),
+            Value::list(vec![Value::str("coarse"), Value::str("fine")]),
+            Value::str("hover"),
+        ]))
+    );
+    // Same effective set again (even with redundant fine bit): no recommit.
+    next.extra_input |= Preferences::EXTRA_FINE;
+    assert!(r.set_preferences(next).unwrap().is_none());
+    // With no `exactViewport` reader, changing `extra_input` commits nothing.
+    let mut plain = Runner::boot(
+        contract::compile("component App\n  view\n    text \"hi\"\n").unwrap(),
+        Deferred::default(),
+        Kernel::with_monospace(),
+        Viewport::default(),
+        "/",
+    )
+    .unwrap();
+    assert!(plain.set_preferences(next).unwrap().is_none());
+
+    // A primary-only `exactViewport` reader keeps the current `extra_input` without
+    // committing on secondary-only changes, while primary changes still commit once.
+    let primary_only = contract::compile(concat!(
+        "shape Media\n  prefersReducedMotion: bool\n  pointer: string\n",
+        "component App\n  resource media = exactViewport() as shape Media\n  view\n",
+        "    text media.pointer testId=\"out\"\n",
+    ))
+    .unwrap();
+    let mut primary = Runner::boot(
+        primary_only,
+        Deferred::default(),
+        Kernel::with_monospace(),
+        Viewport::default(),
+        "/",
+    )
+    .unwrap();
+    assert!(
+        primary.set_preferences(next).unwrap().is_none(),
+        "secondary-only extra_input change must not commit a primary-only reader"
+    );
+    assert_eq!(
+        primary.viewport().field("anyPointer"),
+        Some(Value::list(vec![Value::str("coarse"), Value::str("fine")]))
+    );
+    let mut to_coarse = next;
+    to_coarse.pointer = Pointer::Coarse;
+    assert!(primary.set_preferences(to_coarse).unwrap().is_some());
+    assert_eq!(text(&primary), "coarse");
+
+    // An `anyHover`-only reader skips secondary changes that leave `anyHover` unchanged
+    // and commits once when `anyHover` actually changes.
+    let hover_only = contract::compile(concat!(
+        "shape HoverOnly\n  anyHover: string\n",
+        "component App\n  resource vp = exactViewport() as shape HoverOnly\n  view\n",
+        "    text vp.anyHover testId=\"out\"\n",
+    ))
+    .unwrap();
+    let mut hover_reader = Runner::boot(
+        hover_only,
+        Deferred::default(),
+        Kernel::with_monospace(),
+        Viewport::default(),
+        "/",
+    )
+    .unwrap();
+    assert!(
+        hover_reader.set_preferences(next).unwrap().is_none(),
+        "adding coarse on desktop leaves anyHover at hover"
+    );
+    assert_eq!(
+        hover_reader.viewport().field("anyPointer"),
+        Some(Value::list(vec![Value::str("coarse"), Value::str("fine")]))
+    );
+    let touch_only = Preferences {
+        pointer: Pointer::Coarse,
+        hover: Hover::None,
+        ..Preferences::NONE
+    };
+    assert!(hover_reader.set_preferences(touch_only).unwrap().is_some());
+    assert_eq!(text(&hover_reader), "none");
+    let touch_with_hover = Preferences {
+        extra_input: Preferences::EXTRA_HOVER,
+        ..touch_only
+    };
+    assert!(hover_reader
+        .set_preferences(touch_with_hover)
+        .unwrap()
+        .is_some());
+    assert_eq!(text(&hover_reader), "hover");
+}

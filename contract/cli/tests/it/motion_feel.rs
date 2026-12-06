@@ -114,6 +114,49 @@ fn a_preference_is_a_bool_and_the_boot_fact_is_the_first_answer() {
     assert!(contract::bake(contract::compile(wrong).unwrap(), boxed(NoData)).is_err());
 }
 
+#[test]
+fn any_pointer_and_any_hover_bake_typecheck_and_vocab() {
+    let src = concat!(
+        "shape VP\n  pointer: string\n  anyPointer: string[]\n  anyHover: string\n",
+        "component A\n  resource vp = exactViewport() as shape VP\n  view\n",
+        "    text `${vp.pointer} ${vp.anyPointer.includes(\"coarse\")} ${vp.anyHover}` testId=\"t\"\n",
+    );
+    let plan = contract::bake(contract::compile(src).unwrap(), boxed(NoData)).unwrap();
+    let dts = contract::typescript(&plan).unwrap();
+    assert!(
+        dts.contains("\"anyPointer\":") && dts.contains("\"anyHover\":") && dts.contains("[];"),
+        "{dts}"
+    );
+    let mut viewport = exact_runner::Viewport::sized(390.0, 844.0);
+    viewport.preferences = Preferences::from_bits(1 << 25);
+    let r = Runner::boot(plan, boxed(NoData), Kernel::with_monospace(), viewport, "/").unwrap();
+    let state: serde_json::Value = serde_json::from_str(&exact_runner::agent::state(&r)).unwrap();
+    assert_eq!(state["resources"]["vp"]["pointer"], "fine");
+    assert_eq!(
+        state["resources"]["vp"]["anyPointer"],
+        serde_json::json!(["coarse", "fine"])
+    );
+    assert_eq!(state["resources"]["vp"]["anyHover"], "hover");
+    for wrong in [
+        "shape VP\n  anyPointer: string\ncomponent A\n  resource vp = exactViewport() as shape VP\n  view\n    text vp.anyPointer\n",
+        "shape VP\n  anyHover: bool\ncomponent A\n  resource vp = exactViewport() as shape VP\n  view\n    text `${vp.anyHover}`\n",
+    ] {
+        assert!(
+            contract::bake(contract::compile(wrong).unwrap(), boxed(NoData)).is_err(),
+            "{wrong}"
+        );
+    }
+    for term in ["anyPointer", "anyHover", "any-pointer", "any-hover"] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+            .args(["vocab", term])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{term}: {:?}", out);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("anyPointer"), "{term}: {text}");
+    }
+}
+
 /// LLP 1061 D6: `transform-origin` in CSS's grammar, from a literal or an
 /// expression; a lone percentage and a value ending in one both arrive.
 #[test]

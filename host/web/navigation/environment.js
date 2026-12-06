@@ -409,6 +409,14 @@ let updateQueries;
 const updates = () => updateQueries ??= ["(update: slow)", "(update: none)"].map(q => globalThis.matchMedia?.(q));
 export const UPDATES = ["fast", "slow", "none"];
 export const updateCode = () => updates()[1]?.matches ? 2 : updates()[0]?.matches ? 1 : 0;
+// @ref LLP 1069.000 D1 — `any-pointer` (bit 0 coarse, bit 1 fine) and `any-hover` (bit 2 hover) ride beside the full facts word.
+let anyInputQueries;
+const anyInputs = () => anyInputQueries ??= ["(any-pointer: coarse)", "(any-pointer: fine)", "(any-hover: hover)"].map(q => globalThis.matchMedia?.(q));
+export function anyInputCode(p = preferences()) {
+  const [coarse, fine, hover] = anyInputs();
+  const primary = p & 64 ? 0 : p & 32 ? 1 : 2;
+  return primary | (coarse?.matches ? 1 : 0) | (fine?.matches ? 2 : 0) | (!(p & 128) || hover?.matches ? 4 : 0);
+}
 /** A phone-sized screen (its short side under 600 CSS px): the GPU tier's class when the adapter says nothing it knows, and never `high` (LLP 1139.003 D2). */ export const handheld = (platform = globalThis) => Math.min(platform.screen?.width ?? Infinity, platform.screen?.height ?? Infinity) < 600;
 export function screenOrientation() {
   const screen = globalThis.screen;
@@ -419,10 +427,11 @@ export function orientationCode() {
   const kind = ["portrait-primary", "landscape-primary", "portrait-secondary", "landscape-secondary"].indexOf(type);
   return 16 | (angle / 90 << 2) | kind;
 }
-export const onPreferences = (changed) => {
+export const onPreferences = (changed, watchAnyInput = true) => {
   globalThis.screen?.orientation?.addEventListener?.("change", changed);
   queries().forEach(([q]) => q.addEventListener("change", changed));
   updates().forEach(q => q?.addEventListener?.("change", changed));
+  if (watchAnyInput) anyInputs().forEach(q => q?.addEventListener?.("change", changed));
   // A window can move between displays without changing its logical size.
   let resolution;
   const watch = () => {

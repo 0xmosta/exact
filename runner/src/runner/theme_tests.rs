@@ -548,6 +548,12 @@ fn an_unresolved_surface_retries_at_the_same_place() {
     ));
     let initial = runner.take_surface_updates();
     assert_eq!(initial.len(), 1);
+    let mut secondary = runner.viewport().preferences;
+    secondary.extra_input = crate::Preferences::EXTRA_COARSE;
+    assert!(
+        runner.set_preferences(secondary).unwrap().is_none(),
+        "secondary pointing capabilities never change surface colours"
+    );
     runner.set_token("brand", "not-a-colour", &[]).unwrap();
     assert!(runner.take_surface_updates().is_empty());
     runner.refresh_surface_colors();

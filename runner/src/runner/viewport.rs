@@ -82,8 +82,11 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// The user's display preferences changed (LLP 1061 D4): re-answer
-    /// every viewport resource in one commit. A Bold Text change also commits
-    /// when no resource reads the preferences, since it changes font metrics.
+    /// every viewport resource in one commit. When only secondary pointing
+    /// capabilities (`extra_input`) changed, keep the updated reading and
+    /// commit only for live viewport readers whose `anyPointer` or `anyHover`
+    /// answer changed. A Bold Text change also commits when no resource reads
+    /// the preferences, since it changes font metrics.
     pub fn set_preferences(
         &mut self,
         preferences: Preferences,
@@ -103,13 +106,18 @@ impl<D: DataSource> Runner<D> {
         preferences: Preferences,
         bold: bool,
     ) -> Result<Option<CommitReceipt>, RunnerError> {
-        let appearance =
-            !self.surface_colors.is_empty() && self.viewport.preferences != preferences;
+        let non_extra_changed = (self.viewport.preferences.bits() ^ preferences.bits())
+            & !Preferences::EXTRA_INPUT_MASK
+            != 0;
+        let appearance = !self.surface_colors.is_empty() && non_extra_changed;
         self.replace_fact(
             |r| &mut r.viewport,
             viewport,
             SOURCE,
-            |r, _, readers| {
+            |r, previous, mut readers| {
+                if !non_extra_changed {
+                    readers.retain(|&i| r.viewport_reads_changed_extra_input(i, *previous));
+                }
                 let prev_window = r.ids.theme.window;
                 let contrast_moved = r.sync_contrast_window();
                 let result = r.recommit(readers, "preferences").and_then(|receipt| {
@@ -206,6 +214,21 @@ impl<D: DataSource> Runner<D> {
             Some(receipt) => Ok(Some(receipt)),
             None => self.deliver_geometry(),
         }
+    }
+
+    /// Whether live resource `i` declares an `anyPointer` or `anyHover` field whose
+    /// answer changed from `previous`; a non-record shape is asked again to be refused.
+    fn viewport_reads_changed_extra_input(&self, i: usize, previous: Viewport) -> bool {
+        if self.settles_to_nothing(i) || self.member(i).is_some_and(|m| m.gone) {
+            return false;
+        }
+        let ty = self.plan.type_(self.resource_row(i).ty);
+        ty.kind != TypeKind::Record
+            || ty.fields.iter().any(|f| {
+                let name = self.plan.str(self.plan.field(f).name);
+                matches!(name, "anyPointer" | "anyHover")
+                    && previous.field(name) != self.viewport.field(name)
+            })
     }
 
     pub(super) fn viewport_answer(&self, i: usize) -> Result<Value, DataError> {

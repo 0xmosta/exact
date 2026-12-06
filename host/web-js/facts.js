@@ -14,7 +14,7 @@
 //   surface's published record, decoded against each reader's shape.
 import { data, Resources, commit, R, Refusal, Kept, say, Sounds } from "./rt.js";
 import * as rt from "./rt.js";
-import { environment, screenOrientation, keyboardInset, onKeyboard, displayMode, preferences, UPDATES, updateCode, onPreferences, pageReporter, fold, foldEnv, onFold, preferFold, preferDisplayMode, drawnBox, launchPlatform } from "./navigation.js";
+import { environment, screenOrientation, keyboardInset, onKeyboard, displayMode, preferences, UPDATES, updateCode, anyInputCode, onPreferences, pageReporter, fold, foldEnv, onFold, preferFold, preferDisplayMode, drawnBox, launchPlatform } from "./navigation.js";
 
 const asShown = (shown, f) => rt.Origin ? rt.Origin.asShown(shown, f) : f();
 const pageShown = () => rt.Origin ? rt.Origin.pageShown() : true;
@@ -35,9 +35,10 @@ const GAMUT = ["srgb", "p3", "rec2020", "rec2020"];
  * it (environment.js `foldRects`). */
 const layoutFacts = geometry => ({ width: innerWidth, height: innerHeight, keyboardHeight: keyboardInset(), env: geometry && globalThis.document?.body ? environment() : {}, f: fold() });
 const safeArea = name => name.startsWith("safeArea");
+const anyInput = name => name === "anyPointer" || name === "anyHover";
 /** Every viewport fact, by the runner's names, as the page reads them now, its layout as `layout` read it. */
 export function viewportFacts(geometry = false, layout = layoutFacts(geometry)) {
-  const p = preferences(), orientation = screenOrientation();
+  const p = preferences(), orientation = screenOrientation(), any = anyInputCode(p);
   const { width, height, keyboardHeight, f, env } = layout;
   const [safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft] = ["top", "right", "bottom", "left"].map(edge => env[`safe-area-inset-${edge}`] ?? 0);
   const segments = (f.cols === 1 && f.rows === 1 ? [[0, 0, width, height]] : f.rects ?? [])
@@ -50,6 +51,7 @@ export function viewportFacts(geometry = false, layout = layoutFacts(geometry)) 
     devicePosture: f.posture, horizontalViewportSegments: f.cols, verticalViewportSegments: f.rows, // @ref LLP 1078 D2, D6
     colorGamut: GAMUT[(p >>> 26) & 3], dynamicRange: p & (1 << 28) ? "high" : "standard", // @ref LLP 1100 D9
     pointer: p & 64 ? "none" : p & 32 ? "coarse" : "fine", hover: p & 128 ? "none" : "hover",
+    anyPointer: [...(any & 1 ? ["coarse"] : []), ...(any & 2 ? ["fine"] : [])], anyHover: any & 4 ? "hover" : "none",
     screenReader: reporter()?.fields()["screen-reader"] ?? "unknown",
     accessibilityTextSize: false, // a browser has no accessibility text sizes (runner/src/runner/root_font.rs)
     keyboardHeight,
@@ -82,7 +84,7 @@ export function viewport(readers) {
   addEventListener("resize", changed);
   globalThis.visualViewport?.addEventListener("resize", changed);
   onKeyboard(changed, globalThis, atBoot.keyboardHeight); // LLP 1039 D9
-  onPreferences(changed);
+  onPreferences(changed, Object.values(readers).some(([names]) => names.some(anyInput)));
   onFold(changed);
   viewportChanged = changed;
   (globalThis.exact ??= {}).keyboardChanged = changed;

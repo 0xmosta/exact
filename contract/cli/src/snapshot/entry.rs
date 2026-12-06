@@ -165,6 +165,7 @@ pub fn write_entries(entries: &BTreeMap<String, Entry>, out: &Path) -> Result<()
 /// is at bake: every field of the inject's shape is one the viewport fact
 /// supplies, with its type (`runner::viewport::FIELDS`).
 fn viewport_shape(shape: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<CompileError>> {
+    const LIVE_INPUT_FIELDS: [&str; 2] = ["anyPointer", "anyHover"];
     let fail = |m: String| vec![refusal("snapshot-viewport", m, at)];
     let TypeExpr::Named(name, _) = shape else {
         return Err(fail(format!(
@@ -177,6 +178,13 @@ fn viewport_shape(shape: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<Com
         return Err(fail(format!("`{}`: declare shape `{name}` with the viewport's fields it reads (`width: number`, `height: number`)", super::VIEWPORT_SLOT)));
     };
     for field in &declared.fields {
+        if LIVE_INPUT_FIELDS.contains(&field.name.as_str()) {
+            return Err(fail(format!(
+                "`{}`: `{}` requires a live host that observes pointing devices",
+                super::VIEWPORT_SLOT,
+                field.name
+            )));
+        }
         if field.name == "segments" {
             viewport_segments(&field.ty, file, at)?;
             continue;
@@ -198,7 +206,17 @@ fn viewport_shape(shape: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<Com
             "devicePixelRatio" => "option<number>",
             other if exact_runner::viewport::FIELDS.contains(&other) => "string",
             _ => {
-                return Err(fail(format!("`{}`: `{name}` has a field `{}` the viewport fact does not supply; its fields are {}", super::VIEWPORT_SLOT, field.name, exact_runner::viewport::FIELDS.join(", "))));
+                let fields: Vec<_> = exact_runner::viewport::FIELDS
+                    .iter()
+                    .copied()
+                    .filter(|field| !LIVE_INPUT_FIELDS.contains(field))
+                    .collect();
+                return Err(fail(format!(
+                    "`{}`: `{name}` has a field `{}` the viewport fact does not supply; its fields are {}",
+                    super::VIEWPORT_SLOT,
+                    field.name,
+                    fields.join(", ")
+                )));
             }
         };
         let fits = match &field.ty {
@@ -932,6 +950,32 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn snapshot_refuses_live_pointing_fields() {
+        use crate::snapshot::{
+            compile,
+            tests::{source, widget},
+        };
+
+        for (field, ty) in [("anyPointer", "string[]"), ("anyHover", "string")] {
+            let src = source(
+                "    text title",
+                &format!("shape Viewport\n  {field}: {ty}"),
+                "  inject\n    snapshot_viewport: Viewport\n",
+            );
+            assert!(
+                compile(&src, &widget()).is_err_and(|errors| {
+                    errors.iter().any(|e| {
+                        e.id == "snapshot-viewport"
+                            && e.message
+                                .contains(&format!("`{field}` requires a live host"))
+                    })
+                }),
+                "{field}"
+            );
+        }
     }
 
     #[test]
