@@ -76,6 +76,7 @@ routes nav
   recipeDeclaredSource "/recipes/declared-source" render=build activate=idle
   recipeDevice "/recipes/device" render=build activate=idle
   recipeDisplays "/recipes/displays" render=build activate=idle
+  recipeDragBetween "/recipes/drag-between" render=build activate=idle
   recipeDragFormattedText "/recipes/drag-formatted-text" render=build activate=idle
   recipeDragIn "/recipes/drag-in" render=build activate=idle
   recipeDragOut "/recipes/drag-out" render=build activate=idle
