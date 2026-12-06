@@ -36,12 +36,14 @@ final class AudioSessionStateIOSTests: XCTestCase {
 
     private var savedConfiguration = AudioSession.configuration
     private var savedSession = AudioSession.session
+    private var savedNotifications = AudioSession.notifications
     private var fake = FakeSession()
 
     override func setUp() {
         super.setUp()
         savedConfiguration = AudioSession.configuration
         savedSession = AudioSession.session
+        savedNotifications = AudioSession.notifications
         fake = FakeSession()
         AudioSession.session = fake
         AudioSession.reset()
@@ -50,6 +52,7 @@ final class AudioSessionStateIOSTests: XCTestCase {
 
     override func tearDown() {
         AudioSession.reset()
+        AudioSession.notifications = savedNotifications
         AudioSession.session = savedSession
         AudioSession.configuration = savedConfiguration
         super.tearDown()
@@ -282,5 +285,636 @@ final class AudioSessionStateIOSTests: XCTestCase {
         AudioSession.releaseCapture(second)
     }
 
+    func testPlayerPreparationObservesResetSoHoldConfiguresBeforeActivating() throws {
+        let player = NSObject(), holder = NSObject()
+        for value in ["ambient", "playback-mix"] {
+            // Player comes and leaves before any claim: reset clears the cached
+            // resting configuration so the next hold sets the category before activating.
+            AudioSession.reset()
+            AudioSession.configuration = .init(value)
+            let notifications = NotificationCenter()
+            AudioSession.notifications = notifications
+            fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+            AudioSession.playerCame(ObjectIdentifier(player))
+            XCTAssertEqual(fake.storedCategory, AudioSession.resting.category, value)
+            AudioSession.playerWent(ObjectIdentifier(player))
+            fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+            fake.calls = []
+            notifications.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+            XCTAssertEqual(fake.calls, [], "\(value): with no live player, reset touches nothing")
+            try AudioSession.hold(ObjectIdentifier(holder))
+            XCTAssertEqual(fake.storedCategory, AudioSession.configuration.category, value)
+            XCTAssertEqual(fake.storedOptions, AudioSession.configuration.options, value)
+            XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" }, ["configure", "activate"], value)
+            AudioSession.release(ObjectIdentifier(holder))
+
+            // Player stays live and reset's resting apply fails: the cache is still
+            // cleared, so hold sets the category before activating.
+            AudioSession.reset()
+            AudioSession.configuration = .init(value)
+            let retryCenter = NotificationCenter()
+            AudioSession.notifications = retryCenter
+            fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+            AudioSession.playerCame(ObjectIdentifier(player))
+            fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+            fake.failure = "configure"
+            fake.calls = []
+            retryCenter.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+            XCTAssertEqual(fake.storedCategory, .soloAmbient, value)
+            fake.calls = []
+            try AudioSession.hold(ObjectIdentifier(holder))
+            XCTAssertEqual(fake.storedCategory, AudioSession.configuration.category, value)
+            XCTAssertEqual(fake.storedOptions, AudioSession.configuration.options, value)
+            XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" }, ["configure", "activate"], value)
+            AudioSession.release(ObjectIdentifier(holder))
+            AudioSession.playerWent(ObjectIdentifier(player))
+        }
+    }
+
+    func testALiveMutedPlayerRegainsTheRestingCategoryAfterAResetWithoutActivating() throws {
+        let player = NSObject(), holder = NSObject()
+        let cases: [(String, AVAudioSession.Category, AVAudioSession.CategoryOptions)] = [
+            ("ambient", .ambient, []), ("playback", .ambient, []), ("playback-mix", .playback, [.mixWithOthers]),
+        ]
+        for (value, category, options) in cases {
+            // Fresh session with only a muted player (no prior claim).
+            AudioSession.reset()
+            AudioSession.configuration = .init(value)
+            let notifications = NotificationCenter()
+            AudioSession.notifications = notifications
+            fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+            AudioSession.playerCame(ObjectIdentifier(player))
+            fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+            fake.calls = []
+            notifications.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+            XCTAssertEqual(fake.storedCategory, category, value)
+            XCTAssertEqual(fake.storedMode, .default, value)
+            XCTAssertEqual(fake.storedOptions, options, value)
+            XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" }, ["configure"],
+                           "\(value): reset restores resting without activating")
+
+            // After a prior hold and release while the player stays live, reset still restores resting.
+            fake.calls = []
+            try AudioSession.hold(ObjectIdentifier(holder))
+            XCTAssertEqual(fake.storedCategory, AudioSession.configuration.category, "\(value): hold after reset")
+            XCTAssertEqual(fake.storedOptions, AudioSession.configuration.options, "\(value): hold after reset")
+            XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" },
+                           value == "playback" ? ["configure", "activate"] : ["activate"],
+                           "\(value): hold upgrades only when resting differs from configuration")
+            AudioSession.release(ObjectIdentifier(holder))
+            fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+            fake.calls = []
+            notifications.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+            XCTAssertEqual(fake.storedCategory, category, "\(value): after release")
+            XCTAssertEqual(fake.storedOptions, options, "\(value): after release")
+            XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" }, ["configure"],
+                           "\(value): after release, reset restores resting without activating")
+            AudioSession.playerWent(ObjectIdentifier(player))
+        }
+
+        // With an active holder alongside a live player, reset leaves configuration
+        // to the next reconcile instead of applying resting.
+        AudioSession.reset()
+        AudioSession.configuration = .init("playback")
+        let notifications = NotificationCenter()
+        AudioSession.notifications = notifications
+        AudioSession.playerCame(ObjectIdentifier(player))
+        try AudioSession.hold(ObjectIdentifier(holder))
+        fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+        fake.calls = []
+        notifications.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+        XCTAssertEqual(fake.calls, [], "with a holder remaining, reset does not apply resting")
+        XCTAssertEqual(fake.storedCategory, .soloAmbient)
+        try AudioSession.hold(ObjectIdentifier(holder))
+        XCTAssertEqual(fake.storedCategory, .playback)
+        XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" }, ["configure", "activate"])
+        AudioSession.release(ObjectIdentifier(holder))
+        AudioSession.playerWent(ObjectIdentifier(player))
+    }
+
+    func testResetRestoresRestingWhenAListenerReleasesTheLastHold() throws {
+        let player = NSObject(), sound = NSObject(), other = NSObject()
+        let cases: [(String, AVAudioSession.Category, AVAudioSession.CategoryOptions)] = [
+            ("ambient", .ambient, []), ("playback", .ambient, []), ("playback-mix", .playback, [.mixWithOthers]),
+        ]
+        for (value, category, options) in cases {
+            AudioSession.reset()
+            AudioSession.configuration = .init(value)
+            let notifications = NotificationCenter()
+            AudioSession.notifications = notifications
+            AudioSession.playerCame(ObjectIdentifier(player))
+            AudioSession.listen(ObjectIdentifier(sound)) { event in
+                if case .reset = event { AudioSession.release(ObjectIdentifier(sound)) }
+            }
+            try AudioSession.hold(ObjectIdentifier(sound))
+            fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+            fake.calls = []
+            notifications.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+            XCTAssertEqual(fake.storedCategory, category, value)
+            XCTAssertEqual(fake.storedMode, .default, value)
+            XCTAssertEqual(fake.storedOptions, options, value)
+            XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" }, ["configure"],
+                           "\(value): reset restores resting without activating after the listener releases the last hold")
+            AudioSession.playerWent(ObjectIdentifier(player))
+        }
+
+        // If another holder remains after the listener releases its hold, reset still leaves
+        // configuration to the next reconcile instead of applying resting.
+        AudioSession.reset()
+        AudioSession.configuration = .init("ambient")
+        let notifications = NotificationCenter()
+        AudioSession.notifications = notifications
+        AudioSession.playerCame(ObjectIdentifier(player))
+        AudioSession.listen(ObjectIdentifier(sound)) { event in
+            if case .reset = event { AudioSession.release(ObjectIdentifier(sound)) }
+        }
+        try AudioSession.hold(ObjectIdentifier(sound))
+        try AudioSession.hold(ObjectIdentifier(other))
+        fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+        fake.calls = []
+        notifications.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+        XCTAssertEqual(fake.calls, [], "with another holder still held, reset does not apply resting")
+        XCTAssertEqual(fake.storedCategory, .soloAmbient)
+        try AudioSession.hold(ObjectIdentifier(other))
+        XCTAssertEqual(fake.storedCategory, .ambient)
+        XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" }, ["configure", "activate"])
+        AudioSession.release(ObjectIdentifier(other))
+        AudioSession.playerWent(ObjectIdentifier(player))
+    }
+
+    func testResetWithALivePlayerRespectsADeferredSpeechClaim() throws {
+        let player = NSObject()
+        let cases: [(String, AVAudioSession.Category, AVAudioSession.CategoryOptions)] = [
+            ("ambient", .ambient, []), ("playback", .ambient, []), ("playback-mix", .playback, [.mixWithOthers]),
+        ]
+        for (value, category, options) in cases {
+            // A live player defers the speech claim's configuration (spoken == nil).
+            // If the claimant retains its claim through reset, reset makes no category writes.
+            AudioSession.reset()
+            AudioSession.configuration = .init(value)
+            let notifications = NotificationCenter()
+            AudioSession.notifications = notifications
+            fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+            AudioSession.playerCame(ObjectIdentifier(player))
+            var told: [UInt32] = []
+            let speech = AudioSession.claimSpeech(type: "transient") { told.append($0) }
+            XCTAssertNotEqual(speech, 0, value)
+            XCTAssertNil(AudioSession.spoken, value)
+
+            fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+            fake.calls = []
+            notifications.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+            XCTAssertEqual(told, [3], value)
+            XCTAssertNil(AudioSession.spoken, value)
+            XCTAssertEqual(fake.calls, [], "\(value): retained deferred speech claim prevents resting writes on reset")
+            XCTAssertEqual(fake.storedCategory, .soloAmbient, value)
+            XCTAssertEqual(fake.storedMode, .default, value)
+            XCTAssertEqual(fake.storedOptions, [], value)
+
+            AudioSession.playerWent(ObjectIdentifier(player))
+            XCTAssertEqual(AudioSession.spoken, "transient", value)
+            XCTAssertEqual(fake.storedCategory, .playback, value)
+            XCTAssertEqual(fake.storedMode, .voicePrompt, value)
+            AudioSession.releaseSpeech(speech)
+
+            // If the claimant releases its deferred speech claim on reset (as SpeechSynthesisModule
+            // does), no claim remains and the live player regains resting without activating.
+            AudioSession.reset()
+            AudioSession.configuration = .init(value)
+            let releaseCenter = NotificationCenter()
+            AudioSession.notifications = releaseCenter
+            fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+            AudioSession.playerCame(ObjectIdentifier(player))
+            var releasedClaim: UInt64 = 0
+            releasedClaim = AudioSession.claimSpeech(type: "transient") { event in
+                if event == 3 { AudioSession.releaseSpeech(releasedClaim) }
+            }
+            XCTAssertNotEqual(releasedClaim, 0, value)
+            XCTAssertNil(AudioSession.spoken, value)
+
+            fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+            fake.calls = []
+            releaseCenter.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+            XCTAssertEqual(fake.storedCategory, category, value)
+            XCTAssertEqual(fake.storedMode, .default, value)
+            XCTAssertEqual(fake.storedOptions, options, value)
+            XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" }, ["configure"],
+                           "\(value): releasing a deferred speech claim on reset restores resting without activating")
+            AudioSession.playerWent(ObjectIdentifier(player))
+        }
+    }
+
+    func testResetWithALivePlayerClearsEndedSpeechAndRestoresResting() throws {
+        let player = NSObject(), holder = NSObject(), sound = NSObject()
+        let cases: [(String, AVAudioSession.Category, AVAudioSession.CategoryOptions)] = [
+            ("ambient", .ambient, []), ("playback", .ambient, []), ("playback-mix", .playback, [.mixWithOthers]),
+        ]
+        for (value, category, options) in cases {
+            // A running player kept `spoken == "playback"` after the speech claim ended.
+            // A reset clears that dead spoken state and restores resting without activating.
+            AudioSession.reset()
+            AudioSession.configuration = .init(value)
+            let notifications = NotificationCenter()
+            AudioSession.notifications = notifications
+            let speech = AudioSession.claimSpeech(type: "playback") { _ in }
+            XCTAssertNotEqual(speech, 0, value)
+            XCTAssertEqual(AudioSession.spoken, "playback", value)
+            AudioSession.playerCame(ObjectIdentifier(player))
+            AudioSession.releaseSpeech(speech)
+            XCTAssertEqual(AudioSession.spoken, "playback", "\(value): player delays giving up before reset")
+
+            fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+            fake.calls = []
+            notifications.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+            XCTAssertNil(AudioSession.spoken, value)
+            XCTAssertEqual(fake.storedCategory, category, value)
+            XCTAssertEqual(fake.storedMode, .default, value)
+            XCTAssertEqual(fake.storedOptions, options, value)
+            XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" }, ["configure"],
+                           "\(value): reset restores resting without replaying dead speech or activating")
+
+            fake.calls = []
+            try AudioSession.hold(ObjectIdentifier(holder))
+            XCTAssertEqual(fake.storedCategory, AudioSession.configuration.category, "\(value): hold after reset")
+            XCTAssertEqual(fake.storedMode, .default, "\(value): hold after reset")
+            XCTAssertEqual(fake.storedOptions, AudioSession.configuration.options, "\(value): hold after reset")
+            XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" },
+                           value == "playback" ? ["configure", "activate"] : ["activate"], value)
+            AudioSession.release(ObjectIdentifier(holder))
+            AudioSession.playerWent(ObjectIdentifier(player))
+
+            // When an active speech claim releases itself during reset delivery (as SpeechSynthesis
+            // does) while only a muted player remains, the player still regains resting without activating.
+            AudioSession.reset()
+            AudioSession.configuration = .init(value)
+            let releaseCenter = NotificationCenter()
+            AudioSession.notifications = releaseCenter
+            var releasedClaim: UInt64 = 0
+            releasedClaim = AudioSession.claimSpeech(type: "playback") { event in
+                if event == 3 { AudioSession.releaseSpeech(releasedClaim) }
+            }
+            XCTAssertNotEqual(releasedClaim, 0, value)
+            XCTAssertEqual(AudioSession.spoken, "playback", value)
+            AudioSession.playerCame(ObjectIdentifier(player))
+
+            fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+            fake.calls = []
+            releaseCenter.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+            XCTAssertNil(AudioSession.spoken, value)
+            XCTAssertEqual(fake.storedCategory, category, value)
+            XCTAssertEqual(fake.storedMode, .default, value)
+            XCTAssertEqual(fake.storedOptions, options, value)
+            XCTAssertFalse(fake.calls.contains("activate"), "\(value): reset never activates")
+            AudioSession.playerWent(ObjectIdentifier(player))
+        }
+
+        // An active speech claim that stays held across reset keeps its spoken configuration
+        // even with a live player.
+        AudioSession.reset()
+        AudioSession.configuration = .init("ambient")
+        let keptCenter = NotificationCenter()
+        AudioSession.notifications = keptCenter
+        let keptSpeech = AudioSession.claimSpeech(type: "playback") { _ in }
+        XCTAssertNotEqual(keptSpeech, 0)
+        AudioSession.playerCame(ObjectIdentifier(player))
+        fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+        fake.calls = []
+        keptCenter.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+        XCTAssertEqual(AudioSession.spoken, "playback")
+        XCTAssertEqual(fake.storedCategory, .playback)
+        XCTAssertEqual(fake.storedMode, .spokenAudio)
+        XCTAssertEqual(fake.storedOptions, [])
+        XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" }, ["configure"])
+        AudioSession.releaseSpeech(keptSpeech)
+        AudioSession.playerWent(ObjectIdentifier(player))
+
+        // Dead speech alongside a live player and a listener holder that releases on reset:
+        // once the listener releases the last hold, spoken clears and the player regains resting without activating.
+        AudioSession.reset()
+        AudioSession.configuration = .init("ambient")
+        let listenerCenter = NotificationCenter()
+        AudioSession.notifications = listenerCenter
+        let endedSpeech = AudioSession.claimSpeech(type: "playback") { _ in }
+        XCTAssertNotEqual(endedSpeech, 0)
+        AudioSession.playerCame(ObjectIdentifier(player))
+        AudioSession.listen(ObjectIdentifier(sound)) { event in
+            if case .reset = event { AudioSession.release(ObjectIdentifier(sound)) }
+        }
+        try AudioSession.hold(ObjectIdentifier(sound))
+        AudioSession.releaseSpeech(endedSpeech)
+        fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+        fake.calls = []
+        listenerCenter.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+        XCTAssertNil(AudioSession.spoken)
+        XCTAssertEqual(fake.storedCategory, .ambient)
+        XCTAssertEqual(fake.storedMode, .default)
+        XCTAssertEqual(fake.storedOptions, [])
+        XCTAssertFalse(fake.calls.contains("activate"))
+        AudioSession.playerWent(ObjectIdentifier(player))
+
+        // If speech was replayed before releasing during reset while a holder stayed held,
+        // `spoken` stays set until that holder releases so an ambient app still restores ambient.
+        AudioSession.reset()
+        AudioSession.configuration = .init("ambient")
+        let holderCenter = NotificationCenter()
+        AudioSession.notifications = holderCenter
+        var heldSpeech: UInt64 = 0
+        heldSpeech = AudioSession.claimSpeech(type: "playback") { event in
+            if event == 3 { AudioSession.releaseSpeech(heldSpeech) }
+        }
+        XCTAssertNotEqual(heldSpeech, 0)
+        try AudioSession.hold(ObjectIdentifier(holder))
+        fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+        fake.calls = []
+        holderCenter.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+        XCTAssertEqual(AudioSession.spoken, "playback")
+        XCTAssertEqual(fake.storedCategory, .playback)
+        XCTAssertEqual(fake.storedMode, .spokenAudio)
+        AudioSession.release(ObjectIdentifier(holder))
+        XCTAssertNil(AudioSession.spoken)
+        XCTAssertEqual(fake.storedCategory, .ambient)
+    }
+
+    func testResetPreservesEndedSpeechConfigurationForSurvivingHolder() throws {
+        let video = NSObject(), holder = NSObject()
+        let cases: [(String, AVAudioSession.Category, AVAudioSession.CategoryOptions)] = [
+            ("ambient", .ambient, []), ("playback", .ambient, []), ("playback-mix", .playback, [.mixWithOthers]),
+        ]
+        for (value, restingCategory, restingOptions) in cases {
+            // Transient prompt + unmuted video -> prompt ends (video retains speech config) -> reset:
+            // surviving holder keeps `.playback` / `.voicePrompt`, so a second prompt does not activate `.soloAmbient`.
+            AudioSession.reset()
+            AudioSession.configuration = .init(value)
+            let notifications = NotificationCenter()
+            AudioSession.notifications = notifications
+            let first = AudioSession.claimSpeech(type: "transient") { _ in }
+            XCTAssertNotEqual(first, 0, value)
+            AudioSession.playerCame(ObjectIdentifier(video))
+            try AudioSession.hold(ObjectIdentifier(video))
+            AudioSession.releaseSpeech(first)
+            XCTAssertEqual(AudioSession.spoken, "transient", value)
+
+            fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+            fake.calls = []
+            notifications.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+            XCTAssertEqual(AudioSession.spoken, "transient", value)
+            XCTAssertEqual(fake.storedCategory, .playback, value)
+            XCTAssertEqual(fake.storedMode, .voicePrompt, value)
+            XCTAssertEqual(fake.storedOptions, [.duckOthers, .interruptSpokenAudioAndMixWithOthers], value)
+            XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" }, ["configure"], value)
+
+            fake.calls = []
+            let second = AudioSession.claimSpeech(type: "transient") { _ in }
+            XCTAssertNotEqual(second, 0, value)
+            XCTAssertEqual(fake.storedCategory, .playback, value)
+            XCTAssertEqual(fake.storedMode, .voicePrompt, value)
+            XCTAssertEqual(fake.storedOptions, [.duckOthers, .interruptSpokenAudioAndMixWithOthers], value)
+            XCTAssertEqual(fake.calls, ["activate"], "\(value): second prompt activates restored speech config")
+
+            AudioSession.releaseSpeech(second)
+            AudioSession.release(ObjectIdentifier(video))
+            AudioSession.playerWent(ObjectIdentifier(video))
+            XCTAssertNil(AudioSession.spoken, value)
+            XCTAssertEqual(fake.storedCategory, restingCategory, value)
+            XCTAssertEqual(fake.storedMode, .default, value)
+            XCTAssertEqual(fake.storedOptions, restingOptions, value)
+        }
+
+        // Same when a non-player holder retains ended speech across reset.
+        AudioSession.reset()
+        AudioSession.configuration = .init("ambient")
+        let holderCenter = NotificationCenter()
+        AudioSession.notifications = holderCenter
+        let first = AudioSession.claimSpeech(type: "transient") { _ in }
+        try AudioSession.hold(ObjectIdentifier(holder))
+        AudioSession.releaseSpeech(first)
+        fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+        fake.calls = []
+        holderCenter.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+        XCTAssertEqual(AudioSession.spoken, "transient")
+        XCTAssertEqual(fake.storedCategory, .playback)
+        XCTAssertEqual(fake.storedMode, .voicePrompt)
+        XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" }, ["configure"])
+        fake.calls = []
+        let second = AudioSession.claimSpeech(type: "transient") { _ in }
+        XCTAssertNotEqual(second, 0)
+        XCTAssertEqual(fake.storedCategory, .playback)
+        XCTAssertEqual(fake.storedMode, .voicePrompt)
+        XCTAssertEqual(fake.calls, ["activate"])
+        AudioSession.releaseSpeech(second)
+        AudioSession.release(ObjectIdentifier(holder))
+        XCTAssertNil(AudioSession.spoken)
+        XCTAssertEqual(fake.storedCategory, .ambient)
+    }
+
+    func testCallDeactivationObservesResetsBeforeCachingResting() throws {
+        let player = NSObject(), holder = NSObject()
+        let cases: [(String, AVAudioSession.Category, AVAudioSession.CategoryOptions)] = [
+            ("ambient", .ambient, []), ("playback", .ambient, []), ("playback-mix", .playback, [.mixWithOthers]),
+        ]
+        for (value, restingCategory, restingOptions) in cases {
+            // Two CallKit provider resets with a media-services reset between them:
+            // the first installs the reset observer before caching resting (whether setCategory
+            // ran or readback matched), so the reset clears the cache and the second restores
+            // resting before any subsequent hold() runs.
+            for preconfigured in [false, true] {
+                AudioSession.reset()
+                AudioSession.configuration = .init(value)
+                let notifications = NotificationCenter()
+                AudioSession.notifications = notifications
+                fake.storedCategory = preconfigured ? restingCategory : .soloAmbient
+                fake.storedMode = .default
+                fake.storedOptions = preconfigured ? restingOptions : []
+                fake.calls = []
+                AudioSession.callActivated(false)
+                XCTAssertEqual(fake.storedCategory, restingCategory, "\(value) preconfigured=\(preconfigured)")
+                XCTAssertEqual(fake.storedOptions, restingOptions, "\(value) preconfigured=\(preconfigured)")
+                XCTAssertFalse(fake.calls.contains("activate"), "\(value) preconfigured=\(preconfigured)")
+
+                // Without an intervening reset, the cached resting configuration skips setCategory.
+                fake.calls = []
+                AudioSession.callActivated(false)
+                XCTAssertEqual(fake.calls, [], "\(value) preconfigured=\(preconfigured): cached resting skips reads and writes")
+
+                // After a media-services reset, the observer clears the cache so the next provider
+                // reset restores resting without waiting for hold().
+                fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+                fake.calls = []
+                notifications.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+                XCTAssertEqual(fake.calls, [], "\(value) preconfigured=\(preconfigured): no live player on reset")
+                AudioSession.callActivated(false)
+                XCTAssertEqual(fake.storedCategory, restingCategory, "\(value) preconfigured=\(preconfigured)")
+                XCTAssertEqual(fake.storedMode, .default, "\(value) preconfigured=\(preconfigured)")
+                XCTAssertEqual(fake.storedOptions, restingOptions, "\(value) preconfigured=\(preconfigured)")
+                XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" }, ["configure"],
+                               "\(value) preconfigured=\(preconfigured): second callActivated(false) restores resting after reset")
+            }
+
+            // Same after a reset before the first player or hold arrives.
+            AudioSession.reset()
+            AudioSession.configuration = .init(value)
+            let playerCenter = NotificationCenter()
+            AudioSession.notifications = playerCenter
+            fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+            AudioSession.callActivated(false)
+            fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+            fake.calls = []
+            playerCenter.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+            AudioSession.playerCame(ObjectIdentifier(player))
+            XCTAssertEqual(fake.storedCategory, restingCategory, value)
+            XCTAssertEqual(fake.storedMode, .default, value)
+            XCTAssertEqual(fake.storedOptions, restingOptions, value)
+            XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" }, ["configure"],
+                           "\(value): reset cleared cache before playerCame")
+            AudioSession.playerWent(ObjectIdentifier(player))
+
+            // Without an intervening reset, playerCame reuses the cached resting configuration.
+            AudioSession.reset()
+            AudioSession.configuration = .init(value)
+            let unchangedCenter = NotificationCenter()
+            AudioSession.notifications = unchangedCenter
+            fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+            AudioSession.callActivated(false)
+            fake.calls = []
+            AudioSession.playerCame(ObjectIdentifier(player))
+            XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" }, [],
+                           "\(value): unchanged session needs no redundant setCategory")
+            AudioSession.playerWent(ObjectIdentifier(player))
+
+            // Same before a direct hold: hold configures before activating.
+            AudioSession.reset()
+            AudioSession.configuration = .init(value)
+            let holdCenter = NotificationCenter()
+            AudioSession.notifications = holdCenter
+            fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+            AudioSession.callActivated(false)
+            fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+            fake.calls = []
+            holdCenter.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+            try AudioSession.hold(ObjectIdentifier(holder))
+            XCTAssertEqual(fake.storedCategory, AudioSession.configuration.category, value)
+            XCTAssertEqual(fake.storedOptions, AudioSession.configuration.options, value)
+            XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" }, ["configure", "activate"],
+                           "\(value): hold after callActivated(false) + reset sets category first")
+            AudioSession.release(ObjectIdentifier(holder))
+        }
+    }
+
+    func testPlayerArrivingDuringClaimlessCallActivationRegainsRestingAfterReset() throws {
+        let player = NSObject()
+        let cases: [(String, AVAudioSession.Category, AVAudioSession.CategoryOptions)] = [
+            ("ambient", .ambient, []), ("playback", .ambient, []), ("playback-mix", .playback, [.mixWithOthers]),
+        ]
+        for (value, restingCategory, restingOptions) in cases {
+            for deactivationFails in [false, true] {
+                AudioSession.reset()
+                AudioSession.configuration = .init(value)
+                let notifications = NotificationCenter()
+                AudioSession.notifications = notifications
+                fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+                fake.calls = []
+
+                // A muted player arrives during a claimless callActivated(true): preparation
+                // leaves the session untouched while the call is active, then call deactivation
+                // and a subsequent media-services reset must still restore resting without hold().
+                AudioSession.callActivated(true)
+                AudioSession.playerCame(ObjectIdentifier(player))
+                XCTAssertEqual(fake.calls, [], "\(value) fail=\(deactivationFails): call keeps the session untouched")
+                XCTAssertEqual(fake.storedCategory, .soloAmbient, "\(value) fail=\(deactivationFails)")
+
+                if deactivationFails { fake.failure = "configure" }
+                AudioSession.callActivated(false)
+                XCTAssertEqual(fake.storedCategory, deactivationFails ? .soloAmbient : restingCategory,
+                               "\(value) fail=\(deactivationFails)")
+                XCTAssertFalse(fake.calls.contains("activate"), "\(value) fail=\(deactivationFails)")
+
+                fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+                fake.calls = []
+                notifications.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+                XCTAssertEqual(fake.storedCategory, restingCategory,
+                               "\(value) fail=\(deactivationFails): reset restores resting for the live player without hold()")
+                XCTAssertEqual(fake.storedMode, .default, "\(value) fail=\(deactivationFails)")
+                XCTAssertEqual(fake.storedOptions, restingOptions, "\(value) fail=\(deactivationFails)")
+                XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" }, ["configure"],
+                               "\(value) fail=\(deactivationFails): reset configures resting without activating")
+                AudioSession.playerWent(ObjectIdentifier(player))
+            }
+        }
+    }
+
+    func testSwitchingNotificationCentersRemovesPreviousObservers() throws {
+        let player = NSObject(), holder = NSObject()
+        // Register observers on an initial private center so posting didBecomeActiveNotification
+        // below never updates NotificationCenter.default's process-wide AppBackground cache.
+        AudioSession.reset()
+        AudioSession.configuration = .init("ambient")
+        let initialCenter = NotificationCenter()
+        AudioSession.notifications = initialCenter
+        try AudioSession.hold(ObjectIdentifier(holder))
+        AudioSession.release(ObjectIdentifier(holder))
+
+        // Switch to a second private center and prepare a live player.
+        AudioSession.reset()
+        AudioSession.configuration = .init("playback-mix")
+        let privateCenter = NotificationCenter()
+        AudioSession.notifications = privateCenter
+        fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+        AudioSession.playerCame(ObjectIdentifier(player))
+        XCTAssertEqual(fake.storedCategory, .playback)
+        XCTAssertEqual(fake.storedOptions, [.mixWithOthers])
+
+        var heard: [String] = []
+        AudioSession.listen(ObjectIdentifier(holder)) { event in
+            switch event {
+            case .reset: heard.append("reset")
+            case .appActive: heard.append("active")
+            case .background, .interruption: break
+            }
+        }
+        fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+        fake.calls = []
+        initialCenter.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+        initialCenter.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertEqual(heard, [], "previous center must not deliver to the active session")
+        XCTAssertEqual(fake.calls, [], "posting to the previous center must leave the fake untouched")
+        XCTAssertEqual(fake.storedCategory, .soloAmbient)
+        try AudioSession.hold(ObjectIdentifier(holder))
+        XCTAssertEqual(fake.calls, ["activate"], "reset on the previous center must not clear the cached configuration")
+        AudioSession.release(ObjectIdentifier(holder))
+
+        // The selected private center still delivers resets and activity and restores resting.
+        fake.calls = []
+        privateCenter.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+        privateCenter.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertEqual(heard, ["reset", "active"])
+        XCTAssertEqual(fake.storedCategory, .playback)
+        XCTAssertEqual(fake.storedOptions, [.mixWithOthers])
+        XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" }, ["configure"])
+
+        // Switching to a third private center removes the second center's observers immediately.
+        let nextCenter = NotificationCenter()
+        AudioSession.notifications = nextCenter
+        heard = []
+        fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+        fake.calls = []
+        privateCenter.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+        XCTAssertEqual(heard, [], "replaced private center must be unsubscribed before observe()")
+        XCTAssertEqual(fake.calls, [], "replaced private center must leave the fake untouched")
+        XCTAssertEqual(fake.storedCategory, .soloAmbient)
+
+        AudioSession.prepareForOutput()
+        XCTAssertEqual(fake.storedCategory, .playback, "installing observers on the new center checks the actual category")
+        XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" }, ["configure"])
+        fake.storedCategory = .soloAmbient; fake.storedMode = .default; fake.storedOptions = []
+        fake.calls = []
+        privateCenter.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+        XCTAssertEqual(heard, [], "replaced private center stays unsubscribed after observe() on the new center")
+        XCTAssertEqual(fake.calls, [])
+        nextCenter.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+        XCTAssertEqual(heard, ["reset"])
+        XCTAssertEqual(fake.storedCategory, .playback)
+        XCTAssertEqual(fake.calls.filter { $0 == "configure" || $0 == "activate" }, ["configure"])
+        AudioSession.playerWent(ObjectIdentifier(player))
+    }
 }
 #endif

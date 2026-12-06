@@ -90,6 +90,14 @@ package enum AudioSession {
         }
     }
     nonisolated(unsafe) static var session: any AudioSessionBackend = AVAudioSession.sharedInstance()
+    nonisolated(unsafe) static var notifications = NotificationCenter.default {
+        didSet {
+            guard notifications !== oldValue else { return }
+            observers.forEach(oldValue.removeObserver)
+            observers.removeAll()
+            applied = nil
+        }
+    }
     /// Where the session is changed, in order (file doc).
     static let queue = DispatchQueue(label: "exact.audio-session", qos: .userInitiated)
     /// Tracks whether the latest deferred capture activation failed, shared by claims that join it.
@@ -113,7 +121,9 @@ package enum AudioSession {
     }
     // This owner is the only category writer. A reset makes its last successful
     // configuration unknown; joining holders otherwise need no media-server reads.
-    nonisolated(unsafe) private static var applied: Configuration?
+    nonisolated(unsafe) private static var applied: Configuration? {
+        willSet { if newValue != nil { observe() } }
+    }
     nonisolated(unsafe) private static var activatedConfiguration: Configuration?
     /// The app's category and options, settable together for tests.
     nonisolated(unsafe) static var configuration = Configuration(Bundle.main.object(forInfoDictionaryKey: "ExactAudioSession") as? String)
@@ -130,7 +140,7 @@ package enum AudioSession {
     /// Every live media player, muted or not: deactivating the session would
     /// stop a running one, so the session is only given up when none is left.
     nonisolated(unsafe) private static var players: Set<ObjectIdentifier> = []
-    nonisolated(unsafe) private static var observing = false
+    nonisolated(unsafe) private static var observers: [NSObjectProtocol] = []
 
     /// A capture's claim: its mode, options, whether it may run in the
     /// background, and what it is told (1 interrupted, 2 the interruption
@@ -235,6 +245,7 @@ package enum AudioSession {
     }
     /// For tests: the next activation fails with this, as it can during a call.
     nonisolated(unsafe) static var nextHoldFailure: Error?
+    private static var unclaimed: Bool { holders.isEmpty && captures.isEmpty && configuring == nil && speeches.isEmpty && !inCall }
 
     /// Prepare for output that can start before anything holds the session (a
     /// GPU module's before its `exact:audio` request, a new media player's):
@@ -242,8 +253,9 @@ package enum AudioSession {
     /// claimed session. The driver's frozen clock opens no output; platform
     /// timing does.
     package static func prepareForOutput() {
-        guard !ExactEnv.agentFreezes, holders.isEmpty, captures.isEmpty, configuring == nil,
-              speeches.isEmpty, spoken == nil, !inCall else { return }
+        guard !ExactEnv.agentFreezes else { return }
+        observe()
+        guard unclaimed, spoken == nil else { return }
         try? apply(resting)
     }
 
@@ -720,23 +732,24 @@ package enum AudioSession {
     /// replace the interruption notification
     /// ([AVAudioSession](https://developer.apple.com/documentation/avfaudio/avaudiosession)).
     /// A media-services reset restores the owning call, capture or speech
-    /// configuration without activating it (D7).
+    /// configuration, or the resting one for a live player, without activating (D7).
     private static func observe() {
-        guard !observing else { return }
-        observing = true
-        let center = NotificationCenter.default
+        guard observers.isEmpty else { return }
+        func add(_ name: Notification.Name, _ body: @escaping @Sendable (Notification) -> Void) {
+            observers.append(notifications.addObserver(forName: name, object: nil, queue: .main, using: body))
+        }
         if #available(iOS 27, tvOS 27, *) {
-            center.addObserver(forName: AVAudioSession.didBecomeInactiveNotification, object: nil, queue: .main) { note in
+            add(AVAudioSession.didBecomeInactiveNotification) { note in
                 // The app's own deactivation is not an interruption.
                 let context = note.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext
                 if context?.source == .system { interrupted() }
             }
-            center.addObserver(forName: AVAudioSession.resumptionRecommendationNotification, object: nil, queue: .main) { note in
+            add(AVAudioSession.resumptionRecommendationNotification) { note in
                 let context = note.userInfo?[AVAudioSession.resumptionContextKey] as? AVAudioSession.ResumptionContext
                 resumable(context?.recommendation == .shouldResume)
             }
         } else {
-            center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { note in
+            add(AVAudioSession.interruptionNotification) { note in
                 guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                       let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
                 if type == .began { return interrupted() }
@@ -744,31 +757,31 @@ package enum AudioSession {
             }
         }
         for name in [UIApplication.didEnterBackgroundNotification, UIApplication.willEnterForegroundNotification] {
-            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+            add(name) { _ in
                 AppBackground.heard(name)
                 playbackChanged()
             }
         }
-        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+        add(UIApplication.didBecomeActiveNotification) { _ in
             heard(.appActive(othersPlaying: session.secondaryAudioShouldBeSilencedHint))
         }
-        center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { _ in
+        add(AVAudioSession.mediaServicesWereResetNotification) { _ in
             active = false
             applied = nil
             activatedConfiguration = nil
             defer { playbackChanged() }
+            if speeches.isEmpty, holders.isEmpty { spoken = nil }
             if inCall { configureCall() }
-            else {
-                if let claim = configuring { try? apply(.init(category: .playAndRecord, mode: claim.mode, options: claim.options)) }
-                else if let type = spoken {
-                    let (mode, options) = speechConfiguration(type)
-                    try? apply(.init(category: .playback, mode: mode, options: options))
-                }
+            else if let claim = configuring { try? apply(.init(category: .playAndRecord, mode: claim.mode, options: claim.options)) }
+            else if let type = spoken {
+                let (mode, options) = speechConfiguration(type)
+                try? apply(.init(category: .playback, mode: mode, options: options))
             }
             heard(.reset)
             tell(3)
+            if !players.isEmpty, !ExactEnv.agentFreezes, unclaimed { spoken = nil; prepareForOutput() }
         }
-        center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { _ in tell(4) }
+        add(AVAudioSession.routeChangeNotification) { _ in tell(4) }
     }
 }
 #endif
