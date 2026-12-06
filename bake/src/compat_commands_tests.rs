@@ -1,0 +1,131 @@
+use super::{app, Manifest};
+
+#[test]
+fn document_scroll_by_is_refused_on_apple_and_admitted_on_web_and_painted_hosts() {
+    // The element-only command digest must not admit a document-scroll update.
+    let element_only = {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        for name in contract_syntax::HOST_COMMANDS {
+            let shape = match *name {
+                "share" => "3",
+                "showFile" => "2",
+                "stopSounds" => "1",
+                "setSounds" => "5",
+                "playSounds" => "1:4|5|6",
+                "playSound" => "6",
+                "sendMIDI" => "3",
+                "scrollIntoView" => "4|7",
+                "saveFile" => "3|4",
+                _ => "positional",
+            };
+            h.update(format!("{name}:{shape}\n"));
+        }
+        h.finalize()[..16]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    };
+    assert_ne!(crate::compat::commands_digest(), element_only);
+
+    let dir = app("scroll-by-doc");
+    let mut manifest = Manifest::read(&dir).unwrap();
+    manifest.json["deploy"]["store"] = serde_json::json!({"windows": "0"});
+    let doc = "component App\n  action down\n    scrollBy(0, 200)\n  view\n    column\n      button \"Down\" press=down\n";
+    let elem = "component App\n  action down\n    scrollBy(\"port\", 0, 200)\n  view\n    scroll id=\"port\" height=100\n      button \"Down\" press=down\n";
+    std::fs::write(dir.join("app.contract"), doc).unwrap();
+    for (platform, target) in [
+        ("macos", "aarch64-apple-darwin"),
+        ("macos", "aarch64-linux-android"),
+        ("ios", "aarch64-apple-ios"),
+        ("ios", "aarch64-apple-tvos"),
+        ("ios", "aarch64-apple-watchos"),
+        ("ios", "aarch64-linux-android"),
+    ] {
+        let err = crate::compatibility_id(&dir, platform, target, &manifest, Some(""), false)
+            .expect_err(&format!("{platform}/{target}"));
+        assert!(
+            err.contains("scrollBy(x, y)") && err.contains("Apple hosts"),
+            "{platform}/{target}: {err}"
+        );
+    }
+    for (platform, target) in [
+        ("web", "wasm32-unknown-unknown"),
+        ("web", "x86_64-unknown-linux-gnu"),
+        ("web", "aarch64-apple-darwin"),
+        ("web", "aarch64-linux-android"),
+        ("linux", "x86_64-unknown-linux-gnu"),
+        ("linux", "aarch64-apple-darwin"),
+        ("linux", "aarch64-linux-android"),
+        ("android", "aarch64-linux-android"),
+        ("windows", "x86_64-pc-windows-msvc"),
+    ] {
+        assert!(
+            crate::compatibility_id(&dir, platform, target, &manifest, Some(""), false).is_ok(),
+            "{platform}/{target}"
+        );
+    }
+
+    // A shipped plan without a root `app.contract` (`OUT_DIR/app.plan` or a game's
+    // `app/app.contract`) is refused on Apple through the same resolved-plan check.
+    std::fs::remove_file(dir.join("app.contract")).unwrap();
+    let out = dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(
+        out.join("app.plan"),
+        contract::compile(doc).unwrap().encode(),
+    )
+    .unwrap();
+    let shipped = crate::icon_rules::shipped(&dir, None, Some(&out))
+        .unwrap()
+        .unwrap();
+    for platform in ["ios", "macos"] {
+        let err = crate::compat::refuse_unrun_commands([&shipped], platform).expect_err(platform);
+        assert!(
+            err.contains("scrollBy(x, y)") && err.contains("Apple hosts"),
+            "{platform}: {err}"
+        );
+    }
+    for platform in ["web", "linux", "android", "windows"] {
+        assert!(
+            crate::compat::refuse_unrun_commands([&shipped], platform).is_ok(),
+            "{platform}"
+        );
+    }
+
+    std::fs::create_dir_all(dir.join("app")).unwrap();
+    std::fs::write(dir.join("app/app.contract"), doc).unwrap();
+    let err = crate::compatibility_id(&dir, "ios", "aarch64-apple-ios", &manifest, Some(""), false)
+        .expect_err("game");
+    assert!(
+        err.contains("scrollBy(x, y)") && err.contains("Apple hosts"),
+        "{err}"
+    );
+    assert!(crate::compatibility_id(
+        &dir,
+        "web",
+        "wasm32-unknown-unknown",
+        &manifest,
+        Some(""),
+        false
+    )
+    .is_ok());
+    std::fs::remove_dir_all(dir.join("app")).unwrap();
+
+    // Three-argument element form keeps main's behavior on every host.
+    std::fs::write(dir.join("app.contract"), elem).unwrap();
+    for (platform, target) in [
+        ("macos", "aarch64-apple-darwin"),
+        ("ios", "aarch64-apple-ios"),
+        ("web", "wasm32-unknown-unknown"),
+        ("linux", "x86_64-unknown-linux-gnu"),
+        ("android", "aarch64-linux-android"),
+        ("windows", "x86_64-pc-windows-msvc"),
+    ] {
+        assert!(
+            crate::compatibility_id(&dir, platform, target, &manifest, Some(""), false).is_ok(),
+            "{platform}/{target}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

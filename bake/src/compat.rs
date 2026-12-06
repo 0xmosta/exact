@@ -160,6 +160,22 @@ pub use sources::{
 };
 pub(crate) use sources::{Compiled, Sources};
 
+/// Refuses a plan that runs `scrollBy(x, y)` for a host that does not run it
+/// (LLP 1010 §6.5).
+pub(crate) fn refuse_unrun_commands<'a>(
+    plans: impl IntoIterator<Item = &'a exact_plan::Plan>,
+    platform: &str,
+) -> Result<(), String> {
+    if matches!(platform, "ios" | "macos" | "tvos" | "watchos" | "apple")
+        && plans
+            .into_iter()
+            .any(exact_runner::uses::runs_document_scroll_by)
+    {
+        return Err("`scrollBy(x, y)` is unavailable on Apple hosts".into());
+    }
+    Ok(())
+}
+
 /// `deploy.store.<platform>`, but `"0"` for a Mac App Store build (`EXACT_APPSTORE`,
 /// which `host/apple/build.mjs --appstore` sets): App Review Guideline 2.4.5(vii)
 /// allows updates only through the store, so it links no update store and app.json
@@ -179,7 +195,7 @@ pub(crate) fn store_level_of(manifest: &Manifest, platform: &str, appstore: bool
 
 pub(crate) fn compatibility_id_inner(
     app_dir: &Path,
-    (platform, target): (&str, &str),
+    (requested_platform, target): (&str, &str),
     manifest: &Manifest,
     grants: Option<&str>,
     rust_grants: Option<&str>,
@@ -195,7 +211,7 @@ pub(crate) fn compatibility_id_inner(
     let platform = if target.contains("android") {
         "android"
     } else {
-        platform
+        requested_platform
     };
     // A receipt that does not say links the executor: it cannot be shown unneeded.
     let host_work =
@@ -305,6 +321,12 @@ pub(crate) fn compatibility_id_inner(
         ships
             .into_iter()
             .chain(entries.values().map(|entry| &entry.plan)),
+    )?;
+    refuse_unrun_commands(
+        ships
+            .into_iter()
+            .chain(entries.values().map(|entry| &entry.plan)),
+        requested_platform,
     )?;
     // From the plan that ships, which the APK's build reads: a TypeScript
     // bake's marks the resources its module answers, which link the host's
@@ -489,6 +511,7 @@ pub(crate) fn commands_digest() -> String {
             "playSounds" => "1:4|5|6",
             "playSound" => "6",
             "sendMIDI" => "3",
+            "scrollBy" => "2|3",
             "scrollIntoView" => "4|7",
             "saveFile" => "3|4",
             _ => "positional",

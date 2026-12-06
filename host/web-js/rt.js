@@ -1316,8 +1316,9 @@ export const Hosts = {
     if (e) e.scrollIntoView({ block: block ?? 'start', inline: inline ?? 'nearest', behavior: behavior ?? 'auto' });
     else say(`scrollIntoView "${id}" refused: no live node with that id`);
   },
-  // LLP 1101.004 R3
+  // LLP 1101.004 R3, LLP 1010: document viewport (x, y) or named scroll container (id, x, y).
   scrollBy: (id, x, y) => {
+    if (y === undefined) return globalThis.scrollBy?.(id, x);
     const e = liveById(id);
     if (e) e.scrollBy(x, y);
     else say(`scrollBy "${id}" refused: no live node with that id`);

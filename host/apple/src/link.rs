@@ -1013,4 +1013,38 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn document_scroll_by_is_refused_at_apple_boot_while_element_form_boots() {
+        let doc = contract::compile(
+            "component A\n  action down\n    scrollBy(0, 200)\n  view\n    button \"Down\" press=down\n",
+        )
+        .unwrap()
+        .encode();
+        let refused = crate::Host::boot(
+            &doc,
+            (),
+            Box::new(exact_kernel::MonospaceMeasurer::default()),
+            300.,
+            200.,
+        )
+        .map(|_| ());
+        assert!(
+            matches!(&refused, Err(crate::HostError::Unsupported(why)) if why.contains("scrollBy(x, y)") && why.contains("Apple hosts")),
+            "{refused:?}"
+        );
+        let elem = contract::compile(
+            "component A\n  action down\n    scrollBy(\"port\", 0, 200)\n  view\n    scroll id=\"port\" height=100\n      button \"Down\" press=down\n",
+        )
+        .unwrap()
+        .encode();
+        assert!(crate::Host::boot(
+            &elem,
+            (),
+            Box::new(exact_kernel::MonospaceMeasurer::default()),
+            300.,
+            200.,
+        )
+        .is_ok());
+    }
 }

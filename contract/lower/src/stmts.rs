@@ -152,6 +152,18 @@ impl Lowerer<'_> {
                         .get_or_init(|| PictureIds::in_view(&self.root.view))
                         .share_pictures(args)?;
                 }
+                // @ref LLP 1010 §6.5 — the document form, refused where no host runs it.
+                let refused = match self.profile {
+                    crate::Profile::Terminal => Some(
+                        "the terminal has no page scroller for `scrollBy(x, y)`; \
+                         `scrollBy(\"id\", x, y)` scrolls a named one",
+                    ),
+                    crate::Profile::Watch => Some("watchOS does not run `scrollBy(x, y)`"),
+                    crate::Profile::Web | crate::Profile::WebJs => None,
+                };
+                if let Some(message) = refused.filter(|_| name == "scrollBy" && args.len() == 2) {
+                    return crate::err("lower-scroll-by-host", message, *span);
+                }
                 crate::frames::check_command(&self.root.view, name, args)?;
                 let iframe = name == "postMessage"
                     && !matches!(args.get(1), Some(Expr::Str(target, _)) if self.canvas_targets.contains(target));

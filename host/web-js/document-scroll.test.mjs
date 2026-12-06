@@ -600,3 +600,90 @@ chromeTest('a page with no routes marks its scroll document and follows a bound 
     }
   }, {}, {}, 'js');
 }, 120000);
+
+// #2785 item 6: `scrollBy(x, y)` scrolls the document viewport, clamps at both ends,
+// accepts zero travel with no refusal, and leaves scrollable children put.
+chromeTest('scrollBy(x, y) scrolls the document, clamps, and leaves inner scrollers put', async () => {
+  const source = `routes nav
+  home "/" render=build activate=idle
+    short "/short" render=build activate=idle
+
+component App
+  action down
+    scrollBy(0, 200)
+  action toEnd
+    scrollBy(0, 99999)
+  action toStart
+    scrollBy(0, -99999)
+  action childDown
+    scrollBy("child", 0, 80)
+  action openShort
+    nav = push(nav, path("short"))
+  action back
+    nav = back(nav)
+  view
+    main navigationKey=\`\${top(nav).id}\` navigationBack="back" width="100%" height="100%"
+      for e in stack(nav).slice(-1) key=e.id
+        if e.name == "home"
+          column navigationKey=\`\${e.id}\`
+            button "Down" press=down testId="down"
+            button "End" press=toEnd testId="end"
+            button "Start" press=toStart testId="start"
+            button "Child" press=childDown testId="child-down"
+            button "Short" press=openShort testId="open-short"
+            scroll id="child" testId="child" height=100
+              column height=500
+                text "inner"
+            column height=2000
+              text "spacer"
+        if e.name == "short"
+          column navigationKey=\`\${e.id}\`
+            button "Down" press=down testId="short-down"
+            button "Back" press=back testId="short-back"
+`;
+  await renderedPages(source, async (_, _html, dist) => {
+    const server = await serve(dist), browser = await suiteBrowser();
+    try {
+      const page = await browser.newPage({ viewport: { width: 400, height: 600 } });
+      const settle = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const scroll = () => page.evaluate(() => ({
+        y: Math.round(window.scrollY),
+        max: Math.round(document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight),
+        child: Math.round(document.getElementById('child')?.scrollTop ?? -1),
+      }));
+
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => globalThis.exact?.ready === true, null, { timeout: 10000 });
+
+      // 1. Page moves by the amount while a scrollable child's offset stays put; 3-arg moves child only.
+      await page.getByTestId('child-down').evaluate(button => button.click());
+      await settle();
+      expect(await scroll()).toMatchObject({ y: 0, child: 80 });
+      await page.getByTestId('down').evaluate(button => button.click());
+      await settle();
+      expect(await scroll()).toMatchObject({ y: 200, child: 80 });
+
+      // 2. Clamped at both ends.
+      await page.getByTestId('end').evaluate(button => button.click());
+      await settle();
+      const atEnd = await scroll();
+      expect(atEnd.y).toBe(atEnd.max);
+      expect(atEnd.max).toBeGreaterThan(1000);
+      await page.getByTestId('start').evaluate(button => button.click());
+      await settle();
+      expect(await scroll()).toMatchObject({ y: 0, child: 80 });
+
+      // 3. Zero travel moves zero with no refusal.
+      await page.click('[data-testid="open-short"]');
+      await page.waitForFunction(() => location.pathname === '/short', null, { timeout: 5000 });
+      await settle();
+      const beforeJournal = await page.evaluate(() => globalThis.exact.journal.length);
+      await page.click('[data-testid="short-down"]');
+      await settle();
+      expect(await page.evaluate(n => [Math.round(window.scrollY), globalThis.exact.journal.slice(n).filter(l => l.includes('refused'))], beforeJournal)).toEqual([0, []]);
+    } finally {
+      await browser.close();
+      await server.stop();
+    }
+  }, {}, {}, 'js');
+}, 120000);

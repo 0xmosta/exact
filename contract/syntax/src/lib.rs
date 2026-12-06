@@ -212,8 +212,7 @@ pub const HOST_COMMANDS: &[&str] = &[
     // @ref LLP 1070.000 — a virtualized list's row brought into view, by key.
     "scrollIntoView",
     "cancelReorder",
-    // @ref LLP 1101.004 R3 — `Element.scrollBy(x, y)` by the scroller's
-    // `id`, in pixels: a reader's `j` and `k`.
+    // @ref LLP 1010 §6.5 (document), LLP 1101.004 R3 (element).
     "scrollBy",
     // The inverse of a canvas's `message=`: `postMessage(text, "world")` queues
     // text into the surface of that name, delivered in order, never coalesced.

@@ -15,6 +15,12 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+- **A dev loop offers a `scrollBy(x, y)` plan to a client whose host refuses it (#2785, 2026-12-06).** `host/web/dev.mjs` advertises every generation to every client; an Apple or wasm client refuses the plan at admission by name. Withhold by platform if this is met in practice.
+- **`scrollBy(x, y)` and a followed `scroll document` (#2785, 2026-12-06).** `scrollFollowers` in `host/web/navigation/scroll.js` follows the marked element, not the document's port, so a followed page neither follows growth nor yields to the command.
+- **The wasm web target's build accepts `scrollBy(x, y)` (#2785, 2026-12-06).** `exact-bake` is given `web` and `wasm32-unknown-unknown` for both web targets (`buildBake` in `scripts/app.mjs`), so only `admit` in `host/web/src/link.rs` refuses. Run the command in `host/web/wasm/commit.js`, beside the element form the wasm host also lacks, or tell the bake which host its plan is for.
+- **Web: a followed page loses its end when content outside the marked scroller grows** (#2785, 2026-12-05, round-4 review; `host/web/navigation/scroll.js:113`). The follower's `ResizeObserver` watches the marked element and its children, so a sibling that grows the document goes unseen: in Chromium a page followed at its 610 px end stays at 610 when a sibling image raises the end to 850. While the marked element's scroll port is the document, observe the document's content size too.
+- **Painted: `scrollBy` (element and document forms) clamps against the last displayed picture when content grows in the same commit with an attached display** (#2785, 2026-12-05, round-6 cut; `host/painted/src/presenter/reveal.rs:484`). With a display attached, `scroll_element_by` reads `self.display.bounds` / `self.document()` rather than committed layout, matching `scrollIntoView` (`Geometry::Presented`). If a single action grows a short page or scroller and immediately calls `scrollBy`, stage and reconcile both forms consistently with `Presenter`'s display-acknowledgement path.
+- **Painted: `scrollIntoView` aligns the page to a viewport-fixed element** (#2785, 2026-12-05, round-5 review; `host/painted/src/presenter/reveal.rs:763`). Calling `scrollIntoView("bar")` (`block="start"`) on a `position="fixed"` box whose containing block is the viewport scrolls `self.page`, whereas Chromium leaves the page in place. Skip page alignment when the target does not move with the document.
 
 
 

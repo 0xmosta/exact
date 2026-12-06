@@ -70,6 +70,8 @@ pub enum HostError {
     RuntimeIdExhausted,
     /// The plan uses these capabilities, which this artifact doesn't link (LLP 1047 D6).
     Unlinked(String),
+    /// The plan runs a command this host does not support (LLP 1010 §6.5).
+    Unsupported(&'static str),
 }
 
 impl std::fmt::Display for HostError {

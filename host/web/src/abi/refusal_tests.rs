@@ -22,7 +22,7 @@ impl DataSource for Data {
     }
 }
 
-fn output(bridge: &Bridge<Data>, len: u32) -> Json {
+fn output<D: DataSource>(bridge: &Bridge<D>, len: u32) -> Json {
     serde_json::from_slice(bridge.output_bytes(len as usize)).unwrap()
 }
 
@@ -321,4 +321,60 @@ fn the_hosts_check_refuses_a_marked_typed_event_before_the_clock_moves() {
     let batch = host.dispatch_at(0, exact_runner::Event::Act(Box::new(release)), 5000.);
     assert!(batch.contains("invalid height release"), "{batch}");
     assert_eq!(bridge.host.as_ref().unwrap().runner().now_ms(), before);
+}
+
+#[test]
+fn plan_and_module_reloads_refuse_document_scroll_by_and_keep_the_live_host() {
+    let doc = contract::compile(
+        "component App\n  action down\n    scrollBy(0, 200)\n  view\n    button \"Down\" press=down\n",
+    )
+    .unwrap()
+    .encode();
+    let expected = "`scrollBy(x, y)` is unavailable on the wasm web host";
+    preserves_state(
+        |b| {
+            let len = b.input_write(&doc);
+            b.boot_plan(len, Data, 400., 400., "/")
+        },
+        expected,
+    );
+
+    // Module replacement (`app.ts` / portable Rust) passes `replacement` and `activate`
+    // and is still refused at `admit` before replacing the live host.
+    struct Ready;
+    impl DataSource for Ready {
+        fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
+            Err(DataError::UnknownSource(name.into()))
+        }
+        fn replacement(&self, _: &[u8], _: &str, _: Vec<u8>) -> Result<Self, DataError> {
+            Ok(Ready)
+        }
+        fn activate(&mut self) -> Result<(), DataError> {
+            Ok(())
+        }
+    }
+    crate::link::link_for_tests();
+    let good = contract::compile("component App\n  view\n    text \"ok\"\n")
+        .unwrap()
+        .encode();
+    let mut bridge = Bridge::new();
+    let len = bridge.boot(&good, Ready, 400., 400., "/");
+    assert_eq!(output(&bridge, len)["error"], Json::Null);
+    let generation = bridge.host.as_ref().unwrap().runner().generation();
+    let mut payload = doc.clone();
+    payload.extend_from_slice(b"{\"ok\":true}");
+    payload.extend_from_slice(b"mod");
+    bridge.input_write(&payload);
+    let len = bridge.boot_module([doc.len(), 11, 3], Ready, true);
+    let refused = output(&bridge, len);
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|s| s.contains(expected)),
+        "{refused}"
+    );
+    assert_eq!(
+        bridge.host.as_ref().unwrap().runner().generation(),
+        generation
+    );
 }

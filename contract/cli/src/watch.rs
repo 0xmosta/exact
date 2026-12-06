@@ -372,6 +372,15 @@ mod tests {
     }
 
     #[test]
+    fn the_document_scroll_by_is_refused() {
+        let app = App::new(&[(
+            "watch.contract",
+            "component Root\n  action go\n    scrollBy(0, 16)\n  view\n    button \"Go\" press=go\n",
+        )]);
+        assert_eq!(app.compile("Root"), ["lower-scroll-by-host"]);
+    }
+
+    #[test]
     fn the_named_component_must_be_the_files_first() {
         let app = App::new(&[(
             "watch.contract",

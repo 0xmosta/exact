@@ -101,3 +101,28 @@ fn a_gui_source_builds_for_the_terminal_with_its_refusals_as_warnings() {
         assert_eq!(app.run(refused).status.code(), Some(2), "{refused:?}");
     }
 }
+
+/// A command the terminal does not run is refused, not warned: no plan is written for it.
+#[test]
+fn a_gui_source_whose_action_scrolls_the_document_builds_no_terminal_plan() {
+    let app = crate::diagnostics::App::new("surface-scroll-by");
+    app.write(
+        "app.contract",
+        "component App\n  action down\n    scrollBy(0, 200)\n  view\n    button \"Down\" press=down\n",
+    );
+    let built = app.run(&[
+        "app.contract",
+        "-o",
+        "t.plan",
+        "--surface",
+        "terminal",
+        "--json",
+    ]);
+    let said = crate::diagnostics::diagnostics(&built, 1);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(
+        [&said[0]["id"], &said[0]["severity"]],
+        ["lower-scroll-by-host", "error"]
+    );
+    assert!(!app.0.join("t.plan").exists());
+}

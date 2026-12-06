@@ -192,6 +192,8 @@ pub enum HostError {
     /// The plan uses capabilities this archive doesn't link, by name
     /// (LLP 1047.001 D5): `Unlinked("grouped_lists")`.
     Unlinked(String),
+    /// The plan runs a command this host does not support (LLP 1010 §6.5).
+    Unsupported(&'static str),
     RuntimeIdExhausted,
 }
 
@@ -579,7 +581,12 @@ impl<D: DataSource> Host<D> {
             None => None,
         };
         let carried = entry_props.as_ref().or(carried);
-        // Before anything is built from it (LLP 1047.001 D5).
+        // Before anything is built from it (LLP 1047.001 D5; LLP 1010 §6.5).
+        if exact_runner::uses::runs_document_scroll_by(&plan) {
+            return Err(HostError::Unsupported(
+                "`scrollBy(x, y)` is unavailable on Apple hosts",
+            ));
+        }
         if let Some(names) = crate::link::missing(&plan, crate::link::linked()) {
             return Err(HostError::Unlinked(names));
         }

@@ -10,6 +10,9 @@ mod data_crate_tests;
 #[path = "compat_widgets_tests.rs"]
 mod widgets_tests;
 
+#[path = "compat_commands_tests.rs"]
+mod commands_tests;
+
 #[test]
 fn default_media_artwork_only_identifies_phone_binaries() {
     let dir = app("default-artwork");
@@ -195,6 +198,7 @@ fn list_scroll_offset_requires_a_new_binary_cohort() {
                 "playSounds" => "1:4|5|6",
                 "playSound" => "6",
                 "sendMIDI" => "3",
+                "scrollBy" => "2|3",
                 "scrollIntoView" => list_shape,
                 "saveFile" => "3|4",
                 _ => "positional",

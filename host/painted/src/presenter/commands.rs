@@ -248,7 +248,7 @@ impl<D: DataSource> Presenter<D> {
             "scrollIntoView" => self.scroll_element_into_view(&c.args),
             // The runner's own, once a fragment's route has its content (LLP 1153 D5).
             "scrollToFragment" => self.scroll_to_fragment(&c.args),
-            // `Element.scrollBy(x, y)`, by its id.
+            // `Window.scrollBy(x, y)` on the page, or `Element.scrollBy(x, y)` by its id.
             "scrollBy" => self.scroll_element_by(&c.args),
             // The inverse of `message=`: text into the named surface's
             // canvas, stamped now and delivered in order with its input.

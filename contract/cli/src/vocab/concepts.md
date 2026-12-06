@@ -60,7 +60,7 @@ It derives `bluetooth-central` in `UIBackgroundModes` on iOS only. The native
 module owns Bluetooth calls; see docs/reference.md#bluetooth-in-a-native-module.
 
 ## scroll: scrolling to the top, or to an item
-names: scrollTo, scrollToTop, scroll-to-top, scrollToIndex, scrollIntoView, scrollTop, scrollToEnd, scrollToBottom, scroll-to-bottom
+names: scrollTo, scrollToTop, scroll-to-top, scrollToIndex, scrollIntoView, scrollBy, scrollTop, scrollToEnd, scrollToBottom, scroll-to-bottom
 
 From an action, `scrollIntoView(id)` scrolls every scroller above the element with that `id`
 until it shows, as the web's `Element.scrollIntoView()` does: `block="start"` by default
@@ -99,10 +99,18 @@ component App
   To restore after remount, save `ScrollEvent.firstVisibleKey` and
   `firstVisibleOffset` in the app, then call `scrollIntoView("list-id", key, offset=within)`.
   The optional key is text; the offset is signed CSS pixels into the row on the list's axis.
+- `scrollBy(x, y)` scrolls the document viewport by CSS pixels (`Window.scrollBy`) and
+  `scrollBy(id, x, y)` scrolls a named container (`Element.scrollBy`), both clamped to
+  the scroller's travel (zero travel moves zero). Web JS and painted hosts run both.
+  Terminal and watchOS refuse `scrollBy(x, y)` at compile time; iOS, macOS, tvOS and
+  watchOS refuse it in `exact-bake` and at boot; terminal and the wasm web host refuse
+  it at boot (the wasm web build accepts it). In a dev loop an Apple or wasm client
+  refuses a plan that adds it by name at boot, and `scrollBy(x, y)` neither follows nor
+  releases a `scroll document` with `scrollFollowEnd`.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
   nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`).
 
-More: docs/contract-grammar.md#host-commands (`scrollIntoView`)
+More: docs/contract-grammar.md#host-commands (`scrollIntoView`, `scrollBy`)
 
 ## loading: what shows before the data, and while it loads
 names: spinner, skeleton, baked, bake, first-frame

@@ -294,3 +294,24 @@ fn a_list_edge_a_correction_reaches_within_the_act_is_not_the_acts() {
         assert_eq!(width(&host), before, "{case}");
     }
 }
+
+#[test]
+fn booting_a_plan_with_document_scroll_by_is_refused_by_name_while_element_form_boots() {
+    let doc = contract::compile(
+        "component A\n  action down\n    scrollBy(0, 16)\n  view\n    button \"Down\" press=down\n",
+    )
+    .unwrap();
+    let err = match Host::boot(doc, (), Mode::Fullscreen, 80, 24) {
+        Ok(_) => panic!("expected terminal boot to refuse scrollBy(x, y)"),
+        Err(err) => err,
+    };
+    assert!(
+        err.contains("scrollBy(x, y)") && err.contains("terminal"),
+        "{err}"
+    );
+    let elem = contract::compile(
+        "component A\n  action down\n    scrollBy(\"port\", 0, 16)\n  view\n    scroll id=\"port\" height=\"10lh\"\n      button \"Down\" press=down\n",
+    )
+    .unwrap();
+    assert!(Host::boot(elem, (), Mode::Fullscreen, 80, 24).is_ok());
+}

@@ -926,7 +926,7 @@ const MIDI_COMMANDS: &[&str] = &["sendMIDI", "requestMIDIAccess"];
 /// table's commands (LLP 1096; LLP 1125 D3): what links the JS target's
 /// table and its output.
 pub fn runs_sounds(plan: &Plan) -> bool {
-    declares_sounds(plan) || runs_command(plan, SOUND_COMMANDS)
+    declares_sounds(plan) || runs_command(plan, |name, _| SOUND_COMMANDS.contains(&name))
 }
 
 fn declares_sounds(plan: &Plan) -> bool {
@@ -940,7 +940,7 @@ fn declares_sounds(plan: &Plan) -> bool {
 /// without access no note is sent.
 pub fn uses_midi(plan: &Plan) -> bool {
     reads_midi(plan)
-        || runs_command(plan, MIDI_COMMANDS)
+        || runs_command(plan, |name, _| MIDI_COMMANDS.contains(&name))
         || hears_midi(plan)
         || plan.sequences.iter().any(|q| {
             constant_str(plan, plan.code(q.clock_out)) != Some("")
@@ -965,7 +965,7 @@ fn hears_midi(plan: &Plan) -> bool {
 /// Whether the plan floats an image in picture in picture (LLP 1042 §9),
 /// which the video arm carries on Apple.
 pub fn uses_picture_in_picture(plan: &Plan) -> bool {
-    runs_command(plan, &[PICTURE_IN_PICTURE])
+    runs_command(plan, |name, _| name == PICTURE_IN_PICTURE)
 }
 
 /// A remote or computed image, media source, video poster or iframe URL
@@ -991,29 +991,34 @@ pub fn keeps_midi(plan: &Plan) -> bool {
 /// Whether the plan's code runs `setLocale`: only then does a language the
 /// app chose, kept in the store, choose its strings at the next launch.
 pub fn chooses_locale(plan: &Plan) -> bool {
-    runs_command(plan, &["setLocale"])
+    runs_command(plan, |name, _| name == "setLocale")
 }
 
 /// Whether the plan runs `setScheme`: then the scheme it chose is kept
 /// across launches.
 pub fn chooses_scheme(plan: &Plan) -> bool {
-    runs_command(plan, &["setScheme"])
+    runs_command(plan, |name, _| name == "setScheme")
 }
 
 /// Whether an action can cross-fade the window into its commit
 /// (`startViewTransition()`, LLP 1013.003): a painted host then keeps the
 /// drawing of each frame it shows, to fade from.
 pub fn transitions_window(plan: &Plan) -> bool {
-    runs_command(plan, &["startViewTransition"])
+    runs_command(plan, |name, _| name == "startViewTransition")
 }
 
-fn runs_command(plan: &Plan, names: &[&str]) -> bool {
+/// Whether the plan's code runs the two-argument document form `scrollBy(x, y)`.
+pub fn runs_document_scroll_by(plan: &Plan) -> bool {
+    runs_command(plan, |name, argc| name == "scrollBy" && argc == 2)
+}
+
+fn runs_command(plan: &Plan, want: impl Fn(&str, u64) -> bool) -> bool {
     let mut runs = false;
     plan.each_code(&mut |code| {
         runs = runs
             || crate::vm::instructions(plan.read_code(plan.code(code)).0)
                 .flatten()
-                .any(|i| command_name(plan, &i).is_some_and(|name| names.contains(&name)));
+                .any(|i| command_name(plan, &i).is_some_and(|name| want(name, i.args[1])));
     });
     runs
 }
@@ -1288,5 +1293,19 @@ mod window_tests {
             "    startViewTransition()\n"
         )));
         assert!(!super::transitions_window(&plan("")));
+    }
+
+    #[test]
+    fn runs_document_scroll_by_distinguishes_two_argument_form_from_element_form() {
+        let plan = |run: &str| {
+            let source = format!(
+                "component A\n  action go\n    {run}\n  view\n    scroll id=\"port\" height=100\n      text \"scrollBy\"\n"
+            );
+            contract::compile(&source).unwrap_or_else(|e| panic!("{source}: {e:?}"))
+        };
+        assert!(super::runs_document_scroll_by(&plan("scrollBy(0, 200)")));
+        assert!(!super::runs_document_scroll_by(&plan(
+            "scrollBy(\"port\", 0, 200)"
+        )));
     }
 }

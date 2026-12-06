@@ -234,6 +234,16 @@ mod tests {
     }
 
     #[test]
+    fn the_document_scroll_by_is_refused_and_a_named_one_compiles() {
+        let document =
+            "component A\n  action go\n    scrollBy(0, 16)\n  view\n    button \"Go\" press=go\n";
+        let err = crate::compile_terminal(document).unwrap_err();
+        assert_eq!(err.id, "lower-scroll-by-host", "{err}");
+        let named = "component A\n  action go\n    scrollBy(\"page\", 0, 16)\n  view\n    scroll id=\"page\" height=\"10lh\"\n      button \"Go\" press=go\n";
+        crate::compile_terminal(named).expect("a named scroller's scrollBy");
+    }
+
+    #[test]
     fn every_admitted_row_names_a_schema_row() {
         assert!(column().len() >= 70, "the schema's terminal column is read");
         for name in column().keys() {

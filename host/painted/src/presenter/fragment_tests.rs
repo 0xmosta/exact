@@ -16,12 +16,16 @@ fn plan() -> Vec<u8> {
 
 /// The plan with `port` written on the detail's scroller.
 fn plan_with(port: &str) -> Vec<u8> {
+    crate::test_plan(&source_with(port))
+}
+
+fn source_with(port: &str) -> String {
     let rows = |from: usize| -> String {
         (from..from + 10)
             .map(|i| format!("                box height=50 id=\"row-{i}\"\n"))
             .collect()
     };
-    let source = format!(
+    format!(
         r##"routes nav
   home "/"
     detail "/detail"
@@ -64,8 +68,7 @@ component App
 {}"##,
         rows(0),
         rows(10)
-    );
-    crate::test_plan(&source)
+    )
 }
 
 fn boot() -> Presenter<()> {
@@ -73,8 +76,12 @@ fn boot() -> Presenter<()> {
 }
 
 fn boot_with(port: &str) -> Presenter<()> {
+    boot_plan(&plan_with(port))
+}
+
+fn boot_plan(plan: &[u8]) -> Presenter<()> {
     let (mut p, error) = Presenter::boot_with_fixture_fonts(
-        &plan_with(port),
+        plan,
         (),
         (400., 800.),
         1.,
@@ -137,6 +144,28 @@ fn a_fragment_scrolls_its_own_routes_element_to_the_start() {
         Some(id(&p, "aim")),
         "Shift-Tab: the stop before it"
     );
+}
+
+#[test]
+fn document_scroll_by_leaves_a_pending_route_fragment_armed() {
+    // A root taller than the window gives the page travel of its own.
+    let source = source_with("").replace(r#"height="100%""#, "height=1800");
+    let mut p = boot_plan(&crate::test_plan(&source));
+    let port = open(
+        &mut p,
+        "moves",
+        Some(|p, _| {
+            assert!(p.fragment_armed.is_some());
+            p.scroll_element_by(&[
+                exact_plan::Value::Number(0.),
+                exact_plan::Value::Number(100.),
+            ]);
+            assert_eq!(p.page, (0., 100.));
+        }),
+    );
+    let logs = crate::agent::handle(&mut p, r#"{"op":"logs"}"#);
+    assert!(!logs.contains("refused"), "{logs}");
+    assert_eq!(p.scroll_of(port).1, 500.);
 }
 
 #[test]

@@ -2904,3 +2904,15 @@ in source.
 **A `then` that takes its reply (Charlie, 2026-12-05, "lets just go w all your recs"; expo/exact#3336; LLP 1016.001 D2; take waived, none offered).** A mutation's `then` action may take one parameter of the mutation's answer type: the reply captured when the answer was admitted, the last one when several are admitted before the action runs. A parameterless `then` is unchanged. Unblocks one handler shared by every mutation of a shape (#3336's app has 73 one-per-mutation handlers). Still out: `then` on a `parallel` mutation, a `then` per superseded reply, and a `then` that sends its own mutation.
 
 **A `slot` hands values to its fill (LLP 1006 §2; expo/exact#3272, #2777).** A component's `slot` section may list `name = expr` lines. Each fills the same-named `inject` of the components in that use's fill and is never a variable there. A name a `provide` or another component's slot already supplies at the use is refused; a nested use of the same component reads the nearer one. Consumer: a copy-owned compound component (`Tabs`, `ToggleGroup`) whose group holds its own selection. Take: none offered; waived by Charlie, 2026-12-05, "lets just go w all your recs". Still out: a library package's exposures, a fill that reads the receiver's `provide` section, named slots, render props, values passed up from the fill, a registry and an `add` verb for components (LLP 1139 §8, §9 Q1).
+
+**Admitted (Charlie, 2026-12-05, #2785 item 6; LLP 1010 §6.5, LLP 1101.004 R3):**
+`scrollBy(x, y)` (two numeric arguments, no `id`) scrolls the current window's
+document viewport by CSS pixels, clamped to its travel, as `Window.scrollBy` does;
+zero travel accepts the command and moves zero. The web's JS target and painted
+hosts (Linux, Android, Windows) run it. The terminal (which has no page scroller)
+and watchOS refuse it by name in lowering; iOS, macOS, tvOS and watchOS refuse it
+in `exact-bake` and at boot; the terminal and the wasm web host refuse it at boot
+(the wasm web build accepts it, and a dev loop reaches Apple and wasm clients,
+which refuse the plan at boot). It neither follows nor releases a `scroll document`
+with `scrollFollowEnd`. Reserved document IDs, `scrollBy` on Apple and the wasm
+web host, `scrollTo` and document `scrollMetrics` remain deferred.

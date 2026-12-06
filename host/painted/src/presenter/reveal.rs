@@ -477,21 +477,40 @@ impl<D: DataSource> Presenter<D> {
         self.page != page || self.scroll != scroll
     }
 
-    /// An app's `scrollBy("element-id", x, y)`: that scroll container moves
-    /// by the pixels given, clamped to its travel, as the web's
-    /// `Element.scrollBy`; an element that does not scroll does not move.
+    /// An app's `scrollBy(x, y)` on the document viewport (`Window.scrollBy`) or
+    /// `scrollBy("element-id", x, y)` on a scroll container (`Element.scrollBy`):
+    /// moves by the CSS pixels given, clamped to its travel; zero travel or an
+    /// element that does not scroll moves zero.
     pub(super) fn scroll_element_by(&mut self, args: &[exact_plan::Value]) {
         self.restore_scroll_anchors();
         self.fragment_anchor = None;
+        let document = args.len() == 2;
+        let by = |i: usize| {
+            args.get(i)
+                .and_then(exact_plan::Value::as_number)
+                .filter(|n| !document || n.is_finite())
+                .unwrap_or(0.0) as f32
+        };
+        if document {
+            self.stop_glide(PAGE);
+            let (vw, vh) = self.display.viewport().unwrap_or(self.viewport);
+            let doc = self.document();
+            let max = ((doc.0 - vw).max(0.0), (doc.1 - vh).max(0.0));
+            let (dx, dy) = (by(0), by(1));
+            let next = (
+                (self.page.0 + dx).clamp(0.0, max.0),
+                (self.page.1 + dy).clamp(0.0, max.1),
+            );
+            let moved = self.anchor_input(PAGE, self.page, dy, next);
+            if next != self.page || moved.is_some_and(|dy| dy != 0.) {
+                self.set_scroll_offset(PAGE, self.page, next, Completion::Instant);
+            }
+            return;
+        }
         let name = args
             .first()
             .and_then(exact_plan::Value::as_str)
             .unwrap_or_default();
-        let by = |i: usize| {
-            args.get(i)
-                .and_then(exact_plan::Value::as_number)
-                .unwrap_or(0.0) as f32
-        };
         let collection_limits = self.collection_scroll_limits();
         let kernel = self.host.kernel();
         let Some(node) = kernel
