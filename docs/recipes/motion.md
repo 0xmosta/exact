@@ -40,26 +40,22 @@ component App
 - **Animates:** translate, scale, rotate, opacity, colours, `box-shadow`, SVG geometry,
   numeric `height`, `font-weight`, `font-stretch`, `font-variation-settings`, `filter`
   (transitions). Native `button`: opacity and transforms.
-- **Spring:** `-exact-spring(stiffness, damping, mass)`: transition timing, no duration;
-  not `animation`.
-- **Hover scale:** `scale=1.08 transition="scale 150ms ease"` on `:hover` or
-  `:focus-visible` grows paint and hits.
+- **Spring:** `-exact-spring(stiffness, damping, mass)`: transition timing, no duration; not `animation`.
+- **Hover scale:** `scale=1.08 transition="scale 150ms ease"` on `:hover` or `:focus-visible` grows paint and hits.
 - **Keyframes:** literals or app `fn` on constants.
-- **Exit:** an `if` arm or `for` row leaves layout and becomes inert at once.
-  Give the exit an end. Siblings use layout transitions. Refused on route elements.
+- **Exit:** `if` arm or `for` row leaves layout and turns inert at once; give an end.
+  Siblings use layout transitions. Refused on routes.
 - **Routes:** `::view-transition-new` / `::view-transition-old` animate opacity,
-  translate, scale and rotate. `animation="none"` cuts. Modal sheets and routes
-  with a literal nonempty `navigationSource` reject these parts.
-- **Layout:** surfaces move/resize; children jump, unscaled. `sharedElement=` flies
-  in a page with `-exact-layout-transition` at both ends (not Linux/Windows) and
-  across routes but sheets (not macOS).
-- **Zoom:** `navigationSource=` names a source `id` for iOS 18 zoom or Android's
-  container transform. Without a visible source, push uses shared axis and
-  fullscreen cuts. Sheets have their own motion.
+  translate, scale, rotate; `animation="none"` cuts. Sheets and literal nonempty
+  `navigationSource` routes reject them.
+- **Layout:** surfaces move/resize (native `button`: centre only); children ride with parent;
+  a shifting child or neighbour animates with its own. `sharedElement=` flies in-page with
+  `-exact-layout-transition` at both ends (not Linux/Windows) and across routes except sheets
+  (not macOS).
+- **Zoom:** `navigationSource=` names an `id` (iOS 18 zoom / Android container transform);
+  if hidden, push uses shared axis; fullscreen cuts. Sheets keep their motion.
 - **Expand/collapse:** an `if` row appears full size and siblings slide over.
 - **JS target:** exit/layout bindings must be literals.
 - **Stagger:** delays; `after(ms, action)`.
-- **Reduced motion:** `exactViewport()` and `prefer prefers-reduced-motion reduce`.
-  Flights land and routes cut.
-- **Check:** `clock settle` or `screenshot .exact/m.png over 600 every 50`.
-  Android drives refuse film; use `--live` and `adb shell screenrecord`.
+- **Reduced motion:** `exactViewport()` and `prefer prefers-reduced-motion reduce`. Flights land; routes cut.
+- **Check:** `clock settle` or `screenshot .exact/m.png over 600 every 50`. Android refuses film; use `--live` and `adb shell screenrecord`.

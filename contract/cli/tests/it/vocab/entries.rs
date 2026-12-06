@@ -288,3 +288,21 @@ fn transform_vocab_names_the_box_refusal_and_individual_properties() {
         }
     }
 }
+
+#[test]
+fn backdrop_and_motion_vocab_state_their_working_forms_and_host_limits() {
+    let backdrop = stdout(&vocab(&["::backdrop"]));
+    for needle in [
+        "backdrop-filter=\"blur(8px)\"",
+        "tabindex=-1",
+        "macOS",
+        "`::backdrop`'s `background-color`",
+    ] {
+        assert!(backdrop.contains(needle), "missing {needle}:\n{backdrop}");
+    }
+    let motion = stdout(&vocab(&["motion"]));
+    assert!(!motion.contains("children jump"), "{motion}");
+    for needle in ["children ride", "centre only"] {
+        assert!(motion.contains(needle), "missing {needle}:\n{motion}");
+    }
+}

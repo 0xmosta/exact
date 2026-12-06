@@ -1392,18 +1392,37 @@ indented beneath it. It admits `background-color` alone, with its own alpha (`tr
 nothing over the page), and fades in and out with the dialog. Without one each platform keeps its
 own dim (UIKit's beneath a sheet, the web's and the painted hosts' scrim).
 
+For a blurred backdrop, cover the window with the `dialog`, set `::backdrop`'s `background-color`
+to `transparent`, and place a `view` carrying `backdrop-filter` behind the dialog's content:
+
 ```contract
 component App
+  action open
+    showModal("d")
+  action shut
+    close("d")
   view
-    column
-      dialog id="confirm" background-color="#0000008C" width="100%" height="100%"
+    main
+      button press=open
+        text "Open"
+      dialog id="d" width="100%" height="100%" max-width="100%" max-height="100%" background-color="transparent" border-radius=0
         ::backdrop
           background-color="transparent"
-        text "Panel" background-color="#14171D" color="#FFFFFF" padding=24
+        view position="relative" z-index=1 width="15rem" height="100%" background-color="Canvas" padding=16
+          text "Panel"
+          button press=shut
+            text "Done"
+        view position="absolute" inset=0 background-color="light-dark(rgba(0,0,0,0.3), rgba(0,0,0,0.5))" backdrop-filter="blur(8px)" press=shut aria-hidden=true tabindex=-1
 ```
 
-- Another property in the block (`backdrop-filter`, `opacity`) is refused; so is the block on any
-  element other than a `dialog`.
+- The panel comes before the scrim with `z-index=1` so initial focus lands on the panel's first
+  control while the scrim fills the window behind it, closes the dialog when pressed, and stays out
+  of the Tab order (`tabindex=-1`).
+- On macOS, `backdrop-filter` samples only its parent's subtree (here the transparent `dialog`), so
+  the page outside the dialog stays sharp; use `::backdrop`'s `background-color` to dim there.
+- Another property in `::backdrop` (`backdrop-filter`, `opacity`) is refused; set opacity in
+  `background-color`'s alpha, and put `backdrop-filter` on a box inside the dialog as above. The
+  block is also refused on any element other than a `dialog`.
 
 ## view-transition: a route's own entrance and exit
 names: ::view-transition-new, ::view-transition-old, view transition, route transition, screen transition, page transition, navigation animation, view-transition-name, stackAnimation, enterTransition, popExitTransition, transitionSpec, fade route, slide route

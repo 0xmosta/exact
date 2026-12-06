@@ -537,3 +537,49 @@ fn a_misspelled_enum_member_is_named_with_the_member_it_meant() {
         "{e}"
     );
 }
+
+#[test]
+fn a_layout_transition_refusal_explains_children_and_neighbours() {
+    let issue_3618 = r#"component App
+  state open = true
+  action flip
+    open = not open
+  view
+    main
+      view width=(open ? 240 : 72) transition="width 200ms ease" press=flip role="button" aria-label="Sidebar"
+        text "Sidebar"
+"#;
+    let e = refused(issue_3618);
+    assert_eq!(e.id, "lower-attr-value", "{e}");
+    assert_eq!((e.span.line, e.span.col), (7, 36), "{e}");
+    assert!(!e.message.contains("take the final layout at once"), "{e}");
+    for phrase in [
+        "laid out at the final size and ride with the box",
+        "a child or a neighbour whose own place or size changes",
+        "-exact-layout-transition",
+        "one `style` can hold",
+        "native `button`",
+        "centre",
+    ] {
+        assert!(e.message.contains(phrase), "missing {phrase:?}: {e}");
+    }
+    // The sidebar form the refusal describes compiles cleanly.
+    let working = r#"style Move
+  -exact-layout-transition="200ms ease"
+
+component App
+  state open = true
+  action flip
+    open = not open
+  view
+    main display="flex" flex-direction="row" height="100%"
+      view class=Move width=(open ? 240 : 72) overflow="hidden" box-sizing="border-box" display="flex" flex-direction="column" gap=8 padding=8
+        view press=flip role="button" aria-label="Collapse" display="flex" align-items="center" gap=8 height=40
+          view class=Move width=24 height=24 flex-shrink=0 margin-left=(open ? 0 : 16) background-color="AccentColor"
+          text "Dashboard" class=Move white-space="nowrap" opacity=(open ? 1 : 0) transition="opacity 200ms ease"
+      view class=Move flex=1 padding=16 display="flex" flex-direction="column" gap=12
+        text "Page title"
+        view class=Move height=80 background-color="GrayText"
+"#;
+    contract::compile(working).unwrap_or_else(|e| panic!("{e}"));
+}

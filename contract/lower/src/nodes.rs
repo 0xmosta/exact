@@ -626,6 +626,8 @@ impl Lowerer<'_> {
         } else {
             None
         };
+        let class = attrs.iter().find(|a| a.name == "class").map(|a| &a.value);
+        let target = target.map(|kind| (kind, tag.as_str(), *span, class));
         // A run inside a paragraph has no box of its own on every host: its
         // hover, focus and press are its paragraph's (theme2's 08:13 ruling;
         // D7's press rows paint no run on Apple or Linux either).

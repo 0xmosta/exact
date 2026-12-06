@@ -326,3 +326,140 @@ fn an_option_is_declared_where_it_is_present() {
         [6.0, 5.0, 2.0]
     );
 }
+
+#[test]
+fn colour_custom_property_refusals_name_forma_axes_and_exact_mode() {
+    let dir = Scratch::new(format!("exact2-custom-colour-mode-{}", std::process::id()));
+    let issue_3620 = r#"style Btn
+  padding=8
+  border-radius=8
+  background-color="var(--button-bg)"
+
+component App
+  view
+    main
+      view class=Btn --button-bg="red"
+        text "Delete"
+"#;
+    std::fs::write(dir.join("app.contract"), issue_3620).unwrap();
+    let Err(all) = contract::compile_path_all(&dir.join("app.contract"), false) else {
+        panic!("compiled");
+    };
+    assert_eq!(all.len(), 2, "{all:#?}");
+    assert_eq!(
+        (all[0].id.as_str(), all[0].span.line, all[0].span.col),
+        ("lower-attr-value", 4, 20),
+        "{all:#?}"
+    );
+    assert_eq!(
+        (all[1].id.as_str(), all[1].span.line, all[1].span.col),
+        ("lower-attr-value", 9, 34),
+        "{all:#?}"
+    );
+    let hint = ". A colour that differs by subtree is a design token that differs by an axis of `app.forma`, pinned on the node with `-exact-mode=\"axis=value\"`";
+    for e in &all {
+        assert!(e.message.ends_with(hint), "{e}");
+    }
+    // State-prefixed colour rows and other colour spellings get the same guidance.
+    for (source, col_hint) in [
+        (
+            "style B\n  :hover\n    background-color=\"var(--bg)\"\ncomponent App\n  view\n    view class=B --bg=\"8px\"\n      text \"a\"\n",
+            true,
+        ),
+        (
+            "component App\n  view\n    view --bg=\"#2563eb\"\n      text \"a\"\n",
+            true,
+        ),
+        (
+            "component App\n  view\n    view --bg=\"light-dark(#fff, #000)\"\n      text \"a\"\n",
+            true,
+        ),
+        (
+            "component App\n  view\n    view --bg=\"AccentColor\"\n      text \"a\"\n",
+            true,
+        ),
+        (
+            "component App\n  view\n    view --bg=\"-exact-label\"\n      text \"a\"\n",
+            true,
+        ),
+        (
+            "component App\n  view\n    view --paint=\"color-mix(in srgb, red, blue)\"\n      text \"a\"\n",
+            true,
+        ),
+        // Non-colour rows, keyframes, and values Forma cannot fold keep main's message.
+        (
+            "keyframes flash\n  from color=\"var(--bg)\"\n  to color=\"red\"\ncomponent App\n  view\n    view --bg=\"8px\" animation=\"flash 1s\"\n      text \"a\"\n",
+            false,
+        ),
+        (
+            "component App\n  view\n    view --paint=\"color-mix(in srgb, -exact-label 50%, white)\"\n      text \"a\"\n",
+            false,
+        ),
+        (
+            "component App\n  view\n    view --paint=\"light-dark(contrast-color(Canvas), 4px)\"\n      text \"a\"\n",
+            false,
+        ),
+        (
+            "component App\n  view\n    view --paint=\"currentColor\"\n      text \"a\"\n",
+            false,
+        ),
+        (
+            "component App\n  view\n    view --paint=\"color-mix(in srgb, red, blue) 4px\"\n      text \"a\"\n",
+            false,
+        ),
+        (
+            "component App\n  view\n    view --paint=\"color-mix(in srgb, red, nope)\"\n      text \"a\"\n",
+            false,
+        ),
+        (
+            "component App\n  view\n    view --paint=\"color-mix(in srgb, red, blue) scheme=fixed\"\n      text \"a\"\n",
+            false,
+        ),
+        (
+            "component App\n  view\n    view --gap=\"8px\" opacity=\"var(--gap)\"\n      text \"a\"\n",
+            false,
+        ),
+        (
+            "component App\n  view\n    view --gap=\"8px\" font-size=\"var(--gap)\"\n      text \"a\"\n",
+            false,
+        ),
+        (
+            "component App\n  view\n    view --bad=\"10cqw\"\n      text \"a\"\n",
+            false,
+        ),
+        (
+            "component App\n  view\n    view --bad=\"1px; --b: 8px\"\n      text \"a\"\n",
+            false,
+        ),
+    ] {
+        let e = contract::compile(source).unwrap_err();
+        assert_eq!(e.id, "lower-attr-value", "{source}: {e}");
+        assert_eq!(
+            e.message.contains("-exact-mode=\"axis=value\""),
+            col_hint,
+            "{source}: {e}"
+        );
+    }
+    // The form the refusals name compiles and pins the axis per subtree, for every
+    // colour expression that receives the hint.
+    std::fs::write(
+        dir.join("app.forma"),
+        "forma kit\n\naxes\n  axis = base | value\n\ntheme\n  button.bg = #2563eb  scheme=fixed\n    when axis=value: #dc2626\n  pair = light-dark(#fff, #000)\n    when axis=value: AccentColor\n  role = -exact-label\n    when axis=value: color-mix(in srgb, red, blue)\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        "style Btn\n  padding=8\n  border-radius=8\n  background-color=\"var(--button.bg)\"\n  border-color=\"var(--pair)\"\n  color=\"var(--role)\"\n\ncomponent App\n  view\n    main\n      view class=Btn -exact-mode=\"axis=value\"\n        text \"Delete\"\n",
+    )
+    .unwrap();
+    contract::compile_path(&dir.join("app.contract")).unwrap_or_else(|e| panic!("{e}"));
+    // An axis-varying token in `keyframes` is refused because keyframes fold once,
+    // which is why `keyframes` does not receive the `-exact-mode` hint.
+    std::fs::write(
+        dir.join("app.contract"),
+        "keyframes flash\n  from color=\"var(--button.bg)\"\n  to color=\"red\"\n\ncomponent App\n  view\n    main\n      view -exact-mode=\"axis=value\" animation=\"flash 1s\"\n        text \"Flash\"\n",
+    )
+    .unwrap();
+    let kf = contract::compile_path(&dir.join("app.contract")).unwrap_err();
+    assert_eq!(kf.id, "lower-keyframes", "{kf}");
+}

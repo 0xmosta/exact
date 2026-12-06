@@ -298,7 +298,7 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
         r.scope.rename(Kind::Call, &mut e.name, e.span)?;
     }
     for style in styles {
-        r.scope.rename(Kind::Style, &mut style.name, style.span)?;
+        r.rename_style(&mut style.name, style.span)?;
         r.attrs(&mut style.attrs)?;
     }
     for decoration in decorations {
@@ -788,10 +788,19 @@ impl Rewriter<'_> {
         Ok(())
     }
 
+    fn rename_style(&mut self, name: &mut String, span: Span) -> R {
+        let written = name.clone();
+        self.scope.rename(Kind::Style, name, span)?;
+        if *name != written {
+            self.written.insert(span, written);
+        }
+        Ok(())
+    }
+
     /// `class=Name` and `class=(c ? A : B)` name styles (LLP 1017 P6).
     fn class(&mut self, value: &mut Expr) -> R {
         match value {
-            Expr::Ident(name, span) => self.scope.rename(Kind::Style, name, *span),
+            Expr::Ident(name, span) => self.rename_style(name, *span),
             Expr::Ternary(_, yes, no, _) => {
                 self.class(yes)?;
                 self.class(no)

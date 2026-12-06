@@ -80,6 +80,19 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   banner shows, so the action that removes the view does not also change its
   parent's layout. (A vehicle app's offline banner, 2026-10-30.)
 
+- **A collapsing sidebar's children or neighbours jump under `-exact-layout-transition`.**
+  Symptom: putting `-exact-layout-transition` on a box whose `width` changes animates that
+  box's surface, while children whose own place inside it changes and the pane beside it
+  snap on the first frame. Cause: Exact lays out once at the final geometry and animates
+  each box that carries `-exact-layout-transition` from its old frame to its new one
+  relative to its parent; children ride with a moving parent, and a child or neighbour
+  whose own place or size changes snaps unless it carries the row too (LLP 1063 D6). Fix:
+  share one `style` holding `-exact-layout-transition` across the resizing box, any child
+  whose place inside it changes, and any neighbour whose place or size shifts, with
+  `overflow="hidden"` on the collapsing box to clip fading labels. A native `button`
+  carrying the row animates only its centre, taking its new size at once, and text still
+  takes its final line breaks in the first frame. (#3618, web in Chromium, 2026-12-06.)
+
 - **An unknown-size image stays blank after disclosure.** On Windows, an auto-height
   wrapper around a percentage-width image can leave the image at zero height before
   decoding. The lazy loader then sees no visible area to load. Give the image a fallback
@@ -130,6 +143,19 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   native hosts follow HTML (LLP 1115). Fix: call `close("id")` inside the action (without
   `commandfor`/`command="close"`), or clear `draft` in the mutation's `then` or the dialog's
   `close` handler. (Feedback `b39da82a`, web and native hosts, 2026-11-19.)
+
+- **A dialog's `::backdrop` refuses `backdrop-filter` and `opacity`.** Symptom: writing
+  `backdrop-filter="blur(8px)"` or `opacity=0.5` inside a `dialog`'s `::backdrop` block
+  fails with `lower-unknown-attr`. Cause: `::backdrop` admits `background-color` alone,
+  with the colour's alpha as its opacity (LLP 1035.001 D11). Fix: set opacity in
+  `::backdrop`'s `background-color` alpha (for example `rgba(0, 0, 0, 0.4)`); for a blurred
+  backdrop, size the `dialog` to the window (`width="100%" height="100%" max-width="100%"
+  max-height="100%" background-color="transparent" border-radius=0`), set `::backdrop`'s
+  `background-color="transparent"`, place the dialog's content in a `view position="relative"
+  z-index=1`, and put `backdrop-filter` on a `view position="absolute" inset=0` beneath it
+  (`contract vocab ::backdrop`). On macOS, `backdrop-filter` samples only its parent's
+  subtree (the transparent `dialog`), so the page outside it stays sharp; use `::backdrop`'s
+  `background-color` to dim there. (#3622, web in Chromium, 2026-12-06.)
 
 - **A root with `min-height="100%"` and `overflow-y="auto"` does not scroll itself.**
   `min-height` lets the box grow with its in-flow content (CSS), so it has nothing to
@@ -222,6 +248,16 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   `"userInterfaceStyle": "dark"` in `app.json`, which Android, Linux and Windows do not
   read; a menu in the brand's colours writes `background-color` and `color` on its
   `popover` column, which the web draws and its rows take. (#552, 2026-11-14; #1469.)
+
+- **A custom property cannot hold a colour, and a colour row cannot read one.** Symptom:
+  declaring `--button-bg="red"` or reading `background-color="var(--button-bg)"` is refused
+  (`lower-attr-value`) when trying to vary colours across variants of one `style`. Cause: a
+  node's custom property (`--name`) holds one length only, read by length rows; a colour
+  that differs by subtree is a design token, not a runtime custom property (LLP 1123 D5).
+  Fix: declare an axis in `app.forma` (for example `variant = primary | danger | quiet`),
+  vary the colour tokens with `when variant=...:`, read those tokens from one `style`
+  (including inside `:hover`), and pin the subtree's variant on the element with
+  `-exact-mode="variant=danger"`. (#3620, web in Chromium, 2026-12-06.)
 
 - **The app is wider than the window, and its tests still pass.** A box with
   `width="100%"` and padding is wider than its parent by the padding (`content-box`, as

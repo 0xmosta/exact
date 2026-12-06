@@ -34,10 +34,15 @@ pub(crate) fn merged(
             continue;
         }
         if let Some((literal, span)) = refused(&value) {
+            let mode = if is_color(&literal) {
+                crate::var_tokens::COLOR_MODE_HINT
+            } else {
+                ""
+            };
             errors.push(LowerError {
                 id: "lower-attr-value",
                 message: format!(
-                    "`{}=\"{literal}\"`: a custom property's value is one length: px, rem, a percentage, a viewport unit, env() without a fallback, var(), or calc(), min(), max() or clamp() of these; a container unit (cqw, cqh, cqi, cqb, cqmin, cqmax) is not built in one yet",
+                    "`{}=\"{literal}\"`: a custom property's value is one length: px, rem, a percentage, a viewport unit, env() without a fallback, var(), or calc(), min(), max() or clamp() of these; a container unit (cqw, cqh, cqi, cqb, cqmin, cqmax) is not built in one yet{mode}",
                     a.name
                 ),
                 span,
@@ -65,6 +70,31 @@ pub(crate) fn merged(
         written: first.written,
     };
     (Some(attr), errors)
+}
+
+/// Whether `literal` folds as one colour token in `app.forma`.
+fn is_color(literal: &str) -> bool {
+    let trimmed = literal.trim();
+    if trimmed.is_empty() || !exact_forma::within_bounds(trimmed) {
+        return false;
+    }
+    let at = |s: &str| exact_forma::At {
+        value: s.into(),
+        line: 1,
+        col: 1,
+    };
+    let design = exact_forma::Design {
+        name: "t".into(),
+        tokens: vec![exact_forma::Token {
+            name: at("c"),
+            kind: Some("color".into()),
+            value: at(trimmed),
+            whens: Vec::new(),
+            meta: Vec::new(),
+        }],
+        ..Default::default()
+    };
+    exact_forma::check_design(design, &crate::theme::vocab()).is_ok()
 }
 
 /// The first literal of `value`, in any arm of a choice, that is no one

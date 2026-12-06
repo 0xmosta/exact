@@ -410,7 +410,35 @@ fn choose(condition: Expr, value: Expr, under: Expr, span: Span) -> Result<Expr,
         }))
 }
 
-impl Lowerer<'_> {
+impl<'a> Lowerer<'a> {
+    /// Authored `(class_spelling, style_name)` when `row_span` comes from a `style`.
+    fn class_state_origin(
+        &self,
+        class_expr: Option<&Expr>,
+        row_span: Span,
+    ) -> Option<(&'a str, &'a str)> {
+        let style = self
+            .file
+            .styles
+            .iter()
+            .find(|s| s.attrs.iter().any(|a| a.span == row_span))?;
+        let name =
+            |s: Span, fb: &'a str| self.file.names.written.get(&s).map_or(fb, String::as_str);
+        let declared = name(style.span, &style.name);
+        let folded = class_expr.map(contract_syntax::class::fold_expr);
+        let written = folded
+            .as_ref()
+            .and_then(|e| {
+                contract_syntax::class::style_names(e)
+                    .into_iter()
+                    .find(|(n, _)| *n == style.name)
+                    .map(|(_, s)| name(s, declared))
+            })
+            .unwrap_or(declared);
+        debug_assert!(!written.is_empty() && !declared.is_empty());
+        Some((written, declared))
+    }
+
     /// Fold `expanded`'s state parts; `None` when it has none. `target` is
     /// which states the platform alone handles (all on other native controls,
     /// non-press states on a native button or list row); `class_len` how many
@@ -419,7 +447,7 @@ impl Lowerer<'_> {
     pub(crate) fn fold_states(
         &mut self,
         expanded: &[Attr],
-        target: Option<StateTarget>,
+        target: Option<(StateTarget, &str, Span, Option<&Expr>)>,
         class_meta: &crate::class::ClassMeta,
         class_len: usize,
         scope: &Scope,
@@ -441,11 +469,49 @@ impl Lowerer<'_> {
         let Some((_, first, _)) = parts.first() else {
             return Ok(None);
         };
-        if let Some(target) = target {
-            if let Some((_, row, _)) = parts
+        if let Some((target, tag, element_span, class_expr)) = target {
+            debug_assert!(!tag.is_empty());
+            if let Some((state, row, from_class)) = parts
                 .iter()
                 .find(|(state, ..)| target == StateTarget::NativeControl || *state != "active")
             {
+                if *from_class {
+                    if let Some((written_class, declared_style)) =
+                        self.class_state_origin(class_expr, row.span)
+                    {
+                        let (why, fix) = match target {
+                            StateTarget::NativeControl => (
+                                "a native control: its states are the platform's",
+                                "give the control a style without state parts",
+                            ),
+                            StateTarget::NativeButton => (
+                                "a native button: its non-press states are the platform's",
+                                "give the control a style without non-press state parts",
+                            ),
+                            StateTarget::ListRow => (
+                                "a list's row: its non-press states are the cell's",
+                                "give the row a style without non-press state parts",
+                            ),
+                        };
+                        let from = if row.span.source_id == element_span.source_id {
+                            format!("`style {written_class}` (line {})", row.span.line)
+                        } else if written_class == declared_style {
+                            format!("imported `style {written_class}` (line {})", row.span.line)
+                        } else {
+                            format!(
+                                "imported class `{written_class}` (`style {declared_style}`, line {})",
+                                row.span.line
+                            )
+                        };
+                        return err(
+                            "lower-state-target",
+                            format!(
+                                "`{tag}` takes `:{state}` from {from}, and `{tag}` is {why} (LLP 1121 D8); {fix}, style it with `accent-color`, or use a box of your own"
+                            ),
+                            element_span,
+                        );
+                    }
+                }
                 let why = match target {
                     StateTarget::NativeControl => "a native control",
                     StateTarget::NativeButton => {

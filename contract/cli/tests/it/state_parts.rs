@@ -1085,3 +1085,241 @@ component App
         "lower-button-style-attr"
     );
 }
+
+#[test]
+fn a_class_state_part_refused_on_a_control_points_at_the_element() {
+    let issue_3623 = r#"style Field
+  border="1px solid -exact-separator"
+  :hover
+    border-color="GrayText"
+  :focus-visible
+    border-color="AccentColor"
+
+component App
+  state q = ""
+  state pick = "a"
+  action edit(v: string)
+    q = v
+  action choose(v: string)
+    pick = v
+  view
+    main
+      input class=Field value=q input=edit aria-label="Name"
+      select class=Field value=pick change=choose aria-label="Kind"
+        option "Alpha" value="a"
+        option "Beta" value="b"
+"#;
+    let e = contract::compile(issue_3623).unwrap_err();
+    assert_eq!(e.id, "lower-state-target", "{e}");
+    assert_eq!((e.span.line, e.span.col), (18, 7), "{e}");
+    for phrase in [
+        "`select`",
+        "`:hover`",
+        "`style Field`",
+        "line 4",
+        "give the control a style without state parts",
+    ] {
+        assert!(e.message.contains(phrase), "missing {phrase:?}: {e}");
+    }
+    assert!(e.related.is_empty(), "{e}");
+    // Conditional class also points at the element and names the style carrying the part.
+    let conditional = issue_3623
+        .replace(
+            "style Field",
+            "style Plain\n  border=\"1px solid -exact-separator\"\n\nstyle Field",
+        )
+        .replace(
+            "select class=Field",
+            "select class=(pick == \"a\" ? Field : Plain)",
+        );
+    let ce = contract::compile(&conditional).unwrap_err();
+    assert_eq!(ce.id, "lower-state-target", "{ce}");
+    assert_eq!((ce.span.line, ce.span.col), (21, 7), "{ce}");
+    assert!(
+        ce.message.contains("`select`")
+            && ce.message.contains("`style Field`")
+            && ce.message.contains("line 7"),
+        "{ce}"
+    );
+    // A native button or list row receiving a refused part from a class points at the element.
+    let native_btn = "style Btn\n  :hover\n    opacity=0.5\n\ncomponent App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    button class=Btn press=go\n      text \"Go\"\n";
+    let be = contract::compile(native_btn).unwrap_err();
+    assert_eq!(be.id, "lower-state-target", "{be}");
+    assert_eq!((be.span.line, be.span.col), (10, 5), "{be}");
+    assert!(
+        be.message.contains("`button`")
+            && be.message.contains("`style Btn`")
+            && be.message.contains("line 3"),
+        "{be}"
+    );
+    let list_row = "style Row\n  :hover\n    opacity=0.5\n\ncomponent App\n  state rows = [\"a\"]\n  view\n    list flex=1\n      for r in rows key=r\n        column class=Row\n          text r\n";
+    let re = contract::compile(list_row).unwrap_err();
+    assert_eq!(re.id, "lower-state-target", "{re}");
+    assert_eq!((re.span.line, re.span.col), (10, 9), "{re}");
+    assert!(
+        re.message.contains("`column`")
+            && re.message.contains("`style Row`")
+            && re.message.contains("line 3"),
+        "{re}"
+    );
+    // A state part written directly under the element keeps its own span and main's message.
+    let direct = r#"component App
+  state pick = "a"
+  action choose(v: string)
+    pick = v
+  view
+    select value=pick change=choose aria-label="Kind"
+      :hover
+        border-color="GrayText"
+      option "Alpha" value="a"
+"#;
+    let de = contract::compile(direct).unwrap_err();
+    assert_eq!(de.id, "lower-state-target", "{de}");
+    assert_eq!((de.span.line, de.span.col), (8, 9), "{de}");
+    assert_eq!(
+        de.message,
+        "a state part on a native control: its states are the platform's (LLP 1121 D8); style it with `accent-color`, or a box of your own"
+    );
+    assert!(de.related.is_empty(), "{de}");
+    // An imported aliased style colliding with a local style name reports the
+    // element's authored class spelling and original style name + line, never the mangled name.
+    let dir = Scratch::new(format!("exact2-state-target-alias-{}", std::process::id()));
+    let imported = dir.join("action_row.contract");
+    let app = dir.join("app.contract");
+    std::fs::write(
+        &imported,
+        "style ActionButton\n  border=\"1px solid -exact-separator\"\n  :hover\n    border-color=\"GrayText\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &app,
+        r#"use ActionButton as Field from "./action_row.contract"
+
+style ActionButton
+  padding=8
+
+component App
+  state pick = "a"
+  action choose(v: string)
+    pick = v
+  view
+    main
+      select class=Field value=pick change=choose aria-label="Kind"
+        option "Alpha" value="a"
+"#,
+    )
+    .unwrap();
+    let canon = |p: &std::path::Path| std::fs::canonicalize(p).unwrap();
+    let ie = contract::compile_path(&app).unwrap_err();
+    let app_canon = canon(&app);
+    let imported_canon = canon(&imported);
+    assert_eq!(ie.id, "lower-state-target", "{ie}");
+    assert_eq!(ie.file.as_deref().map(canon), Some(app_canon), "{ie}");
+    assert_eq!((ie.span.line, ie.span.col), (12, 7), "{ie}");
+    assert!(
+        ie.message.contains("`select`")
+            && ie.message.contains("`:hover`")
+            && ie
+                .message
+                .contains("imported class `Field` (`style ActionButton`, line 4)")
+            && !ie.message.contains("ActionButton__"),
+        "{ie}"
+    );
+    assert!(ie.related.is_empty(), "{ie}");
+    // Unaliased imported style reports imported `style ActionButton` (line 4).
+    std::fs::write(
+        &app,
+        r#"use ActionButton from "./action_row.contract"
+
+component App
+  state pick = "a"
+  action choose(v: string)
+    pick = v
+  view
+    main
+      select class=ActionButton value=pick change=choose aria-label="Kind"
+        option "Alpha" value="a"
+"#,
+    )
+    .unwrap();
+    let ue = contract::compile_path(&app).unwrap_err();
+    assert_eq!(ue.id, "lower-state-target", "{ue}");
+    assert_eq!((ue.span.line, ue.span.col), (9, 7), "{ue}");
+    assert!(
+        ue.message
+            .contains("imported `style ActionButton` (line 4)"),
+        "{ue}"
+    );
+    // Conditional class with the aliased import keeps the element's spelling and style line.
+    std::fs::write(
+        &app,
+        r#"use ActionButton as Field from "./action_row.contract"
+
+style ActionButton
+  padding=8
+
+style Plain
+  border="1px solid -exact-separator"
+
+component App
+  state pick = "a"
+  action choose(v: string)
+    pick = v
+  view
+    main
+      select class=(pick == "a" ? Field : Plain) value=pick change=choose aria-label="Kind"
+        option "Alpha" value="a"
+"#,
+    )
+    .unwrap();
+    let cie = contract::compile_path(&app).unwrap_err();
+    assert_eq!(cie.id, "lower-state-target", "{cie}");
+    assert_eq!((cie.span.line, cie.span.col), (15, 7), "{cie}");
+    assert!(
+        cie.message
+            .contains("imported class `Field` (`style ActionButton`, line 4)")
+            && !cie.message.contains("ActionButton__"),
+        "{cie}"
+    );
+    // A component inside the imported file using its own colliding style keeps the authored name.
+    std::fs::write(
+        &imported,
+        r#"style ActionButton
+  border="1px solid -exact-separator"
+  :hover
+    border-color="GrayText"
+
+component Picker
+  state pick = "a"
+  action choose(v: string)
+    pick = v
+  view
+    select class=ActionButton value=pick change=choose aria-label="Kind"
+      option "Alpha" value="a"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        &app,
+        "use Picker from \"./action_row.contract\"\n\nstyle ActionButton\n  padding=8\n\ncomponent App\n  view\n    main\n      Picker()\n",
+    )
+    .unwrap();
+    let oe = contract::compile_path(&app).unwrap_err();
+    assert_eq!(oe.id, "lower-state-target", "{oe}");
+    assert_eq!(oe.file.as_deref().map(canon), Some(imported_canon), "{oe}");
+    assert_eq!((oe.span.line, oe.span.col), (11, 5), "{oe}");
+    assert!(
+        oe.message.contains("`style ActionButton` (line 4)")
+            && !oe.message.contains("ActionButton__"),
+        "{oe}"
+    );
+    assert!(oe.related.is_empty(), "{oe}");
+    // Giving the select a style without state parts compiles cleanly.
+    let fixed = issue_3623
+        .replace(
+            "style Field",
+            "style SelectField\n  border=\"1px solid -exact-separator\"\n\nstyle Field",
+        )
+        .replace("select class=Field", "select class=SelectField");
+    contract::compile(&fixed).unwrap_or_else(|e| panic!("{e}"));
+}

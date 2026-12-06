@@ -244,17 +244,15 @@ pub fn undeclared_warning(found: &[(Span, Undeclared)]) -> Option<LowerError> {
 pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
     let mut out = Rewritten::default();
     let rewritten = &mut file.names.var_rewritten;
-    for s in file
-        .styles
-        .iter_mut()
-        .chain(&mut file.decorations)
-        .chain(&mut file.atoms)
-    {
-        rows(&mut s.attrs, tokens, &mut out, rewritten);
+    for s in &mut file.styles {
+        rows(&mut s.attrs, tokens, &mut out, rewritten, true);
+    }
+    for s in file.decorations.iter_mut().chain(&mut file.atoms) {
+        rows(&mut s.attrs, tokens, &mut out, rewritten, false);
     }
     for k in &mut file.keyframes {
         for frame in &mut k.frames {
-            rows(&mut frame.attrs, tokens, &mut out, rewritten);
+            rows(&mut frame.attrs, tokens, &mut out, rewritten, false);
         }
     }
     // A `fn`'s or a `derive`'s value that is one `var()` naming a token, through `?:` and `match`, is that token,
@@ -388,7 +386,9 @@ pub(crate) fn carry<'a>(
 /// that the row cannot read, refused as the loader refuses it in a row.
 pub(crate) fn carried(a: &Attr, file: &FileTokens<'_>) -> Result<(), LowerError> {
     match read_in_row(a, file) {
-        Some((_, Some((why, literal, span)))) => Err(refusal(a, why, &literal, span, file.get())),
+        Some((_, Some((why, literal, span)))) => {
+            Err(refusal(a, why, &literal, span, file.get(), true))
+        }
         _ => Ok(()),
     }
 }
@@ -495,7 +495,7 @@ fn nodes(
             Node::Element {
                 attrs, children, ..
             } => {
-                rows(attrs, tokens, out, rewritten);
+                rows(attrs, tokens, out, rewritten, true);
                 nodes(children, tokens, out, rewritten);
             }
             Node::Use { args, children, .. } => {
@@ -521,6 +521,7 @@ fn rows(
     tokens: &Tokens,
     out: &mut Rewritten,
     rewritten: &mut std::collections::BTreeSet<Span>,
+    hint_mode: bool,
 ) {
     list.retain_mut(|a| {
         if !tags::style(&a.name) {
@@ -529,7 +530,8 @@ fn rows(
         let name = a.name.strip_prefix("--").unwrap_or_default();
         if tokens.parsed && tokens.names.iter().any(|(n, _)| n == name) {
             let why = Why::Token(name.to_string());
-            out.refused.push(refusal(a, why, "", a.span, tokens));
+            out.refused
+                .push(refusal(a, why, "", a.span, tokens, hint_mode));
             return false;
         }
         let had_var = match &a.value {
@@ -550,7 +552,8 @@ fn rows(
                 true
             }
             Some((why, literal, span)) => {
-                out.refused.push(refusal(a, why, &literal, span, tokens));
+                out.refused
+                    .push(refusal(a, why, &literal, span, tokens, hint_mode));
                 false
             }
         }
@@ -1079,8 +1082,19 @@ fn close(text: &str, from: usize) -> Option<usize> {
     None
 }
 
+/// Form named when a colour row reads a node's custom property or a custom
+/// property is given a colour (LLP 1123 D5).
+pub(crate) const COLOR_MODE_HINT: &str = ". A colour that differs by subtree is a design token that differs by an axis of `app.forma`, pinned on the node with `-exact-mode=\"axis=value\"`";
+
 /// A row's refusal: what its `var()` names, or why it names nothing.
-fn refusal(a: &Attr, why: Why, literal: &str, span: Span, tokens: &Tokens) -> LowerError {
+fn refusal(
+    a: &Attr,
+    why: Why,
+    literal: &str,
+    span: Span,
+    tokens: &Tokens,
+    hint_mode: bool,
+) -> LowerError {
     let written = format!("`{}=\"{literal}\"`", a.name);
     let (id, message) = match why {
         Why::Unnamed => (
@@ -1115,10 +1129,17 @@ fn refusal(a: &Attr, why: Why, literal: &str, span: Span, tokens: &Tokens) -> Lo
             "lower-attr-value",
             format!("{written}: `{}` sets the content owner's inset, which the kernel resolves before any custom property, so it reads none; write the length `--{name}` holds", a.name),
         ),
-        Why::Runtime(name) => (
-            "lower-attr-value",
-            format!("{written}: `--{name}` is a custom property a node declares, which a length (`padding`, `width`, …) or another declaration reads; `{}` names a token of the design (`var(--name)` of a token, or a role)", a.name),
-        ),
+        Why::Runtime(name) => {
+            let mode = if hint_mode && color_row(a) {
+                COLOR_MODE_HINT
+            } else {
+                ""
+            };
+            (
+                "lower-attr-value",
+                format!("{written}: `--{name}` is a custom property a node declares, which a length (`padding`, `width`, …) or another declaration reads; `{}` names a token of the design (`var(--name)` of a token, or a role){mode}", a.name),
+            )
+        }
         Why::Unknown(name, fallback) => {
             let kinds = kinds(a);
             let said = kinds
@@ -1172,6 +1193,24 @@ fn refusal(a: &Attr, why: Why, literal: &str, span: Span, tokens: &Tokens) -> Lo
         }
     };
     LowerError { id, message, span }
+}
+
+/// Whether every style row `a` writes holds a colour (state and `@media`
+/// prefixes stripped).
+fn color_row(a: &Attr) -> bool {
+    use exact_kernel::StyleCodec as C;
+    let name = contract_syntax::media::base_attr(&a.name);
+    let rows = tags::rows(&Attr {
+        name: name.to_string(),
+        ..a.clone()
+    });
+    !rows.is_empty()
+        && rows.iter().all(|r| {
+            matches!(
+                r.codec(),
+                C::ColorValue | C::KeywordColor | C::SymbolPalette | C::Paint
+            )
+        })
 }
 
 /// The token kinds a row takes, by its rows (LLP 1121 D3).
