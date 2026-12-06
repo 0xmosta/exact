@@ -166,6 +166,51 @@ component App
     );
 }
 
+/// Issue #3658: `verify` reads a list's `length` in a state path as the
+/// test drivers do (`scripts/agent-test-state.mjs`): a right count holds and
+/// a wrong one fails.
+#[test]
+fn verify_expect_state_reads_a_list_length() {
+    let app = r#"component App
+  state items: string[] = []
+  action add
+    items = items.concat(["x"])
+  view
+    column
+      button "Add" press=add testId="add"
+      text `${items.length}` testId="count"
+"#;
+    let tests = r#"test "a press adds one item"
+  expect state items.length == 0
+  tap "add"
+  expect text "count" == "1"
+  expect state items.length == 1
+
+test "a wrong count fails"
+  tap "add"
+  expect state items.length == 2
+"#;
+    let dir = TempDir::new("3658");
+    std::fs::write(dir.join("app.contract"), app).unwrap();
+    std::fs::write(dir.join("app.test.contract"), tests).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_difftest"))
+        .arg("verify")
+        .arg(dir.join("app.contract"))
+        .args(["--runner-only", "--walks", "0"])
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let fails: Vec<&str> = stdout.lines().filter(|l| l.starts_with("FAIL ")).collect();
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert_eq!(fails.len(), 1, "{stdout}");
+    assert!(
+        fails[0].contains(": a wrong count fails: ")
+            && fails[0].contains("State(\"items.length\", Equal, [\"n4000000000000000\"])"),
+        "{stdout}"
+    );
+}
+
 /// Removes its directory when dropped so a failing test leaves nothing behind.
 struct TempDir(std::path::PathBuf);
 impl TempDir {

@@ -1,6 +1,7 @@
 // A record's field may be named `length` (LLP 1116.015 D2, amended
 // 2026-10-17): `x.length` reads it when the receiver is such a record, and
-// counts a list or text otherwise.
+// counts a list or text otherwise. A state path reads the field the same way
+// and counts a list, but not text, as `scripts/agent-test-state.mjs` does.
 shape Lane
   name: string
   length: number
@@ -29,3 +30,10 @@ test "a field named length is read and written"
   expect text "row-bb" == "bb: 12 2"
   tap "grow"
   expect text "lane" == "17 17 4 2"
+
+test "a state path reads a field named length and counts a list"
+  expect state lane.length == 16
+  expect state lane.hits.length == 2
+  expect state lanes.length == 2
+  expect state lanes.1.length == 12
+  expect state lanes.0.hits.length == 0

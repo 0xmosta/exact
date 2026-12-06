@@ -821,7 +821,7 @@ pub(crate) fn run_expectations(
                     None => Some(ended(&out)),
                     Some(tree) => match e {
                         Expect::State(name, comparison, values) => (!script::state_holds(
-                            crate::state_path::value(plan, step, name),
+                            crate::state_path::value(plan, step, name).as_deref(),
                             *comparison,
                             values,
                         ))

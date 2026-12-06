@@ -1803,7 +1803,8 @@ on iOS, AppKit on macOS and the Android reader. Headless Linux reports that
 its accessibility tree is unavailable. The terminal driver has its own screen
 commands.
 `expect state name.field` reads a field of a record at any
-depth, and `name.0` a list index (a whole number from 0); a missing field fails
+depth, `name.0` reads a list index (a whole number from 0), and `name.length`
+reads a list's item count; a missing field fails
 naming the fields there. A leading dot (`expect state.badge == 3`,
 `expect state.notifications.0.title == "Ready"`) reads a record of the `state`
 reply itself instead of the app's own state, with the same comparisons against a

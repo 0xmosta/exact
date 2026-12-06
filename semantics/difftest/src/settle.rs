@@ -123,8 +123,8 @@ pub(crate) fn expand(script: &mut Scripted, plan: Option<&exact_plan::Plan>) -> 
                     _ => unreachable!("the test parser accepts only scalar clock-until literals"),
                 };
                 let got = crate::state_path::value(&plan, &lines, &path);
-                if got != Some(want.as_str()) {
-                    let got = got.unwrap_or("<not printed>");
+                if got.as_deref() != Some(want.as_str()) {
+                    let got = got.as_deref().unwrap_or("<not printed>");
                     let shown = got
                         .strip_prefix('n')
                         .filter(|hex| hex.len() == 16)

@@ -215,10 +215,12 @@ replay the landing; a disagreement still fails verification. The `.events` file
 records its `clock until` origin and bound in a comment. The bound has no effect
 in this world. The usual mutation clock runs after a met step.
 
-State expectations and waits resolve record fields and zero-based list indices
-through the compiled plan's shapes on either evaluator's observation. Paths such
-as `session.phase` and `rows.0.name` read the same positional values. Present
-options unwrap during traversal and at the resolved leaf. An existing `none`
+State expectations and waits resolve record fields, zero-based list indices
+and, last in a path, a list's `length` (its item count, as the test drivers
+read it) through the compiled plan's shapes on either evaluator's observation.
+Paths such as `session.phase`, `rows.0.name` and `rows.length` read the same
+positional values. Present options unwrap during traversal and at the resolved
+leaf. An existing `none`
 can match `none`; a missing root, field or index, or a path through `none` or
 a scalar, has no value and cannot match even `none`. Traversal
 and value scanning are bounded by the runner's value-depth limit. A wait on a

@@ -1,11 +1,14 @@
 //! Resolve named paths in the positional values both evaluators print (LLP 1151 D1).
 
 use exact_plan::{Plan, TypeKind};
+use std::borrow::Cow;
 
 const MAX_DEPTH: usize = exact_runner::vm::MAX_VALUE_DEPTH as usize;
 
+/// The canonical observation text a dotted path names. A list's `length`, last in the
+/// path, is its item count, as `scripts/agent-test-state.mjs` reads an array's `length`.
 /// Missing roots, fields and indices, and paths through scalars or `none`, have no value.
-pub(crate) fn value<'a>(plan: &Plan, step: &'a [String], path: &str) -> Option<&'a str> {
+pub(crate) fn value<'a>(plan: &Plan, step: &'a [String], path: &str) -> Option<Cow<'a, str>> {
     let mut parts = path.split('.');
     let name = parts.next()?;
     let (kind, mut ty) = plan
@@ -35,13 +38,13 @@ pub(crate) fn value<'a>(plan: &Plan, step: &'a [String], path: &str) -> Option<&
                 return None;
             }
             if text == "none" {
-                return parts.next().is_none().then_some(text);
+                return parts.next().is_none().then_some(Cow::Borrowed(text));
             }
             text = text.strip_prefix("some(")?.strip_suffix(')')?;
             ty = plan.type_(ty).elem?;
         }
         let Some(part) = parts.next() else {
-            return Some(text);
+            return Some(Cow::Borrowed(text));
         };
         if part.is_empty() {
             return None;
@@ -62,6 +65,13 @@ pub(crate) fn value<'a>(plan: &Plan, step: &'a [String], path: &str) -> Option<&
                 (index, field.ty, '{', '}')
             }
             TypeKind::List => {
+                if part == "length" {
+                    if parts.next().is_some() {
+                        return None;
+                    }
+                    let count = list_len(text)?;
+                    return Some(Cow::Owned(crate::observe::number(count as f64)));
+                }
                 let index = part.parse::<usize>().ok()?;
                 if index.to_string() != part {
                     return None;
@@ -85,6 +95,26 @@ fn item(text: &str, index: usize, open: char, close: char) -> Option<&str> {
         }
         rest = rest[len..].strip_prefix(',')?;
     }
+    None
+}
+
+/// The number of items in a canonical `[...]` list; a malformed list has none.
+fn list_len(text: &str) -> Option<usize> {
+    let mut rest = text.strip_prefix('[')?.strip_suffix(']')?;
+    if rest.is_empty() {
+        return Some(0);
+    }
+    // Each item takes at least two bytes, so the walk ends within `rest.len()` items.
+    for count in 1..=rest.len() {
+        let len = value_len(rest, 0)?;
+        debug_assert!(len >= 2, "an item is at least two bytes long");
+        rest = &rest[len..];
+        if rest.is_empty() {
+            return Some(count);
+        }
+        rest = rest.strip_prefix(',')?;
+    }
+    debug_assert!(false, "a list outlasted its bytes");
     None
 }
 
@@ -157,6 +187,27 @@ mod tests {
         for (depth, expected) in [(MAX_DEPTH, Some("true")), (MAX_DEPTH + 1, None)] {
             let nested = format!("{}true{}", "[".repeat(depth), "]".repeat(depth));
             assert_eq!(item(&format!("[{nested},true]"), 1, '[', ']'), expected);
+        }
+    }
+
+    #[test]
+    fn counting_items_is_bounded_and_refuses_malformed_lists() {
+        assert_eq!(list_len("[]"), Some(0));
+        assert_eq!(list_len("[\"x\"]"), Some(1));
+        assert_eq!(list_len("[some({\"[,\\\"}\",[]}),true,()]"), Some(3));
+        for text in [
+            "[",
+            "{}",
+            "[true,]",
+            "[,true]",
+            "[truefalse]",
+            "[\"open,true]",
+        ] {
+            assert_eq!(list_len(text), None, "{text}");
+        }
+        for (depth, expected) in [(MAX_DEPTH, Some(2)), (MAX_DEPTH + 1, None)] {
+            let nested = format!("{}true{}", "[".repeat(depth), "]".repeat(depth));
+            assert_eq!(list_len(&format!("[{nested},true]")), expected);
         }
     }
 }

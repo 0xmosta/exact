@@ -31,6 +31,8 @@ test "field expectations"
   expect state gateway.rows.0.count <= 3
   expect state gateway.rows.1.absent == 9
   expect state snapshot.rows.1.state in "ready" "done"
+  expect state gateway.matrix.0.length == 2
+  expect state held.rows.length == 2
 
 test "field waits after a continuation"
   tap "start"
@@ -40,4 +42,5 @@ test "field waits after a continuation"
   clock until state gateway.phase.count == 2 within 100
   clock until state held.rows.1.state == "done" within 100
   clock until state gateway.rows.1.absent == 9 within 100
+  clock until state gateway.rows.length == 2 within 100
   expect state gateway.phase.count == 2

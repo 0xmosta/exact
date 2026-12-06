@@ -13,7 +13,16 @@ fn state_paths_deliver_nested_fields_and_indices() {
         assert!(s.delivery.stopped.is_none(), "{:?}", s.delivery.stopped);
         crate::expectations(s).unwrap();
     }
-    assert_eq!(scripts[1].delivery.until_met, 6);
+    assert_eq!(scripts[1].delivery.until_met, 7);
+}
+
+/// A record's field named `length` is read as a field; a list's `length` counts it.
+#[test]
+fn state_paths_read_a_field_named_length_and_count_lists() {
+    let source = include_str!("../../corpus/records/length-field.contract");
+    for s in script::scripted("length", source, None).unwrap() {
+        crate::expectations(&s).unwrap();
+    }
 }
 
 #[test]
@@ -23,11 +32,11 @@ fn missing_and_invalid_state_paths_never_match_none() {
     let plan = compile(&s.case).unwrap();
     let (lines, _) = observe::run(plan.clone(), Oracle::for_case(&plan, &s.case), &[]);
     assert_eq!(
-        crate::state_path::value(&plan, &lines, "gateway.matrix.0.1"),
+        crate::state_path::value(&plan, &lines, "gateway.matrix.0.1").as_deref(),
         Some(observe::number(2.0).as_str())
     );
     assert_eq!(
-        crate::state_path::value(&plan, &lines, "gateway.rows.1.absent"),
+        crate::state_path::value(&plan, &lines, "gateway.rows.1.absent").as_deref(),
         Some(observe::number(9.0).as_str())
     );
     assert!(crate::state_path::value(&plan, &lines, "remote.state").is_some());
@@ -40,10 +49,12 @@ fn missing_and_invalid_state_paths_never_match_none() {
         "gateway.rows.-1",
         "gateway.rows.+0",
         "gateway.rows.01",
-        "gateway.rows.length",
+        "gateway.rows.length.extra",
         "gateway.matrix.0.9",
         "gateway.phase.state.field",
+        "gateway.phase.state.length",
         "gateway.phase.absent.field",
+        "gateway.phase.absent.length",
         "saved.state",
         "gateway.",
         "gateway..phase",
@@ -113,7 +124,7 @@ fn state_paths_match_on_runner_and_lean_observations() {
         for lines in [runner, lean] {
             let last = crate::chunks(&lines).last().copied().unwrap();
             assert_eq!(
-                crate::state_path::value(&plan, last, "held.phase.state"),
+                crate::state_path::value(&plan, last, "held.phase.state").as_deref(),
                 Some(
                     observe::quote(if s.delivery.until_met == 0 {
                         "idle"
@@ -122,6 +133,10 @@ fn state_paths_match_on_runner_and_lean_observations() {
                     })
                     .as_str()
                 )
+            );
+            assert_eq!(
+                crate::state_path::value(&plan, last, "held.rows.length").as_deref(),
+                Some(observe::number(2.0).as_str())
             );
         }
     }

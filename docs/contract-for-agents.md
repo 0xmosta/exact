@@ -9040,9 +9040,10 @@ node holding the keyboard focus), `expect layout "status-mark" height <= 24`
 options, and a checkbox with a `checked` binding `true` or `false`; else its descendants' — a button's label — else a field's value),
 `expect name "id" == "…"` (the host's accessible name from `tree --ax`), and
 `expect state name == <literal>`, where `name` may go on into a record's fields
-(`board.active.present`) or a list index (`rows.0`). A literal is a number (negative
-allowed), string, bool, `none`, `some(literal)`, list (`["a", "b"]`, `[[1, -2], []]`),
-or shape with literal fields (`Point(x=1, y=-2)`). `==` and `!=` compare the whole value
+(`board.active.present`), a list index (`rows.0`) or a list's `length`
+(`rows.length`). A literal is a number (negative allowed), string, bool, `none`,
+`some(literal)`, list (`["a", "b"]`, `[[1, -2], []]`), or shape with literal fields
+(`Point(x=1, y=-2)`). `==` and `!=` compare the whole value
 structurally (`expect state shown != "hint"`). Numeric bounds use `>=` or `<=`
 (`expect state offset >= 90` and `expect state offset <= 110`); they require a number, without coercing strings or bools.
 `expect state mode in "idle" "ready"` checks literal membership; alternatives use the same
