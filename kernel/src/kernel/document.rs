@@ -33,6 +33,11 @@ impl Kernel {
         kernel
     }
 
+    /// The initial containing block's writing direction.
+    pub fn document_direction(&self) -> crate::Direction {
+        self.arena.document_style.direction
+    }
+
     /// Whether this kernel keeps nothing ([`Kernel::detached`]).
     pub fn is_detached(&self) -> bool {
         self.detached

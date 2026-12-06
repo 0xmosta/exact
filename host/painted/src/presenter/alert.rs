@@ -43,6 +43,7 @@ pub(super) struct Open {
 #[derive(PartialEq)]
 struct Inputs {
     epoch: u64,
+    document_direction: exact_kernel::Direction,
     env: exact_kernel::Env,
     frame: exact_kernel::Frame,
     viewport: (f32, f32),
@@ -676,6 +677,7 @@ impl<D: DataSource> Presenter<D> {
                     origin: top::area::origin(
                         &style,
                         &env,
+                        k.document_direction(),
                         anchor,
                         (frame.width, frame.height),
                         self.viewport,
@@ -687,6 +689,7 @@ impl<D: DataSource> Presenter<D> {
                 top::area::place(
                     &style,
                     &env,
+                    k.document_direction(),
                     anchor,
                     self.viewport,
                     scroll,
@@ -845,6 +848,7 @@ impl<D: DataSource> Presenter<D> {
         let k = self.host.kernel();
         Some(Inputs {
             epoch: k.epoch(),
+            document_direction: k.document_direction(),
             env: k.env_of(id),
             frame: k.node(id)?.frame,
             viewport: self.viewport,

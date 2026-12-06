@@ -25,7 +25,7 @@ pub(in crate::presenter) fn inset_point(
     env: &Env,
     viewport: (f32, f32),
 ) -> Option<(f32, f32)> {
-    if style.position_area.name() != "none" {
+    if style.position_area != exact_kernel::PositionArea::None {
         return None;
     }
     let written = |d: Dimension| (d.resolve(env) != Dimension::Auto).then_some(d);

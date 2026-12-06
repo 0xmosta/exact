@@ -2410,7 +2410,27 @@
         "top left",
         "top right",
         "bottom left",
-        "bottom right"
+        "bottom right",
+        "block-end span-inline-end",
+        "block-end",
+        "block-end span-all",
+        "block-start span-inline-end",
+        "block-start",
+        "block-start span-all",
+        "inline-end span-block-end",
+        "block-end span-inline-start",
+        "block-start span-inline-start",
+        "inline-start",
+        "inline-end",
+        "inline-start span-block-start",
+        "inline-start span-block-end",
+        "inline-start span-all",
+        "inline-end span-block-start",
+        "inline-end span-all",
+        "block-start inline-start",
+        "block-start inline-end",
+        "block-end inline-start",
+        "block-end inline-end"
       ],
       "default": "none"
     },
@@ -5121,7 +5141,7 @@
       "field": "position_area",
       "terminal": "admit",
       "codec": "enum:PositionArea",
-      "_comment": "@ref LLP 1021 D2: CSS physical position-area on an invoker-anchored popover. Painted Apple layers align the margin box and apply authored flip fallbacks; centred axes use CSS anchor-center overflow alignment, and a box no option fits is shifted inside the window as CSS shifts it. No anchor-name or position-anchor.",
+      "_comment": "@ref LLP 1021 D2: CSS position-area (physical areas and their logical twins) on an invoker-anchored popover. Logical areas resolve against the document's direction (the top-layer containing block) in kernel::position_try::area::resolve and emit as CSS on the web. Painted Apple layers align the margin box and apply authored flip fallbacks; centred axes use CSS anchor-center overflow alignment, and a box no option fits is shifted inside the window as CSS shifts it. No anchor-name, position-anchor, bare start/end, self-*, x-*, or y-*.",
       "cold": true
     },
     {

@@ -41,6 +41,13 @@ enum PositionArea {
 
     /// The row's value on a popover (`none` when it has none).
     static func of(_ popover: NodeView) -> String { popover.style["position_area"]?.string ?? "none" }
+    /// The authored area identity for placement history: the logical keyword when
+    /// the kernel resolved one (`position_area_authored`), the physical keyword
+    /// when authored physically, or `""` when unauthored.
+    static func authoredKey(area: String?, authored: String?) -> String { authored ?? area ?? "" }
+    static func authoredKey(_ popover: NodeView) -> String {
+        authoredKey(area: popover.style["position_area"]?.string, authored: popover.style["position_area_authored"]?.string)
+    }
     /// The popover's margins as the kernel resolved them: points; `auto`
     /// (and a percentage, which the host never sees resolved) is 0, as CSS
     /// resolves an auto margin on a box placed by `position-area`.
@@ -68,7 +75,7 @@ enum PositionArea {
 
     /// The current option belongs to this opening, like the open state.
     struct History {
-        var area = "", fallbacks = "", size = CGSize.zero, margins = Margins(), mode = 1, rtl = false
+        var area: String? = nil, fallbacks = "", size = CGSize.zero, margins = Margins(), mode = 1
         var choice = 0
         /// The anchor's scroll when its option was chosen (`place`): CSS's remembered scroll offset;
         /// and a scrolling page's own then, where that option is aligned against its start edges.
@@ -86,13 +93,16 @@ enum PositionArea {
     /// Each attempt starts from the authored area and margins. Centred axes
     /// use CSS's anchor-center overflow alignment. `rtl` is the document's
     /// direction, which decides `flip-start`'s diagonal and the start edges.
-    static func origin(_ area: String, anchor: CGRect, size: CGSize, margins: Margins = .init(),
+    static func origin(_ area: String, authored: String? = nil, anchor: CGRect, size: CGSize, margins: Margins = .init(),
                        fallbacks: String = "none", overflow: Overflow = .fixed, rtl: Bool = false,
                        history: inout History, in bounds: CGRect) -> CGPoint {
-        // A change of `position` or direction is a fallback-sensitive change (§6.5.1).
-        if history.area != area || history.fallbacks != fallbacks || history.size != size || history.margins != margins
-            || history.mode != overflow.mode || history.rtl != rtl {
-            history = History(area: area, fallbacks: fallbacks, size: size, margins: margins, mode: overflow.mode, rtl: rtl)
+        let key = authored ?? area
+        // A change of `position`, authored area, fallback list, margins or size is a
+        // fallback-sensitive change (§6.5.1); changing only the containing block's
+        // direction keeps the selected option and re-evaluates it in the new direction.
+        if history.area != key || history.fallbacks != fallbacks || history.size != size || history.margins != margins
+            || history.mode != overflow.mode {
+            history = History(area: key, fallbacks: fallbacks, size: size, margins: margins, mode: overflow.mode)
         }
         let axes = axes(area)
         struct Option { var point: CGPoint, box: CGRect, x: Int, y: Int }
@@ -108,6 +118,7 @@ enum PositionArea {
             return Option(point: CGPoint(x: point.x + m.left, y: point.y + m.top), box: CGRect(origin: point, size: outer), x: x, y: y)
         }
         let options = ["none"] + fallbacks.split(separator: ",").map(String.init)
+        precondition(history.choice < options.count)
         // Each flip transforms what the one before it left (§6.1).
         // `flip-start` mirrors across the diagonal from the start-start
         // corner (top-left, or top-right in a right-to-left document); the
@@ -157,14 +168,15 @@ enum PositionArea {
     /// remembers this scroll. `pageScroll` is an `.absolute` page's own
     /// scroll, remembered with it, so an option is aligned against the page's
     /// start edges where they were (its extent the page's now).
-    static func place(_ area: String, anchor: CGRect, margins: Margins = .init(), fallbacks: String = "none",
+    static func place(_ area: String, authored: String? = nil, anchor: CGRect, margins: Margins = .init(), fallbacks: String = "none",
                       overflow: Overflow = .fixed, rtl: Bool = false, scroll: CGPoint = .zero, pageScroll: CGPoint = .zero, history: inout History,
                       in bounds: CGRect, measure: (CGSize, HostBlock.Tactic) -> Measured) -> Placement {
         // As `origin`'s, its size the box's in the whole block: a box that grows or shrinks starts again.
         let whole = measure(bounds.size, .none).size
-        if history.area != area || history.fallbacks != fallbacks || history.size != whole || history.margins != margins
-            || history.mode != overflow.mode || history.rtl != rtl {
-            history = History(area: area, fallbacks: fallbacks, size: whole, margins: margins, mode: overflow.mode, rtl: rtl)
+        let key = authored ?? area
+        if history.area != key || history.fallbacks != fallbacks || history.size != whole || history.margins != margins
+            || history.mode != overflow.mode {
+            history = History(area: key, fallbacks: fallbacks, size: whole, margins: margins, mode: overflow.mode)
         }
         if history.scroll == nil { history.pageScroll = pageScroll }
         let remembered = history.scroll ?? scroll
@@ -172,6 +184,7 @@ enum PositionArea {
         // `none` is no fallback: the base alone, not the base twice.
         let tries = fallbacks.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0 != "none" }
         let axes = axes(area), options = ["none"] + tries
+        precondition(history.choice < options.count)
         struct Option { var placement: Placement, box: CGRect, x: Int, y: Int }
         func option(_ index: Int, at anchor: CGRect) -> Option {
             let (x, y, _) = flipped(options[index], axes, margins, rtl: rtl)

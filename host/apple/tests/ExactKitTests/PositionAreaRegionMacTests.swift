@@ -117,5 +117,40 @@ final class PositionAreaRegionMacTests: XCTestCase {
         try f.press("enable")
         try painted("painted again")
     }
+
+    /// A logical `position-area` resolves against the document's direction,
+    /// so changing only the open popover's own `direction` leaves it in place
+    /// (CSS Anchor Positioning 1 §3.1; LLP 1021 D2).
+    func testChangingOnlyAnOpenPopoversDirectionKeepsItsLogicalArea() throws {
+        let source = """
+        component Proof
+          state popRtl = false
+          action toggle
+            popRtl = not popRtl
+          view
+            column width="100%" height="100%" position="relative"
+              button testId="open" popovertarget="pop" appearance="none" position="absolute" left=160 top=250 width=60 height=30 padding=0
+              column id="pop" testId="pop" popover="manual" position-area="block-end span-inline-end" position-try-fallbacks="none" direction=(popRtl ? "rtl" : "ltr") width=120 height=40 margin=0 padding=0 border-width=0
+                box width=120 height=10
+                button testId="flip" press=toggle appearance="none" width=120 height=30 padding=0
+        """
+        let f = try SheetFixture(page: source, size: CGSize(width: 400, height: 600))
+        fixture = f
+        f.presenter.menus.painted = true
+        f.window.orderFrontRegardless()
+        f.settle()
+        let pop = try f.node("pop")
+        let rtl = f.presenter.documentDirection == "rtl"
+        let expected = CGRect(x: rtl ? 100 : 160, y: 280, width: 120, height: 40)
+        try f.press("open")
+        f.settle(); f.presenter.menus.layout(); f.settle()
+        let layer = try XCTUnwrap(f.presenter.menus.entries.first { $0.popover === pop }?.layer)
+        XCTAssertEqual(pop.style["position_area"]?.string, rtl ? "bottom span-left" : "bottom span-right")
+        XCTAssertEqual(pop.convert(pop.bounds, to: layer), expected)
+        try f.press("flip")
+        f.settle(); f.presenter.menus.layout(); f.settle()
+        XCTAssertEqual(pop.style["direction"]?.string, "rtl")
+        XCTAssertEqual(pop.convert(pop.bounds, to: layer), expected)
+    }
 }
 #endif

@@ -4435,6 +4435,29 @@ through the target's `change` event; cancellation uses `cancel`. Permissions,
 accepted file types, app identity, and platform support remain part of the app
 integration. A recognized command name alone does not prove those prerequisites.
 
+### Popover `position-area`
+
+On an element with `popover`, `position-area` places the popover against its
+implicit anchor (the invoker that opened it; `anchor-name` and `position-anchor`
+are not implemented). Exact admits `none`, `center`, twenty physical areas
+(`top`, `bottom`, `left`, `right`, their `span-*` forms, and the four
+`top|bottom left|right` corners), and their twenty logical twins
+(`block-start`, `block-end`, `inline-start`, `inline-end`, and their `span-`
+forms).
+
+Keywords are ASCII case-insensitive and may be separated by CSS whitespace.
+Logical areas resolve against the document's writing `direction` (the top-layer
+initial containing block, CSS Anchor Positioning 1 §3.1): changing only the
+popover's own `direction` does not move a plain logical area, and `left`/`right`
+stay physical. The web emits the logical keywords as CSS. Native hosts and the
+terminal resolve them through the kernel before placement; painted platform
+menus (Windows overlays and Android popup windows) keep platform placement for
+every `position-area`, physical or logical.
+`lower-css-position-area` refuses `position-area` on non-popovers and refuses by
+name `x-*`/`y-*` (no `writing-mode`), `self-*`, bare `start`/`end`, logical
+spellings whose grid region has no admitted physical twin (such as
+`span-inline-end` alone or `inline-end center`), and reordered spellings.
+
 ### Literal popover anchor insets
 
 On a viewport-fixed element with `popover`, write literal `anchor(top)`,

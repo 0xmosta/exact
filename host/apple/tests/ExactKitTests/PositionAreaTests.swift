@@ -368,4 +368,60 @@ final class PositionAreaTests: XCTestCase {
         XCTAssertEqual(PositionArea.at(CGPoint(x: 390, y: 8), size: size, in: bounds), CGPoint(x: 270, y: 8), "only the axis without room")
         XCTAssertEqual(PositionArea.at(CGPoint(x: 100, y: 40), size: CGSize(width: 120, height: 280), in: bounds), CGPoint(x: 100, y: 20), "neither way: held in")
     }
+
+    /// Changing only the containing block's direction retains a fitting fallback
+    /// and remeasures it in the new direction, matching Chromium and the kernel;
+    /// changing the authored area clears the remembered choice, and an overflowing
+    /// retained choice falls back to the base.
+    func testDirectionChangeRetainsFittingFallbackAndRemeasures() {
+        let block = CGRect(x: 0, y: 0, width: 400, height: 600)
+        // Physical `bottom` + `flip-block`: stays above when document direction flips to RTL.
+        var physical = PositionArea.History()
+        func placeBox(_ area: String, authored: String? = nil, anchor: CGRect, size: CGSize, fallbacks: String, rtl: Bool, history: inout PositionArea.History) -> PositionArea.Placement {
+            PositionArea.place(area, authored: authored, anchor: anchor, fallbacks: fallbacks, rtl: rtl, history: &history, in: block) { _, _ in .init(size: size) }
+        }
+        XCTAssertEqual(placeBox("bottom", anchor: CGRect(x: 160, y: 565, width: 60, height: 25), size: CGSize(width: 80, height: 40), fallbacks: "flip-block", rtl: false, history: &physical).origin, CGPoint(x: 150, y: 525))
+        XCTAssertEqual(physical.choice, 1)
+        XCTAssertEqual(placeBox("bottom", anchor: CGRect(x: 160, y: 250, width: 60, height: 25), size: CGSize(width: 80, height: 40), fallbacks: "flip-block", rtl: true, history: &physical).origin, CGPoint(x: 150, y: 210))
+        XCTAssertEqual(physical.choice, 1)
+
+        // Logical `block-end span-inline-end` + `flip-block`: resolves to `bottom span-right`
+        // in LTR and `bottom span-left` in RTL, keeping choice 1 at (140, 210) in RTL.
+        var logical = PositionArea.History()
+        let key = PositionArea.authoredKey(area: "bottom span-right", authored: "block-end span-inline-end")
+        XCTAssertEqual(key, "block-end span-inline-end")
+        XCTAssertEqual(PositionArea.authoredKey(area: "bottom", authored: nil), "bottom")
+        XCTAssertEqual(PositionArea.authoredKey(area: nil, authored: nil), "")
+        XCTAssertEqual(placeBox("bottom span-right", authored: key, anchor: CGRect(x: 160, y: 565, width: 60, height: 25), size: CGSize(width: 80, height: 40), fallbacks: "flip-block", rtl: false, history: &logical).origin, CGPoint(x: 160, y: 525))
+        XCTAssertEqual(logical.choice, 1)
+        XCTAssertEqual(placeBox("bottom span-right", authored: key, anchor: CGRect(x: 160, y: 250, width: 60, height: 25), size: CGSize(width: 80, height: 40), fallbacks: "flip-block", rtl: false, history: &logical).origin, CGPoint(x: 160, y: 210))
+        XCTAssertEqual(placeBox("bottom span-left", authored: key, anchor: CGRect(x: 160, y: 250, width: 60, height: 25), size: CGSize(width: 80, height: 40), fallbacks: "flip-block", rtl: true, history: &logical).origin, CGPoint(x: 140, y: 210))
+        XCTAssertEqual(logical.choice, 1)
+        // Changing the authored area clears the remembered fallback back to base.
+        XCTAssertEqual(placeBox("bottom span-left", authored: "bottom span-left", anchor: CGRect(x: 160, y: 250, width: 60, height: 25), size: CGSize(width: 80, height: 40), fallbacks: "flip-block", rtl: true, history: &logical).origin, CGPoint(x: 140, y: 275))
+        XCTAssertEqual(logical.choice, 0)
+
+        // Unauthored default (`authored: ""`) also keeps choice 1 across LTR -> RTL.
+        var unauthored = PositionArea.History()
+        let ltrDefault = PositionArea.painted(area: nil, fallbacks: nil, rtl: false)
+        let rtlDefault = PositionArea.painted(area: nil, fallbacks: nil, rtl: true)
+        XCTAssertEqual(placeBox(ltrDefault.area, authored: "", anchor: CGRect(x: 160, y: 565, width: 60, height: 25), size: CGSize(width: 80, height: 40), fallbacks: ltrDefault.fallbacks, rtl: false, history: &unauthored).origin, CGPoint(x: 160, y: 525))
+        XCTAssertEqual(unauthored.choice, 1)
+        XCTAssertEqual(placeBox(rtlDefault.area, authored: "", anchor: CGRect(x: 160, y: 250, width: 60, height: 25), size: CGSize(width: 80, height: 40), fallbacks: rtlDefault.fallbacks, rtl: true, history: &unauthored).origin, CGPoint(x: 140, y: 210))
+        XCTAssertEqual(unauthored.choice, 1)
+
+        // `flip-start` retains choice 1 and moves from right to left when turning RTL.
+        var flipStart = PositionArea.History()
+        XCTAssertEqual(placeBox("bottom", anchor: CGRect(x: 180, y: 560, width: 40, height: 20), size: CGSize(width: 80, height: 80), fallbacks: "flip-start", rtl: false, history: &flipStart).origin, CGPoint(x: 220, y: 520))
+        XCTAssertEqual(flipStart.choice, 1)
+        XCTAssertEqual(placeBox("bottom", anchor: CGRect(x: 180, y: 250, width: 40, height: 20), size: CGSize(width: 80, height: 80), fallbacks: "flip-start", rtl: true, history: &flipStart).origin, CGPoint(x: 100, y: 220))
+        XCTAssertEqual(flipStart.choice, 1)
+
+        // When the retained fallback overflows in the new direction, it falls back to base.
+        var overflowing = PositionArea.History()
+        XCTAssertEqual(placeBox("bottom span-right", authored: key, anchor: CGRect(x: 350, y: 250, width: 40, height: 25), size: CGSize(width: 120, height: 40), fallbacks: "flip-inline", rtl: false, history: &overflowing).origin, CGPoint(x: 270, y: 275))
+        XCTAssertEqual(overflowing.choice, 1)
+        XCTAssertEqual(placeBox("bottom span-left", authored: key, anchor: CGRect(x: 350, y: 250, width: 40, height: 25), size: CGSize(width: 120, height: 40), fallbacks: "flip-inline", rtl: true, history: &overflowing).origin, CGPoint(x: 270, y: 275))
+        XCTAssertEqual(overflowing.choice, 0)
+    }
 }

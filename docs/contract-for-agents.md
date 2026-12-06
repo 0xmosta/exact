@@ -3460,8 +3460,9 @@ it). Escape and ⌘. close it, the one `buttonStyle="filled"` button answers
 Return, `closedby="none"` leaves only its own buttons, and `closedby="any"`
 also takes a click on the window behind it. A popover that is not a menu is
 AppKit's popover beside its invoker (D7.3), with AppKit's arrow and material,
-on the side its `position-area` names (`top …` above, `right …` beside, else
-below): `popover="auto"` closes on Escape, a click elsewhere or another window,
+on the side its resolved `position-area` names. It opens above for `top …`,
+on the left for `left …`, on the right for `right …`, and below otherwise.
+`popover="auto"` closes on Escape, a click elsewhere or another window,
 `popover="manual"` only by its own buttons. Write no surface for either: the
 sheet and the popover are the platform's. A surface written in a `class` counts only
 while that class is active: with `class=(on ? Card : Plain)`, the platform's surface
@@ -3499,20 +3500,29 @@ if none fits after movement, it keeps the current one. Commas separate
 attempts; spaces combine flips, applied in the order written. `flip-start`
 mirrors across the top-left/bottom-right diagonal (`bottom span-right` becomes
 `right span-bottom`), so `flip-start flip-block` (right, ending at the
-invoker's bottom) and `flip-block flip-start` (left) differ. `none` disables
-fallbacks. In a right-to-left document the diagonal runs from the top-right
-corner. With no fitting option, CSS shifts the box back into the window. A
-popover with an authored `position` is absolute in the top layer and is held
+invoker's bottom) and `flip-block flip-start` (left) differ. `none` disables fallbacks. In a right-to-left document the diagonal runs from
+the top-right corner, even when the popover has a different text direction.
+With no fitting option, CSS shifts the box back into the window. A popover with
+an authored `position` is absolute in the top layer and is held
 only at the page's start edges (the top, and the left, or the right in a
 right-to-left document), so it can run past the others. The web, painted Apple
 layers, Linux, Windows and the full-screen terminal implement these flips; an
 authored fallback row selects painted placement on macOS for a non-menu
 popover, including when added while open. Removing the row restores platform
-presentation; focus and text selection survive either change. Native menus and confirmations keep platform placement. Physical areas also accept
-`top span-left`, `bottom span-left`, `left`/`right` with `span-top`,
-`span-bottom` or `span-all`, and the four `top|bottom left|right` corners.
-Logical areas, `flip-x`, `flip-y`, named rules and area-dependent sizing are
-not implemented. Use zero insets and default self-alignment for native parity.
+presentation and preserves focus and text selection. Painted platform menus
+(Windows overlays and Android popup windows) keep platform placement for every
+`position-area`, physical or logical. Where an Apple native surface takes a
+preferred edge (AppKit popovers and menus, UIKit confirmation sheets), it
+receives the resolved physical edge; UIKit chooses the placement of its system
+menus.
+Physical areas also accept `top span-left`, `bottom span-left`, `left`/`right` with `span-top`,
+`span-bottom` or `span-all`, and the four `top|bottom left|right` corners,
+and their logical twins (`block-start`, `block-end`, `inline-start`,
+`inline-end`, and their `span-` forms), which resolve against the document's
+`direction` (the top-layer initial containing block). Bare `start`/`end`,
+`self-*`, `x-*`/`y-*`, other grid regions, reordered spellings, `flip-x`,
+`flip-y`, named rules and area-dependent sizing are not implemented. Use zero
+insets and default self-alignment for native parity.
 Painted Apple, Linux, Windows and full-screen terminal invoker popovers are
 sized in each option's region. An authored `position-area="none"` keeps the
 viewport block; an authored `position="sticky"` keeps its ordinary layout.

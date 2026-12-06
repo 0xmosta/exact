@@ -652,6 +652,15 @@ on the root, for the T3 Code clone, whose original leaves Close Window without
 ids) with a second root list, of one fixed id. Take: waived (Daehyeon Mun,
 2026-10-28): one fixed id for one consumer, a Mac-only hint other hosts ignore.
 
+**Logical `position-area` keywords (Charlie, 2026-12-05, #2788; LLP 1021 D2).**
+A popover's `position-area` admits the twenty logical twins (`block-start`, `block-end`,
+`inline-start`, `inline-end`, and their `span-` forms) of the physical areas Exact already
+admits, resolved against the document's writing direction (the top-layer initial containing
+block) by one kernel function and emitted as CSS on the web. Take: none offered;
+waived by Charlie, 2026-12-05 (five-seat panel decision on the keyword set). Still refused
+by name: bare `start`/`end`, `self-*`, `x-*`/`y-*` (no `writing-mode`), logical spellings
+whose grid region has no admitted physical twin, and reordered spellings.
+
 ## Surfaces
 
 **Expanded (Charlie, 2026-09-13):** replace app Rust below the data seam with

@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 
 const APP: &str = include_str!("authored_dialog.contract");
-fn boot(source: &str) -> Presenter<()> {
+fn boot_plan(plan: &[u8]) -> Presenter<()> {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         exact_painted::app::show_neutral_look();
@@ -19,7 +19,7 @@ fn boot(source: &str) -> Presenter<()> {
         std::env::set_var("EXACT_FONT", "DejaVu Sans");
     });
     let (mut p, error) = Presenter::boot_with(
-        &contract::compile(source).unwrap().encode(),
+        plan,
         (),
         (480., 400.),
         1.,
@@ -30,6 +30,9 @@ fn boot(source: &str) -> Presenter<()> {
     assert!(error.is_none(), "{error:?}");
     p.frame();
     p
+}
+fn boot(source: &str) -> Presenter<()> {
+    boot_plan(&contract::compile(source).unwrap().encode())
 }
 fn id(p: &Presenter<()>, name: &str) -> ViewId {
     let k = p.host().kernel();

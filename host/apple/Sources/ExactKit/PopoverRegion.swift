@@ -42,15 +42,16 @@ extension Presenter {
         if let at = placeAtInset(pop, laid: laid, told: &told, in: layer, bounds: bounds) { return at }
         let rtl = documentDirection == "rtl", id = pop.id
         let placed = PositionArea.painted(pop, rtl: rtl), margins = PositionArea.margins(of: pop)
+        let authored = PositionArea.authoredKey(pop)
         // An authored `none` is no area: the viewport its top layer implies,
         // and D2's default placement held inside it, as before regions.
         if placed.area == "none" {
             tellRegion(id, nil, told: &told)
-            let origin = PositionArea.origin("none", anchor: anchor, size: laid, margins: margins, fallbacks: placed.fallbacks,
+            let origin = PositionArea.origin("none", authored: authored, anchor: anchor, size: laid, margins: margins, fallbacks: placed.fallbacks,
                                              overflow: overflow, rtl: rtl, history: &history, in: bounds)
             return PositionArea.Placement(origin: origin, size: laid, region: bounds)
         }
-        let at = PositionArea.place(placed.area, anchor: anchor, margins: margins, fallbacks: placed.fallbacks,
+        let at = PositionArea.place(placed.area, authored: authored, anchor: anchor, margins: margins, fallbacks: placed.fallbacks,
                                     overflow: overflow, rtl: rtl, scroll: scroll, pageScroll: pageScroll, history: &history, in: bounds) { region, tactic in
             guard let session = self.session else { return PositionArea.Measured(size: laid, margins: margins) }
             let stamp = session.runtime.layoutStamp()

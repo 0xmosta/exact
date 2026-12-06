@@ -257,6 +257,7 @@ mod pointer;
 mod popover_surface;
 mod popover_values;
 mod portal;
+mod position_area;
 mod post_message;
 mod prefer_platform;
 mod presence;

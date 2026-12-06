@@ -353,3 +353,26 @@ component App
         .count();
     assert_eq!(total_refusals, 3);
 }
+
+#[test]
+fn logical_position_area_emits_authored_css_on_web_wasm() {
+    let src = r#"component App
+  view
+    column
+      button "Open" popovertarget="menu"
+      column id="menu" testId="menu" popover="auto" position-area="block-end span-inline-end"
+        text "Item"
+"#;
+    let plan = contract::compile(src).unwrap();
+    exact_web::link(exact_web_capabilities::ALL);
+    let (host, first) = Host::boot(&plan.encode(), (), Default::default(), "/").unwrap();
+    let doc = host.document().unwrap().root;
+    assert!(
+        first.contains("position-area:block-end span-inline-end;"),
+        "{first}"
+    );
+    assert!(
+        doc.contains("position-area:block-end span-inline-end;"),
+        "{doc}"
+    );
+}

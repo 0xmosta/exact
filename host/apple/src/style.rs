@@ -17,6 +17,7 @@
 //! what the author left unsaid, and an inherited value is never in it.
 
 use crate::gradient::gradient_json;
+use exact_kernel::position_try::area::resolve as resolve_position_area;
 use exact_kernel::style::ColorValue;
 use exact_kernel::{
     Dimension, Env, NodeRef, NodeType, Overflow, PositionArea, PropId, PropValue, RowValue,
@@ -1299,6 +1300,20 @@ fn style_json_shown(
         json.push('"');
         first = false;
     }
+    let authored_position_area = computed.position_area;
+    let resolved_position_area =
+        resolve_position_area(authored_position_area, node.document_direction());
+    if resolved_position_area != authored_position_area && computed.mask.has(StyleId::PositionArea)
+    {
+        if !first {
+            json.push(',');
+        }
+        json.push_str("\"position_area_authored\":\"");
+        json.push_str(authored_position_area.name());
+        json.push('"');
+        first = false;
+    }
+    computed.position_area = resolved_position_area;
     let resolved = computed.env_resolved(env);
     let skipped = style_json_rows_into(
         &mut json,

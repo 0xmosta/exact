@@ -388,6 +388,150 @@ fn a_placed_popover_carries_its_margins() {
     assert_eq!(placed["margin_left"], "auto", "{placed}");
 }
 
+/// LLP 1021 D2: logical `position-area` values resolve in `exact_kernel::position_try::area::resolve`
+/// against the document's direction (not the popover's own) before crossing to Swift, and turning
+/// the document direction touches a popover with an explicit `direction` override so Swift sees the
+/// newly resolved physical area.
+#[test]
+fn logical_position_areas_cross_resolved_by_document_direction_not_popover_direction() {
+    use exact_kernel::{Direction, Kernel, MonospaceMeasurer, Op, PositionArea};
+    let mut kernel = Kernel::new(Box::new(MonospaceMeasurer::default()));
+    let mut style = StyleProps::default();
+    style
+        .set_dynamic(StyleId::MarginBottom, &StyleValue::Number(8.0))
+        .unwrap();
+    style
+        .set_dynamic(
+            StyleId::PositionArea,
+            &StyleValue::Text("block-end span-inline-end".into()),
+        )
+        .unwrap();
+    // Explicit LTR on the popover itself must not pin its plain logical area.
+    style
+        .set_dynamic(StyleId::Direction, &StyleValue::Text("ltr".into()))
+        .unwrap();
+    let create = [
+        Op::CreateView {
+            id: 1,
+            node_type: NodeType::View,
+        },
+        Op::SetStyle {
+            id: 1,
+            patch: Box::new(style),
+        },
+        Op::CreateView {
+            id: 2,
+            node_type: NodeType::View,
+        },
+    ];
+    kernel.apply(0, 1, &create).unwrap();
+    let json = |kernel: &Kernel, id: u32| -> serde_json::Value {
+        serde_json::from_str(&style_json_for(&kernel.node(id).unwrap(), &Env::default()).0).unwrap()
+    };
+    // Unstyled node omits position_area so native menus keep their default placement.
+    assert!(json(&kernel, 2).get("position_area").is_none());
+    assert!(json(&kernel, 2).get("position_area_authored").is_none());
+    assert_eq!(json(&kernel, 1)["position_area"], "bottom span-right");
+    assert_eq!(
+        json(&kernel, 1)["position_area_authored"],
+        "block-end span-inline-end"
+    );
+    assert_eq!(json(&kernel, 1)["margin_bottom"], 8);
+
+    // Changing only the popover's direction to RTL leaves the plain logical area at LTR's twin.
+    let mut pop_rtl = StyleProps::default();
+    pop_rtl
+        .set_dynamic(StyleId::Direction, &StyleValue::Text("rtl".into()))
+        .unwrap();
+    kernel
+        .apply(
+            0,
+            2,
+            &[Op::SetStyle {
+                id: 1,
+                patch: Box::new(pop_rtl),
+            }],
+        )
+        .unwrap();
+    assert_eq!(json(&kernel, 1)["position_area"], "bottom span-right");
+
+    // Flipping back to explicit LTR and turning the document to RTL touches node 1 and resolves RTL.
+    let mut pop_ltr = StyleProps::default();
+    pop_ltr
+        .set_dynamic(StyleId::Direction, &StyleValue::Text("ltr".into()))
+        .unwrap();
+    kernel
+        .apply(
+            0,
+            3,
+            &[Op::SetStyle {
+                id: 1,
+                patch: Box::new(pop_ltr),
+            }],
+        )
+        .unwrap();
+    let key1 = kernel.node(1).unwrap().key;
+    let receipt = kernel
+        .apply_document(0, 4, &[], Some(("ar", Direction::Rtl)))
+        .unwrap();
+    assert!(
+        receipt.touched.contains(&key1),
+        "turning document direction must touch a popover with a logical position-area"
+    );
+    assert_eq!(json(&kernel, 1)["position_area"], "bottom span-left");
+    assert_eq!(
+        json(&kernel, 1)["position_area_authored"],
+        "block-end span-inline-end"
+    );
+
+    // Every enum value crosses resolved to a physical (or neutral) area in both directions,
+    // with `position_area_authored` present if and only if the authored value is logical.
+    let mut batch = 5;
+    for dir in [Direction::Ltr, Direction::Rtl] {
+        let lang = if dir == Direction::Rtl { "ar" } else { "en" };
+        kernel
+            .apply_document(0, batch, &[], Some((lang, dir)))
+            .unwrap();
+        batch += 1;
+        for &name in StyleId::PositionArea.enum_names() {
+            let area = PositionArea::from_name(name).unwrap();
+            let mut patch = StyleProps::default();
+            patch
+                .set_dynamic(StyleId::PositionArea, &StyleValue::Text(name.into()))
+                .unwrap();
+            kernel
+                .apply(
+                    0,
+                    batch,
+                    &[Op::SetStyle {
+                        id: 1,
+                        patch: Box::new(patch),
+                    }],
+                )
+                .unwrap();
+            batch += 1;
+            let resolved = exact_kernel::position_try::area::resolve(area, dir);
+            let encoded = json(&kernel, 1);
+            assert_eq!(
+                encoded["position_area"],
+                resolved.name(),
+                "{name} in {dir:?}"
+            );
+            if resolved != area {
+                assert_eq!(
+                    encoded["position_area_authored"], name,
+                    "logical {name} carries authored identity"
+                );
+            } else {
+                assert!(
+                    encoded.get("position_area_authored").is_none(),
+                    "physical {name} omits position_area_authored"
+                );
+            }
+        }
+    }
+}
+
 /// LLP 1123 D7: a popover route's authored size in points is its popover's preferred size, so it
 /// crosses though the route holds children, where a sheet route's stays the kernel's.
 #[test]

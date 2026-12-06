@@ -892,6 +892,12 @@ pub(crate) fn continue_document(
                     invalidate_text(arena, layout, slot);
                     receipt.layout_invalidated = true;
                     touched.push(arena.key(slot));
+                } else if turned {
+                    use crate::{position_try::area::resolve, Direction};
+                    let area = arena.style(slot).position_area;
+                    if resolve(area, Direction::Ltr) != resolve(area, Direction::Rtl) {
+                        touched.push(arena.key(slot));
+                    }
                 }
             }
         }

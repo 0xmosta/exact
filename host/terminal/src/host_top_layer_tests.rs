@@ -305,6 +305,20 @@ fn an_invoker_retains_its_fitting_option_until_reopened() {
 }
 
 #[test]
+fn logical_position_area_resolves_through_the_kernel() {
+    let plan = contract::compile_terminal(r#"component App
+  view
+    box
+      button id="anchor" popovertarget="pop" position="absolute" left="10ch" top="5lh" width="6ch" height="1lh"
+      column id="pop" popover="manual" width="10ch" height="2lh" position-area="block-end span-inline-end" position-try-fallbacks="none" margin=0 padding=0 border-width=0
+"#).unwrap();
+    let mut host = Host::boot(plan, (), Mode::Fullscreen, 40, 20).unwrap();
+    host.press(node(&host, "anchor"));
+    let r = host.frame().layer.unwrap();
+    assert_eq!((r.x, r.y, r.w, r.h), (10, 6, 10, 2));
+}
+
+#[test]
 fn an_invoker_inside_a_placed_dialog_uses_screen_coordinates() {
     let plan = contract::compile_terminal(r#"component App
   view
@@ -393,4 +407,27 @@ fn a_popover_changed_to_sticky_releases_its_region() {
     host.act("stick");
     host.frame();
     assert!(host.kernel().host_block(pop).is_none());
+}
+
+#[test]
+fn sticky_popover_does_not_resolve_percent_margins_against_viewport() {
+    for area in ["none", "block-end"] {
+        let plan = contract::compile_terminal(&format!(
+            r#"component App
+  view
+    column width="20ch"
+      button id="anchor" popovertarget="pop" position="absolute" left="2ch" top="9lh" width="5ch" height="1lh" appearance="none" padding=0 border-width=0
+      column id="pop" popover="manual" position="sticky" position-area="{area}" margin-top="4%" width="10ch" height="2lh" padding=0 border-width=0
+"#
+        ))
+        .unwrap();
+        for cols in [50, 80] {
+            let mut host = Host::boot(plan.clone(), (), Mode::Fullscreen, cols, 20).unwrap();
+            let pop = node(&host, "pop");
+            host.press(node(&host, "anchor"));
+            assert!(host.kernel().host_block(pop).is_none());
+            let r = host.frame().layer.unwrap();
+            assert_eq!(r.y, 10, "area={area} cols={cols}");
+        }
+    }
 }

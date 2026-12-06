@@ -253,6 +253,11 @@ impl<'a> NodeRef<'a> {
         read(self.arena.computed_source(self.slot, id))
     }
 
+    /// The initial containing block's writing direction.
+    pub fn document_direction(&self) -> crate::Direction {
+        self.arena.document_style.direction
+    }
+
     /// The run style this node's text measures and paints with: its own text
     /// rows, else its paragraph's, else the initial values.
     pub fn text_style(&self) -> TextStyle {

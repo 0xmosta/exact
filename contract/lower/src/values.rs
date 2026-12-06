@@ -309,6 +309,7 @@ fn refused_keyword(row: StyleId, name: &str, v: &str, span: Span) -> Result<(), 
         // host has text selection (the web, macOS, iOS).
         StyleId::UserSelect => ("lower-css-user-select", "it keeps a selection from leaving its element, and the native presenters' text selection ownership has no such bound"),
         StyleId::WrapFlow => ("lower-attr-value", "CSS Exclusions defines it, and exact2 v1 builds `both` (an exclusion) and `auto` (none)"),
+        StyleId::PositionArea => ("lower-css-position-area", "only admitted physical areas and their logical twins are available, in the order listed. Use explicit block and inline sides in place of bare `start`/`end`. The `self-*` forms and the `x-*`/`y-*` forms requiring `writing-mode` are outside the subset"),
         _ => ("lower-attr-value", "no presenter builds it"),
     };
     err(
@@ -550,9 +551,9 @@ fn style_value(
                 return refused_keyword(*row, &a.name, v.trim(), span);
             }
             if rows.contains(&StyleId::PositionArea)
-                && !StyleId::PositionArea.enum_names().contains(&v.trim())
+                && exact_kernel::PositionArea::from_css(v).is_none()
             {
-                return err("lower-css-position-area", format!("`position-area=\"{v}\"`: exact2 places an invoker's popover in a subset of CSS `position-area`: {}. Logical areas and other spellings are not implemented by the native top layers", StyleId::PositionArea.enum_names().join(", ")), span);
+                return refused_keyword(StyleId::PositionArea, &a.name, v, span);
             }
             if let Some(why) = rows
                 .iter()
