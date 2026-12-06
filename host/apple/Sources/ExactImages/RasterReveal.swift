@@ -26,7 +26,8 @@ final class RevealCoordinator {
     }
 
     var affectedViews = Set<UInt32>()
-    var affectedSubtrees: [WeakContainer] = []
+    private(set) var affectedSubtrees: [WeakContainer] = []
+    private var subtreeIndex: [ObjectIdentifier: Int] = [:]
     var affectedAll = false
 
     /// Ready results taken from delivery cells for views outside the current
@@ -58,9 +59,11 @@ final class RevealCoordinator {
 
     func noteAffected(under root: NodeView?) {
         if let root {
-            if !affectedSubtrees.contains(where: { $0.view === root }) {
-                affectedSubtrees.append(WeakContainer(view: root))
-            }
+            let identity = ObjectIdentifier(root)
+            if let at = subtreeIndex[identity], affectedSubtrees[at].view === root { return }
+            // A later view may reuse a released root's address within this batch.
+            subtreeIndex[identity] = affectedSubtrees.count
+            affectedSubtrees.append(WeakContainer(view: root))
         } else {
             affectedAll = true
         }
@@ -146,6 +149,7 @@ final class RevealCoordinator {
     func clearBatchAffected() {
         affectedViews.removeAll()
         affectedSubtrees.removeAll()
+        subtreeIndex.removeAll()
         affectedAll = false
     }
 

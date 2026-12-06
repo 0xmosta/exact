@@ -9,6 +9,41 @@ import XCTest
 /// `load` come from its header, and a source that fails for good leaves no
 /// picture (LLP 1145 D5).
 final class RasterDestinationTests: XCTestCase {
+    func testAffectedRevealKeepsDistinctRootsInFirstSeenOrderUntilCleared() {
+        _ = NSApplication.shared
+        let presenter = Presenter()
+        defer { presenter.reset() }
+        let reveal = RevealCoordinator()
+        let first = NodeView(id: 1, kind: "view", presenter: presenter)
+        let second = NodeView(id: 1, kind: "view", presenter: presenter)
+        reveal.noteAffected(under: first)
+        reveal.noteAffected(under: second)
+        reveal.noteAffected(under: first)
+        XCTAssertEqual(reveal.affectedSubtrees.compactMap(\.view).map(ObjectIdentifier.init),
+                       [ObjectIdentifier(first), ObjectIdentifier(second)])
+
+        weak var released: NodeView?
+        autoreleasepool {
+            let temporary = NodeView(id: 2, kind: "view", presenter: presenter)
+            released = temporary
+            reveal.noteAffected(under: temporary)
+            reveal.noteAffected(under: temporary)
+            XCTAssertEqual(reveal.affectedSubtrees.count, 3)
+        }
+        XCTAssertNil(released, "observing a subtree does not keep it mounted")
+        XCTAssertNil(reveal.affectedSubtrees.last?.view)
+
+        reveal.noteAffected(under: nil)
+        XCTAssertTrue(reveal.affectedAll)
+        reveal.clearBatchAffected()
+        XCTAssertTrue(reveal.affectedSubtrees.isEmpty)
+        XCTAssertFalse(reveal.affectedAll)
+        reveal.noteAffected(under: second)
+        reveal.noteAffected(under: first)
+        XCTAssertEqual(reveal.affectedSubtrees.compactMap(\.view).map(ObjectIdentifier.init),
+                       [ObjectIdentifier(second), ObjectIdentifier(first)])
+    }
+
     func testAHiddenPictureIsNotDecodedAndLoadsFromItsHeader() throws {
         let (root, resolver, presenter, column, node, loader, window) = try fixture()
         defer { loader.shutdown(); node.raster = nil; window.close(); try? FileManager.default.removeItem(at: root) }
