@@ -15,6 +15,8 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+- **A native run does not resolve fetch faults against a Rust crate's grants (#3609, 2026-12-06).** `nativeFetchOrigins` in `scripts/agent-origins.mjs` reads `app.contract`'s `url` lines and `app.ts` only, so `fail fetch "/api/"` in a Rust-only app finds no origin and a literal prefix draws a false "matches no granted origin" warning; the interactive drive (`scripts/agent.mjs`) reads the web grants. It needs the build to record the grants beside the binary each host's launcher selects.
+- **A test file with nothing in scope still starts the app's server (#3609, 2026-12-06).** `scripts/agent.mjs` starts the per-file server, and `runTests` (`scripts/agent-test.mjs`) runs `backendPreflight` and `requestServer`, before any test's `on` scope is read, so `test ios web.test.contract` can be refused for a held port or a server it would never use.
 
 
 - **Windows: a second view discards a streamed thumbnail that fits when a fresh decode would not** (2026-12-05, Astra in round-4 review of #3222; `host/painted/src/image.rs`). With 3 MiB pinned, a 27 MiB 8000×6000 baseline JPEG loads in one view as a streamed 256×192 thumbnail. With 2 MiB more pinned, a second view of it at that size misses the cache under its preferred (DCT) key, and its budget wait keeps that request instead of taking the resident streamed picture. Try `request_cached` for the streamed key before the view waits.

@@ -1132,7 +1132,9 @@ json          = "{" [ STRING ":" json { "," STRING ":" json } ] "}"   (* strict 
 ```
 
 `on web` runs a test on the hosts it names and skips it on the others, saying so (LLP 1146 D7):
-a test of something only one host has, such as the browser's history after a reload.
+a test of something only one host has, such as the browser's history after a reload. A test
+skipped on a host has none of its steps read there, so a fetch fault only another host can
+resolve does not stop the run.
 
 `perf` runs its indented steps and counts the work they did (LLP 1146 D3), for the `expect
 perf` lines after it. `query channelList` is how often the resource's data source was asked;

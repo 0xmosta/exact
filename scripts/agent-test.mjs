@@ -756,9 +756,11 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   const unchecked = authored.properties.filter(p => p.kind !== 'always').reduce((n, p) => n + Math.max(1, p.lines.length), 0);
   if (unchecked) console.error(`properties on ${host}: ${unchecked} lines not checked (after, its frames and commands, and never refuses); the driver exposes no commit trace`);
   let propertyChecks = 0, propertyFalse = 0;
-  const tests = backendFetchPrefixes(authored.tests.map((t, index) => ({ ...t, index }))
-    .filter(t => (only == null || t.name.includes(only)) && (testIndex == null || t.index === testIndex)), granted.length ? granted : appOrigins, { host });
-  const reseeded = tests.filter(t => t.steps.some(s => s.op === 'fresh')).length;
+  const scope = testScope(host), inScope = (t) => !t.hosts || t.hosts.includes(scope);
+  const tests = authored.tests.map((t, index) => ({ ...t, index }))
+    .filter(t => (only == null || t.name.includes(only)) && (testIndex == null || t.index === testIndex));
+  const active = backendFetchPrefixes(tests.filter(inScope), granted.length ? granted : appOrigins, { host });
+  const reseeded = active.filter(t => t.steps.some(s => s.op === 'fresh')).length;
   if (reseeded) console.error(`fresh: reseeding before each of ${reseeded} tests`);
   const results = [], landed = (result) => { results.push(result); atResult?.(result); };
   // Where the host keeps its stores, as it will see its environment (a drive's env overrides the driver's).
@@ -773,11 +775,11 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   const elsewhere = host === 'web' && /^https?:\/\//i.test(url ?? '');
   const { url: server, why: unserved } = requestServer(selected.dir, launched, elsewhere && { dist: webDist, id: selected.id });
   let done = false;
-  const scope = testScope(host), timing = launched.EXACT_AGENT_TIMING;
+  const timing = launched.EXACT_AGENT_TIMING;
   for (const t of tests) {
     const n = t.index;
     if (done) break;
-    if (t.hosts && !t.hosts.includes(scope)) { landed({ name: t.name, index: n, failures: [], notes: [], skipped: `on ${t.hosts.join(', ')}` }); continue; }
+    if (!inScope(t)) { landed({ name: t.name, index: n, failures: [], notes: [], skipped: `on ${t.hosts.join(', ')}` }); continue; }
     const failures = [], expectedRefusals = [], index = n;
     const refusalCursors = new Map(), personaJars = new Map();
     let end = null;
