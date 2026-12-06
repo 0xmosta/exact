@@ -7556,6 +7556,19 @@ reports it too. `prefer display-mode standalone` substitutes it on Apple and
 in Chrome, from a page's boot and through a reload, so a test on the web
 reaches an app's standalone branch; the browser's own `display-mode` media
 query does not change, and Firefox and WebKit refuse the override. This reads the window, not a fullscreen navigation route.
+`exactViewport().fullscreen` is a `bool`: `true` while the session's window —
+or on the web the document's root element (`document.fullscreenElement ===
+document.documentElement`) — holds the full screen `exitFullscreen()` leaves.
+A `video` or any other element in full screen leaves it `false`, as do the
+browser's own full screen (such as F11) and `prefer display-mode fullscreen`.
+`state.device.fullscreen` reports it too. Reported on the web now; native
+hosts report `false` until Windows and macOS report their window state. On the
+web, entering or leaving full screen delivers `resize` and `fullscreenchange`
+as the browser's two events, in whichever order the engine sends them, and
+Exact commits each without delay (LLP 1039 D2, D7) — so an app must not assume
+`fullscreen` and the viewport's size change in the same commit on the web (on
+Windows and macOS, where Exact owns the window notification, they change in one
+commit).
 `exactViewport().devicePixelRatio` is `option<number>`: display pixels per
 logical point, updated when the display scale changes. It is `none` before a
 host reports its scale, including a server render and the terminal. It is the

@@ -260,10 +260,10 @@ export function foldEnv() {
     "viewport-segments": f.rects.map((r) => r.map(r2))
   };
 }
-/** LLP 1078 D6: bit 8 is folded, bits 9–16 count columns, 17–24 count rows; bit 25 is reserved. */
-export function foldBits() {
+/** LLP 1078 D6, LLP 1039 D7: bit 8 is folded, bits 9–16 count columns, 17–24 count rows, bit 25 is fullscreen (default rootFullscreen()). */
+export function foldBits(fullscreen = rootFullscreen()) {
   const f = fold();
-  return (f.posture === "folded" ? 256 : 0) | (f.cols & 255) << 9 | (f.rows & 255) << 17;
+  return (f.posture === "folded" ? 256 : 0) | (f.cols & 255) << 9 | (f.rows & 255) << 17 | (fullscreen ? 1 << 25 : 0);
 }
 export function onFold(changed) {
   // Install the segment media queries even when no resource reads viewport facts, and where `window.viewport.segments`
@@ -371,7 +371,7 @@ const DISPLAY_MODES = [
   "tabbed"
 ];
 let preferenceQueries;
-// Bits 8–25 belong to foldBits(); 26–27 gamut, 28 HDR (LLP 1100 D9), 29–31 display-mode (LLP 1039 D7).
+// Bits 8–24 belong to foldBits(); 25 is rootFullscreen() on the wasm wire (LLP 1039 D7), 26–27 gamut, 28 HDR (LLP 1100 D9), 29–31 display-mode (LLP 1039 D7).
 const queries = () => preferenceQueries ??= [
   ["(prefers-reduced-motion: reduce)", 1],
   ["(prefers-reduced-transparency: reduce)", 2],
@@ -387,6 +387,8 @@ const queries = () => preferenceQueries ??= [
   ["(dynamic-range: high)", 1 << 28],
   ...DISPLAY_MODES.map((v, i) => [`(display-mode: ${v})`, i << 29])
 ].map(([q, bits]) => [matchMedia(q), bits]);
+/** Whether the document's root element holds the full screen `exitFullscreen()` leaves (LLP 1039 D7). */
+export const rootFullscreen = () => Boolean(globalThis.document?.documentElement && globalThis.document.fullscreenElement === globalThis.document.documentElement);
 export const preferences = () => {
   const bits = queries().reduce((bits, [q, bit]) => bits | (q.matches ? bit : 0), 0), meta = globalThis.document?.querySelector?.("meta[name=\"color-scheme\"]")?.content, pinned = globalThis.exact?.systemScheme ?? (meta === "light" || meta === "dark" ? meta : null);
   const schemed = pinned ? bits & ~16 | (pinned === "dark" ? 16 : 0) : bits, mode = DISPLAY_MODES.indexOf(globalThis.__exactDisplayMode);

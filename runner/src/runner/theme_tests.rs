@@ -581,6 +581,58 @@ fn an_unresolved_surface_retries_at_the_same_place() {
 }
 
 #[test]
+fn display_mode_and_fullscreen_changes_leave_themed_surface_without_spurious_commits() {
+    let mut runner = boot(plan(
+        "surface-display-mode",
+        "component App\n  view\n    canvas surface=board(color(\"ink\"))\n",
+    ));
+    assert_eq!(runner.take_surface_updates().len(), 1);
+    let journal_before = runner.journal().count();
+    // Changing display mode through `set_view` (as Windows does on full screen)
+    // leaves `dark` and `contrast` unchanged and commits nothing.
+    assert!(runner
+        .set_view(
+            Some((1280.0, 720.0)),
+            None,
+            None,
+            Some((crate::viewport::DisplayMode::Fullscreen, 1.0)),
+            Some(true),
+        )
+        .unwrap()
+        .is_none());
+    assert!(runner.take_surface_updates().is_empty());
+    assert_eq!(runner.journal().count(), journal_before);
+    // Changing only `fullscreen` via `set_preferences` commits nothing and writes no journal entry.
+    assert!(runner
+        .set_preferences(crate::Preferences {
+            fullscreen: false,
+            ..runner.viewport().preferences
+        })
+        .unwrap()
+        .is_none());
+    assert!(runner.take_surface_updates().is_empty());
+    assert_eq!(runner.journal().count(), journal_before);
+    // Changing `reduced_motion` preserves the base `"appearance"` commit and journal entry.
+    assert!(runner
+        .set_preferences(crate::Preferences {
+            reduced_motion: true,
+            ..runner.viewport().preferences
+        })
+        .unwrap()
+        .is_some());
+    assert!(runner.journal().count() > journal_before);
+    // Changing `dark` still commits `"appearance"` and re-resolves the surface colour.
+    assert!(runner
+        .set_preferences(crate::Preferences {
+            dark: true,
+            ..runner.viewport().preferences
+        })
+        .unwrap()
+        .is_some());
+    assert_eq!(runner.take_surface_updates().len(), 1);
+}
+
+#[test]
 fn when_contrast_more_follows_preferences_and_composes_with_app_axes() {
     let forma = r#"forma hi
 

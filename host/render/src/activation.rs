@@ -44,17 +44,14 @@ pub(crate) fn activation(
             let wake = if media.is_empty() {
                 String::new()
             } else {
-                let rows: Vec<String> = media
-                    .iter()
-                    .map(|m| {
-                        format!(
-                            "[{},{}]",
-                            serde_json::to_string(&m.query).unwrap_or_default(),
-                            m.holds(viewport)
-                        )
-                    })
-                    .collect();
-                format!("[{}]", rows.join(","))
+                let row = |m: &exact_runner::viewport_reads::Media| {
+                    format!(
+                        "[{},{}]",
+                        serde_json::to_string(&m.query).unwrap_or_default(),
+                        m.holds(viewport)
+                    )
+                };
+                format!("[{}]", media.iter().map(row).collect::<Vec<_>>().join(","))
             };
             return (exact_plan::ActivatePolicy::Interaction, wake);
         }
@@ -81,7 +78,14 @@ pub(crate) fn activation(
     {
         activation = exact_plan::ActivatePolicy::Inferred;
     }
-    (activation, String::new())
+    let wake = if activation == exact_plan::ActivatePolicy::Interaction
+        && inference(plan, js).fullscreen
+    {
+        r#"[["fullscreen",false]]"#.into()
+    } else {
+        String::new()
+    };
+    (activation, wake)
 }
 
 /// What an inferred activation reads of a plan ([`activation`]), found once
@@ -90,6 +94,8 @@ pub(crate) struct Inference {
     /// The plan's viewport comparisons as media queries; `None` when some
     /// reading has none.
     media: Option<Vec<exact_runner::viewport_reads::Media>>,
+    /// The plan reads `exactViewport().fullscreen` (LLP 1039 D7).
+    fullscreen: bool,
     /// The plan holds something only its runtime keeps.
     kept: bool,
     /// The plan offers tools to a browser's agent: a page that would wait
@@ -120,6 +126,7 @@ pub(crate) fn inference(plan: &Plan, js: bool) -> std::sync::Arc<Inference> {
         } else {
             exact_runner::activation::wake(plan)
         },
+        fullscreen: exact_runner::viewport_reads::Reads::of_code(plan).reads("fullscreen"),
         kept: exact_runner::activation::runtime_kept(plan),
         tools: exact_runner::activation::offers_tools(plan),
     });

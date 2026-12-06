@@ -145,15 +145,17 @@ impl<D: DataSource> Bridge<D> {
         serde_json::from_slice(&self.input[..len.min(self.input.len())]).ok()
     }
 
-    /// Display preferences occupy bits 0–7, gamut 26–27, HDR 28 and display mode 29–31.
-    /// Bit 8 is folded, 9–16 are the segment columns and 17–24 the rows (zero means one).
-    /// Screen orientation, screen reader, `update` and `any-pointer`/`any-hover` arrive separately.
+    /// Display preferences occupy bits 0–7, fold 8–24 (8 folded, 9–16 cols, 17–24 rows;
+    /// zero means one, LLP 1078 D6), root full screen 25 (LLP 1039 D7), gamut 26–27,
+    /// HDR 28 and display mode 29–31. Orientation, screen reader, `update` and
+    /// `any-pointer`/`any-hover` arrive separately.
     pub fn set_preferences(&mut self, bits: u32) {
         self.preferences = exact_runner::Preferences {
             orientation: self.preferences.orientation,
             update: self.preferences.update,
             screen_reader: self.preferences.screen_reader,
             extra_input: self.preferences.extra_input,
+            fullscreen: bits & (1 << 25) != 0,
             ..exact_runner::Preferences::from_bits((bits & 0xff) | ((bits >> 26) << 8))
         };
         self.fold = super::fold_bits(bits);

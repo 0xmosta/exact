@@ -908,6 +908,7 @@ pub fn state_masking<D: DataSource>(
     );
     s.push_str(",\"displayMode\":");
     quote(media.display_mode.keyword(), &mut s);
+    let _ = write!(s, ",\"fullscreen\":{}", media.fullscreen);
     s.push_str(",\"screenReader\":");
     quote(media.screen_reader.keyword(), &mut s);
     s.push_str(",\"navigationType\":");

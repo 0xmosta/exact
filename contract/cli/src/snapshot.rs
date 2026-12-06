@@ -21,6 +21,8 @@ mod activity_tests;
 mod entity_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod viewport_tests;
 
 /// The reserved inject a component reads the family's size from
 /// (`inject` with `snapshot_viewport: <shape>`): the entry's wrapper answers

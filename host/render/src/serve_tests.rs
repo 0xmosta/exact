@@ -182,6 +182,10 @@ fn the_apps_head_scripts_are_admitted_and_its_data_blocks_are_not() {
     };
     assert!(scripts.contains(&hash("gtag('js')")), "{scripts}");
     assert!(
+        scripts.contains(&hash(crate::page::capture_js_for(true))),
+        "{scripts}"
+    );
+    assert!(
         !scripts.contains(&hash("{\"@type\":\"Person\"}")),
         "{scripts}"
     );

@@ -174,6 +174,7 @@ pub(crate) fn emit(
             "appleRasterIcons",
             "iconFillRules",
             "atomFace",
+            "viewportFullscreen",
             "eventRecordFields",
             "dropAcceptEndings",
         ] {
@@ -958,6 +959,9 @@ fn artifact_graph(
             "atomFace".into(),
             json!(exact_runner::decorations::ATOM_FACE_FIELDS),
         );
+    }
+    if exact_runner::viewport::plan_reads_fullscreen(plan) {
+        requires.insert("viewportFullscreen".into(), json!(true));
     }
     if plan.needs_extended_event_records() {
         requires.insert("eventRecordFields".into(), json!(true));

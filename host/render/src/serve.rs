@@ -253,8 +253,9 @@ impl Server {
         } else {
             Default::default()
         };
+        let full = exact_runner::viewport_reads::Reads::of_code(&plan).reads("fullscreen");
         let early = lang.zip(composed.as_ref()).map(|((lang, dir), at)| {
-            [true, false].map(|preload| page::head_js(&shell, at, lang, dir, preload, false))
+            [true, false].map(|p| page::head_js(&shell, at, lang, dir, p, false, !p && full))
         });
         let content = crate::files::content_files(&serve.dist)
             .into_values()

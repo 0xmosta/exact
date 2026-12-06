@@ -313,15 +313,19 @@ impl Reads {
     /// when some reading has none: a fact read whole, a fact no media
     /// feature carries (`gpuTier`, a fold's segments, a gamut, which a
     /// wider one also matches), or an order on a keyword. A fact the web
-    /// holds constant needs none: `accessibilityTextSize` is false and
-    /// `screenReader` unknown in every browser (`facts.js`), as in the render, so `exact:content`'s
-    /// `EmptyState`, which reads it, leaves a page free to wait.
+    /// holds constant needs none (`accessibilityTextSize` is false and
+    /// `screenReader` unknown in every browser, `facts.js`). `fullscreen`
+    /// starts false at load (a document cannot load with its root in full
+    /// screen), leaving a rendered page free to wait, and emits a
+    /// `"fullscreen"` wake entry so `capture.js` wakes on root
+    /// `fullscreenchange`.
     pub fn media(&self) -> Option<Vec<Media>> {
         let mut out = Vec::new();
         for (fact, read) in FIELDS.iter().zip(&self.facts) {
             match read {
                 None => {}
                 Some(_) if matches!(*fact, "accessibilityTextSize" | "screenReader") => {}
+                Some(_) if *fact == "fullscreen" => out.push(Media::fullscreen()),
                 Some(Read::Whole) => return None,
                 Some(Read::Compared(all)) => {
                     for (op, constant) in all {
@@ -340,6 +344,16 @@ impl Reads {
 }
 
 impl Media {
+    /// The wake entry for `exactViewport().fullscreen` (LLP 1039 D7).
+    pub fn fullscreen() -> Self {
+        Self {
+            query: "fullscreen".into(),
+            fact: "fullscreen",
+            op: Opcode::Eq,
+            constant: Constant::Bool(true),
+        }
+    }
+
     /// Whether the comparison holds in `viewport`, as the VM compares.
     pub fn holds(&self, viewport: &Viewport) -> bool {
         holds(
@@ -591,6 +605,54 @@ mod tests {
             .collect();
         assert_eq!(all, vec!["(width >= 900px)", "(width >= 640px)"]);
         assert_eq!(code, vec!["(width >= 640px)"]);
+    }
+
+    #[test]
+    fn fullscreen_starts_false_at_load_and_emits_a_fullscreen_wake_entry() {
+        let mut b = PlanBuilder::new(0, 1);
+        let boolean = b.primitive(TypeKind::Bool);
+        let viewport = b.record("Viewport", &[("fullscreen", boolean)]);
+        let resource = b.resource("viewport", SOURCE, &[], viewport, None);
+        let mut a = Asm::default();
+        a.load_resource(resource).field(0);
+        let body = b.code(a);
+        b.derive("full", boolean, body);
+        let reads = Reads::of(&b.finish().unwrap());
+        assert!(reads.reads("fullscreen"));
+        let wake = reads.media().expect("page stays free to wait");
+        assert_eq!(
+            wake,
+            vec![Media {
+                query: "fullscreen".into(),
+                fact: "fullscreen",
+                op: Opcode::Eq,
+                constant: Constant::Bool(true),
+            }]
+        );
+        assert!(!wake[0].holds(&Viewport::default()));
+        let mut entered = Viewport::default();
+        entered.preferences.fullscreen = true;
+        assert!(wake[0].holds(&entered));
+        assert_ne!(reads.key(&Viewport::default()), reads.key(&entered));
+
+        // Reading width whole beside fullscreen drops inferred waiting (`media() == None`),
+        // while `reads("fullscreen")` stays true so explicit `activate=interaction` routes wake.
+        let mut b = PlanBuilder::new(0, 1);
+        let number = b.primitive(TypeKind::Number);
+        let boolean = b.primitive(TypeKind::Bool);
+        let viewport = b.record("Viewport", &[("width", number), ("fullscreen", boolean)]);
+        let resource = b.resource("viewport", SOURCE, &[], viewport, None);
+        let mut a = Asm::default();
+        a.load_resource(resource).field(0);
+        let w_body = b.code(a);
+        b.derive("w", number, w_body);
+        let mut a = Asm::default();
+        a.load_resource(resource).field(1);
+        let f_body = b.code(a);
+        b.derive("f", boolean, f_body);
+        let both = Reads::of(&b.finish().unwrap());
+        assert!(both.reads("fullscreen"));
+        assert!(both.media().is_none());
     }
 
     #[test]

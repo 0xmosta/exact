@@ -589,6 +589,115 @@ test('exactPage answers lang and dir from resolved tables or manifest lang and r
   }
 });
 
+test('viewport fullscreen follows document.documentElement, ignores video fullscreen and reports transitions on fullscreenchange', async () => {
+  const winListeners = {}, docListeners = {}, rootEl = { style: { setProperty() {} } }, videoEl = {};
+  const prior = pageGlobals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+  Object.assign(globalThis, {
+    location: { search: '', href: 'http://127.0.0.1/' },
+    document: {
+      createElement: () => ({}),
+      documentElement: rootEl,
+      fullscreenElement: null,
+      addEventListener: (type, f) => { (docListeners[type] ??= new Set()).add(f); },
+    },
+    addEventListener: (type, f) => { (winListeners[type] ??= new Set()).add(f); },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    screen: { orientation: Object.assign(new EventTarget(), { type: 'landscape-primary', angle: 0 }) },
+    innerWidth: 800, innerHeight: 600, devicePixelRatio: 1,
+  });
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-fullscreen-facts-'));
+  try {
+    copyFileSync(resolve(import.meta.dir, 'facts.js'), resolve(dir, 'facts.js'));
+    writeFileSync(resolve(dir, 'navigation.js'), await bundleHostModule(resolve(import.meta.dir, '../..'), 'navigation.js'));
+    writeFileSync(resolve(dir, 'rt.js'), `export const deferForReplacement = () => false; export const data = {}, Sounds = {}, Resources = [{ name: 'vp', source: 'exactViewport' }, { name: 'plain', source: 'exactViewport' }], commits = [], refreshed = [];
+      export let refuseNext = false; export function setRefuseNext(v) { refuseNext = v; }
+      export const commit = (f, why) => {
+        const saved = Resources.map(r => r.value);
+        commits.push(why);
+        f();
+        if (refuseNext) { refuseNext = false; Resources.forEach((r, i) => { r.value = saved[i]; }); return false; }
+      };
+      export function R(r) { refreshed.push(r.name); r.value = data.reserved.exactViewport(null, null, r.name); }
+      export const Refusal = Error, Kept = () => '', say = () => {};`);
+    const { viewportFullscreen } = await import(resolve(dir, 'facts.js'));
+    const { data, Resources, commits, refreshed, setRefuseNext } = await import(resolve(dir, 'rt.js'));
+    viewportFullscreen({ vp: [['width', 'fullscreen'], { width: 'n', fullscreen: 'b' }], plain: [['width'], { width: 'n' }] });
+    for (const r of Resources) r.value = data.reserved.exactViewport(null, null, r.name);
+    const read = () => data.reserved.exactViewport(null, null, 'vp');
+    expect(read()).toEqual([800, false]);
+    // A video in fullscreen keeps `fullscreen` false and fires no viewport commit.
+    globalThis.document.fullscreenElement = videoEl;
+    for (const f of docListeners.fullscreenchange ?? []) f();
+    expect(commits).toEqual([]);
+    expect(read()).toEqual([800, false]);
+    // Leaving video fullscreen also fires no commit.
+    globalThis.document.fullscreenElement = null;
+    for (const f of docListeners.fullscreenchange ?? []) f();
+    expect(commits).toEqual([]);
+    // If `fullscreenElement` already flipped to root before `resize` or a preference update,
+    // both keep the last reported `fullscreen` (`false`) until `fullscreenchange` arrives.
+    globalThis.document.fullscreenElement = rootEl;
+    globalThis.innerWidth = 1280;
+    for (const f of winListeners.resize ?? []) f();
+    expect(commits).toEqual(['viewport']);
+    expect(Resources[0].value).toEqual([1280, false]);
+    globalThis.exact.displayMode.prefer('fullscreen');
+    expect(Resources[0].value).toEqual([1280, false]);
+    expect(globalThis.exact.reportedFullscreen()).toBe(false);
+    // If the `fullscreenchange` commit is refused, rollback restores `reported` to `false`
+    // so the next `fullscreenchange` retries.
+    commits.length = 0;
+    refreshed.length = 0;
+    setRefuseNext(true);
+    for (const f of docListeners.fullscreenchange ?? []) f();
+    expect(commits).toEqual(['viewport']);
+    expect(Resources[0].value).toEqual([1280, false]);
+    expect(globalThis.exact.reportedFullscreen()).toBe(false);
+    commits.length = 0;
+    refreshed.length = 0;
+    // Root fullscreenchange commits once and asks only the `fullscreen` reader.
+    for (const f of docListeners.fullscreenchange ?? []) f();
+    expect(commits).toEqual(['viewport']);
+    expect(refreshed.splice(0)).toEqual(['vp']);
+    expect(Resources[0].value).toEqual([1280, true]);
+    expect(globalThis.exact.reportedFullscreen()).toBe(true);
+    // Exit with `fullscreenElement` already cleared before `resize` keeps `fullscreen = true`
+    // during `resize`, then publishes `false` on `fullscreenchange` (two commits in browser order).
+    commits.length = 0;
+    refreshed.length = 0;
+    globalThis.innerWidth = 640;
+    globalThis.document.fullscreenElement = null;
+    for (const f of winListeners.resize ?? []) f();
+    expect(commits).toEqual(['viewport']);
+    expect(Resources[0].value).toEqual([640, true]);
+    expect(refreshed.splice(0)).toEqual(['vp', 'plain']);
+    for (const f of docListeners.fullscreenchange ?? []) f();
+    expect(commits).toEqual(['viewport', 'viewport']);
+    expect(refreshed.splice(0)).toEqual(['vp']);
+    expect(Resources[0].value).toEqual([640, false]);
+    expect(read()).toEqual([640, false]);
+    // Reverse order (`fullscreenchange` before `resize`) also commits both reports in browser order.
+    commits.length = 0;
+    refreshed.length = 0;
+    globalThis.document.fullscreenElement = rootEl;
+    for (const f of docListeners.fullscreenchange ?? []) f();
+    expect(Resources[0].value).toEqual([640, true]);
+    expect(refreshed.splice(0)).toEqual(['vp']);
+    globalThis.innerWidth = 1024;
+    for (const f of winListeners.resize ?? []) f();
+    expect(commits).toEqual(['viewport', 'viewport']);
+    expect(Resources[0].value).toEqual([1024, true]);
+  } finally {
+    delete globalThis.exact;
+    delete globalThis.__exactDisplayMode;
+    for (const [key, descriptor] of prior) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('anyPointer and anyHover join primary and any-* queries with commit parity and refusal recovery', async () => {
   const matches = new Map();
   const listeners = new Map();

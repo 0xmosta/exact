@@ -164,7 +164,7 @@ impl<D: DataSource> Host<D> {
         }
         let told = size.map(|(w, h)| (f64::from(w), f64::from(h)));
         let receipt = match self.commit_viewport_basis(size, |r| {
-            r.set_view(told, keyboard.map(f64::from), fold, None)
+            r.set_view(told, keyboard.map(f64::from), fold, None, None)
         }) {
             Ok(receipt) => receipt,
             Err(e) => {
@@ -282,6 +282,7 @@ impl<D: DataSource> Host<D> {
                 None,
                 None,
                 Some((mode, scale)),
+                None,
             )
         });
         if receipt.is_err() && before != area {

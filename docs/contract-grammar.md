@@ -539,13 +539,15 @@ component declares, the root or a child: `resource v = exactViewport() as shape
 V` (or `exactPage()`), with no arguments and no `else`, opens no request, and
 every instance reads the root's one answer (`EmptyState` reads
 `accessibilityTextSize`). A `derive` reads the resource's field (`v.width`), never
-`exactViewport().width`. A viewport shape can declare either of the screen
-orientation fields. The resource updates when the screen turns.
+`exactViewport().width`. A viewport shape can declare `fullscreen: bool` or
+either of the screen orientation fields. The resource updates when the screen
+turns or the window enters or leaves full screen.
 
 | Field on the viewport shape | Value |
 | --- | --- |
 | `orientationType: string` | `portrait-primary`, `portrait-secondary`, `landscape-primary` or `landscape-secondary` |
 | `orientationAngle: number` | Degrees from the screen’s natural orientation, one of 0, 90, 180 or 270 |
+| `fullscreen: bool` | `true` while the session's window, or on the web the document's root element, holds the full screen `exitFullscreen()` leaves (`document.fullscreenElement === document.documentElement`); a `video` or any other element in full screen leaves it `false`. Reported on the web; other hosts report `false` for now. |
 
 A task's body has exactly one schedule. Each child's task starts with
 its instance, stops when the instance is destroyed and runs its action in that

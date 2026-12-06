@@ -106,7 +106,7 @@ impl<D: DataSource> Host<D> {
         }
         let answer = self
             .runner
-            .set_view(size, Some(f64::from(keyboard)), None, None);
+            .set_view(size, Some(f64::from(keyboard)), None, None, None);
         if answer.is_err() {
             self.restore_geometry(before);
         }

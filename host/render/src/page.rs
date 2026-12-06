@@ -132,9 +132,14 @@ pub(crate) fn page_at(
     } else {
         glue
     };
+    let wake = if rendered.wake.contains("\"fullscreen\"") {
+        " data-wake=\"[[&quot;fullscreen&quot;,false]]\""
+    } else {
+        ""
+    };
     let (src, body) = deferred::checkpoint(&rendered.checkpoint, rendered.activate, checkpoints);
     let checkpoint = format!(
-        "<script type=\"application/vnd.exact.checkpoint\" data-digest=\"{}\" data-activate=\"{}\"{build}{src}>{body}</script>\n{entry}",
+        "<script type=\"application/vnd.exact.checkpoint\" data-digest=\"{}\" data-activate=\"{}\"{build}{wake}{src}>{body}</script>\n{entry}",
         rendered.digest, rendered.activate.name()
     );
     cut(&mut html, glue, glue, &checkpoint)?;
@@ -235,6 +240,30 @@ pub fn capture_js() -> &'static str {
     .trim_end()
 }
 
+const FULLSCREEN_WAKE: &str = "q==\"fullscreen\"?(d.fullscreenElement==d.documentElement)!=m||d.addEventListener(\"fullscreenchange\",function f(){(d.fullscreenElement==d.documentElement)!=m&&(d.removeEventListener(\"fullscreenchange\",f),g())}):(q=matchMedia(q))";
+
+/// [`capture_js`], or its fullscreen-wake variant when `full` is true (LLP 1039 D7).
+pub(crate) fn capture_js_for(full: bool) -> &'static str {
+    if !full {
+        return capture_js();
+    }
+    static FULL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    FULL.get_or_init(|| {
+        let (a, b) = capture_js()
+            .split_once("(q=matchMedia(q))")
+            .expect("capture.js wake");
+        format!("{a}{FULLSCREEN_WAKE}{b}")
+    })
+}
+
+fn wake_attr(wake: &str) -> String {
+    if wake.is_empty() {
+        String::new()
+    } else {
+        format!(" data-wake=\"{}\"", escape_attr(wake))
+    }
+}
+
 /// `<html data-scrolldocument>` when an element is the page's scroller
 /// (LLP 1048.003 D4): the shell's rule reads the root, not a `:has()` over
 /// the whole tree at every style recalculation.
@@ -289,7 +318,9 @@ pub(crate) fn page_with(
     let preload = activate_js(rendered.activate) != "interaction";
     let document = &rendered.document;
     let scroll = document.scroll_document;
-    let head = head_js(shell, js, &document.lang, &document.dir, preload, scroll);
+    let (lang, dir) = (&document.lang, &document.dir);
+    let full = rendered.wake.contains("\"fullscreen\"");
+    let head = head_js(shell, js, lang, dir, preload, scroll, full);
     let head = if rendered.head.contains("data-exact-theme=\"head\"") {
         disable_manifest_theme_colors(&head)
     } else {
@@ -507,6 +538,7 @@ pub(crate) fn head_js(
     dir: &str,
     preload: bool,
     scroll: bool,
+    full: bool,
 ) -> String {
     let at = &js.at;
     let lang = lang_attr(lang);
@@ -527,7 +559,7 @@ pub(crate) fn head_js(
         "",
     ));
     out.push_str("<script>");
-    out.push_str(capture_js());
+    out.push_str(capture_js_for(full));
     out.push_str("</script>\n");
     let mut from = at.title.1;
     for &(start, stop) in &js.preloads {
@@ -717,17 +749,7 @@ pub(crate) fn body_close_js(
     let mut out = String::with_capacity(shell.len() - at.root + checkpoint.len() + 256);
     out.push_str("</div>");
     out.push_str(&shell[at.root_end..at.entry.start]);
-    let wake = if wake.is_empty() {
-        String::new()
-    } else {
-        // Escaped as `render.mjs` `esc` writes it.
-        let escaped = wake
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-            .replace('"', "&quot;");
-        format!(" data-wake=\"{escaped}\"")
-    };
+    let wake = wake_attr(wake);
     let _ = std::fmt::Write::write_fmt(
         &mut out,
         format_args!(
@@ -1212,7 +1234,7 @@ mod tests {
         let shell = "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<base href=\"/\">\n<title>App</title>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<link rel=\"preload\" as=\"image\" href=\"./launch-abc123.png\" media=\"(prefers-color-scheme: light)\" data-exact-launch>\n<link rel=\"preload\" as=\"image\" href=\"./launch-def456.png\" media=\"(prefers-color-scheme: dark)\" data-exact-launch>\n<link rel=\"modulepreload\" href=\"./app.js\">\n<style>p{margin:0}html:has(#exact-root:empty)::before{content:\"\"}</style>\n<div id=\"exact-root\"></div>\n<script type=\"module\" data-entry src=\"./app.js\"></script>\n";
         let js = Js::of(shell).unwrap();
         for preload in [true, false] {
-            let head = head_js(shell, &js, "en", "ltr", preload, false);
+            let head = head_js(shell, &js, "en", "ltr", preload, false, false);
             assert!(
                 !head.contains("data-exact-launch"),
                 "preload={preload}: {head}"
@@ -1262,7 +1284,7 @@ mod tests {
             drew: false,
         };
         let js = Js::of(shell).unwrap();
-        let head = head_js(shell, &js, "en", "ltr", true, false);
+        let head = head_js(shell, &js, "en", "ltr", true, false, false);
         assert!(head.contains("<html lang=\"en\" dir=\"ltr\">"), "{head}");
         let mark = format!("<script>{}</script>", scroll_document_js());
         let rest = body_js(shell, &js, &rendered, false, false, None);
@@ -1291,7 +1313,7 @@ mod tests {
                 None => js,
             };
             for preload in [true, false] {
-                let head = head_js(&shell, &js, "en", "ltr", preload, false);
+                let head = head_js(&shell, &js, "en", "ltr", preload, false, false);
                 assert_eq!(head.matches(entries).count(), 1, "{head}");
                 assert_eq!(head.contains("p{margin:0}"), rules.is_none(), "{head}");
             }
@@ -1344,7 +1366,7 @@ mod tests {
                 chooses_scheme: false,
                 drew: false,
             };
-            let page = head_js(&shell, &js, "en", "ltr", false, false)
+            let page = head_js(&shell, &js, "en", "ltr", false, false, false)
                 + &body_js(&shell, &js, &rendered, false, false, None);
             for script in [head, after].into_iter().filter(|s| !s.is_empty()) {
                 assert_eq!(page.matches(script).count(), 1, "{page}");
@@ -1415,7 +1437,7 @@ mod tests {
     fn a_page_head_leaves_out_the_seams_preload() {
         let shell = "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<base href=\"/\">\n<title>Site</title>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<link rel=\"modulepreload\" href=\"./app.js\">\n<link rel=\"modulepreload\" href=\"./ts-data.js\" data-exact-asks>\n<style></style>\n<div id=\"exact-root\"></div>\n<script type=\"module\" data-entry src=\"./app.js\"></script>\n";
         let js = Js::of(shell).unwrap();
-        let head = head_js(shell, &js, "en", "ltr", true, false);
+        let head = head_js(shell, &js, "en", "ltr", true, false, false);
         assert!(
             head.contains("<link rel=\"modulepreload\" href=\"./app.js\" fetchpriority=\"low\">\n"),
             "{head}"
@@ -1430,11 +1452,11 @@ mod tests {
     fn a_rendered_page_uses_the_plans_lang_over_the_shells() {
         let shell = "<!doctype html>\n<html lang=\"pt-BR\">\n<meta charset=\"utf-8\">\n<base href=\"/\">\n<title>Olá</title>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<style></style>\n<div id=\"exact-root\"></div>\n<script type=\"module\" data-entry src=\"./app.js\"></script>\n";
         let js = Js::of(shell).unwrap();
-        let head = head_js(shell, &js, "en", "ltr", true, false);
+        let head = head_js(shell, &js, "en", "ltr", true, false, false);
         assert!(head.contains("<html lang=\"en\" dir=\"ltr\">"), "{head}");
-        let head = head_js(shell, &js, "", "ltr", true, false);
+        let head = head_js(shell, &js, "", "ltr", true, false, false);
         assert!(head.contains("<html lang=\"en\" dir=\"ltr\">"), "{head}");
-        let head = head_js(shell, &js, "fr", "ltr", true, false);
+        let head = head_js(shell, &js, "fr", "ltr", true, false, false);
         assert!(head.contains("<html lang=\"fr\" dir=\"ltr\">"), "{head}");
         assert_eq!(lang_attr(""), "en");
         assert_eq!(lang_attr("pt-BR"), "pt-BR");

@@ -2,7 +2,7 @@
 //! display and accessibility readings.
 //! @ref LLP 1039 D1–D4; LLP 1061 D4; LLP 1069.000 D1; LLP 1078 D2
 
-use exact_plan::Value;
+use exact_plan::{Plan, ResourcesRow, TypeKind, TypesId, Value};
 
 /// Reserved resource source, answered before the app data seam.
 pub const SOURCE: &str = "exactViewport";
@@ -38,6 +38,7 @@ pub const FIELDS: &[&str] = &[
     "update",
     "orientationType",
     "orientationAngle",
+    "fullscreen",
 ];
 
 /// The host's layout viewport, before the first settlement.
@@ -264,6 +265,9 @@ pub struct Preferences {
     pub bold_text: bool,
     /// `update`: how often the output can change once shown.
     pub update: Update,
+    /// The session's window, or on the web the document's root element, holds
+    /// the full screen `exitFullscreen()` leaves (LLP 1039 D7).
+    pub fullscreen: bool,
 }
 
 /// A detected screen reader; inability to detect one never means off.
@@ -500,6 +504,7 @@ impl Preferences {
         display_mode: DisplayMode::Standalone,
         bold_text: false,
         update: Update::Fast,
+        fullscreen: false,
     };
 
     /// The hosts' wire form: bit 0 reduced motion, bit 1 reduced
@@ -510,7 +515,8 @@ impl Preferences {
     /// the [`DisplayMode`] discriminant, bit 14 Bold Text, bits 15–16
     /// `update` (0 `fast`, 1 `slow`, 2 `none`), bits 17–18 screen reader
     /// (0 unknown, 1 off, 2 on), bit 19 Android's large-text range, bits 20–24 the screen orientation,
-    /// bits 25–27 additional `any-pointer: coarse`, `any-pointer: fine` and `any-hover: hover`.
+    /// bits 25–27 additional `any-pointer: coarse`, `any-pointer: fine` and `any-hover: hover`,
+    /// bit 28 the window's full screen.
     /// Zero is a mouse's `fine` and `hover` (`["fine"]`, `hover`) on a screen.
     pub fn from_bits(bits: u32) -> Self {
         let mut prefs = Self {
@@ -550,6 +556,7 @@ impl Preferences {
                 2 | 3 => Update::None,
                 _ => Update::Fast,
             },
+            fullscreen: bits & (1 << 28) != 0,
         };
         prefs.extra_input &= !prefs.primary_input_mask();
         prefs
@@ -630,6 +637,7 @@ impl Preferences {
                 Update::Slow => 1,
                 Update::None => 2,
             } << 15)
+            | (u32::from(self.fullscreen) << 28)
     }
 
     /// `"light"` or `"dark"`, CSS's words for the system's scheme.
@@ -712,6 +720,7 @@ impl Viewport {
                 "standard"
             })),
             "displayMode" => Some(Value::str(self.preferences.display_mode.keyword())),
+            "fullscreen" => Some(Value::Bool(self.preferences.fullscreen)),
             "devicePosture" => Some(Value::str(self.fold.posture.keyword())),
             "horizontalViewportSegments" => Some(Value::Number(f64::from(self.fold.cols))),
             "verticalViewportSegments" => Some(Value::Number(f64::from(self.fold.rows))),
@@ -722,6 +731,64 @@ impl Viewport {
             "update" => Some(Value::str(self.preferences.update.keyword())),
             _ => None,
         }
+    }
+}
+
+const SAFE_AREA: [&str; 4] = [
+    "safeAreaTop",
+    "safeAreaRight",
+    "safeAreaBottom",
+    "safeAreaLeft",
+];
+
+/// Expected type name of an `exactViewport()` field (`FIELDS`), or `None` if unknown.
+pub fn field_type(name: &str) -> Option<&'static str> {
+    match name {
+        _ if SAFE_AREA.contains(&name) => Some("number"),
+        "accessibilityTextSize" => Some("bool"),
+        "gpuTier" => Some("string"),
+        "segments" => Some("segments"),
+        _ => Some(match Viewport::default().field(name)? {
+            Value::Number(_) => "number",
+            Value::Bool(_) => "bool",
+            Value::Option(_) => "option<number>",
+            Value::List(_) => "string[]",
+            _ => "string",
+        }),
+    }
+}
+
+/// Whether `ty` is a record declaring `field`.
+pub fn type_has_field(plan: &Plan, ty: TypesId, field: &str) -> bool {
+    let t = plan.type_(ty);
+    let has = |f| plan.str(plan.field(f).name) == field;
+    t.kind == TypeKind::Record && t.fields.iter().any(has)
+}
+
+/// Whether `plan` has an `exactViewport()` reader declaring `fullscreen` (LLP 1039 D7).
+pub fn plan_reads_fullscreen(plan: &Plan) -> bool {
+    plan.resources
+        .iter()
+        .any(|r| plan.str(r.source) == SOURCE && type_has_field(plan, r.ty, "fullscreen"))
+}
+
+/// Validate an `exactViewport()` resource's arguments and field types against
+/// a sample answer before boot, including gated (`when`) readers.
+pub fn validate_resource(plan: &Plan, row: &ResourcesRow) -> Result<(), crate::RunnerError> {
+    use crate::{DataError, RunnerError};
+    let resource = plan.str(row.name).to_string();
+    let sample = Viewport {
+        device_pixel_ratio: Some(1.0),
+        ..Viewport::default()
+    };
+    match Geometry::default().answer(plan, row, sample, crate::Page::default().gpu_tier(), false) {
+        Ok(v) if v.conforms(plan, row.ty) => Ok(()),
+        Ok(v) => Err(RunnerError::Shape {
+            resource,
+            why: crate::conform::mismatch(plan, &v, row.ty),
+        }),
+        Err(DataError::Unavailable(why)) => Err(RunnerError::Shape { resource, why }),
+        Err(error) => Err(RunnerError::Data { resource, error }),
     }
 }
 
@@ -872,6 +939,51 @@ mod tests {
             assert_eq!(viewport.field("displayMode"), Some(Value::str(name)));
             assert_eq!(preferences.bits(), code << 11);
         }
+    }
+
+    #[test]
+    fn fullscreen_uses_bit_28_and_defaults_false() {
+        assert!(FIELDS.contains(&"fullscreen"));
+        assert_eq!(
+            Viewport::default().field("fullscreen"),
+            Some(Value::Bool(false))
+        );
+        assert!(!Preferences::default().fullscreen);
+        assert_eq!(Preferences::NONE.bits() & (1 << 28), 0);
+        let full = Preferences::from_bits(1 << 28);
+        assert!(full.fullscreen);
+        assert_eq!(full.bits(), 1 << 28);
+        assert_eq!(
+            Viewport {
+                preferences: full,
+                ..Viewport::default()
+            }
+            .field("fullscreen"),
+            Some(Value::Bool(true))
+        );
+        // Bit 28 stays independent of displayMode and every lower preference bit.
+        let combined = Preferences {
+            fullscreen: true,
+            display_mode: super::DisplayMode::Browser,
+            reduced_motion: true,
+            dark: true,
+            extra_input: Preferences::EXTRA_COARSE,
+            ..Preferences::NONE
+        };
+        assert_eq!(Preferences::from_bits(combined.bits()), combined);
+        assert!(!Preferences::from_bits(2 << 11).fullscreen);
+        assert!(!Preferences::from_bits(1 << 25).fullscreen);
+    }
+
+    #[test]
+    fn validate_resource_uses_default_gpu_tier_for_enum_shapes() {
+        use exact_plan::builder::PlanBuilder;
+        let mut b = PlanBuilder::new(0, 1);
+        let tier = b.string_enum(&["low".into(), "mid".into(), "high".into()]);
+        let vp = b.record("Viewport", &[("gpuTier", tier)]);
+        b.resource("viewport", super::SOURCE, &[], vp, None);
+        let plan = b.finish().unwrap();
+        super::validate_resource(&plan, &plan.resources[0]).unwrap();
     }
 
     #[test]
@@ -1036,7 +1148,7 @@ mod tests {
 }
 
 /// The kernel environment last published to viewport readers.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct Geometry {
     pub insets: [f32; 4],
     pub segments: Vec<exact_kernel::Rect>,
@@ -1069,15 +1181,7 @@ impl Geometry {
         name: &str,
         viewport: Viewport,
     ) -> Result<Option<Value>, crate::DataError> {
-        if let Some(i) = [
-            "safeAreaTop",
-            "safeAreaRight",
-            "safeAreaBottom",
-            "safeAreaLeft",
-        ]
-        .iter()
-        .position(|n| *n == name)
-        {
+        if let Some(i) = SAFE_AREA.iter().position(|n| *n == name) {
             return Ok(Some(Value::Number(self.insets[i] as f64)));
         }
         if name != "segments" {
@@ -1125,5 +1229,41 @@ impl Geometry {
                 .collect()
         };
         Ok(Some(Value::list(values)))
+    }
+
+    pub(crate) fn answer(
+        &self,
+        plan: &Plan,
+        row: &ResourcesRow,
+        viewport: Viewport,
+        gpu_tier: &str,
+        a11y: bool,
+    ) -> Result<Value, crate::DataError> {
+        use crate::DataError::{BadArguments, Unavailable};
+        if row.args.len > 0 {
+            return Err(BadArguments(format!("{SOURCE} takes no arguments")));
+        }
+        let ty = plan.type_(row.ty);
+        if ty.kind != TypeKind::Record {
+            return Err(Unavailable(format!(
+                "{SOURCE} answers a record; this one is declared `{}`",
+                plan.str(ty.name)
+            )));
+        }
+        ty.fields
+            .iter()
+            .map(|f| {
+                let (name, fty) = (plan.str(plan.field(f).name), plan.field(f).ty);
+                let val = match name {
+                    "gpuTier" => Some(Value::str(gpu_tier)),
+                    "accessibilityTextSize" => Some(Value::Bool(a11y)),
+                    _ => self
+                        .field(plan, fty, name, viewport)?
+                        .or_else(|| viewport.field(name)),
+                };
+                val.ok_or_else(|| Unavailable(format!("{SOURCE} has no field `{name}`")))
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Value::record)
     }
 }

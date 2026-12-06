@@ -509,8 +509,9 @@ export const pageGeometry = () => {
   return JSON.stringify([["top", "right", "bottom", "left"].map(edge => env[`safe-area-inset-${edge}`]), fold().rects, env["keyboard-inset-height"]]);
 };
 // @ref LLP 1069.000 D2, D3 — the size, the preferences and, riding them, the page's geometry: a rotation's insets and size are one commit (LLP 1039 D9)
-const resizeRunner = () => {
+const resizeRunner = (fullscreen = host.reportedFullscreen) => {
   if (host.wasm && host.incarnation && innerWidth > 0 && innerHeight > 0) {
+    if (fullscreen === undefined) host.reportedFullscreen = fullscreen = Boolean(globalThis.document?.documentElement && document.fullscreenElement === document.documentElement);
     const told = host.wasm.exact_set_viewport_geometry && document.body ? writeIn(pageGeometry()) : 0;
     host.wasm.exact_set_update?.(updateCode());
     host.wasm.exact_set_orientation?.(orientationCode());
@@ -518,10 +519,11 @@ const resizeRunner = () => {
     host.wasm.exact_set_screen_reader(pageFacts.screenReaderCode());
     const size = `${innerWidth}x${innerHeight}`, resized = host.movesSize !== size;
     host.movesSize = size;
-    const batch = JSON.parse(readOut(host.wasm.exact_resize(innerWidth, innerHeight, now(), preferences() | foldBits(), told)));
+    const batch = JSON.parse(readOut(host.wasm.exact_resize(innerWidth, innerHeight, now(), preferences() | foldBits(fullscreen), told)));
     // Only a size the runner took is told: a refused one is asked again, never followed by geometry alone.
     if (!batch.error) {
       host.toldSize = size;
+      host.reportedFullscreen = fullscreen;
     }
     // @ref LLP 1063 D6 — a resize, at a size other than the one the layout moves were laid out at (boot's, until the
     // runner runs at another), takes new boxes without animating and ends the moves under way. Another fact's batch (a
@@ -538,10 +540,18 @@ const mediaChanged = (event) => {
   pageChanged();
   requestAnimationFrame(positionContexts);
 };
+const fullscreenChanged = () => {
+  const next = Boolean(globalThis.document?.documentElement && document.fullscreenElement === document.documentElement);
+  if (next === host.reportedFullscreen) return;
+  resizeRunner(next);
+  pageChanged();
+  requestAnimationFrame(positionContexts);
+};
 // The root is fitted before the runner hears a resize, whose batch projects (`onVisualViewport`)
 onVisualViewport(syncViewportFit);
 addEventListener("resize", mediaChanged);
 onPreferences(mediaChanged);
+document.addEventListener("fullscreenchange", fullscreenChanged);
 export const foldChanged = mediaChanged;
 onFold(foldChanged);
 // @ref LLP 1078 D6 — the posture and the segment counts ride the facts word beside the preferences; the browser resolves the `env(viewport-segment-*)` lengths itself

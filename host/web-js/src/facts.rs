@@ -93,21 +93,11 @@ pub fn reserved(plan: &Plan, body: &mut String, viewport_ahead: bool) -> Result<
                     if !fields.contains(&field) {
                         return Err(format!("resource {resource}: `{source}` has no `{field}`"));
                     }
-                    if source == "exactViewport" && field == "segments" {
-                        let list = plan.type_(plan.field(f).ty);
-                        let record = list.elem.map(|t| plan.type_(t)).filter(|t| list.kind == exact_plan::TypeKind::List && t.kind == exact_plan::TypeKind::Record)
-                            .ok_or_else(|| format!("resource {resource}: exactViewport.segments needs a list of rectangle records"))?;
-                        for nested in record.fields.iter() {
-                            let nested = plan.field(nested);
-                            let name = plan.str(nested.name);
-                            if !["x", "y", "width", "height"].contains(&name)
-                                || plan.type_(nested.ty).kind != exact_plan::TypeKind::Number
-                            {
-                                return Err(format!("resource {resource}: exactViewport.segments has no numeric field `{name}`"));
-                            }
-                        }
-                    }
                     names.push(serde_json::to_string(field).unwrap());
+                }
+                if source == "exactViewport" {
+                    viewport::validate_resource(plan, r)
+                        .map_err(|e| format!("resource {resource}: {e:?}"))?;
                 }
                 let baked = plan.bytes(r.initial);
                 if source == "exactDelivery" && !baked.is_empty() {
@@ -125,17 +115,19 @@ pub fn reserved(plan: &Plan, body: &mut String, viewport_ahead: bool) -> Result<
             ));
         }
         if !readers.is_empty() {
+            let full = source == "exactViewport" && viewport::plan_reads_fullscreen(plan);
+            let helper = if full { "viewportFullscreen" } else { name };
             if source == "exactPage" {
                 let _ = write!(
                     body,
-                    "${name}({{{}}},{});",
+                    "${helper}({{{}}},{});",
                     readers.join(","),
                     serde_json::to_string(plan.manifest_lang()).unwrap()
                 );
             } else {
-                let _ = write!(body, "${name}({{{}}});", readers.join(","));
+                let _ = write!(body, "${helper}({{{}}});", readers.join(","));
             }
-            imports.push(format!("{name} as ${name}"));
+            imports.push(format!("{helper} as ${helper}"));
         }
     }
     if viewport_ahead {
@@ -341,9 +333,12 @@ pub(super) fn module_rows(plan: &Plan) -> String {
 /// or that reads it in a way no media query tells (`activation`'s `kept`).
 pub fn viewport_media(plan: &Plan) -> String {
     use exact_plan::Opcode;
-    use exact_runner::viewport_reads::Constant;
-    let Some(media) = exact_runner::activation::wake_code(plan) else {
-        return "[]".into();
+    use exact_runner::viewport_reads::{Constant, Media, Reads};
+    let reads = Reads::of_code(plan);
+    let media = match reads.media() {
+        Some(media) => media,
+        None if reads.reads("fullscreen") => vec![Media::fullscreen()],
+        None => return "[]".into(),
     };
     let rows: Vec<String> = media
         .iter()
@@ -501,6 +496,64 @@ component App
     )
     .unwrap();
     assert!(activation(&with_pointer).contains("input:true"));
+
+    let with_fullscreen = contract::compile(
+        "shape Viewport\n  fullscreen: bool\ncomponent App\n  resource viewport = exactViewport() as shape Viewport\n  view\n    text (viewport.fullscreen ? \"full\" : \"window\")\n",
+    )
+    .unwrap();
+    assert_eq!(
+        viewport_media(&with_fullscreen),
+        r#"[["fullscreen",v=>v.fullscreen===true]]"#
+    );
+    assert!(activation(&with_fullscreen).contains("kept:false"));
+    let mut plain_body = String::new();
+    let plain_imports = reserved(&with_code, &mut plain_body, false).unwrap();
+    assert!(
+        plain_imports.contains("viewport as $viewport"),
+        "{plain_imports}"
+    );
+    assert!(
+        !plain_imports.contains("viewportFullscreen"),
+        "{plain_imports}"
+    );
+    let mut full_body = String::new();
+    let full_imports = reserved(&with_fullscreen, &mut full_body, false).unwrap();
+    assert!(
+        full_imports.contains("viewportFullscreen as $viewportFullscreen"),
+        "{full_imports}"
+    );
+    assert!(full_body.contains("$viewportFullscreen("), "{full_body}");
+
+    // Whole width beside fullscreen keeps `kept:true` for inferred routes while still
+    // emitting the fullscreen wake entry for explicit `activate=interaction` routes.
+    let width_and_fullscreen = contract::compile(
+        "shape Viewport\n  width: number\n  fullscreen: bool\ncomponent App\n  resource viewport = exactViewport() as shape Viewport\n  view\n    text `${viewport.width}:${viewport.fullscreen}`\n",
+    )
+    .unwrap();
+    assert_eq!(
+        viewport_media(&width_and_fullscreen),
+        r#"[["fullscreen",v=>v.fullscreen===true]]"#
+    );
+    assert!(activation(&width_and_fullscreen).contains("kept:true"));
+
+    // `gpuTier: enum<"low", "mid", "high">` validates against `Page::default().gpu_tier()`.
+    let gpu_enum = contract::compile(
+        "shape Viewport\n  gpuTier: enum<\"low\", \"mid\", \"high\">\ncomponent App\n  resource viewport = exactViewport() as shape Viewport\n  view\n    text viewport.gpuTier\n",
+    )
+    .unwrap();
+    assert!(reserved(&gpu_enum, &mut String::new(), false)
+        .unwrap()
+        .contains("viewport as $viewport"));
+
+    // Gated (`when active` starting false) wrong-typed viewport fields are refused before emit.
+    for wrong in [
+        "shape Viewport\n  fullscreen: string\ncomponent App\n  state active = false\n  resource viewport = exactViewport() when active as shape Viewport\n  view\n    text \"wait\"\n",
+        "shape Viewport\n  width: string\ncomponent App\n  state active = false\n  resource viewport = exactViewport() when active as shape Viewport\n  view\n    text \"wait\"\n",
+    ] {
+        let plan = contract::compile(wrong).unwrap();
+        let err = reserved(&plan, &mut String::new(), false).unwrap_err();
+        assert!(err.contains("Shape"), "{wrong}: {err}");
+    }
 }
 
 #[test]

@@ -189,35 +189,18 @@ fn viewport_shape(shape: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<Com
             viewport_segments(&field.ty, file, at)?;
             continue;
         }
-        let expected = match field.name.as_str() {
-            "width"
-            | "height"
-            | "safeAreaTop"
-            | "safeAreaRight"
-            | "safeAreaBottom"
-            | "safeAreaLeft"
-            | "horizontalViewportSegments"
-            | "verticalViewportSegments"
-            | "orientationAngle"
-            | "keyboardHeight" => "number",
-            "prefersReducedMotion" | "prefersReducedTransparency" | "accessibilityTextSize" => {
-                "bool"
-            }
-            "devicePixelRatio" => "option<number>",
-            other if exact_runner::viewport::FIELDS.contains(&other) => "string",
-            _ => {
-                let fields: Vec<_> = exact_runner::viewport::FIELDS
-                    .iter()
-                    .copied()
-                    .filter(|field| !LIVE_INPUT_FIELDS.contains(field))
-                    .collect();
-                return Err(fail(format!(
-                    "`{}`: `{name}` has a field `{}` the viewport fact does not supply; its fields are {}",
-                    super::VIEWPORT_SLOT,
-                    field.name,
-                    fields.join(", ")
-                )));
-            }
+        let Some(expected) = exact_runner::viewport::field_type(&field.name) else {
+            let fields: Vec<_> = exact_runner::viewport::FIELDS
+                .iter()
+                .copied()
+                .filter(|field| !LIVE_INPUT_FIELDS.contains(field))
+                .collect();
+            return Err(fail(format!(
+                "`{}`: `{name}` has a field `{}` the viewport fact does not supply; its fields are {}",
+                super::VIEWPORT_SLOT,
+                field.name,
+                fields.join(", ")
+            )));
         };
         let fits = match &field.ty {
             TypeExpr::Named(n, _) => n == expected,

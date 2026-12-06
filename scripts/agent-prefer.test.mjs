@@ -3,7 +3,7 @@
 import { test, expect } from 'bun:test';
 import { PREFERENCES, mediaHeard, parsePreferArgs, preferGroups, preferWeb } from './agent-prefer.mjs';
 import { MalformedOperation } from './agent-keys.mjs';
-import { displayMode, pageReporter, preferDisplayMode, preferences } from '../host/web/navigation/environment.js';
+import { displayMode, foldBits, pageReporter, preferDisplayMode, preferences, rootFullscreen } from '../host/web/navigation/environment.js';
 
 test('screen-reader is a page substitute with three values', () => {
   for (const value of ['on', 'off', 'unknown']) {
@@ -76,9 +76,9 @@ test('the display-mode substitute replaces the page\'s reading and nothing else'
   globalThis.matchMedia = (query) => ({ matches: ['(display-mode: browser)', '(prefers-color-scheme: dark)', '(pointer: coarse)'].includes(query), addEventListener() {} });
   try {
     const read = preferences(), own = displayMode(), others = (bits) => bits & ~(7 << 29);
-    for (const mode of ['standalone', 'tabbed']) {
+    for (const mode of ['standalone', 'fullscreen', 'tabbed']) {
       preferDisplayMode(mode);
-      expect([displayMode(), others(preferences())]).toEqual([mode, others(read)]);
+      expect([displayMode(), others(preferences()), !!(preferences() & (1 << 25)), !!(foldBits() & (1 << 25)), rootFullscreen()]).toEqual([mode, others(read), false, false, false]);
     }
     const refused = (() => { try { preferDisplayMode('kiosk'); } catch (e) { return e; } })();
     expect([refused?.message, refused?.malformed, displayMode()]).toEqual(['prefer: display-mode: kiosk is not a display mode', true, 'tabbed']);

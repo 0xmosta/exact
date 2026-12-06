@@ -354,22 +354,17 @@ pub(crate) fn compatibility_id_inner(
     }
     crate::icon_rules::apply(&mut compat, ships, entries)?;
     crate::atom_faces::apply(&mut compat, ships, entries);
-    if ships
-        .into_iter()
-        .chain(entries.values().map(|e| &e.plan))
-        .any(exact_plan::Plan::needs_extended_event_records)
-    {
+    let shipped = || ships.into_iter().chain(entries.values().map(|e| &e.plan));
+    if shipped().any(exact_runner::viewport::plan_reads_fullscreen) {
+        compat.inputs["viewportFullscreen"] = serde_json::json!(true);
+        compat.id = compatibility_digest(&compat.inputs);
+    }
+    if shipped().any(exact_plan::Plan::needs_extended_event_records) {
         compat.inputs["eventRecordFields"] = serde_json::json!(true);
         compat.id = compatibility_digest(&compat.inputs);
     }
     if !target.contains("watchos") {
-        crate::icon_rules::raster_inputs(
-            app_dir,
-            &mut compat.inputs,
-            ships
-                .into_iter()
-                .chain(entries.values().map(|entry| &entry.plan)),
-        )?;
+        crate::icon_rules::raster_inputs(app_dir, &mut compat.inputs, shipped())?;
         compat.id = compatibility_digest(&compat.inputs);
     }
     if let Some(plan) = plan {
@@ -1439,6 +1434,9 @@ mod file_handlers_tests;
 #[cfg(test)]
 #[path = "compat_share_target_tests.rs"]
 mod share_target_tests;
+#[cfg(test)]
+#[path = "compat_viewport_tests.rs"]
+mod viewport_tests;
 #[cfg(test)]
 #[path = "compat_watch_sync_tests.rs"]
 mod watch_sync_tests;

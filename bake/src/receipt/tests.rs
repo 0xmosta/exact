@@ -1321,7 +1321,7 @@ fn artifact_and_plan_graphs_require_commands_icons_atoms_alternates_faces_and_co
     .unwrap();
     std::fs::write(
         dir.join("app.contract"),
-        "shape Glyph\n  srcs: string[]\nshape Props\n  title: string\natom mention prefix=\"@\"\ncomponent App\n  state n = 0\n  resource glyph = glyph() as shape Glyph\n  derive faces = [AtomFace(source=\"@a\", label=\"\", icon=\"\", title=\"\", color=\"\", backgroundColor=\"\", direction=\"\", ariaLabel=\"\")]\n  tool bump writes \"Bump.\" = bump\n  action bump\n    n = n + 1\n  action pressCount(e: MouseEvent)\n    n = e.detail\n  view\n    column\n      button \"Count\" press=pressCount\n      textarea value=\"@a \" markup=\"markdown\" atoms=\"mention\" atomFaces=faces\n      for s in glyph.srcs key = s\n        image s\ncomponent Card\n  props\n    title: string\n  view\n    column\n      image \"symbol:icon||0 0 24 24|evenodd:M2 2H22V22H2Z M8 8H16V16H8Z|\"\n",
+        "shape Glyph\n  srcs: string[]\nshape Viewport\n  fullscreen: bool\nshape Props\n  title: string\natom mention prefix=\"@\"\ncomponent App\n  state n = 0\n  resource glyph = glyph() as shape Glyph\n  resource viewport = exactViewport() as shape Viewport\n  derive faces = [AtomFace(source=\"@a\", label=\"\", icon=\"\", title=\"\", color=\"\", backgroundColor=\"\", direction=\"\", ariaLabel=\"\")]\n  tool bump writes \"Bump.\" = bump\n  action bump\n    n = n + 1\n  action pressCount(e: MouseEvent)\n    n = e.detail\n  view\n    column\n      button \"Count\" press=pressCount\n      textarea value=\"@a \" markup=\"markdown\" atoms=\"mention\" atomFaces=faces\n      for s in glyph.srcs key = s\n        image s\ncomponent Card\n  props\n    title: string\n  view\n    column\n      image \"symbol:icon||0 0 24 24|evenodd:M2 2H22V22H2Z M8 8H16V16H8Z|\"\n",
     )
     .unwrap();
     let manifest = Manifest::read(&dir).unwrap();
@@ -1346,6 +1346,7 @@ fn artifact_and_plan_graphs_require_commands_icons_atoms_alternates_faces_and_co
         json!(exact_runner::decorations::ATOM_FACE_FIELDS)
     );
     assert_eq!(req["alternateIcons"], json!(["dark"]));
+    assert_eq!(req["viewportFullscreen"], json!(true));
     assert_eq!(req["faces"], compat.inputs["faces"]);
     assert_eq!(req["controls"], compat.inputs["controls"]);
     assert_eq!(req["eventRecordFields"], json!(true));
@@ -1360,6 +1361,7 @@ fn artifact_and_plan_graphs_require_commands_icons_atoms_alternates_faces_and_co
         preq["atomFace"],
         json!(exact_runner::decorations::ATOM_FACE_FIELDS)
     );
+    assert_eq!(preq["viewportFullscreen"], json!(true));
     assert_eq!(preq["faces"], compat.inputs["faces"]);
     assert_eq!(preq["eventRecordFields"], json!(true));
 
@@ -1404,6 +1406,7 @@ fn artifact_and_plan_graphs_require_commands_icons_atoms_alternates_faces_and_co
         live["requires"]["atomFace"],
         json!(exact_runner::decorations::ATOM_FACE_FIELDS)
     );
+    assert_eq!(live["requires"]["viewportFullscreen"], json!(true));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

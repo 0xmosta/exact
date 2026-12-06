@@ -163,6 +163,9 @@ pub(super) fn fact_shape(
                 });
             }
         }
+        if source == exact_runner::viewport::SOURCE {
+            exact_runner::viewport::validate_resource(plan, row)?;
+        }
     }
     Ok(())
 }

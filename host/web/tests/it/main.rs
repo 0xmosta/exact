@@ -9,6 +9,7 @@ mod canvas;
 mod collection;
 mod decoding;
 mod dev;
+mod dev_fullscreen;
 mod document;
 mod height;
 mod height_drag;

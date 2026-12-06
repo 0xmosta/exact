@@ -60,7 +60,7 @@ function documentBoot(options) {
   const root = options.root;
   let { views, dispatch, log = console.warn } = options;
   let holding = true, adopted, adopting = null, releaseAfterComposition = null, restoringFocus = false;
-  const held = [], events = [], composing = new Set();
+  const held = [], events = [], composing = new Set(), wakeOff = [];
   const script = document.querySelector('script[type="application/vnd.exact.checkpoint"]');
   const interaction = script?.dataset.activate === "interaction";
   let start;
@@ -168,6 +168,16 @@ function documentBoot(options) {
   } else {
     // The server is anonymous. Kept device state must still restore without a click.
     try { for (let i = 0; i < localStorage.length; i++) if (localStorage.key(i)?.startsWith("exact.secret.")) { start(); break; } } catch {}
+    const full = JSON.parse(script?.dataset.wake || "[]").find(([q]) => q === "fullscreen");
+    if (full) {
+      const on = () => Boolean(document.documentElement && document.fullscreenElement === document.documentElement);
+      if (on() !== full[1]) start();
+      else {
+        const fn = () => { if (on() !== full[1]) start(); };
+        document.addEventListener("fullscreenchange", fn);
+        wakeOff.push(() => document.removeEventListener("fullscreenchange", fn));
+      }
+    }
   }
   const replay = event => {
     if (event.scope?.exactStopped && event.kind !== "submit") return;
@@ -201,6 +211,7 @@ function documentBoot(options) {
       holding = false;
       for (const kind of kinds) root.removeEventListener(kind, record, true);
       for (const kind of ["pointerdown", "keydown", "focusin"]) root.removeEventListener(kind, intent, true);
+      for (const off of wakeOff.splice(0)) off();
       // Preserve edits and selection even when a digest mismatch replaces the DOM.
       const edits = [...root.querySelectorAll("input[data-view],textarea[data-view]")].map(el => ({
         at: identity(el), value: el.value, start: el.selectionStart, end: el.selectionEnd,

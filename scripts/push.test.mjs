@@ -1444,6 +1444,7 @@ test('older cohorts reject bundles that add, change, or remove plan-bound requir
     commands: '1111111111111111',
     iconFillRules: ['evenodd'],
     atomFace: ['source', 'label'],
+    viewportFullscreen: true,
     alternateIcons: ['dark'],
     faces: [{ signature: 'add(number)', face: { doors: ['apple'] } }],
     controls: [{ control: { kind: 'go' }, digest: 'a' }],
@@ -1464,9 +1465,9 @@ test('older cohorts reject bundles that add, change, or remove plan-bound requir
     const removed = { ...base, [key]: null };
     expect(classifyArtifacts(makeCandidate(removed), makeCohort(base)).bundle, `removed ${key}`).toBe(false);
   }
-  const widget = { name: 'plans/card.plan', requires: { iconFillRules: ['evenodd'], atomFace: ['source', 'label'] } };
+  const widget = { name: 'plans/card.plan', requires: { iconFillRules: ['evenodd'], atomFace: ['source', 'label'], viewportFullscreen: true } };
   expect(classifyArtifacts(makeCandidate({}, [widget]), makeCohort({})).bundle).toBe(false);
-  expect(classifyArtifacts(makeCandidate({}, [widget]), makeCohort({ iconFillRules: ['evenodd'], atomFace: ['source', 'label'] })).bundle).toBe(true);
+  expect(classifyArtifacts(makeCandidate({}, [widget]), makeCohort({ iconFillRules: ['evenodd'], atomFace: ['source', 'label'], viewportFullscreen: true })).bundle).toBe(true);
 });
 
 test('public release records omit machine identity and dirty file paths (LLP 1156.008.000 D1)', async () => {

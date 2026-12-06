@@ -279,6 +279,103 @@ fn a_postures_type_is_checked_when_its_value_is_unread_or_interpolated() {
 }
 
 #[test]
+fn fullscreen_is_a_bool_viewport_field_and_wrong_types_name_the_type() {
+    let source = "shape Viewport\n  fullscreen: bool\ncomponent App\n  resource viewport = exactViewport() as shape Viewport\n  view\n    text (viewport.fullscreen ? \"full\" : \"window\") testId=\"fs\"\n";
+    let plan = contract::bake(contract::compile(source).unwrap(), boxed(NoData)).unwrap();
+    let mut r = Runner::boot(
+        plan,
+        boxed(NoData),
+        Kernel::with_monospace(),
+        Viewport::default(),
+        "/",
+    )
+    .unwrap();
+    assert_eq!(state(&r)["resources"]["viewport"]["fullscreen"], false);
+    assert_eq!(state(&r)["device"]["fullscreen"], false);
+    let full = exact_runner::Preferences {
+        fullscreen: true,
+        ..Default::default()
+    };
+    assert!(r.set_preferences(full).unwrap().is_some());
+    assert_eq!(state(&r)["resources"]["viewport"]["fullscreen"], true);
+    assert_eq!(state(&r)["device"]["fullscreen"], true);
+
+    let wrong = "shape Viewport\n  fullscreen: string\ncomponent App\n  resource viewport = exactViewport() as shape Viewport\n  view\n    text viewport.fullscreen\n";
+    let wrong_plan = contract::compile(wrong).unwrap();
+    for err in [
+        contract::check(&wrong_plan).unwrap_err(),
+        contract::bake(wrong_plan, boxed(NoData)).unwrap_err(),
+    ] {
+        let why = match err {
+            contract::BakeError::Runner(RunnerError::Shape { resource, why }) => {
+                assert_eq!(resource, "viewport");
+                why
+            }
+            other => panic!("fullscreen: string: expected a shape refusal, got {other:?}"),
+        };
+        assert!(
+            why.contains("Viewport.fullscreen") && why.contains("String") && why.contains("false"),
+            "{why}"
+        );
+    }
+
+    // `gpuTier: enum<"low", "mid", "high">` conforms to the default tier ("high")
+    // across both `check` and `bake` (ungated and gated).
+    for gated in ["", " when active"] {
+        let state_line = if gated.is_empty() {
+            ""
+        } else {
+            "  state active = false\n"
+        };
+        let tier_src = format!(
+            "shape Viewport\n  gpuTier: enum<\"low\", \"mid\", \"high\">\ncomponent App\n{state_line}  resource viewport = exactViewport(){gated} as shape Viewport\n  view\n    text \"tier\"\n"
+        );
+        let tier_plan = contract::compile(&tier_src).unwrap();
+        contract::check(&tier_plan).unwrap();
+        let baked = contract::bake(tier_plan, boxed(NoData)).unwrap();
+        if gated.is_empty() {
+            let runner = Runner::boot(
+                baked,
+                boxed(NoData),
+                Kernel::with_monospace(),
+                Viewport::default(),
+                "/",
+            )
+            .unwrap();
+            assert_eq!(state(&runner)["resources"]["viewport"]["gpuTier"], "high");
+        }
+    }
+
+    // Gated (`when active`) readers whose gate starts closed are validated before boot too.
+    for (field, bad_ty, good_ty) in [
+        ("fullscreen", "string", "bool"),
+        ("width", "string", "number"),
+    ] {
+        let gated_bad = format!("shape Viewport\n  {field}: {bad_ty}\ncomponent App\n  state active = false\n  resource viewport = exactViewport() when active as shape Viewport\n  view\n    text \"wait\"\n");
+        let plan = contract::compile(&gated_bad).unwrap();
+        for err in [
+            contract::check(&plan).unwrap_err(),
+            contract::bake(plan, boxed(NoData)).unwrap_err(),
+        ] {
+            match err {
+                contract::BakeError::Runner(RunnerError::Shape { resource, why }) => {
+                    assert_eq!(resource, "viewport");
+                    assert!(why.contains(&format!("Viewport.{field}")), "{why}");
+                }
+                other => panic!("gated {field}: {bad_ty}: expected shape refusal, got {other:?}"),
+            }
+        }
+        let gated_ok = gated_bad.replace(
+            &format!("{field}: {bad_ty}"),
+            &format!("{field}: {good_ty}"),
+        );
+        let plan = contract::compile(&gated_ok).unwrap();
+        contract::check(&plan).unwrap();
+        contract::bake(plan, boxed(NoData)).unwrap();
+    }
+}
+
+#[test]
 fn display_ratio_is_optional_host_data_and_updates_without_display_lengths() {
     let plan = contract::bake(contract::compile(
         "shape Viewport\n  devicePixelRatio: option<number>\ncomponent App\n  resource viewport = exactViewport() as shape Viewport\n  view\n    text \"Display\"\n",

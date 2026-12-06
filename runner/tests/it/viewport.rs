@@ -383,6 +383,187 @@ fn display_mode_changes_reanswer_without_resize_or_app_data() {
 }
 
 #[test]
+fn fullscreen_updates_device_and_readers_and_set_view_leaves_it_alone() {
+    let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let boolean = b.primitive(TypeKind::Bool);
+    let string = b.primitive(TypeKind::String);
+    let shape = b.record(
+        "Viewport",
+        &[("fullscreen", boolean), ("displayMode", string)],
+    );
+    b.resource("viewport", "exactViewport", &[], shape, None);
+    b.node(NodeType::View as u8, None, None, 0, &[], &[], None);
+    let mut runner = Runner::boot(
+        b.finish().unwrap(),
+        Deferred::default(),
+        Kernel::with_monospace(),
+        Viewport::default(),
+        "/",
+    )
+    .unwrap();
+    let device = |r: &Runner<Deferred>| -> serde_json::Value {
+        serde_json::from_str(&exact_runner::agent::state(r)).unwrap()
+    };
+    assert_eq!(
+        runner.resource("viewport"),
+        Some(&Value::record(vec![
+            Value::Bool(false),
+            Value::str("standalone")
+        ]))
+    );
+    assert_eq!(device(&runner)["device"]["fullscreen"], false);
+    // `set_view` with a display mode leaves `fullscreen` alone.
+    runner
+        .set_view(
+            Some((1280.0, 800.0)),
+            None,
+            None,
+            Some((exact_runner::viewport::DisplayMode::Fullscreen, 2.0)),
+            None,
+        )
+        .unwrap()
+        .unwrap();
+    assert!(!runner.viewport().preferences.fullscreen);
+    assert_eq!(device(&runner)["device"]["displayMode"], "fullscreen");
+    assert_eq!(device(&runner)["device"]["fullscreen"], false);
+    // Bit 28 enters and leaves fullscreen without resizing.
+    let entered = exact_runner::Preferences {
+        fullscreen: true,
+        ..runner.viewport().preferences
+    };
+    assert!(runner.set_preferences(entered).unwrap().is_some());
+    assert!(runner.set_preferences(entered).unwrap().is_none());
+    assert_eq!(device(&runner)["resources"]["viewport"]["fullscreen"], true);
+    assert_eq!(device(&runner)["device"]["fullscreen"], true);
+    // `set_view` changing display mode back to standalone still leaves `fullscreen` true.
+    runner
+        .set_view(
+            Some((900.0, 600.0)),
+            None,
+            None,
+            Some((exact_runner::viewport::DisplayMode::Standalone, 1.0)),
+            None,
+        )
+        .unwrap()
+        .unwrap();
+    assert!(runner.viewport().preferences.fullscreen);
+    assert_eq!(device(&runner)["device"]["displayMode"], "standalone");
+    assert_eq!(device(&runner)["device"]["fullscreen"], true);
+    // Even without an app reader, `state.device.fullscreen` follows preferences.
+    let mut bare = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    bare.node(NodeType::View as u8, None, None, 0, &[], &[], None);
+    let mut no_reader = Runner::boot(
+        bare.finish().unwrap(),
+        Deferred::default(),
+        Kernel::with_monospace(),
+        Viewport::default(),
+        "/",
+    )
+    .unwrap();
+    assert_eq!(device(&no_reader)["device"]["fullscreen"], false);
+    assert!(no_reader
+        .set_preferences(exact_runner::Preferences::from_bits(1 << 28))
+        .unwrap()
+        .is_none());
+    assert_eq!(device(&no_reader)["device"]["fullscreen"], true);
+}
+
+#[test]
+fn resize_preserves_bold_text() {
+    let plan =
+        contract::compile("component App\n  view\n    text \"Hello\" testId=\"label\"\n").unwrap();
+    let mut runner = Runner::boot(
+        plan,
+        Deferred::default(),
+        Kernel::with_monospace(),
+        Viewport::default(),
+        "/",
+    )
+    .unwrap();
+    let weight = |r: &Runner<Deferred>| {
+        let k = r.kernel();
+        k.node_by_key(k.find_by_test_id("label")[0])
+            .unwrap()
+            .computed_style(exact_kernel::StyleMask::of(
+                exact_kernel::StyleId::FontWeight,
+            ))
+            .font_weight
+    };
+    assert_eq!(weight(&runner), 400);
+    assert!(runner.set_bold_text(true).unwrap().is_some());
+    assert_eq!(weight(&runner), 600);
+    assert!(runner.kernel().bold_text_weights(0));
+    // A geometry-only resize must not clobber Bold Text.
+    let _ = runner.set_viewport(800.0, 600.0).unwrap();
+    assert_eq!(weight(&runner), 600);
+    assert!(runner.kernel().bold_text_weights(0));
+}
+
+#[test]
+fn fullscreen_only_report_skips_readers_without_fullscreen() {
+    let device = |r: &Runner<Deferred>| -> serde_json::Value {
+        serde_json::from_str(&exact_runner::agent::state(r)).unwrap()
+    };
+    // Reader declaring only `prefersReducedMotion` and `pointer` (no `fullscreen`).
+    let plan = contract::compile(
+        "shape V\n  prefersReducedMotion: bool\n  pointer: string\ncomponent App\n  resource v = exactViewport() as shape V\n  view\n    text v.pointer\n",
+    )
+    .unwrap();
+    let mut runner = Runner::boot(
+        plan,
+        Deferred::default(),
+        Kernel::with_monospace(),
+        Viewport::default(),
+        "/",
+    )
+    .unwrap();
+    let log_count = runner.journal().count();
+    let entered = exact_runner::Preferences {
+        fullscreen: true,
+        ..runner.viewport().preferences
+    };
+    assert!(runner.set_preferences(entered).unwrap().is_none());
+    assert_eq!(runner.journal().count(), log_count);
+    assert_eq!(device(&runner)["device"]["fullscreen"], true);
+    assert!(runner
+        .set_view(None, None, None, None, Some(false))
+        .unwrap()
+        .is_none());
+    assert_eq!(runner.journal().count(), log_count);
+    assert_eq!(device(&runner)["device"]["fullscreen"], false);
+
+    // When one reader declares `fullscreen` and another does not, only the `fullscreen`
+    // reader is asked again on a fullscreen-only change.
+    let mixed = contract::compile(
+        "shape Motion\n  prefersReducedMotion: bool\nshape Full\n  fullscreen: bool\ncomponent App\n  resource motion = exactViewport() as shape Motion\n  resource full = exactViewport() as shape Full\n  view\n    text (full.fullscreen ? \"f\" : \"w\")\n",
+    )
+    .unwrap();
+    let mut runner = Runner::boot(
+        mixed,
+        Deferred::default(),
+        Kernel::with_monospace(),
+        Viewport::default(),
+        "/",
+    )
+    .unwrap();
+    let before = runner.journal().count();
+    assert!(runner
+        .set_preferences(exact_runner::Preferences {
+            fullscreen: true,
+            ..runner.viewport().preferences
+        })
+        .unwrap()
+        .is_some());
+    let added: Vec<&str> = runner.journal().skip(before).collect();
+    assert!(
+        added
+            .iter()
+            .any(|l| l.contains("preferences (1 asked again)")),
+        "only the fullscreen reader should be asked again: {added:?}"
+    );
+}
+
+#[test]
 fn deferred_mutations_are_counted_when_the_source_activates() {
     #[derive(Default)]
     struct Writes {

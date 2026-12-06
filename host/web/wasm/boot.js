@@ -308,7 +308,7 @@ async function bootNow(bytes, assets = host.devAssets, current = () => true, mod
   }
   const kept = keeps ? focus.keep(ask({ op: "tree" }), Number(document.activeElement?.closest?.("[data-view]")?.dataset.view)) : undefined;
   reportColors();
-  let len;
+  let len, bootedFullscreen;
   host.wasm.exact_live_clock?.(agentMode ? 0 : 1);
   // The page's clock owns time, the agent's when it drives (the timers RFC, D1); kept for every boot.
   if (module) {
@@ -333,7 +333,8 @@ async function bootNow(bytes, assets = host.devAssets, current = () => true, mod
     host.wasm.exact_set_orientation?.(orientationCode());
     host.wasm.exact_set_any_input?.(anyInputCode());
     host.wasm.exact_set_screen_reader(pageFacts.screenReaderCode());
-    len = host.wasm.exact_boot_plan(bytes.length, innerWidth, innerHeight, launch.length, preferences() | foldBits());
+    bootedFullscreen = Boolean(globalThis.document?.documentElement && document.fullscreenElement === document.documentElement);
+    len = host.wasm.exact_boot_plan(bytes.length, innerWidth, innerHeight, launch.length, preferences() | foldBits(bootedFullscreen));
   } else {
     if (host.page?.checkpoint) {
       const checkpoint = agentMode
@@ -348,12 +349,14 @@ async function bootNow(bytes, assets = host.devAssets, current = () => true, mod
     host.wasm.exact_set_orientation?.(orientationCode());
     host.wasm.exact_set_any_input?.(anyInputCode());
     host.wasm.exact_set_screen_reader(pageFacts.screenReaderCode());
-    len = host.wasm.exact_boot(innerWidth, innerHeight, launch.length, preferences() | foldBits());
+    bootedFullscreen = Boolean(globalThis.document?.documentElement && document.fullscreenElement === document.documentElement);
+    len = host.wasm.exact_boot(innerWidth, innerHeight, launch.length, preferences() | foldBits(bootedFullscreen));
   }
   const batch = JSON.parse(readOut(len));
   if (batch.error) {
     throw new Error(batch.error);
   }
+  if (bootedFullscreen !== undefined) host.reportedFullscreen = bootedFullscreen;
   // @ref LLP 1063 D6 — the window's size the layout moves are laid out at, which a run of the resize runner at another
   // size changes (glue.js `resizeRunner`)
   host.movesSize = `${innerWidth}x${innerHeight}`;
