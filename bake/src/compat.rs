@@ -327,6 +327,14 @@ pub(crate) fn compatibility_id_inner(
     }
     crate::icon_rules::apply(&mut compat, ships, entries)?;
     crate::atom_faces::apply(&mut compat, ships, entries);
+    if ships
+        .into_iter()
+        .chain(entries.values().map(|e| &e.plan))
+        .any(exact_plan::Plan::needs_extended_event_records)
+    {
+        compat.inputs["eventRecordFields"] = serde_json::json!(true);
+        compat.id = compatibility_digest(&compat.inputs);
+    }
     if !target.contains("watchos") {
         crate::icon_rules::raster_inputs(
             app_dir,

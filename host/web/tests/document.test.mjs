@@ -605,6 +605,40 @@ browserCheck(`interaction documents stay readable, then replay edits and actions
   }, { html, files });
 }, 60000);
 
+browserCheck('wasm replay retains the click count and device before and during adoption', async () => {
+  const capture = readFileSync(resolve(ROOT, 'host/web/capture.js'), 'utf8');
+  const html = `<!doctype html><div id="exact-root">
+    <button data-view="1" data-exact-on="press">Press</button>
+    <div data-view="2" data-exact-on="press" tabindex="0">Card</div></div>
+    <script type="application/vnd.exact.checkpoint" data-activate="interaction">{}</script>
+    <script>${capture}</script>`;
+  const files = {
+    '/document-glue.js': readFileSync(resolve(ROOT, 'host/web/document-glue.js'), 'utf8'),
+    '/glue.js': `globalThis.__presses = [];
+      const views = new Map([...document.querySelectorAll('[data-view]')].map(el => {
+        el.exactHandlers = ['press'];
+        return [Number(el.dataset.view), el];
+      }));
+      const page = exact.documentPage.connect({ views,
+        dispatch: (id, kind, value) => __presses.push([id, kind, value]) });
+      globalThis.__release = () => { page.hold({ops:[{op:'adopt',adopted:true}]}); page.release(() => {}); };`,
+  };
+  await withDocument('/', async tab => {
+    const live = await tab(true);
+    await live(`document.querySelector('button').dispatchEvent(new PointerEvent('click',
+      { bubbles: true, detail: 2, pointerType: 'pen', clientX: 9, shiftKey: true }))`);
+    await live(`document.querySelector('[data-view="2"]').dispatchEvent(new KeyboardEvent('keydown',
+      { key: 'Enter', bubbles: true, cancelable: true, detail: 2 }))`);
+    await live(`void import('/document-glue.js')`);
+    await live.until('typeof globalThis.__release === "function"', 'interaction runtime');
+    await live(`document.querySelector('button').dispatchEvent(new PointerEvent('click',
+      { bubbles: true, detail: -1, pointerType: 'touch', clientY: 9, altKey: true }))`);
+    await live('__release()');
+    await live.until('!exact.documentPage.holding && __presses.length === 3', 'semantic replay');
+    expect(await live('__presses')).toEqual([[1, 0, '0,0,,2,pen'], [2, 0, ''], [1, 0, '0,0,,-1,touch']]);
+  }, { html, files });
+}, 60000);
+
 browserCheck(`early key replay carries capture cancellation to key handlers and Enter submit`, async () => {
   const html = `<!doctype html><meta charset="utf-8"><div id="exact-root">
     <div data-view="1" data-exact-on="keycapture key"><input data-view="2" data-exact-on="key submit" name="draft"></div></div>

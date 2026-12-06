@@ -2783,7 +2783,7 @@ its `href` without reaching an ancestor's `press` handler.
 | Zero or one frame record (the action takes it or leaves it) | on an `iframe`: `currententrychange`, `navigatesuccess` and `navigateerror` (`FrameNavigation`), `capture` (`FrameCapture`), `download` (`FrameDownload`), `newwindow` (`FrameNewWindow`) and `userpromptopened` (`FrameUserPrompt`) |
 | Zero or one `MIDIMessageEvent` (the action takes it or leaves it) | `midimessage`, on an element with `midiinputs=` ([MIDI](#midi-exactmidi-sendmidi-midimessage)) |
 | Zero or one `KeyboardGeometryEvent` (the action takes it or leaves it) | `keyboardgeometrychange`, on the root `main`: `height` (number), the committed resting overlap `exactViewport().keyboardHeight` now holds, in logical points (iOS, Android API 31+, web; macOS, desktop Linux, Windows and tvOS emit none outside `keyboard height`) |
-| Zero or one `MouseEvent` (the action takes it or leaves it) | `press`: the modifier keys held, `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (a shift-click, a ⌘-click; all false from a keyboard or assistive activation), and where the pointer was, `clientX`, `clientY`, from the viewport (0, 0 from a keyboard or assistive activation, as Chrome's; a popover's `left`/`top` can open it there, LLP 1021 D2) |
+| Zero or one `MouseEvent` (the action takes it or leaves it) | `press`: `shiftKey`, `ctrlKey`, `altKey`, `metaKey`, `clientX` and `clientY` (the point in viewport CSS px), `detail` (click count) and `pointerType` (`mouse`, `pen`, `touch`, or `""` when unknown). A keyboard, scripted, or assistive activation without a pointer has `detail == 0`, `pointerType == ""` and a point at 0, 0. Both web targets report the click count and device, including on presses replayed during page activation, where the point is 0, 0. Other hosts currently report `1` and `""` for a pointer press (LLP 1021 D2). |
 | None | `enterpictureinpicture`, `leavepictureinpicture`, `beforeunload`, `cancel`, `close`, `scrollend`, `scrolldragstart`, `focus`, `blur`, `submit`, `load`, `dblclick`, `swipe`, `refresh`, `loadedmetadata`, `play`, `playing`, `pause`, `ended`, `waiting`, `seeking`, `seeked`, `ratechange`, `volumechange`, `canplay`, `reachstart`, `reachend` |
 
 On text fields and textareas, `input` reports every edit. An `input` handler
@@ -3072,6 +3072,7 @@ An action that takes one more parameter than the binding captures gets a
 | `pointerId` | 1 for the mouse; a touch or pen has its own while down |
 | `clientX`, `clientY` | The point from the viewport, CSS px: `frame()`'s space, so a hit test against `frame` needs no scroll bookkeeping (LLP 1094 D11) |
 | `shiftKey`, `ctrlKey`, `altKey`, `metaKey` | The modifier keys held (a hardware keyboard's, on iPadOS) |
+| `isPrimary` | True for the mouse and for the first touch or pen of its type held in the window. A secondary contact stays secondary after the primary lifts. Both web targets report it, with `false` on `contextmenu`. Hosts that do not report primary status treat each contact as primary (LLP 1005 §3). |
 
 ```text
 action stroke(e: PointerEvent)

@@ -4,11 +4,35 @@ import { setFieldSelection, setFieldRangeText } from "./controls.js";
 // A keyboard shortcut or a captured press dispatches exactly one click with its input provenance.
 const inputClicks = new WeakSet();
 export const isInputClick = event => inputClicks.has(event);
-export function clickFromInput(target, trusted) {
-  if (!trusted || target.matches(':disabled')) return target.click();
-  const click = new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, pointerId: -1 });
+export const pressPointerType = event => ['mouse', 'pen', 'touch'].includes(event.pointerType) ? event.pointerType : '';
+const replayedPresses = new WeakMap();
+export const pressSample = event => replayedPresses.get(event) ?? event;
+export function dispatchPressCopy(target, copy, sample) {
+  replayedPresses.set(copy, sample);
+  try { target.dispatchEvent(copy); } finally { replayedPresses.delete(copy); }
+}
+export function clickFromInput(target, trusted, sample) {
+  if (!trusted) {
+    if (!sample) return target.click();
+    let copy;
+    const remember = event => { copy = event; replayedPresses.set(copy, sample); };
+    target.addEventListener('click', remember, { capture: true, once: true });
+    try { return target.click(); }
+    finally {
+      target.removeEventListener('click', remember, true);
+      if (copy) replayedPresses.delete(copy);
+    }
+  }
+  if (target.matches(':disabled')) return target.click();
+  // Focus and the browser's default action see the same replay click as before.
+  const click = new PointerEvent('click', {
+    bubbles: true, cancelable: true, composed: true, pointerId: -1,
+  });
   inputClicks.add(click);
-  try { target.dispatchEvent(click); } finally { inputClicks.delete(click); }
+  try {
+    if (sample) dispatchPressCopy(target, click, sample);
+    else target.dispatchEvent(click);
+  } finally { inputClicks.delete(click); }
 }
 
 export function focusController({ ready, elements, inert, removed = (el) => !el.isConnected }) {

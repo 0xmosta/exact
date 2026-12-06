@@ -170,7 +170,12 @@ pub(crate) fn emit(
         }) else {
             continue;
         };
-        for key in ["appleRasterIcons", "iconFillRules", "atomFace"] {
+        for key in [
+            "appleRasterIcons",
+            "iconFillRules",
+            "atomFace",
+            "eventRecordFields",
+        ] {
             let value = &entry_graph["artifacts"][0]["requires"][key];
             if !value.is_null() {
                 card["requires"][key] = value.clone();
@@ -950,6 +955,9 @@ fn artifact_graph(
             "atomFace".into(),
             json!(exact_runner::decorations::ATOM_FACE_FIELDS),
         );
+    }
+    if plan.needs_extended_event_records() {
+        requires.insert("eventRecordFields".into(), json!(true));
     }
     // The plan's source table covers resource calls and sends, including
     // branches not mounted during bake. Installed cohorts retain their own

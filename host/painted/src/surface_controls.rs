@@ -1045,12 +1045,10 @@ impl<D: DataSource> Presenter<D> {
     /// A key's press has none, as a browser's synthetic click is at 0, 0.
     pub(crate) fn press_event(&mut self, pointer: bool) -> Event {
         let point = self.press_point.take();
-        let (client_x, client_y) = point.filter(|_| pointer).unwrap_or_default();
-        Event::pressed(exact_runner::MouseEvent {
-            client_x: client_x.into(),
-            client_y: client_y.into(),
-            held: self.modifiers(),
-        })
+        Event::pressed(exact_runner::MouseEvent::from_point(
+            point.filter(|_| pointer).map(|(x, y)| (x.into(), y.into())),
+            self.modifiers(),
+        ))
     }
 
     /// Press `target` as its activation does at `now_ms`: by a pointer, or

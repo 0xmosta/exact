@@ -12,7 +12,8 @@
 //! (the viewport point last, LLP 1094 D11); a wheel's is
 //! `offsetX,offsetY,deltaX,deltaY,deltaMode`; a drop's is `offsetX,offsetY`
 //! and then one `doc:` handle per line; a press's is `clientX,clientY`, or
-//! nothing where there was no pointer. Each may end in the modifiers held.
+//! nothing where there was no pointer. The modifiers follow the point. A
+//! pointer line can append `isPrimary`, and a press `detail,pointerType`.
 
 use super::Event;
 use exact_plan::Value;
@@ -49,11 +50,13 @@ pub struct PointerEvent {
     pub client_y: f64,
     /// The modifier keys held, `MouseEvent`'s `shiftKey`… (gallery F20).
     pub held: super::KeyModifiers,
+    /// The primary contact of its pointer type in the window.
+    pub is_primary: bool,
 }
 
 impl PointerEvent {
-    /// Decode the wire line — nine fields, then optionally the modifiers
-    /// held as a chord prefix (`Shift+Meta`, [`KeyModifiers::held`]);
+    /// Decode the wire line, optionally ending in the modifiers held as a
+    /// chord prefix (`Shift+Meta`, [`super::KeyModifiers::held`]) and `isPrimary`;
     /// `None` for a malformed one, a non-finite number, a pressure outside
     /// 0 to 1, another pointer type or a modifier DOM does not name.
     pub fn parse(payload: &str) -> Option<PointerEvent> {
@@ -74,6 +77,7 @@ impl PointerEvent {
         };
         let (client_x, client_y) = (number()?, number()?);
         let held = super::KeyModifiers::held(parts.next().unwrap_or(""))?;
+        let is_primary = parts.next().unwrap_or("true").parse().ok()?;
         let valid = parts.next().is_none()
             && (0.0..=1.0).contains(&pressure)
             && button >= -1.0
@@ -91,11 +95,16 @@ impl PointerEvent {
             client_x,
             client_y,
             held,
+            is_primary,
         })
     }
 
     /// The `PointerEvent` record, its fields in the compiler's order.
     pub fn value(&self) -> Value {
+        self.value_with_primary(self.is_primary)
+    }
+
+    pub(super) fn value_with_primary(&self, is_primary: bool) -> Value {
         Value::record(vec![
             Value::Number(self.offset_x),
             Value::Number(self.offset_y),
@@ -110,14 +119,13 @@ impl PointerEvent {
             Value::Bool(self.held.ctrl),
             Value::Bool(self.held.alt),
             Value::Bool(self.held.meta),
+            Value::Bool(is_primary),
         ])
     }
 }
 
-/// A press's `MouseEvent`, what a `press` action may take: where the pointer
-/// was and the modifier keys held (gallery F20). A press from the keyboard or
-/// an assistive technology is at 0, 0, as the `click` Chrome dispatches for
-/// one is, which is how a page tells it from a pointer's (LLP 1021 D2).
+/// A press's `MouseEvent`, with its point, click count, device and modifiers
+/// (LLP 1021 D2). A press without a pointer has a count of zero.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct MouseEvent {
     /// From the viewport's left, CSS px, as a `PointerEvent`'s.
@@ -126,26 +134,46 @@ pub struct MouseEvent {
     pub client_y: f64,
     /// The modifier keys held.
     pub held: super::KeyModifiers,
+    /// The click count.
+    pub detail: i32,
+    /// `mouse`, `pen`, `touch`, or empty when no device is reported.
+    pub pointer_type: &'static str,
 }
 
 impl MouseEvent {
-    /// Decode the wire line: the modifiers alone (no point), or the point
-    /// and then optionally the modifiers; `None` for a malformed one, a
-    /// non-finite number or a modifier DOM does not name.
-    pub fn parse(payload: &str) -> Option<MouseEvent> {
-        if !payload.contains(',') {
-            let held = super::KeyModifiers::held(payload)?;
-            return Some(MouseEvent {
-                held,
-                ..MouseEvent::default()
-            });
-        }
-        let ([client_x, client_y], held) = numbers(payload)?;
-        Some(MouseEvent {
+    /// A press from a host that reports only the point and modifiers.
+    pub fn from_point(point: Option<(f64, f64)>, held: super::KeyModifiers) -> Self {
+        let (client_x, client_y) = point.unwrap_or_default();
+        Self {
             client_x,
             client_y,
             held,
-        })
+            detail: i32::from(point.is_some()),
+            pointer_type: "",
+        }
+    }
+
+    /// Decode a chord alone, or a point optionally followed by the chord
+    /// and click count and device. Refuse malformed lines.
+    pub fn parse(payload: &str) -> Option<MouseEvent> {
+        let Some((x, tail)) = payload.split_once(',') else {
+            return Some(Self::from_point(None, super::KeyModifiers::held(payload)?));
+        };
+        let mut parts = tail.split(',');
+        let point = (finite(x)?, finite(parts.next()?)?);
+        let held = super::KeyModifiers::held(parts.next().unwrap_or(""))?;
+        let mut press = Self::from_point(Some(point), held);
+        if let Some(detail) = parts.next() {
+            press.detail = detail.parse().ok()?;
+            press.pointer_type = match parts.next()? {
+                "" => "",
+                "mouse" => "mouse",
+                "pen" => "pen",
+                "touch" => "touch",
+                _ => return None,
+            };
+        }
+        parts.next().is_none().then_some(press)
     }
 
     /// The `MouseEvent` record, its fields in the compiler's order.
@@ -157,6 +185,8 @@ impl MouseEvent {
             Value::Bool(self.held.meta),
             Value::Number(self.client_x),
             Value::Number(self.client_y),
+            Value::Number(f64::from(self.detail)),
+            Value::str(self.pointer_type),
         ])
     }
 }
@@ -261,12 +291,14 @@ fn numbers<const N: usize>(line: &str) -> Option<([f64; N], super::KeyModifiers)
     let mut parts = line.split(',');
     let mut out = [0.0; N];
     for slot in &mut out {
-        *slot = exact_num::parse_f64(parts.next()?)
-            .ok()
-            .filter(|v| v.is_finite())?;
+        *slot = finite(parts.next()?)?;
     }
     let held = super::KeyModifiers::held(parts.next().unwrap_or(""))?;
     parts.next().is_none().then_some((out, held))
+}
+
+fn finite(s: &str) -> Option<f64> {
+    exact_num::parse_f64(s).ok().filter(|v| v.is_finite())
 }
 
 impl WheelEvent {

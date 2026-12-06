@@ -551,9 +551,10 @@ function planAppId(bytes) {
   return bytes.subarray(36, 36 + idLen).toString('utf8');
 }
 
-// The schema is the wire authority; no table offsets or row sizes are mirrored here.
+// The schema defines the wire layout. The version's high bit requires expanded event records (LLP 1005 §3).
 const planFormat = JSON.parse(readFileSync(new URL('../../plan/tables/format.json', import.meta.url), 'utf8'));
 const planFormatDigest = createHash('sha256').update('EXACT.PLAN.FORMAT.SHA256.V1\0').update(canonicalBytes(planFormat)).digest().subarray(0, 8);
+const planFormatVersion = bytes => bytes.readUInt32LE(4) & 0x7fff_ffff;
 
 const routeBuffers = new WeakMap();
 function planRoutes(bytes) {
@@ -571,7 +572,7 @@ export const planRouteTable = bytes => planRows(bytes, 'routes', ['name', 'patte
 export const planViewTable = bytes => planRows(bytes, 'views', ['tag', 'extension', 'package', 'displayed', 'binds']);
 
 export function planRows(bytes, name, fields) {
-  if (bytes.subarray(0, 4).toString() !== 'EXPL' || bytes.readUInt32LE(4) !== planFormat.formatVersion
+  if (bytes.subarray(0, 4).toString() !== 'EXPL' || planFormatVersion(bytes) !== planFormat.formatVersion
     || !bytes.subarray(8, 16).equals(planFormatDigest)) throw new Error('unknown plan format');
   let at = 32;
   const take = n => { const start = at; at += n; if (at > bytes.length) throw new Error('truncated plan'); return start; };
@@ -1057,7 +1058,7 @@ export function webEnvelope(app, bytes, assets, live = {}) {
     exact: 1,
     app: { id: appId, name: app.displayName },
     plan: { url: './app.plan', sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length,
-      formatVersion: bytes.readUInt32LE(4), kernelSchema: bytes.readBigUInt64LE(16).toString(16).padStart(16, '0') },
+      formatVersion: planFormatVersion(bytes), kernelSchema: bytes.readBigUInt64LE(16).toString(16).padStart(16, '0') },
     assets,
     ...live,
   };

@@ -1130,9 +1130,11 @@ component App
   the image of the bar button that opened it; a long-press menu that a keyboard's menu
   key opened closes at every pick.
 - At the click, as Electron's `Menu.popup({x, y})`: the button's `press` action takes
-  `e: MouseEvent`, keeps `e.clientX`, `e.clientY` (both 0 from a key; then leave the insets
-  `auto`), and calls `showPopover("menu", source="button")`; the popover writes them as `left`
-  and `top` with `margin=0` and no `position-area`. iOS keeps the menu on its invoker (LLP 1021 D2).
+  `e: MouseEvent`, keeps `e.clientX`, `e.clientY`, and calls `showPopover("menu", source="button")`.
+  Leave the insets `auto` when the point is 0, 0 so the menu opens at its invoker. Presses
+  replayed during web page activation keep the click count and device and report 0, 0.
+  Otherwise write the point as `left` and `top` with `margin=0` and no
+  `position-area`. iOS keeps the menu on its invoker (LLP 1021 D2).
 - A viewport-fixed popover's literal `top` or `bottom` can use `anchor(top)`, `anchor(bottom)`, or
   `anchor(center)` with `position-area` unset. Open it with `showPopover(id, source=…)`, use
   `position-try-fallbacks="flip-block"` to flip to the opposite edge, and use `margin-top` or

@@ -2320,6 +2320,16 @@ browser as the oracle, the same shape layout already has. In exchange, not in v1
   without dropping to a GPU `<canvas>`. Take: none offered; waived under
   Charlie's delegation. Still out: multi-touch gesture recognizers (`press`,
   `pan`, `swipe`, `reorder` and scroll stay single-pointer) and a gesture arena.
+  **Expanded (Charlie, 2026-12-05, "lets just go w all your recs"; expo/exact#2778):**
+  A press's `MouseEvent` carries `detail` (the click count, 0 from the keyboard
+  or an assistive technology) and `pointerType` (`""` there), and a `PointerEvent`
+  carries `isPrimary`, each as UI Events and Pointer Events 3 define it
+  (LLP 1021, LLP 1005 §3). Consumer: the component-library port of #2698, whose
+  inputs tell a keyboard activation from a pointer's and whose single-pointer
+  controls ignore a second finger. Take: none offered, waived. Still out:
+  `isTrusted`, `defaultPrevented`, `target`, `movementX`/`movementY`, `width`/`height`,
+  a reason on `pointercancel`, a pointer record on `hover=`, `pointerdowncapture=`,
+  and every keyboard addition (the 2026-10-11 events ruling).
   **Amended (Charlie, 2026-10-15, option 1 of
   `issues/closed/20261010-pointer-events-reach-ancestors.md`):** both bubble
   to every ancestor that hears them, as `key` and `wheel` do; the innermost

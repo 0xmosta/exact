@@ -17,6 +17,7 @@ const MODULES = {
     'host/web/wasm/boot.js',
     'host/web/wasm/commit.js',
     'host/web/wasm/context.js',
+    'host/web/wasm/early-drag.js',
     'host/web/wasm/flow.js',
     'host/web/wasm/input.js',
     'host/web/wasm/views.js',
@@ -65,7 +66,7 @@ const ALLOWED = new Set([...Object.keys(MODULES), ...Object.values(MODULES).flat
 // and restores the saved scheme; it holds no app logic. Pinned by hash and
 // byte-capped; changing it means changing this hash, in review.
 const CAPTURE = { path: 'host/web/capture.js', maxBytes: 1536,
-  sha256: '65202b53d1de463ac061b6f010e6676ad1cdd1466a4882f484551c2dd819a929' };
+  sha256: '44f1894071261e2f15218b1f7591939a3d91f79e281c233ead39beb04ea3ddd9' };
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const rootPath = path => relative(ROOT, path).replaceAll('\\', '/');
 

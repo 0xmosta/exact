@@ -803,7 +803,7 @@ fn main() {
     let _ = writeln!(w, "    /// Canonical encoding: header, pools, then every table in declaration order with fixed-width fields. Deterministic for equal plans.");
     let _ = writeln!(w, "    pub fn encode(&self) -> Vec<u8> {{");
     let _ = writeln!(w, "        let mut w = Writer::default();");
-    let _ = writeln!(w, "        w.bytes(MAGIC); w.u32(FORMAT_VERSION); w.u64(FORMAT_DIGEST); w.u64(self.kernel_schema_digest); w.u64(self.compiler_identity);");
+    let _ = writeln!(w, "        w.bytes(MAGIC); w.u32(self.wire_version()); w.u64(FORMAT_DIGEST); w.u64(self.kernel_schema_digest); w.u64(self.compiler_identity);");
     for f in &schema.header {
         if f.codec == "string" {
             let _ = writeln!(w, "        w.string(&self.{});", f.name);
@@ -972,7 +972,7 @@ fn main() {
         "        if !whole {{ values.iter_mut().for_each(|v| *v = false); }}"
     );
     let _ = writeln!(w, "        let mut w = Writer::default();");
-    let _ = writeln!(w, "        w.bytes(MAGIC); w.u32(FORMAT_VERSION); w.u64(FORMAT_DIGEST); w.u64(self.kernel_schema_digest); w.u64(self.compiler_identity);");
+    let _ = writeln!(w, "        w.bytes(MAGIC); w.u32(self.wire_version()); w.u64(FORMAT_DIGEST); w.u64(self.kernel_schema_digest); w.u64(self.compiler_identity);");
     for f in &schema.header {
         if f.codec == "string" {
             let _ = writeln!(w, "        w.string(&self.{});", f.name);
@@ -1074,7 +1074,7 @@ fn main() {
         w,
         "        if r.bytes(4)? != MAGIC {{ return Err(PlanError::BadMagic); }}"
     );
-    let _ = writeln!(w, "        let version = r.u32()?; if version != FORMAT_VERSION {{ return Err(PlanError::UnsupportedVersion(version)); }}");
+    let _ = writeln!(w, "        let version = r.u32()?; if version & !crate::EVENT_RECORD_FIELDS_FLAG != FORMAT_VERSION {{ return Err(PlanError::UnsupportedVersion(version)); }}");
     let _ = writeln!(w, "        let digest = r.u64()?; if digest != FORMAT_DIGEST {{ return Err(PlanError::FormatDigestMismatch {{ expected: FORMAT_DIGEST, actual: digest }}); }}");
     let _ = writeln!(
         w,
@@ -1190,6 +1190,7 @@ fn main() {
     }
     let _ = writeln!(w, " }};");
     let _ = writeln!(w, "        plan.validate()?;");
+    let _ = writeln!(w, "        if plan.wire_version() != version {{ return Err(PlanError::EventRecordFieldsVersion); }}");
     let _ = writeln!(w, "        Ok(plan)");
     let _ = writeln!(w, "    }}");
 

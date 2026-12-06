@@ -178,7 +178,17 @@ pub fn handler_arity_message(
             "`navigate={name}` passes no arguments of its own, then the location (string) when the action takes one; declare `action {name}` or `action {name}(location: string)`"
         );
     }
-    format!("{calls}; declare {declaration}")
+    let refused = if event == "hover"
+        && params
+            .iter()
+            .skip(args.len())
+            .any(|(_, ty)| matches!(ty, Ty::Record(r) if r == "PointerEvent"))
+    {
+        "; `hover=` supplies no `PointerEvent`"
+    } else {
+        ""
+    };
+    format!("{calls}; declare {declaration}{refused}")
 }
 
 /// The action `event=act` calls, for `contract vocab`: what the event

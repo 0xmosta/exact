@@ -1458,7 +1458,11 @@ impl Em<'_> {
                 handler
             };
             let (bind, name) = (bind.unwrap_or_default(), h.event.name());
-            let _ = write!(self.out, "{on}({e},\"{name}\",{handler}{bind});");
+            let prefix = plan
+                .event_record_prefix(h)
+                .map(|len| format!(",{len}"))
+                .unwrap_or_default();
+            let _ = write!(self.out, "{on}({e},\"{name}\",{handler}{bind}{prefix});");
         }
         if panel || route {
             let wrap = self.uses.rt(if panel { "tp" } else { "rc" });

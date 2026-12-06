@@ -184,7 +184,7 @@ impl Lowerer<'_> {
             Ty::Record(name) => {
                 let fields = self.types.shapes.map.get(name)?;
                 let mut out = Vec::new();
-                for (field, t) in fields {
+                for (field, t) in self.event_fields.select(name, fields) {
                     out.push(json!([field, self.prop_schema(t, depth + 1)?]));
                 }
                 json!({ "r": out })

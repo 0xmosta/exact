@@ -1254,12 +1254,10 @@ impl<D: DataSource> Host<D> {
             } else if take && self.layers.is_empty() {
                 self.focus(None);
             }
-            let (x, y) = self.press_point.unwrap_or_default();
-            let mouse = exact_runner::MouseEvent {
-                client_x: x.into(),
-                client_y: y.into(),
-                ..Default::default()
-            };
+            let mouse = exact_runner::MouseEvent::from_point(
+                self.press_point.map(|(x, y)| (x.into(), y.into())),
+                Default::default(),
+            );
             self.dispatch(target, Event::pressed(mouse));
         }
         if let Some(key) = key {

@@ -201,7 +201,7 @@ function planGraph(tool, app, plan, compat, env, entries, entryName) {
       icons.push(...(entry.appleIcons ?? []));
       const req = entry.artifacts[0].requires;
       const copied = {};
-      for (const key of ['appleRasterIcons', 'appleUses', 'iconFillRules', 'atomFace']) {
+      for (const key of ['appleRasterIcons', 'appleUses', 'iconFillRules', 'atomFace', 'eventRecordFields']) {
         if (req[key] !== undefined) copied[key] = req[key];
       }
       graph.artifacts.push({ ...entry.artifacts[0], name, requires: copied });

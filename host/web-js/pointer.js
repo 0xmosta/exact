@@ -6,7 +6,7 @@
 
 // The record: the point from the element's content box in its own CSS px
 // (a scale undone), DOM's button, buttons and pressure, the device and its id, the
-// viewport point (`frame()`'s space, LLP 1094 D11), the modifiers held.
+// viewport point (`frame()`'s space, LLP 1094 D11), the modifiers and primary status.
 import { inertAncestor, suppressPointerClick } from './navigation.js';
 import { Portals } from './mount.js';
 export function record(e, ev, lifted = false, button = ev.button ?? -1) {
@@ -15,7 +15,7 @@ export function record(e, ev, lifted = false, button = ev.button ?? -1) {
   const left = parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft), top = parseFloat(cs.borderTopWidth) + parseFloat(cs.paddingTop);
   const type = ev.pointerType === "pen" || ev.pointerType === "touch" ? ev.pointerType : "mouse";
   return [(ev.clientX - r.left) / (sx || 1) - left, (ev.clientY - r.top) / (sy || 1) - top,
-    button, lifted ? 0 : ev.buttons, lifted ? 0 : Math.min(1, Math.max(0, ev.pressure || 0)), type, ev.pointerId ?? 1, ev.clientX, ev.clientY, ev.shiftKey, ev.ctrlKey, ev.altKey, ev.metaKey];
+    button, lifted ? 0 : ev.buttons, lifted ? 0 : Math.min(1, Math.max(0, ev.pressure || 0)), type, ev.pointerId ?? 1, ev.clientX, ev.clientY, ev.shiftKey, ev.ctrlKey, ev.altKey, ev.metaKey, ev.type !== "contextmenu" && ev.isPrimary === true];
 }
 let walking = false, holdOrder = 0;
 // Each holding element's end handler, with its contacts, for `cancelStale`.

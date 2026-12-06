@@ -248,3 +248,38 @@ fn action_actual_store_and_stack_limits_are_finite() {
     });
     assert!(matches!(capture(&r), Err(ActionBindingRefusal::Limit)));
 }
+
+#[test]
+fn parameterless_press_binding_runs_with_or_without_a_mouse_record() {
+    for event in [
+        Event::Press,
+        Event::press("0,0,").unwrap(),
+        Event::press("12,34,Shift,2,mouse").unwrap(),
+        Event::press("0,0,").unwrap().acted(true),
+    ] {
+        let mut r = fixture(|b, out| {
+            let mut action = Asm::new();
+            action.str(b.str("pressed")).store_slot(out);
+            (vec![], action)
+        });
+        let binding = capture(&r).unwrap();
+        r.dispatch_bound(&binding, event).unwrap();
+        assert_eq!(r.slot("out"), Some(&Value::str("pressed")));
+    }
+    let mut r = fixture(|b, out| {
+        let mut action = Asm::new();
+        action.str(b.str("pressed")).store_slot(out);
+        (vec![], action)
+    });
+    let binding = capture(&r).unwrap();
+    assert!(matches!(
+        r.dispatch_bound(&binding, Event::Swiperight),
+        Err(ActionBindingError::Refused(ActionBindingRefusal::Stale))
+    ));
+    assert!(matches!(
+        r.dispatch_bound(&binding, Event::Cancel),
+        Err(ActionBindingError::Refused(
+            ActionBindingRefusal::Unsupported
+        ))
+    ));
+}

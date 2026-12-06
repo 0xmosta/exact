@@ -211,7 +211,7 @@ impl<D: DataSource> Runner<D> {
         event: Event,
     ) -> Result<CommitReceipt, ActionBindingError> {
         let kind = match event.bare() {
-            Event::Press => EventKind::Press,
+            Event::Press | Event::PressWith(_) => EventKind::Press,
             Event::Swiperight => EventKind::Swiperight,
             Event::Swipeleft => EventKind::Swipeleft,
             _ => {

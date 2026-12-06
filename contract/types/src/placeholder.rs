@@ -4,7 +4,7 @@
 //! checks it and builds it; the type check reports its refusals and lowering
 //! stores the value it builds.
 
-use crate::{Shapes, Ty, TypeError};
+use crate::{EventRecordFields, Shapes, Ty, TypeError};
 use contract_syntax::{Expr, Span, TemplatePart, UnOp};
 use exact_plan::Value;
 
@@ -14,7 +14,7 @@ pub const EMPTY: &str = "empty";
 /// `ty`'s zero: `0`, `""`, `false`, `()`, `none`, `[]`, and a record's
 /// fields' zeros in declaration order. `None` for a type with no value
 /// (an action, or one not known).
-pub fn zero(ty: &Ty, shapes: &Shapes) -> Option<Value> {
+fn zero(ty: &Ty, shapes: &Shapes, available: EventRecordFields) -> Option<Value> {
     Some(match ty {
         Ty::Number => Value::Number(0.0),
         Ty::String => Value::str(""),
@@ -24,11 +24,10 @@ pub fn zero(ty: &Ty, shapes: &Shapes) -> Option<Value> {
         Ty::Option(_) => Value::Option(None),
         Ty::List(_) => Value::list(Vec::new()),
         Ty::Record(name) => Value::record(
-            shapes
-                .map
-                .get(name)?
+            available
+                .select(name, shapes.map.get(name)?)
                 .iter()
-                .map(|(_, t)| zero(t, shapes))
+                .map(|(_, t)| zero(t, shapes, available))
                 .collect::<Option<Vec<_>>>()?,
         ),
         Ty::Action(_) | Ty::Unknown => return None,
@@ -36,16 +35,25 @@ pub fn zero(ty: &Ty, shapes: &Shapes) -> Option<Value> {
 }
 
 /// `empty(args…)` as a value of `ty`, or every refusal it earns. `path`
-/// names the resource (and the fields above), for the messages.
+/// names the resource and its enclosing fields in refusals. Lowering supplies
+/// the plan's record shapes and collects any appended fields the value names.
 pub fn materialize(
     ty: &Ty,
     args: &[Expr],
     shapes: &Shapes,
     path: &str,
     span: Span,
+    plan_fields: Option<(EventRecordFields, &mut EventRecordFields)>,
 ) -> Result<Value, Vec<TypeError>> {
     let mut errors = Vec::new();
-    let value = build(ty, args, shapes, path, span, &mut errors);
+    let mut ignored = EventRecordFields::default();
+    let (available, used) = plan_fields.unwrap_or((EventRecordFields::ALL, &mut ignored));
+    let mut fields = Fields {
+        shapes,
+        available,
+        used,
+    };
+    let value = build(ty, args, &mut fields, path, span, &mut errors);
     match value {
         Some(v) if errors.is_empty() => Ok(v),
         _ => Err(errors),
@@ -56,15 +64,21 @@ fn error(errors: &mut Vec<TypeError>, id: &'static str, message: String, span: S
     errors.push(TypeError { id, message, span });
 }
 
+struct Fields<'a> {
+    shapes: &'a Shapes,
+    available: EventRecordFields,
+    used: &'a mut EventRecordFields,
+}
+
 fn build(
     ty: &Ty,
     args: &[Expr],
-    shapes: &Shapes,
+    fields: &mut Fields<'_>,
     path: &str,
     span: Span,
     errors: &mut Vec<TypeError>,
 ) -> Option<Value> {
-    let Some(mut value) = zero(ty, shapes) else {
+    let Some(mut value) = zero(ty, fields.shapes, fields.available) else {
         error(
             errors,
             "type-placeholder-type",
@@ -85,7 +99,6 @@ fn build(
         );
         return None;
     };
-    let fields = shapes.map.get(shape)?;
     let Value::Record(slots) = &mut value else {
         return None;
     };
@@ -101,7 +114,7 @@ fn build(
             );
             continue;
         };
-        let Some(index) = fields.iter().position(|(f, _)| f == name) else {
+        let Some((index, ty)) = fields.shapes.field(shape, name) else {
             error(
                 errors,
                 "type-placeholder-field",
@@ -120,9 +133,13 @@ fn build(
             continue;
         }
         seen.push(name);
+        fields.used.include(shape, index);
         let field_path = format!("{path}.{name}");
-        if let Some(v) = constant(&fields[index].1, inner, shapes, &field_path, errors) {
-            owned[index] = v;
+        if let (Some(v), Some(slot)) = (
+            constant(ty, inner, fields, &field_path, errors),
+            owned.get_mut(index),
+        ) {
+            *slot = v;
         }
     }
     *slots = owned.into();
@@ -134,7 +151,7 @@ fn build(
 fn constant(
     ty: &Ty,
     e: &Expr,
-    shapes: &Shapes,
+    fields: &mut Fields<'_>,
     path: &str,
     errors: &mut Vec<TypeError>,
 ) -> Option<Value> {
@@ -174,14 +191,14 @@ fn constant(
         (Ty::List(inner), Expr::List(items, _)) => items
             .iter()
             .enumerate()
-            .map(|(i, v)| constant(inner, v, shapes, &format!("{path}[{i}]"), errors))
+            .map(|(i, v)| constant(inner, v, fields, &format!("{path}[{i}]"), errors))
             .collect::<Option<Vec<_>>>()
             .map(Value::list),
         (Ty::Option(inner), Expr::Some(v, _)) => {
-            constant(inner, v, shapes, path, errors).map(Value::some)
+            constant(inner, v, fields, path, errors).map(Value::some)
         }
         (Ty::Record(_), Expr::Call(name, args, at)) if name == EMPTY => {
-            build(ty, args, shapes, path, *at, errors)
+            build(ty, args, fields, path, *at, errors)
         }
         (_, Expr::Number(..)) => mismatch(errors, "a number"),
         (_, Expr::Str(..)) => mismatch(errors, "a string"),

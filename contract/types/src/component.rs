@@ -509,6 +509,7 @@ pub(crate) fn check_component(
                     shapes,
                     &r.name,
                     p.span,
+                    None,
                 ) {
                     for e in errors {
                         sink.push(e);

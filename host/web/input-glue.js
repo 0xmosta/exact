@@ -21,7 +21,7 @@ const hearsPress = el => (el.exactHandlers ?? el.dataset?.exactOn?.split(" "))?.
  * JS target's `data-exact-on`). */
 const pressesByKey = el => !el.matches("button, a[href], input, select, textarea, summary")
   && hearsPress(el);
-/** The modifiers an event holds, as a chord prefix (a pointer record's last field; glue.js's press writes the same). */
+/** The modifiers an event holds, as a chord prefix. */
 const modifiers = e => (e.shiftKey ? "Shift+" : "") + (e.ctrlKey ? "Control+" : "") + (e.altKey ? "Alt+" : "") + (e.metaKey ? "Meta+" : "");
 /** A `DragEvent`'s point line: from the content box, then from the viewport (LLP 1094.000 D18), and the modifiers. */
 const dragLine = (el, e) => `${pointerLine(el, e).split(",").slice(0, 2)},${e.clientX},${e.clientY},${modifiers(e)}`;
@@ -31,7 +31,7 @@ function pointerLine(el, e, lifted = false, button = e.button ?? -1) {
   const sx = el.offsetWidth ? r.width / el.offsetWidth : 1, sy = el.offsetHeight ? r.height / el.offsetHeight : 1;
   const left = parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft), top = parseFloat(cs.borderTopWidth) + parseFloat(cs.paddingTop);
   const type = e.pointerType === "pen" || e.pointerType === "touch" ? e.pointerType : "mouse";
-  return `${(e.clientX - r.left) / (sx || 1) - left},${(e.clientY - r.top) / (sy || 1) - top},${button},${lifted ? 0 : e.buttons},${lifted ? 0 : Math.min(1, Math.max(0, e.pressure || 0))},${type},${e.pointerId ?? 1},${e.clientX},${e.clientY},${modifiers(e)}`;
+  return `${(e.clientX - r.left) / (sx || 1) - left},${(e.clientY - r.top) / (sy || 1) - top},${button},${lifted ? 0 : e.buttons},${lifted ? 0 : Math.min(1, Math.max(0, e.pressure || 0))},${type},${e.pointerId ?? 1},${e.clientX},${e.clientY},${modifiers(e)},${e.type !== "contextmenu" && e.isPrimary === true}`;
 }
 /** @ref LLP 1115.000 D4.5 — a `tablist`'s tabs and a `menu`'s items (a chooser's too, drawn as a menu) move by the
  * arrow keys, as WAI-ARIA's patterns give the roles and a web developer expects of them: Left and Right along a tablist
@@ -1198,9 +1198,8 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
       // click there, a press the platforms do not make. LLP 1056 §3 stage 3 —
       // `pointermove`: a free pointer over the node (no button down), or the
       // held one anywhere, at most once a frame, the latest. Each carries the
-      // `PointerEvent` record (`offsetX,offsetY,button,buttons,pressure,pointerType,
-      // pointerId,` the modifiers held, from the content box): `fire(29, r)` is down, 30 up, 31 a
-      // move and 65 a cancel. The JS target's pointer.js is the same rule.
+      // `PointerEvent` record (runner/src/runner/pointer.rs). `fire(29, r)` is down, 30 up,
+      // 31 a move and 65 a cancel. The JS target's pointer.js is the same rule.
       pointer(el, on, fire) {
         const contacts = new Map(), hover = { move: null, spent: false };
         let frame = 0;

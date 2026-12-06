@@ -782,12 +782,10 @@ impl<D: DataSource> Presenter<D> {
             .contains(&EventKind::Press)
             && !row.cancel
         {
-            let (x, y) = pressed.unwrap_or_default();
-            let press = Event::pressed(exact_runner::MouseEvent {
-                client_x: x.into(),
-                client_y: y.into(),
-                held: self.modifiers(),
-            });
+            let press = Event::pressed(exact_runner::MouseEvent::from_point(
+                pressed.map(|(x, y)| (x.into(), y.into())),
+                self.modifiers(),
+            ));
             let error = self.host.dispatch_at(row.node, press, now_ms);
             if let Some(e) = error.or(self.after_commit()) {
                 eprintln!("exact: {e}");

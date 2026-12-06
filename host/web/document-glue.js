@@ -97,7 +97,14 @@ function documentBoot(options) {
       // Real links navigate before activation, including modified clicks.
       if (event.button > 0 || event.target.closest("a[href]")) return;
       const el = els.find(el => hears(el, "press"));
-      if (el) enqueue(el, "press");
+      if (el) {
+        // The inline capture script keeps the sample beside the control it identified.
+        const sample = event.p ?? event;
+        const click = sample.type === "click";
+        const detail = click ? sample.detail ?? 0 : 0;
+        const device = click && ["mouse", "pen", "touch"].includes(sample.pointerType) ? sample.pointerType : "";
+        enqueue(el, "press", detail || device ? `0,0,,${detail},${device}` : "");
+      }
     } else if (event.type === "input" || event.type === "change") {
       // HTML's two (LLP 1069.001 D4): `input` as the value moves, `change`
       // when it is committed; a checkbox's value is whether it is checked.

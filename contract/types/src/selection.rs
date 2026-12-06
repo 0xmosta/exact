@@ -374,6 +374,7 @@ pub(super) fn declare(shapes: &mut Shapes) {
             ("ctrlKey".into(), Ty::Bool),
             ("altKey".into(), Ty::Bool),
             ("metaKey".into(), Ty::Bool),
+            ("isPrimary".into(), Ty::Bool),
         ],
     );
     // What a `reorderdrop` action hears after the row's key and the key it
@@ -397,6 +398,8 @@ pub(super) fn declare(shapes: &mut Shapes) {
             ("metaKey".into(), Ty::Bool),
             ("clientX".into(), Ty::Number),
             ("clientY".into(), Ty::Number),
+            ("detail".into(), Ty::Number),
+            ("pointerType".into(), Ty::String),
         ],
     );
     // DOM's `WheelEvent` (studio diary R3), in the order
@@ -552,4 +555,42 @@ pub(super) fn popover_args(
         return Ok(());
     }
     err("type-popover-command", "popover commands take an element id string; showPopover and togglePopover also take source= followed by an element id string", span)
+}
+impl Shapes {
+    /// A field's position and borrowed type in a shape.
+    pub fn field(&self, shape: &str, name: &str) -> Option<(usize, &Ty)> {
+        self.map
+            .get(shape)?
+            .iter()
+            .enumerate()
+            .find(|(_, (n, _))| n == name)
+            .map(|(index, (_, ty))| (index, ty))
+    }
+}
+
+/// Which built-in event records a plan needs in their expanded shape.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EventRecordFields(u8);
+
+impl EventRecordFields {
+    pub(crate) const ALL: Self = Self(u8::MAX);
+
+    /// Include the full record when emitted code or a value uses an appended field.
+    pub fn include(&mut self, shape: &str, index: usize) {
+        for (i, &(event, len)) in exact_plan::EVENT_RECORD_PREFIXES.iter().enumerate() {
+            if index >= len && shape == event {
+                self.0 |= 1 << i;
+            }
+        }
+    }
+
+    /// Keep the installed record's prefix when the plan needs no appended field.
+    pub fn select<'a>(self, shape: &str, fields: &'a [(String, Ty)]) -> &'a [(String, Ty)] {
+        for (i, &(name, len)) in exact_plan::EVENT_RECORD_PREFIXES.iter().enumerate() {
+            if shape == name && self.0 & (1 << i) == 0 {
+                return &fields[..len];
+            }
+        }
+        fields
+    }
 }

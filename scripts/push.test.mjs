@@ -370,12 +370,18 @@ test('push builds a Rust module for each native target and checks every stream b
 test('push starts a stream with the named entries and module pair it baked, in place of the binary\'s', async () => {
   for (const typescript of [true, false]) {
     const baked={'plans/departure.plan':'activity plan','plans/arrival.plan':'added plan','activities/departure.schema.json':'{}'};
-    const {root,build,published,bundles,pusher}=harness(classifyArtifacts,4,{entries:baked});
+    const {root,build,cohort,published,bundles,pusher}=harness(classifyArtifacts,4,{entries:baked,
+      graphs:{'added plan':{artifacts:[{name:'app.plan',kind:'bundle',requires:{eventRecordFields:true}}]}},
+    });
     try {
       if(typescript)fs.writeFileSync(resolve(root,'app.ts'),'');
       const installed={'plans/departure.plan':'installed plan','plans/gone.plan':'removed plan','typescript/app.hbc':'installed bytecode'};
       for(const [name,text] of Object.entries(installed))build.graph.artifacts.push({name,sha256:sha256(Buffer.from(text)),bytes:text.length,kind:'bundle',requires:{}});
-      expect(await pusher({_:[root],origin:root,keys:root})).toBe(0);
+      const push=()=>pusher({_:[root],origin:root,keys:root});
+      await expect(push()).rejects.toThrow('plans/arrival.plan: eventRecordFields (requires true)');
+      expect(published).toHaveLength(0);
+      cohort.compat.inputs.eventRecordFields=true;
+      expect(await push()).toBe(0);
       const names=['activities/departure.schema.json','app.plan','plans/arrival.plan','plans/departure.plan',...(typescript?['typescript/app.hbc','typescript/app.module.json']:[])];
       expect(published[0].graph.artifacts.map(a=>a.name).sort()).toEqual(names);
       expect(bundles[0].assets.map(a=>a.name).sort()).toEqual(names.filter(n=>n!=='app.plan'));

@@ -254,7 +254,51 @@ pub struct Bytes {
 /// How deeply sites may nest: nodes inside nodes and region arms.
 pub const MAX_SITE_DEPTH: usize = 256;
 
+/// Prefixes of event records that installed binaries can dispatch (LLP 1005 §3, LLP 1021).
+pub const EVENT_RECORD_PREFIXES: [(&str, usize); 2] = [("MouseEvent", 6), ("PointerEvent", 13)];
+
+// Older readers already refuse this version word before decoding the tables.
+const EVENT_RECORD_FIELDS_FLAG: u32 = 1 << 31;
+const _: () = assert!(FORMAT_VERSION < EVENT_RECORD_FIELDS_FLAG);
+
 impl Plan {
+    fn wire_version(&self) -> u32 {
+        if self.needs_extended_event_records() {
+            FORMAT_VERSION | EVENT_RECORD_FIELDS_FLAG
+        } else {
+            FORMAT_VERSION
+        }
+    }
+
+    /// Whether an event record in the plan needs a binary that knows its appended fields.
+    pub fn needs_extended_event_records(&self) -> bool {
+        self.types.iter().any(|ty| {
+            EVENT_RECORD_PREFIXES
+                .iter()
+                .any(|&(name, len)| ty.fields.len as usize > len && self.str(ty.name) == name)
+        })
+    }
+
+    /// The length of a handler's event record when it takes the installed binary's prefix.
+    pub fn event_record_prefix(&self, handler: &HandlersRow) -> Option<usize> {
+        let (name, len) = match handler.event {
+            EventKind::Press => EVENT_RECORD_PREFIXES[0],
+            EventKind::Pointerdown
+            | EventKind::Pointermove
+            | EventKind::Pointerup
+            | EventKind::Pointercancel
+            | EventKind::Contextmenu => EVENT_RECORD_PREFIXES[1],
+            _ => return None,
+        };
+        let param = self
+            .action(handler.action)
+            .params
+            .iter()
+            .nth(handler.args.len as usize)?;
+        let ty = self.type_(self.param(param).ty);
+        (ty.fields.len as usize == len && self.str(ty.name) == name).then_some(len)
+    }
+
     /// This plan's bytes through the decoder of its own surface's hosts
     /// (LLP 1101.003 D9): how a tool that reads a plan of either surface, a
     /// type generator, checks one a caller built.

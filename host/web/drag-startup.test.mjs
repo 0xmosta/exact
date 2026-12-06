@@ -917,7 +917,8 @@ test('dragenter Copy->Cancel leaves defaultPrevented false, and field-yielding i
 test('wasm earlyDeliverDrop and receive leave claimed false and close visit when dispatch throws', async () => {
   const { readFileSync } = await import('node:fs');
   const vm = await import('node:vm');
-  const src = readFileSync(new URL('./wasm/input.js', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('./wasm/early-drag.js', import.meta.url), 'utf8')
+    .replace(/\bexport\s+(?=(?:async\s+)?(?:function|const|let|var|class)\b)/g, '');
   const body = src.slice(src.indexOf('const PRE_INPUT_GUARD'), src.indexOf('const earlyStateOf ='));
   const ctx = vm.createContext({
     encoder: new TextEncoder(),
@@ -1187,11 +1188,11 @@ test('a throwing release-time dragenter still settles waiting state across start
     }
   }
 
-  // 2. WASM startup guard (wasm/input.js)
+  // 2. WASM startup guard (wasm/early-drag.js)
   {
     const { readFileSync } = await import('node:fs');
     const vm = await import('node:vm');
-    const src = readFileSync(new URL('./wasm/input.js', import.meta.url), 'utf8')
+    const src = readFileSync(new URL('./wasm/early-drag.js', import.meta.url), 'utf8')
       .replace(/^\s*import\s+[^;]+;\s*$/gm, '')
       .replace(/\bexport\s+(?=(?:async\s+)?(?:function|const|let|var|class)\b)/g, '');
     const handlers = new Map(), log = [];

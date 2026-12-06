@@ -53,7 +53,7 @@ mod shadows;
 mod tasks;
 pub use bounds::MAX_TYPE_DEPTH;
 pub use payload::{handler_arity_message, handler_parameters, handler_signature};
-pub use selection::event_record;
+pub use selection::{event_record, EventRecordFields};
 /// The strings call and the tables it is checked against (LLP 1060).
 pub mod strings;
 mod uses;
@@ -335,16 +335,6 @@ impl Shapes {
         let ty = self.resolve_unbounded(t)?;
         self.bounded(&ty, t.span())?;
         Ok(ty)
-    }
-
-    /// A field's position and borrowed type in a shape.
-    pub fn field(&self, shape: &str, name: &str) -> Option<(usize, &Ty)> {
-        self.map
-            .get(shape)?
-            .iter()
-            .enumerate()
-            .find(|(_, (n, _))| n == name)
-            .map(|(i, (_, ty))| (i, ty))
     }
 }
 

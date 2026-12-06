@@ -84,6 +84,10 @@ function capturedPress({ type, event, target }) {
     return true;
   } catch { return false; }
 }
+function replayClick(t, to) {
+  const sample = t.sample ?? (t.type === 'click' && t.event?.type === 'click' ? t.event : undefined);
+  clickFromInput(to, capturedPress(t), sample);
+}
 
 // Whether the app has a page module, which may have heard an act before its copy: false where the build finds none
 // (build.mjs), and such a plan links no `replay`.
@@ -95,7 +99,7 @@ const PAGE_MODULE = true;
 function replay(t, to) {
   globalThis.exact.nativeReplay = true;
   try {
-    if (t.type === 'click') clickFromInput(to, capturedPress(t));
+    if (t.type === 'click') replayClick(t, to);
     else to.dispatchEvent(new Event(t.type, { bubbles: true }));
   } finally { globalThis.exact.nativeReplay = false; }
 }
@@ -132,7 +136,7 @@ function early(rows) {
       // The page module heard an act kept after it connected (`native`) whose event has the copy's type. A key kept
       // as a press was no click to it, so that copy is the first it hears.
       else if (PAGE_MODULE && t.native && (t.event ?? t).type === t.type) replay(t, to);
-      else if (t.type === 'click') clickFromInput(to, capturedPress(t));
+      else if (t.type === 'click') replayClick(t, to);
       else to.dispatchEvent(new Event(t.type, { bubbles: true }));
     }
     // The focus and the pointer may rest on a waiting row, with no sign of either to come.

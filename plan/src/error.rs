@@ -39,6 +39,8 @@ pub enum PlanError {
         host: &'static str,
     },
     UnsupportedVersion(u32),
+    /// The version word's event-record flag disagrees with the decoded types.
+    EventRecordFieldsVersion,
     FormatDigestMismatch {
         expected: u64,
         actual: u64,

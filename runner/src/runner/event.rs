@@ -517,8 +517,8 @@ impl Event {
             Event::Pointerdown(p)
             | Event::Pointerup(p)
             | Event::Pointercancel(p)
-            | Event::Pointermove(p)
-            | Event::ContextmenuAt(p) => Some(p.value()),
+            | Event::Pointermove(p) => Some(p.value()),
+            Event::ContextmenuAt(p) => Some(p.value_with_primary(false)),
             // A menu asked for with no point (a keyboard's menu key): the
             // record DOM gives one, at the node's origin, no button held.
             Event::Contextmenu => Some(
@@ -533,6 +533,7 @@ impl Event {
                     client_x: 0.0,
                     client_y: 0.0,
                     held: KeyModifiers::default(),
+                    is_primary: false,
                 }
                 .value(),
             ),
@@ -1236,7 +1237,12 @@ impl<D: DataSource> Runner<D> {
         }
         if let Some(record) = record {
             if self.plan.action(handler.action).params.len as usize > args.len() {
-                args.push(record);
+                args.push(match (self.plan.event_record_prefix(&handler), record) {
+                    (Some(len), Value::Record(fields)) if fields.len() > len => {
+                        Value::record(fields[..len].to_vec())
+                    }
+                    (_, record) => record,
+                });
             }
         }
         super::lines::ran(what, self.plan.str(self.plan.action(handler.action).name));

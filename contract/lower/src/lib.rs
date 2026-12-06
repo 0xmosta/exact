@@ -143,7 +143,7 @@ pub use warnings::{warnings, WarningSelection, MAX_WARNINGS};
 
 use contract_analyze::Analysis;
 use contract_syntax::{Attr, Expr, File, FnDecl, Node, Owner, Span};
-use contract_types::{Checked, Ref, Scope, Ty, Types};
+use contract_types::{Checked, EventRecordFields, Ref, Scope, Ty, Types};
 use exact_kernel::{NodeType, StyleId};
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
@@ -214,6 +214,8 @@ pub(crate) struct Lowerer<'a> {
     picture_ids: std::cell::OnceCell<stmts::PictureIds<'a>>,
     pub canvas_targets: std::collections::BTreeSet<String>,
     pub ty_ids: BTreeMap<String, TypesId>,
+    event_fields: EventRecordFields,
+    used_event_fields: EventRecordFields,
     pub slots: Vec<exact_plan::SlotsId>,
     pub derives: Vec<exact_plan::DerivesId>,
     pub resources: Vec<exact_plan::ResourcesId>,
@@ -384,14 +386,29 @@ pub fn lower_all(
         .unwrap_or_default();
     asset_errors.extend(tags::id_refusals(checked));
     let mut text_styles = warnings::TextStyles::new();
-    let result = lower_with_sites(
-        checked,
-        &var_tokens,
-        asset_root,
-        output,
-        profile,
-        warned.as_ref().map(|_| &mut text_styles),
-    );
+    let lower = |text_styles: &mut warnings::TextStyles, fields: &mut EventRecordFields| {
+        lower_with_sites(
+            checked,
+            &var_tokens,
+            asset_root,
+            output,
+            profile,
+            warned.as_ref().map(|_| text_styles),
+            fields,
+        )
+    };
+    // The first pass preserves the installed plan's pools. Replay lowering
+    // only when emitted reads or placeholder values need an expanded record.
+    let mut fields = EventRecordFields::default();
+    let result = match lower(&mut text_styles, &mut fields) {
+        Ok(Some(plan)) => Ok(plan),
+        Ok(None) => {
+            text_styles.clear();
+            lower(&mut text_styles, &mut fields)
+                .map(|plan| plan.expect("record shapes cannot change which fields lowering uses"))
+        }
+        Err(errors) => Err(errors),
+    };
     asset_errors.extend(routes::placed(checked, &mut notes));
     if let Some((selection, out)) = warned {
         notes.extend(var_tokens::fallback_warning(&fallbacks));
@@ -421,6 +438,8 @@ pub fn lower_all(
     })
 }
 
+type Lowered = (Plan, Option<Sites>);
+
 fn lower_with_sites(
     checked: &Checked<'_>,
     var_tokens: &var_tokens::FileTokens<'_>,
@@ -428,7 +447,8 @@ fn lower_with_sites(
     output: SourceOutput,
     profile: Profile,
     text_styles: Option<&mut warnings::TextStyles>,
-) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
+    event_fields: &mut EventRecordFields,
+) -> Result<Option<Lowered>, Vec<LowerError>> {
     // Warnings can run even if lowering stops before the design is read.
     control_roles::unlowered();
     let Checked {
@@ -465,6 +485,8 @@ fn lower_with_sites(
             .flat_map(|c| stmts::canvas_targets(&c.view))
             .collect(),
         ty_ids: BTreeMap::new(),
+        event_fields: *event_fields,
+        used_event_fields: EventRecordFields::default(),
         slots: Vec::new(),
         derives: Vec::new(),
         resources: Vec::new(),
@@ -529,6 +551,10 @@ fn lower_with_sites(
     // A refusal that stops lowering is said after those collected before it
     // (a refused token, then a statement no plan can hold), never in their place.
     match lower_body(&mut l, checked, asset_root) {
+        Ok(()) if l.used_event_fields != *event_fields => {
+            *event_fields = l.used_event_fields;
+            Ok(None)
+        }
         Ok(()) => {
             let mut plan = l.b.finish().map_err(|e| LowerError {
                 id: "lower-invalid-plan",
@@ -542,7 +568,7 @@ fn lower_with_sites(
                 Profile::Web | Profile::WebJs | Profile::Watch => "gui",
             }
             .into();
-            Ok((plan, l.sites))
+            Ok(Some((plan, l.sites)))
         }
         Err(fatal) => {
             let mut all = l.errors;
@@ -702,6 +728,7 @@ fn lower_body(
                 &l.types.shapes,
                 &r.name,
                 p.span,
+                Some((l.event_fields, &mut l.used_event_fields)),
             )
             .map_err(|errors| LowerError {
                 id: errors[0].id,
@@ -902,7 +929,13 @@ impl<'a> Lowerer<'a> {
                 if let Some(id) = self.ty_ids.get(name) {
                     return Ok(*id);
                 }
-                let fields = self.types.shapes.map.get(name).cloned().unwrap_or_default();
+                let fields = self
+                    .types
+                    .shapes
+                    .map
+                    .get(name)
+                    .map_or(&[][..], Vec::as_slice);
+                let fields = self.event_fields.select(name, fields).to_vec();
                 let mut resolved = Vec::new();
                 for (fname, fty) in &fields {
                     resolved.push((fname.clone(), self.ty_id(fty)?));

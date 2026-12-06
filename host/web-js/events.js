@@ -18,6 +18,8 @@ import {
   contextAt,
   liveById,
   isInputClick,
+  pressPointerType,
+  pressSample,
   keyboardInset,
   onKeyboard,
 } from './navigation.js';
@@ -44,7 +46,7 @@ const OBSERVED = new Set([
 ]);
 /** A loaded piece's own handling of an event (files.js's file input): true when handled. */
 export const OnHooks = {};
-export function on(e, kind, f, bind) {
+export function on(e, kind, f, bind, recordPrefix) {
   // Server renders emit static `data-exact-on` and dispatch no browser events.
   if (globalThis.__exactRender) return;
   // The runner's dispatch_at fires what is due at the event's time first (a focus's `then` before the input); a refusal
@@ -59,6 +61,7 @@ export function on(e, kind, f, bind) {
     // another event's handler run inside a pointer handler (a focus it moved) is not that pointer event's: its
     // `stopPropagation()` does not stop it
     run = (...a) => {
+      if (recordPrefix && Array.isArray(a[0])) a[0] = a[0].slice(0, recordPrefix);
       if (pointer) return go(...a);
       const outer = Propagating;
       Propagating = null;
@@ -106,7 +109,7 @@ export function on(e, kind, f, bind) {
   // is its press.
   if (e.exactNative) {
     l('exact-native', ev => {
-      if (ev.detail.kind === kind) f(...(ev.detail.value == null ? [] : [ev.detail.value]));
+      if (ev.detail.kind === kind) f(...(ev.detail.value == null ? (kind === 'press' ? [pressRecord()] : []) : [ev.detail.value]));
     });
     if (kind === 'message') return;
   }
@@ -121,6 +124,10 @@ export const onImage = (e, kind, f, l) => (e.localName === 'img' ? imageEvent(e,
 // A link with a press is the app's navigation: the browser's is prevented. A modified or other-button click, a `target`
 // or `download`, is the browser's alone and the press does not run, with a router or without (`router`, input-glue.js).
 // a press action taking one more parameter hears the MouseEvent's modifiers (gallery F20) and point (LLP 1021 D2)
+const pressRecord = (ev = {}) => {
+  const sample = pressSample(ev) ?? ev;
+  return [!!ev.shiftKey, !!ev.ctrlKey, !!ev.altKey, !!ev.metaKey, ev.clientX ?? 0, ev.clientY ?? 0, sample.detail ?? 0, pressPointerType(sample) ?? ''];
+};
 export const onPress = (e, kind, f, l) => {
   // the input piece presses it by key (input-glue.js `pressesByKey`)
   if (!e.matches('button, a[href], input, select, textarea, summary')) input();
@@ -148,7 +155,7 @@ export const onPress = (e, kind, f, l) => {
     if (e.localName === 'a') ev.preventDefault();
     const done = ev.detail > 0 ? press(e) : null;
     try {
-      f([ev.shiftKey, ev.ctrlKey, ev.altKey, ev.metaKey, ev.clientX, ev.clientY]);
+      f(pressRecord(ev));
     } finally {
       done?.();
     }

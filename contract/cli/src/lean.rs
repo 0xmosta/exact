@@ -563,6 +563,7 @@ impl Emitter<'_> {
                 &self.checked.types.shapes,
                 &r.name,
                 r.span,
+                None,
             )
             .map_err(|mut all| CompileError::from(all.swap_remove(0)))?;
             let placeholder = self.value(&placeholder, &ct.resources[i])?;
