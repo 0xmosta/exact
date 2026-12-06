@@ -626,7 +626,7 @@ export async function waitForInflight(waiting, deadline) {
   return true;
 }
 
-import { bundledAsset, admitsNetwork, admittingGrant, admitsFetchHop, isSelfGrant, sameOriginRequest, fetchConnectSrc, selfWithoutPage, coversPath, grantError, scopedGrantSet } from './grant-admission.js';
+import { bundledAsset, admitsNetwork, admittingGrant, admitsFetchHop, isSelfGrant, sameOriginRequest, fetchConnectSrc, selfWithoutPage, coversPath, grantError, scopedGrantSet, timeoutRefusal } from './grant-admission.js';
 import { answeredFetch, captureSyncRequest, countFault, countStreamFailureByPrefix, countStreamFault, decodeBase64, faultMessage, immutableHeaders, matchFault, matchHold, matchStreamFault, nextFetchSeq, recordFetch, takeFault } from './faults.js';
 import { reachRefusal, redirectFor, UNATTRIBUTED } from './address-space.js';
 
@@ -639,6 +639,9 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
   let { url } = op;
   const { method, headers, body, cache } = op, bytes = op.bodyBytes?.length ? op.bodyBytes : null;
   if (!active()) return failed(4, 'request source unloaded');
+  // Request and stream idle deadlines (LLP 1016 D4, LLP 1016.000 D11), checked on the authored request before URL resolution.
+  const deadlineWhy = timeoutRefusal(op, url);
+  if (deadlineWhy) return failed(2, deadlineWhy);
   // An upload is an http: or https: request (LLP 1016.000 D10), whatever the scheme otherwise means here.
   if (op.upload && /^[a-z][a-z0-9+.-]*:/i.test(url) && !/^https?:/i.test(url)) return failed(2, /^wss?:/i.test(url) ? 'exactUploadProgress: a WebSocket sends no body' : 'exactUploadProgress: an upload is an http: or https: request');
   const native = url === 'exact-native:';
@@ -654,10 +657,6 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
   if (pollRefusal) return failed(2, pollRefusal);
   const socket = op.stream && /^wss?:/i.test(url), capability = socket ? 'net.websocket' : 'net.fetch';
   if (op.protocols?.length && !socket) return failed(2, 'exactProtocols: only a WebSocket stream takes protocols');
-  // An idle timeout is a WebSocket, event or byte stream's (LLP 1016.000 D11), refused before any other path is taken.
-  if (op.idleTimeoutMs !== undefined && (!op.stream || op.longPoll || op.upload || (/^[a-z][a-z0-9+.-]*:/i.test(url) && !/^(wss?|https?):/i.test(url))))
-    return failed(2, 'only a WebSocket, event or byte stream takes an idle timeout');
-  if (op.idleTimeoutMs !== undefined && (!Number.isInteger(op.idleTimeoutMs) || op.idleTimeoutMs < 1 || op.idleTimeoutMs > 3600000)) return failed(2, 'an idle timeout must be 1 to 3600000 ms');
   // `exactStreamOpen` (LLP 1016.000 D12): only an HTTP(S) event or byte stream takes it.
   if (op.streamOpen && (!op.stream || op.longPoll || op.upload || socket || (/^[a-z][a-z0-9+.-]*:/i.test(url) && !/^https?:/i.test(url))))
     return failed(2, 'exactStreamOpen: only an HTTP event or byte stream takes exactStreamOpen');
@@ -706,10 +705,6 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
   let decodedBody = bytes ?? undefined;
   try { if (body && !bytes) decodedBody = Uint8Array.from(atob(body), c => c.charCodeAt(0)); }
   catch (error) { return failed(4, `invalid request body: ${error}`); }
-  // A deadline for the whole exchange (Request::timeout_ms): kind 10 when it
-  // passes (9 is an auth session's delivery, glue.js). A body read from a file
-  // counts against it.
-  if (op.timeoutMs !== undefined && (!Number.isInteger(op.timeoutMs) || op.timeoutMs < 1 || op.timeoutMs > 3600000)) return failed(2, 'a request timeout must be 1 to 3600000 ms');
   // @ref LLP 1103 — scripted HTTP stream fixture (`answer stream`): checked after
   // grants, reach, and request limits, before any file I/O or live network call.
   const streamFixture = op.stream && !op.longPoll && !op.upload && !socket && !asset && /^https?:/i.test(url) && matchStreamFault(url, method);
@@ -922,6 +917,9 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
   // A render has no storage: after the same checks, and an abort already made, the file is refused (ts-body-from.js)
   // before any timer, signal or controller is made, so nothing outlives the render on its account.
   if (globalThis.__exactRender && op.bodyFrom != null) return fileBodyRefusal() ?? (controller.signal.aborted ? failed(4, 'request aborted') : bodyFile(op.bodyFrom, effective));
+  // A deadline for the whole exchange (Request::timeout_ms): kind 10 when it
+  // passes (9 is an auth session's delivery, glue.js). A body read from a file
+  // counts against it.
   const deadline = op.timeoutMs === undefined ? null : AbortSignal.timeout(op.timeoutMs);
   // The same deadline as an instant, checked by the clock just before the request goes out:
   // a body read or grant work that held the event loop past it fires no timer first.

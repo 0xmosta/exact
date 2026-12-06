@@ -6,8 +6,8 @@ import {tmpdir} from 'node:os';
 import {dirname,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
-import {boundedHttpBody as readBody, longPollTiming, request, waitForInflight} from './http-body.js';
-import {admittingGrant, createGrantSet, fetchConnectSrc, grantError, scopedGrantSet} from './grant-admission.js';
+import {boundedHttpBody as readBody, longPollTiming, readSocket, request, waitForInflight} from './http-body.js';
+import {admittingGrant, createGrantSet, fetchConnectSrc, grantError, scopedGrantSet, timeoutRefusal} from './grant-admission.js';
 import {createRequestExecutor} from '../web-js/admission.js';
 import {suiteBrowser} from '../../scripts/agent-launch.mjs';
 import {engineTests} from '../../scripts/coverage.mjs';
@@ -943,4 +943,159 @@ test('a cache-only upload fails without constructing an XMLHttpRequest or tellin
     assert.deepEqual(messages, []);
     assert.equal(controllers.size, 0);
   } finally { globalThis.XMLHttpRequest = saved; }
+});
+
+test('wasm batch stream idle timeouts end as kind 10 and invalid deadlines refuse as kind 2', async () => {
+  const bodies = new Set();
+  const peer = Bun.serve({
+    hostname: '127.0.0.1', port: 0, idleTimeout: 0,
+    fetch(req, server) {
+      const path = new URL(req.url).pathname;
+      if (path === '/events') {
+        const stream = new ReadableStream({ start(c) { bodies.add(() => { try { c.close(); } catch {} }); } });
+        return new Response(stream, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' } });
+      }
+      return server.upgrade(req) ? undefined : new Response('no', { status: 404 });
+    },
+    websocket: { message() {} },
+  });
+  const httpOrigin = `http://127.0.0.1:${peer.port}`, wsOrigin = `ws://127.0.0.1:${peer.port}`;
+  const grantSet = normalized(`net.fetch ${httpOrigin}\nnet.websocket ${wsOrigin}`);
+  const decode = o => new TextDecoder().decode(o.body);
+  try {
+    for (const url of [`${httpOrigin}/events`, `${wsOrigin}/ws`]) {
+      const out = await request(
+        { op: 'request', ticket: 1, method: 'GET', url, headers: [], body: '', stream: true, idleTimeoutMs: 100 },
+        { grantSet, controllers: new Set() },
+      );
+      expect([out.kind, decode(out)]).toEqual([10, 'nothing arrived for 100 ms']);
+    }
+    for (const [op, why] of [
+      [{ method: 'GET', url: `${httpOrigin}/events`, headers: [], stream: true, timeoutMs: 500 }, 'a stream has no timeout'],
+      [{ method: 'GET', url: 'http://[', headers: [], stream: true, timeoutMs: 5000 }, 'a stream has no timeout'],
+      [{ method: 'GET', url: 'http://[', headers: [], stream: true, idleTimeoutMs: 0 }, 'an idle timeout must be 1 to 3600000 ms'],
+      [{ method: 'GET', url: `${wsOrigin}/ws`, headers: [], stream: true, timeoutMs: 500 }, 'a stream has no timeout'],
+      [{ method: 'GET', url: 'exact-native:', headers: [], timeoutMs: 500 }, 'only HTTP takes a timeout'],
+      [{ method: 'GET', url: `${httpOrigin}/plain`, headers: [], timeoutMs: 0 }, 'a request timeout must be 1 to 3600000 ms'],
+      [{ method: 'GET', url: `${httpOrigin}/plain`, headers: [], idleTimeoutMs: 500 }, 'only a WebSocket, event or byte stream takes an idle timeout'],
+      [{ method: 'GET', url: `${httpOrigin}/events`, headers: [], stream: true, idleTimeoutMs: 0 }, 'an idle timeout must be 1 to 3600000 ms'],
+      [{ method: 'GET', url: 'ftp://example.test/x', headers: [], stream: true, idleTimeoutMs: 500 }, 'only a WebSocket, event or byte stream takes an idle timeout'],
+    ]) {
+      const out = await request(op, { grantSet, controllers: new Set() });
+      expect([out.kind, decode(out)]).toEqual([2, why]);
+    }
+    // RFC 3986 scheme check: a colon in a relative path or query is not a URL scheme.
+    for (const url of ['/events/12:30', '/events?at=12:30', 'events/12:30', 'http://example.test/12:30', 'HTTPS://example.test/x', 'ws://example.test/s', 'WSS://example.test/s']) {
+      expect(timeoutRefusal({ stream: true, url, idleTimeoutMs: 500 }), url).toBeNull();
+    }
+    for (const url of ['ftp://example.test/x', 'exact-native:', 'data:text/plain,x']) {
+      expect(timeoutRefusal({ stream: true, url, idleTimeoutMs: 500 }), url).toBe('only a WebSocket, event or byte stream takes an idle timeout');
+    }
+    const exec = createRequestExecutor('test.deadlines', grantSet);
+    for (const [req, why] of [
+      [{ method: 'GET', url: `${httpOrigin}/plain`, headers: [], timeoutMs: 0 }, 'a request timeout must be 1 to 3600000 ms'],
+      [{ method: 'GET', url: `${httpOrigin}/plain`, headers: [], timeoutMs: 3600001 }, 'a request timeout must be 1 to 3600000 ms'],
+      [{ method: 'GET', url: `${httpOrigin}/plain`, headers: [], idleTimeoutMs: 500 }, 'only a WebSocket, event or byte stream takes an idle timeout'],
+      [{ storage: '{}', timeoutMs: 500 }, 'only HTTP takes a timeout'],
+      [{ canvas: { surface: 's', path: 'app:/a.png' }, timeoutMs: 500 }, 'only HTTP takes a timeout'],
+      [{ surface: { kind: 7, name: 's' }, timeoutMs: 500 }, 'only HTTP takes a timeout'],
+      [{ surface: { kind: 8, name: 's' }, idleTimeoutMs: 500 }, 'only a WebSocket, event or byte stream takes an idle timeout'],
+      [{ method: 'GET', url: 'exact-native:', headers: [], timeoutMs: 500 }, 'only HTTP takes a timeout'],
+      [{ method: 'POST', url: 'exact-share-ack:', headers: [], body: '{}', timeoutMs: 500 }, 'only HTTP takes a timeout'],
+    ]) {
+      expect(await exec(req)).toEqual({ failed: 2, message: why });
+    }
+  } finally {
+    bodies.forEach(end => end());
+    peer.stop(true);
+  }
+});
+
+test('real-time stream idle timeouts reset on activity and follow host timers, not the virtual clock', async () => {
+  const saved = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, fetch: globalThis.fetch, WebSocket: globalThis.WebSocket };
+  const timers = new Map();
+  let nextId = 1, lastSocket = null, sseStream = null, releaseHead = null;
+  const encode = s => new TextEncoder().encode(s);
+  const decode = o => new TextDecoder().decode(o.body);
+  const idleIds = () => [...timers.entries()].filter(([, t]) => t.ms === 500).map(([id]) => id);
+  const flushZero = () => {
+    for (const [id, { fn, ms }] of [...timers]) { if (ms === 0) { timers.delete(id); fn(); } }
+  };
+  globalThis.setTimeout = (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms }); return id; };
+  globalThis.clearTimeout = id => { timers.delete(id); };
+  globalThis.fetch = async (req) => {
+    await new Promise(resolve => { releaseHead = resolve; });
+    return responseAt(req.url, new ReadableStream({
+      start(c) {
+        sseStream = c;
+        req.signal.addEventListener('abort', () => { try { c.error(req.signal.reason); } catch {} }, { once: true });
+      },
+    }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+  globalThis.WebSocket = class {
+    constructor() { this.readyState = 1; lastSocket = this; }
+    close() { this.readyState = 3; }
+  };
+  try {
+    const virtualClock = { now: 0, timers: [] };
+    const sseCtl = new AbortController(); sseCtl.clock = { clock: virtualClock, drive() {} };
+    const wsCtl = new AbortController(); wsCtl.clock = { clock: virtualClock, drive() {} };
+    const sseEvents = [], wsEvents = [];
+    let sseDone = null, wsDone = null;
+    const sseP = request(
+      { method: 'GET', url: 'https://example.test/events', headers: [], stream: true, idleTimeoutMs: 500 },
+      { grantSet: normalized('net.fetch https://example.test'), controllers: new Set(), controller: sseCtl, message: m => sseEvents.push(m.data) },
+    ).then(o => (sseDone = o));
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+    const [sseStartId] = idleIds();
+    expect(sseStartId).toBeGreaterThan(0);
+    // Response head alone does not reset the HTTP stream's idle timer.
+    releaseHead();
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+    expect(idleIds()).toEqual([sseStartId]);
+    // Comment bytes reset the SSE idle timer without delivering an event.
+    sseStream.enqueue(encode(': keep\n\n'));
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    const [sseCommentId] = idleIds();
+    expect(sseCommentId).toBeGreaterThan(sseStartId);
+    expect(sseEvents).toEqual([]);
+    // Event bytes reset the SSE idle timer again and deliver the event.
+    sseStream.enqueue(encode('data: hello\n\n'));
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    flushZero();
+    const [sseEventId] = idleIds();
+    expect(sseEventId).toBeGreaterThan(sseCommentId);
+    expect(sseEvents).toEqual(['hello']);
+
+    // WebSocket arms its idle timer before opening, then resets on open and on each message.
+    const wsP = readSocket('wss://example.test/ws', 1024, m => wsEvents.push(m.data), wsCtl, undefined, 500).then(o => (wsDone = o));
+    const wsStartId = idleIds().find(id => id !== sseEventId);
+    expect(wsStartId).toBeGreaterThan(sseEventId);
+    lastSocket.onopen();
+    const wsOpenId = idleIds().find(id => id !== sseEventId);
+    expect(wsOpenId).toBeGreaterThan(wsStartId);
+    expect(timers.has(wsStartId)).toBe(false);
+    lastSocket.onmessage({ data: 'tick 1' });
+    const wsMsgId = idleIds().find(id => id !== sseEventId);
+    expect(wsMsgId).toBeGreaterThan(wsOpenId);
+    expect(timers.has(wsOpenId)).toBe(false);
+    flushZero();
+    expect(wsEvents).toEqual(['tick 1']);
+
+    // Advancing the virtual clock well past 500 ms leaves both real-time streams open.
+    virtualClock.now += 60000;
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+    expect([sseDone, wsDone]).toEqual([null, null]);
+    expect(idleIds()).toEqual([sseEventId, wsMsgId]);
+    // Firing the active host timers settles both with kind 10 (`FailureKind::Timeout`).
+    for (const id of [sseEventId, wsMsgId]) { const { fn } = timers.get(id); timers.delete(id); fn(); }
+    const [sse, ws] = await Promise.all([sseP, wsP]);
+    expect([sse.kind, decode(sse)]).toEqual([10, 'nothing arrived for 500 ms']);
+    expect([ws.kind, decode(ws)]).toEqual([10, 'nothing arrived for 500 ms']);
+  } finally {
+    globalThis.setTimeout = saved.setTimeout;
+    globalThis.clearTimeout = saved.clearTimeout;
+    globalThis.fetch = saved.fetch;
+    globalThis.WebSocket = saved.WebSocket;
+  }
 });

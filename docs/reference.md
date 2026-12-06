@@ -4519,8 +4519,10 @@ resource. The time is real time on every host, under the driver too, so
 `clock +60000` ends no stream: test it with a short timeout against a peer
 that stays silent, and wait with `clock until state …`. A long poll and an
 upload do not take it, nor does a URL of another scheme: it is a
-`TypeError` there, and the web's wasm host and a Rust module across the
-logic ABI refuse a request that has it, by name.
+`TypeError` there, and the web's wasm host refuses TypeScript's
+`exactIdleTimeout` by name. A Rust source's stream takes
+`Request::idle_timeout(ms)`, on the web's wasm host and across the Rust module
+seam too.
 
 A stream's request is never sent at build, so an option the host refuses on one
 (`exactTimeout` on a stream, `exactIdleTimeout` out of range) does not
@@ -4546,7 +4548,7 @@ the asks that wait (a first ask answered at once need not be); a stream never is
 (`exactStream` stops counting when its first message commits), and with
 `exactStream` it is refused; an upload (`exactBodyFrom`) is never held either, its file being read
 before it is sent, nor is a download to a file (`exactBodyTo`). A Rust source's request takes `Request::held()`,
-across the Rust module seam too (which refuses a deadline). A server render waits for a held
+across the Rust module seam too. A server render waits for a held
 request as for any other, until its reply or the render's deadline. On the web build an
 answer counts as held only while every fetch it has out is held: an ordinary
 fetch beside it is waited on, and so is a held one made in a plain `.then`
@@ -4803,7 +4805,7 @@ every host take it, and Rust sources with `Request::long_poll(cursor, from)` on
 a stream's request. An older prelude would ignore it and open an event stream,
 so it moves `typescriptRuntime` to 3: a native app with a TypeScript data module
 needs a new binary once more. A Rust source's long poll is a new kind on the
-module seam. The Rust module ABI is 10: held marks (LLP 1016.000 D9), prefetches (LLP 1162.000 D5), preload names (LLP 1162.000 D1), long polls,
+module seam. The Rust module ABI is 14: request and stream idle deadlines (LLP 1016 D4, LLP 1016.000 D11), socket `notifyWhenLow` (LLP 1016.003 D3), call targets, topic watches, durable writes, held marks (LLP 1016.000 D9), prefetches (LLP 1162.000 D5), preload names (LLP 1162.000 D1), long polls,
 two-way sockets (LLP 1016.003), cache modes (LLP 1162 D4) and admitted secret names
 (LLP 1048.000 D9) require a matching binary.
 

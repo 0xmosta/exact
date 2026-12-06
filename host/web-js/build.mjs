@@ -1,4 +1,4 @@
-import { bundledAsset, grantWords, trimGrant, knownFolderPath } from '../web/grant-admission.js';
+import { bundledAsset, grantWords, trimGrant, knownFolderPath, timeoutRefusal } from '../web/grant-admission.js';
 import { asyncContext, bundleOptions, developmentLocalNetwork, lowered, webImplementations } from '../../js/bake/src/typescript.mjs';
 import { webPackageEntries } from '../../js/bake/src/package-config.mjs';
 import { buildPageFiles, renderEntryPages, writeCrawlerFiles } from '../web/crawl.mjs';
@@ -795,7 +795,7 @@ const streams = !!captured?.facts.streams;
 const fetchRefused = production && ts && !netGranted && !streams;
 const emptyGrantAdmission = () => {
   const answers = {
-    bundledAsset: bundledAsset.toString(), trimGrant: trimGrant.toString(), grantWords: grantWords.toString(), knownFolderPath: knownFolderPath.toString(),
+    bundledAsset: bundledAsset.toString(), trimGrant: trimGrant.toString(), grantWords: grantWords.toString(), knownFolderPath: knownFolderPath.toString(), timeoutRefusal: timeoutRefusal.toString(),
     createGrantSet: '() => EMPTY', scopedGrantSet: '() => EMPTY', unionGrantSets: '() => EMPTY',
     grantError: '() => null', rawGrantText: "() => ''", hasGrant: '() => false',
     sameOriginRequest: 'request => request', fetchConnectSrc: '() => null', admitsFetchHop: '() => false', isSelfGrant: '() => false', selfWithoutPage: '() => false', admittingGrant: '() => null', admitsNetwork: '() => false', admitsSecret: '() => false', coversPath: '() => false',

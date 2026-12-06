@@ -14,7 +14,7 @@ import { usesWasmGetrandom } from '../../scripts/cargo-dep-info.mjs';
 import { rustRuntime } from '../web/rust-glue.js';
 
 const ROOT = resolve(import.meta.dir, '../..');
-const ABI = 13;
+const ABI = 14;
 const chromeTest = need('chrome', chromium().unavailable);
 
 // Minimal Wasm binary encoder for focused import-table tests (no external wat binary required).

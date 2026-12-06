@@ -1,5 +1,5 @@
 import { rt } from './rt-link.js';
-import { bundledAsset, admittingGrant, admitsFetchHop, isSelfGrant, sameOriginRequest, selfWithoutPage, admitsNetwork, admitsSecret, coversPath, createGrantSet, grantError, grantWords, hasGrant, rawGrantText, scopedGrantSet, unionGrantSets } from '../web/grant-admission.js';
+import { bundledAsset, admittingGrant, admitsFetchHop, isSelfGrant, sameOriginRequest, selfWithoutPage, admitsNetwork, admitsSecret, coversPath, createGrantSet, grantError, grantWords, hasGrant, rawGrantText, scopedGrantSet, unionGrantSets, timeoutRefusal } from '../web/grant-admission.js';
 import { answeredFetch, captureSyncRequest, countFault, countHoldTimeout, delayFixture, faultMessage, matchFault, matchHold, nextFetchSeq, parkFetch, recordFetch } from '../web/faults.js';
 import { redirectFor, reachRefusal, UNATTRIBUTED } from '../web/address-space.js';
 import { loadOnce } from '../web/load-once.js';
@@ -306,6 +306,9 @@ export function createRequestExecutor(appId, sourceSet, readBody = response => r
   const loads = {};
 
   return async (req, signal, controller, call) => {
+    const deadlineWhy = timeoutRefusal(req);
+    if (deadlineWhy) return { failed: 2, message: deadlineWhy };
+    if (req.surface) throw new Error('surface work is not carried by the JS target');
     if (req.url === 'exact-share-ack:') {
       let id = null;
       try {
@@ -343,12 +346,13 @@ export function createRequestExecutor(appId, sourceSet, readBody = response => r
       // Its ceiling bounds the read inside `fetchWith` too, so an oversized body that never ends is refused, not awaited.
       // It goes out as the asking commit's origin (LLP 1133.036 D6): one it does not carry is not taken for the app's.
       const init = { method: req.method, headers: req.headers, cache: req.forced && req.cache !== 'no-store' ? 'reload' : req.cache, mode: req.mode, body: ['GET', 'HEAD'].includes(req.method) ? undefined : req.raw,
-        signal, ...(req.maxResponseBytes != null ? { exactIndependentHttp: { maxResponseBytes: req.maxResponseBytes } } : {}) };
+        signal, ...(req.maxResponseBytes != null ? { exactIndependentHttp: { maxResponseBytes: req.maxResponseBytes } } : {}), ...(req.timeoutMs != null ? { exactTimeout: req.timeoutMs } : {}) };
       const response = await fetchWith(admitted, req.url, init, null, redirectOf(req.url, init), within, req.origin ?? UNATTRIBUTED, false, undefined, { call, kind: req.held ? 'held' : undefined });
       return { status: response.status, headers: [...response.headers], body: new Uint8Array(await readBody(response, req.maxResponseBytes)) };
     } catch (error) {
       if (globalThis.__exactRender && error?.renderDeferred) return { refused: error.message };
-      return { failed: error?.kind === 'Refused' ? 2 : 1, message: String(error?.message ?? error) };
+      const failed = error?.kind === 'Refused' ? 2 : error?.kind === 'Timeout' ? 9 : 1;
+      return { failed, message: String(error?.message ?? error) };
     }
   };
 }

@@ -207,14 +207,14 @@ test("a Rust source's store read reaches rt.js whether its call answers or fails
   writeFileSync(resolve(dir, 'rt-link.js'), 'export const rt = {};\n');
   writeFileSync(resolve(dir, 'storage-request.js'), "export const createStorageRequests = () => ({ run: async () => { throw new Error('storage failed'); } });\n");
   const memory = new WebAssembly.Memory({ initial: 1 }), out = 32768;
-  let capture = false;
-  let output = new Uint8Array(), read = false, draws = 0, fails = false, coded = null, unknown = false, socket = false, writes = false, cache, preload, prefetch = false, method = 'GET', abi = 13;
-  let held = false, heldTag;
+  let capture = false, surfaceTag = null, surfaceScopeTag = 0;
+  let output = new Uint8Array(), read = false, draws = 0, fails = false, coded = null, unknown = false, socket = false, writes = false, cache, preload, prefetch = false, method = 'GET', abi = 14;
+  let held = false, heldTag, deadline, idleDeadline, rawTag;
   const scopes = [], targets = [];
   const response = fill => {
     const bytes = [], u8 = value => bytes.push(value), u32 = value => bytes.push(value & 255, value >>> 8 & 255, value >>> 16 & 255, value >>> 24 & 255);
     const string = value => { const encoded = new TextEncoder().encode(value); u32(encoded.length); bytes.push(...encoded); };
-    u32(13); fill({ u8, u32, string }); output = Uint8Array.from(bytes); new Uint8Array(memory.buffer, out, output.length).set(output);
+    u32(14); fill({ u8, u32, string }); output = Uint8Array.from(bytes); new Uint8Array(memory.buffer, out, output.length).set(output);
   };
   const exports = {
     memory, exact_logic_abi: () => abi, exact_logic_create: () => 1, exact_logic_alloc: () => 16, exact_logic_dealloc() {},
@@ -240,11 +240,16 @@ test("a Rust source's store read reaches rt.js whether its call answers or fails
           w.u8(2); w.u8(read ? 1 : 0); w.u32(0); w.u32(draws); w.u32(writes ? 1 : 0);
           if (writes) { w.string('k'); w.u8(1); w.string('private'); }
           w.u32(0); w.u8(0); w.string('');
+          if (rawTag !== undefined) { w.u8(rawTag); return; }
+          if (deadline !== undefined) { w.u8(19); w.u32(deadline); }
+          if (idleDeadline !== undefined) { w.u8(20); w.u32(idleDeadline); }
           if (held) w.u8(15);
           if (heldTag !== undefined) { w.u8(heldTag); return; }
           if (prefetch) w.u8(14);
           if (preload !== undefined) { w.u8(13); w.string(preload); }
           if (capture) { w.u8(16); w.string('ink'); w.string('app:/tmp/ink.png'); w.u8(1); w.string(''); }
+          else if (surfaceTag === 7) { w.u8(7); w.string('s'); w.u8(surfaceScopeTag); w.string(''); }
+          else if (surfaceTag === 8) { w.u8(8); w.string('s'); w.u32(2); w.u8(1); w.u8(2); w.u8(surfaceScopeTag); w.string(''); }
           else if (socket) { if (cache !== undefined) { w.u8(12); w.string(cache); } w.u8(11); w.u32(1 << 20); w.u8(0); w.string(''); w.string('GET'); w.string('wss://api.example/book'); w.u32(0); w.u32(0); w.u32(0); } else if (unknown) { w.u8(2); w.string('reader'); } else if (coded) { w.u8(18); for (const part of coded) w.string(part); } else if (fails) { w.u8(3); w.string('nothing kept'); } else { if (cache !== undefined) { w.u8(12); w.string(cache); } w.u8(1); w.u8(0); w.string(''); w.string(method); w.string('https://api.example/me'); w.u32(0); w.u32(0); }
         });
       }
@@ -258,9 +263,9 @@ test("a Rust source's store read reaches rt.js whether its call answers or fails
   try {
     const module = await import(`${pathToFileURL(resolve(dir, 'rust-data.js')).href}?readers=${Date.now()}`);
     const kept = [], data = { q: [] }, store = { map: new Map(), set(...write) { kept.push(write); } }, failed = { failed: 3, message: 'refused' };
-    abi = 9;
-    await expect(module.install(data, { reader: '' }, loadEmpty)).rejects.toThrow('Rust module ABI 9 is not 13');
     abi = 13;
+    await expect(module.install(data, { reader: '' }, loadEmpty)).rejects.toThrow('Rust module ABI 13 is not 14');
+    abi = 14;
     await module.install(data, { reader: '' }, loadEmpty);
     for (const mode of ['default', 'no-store', 'reload', 'no-cache', 'force-cache', 'only-if-cached']) {
       cache = mode;
@@ -339,6 +344,57 @@ test("a Rust source's store read reaches rt.js whether its call answers or fails
       expect(kept).toEqual([]);
     }
     heldTag = undefined; writes = false; held = false;
+    // Request deadlines (tag 19) and stream idle timeouts (tag 20) cross the seam; bad terms cross to host
+    // admission (`data.fetch` -> FailureKind::Refused), while malformed tags and unknown tags fail before writes.
+    deadline = 5000; cache = 'no-store'; held = true;
+    expect(data.answer('reader', [], store).req).toMatchObject({ timeoutMs: 5000, held: true, cache: 'no-store', http: 'ordered held' });
+    held = false; cache = undefined; deadline = undefined;
+    idleDeadline = 2500; socket = true;
+    expect(data.answer('reader', [], store).req).toMatchObject({ idleTimeoutMs: 2500, stream: true, socket: true, http: 'independent:1048576' });
+    idleDeadline = undefined; socket = false;
+    for (const [setup, why] of [
+      [() => { deadline = 0; }, 'a request timeout must be 1 to 3600000 ms'],
+      [() => { deadline = 3600001; }, 'a request timeout must be 1 to 3600000 ms'],
+      [() => { deadline = 5000; socket = true; }, 'a stream has no timeout'],
+      [() => { deadline = 5000; capture = true; }, 'only HTTP takes a timeout'],
+      [() => { deadline = 5000; surfaceTag = 7; }, 'only HTTP takes a timeout'],
+      [() => { deadline = 5000; surfaceTag = 8; }, 'only HTTP takes a timeout'],
+      [() => { idleDeadline = 500; surfaceTag = 7; }, 'only a WebSocket, event or byte stream takes an idle timeout'],
+      [() => { idleDeadline = 500; surfaceTag = 8; }, 'only a WebSocket, event or byte stream takes an idle timeout'],
+      [() => { idleDeadline = 0; socket = true; }, 'an idle timeout must be 1 to 3600000 ms'],
+      [() => { idleDeadline = 3600001; socket = true; }, 'an idle timeout must be 1 to 3600000 ms'],
+      [() => { idleDeadline = 5000; }, 'only a WebSocket, event or byte stream takes an idle timeout'],
+      [() => { deadline = 5000; idleDeadline = 5000; socket = true; }, 'a stream has no timeout'],
+    ]) {
+      deadline = idleDeadline = rawTag = surfaceTag = undefined; held = socket = capture = false; surfaceScopeTag = 0;
+      setup();
+      const { req } = data.answer('reader', [], store);
+      expect(await data.fetch(req, () => {}, new AbortController())).toMatchObject({ failed: 2, message: why });
+    }
+    deadline = idleDeadline = rawTag = surfaceTag = undefined; held = socket = capture = false; surfaceScopeTag = 0;
+    // Untimed GPU surface capture/restore still throws at the JS target seam as on main.
+    for (const tag of [7, 8]) {
+      surfaceTag = tag;
+      expect(() => data.answer('reader', [], store)).toThrow(`a Rust answer of kind ${tag} (surface work) is not carried by the JS target`);
+    }
+    surfaceTag = undefined;
+    writes = true;
+    for (const bad of [
+      () => { deadline = 5000; fails = true; },
+      () => { deadline = 5000; unknown = true; },
+      () => { idleDeadline = 5000; fails = true; },
+      () => { deadline = 5000; held = true; heldTag = 5; },
+      () => { idleDeadline = 5000; held = true; heldTag = 5; },
+      () => { deadline = 5000; surfaceTag = 7; surfaceScopeTag = 2; },
+      () => { deadline = 5000; surfaceTag = 8; surfaceScopeTag = 2; },
+      () => { rawTag = 21; },
+    ]) {
+      deadline = idleDeadline = rawTag = heldTag = surfaceTag = undefined; held = fails = unknown = false; surfaceScopeTag = 0;
+      bad();
+      expect(() => data.answer('reader', [], store)).toThrow();
+      expect(kept).toEqual([]);
+    }
+    deadline = idleDeadline = rawTag = heldTag = surfaceTag = undefined; held = fails = unknown = writes = false; surfaceScopeTag = 0;
     // On the page each request carries a call whose `held` held.js counts, and `http` tells a held request from the
     // same one unheld (resources.js `sameReq`); a render makes no call. A held request's reply (a refusal here: no
     // grant covers its origin) is a held reply, and a request its parse asks for takes the same call.
@@ -464,6 +520,7 @@ test("a Rust long poll's reply that is no event reaches no message", async () =>
   for (const name of ['grant-admission.js', 'faults.js', 'navigation.js', 'address-space.js']) writeFileSync(resolve(dir, name), hostFixtureFile(resolve(ROOT, 'host/web', name)));
   writeFileSync(resolve(dir, 'http-body.js'), `export const boundedHttpBody = r => r.arrayBuffer(), longPollRefusal = () => null;
 export function streamed(req, _grants, message) {
+  if (req.idleTimeoutMs) return Promise.resolve({ kind: 10, body: new TextEncoder().encode(\`nothing arrived for \${req.idleTimeoutMs} ms\`) });
   const m = (event, data) => ({ event, id: '', data, coalesced: 0 });
   message(m('exact:reply', '{"seq":1}'));
   message(m('', 'event'));
@@ -474,12 +531,12 @@ export function streamed(req, _grants, message) {
   const memory = new WebAssembly.Memory({ initial: 1 }), out = 32768;
   let output = new Uint8Array();
   const exports = {
-    memory, exact_logic_abi: () => 13, exact_logic_create: () => 1, exact_logic_alloc: () => 16, exact_logic_dealloc() {},
+    memory, exact_logic_abi: () => 14, exact_logic_create: () => 1, exact_logic_alloc: () => 16, exact_logic_dealloc() {},
     exact_logic_output: () => out, exact_logic_output_len: () => output.length,
     exact_logic_call(_session, pointer) {
       const code = new Uint8Array(memory.buffer)[pointer + 4], bytes = [];
       const u32 = v => bytes.push(v & 255, v >>> 8 & 255, v >>> 16 & 255, v >>> 24 & 255), string = v => { const e = new TextEncoder().encode(v); u32(e.length); bytes.push(...e); };
-      u32(13);
+      u32(14);
       if (code === 0) { bytes.push(0); string('test.rust'); string(''); } else bytes.push(0, 0, 3);
       output = Uint8Array.from(bytes); new Uint8Array(memory.buffer, out, output.length).set(output);
       return 0;
@@ -498,6 +555,9 @@ export function streamed(req, _grants, message) {
       heard[longPoll ? 'longPoll' : 'stream'] = messages;
     }
     expect(heard).toEqual({ stream: ['exact:reply', ''], longPoll: [''] });
+    // http-body.js reports stream idle timeouts as kind 10, which maps to logic ABI FailureKind::Timeout (9).
+    expect(await data.fetch({ method: 'GET', url: 'https://api.example/events', stream: true, idleTimeoutMs: 250 }, () => {}, new AbortController()))
+      .toEqual({ failed: 9, message: 'nothing arrived for 250 ms' });
   } finally {
     WebAssembly.instantiate = instantiate;
     rmSync(dir, { recursive: true, force: true });
@@ -618,10 +678,10 @@ test('a Rust call after a refused or trapped one runs in a fresh instance', asyn
     const response = fill => {
       const bytes = [], u8 = value => bytes.push(value), u32 = value => bytes.push(value & 255, value >>> 8 & 255, value >>> 16 & 255, value >>> 24 & 255);
       const string = value => { const encoded = new TextEncoder().encode(value); u32(encoded.length); bytes.push(...encoded); };
-      u32(13); fill({ u8, u32, string }); output = Uint8Array.from(bytes); new Uint8Array(memory.buffer, out, output.length).set(output);
+      u32(14); fill({ u8, u32, string }); output = Uint8Array.from(bytes); new Uint8Array(memory.buffer, out, output.length).set(output);
     };
     return { exports: {
-      memory, exact_logic_abi: () => 13, exact_logic_create: () => 1, exact_logic_alloc: () => 16, exact_logic_dealloc() {},
+      memory, exact_logic_abi: () => 14, exact_logic_create: () => 1, exact_logic_alloc: () => 16, exact_logic_dealloc() {},
       exact_logic_output: () => out, exact_logic_output_len: () => output.length,
       exact_logic_call(_session, pointer) {
         const code = new Uint8Array(memory.buffer)[pointer + 4];
@@ -656,7 +716,7 @@ test('a Rust call after a refused or trapped one runs in a fresh instance', asyn
     expect(instances).toBe(3);
     expect(compiled).toBeInstanceOf(WebAssembly.Module);
     expect(later.map(module => module === compiled)).toEqual([true, true]);
-    expect(data.logic.exports.exact_logic_abi()).toBe(13);
+    expect(data.logic.exports.exact_logic_abi()).toBe(14);
   } finally {
     [WebAssembly.instantiate, WebAssembly.Instance] = [instantiate, Instance];
     rmSync(dir, { recursive: true, force: true });
@@ -676,14 +736,14 @@ test('a refused wasm allocation reports the byte count and operation before crea
   const memory = new WebAssembly.Memory({ initial: 1 }), out = 32768;
   let output = new Uint8Array();
   const exports = {
-    memory, exact_logic_abi: () => 13, exact_logic_create: () => 1,
+    memory, exact_logic_abi: () => 14, exact_logic_create: () => 1,
     exact_logic_alloc: len => len > 32 ? 0 : 16,
     exact_logic_dealloc() {},
     exact_logic_output: () => out, exact_logic_output_len: () => output.length,
     exact_logic_call(_session, pointer) {
       const code = new Uint8Array(memory.buffer)[pointer + 4], bytes = [];
       const u32 = v => bytes.push(v & 255, v >>> 8 & 255, v >>> 16 & 255, v >>> 24 & 255), string = v => { const e = new TextEncoder().encode(v); u32(e.length); bytes.push(...e); };
-      u32(13);
+      u32(14);
       if (code === 0) { bytes.push(0); string('test.rust'); string(''); } else bytes.push(0, 0, 3);
       output = Uint8Array.from(bytes); new Uint8Array(memory.buffer, out, output.length).set(output);
       return 0;

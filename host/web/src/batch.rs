@@ -75,10 +75,6 @@ pub(crate) fn request_refusal(request: &exact_runner::Request) -> Option<&'stati
     if request.socket && request.listen.is_none() && !request.is_process() {
         return Some("Request::socket is unavailable on the web's wasm host");
     }
-    // This host's sockets carry no idle timeout (LLP 1016.000 D11).
-    if request.idle_timeout_ms.is_some() {
-        return Some("an idle timeout is unavailable on the web's wasm host");
-    }
     request
         .prefetch_refusal()
         .or(request.preload_refusal())
@@ -833,6 +829,9 @@ impl Batch {
         }
         if let Some(ms) = r.request.timeout_ms {
             push_text!(&mut s, ",\"timeoutMs\":{}", ms);
+        }
+        if let Some(ms) = r.request.idle_timeout_ms {
+            push_text!(&mut s, ",\"idleTimeoutMs\":{}", ms);
         }
         if !r.request.protocols.is_empty() {
             s.push_str(",\"protocols\":");

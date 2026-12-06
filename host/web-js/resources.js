@@ -144,6 +144,8 @@ const sameReq = (a, b) =>
   b &&
   !a.canvas &&
   !b.canvas &&
+  !a.surface &&
+  !b.surface &&
   a.scope === b.scope &&
   a.storage === b.storage &&
   a.method === b.method &&
@@ -152,6 +154,8 @@ const sameReq = (a, b) =>
   (!(plainRead(a) && plainRead(b)) || sameBytes(a.raw, b.raw)) &&
   JSON.stringify(a.headers) === JSON.stringify(b.headers) &&
   a.http === b.http &&
+  a.timeoutMs === b.timeoutMs &&
+  a.idleTimeoutMs === b.idleTimeoutMs &&
   a.cache === b.cache &&
   JSON.stringify(a.longPoll) === JSON.stringify(b.longPoll);
 const send = (t, land) => {

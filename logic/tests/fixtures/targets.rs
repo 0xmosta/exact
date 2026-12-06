@@ -58,11 +58,12 @@ impl DataSource for Targets {
         let request = Request::get(args[0].as_str().unwrap())
             .cache(CacheMode::NoStore)
             .header("x-exact-call", &format!("{}:{call}", target.text()));
-        Ok(Answer::Later(if source == "prefetch" {
-            request.prefetch()
-        } else {
-            request
-        }))
+        Ok(match source {
+            "prefetch" => Answer::Later(request.prefetch()),
+            "timeout" => Answer::Later(request.timeout(5_000)),
+            "idle" => Answer::stream(request.idle_timeout(2_500)),
+            _ => Answer::Later(request),
+        })
     }
 
     fn parse_for(
@@ -85,6 +86,18 @@ impl DataSource for Targets {
                 return Err(DataError::Unavailable("expected prefetch refusal".into()));
             };
             let value = Value::str(&format!("{}:{call}:{message}", target.text()));
+            self.pending.remove(&target);
+            return Ok(Answer::Now(value));
+        }
+        if source == "timeout" || source == "idle" {
+            let Outcome::Failed {
+                kind: FailureKind::Timeout,
+                message,
+            } = outcome
+            else {
+                return Err(DataError::Unavailable("expected timeout failure".into()));
+            };
+            let value = Value::str(&format!("{}:{call}:timeout:{message}", target.text()));
             self.pending.remove(&target);
             return Ok(Answer::Now(value));
         }

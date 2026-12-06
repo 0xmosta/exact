@@ -3,7 +3,7 @@ import { rustGrantSet } from './admission-data.js';
 import { boundedHttpBody, longPollRefusal, streamed } from './http-body.js';
 import { rt } from './rt-link.js'; // (rt.js's own, as a lazy chunk takes them)
 import { heldReply } from './held.js';
-// A Rust data module on the JS runtime (LLP 1029.000's seam, ABI 13,
+// A Rust data module on the JS runtime (LLP 1029.000's seam, ABI 14,
 // `logic/abi/src/lib.rs`): the app's module wasm (importing at most the closed
 // deterministic host table, which rust-host.js supplies where the module
 // imports from it; LLP 1069.005 D5) and its plan's source
@@ -11,7 +11,7 @@ import { heldReply } from './held.js';
 // activated, every answer is a synchronous call, as the runner's
 // `DataSource::answer` is. Until then the runtime shows its compiled value or
 // placeholder and asks again at `ready`.
-const ABI = 13, utf8 = new TextEncoder(), text = new TextDecoder(), CALL = Symbol('call'), TARGET = Symbol('target');
+const ABI = 14, utf8 = new TextEncoder(), text = new TextDecoder(), CALL = Symbol('call'), TARGET = Symbol('target');
 // shape.js's `FailureClass`, by its registered key, so this module imports nothing more.
 const FAILURE_CLASS = Symbol.for('exact.failure-class');
 const FAILURE_CLASSES = ['offline', 'timeout', 'refused', 'shape', 'storage', 'error'];
@@ -135,7 +135,17 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
   };
   // A result (`read_result`): now, or an HTTP request for the host to run.
   const result = r => {
-    let tag = r.u8(), cache;
+    let tag = r.u8(), cache, timeoutMs, idleTimeoutMs;
+    // Request and stream idle deadlines (tags 19 and 20, LLP 1016 D4, LLP 1016.000 D11):
+    // bad terms cross to host admission so `parse` sees FailureKind::Refused, as for a linked source.
+    if (tag === 19) {
+      timeoutMs = r.u32(); tag = r.u8();
+      if (![1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20].includes(tag)) throw new Error('invalid timed result');
+    }
+    if (tag === 20) {
+      idleTimeoutMs = r.u32(); tag = r.u8();
+      if (![1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17].includes(tag)) throw new Error('invalid idle-timed result');
+    }
     // A held mark (tag 15, LLP 1016.000 D9) wraps the HTTP result and its other markers.
     const held = tag === 15;
     if (held) { tag = r.u8(); if (![1, 6, 9, 10, 11, 12, 13, 14].includes(tag)) throw new Error('invalid held HTTP result'); }
@@ -162,6 +172,7 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
       if (!FAILURE_CLASSES.includes(failure)) throw new Error('invalid failure code');
       throw Object.assign(new Error(message), { [FAILURE_CLASS]: failure, reason, coded: true });
     }
+    const deadlines = { ...(timeoutMs !== undefined ? { timeoutMs } : {}), ...(idleTimeoutMs !== undefined ? { idleTimeoutMs } : {}) };
     // A stream (9), a long poll (10, LLP 1016.000 D8), a two-way socket (11, LLP 1016.003).
     if (tag === 1 || tag === 6 || (tag >= 9 && tag <= 11)) {
       if (prefetch && tag !== 1) throw new Error('exactPrefetch requires a plain HTTP read');
@@ -178,9 +189,7 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
       const pollRefusal = longPoll && longPollRefusal({ url, longPoll, stream: true }, method, n ? 'x' : '');
       if (pollRefusal) throw new Error(pollRefusal);
       // `cancel`: a read, which the commit that lets its ticket go aborts (request-send.js); a write runs to its end.
-      // `http` is what resources.js `sameReq` compares beyond the request itself: its scheduling and its held mark, so
-      // an in-flight request is not kept for newer arguments whose request differs only in being held.
-      return { req: { method, url, headers, cache, ...(prefetch ? { prefetch: true } : {}), held, body: text.decode(body), raw: body, http: held ? `${http} held` : http, maxResponseBytes: http === 'ordered' ? undefined : Number(http.split(':')[1]), scope: scoped ? scope : null, stream: tag >= 9, cancel: tag < 9 && /^(GET|HEAD)$/i.test(method), socket: tag === 11, protocols, longPoll } };
+      return { req: { method, url, headers, cache, ...(prefetch ? { prefetch: true } : {}), ...deadlines, held, body: text.decode(body), raw: body, http: held ? `${http} held` : http, maxResponseBytes: http === 'ordered' ? undefined : Number(http.split(':')[1]), scope: scoped ? scope : null, stream: tag >= 9, cancel: tag < 9 && /^(GET|HEAD)$/i.test(method), socket: tag === 11, protocols, longPoll } };
     }
     // A canvas capture; tag 17 adds the type and quality asked for (`toBlob`'s).
     if (tag === 16 || tag === 17) {
@@ -193,11 +202,20 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
       }
       const scoped = r.u8(), scope = r.str();
       if (scoped > 1) throw new Error('invalid grant scope tag');
-      return { req: { canvas, scope: scoped ? scope : null } };
+      return { req: { canvas, scope: scoped ? scope : null, ...deadlines } };
+    }
+    // GPU surface capture (7) and restore (8) are not carried on the JS target; a timed one
+    // still decodes far enough to reach admission's deadline refusal so `parse` sees Refused.
+    if ((tag === 7 || tag === 8) && (timeoutMs !== undefined || idleTimeoutMs !== undefined)) {
+      const name = r.str();
+      if (tag === 8) r.bytes(r.u32());
+      const scoped = r.u8(), scope = r.str();
+      if (scoped !== 0 && scoped !== 1) throw new Error('invalid grant scope tag');
+      return { req: { surface: { kind: tag, name }, scope: scoped ? scope : null, ...deadlines } };
     }
     // Storage work (LLP 1027.001 D2): a portable request the host runs
     // through the web host's own `storage-request.js`, under its scope.
-    if (tag === 5) { const payload = r.bytes(r.u32()), scoped = r.u8() === 1, scope = r.str(); return { req: { storage: text.decode(payload), scope: scoped ? scope : null } }; }
+    if (tag === 5) { const payload = r.bytes(r.u32()), scoped = r.u8() === 1, scope = r.str(); return { req: { storage: text.decode(payload), scope: scoped ? scope : null, ...deadlines } }; }
     throw new Error(`a Rust answer of kind ${tag} (surface work) is not carried by the JS target`);
   };
   const op = (code, fill, callPhase = code === 5 ? 'overlay' : code <= 2 ? 'init' : 'call') => { const w = writer(); w.u32(ABI); w.u8(code); fill?.(w); return call(w.done(), callPhase); };
@@ -469,7 +487,7 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
       sockets.delete(socket);
       if (o.refused) return o;
       if (o.close) rt.journal.push(`t=${rt.clock.now} socket close: ${o.close.code} ${o.close.reason} (${controller.streamName})`);
-      return o.close ? { closed: o.close } : o.kind ? { failed: o.kind, message: text.decode(o.body) }
+      return o.close ? { closed: o.close } : o.kind ? { failed: o.kind === 10 ? 9 : o.kind, message: text.decode(o.body) }
         : { status: o.status, headers: o.headers ? o.headers.split('\n').map(l => [l.slice(0, l.indexOf(': ')), l.slice(l.indexOf(': ') + 2)]) : [], body: o.body };
     };
     let endDone = false, endResult;

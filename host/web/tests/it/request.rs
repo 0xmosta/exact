@@ -319,3 +319,97 @@ fn view_of<D: DataSource>(host: &Host<D>, test_id: &str) -> u32 {
     let k = host.runner().kernel();
     k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id
 }
+
+#[test]
+fn a_stream_idle_timeout_and_refused_deadline_cross_the_wasm_batch_to_parse() {
+    #[derive(Default)]
+    struct Timed;
+    impl DataSource for Timed {
+        fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+            Err(DataError::Unavailable(source.into()))
+        }
+        fn answer(
+            &mut self,
+            _: &mut exact_runner::Store,
+            source: &str,
+            _: &[Value],
+        ) -> Result<Answer, DataError> {
+            match source {
+                "events" => Ok(Answer::stream(
+                    Request::get("https://api.castle.test/events").idle_timeout(100),
+                )),
+                "bad" => Ok(Answer::Later(
+                    Request::get("https://api.castle.test/shop").timeout(0),
+                )),
+                _ => Err(DataError::UnknownSource(source.into())),
+            }
+        }
+        fn parse(
+            &mut self,
+            _: &mut exact_runner::Store,
+            _: &str,
+            _: &[Value],
+            outcome: Outcome,
+        ) -> Result<Answer, DataError> {
+            let label = match outcome {
+                Outcome::Failed { kind, message } => format!("{kind:?}:{message}"),
+                _ => "other".into(),
+            };
+            Ok(Answer::Now(Value::str(&label)))
+        }
+        fn grants(&self) -> &'static str {
+            "net.fetch https://api.castle.test\n"
+        }
+    }
+    let src = r#"
+component App
+  resource feed = events() as shape string else empty()
+  resource bad = bad() as shape string else empty()
+  view
+    column
+      text feed testId="feed"
+      text bad testId="bad"
+"#;
+    let plan = contract::compile(src).unwrap();
+    let baked = contract::bake(plan, Timed).unwrap();
+    let (mut host, first) = Host::boot(&baked.encode(), Timed, Default::default(), "/").unwrap();
+    assert!(
+        first.contains(r#""op":"request","ticket":1,"target":"feed""#)
+            && first.contains(r#","idleTimeoutMs":100,"#)
+            && first.contains(r#","stream":true"#),
+        "{first}"
+    );
+    assert!(
+        first.contains(
+            r#""op":"refuse","ticket":2,"message":"a request timeout must be 1 to 3600000 ms""#
+        ),
+        "{first}"
+    );
+    let timed = host.fulfill_at(1, 10, 0, "", b"nothing arrived for 100 ms".to_vec(), 100.0);
+    assert!(
+        timed.contains("Timeout:nothing arrived for 100 ms"),
+        "{timed}"
+    );
+    assert_eq!(
+        host.runner().resource("feed"),
+        Some(&Value::str("Timeout:nothing arrived for 100 ms"))
+    );
+    let refused = host.fulfill_at(
+        2,
+        2,
+        0,
+        "",
+        b"a request timeout must be 1 to 3600000 ms".to_vec(),
+        101.0,
+    );
+    assert!(
+        refused.contains("Refused:a request timeout must be 1 to 3600000 ms"),
+        "{refused}"
+    );
+    assert_eq!(
+        host.runner().resource("bad"),
+        Some(&Value::str(
+            "Refused:a request timeout must be 1 to 3600000 ms"
+        ))
+    );
+}

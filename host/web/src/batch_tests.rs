@@ -550,21 +550,50 @@ fn a_long_poll_on_other_work_is_refused_before_dispatch() {
     }
 }
 
-/// LLP 1016.000 D11: this host's sockets carry no idle timeout, so a
-/// request that has one is refused, by name, rather than opened without it.
+/// LLP 1016.000 D11 on the web wasm host: valid stream idle timeouts serialize
+/// `idleTimeoutMs` beside `timeoutMs`; invalid terms are refused by `timeout_refusal`.
 #[test]
-fn an_idle_timeout_is_refused_by_name_on_the_wasm_host() {
-    let exact_runner::Answer::Later(request) =
-        exact_runner::Answer::stream(Request::get("wss://example.test/feed"))
-    else {
-        unreachable!()
+fn an_idle_timeout_crosses_and_refuses_bad_terms_on_the_wasm_host() {
+    let stream = |r: Request| match exact_runner::Answer::stream(r) {
+        exact_runner::Answer::Later(r) => r,
+        _ => unreachable!(),
     };
-    assert_eq!(crate::batch::request_refusal(&request), None);
-    assert_eq!(
-        crate::batch::request_refusal(&request.idle_timeout(60_000)),
-        Some("an idle timeout is unavailable on the web's wasm host")
-    );
-    // A Rust source's two-way socket (LLP 1016.003) is refused, not opened to only listen.
+    for (url, ms) in [
+        ("https://example.test/events", 250u32),
+        ("wss://example.test/feed", 60_000),
+    ] {
+        let req = stream(Request::get(url).idle_timeout(ms));
+        assert_eq!(crate::batch::request_refusal(&req), None);
+        let text = one(|b| b.request(&request(1, req, false)));
+        assert!(
+            text.contains(&format!(r#","idleTimeoutMs":{ms},"#))
+                && text.contains(r#","stream":true"#),
+            "{text}"
+        );
+    }
+    for bad in [
+        Request::get("https://example.test/plain").idle_timeout(250),
+        stream(Request::get("https://example.test/events").idle_timeout(0)),
+        stream(
+            Request::get("https://example.test/events")
+                .idle_timeout(exact_runner::MAX_TIMEOUT_MS + 1),
+        ),
+        stream(
+            Request::get("https://example.test/poll")
+                .long_poll("c", "s")
+                .idle_timeout(250),
+        ),
+        stream(Request::get("ftp://example.test/x").idle_timeout(250)),
+    ] {
+        let why = bad.timeout_refusal().unwrap();
+        assert_eq!(crate::batch::request_refusal(&bad), Some(why));
+        let text = one(|b| b.request(&request(2, bad, false)));
+        assert!(
+            text.contains(r#""op":"refuse""#) && text.contains(why),
+            "{text}"
+        );
+    }
+    // A Rust source's two-way socket (LLP 1016.003) is still refused, not opened to only listen.
     assert_eq!(
         crate::batch::request_refusal(&Request::socket("wss://example.test/feed")),
         Some("Request::socket is unavailable on the web's wasm host")

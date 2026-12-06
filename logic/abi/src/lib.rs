@@ -18,7 +18,7 @@ mod random;
 pub mod sources;
 
 /// Seam version, independent of the plan format version.
-pub const ABI: u32 = 13;
+pub const ABI: u32 = 14;
 /// Maximum request or response bytes, enforced on both sides.
 pub const MAX_MESSAGE: usize = exact_runner::MAX_HOST_WORK_BYTES;
 
@@ -392,8 +392,7 @@ fn encode_outcome(w: &mut Writer, outcome: &Outcome) {
                 FailureKind::Refused => 2,
                 FailureKind::Unsupported => 3,
                 FailureKind::Aborted => 4,
-                // Additive, as tags 5–8 were; a Rust module never asks for a
-                // deadline across this seam (below), so it never sees one.
+                // Additive, as tags 5–8 were.
                 FailureKind::Timeout => 9,
                 FailureKind::NotFound => 10,
             });
@@ -505,21 +504,6 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
                 )),
             );
         }
-        // The request encoding has no deadline: refused rather than dropped,
-        // so a Rust module's timeout never silently becomes none.
-        Ok(Answer::Later(r)) if r.timeout_ms.is_some() => encode_result(
-            w,
-            Err(DataError::Unavailable(
-                "a request timeout cannot cross the Rust module seam".into(),
-            )),
-        ),
-        // Nor a stream's idle timeout (LLP 1016.000 D11).
-        Ok(Answer::Later(r)) if r.idle_timeout_ms.is_some() => encode_result(
-            w,
-            Err(DataError::Unavailable(
-                "an idle timeout cannot cross the Rust module seam".into(),
-            )),
-        ),
         Ok(Answer::Later(r))
             if r.held
                 && (r.storage.is_some() || r.continuation.is_some() || r.surface.is_some()) =>
@@ -591,6 +575,7 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
                 && r.headers.is_empty()
                 && r.body.is_empty() =>
         {
+            write_deadlines(w, &r);
             match r.surface.as_deref().unwrap() {
                 SurfaceRequest::Capture { name } => {
                     w.u8(7);
@@ -629,6 +614,7 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
         Ok(Answer::Later(r))
             if r.continuation.is_none() && r.surface.is_none() && r.storage.is_some() =>
         {
+            write_deadlines(w, &r);
             w.u8(5);
             bytes(w, r.storage.as_ref().unwrap());
             w.u8(u8::from(r.grants.is_some()));
@@ -658,6 +644,10 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
             // A stream (tag 9) is always independent (LLP 1016.000); a long
             // poll (tag 10, D8) is a stream with its terms after the body; a
             // two-way socket (tag 11, LLP 1016.003) is a stream.
+            // A whole-request deadline (tag 19, LLP 1016 D4) or a stream's idle
+            // timeout (tag 20, LLP 1016.000 D11) wraps the result and its other
+            // markers; bad terms cross to host admission so `parse` sees Refused.
+            write_deadlines(w, &r);
             // A held mark (LLP 1016.000 D9, tag 15) wraps the HTTP result
             // and its other markers; hosts without it reject it before effects.
             if r.held {
@@ -745,8 +735,38 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
         }
     }
 }
+fn write_deadlines(w: &mut Writer, r: &Request) {
+    if let Some(ms) = r.timeout_ms {
+        w.u8(19);
+        w.u32(ms);
+    }
+    if let Some(ms) = r.idle_timeout_ms {
+        w.u8(20);
+        w.u32(ms);
+    }
+}
 fn read_result(r: &mut Reader<'_>) -> Result<Result<Answer, DataError>, String> {
     let mut tag = r.u8().map_err(error)?;
+    let timeout_ms = if tag == 19 {
+        let ms = r.u32().map_err(error)?;
+        tag = r.u8().map_err(error)?;
+        if !matches!(tag, 1 | 5..=17 | 20) {
+            return Err("invalid timed result tag".into());
+        }
+        Some(ms)
+    } else {
+        None
+    };
+    let idle_timeout_ms = if tag == 20 {
+        let ms = r.u32().map_err(error)?;
+        tag = r.u8().map_err(error)?;
+        if !matches!(tag, 1 | 5..=17) {
+            return Err("invalid idle-timed result tag".into());
+        }
+        Some(ms)
+    } else {
+        None
+    };
     let held = tag == 15;
     if held {
         tag = r.u8().map_err(error)?;
@@ -862,6 +882,13 @@ fn read_result(r: &mut Reader<'_>) -> Result<Result<Answer, DataError>, String> 
         if let Some(why) = request.prefetch_refusal() {
             return Err(why.into());
         }
+    }
+    if timeout_ms.is_some() || idle_timeout_ms.is_some() {
+        let Ok(Answer::Later(request)) = &mut answer else {
+            return Err("invalid timed result".into());
+        };
+        request.timeout_ms = timeout_ms;
+        request.idle_timeout_ms = idle_timeout_ms;
     }
     Ok(answer)
 }
@@ -1313,3 +1340,5 @@ macro_rules! export {
 mod socket_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod timeout_tests;

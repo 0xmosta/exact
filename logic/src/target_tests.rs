@@ -130,6 +130,39 @@ fn drive(data: &mut impl DataSource) {
             )))
         );
     }
+    for (j, (source, expected_timeout, expected_idle, message)) in [
+        (
+            "timeout",
+            Some(5_000),
+            None,
+            "the request timed out after 5000 ms",
+        ),
+        ("idle", None, Some(2_500), "nothing arrived for 2500 ms"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let target = Target::Resource(j);
+        let Answer::Later(req) = data.answer_for(target, &mut store, source, &args).unwrap() else {
+            panic!("expected {source} request");
+        };
+        assert_eq!(req.timeout_ms, expected_timeout);
+        assert_eq!(req.idle_timeout_ms, expected_idle);
+        assert_eq!(req.stream, expected_idle.is_some());
+        let outcome = Outcome::Failed {
+            kind: exact_runner::FailureKind::Timeout,
+            message: message.into(),
+        };
+        assert_eq!(
+            data.parse_for(target, &mut store, source, &args, outcome)
+                .unwrap(),
+            Answer::Now(Value::str(&format!(
+                "{}:{}:timeout:{message}",
+                target.text(),
+                2 * targets.len() + j + 1
+            )))
+        );
+    }
 }
 
 struct Local {
