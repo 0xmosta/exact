@@ -24,19 +24,41 @@ import {
   keyboardInset,
   onKeyboard,
 } from './navigation.js';
-import { Owner, onEnd, onMount, Origin, Media, inflight, Sounds, Flushing, FocusQueue, commit, Writes, Finishes, deferForReplacement } from './rt.js';
+import { Owner, onEnd, onMount, Origin, Media, inflight, Sounds, Flushing, FocusQueue, commit, Writes, Finishes, deferForReplacement, Poisoned } from './rt.js';
 import { clock, advanceBeforeInput } from './clock.js';
 import { Mutations } from './resources.js';
 import { start, adoptDropTarget } from './mount.js';
 import { Ids } from './tree.js';
 import { input } from './pieces.js';
 import { guardFileDrops } from '../web/drag-input.js';
-// `Propagating`: the pointer's down or up a handler is running for, which only its `stopPropagation()` reaches (its
-// default is the browser's); `KeyEvent`: the key, focus, wheel, beforeunload or clipboard event whose handler is
-// running (`on`), whose `preventDefault()` and `stopPropagation()` commands run before its commit returns (rt.js
-// `Hosts`)
+// `Propagating`: the pointer's down or up a handler is running for, which its `stopPropagation()` reaches, and a down
+// its `preventDefault()` (commands.js); `KeyEvent`: the key, focus, wheel, contextmenu, beforeunload or clipboard
+// event whose handler is running, whose `preventDefault()` and `stopPropagation()` commands run before its commit
+// returns (rt.js `Hosts`). A running `contextmenu` is hidden from due work and tree updates (`withoutContextmenu`).
 export let KeyEvent = null,
   Propagating = null;
+// How a binder runs its handler `f` with `ev` as `KeyEvent`.
+const asKeyEvent = (ev, f, ...a) => {
+  const outer = KeyEvent;
+  KeyEvent = ev;
+  try {
+    return f(...a);
+  } finally {
+    KeyEvent = outer;
+  }
+};
+/** Runs `g` without a running `contextmenu`: due work drained before its action and its commit's tree update cannot
+ * cancel the browser's menu, while every other event keeps its existing behaviour (rt.js `commit`). */
+export const withoutContextmenu = g => {
+  if (KeyEvent?.type !== 'contextmenu') return g();
+  const key = KeyEvent;
+  KeyEvent = null;
+  try {
+    return g();
+  } finally {
+    KeyEvent = key;
+  }
+};
 // Host observations rather than the person's act (LLP 1133.023 D7a, runner/src/runner/event.rs `observed`):
 // run as `app` while the page shows (`asShown`), keeping no cause of their own while hidden.
 const OBSERVED = new Set([
@@ -55,7 +77,7 @@ export function on(e, kind, f, bind, recordPrefix) {
   let received;
   const ends = kind === 'close' || kind === 'scrollend',
     pointer = kind === 'pointerdown' || kind === 'pointerup' || kind === 'pointercancel',
-    alive = ends || pointer || kind === 'pointermove' || kind === 'scroll' || kind === 'scrolldragstart' || kind === 'scrolldragend',
+    alive = ends || pointer || kind === 'pointermove' || kind === 'contextmenu' || kind === 'scroll' || kind === 'scrolldragstart' || kind === 'scrolldragend',
     go = f,
     wall = !clock.agent,
     own = alive ? Owner : null,
@@ -76,7 +98,7 @@ export function on(e, kind, f, bind, recordPrefix) {
     const to = wall && start !== null ? Math.max(clock.now, performance.now() - start) : clock.now;
     // Drain everything due by the event's arrival, continuing past change receipt boundaries and recoverable refusals (Runner::run_held).
     if (clock.timers.some(t => t.due <= to && !(wall && t.frame)) || Mutations.some(m => m.due <= to || m.next <= to))
-      advanceBeforeInput(to, wall);
+      withoutContextmenu(() => advanceBeforeInput(to, wall));
     if (alive && (!e.isConnected || own?.gone)) return;
     const isObserved =
       OBSERVED.has(kind) ||
@@ -214,15 +236,7 @@ export function filterInput(e, action, control) {
   return run;
 }
 export const onBeforeInput = (e, kind, f, l) =>
-  l(kind, ev => {
-    const outer = KeyEvent;
-    KeyEvent = ev;
-    try {
-      f(inputRecord(e, e.value, false, ev));
-    } finally {
-      KeyEvent = outer;
-    }
-  });
+  l(kind, ev => asKeyEvent(ev, f, inputRecord(e, e.value, false, ev)));
 // Composition session events on plain text fields (LLP 1005): start at DOM compositionstart, end (capture,
 // ahead of `writeValue`'s held rewrite) after any committing `input`, before later edits, keys, change or blur.
 export const onComposition = (e, kind, f) => {
@@ -283,14 +297,7 @@ export const onFocusWithin = (e, kind, f, l) =>
   l(kind, ev => {
     const value = [ev.target?.exactExitId ?? ev.target?.id ?? '', ev.relatedTarget?.exactExitId ?? ev.relatedTarget?.id ?? null];
     const run = () => {
-      if (ev.$stopped) return;
-      const outer = KeyEvent;
-      KeyEvent = ev;
-      try {
-        f(value);
-      } finally {
-        KeyEvent = outer;
-      }
+      if (!ev.$stopped) asKeyEvent(ev, f, value);
     };
     // Removing the focused subtree fires inside reconciliation. Its replacement must be attached before an
     // ancestor's focus action commits and publishes the tree, as for ordinary focus and blur below.
@@ -328,22 +335,16 @@ export const onKey = (e, kind, f, l) => {
     type,
     atBody(e, kind, ev => {
       if (ev.$stopped || (kind === 'keycapture' && ev.exactFlowCapture && !ev.exactFlowCapture.includes(e))) return;
-      const outer = KeyEvent;
-      KeyEvent = ev;
-      try {
-        f(ev.key, [
-          ev.key,
-          ev.shiftKey,
-          ev.ctrlKey,
-          ev.altKey,
-          ev.metaKey,
-          ev.code,
-          ev.repeat,
-          !!(ev.isComposing || ev.keyCode === 229 || ev.key === 'Process'),
-        ]);
-      } finally {
-        KeyEvent = outer;
-      }
+      asKeyEvent(ev, f, ev.key, [
+        ev.key,
+        ev.shiftKey,
+        ev.ctrlKey,
+        ev.altKey,
+        ev.metaKey,
+        ev.code,
+        ev.repeat,
+        !!(ev.isComposing || ev.keyCode === 229 || ev.key === 'Process'),
+      ]);
     }),
     kind === 'keycapture',
   );
@@ -362,14 +363,7 @@ function onWindow(kind, listener) {
 // The window's, heard by every connected element that declares it (studio diary R17).
 export const onUnload = (e, kind, f, l) => {
   return onWindow('beforeunload', ev => {
-    if (!e.isConnected) return;
-    const outer = KeyEvent;
-    KeyEvent = ev;
-    try {
-      f();
-    } finally {
-      KeyEvent = outer;
-    }
+    if (e.isConnected) asKeyEvent(ev, f);
   });
 };
 // Enter's default: after every `key` handler on the path (the window's listener is last), unless one prevented it, and
@@ -389,9 +383,7 @@ export const onSubmit = (e, kind, f, l) => {
             run.done = true;
             e.removeEventListener('keydown', run, true);
             e.removeEventListener('beforeinput', run, true);
-            const outer = KeyEvent;
-            KeyEvent = ev;
-            try { f(); } finally { KeyEvent = outer; }
+            asKeyEvent(ev, f);
           };
           e.addEventListener('keydown', run, true);
           if (ev.target.localName !== 'textarea' && !ev.target.isContentEditable)
@@ -531,13 +523,42 @@ export const onPointer = (e, kind, f, l) => {
 };
 // UI Events' `contextmenu` is a PointerEvent: where the secondary click was (studio diary R22).
 // A text field's own edit menu stays the browser's (navigation.js `editMenu`); a control's input has none, so its
-// node's handler runs (#487). The nearest handler alone hears it, as on the wasm host and macOS (review b5-b 3).
+// node's handler runs (#487). The nearest handler alone hears it, as on the wasm host and macOS (review b5-b 3). The
+// browser's menu is its default, which only the action's `preventDefault()` stops once its own render succeeds, before
+// post-render commands (such as `focus`, whose handler may fail independently) run (LLP 1021 §5.1).
 export const onContextmenu = (e, kind, f, l) => {
   return l(kind, ev => {
     if (editMenu(ev.target)) return;
-    ev.preventDefault();
     ev.stopPropagation();
-    f(record(e, ev));
+    let prevented = false, stopped = false, finalized = false, armed = false;
+    const apply = ok => {
+      if (finalized) return;
+      finalized = true;
+      if (!ok) return;
+      if (prevented) ev.preventDefault();
+      if (stopped) ev.$stopped = true;
+    };
+    const arm = () => {
+      if (armed || !Finishes) return;
+      armed = true;
+      Finishes.push(apply);
+    };
+    const pending = {
+      type: 'contextmenu',
+      preventDefault() {
+        prevented = true;
+        arm();
+      },
+      get $stopped() {
+        return stopped;
+      },
+      set $stopped(v) {
+        stopped = v;
+        if (v) arm();
+      },
+    };
+    const result = asKeyEvent(pending, f, record(e, ev));
+    if (!finalized && result && !Poisoned) apply(true);
   });
 };
 // DOM's own, bubbling to every ancestor's handler; one that calls `preventDefault()` keeps the scroll (a pinch is a
@@ -547,22 +568,16 @@ export const onWheel = (e, kind, f, l) => {
     'wheel',
     ev => {
       if (ev.$stopped || e.matches(':disabled') || inertAncestor(e)) return;
-      const outer = KeyEvent;
-      KeyEvent = ev;
-      try {
-        f([
-          ...record(e, ev).slice(0, 2),
-          ev.deltaX,
-          ev.deltaY,
-          ev.deltaMode,
-          ev.shiftKey,
-          ev.ctrlKey,
-          ev.altKey,
-          ev.metaKey,
-        ]);
-      } finally {
-        KeyEvent = outer;
-      }
+      asKeyEvent(ev, f, [
+        ...record(e, ev).slice(0, 2),
+        ev.deltaX,
+        ev.deltaY,
+        ev.deltaMode,
+        ev.shiftKey,
+        ev.ctrlKey,
+        ev.altKey,
+        ev.metaKey,
+      ]);
     },
     { passive: false },
   );
@@ -603,13 +618,7 @@ export const onClipboard = (e, kind, f, l) => {
   if (kind === 'paste') OnHooks.pasteWarm?.();
   const handler = atBody(e, kind, ev => {
     ev.stopPropagation();
-    const outer = KeyEvent;
-    KeyEvent = ev;
-    try {
-      f([ev.clipboardData?.getData('text/plain') ?? '', kind === 'paste' ? (OnHooks.pasted?.(ev) ?? []) : []]);
-    } finally {
-      KeyEvent = outer;
-    }
+    asKeyEvent(ev, f, [ev.clipboardData?.getData('text/plain') ?? '', kind === 'paste' ? (OnHooks.pasted?.(ev) ?? []) : []]);
   });
   ((e._exactClipboard ??= {})[kind] ??= []).push(handler);
   return l(kind, handler);

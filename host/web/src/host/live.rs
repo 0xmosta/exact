@@ -57,6 +57,11 @@ impl<D: DataSource> Host<D> {
         let batch = batch.alerts(self.runner.take_alerts());
         let batch = batch.landing(self.runner.data_timer_landing());
         let mut out = batch.finish(due, self.runner.wants_frames(), self.runner.now_ms(), error);
+        if self.runner.take_contextmenu_prevented() == Some(false) {
+            debug_assert!(out.ends_with('}'));
+            out.pop();
+            out.push_str(",\"menu\":\"open\"}");
+        }
         if self.runner.timer_tolerance_ms() > 0.0 {
             out.pop();
             out.push_str(&format!(

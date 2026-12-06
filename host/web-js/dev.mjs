@@ -1481,7 +1481,7 @@ function replacementBoundary(engagement) {
       resolve(true);
     }
   };
-  for (const type of ['input', 'change', 'keydown', 'click', 'wheel', 'focusin', 'focusout']) addEventListener(type, thaw, true);
+  for (const type of ['input', 'change', 'keydown', 'click', 'wheel', 'contextmenu', 'focusin', 'focusout']) addEventListener(type, thaw, true);
   return {
     freeze() { frozen = true; },
     thaw,

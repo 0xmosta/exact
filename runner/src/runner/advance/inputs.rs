@@ -13,6 +13,7 @@ use super::super::{
 pub(super) struct Held {
     input: Input,
     at: f64,
+    seq: u64,
 }
 
 enum Input {
@@ -54,6 +55,17 @@ impl<D: DataSource> Runner<D> {
         self.hold_input(Input::Navigation(input), now_ms)
     }
 
+    /// Whether the last arriving `contextmenu` dispatch prevented its default (`None` if it was
+    /// queued behind due work or no `contextmenu` arrived). Consumed once by the host batch.
+    pub fn take_contextmenu_prevented(&self) -> Option<bool> {
+        self.clock.contextmenu_prevented.take()
+    }
+
+    fn next_held_seq(&mut self) -> u64 {
+        self.clock.next_held_seq = self.clock.next_held_seq.wrapping_add(1);
+        self.clock.next_held_seq
+    }
+
     fn hold_input(&mut self, input: Input, at: f64) -> Advanced {
         // Refuse an input at NaN: no cutoff ever passes it, so held it and every
         // input behind it would wait for ever. A time past the clock's bound is
@@ -62,6 +74,7 @@ impl<D: DataSource> Runner<D> {
         // gives: where it stopped, or a live clock's fresh sample.
         // Due work that stops first, at a change action's yield, leaves it at the
         // queue's front until a later cutoff passes it again.
+        self.clock.contextmenu_prevented.set(None);
         if at.is_nan() {
             if let Input::Event(_, _, Some(committed)) | Input::Complete(Some(committed)) = input {
                 committed(InputCommit::Refused);
@@ -74,8 +87,9 @@ impl<D: DataSource> Runner<D> {
                 needs_apply: false,
             };
         }
-        self.clock.held.push_back(Held { input, at });
-        let mut a = self.run_held(self.seek_cutoff(at), false, true);
+        let seq = self.next_held_seq();
+        self.clock.held.push_back(Held { input, at, seq });
+        let mut a = self.run_held(self.seek_cutoff(at), false, true, Some(seq));
         a.now_ms = self.now_ms;
         a
     }
@@ -93,9 +107,11 @@ impl<D: DataSource> Runner<D> {
             .handlers_of(node.id)
             .contains(&exact_plan::EventKind::Reordertargetchange)
         {
+            let seq = self.next_held_seq();
             self.clock.held.push_back(Held {
                 input: Input::ReorderTarget(list, on),
                 at: self.now_ms,
+                seq,
             });
         }
     }
@@ -110,7 +126,13 @@ impl<D: DataSource> Runner<D> {
     /// work after it goes on, so the input still runs, at its arrival; a
     /// change action's yield or a stop on a request leaves it held, for the
     /// host to apply the receipts, or land the reply, and advance again.
-    pub(super) fn run_held(&mut self, cutoff: f64, until_request: bool, timers: bool) -> Advanced {
+    pub(super) fn run_held(
+        &mut self,
+        cutoff: f64,
+        until_request: bool,
+        timers: bool,
+        arriving: Option<u64>,
+    ) -> Advanced {
         let mut a = Advanced {
             receipts: Vec::new(),
             now_ms: self.now_ms,
@@ -156,10 +178,24 @@ impl<D: DataSource> Runner<D> {
             let due = std::mem::replace(&mut self.clock.due, false);
             let ran: Result<Option<CommitReceipt>, RunnerError> = match held.input {
                 Input::Event(view, event, committed) => {
+                    let is_menu = Some(held.seq) == arriving
+                        && matches!(event.bare(), Event::Contextmenu | Event::ContextmenuAt(_));
+                    let start = self.commands.len();
                     // Clear what earlier commits opened so the event is told only of its own
                     self.take_router_opened();
                     let result = self.dispatch(view, event);
                     let opened = self.take_router_opened();
+                    if is_menu {
+                        let prevented = if result.is_ok() {
+                            debug_assert!(start <= self.commands.len());
+                            self.commands[start..]
+                                .iter()
+                                .any(|c| c.name == "preventDefault")
+                        } else {
+                            false
+                        };
+                        self.clock.contextmenu_prevented.set(Some(prevented));
+                    }
                     if let Some(committed) = committed {
                         committed(match result {
                             Ok(_) => InputCommit::Committed { opened },

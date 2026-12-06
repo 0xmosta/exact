@@ -901,7 +901,7 @@ fn prop_type(p: PropId) -> String {
 }
 
 /// What a long press (a right click) opens: the menu `contextPopover` names.
-const CONTEXTMENU: &str = "a long press on iOS, a right click elsewhere: `contextmenu=aim(id)` notes which item it was and `contextPopover=\"<menu id>\"` names the `popover=\"auto\" role=\"menu\"` column it opens (iOS: a UIMenu over the item). See `contract vocab menu`; a test opens it with `tap \"<testId>\" contextmenu`";
+const CONTEXTMENU: &str = "a long press on iOS, a right click elsewhere: `contextmenu=aim(id)` notes which item it was and `contextPopover=\"<menu id>\"` names the `popover=\"auto\" role=\"menu\"` column it opens (iOS: a UIMenu over the item). On the web a `contextPopover` hides the browser's menu; a `contextmenu` action that draws its own calls `preventDefault()` to hide it. See `contract vocab menu`; a test opens it with `tap \"<testId>\" contextmenu`";
 
 /// HTML's capitalization hint, said for the fields that want other than sentences.
 const AUTOCAPITALIZE: &str = "`words` for a person's name, `none` for a username or a code; unsaid is sentences (an email, URL or password field is never capitalized)";

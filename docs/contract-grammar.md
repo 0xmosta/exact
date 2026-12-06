@@ -2752,8 +2752,9 @@ stop is that event's alone. A
 stopped `pointerdown` still sends its `pointerup` to every node it passed, and
 the pointer's moves stay with the node that holds them. The event's default
 action still happens: only `preventDefault()` stops a key's typing, a
-wheel's scroll or a press's focus move, and a stopped `pointerdown` or
-`pointerup` leaves the click's `press` alone. A `pointerdown` action that
+wheel's scroll, a press's focus move or a `contextmenu`'s browser menu,
+and a stopped `pointerdown` or `pointerup` leaves the click's `press` alone.
+A `pointerdown` action that
 calls `preventDefault()` keeps the focus where it is, places no caret and
 starts no selection, as Chrome's does, by mouse and by touch; the `press`
 still fires, and an action's own `focus()` still moves the focus. (On iOS a
@@ -3153,8 +3154,13 @@ On Apple hosts, the unmodified `ContextMenu` key and Shift+F10 open it at the
 focused node's centre, after `key` handlers run, with `buttons=0` and
 `pressure=0`. A `key` handler's `preventDefault()` cancels it. The nearest
 `contextmenu` handler runs before its `contextPopover` opens; either declaration
-is sufficient. A text field keeps its editing menu. Drive it with
-`type "row" key "ContextMenu"` or `type "row" key "Shift+F10"`. UIKit presents
+is sufficient. On the web the `contextPopover` hides the browser's own menu,
+and a `contextmenu` action hides it only by calling `preventDefault()`, so an
+action that draws its own menu calls it; on the wasm web target, when the
+event is queued behind a held batch, a due `change()` task or a loading
+module and cannot answer before its DOM listener returns, the listener
+prevents the browser's menu. A text field keeps its editing menu.
+Drive it with `type "row" key "ContextMenu"` or `type "row" key "Shift+F10"`. UIKit presents
 keyboard-invoked actions through its native menu without the long-press preview.
 Disabled controls and inert nodes do not open menus. On macOS a request that
 no node answers, from the key or from VoiceOver's show menu, gets the menu a

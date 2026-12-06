@@ -106,6 +106,10 @@ pub(super) struct Clock {
     stream_fixture_failures: Vec<(String, Option<String>, String, bool, bool)>,
     /// Inputs waiting on the work due by their arrival (`inputs.rs`)
     held: std::collections::VecDeque<inputs::Held>,
+    /// Monotonic id for held inputs so an arriving `contextmenu` knows its own dispatch.
+    pub(super) next_held_seq: u64,
+    /// Whether the arriving `contextmenu` dispatch prevented its default (`None` when queued or not `contextmenu`).
+    pub(super) contextmenu_prevented: std::cell::Cell<Option<bool>>,
     /// Work that fell due is running, not an input's own action
     /// (`RouterChange::due`)
     pub(super) due: bool,
@@ -633,10 +637,11 @@ impl<D: DataSource> Runner<D> {
     /// before it, and what the wakes can deliver is delivered after. No
     /// timer fires while a wake runs unseen.
     fn advance_within(&mut self, now_ms: f64, until_request: bool, timers: bool) -> Advanced {
+        self.clock.contextmenu_prevented.set(None);
         if self.clock.held.is_empty() {
             return self.advance_due(now_ms, until_request, timers, true);
         }
-        let mut a = self.run_held(now_ms, until_request, timers);
+        let mut a = self.run_held(now_ms, until_request, timers, None);
         if a.error.is_some() || a.stopped_on_request || a.needs_apply {
             return a;
         }

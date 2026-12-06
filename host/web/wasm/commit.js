@@ -1168,6 +1168,8 @@ function apply(batch) {
 const heldLinks = new WeakMap();
 const heldOutputs = new Map();
 export function applyBatch(batch) {
+  // Whether presentation was already queued behind an existing hold before this batch arrived.
+  const queued = !!host.page?.holding || heldOutputs.size > 0;
   const freeze = batch.freeze === true;
   if (freeze) delete batch.freeze;
   for (const line of batch.alerts?.splice(0) ?? []) {
@@ -1295,7 +1297,8 @@ export function applyBatch(batch) {
     heldOutputs.set(batch, output);
     return {
       timers: batch.timers,
-      batch
+      batch,
+      queued
     };
   }
   heldLinks.delete(batch);

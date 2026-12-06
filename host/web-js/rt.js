@@ -73,7 +73,7 @@ export function useLinks(l) {
 import { clock, time, armedAt, agentMode, every, advance, drive, unpark, fire, pauseTimers } from './clock.js';
 import { Resources, Mutations, lateReaders, lateIdle } from './resources.js';
 import { Hooks, Views, viewId } from './tree.js';
-import { KeyEvent, Propagating } from './events.js';
+import { KeyEvent, Propagating, withoutContextmenu } from './events.js';
 import { Pres, Present, Sh, Input, pressFeedback } from './pieces.js';
 import { Booting, start, checkpoint, PrepareTasks, Portals } from './mount.js';
 export * from './clock.js';
@@ -1040,8 +1040,9 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
     if (threw) throw firstErr;
   };
   const link = Nav?.holdLink();
+  // A running `contextmenu`'s commands ran above; nothing its tree update runs, now or after a view transition, reaches it.
   const tail = Object.assign(
-    () => {
+    () => withoutContextmenu(() => {
       Output?.done(cmds);
       const wasPoisoned = !globalThis.__exactProduction && DEVELOPMENT_STORE && Poisoned;
       try {
@@ -1052,7 +1053,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
       } finally {
         unrun('its tree update failed');
       }
-    },
+    }),
     { unrun: () => unrun('its tree update never ran') },
   );
   // the tree update; inside a view transition when it may hand on a shared element's name (LLP 1013.000 D7)

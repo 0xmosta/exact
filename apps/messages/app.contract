@@ -143,6 +143,7 @@ component Messages
     pull = 0
     dragging = false
   action select(id: string, body: string, outgoing: bool)
+    preventDefault()
     selectedY = frame(`bubble-${id}`).y
     selectedHeight = min(320, frame(`bubble-${id}`).height)
     selected = id
@@ -207,6 +208,7 @@ component Messages
       send changed = command("model", thread, id, wallTime.epochAtZero + performanceNow())
     choosing = false
   action swipe(id: string)
+    preventDefault()
     swiped = swiped == id ? "" : id
     swipeOffset = 200
   action inboxScrolled(id: string, x: number, y: number)

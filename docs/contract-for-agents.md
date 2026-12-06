@@ -6637,7 +6637,13 @@ and including the nearest box with `auto` or `scroll` overflow on that axis, sta
 its `pointermove` and `pointerup` are delivered. The host reads those axes once, when the finger goes down.
 Any button goes down, numbered as the DOM's: `button` 0 primary, 1 middle, 2
 secondary, 3 back, 4 forward (-1 on a move), `buttons` bits 1, 4, 2, 8, 16. A
-`contextmenu` action may take the same record, where the click was. The back
+`contextmenu` action may take the same record, where the click was. On the
+web the browser still shows its own menu unless the action calls
+`preventDefault()`, as one that draws its own menu must; a `contextPopover`
+hides the browser's menu without it. On the wasm web target, if the event
+cannot answer before its DOM listener returns because it is queued behind a
+held batch, a due `change()` task or a loading module, the listener prevents
+the browser's menu. The back
 and forward buttons go Back and Forward at their release, as a browser's do,
 unless a `pointerup` handler calls `preventDefault()`. `wheel` hands a `WheelEvent` (deltas,
 modifiers; a trackpad pinch is a Control-held wheel) and `preventDefault()` keeps

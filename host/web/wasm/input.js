@@ -1,6 +1,6 @@
 import { host, root, views, authoredDisabled, motion, focusAutofocus, messageFrames, retiredViews, writeIn, now, moduleReady, messageViews, focus, compositionFlush, composing, heldValues, markupPending, iframeLoading, frameNav, loadAfterPaint, log, track, documentsGlue, agentMode, picker, inflight, encoder, keyChord, notifyKeyboardGeometry } from "../glue.js";
 import { guestMessageAuthorized, scrollDrag, pageScroller, scrollPort, scrollValues, sourceField, controlEvent, onSelection, inertAncestor, pressPointerType } from "../navigation.js";
-import { send } from "./commit.js";
+import { send, sendBatch } from "./commit.js";
 import { writeValue, syncMarkup, imageEvents } from "./views.js";
 import { loadOnce } from '../load-once.js';
 import { guardFileDrops } from '../drag-input.js';
@@ -446,12 +446,13 @@ export function attach(el, id, handlers) {
       "dragover",
       "dragleave"
     ].includes(kind)) {
-      // with their records (input-glue `mouse`; studio diary R22, R3, R19, R17); a running wheel or beforeunload is the event its `preventDefault()` prevents
+      // with their records (input-glue `mouse`; studio diary R22, R3, R19, R17); a running wheel or beforeunload is the event its `preventDefault()` prevents, and a `contextmenu` answers through `batch.menu` alone unless queued behind an existing hold (LLP 1021 §5.1)
       const fire = (n, line, e) => {
         const outer = host.keyEvent;
-        host.keyEvent = e;
+        host.keyEvent = n === 10 ? null : e;
         try {
-          send(host.wasm.exact_dispatch(id, n, writeIn(line), now()));
+          const { batch, queued } = sendBatch(host.wasm.exact_dispatch(id, n, writeIn(line), now()));
+          if (n === 10 && (queued || batch.menu !== "open")) e.preventDefault();
         } finally {
           host.keyEvent = outer;
         }
