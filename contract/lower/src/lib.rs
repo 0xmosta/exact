@@ -72,6 +72,7 @@ mod overflow;
 mod overscan;
 mod panels;
 pub mod params;
+pub mod platform_reach;
 mod popover_surface;
 mod prose;
 mod provenance;

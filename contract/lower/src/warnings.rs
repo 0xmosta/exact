@@ -65,6 +65,7 @@ pub struct WarningSelection {
     limit: usize,
     accepted: BTreeMap<(u32, u32), String>,
     omitted: std::cell::Cell<usize>,
+    targets: u16,
 }
 
 impl WarningSelection {
@@ -90,7 +91,25 @@ impl WarningSelection {
             limit,
             accepted,
             omitted: std::cell::Cell::new(0),
+            targets: crate::platform_reach::ALL_PLATFORMS,
         }
+    }
+
+    /// Set the bitmask of hosts the owning app ships (computed from the
+    /// resolved owning manifest, independent of the asset directory).
+    pub fn with_targets(mut self, targets: u16) -> Self {
+        debug_assert!(
+            targets != 0 && targets & !crate::platform_reach::ALL_PLATFORMS == 0,
+            "invalid target mask: {targets:#x}"
+        );
+        self.targets = targets;
+        self
+    }
+
+    /// The bitmask of hosts the owning app ships ([`crate::platform_reach::ALL_PLATFORMS`]
+    /// when unknown).
+    pub fn targets(&self) -> u16 {
+        self.targets
     }
 
     /// The number of ranked warnings beyond the limit in the last collection.
@@ -392,7 +411,7 @@ pub(crate) fn with_text_styles(
     border::check(&checked_view, &checked.file.styles, lowered, &mut out);
     width::text_px_width(&checked_view, &checked.file.styles, lowered, &mut out);
     svg::use_foreign_object(&checked_view, &mut out);
-    safe_area_readers::check(&checked_view, &checked.file.styles, &mut out);
+    safe_area_readers::check(&checking, checked.file, selection.targets(), &mut out);
     out.extend(crate::icons::warnings());
     out.extend(
         contract_analyze::warnings(checked)

@@ -3742,7 +3742,8 @@ To keep foreground controls below it, pad the hero's content with
 `padding-top="var(--exact-safe-area-inset-top)"`, or capture the inset on the
 route (`--bar-top="var(--exact-safe-area-inset-top)"`) and place controls with
 `top="var(--bar-top)"` (setting `top` to the box's own inset on a `relative`,
-`absolute` or `fixed` box warns `lower-value-moves-reader`).
+`absolute` or `fixed` box warns `lower-value-moves-reader`; a read that only the
+web can reach is not warned, because browsers resolve it by CSS inheritance).
 `var(--exact-safe-area-inset-top)` reads the route's safe area, including its
 bar; `env(safe-area-inset-top)` stays 0 under `viewport-fit="auto"`. A box in a
 vertical scroller that reads that inset live under a large title follows the bar
@@ -9359,7 +9360,9 @@ picture under the bar:
   beside it stay where they were. Reading a box's own inset where that length
   moves the box itself (its `margin` or `relative`/`absolute`/`fixed` inset on
   that edge, a centred or end-aligned box on that axis, or a box an ancestor or
-  content-sized route sizes to) warns `lower-value-moves-reader`.
+  content-sized route sizes to) warns `lower-value-moves-reader`. A read that
+  only the web can reach is not warned, because browsers resolve the property by
+  CSS inheritance.
 - Where a scroller fills the route's width: on iOS it reaches the display's sides unasked,
   as UIKit's does, its indicator outside the iPhone Duo's side bar and its content clear of
   it. `-exact-safe-area-reach` sets the sides it reaches on: `auto`, the default, `none`, or

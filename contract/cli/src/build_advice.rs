@@ -56,9 +56,64 @@ pub fn compile_web_js(
     mapped: bool,
 ) -> Warned {
     let app = app.filter(|_| frame.is_none());
-    compile_path_all_warned_with(path, app, mapped, true, frame, Profile::WebJs, None)
+    compile_path_all_warned_with(
+        path,
+        app,
+        mapped,
+        true,
+        frame,
+        Profile::WebJs,
+        Some("web"),
+        None,
+    )
 }
 
+/// [`crate::compile_path_all_with_warnings`] for a bake targeting `target` (such as `"tvos"` or
+/// `"ios"`), adding `target` to the manifest's warning target mask.
+pub fn compile_path_for_target_with_warnings(path: &Path, target: &str, mapped: bool) -> Warned {
+    compile_path_all_warned_with(
+        path,
+        None,
+        mapped,
+        true,
+        None,
+        Profile::Web,
+        Some(target),
+        None,
+    )
+}
+
+/// [`crate::compile_path_all_with_warnings`] for an entry belonging to `app` (such as
+/// a nested `--contract views/detail.contract`): the manifest is read from
+/// `app`, never from an `app.json` beside the entry file.
+pub fn compile_path_in_app_with_warnings(path: &Path, app: &Path, mapped: bool) -> Warned {
+    compile_path_all_warned_with(
+        path,
+        Some(app),
+        mapped,
+        true,
+        None,
+        Profile::Web,
+        None,
+        None,
+    )
+}
+
+/// Compile the frame's component tree with the declarations and data of the app at `path`.
+pub fn compile_frame_with_warnings(path: &Path, frame: &Path, mapped: bool) -> Warned {
+    compile_path_all_warned_with(
+        path,
+        None,
+        mapped,
+        true,
+        Some(frame),
+        Profile::Web,
+        None,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn compile_path_all_warned_with(
     path: &Path,
     app: Option<&Path>,
@@ -66,6 +121,7 @@ pub(super) fn compile_path_all_warned_with(
     surfaces: bool,
     frame: Option<&Path>,
     profile: Profile,
+    target: Option<&str>,
     capture: Option<CompileCapture<'_>>,
 ) -> Warned {
     let mut warned = Vec::new();
@@ -76,6 +132,7 @@ pub(super) fn compile_path_all_warned_with(
             mapped,
             surfaces,
             profile,
+            target,
             Some(&mut warned),
             frame,
             capture,
@@ -149,14 +206,17 @@ pub fn compile_path_advised(
             ..sources.resolve(e)
         }));
     }
-    let selection = contract_lower::WarningSelection::new(
+    let manifest = crate::reach::ManifestScope::main(&root);
+    let selection = manifest.warning_selection(
         warning_limit,
         sources.texts.iter().map(AsRef::as_ref),
+        profile,
+        None,
     );
     let compiled = compile_loaded(
         path,
         &root,
-        &crate::reach::ManifestScope::main(&root),
+        &manifest,
         file,
         sources,
         mapped,

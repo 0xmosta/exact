@@ -265,7 +265,7 @@ fn mixed_provider_types_follow_the_composer_and_survive_development_bakes() {
         &tools,
         &stage.0,
         &mut Default::default(),
-        BakeMode::Production,
+        BakeMode::Production(None),
         Some(MixedSource {
             rust: &Rust,
             composer: Some(composer()),
@@ -284,7 +284,7 @@ fn mixed_provider_types_follow_the_composer_and_survive_development_bakes() {
         &tools,
         &stage.0,
         &mut Default::default(),
-        BakeMode::Production,
+        BakeMode::Production(None),
         Some(MixedSource {
             rust: &Other,
             composer: Some(Composer {
@@ -312,7 +312,7 @@ fn mixed_provider_types_follow_the_composer_and_survive_development_bakes() {
         &tools,
         &stage.0,
         &mut Default::default(),
-        BakeMode::Production,
+        BakeMode::Production(None),
         Some(MixedSource {
             rust: &Other,
             composer: Some(composer()),
@@ -1350,4 +1350,82 @@ fn embedded_rust_zero_sources_admits_signed_typescript_ota_automatically() {
     )
     .unwrap_err();
     assert!(err.contains("deploy.store.<platform> = 0"), "{err}");
+}
+
+#[test]
+fn tvos_bake_warns_on_tvos_arm_while_ios_bake_stays_quiet() {
+    if !exact_js::ENGINE_LINKED {
+        return;
+    }
+    const APP: &str = "EXACT_TEST_TVOS_WARNING_APP";
+    if let Some(app) = std::env::var_os(APP) {
+        super::bake_outside(std::path::Path::new(&app), "ios").unwrap();
+        return;
+    }
+    let app = Scratch::new(&std::env::temp_dir()).unwrap();
+    let out = Scratch::new(&std::env::temp_dir()).unwrap();
+    std::fs::write(
+        app.0.join("app.json"),
+        r#"{"app":{"id":"test.tvos.warn","name":"TvosWarn"},"host":{"web":{},"ios":{}}}"#,
+    )
+    .unwrap();
+    std::fs::write(app.0.join("app.ts"), "export const appId = 'test.tvos.warn';\nexport const grants = '';\nexport const answer = () => { throw new Error('no sources'); };\n").unwrap();
+    std::fs::write(
+        app.0.join("app.contract"),
+        concat!(
+            "shape Page\n  platform: string\n",
+            "component App\n",
+            "  resource page = exactPage() as shape Page\n",
+            "  derive ios = page.platform == \"ios\"\n",
+            "  view\n",
+            "    main\n",
+            "      scroll id=\"page\" flex=1\n",
+            "        if page.platform == \"tvos\"\n",
+            "          view margin-top=\"var(--exact-safe-area-inset-top)\" height=10\n",
+            "        view margin-top=(ios ? \"0px\" : \"calc(-56px - var(--exact-safe-area-inset-top))\") height=10\n",
+            "        text \"Content\"\n",
+        ),
+    )
+    .unwrap();
+    for (target, expected_lines) in [
+        (
+            "aarch64-apple-tvos-sim",
+            &["app.contract:10:", "app.contract:11:"][..],
+        ),
+        ("aarch64-apple-ios-sim", &[][..]),
+    ] {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "sources_tests::tvos_bake_warns_on_tvos_arm_while_ios_bake_stays_quiet",
+                "--nocapture",
+            ])
+            .env(APP, &app.0)
+            .env("OUT_DIR", &out.0)
+            .env("TARGET", target)
+            .env_remove("CARGO_CFG_TARGET_OS")
+            .env_remove("EXACT_UPDATE_TRUST")
+            .env_remove("EXACT_BAKED")
+            .env_remove("EXACT_RUST_BAKE")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            result.status.success(),
+            "{target}: {stdout}\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let warned: Vec<_> = stdout
+            .lines()
+            .filter_map(|line| line.strip_prefix("cargo:warning="))
+            .filter(|line| line.contains("[lower-value-moves-reader]"))
+            .collect();
+        assert_eq!(warned.len(), expected_lines.len(), "{target}: {warned:?}");
+        for (line, prefix) in warned.iter().zip(expected_lines) {
+            assert!(
+                line.contains(prefix),
+                "{target}: expected {prefix} in {line}"
+            );
+        }
+    }
 }

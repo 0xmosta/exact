@@ -74,52 +74,7 @@ pub fn roster(manifest: &Manifest) -> Result<ModuleRoster<'_>, String> {
     Ok(ModuleRoster(rows))
 }
 
-const OTHER_PLATFORM: u16 = 1 << HATCH_PLATFORMS.len();
-const HATCH_HOSTS: u16 = OTHER_PLATFORM - 1;
-const ALL_PLATFORMS: u16 = HATCH_HOSTS | OTHER_PLATFORM;
-
-// The sets of hosts on which the condition can be true and false. For an
-// unknown expression both answers remain possible, including in an else arm.
-fn platform_test(expr: &contract_syntax::Expr, pages: &[&str]) -> (u16, u16) {
-    use contract_syntax::{BinOp, Expr, UnOp};
-    match expr {
-        Expr::Bool(true, _) => (ALL_PLATFORMS, 0),
-        Expr::Bool(false, _) => (0, ALL_PLATFORMS),
-        Expr::Unary(UnOp::Not, value, _) => {
-            let (yes, no) = platform_test(value, pages);
-            (no, yes)
-        }
-        Expr::Binary(op @ (BinOp::And | BinOp::Or), a, b, _) => {
-            let (ay, an) = platform_test(a, pages);
-            let (by, bn) = platform_test(b, pages);
-            if *op == BinOp::And {
-                (ay & by, an | bn)
-            } else {
-                (ay | by, an & bn)
-            }
-        }
-        Expr::Binary(op @ (BinOp::Eq | BinOp::Ne), a, b, _) => {
-            let (base, field, host) = match (a.as_ref(), b.as_ref()) {
-                (Expr::Member(base, field, _), Expr::Str(host, _))
-                | (Expr::Str(host, _), Expr::Member(base, field, _)) => (base, field, host),
-                _ => return (ALL_PLATFORMS, ALL_PLATFORMS),
-            };
-            let bit = exact_plan::Plan::hatch_platform_bit(host);
-            if bit == 0
-                || field != "platform"
-                || !matches!(&**base, Expr::Ident(name, _) if pages.contains(&name.as_str()))
-            {
-                return (ALL_PLATFORMS, ALL_PLATFORMS);
-            }
-            if *op == BinOp::Eq {
-                (bit, ALL_PLATFORMS ^ bit)
-            } else {
-                (ALL_PLATFORMS ^ bit, bit)
-            }
-        }
-        _ => (ALL_PLATFORMS, ALL_PLATFORMS),
-    }
-}
+use contract_lower::platform_reach::{PlatformScope, ALL_PLATFORMS, HATCH_HOSTS};
 
 fn check_platforms(
     file: &File,
@@ -129,37 +84,20 @@ fn check_platforms(
 ) {
     use contract_syntax::Node;
     for c in &file.components {
-        let pages: Vec<_> = c
-            .resources
-            .iter()
-            .filter(|r| {
-                r.source == "exactPage"
-                    && r.placeholder.is_none()
-                    && r.gate.is_none()
-                    && r.each.is_none()
-            })
-            .map(|r| r.name.as_str())
-            .collect();
-        let nodes = Node::walk_with(&c.view, (targets, pages), |node, (reach, pages)| {
+        let scope = PlatformScope::new(&c.resources, &c.derives);
+        let nodes = Node::walk_with(&c.view, (targets, scope), |node, (reach, scope)| {
             let (yes, no) = match node {
-                Node::When { cond, .. } => platform_test(cond, pages),
+                Node::When { cond, .. } => scope.test_hosts(cond, true),
                 _ => (ALL_PLATFORMS, ALL_PLATFORMS),
             };
             let children = node.scoped_child_lists();
             std::array::from_fn(|arm| {
                 let (children, binds) = children[arm];
                 let mask = reach & [yes, no][arm];
-                (!children.is_empty() && mask != 0).then(|| {
-                    let visible = pages
-                        .iter()
-                        .copied()
-                        .filter(|p| !binds.contains(p))
-                        .collect();
-                    (mask, visible)
-                })
+                (!children.is_empty() && mask != 0).then(|| (mask, scope.shadow(binds)))
             })
         });
-        for (node, (reach, pages)) in nodes {
+        for (node, (reach, scope)) in nodes {
             let Node::Element { tag, span, .. } = node else {
                 continue;
             };
@@ -170,7 +108,7 @@ fn check_platforms(
                 .iter()
                 .fold(0, |mask, h| mask | exact_plan::Plan::hatch_platform_bit(h));
             if reach & !allowed != 0 {
-                let page = pages.first().copied().unwrap_or("hostPage");
+                let page = scope.first_page().unwrap_or("hostPage");
                 let guard = hosts
                     .iter()
                     .map(|h| format!(r#"{page}.platform == "{h}""#))
@@ -1026,12 +964,11 @@ fn check_modules(
         })
         .collect();
     if roster.0.iter().any(|(_, hosts)| hosts.is_some()) {
-        let other = match profile {
-            contract_lower::Profile::Terminal | contract_lower::Profile::Watch => true,
-            contract_lower::Profile::Web | contract_lower::Profile::WebJs => {
-                app_root.join("terminal.contract").is_file() || manifest.json.get("watch").is_some()
-            }
-        };
+        let other = contract_lower::platform_reach::has_other_platform(
+            app_root,
+            profile,
+            manifest.json.get("watch").is_some(),
+        );
         check_platforms(
             file,
             &roster,

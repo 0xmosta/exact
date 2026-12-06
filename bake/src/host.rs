@@ -450,14 +450,19 @@ pub fn bake<D: DataSource>(
         };
         let path = canonical.as_deref().unwrap_or(&source);
         let mapped = canonical.is_some();
+        let bake_target = contract::bake_target(
+            platform,
+            env::var("CARGO_CFG_TARGET_OS").ok().as_deref(),
+            env::var("TARGET").ok().as_deref(),
+        );
         let project_swift = matches!(platform, "ios" | "macos") && {
             println!("cargo:rerun-if-env-changed=EXACT_FORMA_SWIFT");
             env::var("EXACT_FORMA_SWIFT").as_deref() == Ok("1")
         };
         if project_swift {
-            contract::forma_gen::compile_path_swift(path, mapped)
+            contract::forma_gen::compile_path_swift_for_target(path, Some(bake_target), mapped)
         } else {
-            let (compiled, warned) = watch.compile(path, mapped);
+            let (compiled, warned) = watch.compile_for_target(path, Some(bake_target), mapped);
             (compiled.map(|(plan, map)| (plan, map, None)), warned)
         }
     })
@@ -1298,6 +1303,86 @@ mod tests {
                 !name.contains("CI_BUILDER"),
                 "builder path leaked into logical source name: {name}"
             );
+        }
+    }
+
+    #[test]
+    fn apple_host_bake_counts_tvos_target_in_safe_area_warnings() {
+        const MODE: &str = "EXACT_TEST_HOST_TVOS_WARN";
+        if std::env::var_os(MODE).is_some() {
+            super::bake(
+                "apple",
+                "",
+                &super::Shape::APP,
+                (),
+                false,
+                "()",
+                "()",
+                |_| Some(String::new()),
+            );
+            return;
+        }
+        let app = crate::TempDir(
+            std::env::temp_dir().join(format!("exact-host-tvos-warn-{}", std::process::id())),
+        );
+        let out = crate::TempDir(
+            std::env::temp_dir().join(format!("exact-host-tvos-out-{}", std::process::id())),
+        );
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(
+            app.join("app.json"),
+            r#"{"app":{"id":"dev.test.tvos","name":"Tvos"},"rust":false,"host":{"web":{},"ios":{}}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            app.join("app.contract"),
+            concat!(
+                "shape Page\n  platform: string\n",
+                "component App\n",
+                "  resource page = exactPage() as shape Page\n",
+                "  derive ios = page.platform == \"ios\"\n",
+                "  view\n",
+                "    main\n",
+                "      scroll id=\"page\" flex=1\n",
+                "        if page.platform == \"tvos\"\n",
+                "          view margin-top=\"var(--exact-safe-area-inset-top)\" height=10\n",
+                "        view margin-top=(ios ? \"0px\" : \"calc(-56px - var(--exact-safe-area-inset-top))\") height=10\n",
+                "        text \"Content\"\n",
+            ),
+        )
+        .unwrap();
+        for (target_os, triple, expected) in [
+            ("tvos", "aarch64-apple-tvos-sim", 2usize),
+            ("ios", "aarch64-apple-ios-sim", 0usize),
+        ] {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "host::tests::apple_host_bake_counts_tvos_target_in_safe_area_warnings",
+                    "--nocapture",
+                ])
+                .env(MODE, "1")
+                .env("CARGO_MANIFEST_DIR", &app.0)
+                .env("OUT_DIR", &out.0)
+                .env("CARGO_CFG_TARGET_OS", target_os)
+                .env("TARGET", triple)
+                .env_remove("EXACT_UPDATE_TRUST")
+                .env_remove("EXACT_FORMA_SWIFT")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8(result.stdout).unwrap();
+            assert!(
+                result.status.success(),
+                "{target_os}: {stdout}\n{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            let warned: Vec<_> = stdout
+                .lines()
+                .filter_map(|line| line.strip_prefix("cargo:warning="))
+                .filter(|line| line.contains("[lower-value-moves-reader]"))
+                .collect();
+            assert_eq!(warned.len(), expected, "{target_os}: {warned:?}");
         }
     }
 }

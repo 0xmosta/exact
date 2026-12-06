@@ -790,4 +790,32 @@ fn local_view_factories_and_guards_share_one_roster() {
         assert_eq!(e.id, "app-manifest");
         assert!(e.message.contains("modules[") && e.message.contains("phone-view"));
     }
+
+    // A component-local `derive` of a platform test guards a module tag as the direct form does,
+    // while shadowing, a derive-of-derive, or a constant false derive does not.
+    write_roster(
+        json!([{"tag":"web-view","hosts":["web"]},{"tag":"phone-view","hosts":["android"]}]),
+    );
+    let compile_derived = |body: &str| {
+        std::fs::write(
+            &path,
+            format!(
+                "shape Page\n  platform: string\ncomponent App\n  resource page = exactPage() as shape Page\n  derive web = page.platform == \"web\"\n  derive web2 = web\n  derive never = false\n  view\n    column\n{body}\n"
+            ),
+        )
+        .unwrap();
+        contract::compile_path(&path)
+    };
+    compile_derived("      if web\n        web-view").unwrap();
+    compile_derived("      if !web\n        text \"native\"\n      else\n        web-view")
+        .unwrap();
+    for bad in [
+        "      if web\n        phone-view",
+        "      if web2\n        web-view",
+        "      if never\n        phone-view",
+        "      for web in [true] key=web\n        if web\n          web-view",
+    ] {
+        let e = compile_derived(bad).expect_err(bad);
+        assert_eq!(e.id, "bake-module-host", "{bad}: {e}");
+    }
 }

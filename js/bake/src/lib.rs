@@ -190,12 +190,15 @@ fn build_sources(
     snapback_glue(app)?;
     let stage = Scratch::new(&std::env::temp_dir())?;
     let declared_rust_roster = composer.is_some();
+    let os = std::env::var("CARGO_CFG_TARGET_OS").ok();
+    let triple = std::env::var("TARGET").ok();
+    let bake_target = contract::bake_target(platform, os.as_deref(), triple.as_deref());
     let baked = bake_in(
         app,
         &Tools::default(),
         &stage.0,
         &mut BTreeMap::new(),
-        BakeMode::Production,
+        BakeMode::Production(Some(bake_target)),
         rust.map(|(rust, _)| MixedSource { rust, composer }),
         None,
     )?;
@@ -1006,14 +1009,14 @@ pub fn bake(app: &Path, tools: &Tools) -> Result<Baked, String> {
         tools,
         &stage.0,
         &mut BTreeMap::new(),
-        BakeMode::Production,
+        BakeMode::Production(None),
         None,
         None,
     )
 }
 
 enum BakeMode<'a> {
-    Production,
+    Production(Option<&'a str>),
     Development {
         compiler: Option<&'a mut resident::Compiler>,
     },
@@ -1119,8 +1122,14 @@ fn bake_in(
     // Every independent refusal, one after another as `contract build`
     // prints them, in the bake's output and the dev overlay.
     let development = matches!(mode, BakeMode::Development { .. });
-    let (compiled, warned) =
-        contract::compile_path_all_with_warnings(&app.join("app.contract"), development);
+    let (compiled, warned) = match mode {
+        BakeMode::Production(Some(target)) => contract::compile_path_for_target_with_warnings(
+            &app.join("app.contract"),
+            target,
+            false,
+        ),
+        _ => contract::compile_path_all_with_warnings(&app.join("app.contract"), development),
+    };
     // Each from the app's directory, as `contract build app.contract` there names it.
     let mut warnings: Vec<String> = warned
         .into_iter()

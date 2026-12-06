@@ -492,6 +492,16 @@ pub type SwiftWarned = (
 /// bindings derived from the same inputs. No bindings escape an
 /// unsuccessful compile.
 pub fn compile_path_swift(path: &Path, mapped: bool) -> SwiftWarned {
+    compile_path_swift_for_target(path, None, mapped)
+}
+
+/// [`compile_path_swift`] with the bake's actual host `target` added to the
+/// warning target mask when known.
+pub fn compile_path_swift_for_target(
+    path: &Path,
+    target: Option<&str>,
+    mapped: bool,
+) -> SwiftWarned {
     let mut swift = None;
     let (compiled, warned) = crate::compile_path_all_warned_with(
         path,
@@ -500,6 +510,7 @@ pub fn compile_path_swift(path: &Path, mapped: bool) -> SwiftWarned {
         true,
         None,
         contract_lower::Profile::Web,
+        target,
         Some(crate::CompileCapture::Swift(&mut swift)),
     );
     (compiled.map(|(plan, map)| (plan, map, swift)), warned)

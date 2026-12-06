@@ -250,6 +250,12 @@ pub fn shipped_targets(root: &Path) -> Vec<String> {
     targets(Some(root)).into_iter().map(|t| t.name).collect()
 }
 
+/// Target names shipped by `root`, plus whether its manifest declares `watch`.
+pub(crate) fn shipped_targets_and_watch(root: &Path) -> (Vec<String>, bool) {
+    let (list, has_watch) = targets_with_watch(Some(root));
+    (list.into_iter().map(|t| t.name).collect(), has_watch)
+}
+
 /// A target the app ships, and each thing in the app that makes it shipped,
 /// so a refusal can say what to remove.
 #[derive(Debug, Clone, PartialEq)]
@@ -271,13 +277,17 @@ impl Target {
 /// `deploy.binaries` keys, and its target crates (`android/`, `linux/`,
 /// `web/`, `windows/`). An app with no manifest is checked for none.
 fn targets(root: Option<&Path>) -> Vec<Target> {
+    targets_with_watch(root).0
+}
+
+fn targets_with_watch(root: Option<&Path>) -> (Vec<Target>, bool) {
     // A game's resolved manifest first, as the build reads it (`Manifest::read`).
     let read = |file: &str| {
         let text = std::fs::read_to_string(root?.join(file)).ok()?;
         serde_json::from_str::<serde_json::Value>(&text).ok()
     };
     let Some(app) = read(".shells/app.json").or_else(|| read("app.json")) else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
     let mut out: Vec<Target> = Vec::new();
     let mut add = |name: &str, from: String| match out.iter_mut().find(|t| t.name == name) {
@@ -307,7 +317,7 @@ fn targets(root: Option<&Path>) -> Vec<Target> {
         }
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
-    out
+    (out, app.get("watch").is_some())
 }
 
 /// Read each icon's SVG (under its `home`) and check each target the app

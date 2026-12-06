@@ -1,117 +1,105 @@
 //! CSS `var(--name[, fallback])` and shorthand-expression extraction for
 //! [`super::safe_area_readers`].
 
-use contract_syntax::{Expr, TemplatePart};
+use crate::platform_reach::{PlatformGuards, ALL_PLATFORMS};
+use contract_syntax::{Expr, Span, TemplatePart};
 use exact_kernel::style::sides as box_sides;
 
-/// Parsed CSS `var(--name[, fallback])` call.
+/// Parsed CSS `var(--name[, fallback])` call, with the host-reach mask where it evaluates.
 #[derive(Clone)]
 pub(super) struct VarCall {
     pub(super) name: String,
     pub(super) fallback: Option<String>,
+    pub(super) reach: u16,
 }
 
-pub(super) fn split_four_calls(expr: &Expr) -> [Vec<VarCall>; 4] {
+/// Host-reach mask and authored platform guards at the current expression site.
+#[derive(Clone, Copy)]
+pub(super) struct VarReach<'a> {
+    pub(super) reach: u16,
+    pub(super) guards: &'a PlatformGuards,
+}
+
+impl<'a> VarReach<'a> {
+    pub(super) fn narrow(self, mask: u16) -> Self {
+        Self {
+            reach: self.reach & mask,
+            ..self
+        }
+    }
+
+    fn split(self, span: Span) -> (Self, Self) {
+        let (yes, no) = self.guards.guard_for(span);
+        (self.narrow(yes), self.narrow(no))
+    }
+}
+
+pub(super) fn split_four_calls(expr: &Expr, ctx: VarReach<'_>) -> [Vec<VarCall>; 4] {
     let mut out: [Vec<VarCall>; 4] = Default::default();
-    collect_four_calls(expr, &mut out);
+    collect_side_calls(expr, ctx, &mut out);
     out
 }
 
-pub(super) fn split_two_calls(expr: &Expr) -> [Vec<VarCall>; 2] {
+pub(super) fn split_two_calls(expr: &Expr, ctx: VarReach<'_>) -> [Vec<VarCall>; 2] {
     let mut out: [Vec<VarCall>; 2] = Default::default();
-    collect_two_calls(expr, &mut out);
+    collect_side_calls(expr, ctx, &mut out);
     out
 }
 
-fn collect_two_calls(expr: &Expr, out: &mut [Vec<VarCall>; 2]) {
+fn collect_side_calls<const N: usize>(expr: &Expr, ctx: VarReach<'_>, out: &mut [Vec<VarCall>; N]) {
+    debug_assert!(N == 2 || N == 4);
     match expr {
         Expr::Str(text, _) => {
             let parts = box_sides::values(text);
             if parts.is_empty() {
                 return;
             }
-            out[0].extend(parse_vars(parts[0]));
-            out[1].extend(parse_vars(parts.get(1).copied().unwrap_or(parts[0])));
-        }
-        Expr::Ternary(_, a, b, _)
-        | Expr::Match {
-            some: a, none: b, ..
-        } => {
-            collect_two_calls(a, out);
-            collect_two_calls(b, out);
-        }
-        Expr::Let { body, .. } | Expr::Typed(body, ..) => collect_two_calls(body, out),
-        Expr::Template(parts, _) => {
-            let segs = split_template_segments(parts);
-            collect_two_from_segs(&segs, out);
-        }
-        Expr::Binary(contract_syntax::BinOp::Add, ..) => {
-            let segs = split_concat_segments(expr);
-            collect_two_from_segs(&segs, out);
-        }
-        _ => {}
-    }
-}
-
-fn collect_two_from_segs(segs: &[Vec<SegPiece<'_>>], out: &mut [Vec<VarCall>; 2]) {
-    if segs.is_empty() {
-        return;
-    }
-    if segs.len() == 1 {
-        if let [SegPiece::Expr(inner)] = segs[0].as_slice() {
-            collect_two_calls(inner, out);
-            return;
-        }
-    }
-    seg_calls(&segs[0], &mut out[0]);
-    seg_calls(segs.get(1).unwrap_or(&segs[0]), &mut out[1]);
-}
-
-fn collect_four_calls(expr: &Expr, out: &mut [Vec<VarCall>; 4]) {
-    match expr {
-        Expr::Str(text, _) => {
-            let parts = box_sides::values(text);
-            if parts.is_empty() {
-                return;
-            }
-            let count = parts.len().min(4);
+            let count = parts.len().min(N);
             for (i, slot) in out.iter_mut().enumerate() {
-                slot.extend(parse_vars(parts[box_sides::pick(count, i)]));
+                slot.extend(parse_vars_at(parts[box_sides::pick(count, i)], ctx.reach));
             }
         }
-        Expr::Ternary(_, a, b, _)
-        | Expr::Match {
+        Expr::Ternary(_, a, b, span) => {
+            let (yes, no) = ctx.split(*span);
+            collect_side_calls(a, yes, out);
+            collect_side_calls(b, no, out);
+        }
+        Expr::Match {
             some: a, none: b, ..
         } => {
-            collect_four_calls(a, out);
-            collect_four_calls(b, out);
+            collect_side_calls(a, ctx, out);
+            collect_side_calls(b, ctx, out);
         }
-        Expr::Let { body, .. } | Expr::Typed(body, ..) => collect_four_calls(body, out),
+        Expr::Let { body, .. } | Expr::Typed(body, ..) => collect_side_calls(body, ctx, out),
         Expr::Template(parts, _) => {
             let segs = split_template_segments(parts);
-            collect_four_from_segs(&segs, out);
+            collect_side_from_segs(&segs, ctx, out);
         }
         Expr::Binary(contract_syntax::BinOp::Add, ..) => {
             let segs = split_concat_segments(expr);
-            collect_four_from_segs(&segs, out);
+            collect_side_from_segs(&segs, ctx, out);
         }
         _ => {}
     }
 }
 
-fn collect_four_from_segs(segs: &[Vec<SegPiece<'_>>], out: &mut [Vec<VarCall>; 4]) {
+fn collect_side_from_segs<const N: usize>(
+    segs: &[Vec<SegPiece<'_>>],
+    ctx: VarReach<'_>,
+    out: &mut [Vec<VarCall>; N],
+) {
     if segs.is_empty() {
         return;
     }
     if segs.len() == 1 {
         if let [SegPiece::Expr(inner)] = segs[0].as_slice() {
-            collect_four_calls(inner, out);
+            collect_side_calls(inner, ctx, out);
             return;
         }
     }
-    let count = segs.len().min(4);
+    let count = segs.len().min(N);
     for (i, slot) in out.iter_mut().enumerate() {
-        seg_calls(&segs[box_sides::pick(count, i)], slot);
+        seg_calls(&segs[box_sides::pick(count, i)], ctx, slot);
     }
 }
 
@@ -207,37 +195,41 @@ fn push_text_segments<'a>(
     }
 }
 
-fn seg_calls(pieces: &[SegPiece<'_>], out: &mut Vec<VarCall>) {
+fn seg_calls(pieces: &[SegPiece<'_>], ctx: VarReach<'_>, out: &mut Vec<VarCall>) {
     for p in pieces {
         match p {
-            SegPiece::Text(t) => out.extend(parse_vars(t)),
-            SegPiece::Expr(e) => expr_var_calls(e, out),
+            SegPiece::Text(t) => out.extend(parse_vars_at(t, ctx.reach)),
+            SegPiece::Expr(e) => expr_var_calls(e, ctx, out),
         }
     }
 }
 
-pub(super) fn expr_var_calls(expr: &Expr, out: &mut Vec<VarCall>) {
+pub(super) fn expr_var_calls(expr: &Expr, ctx: VarReach<'_>, out: &mut Vec<VarCall>) {
     match expr {
-        Expr::Str(text, _) => out.extend(parse_vars(text)),
+        Expr::Str(text, _) => out.extend(parse_vars_at(text, ctx.reach)),
         Expr::Template(parts, _) => {
             for p in parts {
                 match p {
-                    TemplatePart::Text(text) => out.extend(parse_vars(text)),
-                    TemplatePart::Expr(inner) => expr_var_calls(inner, out),
+                    TemplatePart::Text(text) => out.extend(parse_vars_at(text, ctx.reach)),
+                    TemplatePart::Expr(inner) => expr_var_calls(inner, ctx, out),
                 }
             }
         }
-        Expr::Ternary(_, a, b, _)
-        | Expr::Match {
+        Expr::Ternary(_, a, b, span) => {
+            let (yes, no) = ctx.split(*span);
+            expr_var_calls(a, yes, out);
+            expr_var_calls(b, no, out);
+        }
+        Expr::Match {
             some: a, none: b, ..
         } => {
-            expr_var_calls(a, out);
-            expr_var_calls(b, out);
+            expr_var_calls(a, ctx, out);
+            expr_var_calls(b, ctx, out);
         }
-        Expr::Let { body, .. } | Expr::Typed(body, ..) => expr_var_calls(body, out),
+        Expr::Let { body, .. } | Expr::Typed(body, ..) => expr_var_calls(body, ctx, out),
         Expr::Binary(contract_syntax::BinOp::Add, a, b, _) => {
-            expr_var_calls(a, out);
-            expr_var_calls(b, out);
+            expr_var_calls(a, ctx, out);
+            expr_var_calls(b, ctx, out);
         }
         _ => {}
     }
@@ -309,6 +301,10 @@ fn find_close_paren(text: &str, start: usize) -> Option<usize> {
 /// quoted strings and `/* ... */` comments, supporting non-ASCII custom
 /// property names and comments inside `var(...)`.
 pub(super) fn parse_vars(text: &str) -> Vec<VarCall> {
+    parse_vars_at(text, ALL_PLATFORMS)
+}
+
+pub(super) fn parse_vars_at(text: &str, reach: u16) -> Vec<VarCall> {
     let ident_prev = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     let name_char = |c: char| {
         !c.is_ascii_control()
@@ -369,6 +365,7 @@ pub(super) fn parse_vars(text: &str) -> Vec<VarCall> {
                 out.push(VarCall {
                     name: format!("--{name}"),
                     fallback: None,
+                    reach,
                 });
                 i = tail + 1;
             }
@@ -377,6 +374,7 @@ pub(super) fn parse_vars(text: &str) -> Vec<VarCall> {
                     out.push(VarCall {
                         name: format!("--{name}"),
                         fallback: Some(text[tail + 1..end].to_owned()),
+                        reach,
                     });
                     i = end + 1;
                 }
@@ -384,6 +382,7 @@ pub(super) fn parse_vars(text: &str) -> Vec<VarCall> {
                     out.push(VarCall {
                         name: format!("--{name}"),
                         fallback: Some(text[tail + 1..].to_owned()),
+                        reach,
                     });
                     i = bytes.len();
                 }
@@ -421,8 +420,13 @@ mod tests {
             body: Box::new(Expr::Str("0px".into(), span)),
             span,
         };
+        let guards = PlatformGuards::default();
+        let ctx = VarReach {
+            reach: ALL_PLATFORMS,
+            guards: &guards,
+        };
         let mut slots: [Vec<VarCall>; 4] = Default::default();
-        collect_four_calls(&expr, &mut slots);
+        collect_side_calls(&expr, ctx, &mut slots);
         assert!(slots.iter().all(Vec::is_empty));
     }
 
@@ -435,7 +439,12 @@ mod tests {
             std::sync::Arc::new(Expr::Str("var(--exact-safe-area-inset-top)".into(), span)),
             span,
         );
-        let slots = split_four_calls(&expr);
+        let guards = PlatformGuards::default();
+        let ctx = VarReach {
+            reach: ALL_PLATFORMS,
+            guards: &guards,
+        };
+        let slots = split_four_calls(&expr, ctx);
         assert!(slots[0].is_empty() && slots[2].is_empty());
         assert_eq!(slots[1].len(), 1);
         assert_eq!(slots[3].len(), 1);

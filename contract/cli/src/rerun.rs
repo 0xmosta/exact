@@ -18,6 +18,17 @@ impl NativeWatch<'_> {
     /// Compile the watched entry as [`crate::compile_path_all_with_warnings`]
     /// does, reporting its image paths before pruning.
     pub fn compile(self, path: &Path, mapped: bool) -> crate::Warned {
+        self.compile_for_target(path, None, mapped)
+    }
+
+    /// [`Self::compile`] with the bake's actual host `target` added to the
+    /// warning target mask when known.
+    pub fn compile_for_target(
+        self,
+        path: &Path,
+        target: Option<&str>,
+        mapped: bool,
+    ) -> crate::Warned {
         let capture = (self.output)
             .filter(|_| same_entry(path, self.path))
             .map(crate::CompileCapture::Watch);
@@ -28,6 +39,7 @@ impl NativeWatch<'_> {
             true,
             None,
             contract_lower::Profile::Web,
+            target,
             capture,
         )
     }

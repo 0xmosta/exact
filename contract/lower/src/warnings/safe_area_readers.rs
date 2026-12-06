@@ -16,6 +16,8 @@
 //! `--exact-owner-*`, `--exact-native-*`, `--exact-system-minimum-*`,
 //! `--exact-bar-inset-*`), `display="none"` subtrees, computed classes, and
 //! uncertain alignment or sizing are given the benefit of the doubt.
+//! `lower-value-moves-reader` is skipped for reads reachable only on the web,
+//! which runs no safe-area solver (LLP 1123 D17).
 
 #[path = "safe_area_layout.rs"]
 mod layout;
@@ -26,15 +28,18 @@ use self::layout::{
     alignment_on_axis, bar_edge, child_layout, effective_position, is_vertical_scroller,
     route_info, side_to_edge, word_lower, Axis, BarEdge, BoxInfo, ParentBox, Pos, RouteInfo,
 };
-use self::vars::{expr_var_calls, parse_vars, split_four_calls, split_two_calls, VarCall};
+use self::vars::{
+    expr_var_calls, parse_vars, parse_vars_at, split_four_calls, split_two_calls, VarCall, VarReach,
+};
 use super::width::{last, rows};
 use super::{computed, header_bar, literal};
+use crate::platform_reach::{has_solving_host, PlatformGuards, ALL_PLATFORMS};
 use crate::tags::{self, AttrTarget};
 use crate::LowerError;
-use contract_checking::{Site, View, Visit};
+use contract_checking::{Checking, Site, Visit};
 use contract_syntax::media::{base_attr, media_of, WidthQuery};
 use contract_syntax::state::state_of;
-use contract_syntax::{Attr, Expr, Span, StyleDecl};
+use contract_syntax::{Attr, Expr, File, Span, StyleDecl};
 use exact_kernel::style::calc::Family;
 use exact_kernel::style::env::{Edge, Side};
 use exact_kernel::style::safe_area_properties::is_author_name;
@@ -82,7 +87,6 @@ struct State<'a> {
     in_scroller_content: bool,
     parent_is_scroller: bool,
     route_headers: Rc<BTreeSet<Site>>,
-    skipped: bool,
     /// Inherited CSS `direction`: `Some(false)` = ltr, `Some(true)` = rtl.
     rtl: Option<bool>,
     parent: ParentBox,
@@ -90,10 +94,11 @@ struct State<'a> {
     sizes_x: Option<&'a str>,
     sizes_y: Option<&'a str>,
     captures: BTreeMap<String, Capture>,
+    reach: VarReach<'a>,
 }
 
-impl State<'_> {
-    fn root() -> Self {
+impl<'a> State<'a> {
+    fn root(reach: VarReach<'a>) -> Self {
         Self {
             in_nav_root: false,
             large_title_sites: Rc::new(BTreeSet::new()),
@@ -101,23 +106,38 @@ impl State<'_> {
             in_scroller_content: false,
             parent_is_scroller: false,
             route_headers: Rc::new(BTreeSet::new()),
-            skipped: false,
             rtl: Some(false),
             parent: ParentBox::Viewport,
             sizes_x: None,
             sizes_y: None,
             captures: BTreeMap::new(),
+            reach,
         }
     }
 }
 
-/// Emit `lower-value-moves-reader` and `lower-safe-area-observed-max` over `view`.
-pub(super) fn check(view: &View<'_>, styles: &[StyleDecl], out: &mut Vec<LowerError>) {
-    let mut seen_moves = BTreeSet::new();
-    let mut seen_max = BTreeSet::new();
-    for _ in view.walk_with(State::root(), |node, state| {
-        step(node, state, styles, &mut seen_moves, &mut seen_max, out)
-    }) {}
+/// Emit `lower-value-moves-reader` and `lower-safe-area-observed-max` over `checking`.
+pub(super) fn check(checking: &Checking<'_>, file: &File, targets: u16, out: &mut Vec<LowerError>) {
+    let guards = PlatformGuards::from_authored(checking, &file.components);
+    let root = State::root(VarReach {
+        reach: targets,
+        guards: &guards,
+    });
+    let (mut seen_moves, mut seen_max) = (BTreeSet::new(), BTreeSet::new());
+    for _ in checking
+        .expanded()
+        .structure()
+        .walk_regions_with(root, |node, state| {
+            step(
+                node,
+                state,
+                &file.styles,
+                &mut seen_moves,
+                &mut seen_max,
+                out,
+            )
+        })
+    {}
 }
 
 fn step<'a>(
@@ -127,33 +147,30 @@ fn step<'a>(
     seen_moves: &mut BTreeSet<(u32, u32, u32, u32)>,
     seen_max: &mut BTreeSet<(u32, u32, u32, u32)>,
     out: &mut Vec<LowerError>,
-) -> State<'a> {
-    if state.skipped {
-        return state.clone();
-    }
+) -> [Option<State<'a>>; 2] {
     let in_lt = state.in_large_title_content || state.large_title_sites.contains(&node.site());
     let Some((tag, _, attrs)) = node.element() else {
-        return if node.component_use().is_some() || node.is_slot() {
-            State {
-                in_large_title_content: in_lt,
-                parent: ParentBox::Unknown,
-                sizes_x: None,
-                sizes_y: None,
-                parent_is_scroller: false,
-                ..state.clone()
+        let (yes, no) = node
+            .condition()
+            .map_or((ALL_PLATFORMS, ALL_PLATFORMS), |_| {
+                state.reach.guards.guard_for(node.span())
+            });
+        let reset = node.component_use().is_some() || node.is_slot();
+        return [yes, no].map(|mask| {
+            let mut next = state.clone();
+            next.in_large_title_content = in_lt;
+            next.reach = state.reach.narrow(mask);
+            if reset {
+                next.parent = ParentBox::Unknown;
+                next.sizes_x = None;
+                next.sizes_y = None;
+                next.parent_is_scroller = false;
             }
-        } else {
-            State {
-                in_large_title_content: in_lt,
-                ..state.clone()
-            }
-        };
+            Some(next)
+        });
     };
     if state.route_headers.contains(&node.site()) || tag == "svg" {
-        return State {
-            skipped: true,
-            ..state.clone()
-        };
+        return [None, None];
     }
 
     let top_layer = tag == "dialog"
@@ -180,10 +197,7 @@ fn step<'a>(
                 |a| matches!(&a.value, Expr::Str(v, _) if v.trim().eq_ignore_ascii_case("none")),
             )
         {
-            return State {
-                skipped: true,
-                ..state.clone()
-            };
+            return [None, None];
         }
         let inline_pos = attrs
             .iter()
@@ -208,36 +222,39 @@ fn step<'a>(
             });
         let scroller_bar =
             state.parent_is_scroller && inline_bar && !abs_or_fixed && !top_layer && !inline_route;
-        return State {
-            in_nav_root: state.in_nav_root || inline_keyed,
-            large_title_sites: if top_layer || inline_route {
-                Rc::new(BTreeSet::new())
-            } else {
-                state.large_title_sites.clone()
-            },
-            in_large_title_content: if top_layer || inline_route {
-                false
-            } else {
-                active_large_title
-            },
-            in_scroller_content: if fixed || scroller_bar || top_layer || inline_route {
-                false
-            } else {
-                state.in_scroller_content
-            },
-            parent_is_scroller: false,
-            route_headers: if top_layer || inline_route {
-                Rc::new(BTreeSet::new())
-            } else {
-                state.route_headers.clone()
-            },
-            skipped: false,
-            rtl: None,
-            parent: ParentBox::Unknown,
-            sizes_x: None,
-            sizes_y: None,
-            captures: BTreeMap::new(),
-        };
+        return [
+            Some(State {
+                in_nav_root: state.in_nav_root || inline_keyed,
+                large_title_sites: if top_layer || inline_route {
+                    Rc::new(BTreeSet::new())
+                } else {
+                    state.large_title_sites.clone()
+                },
+                in_large_title_content: if top_layer || inline_route {
+                    false
+                } else {
+                    active_large_title
+                },
+                in_scroller_content: if fixed || scroller_bar || top_layer || inline_route {
+                    false
+                } else {
+                    state.in_scroller_content
+                },
+                parent_is_scroller: false,
+                route_headers: if top_layer || inline_route {
+                    Rc::new(BTreeSet::new())
+                } else {
+                    state.route_headers.clone()
+                },
+                rtl: None,
+                parent: ParentBox::Unknown,
+                sizes_x: None,
+                sizes_y: None,
+                captures: BTreeMap::new(),
+                reach: state.reach,
+            }),
+            None,
+        ];
     };
 
     // Split `all` into base rows and cascade-ordered `@media` / `:state` overlays
@@ -358,10 +375,7 @@ fn step<'a>(
     }
 
     if base_hidden && !any_overlay_shown {
-        return State {
-            skipped: true,
-            ..state.clone()
-        };
+        return [None, None];
     }
 
     // Build child capture scope from base declarations + live overlay additions.
@@ -450,41 +464,47 @@ fn step<'a>(
             scrolls_y,
             r_info,
         );
-        State {
-            in_nav_root: state.in_nav_root || keyed,
-            large_title_sites,
-            in_large_title_content,
-            in_scroller_content: child_in_scroller,
-            parent_is_scroller: scrolls_y || any_overlay_scrolls_y,
-            route_headers,
-            skipped: false,
-            rtl: base.rtl,
-            parent: child_parent,
-            sizes_x: child_sizes_x,
-            sizes_y: child_sizes_y,
-            captures: child_captures,
-        }
+        [
+            Some(State {
+                in_nav_root: state.in_nav_root || keyed,
+                large_title_sites,
+                in_large_title_content,
+                in_scroller_content: child_in_scroller,
+                parent_is_scroller: scrolls_y || any_overlay_scrolls_y,
+                route_headers,
+                rtl: base.rtl,
+                parent: child_parent,
+                sizes_x: child_sizes_x,
+                sizes_y: child_sizes_y,
+                captures: child_captures,
+                reach: state.reach,
+            }),
+            None,
+        ]
     } else {
         // Hidden at base, shown only under `@media` / `:state`: keep descendants
         // checked conservatively with unknown parent layout.
-        State {
-            in_nav_root: state.in_nav_root || keyed,
-            large_title_sites,
-            in_large_title_content,
-            in_scroller_content: if top_layer || is_route {
-                false
-            } else {
-                state.in_scroller_content || any_overlay_scrolls_y
-            },
-            parent_is_scroller: any_overlay_scrolls_y,
-            route_headers,
-            skipped: false,
-            rtl: None,
-            parent: ParentBox::Unknown,
-            sizes_x: None,
-            sizes_y: None,
-            captures: child_captures,
-        }
+        [
+            Some(State {
+                in_nav_root: state.in_nav_root || keyed,
+                large_title_sites,
+                in_large_title_content,
+                in_scroller_content: if top_layer || is_route {
+                    false
+                } else {
+                    state.in_scroller_content || any_overlay_scrolls_y
+                },
+                parent_is_scroller: any_overlay_scrolls_y,
+                route_headers,
+                rtl: None,
+                parent: ParentBox::Unknown,
+                sizes_x: None,
+                sizes_y: None,
+                captures: child_captures,
+                reach: state.reach,
+            }),
+            None,
+        ]
     }
 }
 
@@ -526,8 +546,8 @@ fn eval_view<'a>(
         && !r_info.is_route;
 
     let track = track_policy(rows);
-    let own_decls = own_custom_decls(rows);
-    let reads = collect_reads(rows, &own_decls, ancestors, track);
+    let own_decls = own_custom_decls(rows, state.reach);
+    let reads = collect_reads(rows, &own_decls, ancestors, track, state.reach);
     let box_info = BoxInfo::new(
         tag,
         rows,
@@ -684,14 +704,14 @@ fn track_policy(rows: &[&Attr]) -> Option<bool> {
     }
 }
 
-fn own_custom_decls(rows: &[&Attr]) -> BTreeMap<String, OwnDecl> {
+fn own_custom_decls(rows: &[&Attr], ctx: VarReach<'_>) -> BTreeMap<String, OwnDecl> {
     let mut out = BTreeMap::new();
     for attr in rows {
         if !is_author_name(&attr.name) {
             continue;
         }
         let mut calls = Vec::new();
-        expr_var_calls(&attr.value, &mut calls);
+        expr_var_calls(&attr.value, ctx, &mut calls);
         let statically_present = matches!(&attr.value, Expr::Str(..) | Expr::Number(..));
         out.insert(
             attr.name.clone(),
@@ -796,51 +816,44 @@ fn is_decl_statically_valid(
     check(name, own_decls, ancestors, &mut BTreeSet::new())
 }
 
-/// Incoming `(Family, Side)` reads on THIS node from `calls`, resolving own
-/// captures transitively and skipping dead fallbacks of statically valid
+/// Incoming `(Family, Side, reach)` reads on THIS node from `calls`, resolving
+/// own captures transitively and skipping dead fallbacks of statically valid
 /// declarations.
 fn resolve_own_incoming(
     calls: &[VarCall],
+    parent_reach: u16,
     own_decls: &BTreeMap<String, OwnDecl>,
     ancestors: &BTreeMap<String, Capture>,
     visited: &mut BTreeSet<String>,
-    out: &mut Vec<(Family, Side)>,
+    out: &mut Vec<(Family, Side, u16)>,
 ) {
     for call in calls {
-        if let Some((target, family, side)) = Family::observed(&call.name) {
+        let reach = parent_reach & call.reach;
+        if reach == 0 {
+            continue;
+        }
+        let check_fallback = if let Some((target, family, side)) = Family::observed(&call.name) {
             if !family.raw(&target) {
-                out.push((family, side));
+                out.push((family, side, reach));
             }
             // Only `Target::Box` observations are guaranteed defined by the
             // kernel; unavailable native/owner/window targets evaluate fallbacks.
-            if target != Target::Box {
-                if let Some(fb) = &call.fallback {
-                    let fb_calls = parse_vars(fb);
-                    resolve_own_incoming(&fb_calls, own_decls, ancestors, visited, out);
-                }
-            }
-            continue;
-        }
-        if let Some(decl) = own_decls.get(&call.name) {
+            target != Target::Box
+        } else if let Some(decl) = own_decls.get(&call.name) {
             if visited.insert(call.name.clone()) {
-                resolve_own_incoming(&decl.calls, own_decls, ancestors, visited, out);
+                resolve_own_incoming(&decl.calls, reach, own_decls, ancestors, visited, out);
                 visited.remove(&call.name);
             }
-            if !is_decl_statically_valid(&call.name, own_decls, ancestors) {
-                if let Some(fb) = &call.fallback {
-                    let fb_calls = parse_vars(fb);
-                    resolve_own_incoming(&fb_calls, own_decls, ancestors, visited, out);
-                }
-            }
-            continue;
-        }
-        let anc_valid = ancestors
-            .get(&call.name)
-            .is_some_and(|c| c.statically_valid);
-        if !anc_valid {
+            !is_decl_statically_valid(&call.name, own_decls, ancestors)
+        } else {
+            !ancestors
+                .get(&call.name)
+                .is_some_and(|c| c.statically_valid)
+        };
+        if check_fallback {
             if let Some(fb) = &call.fallback {
-                let fb_calls = parse_vars(fb);
-                resolve_own_incoming(&fb_calls, own_decls, ancestors, visited, out);
+                let fb_calls = parse_vars_at(fb, reach);
+                resolve_own_incoming(&fb_calls, reach, own_decls, ancestors, visited, out);
             }
         }
     }
@@ -854,6 +867,7 @@ fn has_own_incoming_var(
     let mut found = Vec::new();
     resolve_own_incoming(
         calls,
+        ALL_PLATFORMS,
         own_decls,
         ancestors,
         &mut BTreeSet::new(),
@@ -1054,6 +1068,7 @@ fn collect_reads<'a>(
     own_decls: &BTreeMap<String, OwnDecl>,
     ancestors: &BTreeMap<String, Capture>,
     track: Option<bool>,
+    ctx: VarReach<'_>,
 ) -> NodeReads<'a> {
     let mut layout_slots: BTreeMap<SlotKey, (&'a str, PropKind, Vec<VarCall>)> = BTreeMap::new();
     // Deduplicate all length-style rows by their lowered StyleId(s) so later
@@ -1071,18 +1086,21 @@ fn collect_reads<'a>(
         if is_author_name(prop) {
             continue;
         }
-        record_length_row(attr, prop, &mut length_by_id);
+        record_length_row(attr, prop, ctx, &mut length_by_id);
         let Some(spec) = prop_spec(prop) else {
             continue;
         };
         match spec {
             SlotSpec::One(key, kind) => {
                 let mut calls = Vec::new();
-                expr_var_calls(&attr.value, &mut calls);
+                expr_var_calls(&attr.value, ctx, &mut calls);
                 layout_slots.insert(key, (prop, kind, calls));
             }
             SlotSpec::FourSide(group, make_kind) => {
-                for (edge, calls) in Edge::ALL.into_iter().zip(split_four_calls(&attr.value)) {
+                for (edge, calls) in Edge::ALL
+                    .into_iter()
+                    .zip(split_four_calls(&attr.value, ctx))
+                {
                     let kind = match (make_kind(edge), edge) {
                         (PropKind::Margin(_), Edge::Left) if logical_margin => {
                             PropKind::Margin(Side::Start)
@@ -1096,7 +1114,10 @@ fn collect_reads<'a>(
                 }
             }
             SlotSpec::FourAxis(group, make_kind) => {
-                for (edge, calls) in Edge::ALL.into_iter().zip(split_four_calls(&attr.value)) {
+                for (edge, calls) in Edge::ALL
+                    .into_iter()
+                    .zip(split_four_calls(&attr.value, ctx))
+                {
                     layout_slots.insert(
                         SlotKey::Side(group, edge as u8),
                         (prop, make_kind(Axis::of_edge(edge)), calls),
@@ -1105,14 +1126,15 @@ fn collect_reads<'a>(
             }
             SlotSpec::Inline(group, make_kind) => {
                 let ends = [(Edge::Left, Side::Start), (Edge::Right, Side::End)];
-                for ((edge, side), calls) in ends.into_iter().zip(split_two_calls(&attr.value)) {
+                for ((edge, side), calls) in ends.into_iter().zip(split_two_calls(&attr.value, ctx))
+                {
                     let key = SlotKey::Side(group, edge as u8);
                     layout_slots.insert(key, (prop, make_kind(side), calls));
                 }
             }
             SlotSpec::AllBorders => {
                 let mut calls = Vec::new();
-                expr_var_calls(&attr.value, &mut calls);
+                expr_var_calls(&attr.value, ctx, &mut calls);
                 for edge in Edge::ALL {
                     layout_slots.insert(
                         SlotKey::Side(SlotGroup::Border, edge as u8),
@@ -1127,10 +1149,10 @@ fn collect_reads<'a>(
             SlotSpec::Flex => {
                 let calls = if let Some((_, _, basis)) = crate::values::flex_longhands(&attr.value)
                 {
-                    parse_vars(&basis)
+                    parse_vars_at(&basis, ctx.reach)
                 } else {
                     let mut c = Vec::new();
-                    expr_var_calls(&attr.value, &mut c);
+                    expr_var_calls(&attr.value, ctx, &mut c);
                     c
                 };
                 layout_slots.insert(
@@ -1139,7 +1161,7 @@ fn collect_reads<'a>(
                 );
             }
             SlotSpec::Gap => {
-                let [row_calls, col_calls] = split_two_calls(&attr.value);
+                let [row_calls, col_calls] = split_two_calls(&attr.value, ctx);
                 layout_slots.insert(
                     SlotKey::Named("row-gap"),
                     (prop, PropKind::Gap(Axis::Y), row_calls),
@@ -1153,17 +1175,22 @@ fn collect_reads<'a>(
     }
 
     let mut own_incoming = Vec::new();
-    for (prop, kind, calls) in layout_slots.into_values() {
-        let mut found = Vec::new();
-        resolve_own_incoming(
-            &calls,
-            own_decls,
-            ancestors,
-            &mut BTreeSet::new(),
-            &mut found,
-        );
-        for (_, side) in found {
-            own_incoming.push(RowRead { prop, kind, side });
+    if has_solving_host(ctx.reach) {
+        for (prop, kind, calls) in layout_slots.into_values() {
+            let mut found = Vec::new();
+            resolve_own_incoming(
+                &calls,
+                ctx.reach,
+                own_decls,
+                ancestors,
+                &mut BTreeSet::new(),
+                &mut found,
+            );
+            for (_, side, read_reach) in found {
+                if has_solving_host(read_reach) {
+                    own_incoming.push(RowRead { prop, kind, side });
+                }
+            }
         }
     }
 
@@ -1187,7 +1214,12 @@ fn collect_reads<'a>(
 
 /// Record effective length-row `VarCall`s keyed by each lowered `StyleId`, so
 /// later shorthand or longhand rows override earlier ones accurately.
-fn record_length_row(attr: &Attr, prop: &str, out: &mut BTreeMap<u16, Vec<VarCall>>) {
+fn record_length_row(
+    attr: &Attr,
+    prop: &str,
+    ctx: VarReach<'_>,
+    out: &mut BTreeMap<u16, Vec<VarCall>>,
+) {
     // Retired `--exact-safe-area-inset-*` overrides are not calc readers (`owner.rs`).
     if prop.starts_with("--exact-safe-area-inset-") {
         return;
@@ -1208,18 +1240,18 @@ fn record_length_row(attr: &Attr, prop: &str, out: &mut BTreeMap<u16, Vec<VarCal
                 return;
             }
             if dim_ids.len() == 4 {
-                for (id, calls) in dim_ids.into_iter().zip(split_four_calls(&attr.value)) {
+                for (id, calls) in dim_ids.into_iter().zip(split_four_calls(&attr.value, ctx)) {
                     out.insert(id, calls);
                 }
             } else if dim_ids.len() == 2
                 && matches!(prop, "gap" | "padding-inline" | "margin-inline")
             {
-                for (id, calls) in dim_ids.into_iter().zip(split_two_calls(&attr.value)) {
+                for (id, calls) in dim_ids.into_iter().zip(split_two_calls(&attr.value, ctx)) {
                     out.insert(id, calls);
                 }
             } else {
                 let mut calls = Vec::new();
-                expr_var_calls(&attr.value, &mut calls);
+                expr_var_calls(&attr.value, ctx, &mut calls);
                 for id in dim_ids {
                     out.insert(id, calls.clone());
                 }
@@ -1227,10 +1259,10 @@ fn record_length_row(attr: &Attr, prop: &str, out: &mut BTreeMap<u16, Vec<VarCal
         }
         Some(AttrTarget::Flex) => {
             let calls = if let Some((_, _, basis)) = crate::values::flex_longhands(&attr.value) {
-                parse_vars(&basis)
+                parse_vars_at(&basis, ctx.reach)
             } else {
                 let mut c = Vec::new();
-                expr_var_calls(&attr.value, &mut c);
+                expr_var_calls(&attr.value, ctx, &mut c);
                 c
             };
             out.insert(exact_kernel::StyleId::FlexBasis as u16, calls);
@@ -1248,7 +1280,7 @@ fn record_length_row(attr: &Attr, prop: &str, out: &mut BTreeMap<u16, Vec<VarCal
                 .collect();
             if !dim_ids.is_empty() {
                 let mut calls = Vec::new();
-                expr_var_calls(&attr.value, &mut calls);
+                expr_var_calls(&attr.value, ctx, &mut calls);
                 for id in dim_ids {
                     out.insert(id, calls.clone());
                 }
@@ -1257,6 +1289,8 @@ fn record_length_row(attr: &Attr, prop: &str, out: &mut BTreeMap<u16, Vec<VarCal
         _ => {}
     }
 }
+
+const SOLVED_HOSTS_CLAUSE: &str = "on native hosts whose layout Exact solves (not in a browser, which resolves the read by CSS inheritance)";
 
 fn check_moves_reader(
     tag: &str,
@@ -1283,6 +1317,14 @@ fn check_moves_reader(
         _ => None,
     };
 
+    let warn = |message: String| {
+        Some(LowerError {
+            id: "lower-value-moves-reader",
+            message,
+            span,
+        })
+    };
+
     // Shape 1: same box's margin or layout-moving inset on that side.
     for read in &reads.own_incoming {
         let read_edge = side_to_edge(read.side, rtl);
@@ -1294,26 +1336,18 @@ fn check_moves_reader(
                 if margin == read.side
                     || read_edge.is_some() && side_to_edge(margin, rtl) == read_edge =>
             {
-                return Some(LowerError {
-                    id: "lower-value-moves-reader",
-                    message: format!(
-                        "`{}` on this `{tag}` reads its own `{side}` observation, which moves that same edge and can oscillate in layout: use `padding` instead of `margin`, capture the observation on a fixed ancestor (`--inset=\"…\"`), or read a raw target such as `var(--exact-owner-safe-area-inset-{side})` (LLP 1123 D9)",
-                        read.prop
-                    ),
-                    span,
-                });
+                return warn(format!(
+                    "`{}` on this `{tag}` reads its own `{side}` observation, which moves that same edge and can oscillate {SOLVED_HOSTS_CLAUSE}: use `padding` instead of `margin`, capture the observation on a fixed ancestor (`--inset=\"…\"`), or read a raw target such as `var(--exact-owner-safe-area-inset-{side})` (LLP 1123 D9)",
+                    read.prop
+                ));
             }
             PropKind::Inset(edge)
                 if info.position.inset_moves_layout() && read_edge == Some(edge) =>
             {
-                return Some(LowerError {
-                    id: "lower-value-moves-reader",
-                    message: format!(
-                        "`{}` on this `{tag}` reads its own `{side}` observation, which moves that same edge and can oscillate in layout: pad an outer container instead of insetting this box, capture the observation on a fixed ancestor (`--inset=\"…\"`), or read a raw target such as `var(--exact-owner-safe-area-inset-{side})` (LLP 1123 D9)",
-                        read.prop
-                    ),
-                    span,
-                });
+                return warn(format!(
+                    "`{}` on this `{tag}` reads its own `{side}` observation, which moves that same edge and can oscillate {SOLVED_HOSTS_CLAUSE}: pad an outer container instead of insetting this box, capture the observation on a fixed ancestor (`--inset=\"…\"`), or read a raw target such as `var(--exact-owner-safe-area-inset-{side})` (LLP 1123 D9)",
+                    read.prop
+                ));
             }
             _ => {}
         }
@@ -1370,14 +1404,10 @@ fn check_moves_reader(
                     "capture the observation on a fixed ancestor (`--inset=\"…\"`), or read a raw target such as `var(--exact-owner-safe-area-inset-{side})`"
                 ),
             };
-            return Some(LowerError {
-                id: "lower-value-moves-reader",
-                message: format!(
-                    "`{}` on this `{tag}` reads its own `{side}` observation while the box is {how} {axis_word}, so changing its layout moves the box itself and can oscillate in layout: {repair} (LLP 1123 D9)",
-                    read.prop
-                ),
-                span,
-            });
+            return warn(format!(
+                "`{}` on this `{tag}` reads its own `{side}` observation while the box is {how} {axis_word}, so changing its layout moves the box itself and can oscillate {SOLVED_HOSTS_CLAUSE}: {repair} (LLP 1123 D9)",
+                read.prop
+            ));
         }
         // A fitted sheet's own root (or preferred-width route root) sizes its host allocation.
         if (r_info.fitted_y && axis == Axis::Y)
@@ -1401,14 +1431,10 @@ fn check_moves_reader(
             } else {
                 format!("{fixed_tip}, capture the observation on a fixed ancestor (`--inset=\"…\"`), or read a raw target such as `var(--exact-owner-safe-area-inset-{side})`")
             };
-            return Some(LowerError {
-                id: "lower-value-moves-reader",
-                message: format!(
-                    "`{}` on this `{tag}` reads its own `{side}` observation while {kind_desc}, so changing its size resizes the route and can oscillate in layout: {repair} (LLP 1123 D9)",
-                    read.prop
-                ),
-                span,
-            });
+            return warn(format!(
+                "`{}` on this `{tag}` reads its own `{side}` observation while {kind_desc}, so changing its size resizes the route and can oscillate {SOLVED_HOSTS_CLAUSE}: {repair} (LLP 1123 D9)",
+                read.prop
+            ));
         }
         if !info.out_of_flow {
             let ancestor = match axis {
@@ -1421,14 +1447,10 @@ fn check_moves_reader(
                 } else {
                     format!("give `{anc_tag}` a definite size on that axis, capture the observation on a fixed ancestor (`--inset=\"…\"`), or read a raw target such as `var(--exact-owner-safe-area-inset-{side})`")
                 };
-                return Some(LowerError {
-                    id: "lower-value-moves-reader",
-                    message: format!(
-                        "`{}` on this `{tag}` reads its own `{side}` observation while its ancestor `{anc_tag}` sizes to it {axis_word}, so changing its size resizes `{anc_tag}` and can oscillate in layout: {repair} (LLP 1123 D9)",
-                        read.prop
-                    ),
-                    span,
-                });
+                return warn(format!(
+                    "`{}` on this `{tag}` reads its own `{side}` observation while its ancestor `{anc_tag}` sizes to it {axis_word}, so changing its size resizes `{anc_tag}` and can oscillate {SOLVED_HOSTS_CLAUSE}: {repair} (LLP 1123 D9)",
+                    read.prop
+                ));
             }
         }
     }
