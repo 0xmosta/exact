@@ -244,6 +244,8 @@ const PERSON_EVENTS: &[&str] = &[
     "keyup",
     "keycapture",
     "beforeinput",
+    "compositionstart",
+    "compositionend",
     "input",
     "change",
     "select",

@@ -2739,7 +2739,7 @@ its `href` without reaching an ancestor's `press` handler.
 | --- | --- |
 | A string, then optionally an `InputEvent` | `change`, `input` on a text field, textarea, `select`, date or time input, and `type="radio"` (the radio's `value`); an action taking one more parameter also hears the [target](#form-controls-radio-inputevent-setselectionrange) |
 | A tag string, then optionally a `NotificationEvent` | `notificationshow` on the root for a local post presented while visible, and `notificationclick` for a click ([notifications](reference.md#notifications)) |
-| One string | `message`, `error`, `pictureinpictureerror` (why picture in picture failed) |
+| One string | `message`, `error`, `pictureinpictureerror` (why picture in picture failed), `compositionstart` and `compositionend` (on plain text `input` or `textarea`: the field's full value when an IME composition session opens or ends) |
 | A string, then optionally a `KeyboardEvent` | `keycapture` (capture-phase `keydown`), `key` (bubble-phase `keydown`) and `keyup`: the key's name; an action taking one more parameter also hears the [modifiers, the physical key and whether it repeats](#keys) |
 | Two numbers, then optionally a `ScrollEvent` | `scroll`: left and top; an action taking one more parameter also hears the scroller's extents (below) |
 | Zero or one `IntersectionObserverEntry` | `intersect`: `isIntersecting` (bool) and `intersectionRatio` (number), mount then enter/leave at threshold 0; the web, AppKit, UIKit and Linux |
@@ -3698,13 +3698,28 @@ While an input method composes in a text field or a textarea (Japanese kana
 before its kanji, pinyin, a Korean syllable), `input` fires at every change
 with the composing text in the value, as the DOM's does, on every host that
 composes (the web, macOS, iOS, Android): "に", "にほ", "にほん", then "日本".
-Contract has no `compositionstart` or `compositionend` handlers. An input
-action can inspect `InputEvent.isComposing` to distinguish composition edits
-from other edits; the value includes the current composing text. On macOS and
-iOS the commit of what is composed as it stands changes no text and is not
-another `input`;
-`change` is still the end of the editing. An action that writes the value it
-was handed back (a controlled input) changes nothing in the field, and the
+An input action can inspect `InputEvent.isComposing` to distinguish composition
+edits from other edits; the value includes the current composing text.
+`compositionstart=` and `compositionend=` on a plain text `input` (`type`
+absent or `text`, `search`, `email`, `url` or `tel`) or a plain `textarea` (no
+`markup`) each pass the field's full value as a string. `compositionstart` runs
+at the DOM `compositionstart`. `compositionend` runs once per session, on
+commit or cancellation, after any `input` its commit causes and before any
+later `beforeinput`, `input`, `key`, `change` or `blur` of that field. A field
+that runs a query from both `input` and `compositionend` should deduplicate by
+value.
+
+The web JS target delivers both events; the web wasm target ignores them;
+native targets, the terminal and watchOS refuse both attributes by name at
+build time. Three known differences apply on the web JS target: a field removed
+while it composes hears no `compositionend`, as it hears no `blur`; a rewrite
+the app's `value` held while composing is written after `compositionend` and is
+not in the end's text; where the app's own reconciliation takes focus from a
+composing field (for example by disabling it), `change` runs before
+`compositionend`, as `change` runs before `blur` there. On macOS and iOS the commit of what is composed as it stands changes no
+text and is not another `input`; `change` is still the end of the editing. An
+action that writes the value it was handed back (a controlled input) changes
+nothing in the field, and the
 composition goes on. One that writes a different value (trimmed,
 upper-cased, cut to a length) does not interrupt the person either: on every
 host that composes, the value is held while the text composes and lands when

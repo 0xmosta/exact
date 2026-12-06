@@ -383,7 +383,7 @@ fn check_tasks(c: &Component) -> Vec<AnalyzeError> {
 
 /// The handler attributes (the web's events, LLP 1005 §3): `press`,
 /// `change`, `input`, `hover`, `focus`, `blur`, `key`, `submit`, `load`, `message`.
-pub const HANDLERS: [&str; 95] = [
+pub const HANDLERS: [&str; 97] = [
     "press",
     "change",
     "input",
@@ -430,6 +430,8 @@ pub const HANDLERS: [&str; 95] = [
     // quitting; an action calling `preventDefault()` keeps it open.
     "beforeunload",
     "beforeinput",
+    "compositionstart",
+    "compositionend",
     // `MIDIInput`'s event (LLP 1125 D8), heard as `beforeunload` is: by every
     // mounted element that declares it; it may hand its action a
     // `MIDIMessageEvent`.
@@ -551,6 +553,8 @@ pub fn handler_payload(attr: &str) -> Option<&'static str> {
     match attr {
         "change"
         | "input"
+        | "compositionstart"
+        | "compositionend"
         | "key"
         | "keycapture"
         | "keyup"

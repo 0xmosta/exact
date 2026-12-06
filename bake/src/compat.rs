@@ -295,6 +295,13 @@ pub(crate) fn compatibility_id_inner(
     let out = std::env::var_os("OUT_DIR").map(std::path::PathBuf::from);
     let other = crate::icon_rules::shipped(app_dir, plan, out.as_deref())?;
     let ships = other.as_ref().or(plan);
+    check_composition(
+        app_dir,
+        platform,
+        ships
+            .into_iter()
+            .chain(entries.values().map(|entry| &entry.plan)),
+    )?;
     // From the plan that ships, which the APK's build reads: a TypeScript
     // bake's marks the resources its module answers, which link the host's
     // I/O, and the `app.contract` plan alone does not.
@@ -353,6 +360,30 @@ pub(crate) fn compatibility_id_inner(
         )?;
     }
     Ok(compat)
+}
+
+pub(crate) fn check_composition<'a>(
+    app: &Path,
+    platform: &str,
+    plans: impl IntoIterator<Item = &'a exact_plan::Plan>,
+) -> Result<(), String> {
+    use exact_plan::EventKind::{Compositionend, Compositionstart};
+    if platform != "web" {
+        let names: std::collections::BTreeSet<_> = plans
+            .into_iter()
+            .flat_map(|plan| &plan.handlers)
+            .filter(|handler| matches!(handler.event, Compositionend | Compositionstart))
+            .map(|handler| handler.event.name())
+            .collect();
+        if !names.is_empty() {
+            return Err(format!(
+                "{}: {platform} does not support {}",
+                app.display(),
+                names.into_iter().collect::<Vec<_>>().join(", ")
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The faced tools compiled into this binary's doors (LLP 1133.023 D8, LLP 1111.000 D1).

@@ -42,6 +42,36 @@ const TARGETS: [(&str, &str); 5] = [
     ("ios", "aarch64-apple-tvos"),
 ];
 
+#[test]
+fn native_bakes_refuse_composition_handlers_by_name_and_web_admits_them() {
+    let dir = app("composition");
+    let src = "component App\n  action a(v: string)\n    let x = v\n  view\n    input value=\"\" compositionstart=a compositionend=a\n";
+    let source = dir.join("app.contract");
+    std::fs::write(&source, src).unwrap();
+    let mut manifest = Manifest::read(&dir).unwrap();
+    manifest.json["deploy"]["store"] = serde_json::json!({ "windows": "0" });
+    let id = |p, t| super::compatibility_id(&dir, p, t, &manifest, Some(""), false);
+    let msg = "does not support compositionend, compositionstart";
+    for (p, t) in TARGETS.into_iter().chain([
+        ("linux", "x86_64-unknown-linux-gnu"),
+        ("windows", "x86_64-pc-windows-gnu"),
+    ]) {
+        assert!(
+            id(p, t).map_or_else(|e| p != "web" && e.ends_with(msg), |_| p == "web"),
+            "{p}/{t}"
+        );
+    }
+    let bytes = contract::compile_path(&source).unwrap().encode();
+    std::fs::create_dir(dir.join("app")).unwrap();
+    std::fs::rename(&source, dir.join("app/app.contract")).unwrap();
+    assert!(id("macos", "aarch64-apple-darwin")
+        .unwrap_err()
+        .ends_with(msg));
+    let inputs = serde_json::json!({"platform": "linux"});
+    let err = crate::receipt::plan_graph(&bytes, &inputs, "x86_64-unknown-linux-gnu", &dir);
+    assert!(err.unwrap_err().ends_with(msg));
+}
+
 /// A faced tool's signature is compiled into the binaries with its door
 /// (LLP 1133.023 D8): Apple's and Android's, and the Mac's for the mcp door,
 /// whose helper carries the catalogue (LLP 1111.000 D1). A change to it

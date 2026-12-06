@@ -61,6 +61,7 @@ pub(crate) fn binder(event: EventKind) -> Option<&'static str> {
         EventKind::Hover => Some("onHover"),
         EventKind::Key | EventKind::Keycapture | EventKind::Keyup => Some("onKey"),
         EventKind::Beforeinput => Some("onBeforeInput"),
+        EventKind::Compositionstart | EventKind::Compositionend => Some("onComposition"),
         EventKind::Beforeunload => Some("onUnload"),
         EventKind::Midimessage => Some("onMIDI"),
         EventKind::Submit => Some("onSubmit"),
@@ -152,6 +153,8 @@ mod tests {
             Navigateerror,
             Capture,
             Keyboardgeometrychange,
+            Compositionstart,
+            Compositionend,
             Load,
             Error,
         ] {

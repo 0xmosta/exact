@@ -67,7 +67,7 @@ text "…": markup; on selectionchange
 image "…": alt decoding; on load
 button: disabled buttonStyle destructive; on press
 link: href; on press
-input textarea: value placeholder maxlength inputmode enterkeyhint autocomplete autocapitalize autocorrect spellcheck writingsuggestions autofocus disabled readonly emojiPicker; on input change select selectionchange beforeinput
+input textarea: value placeholder maxlength inputmode enterkeyhint autocomplete autocapitalize autocorrect spellcheck writingsuggestions autofocus disabled readonly emojiPicker; on input change select selectionchange beforeinput compositionstart compositionend
 input: type min max step checked name accept multiple; on submit
 textarea: rows markup
 select: value disabled; on change

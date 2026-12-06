@@ -70,10 +70,13 @@ use crate::FORMAT_DIGEST;
 /// plan-reading host rebuilds for it.
 /// `mutations.then_reply` (LLP 1016.001 D2, expo/exact#3336) marks a handler
 /// that receives the admitted reply. Every plan-reading host rebuilds for it.
+/// `EventKind::Compositionstart` and `EventKind::Compositionend` bracket an
+/// input method's composition session on a plain text field (LLP 1005,
+/// expo/exact#2787): every plan-reading host rebuilds for them.
 /// The digest covers all of `tables/format.json`, including comments.
 #[test]
 fn the_format_digest_is_pinned() {
-    const PINNED: u64 = 0xe539_e580_801d_89eb;
+    const PINNED: u64 = 0x1359_6add_d536_aec2;
     assert_eq!(
         FORMAT_DIGEST, PINNED,
         "the plan format digest moved from {PINNED:#018x} to {FORMAT_DIGEST:#018x}: \

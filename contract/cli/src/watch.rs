@@ -413,4 +413,14 @@ mod tests {
         let phone = crate::compile_path(&app.0.join("app.contract")).unwrap_err();
         assert_eq!(phone.id, "lower-header-item");
     }
+
+    #[test]
+    fn composition_events_are_refused_by_name() {
+        let src = "component Root\n  action a(v: string)\n    let x = v\n  view\n    input value=\"\" compositionstart=a compositionend=a\n";
+        let errs = check(&contract_syntax::parse(src).unwrap()).unwrap_err();
+        assert_eq!(errs.len(), 2);
+        for (e, n) in errs.iter().zip(["compositionstart", "compositionend"]) {
+            assert!(e.id == "watch-handler" && e.message.contains(n), "{e}");
+        }
+    }
 }

@@ -6647,7 +6647,13 @@ a `KeyboardEvent` (`metaKey`, `code`, `repeat`, `isComposing`, …). An Enter or
 Escape handler at a field skips `e.isComposing`, as web code does: on the web
 the Enter that picks an input method's candidate arrives composing. On the web an Escape
 that an input method sends while it composes text in a sheet's field cancels the
-composition and leaves the sheet open. Track a held modifier as a
+composition and leaves the sheet open. On the web JS target,
+`compositionstart=` and `compositionend=` on a plain text `input` or plain
+`textarea` each pass the field's full value; the end follows any `input` from
+the same commit and precedes `change`, except when reconciliation takes focus
+from a composing field (for example by disabling it), where `change` runs
+first, as before `blur` (native targets, the terminal and watchOS refuse both
+attributes by name). Track a held modifier as a
 page does: set it from the event on every keydown and keyup, and forget it when
 the window loses the focus, since a key let go in another app sends no keyup
 (the page's `window` `blur`). `exactPage().hasFocus` turning false gates the task

@@ -1370,3 +1370,37 @@ fn beforeinput_carries_the_proposed_edit_and_input_carries_the_applied_edit() {
         );
     }
 }
+
+#[test]
+fn compositionstart_and_compositionend_admit_plain_fields_and_refuse_other_tags() {
+    use exact_plan::EventKind::{Compositionend as End, Compositionstart as Start};
+    let ok = "component App\n  state s = true\n  action a(tag: string, value)\n    let x = `${tag}:${value}`\n  view\n    column\n      input type=(s ? \"search\" : \"text\") value=\"a\" compositionstart=a(\"in\") compositionend=a(\"in\")\n      textarea value=\"b\" compositionstart=a(\"ta\") compositionend=a(\"ta\")\n";
+    let events: Vec<_> = contract::compile(ok)
+        .unwrap()
+        .handlers
+        .iter()
+        .map(|h| h.event)
+        .collect();
+    assert_eq!(events, [Start, End, Start, End]);
+    for line in [
+        r#"input type="checkbox" checked=false compositionstart=a"#,
+        r#"input type="range" value=0 compositionend=a"#,
+        r#"input type="password" value="" compositionstart=a"#,
+        r#"input type="COLOR" compositionend=a"#,
+        r#"input type=(true ? "text" : "color") compositionstart=a"#,
+        r#"input type="hidden" compositionstart=a"#,
+        r#"textarea value="" markup="markdown" compositionend=a"#,
+        r#"button "go" compositionstart=a"#,
+    ] {
+        let src = format!("component App\n  action a(v: string)\n    let x = v\n  view\n    column\n      {line}\n");
+        let e = contract::compile(&src).unwrap_err().to_string();
+        assert!(e.contains("lower-attr-tag"), "{line}: {e}");
+    }
+    let bad =
+        "component App\n  action a\n    let x = 1\n  view\n    input value=\"\" compositionend=a\n";
+    let e = contract::compile(bad).unwrap_err().to_string();
+    assert!(
+        e.contains("analyze-handler-arity") && e.contains("string"),
+        "{e}"
+    );
+}

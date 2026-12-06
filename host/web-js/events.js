@@ -215,6 +215,57 @@ export const onBeforeInput = (e, kind, f, l) =>
       KeyEvent = outer;
     }
   });
+// Composition session events on plain text fields (LLP 1005): start at DOM compositionstart, end (capture,
+// ahead of `writeValue`'s held rewrite) after any committing `input`, before later edits, keys, change or blur.
+export const onComposition = (e, kind, f) => {
+  let s = e.$compose;
+  if (!s) {
+    const compInput = ev => /composition/i.test(ev.inputType ?? '');
+    const active = () => e.ownerDocument?.activeElement === e;
+    const deliver = (k, value) => {
+      const h = s[k], run = () => e.isConnected && !h[1]?.gone && h[0](value);
+      if (h) Flushing ? FocusQueue.push(run) : run();
+    };
+    const afterInput = ev => { if (s.pending && compInput(ev)) { s.text = e.value; if (!/^delete/i.test(ev.inputType)) flush(); } };
+    const clear = () => { s.pending = false; clearTimeout(s.timer); e.removeEventListener('input', afterInput); };
+    const flush = () => { if (s.pending) { clear(); deliver('compositionend', s.text); } };
+    const close = () => { if (s.pending) flush(); else if (s.open) { s.open = s.pre = false; deliver('compositionend', e.value); } };
+    // A field already focused at bind time (adoption) may already be composing.
+    s = e.$compose = { open: false, pre: active(), pending: false, text: '', timer: 0, blurs: 0, clear };
+    e.addEventListener('compositionstart', () => {
+      const b = s.blurs, focused = active();
+      close();
+      s.pre = false;
+      if (!e.isConnected || s.blurs !== b || (focused && !active()) || e.disabled || e.readOnly || (!s.compositionstart && !s.compositionend)) return;
+      s.open = true;
+      deliver('compositionstart', e.value);
+    });
+    e.addEventListener('compositionend', () => {
+      if (!s.open && !s.pre) return;
+      s.open = s.pre = false;
+      if (!s.compositionend || !e.isConnected) return;
+      s.pending = true;
+      s.text = e.value;
+      s.timer = setTimeout(flush, 0);
+      e.addEventListener('input', afterInput);
+    }, true);
+    e.addEventListener('beforeinput', ev => { if (!compInput(ev)) { if (s.pending) flush(); else if (!ev.isComposing) { s.pre = false; close(); } } }, true);
+    e.addEventListener('input', ev => {
+      if (s.pending) compInput(ev) ? (s.text = e.value) : flush();
+      else if (ev.isComposing && (s.compositionstart || s.compositionend)) s.open = true;
+    }, true);
+    e.addEventListener('keydown', flush, true);
+    e.addEventListener('change', ev => { if (s.pending) flush(); else if (s.open && ev.isTrusted && !active()) close(); }, true);
+    e.addEventListener('blur', () => { s.blurs++; s.pre = false; close(); }, true);
+  }
+  const own = Owner;
+  s[kind] = [f, own];
+  onEnd(() => {
+    if (s[kind]?.[1] === own) delete s[kind];
+    if (!s.compositionend) s.clear();
+    if (!s.compositionstart && !s.compositionend) s.open = s.pre = false;
+  });
+};
 // A finger has no hover, as on iOS (LLP 1008): its tap sends an enter and a leave around itself.
 export const onHover = (e, kind, f, l) => {
   l('pointerenter', ev => ev.pointerType === 'touch' || f(true));

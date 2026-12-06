@@ -703,6 +703,9 @@ pub fn plan_graph_entry(
 ) -> Result<Value, String> {
     let manifest = contract::Manifest::read(app)?;
     let plan = decode_graph_plan(plan_bytes, &manifest, entry)?;
+    if let Some(platform) = inputs["platform"].as_str() {
+        crate::compat::check_composition(app, platform, [&plan])?;
+    }
     let mut inputs = inputs.clone();
     if !target.contains("watchos") {
         crate::icon_rules::raster_inputs(app, &mut inputs, [&plan])?;

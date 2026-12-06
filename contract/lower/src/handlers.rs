@@ -28,6 +28,40 @@ pub(crate) fn unheard_toggle(tag: &str, attrs: &[Attr], a: &Attr) -> Option<Lowe
     })
 }
 
+pub(crate) fn check_composition_type(attrs: &[Attr], value: &Expr) -> Result<(), LowerError> {
+    if let Some(handler) = attrs.iter().find(|attr| {
+        matches!(attr.name.as_str(), "compositionstart" | "compositionend")
+            && !composition_input_type(value)
+    }) {
+        return err(
+            "lower-attr-tag",
+            format!(
+                "`{}` requires a text, search, email, url or tel input",
+                handler.name
+            ),
+            handler.span,
+        );
+    }
+    Ok(())
+}
+
+fn composition_input_type(value: &Expr) -> bool {
+    match value {
+        Expr::Str(kind, _) => matches!(
+            kind.as_str(),
+            "" | "text" | "search" | "email" | "url" | "tel"
+        ),
+        Expr::Ternary(_, yes, no, _)
+        | Expr::Match {
+            some: yes,
+            none: no,
+            ..
+        } => composition_input_type(yes) && composition_input_type(no),
+        Expr::Let { body, .. } => composition_input_type(body),
+        _ => false,
+    }
+}
+
 impl Lowerer<'_> {
     /// A panel link has one default action across hosts. Keeping its destination in
     /// that action also prevents a browser from following it before hydration.
@@ -110,6 +144,13 @@ impl Lowerer<'_> {
             return err(
                 "lower-handler-tag",
                 "a `textarea` has no `submit`: its Enter breaks the line, as HTML's does; for Enter to send, take the key's event (`key=compose` with `action compose(k: string, e: KeyboardEvent)`) and, when `k == \"Enter\" and not e.shiftKey`, send and call `preventDefault()`",
+                a.span,
+            );
+        }
+        if matches!(event, "compositionstart" | "compositionend") && control != Some("field") {
+            return err(
+                "lower-attr-tag",
+                format!("`{event}` requires a plain text input or textarea"),
                 a.span,
             );
         }

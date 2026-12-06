@@ -110,6 +110,14 @@ fn non_cells(value: &Expr, row: StyleId, out: &mut Vec<String>) {
 
 fn check_attrs(tag: &str, attrs: &[contract_syntax::Attr], errors: &mut Vec<CompileError>) {
     for a in attrs {
+        if matches!(a.name.as_str(), "compositionstart" | "compositionend") {
+            let msg = format!(
+                "`{}` on `{tag}`: a terminal receives finished text with no IME composition",
+                a.name
+            );
+            errors.push(refusal("terminal-refused", msg, a.span));
+            continue;
+        }
         if matches!(
             contract_syntax::media::base_attr(&a.name),
             "top" | "bottom" | "left" | "right" | "inset"
@@ -249,5 +257,16 @@ mod tests {
             ids("component A\n  view\n    column\n      column popover=\"auto\" left=\"1ch\" right=\"1ch\" top=\"anchor(bottom)\"\n"),
             ["terminal-anchor-inset"]
         );
+    }
+
+    #[test]
+    fn composition_events_are_refused_by_name() {
+        let src = "component A\n  action a(v: string)\n    let x = v\n  view\n    column\n      input value=\"\" compositionstart=a compositionend=a\n      textarea value=\"\" compositionstart=a compositionend=a\n";
+        let errs = check(&contract_syntax::parse(src).unwrap()).unwrap_err();
+        let names = ["compositionstart", "compositionend"].into_iter().cycle();
+        assert_eq!(errs.len(), 4);
+        for (e, n) in errs.iter().zip(names) {
+            assert!(e.id == "terminal-refused" && e.message.contains(n), "{e}");
+        }
     }
 }

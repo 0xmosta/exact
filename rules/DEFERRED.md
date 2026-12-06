@@ -154,6 +154,17 @@ block and row actions reported in #283. The ruling names no take. Held
 modifiers continue to use `keyup` plus page focus; no new
 keyboard fact or Tab stop is admitted.
 
+**Composition session events (`compositionstart`, `compositionend`, Charlie,
+2026-12-05; #2787):** plain text `input` (`type` absent or `text`, `search`,
+`email`, `url`, `tel`) and plain `textarea` take `compositionstart=` and
+`compositionend=`, each handing its action the field's full value when an
+input method's session opens and when it ends (by commit or cancellation),
+with `compositionend` delivered after any `input` that commit causes. The web
+JS target delivers both; native targets, the terminal and watchOS refuse them
+by name pending their slices, and the web wasm target ignores them until its
+slice. The admission excludes `compositionupdate`, the Markdown editor,
+`KeyboardEvent.keyCode` and changes to bound-value write-back.
+
 **Taken off (Charlie, 2026-09-23: "Take off Messages as the Snapback4
 consumer. We don't need that on the list"):** the trade for web rendering
 (LLP 1048, below). Messages is no longer the Snapback4 consumer admitted

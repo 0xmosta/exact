@@ -1337,6 +1337,8 @@ impl Em<'_> {
                 | EventKind::Paste
                 | EventKind::Selectionchange
                 | EventKind::Beforeinput
+                | EventKind::Compositionstart
+                | EventKind::Compositionend
                 | EventKind::Beforeunload
                 // @ref LLP 1125 D8 — midi.js's listeners, through `onMIDI`.
                 | EventKind::Midimessage

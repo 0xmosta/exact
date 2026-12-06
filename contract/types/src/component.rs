@@ -758,6 +758,8 @@ pub(crate) fn handler_attr(name: &str) -> bool {
             | "paste"
             | "selectionchange"
             | "beforeinput"
+            | "compositionstart"
+            | "compositionend"
             | "beforeunload"
             | "midimessage"
             | "wheel"
@@ -988,6 +990,8 @@ fn refine_params_from_view(
                             }
                             "change"
                             | "input"
+                            | "compositionstart"
+                            | "compositionend"
                             | "key"
                             | "keycapture"
                             | "keyup"
