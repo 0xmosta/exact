@@ -74,6 +74,22 @@ enum Ty {
     Length,
 }
 
+/// The CSS absolute lengths besides px, which a calculation turns into px.
+pub(crate) const ABSOLUTE: [&str; 6] = ["in", "cm", "mm", "q", "pt", "pc"];
+
+/// Pixels in one of the `ABSOLUTE` units (CSS Values 4 section 6.2: 96px to the inch).
+pub(crate) fn absolute_px(unit: &str) -> Option<f64> {
+    Some(match unit.to_ascii_lowercase().as_str() {
+        "in" => 96.0,
+        "cm" => 96.0 / 2.54,
+        "mm" => 96.0 / 25.4,
+        "q" => 96.0 / 101.6,
+        "pt" => 96.0 / 72.0,
+        "pc" => 16.0,
+        _ => return None,
+    })
+}
+
 /// The math functions a length may open with.
 const FUNCTIONS: [&str; 4] = ["calc", "min", "max", "clamp"];
 
@@ -337,11 +353,14 @@ impl Calc {
             && matches!(&token, Token::Dimension { unit, .. }
                 if !unit.eq_ignore_ascii_case("px")
                     && !unit.eq_ignore_ascii_case("rem")
+                    && !ABSOLUTE.iter().any(|a| a.eq_ignore_ascii_case(unit))
                     && !ViewportUnit::ALL
                         .into_iter()
                         .any(|u| !u.is_container() && u.name().eq_ignore_ascii_case(unit)))
         {
-            return why("grid calculations take only px, rem, viewport units and %");
+            return why(
+                "grid calculations take only px, in, cm, mm, q, pt, pc, rem, viewport units and %",
+            );
         }
         match token {
             Token::Function(name) => {
@@ -380,18 +399,12 @@ impl Calc {
                 self.count()?;
                 let n = number_of(text);
                 let lower = unit.to_ascii_lowercase();
-                let px_per = match lower.as_str() {
+                let px_per = absolute_px(&lower).or_else(|| match lower.as_str() {
                     "px" => Some(1.0),
-                    "in" => Some(96.0),
-                    "cm" => Some(96.0 / 2.54),
-                    "mm" => Some(96.0 / 25.4),
-                    "q" => Some(96.0 / 101.6),
-                    "pt" => Some(96.0 / 72.0),
-                    "pc" => Some(16.0),
                     "ch" => Some(f64::from(super::super::cells::COLUMN)),
                     "lh" => Some(f64::from(super::super::cells::ROW)),
                     _ => None,
-                };
+                });
                 if let Some(scale) = px_per {
                     Ok((Node::Value(n * scale, Unit::Px), Ty::Length))
                 } else if let Some(unit) = ViewportUnit::ALL.into_iter().find(|u| u.name() == lower)
@@ -765,7 +778,7 @@ fn one_or(mut items: Vec<Node>, many: impl FnOnce(Vec<Node>) -> Node) -> Node {
 }
 
 /// A numeric token's value from its source text, as an `f64`.
-fn number_of(text: &str) -> f64 {
+pub(crate) fn number_of(text: &str) -> f64 {
     number(text.trim_start_matches(['\t', '\n', '\u{c}', '\r', ' '])).map_or(f64::NAN, |(n, _)| n)
 }
 
