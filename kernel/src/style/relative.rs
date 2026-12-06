@@ -568,6 +568,13 @@ pub(crate) fn of(id: StyleId, value: &StyleValue) -> Result<Option<(Unit, f32)>,
     if matches!(unit, Unit::Viewport(_)) && id.codec() == StyleCodec::Dimension {
         return Ok(None);
     }
+    // A track list and a position read a `rem` or viewport length in their
+    // own grammar, alone as among others (`10rem` as `10rem 1fr`).
+    if matches!(unit, Unit::Rem | Unit::Viewport(_))
+        && matches!(id.codec(), StyleCodec::Tracks | StyleCodec::ObjectPosition)
+    {
+        return Ok(None);
+    }
     if !admits_relative(id) {
         return Err(StyleValueError::WrongKind {
             style: id,
