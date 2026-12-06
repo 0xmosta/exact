@@ -352,7 +352,8 @@ impl<D: DataSource> Modules<D> for LinkedModules {
     }
 
     fn note_handles(&self, r: &mut Runner<D>, ticket: u64, source: &str, body: &[u8]) {
-        r.note_handles_linked(ticket, source, body)
+        r.note_handles_linked(ticket, source, body);
+        r.bind_listed_forward(ticket, source, body);
     }
 
     fn note_send(&self, r: &mut Runner<D>, ticket: u64, body: &[u8]) {

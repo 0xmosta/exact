@@ -158,6 +158,7 @@ mod live_time;
 pub mod midi;
 mod modules;
 pub use modules::{check_arrival_field, check_source_substitute, source_answer_readers, AppState};
+pub use modules::{read_listed, ListedKinds};
 mod calls;
 pub use calls::CallHow;
 mod module_seam;
@@ -588,6 +589,8 @@ pub struct Runner<D: DataSource> {
     churn: query::Churn,
     /// The agent's preferred answers of native modules' sources (LLP 1124 D7).
     extensions: module_seam::ModuleState,
+    /// Boot-validated listed input kinds per `plan.modules` row (`modules/listed.rs`).
+    listed: modules::listed::Listed,
     /// Who each commit, request and armed `then` comes from, and the
     /// invocation each is part of (`provenance.rs`).
     origins: provenance::Origins,
@@ -813,6 +816,7 @@ impl<D: DataSource> Runner<D> {
         {
             return Err(RunnerError::RootRegion);
         }
+        let listed = modules::listed::listed_rows(plan)?;
         let same_logic = carried.is_none_or(|c| c.data_revision.as_deref() == data.revision());
         data.bind(plan);
         // A cold boot forgets the kept answers no resource seeds (`kept::obsolete`); an app
@@ -1008,6 +1012,7 @@ impl<D: DataSource> Runner<D> {
             churn: Default::default(),
             activities: activities::Activities::default(),
             extensions: module_seam::ModuleState(seams.modules.state()),
+            listed,
             // Boot is the app's (LLP 1133.023 D7a), until `booted` below.
             origins: provenance::Origins::booting(),
             processes: Default::default(),

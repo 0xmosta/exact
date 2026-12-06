@@ -161,6 +161,7 @@ impl<D: DataSource> Runner<D> {
         for report in reports {
             let cause = self.report_cause(report.by);
             let mut request = report.request;
+            request.mutation_ticket = None;
             let ticket = self.next_ticket;
             self.next_ticket += 1;
             request.reach = self.reach_of(cause);

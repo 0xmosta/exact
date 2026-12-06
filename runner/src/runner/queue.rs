@@ -620,16 +620,22 @@ impl<D: DataSource> Runner<D> {
         source: &str,
         args: &[Value],
     ) -> Result<super::Answer, DataError> {
-        if let Some(answer) = self
-            .seams
-            .source_answer
-            .and_then(|f| f(&mut self.data, source, args))
+        if let Some(answer) = (!self.is_listed_source(source))
+            .then(|| {
+                self.seams
+                    .source_answer
+                    .and_then(|f| f(&mut self.data, source, args))
+            })
+            .flatten()
         {
             return answer.map(super::Answer::Now);
         }
         if Self::activity_send(source) {
             self.activity_request(source, args)
-        } else if let Some(outcome) = self.faults.take_source(source, false) {
+        } else if let Some(outcome) = (!self.is_listed_source(source))
+            .then(|| self.faults.take_source(source, false))
+            .flatten()
+        {
             self.take_fault_logs();
             match outcome {
                 super::faults::SourceFault::Fail(message) => Err(DataError::Failed(
@@ -746,7 +752,8 @@ impl<D: DataSource> Runner<D> {
                 self.land_write(target, write, &v);
                 Ok(Asked::Now(slot, v))
             }
-            Answer::Later(_) if !staged.is_empty() => {
+            Answer::Later(request) if !staged.is_empty() => {
+                self.discard_listed_forward(&request.body);
                 let why = "a socket mutation must answer synchronously";
                 self.discard_staged_sockets(&staged, why);
                 self.alert(super::lines::send_failed_now(&name(&self.plan), why));
@@ -791,6 +798,7 @@ impl<D: DataSource> Runner<D> {
     /// A request a refused transaction dropped before it was handed out:
     /// its continuation token is never dispatched, so the source forgets it.
     pub(super) fn discard_request(&mut self, request: &Request) {
+        self.discard_listed_forward(&request.body);
         if let Some(token) = request.continuation {
             self.data.discard(token);
         } else {

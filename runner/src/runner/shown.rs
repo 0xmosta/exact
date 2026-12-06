@@ -64,4 +64,12 @@ impl<D: DataSource> Runner<D> {
     pub fn top_layer_backdrop(&mut self, backdrop: Option<crate::geometry::TopLayerBackdrop>) {
         self.scrolled.top_layer_backdrop(&self.kernel, backdrop);
     }
+
+    /// The presenter's on-demand geometry for shaped inline runs.
+    pub fn set_inline_geometry(
+        &mut self,
+        read: Option<std::rc::Rc<dyn crate::geometry::InlineGeometry>>,
+    ) {
+        self.scrolled.inline = read;
+    }
 }

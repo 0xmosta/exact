@@ -47,8 +47,9 @@ impl<D: DataSource> Runner<D> {
         self.send_background(request);
     }
 
-    fn send_background(&mut self, request: Request) {
+    fn send_background(&mut self, mut request: Request) {
         debug_assert_eq!(request.continuation, Some(BACKGROUND));
+        request.mutation_ticket = None;
         // A fresh ticket each round: a host never sees a ticket it has
         // completed come back (the one request in flight is still one).
         let ticket = self.next_ticket;

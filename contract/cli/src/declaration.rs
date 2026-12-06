@@ -14,6 +14,7 @@ use std::path::Path;
 pub(crate) mod enum_order;
 mod implementation;
 mod json;
+mod origin;
 mod permissions;
 
 pub(crate) use json::{agent_shapes, agent_value_fits};
@@ -515,6 +516,7 @@ fn member_decl(
             sub.insert(field.into(), spec[field].clone());
         }
     }
+    origin::checked(member, sub.get("origin"), &Map::new())?;
     if !interface["grants"].is_null() && !sub.contains_key("grants") {
         sub.insert("grants".into(), interface["grants"].clone());
     }
@@ -881,24 +883,7 @@ fn substitute(entry: &Value, interface: &Value) -> Result<String, String> {
             // `{"none": ["tool", "wake"]}`: refused while any of those is
             // among the call's possible causes (LLP 1133.035 D16 item 6);
             // `action` too, a background action's or a control press's.
-            "origin" => check(
-                matches!(value.as_str(), Some("app" | "person" | "input"))
-                    || (value["is"] == "app"
-                        && value["whenAny"].as_array().is_some_and(|any| {
-                            (any.iter()).all(|o| {
-                                o.as_str()
-                                    .is_some_and(|o| !object(&entry["options"])[o].is_null())
-                            })
-                        }))
-                    || (value.as_object().is_some_and(|o| o.len() == 1)
-                        && value["none"].as_array().is_some_and(|none| {
-                            !none.is_empty()
-                                && none.iter().all(|w| {
-                                    matches!(w.as_str(), Some("device" | "wake" | "tool" | "action"))
-                                })
-                        })),
-                "`origin` is \"app\", \"person\", \"input\", {\"whenAny\": [its options], \"is\": \"app\"}, or {\"none\": [\"device\", \"wake\", \"tool\" or \"action\"]}",
-            )?,
+            "origin" => {}
             "foreground" => check(value.is_boolean(), "`foreground` is true or false")?,
             // A `foreground` name admitted while hidden when the app holds a
             // call, on iOS and Android (LLP 1133.033 D10).
@@ -1086,6 +1071,7 @@ fn substitute(entry: &Value, interface: &Value) -> Result<String, String> {
         };
         out.insert(key.into(), value.clone());
     }
+    origin::checked(name, out.get("origin"), object(&entry["options"]))?;
     Ok(Value::Object(out).to_string())
 }
 

@@ -438,6 +438,7 @@ impl<D: DataSource> Runner<D> {
             Ok(Answer::Later(mut request)) => {
                 let ticket = self.next_ticket;
                 self.next_ticket += 1;
+                request.mutation_ticket = None;
                 request.reach = self.reach_of(run.cause);
                 if request.module.is_some() {
                     run.module = request.module.clone();

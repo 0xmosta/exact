@@ -391,6 +391,17 @@ impl Cause {
         self.input && self.only(CallOrigin::App)
     }
 
+    /// Standing input evidence for a listed row (LLP 1133.002 D14).
+    pub(in crate::runner) fn admits_listed(
+        self,
+        kinds: super::modules::ListedKinds,
+        hidden: bool,
+    ) -> bool {
+        debug_assert!(self.causes.0 != 0);
+        let allowed = Causes::bit(CallOrigin::App) | Causes::bit(CallOrigin::Device);
+        self.input && kinds.window() && !hidden && self.causes.0 & !allowed == 0
+    }
+
     pub(in crate::runner) fn ordinary_app(self) -> bool {
         Cause {
             input: false,

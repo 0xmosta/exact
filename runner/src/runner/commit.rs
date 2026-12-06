@@ -63,14 +63,6 @@ pub(super) struct Published {
 }
 
 impl<D: DataSource> Runner<D> {
-    /// The presenter's on-demand geometry for shaped inline runs.
-    pub fn set_inline_geometry(
-        &mut self,
-        read: Option<std::rc::Rc<dyn crate::geometry::InlineGeometry>>,
-    ) {
-        self.scrolled.inline = read;
-    }
-
     /// Before a commit, including every resource field a refusal restores.
     pub(super) fn checkpoint(&mut self) -> Checkpoint {
         self.start_commit();
@@ -1402,6 +1394,8 @@ impl<D: DataSource> Runner<D> {
         // A request the app aborted before it was handed out is never sent:
         // the next pump answers it aborted.
         requests.retain(|r| !self.module_aborts.contains(&r.ticket));
+        // Only a live mutation's own native call may carry `mutation_ticket` (`append_request`).
+        self.clear_unowned_mutation_tickets(&mut requests);
         let mut requests = self.hold_data_timers(requests);
         self.issue_completions(&mut requests);
         requests

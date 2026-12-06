@@ -55,6 +55,8 @@ mod handles;
 mod invoke;
 mod keyed;
 mod letgo;
+pub(in crate::runner) mod listed;
+pub use listed::{read_listed, ListedKinds};
 mod members;
 mod network;
 mod permits;
@@ -65,6 +67,8 @@ mod seam;
 pub(in crate::runner) use seam::LinkedModules;
 #[cfg(test)]
 mod grant_scope_tests;
+#[cfg(test)]
+mod listed_tests;
 mod services;
 mod sheet;
 mod spans;
@@ -367,11 +371,11 @@ impl<D: DataSource> Runner<D> {
         &mut self,
         target: Target,
         source: &str,
-        args: &[Value],
+        raw: &[Value],
         ty: TypesId,
     ) -> Result<Answer, DataError> {
         let row = self.module_row(source);
-        let mut args = self.args_json(&row, args);
+        let mut args = self.args_json(&row, raw);
         self.clamp_bounds(&row, &mut args);
         self.resolve_of(&row, &mut args);
         let send = target.mutation().is_some();
@@ -392,7 +396,9 @@ impl<D: DataSource> Runner<D> {
             cause,
             timeout,
         };
-        let out = self.module_decided(called, &row, args, decision);
+        let out = self
+            .listed_scripted(&row, &decision, target, source, raw, ty)
+            .unwrap_or_else(|| self.module_decided(called, &row, args, decision));
         self.extensions.samples.asking = None;
         out
     }
@@ -430,7 +436,9 @@ impl<D: DataSource> Runner<D> {
                 if feeds {
                     self.fed_send(&row, &args, cause);
                 }
-                Ok(Answer::Later(self.bound_request(&row, args, reader)))
+                let request = self.bound_request(&row, args, reader);
+                self.stage_listed_forward(&row, target, &request.body, cause);
+                Ok(Answer::Later(request))
             }
             Decision::Now(json) => {
                 let json = self.listed_or(&row, &args, json);
@@ -1123,12 +1131,7 @@ impl<D: DataSource> Runner<D> {
         let mut args = v.get("args").cloned().unwrap_or(json!({}));
         self.clamp_bounds(&row, &mut args);
         self.resolve_of(&row, &mut args);
-        let cause = self.arriving_data_cause().with_input_from(
-            native
-                .mutation_ticket
-                .map(|t| self.ticket_cause(t))
-                .unwrap_or(Cause::none()),
-        );
+        let cause = self.module_call_cause(&row, native);
         self.with_module_grants(native.grants.as_deref(), |this| {
             // A send that answers nothing (LLP 1133.004 D5) settles once done,
             // as does one that lists what it answers (`region_list.rs`).

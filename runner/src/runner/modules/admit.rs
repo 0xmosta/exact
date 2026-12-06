@@ -193,6 +193,9 @@ impl<D: DataSource> Runner<D> {
             self.log(format!("{}: refused, {why}", self.key(row)));
             return Decision::Now(refused);
         }
+        if let Some(kinds) = self.listed_kinds(row) {
+            return self.decide_listed(row, cause, kinds);
+        }
         if self.route(row) != Route::Substitute && self.substitute(row)["shortcut"] == "register" {
             self.note_shortcut_site(row, args, cause);
         }
@@ -556,7 +559,11 @@ impl<D: DataSource> Runner<D> {
                 .join(" or "),
             other => other.as_str().unwrap_or_default().to_owned(),
         };
-        match &sub["nameGrants"] {
+        let row_grants = match &sub["nameGrants"] {
+            Json::Null if self.listed_kinds(row).is_some() => &sub["grants"],
+            other => other,
+        };
+        match row_grants {
             Json::Object(by_argument) => {
                 for (argument, line) in by_argument {
                     if given(args, argument) && !granted(line) {

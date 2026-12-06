@@ -364,8 +364,13 @@ pub(crate) fn held(name: &str) -> Result<bool, String> {
 pub(in crate::runner) fn held_to_app(sub: &Json, args: &Json) -> bool {
     match &sub["origin"] {
         Json::Object(o) if o.contains_key("none") => false,
-        Json::Object(o) => (o["whenAny"].as_array().into_iter().flatten())
-            .any(|a| a.as_str().is_some_and(|a| given(args, a))),
+        Json::Object(o) => o
+            .get("whenAny")
+            .and_then(Json::as_array)
+            .is_some_and(|any| {
+                any.iter()
+                    .any(|a| a.as_str().is_some_and(|a| given(args, a)))
+            }),
         o => o == "app",
     }
 }

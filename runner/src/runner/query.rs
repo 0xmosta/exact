@@ -67,10 +67,13 @@ impl<D: DataSource> Runner<D> {
         let source = self.plan.str(row.source).to_string();
         let resource = self.plan.str(row.name).to_string();
         check_arguments(&resource, args)?;
-        if let Some(answer) = self
-            .seams
-            .source_answer
-            .and_then(|f| f(&mut self.data, &source, args))
+        if let Some(answer) = (!self.is_listed_source(&source))
+            .then(|| {
+                self.seams
+                    .source_answer
+                    .and_then(|f| f(&mut self.data, &source, args))
+            })
+            .flatten()
         {
             self.log(lines::query(&resource, &source));
             self.count_ask(i);
@@ -80,8 +83,9 @@ impl<D: DataSource> Runner<D> {
         }
         // Scripted `answer source` (#2322, #2571) intercepts reserved sources too,
         // matching `contract verify` (`Oracle::platform_answer`) and web-js.
-        if let Some(super::faults::SourceFault::Answer(json)) =
-            self.faults.take_source(&source, true)
+        if let Some(super::faults::SourceFault::Answer(json)) = (!self.is_listed_source(&source))
+            .then(|| self.faults.take_source(&source, true))
+            .flatten()
         {
             self.log(lines::query(&resource, &source));
             self.count_ask(i);
@@ -176,7 +180,10 @@ impl<D: DataSource> Runner<D> {
         }
         // Driver source fault or scripted answer (`fail source`, `answer source`, #2294, #2322):
         // intercepts non-reserved resources before module, declared-fetch, or app data dispatch.
-        if let Some(outcome) = self.faults.take_source(&source, false) {
+        if let Some(outcome) = (!self.is_listed_source(&source))
+            .then(|| self.faults.take_source(&source, false))
+            .flatten()
+        {
             self.log(lines::query(&resource, &source));
             self.count_ask(i);
             self.take_fault_logs();
