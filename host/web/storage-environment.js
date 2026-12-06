@@ -34,10 +34,9 @@ export const fileVersion = () => fillRandom(new Uint32Array(4)).join('-');
 // its store, or a picker its own, after a navigation opens the same one
 // (recipes F9). A worker has no entry and is handed its key.
 export const launchHref = () => globalThis.performance?.getEntriesByType?.('navigation')[0]?.name ?? location.href;
-// A development build's app directory, as twelve hex digits (scripts/agent-launch.mjs
-// `appDigest`): host/web-js/build.mjs writes it; a release (`--production`) leaves it
-// null. Every app the dev server serves shares its origin (127.0.0.1:8765), so a
-// development store is the app's id's and its directory's (LLP 1116.004 D8).
+// A development build's resolved app id, as twelve hex digits (scripts/agent-launch.mjs
+// `developmentStoreName`): host/web-js/build.mjs writes it; a release (`--production`) leaves
+// it null. Development apps share the dev server's origin, so this scopes by id apart from release (LLP 1116.004 D8).
 const DEVELOPMENT_STORE = null;
 // Whose store a page opens: the app's, or for a scripted drive (`?agent`) only
 // a scratch store the drive names (`&storage=<name>`, `agent.mjs --storage`),

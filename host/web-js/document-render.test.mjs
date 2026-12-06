@@ -1,11 +1,11 @@
 import { beforeAll, test, expect } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { webCompiler } from './module.mjs';
 import { analyze, rootOf } from './page-style.mjs';
 import { open } from '../../scripts/agent.mjs';
 import { drivable, engineTests, need } from '../../scripts/coverage.mjs';
-import { appDigest, chromium, suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { chromium, developmentStoreName, suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { renderedPages, warmRustRenderer } from './rendered-pages.mjs';
 import { builtFile } from './content-names.mjs';
 
@@ -962,8 +962,8 @@ component App
 `, async (_, html, dist) => {
     expect(html('')).toContain('data-activate="interaction"');
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => new Response(Bun.file(resolve(dist, new URL(req.url).pathname.slice(1) || 'index.html'))) });
-    // A development build keeps its store under the app directory's digest (rt.js `Kept`)
-    const key = `exact.secret.@${appDigest(realpathSync(dirname(dist)))}/name`, browser = await suiteBrowser();
+    // A development build keeps its store under the resolved app id's digest (rt.js `Kept`)
+    const key = `exact.secret.@${developmentStoreName('test.heads')}/name`, browser = await suiteBrowser();
     try {
       for (const kept of [null, 'ada']) {
         const page = await browser.newPage();

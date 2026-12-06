@@ -2239,11 +2239,15 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
 - **A drive shows another app's data.** Cause: a store is named by the app's id, and
   apps made before `exact new` wrote a unique id share one when they share a name
   (`com.example.contacts-exact2`, a bake-off's every round): a native drive's
-  `--storage s1`, a simulator's container and the installed app are that id's. The
-  web keeps a development store by the app's folder too, so there it is the app's
-  own. Fix: give an older app an id of its own, in `app.json`'s `app.id` (and `id`),
-  as `exact new` writes them (`com.example.<name>-3f9a2c`), and in an `appId` its
-  `app.ts` exports.
+  `--storage s1`, a simulator's container and the installed app are that id's. A
+  development web build names its browser storage by the app's resolved id too
+  (`app.id` with any selected variant's `idSuffix`), kept apart from a release build
+  on the same origin; two checkouts of one app share browser storage, while a web
+  drive's `--storage <name>` still isolates Chrome's profile and port by directory as
+  well as id. Existing browser data written under the older directory-keyed
+  development names is left behind and not migrated. Fix: give an older app an id of
+  its own, in `app.json`'s `app.id` (and `id`), as `exact new` writes them
+  (`com.example.<name>-3f9a2c`), and in an `appId` its `app.ts` exports.
   (LLP 1116.004 D8, bake-off round 6 contacts.)
 
 - **A key kept with `store.keepKey` is gone after a reload on the WebKit carrier.**

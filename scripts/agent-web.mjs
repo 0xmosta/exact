@@ -257,6 +257,8 @@ async function openWebUnlocked({
       [
         resolve(ROOT, 'host/web-js/build.mjs'),
         selected.name,
+        '--resolved-app-id',
+        selected.id,
         '--plan',
         resolve(plan),
         '--out',

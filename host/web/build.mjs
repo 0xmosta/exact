@@ -399,19 +399,20 @@ const target = ['--js', '--wasm'].find((flag) => process.argv.includes(flag));
 const bakeOnly = process.argv.includes('--bake');
 const checkOnly = process.argv.includes('--check');
 const sizes = process.argv.includes('--sizes');
+const json = process.argv.includes('--json');
 const callerCwd = process.cwd(), args = process.argv.slice(2);
 const explicitOut = webPathArgument(args, callerCwd, '--out');
 if (explicitOut) process.argv.splice(2 + args.indexOf('--out'), 2);
-process.argv = process.argv.filter((a) => !['--js', '--wasm', '--bake', '--check', '--sizes'].includes(a));
+process.argv = process.argv.filter((a) => !['--js', '--wasm', '--bake', '--check', '--sizes', '--json'].includes(a));
 // `--render <rust|js|none>`: the JS target's pages at build (host/web-js/build.mjs).
-const renderFlag = process.argv.indexOf('--render');
-const render = renderFlag < 0 ? [] : process.argv.splice(renderFlag, 2);
+let render = [];
+for (let i; (i = process.argv.indexOf('--render')) >= 0;) render = process.argv.splice(i, 2);
 // `--out <dir>`: the JS target's build written there, a site to host (LLP 1153 D3), in place of target/web-dist.
 const outDir = explicitOut?.arg;
 const envOut = process.env.EXACT_WEB_DIST;
 const outOption = explicitOut ?? (envOut ? webBuildPath(callerCwd, envOut) : null);
 if (!explicitOut && outOption && !checkOnly) requireWebOutput(outOption);
-const app = resolveApp(process.argv[2]);
+const app = resolveApp(process.argv.slice(2).find((a) => !a.startsWith('-')));
 if ((app.manifest.host?.web?.base ?? '/') !== '/' && (target === '--wasm' || bakeOnly || app.manifest.game)) {
   throw new Error('host.web.base: the wasm target and native update store require /; build a standalone JS site');
 }
@@ -480,11 +481,9 @@ if (target !== '--wasm' && !game && !bakeOnly) {
   // changed since then, so a source changed or gone while it compiles, or a build published over it
   // meanwhile, is a change, never taken as built. A site to host is no drive's, and its marker names no source.
   const inputsAt = Date.now(), inputs = outDir ? null : webInputDigests(app, true, inputRoots), sources = appSources(app.dir, dist).digest;
-  // A hosted release's storage uses the ID in its receipt. The crate name can differ from the app selector.
-  const release = outDir
-    ? { flags: ['--production', '--resolved-app-id', app.id], env: { EXACT_UPDATE_TRUST: 'production' } }
-    : { flags: [], env: {} };
-  const js = spawnSync(process.execPath, [fileURLToPath(new URL('../web-js/build.mjs', import.meta.url)), app.name, '--out', stage, ...render, ...release.flags, ...(sizes ? ['--sizes'] : [])], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 64 << 20, env: { ...process.env, EXACT_APP_DIR: app.dir, EXACT_WEB_DIST:dist, ...release.env } });
+  // Storage uses the ID in the receipt. The crate name can differ from the app selector.
+  const release = outDir ? { flags: ['--production'], env: { EXACT_UPDATE_TRUST: 'production' } } : { flags: [], env: {} };
+  const js = spawnSync(process.execPath, [fileURLToPath(new URL('../web-js/build.mjs', import.meta.url)), app.name, '--out', stage, '--resolved-app-id', app.id, ...render, ...release.flags, ...(sizes ? ['--sizes'] : [])], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 64 << 20, env: { ...process.env, EXACT_APP_DIR: app.dir, EXACT_WEB_DIST:dist, ...release.env } });
   // What it says names the output, not the stage.
   const said = (text) => (text ?? '').replaceAll(stage, dist);
   js.stderr = said(js.stderr);
@@ -529,7 +528,7 @@ if (target !== '--wasm' && !game && !bakeOnly) {
     stage = null;
     if (outDir) console.log(hostingNotes(dist, existsSync(resolve(app.dir, 'exact.mjs')) ? 'bun exact.mjs serve' : 'bun host/web/serve.mjs').join('\n'));
     // A release is `--out`'s alone: without it the JS target builds for development, whatever EXACT_UPDATE_TRUST says.
-    if (process.argv.includes('--json')) reportBuilt({ path: dist, target: 'web', trust: outDir ? 'production' : 'development' });
+    if (json) reportBuilt({ path: dist, target: 'web', trust: outDir ? 'production' : 'development' });
     process.exit(0);
   }
   // Its warnings as a success says them: the colours in one line unless a drive reads each (`EXACT_WARNINGS_WHOLE`).
@@ -969,12 +968,12 @@ writeFileSync(resolve(stage, '.exact-build.json'), JSON.stringify({
 // In place in one step where the system has one (serve.mjs `replaceBuild`).
 publishWarmGame(app, stage, dist, warmInputs, buildReceipt, {...buildEnv, EXACT_GAME_PROOF_PROFILE:proofProfile}, publish);
 stage = null;
-if (bakeOnly && process.argv.includes('--json')) reportBuilt({ path: dist, target: 'web', trust: buildEnv.EXACT_UPDATE_TRUST });
+if (bakeOnly && json) reportBuilt({ path: dist, target: 'web', trust: buildEnv.EXACT_UPDATE_TRUST });
 if (bakeOnly) { console.log(`${relative(process.cwd(), dist) || "."}: the bake (no wasm): app.plan ${kib(planBytes.length)}, ${sealed.report}, index.html; documents: ${documentNote}${authNote}; modules: ${moduleNote}`); process.exit(0); }
 const textFlowWasm = readFileSync(resolve(dist, 'textflow.wasm'));
 const markdownEditor = readFileSync(resolve(dist, 'markup-editor.wasm'));
 console.log(`${relative(process.cwd(), dist) || "."}: app.wasm ${kib(wasm.length)} (${kib(gzipSync(wasm, { level: 9 }).length)} gzip; ${optNote}), index.html, glue.js, app.plan ${kib(planBytes.length)}, ${sealed.report}; documents: ${documentNote}${authNote}; GPU: ${gpuNote}; modules: ${moduleNote}; markup-editor.wasm ${kib(markdownEditor.length)} (${kib(gzipSync(markdownEditor, { level: 9 }).length)} gzip), on demand; textflow.wasm ${kib(textFlowWasm.length)} (${kib(gzipSync(textFlowWasm, { level: 9 }).length)} gzip), on demand`);
-if (process.argv.includes('--json')) reportBuilt({ path: dist, target: 'web', trust: buildEnv.EXACT_UPDATE_TRUST });
+if (json) reportBuilt({ path: dist, target: 'web', trust: buildEnv.EXACT_UPDATE_TRUST });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

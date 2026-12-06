@@ -393,7 +393,7 @@ export function resolveApp(nameOrCrate, { useOutput = true } = {}) {
   if (path) nameOrCrate = undefined;
   let name = nameOrCrate ? String(nameOrCrate).replace(/-(web|apple|ios|macos|linux|windows|gpu)$/, '') : outside ? basename(outside) : 'caltrain';
   // Keep the directory selector separate from the crate identity, so a child can select this app again.
-  const selector = path ?? name;
+  const selector = path ?? (nameOrCrate ? name : outside ?? name);
   let dir = outside ?? resolve(ROOT, 'apps', name);
   if (!outside && !existsSync(resolve(dir, 'app.contract')) && existsSync(resolve(ROOT, 'game/games', name, 'app.contract'))) dir = resolve(ROOT, 'game/games', name);
   if (!existsSync(resolve(dir, 'app.contract'))) throw new Error(`no app at ${dir} (no app.contract)${outside ? '' : '; set EXACT_APP_DIR for an app outside this repo'}`);
@@ -457,16 +457,17 @@ export function resolveApp(nameOrCrate, { useOutput = true } = {}) {
   // authored workspace's lock checked. Every build helper reads `workspace`, so every build passes here; a web
   // verb reads `dir` and `target` and runs no Cargo (D2.1). A generated app's GPU crates build in `.exact/gpu`
   // (LLP 1153.003 D5.1; `gpuWorkspace` is null without any), any other app's with its host crates.
-  let rusted = false, gpuWorkspace = generated ? null : workspace;
-  const rust = () => {
-    if (rusted) return workspace;
+  let settled = null, gpuWorkspace = generated ? null : workspace;
+  function rust(current = this?.manifest ?? manifest) {
+    const key = generated ? `${JSON.stringify(current)}\0${existsSync(resolve(dir, 'gpu/Cargo.toml'))}` : true;
+    if (settled === key) return workspace;
     output();
-    rusted = true;
     // A deploy builds its capture of the app where the app builds (scripts/deploy.mjs `materializeSnapshot`).
-    if (process.env.CARGO_TARGET_DIR && own !== ROOT && !process.env.EXACT_DEPLOY_CAPSULE) claimTargetCrates(target, name, dir);
-    if (generated) gpuWorkspace = settleShells(dir, manifest, name); else checkLock?.();
+    if (settled === null && process.env.CARGO_TARGET_DIR && own !== ROOT && !process.env.EXACT_DEPLOY_CAPSULE) claimTargetCrates(target, name, dir);
+    if (generated) gpuWorkspace = settleShells(dir, current, name); else checkLock?.();
+    settled = key;
     return workspace;
-  };
+  }
   if (useOutput) startSweep(target);
   let packages;
   const prepare = (refresh = false, options) => {
@@ -492,8 +493,8 @@ export function resolveApp(nameOrCrate, { useOutput = true } = {}) {
   return {
     name, dir, get target() { return output(); }, crate, generated, rust, outside: !!outside,
     selector,
-    get workspace() { return rust(); },
-    get gpuWorkspace() { rust(); return gpuWorkspace; },
+    get workspace() { return this.rust(); },
+    get gpuWorkspace() { this.rust(); return gpuWorkspace; },
     cargoPackage, prepare,
     get hasGpu() {
       if (manifest.game !== undefined) return true;
@@ -526,6 +527,12 @@ export function resolveApp(nameOrCrate, { useOutput = true } = {}) {
     declared: existsSync(resolve(dir, 'app.json')),
   };
 }
+
+/** The app's current manifest from `app.json` or its original selector's defaults; null if `app.json` is invalid. */
+export const currentManifest = app => { try { return readManifest(app.dir, basename(app.selector ?? app.dir)); } catch { return null; } };
+/** A view of `app` with `manifest` overlaid, preserving lazy getters (`target`, `workspace`, `gpuWorkspace`, `hasGpu`), and mutator (`idOnly` keeps `app.manifest` on failed builds). */
+export const withManifest = (app, manifest) => manifest ? Object.create(app, { manifest: { value: manifest, enumerable: true }, id: { value: manifest.app.id, enumerable: true }, displayName: { value: manifest.app.name, enumerable: true }, origin: { value: manifest.app.origin ?? null, enumerable: true } }) : app;
+export const applyManifest = (app, manifest, { idOnly = false } = {}) => { if (manifest) Object.assign(app, idOnly ? { id: manifest.app.id } : { manifest, id: manifest.app.id, displayName: manifest.app.name, origin: manifest.app.origin ?? null }); };
 
 /** Android's store identity (LLP 1030 D2); the shared id remains the default. */
 export const androidPackageId = manifest => (manifest.host?.android?.id ?? manifest.app.id).replaceAll('-', '_');

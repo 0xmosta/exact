@@ -84,12 +84,12 @@ const readIn = (dir, path) => { try { return readFileSync(resolve(dir, path), 'u
 
 /** Builds the web app when its dist is missing or older than its sources, as the driver would refuse it:
  * null when fresh, else `{ ms, code, warnings, output }`. */
-async function webBuild(app) {
+export async function webBuild(app) {
   const [{ webDist }, { builtAppMatches, jsTargetBuild }, { webChanges }] = await Promise.all([import('./app.mjs'), import('../host/web/serve.mjs'), import('./agent-launch.mjs')]);
   const dist = webDist(app);
   if (await builtAppMatches(dist, app) && jsTargetBuild(dist) && !webChanges(dist, app).all.length) return null;
   const started = Date.now();
-  const r = spawnSync(process.execPath, [resolve(ROOT, 'host/web/build.mjs'), app.name], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20, env: { ...process.env, EXACT_APP_DIR: app.dir } });
+  const r = spawnSync(process.execPath, [resolve(ROOT, 'host/web/build.mjs'), app.selector ?? app.name], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20, env: { ...process.env, EXACT_APP_DIR: app.dir } });
   const output = `${r.stdout ?? ''}${r.stderr ?? ''}`;
   return { ms: Date.now() - started, code: r.status ?? 1, output, warnings: buildWarnings(output) };
 }

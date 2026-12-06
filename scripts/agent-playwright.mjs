@@ -97,7 +97,7 @@ async function files({ plan, pageURL, app, webDist, port, env }) {
   let served = dist, planBuild = null;
   if (js && plan) {
     planBuild = mkdtempSync(resolve(tmpdir(), 'exact-agent-plan-'));
-    const b = spawnSync(process.execPath, [resolve(ROOT, 'host/web-js/build.mjs'), selected.name, '--plan', resolve(plan), '--out', planBuild, '--render', 'none',
+    const b = spawnSync(process.execPath, [resolve(ROOT, 'host/web-js/build.mjs'), selected.name, '--resolved-app-id', selected.id, '--plan', resolve(plan), '--out', planBuild, '--render', 'none',
       ...(existsSync(resolve(dist, 'rust/wasm/app.module.wasm')) ? ['--data', dist] : [])], { cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: selected.dir }, encoding: 'utf8', maxBuffer: 64 << 20 });
     if (b.status !== 0) { rmSync(planBuild, { recursive: true, force: true }); throw new Error(`--plan ${plan}: its JS build failed: ${(b.stderr ?? '').trim().split('\n').slice(-3).join(' ')}`); }
     served = planBuild;

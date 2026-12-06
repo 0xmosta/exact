@@ -548,7 +548,7 @@ test('the development error shell restores the app scheme before its client', as
   const shell = glueNode(source, n => n.type === 'TemplateLiteral' && n.quasis[0]?.value.raw.startsWith('<!doctype html><meta charset="utf-8">') && n);
   const { schemeHead } = await import('../web/look.mjs');
   const { developmentStatePrefix } = await import('./glue.mjs');
-  const html = new Function('schemeHead', 'developmentStatePrefix', 'appDigest', 'realpathSync', 'app', 'client', 'seq', 'logicRevision', `return ${shell}`)(schemeHead, developmentStatePrefix, () => 'fixture', x => x, { dir: 'fixture' }, () => '', 0, null);
+  const html = new Function('schemeHead', 'developmentStatePrefix', 'developmentStoreName', 'app', 'client', 'seq', 'logicRevision', `return ${shell}`)(schemeHead, developmentStatePrefix, id => id, { id: 'fixture' }, () => '', 0, null);
   const server = Bun.serve({ port: 0, fetch() { return new Response(html, { headers: { 'content-type': 'text/html' } }); } });
   const browser = await suiteBrowser();
   try {

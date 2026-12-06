@@ -17,7 +17,7 @@ import { createServer, request } from 'node:http';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, watch as fsWatch, writeFileSync } from 'node:fs';
 import { basename, dirname, relative, resolve, sep } from 'node:path';
 import { acceptsHTML, appDocumentPath, webRequestURL } from '../../scripts/origin.mjs';
-import { appDigest, compilerError, compilerWarnings, INPUT_TREE, OUTPUT, listenOn, oneScheme } from '../../scripts/agent-launch.mjs';
+import { compilerError, compilerWarnings, developmentStoreName, INPUT_TREE, OUTPUT, listenOn, oneScheme } from '../../scripts/agent-launch.mjs';
 import { builtSettings } from '../../js/bake/src/__exact_env.mjs';
 import { alsoOnIPv6Loopback, appManifestDigest, appSources, buildFileCards, listenDelay, replaceBuild, saveTrace, sendStaticBody, watchLauncher, webContentType } from '../web/serve.mjs';
 import { sendDevBody } from '../web/compression.mjs';
@@ -26,7 +26,7 @@ import { besidePattern } from '../web/beside.mjs';
 import { agentParameters, editQuery } from '../web/agent-parameters.js';
 import { cargoContractReads, changedContractReads, contractReadReceipt } from '../../scripts/web-build.mjs';
 import { partitionWebRoots, webSourceRoots } from '../web/build.mjs';
-import { cargoEnvironment, shaderWatchRoots } from '../../scripts/app.mjs';
+import { applyManifest, cargoEnvironment, currentManifest, shaderWatchRoots, withManifest } from '../../scripts/app.mjs';
 import { within } from '../../scripts/paths.mjs';
 import { localInstaller } from '../web/local-install.mjs';
 import { attachDevControls, createLaunchGate } from '../web/dev-keys.mjs';
@@ -134,23 +134,23 @@ function mapDesignSource(app, dir) {
  * it was and resolves `{superseded}`: what it read is older than the files.
  * With none, it is published whatever moved. `cancelled()` still sets it
  * aside during shutdown, including the final startup attempt. */
-function build(app, dist, keep = () => false, compiler = null, superseded = null, cancelled = () => false) {
+export function build(app, dist, keep = () => false, compiler = null, superseded = null, cancelled = () => false) {
   // One stage per dist: two loops on one target/ (two apps outside a workspace, or one CARGO_TARGET_DIR) never
   // build into each other's.
   const stage = resolve(app.target, 'web-js-dev-stage', createHash('sha256').update(resolve(dist)).digest('hex').slice(0, 16));
   rmSync(stage, { recursive: true, force: true });
   // The app's `file:` packages as their directories hold them, before the build begins: installed during it, they
   // would be sources moved since it began, and it would be set aside (#115).
-  try { installedFileDependencies(app.dir); } catch (error) { return Promise.resolve({ packages: devPackages(stage), error: error.message }); }
-  const began = Date.now(), sources = appSources(app.dir, resolve(dist)).digest;
+  try { installedFileDependencies(app.dir); } catch (error) { applyManifest(app, currentManifest(app), { idOnly: true }); return Promise.resolve({ packages: devPackages(stage), error: error.message }); }
+  const began = Date.now(), sources = appSources(app.dir, resolve(dist)).digest, manifest = currentManifest(app), shown = withManifest(app, manifest);
   // The app's own inputs beside its Contract sources, and which were there.
   const own = [designPath(app.dir) ?? resolve(app.dir, 'app.forma'), resolve(app.dir, 'app.ts'), resolve(app.dir, 'app.json'), resolve(app.dir, '.exact/backend-origin'), resolve(app.dir, '.env.local'), resolve(app.dir, '.env')];
   const there = new Set(own.filter((path) => existsSync(path)));
   const known = new Set(lastSources.filter((path) => existsSync(path)));
-  return new Promise((done) => {
-    // The JS target's build itself, rendering no pages (every route is the
-    // shell), with the completion marker host/web/build.mjs writes.
-    const child = building = spawn(process.execPath, [resolve(root, 'host/web-js/build.mjs'), app.name, '--out', stage, '--render', 'none', '--dev'],
+  return new Promise((resolveDone) => {
+    const done = (result) => { if (!result.superseded) applyManifest(app, manifest, { idOnly: Boolean(result.error) }); resolveDone(result); };
+    // The JS target's shell-only build, with host/web/build.mjs's completion marker.
+    const child = building = spawn(process.execPath, [resolve(root, 'host/web-js/build.mjs'), app.name, ...(manifest ? ['--resolved-app-id', manifest.app.id] : []), '--out', stage, '--render', 'none', '--dev'],
       { cwd: root, env: { ...process.env, EXACT_APP_DIR: app.dir, ...(compiler ? { EXACT_WEB_COMPILER: compiler } : {}) }, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true });
     let log = '';
     child.stdout.on('data', (d) => { log += d; });
@@ -188,7 +188,7 @@ function build(app, dist, keep = () => false, compiler = null, superseded = null
       const said = log.split('\n').filter((l) => l.trim() && !/^\s*(Compiling|Finished|Running|warning)/.test(l) && !compilerWarnings(l).length), first = said.findIndex(compilerError);
       if (code !== 0) { rmSync(stage, { recursive: true, force: true }); return done({ packages, error: said.slice(first >= 0 ? Math.min(first, Math.max(0, said.length - 12)) : -12).join('\n') || `build exited ${code}` }); }
       let cargo, roots;
-      try { roots = webSourceRoots(app, true); cargo = cargoContractReads(roots, began); }
+      try { roots = webSourceRoots(shown, true); cargo = cargoContractReads(roots, began); }
       catch (error) { rmSync(stage, { recursive: true, force: true }); return done({ packages, error: error.message }); }
       packages.roots = roots;
       const files = roots.filter(root => root.file).map(root => root.file);
@@ -208,8 +208,8 @@ function build(app, dist, keep = () => false, compiler = null, superseded = null
         // `sources` as host/web/build.mjs records it: null when a file came or went while it built.
         const after = appSources(app.dir, resolve(dist)).digest;
         filesBuilt = buildFileCards(stage);
-        writeFileSync(resolve(stage, '.exact-build.json'), JSON.stringify({ exactBuild: 1, target: 'js', app: { id: app.id, name: app.displayName },
-          manifestSha256: appManifestDigest(app), files: filesBuilt, sources: after === sources ? after : null,
+        writeFileSync(resolve(stage, '.exact-build.json'), JSON.stringify({ exactBuild: 1, target: 'js', app: { id: shown.id, name: shown.displayName },
+          manifestSha256: appManifestDigest(shown), files: filesBuilt, sources: after === sources ? after : null,
           reads: { contract: contractReadReceipt(resolve(stage, '.gen')), cargo }, ...builtSettings(stage) }) + '\n');
       } catch (error) { rmSync(stage, { recursive: true, force: true }); return done({ packages, error: error.message }); }
       // Once more after the watchers' events queued meanwhile are taken.
@@ -1296,7 +1296,7 @@ for(;;){
     // A miss is a 404, with the build's page for one where it has one (serve.mjs `buildTreeFile`).
     const found = served.body ? served : null;
     // No build yet (the first failed): a blank page that shows the errors and reloads when one lands.
-    if (!found && error && (url.pathname === '/' || appDocumentPath(url.pathname, acceptsHTML(req.headers.accept)))) { res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' }); res.end(`<!doctype html><meta charset="utf-8">${schemeHead(developmentStatePrefix(appDigest(realpathSync(app.dir))) + '#scheme', { development: true })}<body>${client(seq, logicRevision)}`); return; }
+    if (!found && error && (url.pathname === '/' || appDocumentPath(url.pathname, acceptsHTML(req.headers.accept)))) { res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' }); res.end(`<!doctype html><meta charset="utf-8">${schemeHead(developmentStatePrefix(developmentStoreName(app.id)) + '#scheme', { development: true })}<body>${client(seq, logicRevision)}`); return; }
     if (!found) { res.writeHead(404, { 'cache-control': 'no-store' }); res.end(); return; }
     let body = installer.page(found.route, found.body, access);
     if (found.route.endsWith('.html')) {

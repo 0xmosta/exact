@@ -342,6 +342,7 @@ test('a frontend claim names its live owner, separates targets, and releases aft
 
 test.each([false, true])('JS receipt recovers from metadata errors and records Cargo reads first seen during build: %s', async firstRead => {
   const { cargoContractReads, changedContractReads, contractReadReceipt } = await import('../../scripts/web-build.mjs');
+  const { applyManifest, currentManifest, withManifest } = await import('../../scripts/app.mjs');
   const { webChanges } = await import('../../scripts/agent-launch.mjs');
   const source = readFileSync(resolve(root, 'host/web-js/dev.mjs'), 'utf8');
   const body = source.slice(source.indexOf('function build('), source.indexOf('\nconst mtimeMs'));
@@ -350,7 +351,7 @@ test.each([false, true])('JS receipt recovers from metadata errors and records C
   const app = { dir, target: resolve(dir, 'target'), name: 'receipt', manifest: {} };
   let produced = !firstRead, failed = false, edit = null;
   const began = Date.now() + 60_000;
-  const env = { resolve, dirname, basename, createHash, rmSync, existsSync, readFileSync, writeFileSync, cargoContractReads, changedContractReads, contractReadReceipt,
+  const env = { resolve, dirname, basename, createHash, rmSync, existsSync, readFileSync, writeFileSync, cargoContractReads, changedContractReads, contractReadReceipt, applyManifest, currentManifest, withManifest,
     Date: class extends Date { static now() { return began; } },
     root, appSources: () => ({ digest: 'sources' }), installedFileDependencies() {}, designPath: () => null,
     devPackages: () => ({ sources: [], trees: [], shallow: [] }), changedSince: () => false, compilerWarnings: () => [], compilerError: () => false,

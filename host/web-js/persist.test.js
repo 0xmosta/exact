@@ -1,10 +1,10 @@
 // Persisted state on the web JS target (LLP 1116 D5). Run with --isolate alongside other files that mock rt.js.
 import { afterAll, afterEach, expect, mock, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { appDigest, suiteBrowser } from "../../scripts/agent-launch.mjs";
+import { developmentStoreName, suiteBrowser } from "../../scripts/agent-launch.mjs";
 import { engineTests } from "../../scripts/coverage.mjs";
 import { spawnOwned, stopAll } from "../../scripts/test-children.mjs";
 import { developmentStatePrefix } from "./glue.mjs";
@@ -946,7 +946,7 @@ async function ensureFixture() {
   mkdirSync(resolve(root, "target"), { recursive: true });
   dir = mkdtempSync(resolve(root, "target/persist-test-"));
   const dist = resolve(dir, "dist");
-  prefix = developmentStatePrefix(appDigest(realpathSync(dir)));
+  prefix = developmentStatePrefix(developmentStoreName("test.persist"));
   writeFileSync(resolve(dir, "app.json"), JSON.stringify({ name: "Persist", app: { id: "test.persist", name: "Persist" } }));
   writeFileSync(resolve(dir, "app.contract"), source);
   const build = Bun.spawn([process.execPath, "host/web-js/build.mjs", dir, "--render", "none", "--out", dist], {
@@ -1315,7 +1315,7 @@ engineTest.chromium("dev reload retries pending storage changes and leaves untou
   await new Promise(ok => listener.listen(0, "127.0.0.1", ok));
   const port = listener.address().port;
   await new Promise(ok => listener.close(ok));
-  const devPrefix = developmentStatePrefix(appDigest(realpathSync(devDir)));
+  const devPrefix = developmentStatePrefix(developmentStoreName("test.persist.dev"));
   const contract = (label, gainPersist, initial = "default") => `component App
   state tone = "${initial}" persist
   state mode = "light" persist

@@ -568,7 +568,7 @@ export const journal = Object.assign([], {
   },
 });
 export const say = line => journal.push(`t=${clock.now} ${line}`);
-// A development build's app directory, as storage-environment.js's (host/web-js/build.mjs writes both).
+// A development build's resolved app id digest, as storage-environment.js's (host/web-js/build.mjs writes both).
 export const DEVELOPMENT_STORE = null;
 const STAGE_BOUND = 4096;
 let Stage = null;

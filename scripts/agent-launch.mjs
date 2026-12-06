@@ -183,13 +183,15 @@ export const driveStore = (app, storage, env, platform = process.platform) => {
   const launched = { ...process.env, ...(env ?? {}) };
   return webStore(app, storage, launched, launched.HOME || homedir(), platform);
 };
-/** An app directory's twelve hex digits, which name its development stores: a drive's profiles here, and the
- * page's own storage in a development web build (host/web-js/build.mjs `DEVELOPMENT_STORE`). `dir` is canonical
- * (resolveApp's, through symlinks), so one app has one digest however it was reached. */
+/** An app directory's twelve hex digits, which name its web drive's profiles (`webStore`, canonical `dir`). */
 export const appDigest = dir => createHash('sha256').update(dir).digest('hex').slice(0, 12);
-/** A host file as a development web build ships it for the app at `dir`, or its `variant` (LLP 1030.008 D9): its own
- * store, `DEVELOPMENT_STORE` (storage-environment.js, rt.js `Kept`). A release ships the file as written, null: the id alone. */
-export const developmentStore = (code, dir, variant) => code.replaceAll('const DEVELOPMENT_STORE = null;', `const DEVELOPMENT_STORE = ${JSON.stringify(appDigest(variant ? `${dir}#${variant}` : dir))};`);
+/** A resolved app id's twelve hex digits, naming a development web build's browser storage (LLP 1116.004 D8, LLP 1030.008 D9). */
+export const developmentStoreName = id => {
+  if (typeof id !== 'string' || !id) throw new Error('developmentStoreName requires a non-empty app id');
+  return createHash('sha256').update(id).digest('hex').slice(0, 12);
+};
+/** A host file with `DEVELOPMENT_STORE` set for resolved `id` (storage-environment.js, rt.js `Kept`); release leaves it null. */
+export const developmentStore = (code, id) => code.replaceAll('const DEVELOPMENT_STORE = null;', `const DEVELOPMENT_STORE = ${JSON.stringify(developmentStoreName(id))};`);
 export function webStore({ id, dir }, storage, env = process.env, home = homedir(), platform = process.platform) {
   if (!id || !dir) throw new Error('webStore: an app\'s id and directory name its store');
   const cache = platform === 'darwin' ? resolve(home, 'Library/Caches') : env.XDG_CACHE_HOME?.startsWith('/') ? env.XDG_CACHE_HOME : resolve(home, '.cache');

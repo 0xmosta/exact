@@ -9,7 +9,7 @@ import { basename, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { webCompiler } from './module.mjs';
 import { createGrantSet, createRequestExecutor } from './admission.js';
-import { appDigest, suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { developmentStoreName, suiteBrowser } from '../../scripts/agent-launch.mjs';
 
 const ROOT = resolve(import.meta.dir, '../..');
 // A fixture's setup can throw before the `try` that removes its directory.
@@ -148,7 +148,7 @@ impl DataSource for Reader {
     browser = await suiteBrowser();
     const page = await browser.newPage(), errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.addInitScript(key => localStorage.setItem(key, 'signed in'), `exact.secret.@${appDigest(dir)}/token`);
+    await page.addInitScript(key => localStorage.setItem(key, 'signed in'), `exact.secret.@${developmentStoreName('test.reader')}/token`);
     const requested = page.waitForRequest(request => new URL(request.url()).pathname === '/rust/wasm/app.module.wasm');
     await page.goto(server.url.href + '?agent');
     await requested;
