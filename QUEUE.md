@@ -15,6 +15,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+
 - **An `enum<…>` package view prop refuses a conditional of its cases** (#3305, 2026-12-05; `contract/lower/src/native.rs:299`, `contract/lower/src/native_typed.rs:99`). `(on ? "satellite" : "hybrid")` infers to `string` instead of an enum of its branches, so `native_bindings` refuses it as `contract-view-prop` unless stored in an enum-typed `state`.
 - **`contract fmt` writes spaces around `=` on dotted platform attributes (`apple.mapType = "satellite"`)** (#3305, 2026-12-05; verified with `contract fmt`; `contract/syntax/src/parser/names.rs:290`). `platform_attr_name` keeps only the leading platform key's span (`apple`), so formatting emits spaces around `=` and diagnostics underline only the platform key.
 - **`@exact/maps` LLP 1133.021 D4 unbuilt platform words** (#3305, 2026-12-05). `apple.pointOfInterestFilter`, `apple.showsTraffic`, the camera words (`apple.heading`, `apple.pitch`, `android.bearing`, `android.tilt`), and per-marker platform words (`apple.markerTintColor`, `apple.glyphText`, `android.snippet`, `android.hue`) are not yet declared or wired.
