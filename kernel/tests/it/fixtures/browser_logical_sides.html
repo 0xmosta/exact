@@ -1,0 +1,59 @@
+<!doctype html>
+<!--
+  The oracle for CSS's logical inline sides of `padding` and `margin` (CSS
+  Logical Properties 1 §4.2, LLP 1001 §1), as plain HTML and CSS. Each case
+  runs under `direction: ltr` and `rtl` on its outer box (id 1, 400px wide,
+  `display: flow-root` unless the case names another); `OTHER` in a
+  declaration is the direction opposite the outer box's.
+  Loaded, the page writes browser_logical_sides.tsv's lines into its `pre`,
+  each box's border box relative to the outer one's (`id=x,y,w,h`):
+
+    chrome-headless-shell --dump-dom browser_logical_sides.html
+-->
+<style>*{box-sizing:content-box;font:16px/18px monospace}body{margin:0}</style>
+<pre id=out></pre>
+<script>
+const CASES = [
+  ['padding-inline-start', '', ['2>1>padding-inline-start:8px;height:10px', '3>2>height:10px']],
+  ['padding-inline-end', '', ['2>1>padding-inline-end:8px;height:10px', '3>2>height:10px']],
+  ['padding-inline one value', '', ['2>1>padding-inline:8px;height:10px', '3>2>height:10px']],
+  ['padding-inline two values', '', ['2>1>padding-inline:8px 16px;height:10px', '3>2>height:10px']],
+  ['margin-inline-start', '', ['2>1>margin-inline-start:10px;width:100px;height:10px']],
+  ['margin-inline-end', '', ['2>1>margin-inline-end:10px;width:100px;height:10px']],
+  ['margin-inline one value', '', ['2>1>margin-inline:10px;height:10px']],
+  ['margin-inline two values', '', ['2>1>margin-inline:10px 30px;height:10px']],
+  ['flex row margins', 'flex', ['2>1>margin-inline-end:10px;width:50px;height:10px', '3>1>margin-inline-start:20px;width:50px;height:10px']],
+  ['flex row padding', 'flex', ['2>1>padding-inline:4px 12px;width:50px;height:10px', '3>2>width:20px;height:10px']],
+  ['shorthand before a logical side', '', ['2>1>padding:4px;padding-inline-start:12px;height:10px', '3>2>height:10px']],
+  ['shorthand after a logical side', '', ['2>1>padding-inline-start:12px;padding:4px;height:10px', '3>2>height:10px']],
+  ['two-value shorthand before a logical side', '', ['2>1>padding:4px 6px;padding-inline-end:12px;height:10px', '3>2>height:10px']],
+  ['margin shorthand before a logical side', '', ['2>1>margin:4px;margin-inline-start:20px;height:10px']],
+  ['percentages', '', ['2>1>padding-inline-start:10%;margin-inline-end:25%;height:10px', '3>2>height:10px']],
+  ['a child of the other direction', '', ['2>1>direction:OTHER;padding-inline-start:8px;margin-inline-end:20px;height:10px', '3>2>height:10px']],
+  ['inherited direction', '', ['2>1>height:30px', '3>2>padding-inline-start:8px;margin-inline-end:20px;height:10px', '4>3>height:10px']],
+];
+const lines = [];
+for (const [name, display, nodes] of CASES) {
+  for (const [dir, other] of [['ltr', 'rtl'], ['rtl', 'ltr']]) {
+    const fill = css => css.replaceAll('OTHER', other);
+    const root = `direction:${dir};width:400px;display:${display || 'flow-root'}`;
+    const parsed = nodes.map(n => n.split('>')).map(([id, parent, css]) => [id, parent, fill(css)]);
+    const boxes = { 1: document.createElement('div') };
+    boxes[1].style.cssText = root;
+    document.body.append(boxes[1]);
+    for (const [id, parent, css] of parsed) {
+      boxes[id] = document.createElement('div');
+      boxes[id].style.cssText = css;
+      boxes[parent].append(boxes[id]);
+    }
+    const origin = boxes[1].getBoundingClientRect();
+    const rects = parsed.map(([id]) => {
+      const r = boxes[id].getBoundingClientRect();
+      return `${id}=${r.x - origin.x},${r.y - origin.y},${r.width},${r.height}`;
+    });
+    boxes[1].remove();
+    lines.push([`${name} ${dir}`, root, parsed.map(p => p.join('>')).join(' & '), rects.join(' ')].join('\t'));
+  }
+}
+document.getElementById('out').textContent = lines.join('\n') + '\n';
+</script>

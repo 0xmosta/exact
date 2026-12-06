@@ -19,6 +19,7 @@ pub use press::PRESS_ROWS;
 use press::{authored_translate_axis, translate_axes, translate_lengths, write_translate_axes};
 
 use exact_kernel::style::safe_area_properties::SafeAreaProperties;
+use exact_kernel::style::sides::Pair;
 use exact_kernel::style::ColorValue;
 use exact_kernel::{Color, Dimension, Display, Overflow, RowValue, StyleId, StyleProps};
 use exact_motion::{Easing, Property, TimingFunction, Transition, TransitionProperty, Transitions};
@@ -124,7 +125,7 @@ pub(crate) fn css_text_in(
         write_translate_axes(&mut out, style);
     }
     for id in style.mask.union(style.written).iter() {
-        if !style.mask.has(id) && clears::push(&mut out, id, press) {
+        if !style.mask.has(id) && clears::push(&mut out, style, id, press) {
             continue;
         }
         let value = style.get(id);
@@ -622,6 +623,8 @@ pub(crate) fn css_text_in(
             // Written with `rotate` and `translate` (LLP 1077 D8), never alone, and a
             // boundary's tuple (LLP 1121 D7): nothing to write, none skipped (F30).
             (StyleId::RotateAxis | StyleId::TranslateZ | StyleId::TranslatePercent, _) => {}
+            // Which names a pair's sides take (`inline_side`): no declaration.
+            (StyleId::PaddingInlineSides | StyleId::MarginInlineSides, _) => {}
             (StyleId::Mode, _) => {}
             // @ref LLP 1123 §"What it replaces" — main's route clearance
             // opt-out: the web clears no route for it to turn off.
@@ -671,10 +674,7 @@ pub(crate) fn css_text_in(
                 }
             }
             _ if lowered(id, &value) => {
-                match unsaid_side(style, id) {
-                    Some(logical) => out.push_str(logical),
-                    None => property(&mut out, id),
-                }
+                side_or_property(&mut out, style, id);
                 out.push(':');
                 if !authored(&mut out, id) {
                     declared(&mut out, id, &value);
@@ -931,38 +931,34 @@ pub(crate) fn translate_axis(out: &mut String, px: f32, pct: f32) {
     }
 }
 
-/// A padding or margin side only the platform's sheet set, its author
-/// writing neither side of the pair and neither naming an edge, as CSS's
-/// logical property: right to left it mirrors, as the kernel mirrors it
-/// (`style::sides::mirror_unsaid`).
-fn unsaid_side(style: &StyleProps, id: StyleId) -> Option<&'static str> {
-    let (pair, logical) = match id {
-        StyleId::PaddingLeft => (
-            [&style.padding_left, &style.padding_right],
-            "padding-inline-start",
-        ),
-        StyleId::PaddingRight => (
-            [&style.padding_left, &style.padding_right],
-            "padding-inline-end",
-        ),
-        StyleId::MarginLeft => (
-            [&style.margin_left, &style.margin_right],
-            "margin-inline-start",
-        ),
-        StyleId::MarginRight => (
-            [&style.margin_left, &style.margin_right],
-            "margin-inline-end",
-        ),
-        _ => return None,
-    };
-    let other = match id {
-        StyleId::PaddingLeft => StyleId::PaddingRight,
-        StyleId::PaddingRight => StyleId::PaddingLeft,
-        StyleId::MarginLeft => StyleId::MarginRight,
-        _ => StyleId::MarginLeft,
-    };
-    (!style.written.has(id) && !style.written.has(other) && pair.iter().all(|d| d.directionless()))
-        .then_some(logical)
+/// `style`'s row `id` as the property it is declared as, a value or a clear
+/// ([`inline_side`]).
+fn side_or_property(out: &mut String, style: &StyleProps, id: StyleId) {
+    match inline_side(style, id) {
+        Some(logical) => out.push_str(logical),
+        None => property(out, id),
+    }
+}
+
+/// A padding or margin side as CSS's logical property where its pair names
+/// the inline start and end (`StyleProps::inline_relative`: its author wrote
+/// it so, or wrote neither side and the platform's sheet set them), which the
+/// browser places by the element's direction as the kernel does.
+pub fn inline_side(style: &StyleProps, id: StyleId) -> Option<&'static str> {
+    Pair::of(id).filter(|p| style.inline_relative(*p))?;
+    Some(logical_side(id))
+}
+
+/// The logical property that names padding or margin side `id`, a pair's
+/// left or right row, as the inline start or end.
+pub fn logical_side(id: StyleId) -> &'static str {
+    debug_assert!(Pair::of(id).is_some(), "{id:?} is no side of a pair");
+    match id {
+        StyleId::PaddingLeft => "padding-inline-start",
+        StyleId::PaddingRight => "padding-inline-end",
+        StyleId::MarginLeft => "margin-inline-start",
+        _ => "margin-inline-end",
+    }
 }
 
 /// The CSS property a style row is declared as.

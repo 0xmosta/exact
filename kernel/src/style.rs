@@ -1423,9 +1423,7 @@ pub(crate) fn style_in_block(
     arena.mac_menu_layout(slot, &style, &env, &mut s);
     crate::segmented::apply(arena, slot, &mut s);
     crate::replaced::apply_zoom(arena, slot, &mut s);
-    if direction == Direction::Rtl {
-        sides::mirror_unsaid(arena.style(slot), &mut s);
-    }
+    sides::place_pairs(arena.style(slot), direction, &mut s);
     crate::grouped::apply_card_margins(arena, slot, &mut s);
     // After the mirror: a table's sides are what they cancel, physically.
     prose::apply(arena, slot, &mut s);

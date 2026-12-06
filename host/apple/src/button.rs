@@ -161,6 +161,7 @@ pub(crate) fn face_json_named(
                 || "{}".into(),
                 |part| {
                     let mut part = part.clone();
+                    part.place_sides(part.direction);
                     // A clear declaration has no value mask. Text still resolves
                     // through the button, but genuine absence keeps platform ink.
                     if matches!(name, "title" | "subtitle")

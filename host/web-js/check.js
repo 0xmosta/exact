@@ -11,7 +11,7 @@ import { inertAncestor, knowsPopoverOpen, viewChildren } from './navigation.js';
 const CONTROL = 'button, a[href], input:not([type="hidden"]), select, textarea, [role="button"], [role="link"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="menuitem"], [data-exact-on~="press"]';
 // A user agent's own control at its own size (WCAG 2.5.8's exception), unless the author sized it.
 const AGENT_SIZED = 'input[type="checkbox"], input[type="radio"], input[type="range"], input[type="color"], input[type="date"], input[type="time"], input[type="datetime-local"], select, progress';
-const SIZE = ['width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 'padding-top', 'padding-bottom', 'padding-left', 'padding-right', 'flex-basis'];
+const SIZE = ['width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 'padding-top', 'padding-bottom', 'padding-left', 'padding-right', 'padding-inline-start', 'padding-inline-end', 'flex-basis'];
 const isControl = el => el.matches(CONTROL) && !el.parentElement?.closest('button, a[href]');
 
 // The browser lays the slop pseudo-element out from its containing block's padding edge.

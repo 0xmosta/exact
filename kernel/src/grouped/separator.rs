@@ -53,7 +53,7 @@ impl Kernel {
         } else {
             super::sheet("-exact-grouped-separator-end")
         };
-        // Right to left the row's insets mirror (`style::sides::mirror_unsaid`),
+        // Right to left the row's inline insets mirror (`StyleProps::inline_relative`),
         // and the line runs from its content's right edge to the left.
         let rtl = row.computed_row(StyleId::Direction, |s| s.direction) == Direction::Rtl;
         // After a leading symbol, which stands at the row's inset, the line

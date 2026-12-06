@@ -407,6 +407,7 @@ fn geometry(
         length(kernel, snapshot.view, d, basis)
     };
     let s = node.style;
+    let [left, right] = node.physical_sides(exact_kernel::style::sides::Pair::Padding);
     let axis = snapshot.axis;
     let c = claim.unwrap_or_default();
     let (lead, trail, before, after) = match axis {
@@ -423,13 +424,13 @@ fn geometry(
         ListAxis::Vertical => (
             pad(s.padding_top.clone()) + f64::from(before),
             pad(s.padding_bottom.clone()) + f64::from(after),
-            pad(s.padding_left.clone()) + pad(s.padding_right.clone()),
+            pad(left.clone()) + pad(right.clone()),
             height,
             width,
         ),
         ListAxis::Horizontal => (
-            pad(s.padding_left.clone()) + f64::from(before),
-            pad(s.padding_right.clone()) + f64::from(after),
+            pad(left) + f64::from(before),
+            pad(right) + f64::from(after),
             pad(s.padding_top.clone()) + pad(s.padding_bottom.clone()),
             width,
             height,
@@ -588,13 +589,14 @@ impl<D: DataSource> Presenter<D> {
                 let kernel = self.host.kernel();
                 let basis = containing_width(kernel, view, self.viewport.0 as f64);
                 let style = node.style;
+                let [left, right] = node.physical_sides(exact_kernel::style::sides::Pair::Padding);
                 ScrollPort {
                     size: (node.frame.width, node.frame.height),
                     padding: [
                         style.padding_top.clone(),
-                        style.padding_right.clone(),
+                        right,
                         style.padding_bottom.clone(),
-                        style.padding_left.clone(),
+                        left,
                     ]
                     .map(|d| length(kernel, view, d, basis)),
                     borders: style.border_widths(),

@@ -365,7 +365,7 @@ impl<D: DataSource> Presenter<D> {
         modal: bool,
     ) -> Option<(f32, f32)> {
         let node = self.host.kernel().node_by_key(target?)?;
-        let style = node.computed_style(exact_kernel::StyleMask::INHERITED);
+        let style = node.placed_style(exact_kernel::StyleMask::INHERITED);
         (!modal && node.props.str(PropId::Popover).is_some())
             .then(|| area::inset_point(&style, &self.host.kernel().env_of(node.id), self.viewport))
             .flatten()

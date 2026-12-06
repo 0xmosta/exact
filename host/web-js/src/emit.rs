@@ -241,10 +241,11 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     let sites = Sites::new(plan)?;
     let mut warnings = Vec::new();
     let mut modes = crate::modes::Modes::new(plan);
-    let parts = match modes.as_mut() {
+    let mut parts = match modes.as_mut() {
         Some(m) => m.project(plan, &sites, &mut warnings)?,
         None => style::project(plan, &sites, &mut warnings)?,
     };
+    crate::media::mark(plan, &mut parts);
     let paint = crate::paint::needed(plan, &parts);
     // A look's colour needs rules for the boundaries below only where one
     // takes a colour (`data-x-b` without its colour bit; an accent-only part
@@ -253,7 +254,6 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         (p.props.get("data-x-b"))
             .is_some_and(|own| own.parse::<u32>().is_ok_and(|own| own & 1 == 0))
     });
-    let mut parts = parts;
     if !paint {
         for p in parts.iter_mut().flatten() {
             let bits: u32 = p.props.remove("data-exact-f").unwrap().parse().unwrap();

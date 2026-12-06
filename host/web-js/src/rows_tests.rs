@@ -775,3 +775,31 @@ component App
         output.js
     );
 }
+
+/// A side its author wrote logically (LLP 1001 §1) is written as that
+/// logical property, bound or not, so the browser places it by the
+/// direction as the kernel does.
+#[test]
+fn a_logical_side_is_written_as_its_logical_property() {
+    let plan = contract::compile(
+        "component App\n  state wide = false\n  view\n    column direction=\"rtl\"\n      text \"a\" margin-inline-end=(wide ? 12 : 4) padding-inline-start=(wide ? 8 : 2) padding-inline-end=6 testId=\"bound\"\n",
+    )
+    .unwrap();
+    let out = crate::emit::emit(&plan, false, false).unwrap();
+    for side in ["margin-inline-end", "padding-inline-start"] {
+        assert!(
+            out.js.contains(&format!("\"{side}\"")),
+            "{side}: {}",
+            out.js
+        );
+    }
+    for side in ["margin-right", "padding-left", "padding-right"] {
+        assert!(
+            !out.js.contains(&format!("\"{side}\"")),
+            "{side}: {}",
+            out.js
+        );
+    }
+    assert!(out.css.contains("padding-inline-end:6px"), "{}", out.css);
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+}

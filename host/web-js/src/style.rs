@@ -200,8 +200,8 @@ pub fn static_tree(
             }
         }
         // A side its author binds keeps the other of its pair where the sheet
-        // set it, as css.rs keeps both when the author wrote one (`unsaid_side`;
-        // the kernel's `mirror_unsaid` reads the bound row's written bit too).
+        // set it, as css.rs keeps both when the author wrote one (`inline_side`;
+        // the kernel's `inline_relative` reads the bound row's written bit too).
         for row in node.bindings.iter().map(|b| plan.binding(b)) {
             let bound = row.kind == BindingKind::Style
                 && row.written
@@ -1314,7 +1314,7 @@ pub fn style_row(id: u16, written: bool) -> Result<(String, String), String> {
         // Said as its binding says who wrote it: a side its author wrote
         // stays that side right to left; one only the sheet binds (a grouped
         // row's inset beside a conditional symbol) is css.rs's logical one
-        // and mirrors (`unsaid_side`, d19cfb141a).
+        // and mirrors (`inline_side`, d19cfb141a).
         if written {
             p.written.set(row);
         }
@@ -1395,7 +1395,7 @@ pub fn style_marker(id: StyleId) -> (String, String) {
     (css_property(id), String::new())
 }
 
-/// The other side of a padding or margin pair (css.rs `unsaid_side`).
+/// The other side of a padding or margin pair (css.rs `inline_side`).
 pub(crate) fn other_side(id: StyleId) -> Option<StyleId> {
     Some(match id {
         StyleId::PaddingLeft => StyleId::PaddingRight,
@@ -1409,7 +1409,7 @@ pub(crate) fn other_side(id: StyleId) -> Option<StyleId> {
 /// Right to left, a side its author binds keeps the sheet's other side
 /// physical in the class (`static_tree`) while it is declared. Absent, neither
 /// side is the author's and the sheet's pair mirrors, as the kernel's
-/// `mirror_unsaid` has it: inline logical sides, which outrank the class's
+/// `inline_relative` has it: inline logical sides, which outrank the class's
 /// physical ones, say the pair as css.rs would. The writes for the bound side
 /// `id`, given its class's `css`; none when the sheet sets no other side.
 pub(crate) fn unset_mirrors(

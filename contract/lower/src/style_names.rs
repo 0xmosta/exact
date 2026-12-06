@@ -186,6 +186,14 @@ pub const STYLE_NAMES: &[(&str, &str, AttrTarget)] = &[
     ("margin-right", "css CSS Box 4", AttrTarget::Styles(&[StyleId::MarginRight])),
     ("margin-bottom", "css CSS Box 4", AttrTarget::Styles(&[StyleId::MarginBottom])),
     ("margin-left", "css CSS Box 4", AttrTarget::Styles(&[StyleId::MarginLeft])),
+    // @ref LLP 1001 §1 — the inline start and end, which the node's own
+    // `direction` places; after the physical names, which a row's longhand is.
+    ("padding-inline", "css CSS Logical Properties 1", AttrTarget::Styles(&[StyleId::PaddingLeft, StyleId::PaddingRight])),
+    ("padding-inline-start", "css CSS Logical Properties 1", AttrTarget::Styles(&[StyleId::PaddingLeft])),
+    ("padding-inline-end", "css CSS Logical Properties 1", AttrTarget::Styles(&[StyleId::PaddingRight])),
+    ("margin-inline", "css CSS Logical Properties 1", AttrTarget::Styles(&[StyleId::MarginLeft, StyleId::MarginRight])),
+    ("margin-inline-start", "css CSS Logical Properties 1", AttrTarget::Styles(&[StyleId::MarginLeft])),
+    ("margin-inline-end", "css CSS Logical Properties 1", AttrTarget::Styles(&[StyleId::MarginRight])),
     ("border-radius", "css CSS Backgrounds 3", AttrTarget::Styles(&[ StyleId::BorderRadiusTopLeft, StyleId::BorderRadiusTopRight, StyleId::BorderRadiusBottomRight, StyleId::BorderRadiusBottomLeft, ])),
     ("border-top-left-radius", "css CSS Backgrounds 3", AttrTarget::Styles(&[StyleId::BorderRadiusTopLeft])),
     ("border-top-right-radius", "css CSS Backgrounds 3", AttrTarget::Styles(&[StyleId::BorderRadiusTopRight])),

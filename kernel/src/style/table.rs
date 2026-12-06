@@ -20,6 +20,7 @@
 
 use crate::arena::NodeArena;
 use crate::generated::{Display, NodeType, PropId, StyleId, VerticalAlign};
+use crate::style::sides::Pair;
 use crate::style::{cells, Dimension};
 use taffy::prelude::{auto, length, zero, Rect};
 
@@ -182,11 +183,15 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
         _ => table_of(arena, slot),
     };
     let env = &*arena.env_of(slot);
+    // Its sides as its direction places them (`StyleProps::physical`), as
+    // this pass sets them after layout's own placement of the pairs.
+    let direction = |slot| arena.computed_source(slot, StyleId::Direction).direction;
+    let sides = style.physical_rows(Pair::Padding, direction(slot));
     let Some(table) = table else {
         // The UA sheet's `td, th` padding has no context: a cell that is a
         // block or an item keeps it (Chrome).
         if part == Part::Cell {
-            cell_padding(style, env, s);
+            cell_padding(style, sides, env, s);
         }
         return;
     };
@@ -205,9 +210,10 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
             let (across, down) = spacing(style, env);
             let padding =
                 |side: &Dimension, cell, added| side.spaced(env, cell).floor_lp(env, added);
+            let [left, right] = style.physical(Pair::Padding, direction(slot));
             s.padding = Rect {
-                left: padding(&style.padding_left, cells::COLUMN, across),
-                right: padding(&style.padding_right, cells::COLUMN, across),
+                left: padding(left, cells::COLUMN, across),
+                right: padding(right, cells::COLUMN, across),
                 top: padding(&style.padding_top, cells::ROW, down),
                 bottom: padding(&style.padding_bottom, cells::ROW, down),
             };
@@ -238,10 +244,8 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
                 Dimension::Points(v) if padded => v.max(0.0) + spacing,
                 _ => spacing,
             };
-            let (left, right) = (
-                inset(t.padding_left.clone()),
-                inset(t.padding_right.clone()),
-            );
+            let [left, right] = t.physical(Pair::Padding, direction(table));
+            let (left, right) = (inset(left.clone()), inset(right.clone()));
             // A margin as a percentage and points. CSS takes the percentage
             // of the table's width, the engine of the grid area, `left +
             // right` narrower, so `from` adds the difference and takes off
@@ -257,14 +261,10 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
             let from = |(p, v): (f32, f32), at: f32| {
                 Dimension::Calc(p, v + p / 100.0 * (left + right) - at).to_lpa(env)
             };
-            let start = said(
-                StyleId::MarginLeft,
-                style.margin_left.spaced(env, cells::COLUMN),
-            );
-            let end = said(
-                StyleId::MarginRight,
-                style.margin_right.spaced(env, cells::COLUMN),
-            );
+            let [on_left, on_right] = style.physical_rows(Pair::Margin, direction(slot));
+            let [margin_left, margin_right] = style.physical(Pair::Margin, direction(slot));
+            let start = said(on_left, margin_left.spaced(env, cells::COLUMN));
+            let end = said(on_right, margin_right.spaced(env, cells::COLUMN));
             let above = said(StyleId::MarginTop, style.margin_top.spaced(env, cells::ROW));
             let below = said(
                 StyleId::MarginBottom,
@@ -307,7 +307,7 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
         }
         Part::Cell => {
             s.margin = zero();
-            cell_padding(style, env, s);
+            cell_padding(style, sides, env, s);
             least(style, env, s);
             if let Some((width, height)) =
                 arena.intrinsic(slot).filter(|_| column_header(arena, slot))
@@ -324,8 +324,8 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
                     s.min_size.height = length(height);
                 }
                 for (id, edge) in [
-                    (StyleId::PaddingLeft, &mut s.padding.left),
-                    (StyleId::PaddingRight, &mut s.padding.right),
+                    (sides[0], &mut s.padding.left),
+                    (sides[1], &mut s.padding.right),
                     (StyleId::PaddingTop, &mut s.padding.top),
                     (StyleId::PaddingBottom, &mut s.padding.bottom),
                 ] {
@@ -350,11 +350,17 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
     }
 }
 
-/// HTML's UA padding of a `th` or `td`, on each side its author left unsaid.
-fn cell_padding(style: &crate::StyleProps, env: &crate::style::Env, s: &mut taffy::style::Style) {
+/// HTML's UA padding of a `th` or `td`, on each side its author left unsaid;
+/// `[left, right]` are the rows that pad its left and right.
+fn cell_padding(
+    style: &crate::StyleProps,
+    [left, right]: [StyleId; 2],
+    env: &crate::style::Env,
+    s: &mut taffy::style::Style,
+) {
     for (id, side, cell) in [
-        (StyleId::PaddingLeft, &mut s.padding.left, cells::COLUMN),
-        (StyleId::PaddingRight, &mut s.padding.right, cells::COLUMN),
+        (left, &mut s.padding.left, cells::COLUMN),
+        (right, &mut s.padding.right, cells::COLUMN),
         (StyleId::PaddingTop, &mut s.padding.top, cells::ROW),
         (StyleId::PaddingBottom, &mut s.padding.bottom, cells::ROW),
     ] {

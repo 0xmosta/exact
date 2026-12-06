@@ -736,3 +736,35 @@ theme
         out.css
     );
 }
+
+/// A side its pair names logically is written by its logical name, and a
+/// token in its math is found there.
+#[test]
+fn a_logical_sides_token_math_is_found_under_its_logical_name() {
+    let plan = contract::compile("theme\n  gutter = \"12px\"\n\ncomponent App\n  view\n    column direction=\"rtl\" padding-inline-start=\"calc(gutter * 2)\"\n      text \"a\"\n").unwrap();
+    let dev = crate::emit::emit(&plan, false, true).unwrap();
+    assert!(
+        dev.css
+            .contains("padding-inline-start:calc((var(--x-gutter)) * 2)"),
+        "{}",
+        dev.css
+    );
+}
+
+/// An `@media` rule's later declaration of a side holds it, so a token in
+/// the earlier one's math is not written back over it.
+#[test]
+fn a_rules_overridden_token_math_is_not_written_back() {
+    for side in ["padding-inline-start", "padding-left"] {
+        let plan = contract::compile(&format!("theme\n  gutter = \"12px\"\n\ncomponent App\n  view\n    column direction=\"rtl\"\n      @media (min-width: 900px)\n        {side}=\"calc(gutter * 2)\"\n        padding=12\n      text \"a\"\n")).unwrap();
+        let dev = crate::emit::emit(&plan, false, true).unwrap();
+        let media = &dev.css[dev.css.find("@media (min-width:900px)").expect(&dev.css)..];
+        let media = &media[..media.find("}}").expect(media)];
+        assert!(
+            media.contains(&format!("{side}:12px")),
+            "{side}: {}",
+            dev.css
+        );
+        assert!(!media.contains("gutter"), "{side}: {}", dev.css);
+    }
+}

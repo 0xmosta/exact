@@ -2,6 +2,7 @@
 //! @ref LLP 1115.002 D4 — the root list stays in the page, narrowed to its column; details have pane blocks.
 //! @ref LLP 1123 D2 — under the owner layout the list is a pane too, in a block of its column.
 use super::*;
+use exact_kernel::style::sides::Pair;
 use exact_kernel::{BlockAxis, BlockShown, BlockSpace, HostBlock, HostCover, Kernel, NodeKey};
 use exact_runner::{instance::InstanceStep, InputCommit, Runner};
 use std::collections::{BTreeSet, VecDeque};
@@ -856,16 +857,17 @@ impl<D: DataSource> Presenter<D> {
             // width that does not end there is refused below.
             let env = kernel.env_of(root.id);
             let (env, style) = (&env, root.style);
+            let [_, margin_right] = root.physical_sides(Pair::Margin);
             let edge = if root.layout_position().is_out_of_flow() {
                 s.rect.2
                     - style.right.at_basis(env, s.rect.2)
-                    - style.margin_right.at_basis(env, s.rect.2)
+                    - margin_right.at_basis(env, s.rect.2)
             } else {
                 let parent = kernel.node(s.within).map(|n| n.key);
                 let (pl, _, pr, _) =
                     (parent.and_then(|key| kernel.layout_padding(key))).unwrap_or_default();
                 let basis = (s.rect.2 - pl - pr).max(0.);
-                pl + basis - style.margin_right.at_basis(env, basis)
+                pl + basis - margin_right.at_basis(env, basis)
             };
             let right = (edge - s.list_width).max(0.);
             covers.insert(root.key, (s.root, HostCover::Edges([0., right, 0., 0.])));

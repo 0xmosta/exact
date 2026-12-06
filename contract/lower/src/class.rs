@@ -316,6 +316,10 @@ fn by_row(style: &[Attr], both: &[&Attr]) -> Vec<Attr> {
             .map(|(s, _)| format!(":{s}"))
             .or_else(|| media_of(&a.name).map(|(q, _)| format!("@media {q}")))
     };
+    let logical = |p| {
+        both.iter()
+            .any(|o| crate::logical_sides::pair(&o.name) == Some(p))
+    };
     style
         .iter()
         .flat_map(|a| {
@@ -326,7 +330,7 @@ fn by_row(style: &[Attr], both: &[&Attr]) -> Vec<Attr> {
                     && crate::anatomy::rows_of(o).iter().any(|id| ids.contains(id))
             });
             shared
-                .then(|| longhands(a))
+                .then(|| longhands(a, &logical))
                 .flatten()
                 .unwrap_or_else(|| vec![a.clone()])
         })
@@ -334,11 +338,15 @@ fn by_row(style: &[Attr], both: &[&Attr]) -> Vec<Attr> {
 }
 
 /// `a` as one attribute per row it writes, each named by the row's own
-/// longhand and valued as `a`'s lowering projects it onto that row. `None`
+/// longhand (a logical one for a side of a pair `logical` says is written
+/// so) and valued as `a`'s lowering projects it onto that row. `None`
 /// where a row has no longhand, for `font` (whose shorthand also marks the
 /// node), and for a computed value of a box shorthand, which only its own
 /// lowering splits (`shorthands::computed_list`).
-fn longhands(a: &Attr) -> Option<Vec<Attr>> {
+fn longhands(
+    a: &Attr,
+    logical: &dyn Fn(exact_kernel::style::sides::Pair) -> bool,
+) -> Option<Vec<Attr>> {
     fn literal(e: &Expr) -> bool {
         match e {
             Expr::Str(..) | Expr::Number(..) | Expr::None(_) => true,
@@ -379,9 +387,13 @@ fn longhands(a: &Attr) -> Option<Vec<Attr>> {
     ids.iter()
         .zip(values)
         .map(|(id, value)| {
+            let wanted = exact_kernel::style::sides::Pair::of(*id).is_some_and(logical);
             let longhand = crate::style_names::STYLE_NAMES
                 .iter()
-                .find(|(_, _, t)| matches!(t, AttrTarget::Styles(rows) if *rows == [*id]))?
+                .find(|(n, _, t)| {
+                    matches!(t, AttrTarget::Styles(rows) if *rows == [*id])
+                        && crate::logical_sides::pair(n).is_some_and(logical) == wanted
+                })?
                 .0;
             let name = match qual {
                 Qual::State(s) => contract_syntax::state::state_attr(&format!(":{s}"), longhand),

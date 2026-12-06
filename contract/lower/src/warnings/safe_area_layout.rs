@@ -303,7 +303,7 @@ pub(super) struct BoxInfo {
     pub(super) fills_parent_y: bool,
     pub(super) parent_x: AxisSize,
     pub(super) parent_y: AxisSize,
-    pub(super) auto_margins: [bool; 4],
+    pub(super) auto_margins: [Option<bool>; 4],
     pub(super) insets: [InsetState; 4],
     pub(super) align_self: Option<Align>,
 }
@@ -333,7 +333,7 @@ impl BoxInfo {
             _ => false,
         };
         let align_self = parse_align_self(all);
-        let auto_margins = effective_auto_margins(all);
+        let auto_margins = effective_auto_margins(all, rtl);
         let insets = effective_insets(all);
         let (parent_x, parent_y) = if route.is_route {
             let rx = if route.definite_x {
@@ -394,11 +394,8 @@ impl BoxInfo {
                 let min_bounded = flex_min_is_zero(all, min_prop)
                     || Overflow::of(all.iter().copied(), default_overflow_y(tag))
                         .clips_or_scrolls(horizontal);
-                let has_auto_margin = if horizontal {
-                    auto_margins[3] || auto_margins[1]
-                } else {
-                    auto_margins[0] || auto_margins[2]
-                };
+                let main_auto =
+                    has_auto_margin(auto_margins, if horizontal { Axis::X } else { Axis::Y });
                 let main_dim = if horizontal {
                     &mut width_dim
                 } else {
@@ -407,7 +404,7 @@ impl BoxInfo {
                 if grow.is_some_and(|g| g > 0.0)
                     && basis_dim == DimKind::Definite
                     && min_bounded
-                    && !has_auto_margin
+                    && !main_auto
                 {
                     if horizontal {
                         flex_fills_x = true;
@@ -530,7 +527,7 @@ fn bar_fills_axis(
     axis: Axis,
     rtl: Option<bool>,
     align_self: Option<Align>,
-    auto_margins: [bool; 4],
+    auto_margins: [Option<bool>; 4],
 ) -> bool {
     let BarEdge::Edge(side) = bar else {
         return false;
@@ -541,11 +538,7 @@ fn bar_fills_axis(
         return false;
     }
     let _ = rtl;
-    let has_auto = match axis {
-        Axis::X => auto_margins[3] || auto_margins[1],
-        Axis::Y => auto_margins[0] || auto_margins[2],
-    };
-    !has_auto && align_self.unwrap_or(Align::Stretch) == Align::Stretch
+    !has_auto_margin(auto_margins, axis) && align_self.unwrap_or(Align::Stretch) == Align::Stretch
 }
 
 pub(super) fn side_to_edge(side: Side, rtl: Option<bool>) -> Option<Edge> {
@@ -619,13 +612,13 @@ pub(super) fn alignment_on_axis(
         }
         let both_insets = info.insets[start_i] == InsetState::Definite
             && info.insets[end_i] == InsetState::Definite;
-        let (start_auto, end_auto) = (info.auto_margins[start_i], info.auto_margins[end_i]);
-        if both_insets && start_auto && end_auto {
+        let autos = [info.auto_margins[start_i], info.auto_margins[end_i]];
+        if both_insets && autos == [Some(true); 2] {
             return Some("centred");
         }
         let end_anchored = (info.insets[end_i] == InsetState::Definite
             && info.insets[start_i] == InsetState::Auto)
-            || (both_insets && start_auto && !end_auto);
+            || (both_insets && autos == [Some(true), Some(false)]);
         if end_anchored && side_to_edge(side, rtl) == Some(start_edge) {
             return Some("end-aligned");
         }
@@ -702,27 +695,28 @@ pub(super) fn alignment_on_axis(
 }
 
 /// Auto-margin resolution on `axis`: `Some(Some(reason))` if auto margins
-/// centre or end-align, `Some(None)` if an end auto margin pins the box to
-/// start (overriding container alignment per CSS Flexbox §8.1), `None` if no
-/// auto margin applies.
+/// centre or end-align, `Some(None)` if one pins the box to start, or to a
+/// side only a direction unknown here would name (overriding container
+/// alignment per CSS Flexbox §8.1), `None` if no auto margin applies.
 fn auto_margin_alignment(
     axis: Axis,
-    auto_margins: [bool; 4],
+    auto_margins: [Option<bool>; 4],
     parent_rtl: Option<bool>,
 ) -> Option<Option<&'static str>> {
+    const AUTO: Option<bool> = Some(true);
+    const SET: Option<bool> = Some(false);
     match axis {
         Axis::Y => match (auto_margins[0], auto_margins[2]) {
-            (true, true) => Some(Some("centred")),
-            (true, false) => Some(Some("end-aligned")),
-            (false, true) => Some(None),
-            (false, false) => None,
+            (AUTO, AUTO) => Some(Some("centred")),
+            (AUTO, SET) => Some(Some("end-aligned")),
+            (SET, SET) => None,
+            _ => Some(None),
         },
         Axis::X => match (auto_margins[3], auto_margins[1], parent_rtl) {
-            (true, true, _) => Some(Some("centred")),
-            (true, false, Some(false)) | (false, true, Some(true)) => Some(Some("end-aligned")),
-            (false, true, Some(false)) | (true, false, Some(true)) => Some(None),
-            (true, false, None) | (false, true, None) => Some(None),
-            (false, false, _) => None,
+            (AUTO, AUTO, _) => Some(Some("centred")),
+            (AUTO, SET, Some(false)) | (SET, AUTO, Some(true)) => Some(Some("end-aligned")),
+            (SET, SET, _) => None,
+            _ => Some(None),
         },
     }
 }
@@ -881,7 +875,7 @@ fn fills_parent_on_x(
     all: &[&Attr],
     parent: ParentBox,
     align_self: Option<Align>,
-    auto_margins: [bool; 4],
+    auto_margins: [Option<bool>; 4],
 ) -> bool {
     if matches!(
         word_lower(all, "display").as_str(),
@@ -890,7 +884,7 @@ fn fills_parent_on_x(
         return false;
     }
     let block_parent = matches!(parent, ParentBox::Viewport | ParentBox::Block { .. });
-    if !block_parent && (auto_margins[3] || auto_margins[1]) {
+    if !block_parent && has_auto_margin(auto_margins, Axis::X) {
         return false;
     }
     match parent {
@@ -911,9 +905,9 @@ fn fills_parent_on_x(
 fn fills_parent_on_y(
     parent: ParentBox,
     align_self: Option<Align>,
-    auto_margins: [bool; 4],
+    auto_margins: [Option<bool>; 4],
 ) -> bool {
-    if auto_margins[0] || auto_margins[2] {
+    if has_auto_margin(auto_margins, Axis::Y) {
         return false;
     }
     match parent {
@@ -1077,10 +1071,31 @@ fn has_css_percent(text: &str) -> bool {
     false
 }
 
-fn effective_auto_margins(all: &[&Attr]) -> [bool; 4] {
+/// Which of a box's margins, top, right, bottom and left, are `auto`:
+/// `None` on the left and the right where one of them is and the box's
+/// direction, unknown here (`rtl`), would say which. A logical side is on
+/// the edge its direction places it. Beside one, `margin` gives the left
+/// and right one value (`logical_sides`), the start's and the end's.
+fn effective_auto_margins(all: &[&Attr], rtl: Option<bool>) -> [Option<bool>; 4] {
     let mut auto = [false; 4];
+    // The inline start and end, once a logical side is written.
+    let mut inline: Option<[bool; 2]> = None;
     for a in all {
         match a.name.as_str() {
+            "margin-inline" => {
+                let parts = match &a.value {
+                    Expr::Str(v, _) => box_sides::values(v),
+                    _ => Vec::new(),
+                };
+                let at = |i: usize| parts.get(i.min(parts.len().saturating_sub(1)));
+                inline =
+                    Some([0, 1].map(|i| at(i).is_some_and(|p| p.eq_ignore_ascii_case("auto"))));
+            }
+            "margin-inline-start" | "margin-inline-end" => {
+                let mut sides = inline.unwrap_or([auto[3], auto[1]]);
+                sides[usize::from(a.name.ends_with("-end"))] = is_auto_word(&a.value);
+                inline = Some(sides);
+            }
             "margin" => match &a.value {
                 Expr::Str(v, _) => {
                     let parts = box_sides::values(v);
@@ -1099,8 +1114,29 @@ fn effective_auto_margins(all: &[&Attr]) -> [bool; 4] {
             "margin-left" => auto[3] = is_auto_word(&a.value),
             _ => {}
         }
+        if a.name == "margin" {
+            inline = inline.map(|_| [auto[3], auto[1]]);
+        }
     }
-    auto
+    let mut out = auto.map(Some);
+    if let Some([start, end]) = inline {
+        [out[3], out[1]] = match rtl {
+            Some(false) => [Some(start), Some(end)],
+            Some(true) => [Some(end), Some(start)],
+            None if start == end => [Some(start); 2],
+            None => [None; 2],
+        };
+    }
+    out
+}
+
+/// Whether one of a box's margins on `axis` is `auto`, or may be.
+fn has_auto_margin(auto_margins: [Option<bool>; 4], axis: Axis) -> bool {
+    let [start, end] = match axis {
+        Axis::X => [3, 1],
+        Axis::Y => [0, 2],
+    };
+    auto_margins[start] != Some(false) || auto_margins[end] != Some(false)
 }
 
 fn effective_insets(all: &[&Attr]) -> [InsetState; 4] {

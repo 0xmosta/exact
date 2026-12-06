@@ -164,6 +164,7 @@ mod icon_forms;
 mod icon_path_readers;
 mod inference_order;
 mod inline_image;
+mod inline_sides;
 mod insets;
 mod instance;
 mod instance_work;

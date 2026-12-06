@@ -1,9 +1,10 @@
 //! Explicit CSS clears use the host's mapping for non-CSS rows.
-use super::{property, StyleId};
+use super::{side_or_property, StyleId, StyleProps};
 
 /// False lets the existing special lowering serialize the row's initial
 /// value, or report an unsupported row. Those rows are not CSS properties.
-pub(super) fn push(out: &mut String, id: StyleId, press: bool) -> bool {
+/// A padding or margin side clears the property its value would declare.
+pub(super) fn push(out: &mut String, style: &StyleProps, id: StyleId, press: bool) -> bool {
     use StyleId::*;
     // @ref LLP 1123 D17 — a form the browser has no counterpart for clears nothing, as it writes nothing
     if super::browserless_form(id).is_some() {
@@ -32,6 +33,8 @@ pub(super) fn push(out: &mut String, id: StyleId, press: bool) -> bool {
         // The route clearance opt-out writes nothing (css.rs), as the web clears no route (LLP 1123 D17), so neither
         // does a clear
         SafeArea => {}
+        // Which names a pair's sides take writes nothing (css.rs), so neither does a clear.
+        PaddingInlineSides | MarginInlineSides => {}
         // The absent part uses the shell's platform placeholder fallback.
         PlaceholderColor => out.push_str("--exact-placeholder-color:initial;"),
         // And the platform's dim beneath a dialog.
@@ -53,7 +56,7 @@ pub(super) fn push(out: &mut String, id: StyleId, press: bool) -> bool {
             out.push_str("-webkit-box-decoration-break:unset;box-decoration-break:unset;")
         }
         _ => {
-            property(out, id);
+            side_or_property(out, style, id);
             out.push_str(":unset;");
         }
     }
@@ -84,6 +87,32 @@ mod tests {
             css.contains("-webkit-font-smoothing:unset;-moz-osx-font-smoothing:unset;"),
             "{css}"
         );
+    }
+
+    /// A cleared side of a pair written logically unsets the logical
+    /// property its value would declare, not the physical one, which right
+    /// to left is the other side. The rows that mark a pair logical are no
+    /// declaration, set or cleared, and nothing is skipped.
+    #[test]
+    fn a_cleared_logical_side_unsets_its_logical_property() {
+        let mut style = StyleProps::default();
+        let rows = [
+            (StyleId::PaddingInlineSides, "logical"),
+            (StyleId::PaddingRight, "12px"),
+        ];
+        for (id, text) in rows {
+            style
+                .set_dynamic(id, &exact_kernel::StyleValue::Text(text.into()))
+                .unwrap();
+        }
+        style.written.set(StyleId::PaddingLeft);
+        style.written.set(StyleId::MarginInlineSides);
+        let (css, skipped) = super::super::css_text(&style, &[]);
+        assert!(css.contains("padding-inline-end:12px;"), "{css}");
+        assert!(css.contains("padding-inline-start:unset;"), "{css}");
+        assert!(!css.contains("padding-left"), "{css}");
+        assert!(!css.contains("inline-sides"), "{css}");
+        assert!(skipped.is_empty(), "{skipped:?}");
     }
 
     #[test]

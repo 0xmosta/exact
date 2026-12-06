@@ -714,3 +714,42 @@ fn traversal_refusals_name_the_collection_being_operated_on() {
         );
     }
 }
+
+/// Before the kernel has a mounted row's box, a jump reads its margins from
+/// its bindings and the `@media` rows that matched: a logical pair where the
+/// row's own direction places it.
+#[test]
+fn a_jump_reads_a_logical_margin_where_the_rows_direction_places_it() {
+    let jump = |row: &str| {
+        let source = format!("component App\n  view\n    list virtualized=true display=\"flex\" width=320 height=100 estimated-item-width=150\n      for n in range(40) key=n\n        view width=130 height=100 {row}\n");
+        let mut h = Harness::from_parts(contract::compile(&source).unwrap(), vec![]);
+        h.send(h.feedback(0.0));
+        let view = h.snapshot().view;
+        let mut ids = Ids::default();
+        let mut u = Update::new(env_with(&h.plan, &h.slots, h.strings), &h.sites, &mut ids);
+        let request = IntoView {
+            list: String::new(),
+            view: Some(view),
+            row: None,
+            key: Value::Number(1.0),
+            block: Align::Start,
+            inline: Align::Start,
+            smooth: false,
+            offset: None,
+        };
+        h.tree
+            .scroll_into_view(&mut u, &request, &mut None)
+            .unwrap();
+        h.snapshot().correction.map(|c| c.offset)
+    };
+    let rtl = |margin: &str| jump(&format!("direction=\"rtl\" {margin}"));
+    assert_eq!(rtl("margin-inline-start=20"), Some(150.0));
+    assert_eq!(rtl("margin-right=20"), Some(150.0));
+    assert_eq!(rtl("margin-inline-end=20"), rtl("margin-left=20"));
+    let media = "\n          @media (max-width: 100000px)\n            direction=\"rtl\"";
+    assert_eq!(jump(&format!("margin-inline-start=20{media}")), Some(150.0));
+    assert_eq!(
+        jump(&format!("margin-inline-end=20{media}")),
+        rtl("margin-left=20")
+    );
+}

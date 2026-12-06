@@ -410,6 +410,11 @@ pub(super) fn face_layout(
     } else {
         0.0
     };
+    // The rows that pad the button's left and right, as its direction
+    // places them (`StyleProps::physical`).
+    let pair = exact_kernel::style::sides::Pair::Padding;
+    let [left_id, right_id] = rows.button.physical_rows(pair, rows.button.direction);
+    let [left_d, right_d] = rows.button.physical(pair, rows.button.direction);
     let padding = [
         (
             StyleId::PaddingTop,
@@ -417,24 +422,14 @@ pub(super) fn face_layout(
             7.0,
             block,
         ),
-        (
-            StyleId::PaddingRight,
-            rows.button.padding_right.clone(),
-            9.0,
-            right,
-        ),
+        (right_id, right_d.clone(), 9.0, right),
         (
             StyleId::PaddingBottom,
             rows.button.padding_bottom.clone(),
             7.0,
             block,
         ),
-        (
-            StyleId::PaddingLeft,
-            rows.button.padding_left.clone(),
-            9.0,
-            left,
-        ),
+        (left_id, left_d.clone(), 9.0, left),
     ]
     .map(|(id, d, default, look)| {
         let edge = if !bordered

@@ -27,6 +27,7 @@
 //! set any of them in place ([`every`], [`design`]); a release build folds
 //! the others inline, as before, byte for byte.
 
+use exact_kernel::style::sides::Pair;
 use exact_kernel::style::theme::Kind;
 use exact_kernel::StyleId;
 use exact_plan::{BindingKind, Plan};
@@ -358,8 +359,13 @@ impl Modes {
         target: &mut String,
         uses: &mut Vec<StyleId>,
     ) -> Result<(), String> {
-        for b in bindings.map(|b| plan.binding(b)) {
-            if b.kind != BindingKind::Style {
+        let rows: Vec<_> = (bindings.map(|b| plan.binding(b)))
+            .filter(|b| b.kind == BindingKind::Style)
+            .collect();
+        for (at, b) in rows.iter().enumerate() {
+            // A row's declaration holds its last binding, as the projection
+            // and an `@media` rule apply them in order.
+            if rows[at + 1..].iter().any(|later| later.id == b.id) {
                 continue;
             }
             let Some(text) = crate::style::literal(plan, plan.code(b.expr)) else {
@@ -394,7 +400,12 @@ impl Modes {
                 continue;
             }
             let prop = crate::style::css_property(id);
-            let Some((.., at)) = spans(target).into_iter().rev().find(|(n, ..)| *n == prop) else {
+            // A side of a pair named logically is declared by its logical
+            // name (`exact_web::css::inline_side`).
+            let logical = Pair::of(id).map(|_| exact_web::css::logical_side(id));
+            let Some((.., at)) =
+                (spans(target).into_iter().rev()).find(|(n, ..)| *n == prop || Some(*n) == logical)
+            else {
                 return Err(format!("`{prop}=\"{text}\"`: the JS target writes no `{prop}` declaration to hold it; write the token's value, or a token for the whole expression in the design"));
             };
             target.replace_range(at, &css);

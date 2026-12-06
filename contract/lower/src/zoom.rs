@@ -19,12 +19,15 @@ const PLACING: [&str; 6] = [
 ];
 /// The child's own.
 const PLACED: [&str; 3] = ["align-self", "justify-self", "place-self"];
-const MARGINS: [&str; 5] = [
+const MARGINS: [&str; 8] = [
     "margin",
     "margin-top",
     "margin-right",
     "margin-bottom",
     "margin-left",
+    "margin-inline",
+    "margin-inline-start",
+    "margin-inline-end",
 ];
 
 /// The elements `nodes` can put in their parent, each arm's.

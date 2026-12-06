@@ -30,6 +30,43 @@ pub(crate) fn css_rows(css: &str) -> Rows {
     let mut out = Vec::new();
     for decl in css.split(';').filter(|d| !d.is_empty()) {
         let (name, value) = decl.split_once(':').unwrap();
+        // CSS's logical inline sides (LLP 1001 §1): the pair's left and
+        // right rows hold the start and end, and its third row says so.
+        let pair = match name.split_once("-inline") {
+            Some(("padding", side)) => {
+                Some(([PaddingLeft, PaddingRight, PaddingInlineSides], side))
+            }
+            Some(("margin", side)) => Some(([MarginLeft, MarginRight, MarginInlineSides], side)),
+            _ => None,
+        };
+        if matches!(name, "padding" | "margin") && value.contains(' ') {
+            let v: Vec<_> = value.split(' ').collect();
+            let sides = match v.len() {
+                2 => [v[0], v[1], v[0], v[1]],
+                3 => [v[0], v[1], v[2], v[1]],
+                _ => [v[0], v[1], v[2], v[3]],
+            };
+            for (side, v) in ["top", "right", "bottom", "left"].iter().zip(sides) {
+                out.extend(css_rows(&format!("{name}-{side}:{v}")));
+            }
+            continue;
+        }
+        if let Some(([start, end, mark], side)) = pair {
+            let values: Vec<_> = value
+                .split(' ')
+                .map(|v| css_rows(&format!("left:{v}")))
+                .collect();
+            let ids: &[StyleId] = match side {
+                "-start" => &[start],
+                "-end" => &[end],
+                _ => &[start, end],
+            };
+            for (i, id) in ids.iter().enumerate() {
+                out.push((*id, values[i.min(values.len() - 1)][0].1.clone()));
+            }
+            out.push((mark, t("logical")));
+            continue;
+        }
         let px = value.strip_suffix("px").unwrap_or(value).parse::<f64>();
         let percent = value.strip_suffix('%').map(str::parse::<f64>);
         // Keywords, and `line-height` in pixels (a bare number multiplies).
@@ -84,6 +121,7 @@ pub(crate) fn css_rows(css: &str) -> Rows {
             "padding" => &[PaddingTop, PaddingRight, PaddingBottom, PaddingLeft],
             "padding-left" => &[PaddingLeft],
             "padding-top" => &[PaddingTop],
+            "margin" => &[MarginTop, MarginRight, MarginBottom, MarginLeft],
             "margin-left" => &[MarginLeft],
             "margin-right" => &[MarginRight],
             "margin-top" => &[MarginTop],

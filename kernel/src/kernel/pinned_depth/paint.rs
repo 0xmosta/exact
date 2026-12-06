@@ -86,12 +86,10 @@ pub(super) fn own_paint(arena: &NodeArena, slot: u32, space: &Space) -> PaintBox
             let [pt, pr, pb, pl] = if pl == 0.0 && pt == 0.0 && pr == 0.0 && pb == 0.0 {
                 let env = super::super::owner::env_for(arena, slot, s);
                 let basis = containing_block_width(arena, slot, space);
-                [
-                    s.padding_top.at_basis(&env, basis).max(0.0),
-                    s.padding_right.at_basis(&env, basis).max(0.0),
-                    s.padding_bottom.at_basis(&env, basis).max(0.0),
-                    s.padding_left.at_basis(&env, basis).max(0.0),
-                ]
+                let direction = arena.computed_source(slot, StyleId::Direction).direction;
+                let [left, right] = s.physical(crate::style::sides::Pair::Padding, direction);
+                [&s.padding_top, right, &s.padding_bottom, left]
+                    .map(|d| d.at_basis(&env, basis).max(0.0))
             } else {
                 [pt, pr, pb, pl]
             };

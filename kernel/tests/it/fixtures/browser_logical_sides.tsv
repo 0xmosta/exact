@@ -1,0 +1,34 @@
+padding-inline-start ltr	direction:ltr;width:400px;display:flow-root	2>1>padding-inline-start:8px;height:10px & 3>2>height:10px	2=0,0,400,10 3=8,0,392,10
+padding-inline-start rtl	direction:rtl;width:400px;display:flow-root	2>1>padding-inline-start:8px;height:10px & 3>2>height:10px	2=0,0,400,10 3=0,0,392,10
+padding-inline-end ltr	direction:ltr;width:400px;display:flow-root	2>1>padding-inline-end:8px;height:10px & 3>2>height:10px	2=0,0,400,10 3=0,0,392,10
+padding-inline-end rtl	direction:rtl;width:400px;display:flow-root	2>1>padding-inline-end:8px;height:10px & 3>2>height:10px	2=0,0,400,10 3=8,0,392,10
+padding-inline one value ltr	direction:ltr;width:400px;display:flow-root	2>1>padding-inline:8px;height:10px & 3>2>height:10px	2=0,0,400,10 3=8,0,384,10
+padding-inline one value rtl	direction:rtl;width:400px;display:flow-root	2>1>padding-inline:8px;height:10px & 3>2>height:10px	2=0,0,400,10 3=8,0,384,10
+padding-inline two values ltr	direction:ltr;width:400px;display:flow-root	2>1>padding-inline:8px 16px;height:10px & 3>2>height:10px	2=0,0,400,10 3=8,0,376,10
+padding-inline two values rtl	direction:rtl;width:400px;display:flow-root	2>1>padding-inline:8px 16px;height:10px & 3>2>height:10px	2=0,0,400,10 3=16,0,376,10
+margin-inline-start ltr	direction:ltr;width:400px;display:flow-root	2>1>margin-inline-start:10px;width:100px;height:10px	2=10,0,100,10
+margin-inline-start rtl	direction:rtl;width:400px;display:flow-root	2>1>margin-inline-start:10px;width:100px;height:10px	2=290,0,100,10
+margin-inline-end ltr	direction:ltr;width:400px;display:flow-root	2>1>margin-inline-end:10px;width:100px;height:10px	2=0,0,100,10
+margin-inline-end rtl	direction:rtl;width:400px;display:flow-root	2>1>margin-inline-end:10px;width:100px;height:10px	2=300,0,100,10
+margin-inline one value ltr	direction:ltr;width:400px;display:flow-root	2>1>margin-inline:10px;height:10px	2=10,0,380,10
+margin-inline one value rtl	direction:rtl;width:400px;display:flow-root	2>1>margin-inline:10px;height:10px	2=10,0,380,10
+margin-inline two values ltr	direction:ltr;width:400px;display:flow-root	2>1>margin-inline:10px 30px;height:10px	2=10,0,360,10
+margin-inline two values rtl	direction:rtl;width:400px;display:flow-root	2>1>margin-inline:10px 30px;height:10px	2=30,0,360,10
+flex row margins ltr	direction:ltr;width:400px;display:flex	2>1>margin-inline-end:10px;width:50px;height:10px & 3>1>margin-inline-start:20px;width:50px;height:10px	2=0,0,50,10 3=80,0,50,10
+flex row margins rtl	direction:rtl;width:400px;display:flex	2>1>margin-inline-end:10px;width:50px;height:10px & 3>1>margin-inline-start:20px;width:50px;height:10px	2=350,0,50,10 3=270,0,50,10
+flex row padding ltr	direction:ltr;width:400px;display:flex	2>1>padding-inline:4px 12px;width:50px;height:10px & 3>2>width:20px;height:10px	2=0,0,66,10 3=4,0,20,10
+flex row padding rtl	direction:rtl;width:400px;display:flex	2>1>padding-inline:4px 12px;width:50px;height:10px & 3>2>width:20px;height:10px	2=334,0,66,10 3=376,0,20,10
+shorthand before a logical side ltr	direction:ltr;width:400px;display:flow-root	2>1>padding:4px;padding-inline-start:12px;height:10px & 3>2>height:10px	2=0,0,400,18 3=12,4,384,10
+shorthand before a logical side rtl	direction:rtl;width:400px;display:flow-root	2>1>padding:4px;padding-inline-start:12px;height:10px & 3>2>height:10px	2=0,0,400,18 3=4,4,384,10
+shorthand after a logical side ltr	direction:ltr;width:400px;display:flow-root	2>1>padding-inline-start:12px;padding:4px;height:10px & 3>2>height:10px	2=0,0,400,18 3=4,4,392,10
+shorthand after a logical side rtl	direction:rtl;width:400px;display:flow-root	2>1>padding-inline-start:12px;padding:4px;height:10px & 3>2>height:10px	2=0,0,400,18 3=4,4,392,10
+two-value shorthand before a logical side ltr	direction:ltr;width:400px;display:flow-root	2>1>padding:4px 6px;padding-inline-end:12px;height:10px & 3>2>height:10px	2=0,0,400,18 3=6,4,382,10
+two-value shorthand before a logical side rtl	direction:rtl;width:400px;display:flow-root	2>1>padding:4px 6px;padding-inline-end:12px;height:10px & 3>2>height:10px	2=0,0,400,18 3=12,4,382,10
+margin shorthand before a logical side ltr	direction:ltr;width:400px;display:flow-root	2>1>margin:4px;margin-inline-start:20px;height:10px	2=20,4,376,10
+margin shorthand before a logical side rtl	direction:rtl;width:400px;display:flow-root	2>1>margin:4px;margin-inline-start:20px;height:10px	2=4,4,376,10
+percentages ltr	direction:ltr;width:400px;display:flow-root	2>1>padding-inline-start:10%;margin-inline-end:25%;height:10px & 3>2>height:10px	2=0,0,300,10 3=40,0,260,10
+percentages rtl	direction:rtl;width:400px;display:flow-root	2>1>padding-inline-start:10%;margin-inline-end:25%;height:10px & 3>2>height:10px	2=100,0,300,10 3=100,0,260,10
+a child of the other direction ltr	direction:ltr;width:400px;display:flow-root	2>1>direction:rtl;padding-inline-start:8px;margin-inline-end:20px;height:10px & 3>2>height:10px	2=20,0,380,10 3=20,0,372,10
+a child of the other direction rtl	direction:rtl;width:400px;display:flow-root	2>1>direction:ltr;padding-inline-start:8px;margin-inline-end:20px;height:10px & 3>2>height:10px	2=0,0,380,10 3=8,0,372,10
+inherited direction ltr	direction:ltr;width:400px;display:flow-root	2>1>height:30px & 3>2>padding-inline-start:8px;margin-inline-end:20px;height:10px & 4>3>height:10px	2=0,0,400,30 3=0,0,380,10 4=8,0,372,10
+inherited direction rtl	direction:rtl;width:400px;display:flow-root	2>1>height:30px & 3>2>padding-inline-start:8px;margin-inline-end:20px;height:10px & 4>3>height:10px	2=0,0,400,30 3=20,0,380,10 4=20,0,372,10

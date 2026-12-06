@@ -1,14 +1,29 @@
 //! Right to left, a padding or margin pair whose two sides different hands
 //! say: a side its author binds keeps the sheet's other side physical while
 //! it is declared, and absent, neither side is the author's and the sheet's
-//! pair mirrors, as the kernel's `mirror_unsaid` and css.rs's `unsaid_side`
-//! have it. Logical sides, inline, outrank the class's physical ones.
+//! pair mirrors, as the kernel's `StyleProps::inline_relative` and css.rs's
+//! `inline_side` have it. Logical sides, inline, outrank the class's
+//! physical ones. A pair its author writes logically is logical whoever
+//! binds a side, in the class and inline alike.
 
 use super::Em;
 use crate::code::Scope;
 use crate::style;
+use exact_kernel::style::sides::Pair;
 use exact_kernel::{NodeType, StyleId};
-use exact_plan::{BindingsRow, NodesId};
+use exact_plan::{BindingKind, BindingsRow, NodesId, Plan};
+
+/// Whether node `i` writes the pair whose side is `id` as its inline start
+/// and end: the compiler binds the pair's sides row beside a logical name.
+pub(super) fn logical(plan: &Plan, i: u32, id: StyleId) -> bool {
+    Pair::of(id).is_some_and(|pair| {
+        let sides = pair.rows()[2] as u16;
+        plan.node(NodesId(i))
+            .bindings
+            .iter()
+            .any(|b| plan.binding(b).kind == BindingKind::Style && plan.binding(b).id == sides)
+    })
+}
 
 /// A style write: (CSS property, unit, map), as rows.rs writes them.
 type Write = (String, String, Option<String>);
@@ -38,6 +53,9 @@ impl Em<'_> {
         };
         let fixed = |o: &BindingsRow| style::binding_literal(plan, o).is_some();
         'pair: {
+            if logical(plan, i, id) {
+                break 'pair;
+            }
             if b.written && other.is_none_or(fixed) {
                 let getter = self.bound(i, e, b, scope)?;
                 writes.extend(style::unset_mirrors(

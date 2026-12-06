@@ -2964,6 +2964,14 @@
       ],
       "default": "live"
     },
+    "InlineSides": {
+      "_comment": "@ref LLP 1001 §1: how a padding or margin pair's left and right rows were written: `physical`, as `left` and `right`, or `logical`, as the inline start and end.",
+      "values": [
+        "physical",
+        "logical"
+      ],
+      "default": "physical"
+    },
     "LayoutMarginsPreserved": {
       "_comment": "@ref LLP 1123 D8: `-exact-preserves-superview-layout-margins`, the keywords of the layout_margins_preserved row, not a wire enum: false is 0, true 1.",
       "values": [
@@ -6494,6 +6502,24 @@
       "codec": "transitions",
       "cold": true,
       "_comment": "@ref LLP 1061 D7 (expo/exact#3306): compiler representation of `:active transition`, never an author's name. Times a press going in, by CSS Transitions 1 §3; the node's own `transition` times the release. Paint only; never lays out."
+    },
+    {
+      "bit": 329,
+      "field": "padding_inline_sides",
+      "terminal": "admit",
+      "codec": "enum:InlineSides",
+      "rare": true,
+      "layout": true,
+      "_comment": "@ref LLP 1001 §1 (\"Logical inline sides\"): not a CSS property. `logical` where the node's author wrote its padding's inline sides as CSS's logical properties (`padding-inline-start`, `padding-inline-end`, `padding-inline`): then `padding_left` holds the inline start and `padding_right` the end, and `style::sides` resolves them by the node's own `direction`. Not inherited."
+    },
+    {
+      "bit": 330,
+      "field": "margin_inline_sides",
+      "terminal": "admit",
+      "codec": "enum:InlineSides",
+      "rare": true,
+      "layout": true,
+      "_comment": "@ref LLP 1001 §1 (\"Logical inline sides\"): `padding_inline_sides`, for the margin pair (`margin-inline-start`, `margin-inline-end`, `margin-inline`): `margin_left` holds the inline start and `margin_right` the end. Not inherited."
     }
   ],
   "_transitions": "The `transition` row is CSS `transition` (LLP 1002): count u8 (≤8), then per declaration property u8 (0 all, then 1 + `Property`: 1 translate, 2 scale, 3 rotate, 4 opacity, 5 height, 6 stroke-dashoffset, 7 r, 8 color, 9 background-color, 10 fill, 11 stroke, 12 cx, 13 cy, 14 x, 15 y, 16 rx, 17 ry, 18 border-top-color, 19 border-right-color, 20 border-bottom-color, 21 border-left-color, 22 -exact-tint-color, 23 box-shadow — LLP 1062; 24, box-shadow's colour alone, is refused; 25 font-weight, 26 font-stretch, 27 font-variation-settings — LLP 1019 §13 D10; 28 is CSS's `border-color` shorthand; 29 is a path's `d`, LLP 1055.000 D15; 30 is `filter`, LLP 1003.002; 31 is a box's `clip-path`, LLP 1003.003), duration f32 s, delay f32 s, easing u8 (0 linear, 1 ease, 2 ease-in, 3 ease-out, 4 ease-in-out, 5 cubic-bezier + 4×f32, 6 steps + u16 count + u8 position, 7 spring + f32 stiffness/damping/mass, 8 linear() + u8 count + count×(f32 input, f32 output)). Its Rust type lives in exact-motion; the kernel owns the bytes.",

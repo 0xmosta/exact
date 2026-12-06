@@ -407,10 +407,6 @@ fn a_logical_box_property_names_its_physical_longhands() {
             "`padding-block` is not admitted: write `padding-top` and `padding-bottom`",
         ),
         (
-            "margin-inline-start=4",
-            "`margin-inline-start` is not admitted: write `margin-left` in a left-to-right flow",
-        ),
-        (
             "inset-inline=0",
             "`inset-inline` is not admitted: write `left` and `right` in a left-to-right flow",
         ),

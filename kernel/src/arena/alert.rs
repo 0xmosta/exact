@@ -257,7 +257,7 @@ static MESSAGE: LazyLock<StyleProps> = LazyLock::new(|| {
 });
 // Room at its inline end for an overlay scroll indicator, which draws there
 // beside the words: on the right, and on the left in right-to-left text,
-// where the layout mirrors the sides it set (`style::sides::mirror_unsaid`;
+// where the layout mirrors the sides it set (`StyleProps::inline_relative`;
 // host/web/neutral.css's `padding-inline-end`)
 static MESSAGE_BOX: LazyLock<StyleProps> = LazyLock::new(|| {
     let mut s = MESSAGE.clone();

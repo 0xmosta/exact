@@ -57,6 +57,7 @@ mod intersect;
 mod keyframes;
 mod lint;
 mod live_time;
+mod logical_sides;
 mod media;
 mod media_rules;
 mod menu_rows;
@@ -113,6 +114,7 @@ pub mod warning_rank;
 pub use shorthands::style_values;
 pub mod vocab;
 mod warnings;
+mod zero_size;
 mod zoom;
 
 pub use dataset::{data_words, hatch_words};
@@ -1129,6 +1131,10 @@ impl<'a> Lowerer<'a> {
         if let Some((row, css)) = anchor_inset::row(a) {
             bindings.push(style_row(row, self.b.constant(&Value::str(css)), true));
             return Ok(());
+        }
+        if let Some(pair) = logical_sides::pair(&a.name) {
+            let marked = self.b.constant(&Value::str("logical"));
+            bindings.push(style_row(pair.rows()[2], marked, a.written));
         }
         let Some(mut target) = handlers::swipe::attr_valued(tag, a) else {
             return Err(unknown_attr(tag, a));

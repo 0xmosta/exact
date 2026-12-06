@@ -502,11 +502,12 @@ impl Kernel {
         let node = self.node(id)?;
         let env = self.arena.env_of(node.key.index);
         let (env, s) = (&*env, node.style);
+        let [left, right] = node.physical_sides(crate::style::sides::Pair::Margin);
         let [t, r, b, l] = [
             (s.margin_top.clone(), ROW),
-            (s.margin_right.clone(), COLUMN),
+            (right, COLUMN),
             (s.margin_bottom.clone(), ROW),
-            (s.margin_left.clone(), COLUMN),
+            (left, COLUMN),
         ]
         .map(|(d, cell)| match d.spaced(env, cell) {
             d if d.has_percent() => 0.0,

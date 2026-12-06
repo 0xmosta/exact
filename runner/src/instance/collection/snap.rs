@@ -129,6 +129,11 @@ impl Tree {
         }
         let vertical = list.axis == ListAxis::Vertical;
         let hairline = exact_kernel::style::relative::device_pixel(kernel.display_scale());
+        // What a row root that says no `direction` inherits.
+        let list_direction = kernel
+            .node(view)
+            .map(|n| n.computed_row(StyleId::Direction, |s| s.direction))
+            .unwrap_or_default();
         let origin = kernel
             .node(view)
             .and_then(|n| {
@@ -228,7 +233,15 @@ impl Tree {
                 }
             };
             // Along the list's axis: the inset and margin before and after,
-            // and `scroll-margin`, which grows the snap area (§4.3).
+            // the margins where the row's direction places them, and
+            // `scroll-margin`, which grows the snap area (§4.3).
+            let direction = match style.mask.has(StyleId::Direction) {
+                true => style.direction,
+                false => list_direction,
+            };
+            let pair = exact_kernel::style::sides::Pair::Margin;
+            let [left_row, right_row] = style.physical_rows(pair, direction);
+            let [margin_left, margin_right] = style.physical(pair, direction);
             let rows = if vertical {
                 [
                     (StyleId::Top, &style.top),
@@ -245,8 +258,8 @@ impl Tree {
                 [
                     (StyleId::Left, &style.left),
                     (StyleId::Right, &style.right),
-                    (StyleId::MarginLeft, &style.margin_left),
-                    (StyleId::MarginRight, &style.margin_right),
+                    (left_row, margin_left),
+                    (right_row, margin_right),
                     (StyleId::ScrollMarginLeft, &style.rare.scroll_margin_left),
                     (StyleId::ScrollMarginRight, &style.rare.scroll_margin_right),
                 ]

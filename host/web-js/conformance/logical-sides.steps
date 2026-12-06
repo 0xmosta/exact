@@ -1,0 +1,12 @@
+# Chrome's boxes (kernel/tests/it/fixtures/browser_logical_sides.tsv), then a
+# bound start that grows and an end that comes and goes.
+tap read
+expect slots.rtl == "0 392|300 100|16 376|30 360|350 50|270 50|4 384|100 260|0 380|8 372|0 392"
+expect slots.ltr == "8 392|0 100|8 376|10 360|0 50|80 50|12 384|40 260|20 380|20 372|8 392"
+tap toggle
+tap read
+expect slots.rtl == "0 392|300 100|16 376|30 360|350 50|270 50|4 384|100 260|0 380|8 372|4 380"
+expect slots.ltr == "8 392|0 100|8 376|10 360|0 50|80 50|12 384|40 260|20 380|20 372|16 380"
+tap toggle
+tap read
+expect slots.rtl == "0 392|300 100|16 376|30 360|350 50|270 50|4 384|100 260|0 380|8 372|0 392"

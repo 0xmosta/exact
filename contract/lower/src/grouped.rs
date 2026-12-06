@@ -526,11 +526,15 @@ fn section(
             _ => None,
         };
         if let (false, true, Some(card)) = (footer, custom, card) {
+            // A logical side is its start or end, which is where the
+            // sheet's unsaid card margin stands in either direction.
             let says = |side: &str| {
+                let logical = if side == "left" { "start" } else { "end" };
                 attrs.iter().any(|a| {
                     a.name == "padding"
                         || a.name == "padding-inline"
                         || a.name == format!("padding-{side}")
+                        || a.name == format!("padding-inline-{logical}")
                 })
             };
             for side in ["left", "right"] {

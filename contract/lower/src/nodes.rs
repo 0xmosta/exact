@@ -259,7 +259,10 @@ impl Lowerer<'_> {
         for a in expanded.iter_mut().flatten() {
             values::fold_attr_template(a, &constant);
         }
+        let folded = |e: &Expr| constant(e, false);
+        let refused = crate::logical_sides::refuse(attrs, &styles, &folded, &self.errors);
         self.errors.extend(folded_errors);
+        self.errors.extend(refused);
         if let (Some(rows), Some(card)) = (&mut expanded, shadow_part) {
             grouped::shadow::class_rows(rows, card);
         }
@@ -557,7 +560,7 @@ impl Lowerer<'_> {
                 *span,
             )?;
         }
-        controls::check_zero_size(tag, expanded, children, *span)?;
+        zero_size::check(tag, expanded, children, *span)?;
         // @ref LLP 1116.007 D5 — a route that scrolls a grouped list is on
         // the grouped background, unless its author said otherwise.
         let grouped_page = self.nav_place.grouped_page(tag, expanded, children, *span);

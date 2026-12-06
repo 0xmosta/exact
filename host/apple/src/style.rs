@@ -1177,7 +1177,8 @@ fn style_json_shown(
     if authored_text_style_weight {
         ask.set(StyleId::FontWeight);
     }
-    let mut computed = node.computed_style(ask);
+    // A reader takes `padding_left` for the left; the marks are layout's.
+    let mut computed = node.placed_style(ask);
     // The text readers need the measured size even when it is the kernel's
     // initial 16 and the cascade leaves the row unmarked.
     if rows.has(StyleId::FontSize) {

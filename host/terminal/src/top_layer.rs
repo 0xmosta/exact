@@ -66,7 +66,8 @@ impl<D: DataSource> Host<D> {
             let (Some((anchor, scroll)), Some(node)) = (anchor, k.node(id)) else {
                 continue;
             };
-            let style = node.computed_style(StyleMask::INHERITED);
+            // The placement reads its margins as physical.
+            let style = node.placed_style(StyleMask::INHERITED);
             let env = k.env_of(id);
             let insets = [
                 style.top.clone(),

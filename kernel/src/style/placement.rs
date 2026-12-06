@@ -34,10 +34,11 @@ pub(crate) fn placement_rows(arena: &NodeArena, slot: u32) -> PlacementRows {
     let env = crate::kernel::owner::env_for_reservations(arena, slot, &style);
     let _layout = LayoutEnv::set(&env);
     let mut s = style.to_taffy(arena.node_type(slot), &env);
-    // Its unsaid sides mirror under right-to-left, as layout mirrors them (`style_in_block`)
-    if crate::kernel::owner::rtl(arena, slot) {
-        super::sides::mirror_unsaid(arena.style(slot), &mut s);
-    }
+    // Its inline sides where layout places them (`style_in_block`)
+    let direction = arena
+        .computed_source(slot, crate::StyleId::Direction)
+        .direction;
+    super::sides::place_pairs(arena.style(slot), direction, &mut s);
     use taffy::util::MaybeResolve;
     // A length that reads no containing block resolves the same against any basis
     let placing = |raw: CompactLength, resolved: Option<f32>| {

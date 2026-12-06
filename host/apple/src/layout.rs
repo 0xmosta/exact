@@ -887,11 +887,15 @@ pub(super) fn published_content_box(
     let side = |id: exact_kernel::StyleId, value: f32, inset: bool| {
         (!button || node.style.mask.has(id) || inset).then_some(value)
     };
+    let direction = node.computed_row(exact_kernel::StyleId::Direction, |s| s.direction);
+    let [on_left, on_right] = node
+        .style
+        .physical_rows(exact_kernel::style::sides::Pair::Padding, direction);
     let padding = [
         side(exact_kernel::StyleId::PaddingTop, top, false),
-        side(exact_kernel::StyleId::PaddingRight, right, row),
+        side(on_right, right, row),
         side(exact_kernel::StyleId::PaddingBottom, bottom, false),
-        side(exact_kernel::StyleId::PaddingLeft, left, row),
+        side(on_left, left, row),
     ];
     let written = button && padding.iter().any(Option::is_some);
     (written || x != 0.0 || y != 0.0 || width != f.width || height != f.height).then_some(

@@ -1,6 +1,7 @@
 //! The HTML user agent margins and list indentation for native layout
 //! (HTML §15.3.3 and §15.3.7). Web hosts use the browser's sheet.
 
+use super::sides::Pair;
 use crate::arena::NodeArena;
 use crate::layout::LayoutMirror;
 use crate::{Direction, NodeKey, NodeType, PropId, StyleId};
@@ -90,28 +91,34 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
         return;
     }
     let tag = arena.props(slot).str(PropId::SemanticTag).unwrap();
-    let mask = arena.style(slot).mask;
-    let rtl = arena.computed_source(slot, StyleId::Direction).direction == Direction::Rtl;
+    let style = arena.style(slot);
+    let said = |id| style.mask.has(id);
+    let direction = arena.computed_source(slot, StyleId::Direction).direction;
+    let rtl = direction == Direction::Rtl;
+    let on = |pair| style.physical_rows(pair, direction);
     if tag == "dd" {
-        if rtl && !mask.has(StyleId::MarginRight) {
+        let [left, right] = on(Pair::Margin);
+        if rtl && !said(right) {
             s.margin.right = length(40.);
-        } else if !rtl && !mask.has(StyleId::MarginLeft) {
+        } else if !rtl && !said(left) {
             s.margin.left = length(40.);
         }
         return;
     }
     if tag == "blockquote" {
-        if !mask.has(StyleId::MarginLeft) {
+        let [left, right] = on(Pair::Margin);
+        if !said(left) {
             s.margin.left = length(40.);
         }
-        if !mask.has(StyleId::MarginRight) {
+        if !said(right) {
             s.margin.right = length(40.);
         }
     }
     if is_list_tag(tag) {
-        if rtl && !mask.has(StyleId::PaddingRight) {
+        let [left, right] = on(Pair::Padding);
+        if rtl && !said(right) {
             s.padding.right = length(40.);
-        } else if !rtl && !mask.has(StyleId::PaddingLeft) {
+        } else if !rtl && !said(left) {
             s.padding.left = length(40.);
         }
         if list_ancestors(arena, arena.parent(slot)).next().is_some() {
@@ -119,10 +126,10 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
         }
     }
     let em = arena.computed_source(slot, StyleId::FontSize).font_size;
-    if !mask.has(StyleId::MarginTop) {
+    if !said(StyleId::MarginTop) {
         s.margin.top = length(em);
     }
-    if !mask.has(StyleId::MarginBottom) {
+    if !said(StyleId::MarginBottom) {
         s.margin.bottom = length(em);
     }
 }

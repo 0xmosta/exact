@@ -727,8 +727,9 @@ impl Em<'_> {
                 vec![]
             }
             // A side is the author's when they wrote it or the other of its
-            // pair (css.rs `unsaid_side`): only a side the sheet alone sets mirrors.
-            _ => style::style_writes(b.id, timeline, b.written || style::other_side(id).and_then(binding).is_some_and(|o| o.written))
+            // pair (css.rs `inline_side`): only a side the sheet alone sets
+            // mirrors, and every side of a pair written logically.
+            _ => style::style_writes(b.id, timeline, !super::sides::logical(plan, i, id) && (b.written || style::other_side(id).and_then(binding).is_some_and(|o| o.written)))
                 .map_err(|x| format!("node {i}: {x}"))?
                 .into_iter()
                 .map(|w| {

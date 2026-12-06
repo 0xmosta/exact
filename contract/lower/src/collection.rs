@@ -722,12 +722,17 @@ impl Lowerer<'_> {
         for a in &expanded {
             let allowed = match a.name.as_str() {
                 "position" => matches!(string(a), Some("static" | "relative")),
-                "margin" | "margin-top" | "margin-bottom" | "margin-left" | "margin-right" => {
-                    match super::shorthands::sides(&a.name, &a.value)? {
-                        Some(sides) => sides.iter().all(fixed_margin),
-                        None => fixed_margin(&a.value),
-                    }
-                }
+                "margin"
+                | "margin-top"
+                | "margin-bottom"
+                | "margin-left"
+                | "margin-right"
+                | "margin-inline"
+                | "margin-inline-start"
+                | "margin-inline-end" => match super::shorthands::sides(&a.name, &a.value)? {
+                    Some(sides) => sides.iter().all(fixed_margin),
+                    None => fixed_margin(&a.value),
+                },
                 "top" | "bottom" => fixed_offset(&a.value),
                 "inset" => {
                     let sides = super::shorthands::sides(&a.name, &a.value)?;
@@ -807,14 +812,30 @@ impl Lowerer<'_> {
         } else {
             (["top", "bottom"], [0, 2])
         };
+        // A row's inline start and end are on its axis in either direction.
         let main_axis = |name: &str| {
-            ["padding", "scroll-padding"].into_iter().any(|family| {
+            row && matches!(
+                name,
+                "padding-inline" | "padding-inline-start" | "padding-inline-end"
+            ) || ["padding", "scroll-padding"].into_iter().any(|family| {
                 name == family || ends.iter().any(|end| name == format!("{family}-{end}"))
             })
         };
-        for a in attrs.iter().filter(|a| main_axis(&a.name)) {
-            let main = match super::shorthands::sides(&a.name, &a.value)? {
-                Some(four) if !a.name.ends_with(ends[0]) && !a.name.ends_with(ends[1]) => {
+        for a in attrs {
+            // A logical side's `@media` row is laid out as its property is.
+            // A physical one's is not checked, so a program that built
+            // without a logical side still builds.
+            let name = match contract_syntax::media::media_of(&a.name) {
+                Some((_, row)) if crate::logical_sides::pair(row).is_some() => row,
+                Some(_) => continue,
+                None => a.name.as_str(),
+            };
+            if !main_axis(name) {
+                continue;
+            }
+            let main = match super::shorthands::sides(name, &a.value)? {
+                Some(values) if name == "padding-inline" => values,
+                Some(four) if name == "padding" || name == "scroll-padding" => {
                     sides.map(|i| four[i].clone()).to_vec()
                 }
                 _ => vec![a.value.clone()],
@@ -859,7 +880,9 @@ impl Lowerer<'_> {
             if !matches!(
                 a.name.as_str(),
                 "margin" | "margin-top" | "margin-right" | "margin-bottom" | "margin-left"
-            ) {
+            ) && crate::logical_sides::pair(&a.name)
+                != Some(exact_kernel::style::sides::Pair::Margin)
+            {
                 continue;
             }
             for (id, value) in super::shorthands::style_values(&a.name, &a.value)? {
@@ -867,7 +890,9 @@ impl Lowerer<'_> {
                     continue;
                 }
                 sides.set(id);
-                if matches!(a.name.as_str(), "margin-right" | "margin-left") {
+                if matches!(a.name.as_str(), "margin-right" | "margin-left")
+                    || crate::logical_sides::pair(&a.name).is_some()
+                {
                     continue;
                 }
                 let val_span = value.span();

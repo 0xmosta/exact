@@ -1,0 +1,58 @@
+// linux: layout
+// CSS's logical inline sides of `padding` and `margin` (LLP 1001 §1): the
+// cases of kernel/tests/it/fixtures/browser_logical_sides.html, right to
+// left and left to right, on both pages and the Linux host. `read` writes
+// each box's left edge from its case's 400-point box and its width, which
+// the steps hold to Chrome's own (browser_logical_sides.tsv); a bound side
+// moves with its value and leaves with `none`.
+component LogicalSides
+  state wide = false
+  state rtl = ""
+  state ltr = ""
+  action toggle
+    wide = not wide
+  action read
+    let r = frame("rtl").x
+    rtl = `${frame("r1").x - r} ${frame("r1").width}|${frame("r2").x - r} ${frame("r2").width}|${frame("r3").x - r} ${frame("r3").width}|${frame("r4").x - r} ${frame("r4").width}|${frame("r5").x - r} ${frame("r5").width}|${frame("r6").x - r} ${frame("r6").width}|${frame("r7").x - r} ${frame("r7").width}|${frame("r8").x - r} ${frame("r8").width}|${frame("r9").x - r} ${frame("r9").width}|${frame("r10").x - r} ${frame("r10").width}|${frame("r11").x - r} ${frame("r11").width}`
+    let l = frame("ltr").x
+    ltr = `${frame("l1").x - l} ${frame("l1").width}|${frame("l2").x - l} ${frame("l2").width}|${frame("l3").x - l} ${frame("l3").width}|${frame("l4").x - l} ${frame("l4").width}|${frame("l5").x - l} ${frame("l5").width}|${frame("l6").x - l} ${frame("l6").width}|${frame("l7").x - l} ${frame("l7").width}|${frame("l8").x - l} ${frame("l8").width}|${frame("l9").x - l} ${frame("l9").width}|${frame("l10").x - l} ${frame("l10").width}|${frame("l11").x - l} ${frame("l11").width}`
+  view
+    column gap=4
+      button "Toggle" press=toggle testId="toggle"
+      button "Read" press=read testId="read"
+      view direction="rtl" width=400 id="rtl" testId="rtl"
+        view padding-inline-start=8 height=10
+          view height=10 id="r1" testId="r1"
+        view margin-inline-end=10 width=100 height=10 id="r2" testId="r2"
+        view padding-inline="8 16" height=10
+          view height=10 id="r3" testId="r3"
+        view margin-inline="10 30" height=10 id="r4" testId="r4"
+        row
+          view margin-inline-end=10 width=50 height=10 id="r5" testId="r5"
+          view margin-inline-start=20 width=50 height=10 id="r6" testId="r6"
+        view padding=4 padding-inline-start=12
+          view height=10 id="r7" testId="r7"
+        view padding-inline-start="10%" margin-inline-end="25%" height=10
+          view height=10 id="r8" testId="r8"
+        view direction="ltr" padding-inline-start=8 margin-inline-end=20 height=10 id="r9" testId="r9"
+          view height=10 id="r10" testId="r10"
+        view padding-inline-start=(wide ? 16 : 8) padding-inline-end=(wide ? 4 : none) height=10
+          view height=10 id="r11" testId="r11"
+      view direction="ltr" width=400 id="ltr" testId="ltr"
+        view padding-inline-start=8 height=10
+          view height=10 id="l1" testId="l1"
+        view margin-inline-end=10 width=100 height=10 id="l2" testId="l2"
+        view padding-inline="8 16" height=10
+          view height=10 id="l3" testId="l3"
+        view margin-inline="10 30" height=10 id="l4" testId="l4"
+        row
+          view margin-inline-end=10 width=50 height=10 id="l5" testId="l5"
+          view margin-inline-start=20 width=50 height=10 id="l6" testId="l6"
+        view padding=4 padding-inline-start=12
+          view height=10 id="l7" testId="l7"
+        view padding-inline-start="10%" margin-inline-end="25%" height=10
+          view height=10 id="l8" testId="l8"
+        view direction="rtl" padding-inline-start=8 margin-inline-end=20 height=10 id="l9" testId="l9"
+          view height=10 id="l10" testId="l10"
+        view padding-inline-start=(wide ? 16 : 8) padding-inline-end=(wide ? 4 : none) height=10
+          view height=10 id="l11" testId="l11"

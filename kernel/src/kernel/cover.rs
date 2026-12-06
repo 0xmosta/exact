@@ -310,11 +310,19 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
                     false => spaced.floor_lp(&env, clearance),
                 }
             };
+            // A pair that mirrors pads the other edge (`sides::place_pairs`, later).
+            let direction = arena
+                .computed_source(slot, crate::StyleId::Direction)
+                .direction;
+            let [left, right] = match style.mirrors(crate::style::sides::Pair::Padding, direction) {
+                true => [Edge::Right, Edge::Left],
+                false => [Edge::Left, Edge::Right],
+            };
             s.padding = taffy::geometry::Rect {
                 top: pad(&style.padding_top, down, Edge::Top),
-                right: pad(&style.padding_right, across, Edge::Right),
+                right: pad(&style.padding_right, across, right),
                 bottom: pad(&style.padding_bottom, down, Edge::Bottom),
-                left: pad(&style.padding_left, across, Edge::Left),
+                left: pad(&style.padding_left, across, left),
             };
         }
         Some(HostCover::Inset([top, bottom])) => {
@@ -511,12 +519,12 @@ pub(crate) fn contributed_padding(arena: &NodeArena, slot: u32) -> [f32; 4] {
     let style = arena.effective_style(slot);
     let env = crate::kernel::owner::env_for(arena, slot, &style);
     let basis = arena.parent(slot).map_or(0.0, |p| arena.frame(p).width);
-    let pads = [
-        &style.padding_top,
-        &style.padding_right,
-        &style.padding_bottom,
-        &style.padding_left,
-    ];
+    // Each side where layout placed it (`apply`).
+    let direction = arena
+        .computed_source(slot, crate::StyleId::Direction)
+        .direction;
+    let [left, right] = style.physical(crate::style::sides::Pair::Padding, direction);
+    let pads = [&style.padding_top, right, &style.padding_bottom, left];
     std::array::from_fn(|i| {
         let clearance = applied[i];
         match clearance > 0.0 && credited(pads[i], Edge::ALL[i], &env) {
@@ -566,8 +574,9 @@ fn table_margin(
 }
 
 /// The edges, as bits top 1, right 2, bottom 4 and left 8, whose padding in
-/// `style` clears its own inset ([`credited`]): what a host that executes an
-/// owner's clearance itself (a scroller's content inset) credits.
+/// `style`, its pairs placed (`NodeRef::placed_style`), clears its own inset
+/// ([`credited`]): what a host that executes an owner's clearance itself (a
+/// scroller's content inset) credits.
 pub fn credited_edges(style: &crate::StyleProps, env: &crate::style::Env) -> u8 {
     let pads = [
         &style.padding_top,

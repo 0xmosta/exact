@@ -1,10 +1,10 @@
 //! Static `@media` CSS rule projection and deduplication for the web JS target
 //! (LLP 1048.003 D3, reopened 2026-11-30, expo/exact#2256).
 
-use exact_kernel::{NodeRef, StyleId, StyleMask, StyleProps};
+use exact_kernel::{NodeRef, NodeType, StyleId, StyleMask, StyleProps};
 use exact_plan::{NodesId, Plan};
 use exact_runner::bridge;
-use exact_web::host::template::{button_size_words, is_native_button, Parts};
+use exact_web::host::template::{button_size_words, is_native_button, mark_padding, Parts};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
@@ -130,27 +130,35 @@ pub(crate) fn populate(
     let keyframes = bridge::keyframes(plan);
     for m in rows {
         let mut patch = StyleProps::default();
-        let mut clears = String::new();
+        let mut clears = Vec::new();
         let mut written = StyleMask::default();
         for row in m.bindings.iter().map(|b| plan.binding(b)) {
             let v = crate::style::literal(plan, plan.code(row.expr))
                 .ok_or_else(|| format!("node {node_idx}: `@media` row must be literal"))?;
+            // The rule's last declaration of a row is the one it holds, as the
+            // runner applies them in order (`fold_into_doc`).
             let style = if bridge::unsets(row.id, &v) {
                 // A form the browser has no counterpart for clears nothing, nor does the route clearance opt-out
                 // the web has no use for (LLP 1123 D17)
                 let style = StyleId::from_bit(row.id as u32);
+                if let Some(style) = style {
+                    patch.clear(StyleMask::of(style));
+                }
                 if let Some(style) = style.filter(|s| {
                     exact_web::css::browserless_form(*s).is_none() && *s != StyleId::SafeArea
                 }) {
-                    let kw = v.as_str().unwrap_or("unset");
-                    let _ = write!(clears, "{}:{kw};", crate::style::css_property(style));
+                    // An empty value clears as `unset` does: a declaration
+                    // with no value is invalid, and the browser drops it.
+                    let kw = (v.as_str().map(str::trim)).filter(|kw| !kw.is_empty());
+                    clears.retain(|(c, _)| *c != style);
+                    clears.push((style, kw.unwrap_or("unset").to_string()));
                 }
                 style
             } else {
-                Some(
-                    bridge::set_binding_style(&mut patch, &row, &v, plan)
-                        .map_err(|e| format!("node {node_idx}: `@media` style error: {e:?}"))?,
-                )
+                let style = bridge::set_binding_style(&mut patch, &row, &v, plan)
+                    .map_err(|e| format!("node {node_idx}: `@media` style error: {e:?}"))?;
+                clears.retain(|(c, _)| *c != style);
+                Some(style)
             };
             if let Some(style) = style.filter(|_| native_button && row.written) {
                 written.set(style);
@@ -165,7 +173,18 @@ pub(crate) fn populate(
                 .filter(|s| s.reason == exact_web::css::NO_BROWSER_FORM)
                 .map(|s| (s.row.name().to_string(), s.reason)),
         );
-        css.push_str(&clears);
+        // A side's clear names the property the rule's values would: the
+        // logical one where the rule writes its pair logically (`patch`).
+        // A cleared side is written, so an unmarked pair is not taken for
+        // one its author left unsaid.
+        for (style, _) in &clears {
+            patch.written.set(*style);
+        }
+        for (style, kw) in clears {
+            let property = exact_web::css::inline_side(&patch, style)
+                .map_or_else(|| crate::style::css_property(style), String::from);
+            let _ = write!(css, "{property}:{kw};");
+        }
         if native_button {
             for word in button_size_words(written) {
                 let _ = write!(css, "--exact-said-{word}: ;");
@@ -174,6 +193,39 @@ pub(crate) fn populate(
         parts.media.push((m.to_css(), css));
     }
     Ok(())
+}
+
+/// Appends to each bare button's `@media` rules the copies of their inline
+/// padding that a checked menu's mark column reads (`mark_padding`), as its
+/// class carries them. A copy holds the declaration the page holds, so this
+/// runs after a development build writes its tokens' `var()`s (`modes.rs`).
+pub(crate) fn mark(plan: &Plan, parts: &mut [Option<Parts>]) {
+    debug_assert_eq!(plan.nodes.len(), parts.len(), "one part per node");
+    for (node, p) in plan.nodes.iter().zip(parts) {
+        if NodeType::from_wire(node.node_type) != Some(NodeType::Pressable) {
+            continue;
+        }
+        for (_, decls) in p.iter_mut().flat_map(|p| &mut p.media) {
+            let copies = mark_padding(decls);
+            let start = copies.contains("--exact-padding-inline-start:");
+            let both = copies.contains("--exact-padding-left:")
+                && copies.contains("--exact-padding-right:");
+            // A rule names its pair's sides one way (`exact_web::css::inline_side`).
+            debug_assert!(!(start && both), "{decls}");
+            decls.push_str(&copies);
+            // neutral.css reads a physical side's copy before the logical
+            // start's, so a rule voids the copies of the other form that the
+            // class or an earlier rule wrote. A logical start then holds in
+            // either direction, and a clear of both physical sides leaves the
+            // mark the sheet's padding, as the same clear alone does.
+            if start {
+                decls.push_str("--exact-padding-left:initial;--exact-padding-right:initial;");
+            }
+            if both {
+                decls.push_str("--exact-padding-inline-start:initial;");
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -349,6 +401,162 @@ component App
             "{}",
             out.css,
         );
+    }
+
+    /// A rule's clear of a side clears the property its value would
+    /// declare: a logical side's logical one, so right to left it clears
+    /// the start side, as the kernel does, and a physical side's own. An
+    /// empty value clears as `unset` does.
+    #[test]
+    fn a_clear_of_a_side_names_the_property_its_value_would() {
+        for (sides, clear, cleared, other) in [
+            (
+                "padding-inline-start=16 padding-inline-end=8",
+                "padding-inline-start",
+                "padding-inline-start:unset;",
+                "padding-left",
+            ),
+            (
+                "padding-left=16",
+                "padding-left",
+                "padding-left:unset;",
+                "padding-inline",
+            ),
+        ] {
+            for value in ["unset", ""] {
+                let plan = contract::compile(&format!(
+                    "component App\n  view\n    column direction=\"rtl\" {sides}\n      @media (min-width: 900px)\n        {clear}=\"{value}\"\n      text \"a\"\n"
+                ))
+                .unwrap();
+                let css = crate::emit::emit(&plan, false, false).unwrap().css;
+                let media = &css[css.find("@media (min-width:900px)").expect(&css)..];
+                assert!(media.contains(cleared), "{value:?}: {css}");
+                assert!(!media.contains(other), "{value:?}: {css}");
+            }
+        }
+    }
+
+    /// A bare button's rule copies its inline padding, a clear included,
+    /// where a checked menu's mark column adds to it (neutral.css), as its
+    /// class does. A start the rule writes logically voids the copies of the
+    /// class's physical sides, which the mark reads first.
+    #[test]
+    fn a_bare_buttons_rule_copies_its_padding_for_the_menu_mark() {
+        // The custom properties `node`'s `@media` rule writes, joined.
+        let copies = |node: &str, base: &str, rule: &str| {
+            let plan = contract::compile(&format!(
+                "component App\n  view\n    {node} {base}\n      @media (min-width: 700px)\n        {rule}\n      text \"Go\"\n"
+            ))
+            .unwrap();
+            let css = crate::emit::emit(&plan, false, false).unwrap().css;
+            let media = &css[css.find("@media (min-width:700px)").expect(&css)..];
+            let declarations = media.split('}').next().unwrap().split(['{', ';']);
+            let copied: Vec<_> = declarations
+                .filter(|d| d.starts_with("--exact-padding-"))
+                .collect();
+            copied.join(" ")
+        };
+        let bare = "button appearance=\"none\"";
+        let (start8, start40) = ("padding-inline-start=8", "padding-inline-start=40");
+        let voided = "--exact-padding-left:initial --exact-padding-right:initial";
+        let logical = format!("--exact-padding-inline-start:40px {voided}");
+        assert_eq!(copies(bare, start8, start40), logical);
+        assert_eq!(copies(bare, "padding=8", start40), logical);
+        let cleared = format!("--exact-padding-inline-start:unset {voided}");
+        assert_eq!(
+            copies(bare, "padding=8", "padding-inline-start=\"\""),
+            cleared
+        );
+        assert_eq!(copies(bare, "padding=8", "padding-inline-end=40"), "");
+        let physical = copies(bare, "padding-left=8", "padding-left=40");
+        assert_eq!(physical, "--exact-padding-left:40px");
+        assert_eq!(copies("column", start8, start40), "");
+    }
+
+    /// The mark copies a rule's padding as the rule declares it, so a
+    /// development build copies a token's `var()`, not its sentinel.
+    #[test]
+    fn the_marks_copy_of_a_rules_token_math_is_its_declaration() {
+        let plan = contract::compile("theme\n  gutter = \"12px\"\n\ncomponent App\n  view\n    button appearance=\"none\" padding=8\n      @media (min-width: 700px)\n        padding-inline-start=\"calc(gutter * 2)\"\n      text \"Go\"\n").unwrap();
+        for (dev, start) in [(false, "24px"), (true, "calc((var(--x-gutter)) * 2)")] {
+            let css = crate::emit::emit(&plan, false, dev).unwrap().css;
+            let media = &css[css.find("@media (min-width:700px)").expect(&css)..];
+            let rule = media.split('}').next().unwrap();
+            assert!(
+                rule.contains(&format!("{{padding-inline-start:{start};")),
+                "{css}"
+            );
+            let copy = format!(";--exact-padding-inline-start:{start};");
+            assert!(rule.contains(&copy), "{css}");
+        }
+    }
+
+    /// A rule that writes both physical sides, a clear included, leaves the
+    /// mark nothing of an earlier rule's logical start.
+    #[test]
+    fn a_later_rules_physical_sides_void_an_earlier_logical_start() {
+        // The mark's custom properties once every rule matches, the later
+        // declaration of each winning.
+        let marked = |rules: &str| {
+            let plan = contract::compile(&format!(
+                "component App\n  view\n    button appearance=\"none\" padding=8\n{rules}      text \"Go\"\n"
+            ))
+            .unwrap();
+            let css = crate::emit::emit(&plan, false, false).unwrap().css;
+            let mut held = std::collections::BTreeMap::new();
+            for rule in css.split("@media ").skip(1) {
+                let declarations = rule.splitn(3, '{').nth(2).unwrap().split('}').next();
+                for d in declarations.unwrap().split(';') {
+                    if let Some((name, value)) = d.split_once(':') {
+                        if name.starts_with("--exact-padding-") {
+                            held.insert(name.to_string(), value.to_string());
+                        }
+                    }
+                }
+            }
+            held
+        };
+        let start = "      @media (min-width: 700px)\n        padding-inline-start=40\n";
+        for clear in ["padding=\"unset\"", "padding=12"] {
+            let later = format!("      @media (min-width: 800px)\n        {clear}\n");
+            assert_eq!(
+                marked(&format!("{start}{later}")),
+                marked(&later),
+                "{clear}"
+            );
+        }
+    }
+
+    /// A rule's last declaration of a side is the one it holds, a value or
+    /// a clear, as CSS and the runner have it.
+    #[test]
+    fn a_rules_last_declaration_of_a_side_wins() {
+        for (rows, held, gone) in [
+            (
+                "padding-inline-start=\"unset\"\n        padding=12",
+                "padding-inline-start:12px;",
+                "unset",
+            ),
+            (
+                "padding=12\n        padding-inline-start=\"unset\"",
+                "padding-inline-start:unset;",
+                "padding-inline-start:12px",
+            ),
+            (
+                "padding-left=\"unset\"\n        padding=12",
+                "padding-left:12px;",
+                "unset",
+            ),
+        ] {
+            let plan = contract::compile(&format!(
+                "component App\n  view\n    column direction=\"rtl\"\n      @media (min-width: 900px)\n        {rows}\n      text \"a\"\n"
+            ))
+            .unwrap();
+            let css = crate::emit::emit(&plan, false, false).unwrap().css;
+            let media = &css[css.find("@media (min-width:900px)").expect(&css)..];
+            assert!(media.contains(held), "{rows}: {css}");
+            assert!(!media.contains(gone), "{rows}: {css}");
+        }
     }
 
     #[test]

@@ -22,6 +22,23 @@ pub fn button_size_words(written: exact_kernel::StyleMask) -> impl Iterator<Item
     .filter_map(move |(word, ids)| ids.iter().any(|id| written.has(*id)).then_some(word))
 }
 
+/// A bare button's inline padding that `css` declares, copied to the custom properties a checked
+/// menu's mark column adds to (neutral.css): the sheet cannot read the author's padding itself.
+pub fn mark_padding(css: &str) -> String {
+    let mut copies = String::new();
+    for row in css.split(';') {
+        for side in ["padding-left:", "padding-right:", "padding-inline-start:"] {
+            if let Some(value) = row.strip_prefix(side) {
+                copies.push_str("--exact-");
+                copies.push_str(side);
+                copies.push_str(value);
+                copies.push(';');
+            }
+        }
+    }
+    copies
+}
+
 /// Face layout metadata beside the authored CSS; reset on each native button so
 /// a parent's gap/direction/alignment never configures its semantic children.
 pub(super) fn rows(
@@ -128,21 +145,8 @@ pub(super) fn face(node: &exact_kernel::NodeFacts<'_>, mut css: String) -> Strin
             }
         }
     }
-    // A bare button's inline padding, which the neutral sheet adds a checked menu's mark column to
-    // (neutral.css): the inline style outranks the sheet, which cannot read it.
     if node.node_type == NodeType::Pressable {
-        let mut mirrors = String::new();
-        for row in css.split(';') {
-            for side in ["padding-left:", "padding-right:", "padding-inline-start:"] {
-                if let Some(value) = row.strip_prefix(side) {
-                    mirrors.push_str("--exact-");
-                    mirrors.push_str(side);
-                    mirrors.push_str(value);
-                    mirrors.push(';');
-                }
-            }
-        }
-        css.push_str(&mirrors);
+        css.push_str(&mark_padding(&css));
     }
     // A face text's own clamp overrides the button's inherited clamp.
     if node.node_type == NodeType::Text && node.style.mask.has(StyleId::LineClamp) {

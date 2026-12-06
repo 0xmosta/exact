@@ -583,3 +583,23 @@ fn unmounted_snap_resolves_a_device_hairline() {
         assert_eq!(stop, Some(3999.5), "{margin}");
     }
 }
+
+/// An unmounted row root's logical margin stands where its own direction
+/// places it: right to left, its start margin is after it along a row list.
+#[test]
+fn snap_reads_a_logical_margin_where_the_rows_direction_places_it() {
+    let snap = |margin: &str| {
+        let source = format!("component App\n  view\n    list virtualized=true display=\"flex\" width=300 height=100 estimated-item-width=150\n      for n in range(400) key=n\n        view width=130 height=100 direction=\"rtl\" {margin} scroll-snap-align=(n == 200 ? \"center\" : \"none\")\n");
+        let mut h = Harness::from_parts(contract::compile(&source).unwrap(), vec![]);
+        h.kernel
+            .compute_layout(
+                h.snapshot().view,
+                exact_kernel::Offer::definite(300.0, 300.0),
+            )
+            .unwrap();
+        query(&h, 30020.0)
+    };
+    assert_eq!(snap("margin-inline-start=20"), Some(29915.0));
+    assert_eq!(snap("margin-right=20"), Some(29915.0));
+    assert_eq!(snap("margin-inline-end=20"), snap("margin-left=20"));
+}

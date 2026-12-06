@@ -1226,7 +1226,7 @@ impl Kernel {
         };
         let x = axis(
             [s.left.clone(), s.right.clone()],
-            [s.margin_left.clone(), s.margin_right.clone()],
+            node.physical_sides(crate::style::sides::Pair::Margin),
             f.x,
             f.width,
             ends.0,

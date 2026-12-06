@@ -617,10 +617,11 @@ impl<D: DataSource> Presenter<D> {
         self.host.layout()?;
         let placement = if let Some(anchor) = anchor {
             let k = self.host.kernel();
+            // The placement reads its margins as physical.
             let style = k
                 .node(id)
                 .ok_or("popover removed during layout")?
-                .computed_style(exact_kernel::StyleMask::INHERITED);
+                .placed_style(exact_kernel::StyleMask::INHERITED);
             let env = k.env_of(id);
             let frame = k.node(id).unwrap().frame;
             let scroll = self

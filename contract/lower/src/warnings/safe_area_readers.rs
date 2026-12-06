@@ -954,7 +954,8 @@ struct RowRead<'a> {
 
 #[derive(Clone, Copy)]
 enum PropKind {
-    Margin(Edge),
+    /// A margin on a side, a logical one included.
+    Margin(Side),
     Inset(Edge),
     Size(Axis),
     PaddingLike(Axis),
@@ -986,6 +987,9 @@ enum SlotSpec {
     One(SlotKey, PropKind),
     FourSide(SlotGroup, fn(Edge) -> PropKind),
     FourAxis(SlotGroup, fn(Axis) -> PropKind),
+    /// `padding-inline` or `margin-inline`: the start and the end, in the
+    /// left and right slots that hold them (LLP 1001 §1).
+    Inline(SlotGroup, fn(Side) -> PropKind),
     AllBorders,
     Flex,
     Gap,
@@ -997,11 +1001,14 @@ fn prop_spec(prop: &str) -> Option<SlotSpec> {
     use SlotSpec::*;
     let side = |g, e: Edge, k| One(SlotKey::Side(g, e as u8), k);
     Some(match prop {
-        "margin" => FourSide(Margin, PropKind::Margin),
-        "margin-top" => side(Margin, Top, PropKind::Margin(Top)),
-        "margin-right" => side(Margin, Right, PropKind::Margin(Right)),
-        "margin-bottom" => side(Margin, Bottom, PropKind::Margin(Bottom)),
-        "margin-left" => side(Margin, Left, PropKind::Margin(Left)),
+        "margin" => FourSide(Margin, |e| PropKind::Margin(e.into())),
+        "margin-top" => side(Margin, Top, PropKind::Margin(Side::Top)),
+        "margin-right" => side(Margin, Right, PropKind::Margin(Side::Right)),
+        "margin-bottom" => side(Margin, Bottom, PropKind::Margin(Side::Bottom)),
+        "margin-left" => side(Margin, Left, PropKind::Margin(Side::Left)),
+        "margin-inline" => Inline(Margin, PropKind::Margin),
+        "margin-inline-start" => side(Margin, Left, PropKind::Margin(Side::Start)),
+        "margin-inline-end" => side(Margin, Right, PropKind::Margin(Side::End)),
         "inset" => FourSide(Inset, PropKind::Inset),
         "top" => side(Inset, Top, PropKind::Inset(Top)),
         "right" => side(Inset, Right, PropKind::Inset(Right)),
@@ -1012,6 +1019,9 @@ fn prop_spec(prop: &str) -> Option<SlotSpec> {
         "padding-bottom" => side(Padding, Bottom, PropKind::PaddingLike(Axis::Y)),
         "padding-left" => side(Padding, Left, PropKind::PaddingLike(Axis::X)),
         "padding-right" => side(Padding, Right, PropKind::PaddingLike(Axis::X)),
+        "padding-inline" => Inline(Padding, |_| PropKind::PaddingLike(Axis::X)),
+        "padding-inline-start" => side(Padding, Left, PropKind::PaddingLike(Axis::X)),
+        "padding-inline-end" => side(Padding, Right, PropKind::PaddingLike(Axis::X)),
         "-exact-additional-safe-area" => FourAxis(AdditionalSafeArea, PropKind::PaddingLike),
         "-exact-safe-area-padding" => FourAxis(SafeAreaPadding, PropKind::PaddingLike),
         "border-width" => FourAxis(Border, PropKind::PaddingLike),
@@ -1049,6 +1059,12 @@ fn collect_reads<'a>(
     // Deduplicate all length-style rows by their lowered StyleId(s) so later
     // base overrides (e.g. `padding-top=0` or `padding=16`) supersede earlier ones.
     let mut length_by_id: BTreeMap<u16, Vec<VarCall>> = BTreeMap::new();
+    // Beside a logical margin, `margin` gives the left and right one value
+    // (`logical_sides`), so its slots there hold the start and end, as the
+    // logical sides' do.
+    let logical_margin = (rows.iter()).any(|a| {
+        crate::logical_sides::pair(&a.name) == Some(exact_kernel::style::sides::Pair::Margin)
+    });
 
     for &attr in rows {
         let prop = attr.name.as_str();
@@ -1067,10 +1083,16 @@ fn collect_reads<'a>(
             }
             SlotSpec::FourSide(group, make_kind) => {
                 for (edge, calls) in Edge::ALL.into_iter().zip(split_four_calls(&attr.value)) {
-                    layout_slots.insert(
-                        SlotKey::Side(group, edge as u8),
-                        (prop, make_kind(edge), calls),
-                    );
+                    let kind = match (make_kind(edge), edge) {
+                        (PropKind::Margin(_), Edge::Left) if logical_margin => {
+                            PropKind::Margin(Side::Start)
+                        }
+                        (PropKind::Margin(_), Edge::Right) if logical_margin => {
+                            PropKind::Margin(Side::End)
+                        }
+                        (kind, _) => kind,
+                    };
+                    layout_slots.insert(SlotKey::Side(group, edge as u8), (prop, kind, calls));
                 }
             }
             SlotSpec::FourAxis(group, make_kind) => {
@@ -1079,6 +1101,13 @@ fn collect_reads<'a>(
                         SlotKey::Side(group, edge as u8),
                         (prop, make_kind(Axis::of_edge(edge)), calls),
                     );
+                }
+            }
+            SlotSpec::Inline(group, make_kind) => {
+                let ends = [(Edge::Left, Side::Start), (Edge::Right, Side::End)];
+                for ((edge, side), calls) in ends.into_iter().zip(split_two_calls(&attr.value)) {
+                    let key = SlotKey::Side(group, edge as u8);
+                    layout_slots.insert(key, (prop, make_kind(side), calls));
                 }
             }
             SlotSpec::AllBorders => {
@@ -1182,7 +1211,9 @@ fn record_length_row(attr: &Attr, prop: &str, out: &mut BTreeMap<u16, Vec<VarCal
                 for (id, calls) in dim_ids.into_iter().zip(split_four_calls(&attr.value)) {
                     out.insert(id, calls);
                 }
-            } else if dim_ids.len() == 2 && prop == "gap" {
+            } else if dim_ids.len() == 2
+                && matches!(prop, "gap" | "padding-inline" | "margin-inline")
+            {
                 for (id, calls) in dim_ids.into_iter().zip(split_two_calls(&attr.value)) {
                     out.insert(id, calls);
                 }
@@ -1257,7 +1288,12 @@ fn check_moves_reader(
         let read_edge = side_to_edge(read.side, rtl);
         let side = read.side.name();
         match read.kind {
-            PropKind::Margin(edge) if read_edge == Some(edge) => {
+            // A logical margin is on the read's side where both are the
+            // same side, or where the direction places both on one edge.
+            PropKind::Margin(margin)
+                if margin == read.side
+                    || read_edge.is_some() && side_to_edge(margin, rtl) == read_edge =>
+            {
                 return Some(LowerError {
                     id: "lower-value-moves-reader",
                     message: format!(
@@ -1287,7 +1323,7 @@ fn check_moves_reader(
     for read in &reads.own_incoming {
         let axis = Axis::of_side(read.side);
         let prop_axis = match read.kind {
-            PropKind::Margin(e) => Axis::of_edge(e),
+            PropKind::Margin(side) => Axis::of_side(side),
             PropKind::Inset(_) => continue,
             PropKind::Size(_) if matches!(read.prop, "flex" | "flex-basis") => {
                 let Some(main) = flex_main_axis else { continue };

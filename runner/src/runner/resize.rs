@@ -148,10 +148,12 @@ impl<D: DataSource> Runner<D> {
                                 });
                             let env = arena.env_of(key.index);
                             let s = node.style;
+                            let [left, right] =
+                                node.physical_sides(exact_kernel::style::sides::Pair::Padding);
                             (
-                                s.padding_left.at_basis(&env, block),
+                                left.at_basis(&env, block),
                                 s.padding_top.at_basis(&env, block),
-                                s.padding_right.at_basis(&env, block),
+                                right.at_basis(&env, block),
                                 s.padding_bottom.at_basis(&env, block),
                             )
                         });

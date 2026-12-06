@@ -41,6 +41,32 @@ impl NodeInst {
         self.bound(plan, sites, BindingKind::Style, style as u16)
     }
 
+    /// [`Self::bound_style`], or over it what the `@media` rows that matched
+    /// when the node was last styled gave (`emit_media`): the row the node's
+    /// style holds before its kernel node can say.
+    pub(super) fn styled(
+        &self,
+        plan: &Plan,
+        sites: &SiteIndex,
+        style: exact_kernel::StyleId,
+    ) -> Option<Value> {
+        let matched = self
+            .rare
+            .as_ref()
+            .map_or(&[][..], |r| r.media_mask.as_slice());
+        let rules = plan.media_for(self.node).iter().zip(matched);
+        let constants = sites.constants.borrow();
+        let media = (rules.filter(|(_, on)| **on))
+            .flat_map(|(m, _)| m.bindings.iter())
+            .filter(|b| {
+                let row = plan.binding(*b);
+                row.kind == BindingKind::Style && row.id == style as u16
+            })
+            .filter_map(|b| constants.get(&b.0).cloned())
+            .last();
+        media.or_else(|| self.bound_style(plan, sites, style))
+    }
+
     /// The value a prop binding last emitted.
     pub(super) fn bound_prop(
         &self,
