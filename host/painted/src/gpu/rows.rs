@@ -290,7 +290,7 @@ impl Gpu {
         );
         for op in &drawing.ops {
             match op {
-                Op::Scene(scene) => self.scene.append(scene, Some(offset)),
+                Op::Scene(scene) => append_scene(&mut self.scene, scene, offset),
                 Op::Push(layer) => self.push_recorded(match layer {
                     backdrop::Layer::Clip(rule, t, p) => {
                         backdrop::Layer::Clip(*rule, offset * *t, p.clone())
@@ -513,4 +513,15 @@ fn a_row_drawn_through_a_scale_blends_with_what_is_under_it() {
     };
     assert_eq!(px(50, 50), [0, 0, 0], "the row, multiplied");
     assert_eq!(px(95, 95), [0, 255, 0], "the page past it");
+}
+
+/// vello's `append` replaces the scene's flags with the fragment's.
+/// A glyph run leaves its transform and style state current and sets the flags
+/// that make the next draw re-emit its own. An empty fragment after it would
+/// clear those flags, and the next clip or draw would inherit the glyphs'
+/// transform or style.
+fn append_scene(target: &mut vello::Scene, fragment: &vello::Scene, offset: Affine) {
+    let flags = target.encoding().flags;
+    target.append(fragment, Some(offset));
+    target.encoding_mut().flags |= flags;
 }
