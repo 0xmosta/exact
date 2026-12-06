@@ -15,6 +15,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 ## New
 
+
 - **Android: move focus by direction on an unhandled hardware-keyboard arrow off a TV** (2026-12-06, #3271, LLP 1115.001.003 D3; second half of decision 44). An arrow off a TV (without Ctrl, Alt or Meta) reaches `key=` and the focused control's or role group's default, and otherwise takes the Linux path. Still to build: falling back to directional focus search (`host/painted/src/presenter/remote.rs`) when no control or role group takes the arrow, then scrolling if no candidate lies in that direction. Bar from prior review (`n3271f`): preserve entry direction when a `focus` handler adds a child, exclude descendants when leaving a container, and honour scroll snapping and `overscroll-behavior` when falling back to a scroll.
 
 
