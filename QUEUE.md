@@ -16,6 +16,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 ## New
 
 
+
 - **Remaining non-delivery `serde_json::Value` readers of `compat.json` fail or default when a key is literally `$serde_json::private::RawValue`** (2026-12-06, #3024 review; `runner/src/runner/seams.rs:499`, `host/painted/src/presenter/checks.rs:36`, `host/painted/src/surfaces.rs:716`, `host/painted/src/presenter/file_dialog.rs:42`, `host/painted/src/presenter/requests/open_url.rs:30`, `host/painted/src/transfer_jni.rs:14`, `host/painted/src/fetch.rs:537`, `host/linux/src/window.rs:44`, `host/linux/src/attach.rs:59`). Because `serde_json/raw_value` is unified workspace-wide, a `Value` parse trips when `$serde_json::private::RawValue` sorts first in `inputs.keys`; switch those readers to typed projections or `update/src/document_read.rs`.
 - **CLI scaffolding commands rewrite `app.json` through raw `JSON.parse` instead of `parseManifest`** (2026-12-06, #3024 review; `game/new.mjs:656,799,1282`, `scripts/exact.mjs:925`, `scripts/app-rust.mjs:102`). Calling `JSON.parse` before rewriting `app.json` silently collapses repeated JSON member names (such as a composite key followed by an Ed25519 key under the same ID); route those reads through `parseManifest`.
 - **`scripts/verify-heads.mjs:54` passes `JSON.stringify(config)` in argv to `exact-bake verify-head`** (2026-12-06, #3024 review). Key tables larger than Linux's 128 KiB `MAX_ARG_STRLEN` fail with `E2BIG`; frame or pass the request config on stdin alongside the heads.
