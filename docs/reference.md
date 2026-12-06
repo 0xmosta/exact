@@ -2922,7 +2922,15 @@ Moving an app between key kinds is a new binary. Because `deploy.signing.keys`
 is a compatibility input, replacing the table with keys of the other kind moves
 the compatibility id: the next release binary is a new cohort with its own
 stream, while already-installed binaries stay on their old stream and continue
-verifying heads signed with their own keys, a sunset card included.
+verifying heads signed with their own keys, a sunset card included. Composite
+binaries verify composite-signed updates, while composite signing is not yet
+available in `deploy keygen`, `deploy` or `push`.
+
+After an Ed25519 key rotation in `deploy.signing.keys`, `push` leaves an
+earlier-key stream as frozen (`keys`) once `exact-bake verify-head --retired`
+verifies its head under the key table in its own cohort receipt, and publishes
+to the remaining streams; any other unauthenticated head still refuses the whole
+push.
 
 ### The origin a binary checks
 

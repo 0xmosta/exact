@@ -1,4 +1,4 @@
-import { validateChannel, channelOf, channelOrigin, sha256, blobPath } from './origin.mjs';
+import { appdropOrigin, validateChannel, channelOf, channelOrigin, checkAppdropSigning, sha256, blobPath } from './origin.mjs';
 import { EXE } from './paths.mjs';
 import {expect, mock, test} from 'bun:test';
 import * as fs from 'node:fs';
@@ -10,7 +10,7 @@ import {retainBinarySources} from './source-compat.mjs';
 import {spawnSync as realSpawnSync} from 'node:child_process';
 import {canonicalBytes, classify} from './deploy.mjs';
 import {publicSnapshot, publishedModule, publishStream, streamHead} from './publisher.mjs';
-import {admitHead, authenticatedReleaseFloor, cohortFiles, latestRecord, recoverCohort} from './deploy-heads.mjs';
+import {admitHead, authenticatedReleaseFloor, binaryInputFile, cohortFiles, cohortReceipt, latestRecord, readCohortReceiptBlob, recoverCohort} from './deploy-heads.mjs';
 import {needsMarkAdvance, readMark, resolveKeysDir, verifyMarksWritable} from './deploy-marks.mjs';
 import {DirectoryOrigin, streamPath} from './origin.mjs';
 import {createHash, generateKeyPairSync, sign} from 'node:crypto';
@@ -18,7 +18,7 @@ import {filesystem, filesystemRead, filesystemTree} from './filesystem.mjs';
 import {streamBundle, unbundledTextures} from './texture-families.mjs';
 import {rustAbi, rustBundle, tieredBytes, tieredNative} from './rust.mjs';
 import {canonicalJson} from './deploy-signing.mjs';
-import {binaryInputFile, cohortReceipt} from './deploy-heads.mjs';
+import {verifyRetiredHead} from './verify-heads.mjs';
 import {binarySourceInputs, buildInputCollector, directoryInputNames, swiftTargetInputs, watchOutput} from './cargo-dep-info.mjs';
 import {appleAssetCatalogInventory, launchImageInventory, nativeResourceInventory} from '../host/apple/assets.mjs';
 import {notificationServiceInputChanges, notificationServiceSourceRoot} from './notification-service.mjs';
@@ -54,7 +54,7 @@ function harness(classify=()=>({bundle:true}), runtime=4, {appBake, bake, graphT
     expect(env?.EXACT_UPDATE_TRUST,`${name} production trust`).toBe('production');
   };
   const bindings={
-    ...Object.fromEntries(['closeSync','existsSync','mkdirSync','openSync','readFileSync','readlinkSync','writeFileSync','mkdtempSync','rmSync'].map(name=>[name,fs[name]])), watch,
+    ...Object.fromEntries(['closeSync','existsSync','mkdirSync','openSync','readFileSync','readlinkSync','realpathSync','writeFileSync','mkdtempSync','rmSync'].map(name=>[name,fs[name]])), watch,
     filesystem, filesystemRead, filesystemTree, unbundledTextures, streamBundle,
     nativeManifestMetadata, directoryInputNames, watchOutput, addedSwiftPackageInputs, swiftPackageInputChanged, notificationServiceInputChanges, notificationServiceSourceRoot, appleAssetCatalogInventory, launchImageInventory, nativeResourceInventory,
     channelOf,validateChannel,resolve,relative,homedir,ROOT:fileURLToPath(new URL('..',import.meta.url)),
@@ -66,8 +66,8 @@ function harness(classify=()=>({bundle:true}), runtime=4, {appBake, bake, graphT
     buildBake:appBake ?? ((app,platform,target,opts)=>{sealed('app',opts.env);fs.writeFileSync(resolve(opts.output,`${platform}-${target}.plan`),'plan');return {compat:{target,inputs:{platform}},graph:{artifacts:[]}}}),
     cohortReceipt:b=>b===build?cohort:{version:1,compat:b.compat,binary:'binary',sources:{}},classifyArtifacts:classify,
     openOrigin:openOrigin ?? mock(spec=>({writable:true,list:async path=>{destinations.push({origin:spec,path});return []},describe:()=>spec})),
-    channelOrigin,sha256,blobPath,streamPath,authenticatedReleaseFloor,recoverCohort,canonicalJson,
-    defaultRelease:()=> 'r-fixture',admitHead,publishedModule,
+    appdropOrigin,channelOrigin,checkAppdropSigning,sha256,blobPath,streamPath,authenticatedReleaseFloor,recoverCohort,canonicalJson,
+    defaultRelease:()=> 'r-fixture',admitHead,readCohortReceiptBlob,verifyRetiredHead,publishedModule,
     publishedSignature: reuseSignature ?? (() => null),
     requireReleasePins(){}, // the release pins' gate (game/inputs.mjs), not what this seals
     async publishStream({build,bundle,row}){

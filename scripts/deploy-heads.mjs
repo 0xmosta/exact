@@ -372,3 +372,19 @@ export async function recoverCohort(origin, app, stream, admission, build) {
   const fromHistory = matchingBuildCohort(record?.cohortCard, build, stream);
   return fromHistory ? { ...record, cohort: fromHistory, cohortCard: null } : record;
 }
+
+/** Fetch an unauthenticated head's unchunked `cohortReceipt` blob under `readHeadCohort`'s rules. */
+export async function readCohortReceiptBlob(origin, found, app, stream) {
+  if (!Buffer.isBuffer(found?.bytes) || found.bytes.length > ENVELOPE_BYTES) return null;
+  let head;
+  try { head = cohortJson(found.bytes, 'the envelope'); }
+  catch { return null; }
+  const card = head?.cohortReceipt;
+  if (!card || typeof card !== 'object' || Array.isArray(card) || card.chunked !== undefined) return null;
+  cohortCard(card, 'the cohort receipt');
+  const get = (path) => origin.operation({ op: 'get', path, maxBytes: MAX_FILE_BYTES }).then((v) => (v === null ? null : Buffer.from(v, 'base64')));
+  const reader = !origin.getURL && origin.kind === 'directory' && typeof origin.operation === 'function' ? { url: origin.url, get } : origin;
+  const raw = (await headFiles(reader, app, stream).read(card)).raw ?? null;
+  if (raw && raw.length > MAX_FILE_BYTES) refuse(`the cohort receipt is ${raw.length} bytes; the most is ${MAX_FILE_BYTES}`);
+  return raw;
+}

@@ -15,7 +15,8 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, 
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Refusal, refuse, assetIndex, canonicalBytes, canonicalJson, envelopeBytes, portableAssetNames } from './deploy-signing.mjs';
-import { admitHead, authenticatedReleaseFloor, binaryInputFile, cohortFiles, cohortReceipt, keepRecord, originFloor, recoverCohort, sameCohortPayload } from './deploy-heads.mjs';
+import { admitHead, authenticatedReleaseFloor, binaryInputFile, cohortFiles, cohortReceipt, keepRecord, originFloor, readCohortReceiptBlob, recoverCohort, sameCohortPayload } from './deploy-heads.mjs';
+import { verifyRetiredHead } from './verify-heads.mjs';
 import { needsMarkAdvance, readMark, recordCurrentMark, reserveMark, resolveKeysDir } from './deploy-marks.mjs';
 import { bakedEntryAssets, buildBake, classifyArtifacts, nativeManifestMetadata } from './app.mjs';
 import { retainBinarySources } from './source-compat.mjs';
@@ -39,7 +40,7 @@ export function defaultRelease(commit, now = new Date(), nonce = randomBytes(8).
 /** The streams of `channel` with their frozen cohorts (LLP 1030.007 D1).
  * Push can start any stream from a production build receipt. Deploy uses
  * production receipts for repair and to start Android streams (D4). */
-export async function streams(origin, app, channel, { deploying = false, platforms = [], builds = [] } = {}) {
+export async function streams(origin, app, channel, { deploying = false, platforms = [], builds = [], bakeTool = null } = {}) {
   const out = [];
   const productionBuilds = builds.filter(({ trust, compat: { inputs } }) => trust === 'production'
     && inputs.platform !== 'web' && inputs.store?.L !== '0' && (!platforms.length || platforms.includes(inputs.platform)));
@@ -70,7 +71,19 @@ export async function streams(origin, app, channel, { deploying = false, platfor
     if (platforms.length && platform && !platforms.includes(platform)) continue;
     if (!cohort) {
       const problem = head ? 'the head carries no cohort receipt' : `the head is not admissible (${admission?.problem ?? record?.cohortProblem ?? 'unauthenticated'})`;
-      if (!deploying) refuse(`${streamPath(stream)}: ${problem}; run deploy`);
+      if (!deploying) {
+        const base = `${streamPath(stream)}: ${problem}; run deploy`;
+        if (!bakeTool || admission?.authenticated) refuse(base);
+        let verdict;
+        try { verdict = verifyRetiredHead(bakeTool, found.bytes, await readCohortReceiptBlob(origin, found, app, stream), app, stream); }
+        catch (error) { verdict = { retired: false, problem: error?.message || String(error) }; }
+        if (verdict.retired) {
+          if (!platforms.length || !verdict.platform || platforms.includes(verdict.platform)) out.push({ stream, platform: verdict.platform, superseded: ['keys'] });
+          continue;
+        }
+        const local = build?.compat?.inputs?.platform ? ` This checkout has a production ${build.compat.inputs.platform} build receipt for this id.` : '';
+        refuse(`${base}. It is not a stream of another key table either: ${verdict.problem.replace(/\.$/, '')}.${local}`);
+      }
       const needsCohortBake = Boolean((admission?.authenticated && admission.head.cohortReceipt) || record?.cohortCard);
       out.push({ stream, platform, problem, ...(needsCohortBake ? { needsCohortBake } : {}) });
       continue;

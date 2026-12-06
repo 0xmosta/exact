@@ -26,8 +26,9 @@ mod widgets;
 mod windows_resources;
 
 pub use compat::{
-    appdrop_origin_json, check_appdrop_signing_json, compatibility_id, compatibility_id_pinned,
-    compatibility_id_sources, compatibility_id_sources_with_entries, Compat,
+    appdrop_origin_json, check_appdrop_signing_json, compatibility_digest, compatibility_id,
+    compatibility_id_pinned, compatibility_id_sources, compatibility_id_sources_with_entries,
+    Compat,
 };
 /// Whether a source's type declares the host work it hands out (LLP 1047.001
 /// D12), for a build script's call of [`compatibility_id`].

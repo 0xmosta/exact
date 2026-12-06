@@ -4,7 +4,7 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -15,7 +15,7 @@ import { behindMarkNotice, markPath, needsMarkAdvance, readMark, reserveMark, re
 import { Refusal, canonicalBytes, loadSigner } from './deploy-signing.mjs';
 import { headChanges, publishStream, streamHead, streams, sunsetFor } from './publisher.mjs';
 import { streamBundle } from './texture-families.mjs';
-import { channelOf, channelOrigin, sha256, streamPath, validateChannel } from './origin.mjs';
+import { appdropOrigin, channelOf, channelOrigin, checkAppdropSigning, sha256, streamPath, validateChannel } from './origin.mjs';
 import { within } from './paths.mjs';
 
 function expectRefusal(fn, expected) {
@@ -118,14 +118,14 @@ function makePusher({ app, origin, keys, streamCandidates, streams: listStreams,
   const bindings = {
     spawnSync: () => ({ status: 0, stdout: '0'.repeat(40) }),
     ROOT: resolve(import.meta.dir, '..'),
-    existsSync, watch() {}, homedir, resolve, relative,
+    existsSync, realpathSync, watch() {}, homedir, resolve, relative,
     Refusal, refuse: (m) => { throw new Refusal(m); },
     authenticatedReleaseFloor, needsMarkAdvance, readMark, resolveKeysDir, verifyMarksWritable,
     loadSigner, binaryCommand: () => 'a new binary', defaultRelease: () => release,
     headChanges, publishStream, publishTools: () => ({}), streamCandidates, streams: listStreams, sunsetFor,
     classifyArtifacts: () => ({ bundle: true }), readBuilds,
     resolveApp: () => app, requireReleasePins() {}, RustBaker: class { close() {} },
-    channelOf, channelOrigin: () => 'memory://origin', openOrigin: () => origin, validateChannel,
+    appdropOrigin, channelOf, channelOrigin: () => 'memory://origin', checkAppdropSigning, openOrigin: () => origin, validateChannel,
     process: { env: { EXACT_SIGNING_KEY_DIR: keys } },
     console: { log: (...args) => logs.push(args.join(' ')) },
   };

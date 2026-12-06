@@ -12,7 +12,7 @@ import { behindMarkNotice, markPath, needsMarkAdvance, readMark, recordCurrentMa
 import { Refusal, canonicalBytes, loadSigner } from './deploy-signing.mjs';
 import { headChanges, publishStream, streamHead, streams, sunsetFor } from './publisher.mjs';
 import { streamBundle } from './texture-families.mjs';
-import { AppDropOrigin, OriginUnavailable, channelOf, sha256, streamPath, validateChannel } from './origin.mjs';
+import { AppDropOrigin, OriginUnavailable, appdropOrigin, channelOf, checkAppdropSigning, sha256, streamPath, validateChannel } from './origin.mjs';
 import { within } from './paths.mjs';
 
 const PUSH_SOURCE = readFileSync(fileURLToPath(new URL('./push.mjs', import.meta.url)), 'utf8');
@@ -77,14 +77,14 @@ function makePusher({ app, origin, keys, streamCandidates, streams: listStreams,
   const bindings = {
     spawnSync: () => ({ status: 0, stdout: '0'.repeat(40) }),
     ROOT: resolve(import.meta.dir, '..'),
-    existsSync, watch: watchFn, homedir, resolve, relative,
+    existsSync, realpathSync, watch: watchFn, homedir, resolve, relative,
     Refusal, refuse: (m) => { throw new Refusal(m); },
     authenticatedReleaseFloor, needsMarkAdvance, readMark, resolveKeysDir, verifyMarksWritable,
     loadSigner, binaryCommand: () => 'a new binary', defaultRelease: () => (typeof release === 'function' ? release() : release),
     headChanges, publishStream, publishTools: () => ({}), streamCandidates, streams: listStreams, sunsetFor,
     classifyArtifacts: () => ({ bundle: true }), readBuilds,
     resolveApp: () => app, requireReleasePins() {}, RustBaker: class { close() {} },
-    channelOf, channelOrigin: () => 'memory://origin', openOrigin: () => origin, validateChannel,
+    appdropOrigin, channelOf, channelOrigin: () => 'memory://origin', checkAppdropSigning, openOrigin: () => origin, validateChannel,
     process: { env: { EXACT_SIGNING_KEY_DIR: keys } },
     console: {
       log: (...args) => { const line = args.join(' '); logs.push(line); onLog?.(line); },

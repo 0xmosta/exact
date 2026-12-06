@@ -1,8 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertOwnTarget } from './paths.mjs';
-import { refuse } from './deploy-signing.mjs';
+import { assertOwnTarget, parseManifest } from './paths.mjs';
+import { ENVELOPE_BYTES, refuse } from './deploy-signing.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 let verifier;
@@ -66,4 +66,26 @@ export function verifyHeads(bodies, app, stream, trust) {
       ? BigInt(context.source) : value));
   if (answers.length !== bodies.length) refuse(`exact-bake verify-head returned ${answers.length} replies for ${bodies.length} inputs`);
   return answers;
+}
+
+/** Prove through `exact-bake verify-head --retired` that an unauthenticated head belongs to another key table (LLP 1156.006.000 D25). */
+export function verifyRetiredHead(tool, headBytes, receiptBytes, app, stream) {
+  const fail = (problem) => ({ retired: false, problem });
+  if (typeof tool !== 'string' || !tool || !Buffer.isBuffer(headBytes)) return fail('no retired-head verifier or head bytes');
+  const maxFile = 64 << 20;
+  const request = Buffer.from(JSON.stringify({ app: app.id, channel: stream.channel, compatibilityId: stream.compatibilityId, keys: app.manifest.deploy?.signing?.keys ?? {} }));
+  const frames = [['request', request, maxFile], ['envelope', headBytes, ENVELOPE_BYTES], ['cohort receipt', receiptBytes instanceof Uint8Array ? receiptBytes : Buffer.alloc(0), maxFile]];
+  for (const [name, bytes, max] of frames) if (bytes.length > max) return fail(`the ${name} is ${bytes.length} bytes; the most is ${max}`);
+  const input = Buffer.concat(frames.flatMap(([, bytes]) => [Uint8Array.of(bytes.length >>> 24, bytes.length >>> 16, bytes.length >>> 8, bytes.length), bytes]));
+  const r = spawnSync(tool, ['verify-head', '--retired'], { input, maxBuffer: 1 << 20, timeout: 60_000 });
+  if (r.error || r.status !== 0) return fail((r.error?.message ?? (r.stderr?.toString('utf8').trim() || String(r.signal || r.status))).replace(/^exact-bake verify-head:\s*/, ''));
+  try {
+    const lines = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(r.stdout ?? Buffer.alloc(0)).replace(/\r?\n$/, '').split('\n');
+    if (lines.length !== 1 || !lines[0]) return fail('exact-bake verify-head did not return one reply line');
+    const answer = parseManifest(lines[0]);
+    if (answer?.retired === true && !Array.isArray(answer) && Object.keys(answer).length === 2 && (answer.platform === null || typeof answer.platform === 'string')) return { retired: true, platform: answer.platform };
+    return fail(typeof answer?.problem === 'string' && answer.problem ? answer.problem : 'exact-bake verify-head did not prove retirement');
+  } catch (e) {
+    return fail(`exact-bake verify-head returned an invalid reply: ${e.message}`);
+  }
 }

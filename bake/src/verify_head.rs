@@ -4,7 +4,9 @@ use std::{
     io::{self, Read, Write},
 };
 
-use exact_update::{document, Baked, Envelope, FileCard, MAX_ENVELOPE_BYTES};
+use exact_update::{
+    document, Baked, Envelope, FileCard, Trust, TrustRoot, MAX_ENVELOPE_BYTES, MAX_FILE_BYTES,
+};
 use serde::Deserialize;
 use serde_json::{json, value::RawValue, Value};
 
@@ -187,4 +189,115 @@ fn reply(output: &mut impl Write, answer: Value) -> Result<(), String> {
     serde_json::to_writer(&mut *output, &answer)
         .map_err(|error| format!("writing verifier reply: {error}"))?;
     writeln!(output).map_err(|error| format!("writing verifier reply: {error}"))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RetiredRequest {
+    app: String,
+    channel: String,
+    compatibility_id: String,
+    keys: BTreeMap<String, String>,
+}
+
+fn read_frame(input: &mut impl Read, name: &str, max: usize) -> Result<Vec<u8>, String> {
+    let mut len = [0; 4];
+    input
+        .read_exact(&mut len)
+        .map_err(|e| format!("reading {name} length: {e}"))?;
+    let len = u32::from_be_bytes(len) as usize;
+    if len > max {
+        return Err(format!("the {name} is {len} bytes; the most is {max}"));
+    }
+    let mut bytes = Vec::new();
+    match input.by_ref().take(len as u64).read_to_end(&mut bytes) {
+        Ok(n) if n == len => Ok(bytes),
+        Ok(n) => Err(format!("{name} frame ended after {n} of {len} bytes")),
+        Err(e) => Err(format!("reading {name}: {e}")),
+    }
+}
+
+fn read_json(bytes: &[u8], what: &str) -> Result<Value, String> {
+    document::read(bytes).map_err(|e| format!("{what} is not JSON: {e}"))
+}
+
+fn receipt_from_head(head_bytes: &[u8], receipt_bytes: &[u8]) -> Result<Value, String> {
+    let head =
+        document::members(head_bytes).map_err(|e| format!("the envelope is not JSON: {e}"))?;
+    if let Some(raw_card) = head.get("cohortReceipt") {
+        let card = read_json(raw_card.get().as_bytes(), "the cohort receipt card")?;
+        let Some(obj) = card.as_object() else {
+            return Err("the cohort receipt is not a file card".into());
+        };
+        match obj.get("chunked") {
+            None => {}
+            Some(Value::Bool(true)) => return Err("the cohort receipt is chunked".into()),
+            Some(_) => return Err("the cohort receipt has an invalid chunked flag".into()),
+        }
+        if receipt_bytes.is_empty() {
+            return Err("the cohort receipt blob is missing".into());
+        }
+        let sha = exact_update::sha256_hex(receipt_bytes);
+        let bytes_ok = obj.get("bytes").and_then(Value::as_u64) == Some(receipt_bytes.len() as u64);
+        if !bytes_ok || obj.get("sha256").and_then(Value::as_str) != Some(sha.as_str()) {
+            return Err("the cohort receipt blob does not match its card".into());
+        }
+        return read_json(receipt_bytes, "the cohort receipt");
+    }
+    let Some(raw) = head.get("cohort") else {
+        return Err("the head names no cohort receipt".into());
+    };
+    read_json(raw.get().as_bytes(), "the inline cohort")
+}
+
+fn check_retired(req: &RetiredRequest, head: &[u8], receipt: &[u8]) -> Result<Value, String> {
+    debug_assert!(head.len() <= MAX_ENVELOPE_BYTES && receipt.len() <= MAX_FILE_BYTES);
+    let id = &req.compatibility_id;
+    let receipt = receipt_from_head(head, receipt)?;
+    let Some(inputs) = receipt.pointer("/compat/inputs").filter(|v| v.is_object()) else {
+        return Err("the cohort receipt holds no compat.inputs object".into());
+    };
+    let digest = exact_bake::compatibility_digest(inputs);
+    if digest != *id {
+        return Err(format!("compat.inputs hashes to {digest}, not {id}"));
+    }
+    if inputs.get("app").and_then(Value::as_str) != Some(req.app.as_str()) {
+        return Err(format!("compat.inputs is not for app {}", req.app));
+    }
+    let empty_sha = exact_update::sha256_hex(&[]);
+    let compat = json!({
+        "id": id, "inputs": inputs, "delivery": { "channel": req.channel },
+        "embedded": { "seq": 0, "genesis": true, "assets": [], "plan": { "sha256": empty_sha, "bytes": 0 } },
+    });
+    let baked = Baked::from_compat_value(&compat, &[])?;
+    if baked.embedded.trust != Trust::Production {
+        return Err("compat.inputs is not production trust".into());
+    }
+    let envelope = Envelope::parse_for(head, &baked.embedded.verification_keys)?;
+    envelope.validate_stream(&req.app, &req.channel, id)?;
+    baked.embedded.verify(&envelope)?;
+    debug_assert!(!baked.embedded.verification_keys.is_empty() && envelope.signature.is_some());
+    let entries = req.keys.iter().map(|(k, v)| (k.as_str(), v.as_str()));
+    let manifest = TrustRoot::parse_table("manifest keys", entries)?;
+    if baked.embedded.verification_keys == manifest {
+        return Err("the stream's key table matches the manifest's".into());
+    }
+    Ok(json!({ "retired": true, "platform": inputs.get("platform").and_then(Value::as_str) }))
+}
+
+pub(super) fn run_retired() -> Result<(), String> {
+    let mut input = io::stdin().lock();
+    let req_bytes = read_frame(&mut input, "request", MAX_FILE_BYTES)?;
+    let head = read_frame(&mut input, "envelope", MAX_ENVELOPE_BYTES)?;
+    let receipt = read_frame(&mut input, "cohort receipt", MAX_FILE_BYTES)?;
+    if input.read(&mut [0]).map_err(|e| e.to_string())? != 0 {
+        return Err("trailing bytes after retired-head frames".into());
+    }
+    let req = RetiredRequest::deserialize(read_json(&req_bytes, "request")?)
+        .map_err(|e| format!("invalid request: {e}"))?;
+    if req.app.is_empty() || req.channel.is_empty() || req.compatibility_id.is_empty() {
+        return Err("invalid request: app, channel and compatibilityId must be nonempty".into());
+    }
+    let answer = check_retired(&req, &head, &receipt).unwrap_or_else(|p| json!({ "problem": p }));
+    reply(&mut io::stdout().lock(), answer)
 }

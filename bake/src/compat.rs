@@ -486,7 +486,9 @@ fn localizations(platform: &str, compat: &mut Compat) {
     }
 }
 
-pub(crate) fn compatibility_digest(inputs: &serde_json::Value) -> String {
+/// The compatibility id of an inputs object: 16 bytes of domain-separated
+/// SHA-256 over its canonical JSON, lowercase hex (LLP 1030 D3a).
+pub fn compatibility_digest(inputs: &serde_json::Value) -> String {
     let mut canon = String::new();
     canonical(inputs, &mut canon);
     let mut h = Sha256::new();
