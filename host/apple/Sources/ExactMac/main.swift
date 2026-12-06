@@ -198,22 +198,10 @@ let adapter = Adapter()
 let launchURL = ExactEnv.environment["EXACT_LAUNCH_URL"].flatMap { URL(string: $0) }
 var launchDevelopmentURL: URL?
 
-let windowConfig = ExactEnv.appMetadata["ExactWindow"] as? [String: Any] ?? [:]
-func windowDimension(_ name: String, fallback: Double) -> CGFloat {
-    let override = ExactEnv.environment["EXACT_WINDOW_" + name.uppercased()].flatMap(Double.init)
-    let declared = agentMode || smoke ? nil : (windowConfig[name] as? NSNumber)?.doubleValue
-    let value = override ?? declared ?? fallback
-    return CGFloat(value.isFinite && value > 0 && value <= 16384 ? value : fallback)
-}
 /// Undeclared, a Mac document window's size (LLP 1115 wave 1), not a
 /// phone's; a script keeps the phone-sized window its coordinates assume.
 let scripted = agentMode || smoke
-let size = NSSize(width: windowDimension("width", fallback: scripted ? 420 : 900),
-                  height: windowDimension("height", fallback: scripted ? 860 : 640))
-/// The smallest the window goes, undeclared: room for a phone-width column
-/// and a few rows, as a hand-built window has a minimum (never AppKit's 1×1).
-let minimumSize = NSSize(width: min(windowDimension("minWidth", fallback: 320), size.width),
-                         height: min(windowDimension("minHeight", fallback: 240), size.height))
+let (size, minimumSize, pageMinimumWidth) = ExactDocuments.windowSizes(scripted: scripted)
 
 /// The manifest's `display_override` (LLP 1039 D8): the first mode a Mac
 /// window takes decides, as a browser takes the first it supports.
@@ -316,9 +304,9 @@ final class DocumentWindow: NSObject, NSWindowDelegate, NSWindowRestoration {
         if first { ExactEnv.stamp("NSWindow") }
         // Until the app's `head` names it (LLP 1069.010 D6), the app's name.
         window.title = ExactEnv.appName
-        if !scripted {
+        if minimumSize.width > 0 || minimumSize.height > 0 {
             window.contentMinSize = minimumSize
-            window.setContentSize(NSSize(width: max(size.width, minimumSize.width), height: max(size.height, minimumSize.height)))
+            window.setContentSize(size)
         }
         // A new window puts the caret in its first key view (LLP 1115.000 D7.5),
         // unless the author's `autofocus` says where. The session does it the turn
@@ -456,14 +444,9 @@ final class DocumentWindow: NSObject, NSWindowDelegate, NSWindowRestoration {
         if wanted {
             // Out of the window's content before the split view takes it.
             if window.contentView === view || window.contentView == nil { window.contentView = NSView() }
-            let minimum = scripted && ExactEnv.environment["EXACT_WINDOW_MINWIDTH"] == nil ? 0 : minimumSize.width
-            // A window that shows a list beside its detail is as wide as its
-            // columns need, a script's too: Q6's "always, with a minimum
-            // window width" has no narrower form to fall back to, and a
-            // detail squeezed to what a 420-point window leaves shows nothing.
-            // The navigation family composes it; a view wants it only where the family is linked.
-            guard let split = NavigationLink.makeWindowSplit?(view, WindowSplitOptions(autosaveName: sidebarName, minimumPageWidth: minimum, sidebar: rail,
-                                                                                          minimumDetailWidth: windowDimension("minWidth", fallback: 320))) else {
+            // `pageMinimumWidth` bounds the unsplit page; `window.contentMinSize.width` bounds the window, and
+            // `listMinimum`/`detailMinimum` bound a split's columns independently. The navigation family composes it.
+            guard let split = NavigationLink.makeWindowSplit?(view, WindowSplitOptions(autosaveName: sidebarName, minimumPageWidth: pageMinimumWidth, sidebar: rail)) else {
                 window.contentView = view
                 coverChrome()
                 attachToolbar()

@@ -187,9 +187,8 @@ package struct WindowSplitOptions {
     package var autosaveName: String?
     package var minimumPageWidth: CGFloat
     package var sidebar: Bool
-    package var minimumDetailWidth: CGFloat?
-    package init(autosaveName: String?, minimumPageWidth: CGFloat, sidebar: Bool, minimumDetailWidth: CGFloat?) {
-        (self.autosaveName, self.minimumPageWidth, self.sidebar, self.minimumDetailWidth) = (autosaveName, minimumPageWidth, sidebar, minimumDetailWidth)
+    package init(autosaveName: String?, minimumPageWidth: CGFloat, sidebar: Bool) {
+        (self.autosaveName, self.minimumPageWidth, self.sidebar) = (autosaveName, minimumPageWidth, sidebar)
     }
 }
 

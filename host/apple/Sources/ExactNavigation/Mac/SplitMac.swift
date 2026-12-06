@@ -134,6 +134,21 @@ final class SplitHost {
     /// The window's owner hears when `wanted` changes, after the batch.
     var onWanted: (() -> Void)?
     private(set) weak var controller: ExactSidebarController?
+    /// In-memory list width chosen in a window: survives controller replacement without persisting, clears on close.
+    private weak var listWidthWindow: NSWindow?
+    private var listWidthChoice: (width: CGFloat, close: NSObjectProtocol)?
+    deinit { clearWindowListWidth() }
+    private func clearWindowListWidth() {
+        listWidthChoice.map { NotificationCenter.default.removeObserver($0.close) }
+        (listWidthWindow, listWidthChoice) = (nil, nil)
+    }
+    func windowListWidth(in window: NSWindow) -> CGFloat? { listWidthWindow === window ? listWidthChoice?.width : nil }
+    func setWindowListWidth(_ width: CGFloat?, in window: NSWindow) {
+        if width != nil || listWidthWindow === window || listWidthWindow == nil { clearWindowListWidth() }
+        guard let width else { return }
+        let close = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: nil) { [weak self] _ in self?.clearWindowListWidth() }
+        (listWidthWindow, listWidthChoice) = (window, (width, close))
+    }
 
     /// Each root route's prior list: the runner decides whether it may keep
     /// its column with no actionable rows, including static empty content.
