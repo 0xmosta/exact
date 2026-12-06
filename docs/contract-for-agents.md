@@ -7615,9 +7615,11 @@ are present, or `[]`) and `.anyHover` (`"hover"` or `"none"`) are CSS's
 `any-pointer` and `any-hover` (LLP 1069.000 D1). On the web they read
 `(any-pointer: coarse)`, `(any-pointer: fine)` and `(any-hover: hover)` and
 update as those queries change; server rendering uses the desktop or phone
-device class, and snapshots refuse both fields. Native hosts answer their
-primary input alone for now (an iPad with a trackpad attached answers `["fine"]`
-and `"hover"` until its host reports the touch screen beside it). Use
+device class, and snapshots refuse both fields. On iPadOS, `anyPointer` keeps
+`"coarse"` beside `"fine"` while a trackpad or mouse is attached (`["coarse",
+"fine"]` and `"hover"`); a Mac running an iPad app and Mac Catalyst answer
+`["fine"]` and `"hover"`. Other native hosts answer their primary input alone
+for now. Use
 `anyPointer.includes("coarse")` to keep a custom control finger-sized while an
 iPad's trackpad comes and goes, as the web's neutral look does with
 `any-pointer: coarse`; use `pointer == "coarse"` for primary-input controls such

@@ -53,9 +53,88 @@ final class PrimaryInputTests: XCTestCase {
         XCTAssertEqual(Preferences.primaryInput(touchScreen: false), [], "a Mac")
         XCTAssertEqual(Preferences.primaryInput(touchScreen: false, focusEngine: true), [.noPointer, .noHover], "a remote")
         // The iPad's own decision, from the mouse GameController reports (`GCMouse.current`).
-        XCTAssertEqual(DisplayPreferences.touchScreenInput(mouse: NSObject()), [], "a trackpad attached: fine, hover")
+        XCTAssertEqual(DisplayPreferences.touchScreenInput(mouse: NSObject()).intersection([.coarsePointer, .noPointer, .noHover]), [], "a trackpad attached: fine, hover")
         XCTAssertEqual(DisplayPreferences.touchScreenInput(mouse: nil), [.coarsePointer, .noHover], "none: coarse")
     }
+
+    func testPrimaryInputMatrixPreservesBits5To7AndSetsBit25OnlyForTouchScreenWithMouse() {
+        let primaryBits: Preferences = [.coarsePointer, .noPointer, .noHover]
+        for touchScreen in [false, true] {
+            for focusEngine in [false, true] {
+                for pointingDevice in [false, true] {
+                    for touchScreenPresent in [false, true] {
+                        let mainPrimary: Preferences = {
+                            if focusEngine { return [.noPointer, .noHover] }
+                            if touchScreen && !pointingDevice { return [.coarsePointer, .noHover] }
+                            return []
+                        }()
+                        let got = Preferences.primaryInput(
+                            touchScreen: touchScreen,
+                            focusEngine: focusEngine,
+                            pointingDevice: pointingDevice,
+                            touchScreenPresent: touchScreenPresent
+                        )
+                        let row = "(touchScreen: \(touchScreen), focusEngine: \(focusEngine), pointingDevice: \(pointingDevice), touchScreenPresent: \(touchScreenPresent))"
+                        XCTAssertEqual(got.intersection(primaryBits), mainPrimary, row)
+                        let expectExtraCoarse = touchScreen && !focusEngine && pointingDevice && touchScreenPresent
+                        XCTAssertEqual(got.contains(.extraCoarsePointer), expectExtraCoarse, row)
+                        XCTAssertEqual(got.rawValue & ~(primaryBits.rawValue | Preferences.extraCoarsePointer.rawValue), 0, row)
+                        XCTAssertFalse(got.contains(.extraCoarsePointer) && !got.intersection(primaryBits).isEmpty, row)
+                    }
+                }
+            }
+        }
+        XCTAssertFalse(Preferences.platformInput.contains(.extraCoarsePointer))
+    }
+
+    func testTouchScreenInputTable() {
+        let mouse = NSObject()
+        XCTAssertEqual(DisplayPreferences.touchScreenInput(mouse: nil, touchScreenPresent: true), [.coarsePointer, .noHover], "iPad without mouse")
+        XCTAssertEqual(DisplayPreferences.touchScreenInput(mouse: mouse, touchScreenPresent: true), [.extraCoarsePointer], "iPad with mouse")
+        XCTAssertEqual(DisplayPreferences.touchScreenInput(mouse: nil, touchScreenPresent: false), [.coarsePointer, .noHover], "Mac iPad app or Catalyst without mouse")
+        XCTAssertEqual(DisplayPreferences.touchScreenInput(mouse: mouse, touchScreenPresent: false), [], "Mac iPad app or Catalyst with mouse")
+    }
+
+    func testAgentSubstituteNeverCarriesBit25() {
+        let saved = DisplayPreferences.agentInput
+        defer { DisplayPreferences.agentInput = saved }
+        let cases: [(substitute: Preferences, expected: Preferences)] = [
+            ([], []),
+            ([.noHover], [.noHover]),
+            ([.coarsePointer], [.coarsePointer]),
+            ([.coarsePointer, .noHover], [.coarsePointer, .noHover]),
+            ([.noPointer], [.noPointer]),
+            ([.noPointer, .noHover], [.noPointer, .noHover]),
+            ([.extraCoarsePointer], []),
+            ([.coarsePointer, .noHover, .extraCoarsePointer], [.coarsePointer, .noHover]),
+        ]
+        for (substitute, expected) in cases {
+            DisplayPreferences.agentInput = substitute
+            XCTAssertEqual(DisplayPreferences.input, expected, "substitute rawValue=\(substitute.rawValue)")
+            XCTAssertFalse(DisplayPreferences.input.contains(.extraCoarsePointer))
+            let word = DisplayPreferences.bits(systemDark: false)
+            XCTAssertEqual(word & (1 << 25), 0, "substitute rawValue=\(substitute.rawValue)")
+            XCTAssertEqual(word & (7 << 5), expected.rawValue, "substitute rawValue=\(substitute.rawValue)")
+        }
+    }
+
+    #if os(iOS)
+    func testTouchScreenConstantAndDefaultOnSimulator() {
+        #if targetEnvironment(simulator)
+        XCTAssertTrue(DisplayPreferences.hasTouchScreen)
+        XCTAssertEqual(DisplayPreferences.touchScreenInput(mouse: NSObject()), [.extraCoarsePointer])
+        #elseif targetEnvironment(macCatalyst)
+        XCTAssertFalse(DisplayPreferences.hasTouchScreen)
+        XCTAssertEqual(DisplayPreferences.touchScreenInput(mouse: NSObject()), [])
+        #endif
+        XCTAssertFalse(Preferences(traits: UITraitCollection()).contains(.extraCoarsePointer))
+    }
+    #else
+    func testNonIOSHasNoTouchScreen() {
+        XCTAssertFalse(DisplayPreferences.hasTouchScreen)
+        XCTAssertEqual(DisplayPreferences.touchScreenInput(mouse: NSObject()), [])
+    }
+    #endif
 
     #if os(macOS)
     private static let plan: Result<Data, Error> = Result {
@@ -88,6 +167,55 @@ final class PrimaryInputTests: XCTestCase {
         XCTAssertEqual(said(), "coarse none", "nothing applied")
         _ = session.agentInstance.prefer(["media": ["pointer": "none"]])
         XCTAssertEqual(said(), "none none")
+    }
+
+    private static let anyInputPlan: Result<Data, Error> = Result {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = "shape Viewport\n  pointer: string\n  hover: string\n  anyPointer: string[]\n  anyHover: string\ncomponent App\n  resource viewport = exactViewport() as shape Viewport\n  view\n    text `${viewport.pointer} ${viewport.hover} ${viewport.anyPointer.includes(\"coarse\")} ${viewport.anyHover}`\n"
+        try source.write(to: dir.appendingPathComponent("app.contract"), atomically: true, encoding: .utf8)
+        let compiler = Process()
+        compiler.executableURL = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_CONTRACT"], "build.mjs --test builds the Contract compiler and names it"))
+        compiler.arguments = ["build", dir.appendingPathComponent("app.contract").path, "-o", dir.appendingPathComponent("app.plan").path]
+        try compiler.run(); compiler.waitUntilExit()
+        XCTAssertEqual(compiler.terminationStatus, 0)
+        return try Data(contentsOf: dir.appendingPathComponent("app.plan"))
+    }
+
+    func testIPadWithMouseKeepsCoarseInAnyPointerThroughRunner() throws {
+        let session = ExactApp.shared.makeSession(label: "ipad-any-pointer")
+        defer { session.destroy() }
+        XCTAssertNil(session.boot(plan: try Self.anyInputPlan.get(), size: CGSize(width: 390, height: 844)).error)
+        let said = { session.presenter.views.values.compactMap { $0.props["text"] }.first { $0.contains(" ") } }
+        let iPadWithMouse = Preferences(
+            reducedMotion: false, reducedTransparency: false, contrast: "no-preference", dark: false,
+            input: DisplayPreferences.touchScreenInput(mouse: NSObject(), touchScreenPresent: true),
+            gamut: "srgb", highDynamicRange: false, boldText: false
+        )
+        session.apply(session.runtime.setPreferences(iPadWithMouse.rawValue))
+        XCTAssertEqual(said(), "fine hover true hover", "iPad with a trackpad or mouse attached")
+        let macIPadAppWithMouse = Preferences(
+            reducedMotion: false, reducedTransparency: false, contrast: "no-preference", dark: false,
+            input: DisplayPreferences.touchScreenInput(mouse: NSObject(), touchScreenPresent: false),
+            gamut: "srgb", highDynamicRange: false, boldText: false
+        )
+        session.apply(session.runtime.setPreferences(macIPadAppWithMouse.rawValue))
+        XCTAssertEqual(said(), "fine hover false hover", "Mac running an iPad app or Catalyst with a mouse")
+        let iPadWithoutMouse = Preferences(
+            reducedMotion: false, reducedTransparency: false, contrast: "no-preference", dark: false,
+            input: DisplayPreferences.touchScreenInput(mouse: nil, touchScreenPresent: true),
+            gamut: "srgb", highDynamicRange: false, boldText: false
+        )
+        session.apply(session.runtime.setPreferences(iPadWithoutMouse.rawValue))
+        XCTAssertEqual(said(), "coarse none true none", "iPad without a mouse")
+        let macOwn = Preferences(
+            reducedMotion: false, reducedTransparency: false, contrast: "no-preference", dark: false,
+            input: .platformInput,
+            gamut: "srgb", highDynamicRange: false, boldText: false
+        )
+        session.apply(session.runtime.setPreferences(macOwn.rawValue))
+        XCTAssertEqual(said(), "fine hover false hover", "Mac's own input")
     }
     #endif
 }

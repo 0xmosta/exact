@@ -116,9 +116,10 @@ package enum DisplayPreferences {
     }
     /// `pointer` and `hover` (LLP 1132 D10): the device class's, except that
     /// an iPad with a trackpad or mouse attached points with it, as Safari on
-    /// iPadOS answers.
+    /// iPadOS answers, while keeping its touch screen in `anyPointer` (LLP
+    /// 1069.000 D1).
     static var input: Preferences {
-        if let agentInput { return agentInput }
+        if let agentInput { return agentInput.intersection([.coarsePointer, .noPointer, .noHover]) }
         #if os(iOS)
         return touchScreenInput(mouse: mouse.flatMap { ($0 as AnyObject).perform(NSSelectorFromString("current"))?.takeUnretainedValue() })
         #else
@@ -127,8 +128,8 @@ package enum DisplayPreferences {
     }
     /// A touch screen's input given the mouse GameController reports
     /// attached (`GCMouse.current`, a trackpad too), or none.
-    static func touchScreenInput(mouse: AnyObject?) -> Preferences {
-        .primaryInput(touchScreen: true, pointingDevice: mouse != nil)
+    static func touchScreenInput(mouse: AnyObject?, touchScreenPresent: Bool = hasTouchScreen) -> Preferences {
+        .primaryInput(touchScreen: true, pointingDevice: mouse != nil, touchScreenPresent: touchScreenPresent)
     }
     /// `color-gamut` (LLP 1100 D9). Neither platform reports a rec2020 panel.
     static var gamut: String {
@@ -259,6 +260,16 @@ package enum DisplayPreferences {
         return names.map { center.addObserver(forName: $0, object: nil, queue: .main) { _ in changed() } }
         #endif
     }
+    /// Whether this device has a touch screen: true on an iPhone or iPad,
+    /// false under Mac Catalyst, for an iPad app running on a Mac, and on
+    /// non-iOS platforms.
+    static let hasTouchScreen: Bool = {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        return !ProcessInfo.processInfo.isiOSAppOnMac
+        #else
+        return false
+        #endif
+    }()
     #if os(iOS)
     /// Whether a trackpad or mouse can point in this app: on an iPad, or on
     /// a Mac (an iPad app there, or Catalyst in either idiom). An iPhone's

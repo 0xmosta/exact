@@ -22,6 +22,7 @@ public struct Preferences: OptionSet, Sendable {
     public static let boldText = Self(rawValue: 1 << 14)
     public static let screenReaderOff = Self(rawValue: 1 << 17)
     public static let screenReaderOn = Self(rawValue: 2 << 17)
+    public static let extraCoarsePointer = Self(rawValue: 1 << 25)
 
     public enum DisplayMode: UInt32, Sendable {
         case standalone, browser, fullscreen, minimalUI, windowControlsOverlay, pictureInPicture, tabbed
@@ -31,10 +32,12 @@ public struct Preferences: OptionSet, Sendable {
     /// §7.1–7.2): a mouse or trackpad is `fine` and hovers, a finger is
     /// `coarse` and does not, a remote's focus engine points at nothing. A
     /// touch screen with a pointing device attached (an iPad with a trackpad
-    /// or mouse) answers as the pointing device.
-    public static func primaryInput(touchScreen: Bool, focusEngine: Bool = false, pointingDevice: Bool = false) -> Self {
+    /// or mouse) answers as the pointing device, and adds `extraCoarsePointer`
+    /// when a touch screen is present beside it (LLP 1069.000 D1).
+    public static func primaryInput(touchScreen: Bool, focusEngine: Bool = false, pointingDevice: Bool = false, touchScreenPresent: Bool = false) -> Self {
         if focusEngine { return [.noPointer, .noHover] }
         if touchScreen && !pointingDevice { return [.coarsePointer, .noHover] }
+        if touchScreen && pointingDevice && touchScreenPresent { return .extraCoarsePointer }
         return []
     }
     /// The device class's input with no pointing device attached.
