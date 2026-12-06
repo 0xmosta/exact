@@ -1,6 +1,6 @@
 // A session's input (scripts/agent.mjs `open`): what a person does to the app — a press, a held contact, typing, a
 // share, an answer to a held device request — delivered through the carrier's own input path.
-import { partTap, tapRefusal, layoutBox } from './agent-inspect.mjs';
+import { tapRefusal, layoutBox } from './agent-inspect.mjs';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { namedRefusal } from './agent-aim.mjs';
@@ -32,6 +32,8 @@ const MOVE_MS = 2000;
 /** A host's refusal of a plain press whose target, scrolled in by the reveal before it, is no longer hit at its middle
  * (`addressed_tap.rs`). */
 const MOVED_SINCE_REVEAL = /is covered or not hit at its projected center/;
+/** Private guard for `partTap`'s inner delivery so external `s.tap` callers cannot bypass part parsing. */
+const PART_AIM = Symbol('partAim');
 
 /** The input methods of session `s` over `carrier`, which `open` adds to `s`. */
 export function sessionInput(s, { carrier, host, timing, touch, app }) {
@@ -87,7 +89,8 @@ export function sessionInput(s, { carrier, host, timing, touch, app }) {
     // Canvas {mouse:true,at:[x,y]} is one primary mouse click on web, macOS, Windows and Linux;
     // {contextmenu:true,at:[x,y]} is secondary. Points are target-relative; plain
     // canvas taps and held down/move/up contacts remain fingers (LLP 1015.000).
-    async tap(target, opts = {}) {
+    async tap(target, opts = {}, aimed = null) {
+      const owner = aimed?.guard === PART_AIM ? aimed : null;
       // @ref LLP 1057.001 §8.3 — a swipe is a real flick, a fast straight drag the platform's recognizer reads (the drag
       // refuses one it would make the scroll view's own). Only a real touch reaches UIKit's recognizer, so another carrier
       // refuses it, having sent nothing, as it does one aimed at a held request.
@@ -99,7 +102,7 @@ export function sessionInput(s, { carrier, host, timing, touch, app }) {
         if (!['ios', 'host-ios'].includes(host) || !['platform', 'drag'].includes(touch)) throw new Error(`swipe: a swipe is the platform's recognizer's, which only a real touch on a view reaches; drive iOS with --touch platform, or the effect through the control the app gives it; a node that follows the finger (\`swipe-follow\`) is driven with \`drag\` on every host`);
         return s.tap(target, { drag: { ...swipeDrag(opts), flick: true } });
       }
-      if (holdOf(target)) {
+      if (!owner && holdOf(target)) {
         // A drag lands on a view: a held request with no choice would click its listed entry instead
         const brought = ['drop', 'dragenter', 'dragleave'].find((k) => opts[k] !== undefined);
         if (brought) throw new MalformedOperation(`${brought}: ${target} is a held request, which takes a choice; aim a drag at a view`);
@@ -130,13 +133,28 @@ export function sessionInput(s, { carrier, host, timing, touch, app }) {
       if (s.held) throw new Error(`a drag's finger is down (${s.held}): only reads and the clock until it lifts`);
       // a pad's stick (LLP 1127.003 D3)
       if (opts.stick !== undefined) return padOp({ op: 'tap', s, target, opts, host, timing });
-      let node,
-        part = await partTap({ s, host, touch }, target, opts);
-      if (part) return part; // `tap <node>/<part>` (agent-inspect.mjs)
-      try {
-        node = await s.target(target, true);
-      } catch (error) {
-        throw await tapRefusal(s, target, error);
+      let node;
+      if (owner) {
+        let found;
+        try {
+          found = await s.find(target, true, owner.named);
+        } catch (error) {
+          throw await tapRefusal(s, target, error);
+        }
+        if (found.id !== owner.id)
+          throw new Error(
+            `part ${owner.part}: ${JSON.stringify(target)} changed from view ${owner.id} to view ${found.id} between the aim and the delivery`,
+          );
+        node = { id: found.id, handlers: found.handlers };
+      } else {
+        const resolved = {};
+        const part = await partTap({ s, host, touch, resolved }, target, opts);
+        if (part) return part; // `tap <node>/<part>` (LLP 1075.003.000.001 §3.5)
+        try {
+          node = resolved.node ?? (await s.target(target, true));
+        } catch (error) {
+          throw await tapRefusal(s, target, error);
+        }
       }
       // a disabled control is refused the same on every host (LLP 1116.010 D3)
       await refuseDisabled(s, node, target, opts);
@@ -647,4 +665,62 @@ export function sessionInput(s, { carrier, host, timing, touch, app }) {
       return s.landed(await s.op(req));
     },
   };
+}
+
+/** `tap <node>/<part>` (LLP 1075.003.000.001 §3.5): a control a hatch drew, read only when no live node carries the whole
+ *  target as its testId or view id. Reached only as real platform input: the host aims, the driver delivers a pointer event
+ *  there (a touch on iOS under `--touch platform`), and the host checks landing against the aim's token. `unsupported` where
+ *  no real carrier exists; never a fallback or activation by name. Null when `target` names no part. */
+export async function partTap({ s, host, touch, resolved }, target, opts = {}) {
+  const cut = typeof target === 'string' ? target.lastIndexOf('/') : -1;
+  if (cut <= 0 || cut === target.length - 1) return null;
+  const of = target.slice(0, cut), name = target.slice(cut + 1);
+  const nodes = (await s.op({ op: 'tree' }))?.nodes;
+  if (!Array.isArray(nodes)) throw new Error('tree reply has no nodes');
+  const whole = await s.find(target, false, false, nodes);
+  if (whole) {
+    if (resolved) resolved.node = { id: whole.id, handlers: whole.handlers };
+    return null;
+  }
+  const node = await s.find(of, false, true, nodes).catch((error) => {
+    if (error?.message?.startsWith(`${JSON.stringify(of)} names `)) return null;
+    throw error;
+  });
+  if (!node) return null;
+  if (!['web', 'macos', 'ios'].includes(host) || (host === 'ios' && touch === 'agent')) {
+    return { tapped: node.id, part: name, delivery: 'unsupported', reason: host === 'ios' ? 'a part takes a real touch: open the simulator with --touch platform' : `the ${host} host has no real pointer carrier for a part` };
+  }
+  // A drag from outside lands on a view, which a part's landing check does not read: refused before anything is aimed
+  const brought = ['drop', 'dragenter', 'dragleave'].find((k) => opts[k] !== undefined);
+  if (brought) throw new MalformedOperation(`${brought}: ${target} is a part, which takes a pointer; aim the drag at the view that holds it, ${of}`);
+  const missing = [
+    `part ${name}: view ${node.id} has no live part of that id`,
+    `part ${name}: no view ${node.id}`,
+  ];
+  const explain = (m) => {
+    const reason = missing.find((msg) => m === msg || m === `tap: ${msg}`);
+    return reason
+      ? `no view has testId ${JSON.stringify(target)}, and ${of === String(node.id) ? '' : `on ${JSON.stringify(of)}, `}${reason}`
+      : m;
+  };
+  const aim = await s.op({ op: 'tap', id: node.id, part: name, aim: true }).catch((error) => {
+    if (error && typeof error.message === 'string') error.message = explain(error.message);
+    throw error;
+  });
+  if (aim.error) throw new Error(explain(aim.error));
+  // One real click at the aimed point (`clicks 1 at x y`, the mouse form that takes a point on any node); a touch on iOS.
+  // A drag starts at the aimed point (unless `from` is explicit) and forwards its drag/during reply fields.
+  const inner = await s.tap(of, opts.drag
+    ? { ...opts, drag: { ...opts.drag, ...(opts.drag.from === undefined ? { from: aim.aimed.at } : {}) } }
+    : { ...opts, ...(host === 'ios' ? {} : { clicks: 1 }), at: aim.aimed.at },
+    { guard: PART_AIM, id: node.id, part: name, named: node.props?.testId !== of });
+  if (inner?.delivery === 'unsupported') return { ...inner, target, part: name };
+  const landed = await s.op({ op: 'tap', id: node.id, part: name, landed: aim.aimed.token });
+  if (landed.error) throw new Error(landed.error);
+  const carried = opts.drag ? {
+    ...(inner?.drag ? { drag: inner.drag } : {}), ...(inner?.lifted ? { lifted: inner.lifted } : {}),
+    ...(inner?.during ? { during: inner.during } : {}), ...(inner?.scrolled ? { scrolled: inner.scrolled } : {}),
+    ...(inner?.note ? { note: inner.note } : {}),
+  } : {};
+  return { ...carried, ...landed, target, at: aim.aimed.at };
 }

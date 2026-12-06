@@ -568,7 +568,7 @@ export async function openPlaywrightWeb({ browser: name, plan, world, size, url:
         else if (kind === 'hover') await moveMouse(x, y);
         else if (kind === 'contextmenu') await page.mouse.click(x, y, { button: 'right' });
         else if (kind === 'dblclick') await page.mouse.dblclick(x, y);
-        // `clicks <n> at x y`, the mouse form a part's tap uses (agent-inspect.mjs `partTap`), as Chrome's carrier has it.
+        // `clicks <n> at x y`, the mouse form a part's tap uses (agent-input.mjs `partTap`), as Chrome's carrier has it.
         else if (kind === 'clicks') await withHeldKeys(page.keyboard, opts.modifiers, () => page.mouse.click(x, y, { clickCount: opts.clicks }));
         else if (kind === 'press') await withHeldKeys(page.keyboard, opts.modifiers, () => page.mouse.click(x, y));
         else if (kind === 'type') { await focus(id); await page.keyboard.insertText(opts.text); }

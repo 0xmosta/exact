@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { open } from './agent.mjs';
 import { checkMasked, evaluateDragCheckpoints, MAX_DURING_EXPECTS, MAX_MASK_WALK, planDragStep } from './agent-drag-during.mjs';
 import { sessionInput } from './agent-input.mjs';
+import { launchFacts } from './agent-launch.mjs';
 import { formatStatePathError, resolveStatePath, runTests, stateExpectation, textExpectation, treeExpectation } from './agent-test.mjs';
 import { engineTests } from './coverage.mjs';
 import { contractTool } from './tools.mjs';
@@ -411,32 +412,26 @@ test('Finding 1: failed drag-to destination lookup is never retried before down'
 
 test('Finding 2: partTap starts drags at the aimed part and forwards during replies', async () => {
   const inputs = [];
+  const nodes = [{ id: 1, depth: 0, type: 'Column', props: { testId: 'hatched-badge' } }];
   const carrier = {
+    host: 'web', browser: 'chrome', launchFacts: launchFacts({}), reset() {}, close() {},
+    async ask(req) {
+      if (req.op === 'tree') return { nodes };
+      if (req.op === 'layout') return { viewport: { w: 400, h: 400 }, nodes: [{ id: 1, x: 20, y: 160, w: 80, h: 40 }] };
+      if (req.op === 'clock') return { clock: 16 };
+      if (req.op === 'tap' && req.part === 'seal' && req.aim) return { aimed: { at: [60, 20], token: 'tok' } };
+      if (req.op === 'tap' && req.part === 'seal' && req.landed === 'tok') return { tapped: 1, part: 'seal', delivery: 'platform', landed: 'part' };
+      return { next: 0, lines: [] };
+    },
     async reveal() { return { scrolled: false }; },
     async input(id, kind, opts) {
       inputs.push([id, kind, opts]);
       return { at: [opts.x ?? 0, opts.y ?? 0], delivery: 'platform', clock: 0 };
     },
   };
-  const s = {
-    host: 'web',
-    now: 0,
-    async target(name) {
-      if (name === 'hatched-badge') return { id: 1 };
-      throw new Error(`no view ${name}`);
-    },
-    async layout() { return { viewport: { w: 400, h: 400 }, nodes: [{ id: 1, x: 20, y: 160, w: 80, h: 40 }] }; },
-    async tree() { return { nodes: [{ id: 1, depth: 0, type: 'Column', props: { testId: 'hatched-badge' } }] }; },
-    async clock() { return { clock: 16 }; },
-    async op(req) {
-      if (req.part === 'seal' && req.aim) return { aimed: { at: [60, 20], token: 'tok' } };
-      if (req.part === 'seal' && req.landed === 'tok') return { tapped: 1, part: 'seal', delivery: 'platform', landed: 'part' };
-      return { next: 0, lines: [] };
-    },
-    async tagged(r) { return r; },
-    async landed(r) { return r; },
-  };
-  Object.assign(s, sessionInput(s, { carrier, host: 'web', timing: 'agent', touch: 'agent', app: {} }));
+  const s = await open({ reuse: carrier });
+  s.tagged = async (r) => r;
+  s.landed = async (r) => r;
   const step = {
     op: 'drag',
     target: 'hatched-badge/seal',

@@ -1278,12 +1278,14 @@ that slot or resource. Verify accepts that observed failure; other refusals rema
 send keeps the slot's prior value and skips its `then`; assert the rendered failure code
 or message as well.
 
-Targets are driver test ids. `expect disabled "send"` (`enabled`) reads the control's
-`disabled`, which every host's tree carries (LLP 1116.010 D3). A `tap` on a disabled control
-does nothing, and fails its step on every host, `send is disabled`: say what the app refuses
-with `expect disabled`, then `expect enabled` once what enables it has happened. `expect
-focused "picker"` passes when that node holds the keyboard focus, as every host's tree marks it
-(`[focused]` in `agent <host> tree`): after a key moves the focus, or a dialog returns it.
+Targets are driver test ids. A `testId` may hold `/`; `tap` reads `<node>/<part>` only when
+no live node carries the whole text as its `testId` or view id. `expect disabled "send"`
+(`enabled`) reads the control's `disabled`, which every host's tree carries (LLP 1116.010 D3).
+A `tap` on a disabled control does nothing, and fails its step on every host, `send is disabled`:
+say what the app refuses with `expect disabled`, then `expect enabled` once what enables it has
+happened. `expect focused "picker"` passes when that node holds the keyboard focus, as every
+host's tree marks it (`[focused]` in `agent <host> tree`): after a key moves the focus, or a
+dialog returns it.
 
 `expect sample "badge" at 4 5 == "#1280e0" within 2` reads a painted pixel
 four points from the left and five from the top of the badge. Colors are

@@ -482,39 +482,6 @@ const COUNTERS = ['instances', 'created', 'retired', 'evaluated', 'unchanged', '
  * again, and subtracts: the delta belongs to the driver, a read changes nothing.
  * `live <ms>` lends the page's clock to the wall for that long and measures the
  * frames it presents (the platformer's diary, R11: a game's 60 fps). */
-/** `tap <node>/<part>` (LLP 1075.003.000.001 §3.5): a control a hatch drew, by the id `tree` lists under its node. Reached
- *  only as real platform input at its place: the host aims (the part live, in its window, not covered), the driver delivers a
- *  pointer event there (a touch on iOS under `--touch platform`), and the host says where it landed, against the aim's token.
- *  `unsupported` where no real carrier exists; never a fallback, never an activation by name. Null when `target` names no part. */
-export async function partTap({ s, host, touch }, target, opts = {}) {
-  const cut = typeof target === 'string' ? target.lastIndexOf('/') : -1;
-  if (cut <= 0 || cut === target.length - 1) return null;
-  const of = target.slice(0, cut), name = target.slice(cut + 1);
-  let node;
-  try { node = await s.target(of); } catch { return null; }
-  if (!['web', 'macos', 'ios'].includes(host) || (host === 'ios' && touch === 'agent')) {
-    return { tapped: node.id, part: name, delivery: 'unsupported', reason: host === 'ios' ? 'a part takes a real touch: open the simulator with --touch platform' : `the ${host} host has no real pointer carrier for a part` };
-  }
-  // A drag from outside lands on a view, which a part's landing check does not read: refused before anything is aimed
-  const brought = ['drop', 'dragenter', 'dragleave'].find((k) => opts[k] !== undefined);
-  if (brought) throw new MalformedOperation(`${brought}: ${target} is a part, which takes a pointer; aim the drag at the view that holds it, ${of}`);
-  const aim = await s.op({ op: 'tap', id: node.id, part: name, aim: true });
-  if (aim.error) throw new Error(aim.error);
-  // One real click at the aimed point (`clicks 1 at x y`, the mouse form that takes a point on any node); a touch on iOS.
-  // A drag starts at the aimed point (unless `from` is explicit) and forwards its drag/during reply fields.
-  const inner = await s.tap(of, opts.drag
-    ? { ...opts, drag: { ...opts.drag, ...(opts.drag.from === undefined ? { from: aim.aimed.at } : {}) } }
-    : { ...opts, ...(host === 'ios' ? {} : { clicks: 1 }), at: aim.aimed.at });
-  if (inner?.delivery === 'unsupported') return { ...inner, target, part: name };
-  const landed = await s.op({ op: 'tap', id: node.id, part: name, landed: aim.aimed.token });
-  if (landed.error) throw new Error(landed.error);
-  const carried = opts.drag ? {
-    ...(inner?.drag ? { drag: inner.drag } : {}), ...(inner?.lifted ? { lifted: inner.lifted } : {}),
-    ...(inner?.during ? { during: inner.during } : {}), ...(inner?.scrolled ? { scrolled: inner.scrolled } : {}),
-    ...(inner?.note ? { note: inner.note } : {}),
-  } : {};
-  return { ...carried, ...landed, target, at: aim.aimed.at };
-}
 
 /** Where each app session's scroll track was last read to (`perf frames track`), per driver and session label (a
  *  driver can switch `s.session`), so consecutive reads don't repeat rows; cleared when a start succeeds (a new or

@@ -189,11 +189,290 @@ test('a drag aimed at a held request is refused before the request is answered',
 
 test('a drag from outside the app aimed at a part is refused before the part is aimed', async () => {
   const calls = [];
-  const carrier = { async input(...args) { calls.push(['input', ...args]); return {}; }, async reveal() { calls.push(['reveal']); return { scrolled: false }; } };
-  const s = { host: 'macos', now: 0, async target(name) { if (name === 'badge') return { id: 1 }; throw new Error(`no view ${name}`); },
-    async op(req) { calls.push(['op', req]); return {}; }, async tagged(r) { return r; }, async landed(r) { return r; } };
+  const nodes = [{ id: 1, depth: 0, type: 'View', props: { testId: 'badge' } }];
+  const carrier = {
+    host: 'macos', browser: 'chrome', launchFacts: launchFacts({}), reset() {}, close() {},
+    async ask(req) {
+      if (req.op === 'tree') return { nodes };
+      if (req.op === 'clock') return { clock: 0 };
+      calls.push(['op', req]);
+      return {};
+    },
+    async input(...args) { calls.push(['input', ...args]); return {}; },
+    async reveal() { calls.push(['reveal']); return { scrolled: false }; },
+  };
+  const s = await open({ reuse: carrier });
   Object.assign(s, sessionInput(s, { carrier, host: 'macos', timing: 'agent', touch: 'agent', app: {} }));
   for (const opts of [{ drop: [], items: [{ type: 'x-exact/landmark', data: '7' }] }, { dragenter: [], text: 'a' }, { dragleave: true }])
     await assert.rejects(() => s.tap('badge/seal', opts), (e) => e.malformed === true && /badge\/seal is a part, which takes a pointer; aim the drag at the view that holds it, badge/.test(e.message));
   assert.deepEqual(calls, []);
+});
+
+test('tap resolves whole testId/id before <node>/<part>, then label/text, and names both readings on a missing part', async () => {
+  const makeSession = async ({ host = 'web', touch = 'agent', nodes, parts = {}, onAim } = {}) => {
+    const asks = [], inputs = [];
+    const carrier = {
+      host, browser: 'chrome', launchFacts: launchFacts({}), reset() {}, close() {},
+      async ask(req) {
+        asks.push(req);
+        if (req.op === 'tree') return { nodes };
+        if (req.op === 'layout') return { viewport: { w: 400, h: 400 }, nodes: nodes.map(n => ({ id: n.id, x: 0, y: 0, w: 80, h: 40 })) };
+        if (req.op === 'tap' && req.part != null) {
+          const entry = parts[`${req.id}/${req.part}`];
+          if (!entry) return { error: `part ${req.part}: view ${req.id} has no live part of that id` };
+          if (entry.error) return { error: entry.error };
+          if (req.aim) {
+            const reply = { aimed: { at: entry.at, token: `tok-${req.id}-${req.part}` } };
+            onAim?.(req);
+            return reply;
+          }
+          if (req.landed === `tok-${req.id}-${req.part}`) return { tapped: req.id, part: req.part, delivery: 'platform', landed: 'part' };
+          return { error: `part ${req.part}: stale token` };
+        }
+        return req.op === 'clock' ? { clock: 0 } : {};
+      },
+      async input(id, kind, opts) { inputs.push([id, kind, opts]); return { at: [10, 10], delivery: 'platform' }; },
+      async reveal() { return { scrolled: false }; },
+    };
+    const s = await open({ reuse: carrier });
+    if (host !== 'web' || touch !== 'agent') Object.assign(s, sessionInput(s, { carrier, host, timing: 'agent', touch, app: {} }));
+    s.landed = async r => r;
+    return { s, asks, inputs };
+  };
+
+  const fullTrees = asks => asks.filter(r => r.op === 'tree' && r.target === undefined).length;
+
+  // Whole testId and prefix both live: taps the whole-id node, sends no part, and shares the one tree read.
+  const navNodes = [
+    { id: 2, depth: 0, type: 'Pressable', props: { testId: 'plain' }, handlers: ['press'] },
+    { id: 3, depth: 0, type: 'Pressable', props: { testId: 'nav-/admin' }, handlers: ['press'] },
+    { id: 4, depth: 0, type: 'Pressable', props: { testId: 'nav-/admin/orders' }, handlers: ['press'] },
+  ];
+  for (const [host, touch] of [['web', 'agent'], ['linux', 'agent'], ['ios', 'agent']]) {
+    const { s, asks, inputs } = await makeSession({ host, touch, nodes: navNodes });
+    const reply = await s.tap('nav-/admin/orders');
+    assert.equal(reply.tapped, 4);
+    assert.equal(reply.part, undefined);
+    assert.deepEqual(inputs.map(([id, kind]) => [id, kind]), [[4, 'press']]);
+    assert.equal(asks.some(r => r.op === 'tap' && r.part != null), false);
+    assert.equal(fullTrees(asks), 1);
+  }
+
+  // A target with no slash makes no extra tree read.
+  {
+    const { s, asks, inputs } = await makeSession({ nodes: navNodes });
+    const reply = await s.tap('plain');
+    assert.equal(reply.tapped, 2);
+    assert.deepEqual(inputs.map(([id, kind]) => [id, kind]), [[2, 'press']]);
+    assert.equal(fullTrees(asks), 1);
+  }
+
+  // Prefix live and whole absent: sends the part aim as today, even if another node has matching label/text.
+  const partNodes = [
+    { id: 3, depth: 0, type: 'View', props: { testId: 'dot' } },
+    { id: 5, depth: 0, type: 'Text', props: { text: 'dot/seal' } },
+  ];
+  {
+    const { s, asks, inputs } = await makeSession({ nodes: partNodes, parts: { '3/seal': { at: [12, 8] } } });
+    const reply = await s.tap('dot/seal');
+    assert.equal(reply.tapped, 3);
+    assert.equal(reply.part, 'seal');
+    assert.equal(reply.landed, 'part');
+    assert.deepEqual(asks.filter(r => r.op === 'tap'), [
+      { op: 'tap', id: 3, part: 'seal', aim: true },
+      { op: 'tap', id: 3, part: 'seal', landed: 'tok-3-seal' },
+    ]);
+    assert.deepEqual(inputs.map(([id, kind, opts]) => [id, kind, opts.at]), [[3, 'clicks', [12, 8]]]);
+    // One tree read in partTap serves both the whole-target and prefix lookups before aim.
+    const aimAt = asks.findIndex(r => r.op === 'tap' && r.aim);
+    assert.equal(fullTrees(asks.slice(0, aimAt)), 1);
+  }
+
+  // A part on a view whose own testId holds `/` still lands on that view, even when an earlier prefix is also live.
+  {
+    const nestedNodes = [
+      { id: 2, depth: 0, type: 'View', props: { testId: 'nav-' } },
+      { id: 3, depth: 0, type: 'View', props: { testId: 'nav-/admin' } },
+    ];
+    const { s, inputs } = await makeSession({ nodes: nestedNodes, parts: { '3/seal': { at: [14, 9] } } });
+    const reply = await s.tap('nav-/admin/seal');
+    assert.equal(reply.tapped, 3);
+    assert.equal(reply.part, 'seal');
+    assert.equal(reply.landed, 'part');
+    assert.deepEqual(inputs.map(([id, kind, opts]) => [id, kind, opts.at]), [[3, 'clicks', [14, 9]]]);
+  }
+
+  // Prefix live and whole absent on a host without a part carrier stays unsupported.
+  for (const [host, touch] of [['linux', 'agent'], ['ios', 'agent']]) {
+    const { s, asks, inputs } = await makeSession({ host, touch, nodes: partNodes });
+    const reply = await s.tap('dot/seal');
+    assert.equal(reply.delivery, 'unsupported');
+    assert.equal(reply.tapped, 3);
+    assert.equal(reply.part, 'seal');
+    assert.deepEqual(inputs, []);
+    assert.equal(fullTrees(asks), 1);
+  }
+
+  // Missing part error names both readings while keeping the host's part diagnostic intact; covered errors stay unchanged,
+  // including a covered part whose own id contains the missing-part phrase.
+  {
+    const tricky = 'has no live part of that id';
+    const { s } = await makeSession({
+      nodes: partNodes,
+      parts: {
+        '3/covered': { error: 'part covered: covered by div' },
+        [`3/${tricky}`]: { error: `part ${tricky}: covered by div` },
+      },
+    });
+    await assert.rejects(
+      () => s.tap('dot/nope'),
+      { message: /^no view has testId "dot\/nope", and on "dot", part nope: view 3 has no live part of that id$/ },
+    );
+    await assert.rejects(
+      () => s.tap('3/nope'),
+      { message: /^no view has testId "3\/nope", and part nope: view 3 has no live part of that id$/ },
+    );
+    await assert.rejects(() => s.tap('dot/covered'), { message: /^tap: part covered: covered by div$/ });
+    await assert.rejects(
+      () => s.tap(`dot/${tricky}`),
+      { message: /^tap: part has no live part of that id: covered by div$/ },
+    );
+    const { s: missingTricky } = await makeSession({ nodes: partNodes });
+    await assert.rejects(
+      () => missingTricky.tap(`dot/${tricky}`),
+      { message: /^no view has testId "dot\/has no live part of that id", and on "dot", part has no live part of that id: view 3 has no live part of that id$/ },
+    );
+  }
+
+  // Apple's missing-view aim reply (`part <name>: no view <id>`, e.g. a layout-only wrapper on iOS --touch platform)
+  // names both readings too, while a covered part whose own name is `no view 3` keeps its covered refusal unchanged.
+  {
+    const wrapperNodes = [{ id: 3, depth: 0, type: 'View', props: { testId: 'nav-/admin' } }];
+    const { s } = await makeSession({
+      host: 'ios', touch: 'platform', nodes: wrapperNodes,
+      parts: {
+        '3/seal': { error: 'part seal: no view 3' },
+        '3/orders': { error: 'part orders: no view 3' },
+        '3/no view 3': { error: 'part no view 3: covered by UIView' },
+      },
+    });
+    await assert.rejects(
+      () => s.tap('3/seal'),
+      { message: /^no view has testId "3\/seal", and part seal: no view 3$/ },
+    );
+    await assert.rejects(
+      () => s.tap('nav-/admin/orders'),
+      { message: /^no view has testId "nav-\/admin\/orders", and on "nav-\/admin", part orders: no view 3$/ },
+    );
+    await assert.rejects(
+      () => s.tap('nav-/admin/no view 3'),
+      { message: /^tap: part no view 3: covered by UIView$/ },
+    );
+  }
+
+  // Owner identity and diagnostics are preserved between aim and delivery: if the aimed owner loses its name,
+  // moves to another view id, or is disabled, no pointer event is delivered and diagnostics name the owner.
+  {
+    const renamedNodes = [{ id: 3, depth: 0, type: 'Pressable', props: { testId: 'dot', text: 'dot' }, handlers: ['press'] }];
+    const renamedParts = { '3/seal': { at: [12, 8] } };
+    const { s: renamed, inputs: renamedInputs } = await makeSession({
+      nodes: renamedNodes, parts: renamedParts,
+      onAim() { renamedNodes[0] = { id: 3, depth: 0, type: 'Pressable', props: { testId: 'other', text: 'dot' }, handlers: ['press'] }; delete renamedParts['3/seal']; },
+    });
+    await assert.rejects(() => renamed.tap('dot/seal'), /no view matches dot/);
+    assert.deepEqual(renamedInputs, []);
+
+    const movedNodes = [{ id: 3, depth: 0, type: 'View', props: { testId: 'dot' } }];
+    const movedParts = { '3/seal': { at: [12, 8] } };
+    const { s: moved, inputs: movedInputs } = await makeSession({
+      nodes: movedNodes, parts: movedParts,
+      onAim() {
+        movedNodes[0] = { id: 3, depth: 0, type: 'View', props: { testId: 'other' } };
+        movedNodes.push({ id: 9, depth: 0, type: 'View', props: { testId: 'dot' } });
+        delete movedParts['3/seal'];
+      },
+    });
+    await assert.rejects(() => moved.tap('dot/seal'), /part seal: "dot" changed from view 3 to view 9 between the aim and the delivery/);
+    assert.deepEqual(movedInputs, []);
+
+    const disabledNodes = [{ id: 3, depth: 0, type: 'Pressable', props: { testId: 'dot', disabled: true }, handlers: ['press'] }];
+    const { s: disabled, inputs: disabledInputs } = await makeSession({
+      nodes: disabledNodes, parts: { '3/seal': { at: [12, 8] } },
+    });
+    await assert.rejects(
+      () => disabled.tap('dot/seal'),
+      { message: 'dot is disabled: a press does nothing (`expect disabled "dot"` asserts it)' },
+    );
+    assert.deepEqual(disabledInputs, []);
+
+    const slashMovedNodes = [
+      { id: 2, depth: 0, type: 'View', props: { testId: 'Admin' } },
+      { id: 4, depth: 0, type: 'View', props: { accessibilityLabel: 'Admin/Panel' } },
+    ];
+    const { s: slashMoved, inputs: slashMovedInputs } = await makeSession({
+      nodes: slashMovedNodes, parts: { '4/seal': { at: [15, 6] } },
+      onAim() { slashMovedNodes[1] = { id: 4, depth: 0, type: 'View', props: { accessibilityLabel: 'Other/Panel' } }; },
+    });
+    await assert.rejects(() => slashMoved.tap('Admin/Panel/seal'), /no view matches Admin\/Panel/);
+    assert.deepEqual(slashMovedInputs, []);
+  }
+
+  // Label-addressed owner: `dot/seal` lands on the part when `dot` is the owner's unique accessibility label,
+  // even if another button's label is `dot/seal`; a whole testId `dot/seal` still wins over the part.
+  {
+    const labelOwnerNodes = [
+      { id: 3, depth: 0, type: 'View', props: { accessibilityLabel: 'dot' } },
+      { id: 5, depth: 0, type: 'Pressable', props: { accessibilityLabel: 'dot/seal' }, handlers: ['press'] },
+    ];
+    const { s, asks, inputs } = await makeSession({ nodes: labelOwnerNodes, parts: { '3/seal': { at: [11, 7] } } });
+    const reply = await s.tap('dot/seal');
+    assert.equal(reply.tapped, 3);
+    assert.equal(reply.part, 'seal');
+    assert.equal(reply.landed, 'part');
+    assert.deepEqual(inputs.map(([id, kind, opts]) => [id, kind, opts.at]), [[3, 'clicks', [11, 7]]]);
+    const aimAt = asks.findIndex(r => r.op === 'tap' && r.aim);
+    assert.equal(fullTrees(asks.slice(0, aimAt)), 1);
+
+    const wholeWinsNodes = [
+      { id: 3, depth: 0, type: 'View', props: { accessibilityLabel: 'dot' } },
+      { id: 5, depth: 0, type: 'Pressable', props: { testId: 'dot/seal' }, handlers: ['press'] },
+    ];
+    const { s: wholeWins, asks: wholeAsks, inputs: wholeInputs } = await makeSession({ nodes: wholeWinsNodes, parts: { '3/seal': { at: [11, 7] } } });
+    const wholeReply = await wholeWins.tap('dot/seal');
+    assert.equal(wholeReply.tapped, 5);
+    assert.equal(wholeReply.part, undefined);
+    assert.deepEqual(wholeInputs.map(([id, kind]) => [id, kind]), [[5, 'press']]);
+    assert.equal(wholeAsks.some(r => r.op === 'tap' && r.part != null), false);
+    assert.equal(fullTrees(wholeAsks), 1);
+  }
+
+  // Label-addressed owner whose own label contains `/` does not re-split during the inner click.
+  {
+    const slashLabelOwner = [
+      { id: 2, depth: 0, type: 'View', props: { testId: 'Admin' } },
+      { id: 4, depth: 0, type: 'View', props: { accessibilityLabel: 'Admin/Panel' } },
+    ];
+    const { s, inputs } = await makeSession({ nodes: slashLabelOwner, parts: { '4/seal': { at: [15, 6] } } });
+    const reply = await s.tap('Admin/Panel/seal');
+    assert.equal(reply.tapped, 4);
+    assert.equal(reply.part, 'seal');
+    assert.equal(reply.landed, 'part');
+    assert.deepEqual(inputs.map(([id, kind, opts]) => [id, kind, opts.at]), [[4, 'clicks', [15, 6]]]);
+  }
+
+  // Whole label/text containing `/` resolves when the prefix matches nothing or is ambiguous.
+  for (const labelNodes of [
+    [{ id: 4, depth: 0, type: 'Pressable', props: { accessibilityLabel: 'Admin/Orders' }, handlers: ['press'] }],
+    [
+      { id: 2, depth: 0, type: 'Text', props: { text: 'Admin' } },
+      { id: 3, depth: 0, type: 'Text', props: { text: 'Admin' } },
+      { id: 4, depth: 0, type: 'Pressable', props: { accessibilityLabel: 'Admin/Orders' }, handlers: ['press'] },
+    ],
+  ]) {
+    const { s, asks, inputs } = await makeSession({ nodes: labelNodes });
+    const reply = await s.tap('Admin/Orders');
+    assert.equal(reply.tapped, 4);
+    assert.deepEqual(inputs.map(([id, kind]) => [id, kind]), [[4, 'press']]);
+    assert.equal(asks.some(r => r.op === 'tap' && r.part != null), false);
+  }
 });
