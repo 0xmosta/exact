@@ -19,6 +19,7 @@ ruling, and then those that wait for a device or for a Windows or Android sessio
 
 
 
+
 - **iOS fixed holder lifetime: a node view at a dead owner's address is handed its stale holder** (#3084 follow-up, 2026-12-05; `host/apple/Sources/ExactKit/IOS/FixedOverlayIOS.swift`). See "A containing block's fixed holder outlives its owner on the Apple hosts" below; holder ranking leaves a holder with a dead owner unranked until `blockHolders` drops dead owners on destroy.
 - **iOS fixed holder for a box without a `z-index` (rank 1)** (#3084 follow-up, 2026-12-05; `host/apple/Sources/ExactKit/IOS/FixedOverlayIOS.swift`). A host-given block's holder can tie in front of the block's rank-1 children only when every box in it follows each of them in the authored child list, which `place` already sees.
 - **iOS fixed holder mixing direct children and boxes nested below the block (such as inside a `scroll`)** (#3084 follow-up, 2026-12-05; `host/apple/Sources/ExactKit/IOS/FixedOverlayIOS.swift`). What paints over what needs deciding first, as LLP 1083.001 D4 decides it for the painted hosts; today any nested box leaves the holder at depth 0.
