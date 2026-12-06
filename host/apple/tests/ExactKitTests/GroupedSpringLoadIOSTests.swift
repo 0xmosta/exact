@@ -135,10 +135,9 @@ final class GroupedSpringLoadIOSTests: GroupedListFixture {
         drops.dropInteraction(inter, sessionDidEnd: activeSession)
     }
 
-    /// A sidebar row springs with the cue UIKit's sidebar list gives its own rows: nothing while the drag may spring
-    /// it, then two blinks of the cell's own highlight while UIKit activates it, apart from UIKit's touch highlight. A
-    /// carried custom row keeps UIKit's default effect.
-    func testASidebarRowSpringsWithTwoBlinksOfItsCellsOwnHighlight() throws {
+    /// A sidebar row springs with nothing while the drag may spring it, then the cell's own highlight held while UIKit
+    /// activates it, apart from UIKit's touch highlight. A carried custom row keeps UIKit's default effect.
+    func testASidebarRowSpringsWithItsCellsOwnHighlightHeld() throws {
         ExactNavigation.install()
         // Card-less sections, whose rows draw their highlight through the list's configuration handler
         var tenIsCustom = false
@@ -177,73 +176,55 @@ final class GroupedSpringLoadIOSTests: GroupedListFixture {
         XCTAssertEqual(look(), resting)
 
         tell(.possible, effect, interaction)
-        XCTAssertNil(row.springBlink, "a drag that may spring the row cues nothing yet")
+        XCTAssertEqual(look(), resting, "a drag that may spring the row cues nothing yet")
         tell(.activating, effect, interaction)
-        let blink = try XCTUnwrap(row.springBlink)
-        XCTAssertEqual(blink.timeInterval, 0.1)
-        XCTAssertFalse(row.configurationState.isHighlighted, "the first blink comes 0.1 s into the activation")
-        // The run loop gives the first edge, so the timer is scheduled; the test fires the rest
-        let deadline = Date().addingTimeInterval(2)
-        while !row.springHighlighted, Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
-        var edges = [row.configurationState.isHighlighted]
-        XCTAssertEqual(look(), highlighted, "the row's own highlight")
-        for _ in 0..<4 {
-            blink.fire()
-            edges.append(row.configurationState.isHighlighted)
-        }
-        XCTAssertEqual(edges, [true, false, true, false, false], "two blinks, ending clear")
-        XCTAssertFalse(blink.isValid)
+        XCTAssertEqual(look(), highlighted, "UIKit activating the row shows its own highlight")
         XCTAssertFalse(row.isHighlighted, "UIKit's own highlight stays UIKit's")
         tell(.activating, effect, interaction)
-        XCTAssertTrue(row.springBlink === blink, "a repeated activation does not blink again")
+        XCTAssertEqual(look(), highlighted, "a repeated activation holds it")
         tell(.activated, effect, interaction)
-        XCTAssertNil(row.springBlink, "UIKit activating the row ends the cue")
-        XCTAssertEqual(look(), resting)
+        XCTAssertEqual(look(), resting, "UIKit activating the row ends the cue")
 
-        // A drag that leaves while the highlight is on clears it
+        // A drag that leaves while UIKit activates the row clears the cue
         tell(.activating, effect, interaction)
-        try XCTUnwrap(row.springBlink).fire()
         XCTAssertTrue(row.configurationState.isHighlighted)
         tell(.inactive, effect, interaction)
-        XCTAssertNil(row.springBlink)
         XCTAssertFalse(row.configurationState.isHighlighted)
 
         // UIKit's touch highlight and the spring cue each keep the other, in either order
         row.isHighlighted = true
         tell(.activating, effect, interaction)
-        try XCTUnwrap(row.springBlink).fire()
         tell(.inactive, effect, interaction)
         XCTAssertTrue(row.configurationState.isHighlighted, "the drag leaving keeps a touch's highlight")
         row.isHighlighted = false
         tell(.activating, effect, interaction)
-        try XCTUnwrap(row.springBlink).fire()
         row.isHighlighted = true
         row.isHighlighted = false
         XCTAssertTrue(row.configurationState.isHighlighted, "a touch ending keeps the spring cue")
         tell(.inactive, effect, interaction)
         XCTAssertFalse(row.configurationState.isHighlighted)
 
-        // A new incarnation of the row gets a new interaction from the next batch; a late callback from the old one
-        // neither starts a blink nor stops the new one's
+        // A new incarnation of the row gets a new interaction from the next batch, which clears the old one's lit cue;
+        // a late callback from the old one neither shows the cue nor clears the new one's
+        tell(.activating, effect, interaction)
+        XCTAssertTrue(row.springHighlighted)
         try XCTUnwrap(p.views[10]).incarnation &+= 1
         p.apply(wireBatch([["op": "props", "id": 10, "set": ["springload": "true", "testId": "row10b"]]]))
         l.collection.layoutIfNeeded()
+        XCTAssertFalse(row.springHighlighted, "the rebind clears the old interaction's cue")
         let renewed = try XCTUnwrap(springs(row).first)
         XCTAssertFalse(renewed === interaction, "the new incarnation gets a new interaction")
         let renewedEffect = try XCTUnwrap(renewed.interactionEffect as? GroupedSpringLoadEffect)
         tell(.activating, effect, interaction)
-        XCTAssertNil(row.springBlink, "a late activation from the old interaction cues nothing")
+        XCTAssertFalse(row.springHighlighted, "a late activation from the old interaction cues nothing")
         tell(.activating, renewedEffect, renewed)
         tell(.inactive, effect, interaction)
-        XCTAssertNotNil(row.springBlink, "a late end from the old interaction leaves the new one's blink")
+        XCTAssertTrue(row.springHighlighted, "a late end from the old interaction leaves the new one's cue")
 
-        // The batch that turns `springload` off takes the interaction and its cue off in the middle of a blink
-        try XCTUnwrap(row.springBlink).fire()
-        XCTAssertTrue(row.springHighlighted)
+        // The batch that turns `springload` off takes the interaction and its cue off while UIKit activates the row
         p.apply(wireBatch([["op": "props", "id": 10, "set": ["springload": "false"]]]))
         l.collection.layoutIfNeeded()
         XCTAssertTrue(springs(row).isEmpty)
-        XCTAssertNil(row.springBlink)
         XCTAssertFalse(row.configurationState.isHighlighted, "a row that stops spring loading keeps no cue from it")
 
         // A lit standard row that turns custom in the same cell takes UIKit's default effect, and its cue goes
@@ -251,8 +232,6 @@ final class GroupedSpringLoadIOSTests: GroupedListFixture {
         l.collection.layoutIfNeeded()
         let standardSpring = try XCTUnwrap(springs(row).first)
         tell(.activating, try XCTUnwrap(standardSpring.interactionEffect as? GroupedSpringLoadEffect), standardSpring)
-        let litBlink = try XCTUnwrap(row.springBlink)
-        litBlink.fire()
         XCTAssertTrue(row.springHighlighted)
         tenIsCustom = true
         p.apply(wireBatch([["op": "props", "id": 10, "set": ["testId": "row10c"]]]))
@@ -260,7 +239,6 @@ final class GroupedSpringLoadIOSTests: GroupedListFixture {
         XCTAssertTrue(try cell(p, 10) === row, "the same cell")
         XCTAssertEqual(springs(row).count, 1)
         XCTAssertFalse(try XCTUnwrap(springs(row).first).interactionEffect is GroupedSpringLoadEffect)
-        XCTAssertFalse(litBlink.isValid)
         XCTAssertFalse(row.springHighlighted)
 
         // Carried custom row 21 keeps UIKit's default effect, which darkens its views too, and a style batch giving it
@@ -305,7 +283,6 @@ final class GroupedSpringLoadIOSTests: GroupedListFixture {
         let context = MockSpringContext(point: .zero)
         context.state = .activating
         effect.interaction(spring, didChangeWith: context)
-        try XCTUnwrap(row.springBlink).fire()
         XCTAssertTrue(row.configurationState.isHighlighted)
         XCTAssertEqual(fill(), highlighted, "a lit cue shows UIKit's highlight, not the authored press paint")
         row.isHighlighted = true
@@ -367,7 +344,6 @@ final class GroupedSpringLoadIOSTests: GroupedListFixture {
         let context = MockSpringContext(point: pushedPoint)
         context.state = .activating
         effect.interaction(spring, didChangeWith: context)
-        try XCTUnwrap(cell20.springBlink).fire()
         XCTAssertTrue(cell20.configurationState.isHighlighted)
         context.state = .activated
         effect.interaction(spring, didChangeWith: context)

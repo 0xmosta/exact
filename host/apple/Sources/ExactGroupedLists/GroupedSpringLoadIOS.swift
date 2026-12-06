@@ -19,17 +19,17 @@ private final class GroupedSpringLoadBehavior: NSObject, UISpringLoadedInteracti
     }
 }
 
-/// The cue a list's own spring loading gives its row in each of its appearances: nothing while the drag may spring it,
-/// then the cell's highlight blinking while UIKit activates it, measured on iOS 27.1. UIKit's default effect would
-/// darken the cell's whole rectangle, around a sidebar row whose highlight only fades its content. A carried custom row
-/// keeps the default effect, which darkens its views too: they could cover the cell's highlight.
+/// The cell's own highlight, held throughout UIKit's activation of the row, a phase UIKit drives; a list's own spring
+/// loading pulses that highlight twice in it (measured on iOS 27.1). UIKit's default effect would darken the cell's
+/// whole rectangle, around a sidebar row whose highlight only fades its content. A carried custom row keeps the default
+/// effect, which darkens its views too: they could cover the cell's highlight.
 final class GroupedSpringLoadEffect: NSObject, UISpringLoadedInteractionEffect {
     weak var cell: GroupedCell?
     init(cell: GroupedCell) { self.cell = cell }
 
     func interaction(_ interaction: UISpringLoadedInteraction, didChangeWith context: UISpringLoadedInteractionContext) {
         guard let cell, interaction === cell.springLoadInteraction else { return }
-        cell.blinkSpringHighlight(context.state == .activating)
+        cell.springHighlighted = context.state == .activating
     }
 }
 
@@ -40,28 +40,8 @@ extension GroupedCell {
         springLoadInteraction = nil
         springLoadOwner = nil
         springLoadList = nil
-        blinkSpringHighlight(false)
-        if let retired { removeInteraction(retired) }
-    }
-
-    /// Starts or stops the spring cue: up to two blinks of the highlight, toggled every 0.1 s from 0.1 s into UIKit's
-    /// activation, as a list's own spring loading blinks its cell's. The spent timer stays until the
-    /// activation ends, so that a repeated `.activating` does not blink again.
-    func blinkSpringHighlight(_ on: Bool) {
-        guard on != (springBlink != nil) else { return }
-        springBlink?.invalidate()
-        springBlink = nil
         springHighlighted = false
-        guard on else { return }
-        springBlinkEdges = 0
-        let blink = Timer(timeInterval: 0.1, repeats: true) { [weak self] timer in
-            guard let self else { return timer.invalidate() }
-            springBlinkEdges += 1
-            springHighlighted = springBlinkEdges % 2 == 1
-            if springBlinkEdges == 4 { timer.invalidate() }
-        }
-        RunLoop.main.add(blink, forMode: .common)
-        springBlink = blink
+        if let retired { removeInteraction(retired) }
     }
 
     func syncSpringLoad(rowId: UInt32, node: NodeView?, in list: GroupedListView) {
