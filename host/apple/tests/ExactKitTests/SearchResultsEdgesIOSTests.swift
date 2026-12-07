@@ -38,11 +38,23 @@ extension SearchLevelsIOSTests {
             list.layoutIfNeeded()
             let first = try XCTUnwrap(rows().first, facts, file: file, line: line)
             XCTAssertGreaterThanOrEqual(first.minY, area.minY + view.safeAreaInsets.top - 0.5, "the first row rests below the bars. \(facts)", file: file, line: line)
-            guard keys else { return }
+            guard keys else {
+                if view.safeAreaInsets.bottom > 0 {
+                    XCTAssertEqual(list.adjustedContentInset.bottom, view.safeAreaInsets.bottom, accuracy: 0.5,
+                                   "with keys down the list honors UIKit's bottom safe area. \(facts)", file: file, line: line)
+                }
+                return
+            }
             let end = max(-list.adjustedContentInset.top, list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height)
             list.setContentOffset(CGPoint(x: list.contentOffset.x, y: end), animated: false)
             list.layoutIfNeeded()
             let last = try XCTUnwrap(rows().last, facts, file: file, line: line), top = try XCTUnwrap(fixture.session.presenter.keyboardTop)
+            let keysDepth = max(0, area.maxY - top)
+            if view.safeAreaInsets.bottom > keysDepth + 0.5 {
+                XCTAssertEqual(list.adjustedContentInset.bottom, view.safeAreaInsets.bottom, accuracy: 0.5,
+                               "when UIKit includes the search field in safeAreaInsets.bottom, the list takes UIKit's clearance directly. \(facts)",
+                               file: file, line: line)
+            }
             XCTAssertLessThanOrEqual(last.maxY, top + 1, "the last row ends above the keys at \(top). \(facts)", file: file, line: line)
         }
         try check("with the keys up", keys: true)
@@ -546,10 +558,21 @@ extension SearchLevelsIOSTests {
         let row = try XCTUnwrap(list.subviews.filter { $0 is UICollectionViewCell && !$0.isHidden }.map(screen).max { $0.maxY < $1.maxY })
         let field = fixture.search.bindEditor(), drawn = screen(field)
         let chain = sequence(first: field as UIView, next: \.superview).prefix(8).map { "\(type(of: $0)) \(screen($0))" }.joined(separator: " < ")
-        let facts = "last row \(row), field \(drawn), keys top \(String(describing: fixture.session.presenter.keyboardTop)), list \(screen(list)) "
+        let keysTop = try XCTUnwrap(fixture.session.presenter.keyboardTop)
+        let capsule = sequence(first: field.superview, next: { $0?.superview })
+            .prefix(6)
+            .compactMap { $0.map(screen) }
+            .first { $0.height > drawn.height + 0.5 && $0.height < 3 * drawn.height && $0.maxY <= keysTop + 1 }
+        let bottomEdge = screen(list).maxY - list.adjustedContentInset.bottom
+        let clearance = keysTop - bottomEdge
+        let facts = "last row \(row), bottom edge \(bottomEdge), field \(drawn), capsule \(String(describing: capsule)), keys top \(keysTop), clearance \(clearance), list \(screen(list)) "
             + "insets \(list.adjustedContentInset), field's views \(chain)"
         XCTAssertTrue(drawn.minX < row.maxX && drawn.maxX > row.minX, "the field lies over the results' column. \(facts)")
-        XCTAssertLessThanOrEqual(row.maxY, drawn.minY + 0.5, "the last row ends above the field. \(facts)")
+        XCTAssertLessThanOrEqual(bottomEdge, (capsule ?? drawn).minY + 0.5, "the list's bottom inset clears the field's glass capsule. \(facts)")
+        XCTAssertGreaterThanOrEqual(bottomEdge, (capsule ?? drawn).minY - 12, "the list's bottom inset stays within 12 pt of the field's glass capsule. \(facts)")
+        XCTAssertLessThanOrEqual(row.maxY, (capsule ?? drawn).minY + 0.5, "the last row ends above the field's glass capsule. \(facts)")
+        XCTAssertTrue(field.subviews.allSatisfy { Bundle(for: type(of: $0)) != Bundle(for: HeaderSearch.self) },
+                      "no Exact view is injected into UIKit's search text field. \(facts)")
     }
 
     /// The results' inset follows the field UIKit floats above the keys wherever UIKit moves it. Back from the background

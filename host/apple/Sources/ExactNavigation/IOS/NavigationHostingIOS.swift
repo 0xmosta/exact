@@ -363,10 +363,9 @@ extension NavigationHost: NavigationHosting {
     func pairedFallback(in view: UIView) -> (bottom: CGFloat, field: CGRect?)? {
         #if os(iOS)
         guard let route = ViewPresentation.controller(for: view) as? RouteController,
-              let (stack, occupancy) = pairedFallbackOccupancy(for: route, in: view) else { return nil }
-        let foot = stack.convert(CGPoint(x: stack.bounds.minX, y: stack.bounds.maxY - stack.safeAreaInsets.bottom), to: view)
+              let (bottom, occupancy) = pairedFallbackOccupancy(for: route, in: view) else { return nil }
         let field = occupancy.bar.isNull || route.node.props["keyboardAvoidance"] == "none" ? nil : occupancy.bar
-        return (max(0, view.bounds.maxY - foot.y), field)
+        return (bottom, field)
         #else
         return nil
         #endif

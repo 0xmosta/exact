@@ -245,8 +245,8 @@ final class HeaderSearchResults: UIViewController {
 
     /// The results as a D2 owner (LLP 1123, "Paired search"), while UIKit shows them: their root,
     /// this controller, the view their block lies in, its ordinary bottom band and the eligible search field there,
-    /// none for a root whose `keyboardAvoidance` is `none`. With the keys away the field is the band UIKit adds for it
-    /// to the results' safe area above the ordinary band, which starts above the capsule UIKit draws the field in.
+    /// none for a root whose `keyboardAvoidance` is `none`. Where UIKit adds the search field to the results' bottom
+    /// safe area (keys down or up), `searchOccupancy(in:ordinaryBottom:)` reads that band directly.
     /// UIKit's band under the results can hold the keys and a toolbar's search field, so the ordinary bottom band is
     /// the receiving container's, the split's detail column holding the results or else the stack of the route that
     /// searches, projected into their allocation. The view's ordinary band, which D14's writer reads
@@ -257,7 +257,8 @@ final class HeaderSearchResults: UIViewController {
             return nil
         }
         var bottom = mount.safeAreaInsets.bottom
-        let receiving = (host.split.flatMap { parent === $0.detail ? $0.detail : nil } ?? owner?.navigationController)?.viewIfLoaded
+        let inDetail = host.split.map { parent === $0.detail } == true
+        let receiving = (inDetail ? host.split?.detail : owner?.navigationController)?.viewIfLoaded
         if let receiving, receiving.window === view.window {
             let foot = receiving.convert(CGPoint(x: receiving.bounds.minX, y: receiving.bounds.maxY - receiving.safeAreaInsets.bottom), to: mount)
             bottom = max(0, mount.bounds.maxY - foot.y)
@@ -265,14 +266,8 @@ final class HeaderSearchResults: UIViewController {
         var band = view.safeAreaInsets
         band.bottom = max(0, bottom - (mount.convert(mount.bounds, to: view).maxY - view.bounds.maxY))
         view.ordinaryBand = band
-        let occupancy = host.searchOccupancy(in: mount)
-        var bar = occupancy?.bar ?? .null
-        // Take as the field the band UIKit keeps for it with the keys away: UIKit then draws the field at the results'
-        // foot in a bar of its own, which no reading of the search bar finds, and counts it in their safe area
-        let raw = mount.safeAreaInsets.bottom
-        if bar.isNull, let occupancy, occupancy.keyboard.isNull, raw > bottom {
-            bar = CGRect(x: mount.bounds.minX, y: mount.bounds.maxY - raw, width: mount.bounds.width, height: raw - bottom)
-        }
+        let occupancy = host.searchOccupancy(in: mount, ordinaryBottom: inDetail ? nil : bottom)
+        let bar = occupancy?.bar ?? .null
         return (root, self, mount, bottom, bar.isNull || root.props["keyboardAvoidance"] == "none" ? nil : bar)
     }
 }
@@ -322,6 +317,7 @@ extension RouteController {
     func detachSearch() {
         guard let search else { return }
         search.field = nil
+        search.editorBoundsObservation = nil
         search.results?.bind(nil)
         search.close()
         navigationItem.searchController = nil

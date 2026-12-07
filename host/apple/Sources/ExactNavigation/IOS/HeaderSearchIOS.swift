@@ -122,6 +122,10 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     private weak var textDelegate: UITextFieldDelegate?
     #if os(iOS)
     private weak var boundEditor: UISearchTextField?
+    /// Watches the search field's layer bounds while a paired search may float it above the keys: UIKit moves and
+    /// widens that field on animations of its own that lay none of the session's views out, so what clears it reads it
+    /// again without adding any view to UIKit's hierarchy.
+    var editorBoundsObservation: NSKeyValueObservation?
     enum CloseCause { case projection, agent, cancelButton, uikit }
     private struct Close {
         let presentation: Int
@@ -187,20 +191,24 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
             field?.applyFieldDirection()
             ink()
             dress(fresh: true)
-            SearchFieldFollower.follow(editor) { [weak self] in self?.fieldResized() }
+            editorBoundsObservation = paired ? editor.layer.observe(\.bounds, options: [.old, .new]) { [weak self] _, change in
+                guard change.oldValue?.size != change.newValue?.size else { return }
+                self?.fieldResized()
+            } : nil
         }
         return editor
     }
 
-    /// UIKit resized the field while the search is open, where it may float above the keys (`SearchFieldFollower`):
-    /// what clears the field reads it again on the main queue's next turn, after UIKit's layout. A resize while that
-    /// turn is owed adds nothing, since the turn reads the field as it is then.
+    /// UIKit resized the field while the search is open, where it may float above the keys: what clears the field reads
+    /// it again on the main queue's next turn, after UIKit's layout. A resize while that turn is owed adds nothing,
+    /// since the turn reads the field as it is then.
     private func fieldResized() {
-        guard controller.isActive, !fieldOwed else { return }
+        guard field != nil, controller.isActive, !fieldOwed else { return }
         fieldOwed = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             fieldOwed = false
+            guard field != nil else { return }
             host?.presenter.owners.publish()
         }
     }
