@@ -266,7 +266,9 @@ impl Painter {
             && node.computed_row(StyleId::ImageRendering, |s| s.image_rendering)
                 == exact_kernel::ImageRendering::Auto
             && node.style.rare.mask_image.gradient().is_none()
-            && !node.style.rare.clip_path.has_path()
+            && (walk.scene.clips)(id)
+                .as_ref()
+                .map_or(!node.style.rare.clip_path.has_path(), |c| !c.has_path())
             && paint.background[3] == 0
             && paint.gradients.is_empty()
             && paint.widths.iter().all(|w| *w == 0.0)

@@ -62,10 +62,10 @@ pub mod word;
 
 pub use animation::link as link_animations;
 pub use animation::{
-    Animation, AnimationError, Animations, Direction, FillMode, Keyframes, Phase, Picture,
-    MAX_ANIMATIONS, MAX_KEYFRAMES, MAX_VALUES,
+    Animation, AnimationError, Animations, Direction, FillMode, Keyframes, ListValue, Phase,
+    Picture, MAX_ANIMATIONS, MAX_KEYFRAMES, MAX_VALUES,
 };
-pub use clip::ClipValue;
+pub use clip::{ClipLength, ClipRadius, ClipValue, MAX_POLYGON_POINTS};
 pub use easing::{Easing, EasingError, LinearStop, StepPosition};
 pub use engine::{
     AnimationPlay, Change, Engine, EngineError, EngineLinks, HoldEnd, HoldStart, HoldToken,
@@ -74,7 +74,7 @@ pub use engine::{
 };
 pub use filter::{FilterKind, FilterStep, FilterValue};
 pub use parse::{link_transitions, ParseError};
-pub use path::{PathCommand, PathValue};
+pub use path::{PathCommand, PathValue, MAX_PATH_COMMANDS};
 pub use property::{Property, Value};
 pub use spring::{Keyframe, SpringConfig, SpringError, SpringSample, LAYOUT_EXTENT};
 pub use transform_drag::{

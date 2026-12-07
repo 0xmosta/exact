@@ -39,12 +39,17 @@
 //!
 //! `d` is SVG 2's path data as a property (LLP 1055.000 D15). A path is not a
 //! [`Value`]: the engine's `d` slot holds a transition's progress, 0 to 1,
-//! and the paths at its two ends live beside it ([`crate::path`]). It is
-//! named by `transition` (never `@keyframes` yet), so it is outside
-//! [`Property::ALL`]; a `transition` row carries it by its own code.
+//! and the paths at its two ends live beside it ([`crate::path`]).
 //! `filter` is the same (LLP 1003.002): its slot holds a progress, and the
 //! two lists at its ends are [`crate::filter::FilterValue`]s. So is a box's
-//! `clip-path` (LLP 1003.003), whose ends are [`crate::clip::ClipValue`]s.
+//! `clip-path` (LLP 1003.003), whose values are [`crate::clip::ClipValue`]s.
+//! A keyframe carries such a value beside its [`Value`]s
+//! ([`crate::animation::Keyframe::lists`]).
+//!
+//! One table ([`SPECS`]) says what each property is and what may move it:
+//! `transition` names every property an author writes, and `@keyframes` every
+//! one of those but `height`, a box-layout trial property (`rules/DEFERRED.md`),
+//! and `d` and `filter`, whose keyframes no host draws yet (`QUEUE.md`).
 
 /// One animatable property.
 #[repr(u8)]
@@ -118,27 +123,146 @@ pub enum Property {
     /// transition's progress from one list to the next; the lists are
     /// [`crate::filter::FilterValue`]s the engine keeps beside it.
     Filter = 29,
-    /// CSS `clip-path` on a box, a `path()` (LLP 1003.003). Its slot's value
-    /// is a running transition's progress from one clip to the next; the
-    /// clips are [`crate::clip::ClipValue`]s the engine keeps beside it.
+    /// CSS `clip-path` on a box: `none`, basic shapes or `path()` (LLP 1003.003).
+    /// Its slot's value is a running transition's progress from one clip to the
+    /// next; the clips are [`crate::clip::ClipValue`]s the engine keeps beside it,
+    /// and keyframes carry them in [`crate::animation::Keyframe::lists`].
     ClipPath = 30,
 }
 
+/// One row of [`SPECS`].
+struct Spec {
+    property: Property,
+    name: &'static str,
+    /// An author names it in `transition`, and `all` covers it.
+    transitions: bool,
+    /// An author declares it in `@keyframes`.
+    keyframes: bool,
+    /// Its values live beside its slot, which holds a progress.
+    list: bool,
+    color: bool,
+    springs: bool,
+    components: u8,
+}
+
+/// A property an author writes in `transition` and `@keyframes`.
+const fn authored(property: Property, name: &'static str, components: u8) -> Spec {
+    Spec {
+        property,
+        name,
+        transitions: true,
+        keyframes: true,
+        list: false,
+        color: false,
+        springs: false,
+        components,
+    }
+}
+
+const fn springing(property: Property, name: &'static str, components: u8) -> Spec {
+    Spec {
+        springs: true,
+        ..authored(property, name, components)
+    }
+}
+
+const fn color(property: Property, name: &'static str) -> Spec {
+    Spec {
+        color: true,
+        ..authored(property, name, 4)
+    }
+}
+
+const fn list(property: Property, name: &'static str, keyframes: bool) -> Spec {
+    Spec {
+        list: true,
+        keyframes,
+        ..authored(property, name, 1)
+    }
+}
+
+/// The engine's own: no author names it.
+const fn internal(spec: Spec) -> Spec {
+    Spec {
+        transitions: false,
+        keyframes: false,
+        ..spec
+    }
+}
+
+/// Every property, by discriminant: its name and what may move it.
+const SPECS: [Spec; Property::SLOTS] = [
+    springing(Property::Translate, "translate", 4),
+    springing(Property::Scale, "scale", 2),
+    springing(Property::Rotate, "rotate", 4),
+    springing(Property::Opacity, "opacity", 1),
+    Spec {
+        keyframes: false,
+        ..springing(Property::Height, "height", 1)
+    },
+    authored(Property::StrokeDashoffset, "stroke-dashoffset", 1),
+    authored(Property::R, "r", 1),
+    color(Property::Color, "color"),
+    color(Property::BackgroundColor, "background-color"),
+    color(Property::Fill, "fill"),
+    color(Property::Stroke, "stroke"),
+    authored(Property::Cx, "cx", 1),
+    authored(Property::Cy, "cy", 1),
+    authored(Property::X, "x", 1),
+    authored(Property::Y, "y", 1),
+    authored(Property::Rx, "rx", 1),
+    authored(Property::Ry, "ry", 1),
+    color(Property::BorderTopColor, "border-top-color"),
+    color(Property::BorderRightColor, "border-right-color"),
+    color(Property::BorderBottomColor, "border-bottom-color"),
+    color(Property::BorderLeftColor, "border-left-color"),
+    color(Property::TintColor, "-exact-tint-color"),
+    authored(Property::BoxShadow, "box-shadow", 3),
+    internal(color(Property::ShadowColor, "box-shadow-color")),
+    authored(Property::FontWeight, "font-weight", 1),
+    authored(Property::FontStretch, "font-stretch", 1),
+    authored(
+        Property::FontVariationSettings,
+        "font-variation-settings",
+        3,
+    ),
+    internal(springing(Property::Layout, "layout", 4)),
+    list(Property::D, "d", false),
+    list(Property::Filter, "filter", false),
+    list(Property::ClipPath, "clip-path", true),
+];
+
+const _: () = {
+    let mut i = 0;
+    while i < Property::SLOTS {
+        let spec = &SPECS[i];
+        assert!(
+            spec.property as usize == i,
+            "SPECS is in discriminant order"
+        );
+        assert!(
+            !spec.keyframes || spec.transitions,
+            "a keyframe property transitions"
+        );
+        assert!(
+            !spec.list || spec.components == 1,
+            "a list's slot is a progress"
+        );
+        assert!(i < Property::COUNT || spec.list || !spec.transitions);
+        i += 1;
+    }
+};
+
 impl Property {
     /// The property numbered `slot` (its discriminant): every property,
-    /// [`Property::Layout`] and the transition-only lists included.
+    /// [`Property::Layout`] and the list properties included.
     pub(crate) fn from_slot(slot: u32) -> Property {
-        match slot {
-            27 => Property::Layout,
-            28 => Property::D,
-            29 => Property::Filter,
-            30 => Property::ClipPath,
-            slot => Property::ALL[slot as usize],
-        }
+        debug_assert!((slot as usize) < Property::SLOTS);
+        SPECS[slot as usize].property
     }
 
-    /// Every authorable property, in wire order ([`Property::Layout`] is
-    /// the host's, not an author's, and never on the wire).
+    /// Every 4-float [`Value`] property, in wire order (`0..27`).
+    /// [`Property::Layout`] and [`Property::LIST`] sit above it.
     pub const ALL: [Property; 27] = [
         Property::Translate,
         Property::Scale,
@@ -169,18 +293,17 @@ impl Property {
         Property::FontVariationSettings,
     ];
 
-    /// How many properties there are on the wire.
+    /// How many [`Value`] properties sit in [`Property::ALL`].
     pub const COUNT: usize = 27;
 
-    /// How many properties the engine has slots for: the wire's, then
-    /// [`Property::Layout`], then [`Property::TRANSITION_ONLY`].
+    /// How many properties the engine has slots for: [`Property::ALL`], then
+    /// [`Property::Layout`], then [`Property::LIST`].
     pub const SLOTS: usize = Property::COUNT + 4;
 
-    /// The properties `transition` names that no keyframe carries, so
-    /// outside [`Property::ALL`]: a path's `d`, `filter` and a box's
-    /// `clip-path`, each a list the engine moves as a progress (LLP 1055.000
-    /// D15, LLP 1003.002, LLP 1003.003).
-    pub const TRANSITION_ONLY: [Property; 3] = [Property::D, Property::Filter, Property::ClipPath];
+    /// The properties whose values live beside a slot that holds a progress:
+    /// a path's `d` (LLP 1055.000 D15), `filter` (LLP 1003.002) and a box's
+    /// `clip-path` (LLP 1003.003).
+    pub const LIST: [Property; 3] = [Property::D, Property::Filter, Property::ClipPath];
 
     /// The paint properties: repainted, never laid out. A native host's
     /// paint pass owns them (LLP 1062 D2): CSS's box colours and
@@ -200,42 +323,21 @@ impl Property {
         Property::ShadowColor,
     ];
 
+    /// Every property the engine has a slot for, in discriminant order.
+    pub fn every() -> impl Iterator<Item = Property> {
+        SPECS.iter().map(|s| s.property)
+    }
+
+    /// Every property `transition` names (beside `all` and `border-color`),
+    /// in discriminant order.
+    pub fn transitionable_properties() -> impl Iterator<Item = Property> {
+        Property::every().filter(|p| p.transitionable())
+    }
+
     /// The CSS property name (`box-shadow-color` is the engine's own name
     /// for `box-shadow`'s colour half, and not CSS).
     pub fn name(self) -> &'static str {
-        match self {
-            Property::Translate => "translate",
-            Property::Scale => "scale",
-            Property::Rotate => "rotate",
-            Property::Opacity => "opacity",
-            Property::Height => "height",
-            Property::StrokeDashoffset => "stroke-dashoffset",
-            Property::R => "r",
-            Property::Color => "color",
-            Property::BackgroundColor => "background-color",
-            Property::Fill => "fill",
-            Property::Stroke => "stroke",
-            Property::Cx => "cx",
-            Property::Cy => "cy",
-            Property::X => "x",
-            Property::Y => "y",
-            Property::Rx => "rx",
-            Property::Ry => "ry",
-            Property::BorderTopColor => "border-top-color",
-            Property::BorderRightColor => "border-right-color",
-            Property::BorderBottomColor => "border-bottom-color",
-            Property::BorderLeftColor => "border-left-color",
-            Property::TintColor => "-exact-tint-color",
-            Property::BoxShadow => "box-shadow",
-            Property::ShadowColor => "box-shadow-color",
-            Property::FontWeight => "font-weight",
-            Property::FontStretch => "font-stretch",
-            Property::FontVariationSettings => "font-variation-settings",
-            Property::Layout => "layout",
-            Property::D => "d",
-            Property::Filter => "filter",
-            Property::ClipPath => "clip-path",
-        }
+        SPECS[self as usize].name
     }
 
     /// The name a browser knows the property by: [`Property::name`], but
@@ -248,61 +350,55 @@ impl Property {
         }
     }
 
-    /// From a name an author writes; `box-shadow`'s colour half has none,
-    /// and the host's own `--exact-tint` is not one (LLP 1081 D5).
+    /// Whether `transition` names it (and `all` covers it): every property
+    /// an author writes.
+    pub fn transitionable(self) -> bool {
+        SPECS[self as usize].transitions
+    }
+
+    /// Whether `@keyframes` declare it.
+    pub fn keyframeable(self) -> bool {
+        SPECS[self as usize].keyframes
+    }
+
+    /// Whether its values live beside its slot, which holds a progress
+    /// ([`Property::LIST`]).
+    pub fn is_list(self) -> bool {
+        SPECS[self as usize].list
+    }
+
+    /// From a name an author writes; `box-shadow`'s colour half and `layout`
+    /// have none, and the host's own `--exact-tint` is not one (LLP 1081 D5).
     pub fn from_author_name(name: &str) -> Option<Property> {
-        Property::ALL
-            .into_iter()
-            .find(|p| *p != Property::ShadowColor && p.name() == name)
+        Property::transitionable_properties().find(|p| p.name() == name)
     }
 
     /// From a name in stored plan text: an author name, or the
-    /// [`Property::css_name`] a serialized keyframes rule carries
+    /// `--exact-tint` the compiler and web host carry
     /// `-exact-tint-color` by (LLP 1081 D5). Author text goes through
     /// [`Property::from_author_name`].
     pub fn from_name(name: &str) -> Option<Property> {
-        Property::ALL
-            .into_iter()
-            .find(|p| *p != Property::ShadowColor && (p.name() == name || p.css_name() == name))
+        Property::transitionable_properties().find(|p| p.name() == name || p.css_name() == name)
     }
 
-    /// From the wire discriminant ([`Property::Layout`] is never on it).
+    /// From the wire discriminant for a [`Value`] property (`0..27`).
+    /// [`Property::Layout`] and [`Property::LIST`] are not in [`Property::ALL`].
     pub fn from_wire(value: u8) -> Option<Property> {
         Property::ALL.get(value as usize).copied()
     }
 
     /// Whether the value is a colour: premultiplied, four channels.
     pub fn is_color(self) -> bool {
-        matches!(
-            self,
-            Property::Color
-                | Property::BackgroundColor
-                | Property::Fill
-                | Property::Stroke
-                | Property::BorderTopColor
-                | Property::BorderRightColor
-                | Property::BorderBottomColor
-                | Property::BorderLeftColor
-                | Property::TintColor
-                | Property::ShadowColor
-        )
+        SPECS[self as usize].color
     }
 
     /// Whether a `-exact-spring()` drives the property as physics, carrying
     /// velocity across an interruption. The web lowers these springs to
-    /// frames; every other property (paint, SVG geometry and paint) plays a
-    /// spring as its curve from rest, a CSS `linear()` easing, on every host
-    /// (LLP 1062 D3).
+    /// frames; every other property (paint, SVG geometry and paint, lists)
+    /// plays a spring as its curve from rest, a CSS `linear()` easing, on
+    /// every host (LLP 1062 D3).
     pub fn springs(self) -> bool {
-        matches!(
-            self,
-            Property::Translate
-                | Property::Scale
-                | Property::Rotate
-                | Property::Opacity
-                | Property::Height
-                | Property::Layout
-        )
+        SPECS[self as usize].springs
     }
 
     /// How many components the value carries: four for `translate` (its x
@@ -311,14 +407,7 @@ impl Property {
     /// geometry and for a variation axis, two for scale, four for rotation, colour and
     /// `layout`'s box, else one.
     pub fn components(self) -> usize {
-        match self {
-            Property::Translate | Property::Rotate => 4,
-            Property::Scale => 2,
-            Property::BoxShadow | Property::FontVariationSettings => 3,
-            Property::Layout => 4,
-            p if p.is_color() => 4,
-            _ => 1,
-        }
+        SPECS[self as usize].components as usize
     }
 
     /// The CSS initial value when numeric. Height initially is `auto`, not

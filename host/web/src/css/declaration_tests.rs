@@ -998,3 +998,18 @@ fn press_transition_emits_going_in_timing_beside_release_timing() {
     assert!(skipped.is_empty(), "{skipped:?}");
     assert!(out.contains("--exact-press-timing-in:{};"), "{out}");
 }
+
+/// expo/exact#3616: the wasm target's `@keyframes` rule writes a keyframe's
+/// `clip-path` as the browser reads it, so the browser plays the reveal.
+#[test]
+fn a_keyframe_writes_its_clip_path() {
+    exact_motion::link_animations();
+    use exact_motion::animation::{Animations, Keyframes};
+    let mut list = Animations::parse("reveal 600ms ease-out").unwrap();
+    list.0[0].keyframes =
+        Keyframes::parse("from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}").unwrap();
+    assert_eq!(
+        keyframes_css(&list.0[0], false),
+        "0%{clip-path:inset(0px 100% 0px 0px);}100%{clip-path:inset(0px 0px 0px 0px);}"
+    );
+}

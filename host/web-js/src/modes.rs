@@ -210,9 +210,9 @@ impl Modes {
         plan: &Plan,
         sites: &crate::emit::Sites,
         warnings: &mut Vec<String>,
-    ) -> Result<Vec<Option<Parts>>, String> {
+    ) -> Result<(Vec<Option<Parts>>, crate::paint::MediaPaintMap), String> {
         crate::measures::refuse_inline(plan)?;
-        let mut parts = crate::style::project(plan, sites, warnings)?;
+        let (mut parts, mut media_paint) = crate::style::project_with_media(plan, sites, warnings)?;
         if !self.tokens.is_empty() {
             let plain = written(&parts);
             let kinds: Vec<Kind> = self
@@ -254,14 +254,16 @@ impl Modes {
             // The variant's own warnings are the first projection's again, but a form the browser has no
             // counterpart for that only this mode's tokens set is warned for here (LLP 1123 D17)
             let mut more = Vec::new();
-            let projected = crate::style::project(plan, sites, &mut more);
+            let projected = crate::style::project_with_media(plan, sites, &mut more);
             warnings.extend(
                 more.into_iter()
                     .filter(|w| crate::style::owner_rows::is_use(w)),
             );
             // The plan's own tokens again (an edit is the runner's, D13).
             let _ = bridge::role_overrides(plan);
-            parts = projected?;
+            let (p, mp) = projected?;
+            parts = p;
+            media_paint = mp;
             for p in parts.iter_mut().flatten() {
                 p.css = self.substitute(&p.css);
                 for (_, look) in &mut p.looks {
@@ -298,7 +300,7 @@ impl Modes {
                 }
             }
         }
-        Ok(parts)
+        Ok((parts, media_paint))
     }
 
     /// A node's static rows that name a type or family token the page

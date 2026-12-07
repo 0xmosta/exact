@@ -442,13 +442,7 @@ pub fn codec(row: StyleId) -> String {
 pub fn transition_properties() -> Vec<&'static str> {
     use exact_motion::Property;
     let mut names = vec!["all", "border-color"];
-    names.extend(
-        Property::ALL
-            .into_iter()
-            .chain(Property::TRANSITION_ONLY)
-            .filter(|p| *p != Property::ShadowColor)
-            .map(|p| p.name()),
-    );
+    names.extend(Property::transitionable_properties().map(Property::name));
     names
 }
 

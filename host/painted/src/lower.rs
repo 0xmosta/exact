@@ -224,8 +224,11 @@ impl<D: DataSource> Host<D> {
                 generation: (*node >> 32) as u32,
             };
             let props = animations.properties();
+            // The reader plays each animation over the node's own value: an
+            // undeclared end reads it, never the animation below.
             let playable = !props.is_empty()
                 && !self.spatial_rotation(*node)
+                && !animations.stacks()
                 && props.iter().all(|p| LOWERED.contains(p))
                 && !animations
                     .0

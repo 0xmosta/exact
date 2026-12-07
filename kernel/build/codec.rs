@@ -1,4 +1,4 @@
-const CODEC_PATHS: [&str; 12] = [
+const CODEC_PATHS: [&str; 13] = [
     "../vendor/taffy/src/style/grid.rs",
     "build.rs",
     "build/codec.rs",
@@ -9,6 +9,7 @@ const CODEC_PATHS: [&str; 12] = [
     "src/style/viewport.rs",
     "src/style/grid.rs",
     "src/style/grid/parse.rs",
+    "src/wire/animation.rs",
     "src/wire/codec.rs",
     "src/wire/ops.rs",
 ];

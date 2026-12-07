@@ -329,7 +329,7 @@ fn height_transition_roundtrips_exwf_without_changing_previous_property_codes() 
     for (code, property) in Property::ALL
         .into_iter()
         .enumerate()
-        .chain(Property::TRANSITION_ONLY.map(|p| (p as usize, p)))
+        .chain(Property::LIST.map(|p| (p as usize, p)))
     {
         if property == Property::ShadowColor {
             continue; // named only by `box-shadow`; refused on the wire (LLP 1062)

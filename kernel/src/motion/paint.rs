@@ -110,6 +110,7 @@ impl PaintMotion {
             sync,
             engine,
             Snap::Still(STILL.with(std::cell::Cell::get)),
+            true,
         )
     }
 
@@ -126,7 +127,7 @@ impl PaintMotion {
             |key| appearance(kernel, views, key, session),
             &mut self.owners,
         );
-        self.apply(kernel, sync, engine, Snap::Still(false));
+        self.apply(kernel, sync, engine, Snap::Still(false), true);
     }
 
     fn apply(
@@ -135,6 +136,7 @@ impl PaintMotion {
         mut sync: MotionSync,
         engine: &mut Engine,
         snap: Snap,
+        followup: bool,
     ) -> Vec<(u64, Property)> {
         // `All`: every change jumps, an animation's too; `Still`: a
         // transition does not start or go on, and an animation plays.
@@ -216,7 +218,11 @@ impl PaintMotion {
                 }
             }
         }
-        let applied = sync.apply(engine);
+        let applied = if followup {
+            sync.apply_followup(engine)
+        } else {
+            sync.apply(engine)
+        };
         debug_assert!(applied.is_ok(), "kernel rows are always valid engine input");
         sync.retired
     }
@@ -291,7 +297,7 @@ impl PaintMotion {
         } else {
             Snap::Still(STILL.with(std::cell::Cell::get))
         };
-        self.apply(kernel, sync, engine, snap)
+        self.apply(kernel, sync, engine, snap, false)
     }
 
     /// The platform's colours resolve differently (a host reported new
@@ -318,7 +324,7 @@ impl PaintMotion {
         } else {
             Snap::Still(STILL.with(std::cell::Cell::get))
         };
-        Some(self.apply(kernel, sync, engine, snap))
+        Some(self.apply(kernel, sync, engine, snap, false))
     }
 
     /// Report one view's appearance. Its first differing report corrects
@@ -359,7 +365,7 @@ impl PaintMotion {
         } else {
             Snap::Still(STILL.with(std::cell::Cell::get))
         };
-        let retired = self.apply(kernel, sync, engine, snap);
+        let retired = self.apply(kernel, sync, engine, snap, false);
         // Dropping a slot drops its dirt; playing keyframes must be marked
         // after the rows so the host presents their corrected colours.
         engine.set_node_dark(node, own, first);

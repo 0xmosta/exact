@@ -53,12 +53,9 @@ impl TransitionProperty {
         match name {
             "all" => Some(TransitionProperty::All),
             "border-color" => Some(TransitionProperty::BorderColor),
-            // A path's `d` transitions (LLP 1055.000 D15); no keyframe names it.
-            "d" => Some(TransitionProperty::Property(Property::D)),
-            // So do `filter` and a box's `clip-path` (LLP 1003.002, LLP 1003.003).
-            "filter" => Some(TransitionProperty::Property(Property::Filter)),
-            "clip-path" => Some(TransitionProperty::Property(Property::ClipPath)),
-            name => Property::from_author_name(name).map(TransitionProperty::Property),
+            name => Property::from_author_name(name)
+                .filter(|p| p.transitionable())
+                .map(TransitionProperty::Property),
         }
     }
 

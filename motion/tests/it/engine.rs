@@ -558,13 +558,10 @@ fn the_engine_refuses_bad_input_by_name() {
 fn a_removed_node_holds_no_property_and_one_removed_property_leaves_the_rest() {
     exact_motion::link_transitions();
     let mut engine = Engine::default();
-    let every = Property::ALL
-        .into_iter()
-        .chain([Property::Layout])
-        .chain(Property::TRANSITION_ONLY);
+    let every: Vec<Property> = Property::every().collect();
     let slots = Property::SLOTS;
     for (node, held) in [(1u64, 0..slots), (2, 0..4), (3, slots - 6..slots)] {
-        for property in every.clone().skip(held.start).take(held.len()) {
+        for &property in every.iter().skip(held.start).take(held.len()) {
             let change = Change {
                 node,
                 property,
@@ -579,7 +576,7 @@ fn a_removed_node_holds_no_property_and_one_removed_property_leaves_the_rest() {
     assert!(engine.target(2, Property::Opacity).is_some());
     for node in [1, 2] {
         engine.remove(node);
-        for property in every.clone() {
+        for &property in &every {
             assert!(
                 engine.target(node, property).is_none(),
                 "{node} {property:?}"

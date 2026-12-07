@@ -6381,11 +6381,26 @@ Computed `url(#id)`, `path()` and `none` remain supported. A computed basic
 shape on native SVG is ignored with a host note. Use a basic shape on a
 surrounding box, or a `url(#id)` clip on the SVG element in `userSpaceOnUse`
 coordinates without percentages instead.
-`transition: clip-path`, and `all`, move a box's `path()` clip. Two clips with the
-same fill rule and the same commands move number by number. On the native hosts any
-other pair, `none` and basic shapes included, changes at once; on the web the browser
-runs the transition, and also moves two basic shapes of one kind. An SVG element refuses
-`clip-path` in its `transition`, and `@keyframes` refuse it; use a surrounding box.
+`transition: clip-path` (and `all`) and `keyframes` move a box's clip on every host.
+Two basic shapes of one kind move value by value, as CSS Shapes 1
+([Interpolation of Basic Shapes](https://www.w3.org/TR/css-shapes-1/#basic-shape-interpolation))
+says: an `inset()`'s edges and radii, a `circle()`'s or `ellipse()`'s centre and
+radii when every radius is a length (not `closest-side` or `farthest-side`), and
+a `polygon()`'s points when both have as many and the same fill rule. Two `path()`
+clips with the same fill rule and the same commands move number by number. Any
+other pair, `none` included, changes at once under a transition and half way
+through a keyframe interval. Keyframes that leave out `from` or `to` take the
+clip below them there: an earlier entry's in the `animation` list, or the box's own
+`clip-path`. `keyframes reveal` with
+`from clip-path="inset(0 100% 0 0)"` and `to clip-path="inset(0 0 0 0)"`, played by
+`animation="reveal 600ms ease-out"`, uncovers a box from left to right. An SVG element
+refuses `clip-path` in its `transition` and in the keyframes its `animation` names;
+use a surrounding box. Keyframes that move `clip-path` cannot play on
+`::view-transition-new` or `::view-transition-old`, or under `animation-timeline`.
+An `animation` whose name is computed, on an SVG element or under
+`animation-timeline`, is refused while any declared keyframes move `clip-path`;
+name its keyframes with literals there (a choice of literals is checked). Its
+other parts may be computed.
 See [CSS Masking 1 §5](https://www.w3.org/TR/css-masking-1/#the-clip-path).
 
 A task has one `every(ms, action)`, `after(ms, action)`,

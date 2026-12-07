@@ -254,6 +254,36 @@ impl SharedPlan {
     }
 }
 
+/// Whether any `@keyframes` rule in `plan` animates `clip-path`.
+pub(crate) fn has_clip_keyframes(plan: &exact_plan::Plan) -> bool {
+    plan.keyframes.iter().any(|row| {
+        exact_motion::Keyframes::parse(plan.str(row.css))
+            .is_ok_and(|f| f.properties().contains(&exact_motion::Property::ClipPath))
+    })
+}
+
+/// Emit the plan's `@keyframes` CSS rules (LLP 1055 D5, D7), plus press copies
+/// for rules that move `scale` or `translate`.
+pub(crate) fn keyframes_css(plan: &exact_plan::Plan, css: &mut String) {
+    for row in &plan.keyframes {
+        if let Ok(frames) = exact_motion::Keyframes::parse(plan.str(row.css)) {
+            let text = exact_web::css::rotation_keyframes_css(&frames);
+            let name = exact_web::css::keyframes_rule_name(plan.str(row.name));
+            let _ = write!(css, "@keyframes {name}{{{text}}}");
+            // A pressable node plays the copy that also animates
+            // `--exact-scale` (exact_web::css::keyframes_name).
+            if text.contains("scale:") || text.contains("translate:") {
+                let press = exact_web::css::press_keyframes_css(&text);
+                let _ = write!(
+                    css,
+                    "@keyframes {}-exact-press{{{press}}}",
+                    plan.str(row.name)
+                );
+            }
+        }
+    }
+}
+
 /// The rows presence plays (presence-glue.js, and shared.js for a route's
 /// entrance and exit, LLP 1013.001): a node whose inline declarations hold
 /// one registers with presence (`presence_registration`).

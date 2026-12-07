@@ -21,6 +21,7 @@ mod alert_parts;
 mod alert_role;
 pub mod anatomy;
 mod anchor_inset;
+mod animation_targets;
 mod aspect_fit;
 mod atoms;
 mod box_transform;

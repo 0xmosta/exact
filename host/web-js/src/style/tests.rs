@@ -933,3 +933,18 @@ fn anchor_insets_map_to_top_and_bottom_and_refuse_dynamic_style_row() {
     assert!(css.contains("top:anchor(bottom);"), "{css}");
     assert!(css.contains("position-anchor:auto;"), "{css}");
 }
+
+#[test]
+fn computed_font_family_string_error_suggests_style_classes() {
+    let msg = super::style_binding_error(
+        4,
+        exact_runner::bridge::BridgeError::StyleKind {
+            style: exact_kernel::StyleId::FontFamily,
+            value: exact_plan::Value::str("Inter, sans-serif"),
+        },
+    );
+    assert!(
+        msg.contains("computed `font-family`") && msg.contains("`style` classes"),
+        "{msg}"
+    );
+}

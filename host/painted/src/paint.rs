@@ -1023,7 +1023,7 @@ impl Painter {
         // @ref LLP 1043.000 §3 D7 — polygon demo ink and exclusion share an outline.
         let (sx, sy, sw, sh) = surface;
         let css = match walk.take_sampled_clip(id) {
-            Some(Some(moving)) => std::borrow::Cow::Owned(moving),
+            Some(Some(moving)) => std::borrow::Cow::Owned(moving.resolved(sw, sh).into_owned()),
             Some(None) => node.style.rare.clip_path.resolved(sw, sh),
             None => shape::shown_clip(walk.scene, &node, sw, sh),
         };

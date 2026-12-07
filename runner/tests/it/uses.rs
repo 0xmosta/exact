@@ -212,6 +212,10 @@ fn css_animations_are_linked_by_use() {
         used("component A\n  view\n    box -exact-exit-animation=\"none\"\n")
             .has(Capability::Animations)
     );
+    // expo/exact#3616: keyframes that move `clip-path` link no `effects`;
+    // the engine's value is drawn without its grammar.
+    let reveal = used("keyframes reveal\n  from clip-path=\"inset(0 100% 0 0)\"\n  to clip-path=\"inset(0 0 0 0)\"\ncomponent A\n  view\n    box animation=\"reveal 600ms ease-out\"\n");
+    assert_eq!(reveal.to_string(), "animations");
 }
 
 #[test]

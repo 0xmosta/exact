@@ -125,7 +125,9 @@ impl HitClip {
     }
 }
 
-/// The clip a box shows at its size: the one a transition moves (LLP 1003.003 D7), else its row's.
+/// The clip a box shows at its size: the one a transition or keyframe animation
+/// moves (LLP 1003.003 D7), else its row's. Basic shapes resolve at the box's
+/// current size.
 pub(super) fn shown_clip<'n>(
     scene: &super::Scene<'_>,
     node: &'n exact_kernel::NodeRef<'_>,
@@ -133,8 +135,7 @@ pub(super) fn shown_clip<'n>(
     height: f32,
 ) -> std::borrow::Cow<'n, exact_kernel::clip::ClipPath> {
     match (scene.clips)(node.id) {
-        // A moving clip is a path, which its size does not resolve
-        Some(moving) => std::borrow::Cow::Owned(moving),
+        Some(moving) => std::borrow::Cow::Owned(moving.resolved(width, height).into_owned()),
         None => node.style.rare.clip_path.resolved(width, height),
     }
 }

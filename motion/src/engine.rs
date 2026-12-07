@@ -304,6 +304,11 @@ pub struct Engine {
     // must still advance: some animation running and not yet ended.
     animations: BTreeMap<u64, Vec<AnimationPlay>>,
     animating: BTreeSet<u64>,
+    // What the plays `set_animations` replaced in the current commit had an
+    // effect on then ([`Engine::animation_applies`]). Scoped to that commit's
+    // observations (including its paint sync) and cleared on commit boundaries,
+    // `advance` and `frame`.
+    replaced: BTreeSet<(u64, Property)>,
     // Nodes whose unbound plays started since the last frame; drained in
     // `frame()` after `seek_timelines()` so steady-state frames do O(1) work.
     newly_clocked: Vec<u64>,
@@ -337,8 +342,10 @@ pub struct Engine {
     // Each `filter` a transition covers, and its transition's ends (LLP
     // 1003.002 D6); the progress is the node's `Property::Filter` slot.
     filters: BTreeMap<u64, path::Track<crate::filter::FilterValue>>,
-    // Each box's `path()` clip, and its transition's ends (LLP 1003.003 D5);
-    // the progress is the node's `Property::ClipPath` slot.
+    // Each box's `clip-path` other than a settled `none`, and its
+    // transition's ends (LLP 1003.003 D5); the progress is the node's
+    // `Property::ClipPath` slot, and `@keyframes` read the clip as their
+    // missing ends (D4).
     clips: BTreeMap<u64, path::Track<crate::clip::ClipValue>>,
     // While true, running transitions present their targets without moving the
     // clock or retiring curves, for a picture or check at rest (LLP 1116.003 D8).
@@ -506,6 +513,7 @@ impl Engine {
             && none(&self.running)
             && none(&self.pending)
             && none(&self.played)
+            && none(&self.replaced)
     }
 
     /// Forget a node entirely.
@@ -522,7 +530,7 @@ impl Engine {
         self.filters.remove(&node);
         self.clips.remove(&node);
         // A forgotten node's lists present no row ([`Engine::frame`])
-        for p in Property::TRANSITION_ONLY {
+        for p in Property::LIST {
             self.dirty.remove(&(node, p));
         }
         // Removing a list must not scan every other node once per row, nor
@@ -531,7 +539,12 @@ impl Engine {
         // one range of each ordered index; its pending frame entries
         // (`dirty`) present nothing once its slots and animations are gone
         // (`frame` finds neither), so the next frame's drain takes them.
-        for keys in [&mut self.running, &mut self.pending, &mut self.played] {
+        for keys in [
+            &mut self.running,
+            &mut self.pending,
+            &mut self.played,
+            &mut self.replaced,
+        ] {
             let of_node: Vec<(u64, Property)> = keys
                 .range((node, Property::Translate)..)
                 .take_while(|key| key.0 == node)
@@ -562,7 +575,15 @@ impl Engine {
         self.running.remove(&(node, property));
         self.pending.remove(&(node, property));
         self.played.remove(&(node, property));
+        self.replaced.remove(&(node, property));
         self.slots.remove(&(node, property)).is_some()
+    }
+
+    /// Clear replaced-animation records from an earlier commit so the next
+    /// commit at the same clock timestamp observes rows against live animations
+    /// only ([`Engine::set_animations`]).
+    pub fn clear_replaced_animations(&mut self) {
+        self.replaced.clear();
     }
 
     /// Whether this property is held or has a running curve, including delay.
@@ -609,9 +630,14 @@ impl Engine {
         };
         let covered = matching.is_some()
             || change.property != Property::Layout && !self.transitions.contains_key(&change.node);
+        let still = STILL.with(std::cell::Cell::get);
         let declaration = matching
-            .filter(|t| t.starts() && !STILL.with(std::cell::Cell::get))
+            .filter(|t| t.starts() && !still)
             .map(|t| t.governing(change.property));
+        // Under an animation a change neither starts a transition nor moves
+        // one running ([`Engine::animation_applies`]).
+        let under_animation =
+            covered && !still && self.animation_applies(change.node, change.property);
 
         // An unchanged settled slot (most of a touched node's) changes
         // nothing; asking for it mutably would make an entry of a bit.
@@ -647,7 +673,7 @@ impl Engine {
                 slot.set_owner(None);
                 let before = slot.presented();
                 slot.set_target(after);
-                match declaration {
+                match declaration.filter(|_| !under_animation) {
                     Some(declaration) => {
                         let velocity = change.velocity.unwrap_or(Value::ZERO);
                         let mut running = Running::start(
@@ -667,12 +693,27 @@ impl Engine {
                     None => slot.set_presented(after),
                 }
             }
+            Some(running) if under_animation => {
+                // The curve runs on to its end; the row is the target it
+                // settles at. A host-played transition updates its presented
+                // resting target so the host writes the new model value behind
+                // the running curve.
+                slot.set_running(Some(running));
+                slot.set_target(after);
+                if played {
+                    slot.set_presented(after);
+                    self.played.insert(key);
+                    self.dirty.insert(key);
+                }
+                return Ok(());
+            }
             Some(running) => {
                 // Coverage survives a zero duration; timing changes do not
-                // rewrite a running curve (CSS Transitions §3).
-                // Compared as changes state it (the slot's target): a curve
-                // between colour spaces ends in Oklab
-                if after == slot.target && covered {
+                // rewrite a running curve (CSS Transitions §3). Compare against
+                // both the row and the curve's destination (handling Oklab
+                // colour transitions) so a restyle after an overlapping
+                // animation ends retargets cleanly.
+                if after == slot.target && after.same(running.to) && covered {
                     slot.set_running(Some(running));
                     if played {
                         self.played.insert(key);
@@ -761,6 +802,7 @@ impl Engine {
 
     pub(super) fn advance_full(&mut self, now: f64) -> Result<(), EngineError> {
         self.validate_time(now)?;
+        self.replaced.clear();
         self.now = now;
         let now = self.sample_time();
         self.running.retain(|key| {
@@ -799,6 +841,9 @@ impl Engine {
     /// The values that changed since the last frame, in node order. Taking
     /// them clears the set; a host paints exactly these.
     pub fn frame(&mut self) -> Vec<Presentation> {
+        // Presenting ends the commit's replaced-animation window so a later
+        // commit at the same clock timestamp is observed afresh.
+        self.replaced.clear();
         // A timeline's consumers are held where its source now is, so this
         // frame carries both (LLP 1057.003 D2).
         self.seek_timelines();
@@ -826,10 +871,10 @@ impl Engine {
                         self.animated(key.0, key.1, base)
                     })
                     .flatten();
-                // A list's slot gone presents its row, the end of its
-                // progress: the host draws what the row says
-                let row = (slot.is_none() && Property::TRANSITION_ONLY.contains(&key.1))
-                    .then(|| Value::scalar(1.0));
+                // A list's slot gone presents its row (or its sampled
+                // animation), the end of its progress: the host reads it from
+                // `presented_*`.
+                let row = (slot.is_none() && key.1.is_list()).then(|| Value::scalar(1.0));
                 animated.or(underlying).or(row).map(|value| Presentation {
                     node: key.0,
                     property: key.1,

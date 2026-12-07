@@ -3,6 +3,7 @@
 mod animation;
 mod cadence;
 mod clip;
+mod clip_keyframes;
 mod clock;
 mod descriptor;
 mod easing;

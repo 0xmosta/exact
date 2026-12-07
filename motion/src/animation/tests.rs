@@ -510,7 +510,7 @@ fn slots_give_each_word_the_first_free_part_it_can_be() {
 }
 
 #[test]
-fn a_picture_takes_the_last_animation_of_each_property_over_its_identity() {
+fn a_picture_composites_each_property_over_its_identity() {
     let mut a = Animations::parse("slide 1s linear, turn 1s linear").unwrap();
     let slide = Keyframes::parse("from{translate:50% 10px;opacity:0}").unwrap();
     let turn = Keyframes::parse("to{rotate:90deg;opacity:0.5}").unwrap();
@@ -518,8 +518,9 @@ fn a_picture_takes_the_last_animation_of_each_property_over_its_identity() {
     let p = a.picture(0.5, (200.0, 100.0));
     // A quarter of the width and half of 10, from 50 % and 10 points.
     assert_eq!(p.translate, (50.0, 5.0));
-    // Opacity is the later animation's, from 1 towards 0.5; the scale rests.
-    assert_eq!((p.opacity, p.scale, p.rotate), (0.75, (1.0, 1.0), 45.0));
+    // Opacity is the later animation's, from the 0.5 the earlier one makes
+    // to its own 0.5, not from the identity 1; the scale rests.
+    assert_eq!((p.opacity, p.scale, p.rotate), (0.5, (1.0, 1.0), 45.0));
 }
 
 #[test]
@@ -563,5 +564,107 @@ fn scale_interpolates_each_axis_in_keyframes_transitions_and_springs() {
         } else {
             assert_eq!(v, Value::new(2., 0.5));
         }
+    }
+}
+
+#[test]
+fn composed_longhands_validate_each_part_strictly() {
+    let pack = |parts: [&str; 8]| {
+        let mut s = String::new();
+        for p in parts {
+            s.push(COMPOSED_SEP);
+            s.push_str(p);
+        }
+        s
+    };
+    let ok = Animations::parse(&pack([
+        "linear",
+        "600ms",
+        "cubic-bezier(0.2, 0, 0, 1)",
+        "-100ms",
+        "infinite",
+        "alternate-reverse",
+        "both",
+        "paused",
+    ]))
+    .unwrap();
+    assert_eq!(ok.0.len(), 1);
+    assert_eq!(ok.0[0].name, "linear");
+    assert_eq!(ok.0[0].duration, 0.6);
+    assert_eq!(ok.0[0].delay, -0.1);
+    assert!(ok.0[0].iterations.is_infinite());
+    assert!(ok.0[0].paused);
+    assert_eq!(
+        Animations::parse(&pack([
+            "none", "1s", "ease", "0s", "1", "normal", "none", "running"
+        ]))
+        .unwrap(),
+        Animations::NONE
+    );
+    // Reject any injection, comma list, wrong field count, spring, or broken quote.
+    for bad in [
+        pack([
+            "fade",
+            "1s reveal, 1s",
+            "ease",
+            "0s",
+            "1",
+            "normal",
+            "none",
+            "running",
+        ]),
+        pack([
+            "fade",
+            "1s\x1freveal",
+            "ease",
+            "0s",
+            "1",
+            "normal",
+            "none",
+            "running",
+        ]),
+        pack([
+            "fade",
+            "1s",
+            "-exact-spring(100, 10, 1)",
+            "0s",
+            "1",
+            "normal",
+            "none",
+            "running",
+        ]),
+        pack([
+            "fade, reveal",
+            "1s",
+            "ease",
+            "0s",
+            "1",
+            "normal",
+            "none",
+            "running",
+        ]),
+        pack([
+            "\"a\" 1s, \"reveal\"",
+            "1s",
+            "ease",
+            "0s",
+            "1",
+            "normal",
+            "none",
+            "running",
+        ]),
+        pack([
+            "none",
+            "1s reveal, 1s",
+            "ease",
+            "0s",
+            "1",
+            "normal",
+            "none",
+            "running",
+        ]),
+        "\x1ffade\x1f1s".to_string(),
+    ] {
+        assert!(Animations::parse(&bad).is_err(), "must reject {bad:?}");
     }
 }

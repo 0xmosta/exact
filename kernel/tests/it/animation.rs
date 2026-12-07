@@ -531,3 +531,97 @@ fn scale_presence_follows_row_changes_removal_and_reset() {
     k.reset();
     assert!(!k.has_scale());
 }
+
+/// `clip-path` keyframes (expo/exact#3616) travel under tag 30 with a typed
+/// payload: every kind round-trips, and a payload that is no clip is
+/// refused, a count past its bound before anything it counts is read.
+#[test]
+fn clip_keyframes_round_trip_and_malformed_payloads_are_refused() {
+    use exact_kernel::DecodeError;
+    use exact_motion::{AnimationError, MAX_PATH_COMMANDS, MAX_POLYGON_POINTS};
+    exact_kernel::style::link_all();
+    let row = |frames: &str| {
+        let rule = Keyframes::parse(frames).unwrap();
+        let mut row = Animations::parse("k 1s linear").unwrap();
+        assert!(row.resolve(|_| Some(&rule)).is_empty());
+        row
+    };
+    for clip in [
+        "none",
+        "inset(1px 2% 3px 4% round 5px 6% / 7px)",
+        "circle(closest-side at left top)",
+        "circle(10px at 50% 50%)",
+        "ellipse(farthest-side 20% at 3px 4%)",
+        "polygon(evenodd, 0 0, 10px 0, 50% 100%)",
+        "path(evenodd, 'M0 0 L10 0 A5 5 0 1 0 0 10 Q1 2 3 4 C1 2 3 4 5 6 Z')",
+    ] {
+        let row = row(&format!(
+            "from{{opacity:0}}to{{clip-path:{clip};opacity:1}}"
+        ));
+        assert_eq!(through_the_wire(&row), row, "{clip}");
+    }
+    // The bytes of a row whose one keyframe is `to{clip-path:none}`, up to
+    // its clip's kind: the payloads below follow them.
+    let prefix = {
+        let mut w = Writer::new();
+        w.animations(&row("to{clip-path:none}"));
+        let mut bytes = w.into_vec();
+        assert_eq!(bytes.pop(), Some(0), "kind 0, `none`");
+        assert_eq!(bytes.last(), Some(&30), "tag 30, `clip-path`");
+        bytes
+    };
+    let read = |payload: &[u8]| Reader::new(&[&prefix[..], payload].concat()).animations();
+    assert!(read(&[0]).is_ok());
+    let f32s = |v: &[f32]| v.iter().flat_map(|f| f.to_le_bytes()).collect::<Vec<u8>>();
+    let counted =
+        |kind: u8, fill: u8, n: usize| [vec![kind, fill], (n as u16).to_le_bytes().into()];
+    let path = |n: usize, body: &[u8]| [counted(1, 0, n).concat(), body.to_vec()].concat();
+    let polygon = |fill: u8, n: usize| counted(2, fill, n).concat();
+    let circle = |radius: &[u8]| [&[4][..], &f32s(&[0., 50., 0., 50.]), radius].concat();
+    let moved = [&b"M"[..], &f32s(&[0., 0.])].concat();
+    let refused = [
+        (vec![6], "no kind 6"),
+        (path(0, &[]), "a path of no command"),
+        (path(MAX_PATH_COMMANDS + 1, &[]), "commands past the bound"),
+        (polygon(0, 0), "a polygon of no point"),
+        (polygon(0, MAX_POLYGON_POINTS + 1), "points past the bound"),
+        (polygon(2, 1), "a fill rule that is neither"),
+        (circle(&[3]), "no radius tag 3"),
+        (
+            circle(&[[2].as_slice(), &f32s(&[f32::NAN, 0.])].concat()),
+            "a radius that is no number",
+        ),
+        (path(1, b"X"), "no verb X"),
+        (
+            path(2, &[&moved[..], b"A", &f32s(&[5., 5., 0.]), &[2]].concat()),
+            "an arc flag that is neither",
+        ),
+    ];
+    for (payload, why) in refused {
+        assert_eq!(read(&payload), Err(DecodeError::BadAnimation), "{why}");
+    }
+    // A radius is nonnegative: `[-1, 0]` and `[-2, 0]` are what Apple reads
+    // as `closest-side` and `farthest-side`, which travel as their own tags.
+    let length = |px: f32| [[2].as_slice(), &f32s(&[px, 0.])].concat();
+    let ellipse = |rx: &[u8]| [&[5][..], &f32s(&[0., 50., 0., 50.]), rx, &[0]].concat();
+    let rounded = |r: f32| [&[3][..], &f32s(&[0.; 8]), &f32s(&[r, 0.]), &f32s(&[0.; 14])].concat();
+    let invalid = [
+        (
+            path(1, &[&b"L"[..], &f32s(&[1., 2.])].concat()),
+            "a path begins with a move",
+        ),
+        (circle(&length(-1.)), "a circle's radius of -1px"),
+        (circle(&length(-2.)), "a circle's radius of -2px"),
+        (ellipse(&length(-0.5)), "an ellipse's radius below zero"),
+        (rounded(-5.), "an inset's corner below zero"),
+    ];
+    for (payload, why) in invalid {
+        assert_eq!(
+            read(&payload),
+            Err(DecodeError::InvalidAnimation(AnimationError::InvalidClip)),
+            "{why}"
+        );
+    }
+    assert!(read(&rounded(5.)).is_ok(), "a corner of 5px");
+    assert!(read(&circle(&length(0.))).is_ok(), "a radius of 0");
+}

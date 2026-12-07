@@ -13,7 +13,7 @@ const record = e => e.$paint ??= { z: false, level0: false, isolated: false, cz:
 // `data-exact-f`, and each bound row's are on the element itself (tree.js `Pf`).
 const template = e => Number(get(e, "f"));
 const said = e => {
-  let bits = template(e);
+  let bits = e.$paintBase ?? template(e);
   for (const k in e.$pf) bits |= e.$pf[k];
   return bits;
 };
@@ -49,7 +49,7 @@ export function paintFacts(e) { e.$paintFacts = null; paintList(e); }
 
 function own(e, parent, exclusion) {
   const bits = facts(e), root = !!(bits & 128), positioned = !!(bits & 1);
-  const zi = Z ? (e.$paintWaiting ? record(e).zi : get(e, "zi")) : null, z = zi !== null && (positioned || (facts(parent) & 4096)) ? Number(zi) : null;
+  const zi = Z ? (e.$paintWaiting ? record(e).zi : '$paintZi' in e ? e.$paintZi : get(e, "zi")) : null, z = zi !== null && (positioned || (facts(parent) & 4096)) ? Number(zi) : null;
   const authored = !!(bits & 2) || z !== null;
   const policy = !!(bits & 4)
     || (BUTTON && (bits & 24576) === 24576 && ((bits & 32768) || (bits & 196608) === 196608))
@@ -98,7 +98,7 @@ export function paintFlush() {
       if (globalThis.__exactRender) {
         // Same compact summary as the Rust document emitter, which paintWait
         // reads; left out when it says only the template facts, which the page serves.
-        const bits = facts(c) | (+r.z << 4) | (+r.level0 << 5) | (+holdsLayout(c) << 2), zi = Z ? get(c, "zi") : null;
+        const bits = facts(c) | (+r.z << 4) | (+r.level0 << 5) | (+holdsLayout(c) << 2), zi = Z ? ('$paintZi' in c ? c.$paintZi : get(c, "zi")) : null;
         if (bits === template(c) && zi === null) c.removeAttribute("data-exact-paint");
         else c.setAttribute("data-exact-paint", JSON.stringify([bits, zi]));
       }

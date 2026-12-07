@@ -114,7 +114,8 @@ pub enum DecodeError {
     /// Invalid CSS `filter` (LLP 1055.000 D14).
     BadFilter,
     /// An `animation` row carried more entries or keyframes than the wire
-    /// admits, or a direction/fill byte outside the table (LLP 1055 D5).
+    /// admits, a direction/fill byte outside the table (LLP 1055 D5), or a
+    /// `clip-path` keyframe payload outside `_animations`' grammar.
     BadAnimation,
     /// An `animation` row decoded but failed the sampler's validation.
     InvalidAnimation(exact_motion::AnimationError),

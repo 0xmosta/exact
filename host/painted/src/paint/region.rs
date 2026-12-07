@@ -524,6 +524,8 @@ impl Picture {
                     _ => Payload::Empty,
                 }
             };
+            // A clip a transition or animation moves (LLP 1003.003 D7)
+            let css_clip = (scene.clips)(id).unwrap_or_else(|| node.style.rare.clip_path.clone());
             // Preserve the previous expanded-command budget, even though enter/
             // leave records are smaller. Counting uses the SAME paint emitter.
             let mut cost = 1usize; // hit, including opacity-zero nodes
@@ -558,7 +560,7 @@ impl Picture {
                 };
                 cost += 2 * usize::from(opacity < 1.)
                     + 2 * usize::from(clips)
-                    + 2 * usize::from(node.style.rare.clip_path.has_path())
+                    + 2 * usize::from(css_clip.has_path())
                     + 2 * usize::from(scroll_offset.is_some());
             }
             command_cost = command_cost
@@ -594,8 +596,7 @@ impl Picture {
                 payload,
                 opacity,
                 axes,
-                // A clip a transition moves (LLP 1003.003 D7)
-                css_clip: (scene.clips)(id).unwrap_or_else(|| node.style.rare.clip_path.clone()),
+                css_clip,
                 scroll: scroll_offset,
                 action,
             });

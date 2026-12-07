@@ -282,11 +282,20 @@ fn style_binding_error(node: usize, err: bridge::BridgeError) -> String {
 }
 
 /// Every node's parts, by node index (`None` for a head, which is no element).
+#[cfg(test)]
 pub fn project(
     plan: &Plan,
     sites: &crate::emit::Sites,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<Option<Parts>>, String> {
+    project_with_media(plan, sites, warnings).map(|(parts, _)| parts)
+}
+
+pub(crate) fn project_with_media(
+    plan: &Plan,
+    sites: &crate::emit::Sites,
+    warnings: &mut Vec<String>,
+) -> Result<(Vec<Option<Parts>>, crate::paint::MediaPaintMap), String> {
     let (kernel, tree) = static_tree(plan, sites)?;
     let view = |i: usize| -> ViewId { i as u32 + 1 };
     // A text folds into its box's content (LLP 1007.001) only when the
@@ -424,10 +433,15 @@ pub fn project(
     let alt = crate::sized::alternates(&sized, &parents);
     // Arms and each copies share templates. Only candidacy is static;
     // paint.js decides isolation from the actual instance's descendants.
+    let mut media_paint = std::collections::BTreeMap::new();
     for (i, parts) in out.iter_mut().enumerate() {
         let Some(parts) = parts else { continue };
         let node = kernel.node(view(i)).expect("template node");
-        crate::paint::attributes(&node.facts(), &mut parts.props);
+        let node_facts = node.facts();
+        crate::paint::attributes(&node_facts, &mut parts.props);
+        if let Some(mp) = crate::paint::media_facts(plan, i, &node_facts) {
+            media_paint.insert(i as u32, mp);
+        }
         // The immediate parent's live display and alignment; bound ones write the same properties
         // through `style_row`. Regions inherit them from their actual element parent without a
         // DOM scan.
@@ -439,7 +453,7 @@ pub fn project(
             crate::sized::own_css(&node, canvas[i], reads_alt, &mut parts.css);
         }
     }
-    Ok(out)
+    Ok((out, media_paint))
 }
 
 /// Every `for` row's roots, through any region at its top.
@@ -731,27 +745,23 @@ pub(super) fn transition_spring() -> String {
 
 fn spring_entries(sampler: &str) -> String {
     use exact_motion::Property;
-    let mut properties: std::collections::BTreeMap<_, Vec<&str>> = Property::ALL
-        .into_iter()
-        .chain(Property::TRANSITION_ONLY)
-        .filter(|p| *p != Property::ShadowColor)
-        .map(|p| {
-            (
-                p.name(),
-                if p.springs() {
-                    vec![]
-                } else {
-                    vec![p.css_name()]
-                },
-            )
-        })
-        .collect();
+    let mut properties: std::collections::BTreeMap<_, Vec<&str>> =
+        Property::transitionable_properties()
+            .map(|p| {
+                (
+                    p.name(),
+                    if p.springs() {
+                        vec![]
+                    } else {
+                        vec![p.css_name()]
+                    },
+                )
+            })
+            .collect();
     properties.insert("border-color", vec!["border-color"]);
     properties.insert("all", vec![]);
-    let all: Vec<_> = Property::ALL
-        .into_iter()
-        .chain(Property::TRANSITION_ONLY)
-        .filter(|p| !p.springs() && *p != Property::ShadowColor)
+    let all: Vec<_> = Property::transitionable_properties()
+        .filter(|p| !p.springs())
         .map(|p| {
             if p == Property::BorderTopColor {
                 "border-color"
@@ -1469,24 +1479,4 @@ pub(crate) fn press_translation_writes() -> Vec<(String, String, Option<String>)
         ));
     }
     writes
-}
-
-#[cfg(test)]
-mod font_family_error_tests {
-    use super::*;
-
-    #[test]
-    fn computed_font_family_string_error_suggests_style_classes() {
-        let msg = style_binding_error(
-            4,
-            bridge::BridgeError::StyleKind {
-                style: StyleId::FontFamily,
-                value: exact_plan::Value::str("Inter, sans-serif"),
-            },
-        );
-        assert!(
-            msg.contains("computed `font-family`") && msg.contains("`style` classes"),
-            "{msg}"
-        );
-    }
 }

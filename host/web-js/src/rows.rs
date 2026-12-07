@@ -267,6 +267,15 @@ impl Em<'_> {
             format!("()=>{read}({e},({f})())")
         });
         let f = leading.as_deref().unwrap_or(f);
+        let composed_animation = (id == StyleId::Animation
+            && style::can_be(plan, plan.code(b.expr), &|s| {
+                s.contains(exact_motion::animation::COMPOSED_SEP)
+            }))
+        .then(|| {
+            let compose = crate::paint::Parser::ComposedAnimation.emit(plan, &mut self.uses);
+            format!("()=>{compose}(({f})())")
+        });
+        let f = composed_animation.as_deref().unwrap_or(f);
         let checked_animation = self.svg_animation(i, id, e, f, scope)?;
         let f = checked_animation.as_deref().unwrap_or(f);
         // @ref LLP 1115.002 D6 — a metric the binding may name is its value

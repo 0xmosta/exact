@@ -151,6 +151,8 @@ struct Em<'a> {
     looks: Vec<Vec<(u8, String)>>,
     /// Deduplicated width media rule sets (LLP 1048.003 D3), `data-exact-media` index plus one.
     media_rules: crate::media::Table,
+    /// Per-node active `@media` paint-fact overrides for `paint.js` (`Pm`).
+    media_paint: crate::paint::MediaPaintMap,
     nodes: crate::node_table::Table,
     /// Whether a node's own style holds a pressed paint (`input::unused`).
     press_paint: bool,
@@ -242,12 +244,13 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     let sites = Sites::new(plan)?;
     let mut warnings = Vec::new();
     let mut modes = crate::modes::Modes::new(plan);
-    let mut parts = match modes.as_mut() {
+    let (mut parts, media_paint) = match modes.as_mut() {
         Some(m) => m.project(plan, &sites, &mut warnings)?,
-        None => style::project(plan, &sites, &mut warnings)?,
+        None => style::project_with_media(plan, &sites, &mut warnings)?,
     };
     crate::media::mark(plan, &mut parts);
     let paint = crate::paint::needed(plan, &parts);
+    debug_assert!(paint || media_paint.is_empty());
     // A look's colour needs rules for the boundaries below only where one
     // takes a colour (`data-x-b` without its colour bit; an accent-only part
     // sets every bit).
@@ -289,6 +292,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         classes: Vec::new(),
         looks: Vec::new(),
         media_rules: Default::default(),
+        media_paint,
         nodes: Default::default(),
         press_paint: false,
         class_at: HashMap::new(),
@@ -592,6 +596,9 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     if !root_canvas.is_empty() {
         let _ = write!(body, "{}();", em.uses.rt("syncThemeColor"));
     }
+    if motion::has_clip_keyframes(plan) {
+        let _ = write!(body, "{}();", em.uses.rt("clipPrecedence"));
+    }
     let root = em.parts[sites.root as usize].as_ref();
     let viewport = root.and_then(viewport::meta);
     viewport::bound(plan, sites.root)?;
@@ -792,23 +799,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     css.push_str(&modes.as_ref().map_or(String::new(), |m| m.css(plan)));
     // The plan's `@keyframes` (LLP 1055 D5, D7), as the document's head
     // carries them: the browser runs `animation` rows.
-    for row in &plan.keyframes {
-        if let Ok(frames) = exact_motion::Keyframes::parse(plan.str(row.css)) {
-            let text = exact_web::css::rotation_keyframes_css(&frames);
-            let name = exact_web::css::keyframes_rule_name(plan.str(row.name));
-            let _ = write!(css, "@keyframes {name}{{{text}}}");
-            // A pressable node plays the copy that also animates
-            // `--exact-scale` (exact_web::css::keyframes_name).
-            if text.contains("scale:") || text.contains("translate:") {
-                let press = exact_web::css::press_keyframes_css(&text);
-                let _ = write!(
-                    css,
-                    "@keyframes {}-exact-press{{{press}}}",
-                    plan.str(row.name)
-                );
-            }
-        }
-    }
+    motion::keyframes_css(plan, &mut css);
     Ok(Output {
         js,
         paint: crate::paint::runtime(plan),
@@ -1100,6 +1091,12 @@ impl Em<'_> {
             let _ = write!(self.out, "{register}({e});");
         }
         self.element_extras(i, node_type, &parts.tag, &e, &attrs, &parts.props);
+        if self.paint {
+            if let Some(mp) = self.media_paint.get(&i) {
+                let pm = self.uses.rt("Pm");
+                self.out.push_str(&mp.emit_js(&pm, &e));
+            }
+        }
         if !virtualized {
             self.end_follow(i, &e, parts.props.get("scrollFollowEnd"));
         }

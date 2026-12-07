@@ -1,6 +1,6 @@
 export { liveById, sheetLeaves, panelsOf, overPage, pushingList, splitOf, unselected, unselectedForHead, routeFlags, historyURL, markBars, routeTitle, pageTitle, pageSaid, navigation, focusStack, shownStacks, holdRoutes, routeInactive, NAV_ROOTS } from "./navigation/routes.js";
 export { live, listRow, viewChildren, viewParent, listOwner, listItem, syncListItemRoles, unwrapListItem, adoptVirtualRowPosition, syncVirtualRow, syncVirtualRowsFor, watchVirtualLists, virtualRowFor, virtualRowRoleAttr, menuItemSelector, syncMenuItem } from "./navigation/lists.js";
-export { afterPaint, afterPaintPieces, presenceLoader, animationClock, animationClocks } from "./navigation/motion.js";
+export { afterPaint, afterPaintPieces, presenceLoader, animationClock, animationClocks, installClipPrecedence } from "./navigation/motion.js";
 export { carry } from "./navigation/inputs.js";
 export { scrollFollowers, scrollDrag, scrollPadding, pageScroller, scrollPort, scrollValues, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked } from "./navigation/scroll.js";
 export { PAGE, pageOffer, holdPage, onPageOffer, placeOf, keepPlace } from "./navigation/page-scroll.js";

@@ -145,6 +145,19 @@ impl Engine {
         if self.picture_hold && property != Property::Height {
             return None;
         }
+        // Refuse host handover when a list transition's resting row diverged
+        // from its running curve's end (for example, changing to `none` or a
+        // basic shape under keyframes would remove or replace the host's
+        // animated shape layer).
+        let diverged = match property {
+            Property::D => self.paths.get(&node).is_some_and(|t| t.target != t.end),
+            Property::Filter => self.filters.get(&node).is_some_and(|t| t.target != t.end),
+            Property::ClipPath => self.clips.get(&node).is_some_and(|t| t.target != t.end),
+            _ => false,
+        };
+        if diverged {
+            return None;
+        }
         let key = (node, property);
         let at = self.sample_time();
         let slot = self.slots.get_mut(&key)?;
@@ -194,7 +207,9 @@ impl Engine {
                     slot.set_presented(shown.value);
                     self.running.insert(key);
                 } else {
+                    let target = slot.target;
                     slot.set_running(None);
+                    slot.set_presented(target);
                 }
             }
         }
@@ -217,7 +232,7 @@ impl Engine {
         let track = self.paths.get(&node)?;
         Some((
             track.from.clone(),
-            track.target.clone(),
+            track.end.clone(),
             running.start,
             played_curve(running)?,
         ))
@@ -243,15 +258,16 @@ impl Engine {
         let track = self.clips.get(&node)?;
         Some((
             track.from.clone(),
-            track.target.clone(),
+            track.end.clone(),
             running.start,
             played_curve(running)?,
         ))
     }
 
     /// Played transitions that would have ended by `now` are dropped: their
-    /// slots settle at the target they already present, and are presented
-    /// again, so that an animation the transition covered shows.
+    /// slots settle at their target, the curve's end unless a change under
+    /// an animation moved the row past it, and are presented again, so
+    /// that an animation the transition covered shows.
     pub(super) fn retire_played(&mut self, now: f64) {
         let (slots, dirty) = (&mut self.slots, &mut self.dirty);
         self.played.retain(|key| {
@@ -260,7 +276,9 @@ impl Engine {
             };
             let done = slot.running().is_none_or(|r| r.sample(now).done);
             if done {
+                let target = slot.target;
                 slot.set_running(None);
+                slot.set_presented(target);
                 dirty.insert(*key);
             }
             !done

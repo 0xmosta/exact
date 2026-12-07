@@ -114,6 +114,40 @@ component App
     }
 }
 
+/// Core Animation plays each animation over the model value, so an
+/// animation whose undeclared `0%` reads the one below it is sampled.
+#[test]
+fn an_animation_that_reads_the_one_below_it_is_sampled() {
+    for (second, stacks) in [("dim", true), ("fade", false)] {
+        let app = format!(
+            r##"keyframes hold
+  from opacity=0.4
+  to opacity=0.4
+keyframes dim
+  to opacity=0.8
+keyframes fade
+  from opacity=1
+  to opacity=0
+component App
+  view
+    svg width=100 height=100
+      rect testId="shape" width=100 height=100 fill="#34f1ec" animation="hold 1s linear, {second} 1s linear"
+"##
+        );
+        let (host, _) = Host::boot(
+            &contract::compile(&app).unwrap().encode(),
+            NoData,
+            Box::new(MonospaceMeasurer::default()),
+            100.,
+            100.,
+        )
+        .unwrap();
+        let key = host.runner.kernel().find_by_test_id("shape")[0];
+        let node = ((key.generation as u64) << 32) | key.index as u64;
+        assert_eq!(host.engine.node_sampled(node), stacks, "{second}");
+    }
+}
+
 #[test]
 fn a_referenced_blend_reclaims_the_local_backdrops_animation() {
     let app = r##"keyframes fade

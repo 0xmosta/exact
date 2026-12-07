@@ -5,9 +5,10 @@
 
 use crate::tags::{self, AttrTarget};
 use crate::{err, FontUse, LowerError, Lowerer, Scope};
-use contract_syntax::media::{media_of, WidthQuery};
+use contract_syntax::media::{media_attr, media_of, WidthQuery};
 use contract_syntax::{Attr, Expr, Span};
 use exact_kernel::StyleId;
+use exact_motion::animation::LONGHANDS;
 use exact_plan::{BindingKind, BindingsRow};
 use std::collections::BTreeSet;
 
@@ -139,6 +140,149 @@ pub(crate) fn extract(
 }
 
 impl Lowerer<'_> {
+    /// Validate and compose `animation` and `animation-*` longhands within each
+    /// contiguous `@media` block (matching [`extract`]'s grouping) before
+    /// animation target checks and media lowering, so both read the exact same
+    /// composed `animation` row.
+    pub(crate) fn compose_media_animations(
+        &self,
+        attrs: &[Attr],
+        class_len: usize,
+        class_spans: &BTreeSet<Span>,
+    ) -> Result<(Option<Vec<Attr>>, usize), LowerError> {
+        let is_longhand = |name: &str| LONGHANDS.contains(&name);
+        let is_anim = |name: &str| name == "animation" || is_longhand(name);
+        let has_media_longhand = attrs
+            .iter()
+            .any(|a| media_of(&a.name).is_some_and(|(_, prop)| is_longhand(prop)));
+        if !has_media_longhand {
+            return Ok((None, class_len));
+        }
+        // Group `@media` attrs by contiguous same canonical query (ignoring
+        // intervening non-media attrs), mirroring `extract`.
+        let mut groups: Vec<(&str, Vec<(usize, Attr)>)> = Vec::new();
+        for (idx, a) in attrs.iter().enumerate() {
+            let Some((query_str, prop)) = media_of(&a.name) else {
+                continue;
+            };
+            let entry = is_anim(prop).then(|| {
+                (
+                    idx,
+                    Attr {
+                        name: prop.to_string(),
+                        ..a.clone()
+                    },
+                )
+            });
+            if let Some(last) = groups.last_mut().filter(|(q, _)| *q == query_str) {
+                if let Some(e) = entry {
+                    last.1.push(e);
+                }
+            } else {
+                groups.push((query_str, entry.into_iter().collect()));
+            }
+        }
+        let base_has_anim = attrs
+            .iter()
+            .any(|a| a.name == "animation" || a.name == "animation-name");
+        let mut replace: Vec<Option<Option<Attr>>> = vec![None; attrs.len()];
+        for (g_idx, (query_str, anim_attrs)) in groups.iter().enumerate() {
+            let Some((_, first_long)) = anim_attrs.iter().find(|(_, a)| is_longhand(&a.name))
+            else {
+                continue;
+            };
+            for (_, a) in anim_attrs {
+                if !is_media_literal(&a.value) {
+                    let (id, detail) = if a.written
+                        && class_spans.contains(&a.span)
+                        && is_literal_class_choice(
+                            &a.value,
+                            contract_syntax::class::MAX_CLASS_LEAVES,
+                        ) {
+                        ("lower-media-class", CLASS_VALUE_DETAIL)
+                    } else {
+                        ("lower-media-value", AUTHORED_VALUE_DETAIL)
+                    };
+                    return err(
+                        id,
+                        format!("`{}` inside `@media {query_str}`{detail}", a.name),
+                        a.span,
+                    );
+                }
+                if !matches!(a.value, Expr::Str(..) | Expr::Number(..)) {
+                    return err(
+                        "lower-animation-longhand",
+                        format!(
+                            "`{}` inside `@media {query_str}`: expected a literal CSS value",
+                            a.name
+                        ),
+                        a.span,
+                    );
+                }
+            }
+            let unwrapped: Vec<Attr> = anim_attrs.iter().map(|(_, a)| a.clone()).collect();
+            let composed = crate::svg::compose_animation(&unwrapped)?
+                .expect("group has at least one animation longhand");
+            let composed_attr = composed
+                .into_iter()
+                .find(|a| a.name == "animation")
+                .expect("compose_animation emits an animation attr");
+            let has_name_here = anim_attrs
+                .iter()
+                .any(|(_, a)| a.name == "animation" || a.name == "animation-name");
+            if !has_name_here {
+                let other_has_anim = base_has_anim
+                    || groups
+                        .iter()
+                        .enumerate()
+                        .any(|(other_i, (_, other_attrs))| {
+                            other_i != g_idx
+                                && other_attrs.iter().any(|(_, a)| {
+                                    a.name == "animation" || a.name == "animation-name"
+                                })
+                        });
+                if other_has_anim {
+                    return err(
+                        "lower-animation-longhand",
+                        format!(
+                            "`{}` inside `@media {query_str}` replaces the element's whole `animation` row: include `animation-name` or write the `animation` shorthand inside `@media {query_str}`",
+                            first_long.name
+                        ),
+                        first_long.span,
+                    );
+                }
+            }
+            let last_idx = anim_attrs.last().expect("non-empty").0;
+            for (idx, _) in anim_attrs {
+                replace[*idx] = Some(None);
+            }
+            replace[last_idx] = Some(Some(Attr {
+                name: media_attr(query_str, "animation"),
+                ..composed_attr
+            }));
+        }
+        let mut out = Vec::with_capacity(attrs.len());
+        let mut new_class_len = 0usize;
+        for (idx, a) in attrs.iter().enumerate() {
+            match replace[idx].take() {
+                None => {
+                    if idx < class_len {
+                        new_class_len += 1;
+                    }
+                    out.push(a.clone());
+                }
+                Some(Some(composed)) => {
+                    if idx < class_len {
+                        new_class_len += 1;
+                    }
+                    out.push(composed);
+                }
+                Some(None) => {}
+            }
+        }
+        Ok((Some(out), new_class_len))
+    }
+
     /// Lower an element's extracted `@media` blocks into `Plan.media` tuples, refusing
     /// any style property that is also dynamically computed on the same element's base.
     #[allow(clippy::too_many_arguments)]
@@ -164,6 +308,11 @@ impl Lowerer<'_> {
         for block in blocks {
             let mut m_bindings = Vec::new();
             for a in &block.attrs {
+                debug_assert!(
+                    !LONGHANDS.contains(&a.name.as_str()),
+                    "media animation longhands must compose before lowering: {}",
+                    a.name
+                );
                 let normalized;
                 let a = if a.name == "transform" && !crate::box_transform::is_svg(tag, in_svg) {
                     if let Some(value) = crate::box_transform::normalize_box(&a.value, a.span)? {

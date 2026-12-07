@@ -1317,6 +1317,7 @@ export function applyBatch(batch) {
   // what applying it cost, for the next frame's record (LLP 1079 D3)
   globalThis.exact.applyDepth = (globalThis.exact.applyDepth ?? 0) + 1;
   try {
+    clocks.before?.();
     const timers = link ? navigation.withLink(link, () => apply(batch)) : apply(batch);
     letGo();
     refitTexts();

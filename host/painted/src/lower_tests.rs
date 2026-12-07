@@ -576,6 +576,55 @@ fn a_blended_svg_backdrop_is_sampled_not_the_readers() {
     }
 }
 
+/// The reader plays each animation over the node's own value, so a box
+/// whose second animation's undeclared `0%` reads the first is sampled.
+#[test]
+fn an_animation_that_reads_the_one_below_it_is_sampled_not_the_readers() {
+    for (second, stacks) in [("dim", true), ("fade", false)] {
+        let source = format!(
+            r##"keyframes hold
+  from opacity=0.4
+  to opacity=0.4
+keyframes dim
+  to opacity=0.8
+keyframes fade
+  from opacity=1
+  to opacity=0
+component App
+  state on = false
+  action go
+    on = true
+  view
+    box width=400 height=500
+      box testId="target" width=100 height=100 background-color="#3366cc" animation=(on ? "hold 1s linear, {second} 1s linear" : "none")
+      button testId="go" press=go
+        text "Go"
+"##
+        );
+        let (mut h, error) = Host::boot(
+            &contract::compile(&source).unwrap().encode(),
+            (),
+            Box::new(MonospaceMeasurer::default()),
+            400.,
+            500.,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        h.lowering = true;
+        let target = h.kernel().find_by_test_id("target")[0];
+        let go = h.kernel().find_by_test_id("go")[0];
+        let go = h.kernel().node_by_key(go).unwrap().id;
+        assert!(h.dispatch_at(go, Event::Press, 0.).is_none());
+        assert_eq!(
+            h.engine.node_sampled(motion_node(target)),
+            stacks,
+            "{second}"
+        );
+        let mask = if stacks { 0 } else { LOWER_OPACITY };
+        assert_eq!(h.lowered_mask(target), mask, "{second}");
+    }
+}
+
 #[test]
 fn a_new_blend_reclaims_a_running_backdrop_without_restarting_it() {
     for reference in 0..3 {

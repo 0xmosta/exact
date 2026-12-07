@@ -2,6 +2,9 @@
 use super::*;
 mod cancel;
 mod candidate;
+#[cfg(test)]
+#[path = "contact/clip_keyframes_tests.rs"]
+mod clip_keyframes_tests;
 pub(super) mod crossing;
 #[cfg(test)]
 #[path = "contact/crossing_tests.rs"]
@@ -276,7 +279,12 @@ impl<D: DataSource> Presenter<D> {
             .cloned()
             .or_else(|| self.inline_box(node.id))
             .is_some_and(|b| {
-                let b = b.for_hit().unpressed(node.style.rare.clip_path.has_path());
+                let clipped = self
+                    .host
+                    .presented_clip(node.id)
+                    .as_ref()
+                    .map_or(node.style.rare.clip_path.has_path(), |c| c.has_path());
+                let b = b.for_hit().unpressed(clipped);
                 (b.contains(x, y) && crate::paint::hits(self.host.kernel(), &b, x, y))
                     || crate::paint::slop_hits(self.host.kernel(), &b, x, y)
             })

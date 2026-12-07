@@ -1210,10 +1210,8 @@ pub fn transition_css(t: &Transitions) -> (String, bool) {
                 let names: Vec<&str> = match tr.property {
                     // Every property no spring drives as physics, the four
                     // sides as their shorthand.
-                    TransitionProperty::All => Property::ALL
-                        .into_iter()
-                        .chain(Property::TRANSITION_ONLY)
-                        .filter(|p| !p.springs() && *p != Property::ShadowColor)
+                    TransitionProperty::All => Property::transitionable_properties()
+                        .filter(|p| !p.springs())
                         .map(|p| match p {
                             Property::BorderTopColor => "border-color",
                             p => p.css_name(),

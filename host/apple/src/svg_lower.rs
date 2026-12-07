@@ -535,6 +535,9 @@ pub(crate) fn eligibility(
         let sampled = if paired
             || (props.contains(&Property::Rotate) && exact_kernel::motion::rotation_needs_sampling(n.style))
             || instant
+            // Core Animation plays each animation over the model value: an
+            // undeclared end reads it, never the animation below.
+            || animations.stacks()
             || empty_circle
             // An inline run has no layer to play a spec on: its paragraph
             // paints the engine's sample.
@@ -919,6 +922,7 @@ pub(crate) fn transition_specs(
                     easing: None,
                     values: vec![(p, v)],
                     dark: Vec::new(),
+                    lists: Vec::new(),
                 };
                 let ends = [end(0.0, t.from), end(1.0, t.to)];
                 (*duration, forward(&ends, easing, p, t.from))

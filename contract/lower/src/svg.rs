@@ -395,7 +395,7 @@ impl Lowerer<'_> {
                     };
                     let known = a.name == "animation-timing-function"
                         || names.iter().all(|n| {
-                            Property::from_author_name(n).is_some_and(|p| p != Property::Height)
+                            Property::from_author_name(n).is_some_and(Property::keyframeable)
                         });
                     if let (false, Some(new)) = (known, crate::tags::renamed(&a.name)) {
                         ok = false;
@@ -411,7 +411,7 @@ impl Lowerer<'_> {
                         errors.push(LowerError {
                             id: "lower-keyframe-property",
                             message: format!(
-                                "`{}` cannot animate: keyframes take opacity, translate, scale, rotate, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function (LLP 1055.000 D6, D15; LLP 1062 D9; LLP 1019 §13 D10)",
+                                "`{}` cannot animate: keyframes take opacity, translate, scale, rotate, clip-path, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function (LLP 1055.000 D6, D15; LLP 1062 D9; LLP 1019 §13 D10; LLP 1003.003 D4)",
                                 a.name
                             ),
                             span: a.span,
@@ -511,7 +511,7 @@ impl Lowerer<'_> {
         errors
     }
 
-    /// SVG attribute placement and animation names, after the content check.
+    /// SVG attribute placement, after the content check.
     pub(crate) fn check_svg(
         &self,
         tag: &str,
@@ -520,14 +520,7 @@ impl Lowerer<'_> {
         scope: &contract_types::Scope,
     ) -> Result<(), LowerError> {
         let in_svg = in_svg(self.svg_depth > 0, parent_tag);
-        let keyframes = |name: &str| {
-            self.keyframes
-                .get(name)
-                .map(crate::keyframes::KeyframeSummary::from_keyframes)
-        };
-        check_svg_attrs_with(tag, in_svg, attrs, &self.constants(scope), &|a| {
-            crate::keyframes::check_element_animation(&keyframes, tag, in_svg, attrs, a)
-        })
+        check_svg_attrs_with(tag, in_svg, attrs, &self.constants(scope), &|_| Ok(()))
     }
 }
 
@@ -544,7 +537,7 @@ pub(crate) fn compose_animation(attrs: &[Attr]) -> Result<Option<Vec<Attr>>, Low
     let Some(first) = longs.first() else {
         return Ok(None);
     };
-    let short = attrs.iter().find(|a| a.name == "animation");
+    let short = attrs.iter().rfind(|a| a.name == "animation");
     let literal = |e: &Expr| matches!(e, Expr::Str(..) | Expr::Number(..));
     // A list's items: its commas outside parentheses, so an easing
     // function (`cubic-bezier(0.2, 0, 0, 1)`) is one.
@@ -575,35 +568,42 @@ pub(crate) fn compose_animation(attrs: &[Attr]) -> Result<Option<Vec<Attr>>, Low
         span,
     };
     let base: Vec<Animation> = match short {
-            Some(s) if literal(&s.value) => Animations::parse(&text(&s.value))
-                .map_err(|e| bad(s.span, format!("`animation`: {e}")))?
-                .0,
-            Some(s) => {
-                return Err(bad(
-                    s.span,
-                    "a computed `animation` cannot be combined with longhands: write every part as a longhand".into(),
-                ))
-            }
-            None => Vec::new(),
-        };
+        Some(s) if literal(&s.value) => Animations::parse(&text(&s.value))
+            .map_err(|e| bad(s.span, format!("`animation`: {e}")))?
+            .0,
+        Some(s) => {
+            return Err(bad(
+                s.span,
+                "a computed `animation` cannot be combined with longhands: write every part as a longhand".into(),
+            ))
+        }
+        None => Vec::new(),
+    };
     let value = if short.is_none_or(|s| literal(&s.value))
         && longs.iter().all(|a| literal(&a.value))
     {
         let mut list = base;
-        if let Some(names) = longs.iter().find(|a| a.name == "animation-name") {
+        if let Some(names) = longs.iter().rfind(|a| a.name == "animation-name") {
+            let span = names.span;
             let names: Vec<String> = items(&text(&names.value));
             list = names
                 .iter()
                 .enumerate()
                 .map(|(i, n)| {
                     let mut a = list.get(i).cloned().unwrap_or_default();
-                    a.name = n.clone();
-                    a
+                    a.set_longhand("animation-name", n)
+                        .map_err(|e| bad(span, format!("`animation-name`: {e}")))?;
+                    Ok(a)
                 })
-                .collect();
+                .collect::<Result<Vec<_>, _>>()?;
         }
         for a in longs.iter().filter(|a| a.name != "animation-name") {
             let items: Vec<String> = items(&text(&a.value));
+            for item in &items {
+                Animation::default()
+                    .set_longhand(&a.name, item)
+                    .map_err(|e| bad(a.span, format!("`{}`: {e}", a.name)))?;
+            }
             for (i, entry) in list.iter_mut().enumerate() {
                 entry
                     .set_longhand(&a.name, &items[i % items.len()])
@@ -613,33 +613,88 @@ pub(crate) fn compose_animation(attrs: &[Attr]) -> Result<Option<Vec<Attr>>, Low
         list.retain(|a| a.name != "none");
         Expr::Str(Animations(list).css(), first.span)
     } else {
-        // One animation, its parts in shorthand order; a literal list
-        // cannot be combined with a computed part.
+        // One animation, its eight longhands separated by `COMPOSED_SEP`
+        // (`\x1f`) in `LONGHANDS` order so every host validates each
+        // evaluated longhand against its own grammar before composing the
+        // CSS shorthand (preventing a computed timing part from smuggling
+        // extra commas, keyframes names, or shorthand slots).
         if let Some(s) = short.filter(|_| base.len() > 1) {
             return Err(bad(
-                    s.span,
-                    "`animation` is a list, and another part is computed: a computed animation is one animation".into(),
-                ));
+                s.span,
+                "`animation` is a list, and another part is computed: a computed animation is one animation".into(),
+            ));
         }
         let defaults = base.into_iter().next().unwrap_or_default();
-        let mut parts = Vec::new();
-        for (i, name) in LONGHANDS.iter().enumerate() {
-            if i > 0 {
-                parts.push(TemplatePart::Text(" ".into()));
+        let name_attr = longs.iter().rfind(|a| a.name == "animation-name").copied();
+        // A literal `none` (or an absent name with no shorthand name) plays
+        // nothing regardless of computed timing parts.
+        let literal_none = match name_attr {
+            Some(a) if literal(&a.value) => {
+                let raw = text(&a.value);
+                if items(&raw).len() > 1 {
+                    return Err(bad(a.span, "`animation-name` is a list, and another part is computed: a computed animation is one animation".into()));
+                }
+                let mut check = Animation::default();
+                check
+                    .set_longhand("animation-name", &raw)
+                    .map_err(|e| bad(a.span, format!("`animation-name`: {e}")))?;
+                check.name == "none"
             }
-            match longs.iter().find(|a| a.name == *name) {
+            Some(_) => false,
+            None => defaults.name.is_empty() || defaults.name == "none",
+        };
+        if literal_none {
+            for a in longs
+                .iter()
+                .filter(|a| a.name != "animation-name" && literal(&a.value))
+            {
+                let raw = text(&a.value);
+                if items(&raw).len() > 1 {
+                    return Err(bad(a.span, format!("`{}` is a list, and another part is computed: a computed animation is one animation", a.name)));
+                }
+                Animation::default()
+                    .set_longhand(&a.name, &raw)
+                    .map_err(|e| bad(a.span, format!("`{}`: {e}", a.name)))?;
+            }
+            Expr::Str("none".into(), first.span)
+        } else {
+            let mut parts: Vec<TemplatePart> = Vec::with_capacity(LONGHANDS.len() * 2);
+            let push_text = |parts: &mut Vec<TemplatePart>, piece: &str| {
+                if let Some(TemplatePart::Text(last)) = parts.last_mut() {
+                    last.push_str(piece);
+                } else {
+                    parts.push(TemplatePart::Text(piece.to_string()));
+                }
+            };
+            let sep = exact_motion::animation::COMPOSED_SEP.to_string();
+            for (i, &name) in LONGHANDS.iter().enumerate() {
+                push_text(&mut parts, &sep);
+                let default = default_part(&defaults, i);
+                match longs.iter().rfind(|a| a.name == name) {
                     Some(a) if literal(&a.value) && items(&text(&a.value)).len() > 1 => {
                         return Err(bad(a.span, format!("`{}` is a list, and another part is computed: a computed animation is one animation", a.name)))
                     }
-                    Some(a) if literal(&a.value) => parts.push(TemplatePart::Text(text(&a.value))),
+                    Some(a) if literal(&a.value) => {
+                        let raw = text(&a.value);
+                        let mut check = Animation::default();
+                        check
+                            .set_longhand(name, &raw)
+                            .map_err(|e| bad(a.span, format!("`{name}`: {e}")))?;
+                        push_text(&mut parts, &raw);
+                    }
                     // A class choice's arm that does not set the longhand is
                     // `none` (class.rs): it is the longhand's initial value
                     // here, as the shorthand writes it, not text to format.
-                    Some(a) => parts.push(TemplatePart::Expr(unset_as(&a.value, &default_part(&defaults, i)))),
-                    None => parts.push(TemplatePart::Text(default_part(&defaults, i))),
+                    Some(a) => {
+                        parts.push(TemplatePart::Expr(unset_as(&a.value, &default)));
+                    }
+                    None => {
+                        push_text(&mut parts, &default);
+                    }
                 }
+            }
+            Expr::Template(parts, first.span)
         }
-        Expr::Template(parts, first.span)
     };
     let mut out: Vec<Attr> = attrs
         .iter()
@@ -660,12 +715,28 @@ pub(crate) fn compose_animation(attrs: &[Attr]) -> Result<Option<Vec<Attr>>, Low
 fn unset_as(value: &Expr, initial: &str) -> Expr {
     match value {
         Expr::None(span) => Expr::Str(initial.to_string(), *span),
+        Expr::Typed(inner, ty, span) => {
+            Expr::Typed(Box::new(unset_as(inner, initial)), ty.clone(), *span)
+        }
         Expr::Ternary(cond, yes, no, span) => Expr::Ternary(
             cond.clone(),
             Box::new(unset_as(yes, initial)),
             Box::new(unset_as(no, initial)),
             *span,
         ),
+        Expr::Match {
+            subject,
+            var,
+            some,
+            none,
+            span,
+        } => Expr::Match {
+            subject: subject.clone(),
+            var: var.clone(),
+            some: Box::new(unset_as(some, initial)),
+            none: Box::new(unset_as(none, initial)),
+            span: *span,
+        },
         other => other.clone(),
     }
 }
@@ -903,6 +974,20 @@ fn check_svg_attrs_with(
     Ok(())
 }
 
+/// Each string literal `value` can be: through a ternary's or a `match`'s
+/// arms, a type ascription, and a `let`'s body, where a read of the bound
+/// name is its value. Shared initializers are visited once.
+pub(crate) fn each_literal(
+    value: &Expr,
+    check: &mut dyn FnMut(&str, Span) -> Result<(), LowerError>,
+) -> Result<(), LowerError> {
+    for leaf in contract_checking::value_leaves(value) {
+        if let Expr::Str(text, span) = leaf {
+            check(text, *span)?;
+        }
+    }
+    Ok(())
+}
 struct LengthCheck<'a, 'b> {
     constants: &'a crate::keyframes::Context<'b>,
     remaining: Cell<usize>,
@@ -1301,7 +1386,13 @@ fn coordinate_value(value: &Expr, typing: Option<(&Scope, &Shapes)>) -> Option<E
 /// One longhand's text from an animation (for a composed template).
 fn default_part(a: &Animation, index: usize) -> String {
     match index {
-        0 => if a.name.is_empty() { "none" } else { &a.name }.into(),
+        0 => {
+            if a.name.is_empty() {
+                "none".into()
+            } else {
+                exact_motion::animation::css_ident(&a.name)
+            }
+        }
         1 => format!("{}s", exact_num::Shortest(a.duration)),
         2 => exact_motion::animation::easing_css(&a.easing),
         3 => format!("{}s", exact_num::Shortest(a.delay)),

@@ -39,8 +39,8 @@ impl<D: DataSource> Host<D> {
         self.engine.presented_filter(motion_node(key))
     }
 
-    /// A box's `clip-path` while a transition moves it (LLP 1003.003 D7);
-    /// `None` paints the row.
+    /// A box's `clip-path` while a transition or `@keyframes` move it (LLP
+    /// 1003.003 D4, D7); `None` paints the row.
     pub fn presented_clip(&self, id: ViewId) -> Option<exact_kernel::clip::ClipPath> {
         let key = self.runner.kernel().node(id)?.key;
         let clip = self.engine.presented_clip(motion_node(key))?;
@@ -372,9 +372,9 @@ impl<D: DataSource> Host<D> {
             if p.property == Property::Height || self.presents_nothing(view, &p) {
                 continue;
             }
-            // A path's `d` and a `filter` are read from the engine where
-            // they are painted.
-            if Property::TRANSITION_ONLY.contains(&p.property) {
+            // A path's `d`, a `filter`, and a box's `clip-path` are read from
+            // the engine where they are painted.
+            if p.property.is_list() {
                 presented_changed = true;
                 self.row_dirty.moving(key);
                 continue;

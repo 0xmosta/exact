@@ -339,7 +339,7 @@ impl State<'_, '_> {
         // CSS clip-path: a clip that draws no area hides the whole box.
         let (_, _, sw, sh) = surface;
         let css = match (self.scene.clips)(node.id) {
-            Some(moving) => std::borrow::Cow::Owned(moving),
+            Some(moving) => std::borrow::Cow::Owned(moving.resolved(sw, sh).into_owned()),
             None => node.style.rare.clip_path.resolved(sw, sh),
         };
         if css.draws_nothing() {

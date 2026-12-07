@@ -20,16 +20,19 @@ use crate::property::{Property, Value};
 
 mod parse;
 mod schedule;
-pub use parse::{easing_css, is_easing, link, value_css, Role, Slots, LONGHANDS};
+pub use parse::{
+    css_ident, easing_css, is_easing, link, longhand_names, value_css, Role, Slots, COMPOSED_SEP,
+    LONGHANDS,
+};
 
 /// Most animations one node may declare.
 pub const MAX_ANIMATIONS: usize = 8;
 /// Most keyframes one `@keyframes` rule may hold.
 pub const MAX_KEYFRAMES: usize = 32;
 
-/// Most values one keyframe declares: one per property, and one per axis
-/// of a `font-variation-settings`.
-pub const MAX_VALUES: usize = Property::COUNT + parse::MAX_AXES - 1;
+/// Most values one keyframe declares: one per property (scalar or list), and
+/// one per axis of a `font-variation-settings`.
+pub const MAX_VALUES: usize = Property::COUNT + Property::LIST.len() + parse::MAX_AXES - 1;
 
 /// `animation-direction`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -103,6 +106,45 @@ impl FillMode {
     }
 }
 
+/// One list-valued property declaration in a [`Keyframe`], stored beside the
+/// 4-float [`Value`] entries so [`Value`] stays `Copy` and engine slots stay
+/// 48 bytes (LLP 1003.003).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ListValue {
+    /// A box's `clip-path` (LLP 1003.003 D2, D4).
+    Clip(crate::clip::ClipValue),
+}
+
+impl ListValue {
+    /// The property this declaration targets.
+    pub fn property(&self) -> Property {
+        match self {
+            ListValue::Clip(_) => Property::ClipPath,
+        }
+    }
+
+    /// Check finiteness, structural invariants and size caps.
+    pub fn validate_keyframe(&self) -> Result<(), AnimationError> {
+        match self {
+            ListValue::Clip(c) => c.validate_keyframe(),
+        }
+    }
+
+    /// Canonical CSS text for `@keyframes` emission.
+    pub fn to_css(&self) -> String {
+        match self {
+            ListValue::Clip(c) => c.to_css(),
+        }
+    }
+
+    /// The inner [`crate::clip::ClipValue`], if this is a `clip-path`.
+    pub fn as_clip(&self) -> Option<&crate::clip::ClipValue> {
+        match self {
+            ListValue::Clip(c) => Some(c),
+        }
+    }
+}
+
 /// One keyframe: an offset in `[0, 1]`, its own timing function if it set
 /// one, and the values it declares.
 #[derive(Debug, Clone, PartialEq)]
@@ -112,11 +154,13 @@ pub struct Keyframe {
     /// This keyframe's `animation-timing-function`, applying to the interval
     /// that starts here; `None` takes the animation's.
     pub easing: Option<Easing>,
-    /// The declared values, one per property.
+    /// The declared 4-float values, one per property.
     pub values: Vec<(Property, Value)>,
     /// A `light-dark()` colour's value under a dark appearance, for each of
     /// `values` that has one; `values` holds the light one (LLP 1062 D9).
     pub dark: Vec<(Property, Value)>,
+    /// The declared list-valued properties (`clip-path`), one per property.
+    pub lists: Vec<ListValue>,
 }
 
 impl Keyframe {
@@ -169,10 +213,30 @@ pub struct Animation {
     pub keyframes: Keyframes,
 }
 
-/// The `animation` row: up to [`MAX_ANIMATIONS`] entries. Later entries win
-/// over earlier ones for a property both animate, as in CSS's composite order.
+/// The `animation` row: up to [`MAX_ANIMATIONS`] entries, later ones above
+/// earlier ones for a property both animate ([`composite`]).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Animations(pub Vec<Animation>);
+
+/// CSS's composite order with `replace` (Web Animations 1, "The effect
+/// stack"; CSS Animations 1 §3: later in the `animation` list is higher):
+/// each entry that applies samples over what the entries before it made, so
+/// a later entry's missing `0%` or `100%` keyframe is the value below it. One
+/// outside its interval with no fill contributes nothing. `None` when none
+/// applies.
+pub(crate) fn composite<E, T>(
+    entries: impl IntoIterator<Item = E>,
+    underlying: &T,
+    sample: impl Fn(E, &T) -> Option<T>,
+) -> Option<T> {
+    let mut value = None;
+    for entry in entries {
+        if let Some(v) = sample(entry, value.as_ref().unwrap_or(underlying)) {
+            value = Some(v);
+        }
+    }
+    value
+}
 
 /// Why an animation was refused: one variant per check, so its sentence
 /// names the rule that broke.
@@ -211,6 +275,13 @@ pub enum AnimationError {
     /// An `-exact-exit-animation` that never ends — an `infinite` count, or
     /// `paused` — would keep its leaving node forever (LLP 1063).
     Endless,
+    /// A `path()` clip in a keyframe exceeded [`crate::MAX_PATH_COMMANDS`].
+    TooManyPathCommands,
+    /// A `polygon()` clip in a keyframe exceeded [`crate::MAX_POLYGON_POINTS`].
+    TooManyPolygonPoints,
+    /// A keyframe's `clip-path` with a negative radius, an empty polygon,
+    /// or a path that does not begin with a move.
+    InvalidClip,
     /// An animation reached an artifact that does not link CSS animations
     /// ([`crate::link_animations`]); its plan is refused at boot (LLP 1047 D6).
     Unlinked,
@@ -262,6 +333,19 @@ impl std::fmt::Display for AnimationError {
             AnimationError::Endless => f.write_str(
                 "an exit animation ends: it is not `infinite` and not `paused`",
             ),
+            AnimationError::TooManyPathCommands => write!(
+                f,
+                "a keyframe `path()` holds at most {} commands",
+                crate::MAX_PATH_COMMANDS
+            ),
+            AnimationError::TooManyPolygonPoints => write!(
+                f,
+                "a keyframe `polygon()` holds at most {} points",
+                crate::MAX_POLYGON_POINTS
+            ),
+            AnimationError::InvalidClip => f.write_str(
+                "a keyframe `clip-path` is a basic shape with nonnegative radii, or a path that begins with a move",
+            ),
             AnimationError::Unlinked => {
                 f.write_str("CSS animations are not linked into this artifact (LLP 1047 D6)")
             }
@@ -296,14 +380,44 @@ pub enum Phase {
     After,
 }
 
+impl Keyframe {
+    /// Whether it declares `property`.
+    fn declares(&self, property: Property) -> bool {
+        self.values.iter().any(|(p, _)| *p == property)
+            || self.lists.iter().any(|l| l.property() == property)
+    }
+}
+
 impl Keyframes {
-    /// Every property some keyframe declares, in wire order.
+    /// Whether some keyframe declares `property`.
+    pub fn animates(&self, property: Property) -> bool {
+        self.0.iter().any(|f| f.declares(property))
+    }
+
+    /// Whether `property`'s `0%` or `100%` is undeclared, so the value below
+    /// the animation stands there (CSS Animations 1 §3).
+    fn reads_below(&self, property: Property) -> bool {
+        [0.0, 1.0].into_iter().any(|offset| {
+            !self
+                .0
+                .iter()
+                .any(|f| f.offset == offset && f.declares(property))
+        })
+    }
+
+    /// Every property some keyframe declares, in discriminant order.
     pub fn properties(&self) -> Vec<Property> {
         let mut out: Vec<Property> = Vec::new();
         for frame in self.0.iter() {
             for (p, _) in &frame.values {
                 if !out.contains(p) {
                     out.push(*p);
+                }
+            }
+            for list in &frame.lists {
+                let p = list.property();
+                if !out.contains(&p) {
+                    out.push(p);
                 }
             }
         }
@@ -332,10 +446,13 @@ impl Keyframes {
             if let Some(e) = &frame.easing {
                 e.validate().map_err(AnimationError::Easing)?;
             }
-            if frame.values.len() > MAX_VALUES {
+            if frame.values.len() + frame.lists.len() > MAX_VALUES {
                 return Err(AnimationError::TooManyValues);
             }
             for (i, (p, v)) in frame.values.iter().enumerate() {
+                if p.is_list() {
+                    return Err(AnimationError::ValueShape);
+                }
                 // One value per property; `font-variation-settings` has one
                 // per axis.
                 let twice = |(q, w): &(Property, Value)| {
@@ -361,6 +478,13 @@ impl Keyframes {
                 if half.is_some_and(|h| !frame.values.iter().any(|(q, _)| *q == h)) {
                     return Err(AnimationError::HalfShadow);
                 }
+            }
+            for (i, list) in frame.lists.iter().enumerate() {
+                let p = list.property();
+                if frame.lists[..i].iter().any(|prev| prev.property() == p) {
+                    return Err(AnimationError::Repeated(p));
+                }
+                list.validate_keyframe()?;
             }
             // Axes interpolate one by one (CSS Fonts 4 §7.2), so every
             // keyframe that sets them names the same ones.
@@ -420,15 +544,59 @@ impl Keyframes {
         dark: bool,
         easing: &'a Easing,
     ) -> Vec<(f64, &'a Easing, Value)> {
+        self.track_over(property, underlying, underlying, dark, easing)
+    }
+
+    /// [`Keyframes::track`] over `underlying`, the value below this
+    /// animation, on a node whose own value is `declared`: an angle-only
+    /// rotation keyframe takes the declared rotation's axis, whatever an
+    /// animation below it turns about.
+    fn track_over<'a>(
+        &'a self,
+        property: Property,
+        underlying: Value,
+        declared: Value,
+        dark: bool,
+        easing: &'a Easing,
+    ) -> Vec<(f64, &'a Easing, Value)> {
         let mut out: Vec<(f64, &Easing, Value)> = Vec::new();
         for f in self.0.iter() {
             let Some(v) = f.get(property, dark) else {
                 continue;
             };
             let v = if property == Property::Rotate {
-                crate::rotation::with_axis(v, underlying)
+                crate::rotation::with_axis(v, declared)
             } else {
                 v
+            };
+            let e = f.easing.as_ref().unwrap_or(easing);
+            match out.iter_mut().find(|k| k.0 == f.offset && k.1 == e) {
+                Some(same) => same.2 = v,
+                None => out.push((f.offset, e, v)),
+            }
+        }
+        if out.first().is_none_or(|f| f.0 > 0.0) {
+            out.insert(0, (0.0, easing, underlying));
+        }
+        if out.last().is_none_or(|f| f.0 < 1.0) {
+            out.push((1.0, easing, underlying));
+        }
+        out
+    }
+
+    /// The keyframes a list-valued property takes part in, with CSS's implicit
+    /// `0%` and `100%` from `underlying` and equal `(offset, easing)` merging
+    /// (CSS Animations 2 §3.2).
+    pub(crate) fn list_track<'a, T>(
+        &'a self,
+        underlying: &'a T,
+        easing: &'a Easing,
+        pick: impl Fn(&'a ListValue) -> Option<&'a T>,
+    ) -> Vec<(f64, &'a Easing, &'a T)> {
+        let mut out: Vec<(f64, &Easing, &T)> = Vec::new();
+        for f in self.0.iter() {
+            let Some(v) = f.lists.iter().find_map(&pick) else {
+                continue;
             };
             let e = f.easing.as_ref().unwrap_or(easing);
             match out.iter_mut().find(|k| k.0 == f.offset && k.1 == e) {
@@ -590,6 +758,20 @@ impl Animation {
         underlying: Value,
         dark: bool,
     ) -> Option<Value> {
+        self.sample_over(t, property, underlying, underlying, dark)
+    }
+
+    /// [`Animation::sample_in`] over `underlying`, the value below this
+    /// animation, on a node whose own value is `declared`
+    /// ([`Keyframes::track`]'s rotation axis).
+    pub(crate) fn sample_over(
+        &self,
+        t: f64,
+        property: Property,
+        underlying: Value,
+        declared: Value,
+        dark: bool,
+    ) -> Option<Value> {
         if !self
             .keyframes
             .0
@@ -599,28 +781,35 @@ impl Animation {
             return None;
         }
         let (p, before) = self.directed(t)?;
-        Some(self.value_from(p, before, property, underlying, dark))
+        Some(self.value_from(p, before, property, (underlying, declared), dark))
+    }
+
+    /// Whether it has an effect on `property` at local time `t`: in its
+    /// active interval, or filling outside it.
+    pub(crate) fn applies(&self, t: f64, property: Property) -> bool {
+        self.keyframes.animates(property) && self.directed(t).is_some()
     }
 
     /// The keyframe effect at directed progress `p` for one property, a
     /// `light-dark()` colour under `dark`.
     pub fn value_at(&self, p: f64, property: Property, underlying: Value, dark: bool) -> Value {
-        self.value_from(p, false, property, underlying, dark)
+        self.value_from(p, false, property, (underlying, underlying), dark)
     }
 
-    /// [`Animation::value_at`], the interval's easing taking `before` as CSS
-    /// Easing 1 §3.2's before flag.
+    /// [`Animation::value_at`] over the value below and the node's own
+    /// ([`Animation::sample_over`]), the interval's easing taking `before`
+    /// as CSS Easing 1 §3.2's before flag.
     fn value_from(
         &self,
         p: f64,
         before: bool,
         property: Property,
-        underlying: Value,
+        (underlying, declared): (Value, Value),
         dark: bool,
     ) -> Value {
         let track = self
             .keyframes
-            .track(property, underlying, dark, &self.easing);
+            .track_over(property, underlying, declared, dark, &self.easing);
         // The interval: the last keyframe at or before p (the last of equal
         // offsets), and the next one after it; at p = 1 the final interval,
         // or, when more than one keyframe is at 1, the last of them (Web
@@ -661,11 +850,92 @@ impl Animation {
             a.2.lerp(b.2, eased)
         }
     }
+
+    /// Sample a list-valued property (`clip-path`) at local time `t` over
+    /// `underlying`, or `None` when the animation does not apply to it then.
+    /// Each interval interpolates its two values when they interpolate, and
+    /// otherwise shows the first below half its eased progress and the second
+    /// from there (Web Animations 1, the discrete animation type).
+    pub(crate) fn sample_list<T: Clone>(
+        &self,
+        t: f64,
+        underlying: &T,
+        pick: impl for<'a> Fn(&'a ListValue) -> Option<&'a T>,
+        interpolable: impl Fn(&T, &T) -> bool,
+        lerp: impl Fn(&T, &T, f64) -> T,
+    ) -> Option<T> {
+        if !self
+            .keyframes
+            .0
+            .iter()
+            .any(|f| f.lists.iter().any(|l| pick(l).is_some()))
+        {
+            return None;
+        }
+        let (p, before) = self.directed(t)?;
+        let track = self.keyframes.list_track(underlying, &self.easing, pick);
+        let mut start = 0;
+        for (i, frame) in track.iter().enumerate() {
+            if frame.0 <= p && i + 1 < track.len() {
+                start = i;
+            }
+        }
+        if p >= 1.0 {
+            let n = track.len();
+            if n >= 2 && track[n - 2].0 >= 1.0 {
+                return Some(track[n - 1].2.clone());
+            }
+            start = n.saturating_sub(2);
+        }
+        let (a, b) = (&track[start], &track[(start + 1).min(track.len() - 1)]);
+        let span = b.0 - a.0;
+        if span <= 0.0 {
+            return Some(if p >= b.0 { b.2.clone() } else { a.2.clone() });
+        }
+        let local = (p - a.0) / span;
+        let eased = a.1.progress_from(local, before);
+        debug_assert!(eased.is_finite());
+        if interpolable(a.2, b.2) {
+            Some(lerp(a.2, b.2, eased))
+        } else if eased < 0.5 {
+            Some(a.2.clone())
+        } else {
+            Some(b.2.clone())
+        }
+    }
+
+    /// Sample `clip-path` at local time `t` over `underlying`, or `None` when
+    /// this animation does not affect `clip-path` then.
+    pub fn sample_clip(
+        &self,
+        t: f64,
+        underlying: &crate::clip::ClipValue,
+    ) -> Option<crate::clip::ClipValue> {
+        self.sample_list(
+            t,
+            underlying,
+            ListValue::as_clip,
+            crate::clip::ClipValue::interpolable,
+            crate::clip::ClipValue::lerp,
+        )
+    }
 }
 
 impl Animations {
     /// No animation (`animation: none`).
     pub const NONE: Animations = Animations(Vec::new());
+
+    /// Whether an entry's undeclared `0%` or `100%` for a property reads
+    /// what an earlier entry animates there ([`composite`]). An executor
+    /// that plays each entry over the node's own value (Core Animation, a
+    /// painted host's reader) cannot show that, so the engine samples it.
+    pub fn stacks(&self) -> bool {
+        self.0.iter().enumerate().any(|(i, a)| {
+            a.keyframes.properties().into_iter().any(|p| {
+                a.keyframes.reads_below(p) && self.0[..i].iter().any(|b| b.keyframes.animates(p))
+            })
+        })
+    }
 
     /// Check every entry.
     pub fn validate(&self) -> Result<(), AnimationError> {
@@ -727,15 +997,15 @@ pub struct Picture {
 
 impl Animations {
     /// The picture of a box `size` large (points) at local time `t`
-    /// (seconds): each property takes the last animation that applies to it
-    /// then, as CSS composites a list, over its initial value; `translate`'s
-    /// percentages are of the box.
+    /// (seconds): each property composites the list over its initial value
+    /// ([`composite`]); `translate`'s percentages are of the box.
     pub fn picture(&self, t: f64, size: (f64, f64)) -> Picture {
         let value = |p: Property| {
             let rest = p.identity().unwrap_or(Value::ZERO);
-            (self.0.iter().rev())
-                .find_map(|a| a.sample(t, p, rest))
-                .unwrap_or(rest)
+            composite(&self.0, &rest, |a, under| {
+                a.sample_over(t, p, *under, rest, false)
+            })
+            .unwrap_or(rest)
         };
         let translate = value(Property::Translate);
         Picture {

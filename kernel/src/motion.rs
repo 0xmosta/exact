@@ -140,20 +140,33 @@ pub struct MotionSync {
     /// or booted): a node it already knew that has no filter kept moves from
     /// `none`. `None` for a list that never interpolates.
     pub filters: Vec<(u64, Option<exact_motion::FilterValue>, bool)>,
-    /// Each synced box's `path()` clip (LLP 1003.003 D6): `None` for any
-    /// other clip, for an SVG element (its scene reads the authored clip), and
-    /// for a box that is not rendered, which forgets what moved it.
-    pub clips: Vec<(u64, Option<exact_motion::ClipValue>)>,
+    /// Each synced box's `clip-path` (LLP 1003.003 D6), `none` included, and
+    /// whether the node is new to the engine (created, renewed or booted):
+    /// `None` for an SVG element, `url()`, or a box that is not rendered,
+    /// which forgets what moved it.
+    pub clips: Vec<(u64, Option<exact_motion::ClipValue>, bool)>,
 }
 
 impl MotionSync {
-    /// Feed the engine, in order.
+    /// Feed the engine, in order, starting a new commit's replaced-animation
+    /// window (`Engine::clear_replaced_animations`).
     pub fn apply(&self, engine: &mut Engine) -> Result<(), EngineError> {
-        // A clock timeline's joins wait for every row (LLP 1055.002): the
-        // start a join takes does not depend on the order of the nodes.
+        engine.clear_replaced_animations();
+        self.apply_followup(engine)
+    }
+
+    /// Feed a commit's follow-up paint observations (`PaintMotion::sync`,
+    /// `PaintMotion::adopt`) without clearing the replaced-animation records
+    /// captured by the commit's primary `MotionSync::apply`.
+    pub(super) fn apply_followup(&self, engine: &mut Engine) -> Result<(), EngineError> {
+        // Clock joins wait for every animation row (LLP 1055.002), and drag
+        // timeline seeks wait for drag sources' `translate` targets (LLP
+        // 1057.003), so neither depends on node order in the commit.
         engine.hold_clock_joins();
+        engine.hold_drag_seeks();
         let applied = self.apply_rows(engine);
         engine.join_clocks();
+        engine.release_drag_seeks();
         applied
     }
 
@@ -204,7 +217,9 @@ impl MotionSync {
                     f.as_ref().filter(|f| !f.0.is_empty()).map(|_| *node)
                 }),
             )
-            .chain((self.clips.iter()).filter_map(|(node, clip)| clip.as_ref().map(|_| *node)))
+            .chain((self.clips.iter()).filter_map(|(node, clip, _)| {
+                clip.as_ref().filter(|c| !c.is_none()).map(|_| *node)
+            }))
             .collect();
         moving.sort_unstable();
         moving
@@ -251,25 +266,6 @@ impl MotionSync {
         for (node, transitions) in &self.layout {
             engine.set_layout_transition(*node, transitions)?;
         }
-        for change in &self.changes {
-            let mut change = *change;
-            if change.property == Property::Translate
-                && engine.target(change.node, change.property) == Some(change.value)
-                && !enabled.contains(&change.node)
-            {
-                change.velocity = None;
-            }
-            engine.observe(change)?;
-        }
-        for (node, path) in &self.paths {
-            engine.observe_path(*node, path.clone());
-        }
-        for (node, filter, new) in &self.filters {
-            engine.observe_filter(*node, filter.clone(), *new);
-        }
-        for (node, clip) in &self.clips {
-            engine.observe_clip(*node, clip.clone());
-        }
         for (node, clock) in &self.clocks {
             engine.set_animation_clock(*node, clock.as_deref());
         }
@@ -281,8 +277,50 @@ impl MotionSync {
         for (node, _, binding) in &self.timelines {
             engine.set_animation_timeline(*node, *binding);
         }
+        // Animations before the rows, so a row change starts no transition
+        // under an animation this sync starts or stops (`Engine::observe`).
         for (node, animations) in &self.animations {
             engine.set_animations(*node, animations)?;
+        }
+        // Finish clock joins before observing rows so `animation_applies`
+        // reads joined clock phases, then observe drag sources' `translate`
+        // before releasing drag-timeline seeks so bound consumers sample the
+        // committed source positions before their own rows are observed.
+        engine.join_clocks();
+        let observe_change = |engine: &mut Engine, change: &Change| -> Result<(), EngineError> {
+            let mut change = *change;
+            if change.property == Property::Translate
+                && engine.target(change.node, change.property) == Some(change.value)
+                && !enabled.contains(&change.node)
+            {
+                change.velocity = None;
+            }
+            engine.observe(change)
+        };
+        let is_drag_translate = |engine: &Engine, change: &Change| {
+            change.property == Property::Translate && engine.is_drag_source(change.node)
+        };
+        if engine.has_drag_sources() {
+            for change in &self.changes {
+                if is_drag_translate(engine, change) {
+                    observe_change(engine, change)?;
+                }
+            }
+        }
+        engine.release_drag_seeks();
+        for change in &self.changes {
+            if !is_drag_translate(engine, change) {
+                observe_change(engine, change)?;
+            }
+        }
+        for (node, path) in &self.paths {
+            engine.observe_path(*node, path.clone());
+        }
+        for (node, filter, new) in &self.filters {
+            engine.observe_filter(*node, filter.clone(), *new);
+        }
+        for (node, clip, new) in &self.clips {
+            engine.observe_clip(*node, clip.clone(), *new);
         }
         Ok(())
     }
@@ -858,7 +896,9 @@ impl Kernel {
         };
         let created: crate::id::IdSet<NodeKey> = receipt.created.iter().copied().collect();
         let renewed: crate::id::IdSet<NodeKey> = receipt.renewed.iter().copied().collect();
+        let mut synced = crate::id::IdSet::default();
         for key in receipt_nodes(receipt) {
+            synced.insert(key);
             let new = created.contains(&key) || renewed.contains(&key);
             self.sync_node(key, new, &mut sync);
         }
@@ -870,17 +910,32 @@ impl Kernel {
                     .push(crate::timeline::rows(self.arena(), slot));
             }
         }
-        // A `display` change cancels (`none`) or restarts every animation
-        // below it (LLP 1055.000 D15): only descendants with a row are told.
+        // @ref LLP 1055.000 D15, LLP 1003.003 D6 — a `display` change or a
+        // subtree detached, attached or moved: every descendant's animation
+        // and clip are observed as rendered now (CSS Animations 1 §3, CSS
+        // Transitions 2 §3), cancelling when hidden or detached, restarting
+        // when shown or reattached, and keeping running state when moved while
+        // rendered. Each node is synced once per commit.
+        let mut walked = crate::id::IdSet::default();
+        let mut stack = Vec::new();
         for key in &receipt.display_changed {
-            let Some(node) = self.node_by_key(*key) else {
+            if let Some(node) = self.node_by_key(*key) {
+                stack.extend(node.children());
+            }
+        }
+        for key in &receipt.reparented {
+            if let Some(node) = self.node_by_key(*key) {
+                stack.push(node.id);
+            }
+        }
+        while let Some(id) = stack.pop() {
+            let Some(d) = self.node(id) else {
                 continue;
             };
-            let mut stack = node.children();
-            while let Some(id) = stack.pop() {
-                let Some(d) = self.node(id) else {
-                    continue;
-                };
+            if !walked.insert(d.key) {
+                continue;
+            }
+            if synced.insert(d.key) {
                 if !d.style.animation.0.is_empty() {
                     let row = if self.hidden(&d) {
                         Animations::default()
@@ -889,32 +944,16 @@ impl Kernel {
                     };
                     sync.animations.push((motion_node(d.key), row));
                 }
-                if d.style.rare.clip_path.motion().is_some() {
-                    sync.clips.push((motion_node(d.key), self.clip_value(&d)));
+                if !d.node_type.is_svg_element() && d.node_type != NodeType::Svg {
+                    sync.clips
+                        .push((motion_node(d.key), self.clip_value(&d), false));
                 }
-                stack.extend(d.children());
             }
-        }
-        // @ref LLP 1003.003 D6 — a subtree detached, attached or moved: each
-        // clip below it is observed as it is rendered now, so one no root
-        // reaches stops, and one attached again takes its clip at once.
-        for key in &receipt.reparented {
-            let Some(node) = self.node_by_key(*key) else {
-                continue;
-            };
-            let mut stack = vec![node.id];
-            while let Some(id) = stack.pop() {
-                let Some(d) = self.node(id) else {
-                    continue;
-                };
-                if d.style.rare.clip_path.motion().is_some() {
-                    sync.clips.push((motion_node(d.key), self.clip_value(&d)));
-                }
-                stack.extend(d.children());
-            }
+            stack.extend(d.children());
         }
         // A list row that showed: the animations below it that waited start
         // (LLP 1055 D13), as a resumed `animation-play-state` starts them.
+        let mut revealed = crate::id::IdSet::default();
         for key in &receipt.revealed {
             let Some(node) = self.node_by_key(*key) else {
                 continue;
@@ -924,7 +963,11 @@ impl Kernel {
                 let Some(d) = self.node(id) else {
                     continue;
                 };
-                if !d.style.animation.0.is_empty()
+                if !revealed.insert(d.key) {
+                    continue;
+                }
+                if synced.insert(d.key)
+                    && !d.style.animation.0.is_empty()
                     && d.style.rare.animation_trigger == crate::AnimationTrigger::View
                     && !self.hidden(&d)
                 {
@@ -1006,43 +1049,41 @@ impl Kernel {
         row
     }
 
-    /// A box's clip as a transition moves it (LLP 1003.003 D6): its `path()`
-    /// while it is rendered, `None` otherwise and for an SVG element, whose
-    /// scene reads its authored clip (D1). Rendered: no `display: none` on
-    /// it or an ancestor, and a root above it (CSS Transitions 2 §3).
+    /// A box's clip as a transition or `@keyframes` move it (LLP 1003.003 D6):
+    /// `none`, a basic shape or a `path()` while it is rendered, `None`
+    /// otherwise and for an SVG element, whose scene reads its authored clip
+    /// (D1). Rendered: no `display: none` on it or an ancestor, and a root
+    /// above it (CSS Transitions 2 §3). Even `none` must check rendered state
+    /// so hiding or detaching cancels an active clip transition whose row
+    /// moved to `none` under keyframes.
     fn clip_value(&self, node: &crate::kernel::NodeRef<'_>) -> Option<exact_motion::ClipValue> {
         if node.node_type.is_svg_element() || node.node_type == NodeType::Svg {
             return None;
         }
         let clip = node.style.rare.clip_path.motion()?;
+        self.rendered(node.key.index).then_some(clip)
+    }
+
+    /// Whether `slot` renders: no `display: none` on it or an ancestor, and a
+    /// root above it (CSS Animations 1 §3, CSS Transitions 2 §3).
+    fn rendered(&self, mut slot: u32) -> bool {
         let arena = self.arena();
-        let mut slot = node.key.index;
         loop {
             if arena.style(slot).display == Display::None {
-                return None;
+                return false;
             }
             match arena.parent(slot) {
                 Some(parent) => slot = parent,
-                None => break,
+                None => return arena.is_root(slot),
             }
         }
-        arena.is_root(slot).then_some(clip)
     }
 
-    /// Whether the node or an ancestor is `display: none`: CSS runs no
-    /// animation there (CSS Animations 1 §3).
+    /// Whether the node is not rendered (`display: none` on it or an ancestor,
+    /// or detached from every root): CSS runs no animation there (CSS
+    /// Animations 1 §3).
     fn hidden(&self, node: &crate::kernel::NodeRef<'_>) -> bool {
-        let mut cur = Some(node.id);
-        while let Some(id) = cur {
-            let Some(n) = self.node(id) else {
-                return false;
-            };
-            if n.style.display == Display::None {
-                return true;
-            }
-            cur = n.parent;
-        }
-        false
+        !self.rendered(node.key.index)
     }
 
     /// Append one live node's `transition` row, targets and `animation` row
@@ -1204,7 +1245,7 @@ impl Kernel {
             // with no row. The engine keeps nothing for a settled `none`.
             let filter = filter_value(&node.style.filter);
             sync.filters.push((id, filter, new));
-            sync.clips.push((id, self.clip_value(&node)));
+            sync.clips.push((id, self.clip_value(&node), new));
             if node.node_type.is_svg_shape() {
                 let targets = self.svg_targets(*key);
                 // A geometry row that is not a length now (a percentage)

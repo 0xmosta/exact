@@ -2,16 +2,134 @@
 //!
 //! @ref LLP 1055 D5 — each entry travels with its resolved keyframes, so a
 //! decoded row is complete without the plan.
+//! @ref LLP 1003.003 D4 — list-valued keyframes (`clip-path`, tag 30) travel
+//! as bounds-checked typed binary payloads alongside the 4-float values.
 
 use super::codec::{Reader, Writer};
 use crate::error::DecodeError;
-use exact_motion::animation::Keyframe;
+use exact_motion::animation::{Keyframe, ListValue};
 use exact_motion::{
-    Animation, Animations, Direction, FillMode, Keyframes, Property, TimingFunction, Value,
-    MAX_ANIMATIONS, MAX_KEYFRAMES, MAX_VALUES,
+    Animation, Animations, ClipLength, ClipRadius, ClipValue, Direction, FillMode, Keyframes,
+    PathCommand, PathValue, Property, TimingFunction, Value, MAX_ANIMATIONS, MAX_KEYFRAMES,
+    MAX_PATH_COMMANDS, MAX_POLYGON_POINTS, MAX_VALUES,
 };
 
+const CLIP_TAG: u8 = Property::ClipPath as u8;
+
+const CLIP_KIND_NONE: u8 = 0;
+const CLIP_KIND_PATH: u8 = 1;
+const CLIP_KIND_POLYGON: u8 = 2;
+const CLIP_KIND_INSET: u8 = 3;
+const CLIP_KIND_CIRCLE: u8 = 4;
+const CLIP_KIND_ELLIPSE: u8 = 5;
+
+const RADIUS_CLOSEST: u8 = 0;
+const RADIUS_FARTHEST: u8 = 1;
+const RADIUS_LENGTH: u8 = 2;
+
 impl Reader<'_> {
+    fn clip_bool(&mut self) -> Result<bool, DecodeError> {
+        match self.u8()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(DecodeError::BadAnimation),
+        }
+    }
+
+    fn clip_length(&mut self) -> Result<ClipLength, DecodeError> {
+        let px = f64::from(self.f32()?);
+        let pct = f64::from(self.f32()?);
+        if !px.is_finite() || !pct.is_finite() {
+            return Err(DecodeError::BadAnimation);
+        }
+        Ok(ClipLength {
+            px: if px == 0.0 { 0.0 } else { px },
+            pct: if pct == 0.0 { 0.0 } else { pct },
+        })
+    }
+
+    fn clip_radius(&mut self) -> Result<ClipRadius, DecodeError> {
+        match self.u8()? {
+            RADIUS_CLOSEST => Ok(ClipRadius::Closest),
+            RADIUS_FARTHEST => Ok(ClipRadius::Farthest),
+            RADIUS_LENGTH => Ok(ClipRadius::Length(self.clip_length()?)),
+            _ => Err(DecodeError::BadAnimation),
+        }
+    }
+
+    fn clip_value(&mut self) -> Result<ClipValue, DecodeError> {
+        match self.u8()? {
+            CLIP_KIND_NONE => Ok(ClipValue::None),
+            CLIP_KIND_PATH => {
+                let even_odd = self.clip_bool()?;
+                let len = usize::from(self.u16()?);
+                if len == 0 || len > MAX_PATH_COMMANDS {
+                    return Err(DecodeError::BadAnimation);
+                }
+                let mut cmds = Vec::with_capacity(len);
+                for _ in 0..len {
+                    let verb = self.u8()?;
+                    let arity = exact_motion::path::arity(verb).ok_or(DecodeError::BadAnimation)?;
+                    let mut args = [0.0f64; 7];
+                    for (i, slot) in args.iter_mut().take(arity).enumerate() {
+                        if verb == b'A' && (i == 3 || i == 4) {
+                            *slot = if self.clip_bool()? { 1.0 } else { 0.0 };
+                        } else {
+                            let v = f64::from(self.f32()?);
+                            if !v.is_finite() {
+                                return Err(DecodeError::BadAnimation);
+                            }
+                            *slot = v;
+                        }
+                    }
+                    cmds.push(PathCommand { verb, args });
+                }
+                Ok(ClipValue::Path {
+                    even_odd,
+                    path: PathValue(cmds),
+                })
+            }
+            CLIP_KIND_POLYGON => {
+                let even_odd = self.clip_bool()?;
+                let len = usize::from(self.u16()?);
+                if len == 0 || len > MAX_POLYGON_POINTS {
+                    return Err(DecodeError::BadAnimation);
+                }
+                let mut points = Vec::with_capacity(len);
+                for _ in 0..len {
+                    points.push([self.clip_length()?, self.clip_length()?]);
+                }
+                Ok(ClipValue::Polygon { even_odd, points })
+            }
+            CLIP_KIND_INSET => {
+                let mut edges = [ClipLength::ZERO; 4];
+                let mut rx = [ClipLength::ZERO; 4];
+                let mut ry = [ClipLength::ZERO; 4];
+                for slot in &mut edges {
+                    *slot = self.clip_length()?;
+                }
+                for slot in &mut rx {
+                    *slot = self.clip_length()?;
+                }
+                for slot in &mut ry {
+                    *slot = self.clip_length()?;
+                }
+                Ok(ClipValue::Inset { edges, rx, ry })
+            }
+            CLIP_KIND_CIRCLE => {
+                let center = [self.clip_length()?, self.clip_length()?];
+                let radius = self.clip_radius()?;
+                Ok(ClipValue::Circle { center, radius })
+            }
+            CLIP_KIND_ELLIPSE => {
+                let center = [self.clip_length()?, self.clip_length()?];
+                let radii = [self.clip_radius()?, self.clip_radius()?];
+                Ok(ClipValue::Ellipse { center, radii })
+            }
+            _ => Err(DecodeError::BadAnimation),
+        }
+    }
+
     /// Read an `animation` row and validate it as the sampler will.
     #[inline(never)]
     pub fn animations(&mut self) -> Result<Animations, DecodeError> {
@@ -52,8 +170,14 @@ impl Reader<'_> {
                 }
                 let mut values = Vec::with_capacity(n);
                 let mut dark = Vec::new();
+                let mut lists = Vec::new();
                 for _ in 0..n {
-                    let p = Property::from_wire(self.u8()?).ok_or(DecodeError::BadAnimation)?;
+                    let tag = self.u8()?;
+                    if tag == CLIP_TAG {
+                        lists.push(ListValue::Clip(self.clip_value()?));
+                        continue;
+                    }
+                    let p = Property::from_wire(tag).ok_or(DecodeError::BadAnimation)?;
                     // Each value carries its property's components: one, two for scale,
                     // four for `translate` (lengths, then percentages),
                     // four for a colour.
@@ -83,6 +207,7 @@ impl Reader<'_> {
                     easing,
                     values,
                     dark,
+                    lists,
                 });
             }
             out.push(Animation {
@@ -106,6 +231,74 @@ impl Reader<'_> {
 }
 
 impl Writer {
+    fn clip_length(&mut self, l: ClipLength) {
+        self.f32(l.px as f32);
+        self.f32(l.pct as f32);
+    }
+
+    fn clip_radius(&mut self, r: ClipRadius) {
+        match r {
+            ClipRadius::Closest => self.u8(RADIUS_CLOSEST),
+            ClipRadius::Farthest => self.u8(RADIUS_FARTHEST),
+            ClipRadius::Length(l) => {
+                self.u8(RADIUS_LENGTH);
+                self.clip_length(l);
+            }
+        }
+    }
+
+    fn clip_value(&mut self, clip: &ClipValue) {
+        match clip {
+            ClipValue::None => self.u8(CLIP_KIND_NONE),
+            ClipValue::Path { even_odd, path } => {
+                debug_assert!(!path.0.is_empty() && path.0.len() <= MAX_PATH_COMMANDS);
+                self.u8(CLIP_KIND_PATH);
+                self.u8(u8::from(*even_odd));
+                self.u16(path.0.len() as u16);
+                for c in &path.0 {
+                    self.u8(c.verb);
+                    let arity = exact_motion::path::arity(c.verb).unwrap_or(0);
+                    for (i, &a) in c.args[..arity].iter().enumerate() {
+                        if c.verb == b'A' && (i == 3 || i == 4) {
+                            self.u8(u8::from(a != 0.0));
+                        } else {
+                            self.f32(a as f32);
+                        }
+                    }
+                }
+            }
+            ClipValue::Polygon { even_odd, points } => {
+                debug_assert!(!points.is_empty() && points.len() <= MAX_POLYGON_POINTS);
+                self.u8(CLIP_KIND_POLYGON);
+                self.u8(u8::from(*even_odd));
+                self.u16(points.len() as u16);
+                for p in points {
+                    self.clip_length(p[0]);
+                    self.clip_length(p[1]);
+                }
+            }
+            ClipValue::Inset { edges, rx, ry } => {
+                self.u8(CLIP_KIND_INSET);
+                for &l in edges.iter().chain(rx).chain(ry) {
+                    self.clip_length(l);
+                }
+            }
+            ClipValue::Circle { center, radius } => {
+                self.u8(CLIP_KIND_CIRCLE);
+                self.clip_length(center[0]);
+                self.clip_length(center[1]);
+                self.clip_radius(*radius);
+            }
+            ClipValue::Ellipse { center, radii } => {
+                self.u8(CLIP_KIND_ELLIPSE);
+                self.clip_length(center[0]);
+                self.clip_length(center[1]);
+                self.clip_radius(radii[0]);
+                self.clip_radius(radii[1]);
+            }
+        }
+    }
+
     /// Append an `animation` row.
     #[inline(never)]
     pub fn animations(&mut self, a: &Animations) {
@@ -130,7 +323,9 @@ impl Writer {
                         self.timing_function(&TimingFunction::Easing(e.clone()));
                     }
                 }
-                self.u8(frame.values.len() as u8);
+                let total = frame.values.len() + frame.lists.len();
+                debug_assert!(total <= MAX_VALUES);
+                self.u8(total as u8);
                 for (p, v) in &frame.values {
                     self.u8(*p as u8);
                     for c in [v.x, v.y, v.z, v.w].into_iter().take(p.components()) {
@@ -145,6 +340,14 @@ impl Writer {
                                 }
                             }
                             None => self.u8(0),
+                        }
+                    }
+                }
+                for list in &frame.lists {
+                    match list {
+                        ListValue::Clip(clip) => {
+                            self.u8(CLIP_TAG);
+                            self.clip_value(clip);
                         }
                     }
                 }

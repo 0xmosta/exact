@@ -164,13 +164,27 @@ pub struct Placed {
 }
 
 /// The motion properties that change stacking while they animate (D3):
-/// `filter` too, whose `none` end stacks nothing (LLP 1003.002 D9).
+/// `filter` (LLP 1003.002 D9) and `clip-path` (CSS Masking 1 §5.1) too, whose
+/// `none` end stacks nothing.
 fn stacking_property(p: exact_motion::Property) -> bool {
     use exact_motion::Property as P;
     matches!(
         p,
-        P::Translate | P::Scale | P::Rotate | P::Opacity | P::Layout | P::Filter
+        P::Translate | P::Scale | P::Rotate | P::Opacity | P::Layout | P::Filter | P::ClipPath
     )
+}
+
+/// Whether keyframes move a property that stacks (D3), so a node they play
+/// on stacks at rest: the web writes `isolation: isolate` for it.
+pub fn keyframes_stack(keyframes: &exact_motion::Keyframes) -> bool {
+    keyframes.0.iter().any(|k| {
+        let lists = k.lists.iter().map(exact_motion::ListValue::property);
+        k.values
+            .iter()
+            .map(|(p, _)| *p)
+            .chain(lists)
+            .any(stacking_property)
+    })
 }
 
 /// Whether a node's motion can stack it (D3), so it stacks at rest.
@@ -184,12 +198,7 @@ fn motion_stacks(s: &crate::StyleProps) -> bool {
             T::BorderColor => false,
         }
     });
-    let animation = s.animation.0.iter().any(|a| {
-        a.keyframes
-            .0
-            .iter()
-            .any(|k| k.values.iter().any(|(p, _)| stacking_property(*p)))
-    });
+    let animation = s.animation.0.iter().any(|a| keyframes_stack(&a.keyframes));
     (m.has(StyleId::Transition) && transition)
         || (m.has(StyleId::Animation) && animation)
         || m.has(StyleId::LayoutTransition)
@@ -767,7 +776,30 @@ mod tests {
             motion_stacks(&s)
         };
         assert!(covering("filter 1s"));
+        assert!(covering("clip-path 1s"));
         assert!(!covering("color 1s"));
+    }
+
+    /// expo/exact#3616: keyframes that move `clip-path` stack their node at
+    /// rest, as keyframes that move `opacity` do, so the reveal's `none`
+    /// ends paint where its middle does.
+    #[test]
+    fn keyframes_moving_clip_path_stack_at_rest() {
+        exact_motion::link_animations();
+        let playing = |frames: &str| {
+            let rule = exact_motion::Keyframes::parse(frames).unwrap();
+            let mut s = crate::StyleProps::default();
+            s.animation = exact_motion::Animations::parse("k 1s").unwrap().into();
+            assert!(s.animation.resolve(|_| Some(&rule)).is_empty());
+            s.mask.set(StyleId::Animation);
+            assert_eq!(keyframes_stack(&rule), motion_stacks(&s), "{frames}");
+            motion_stacks(&s)
+        };
+        assert!(playing(
+            "from{clip-path:inset(0 100% 0 0)}to{clip-path:none}"
+        ));
+        assert!(playing("to{opacity:0}"));
+        assert!(!playing("to{color:red}"));
     }
 
     #[test]

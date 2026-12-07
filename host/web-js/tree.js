@@ -247,6 +247,28 @@ export function Pf(e, k, f) {
     Paint?.facts(e);
   });
 }
+/** Active `@media` paint facts (src/paint.rs `media_facts`): each entry is
+ * `[query, bits]` or `[query, bits, zi]` for a disjoint width interval where
+ * static paint facts differ from the base template. */
+export function Pm(e, rules, baseZi) {
+  if (!Paint || typeof matchMedia !== 'function') return;
+  const hasZi = baseZi !== undefined;
+  if (hasZi) e.$paintZi = baseZi;
+  const queries = rules.map(r => [matchMedia(r[0]), r[1], r[2]]);
+  const sync = () => {
+    let bits, zi = baseZi;
+    for (const [m, b, z] of queries) if (m.matches) { bits = b; zi = z; break; }
+    if (e.$paintBase === bits && (!hasZi || e.$paintZi === zi)) return false;
+    e.$paintBase = bits;
+    if (hasZi) e.$paintZi = zi;
+    Paint.facts(e);
+    return true;
+  };
+  sync();
+  const onChange = () => { if (sync()) Paint.flush(); };
+  for (const [m] of queries) m.addEventListener?.('change', onChange);
+  onEnd(() => { for (const [m] of queries) m.removeEventListener?.('change', onChange); });
+}
 /** Clear stale DOM attributes for literal `""` props stripped by `omits_empty`
  * or omitted set-position props when adoption reuses a served element from
  * another branch, keeping positions owned by virtualized lists. */

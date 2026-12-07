@@ -347,12 +347,16 @@ impl Lowerer<'_> {
         // compose with their shorthand.
         let timed = crate::motion::attrs(expanded, &crate::theme::motion_tokens());
         let expanded = timed.as_deref().unwrap_or(expanded);
+        let (media_composed, class_len) =
+            self.compose_media_animations(expanded, class_len, &class_spans)?;
+        let expanded = media_composed.as_deref().unwrap_or(expanded);
         let composed = svg::compose_animation(expanded)?;
         if shadow_part == Some(false) {
             grouped::shadow::check_animations(expanded, &self.keyframes, &self.constants(scope))?;
         }
-        let expanded = composed.as_deref().unwrap_or(expanded);
         let in_svg = svg::in_svg(self.svg_depth > 0, parent_tag);
+        self.check_animations(tag, in_svg, expanded)?;
+        let expanded = composed.as_deref().unwrap_or(expanded);
         let lengths = svg::coerce_lengths(tag, in_svg, expanded, Some((scope, &self.types.shapes)));
         let expanded = lengths.as_deref().unwrap_or(expanded);
         svg::check_svg_content(tag, in_svg, parent_tag, *span)?;
