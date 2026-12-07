@@ -333,6 +333,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/bottom-edge-swap.contract'), '-o', env[`${prefix}_BOTTOM_EDGE_SWAP_PLAN`] = resolve(dir, 'bottom-edge-swap.plan')]);
   // ContentOwnersIOSTests': a virtualized list as an arranged pane that UIKit hides and shows.
   contract([resolve(root, 'host/apple/tests/fixtures/arranged-list.contract'), '-o', env[`${prefix}_ARRANGED_LIST_PLAN`] = resolve(dir, 'arranged-list.plan')]);
+  // NavigationTabsIOSTests': tabs whose routes hold a middle scroller away from both edges and a filling scroller.
+  contract([resolve(root, 'host/apple/tests/fixtures/tabs-middle-scroll.contract'), '-o', env[`${prefix}_TABS_MIDDLE_SCROLL_PLAN`] = resolve(dir, 'tabs-middle-scroll.plan')]);
   // HeldStateTests' own (a card that presses over a flat leaf), beside them.
   contract([resolve(root, 'host/apple/tests/fixtures/held-state.contract'), '-o', env[`${prefix}_HELD_STATE_PLAN`] = resolve(dir, 'held-state.plan')]);
   // ScrollTimelineTests': a scroll timeline's and a view timeline's consumers (LLP 1057.003 D5).

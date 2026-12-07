@@ -183,15 +183,20 @@ final class NavigationBottomEdgeIOSTests: XCTestCase {
         let session = try XCTUnwrap(session, file: file, line: line)
         let route = try XCTUnwrap(session.presenter.navigationHost.activeRoute, file: file, line: line)
         let before = try capture(testId, route: name, file: file, line: line)
-        // A scroller that holds the bottom edge reaches the route's bottom edge past its laid-out box unless an
-        // ancestor stops reach (LLP 1123 D13, rule 4).
+        // A scroller meeting the bottom band reaches the route's bottom edge past its laid-out box unless an
+        // ancestor stops reach; a scroller clear of the bottom band still holds the bottom registration via
+        // rule 4's fallback while keeping zero bottom reach and zero bottom inset (LLP 1123 D13, rule 4).
         if let underBar {
-            XCTAssertEqual(before.edgeOwned, underBar, "\(testId) holds the route's bottom edge: \(underBar)", file: file, line: line)
+            let isScroller = before.scrollBox != nil
+            XCTAssertEqual(before.edgeOwned, isScroller, "\(testId) holds the route's bottom edge: \(isScroller)", file: file, line: line)
             let reaches = reachesFoot ?? underBar
             if underBar, reaches, let scroll = before.scrollBox {
                 XCTAssertEqual(scroll.maxY, max(box(route.surface).maxY, before.nodeBox.maxY), accuracy: 0.5, "\(testId) runs to the route's bottom edge", file: file, line: line)
-            } else if underBar, !reaches, let scroll = before.scrollBox {
-                XCTAssertEqual(scroll.maxY, before.nodeBox.maxY, accuracy: 0.5, "\(testId) stops at its ancestor's reach stop", file: file, line: line)
+            } else if let scroll = before.scrollBox {
+                XCTAssertEqual(scroll.maxY, before.nodeBox.maxY, accuracy: 0.5, "\(testId) stops at its laid-out box", file: file, line: line)
+                if !underBar {
+                    XCTAssertEqual(before.scrollInsets?.bottom ?? 0, 0, accuracy: 0.5, "\(testId) takes no bottom inset clear of the band", file: file, line: line)
+                }
             }
         }
 
@@ -614,11 +619,15 @@ final class NavigationBottomEdgeIOSTests: XCTestCase {
         try pressAndSettle("home-fixed-paint")
         let route = try XCTUnwrap(session.presenter.navigationHost.activeRoute)
         let content = try node("content")
-        XCTAssertFalse(route.edgeScroll === content)
-        XCTAssertNil(route.edgeScroll)
+        let contentScroll = try XCTUnwrap(content.scrollView)
+        XCTAssertTrue(route.edgeScroll === content)
+        XCTAssertEqual(content.reach.bottom, 0, accuracy: 0.5)
+        XCTAssertEqual(contentScroll.adjustedContentInset.bottom, 0, accuracy: 0.5)
 
         try pressAndSettle("toggle-tint")
-        XCTAssertFalse(route.edgeScroll === content, "a paint-only update leaves the bottom edge alone")
+        XCTAssertTrue(route.edgeScroll === content)
+        XCTAssertEqual(content.reach.bottom, 0, accuracy: 0.5, "a paint-only update leaves bottom reach alone")
+        XCTAssertEqual(contentScroll.adjustedContentInset.bottom, 0, accuracy: 0.5, "a paint-only update leaves bottom inset alone")
 
         // Moving or toggling flow on an absolutely positioned sibling settles at the fresh-build layout.
         let absBeforeX = box(try node("abs-nudge")).minX
@@ -633,12 +642,15 @@ final class NavigationBottomEdgeIOSTests: XCTestCase {
         try pressAndSettle("toggle-abs-in-flow")
         try assertMatchesFreshBuild("content", underBar: false)
 
-        // A colour transition delivers intermediate style frames; none gives the scroller the bottom edge.
+        // A colour transition delivers intermediate style frames; none gives the scroller bottom reach or inset.
         try pressAndSettle("home-loading")
         try pressAndSettle("home-fixed-paint-transition")
         let transRoute = try XCTUnwrap(session.presenter.navigationHost.activeRoute)
         let transContent = try node("content")
-        XCTAssertFalse(transRoute.edgeScroll === transContent)
+        let transScroll = try XCTUnwrap(transContent.scrollView)
+        XCTAssertTrue(transRoute.edgeScroll === transContent)
+        XCTAssertEqual(transContent.reach.bottom, 0, accuracy: 0.5)
+        XCTAssertEqual(transScroll.adjustedContentInset.bottom, 0, accuracy: 0.5)
         let startColor = transContent.style["background_color"]
         let t0 = session.now()
         session.clock = t0
@@ -649,20 +661,23 @@ final class NavigationBottomEdgeIOSTests: XCTestCase {
         session.apply(session.runtime.tick(now: t0 + 40))
         let midColor = transContent.style["background_color"]
         XCTAssertNotEqual(midColor, startColor, "mid-transition tick delivered an intermediate background color")
-        XCTAssertFalse(transRoute.edgeScroll === transContent, "a mid-transition style frame leaves the bottom edge alone")
+        XCTAssertEqual(transContent.reach.bottom, 0, accuracy: 0.5, "a mid-transition style frame leaves bottom reach alone")
+        XCTAssertEqual(transScroll.adjustedContentInset.bottom, 0, accuracy: 0.5, "a mid-transition style frame leaves bottom inset alone")
 
         session.clock = t0 + 80
         session.apply(session.runtime.tick(now: t0 + 80))
         let lateColor = transContent.style["background_color"]
         XCTAssertNotEqual(lateColor, midColor, "later transition tick delivered another style frame")
-        XCTAssertFalse(transRoute.edgeScroll === transContent, "a later style frame leaves the bottom edge alone")
+        XCTAssertEqual(transContent.reach.bottom, 0, accuracy: 0.5, "a later style frame leaves bottom reach alone")
+        XCTAssertEqual(transScroll.adjustedContentInset.bottom, 0, accuracy: 0.5, "a later style frame leaves bottom inset alone")
 
         session.clock = t0 + 160
         session.apply(session.runtime.tick(now: t0 + 160))
         session.clock = nil
         try settle(route: "home")
         XCTAssertNotEqual(transContent.style["background_color"], lateColor, "transition settled at target color")
-        XCTAssertFalse(transRoute.edgeScroll === transContent, "a completed colour transition leaves the bottom edge alone")
+        XCTAssertEqual(transContent.reach.bottom, 0, accuracy: 0.5, "a completed colour transition leaves bottom reach alone")
+        XCTAssertEqual(transScroll.adjustedContentInset.bottom, 0, accuracy: 0.5, "a completed colour transition leaves bottom inset alone")
         try assertMatchesFreshBuild("content", underBar: false)
     }
 
@@ -910,7 +925,10 @@ final class NavigationBottomEdgeIOSTests: XCTestCase {
         try pressAndSettle("home-fixed-slide-x")
         let fixedRoute = try XCTUnwrap(navigation.activeRoute)
         let fixedContent = try node("content")
-        XCTAssertFalse(fixedRoute.edgeScroll === fixedContent)
+        let fixedScroll = try XCTUnwrap(fixedContent.scrollView)
+        XCTAssertTrue(fixedRoute.edgeScroll === fixedContent)
+        XCTAssertEqual(fixedContent.reach.bottom, 0, accuracy: 0.5)
+        XCTAssertEqual(fixedScroll.adjustedContentInset.bottom, 0, accuracy: 0.5)
         let fixedSyncs = navigation.syncCalls
         session.presenter.apply(wireBatch([["op": "present", "id": fixedContent.id, "property": "translate", "x": 20.0, "y": 0.0]]))
         XCTAssertEqual(navigation.syncCalls, fixedSyncs)
