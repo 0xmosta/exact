@@ -409,6 +409,49 @@ fn bootstraps(baked: &std::path::Path, registration: &serde_json::Value, files: 
         || files.iter().any(|file| !baked.join(file).exists())
 }
 
+/// Whether a build-script variable is part of a linked bake's registration,
+/// so the bake run outside Cargo sees it. Every bake reads the target's `cfg`,
+/// features and rustflags (`CARGO_ENCODED_RUSTFLAGS`, which decide whether the
+/// compatibility id keeps the whole lock); Android's also runs its linker
+/// steps outside Cargo.
+fn registers(key: &str, android: bool) -> bool {
+    let loader_path = if cfg!(windows) {
+        "PATH"
+    } else if cfg!(target_os = "macos") {
+        "DYLD_FALLBACK_LIBRARY_PATH"
+    } else {
+        "LD_LIBRARY_PATH"
+    };
+    key.starts_with("CARGO_CFG_")
+        || key.starts_with("CARGO_FEATURE_")
+        || (android
+            && (key == loader_path
+                || key.starts_with("CARGO_PKG_")
+                || key.starts_with("DEP_")
+                || matches!(
+                    key,
+                    "CARGO"
+                        | "CARGO_MANIFEST_PATH"
+                        | "CARGO_MANIFEST_LINKS"
+                        | "NUM_JOBS"
+                        | "RUSTC"
+                        | "RUSTDOC"
+                        | "RUSTC_WRAPPER"
+                        | "RUSTC_WORKSPACE_WRAPPER"
+                        | "RUSTC_LINKER"
+                )))
+        || matches!(
+            key,
+            "TARGET"
+                | "HOST"
+                | "PROFILE"
+                | "OPT_LEVEL"
+                | "DEBUG"
+                | "CARGO_MANIFEST_DIR"
+                | "CARGO_ENCODED_RUSTFLAGS"
+        )
+}
+
 /// Take the Rust sources of a linked Apple or Android bake. The build
 /// script calls this before baking and returns when it answers true.
 /// `files` names generated Rust inputs; a bake must preserve their times
@@ -438,39 +481,8 @@ pub fn take_linked(files: &[&str]) -> Result<bool, String> {
         let out_path = out.to_str().ok_or("Cargo OUT_DIR is not UTF-8")?;
         baked = baked.join(format!("{:x}", Sha256::digest(out_path.as_bytes())));
     }
-    let loader_path = if cfg!(windows) {
-        "PATH"
-    } else if cfg!(target_os = "macos") {
-        "DYLD_FALLBACK_LIBRARY_PATH"
-    } else {
-        "LD_LIBRARY_PATH"
-    };
     let variables: std::collections::BTreeMap<_, _> = env::vars()
-        .filter(|(key, _)| {
-            key.starts_with("CARGO_CFG_")
-                || key.starts_with("CARGO_FEATURE_")
-                || (android
-                    && (key == loader_path
-                        || key.starts_with("CARGO_PKG_")
-                        || key.starts_with("DEP_")
-                        || matches!(
-                            key.as_str(),
-                            "CARGO"
-                                | "CARGO_MANIFEST_PATH"
-                                | "CARGO_MANIFEST_LINKS"
-                                | "CARGO_ENCODED_RUSTFLAGS"
-                                | "NUM_JOBS"
-                                | "RUSTC"
-                                | "RUSTDOC"
-                                | "RUSTC_WRAPPER"
-                                | "RUSTC_WORKSPACE_WRAPPER"
-                                | "RUSTC_LINKER"
-                        )))
-                || matches!(
-                    key.as_str(),
-                    "TARGET" | "HOST" | "PROFILE" | "OPT_LEVEL" | "DEBUG" | "CARGO_MANIFEST_DIR"
-                )
-        })
+        .filter(|(key, _)| registers(key, android))
         .collect();
     let mut registration = serde_json::json!({
         "executable": executable, "cwd": env::current_dir().map_err(|e| e.to_string())?,
@@ -984,6 +996,17 @@ mod tests {
         std::fs::remove_file(dir.join("compat.json")).unwrap();
         assert!(super::bootstraps(&dir, &registration, &[]));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An Apple bake run outside Cargo still sees the build's rustflags.
+    #[test]
+    fn every_registration_carries_the_rustflags() {
+        for android in [false, true] {
+            assert!(super::registers("CARGO_ENCODED_RUSTFLAGS", android));
+            assert!(super::registers("CARGO_CFG_TARGET_OS", android));
+        }
+        assert!(!super::registers("RUSTC", false));
+        assert!(super::registers("RUSTC", true));
     }
 
     /// The manifest schema's `link` names are the roster's, in its order.

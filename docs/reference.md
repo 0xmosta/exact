@@ -8961,6 +8961,65 @@ only where Cargo's default-feature resolve reaches it. When only an optional
 dependency that resolve leaves off reaches it, an edit to it does not move
 the id; declare that dependency with `path` to have it counted.
 
+From the lock, the id takes what Cargo compiles into the data crate when it
+builds the platform's host crate for the target (LLP 1030.007 D3): each
+package's version, source, checksum, features and edges, over normal
+dependencies, proc-macros, and the build dependencies of crates whose build
+script Cargo schedules (respecting `[target.<triple>.<links>]` overrides in
+Cargo's configuration hierarchy, including nested `include` files).
+`cargo tree --target <target> -p <host>` on the host crate, with the host
+crate's features, supplies that graph, so neither another workspace member,
+`default-members`, nor another target can hide a change or move the id; a build
+without `--target` compiles the same crates. Host units (build scripts, their
+build dependencies, proc-macros) are selected and unified for the build machine,
+whose triple is recorded on the receipt as `buildHost` for replay and hashed
+into `dataCrate.buildHost` only when the closure runs host units (or falls back
+after reading Cargo's tree). A publisher on another machine replays the cohort
+with `--build-host`, `--target-cfg` (when target rustflags changed `rustc
+--print=cfg` without altering the build's tree), and `--links-overrides` (the
+machine-local `[target.<triple>.<links>]` overrides from `$CARGO_HOME` or
+ancestors above the project root that were active in the closure, isolating
+replay from the publisher's own `$CARGO_HOME` while keeping project configs
+live). `exact-bake` answers Cargo as `RUSTC_WORKSPACE_WRAPPER` (with
+`RUSTC_WRAPPER` cleared) for foreign build hosts and replayed `targetCfg`, so an
+optional build dependency or a later lock upgrade gated on those cfgs still
+counts. A build with non-default host features records them in `hostFeatures`,
+and the publisher replays them. No path crate's tree includes the lock, so a
+path dependency on the workspace's root package, whose directory holds it, does
+not bring the whole lock back.
+
+These builds keep the whole lock and record `wholeLock: true`, which the
+publisher replays with `--whole-lock`: a Cargo build that Exact's builders do
+not run (Cargo does not tell a build script about `--features dep/feat` or
+`--workspace`); a build whose target rustflags change `rustc --print=cfg`
+(`--cfg with_codec`, `-C target-feature=…`) in a way that alters Cargo's
+resolved tree (flags that leave the tree unchanged, such as Apple's
+`--cfg=exact_apple_deployment_targets=…` or `-Ctarget-feature=+crt-static`
+when no dependency selects on it, keep the closure and record `targetCfg` for
+replay); and a managed build in which a compiled unit or a build script other
+than the host crate's reads the lock (`include_str!("../../Cargo.lock")`, a
+hard or symbolic link to it, or `rerun-if-changed` on a directory that holds it
+or a link to it), watches an unreadable path, or forces unconditional reruns
+with a missing `rerun-if-changed` path, which bakes again before the binary is
+finalized and stays whole while those units remain in the build and unchanged. The whole lock
+also stays when the lock `lockfile()` picks differs from Cargo's effective lock
+for the workspace (a byte-identical captured `app/Cargo.lock` over
+`.exact/shells/Cargo.lock`, or `CARGO_RESOLVER_LOCKFILE_PATH` naming the same
+lock, matches), when the workspace uses feature resolver v1, when no host crate
+in the data crate's workspace links it for the target, when the host crate
+declares two features a build script sees as one (`foo-bar` and `foo_bar`),
+when the build machine is another and `exact-bake` cannot run itself as its
+rustc, where a linked registry package lacks a checksum, or where a path crate
+outside the workspace names its own in a spelling the bake does not read (an
+inline `package = { … }` without `[workspace]`, a multiline string, a nested
+array, or an escape).
+A data crate the host workspace excludes resolves from that workspace's lock
+and graph, with `--locked`; its own lock is neither read nor written.
+Captured-lock workspaces likewise resolve `[patch]` path crates from the host
+workspace. Other files outside the data crate's and its path crates' trees
+read with `include_str!` stay outside `dataCrate` (and are recorded in
+`binary.sourceInputs`).
+
 The repository's app entries use `contract::rust_entry` to select a concrete
 factory at bake time. A custom host adapter must do the same (and depend on
 `exact-logic`), or compose `Swappable::native`, `Swappable::tiered`, `Swappable::wasm` or

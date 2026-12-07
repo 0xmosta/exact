@@ -19,7 +19,9 @@
 //! field (`dev.mjs`, `exact deploy`), and a field that has no value yet is
 //! `null`, so the id is stable until the thing exists.
 
+#[cfg(test)]
 use crate::path_crates::path_crates;
+use crate::path_crates::{path_crates_in, resolve_data_crate_closure, DataCrateReplay};
 use contract::Manifest;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -94,6 +96,9 @@ pub struct Compat {
     /// The app's sources hand the executor work no grant names (LLP 1047.001
     /// D12); outside the hash, which the linked set it selects is in.
     pub host_work: bool,
+    /// Replay metadata for `dataCrate` outside the compatibility hash (LLP
+    /// 1030.007 D3): `buildHost`, `targetCfg`, and machine-local `linksOverrides`.
+    pub data_crate_replay: DataCrateReplay,
 }
 
 impl Compat {
@@ -145,6 +150,7 @@ impl Compat {
         if self.game {
             s.push_str(",\"game\":true");
         }
+        self.data_crate_replay.write_json(&mut s, canonical);
         s.push_str("}\n");
         s
     }
@@ -157,7 +163,7 @@ pub use signing::{appdrop_origin_json, check_appdrop_signing_json};
 mod sources;
 pub use sources::{
     compatibility_id, compatibility_id_pinned, compatibility_id_sources,
-    compatibility_id_sources_with_entries,
+    compatibility_id_sources_with_entries, compatibility_id_with_host, HostSpec,
 };
 pub(crate) use sources::{Compiled, Sources};
 
@@ -182,6 +188,7 @@ pub(crate) fn compatibility_id_inner(
         module,
         settings,
         compiled,
+        host,
     } = sources;
     let platform = if target.contains("android") {
         "android"
@@ -229,13 +236,14 @@ pub(crate) fn compatibility_id_inner(
     if let Some(plan) = plan {
         crate::colors::check_plan(app_dir, plan, platform)?;
     }
-    let mut compat = compatibility_with_trust(
+    let mut compat = compatibility_with_trust_host(
         app_dir,
         platform,
         target,
         manifest,
         ceiling.as_deref().or(grants),
         trust,
+        host,
     )?;
     compat.host_work = host_work;
     if preloads
@@ -548,6 +556,7 @@ pub(crate) fn commands_digest() -> String {
         .collect()
 }
 
+#[cfg(test)]
 pub(crate) fn compatibility_with_trust(
     app_dir: &Path,
     platform: &str,
@@ -555,6 +564,26 @@ pub(crate) fn compatibility_with_trust(
     manifest: &Manifest,
     grants: Option<&str>,
     trust: &str,
+) -> Result<Compat, String> {
+    compatibility_with_trust_host(
+        app_dir,
+        platform,
+        target,
+        manifest,
+        grants,
+        trust,
+        HostSpec::default(),
+    )
+}
+
+fn compatibility_with_trust_host(
+    app_dir: &Path,
+    platform: &str,
+    target: &str,
+    manifest: &Manifest,
+    grants: Option<&str>,
+    trust: &str,
+    host_spec: HostSpec<'_>,
 ) -> Result<Compat, String> {
     use serde_json::json;
     exact_update_trust::Trust::parse_str(trust)?;
@@ -711,6 +740,12 @@ pub(crate) fn compatibility_with_trust(
         .into_iter()
         .find(|p| target.contains(&format!("-{p}")))
         .unwrap_or(platform);
+    let (data_crate_value, data_crate_replay) = if rust_mode == "off" {
+        let named = manifest.rust_data()?.map(|data| data.krate);
+        data_crate(app_dir, named.as_deref(), platform, target, host_spec)?
+    } else {
+        (Value::Null, DataCrateReplay::default())
+    };
     let mut inputs = json!({
         "kernelSchema": format!("{:016x}", exact_kernel::SCHEMA_DIGEST),
         "formatVersion": exact_plan::FORMAT_VERSION,
@@ -731,12 +766,7 @@ pub(crate) fn compatibility_with_trust(
         // A binary that replaces its Rust module binds the module's ABI,
         // target and grants above, never the source it was first built
         // from: an edit there is an update, not a new cohort (LLP 1029.000 §7).
-        "dataCrate": if rust_mode == "off" {
-            let named = manifest.rust_data()?.map(|data| data.krate);
-            data_crate(app_dir, named.as_deref())?
-        } else {
-            Value::Null
-        },
+        "dataCrate": data_crate_value,
         // Each shader's reflected interface digest (LLP 1030 D8) — entry
         // points, bindings, layouts, inputs, outputs, overrides, never the
         // text — so a colour edit does not move the id and a binding edit
@@ -949,6 +979,7 @@ pub(crate) fn compatibility_with_trust(
             .get("game")
             .is_some_and(serde_json::Value::is_object),
         host_work: false,
+        data_crate_replay,
     })
 }
 
@@ -1151,24 +1182,41 @@ fn walk_notification_service(
 }
 
 /// The data crate's source-input digest (LLP 1030 D3a): its tree, the trees
-/// of the path crates it is built from, the workspace lockfile, the
-/// toolchain — never its compiled output, which a `wasm32` build can keep
-/// while the native build moved. It reads every arm of a `cfg(target_*)`
-/// branch, so the bake need not refuse one (LLP 1030 D3a, amended
-/// 2026-11-12). The crate is the one beside app.json that `rust.data`
-/// names, else `data/` (LLP 1030.007 D3). A `data/` without a `Cargo.toml` is
-/// no crate: TypeScript modules there are the bundle's, and an edit to them is
-/// an update, not a new cohort.
-fn data_crate(app_dir: &Path, named: Option<&str>) -> Result<serde_json::Value, String> {
+/// of the path crates it is built from, the lockfile or what of it the crate
+/// links (LLP 1030.007 D3; no tree counts the lock again), the toolchain —
+/// never its compiled output, which a `wasm32` build can keep while the
+/// native build moved. It reads every arm of a `cfg(target_*)` branch, so the
+/// bake need not refuse one (LLP 1030 D3a, amended 2026-11-12). The crate is
+/// the one beside app.json that `rust.data` names, else `data/` (LLP 1030.007
+/// D3). A `data/` without a `Cargo.toml` is no crate: TypeScript modules there
+/// are the bundle's, and an edit to them is an update, not a new cohort.
+fn data_crate(
+    app_dir: &Path,
+    named: Option<&str>,
+    platform: &str,
+    target: &str,
+    host_spec: HostSpec<'_>,
+) -> Result<(serde_json::Value, DataCrateReplay), String> {
     let dir = named
         .and_then(|name| crate_beside(app_dir, name))
         .unwrap_or_else(|| app_dir.join("data"));
     if !dir.join("Cargo.toml").is_file() {
-        return Ok(serde_json::Value::Null);
+        return Ok((serde_json::Value::Null, DataCrateReplay::default()));
     }
-    // Cargo may create a lockfile that the source digest must already include.
-    let dependencies = path_crates(&dir)?;
-    let (tree, files) = tree_digest(&dir)?;
+    // Resolving a workspace that has no lock yet writes one, which
+    // `lockfile()` may then pick.
+    let picked = lockfile(app_dir);
+    let found = path_crates_in(
+        &dir,
+        app_dir,
+        platform,
+        host_spec.crate_name,
+        picked.as_deref(),
+    )?;
+    let (dependencies, resolved, host_ws) = (found.crates, found.meta, found.host_ws);
+    let lock = picked.or_else(|| lockfile(app_dir));
+    let lock = lock.as_deref();
+    let (tree, files) = tree_digest(&dir, lock)?;
     let watch = std::env::var_os("OUT_DIR").is_some();
     if watch {
         println!("cargo:rerun-if-changed={}", dir.display());
@@ -1178,7 +1226,10 @@ fn data_crate(app_dir: &Path, named: Option<&str>) -> Result<serde_json::Value, 
         if watch {
             println!("cargo:rerun-if-changed={}", path.display());
         }
-        trees.entry(name).or_default().push(tree_digest(&path)?.0);
+        trees
+            .entry(name)
+            .or_default()
+            .push(tree_digest(&path, lock)?.0);
     }
     // Two path crates can share a package name (two versions; one Cargo
     // left out of the resolve). Each tree counts, in digest order, so the id
@@ -1194,36 +1245,44 @@ fn data_crate(app_dir: &Path, named: Option<&str>) -> Result<serde_json::Value, 
             (name, value)
         })
         .collect();
-    let lockfile = lockfile(app_dir).map(|p| {
-        std::fs::read(&p)
-            .map(|b| hex(&Sha256::digest(&b)))
-            .map_err(|e| format!("{}: {e}", p.display()))
-    });
-    let lockfile = match lockfile {
-        Some(r) => serde_json::Value::String(r?),
-        None => serde_json::Value::Null,
-    };
+    let load = |p: &Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+    let bytes = lock.map(load).transpose()?;
+    let resolution = resolve_data_crate_closure(
+        &resolved,
+        app_dir,
+        &dir,
+        (platform, target),
+        host_spec,
+        lock,
+        bytes.as_deref(),
+        host_ws.as_deref(),
+    )?;
     let toolchain = toolchain().map_or(serde_json::Value::Null, serde_json::Value::String);
-    let mut identity = serde_json::json!({ "tree": tree, "files": files, "lockfile": lockfile, "toolchain": toolchain });
+    let mut identity = serde_json::json!({ "tree": tree, "files": files, "toolchain": toolchain });
+    let replay = resolution.apply(&mut identity, bytes.as_deref());
     // Only a crate with path dependencies carries the key, so the ids of the
     // others are as they were.
     if !crates.is_empty() {
         identity["crates"] = serde_json::Value::Object(crates);
     }
-    Ok(identity)
+    Ok((identity, replay))
 }
 
-/// The digest of every file under `dir` and how many there are.
-fn tree_digest(dir: &Path) -> Result<(String, usize), String> {
-    let (tree, files) = tree_identity(dir)?;
+/// The digest of every file under `dir` but `lock` and how many there are.
+fn tree_digest(dir: &Path, lock: Option<&Path>) -> Result<(String, usize), String> {
+    let (tree, files) = tree_identity(dir, lock)?;
     Ok((tree, files.len()))
 }
 
-/// Every file under `dir`, ordered by the UTF-8 bytes of its `/`-joined
-/// relative path so the digest does not vary by host path separator.
-fn tree_identity(dir: &Path) -> Result<(String, Vec<(String, PathBuf)>), String> {
+/// Every file under `dir` but `lock`, ordered by the UTF-8 bytes of its
+/// `/`-joined relative path so the digest does not vary by host path separator.
+fn tree_identity(
+    dir: &Path,
+    lock: Option<&Path>,
+) -> Result<(String, Vec<(String, PathBuf)>), String> {
+    let lock = lock.and_then(|lock| lock.canonicalize().ok());
     let mut files = Vec::new();
-    walk(dir, dir, &mut files)?;
+    walk(dir, dir, lock.as_deref(), &mut files)?;
     files.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     let mut h = Sha256::new();
     for (name, path) in &files {
@@ -1257,9 +1316,14 @@ fn toolchain() -> Option<String> {
 }
 
 /// Every file under `root` as `(relative, path)` pairs with `/`-joined
-/// relative names, skipping a `target` directory (a crate built in place) and
-/// dot files.
-fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<(), String> {
+/// relative names, skipping a `target` directory (a crate built in place), dot
+/// files and `lock`.
+fn walk(
+    root: &Path,
+    dir: &Path,
+    lock: Option<&Path>,
+    out: &mut Vec<(String, PathBuf)>,
+) -> Result<(), String> {
     let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -1268,9 +1332,11 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<(),
         if name.starts_with('.') || name == "target" {
             continue;
         }
+        let skipped = name == "Cargo.lock"
+            && lock.is_some_and(|lock| path.canonicalize().is_ok_and(|at| at == lock));
         if path.is_dir() {
-            walk(root, &path, out)?;
-        } else {
+            walk(root, &path, lock, out)?;
+        } else if !skipped {
             out.push((canonical_relative(root, &path)?, path));
         }
     }
@@ -1323,7 +1389,7 @@ fn package_name(manifest: &str) -> Option<String> {
 /// The lock the data crate is built against: the app's own workspace's,
 /// else the generated workspace's (`.exact/shells/Cargo.lock`, which an app
 /// outside exact2 builds against), else the nearest one above the app.
-fn lockfile(app_dir: &Path) -> Option<PathBuf> {
+pub(crate) fn lockfile(app_dir: &Path) -> Option<PathBuf> {
     let generated = app_dir.join(".exact/shells/Cargo.lock");
     if !app_dir.join("Cargo.lock").is_file() && generated.is_file() {
         return Some(generated);
@@ -1340,104 +1406,10 @@ fn lockfile(app_dir: &Path) -> Option<PathBuf> {
     }
 }
 
-/// The declared shader inventory, by stem and interface digest;
-/// `null` when the app has no shaders.
-fn gpu_surfaces(app_dir: &Path, manifest: &Manifest) -> Result<serde_json::Value, String> {
-    // The bake, hosts and dev server share the declared-root inventory.
-    // @ref llp/1046.006.000-render-hooks.rfc.md#d5-shaders-that-live-with-the-game
-    let gate = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/app.mjs");
-    let cargo = std::env::var_os("OUT_DIR").is_some();
-    if cargo {
-        println!("cargo:rerun-if-changed={}", gate.display());
-    }
-    let code = r#"
-        import {readFileSync} from 'node:fs';
-        import {pathToFileURL} from 'node:url';
-        const {shaderFiles,shaderRoots,shaderPreludeFiles} = await import(pathToFileURL(process.argv[1]));
-        const app={dir:process.argv[2],manifest:JSON.parse(readFileSync(0,'utf8'))};
-        process.stdout.write(JSON.stringify({roots:[...shaderRoots(app),...shaderPreludeFiles(app)],files:[...shaderFiles(app)].map(([name,bytes])=>[name,bytes.toString('utf8')])}));
-    "#;
-    let manifest_json = crate::shader_manifest_json(manifest);
-    let mut command = crate::bun();
-    command
-        .args(["--input-type=module", "-e", code])
-        .arg(gate)
-        .arg(app_dir);
-    let result = crate::bun_output_with_stdin(&mut command, manifest_json.as_bytes())
-        .map_err(|e| format!("shader inventory: {}", crate::bun_error(e)))?;
-    if !result.status.success() {
-        return Err(format!(
-            "shader inventory: {}",
-            String::from_utf8_lossy(&result.stderr)
-        ));
-    }
-    let inventory: serde_json::Value =
-        serde_json::from_slice(&result.stdout).map_err(|e| e.to_string())?;
-    for root in inventory["roots"].as_array().unwrap() {
-        let path = Path::new(root.as_str().unwrap());
-        if cargo && path.exists() {
-            println!("cargo:rerun-if-changed={}", path.display());
-        }
-    }
-    let mut shaders = Vec::new();
-    for pair in inventory["files"].as_array().unwrap() {
-        let name = pair[0].as_str().unwrap();
-        let digest = exact_gpu_reflect::interface_digest(pair[1].as_str().unwrap())
-            .map_err(|e| format!("shader {name}: {e}"))?;
-        shaders.push((
-            name.trim_end_matches(".wgsl").to_string(),
-            format!("{digest:016x}"),
-        ));
-    }
-    if shaders.is_empty() {
-        return Ok(serde_json::Value::Null);
-    }
-    shaders.sort();
-    Ok(serde_json::json!(shaders
-        .into_iter()
-        .map(|(name, interface)| serde_json::json!({ "name": name, "interface": interface }))
-        .collect::<Vec<_>>()))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// JSON with sorted keys and no whitespace: the same bytes for the same
-/// inputs, whatever built the value.
-pub(crate) fn canonical(v: &serde_json::Value, out: &mut String) {
-    use serde_json::Value;
-    match v {
-        Value::Null => out.push_str("null"),
-        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Number(n) => out.push_str(&n.to_string()),
-        Value::String(s) => out.push_str(&serde_json::to_string(s).unwrap_or_default()),
-        Value::Array(items) => {
-            out.push('[');
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                canonical(item, out);
-            }
-            out.push(']');
-        }
-        Value::Object(map) => {
-            let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort();
-            out.push('{');
-            for (i, k) in keys.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                out.push_str(&serde_json::to_string(k).unwrap_or_default());
-                out.push(':');
-                canonical(&map[*k], out);
-            }
-            out.push('}');
-        }
-    }
-}
+#[path = "compat_util.rs"]
+mod util;
+use util::gpu_surfaces;
+pub(crate) use util::{canonical, hex};
 
 #[cfg(test)]
 #[path = "compat_tests.rs"]

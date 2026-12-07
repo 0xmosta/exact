@@ -403,21 +403,7 @@ pub(crate) fn asset_cards(
     // publisher and every client parse refuse the same names.
     exact_update::check_asset_names(cards.iter().filter_map(|c| c["name"].as_str()))
         .map_err(|e| format!("bake asset gate: {e}"))?;
-    // The helper has its own target directory. Other known bake destinations
-    // may also be beneath an external app: never broaden a watch over them.
-    let mut outputs = vec![
-        out.to_path_buf(),
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../target"),
-    ];
-    for name in [
-        "EXACT_BAKE_OUTPUT",
-        "CARGO_TARGET_DIR",
-        "CARGO_BUILD_BUILD_DIR",
-    ] {
-        if let Some(path) = std::env::var_os(name) {
-            outputs.push(PathBuf::from(path));
-        }
-    }
+    let outputs = watch::bake_outputs(out);
     println!("cargo:rerun-if-env-changed=EXACT_ASSET_ROOTS");
     let declared = std::env::var("EXACT_ASSET_ROOTS").ok();
     let roots = ["assets", "deck"]

@@ -228,13 +228,25 @@ function planGraph(tool, app, plan, compat, env, entries, entryName) {
  * (a snapshot's fresh web bake, or the cohort's own). This computes no native artifact. */
 function snapshotCompat(tool, app, cohort, base, built, env) {
   const inputs = base.compat.inputs;
-  const args = ['compat', app.dir, '--platform', cohort.compat.inputs.platform, '--target', cohort.compat.target, '--json'];
+  const platform = cohort.compat.inputs.platform;
+  const args = ['compat', app.dir, '--platform', platform, '--target', cohort.compat.target, '--json'];
+  if (typeof app.crate === 'function') args.push('--host', app.crate(platform));
+  const dataCrate = cohort.compat.inputs.dataCrate;
+  if (Array.isArray(dataCrate?.hostFeatures)) args.push('--host-features', dataCrate.hostFeatures.join(','));
+  const buildHost = dataCrate?.buildHost ?? cohort.compat.buildHost;
+  if (typeof buildHost === 'string') args.push('--build-host', buildHost);
+  if (dataCrate?.wholeLock === true) args.push('--whole-lock');
+  if (cohort.compat.targetCfg) args.push('--target-cfg', JSON.stringify(cohort.compat.targetCfg));
+  if (dataCrate && dataCrate.wholeLock !== true) {
+    args.push('--links-overrides', JSON.stringify(cohort.compat.linksOverrides ?? []));
+  }
   const grants = inputs.javascriptGrants ?? inputs.rustGrants ?? inputs.grantCeiling;
   if (typeof grants === 'string') args.push('--grants', grants);
   if (typeof inputs.javascriptGrants === 'string' && typeof inputs.rustGrants === 'string') args.push('--rust-grants', inputs.rustGrants);
   const settings = built.receipt && JSON.parse(built.receipt).env;
   if (settings) args.push('--settings', JSON.stringify(settings));
-  const r = spawnSync(tool, args, { env, encoding: 'utf8' });
+  const cwd = app.workspace ?? app.dir;
+  const r = spawnSync(tool, args, { ...(cwd && existsSync(cwd) ? { cwd } : {}), env, encoding: 'utf8' });
   if (r.status !== 0) refuse(r.stderr.trim());
   return JSON.parse(r.stdout);
 }
