@@ -31,6 +31,8 @@ package struct PressFeedback {
     /// True once a `pressDim` Core Animation has been added to the layer, so
     /// unpressed recycled views skip `layer.animationKeys()` inspection.
     var hasDim = false
+    /// The dim opacity depth the current `"pressDim"` edge was built for.
+    var dimDepth: Float = 0
     #endif
     /// In and back alike: a fast settle that reads as a physical give.
     package static let duration: CFTimeInterval = 0.12
@@ -514,15 +516,17 @@ extension NodeView {
 /// view a touch that becomes a pan never presses (`delaysContentTouches`),
 /// and a pan that takes one already down cancels it, which lifts it. A quick
 /// tap whose release comes before its press was presented lands dimmed and
-/// lifts a frame later (item 3). The dim is additive Core Animation on
-/// `opacity`, never the model's alpha, so it composes with every engine write
-/// and never stays behind: a constant hold of the dim's depth while pressed
-/// (`pressDim`), and per edge UIKit's animation from the step to nothing
-/// (`pressDim.in.…`, `pressDim.out.…`), which sum as UIKit's own additive
-/// animations do. Being a dissolve, not motion, it is what Reduce Motion
-/// keeps (HIG, Motion). The Mac shows AppKit's own pressed effect, which is
-/// no dim (LLP 1115.000 D6, Mac/PressLookMac.swift); tvOS nothing: its focus
-/// is the feedback.
+/// lifts a frame later (item 3). The dim is one additive Core Animation on
+/// `opacity` under key `"pressDim"`, never the model's alpha, so it composes
+/// with every engine write and never stays behind. Every value stays in
+/// `[depth, 0]`: Core Animation's render server drops positive additive opacity
+/// contributions on an opaque layer, turning a separate hold + positive edge
+/// into a 1-frame snap even while `presentation()?.opacity` eases in-process.
+/// Each edge starts at transaction commit (`beginTime = 0`), so synchronous
+/// push work on release never eats the ease or a quick tap's 1-frame hold.
+/// Being a dissolve, not motion, it is what Reduce Motion keeps (HIG, Motion).
+/// The Mac shows AppKit's own pressed effect, which is no dim (LLP 1115.000
+/// D6, Mac/PressLookMac.swift); tvOS nothing: its focus is the feedback.
 extension NodeView {
     /// The opacity a dimmed node shows, as a fraction of its own: UIKit's
     /// custom-button dim and SwiftUI's plain-style press sit near here.
@@ -553,89 +557,131 @@ extension NodeView {
         return true
     }
 
+    private var dimBaseOpacity: Float {
+        min(1, max(0, pressPaint.lookOpacity ?? ownOpacity)) * min(1, max(0, filterOpacityFactor))
+    }
+
     private var dimOpacityDepth: Float {
-        -(pressPaint.lookOpacity ?? ownOpacity) * filterOpacityFactor * (1 - Self.dimmedOpacity)
+        let base = dimBaseOpacity
+        return base > 0 ? -base * (1 - Self.dimmedOpacity) : 0
     }
 
-    /// The node's opacity changed under a dim: the hold and every edge take
-    /// the new depth, on their own clocks.
+    private var layerModelOpacity: Float {
+        layer.opacity + ((layer.animation(forKey: "lookOpacity") as? CABasicAnimation)?.toValue as? Float ?? 0)
+    }
+
+    /// The node's opacity changed under a dim: return at once when the depth
+    /// is unchanged, else re-aim `"pressDim"` from the shown dim (measured
+    /// against the old base and scaled by `depth / old`) toward `depth` while
+    /// pressed or zero while lifting. A quick tap's one-frame hold may lift
+    /// early if the depth changes inside that frame.
     func refreshDimOpacity() {
+        guard press.dimmedAt != nil || (press.hasDim && layer.animation(forKey: "pressDim") != nil) else { return }
         let depth = dimOpacityDepth
-        for (key, animation) in dimAnimations() {
-            guard let copy = animation.copy() as? CABasicAnimation else { continue }
-            copy.fromValue = key == "pressDim" || key.hasPrefix("pressDim.out.") ? depth : -depth
-            if key == "pressDim" { copy.toValue = depth }
-            layer.add(copy, forKey: key)
+        let old = press.dimDepth
+        guard abs(depth - old) >= 1e-6 else { return }
+        let from: Float
+        if old < 0, depth < 0 {
+            let oldBase = (layer as? NodeLayer)?.drawnElsewhere == true ? layerModelOpacity : -old / (1 - Self.dimmedOpacity)
+            from = shownDim(old, base: oldBase) * (depth / old)
+        } else {
+            from = 0
         }
+        press.hasDim = true
+        addDim(from: from, to: press.dimmedAt != nil ? depth : 0, depth: depth)
     }
 
-    /// Dim (`down`) or lift it. `instantly` drops it without moving.
+    /// Dim (`down`) or lift it. `instantly` lands the dim or drops it without moving.
     package func dimPress(_ down: Bool, instantly: Bool = false) {
         if !down && press.dimmedAt == nil && !press.hasDim { return }
         let now = CACurrentMediaTime()
         let depth = dimOpacityDepth
         if down {
             guard press.dimmedAt == nil else { return }
+            let from = shownDim(depth, base: layerModelOpacity)
             press.dimmedAt = now
             press.hasDim = true
-            // A release deferred a frame (item 3) is dropped: the dim shows still.
-            let deferred = dimAnimations().filter { $0.key.hasPrefix("pressDim.out.") && $0.animation.beginTime > layer.convertTime(now, from: nil) }
-            for (key, _) in deferred { layer.removeAnimation(forKey: key) }
-            let hold = CABasicAnimation(keyPath: "opacity")
-            hold.isAdditive = true
-            hold.fromValue = depth
-            hold.toValue = depth
-            hold.duration = .greatestFiniteMagnitude
-            hold.isRemovedOnCompletion = false
-            hold.fillMode = .both
-            layer.add(hold, forKey: "pressDim")
-            // Under the agent's clock (LLP 1012) the press lands, as UIKit's animations are skipped.
-            if deferred.isEmpty, !ExactEnv.agentFreezes { addDimEdge("pressDim.in.\(now)", from: -depth, at: now) }
+            addDim(from: from, to: depth, depth: depth, instantly: instantly)
             return
         }
-        guard let at = press.dimmedAt else {
+        guard press.dimmedAt != nil else {
             if instantly {
-                for (key, _) in dimAnimations() { layer.removeAnimation(forKey: key) }
+                layer.removeAnimation(forKey: "pressDim")
                 press.hasDim = false
+                press.dimDepth = 0
             }
             return
         }
         press.dimmedAt = nil
         // A view taken for another node or flying, and the agent's clock, drop the dim at once (items 4, 5).
         if instantly || ExactEnv.agentFreezes {
-            for (key, _) in dimAnimations() { layer.removeAnimation(forKey: key) }
+            layer.removeAnimation(forKey: "pressDim")
             press.hasDim = false
+            press.dimDepth = 0
             return
         }
-        layer.removeAnimation(forKey: "pressDim")
-        // Released before the press was presented: it lands dimmed and lifts a frame later.
-        var begin = now
-        if now - at < PressFeedback.unseen {
-            layer.removeAnimation(forKey: "pressDim.in.\(at)")
-            begin = now + PressFeedback.unseen
+        // Released before the press showed on screen: land dimmed a frame after commit, then lift (item 3).
+        let from = shownDim(depth, base: layerModelOpacity)
+        if abs(from) < 1e-4 {
+            addDim(from: depth, to: 0, depth: depth, after: PressFeedback.unseen)
+        } else {
+            addDim(from: from, to: 0, depth: depth)
         }
-        addDimEdge("pressDim.out.\(now)", from: depth, at: begin)
     }
 
-    /// One edge of the dim: UIKit's animation from `from` to nothing, added
-    /// to what shows. Without one (UIKit animates nothing) the edge lands.
-    private func addDimEdge(_ key: String, from: Float, at begin: CFTimeInterval) {
-        guard let edge = PlatformChange.animation() else { return }
+    /// One additive opacity edge under `"pressDim"`, held while `to < 0` and
+    /// removed on completion when lifting. With `instantly`, under the agent's
+    /// clock, or without a platform curve, it lands at `to`.
+    private func addDim(from: Float, to: Float, depth: Float, after delay: CFTimeInterval = 0, instantly: Bool = false) {
+        let hold = to < 0
+        if !hold, abs(from) < 1e-4 {
+            layer.removeAnimation(forKey: "pressDim")
+            press.hasDim = false
+            press.dimDepth = 0
+            return
+        }
+        press.dimDepth = depth
+        guard !instantly, !ExactEnv.agentFreezes, delay > 0 || abs(from - to) >= 1e-4, let edge = PlatformChange.animation() else {
+            if hold {
+                let still = CABasicAnimation(keyPath: "opacity")
+                still.isAdditive = true
+                still.fromValue = to
+                still.toValue = to
+                still.duration = .greatestFiniteMagnitude
+                still.isRemovedOnCompletion = false
+                still.fillMode = .both
+                layer.add(still, forKey: "pressDim")
+            } else {
+                layer.removeAnimation(forKey: "pressDim")
+                press.hasDim = false
+                press.dimDepth = 0
+            }
+            return
+        }
         edge.keyPath = "opacity"
         edge.isAdditive = true
         edge.fromValue = from
-        edge.toValue = 0
-        edge.beginTime = layer.convertTime(begin, from: nil)
-        edge.fillMode = .backwards
-        layer.add(edge, forKey: key)
+        edge.toValue = to
+        edge.beginTime = delay
+        edge.fillMode = .both
+        edge.isRemovedOnCompletion = !hold && delay == 0
+        if delay > 0 {
+            let group = CAAnimationGroup()
+            group.animations = [edge]
+            group.duration = delay + edge.duration
+            group.fillMode = .backwards
+            group.isRemovedOnCompletion = true
+            layer.add(group, forKey: "pressDim")
+        } else {
+            layer.add(edge, forKey: "pressDim")
+        }
     }
 
-    /// The dim's hold and edges on the layer, by key.
-    private func dimAnimations() -> [(key: String, animation: CABasicAnimation)] {
-        (layer.animationKeys() ?? []).compactMap { key in
-            guard key.hasPrefix("pressDim"), let animation = layer.animation(forKey: key) as? CABasicAnimation else { return nil }
-            return (key, animation)
-        }
+    /// Current additive dim offset from the presentation layer, clamped to
+    /// `[depth, 0]`; a concurrent CSS opacity animation is bounded by the clamp.
+    private func shownDim(_ depth: Float, base: Float) -> Float {
+        guard press.hasDim, layer.animation(forKey: "pressDim") != nil, let pres = layer.presentation() else { return 0 }
+        return max(depth, min(0, pres.opacity - base))
     }
 }
 
