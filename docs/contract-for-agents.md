@@ -3963,7 +3963,9 @@ server's id for the attachment) in the store and stop showing the resource once 
 `fetch(url, {exactBodyTo: path})`, not `arrayBuffer()` then `writeFile`: the host writes a 2xx body into the
 file as it arrives (under `fs.write`, at most 1 GiB), so a large file never enters the engine's 64 MiB heap;
 `response.exactBodyTo.bytes` is its size, and a reply that is not 2xx leaves the file untouched and reads as
-usual. Keep a picked photo by copying it to
+usual. To read slices of a file past `readFile`'s 12,582,900-byte limit (such as a ZIP directory or chunks of a large archive), call
+`storage.fs.readRange(path, position, length, { expect }?)` (or Rust `"fs.readRange"` with `{"path", "position", "length", "expect"?}`) under `fs.read`:
+`position` is in `0..=2^53 - 1`, `length` is in `0..=12,582,900` (refused upfront if larger, never shortened), EOF returns fewer or zero bytes, and optional `expect: { modifiedMs, size }` checks the opened file on any path and rejects with `ECHANGED` on mismatch. Keep a picked photo by copying it to
 `app:/data` and answering that path; never tell hosts apart in the data module
 (`HermesInternal`) to choose a source
 (LLP 1069.002 D7, LLP 1011 §2).
