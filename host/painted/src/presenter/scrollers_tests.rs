@@ -434,6 +434,7 @@ fn claimed_scroll_displacement_matches_reader_addition_order_at_3x() {
     let claim = crate::safe_area::ScrollClaim {
         reach: [20., 0., 0., 0.],
         insets: [50., 0., 0., 0.],
+        pinned_depth: 0.0,
     };
     let offset = 1004.164_f32;
     let scale = 3.0_f32;
