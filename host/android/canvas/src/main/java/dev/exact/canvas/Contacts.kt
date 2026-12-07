@@ -29,9 +29,10 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
     private var downY = 0f
     private var downTime = 0L
     private var tool = 0
-    private var claims = 0
-    /** Bit 0: sideways claim yields to [NativeModule.DRAG_HORIZONTAL]; bit 1: non-sheet vertical claim yields to [NativeModule.DRAG_VERTICAL]. */
-    private var yields = 0
+    private var primary = -1
+    private val keptByChild: (Crossing) -> Boolean = { considerHostedCrossing(it, null) }
+    /** Down-time gesture claim policy decoded once from [Native.under]. */
+    private var policy = TouchPolicy.NONE
     /** Drag axes declared by the active hosted view for this contact (sampled on admission). */
     private var hostedAxes = 0
     private var longPresses = 0
@@ -57,13 +58,13 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
                 val token = serial
                 waiting = true
                 // Let queued pointers preempt the menu before sending the long-press action to the owner.
-                view.ask(downX, downY) {
+                view.ask(downX, downY, tool) {
                     if (token == serial && !stopped) {
                         if (pending.any { it.actionMasked == MotionEvent.ACTION_POINTER_DOWN }) {
                             finishHold(null)
                         } else {
                             DragOut.held(downTime); view.forward(4, downX, downY, tool, -1L, at = -1L)
-                            view.ask(downX, downY) { words ->
+                            view.ask(downX, downY, tool) { words ->
                                 if (token == serial && !stopped) finishHold(words)
                             }
                         }
@@ -94,7 +95,7 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
         val token = serial
         // The moves that come meanwhile wait for the answer ([drain]), so a scroller cannot claim one first.
         waiting = true
-        view.ask(downX, downY) { words ->
+        view.ask(downX, downY, tool) { words ->
             if (token == serial && !stopped) {
                 if (longPressesIn(words) != longPresses) scrolling.yieldToHosted()
                 waiting = false
@@ -105,7 +106,8 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
 
     /** The count of long presses exact2 has taken, in a hit reply ([Native.under]). */
     private fun longPressesIn(words: IntArray): Int {
-        val at = 3 + 11 * words.getOrElse(1) { 0 } + (if (words.getOrElse(0) { 0 } and 32 != 0) 5 else 0)
+        val at = 3 + 11 * words.getOrElse(1) { 0 } +
+            (if (TouchPolicy.decode(words.getOrElse(0) { 0 }).hasNestedSheet) 5 else 0)
         return words.getOrElse(at + 7) { longPresses }
     }
 
@@ -114,7 +116,7 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
         val additional = pending.any { it.actionMasked == MotionEvent.ACTION_POINTER_DOWN }
         if (!additional && words != null && longPressesIn(words) != longPresses) {
             dropCandidate(); module.cancel(); hostedAxes = 0
-            if (words[0] and 64 == 0) endEngine() // A lifted reorder row still follows this contact.
+            if (!TouchPolicy.decode(words[0]).arrange) endEngine() // A lifted reorder row still follows this contact.
             scrolling.yieldToHosted()
         } else {
             contextPending = false
@@ -142,7 +144,7 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
         view.textSelection.stop()
         hold(null)
         for (e in pending) e.recycle()
-        pending.clear(); dropCandidate(); module.clear(); hostedAxes = 0; yields = 0; claims = 0; scrollsAlong = null; releaseInterception()
+        pending.clear(); dropCandidate(); module.clear(); hostedAxes = 0; policy = TouchPolicy.NONE; scrollsAlong = null; releaseInterception()
         if (field) view.fields?.cancel()
         if (engine) view.forward(3, downX, downY, tool, 0L, at = -1L)
         view.fingers.cancel(notify = !engine)
@@ -180,7 +182,7 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
                 serial++; waiting = false; hold(null)
                 if (field) view.fields?.let { it.under(it.serial, 0) }
                 field = false; engine = true
-                dropCandidate(); module.clear(); hostedAxes = 0; yields = 0; claims = 0; scrollsAlong = null
+                dropCandidate(); module.clear(); hostedAxes = 0; policy = TouchPolicy.NONE; scrollsAlong = null
                 scrolling.yieldToHosted()
                 drain()
             }
@@ -188,13 +190,13 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
         }
         val down = e.actionMasked == MotionEvent.ACTION_DOWN
         if (down) {
-            module.clear(); dropCandidate(); hostedAxes = 0; yields = 0; claims = 0; hold(null); releaseInterception()
+            module.clear(); dropCandidate(); hostedAxes = 0; policy = TouchPolicy.NONE; hold(null); releaseInterception()
             downX = e.x; downY = e.y; downTime = e.downTime; tool = e.getToolType(0)
+            primary = e.getPointerId(0)
             engine = false; field = false; scrollsAlong = null
             view.fingers.began(e)
             val caughtFling = scrolling.touch(e)
             field = !caughtFling && view.fields?.touch(e) == true
-            if (!field && !caughtFling) { engine = true; view.fingers.relay(e) }
             val token = ++serial
             val scrollToken = scrolling.serial
             val fieldToken = view.fields?.serial ?: 0
@@ -202,26 +204,17 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
             waiting = true
             // A driven down needs the admission result before it can answer the socket.
             val finger = driving
-            fun hit(done: (IntArray) -> Unit) {
-                if (finger == null) view.ask(e.x, e.y, done)
-                else {
-                    val x = e.x; val y = e.y
-                    done(view.owner?.ask { Native.under(x, y) } ?: Native.under(x, y))
-                }
-            }
-            hit { words ->
+            fun hit(words: IntArray) {
                 try {
-                    if (token != serial || stopped) return@hit
+                    if (token != serial || stopped) return
                     if (field) {
                         field = view.fields?.under(fieldToken, words.getOrElse(2) { 0 }) == true
                         engine = !field
                     }
                     if (engine) hold(first)
                     scrolling.under(scrollToken, words)
-                    val flags = words.getOrElse(0) { 0 }
-                    yields = (flags ushr 7) and 3
-                    claims = flags and 31
-                    val at = 3 + 11 * words.getOrElse(1) { 0 } + (if (flags and 32 != 0) 5 else 0)
+                    policy = TouchPolicy.decode(words.getOrElse(0) { 0 })
+                    val at = 3 + 11 * words.getOrElse(1) { 0 } + (if (policy.hasNestedSheet) 5 else 0)
                     longPresses = longPressesIn(words)
                     contextPending = words.getOrElse(at + 12) { 0 } != 0
                     if (!field && words.size >= at + 13) {
@@ -239,6 +232,18 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
                     drain()
                 } finally { first.recycle() }
             }
+            // Read the hit before pointerdown can change its touch-action. Admit it after forwarding down.
+            val x = e.x; val y = e.y; val downTool = tool
+            var dispatchingDown = true
+            var inlineReply: IntArray? = null
+            if (finger == null) {
+                view.ask(x, y, downTool) { if (dispatchingDown) inlineReply = it else hit(it) }
+            } else {
+                inlineReply = view.owner?.ask { Native.under(x, y, downTool) } ?: Native.under(x, y, downTool)
+            }
+            if (token == serial && !stopped && !field && !caughtFling) { engine = true; view.fingers.relay(e) }
+            dispatchingDown = false
+            inlineReply?.let(::hit)
             return true
         }
         if (candidate != null) {
@@ -250,63 +255,85 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
                 if (cross != null) {
                     // Offered its down, the view may yet ask to keep the drag from a sheet or claim its own axis.
                     val axes = candidate?.let { view.natives?.dragAxes(it) } ?: 0
-                    admit(!claimed(cross, true, axes))
+                    admit(!policy.claimsHosted(cross, true, axes))
                 } else if (e.actionMasked == MotionEvent.ACTION_UP) admit()
             }
             return true
         }
-        if (module.active && e.actionMasked == MotionEvent.ACTION_MOVE) {
-            val cross = crossingSample(e)
-            if (cross != null) {
-                val keeps = kept(cross.dx, cross.dy)
-                if (engine && claimed(cross, keeps, hostedAxes)) {
-                    module.clear(); hostedAxes = 0; scrollsAlong = null; releaseInterception()
-                } else {
-                    if (engine) endEngine()
-                    if (keeps) scrolling.yieldToHosted()
-                }
+        val isMove = e.actionMasked == MotionEvent.ACTION_MOVE
+        val up = e.actionMasked == MotionEvent.ACTION_UP
+        val cross = if (isMove || up) crossingSample(e) else null
+        val prefix = if (isMove && e.historySize > 0 && (engine || module.active)) object : (Int) -> Unit {
+            var count = 0
+                private set
+            override fun invoke(sample: Int) {
+                if (sample <= count) return
+                if (module.active) module.moveSamples(e, count, sample)
+                else if (engine) view.fingers.moveHistory(e, count, sample, scrolling.engineCrossing)
+                count = sample
             }
+        } else null
+        val child: ((Crossing) -> Boolean)? = if (isMove && module.active) {
+            if (prefix == null) keptByChild else { c -> considerHostedCrossing(c, prefix) }
+        } else null
+        if (isMove && cross != null) {
+            child?.invoke(cross)
         } else if (module.active && e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
             if (engine) endEngine()
             scrolling.yieldToHosted()
         }
-        if (scrolling.touch(e, disallowScrolling(e), heard = engine)) {
+        val openAxes = scrolling.openAxes
+        if (scrolling.touch(e, disallowScrolling(e), heard = engine, crossing = cross, decided = isMove,
+                keptByChild = child, beforeCrossing = prefix)) {
             driving?.scrolled = true
             hold(null); return true
         }
+        if (openAxes != scrolling.openAxes && scrollsAlong == false) scrollsAlong = null
         if (field && view.fields?.touch(e) == true) { hold(null); return true }
+        val exactCross = scrolling.engineCrossing
+        val forwarded = prefix?.count ?: 0
         if (module.owned) {
             if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) endEngine()
-            val to = module.deliver(e)
+            val to = if (forwarded == 0) module.deliver(e) else module.moveSamples(e, forwarded, e.historySize + 1)
             driving?.received(to, e.actionMasked)
             if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
                 hostedAxes = 0; scrollsAlong = null; releaseInterception()
             }
             return true
         }
-        val action = view.fingers.touch(e)
+        val action = view.fingers.touch(e, exactCross, forwarded)
         if (action < 0) return true
-        if (action != 2 || crossingSample(e) != null) hold(null)
+        if (action != 2 || cross != null) hold(null)
         if (action == 1) Exact.touched = e.eventTime
-        if (engine) view.fingers.forward(e, action)
+        if (engine) view.fingers.forward(e, action, exactCross, includeHistory = forwarded == 0)
         if (action == 1 || action == 3) engine = false
         return true
     }
 
-    /** Whether the hosted view that has the contact keeps its drag along ([dx], [dy]) from a scroller or sheet around
-     * it: it asked its parent not to intercept, declared the crossing drag axis ([NativeModule.dragAxes]), or is a
-     * WebView that can scroll the way the finger went past the slop (`canScroll`). The axis check is latched once, at
-     * the first sample past the slop, so later drift off-axis during an active scrub or scroll stays with one owner. */
-    private fun kept(dx: Float, dy: Float): Boolean {
-        if (view.natives?.keeps == true) return true
-        if (scrollsAlong == null) scrollsAlong = keepsAxis(dx, dy)
-        return scrollsAlong == true
+    /** A hosted view gets first use of its declared drag axis or WebView travel unless Exact has a hard claim. */
+    private fun considerHostedCrossing(c: Crossing, beforeCrossing: ((Int) -> Unit)?): Boolean {
+        if (!module.active) return false
+        val along = scrollsAlong == true || keepsAxis(c.dx, c.dy, c.sideways)
+        scrollsAlong = along
+        fun keeps() = along || view.natives?.keeps == true
+        if (engine && policy.claimsHosted(c, keeps(), hostedAxes)) {
+            beforeCrossing?.invoke(c.sampleIndex)
+            if (policy.claimsHosted(c, keeps(), hostedAxes)) {
+                module.clear(); hostedAxes = 0; scrollsAlong = null; releaseInterception()
+                return false
+            }
+        }
+        if (keeps()) {
+            if (engine) endEngine()
+            scrolling.yieldToHosted()
+            return true
+        }
+        return false
     }
 
-    private fun keepsAxis(dx: Float, dy: Float): Boolean {
-        val axisClaim = if (abs(dx) > abs(dy)) hostedAxes and NativeModule.DRAG_HORIZONTAL != 0
-        else hostedAxes and NativeModule.DRAG_VERTICAL != 0
-        return axisClaim || module.scrolls(dx, dy)
+    private fun keepsAxis(dx: Float, dy: Float, sideways: Boolean = abs(dx) > abs(dy)): Boolean {
+        val axis = if (sideways) NativeModule.DRAG_HORIZONTAL else NativeModule.DRAG_VERTICAL
+        return hostedAxes and axis != 0 || module.scrolls(sideways, if (sideways) dx else dy)
     }
 
     /** Whether scrolling (including a zoomable scroller's Euclidean-slop pan) must yield on [e]. */
@@ -315,34 +342,18 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
         if (view.natives?.keeps == true || scrollsAlong == true) return true
         if (scrollsAlong != null || e.actionMasked != MotionEvent.ACTION_MOVE) return false
         for (h in 0..e.historySize) {
-            val dx = sampleX(e, h) - downX; val dy = sampleY(e, h) - downY
+            val dx = e.sampleX(0, h) - downX; val dy = e.sampleY(0, h) - downY
             if (hypot(dx, dy) > slop && keepsAxis(dx, dy)) return true
         }
         return false
     }
 
-    private fun crossingSample(e: MotionEvent): Crossing? =
-        Crossing.of(downX, downY, slop.toFloat(), e.historySize + 1, { sampleX(e, it) }, { sampleY(e, it) })
-
-    private fun sampleX(e: MotionEvent, index: Int) = if (index < e.historySize) e.getHistoricalX(index) else e.x
-    private fun sampleY(e: MotionEvent, index: Int) = if (index < e.historySize) e.getHistoricalY(index) else e.y
-
-    /** Whether a drag past the slop is Exact's and not the hosted view's. A gesture's claim
-     * on that axis is (bits 0 and 1 of the hit reply's claims), except when [yields] marks a strict ancestor `pan` or
-     * CSS `touch-action` claim and [axes] declares that axis (LLP 1133.008 D8 item 6). Bit 2 says the up-and-down claim
-     * is a sheet's drag alone (`BottomSheetBehavior`), so not from a view that [kept] its touch. Bits 3 and 4 are the
-     * sheet's upward and downward claims over a nested scroller. */
-    private fun claimed(crossing: Crossing, kept: Boolean, axes: Int): Boolean =
-        if (crossing.sideways) {
-            claims and 1 != 0 && !(axes and NativeModule.DRAG_HORIZONTAL != 0 && yields and 1 != 0)
-        } else {
-            val exactY = claims and 2 != 0 && !(
-                (kept && claims and 4 != 0) ||
-                (axes and NativeModule.DRAG_VERTICAL != 0 && yields and 2 != 0)
-            )
-            val nestedSheetY = !kept && claims and (if (crossing.dySign < 0) 8 else 16) != 0
-            exactY || nestedSheetY
-        }
+    private fun crossingSample(e: MotionEvent): Crossing? {
+        val i = e.findPointerIndex(primary)
+        if (i < 0 || scrolling.openAxes == 0) return null
+        return Crossing.of(downX, downY, slop.toFloat(), e.historySize + 1,
+            { e.sampleX(i, it) }, { e.sampleY(i, it) }, scrolling.openAxes)
+    }
 
     private fun admit(offer: Boolean = true) {
         val v = candidate ?: return
@@ -355,7 +366,7 @@ internal class Contacts(private val view: ExactView, private val scrolling: Scro
             scrolling.hosted()
             // Android starts its long-click timer on down. Keep Exact's contact until movement chooses an axis,
             // so a native button can recognize a hold without taking the surrounding row's swipe.
-            if (claims == 0) endEngine()
+            if (!policy.anyClaim) endEngine()
         } else {
             hostedAxes = 0
             releaseInterception()

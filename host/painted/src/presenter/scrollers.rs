@@ -6,10 +6,7 @@
 //! - **Which scrollers are under a point** ([`Presenter::scrollers_at`]):
 //!   the scroll containers from the node hit there outward, then the page,
 //!   each with the axes it takes part on, how far it scrolls, where it is,
-//!   and the box it shows in; and which axes the presenter's own gestures
-//!   there claim (a swipe row sideways, a reorder grip up and down, a `pan`
-//!   where its `touch-action` does not give the axis to scrolling). A drag
-//!   along a claimed axis stays the presenter's, by the rules it has.
+//!   its box and the directions its gestures claim from the shell.
 //! - **The reader moved one** ([`Presenter::reader_scrolled`]): by a
 //!   distance, clamped here. The reader is the authority while its gesture
 //!   or fling runs.
@@ -25,8 +22,10 @@
 //!
 //! A scroll that wins a touch cancels that touch here
 //! ([`Presenter::pointer_cancel`]): no press fires for it.
+pub use super::contact::policy::PanSet;
 use super::contact::{policy, Candidate};
 use super::*;
+use exact_kernel::NodeKey;
 use std::collections::BTreeSet;
 
 #[cfg(test)]
@@ -67,18 +66,13 @@ pub struct Under {
     /// other than `auto` ends the chain on its axis. A zoomable container
     /// is there with no axes while it has no travel.
     pub chain: Vec<Scroller>,
-    /// The axes (sideways; up and down) a gesture of the presenter's own
-    /// there would take.
-    pub claims: (bool, bool),
-    /// The axes claimed by an exclusive Exact gesture (`Swipe`, `Height`,
+    /// Physical scroll directions a gesture of the presenter's own there claims.
+    pub claims: PanSet,
+    /// Directions claimed by an exclusive Exact gesture (`Swipe`, `Height`,
     /// `Transform`, `Group`/`Lift`, a `pan` on the hit node itself, or a modal
     /// scrim) that a hosted view's `dragAxes` cannot override (LLP 1133.008 D8 item 6).
-    pub hard_claims: (bool, bool),
-    /// Whether the claim on up and down is the top sheet's drag and no
-    /// gesture's. The sheet takes a drag as a parent intercepts one: a
-    /// shell leaves it with a hosted view that asked its parents not to
-    /// (Android's `requestDisallowInterceptTouchEvent`), which a gesture's
-    /// claim is not subject to.
+    pub hard_claims: PanSet,
+    /// Whether the top sheet's vertical drag yields to hosted views that disallow interception.
     pub sheet: bool,
     /// Finger directions a nested sheet takes: up before its list, down at
     /// the list's start. The reader retains scrolling and fling physics.
@@ -152,6 +146,15 @@ impl Reader {
 
 const X: i32 = 1;
 const Y: i32 = 2;
+/// Word 0 of [`Presenter::reader_under`] (`TouchPolicy` in `Crossing.kt`):
+/// bits 0..3 carry [`PanSet`] claims, bits 4..7 carry the yieldable subset.
+pub(in crate::presenter) const UNDER_YIELD_SHIFT: u32 = 4;
+pub(in crate::presenter) const UNDER_SHEET: i32 = 1 << 8;
+pub(in crate::presenter) const UNDER_SHEET_UP: i32 = 1 << 9;
+pub(in crate::presenter) const UNDER_SHEET_DOWN: i32 = 1 << 10;
+pub(in crate::presenter) const UNDER_NESTED_SHEET: i32 = 1 << 11;
+pub(in crate::presenter) const UNDER_ARRANGE: i32 = 1 << 12;
+pub(in crate::presenter) const UNDER_PINCHES: i32 = 1 << 13;
 const NODE: i32 = 4;
 const BARLESS: i32 = 8;
 /// Bits 6 and 7: what a drag of it does to the keyboard, its authored
@@ -282,7 +285,7 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// The scrollers under a point of the viewport, innermost first, and
-    /// the axes the presenter's own gestures there claim.
+    /// the physical scroll directions claimed by the presenter's gestures.
     pub fn scrollers_at(&mut self, x: f32, y: f32) -> Under {
         let Some(hit) = self.reader.scoped_hit.unwrap_or_else(|| self.hit(x, y)) else {
             return Under::default();
@@ -338,8 +341,8 @@ impl<D: DataSource> Presenter<D> {
             Some(false) => {
                 return Under {
                     chain: Vec::new(),
-                    claims: (true, true),
-                    hard_claims: (true, true),
+                    claims: PanSet::ALL,
+                    hard_claims: PanSet::ALL,
                     sheet: false,
                     sheet_directions,
                     nested_sheet,
@@ -349,14 +352,20 @@ impl<D: DataSource> Presenter<D> {
             Some(true) => {
                 let route = self.top_sheet().map(|(id, _)| id);
                 chain.retain(|s| s.id != PAGE && route.is_some_and(|r| self.is_inside(s.id, r)));
-                if !claims.1 {
-                    sheet_directions = self.sheet_drag_directions(&chain);
+                if !claims.contains(PanSet::Y) {
+                    let raw = self.sheet_drag_directions(&chain);
+                    sheet_directions = (
+                        raw.0 && !claims.contains(PanSet::DOWN),
+                        raw.1 && !claims.contains(PanSet::UP),
+                    );
                     if chain.iter().any(|s| s.axes.1 && s.max.1 > 0.) {
                         nested_sheet = self.nested_sheet_bounds();
                     }
                 }
                 sheet = sheet_directions == (true, true);
-                claims.1 |= sheet;
+                if sheet {
+                    claims = claims.union(PanSet::Y);
+                }
             }
             None => {}
         }
@@ -371,94 +380,100 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    /// The axes a contact on `hit` would be the presenter's own gesture
-    /// along: what its candidates accept (`contact.rs`), alongside the subset
-    /// (`hard_claims`) that comes from an exclusive Exact gesture rather than
-    /// a strict ancestor `pan` or CSS `touch-action` (LLP 1133.008 D8 item 6).
-    fn claims_at(&self, hit: ViewId, at_x: f32) -> ((bool, bool), (bool, bool)) {
+    /// Physical scroll directions a contact on `hit` would be the presenter's
+    /// own gesture along: what its candidates accept (`contact.rs`), alongside
+    /// the subset (`hard_claims`) that comes from an exclusive Exact gesture
+    /// rather than a strict ancestor `pan` or CSS `touch-action` (LLP 1133.008 D8 item 6).
+    fn claims_at(&self, hit: ViewId, at_x: f32) -> (PanSet, PanSet) {
         let kernel = self.host.kernel();
         let Some(key) = kernel.node(hit).map(|n| n.key) else {
-            return ((false, false), (false, false));
+            return (PanSet::NONE, PanSet::NONE);
         };
         if !self.input_allowed(key) {
-            return ((false, false), (false, false));
+            return (PanSet::NONE, PanSet::NONE);
         }
+        let (allowed, ends) = policy::walk(kernel, key);
+        let scope = |candidate| self.claim_scope(key, candidate, ends);
+        let css_claims = |candidate| {
+            kernel.node_by_key(candidate).map_or(PanSet::NONE, |n| {
+                policy::gives(n.style.touch_action)
+                    .kept()
+                    .intersect(scope(candidate))
+            })
+        };
         if !self.input_live(key) {
             let Some(Candidate::Pan(pan_key)) = self.pan_candidate(key) else {
-                return ((false, false), (false, false));
+                return (PanSet::NONE, PanSet::NONE);
             };
-            let claims = kernel.node_by_key(pan_key).map_or((false, false), |n| {
-                policy::gives(n.style.touch_action).kept_axes()
-            });
-            return (claims, (false, false));
+            return (css_claims(pan_key), PanSet::NONE);
         }
-        let mut claims = self.touch_kept(key);
-        let mut hard = (false, false);
+        let mut claims = allowed.kept();
+        let mut hard = PanSet::NONE;
         for candidate in self.candidates(key) {
-            let ((x, y), exclusive) = match candidate {
+            let (claimed, exclusive) = match candidate {
                 // An ordinary grip takes a finger on the platform's long press.
                 // Before then only touch-action keeps the list from scrolling.
-                Candidate::Arrange(_) => ((false, false), false),
-                Candidate::Height { .. } => ((false, true), true),
-                Candidate::Swipe(_) => {
+                Candidate::Arrange(_) => (PanSet::NONE, false),
+                Candidate::Height { .. } => (PanSet::Y, true),
+                Candidate::Swipe(swipe_key) => {
                     if self.in_gesture_edge(at_x) {
-                        ((false, false), false)
+                        (PanSet::NONE, false)
                     } else {
-                        ((true, false), true)
+                        (css_claims(swipe_key).intersect(PanSet::X), true)
                     }
                 }
-                Candidate::Transform(b) => {
-                    if b.axis == exact_kernel::TransformDragAxis::X && self.in_gesture_edge(at_x) {
-                        ((false, false), false)
-                    } else {
-                        let (ax, ay) = kernel.node_by_key(b.handle).map_or((false, false), |n| {
-                            let action = n.style.touch_action;
-                            if matches!(
-                                action,
-                                exact_kernel::TouchAction::Auto
-                                    | exact_kernel::TouchAction::Manipulation
-                            ) {
-                                (true, true)
-                            } else {
-                                policy::gives(action).kept_axes()
-                            }
-                        });
-                        let (cx, cy) = match b.axis {
-                            exact_kernel::TransformDragAxis::Both => (ax, ay),
-                            exact_kernel::TransformDragAxis::X => (ax, false),
-                            exact_kernel::TransformDragAxis::Y => (false, ay),
-                        };
-                        ((cx, cy), true)
-                    }
-                }
+                Candidate::Transform(b) => (self.transform_claim(b, scope(b.handle), at_x), true),
                 // A mouse's lift takes a drag in any direction (LLP 1094.000 D13).
-                Candidate::Group(_) | Candidate::Lift { .. } => ((true, true), true),
+                Candidate::Group(_) | Candidate::Lift { .. } => (PanSet::ALL, true),
                 // A `pan` hears what its `touch-action` does not give to
                 // scrolling, as a browser cancels a pointer it pans with.
                 // Only a `pan` on the hit node itself is exclusive over a hosted
                 // view's `dragAxes`; a strict ancestor `pan` yields (LLP 1133.008 D8 item 6).
-                Candidate::Pan(pan_key) => (
-                    kernel.node_by_key(pan_key).map_or((false, false), |n| {
-                        policy::gives(n.style.touch_action).kept_axes()
-                    }),
-                    pan_key == key,
-                ),
+                Candidate::Pan(pan_key) if pan_key == key => (css_claims(pan_key), true),
+                Candidate::Pan(_) => (PanSet::NONE, false),
             };
-            claims = (claims.0 || x, claims.1 || y);
+            claims = claims.union(claimed);
             if exclusive {
-                hard = (hard.0 || x, hard.1 || y);
+                hard = hard.union(claimed);
             }
         }
+        debug_assert!(hard.without(claims).is_empty());
         (claims, hard)
     }
 
-    /// The axes a finger on `hit` keeps from the platform's panning, along the
-    /// per-axis [`policy::walk`] (LLP 1057.001 §1 rule 2) with per-node axis
-    /// collapse for the current two-bit wire. A browser pans along none of them
-    /// and so cancels no pointer for a move along one: the page goes on hearing
-    /// it.
-    pub(super) fn touch_kept(&self, hit: exact_kernel::NodeKey) -> (bool, bool) {
-        policy::walk(self.host.kernel(), hit).axis_kept()
+    pub(super) fn claim_scope(&self, hit: NodeKey, candidate: NodeKey, ends: [usize; 2]) -> PanSet {
+        let Some(depth) = self.depth(hit, candidate) else {
+            return PanSet::NONE;
+        };
+        [(PanSet::X, ends[0]), (PanSet::Y, ends[1])]
+            .into_iter()
+            .filter(|&(_, end)| depth <= end)
+            .fold(PanSet::NONE, |scope, (axis, _)| scope.union(axis))
+    }
+
+    pub(super) fn transform_claim(
+        &self,
+        b: exact_kernel::TransformDragBinding,
+        scope: PanSet,
+        x: f32,
+    ) -> PanSet {
+        use exact_kernel::{TouchAction, TransformDragAxis};
+        let axis = match b.axis {
+            TransformDragAxis::Both => PanSet::ALL,
+            TransformDragAxis::X if self.in_gesture_edge(x) => return PanSet::NONE,
+            TransformDragAxis::X => PanSet::X,
+            TransformDragAxis::Y => PanSet::Y,
+        };
+        self.host
+            .kernel()
+            .node_by_key(b.handle)
+            .map_or(PanSet::NONE, |n| {
+                let kept = match n.style.touch_action {
+                    TouchAction::Auto | TouchAction::Manipulation => PanSet::ALL,
+                    action => policy::gives(action).kept(),
+                };
+                kept.intersect(scope).intersect(axis)
+            })
     }
 
     /// Scroll `id` to `to`, clamped to its travel on the axes it scrolls
@@ -794,22 +809,24 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// [`Presenter::scrollers_at`] for a reader, in its pixels (`scale` to a
-    /// point): the claims (bit 0 sideways, bit 1 up and down, bit 2 the
-    /// latter is a sheet's drag alone: [`Under::sheet`], bits 3 and 4 its
-    /// upward and downward claims over a list, bit 5 nested sheet follows,
-    /// bit 6 a lifted reorder row, bit 7 sideways claim yields to a hosted
-    /// view's `dragAxes`, bit 8 non-sheet vertical claim yields to a hosted
-    /// view's `dragAxes`, bit 9 a second finger may pair with this one on a
-    /// transform, which the reader then waits on: [`Presenter::note_pair`]), a count, the
-    /// hosted text field the touch is for (0: none; LLP 1115.001 D8), and
-    /// eleven words a scroller: id, flags (bit 0 it takes a sideways drag
-    /// from here, bit 1 one up or down, bit 2 it has rows the reader can
-    /// move, bit 3 no scrollbar, bit 4 it hears `refresh`, bit 5 its
-    /// `refreshing` is true, bit 6 a drag of it puts the keyboard away and
-    /// bit 7 the keyboard follows that drag, bit 8 it zooms, bit 9 a double
-    /// tap from here zooms it), revision, then as float bits its offset
-    /// (x, y), its farthest offset (x, y) and its port (x, y, width, height). The reader is told
-    /// of each from now on ([`Presenter::reader_scrollers`]).
+    /// point): word 0 encodes the claim policy (bits 0..3: physical scroll
+    /// directions [`PanSet::LEFT`], [`PanSet::RIGHT`], [`PanSet::UP`],
+    /// [`PanSet::DOWN`]; bits 4..7: the subset of those claims that yields to a
+    /// hosted view's `dragAxes`; bit 8: vertical claim is a sheet's drag alone:
+    /// [`Under::sheet`]; bits 9 and 10: a nested sheet's upward and downward
+    /// finger-drag claims over a list; bit 11: five nested-sheet words follow
+    /// the scrollers; bit 12: a lifted reorder row; bit 13: a second finger may
+    /// pair with this one on a transform, which the reader then waits on:
+    /// [`Presenter::note_pair`]), a count, the hosted text field the touch is
+    /// for (0: none; LLP 1115.001 D8), and eleven words a scroller: id, flags
+    /// (bit 0 it takes a sideways drag from here, bit 1 one up or down, bit 2
+    /// it has rows the reader can move, bit 3 no scrollbar, bit 4 it hears
+    /// `refresh`, bit 5 its `refreshing` is true, bit 6 a drag of it puts the
+    /// keyboard away and bit 7 the keyboard follows that drag, bit 8 it zooms,
+    /// bit 9 a double tap from here zooms it), revision, then as float bits its
+    /// offset (x, y), its farthest offset (x, y) and its port (x, y, width,
+    /// height). The reader is told of each from now on
+    /// ([`Presenter::reader_scrollers`]).
     pub fn reader_under(&mut self, x: f32, y: f32, scale: f32) -> Vec<i32> {
         self.scroll_end_release_all();
         let prev = self.reader.scoped_hit;
@@ -817,28 +834,41 @@ impl<D: DataSource> Presenter<D> {
         self.reader.scoped_hit = Some(hit);
         let under = self.scrollers_at(x / scale, y / scale);
         self.reader.scoped_hit = prev;
-        let mut out = vec![
-            i32::from(under.claims.0)
-                | i32::from(under.claims.1) << 1
-                | i32::from(under.sheet) << 2
-                | i32::from(under.sheet_directions.0 && !under.sheet) << 3
-                | i32::from(under.sheet_directions.1 && !under.sheet) << 4
-                | i32::from(under.claims.0 && !under.hard_claims.0) << 7
-                | i32::from(under.claims.1 && !under.hard_claims.1 && !under.sheet) << 8,
-            under.chain.len() as i32,
-            under.field.unwrap_or(0) as i32,
-        ];
+        debug_assert!(under.hard_claims.without(under.claims).is_empty());
+        debug_assert!(!under.sheet || under.claims.contains(PanSet::Y));
+        let yields = under
+            .claims
+            .without(under.hard_claims)
+            .without(if under.sheet { PanSet::Y } else { PanSet::NONE });
+        let mut word0 = i32::from(under.claims.bits())
+            | (i32::from(yields.bits()) << UNDER_YIELD_SHIFT)
+            | if under.sheet { UNDER_SHEET } else { 0 }
+            | if under.sheet_directions.0 && !under.sheet {
+                UNDER_SHEET_UP
+            } else {
+                0
+            }
+            | if under.sheet_directions.1 && !under.sheet {
+                UNDER_SHEET_DOWN
+            } else {
+                0
+            };
         if self
             .contact
             .as_ref()
             .and_then(|c| c.hold.as_ref())
             .is_some_and(|h| matches!(h.kind, super::contact::HeldKind::Arrange(_)))
         {
-            out[0] |= 64;
+            word0 |= UNDER_ARRANGE;
         }
         if hit.is_some_and(|hit| self.pinch_binding_at(hit).is_some()) {
-            out[0] |= 512;
+            word0 |= UNDER_PINCHES;
         }
+        let mut out = vec![
+            word0,
+            under.chain.len() as i32,
+            under.field.unwrap_or(0) as i32,
+        ];
         let tapped = hit.and_then(|hit| self.double_tap_container(hit));
         for s in &under.chain {
             let allows_pinch = hit.is_some_and(|hit| self.allows_touch_zoom(hit, Some(s.id)));
@@ -848,20 +878,29 @@ impl<D: DataSource> Presenter<D> {
             out.extend(self.reader_link(s, flags, scale));
         }
         if let Some((modal, bounds)) = under.nested_sheet {
-            out[0] |= 32;
+            out[0] |= UNDER_NESTED_SHEET;
             out.extend([modal.index as i32, modal.generation as i32]);
             out.extend(bounds.map(|v| bits(v * scale)));
         }
         out
     }
 
-    #[cfg(target_os = "android")]
-    pub(crate) fn reader_under_and_module(&mut self, x: f32, y: f32, scale: f32) -> Vec<i32> {
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn reader_under_and_module(
+        &mut self,
+        x: f32,
+        y: f32,
+        scale: f32,
+        kind: PointerKind,
+    ) -> Vec<i32> {
         self.scroll_end_release_all();
         let hit = self.hit(x / scale, y / scale);
         self.reader.scoped_hit = Some(hit);
+        let previous = self.pointer_kind;
+        self.set_pointer_kind(kind);
         let mut words = self.reader_under(x, y, scale);
         words.extend(self.reader_module(x, y, scale));
+        self.set_pointer_kind(previous);
         self.reader.scoped_hit = None;
         words
     }

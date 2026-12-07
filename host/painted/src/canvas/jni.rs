@@ -524,8 +524,9 @@ macro_rules! canvas_jni {
                 _class: jclass,
                 x: jfloat,
                 y: jfloat,
+                tool: jint,
             ) -> jintArray {
-                let words = with(|h| h.under(x, y)).unwrap_or_else(|| vec![0, 0, 0]);
+                let words = with(|h| h.under(x, y, tool)).unwrap_or_else(|| vec![0, 0, 0]);
                 ints(env, &words)
             }
 
@@ -724,8 +725,9 @@ macro_rules! canvas_jni {
                 y: jfloat,
                 tool: jint,
                 at: jlong,
+                crossing: jint,
             ) -> jintArray {
-                with(|h| h.touch(action, x, y, tool, at)).flatten().map_or(std::ptr::null_mut(), |words| ints(env, &words))
+                with(|h| h.touch(action, x, y, tool, at, crossing)).flatten().map_or(std::ptr::null_mut(), |words| ints(env, &words))
             }
 
             /// Whether a touch is down on the view, before the reader routes

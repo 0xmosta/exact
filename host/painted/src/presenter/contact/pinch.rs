@@ -12,6 +12,7 @@ pub(super) struct Pinch {
     binding: TransformDragBinding,
     revision: u64,
     began: f64,
+    kept: policy::PanSet,
     scroll: [Option<ViewId>; 2],
     scrolling: Option<(ViewId, usize)>,
     starts: [Point; 2],
@@ -210,16 +211,8 @@ impl<D: DataSource> Presenter<D> {
         };
         let under = self.scrollers_at(origin.0, origin.1);
         let scroll = [
-            under
-                .chain
-                .iter()
-                .find(|s| !kept.0 && s.axes.0)
-                .map(|s| s.id),
-            under
-                .chain
-                .iter()
-                .find(|s| !kept.1 && s.axes.1)
-                .map(|s| s.id),
+            under.chain.iter().find(|s| s.axes.0).map(|s| s.id),
+            under.chain.iter().find(|s| s.axes.1).map(|s| s.id),
         ];
         let c = self.contact.as_mut().unwrap();
         let values = c
@@ -243,6 +236,7 @@ impl<D: DataSource> Presenter<D> {
             binding,
             revision,
             began: event,
+            kept,
             plane,
             scroll,
             scrolling: None,
@@ -377,6 +371,9 @@ impl<D: DataSource> Presenter<D> {
             let spread = (span - distance).abs();
             c.pinch = Some(p);
             let axis = usize::from(dy.abs() >= dx.abs());
+            let dir = policy::PanSet::from_delta(axis == 0, dx as f64, dy as f64);
+            let scroll_target =
+                p.scroll[axis].filter(|_| !dir.is_empty() && !p.kept.intersects(dir));
             let past_slop = travel > self.slop || spread > self.slop;
             // Windows reports the two positions separately. A single moving finger
             // on a scrollable axis can be the first half of either gesture.
@@ -384,7 +381,7 @@ impl<D: DataSource> Presenter<D> {
                 && companion.is_none()
                 && previous.first.1 == p.starts[0]
                 && previous.second.is_some_and(|s| s.1 == p.starts[1])
-                && p.scroll[axis].is_some()
+                && scroll_target.is_some()
                 && p.second
                     .is_some_and(|s| (p.first.1 == p.starts[0]) != (s.1 == p.starts[1]));
             if p.scrolling.is_none() && (!past_slop || ambiguous) {
@@ -411,7 +408,7 @@ impl<D: DataSource> Presenter<D> {
                 && travel > self.slop
                 && (spread <= self.slop || parallel && 2. * travel >= spread)
             {
-                p.scrolling = p.scroll[axis].map(|id| (id, axis));
+                p.scrolling = scroll_target.map(|id| (id, axis));
             }
             if let Some((target, axis)) = p.scrolling {
                 if self.zooms.shell_taps {

@@ -307,10 +307,10 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         return true
     }
 
-    /** The hit reply follows the down on the engine's thread. */
-    internal fun ask(x: Float, y: Float, then: (IntArray) -> Unit) {
+    /** Ask for the hit on the engine's thread. */
+    internal fun ask(x: Float, y: Float, tool: Int, then: (IntArray) -> Unit) {
         val o = owner
-        if (o != null) o.under(x, y) { u, at -> scrolling.replied(u, at); then(u) } else then(Native.under(x, y))
+        if (o != null) o.under(x, y, tool) { u, at -> scrolling.replied(u, at); then(u) } else then(Native.under(x, y, tool))
     }
 
     /** [Native.snapsAround], on exact2's thread when it has one. */
@@ -341,7 +341,8 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     private var heard = false
 
     /** Forward a touch in view pixels. A negative [wait] uses the action's usual wait in milliseconds. */
-    internal fun forward(action: Int, x: Float, y: Float, tool: Int, wait: Long, at: Long, history: MotionEvent? = null, sample: Int = Int.MAX_VALUE) {
+    internal fun forward(action: Int, x: Float, y: Float, tool: Int, wait: Long, at: Long, history: MotionEvent? = null,
+        sample: Int = Int.MAX_VALUE, crossing: Int = 0, crossingSample: Int = Int.MAX_VALUE) {
         // A scroll that takes a hosted field's touch cancels it in the field: exact2 never heard of it.
         if (action == 3 && fields?.cancel() == true) return
         // Nor is a touch whose end exact2 has heard cancelled there: one that lifted before exact2's answer for its
@@ -364,14 +365,15 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
                 o.held(true)
             }
             if (action == 1 || action == 3) { holdFrom = 0L; removeCallbacks(unpin); if (holdScheduled) { android.view.Choreographer.getInstance().removeFrameCallback(holder); holdScheduled = false } }
-            val answered = o.touch(action, x, y, tool, if (wait >= 0) wait else if (press) 0L else if (action == 2) 2L else releaseWait, at, history, scrolling.onHeightRelease(action), scrolling.onPaired(sample))
+            val answered = o.touch(action, x, y, tool, if (wait >= 0) wait else if (press) 0L else if (action == 2) 2L else releaseWait, at, history, scrolling.onHeightRelease(action), scrolling.onPaired(sample), crossing, crossingSample)
             if (action == 1 || action == 3) o.held(false)
             if (answered) publish()
             return
         }
         val paired = scrolling.onPaired(sample)
-        history?.forwardHistory(tool) { h -> scrolling.heard(null, paired, h) }
-        scrolling.heard(Native.touch(action, x, y, tool, at), paired)
+        history?.forwardHistory(tool, crossing, crossingSample) { h -> scrolling.heard(null, paired, h) }
+        val current = if (crossingSample >= (history?.historySize ?: 0)) crossing else 0
+        scrolling.heard(Native.touch(action, x, y, tool, at, current), paired)
         // A frame only when the touch changed what exact2 draws (a down on a plain row changes nothing).
         if (started) pump()
     }

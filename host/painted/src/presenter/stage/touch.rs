@@ -3,7 +3,7 @@
 //! **A sheet's drag.** A press on the scrim dismisses the sheet unless its
 //! route says `closedby="none"`. A contact on the sheet where nothing under
 //! it scrolls up and down (its handle, a header, a form's rows) presses
-//! what it is on until it has moved Android's 8-point slop vertically;
+//! what it is on until it has moved past touch slop vertically;
 //! past that the sheet follows the finger, what it pressed is let go, and
 //! on release it settles on the detent its speed carries it to, or leaves
 //! the window down, which is the route's Back. Where a scroller is under
@@ -26,9 +26,10 @@
 //! from a source runs its container's return (`zoom.rs`). One whose pop
 //! flies names stays in place while the gesture seeks them (LLP 1013.004 D4).
 use super::*;
+use crate::presenter::contact::crossing::Slop;
 use exact_motion::{gesture, Transition, Value, VelocityTracker};
 
-/// A slop of Android's (`ViewConfiguration`'s touch slop, 8 dp).
+/// Fallback sheet slop in points for moves without a reader decision.
 const SLOP: f32 = 8.0;
 /// A release this fast, points a second, goes on to the next detent.
 const FLING: f32 = 500.0;
@@ -370,11 +371,12 @@ impl<D: DataSource> Presenter<D> {
         }
         let under = self.scrollers_at(x, y);
         let nested = !handle && under.nested_sheet.is_some();
-        let directions = if handle || (under.chain.is_empty() && !under.claims.1) {
-            (true, true)
-        } else {
-            under.sheet_directions
-        };
+        let directions =
+            if handle || (under.chain.is_empty() && !under.claims.intersects(PanSet::Y)) {
+                (true, true)
+            } else {
+                under.sheet_directions
+            };
         self.stage.gesture = (directions.0 || directions.1).then(|| {
             let mut velocity = VelocityTracker::new();
             velocity.push(event / 1000., Value::scalar(y.into()));
@@ -429,6 +431,7 @@ impl<D: DataSource> Presenter<D> {
         y: f32,
         now: f64,
         event: f64,
+        slop: Slop,
     ) -> bool {
         if let Some(gesture) = &mut self.stage.gesture {
             if let Gesture::Drag {
@@ -471,18 +474,19 @@ impl<D: DataSource> Presenter<D> {
                 directions,
                 ..
             }) => {
-                let dx = (x - finger.0).abs();
-                let dy = (y - finger.1).abs();
-                if dx.max(dy) <= SLOP {
-                    return false;
-                }
-                if dx > dy
-                    || !(if y < finger.1 {
-                        directions.0
-                    } else {
-                        directions.1
-                    })
-                {
+                let (sideways, upward) = match slop {
+                    Slop::Reader(Some(crossing)) => (crossing.sideways, crossing.signs.1 < 0),
+                    Slop::Reader(None) | Slop::ReaderUnowned => return false,
+                    Slop::Local => {
+                        let dx = (x - finger.0).abs();
+                        let dy = (y - finger.1).abs();
+                        if dx.max(dy) <= SLOP {
+                            return false;
+                        }
+                        (dx > dy, y < finger.1)
+                    }
+                };
+                if sideways || !(if upward { directions.0 } else { directions.1 }) {
                     self.stage.gesture = None;
                     return false;
                 }
@@ -541,7 +545,7 @@ impl<D: DataSource> Presenter<D> {
                 if elapsed > gesture::LIFT_STILL {
                     velocity.reset();
                 }
-                self.stage_move(x, y, now, event);
+                self.stage_move(x, y, now, event, Slop::Local);
             }
         }
         let Some(gesture) = self.stage.gesture.take() else {

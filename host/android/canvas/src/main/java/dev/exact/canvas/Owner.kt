@@ -635,12 +635,12 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         return posted
     }
 
-    /** What is under a point of the view ([Native.under]), asked on the exact thread behind the touch that landed
-     * there. [done] on the main thread with the answer, after the statement of the scrollers it names is published,
+    /** What is under a point of the view ([Native.under]), asked on the exact thread.
+     * [done] on the main thread with the answer, after the statement of the scrollers it names is published,
      * so the reader knows where each is before it decides anything. */
-    fun under(x: Float, y: Float, done: (IntArray, Long) -> Unit) {
+    fun under(x: Float, y: Float, tool: Int, done: (IntArray, Long) -> Unit) {
         // With the publication last made before the answer was read, whose later claim records outrank it
-        handler.post { val u = Native.under(x, y); val at = timerReports.publication; produce(); postMain { done(u, at) } }
+        handler.post { val u = Native.under(x, y, tool); val at = timerReports.publication; produce(); postMain { done(u, at) } }
     }
 
     /** [Native.snapsAround], on the exact thread; [done] on the main thread with the answer. */
@@ -701,7 +701,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     }
 
     /** A move's point, and where the word for a pair that comes after it goes, with its sample ([Paired]). */
-    private class TouchSample(val x: Float, val y: Float, val tool: Int, val at: Long, val paired: Paired?, val h: Int)
+    private class TouchSample(val x: Float, val y: Float, val tool: Int, val at: Long, val paired: Paired?, val h: Int, val crossing: Int)
     /** The primary finger's moves queued for the exact thread as one batch, which the next move joins: null once the
      * exact thread takes it or another touch event is queued after it, so no move is told before an event that came
      * first. Guarded by [lock]; the main thread writes only the open batch. */
@@ -711,21 +711,24 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     /** A touch: answered within [waitMs] if exact2 is free (as LLP 1072's events are synchronous, so the response is
      * in this frame), else published when it is. Whether it was answered. A move joins the batch still queued before
      * it: its points but the last are velocity samples (action 5), so one commit carries them. */
-    fun touch(action: Int, x: Float, y: Float, tool: Int, waitMs: Long, at: Long, history: MotionEvent?, released: ((IntArray) -> Unit)? = null, paired: Paired? = null): Boolean {
+    fun touch(action: Int, x: Float, y: Float, tool: Int, waitMs: Long, at: Long, history: MotionEvent?,
+        released: ((IntArray) -> Unit)? = null, paired: Paired? = null, crossing: Int = 0, crossingSample: Int = Int.MAX_VALUE): Boolean {
         if (action == 2) {
             val batch = ArrayList<TouchSample>()
             synchronized(lock) {
                 val open = moves
                 val to = open ?: batch.also { moves = it }
                 if (history != null) for (h in 0 until history.historySize)
-                    to.add(TouchSample(history.getHistoricalX(0, h), history.getHistoricalY(0, h), tool, history.historyNanos(h), paired, h))
-                to.add(TouchSample(x, y, tool, at, paired, -1))
+                    to.add(TouchSample(history.getHistoricalX(0, h), history.getHistoricalY(0, h), tool,
+                        history.historyNanos(h), paired, h, if (h == crossingSample) crossing else 0))
+                val current = if (crossingSample >= (history?.historySize ?: 0)) crossing else 0
+                to.add(TouchSample(x, y, tool, at, paired, -1, current))
                 if (open != null) return false
             }
             return answer(waitMs) {
                 synchronized(lock) { if (moves === batch) moves = null }
                 for ((i, s) in batch.withIndex()) {
-                    Native.touch(if (i == batch.lastIndex) 2 else 5, s.x, s.y, s.tool, s.at)
+                    Native.touch(if (i == batch.lastIndex) 2 else 5, s.x, s.y, s.tool, s.at, s.crossing)
                     pairTo(s.paired, s.h)
                 }
             }
@@ -735,7 +738,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         val batch = history?.let { MotionEvent.obtain(it) }
         return answer(waitMs) {
             try { batch?.forwardHistory(tool) { h -> pairTo(paired, h) } } finally { batch?.recycle() }
-            val list = Native.touch(action, x, y, tool, at)
+            val list = Native.touch(action, x, y, tool, at, crossing)
             if (list != null && released != null) main.post { released(list) }
             pairTo(paired, -1)
             if (action == 0 && ahead) { handler.removeCallbacks(aheadSlice); handler.post(aheadSlice) }

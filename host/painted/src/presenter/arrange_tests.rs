@@ -80,11 +80,13 @@ fn start(p: &mut Presenter<Rows>) -> (NodeKey, ReorderToken, HoldToken) {
 }
 #[test]
 fn a_reader_grip_yields_to_scroll_until_a_long_press_or_an_authored_axis_claim() {
-    for (action, immediate) in [
-        ("auto", false),
-        ("pan-y", false),
-        ("pan-x", true),
-        ("none", true),
+    for (action, immediate_up, expected_claims) in [
+        ("auto", false, PanSet::NONE),
+        ("pan-y", false, PanSet::X),
+        ("pan-x", true, PanSet::Y),
+        ("none", true, PanSet::ALL),
+        ("pan-up", true, PanSet::X.union(PanSet::DOWN)),
+        ("pan-down", false, PanSet::X.union(PanSet::UP)),
     ] {
         let mut p = boot_source(&APP.replace(
             "reorderFor=",
@@ -93,10 +95,10 @@ fn a_reader_grip_yields_to_scroll_until_a_long_press_or_an_authored_axis_claim()
         p.serve_windows(Box::new(crate::presenter::drag_out_tests::Blank));
         p.set_pointer_kind(PointerKind::Touch);
         let (x, y) = centre(&mut p, "grip-2");
-        assert_eq!(p.scrollers_at(x, y).claims.1, immediate, "{action}");
+        assert_eq!(p.scrollers_at(x, y).claims, expected_claims, "{action}");
         p.reader_touch(0, x, y, 0., 0.).unwrap();
         p.reader_touch(2, x, y - 16., 16., 16.).unwrap();
-        assert_eq!(p.arrange.is_some(), immediate, "{action}");
+        assert_eq!(p.arrange.is_some(), immediate_up, "{action}");
         p.reader_touch(3, x, y, 32., 32.).unwrap();
 
         p.reader_touch(0, x, y, 50., 50.).unwrap();

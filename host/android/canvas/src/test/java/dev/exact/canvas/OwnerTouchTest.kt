@@ -30,7 +30,7 @@ class OwnerTouchTest {
             /** Run on exact2's thread as it hears each touch, before recording it. */
             @Volatile var hearing: ((Int) -> Unit)? = null
             @JvmStatic @Implementation fun __staticInitializer__() {}
-            @JvmStatic @Implementation fun touch(action: Int, x: Float, y: Float, tool: Int, at: Long): IntArray? {
+            @JvmStatic @Implementation fun touch(action: Int, x: Float, y: Float, tool: Int, at: Long, crossing: Int): IntArray? {
                 hearing?.invoke(action)
                 told.add("touch $action ${x.toInt()}")
                 return null

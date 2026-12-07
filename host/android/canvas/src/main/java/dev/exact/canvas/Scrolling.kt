@@ -34,11 +34,9 @@ internal typealias Paired = (Int, IntArray, Long?) -> Unit
  * scrolls sideways, the page itself) moves when exact2's paint of it arrives, which the frame waits a moment for.
  *
  * What crosses to exact2 and back is `host/painted/src/presenter/scrollers.rs`:
- * - at a touch's down the reader asks what is under it ([Native.under]): the scrollers, innermost first, and the axes
- *   exact2's own gestures claim there (a swipe row, a reorder grip, a `pan`, a sheet's drag);
- * - past the slop, a drag along an axis exact2 claims stays its own; along one a scroller under the finger scrolls
- *   on, the scroll wins: exact2's press and drag recognition for the touch is cancelled ([ExactView.forward] with a
- *   cancel) and no more of the touch reaches it;
+ * - at down [Native.under] gives the scrollers, innermost first, and Exact's claimed physical scroll directions;
+ * - at the slop crossing the direction picks the owner. A scroll cancels Exact's touch. If the direction is
+ *   permitted but has no scroller, the page keeps hearing moves and the perpendicular axis can still cross;
  * - a move goes to the innermost scroller first and what it cannot take (it is at its end) to the next one out, as
  *   nested scrolling hands off on Android; what none can take stretches the innermost one's edge;
  * - with each stream exact2 says where the scrollers the reader knows are, where their rows were painted and how far
@@ -84,8 +82,8 @@ internal class Scrolling(private val view: ExactView) {
         var holder: RenderNode? = null
         /** Its edges' effects: top, bottom, left, right. */
         val edges = arrayOfNulls<EdgeEffect>(4)
-        var bar: Indicator? = null
-        var barH: Indicator? = null
+        var bar: ScrollIndicator? = null
+        var barH: ScrollIndicator? = null
         var overlay: ViewGroupOverlay? = null
 
         fun clearBar() {
@@ -159,18 +157,18 @@ internal class Scrolling(private val view: ExactView) {
         }
     val timerActive: Boolean get() = mode != IDLE || zooming.active
     val dragging: Boolean get() = mode == DRAGGING
-    /** What exact2 said is under the touch, once it has. */
     private var chain: List<Link> = emptyList()
-    private var claims = 0
-    /** A second finger may pair with the first on a transform (`transformDragFor`), bit 9 of exact2's answer. exact2
+    private var policy = TouchPolicy.NONE
+    /** A second finger may pair with the first on a transform (`transformDragFor`), [TouchPolicy.PINCHES]. exact2
      * alone decides what the pair is, and the reader waits on its word ([paired]). */
     private var pinches = false
     /** What came of the touch from its second finger on while the reader waits on that word. */
     private var awaiting: ArrayList<MotionEvent>? = null
     /** A touch that ended while the reader waited on the word for its pair, as it was then, while a later one began:
      * taken when the word comes ([paired]). */
-    private class Late(val serial: Int, val held: ArrayList<MotionEvent>, val chain: List<Link>, val claims: Int,
-        val sheet: Sheet?, val mode: Int, val tracker: VelocityTracker?, val at: FloatArray, val fingers: IntArray)
+    private class Late(val serial: Int, val held: ArrayList<MotionEvent>, val chain: List<Link>, val policy: TouchPolicy,
+        val sheet: Sheet?, val mode: Int, val tracker: VelocityTracker?, val at: FloatArray, val fingers: IntArray,
+        val openAxes: Int, val sameOrigin: Boolean)
     private var late: Late? = null
     /** A replay takes many moves at once: a scroller with no node of its own waits for exact2's paint once, after
      * them ([awaitScrolled]). */
@@ -191,6 +189,12 @@ internal class Scrolling(private val view: ExactView) {
     private var active: List<Scroller> = emptyList()
     private var pointer = -1
     private var tool = 0
+    /** Whether [downX]/[downY] still match [Contacts]'s down origin for [primary]. */
+    private var sameOrigin = true
+    internal var openAxes = TouchPolicy.ALL
+        private set
+    internal var engineCrossing: Crossing? = null
+        private set
     private var downX = 0f
     private var downY = 0f
     private var lastX = 0f
@@ -243,17 +247,21 @@ internal class Scrolling(private val view: ExactView) {
     /**
      * A touch event: whether it was taken here (a scroll's), so that exact2 does not hear it. A down, and every move
      * until the touch is known to be a scroll, goes on to exact2: it may be a tap, a press, or a gesture of its own.
+     * [beforeCrossing] forwards the prefix of a batch before interception or a later Exact claim replaces its mark.
      *
      * Nothing of a touch is decided before exact2's answer for its down ([under]) says what is under it. What comes
      * before the answer is kept ([early]) and taken when it comes, event by event and in order, as it would have been
      * had the answer come at once ([next], [caughtUp]): a frame that answers late loses none of the finger's way, its
      * turns at a scroller's end, a finger that lifted, or the lift itself.
      */
-    fun touch(e: MotionEvent, disallowIntercept: Boolean = false, heard: Boolean = false): Boolean {
+    fun touch(e: MotionEvent, disallowIntercept: Boolean = false, heard: Boolean = false, crossing: Crossing? = null,
+        decided: Boolean = false, keptByChild: ((Crossing) -> Boolean)? = null,
+        beforeCrossing: ((Int) -> Unit)? = null): Boolean {
+        engineCrossing = null
         if (e.actionMasked == MotionEvent.ACTION_DOWN) {
             awaiting?.takeIf { it.last().actionMasked.let { a -> a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL } }?.let { held ->
                 unlate()
-                late = Late(serial, held, chain, claims, sheet, mode, tracker, floatArrayOf(downX, downY, lastX, lastY), intArrayOf(pointer, primary, partner, tool))
+                late = Late(serial, held, chain, policy, sheet, mode, tracker, floatArrayOf(downX, downY, lastX, lastY), intArrayOf(pointer, primary, partner, tool), openAxes, sameOrigin)
                 awaiting = null; tracker = null; sheet = null
             }
             settleSheet(0f)
@@ -272,12 +280,12 @@ internal class Scrolling(private val view: ExactView) {
             tracker?.recycle()
             tracker = VelocityTracker.obtain().also { it.addMovement(e) }
             pointer = e.getPointerId(0); tool = e.getToolType(0); primary = pointer; partner = -1
-            downX = e.x; downY = e.y; lastX = e.x; lastY = e.y
+            downX = e.x; downY = e.y; lastX = e.x; lastY = e.y; sameOrigin = true; openAxes = TouchPolicy.ALL
             unpair()
             serial++
             if (zooming.catches(e.x, e.y)) {
                 // A finger on a zoomed scroller that is flinging stops it and pans it.
-                mode = WATCHING; answered = false; chain = emptyList(); claims = 0
+                mode = WATCHING; answered = false; chain = emptyList(); policy = TouchPolicy.NONE
                 return true
             }
             if (mode == FLINGING) {
@@ -294,19 +302,25 @@ internal class Scrolling(private val view: ExactView) {
                     return true
                 }
             }
-            mode = WATCHING; answered = false; chain = emptyList(); claims = 0
+            mode = WATCHING; answered = false; chain = emptyList(); policy = TouchPolicy.NONE
             return false
         }
         if (mode == WATCHING && !answered) { early.add(MotionEvent.obtain(e)); return false }
-        return take(e, disallowIntercept, heard)
+        return take(e, disallowIntercept, heard, crossing, decided, keptByChild, beforeCrossing)
     }
 
-    /** [e], a touch event after the down, once exact2 has answered for the touch: whether the scroll took it. [heard]:
-     * exact2 hears the touch ([Contacts]). */
-    private fun take(e: MotionEvent, disallowIntercept: Boolean = false, heard: Boolean = false): Boolean {
+    private fun take(e: MotionEvent, disallowIntercept: Boolean = false, heard: Boolean = false, crossing: Crossing? = null,
+        decided: Boolean = false, keptByChild: ((Crossing) -> Boolean)? = null,
+        beforeCrossing: ((Int) -> Unit)? = null): Boolean {
         // Held for exact2's word, and not taken: exact2 hears all of it meanwhile, its end included.
+        engineCrossing = if (mode == IDLE || awaiting != null) crossing else null
         awaiting?.let { held -> held.add(MotionEvent.obtain(e)); return false }
-        if (zooming.touch(e, disallowIntercept)) {
+        val i = if (e.actionMasked == MotionEvent.ACTION_MOVE) e.findPointerIndex(pointer) else -1
+        val first = if (mode != WATCHING || disallowIntercept || i < 0) null
+            else if (decided && sameOrigin && pointer == primary) crossing else crossingOf(e, i)
+        val freePan = mode == WATCHING && first == null && !policy.anyClaim && openAxes == TouchPolicy.ALL &&
+            chain.firstOrNull()?.let { it.zoom && it.x && it.y } == true && !view.fieldKeeps()
+        if (zooming.touch(e, disallowIntercept, freePan, beforeCrossing)) {
             if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
                 if (mode != FLINGING) mode = IDLE
                 tracker?.recycle(); tracker = null
@@ -316,9 +330,9 @@ internal class Scrolling(private val view: ExactView) {
         when (e.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
                 tracker?.addMovement(e)
-                val i = e.findPointerIndex(pointer)
                 if (i < 0) return mode == DRAGGING
-                if (mode == WATCHING && !disallowIntercept) decide(e.getX(i), e.getY(i))
+                if (first != null) decide(e, i, first, keptByChild, beforeCrossing)
+                if (zooming.owns) return true
                 if (mode != DRAGGING) return false
                 follow(e, e.historySize)
                 return true
@@ -346,7 +360,7 @@ internal class Scrolling(private val view: ExactView) {
                     val other = if (partner >= 0) e.findPointerIndex(partner) else if (i == 0) 1 else 0
                     partner = -1
                     pointer = e.getPointerId(other); lastX = e.getX(other); lastY = e.getY(other)
-                    if (mode == WATCHING) { downX = lastX; downY = lastY }
+                    if (mode == WATCHING) { downX = lastX; downY = lastY; sameOrigin = false; openAxes = TouchPolicy.ALL }
                     tracker?.clear()
                 }
                 return mode == DRAGGING
@@ -355,6 +369,7 @@ internal class Scrolling(private val view: ExactView) {
                 val lifted = e.actionMasked == MotionEvent.ACTION_UP
                 if (lifted) tracker?.addMovement(e)
                 val was = mode
+                if (lifted && was == WATCHING) engineCrossing = crossing?.takeIf { it.dx.isFinite() && it.dy.isFinite() }
                 if (was == THEIRS && lifted) tracker?.let {
                     it.computeCurrentVelocity(1000, maxFling.toFloat())
                     liftSerial = serial
@@ -421,7 +436,7 @@ internal class Scrolling(private val view: ExactView) {
                 tracker = VelocityTracker.obtain().also { it.addMovement(first) }
                 pointer = first.getPointerId(0); tool = first.getToolType(0); primary = pointer; partner = -1
                 downX = first.x; downY = first.y; lastX = first.x; lastY = first.y
-                mode = WATCHING
+                mode = WATCHING; openAxes = TouchPolicy.ALL; sameOrigin = true
                 if (w.size >= 3) {
                     answered(w)
                     for (e in o.events.drop(1)) take(e)
@@ -438,7 +453,8 @@ internal class Scrolling(private val view: ExactView) {
         val heldTracker = tracker; tracker = null
         val at = floatArrayOf(downX, downY, lastX, lastY)
         val heldPointer = pointer; val heldTool = tool; val heldMode = mode; val heldPrimary = primary
-        val heldChain = chain; val heldClaims = claims; val heldSheet = sheet; val heldLift = liftSerial
+        val heldChain = chain; val heldPolicy = policy; val heldSheet = sheet; val heldLift = liftSerial
+        val axes = openAxes; val origin = sameOrigin
         replaying = true
         try {
             f()
@@ -449,7 +465,8 @@ internal class Scrolling(private val view: ExactView) {
             tracker = heldTracker; early.addAll(held); down = heldDown
             downX = at[0]; downY = at[1]; lastX = at[2]; lastY = at[3]
             pointer = heldPointer; tool = heldTool; primary = heldPrimary; partner = -1
-            mode = heldMode; answered = false; chain = heldChain; claims = heldClaims; sheet = heldSheet; liftSerial = heldLift
+            mode = heldMode; answered = false; chain = heldChain; policy = heldPolicy; sheet = heldSheet; liftSerial = heldLift
+            openAxes = axes; sameOrigin = origin
             unpair()
         }
     }
@@ -480,7 +497,7 @@ internal class Scrolling(private val view: ExactView) {
         tracker?.recycle(); tracker = null
         released()
         serial++
-        mode = IDLE; answered = false; chain = emptyList(); active = emptyList(); pointer = -1; primary = -1; partner = -1
+        mode = IDLE; answered = false; chain = emptyList(); policy = TouchPolicy.NONE; active = emptyList(); pointer = -1; primary = -1; partner = -1
         unpair(); unlate()
         halt()
         edges.stop()
@@ -499,7 +516,8 @@ internal class Scrolling(private val view: ExactView) {
 
     /** The claims and the scrollers of exact2's answer [w], for the touch being taken. */
     private fun answered(w: IntArray) {
-        claims = w[0]
+        val p = TouchPolicy.decode(w[0])
+        policy = p
         val links = ArrayList<Link>(w[1])
         // After the claims and the count, the hosted field under the touch ([Fields.under]); then the scrollers.
         var i = 3
@@ -510,10 +528,9 @@ internal class Scrolling(private val view: ExactView) {
             i += 11
         }
         // After the module's thirteen words, each scroller's snap.
-        sheet = if (claims and 32 != 0 && end + 5 <= w.size)
+        sheet = if (p.hasNestedSheet && end + 5 <= w.size)
             Sheet(w[end], w[end + 1], f(w[end + 2]), f(w[end + 3]), f(w[end + 4])) else null
-        pinches = claims and 512 != 0
-        claims = claims and 31
+        pinches = p.pinches
         var at = end + (if (sheet != null) 5 else 0) + 13
         for (link in links) {
             if (at >= w.size) break
@@ -539,7 +556,10 @@ internal class Scrolling(private val view: ExactView) {
         val d = down
         if (d != null && !replaying) {
             val z = links.firstOrNull { it.zoom }
-            val pans = z != null && links.first() === z && claims == 0 && (z.s.minX < 0f || z.s.minY < 0f || z.s.maxX > 0f || z.s.maxY > 0f)
+            // A full-axis claim leaves the other axis to the ordinary drag chain for nested handoff.
+            val freeAxes = p.claims and TouchPolicy.X != TouchPolicy.X && p.claims and TouchPolicy.Y != TouchPolicy.Y &&
+                !p.sheet && !(p.sheetUp && p.sheetDown)
+            val pans = z != null && links.first() === z && (z.x || z.y) && freeAxes
             zooming.down(d, z?.s, z?.taps == true, pans)
         }
     }
@@ -597,9 +617,10 @@ internal class Scrolling(private val view: ExactView) {
             // The touch that came down since has done nothing yet but wait for its answer ([owed]).
             if (mode != WATCHING || answered) { l.held.forEach { it.recycle() }; l.tracker?.recycle(); return }
             aside {
-                chain = l.chain; claims = l.claims; sheet = l.sheet; mode = l.mode; tracker = l.tracker
+                chain = l.chain; policy = l.policy; sheet = l.sheet; mode = l.mode; tracker = l.tracker
                 downX = l.at[0]; downY = l.at[1]; lastX = l.at[2]; lastY = l.at[3]
                 pointer = l.fingers[0]; primary = l.fingers[1]; partner = l.fingers[2]; tool = l.fingers[3]
+                openAxes = l.openAxes; sameOrigin = l.sameOrigin
                 resolve(l.held, k, h, w)
             }
             return
@@ -617,7 +638,7 @@ internal class Scrolling(private val view: ExactView) {
                 2 -> if (w.size >= 5) scrollFrom(held, k.coerceAtMost(held.lastIndex), h, w) else for (e in held) take(e)
                 0 -> {
                     // exact2 let go of the touch: what it claimed is no one's.
-                    claims = 0
+                    policy = policy.withoutClaims()
                     if (mode == THEIRS) mode = WATCHING
                     for (e in held) take(e)
                 }
@@ -688,24 +709,50 @@ internal class Scrolling(private val view: ExactView) {
 
     private fun awaitScrolled() { if (catchingUp) owesPaint = true else view.awaitScrolled() }
 
-    /** Past the slop: whose the touch is. Along an axis exact2 claims, its own; along one a scroller under it scrolls
-     * on, the scroll's, and exact2 is told to let go of the touch. Otherwise nobody's yet. */
-    private fun decide(x: Float, y: Float) {
-        val ax = abs(x - downX); val ay = abs(y - downY)
-        if (max(ax, ay) <= slop) return
-        // A hosted text field that drags its own selection or caret asked to keep its touch, as it asks a ScrollView.
+    private fun crossingOf(e: MotionEvent, i: Int, start: Int = 0): Crossing? {
+        var from = start
+        // A pointer handoff can name only one finite origin. Keep that axis's accumulated travel.
+        while (from <= e.historySize && (!downX.isFinite() || !downY.isFinite())) {
+            if (!downX.isFinite()) downX = e.sampleX(i, from)
+            if (!downY.isFinite()) downY = e.sampleY(i, from)
+            if (downX.isFinite() && downY.isFinite()) break
+            from++
+        }
+        return Crossing.of(downX, downY, slop.toFloat(), e.historySize + 1,
+            { e.sampleX(i, it) }, { e.sampleY(i, it) }, openAxes, from)
+    }
+
+    private fun decide(e: MotionEvent, i: Int, first: Crossing, keptByChild: ((Crossing) -> Boolean)?,
+        beforeCrossing: ((Int) -> Unit)?) {
         if (view.fieldKeeps()) return
-        val across = ax > ay
-        val sheetDirection = if (y < downY) 8 else 16
-        val shared = !across && sheet != null
-        if (!shared && claims and (if (across) 1 else 2 or sheetDirection) != 0) { mode = THEIRS; return }
-        val takes = { side: Boolean -> chain.any { if (side) it.x else it.y } }
-        val other = (if (across) ay else ax) > slop && claims and (if (across) 2 or sheetDirection else 1) == 0
-        begin(when {
-            takes(across) -> across
-            other && takes(!across) -> !across
-            else -> return
-        }, x, y)
+        val hasX = chain.any { it.x }; val hasY = chain.any { it.y }; val hasSheet = sheet != null
+        val zoom = chain.firstOrNull()?.takeIf { it.zoom }
+        var sample: Crossing? = first
+        while (sample != null) {
+            val h = sample.sampleIndex
+            for (attempt in 0..1) {
+                val c = sample.onAxes(openAxes, slop.toFloat()) ?: break
+                if ((h != first.sampleIndex || c.sideways != first.sideways) && keptByChild?.invoke(c) == true) return
+                when (policy.decideScroll(c, hasX, hasY, hasSheet)) {
+                    TouchPolicy.DECIDE_THEIRS -> {
+                        if (engineCrossing?.let { it.sampleIndex < h } == true) beforeCrossing?.invoke(h)
+                        mode = THEIRS; engineCrossing = c; return
+                    }
+                    TouchPolicy.DECIDE_HORIZONTAL, TouchPolicy.DECIDE_VERTICAL -> {
+                        beforeCrossing?.invoke(h)
+                        if (h > 0 && keptByChild?.invoke(c) == true) return
+                        val zoomAxis = zoom != null && if (c.sideways) zoom.x else zoom.y
+                        if (zoomAxis && !policy.blocksScroll(c.directionMask(), false) &&
+                            zooming.panAtCrossing(e, i, c)) return
+                        begin(c.sideways, e.sampleX(i, h), e.sampleY(i, h)); return
+                    }
+                }
+                if (c.directionMask() == 0 || !c.dx.isFinite() || !c.dy.isFinite()) break
+                if (engineCrossing == null) engineCrossing = c.unowned()
+                openAxes = openAxes and c.axis.inv()
+            }
+            sample = crossingOf(e, i, h + 1)
+        }
     }
 
     /** The touch at ([x], [y]) is a scroll along [sideways]: exact2 is told to let go of it. */
@@ -795,7 +842,7 @@ internal class Scrolling(private val view: ExactView) {
         val r = s.pull ?: Refresh(view.context).also { r ->
             s.pull = r
             attach(s, parent, r)
-            size(r, s.port.width().roundToInt(), s.port.height().roundToInt())
+            sizeOverlayView(r, s.port.width().roundToInt(), s.port.height().roundToInt())
         }
         r.translationX = view.left + s.port.left
         r.translationY = view.top + s.port.top
@@ -858,8 +905,8 @@ internal class Scrolling(private val view: ExactView) {
                 val inner = chain[j]
                 if (inner !in active) continue
                 inner.port.offset(-dx, -dy)
-                inner.bar?.let { b -> place(b, inner) }
-                inner.barH?.let { b -> place(b, inner) }
+                inner.bar?.let { b -> b.place(view, inner) }
+                inner.barH?.let { b -> b.place(view, inner) }
             }
             if (live) indicate(s)
             rest -= step
@@ -1356,27 +1403,7 @@ internal class Scrolling(private val view: ExactView) {
     /** What the view draws for scroller [id]'s rows in place of their node, once an edge of it has stretched. */
     fun holder(id: Int): RenderNode? = edges.holder(id)
 
-    // The indicators: the platform's scrollbar.
-
-    /**
-     * One axis's scroll indicator: a scrollbar-thick strip along its scroller's edge that draws only the theme's
-     * scrollbar, so [awakenScrollBars] and fade frames damage only that edge strip rather than the whole viewport.
-     */
-    class Indicator(context: Context) : View(context, null, 0, R.style.ExactScrollbars) {
-        var rangeX = 0; var rangeY = 0; var atX = 0; var atY = 0
-        var extentX = 0; var extentY = 0
-        var vertical = true
-        init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
-        override fun computeVerticalScrollRange() = rangeY
-        override fun computeVerticalScrollOffset() = atY
-        override fun computeVerticalScrollExtent() = extentY
-        override fun computeHorizontalScrollRange() = rangeX
-        override fun computeHorizontalScrollOffset() = atX
-        override fun computeHorizontalScrollExtent() = extentX
-        internal fun stripThickness(vertical: Boolean): Int =
-            maxOf(if (vertical) verticalScrollbarWidth else horizontalScrollbarHeight, scrollBarSize).coerceAtLeast(1)
-        fun wake() { awakenScrollBars() }
-    }
+    // The indicators: the platform's scrollbar (`ScrollIndicator.kt`).
 
     // A frame can retire a scroller during the root's display-list traversal. Decorations
     // belong to its visual overlay, whose children are drawn after the root's ordinary children.
@@ -1384,13 +1411,6 @@ internal class Scrolling(private val view: ExactView) {
         val overlay = parent.overlay
         s.overlay = overlay
         overlay.add(decoration)
-    }
-
-    private fun size(v: View, width: Int, height: Int) {
-        if (v.width == width && v.height == height) return
-        v.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
-        v.layout(0, 0, width, height)
     }
 
     /** [s] moved: its indicator shows where it is. */
@@ -1403,10 +1423,10 @@ internal class Scrolling(private val view: ExactView) {
         val hasY = s.flags and 2 != 0
         if (!hasX && !hasY) { s.clearBar(); return }
         val primaryVertical = hasY
-        val b = s.bar ?: Indicator(view.context).also { s.bar = it; attach(s, parent, it) }
+        val b = s.bar ?: ScrollIndicator(view.context).also { s.bar = it; attach(s, parent, it) }
         configure(b, s, w, h, primaryVertical)
         if (hasX && hasY) {
-            val bh = s.barH ?: Indicator(view.context).also { s.barH = it; attach(s, parent, it) }
+            val bh = s.barH ?: ScrollIndicator(view.context).also { s.barH = it; attach(s, parent, it) }
             configure(bh, s, w, h, vertical = false)
         } else {
             s.barH?.let { s.overlay?.remove(it); s.barH = null }
@@ -1419,40 +1439,14 @@ internal class Scrolling(private val view: ExactView) {
         // A port clipped to nothing shows no indicator
         if (w <= 0 || h <= 0) return s.clearBar()
         // Redraw what it shows, which a refit of its range or offset alone does not
-        s.bar?.let { fit(it, s, w, h, it.vertical); it.invalidate() }
-        s.barH?.let { fit(it, s, w, h, it.vertical); it.invalidate() }
+        s.bar?.let { rescale(s, view.deviceScale); it.fit(view, s, w, h, it.vertical); it.invalidate() }
+        s.barH?.let { rescale(s, view.deviceScale); it.fit(view, s, w, h, it.vertical); it.invalidate() }
     }
 
-    private fun configure(b: Indicator, s: Scroller, w: Int, h: Int, vertical: Boolean) {
-        fit(b, s, w, h, vertical)
-        b.wake()
-    }
-
-    /** [b] sized and placed on [s]'s port, [w] by [h], and its range and position set. */
-    private fun fit(b: Indicator, s: Scroller, w: Int, h: Int, vertical: Boolean) {
+    private fun configure(b: ScrollIndicator, s: Scroller, w: Int, h: Int, vertical: Boolean) {
         rescale(s, view.deviceScale)
-        b.vertical = vertical
-        b.isVerticalScrollBarEnabled = vertical
-        b.isHorizontalScrollBarEnabled = !vertical
-        val strip = minOf(if (vertical) w else h, b.stripThickness(vertical))
-        size(b, if (vertical) strip else w, if (vertical) h else strip)
-        place(b, s)
-        b.rangeX = if (!vertical) (s.maxX - s.minX + w).roundToInt() else 0
-        b.rangeY = if (vertical) (s.maxY - s.minY + h).roundToInt() else 0
-        b.extentX = if (!vertical) w else 0
-        b.extentY = if (vertical) h else 0
-        b.atX = (s.at(true) - s.minX).roundToInt(); b.atY = (s.at(false) - s.minY).roundToInt()
-    }
-
-    private fun place(b: Indicator, s: Scroller) {
-        val tx = if (b.vertical && view.layoutDirection != View.LAYOUT_DIRECTION_RTL) {
-            view.left + s.port.right - b.width
-        } else {
-            view.left + s.port.left
-        }
-        val ty = if (b.vertical) view.top + s.port.top else view.top + s.port.bottom - b.height
-        if (b.translationX != tx) b.translationX = tx
-        if (b.translationY != ty) b.translationY = ty
+        b.fit(view, s, w, h, vertical)
+        b.wake()
     }
 
     private fun f(bits: Int) = java.lang.Float.intBitsToFloat(bits)

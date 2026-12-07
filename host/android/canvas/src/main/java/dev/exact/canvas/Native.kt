@@ -124,30 +124,11 @@ object Native {
     /** A driver from outside scrolls the feed by [dy] px ([ExactActivity.drive]). A finger's scroll is the
      * calls below. */
     @JvmStatic external fun scroll(dy: Float)
-    /** What is under a point of the view (pixels), for the reader to decide what a drag from there is (LLP 1115.001
-     * D7.3) and whose a touch there is (D8): the axes exact2's own gestures there claim (bit 0 sideways, bit 1 up
-     * and down; bit 2: the latter is a sheet's drag alone, which a hosted view that disallows interception or declares
-     * [NativeModule.DRAG_VERTICAL] keeps, [Contacts]; bits 3 and 4: a nested sheet takes an upward or downward finger
-     * drag; bit 5: five nested-sheet words follow the scrollers; bit 6: a long press lifted a reorder row; bits 7 and 8:
-     * sideways or non-sheet vertical claims yield to a hosted view's [NativeModule.dragAxes]; bit 9: a second finger may
-     * pair with this one on a transform, which exact2 then decides alone ([paired])), a count, the hosted text field
-     * the touch is for (0: none; [Fields]), and eleven numbers a scroller,
-     * innermost first: its id, flags (bit 0 it takes a sideways drag from here, bit 1 one up or down, bit 2 its
-     * rows are a node the reader can move, bit 3 no scrollbar, bit 4 it hears `refresh`, bit 5 its `refreshing`
-     * is true, bits 6 and 7 its `keyboardDismissMode`), its revision, then as float bits its offset (x, y), its farthest offset
-     * (x, y) and the box it shows in (x, y, width, height). exact2 tells the reader of each of them from then on
-     * ([scrollers]). After the scrollers and a nested sheet's words (bit 5): the native module view under the point
-     * (0: none), then its painted border box x, y, width and height as float bits, in pixels, its allocation slot and generation, how many long
-     * presses a node has taken so far (wrapping), the session token's low and high words, its painted content origin
-     * x and y as float bits, and the node a long press there gives to, a context menu's or a drag's (0: none). Then
-     * each scroller's snap, in the same
-     * order (`host/painted/src/presenter/snap.rs`,
-     * `reader_snaps`): flags (bit 0 it snaps sideways, bit 1 up and down, bit 2 `mandatory`), then sideways and then up
-     * and down its snapport's length as float bits, a count, and per snap area the least and greatest offsets it rests
-     * at as float bits and 1 for `scroll-snap-stop: always`, in pixels; flag bit 3: a virtualized list, whose areas past
-     * these [snapsAround] tells. */
     @JvmStatic external fun readerSelection(action: Int, x: Float, y: Float): String?
-    @JvmStatic external fun under(x: Float, y: Float): IntArray
+    /** A hit in view pixels for the incoming [tool] (LLP 1115.001 D7.3, D8).
+     * `Presenter::reader_under` defines the wire layout. [TouchPolicy], scroller count and field precede
+     * the scrollers, optional sheet geometry, hosted allocation and content origin, and snaps. */
+    @JvmStatic external fun under(x: Float, y: Float, tool: Int): IntArray
     /** Position selected by the reader's settle in the touch's layout, in pixels. */
     @JvmStatic external fun snapTarget(id: Int, vertical: Boolean, target: Float, landing: Float)
     /** Virtualized list [id]'s snap areas up and down ([vertical]) or sideways, for a release at offset [release] whose
@@ -263,7 +244,9 @@ object Native {
      * presses nothing when it lifts. [at] is the event time in uptime nanoseconds, or -1 for a reader action. A shared list release returns its
      * id, offset speed in px/s and the x/y coefficients mapping view velocity to list velocity. The last
      * three words are float bits. Every other touch returns null. */
-    @JvmStatic external fun touch(action: Int, x: Float, y: Float, tool: Int, at: Long): IntArray?
+    /** A move's [crossing] carries its physical direction, plus bit 4 for a tie or unordered axes.
+     * Bit 5 alone marks slop crossed without an owner. Zero marks an ordinary sample. */
+    @JvmStatic external fun touch(action: Int, x: Float, y: Float, tool: Int, at: Long, crossing: Int): IntArray?
     /** A finger past the touch's first ([Fingers]): 0 down, 1 up, 2 move, 3 cancel, at the view's pixels, by its pointer
      * [id] ([android.view.MotionEvent.getPointerId]). The canvas holding the touch takes it where it lands on that
      * canvas. [peer] is another finger down and ([peerX], [peerY]) where it was at the same sample: -1 the touch's own,

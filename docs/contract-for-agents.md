@@ -4753,14 +4753,17 @@ page, as with a button inside an
 A view or descendant that needs its own pan calls
 `parent.requestDisallowInterceptTouchEvent(true)` before the crossing move;
 request it on down to reserve the pan, as the maps package does. Passing `false`
-allows interception again. The request clears on up or cancel. An unscrollable
-axis and a second pointer before interception stay with the hosted view.
+allows interception again. The request clears on up or cancel. After a permitted
+crossing on an axis with no scroller, the view keeps hearing moves and the
+perpendicular axis can still choose an owner. The view receives the samples
+that precede interception in a batched move. A second pointer before
+interception stays with the hosted view.
 A `modal` route's sheet takes an up-and-down drag the same way: the view keeps
 it only if it made the request before the crossing move, so a map in a sheet
 pans every way and a button there lets the sheet be dragged by it.
 A control that needs one drag axis while leaving the other to enclosing
-scrollers (such as a horizontal scrubber inside a vertical `scroll` under an
-authored drawer `pan`) instead overrides `NativeModule.dragAxes(view)`
+scrollers (such as a horizontal scrubber inside a `scroll overflow-x="hidden"`
+under an authored drawer `pan`) instead overrides `NativeModule.dragAxes(view)`
 (`ExactExtension.dragAxes(view)` for package views) to return
 `NativeModule.DRAG_HORIZONTAL` or `NativeModule.DRAG_VERTICAL` without calling
 `requestDisallowInterceptTouchEvent` on down. The declared axis beats an
@@ -6725,9 +6728,13 @@ The web browser fixes `touch-action` when the touch starts. On iOS, the host
 reads it when UIKit asks whether the pan may begin, so a write in that touch's
 `pointerdown` applies there. For the same behavior on every host, set `none` before the
 touch starts (LLP 1057.001). On Linux, Windows and Android a finger that moves past the slop
-along an axis that `touch-action` keeps from panning, on its node or on an ancestor up to
-and including the nearest box with `auto` or `scroll` overflow on that axis, stays the page's:
-its `pointermove` and `pointerup` are delivered. The host reads those axes once, when the finger goes down.
+along a direction (`pan-left`, `pan-right`, `pan-up`, `pan-down`) that `touch-action` keeps
+from panning, on its node or on an ancestor up to and including the nearest box with `auto`
+or `scroll` overflow on that direction's axis, stays the page's: its `pointermove` and
+`pointerup` are delivered. The host reads those directions when the finger goes down.
+On Android a permitted direction with no scroller on its axis leaves the page hearing moves
+and the perpendicular axis open. That crossing can begin an authored `pan` and disarms a
+plain `press`. The lift sample can also cross slop and disarm the press.
 Any button goes down, numbered as the DOM's: `button` 0 primary, 1 middle, 2
 secondary, 3 back, 4 forward (-1 on a move), `buttons` bits 1, 4, 2, 8, 16. A
 `contextmenu` action may take the same record, where the click was. On the

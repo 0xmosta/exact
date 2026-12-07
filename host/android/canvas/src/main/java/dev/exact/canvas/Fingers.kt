@@ -24,20 +24,10 @@ internal class Fingers(private val view: ExactView, private val scrolling: Scrol
 
     /** What [e] is to the touch exact2 hears: 0 down, 1 up, 2 move or 3 cancel, of the first finger at [index]; -1 when
      * it was only the other fingers'. */
-    fun touch(e: MotionEvent): Int {
+    fun touch(e: MotionEvent, crossing: Crossing? = null, historyStart: Int = 0): Int {
         index = 0
-        if (e.actionMasked == MotionEvent.ACTION_MOVE && down.isNotEmpty()) {
-            val primary = e.findPointerIndex(first)
-            for (h in 0 until e.historySize) {
-                for (i in 0 until e.pointerCount) {
-                    if (down.containsKey(e.getPointerId(i))) send(2, e, i, h)
-                }
-                if (primary >= 0) {
-                    // Historical samples during multi-touch never wait synchronously on the UI thread.
-                    view.forward(2, e.getHistoricalX(primary, h), e.getHistoricalY(primary, h),
-                        e.getToolType(primary), 0L, e.historyNanos(h), null, h)
-                }
-            }
+        if (e.actionMasked == MotionEvent.ACTION_MOVE && (down.isNotEmpty() || historyStart > 0)) {
+            moveHistory(e, historyStart, e.historySize, crossing)
         }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> return 0
@@ -77,13 +67,30 @@ internal class Fingers(private val view: ExactView, private val scrolling: Scrol
         }
     }
 
+    /** A prefix before scroll interception, or history that must be sent sample by sample. */
+    fun moveHistory(e: MotionEvent, start: Int, end: Int, crossing: Crossing?) {
+        check(start in 0..end && end <= e.historySize)
+        val primary = e.findPointerIndex(first)
+        for (h in start until end) {
+            if (down.isNotEmpty()) for (i in 0 until e.pointerCount) {
+                if (down.containsKey(e.getPointerId(i))) send(2, e, i, h)
+            }
+            if (primary >= 0) {
+                view.forward(2, e.getHistoricalX(primary, h), e.getHistoricalY(primary, h),
+                    e.getToolType(primary), 0L, e.historyNanos(h), null, h, crossing?.wordAt(h) ?: 0, h)
+            }
+        }
+    }
+
     /** The first finger's event [e] to exact2 as [action] ([ExactView.forward]), each at its own time. A move carries
      * the samples Android batched into it since the last ([MotionEvent.getHistoricalX]): a drag's release velocity reads
      * them (LLP 1057.001 §3), and a fast flick between two frames is mostly history. */
-    fun forward(e: MotionEvent, action: Int) {
+    fun forward(e: MotionEvent, action: Int, crossing: Crossing? = null, includeHistory: Boolean = true) {
         val tool = e.getToolType(index)
-        val history = e.takeIf { (action == 1 || action == 2) && it.pointerCount == 1 && it.historySize > 0 }
-        view.forward(action, e.getX(index), e.getY(index), tool, -1L, e.sampleNanos(e.historySize), history)
+        val history = e.takeIf { includeHistory && (action == 1 || action == 2) && it.pointerCount == 1 && it.historySize > 0 }
+        val selected = crossing?.takeIf { history != null || it.sampleIndex == e.historySize }
+        view.forward(action, e.getX(index), e.getY(index), tool, -1L, e.sampleNanos(e.historySize), history,
+            crossing = selected?.word ?: 0, crossingSample = selected?.sampleIndex ?: Int.MAX_VALUE)
     }
 
     /** [e] to exact2 as [touch] splits it: how [Fields] replays a touch it held for a field that was not the one
@@ -161,9 +168,10 @@ internal fun MotionEvent.sampleNanos(h: Int) = when {
 
 /** Replay a single finger's batch as velocity samples on the thread that owns the presenter, before its current
  * position, [each] after each. */
-internal fun MotionEvent.forwardHistory(tool: Int, each: ((Int) -> Unit)? = null) {
+internal fun MotionEvent.forwardHistory(tool: Int, crossing: Int = 0, crossingSample: Int = Int.MAX_VALUE,
+    each: ((Int) -> Unit)? = null) {
     for (h in 0 until historySize) {
-        Native.touch(5, getHistoricalX(0, h), getHistoricalY(0, h), tool, historyNanos(h))
+        Native.touch(5, getHistoricalX(0, h), getHistoricalY(0, h), tool, historyNanos(h), if (h == crossingSample) crossing else 0)
         each?.invoke(h)
     }
 }
