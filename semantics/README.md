@@ -18,7 +18,8 @@ tested against it, differentially and at random.
 | `Contract/Eval.lean` | Operational semantics of expressions: the interpreter `eval`. |
 | `Contract/Tabs.lean` | Navigation tab eligibility and selection, shared by the expander and the flat and component interpreters. |
 | `Contract/Settle.lean` | Run-time value checks (`conforms`, `typed`), the data seam (`Oracle`), and settlement of derives and resources. |
-| `Contract/Runtime.lean` | Operational semantics of programs: statements, actions as transactions, rendering with keyed rows, a child's requests and sends, timers (gated by `when` and `key=`), queued sends, events. |
+| `Contract/Render.lean` | View rendering with keyed rows, navigation tabs, and a child's owned requests (`settleOwned`). |
+| `Contract/Runtime.lean` | Operational semantics of programs: statements, actions as transactions, a child's sends, timers (gated by `when` and `key=`, with computed `after` delays), queued sends, events. |
 | `Contract/Big.lean` | The same semantics as inductive big-step relations, with proofs that the interpreter is sound and complete for them and that they are deterministic. |
 | `Contract/Axiomatic.lean` | An axiomatic semantics: a Hoare logic for action bodies, proved sound against the operational semantics, plus the transaction laws (a refused action changes nothing, reads see the pre-state, the last write wins). |
 | `Contract/Invariant.lean` | Invariants of runs: the configurations a program reaches from boot by any events (`Reachable`), and the rules that prove a property of all of them (`Reachable.invariant`, `Reachable.slotIn`). |
@@ -45,7 +46,7 @@ tested against it, differentially and at random.
 | `Contract/StepSound.lean`, `BootSound.lean` | Well-typed programs don't go wrong: boot and every step from a reachable configuration are safe, and every reachable configuration is well typed. |
 | `difftest/` | The differential tester (Rust crate `contract-difftest`). |
 | `corpus/` | Scripted programs: `test` blocks whose steps both sides run. |
-| `Apps/` | Real apps' embeddings (generated, checked current by `difftest apps`) and, under `Apps/Proofs/`, invariants proved of them. |
+| `Apps/` | Real apps' embeddings (generated, checked current by `difftest apps`) and, under `Apps/Proofs/`, invariants proved of them and focused semantics checks. |
 
 ## The pieces
 
@@ -948,7 +949,7 @@ All without `sorry` or axioms beyond Lean's own (`propext`,
 - `check_sound`: `check p = true → WellTyped p`. Beyond types, both ask
   what the Rust analyzer asks of a task (`analyze-unknown-action`,
   `analyze-handler-arity`): it names an action whose parameters match its captured props (none at the root); and what the compiler asks of a
-  task's interval (`lower-timer-literal`: a number literal). A derive's
+  task's interval (`lower-timer-literal`, `lower-timer-interval`: a finite whole-millisecond literal in `[1, 4294967295]` — including rejecting negated numeric literals independently of `when` — except that a gated or keyed `after` may take a computed number delay, LLP 1092 D8) and an owned task's arm (`viewArms`). `check` additionally rejects `performanceNow()` reads in a computed delay, including through derives, `fn`s, and clock-reading view bindings (`match`, `for`). A derive's
   body and a resource's arguments are typed in `settleScope`, the
   component scope without the states lifted from children (`lifted`: late
   or arm-owned), whose names (`x#N`) the root's source cannot write;
@@ -1011,7 +1012,7 @@ All without `sorry` or axioms beyond Lean's own (`propext`,
   well-typed program reaches is `ConfigOK` — root slots present and of
   their types, settled values of theirs, live rows' slots of theirs, every
   rendered handler `VNodeOK`, every timer running an action of no
-  parameters, its gate and key well typed.
+  parameters, its gate, key and computed delay well typed.
 - `runAction_sound`, `nextCommit_sound`, `dispatch_sound`, `advance_sound`,
   `step_sound`: from
   a `ConfigOK` configuration every action that exists, every dispatch and
@@ -1020,7 +1021,7 @@ All without `sorry` or axioms beyond Lean's own (`propext`,
   reason (`refused`: the data seam, a non-finite number at a boundary, the
   host's input, the router, a row slot outside its row, a settlement
   cycle, fuel or the timer fire limit, a full queue, a task's key that is
-  no key, an earlier poison; `unsupported`) —
+  no key or an out-of-range computed delay, an earlier poison; `unsupported`) —
   never `pending`: `ConfigOK` carries that every derive and resource has
   settled, so actions, handlers and rendering read settled values. `handler_args_good` and `curried_conform`: a handler's
   curried arguments evaluate to values of its action's leading parameter
@@ -1028,7 +1029,9 @@ All without `sorry` or axioms beyond Lean's own (`propext`,
   number; the rest of that check is about the host's payload.
 - `boot_sound` (`BootSound.lean`): boot commits or is refused for a
   `Legitimate` reason. Each root initializer reads only the slots before
-  it (`rootScope`), the intervals are literals, settlement reads no late
+  it (`rootScope`), non-computed intervals are literals while computed
+  delays are stored unevaluated for the gate step to read if the task
+  arms, settlement reads no late
   slot (`settleScope`; the late slots still hold `()`), and each late
   initializer reads the settled values and the late slots before it
   (`lateScope`, `lateScope_not_late`).
@@ -1111,7 +1114,9 @@ upper, where `toString` takes the even). `t(...)` reads the strings tables
 (`Program.locale`, the plan's `#locale`, initialized to the base before
 every other slot and left out of the observation, as the runner's is). The
 embedding writes `t("key", name=value)` as the compiler lowers it: the
-locale slot, the key, then each name and its value through `toString`;
+locale slot, the key, then each name and its value as a one-part template,
+which prints it as `toString` does (a call of `toString` would reach an app's
+`fn` or action of that name);
 `Plan::localized` falls back to the base table and `strings::fill` fills
 `{$name}`/`{name}` and the `\{`, `\}`, `\\` escapes. The host's `place`
 event (a viewer locale other than the base) is not delivered by the
@@ -1155,7 +1160,11 @@ gate step (`gateStep`, D8), run inside every commit after its settlement and
 at boot after the late slots, finds its gate true; a changed key (`rowKey`'s
 reading) re-arms it from the commit's time — a frame task's virtual frames
 start again there, `virtualFrame now k` — and a key that is no key refuses
-the commit. The observation prints `queued <mutation> <count>` for each
+the commit. A gated or keyed `after` task with a computed delay evaluates its
+delay only on those arming and re-arming transitions (never while idle or
+unchanged), accepting only a finite whole number in `[1, 4294967295]` and
+refusing the commit otherwise; each live child instance keeps its own armed
+interval. The observation prints `queued <mutation> <count>` for each
 queue mutation, on both sides. The corpus has `mutations/queue-*` (`queue-then`: a
 queue with a `then` beside a timer) and `timers/gated-*` (`gated-frame`), and the generator writes queue mutations (sent more than
 once on a path) and gated tasks over the states alone.
@@ -1221,7 +1230,7 @@ instance owns. The expansion lifts it per use as `x#n`
 (`ResourceDecl.owner`: the region arm whose instances own it; `late` for
 a use outside every region). Root settlement holds an owned one idle at
 its placeholder and never reads it. Each arm instance settles its own in
-the render that makes or updates it (`Runtime.settleOwned`), after its
+the render that makes or updates it (`settleOwned` in `Render.lean`), after its
 states, its gate and arguments read with the instance's slots and locals:
 kept while its arguments are those its value answers, asked of the oracle
 otherwise, idle with its previous value (its placeholder before any answer)
@@ -1292,6 +1301,29 @@ What it does not carry:
 ## A child's tasks (LLP 1035.005.004 D6)
 
 Expansion lifts each task with its owning arm and its action's captured props.
+In a program with a computed `after` delay, the components `pruningComponents`
+selects pass each lifted action only the props it or its callees read, as
+`use_node.rs` `computed_delay_components` does: one that declares such a delay,
+every `slot` component, and every one whose view uses a selected one. A delay's
+prop is then read when its task arms, not when its action fires. A child's
+delay reads only names the child declares and the app's locale and format
+slots. As written, it must be a number in the child's own scope, and each
+derive it reads must have its declared type there, as the compiler checks them.
+Inlining a derive first would be wrong: `formatNumber(42, style)` with
+`derive style = "decimal"` would get a literal style, which the compiler
+refuses. No call in the delay may be an action's. A call is resolved as the
+compiler's `infer` resolves it, first in the child's scope and then,
+substituted, in the root's. `path`, a status function (`pending`, `current`,
+`failed`, `failure`), a record constructor and a `fn` come ahead of an action of
+the same name. So does a router function whose first argument is a `Router`
+(`routes.rs` `value_call`). Substitution turns a call of a child action into a
+call of its lifted action, and a call of an action prop into a call of the
+action bound to it. That call still resolves ahead of the action only when the
+binding is an uncurried root action named like one of these. So
+`pending(got)`, with `pending` bound to a root `action pending`, reads the
+child's mutation, and `depth(replace(router, "/"))`, with `replace` bound to a
+root `action push`, is the router's `depth(push(nav, "/"))`, as in the
+compiler's flat program.
 A declared timer holds the schedule of each live owning instance; the clock
 selects its earliest deadline, breaking ties by instance creation order after
 declaration order. Gates and keys preserve this order; a recreated instance

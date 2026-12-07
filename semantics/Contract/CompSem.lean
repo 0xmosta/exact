@@ -237,7 +237,7 @@ def quiet (which : String) : Value := if which = "failure" then .none else .bool
 /-- `pending(x)` / `failed(x)` / `failure(x)` / `current(x)` in an instance's frame: about
 the resource the name stands for when it is a prop (or a derive) that is a
 name; a state or a local is no resource. A request of the instance's own
-is current while it holds arguments (`Runtime.settleOwned`), and never
+is current while it holds arguments (`settleOwned` in `Render.lean`), and never
 pending or failed. -/
 def cpending : Nat → CEnv → Frame → Locals → String → String → Result Value
   | 0, _, _, _, _, _ => .error outOfFuel
@@ -524,7 +524,7 @@ def instSlots (fuel : Nat) (cx : RCx) (C : CComponent) (f : Frame) (id : InstId)
     pure s
 
 /-- An instance's requests, settled in its frame after its states, as
-`Runtime.settleOwned` settles an arm instance's: kept while their
+`settleOwned` (`Render.lean`) settles an arm instance's: kept while their
 arguments are those their values answer, asked anew otherwise, idle (with
 their value, their placeholder before any) while their `when` is closed,
 passes repeating while one changes. -/

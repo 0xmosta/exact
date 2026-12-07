@@ -79,18 +79,20 @@ theorem OutcomeOK.afterRefusal {later : Outcome} {e : Err} (h : OutcomeOK later)
 
 /-! ## Well-typed configurations -/
 
-/-- Every timer runs an existing action; a root task's gate and key are
-well typed (LLP 1092 D9). Child gates read their instance's frame. -/
+/-- Every timer runs an existing action; a root task's gate, key and computed
+delay are well typed (LLP 1092 D8, D9). Child tasks read their instance's frame. -/
 def TimersOK (p : Program) (timers : List Timer) : Prop :=
   ∀ tm ∈ timers, (∃ a, p.actions.find? (·.name == tm.action) = .some a) ∧
-    (tm.owner = .none → ∀ e ∈ tm.gate.toList ++ tm.key.toList, ∃ u, HasTy p (compScope p) [] e u)
+    (tm.owner = .none →
+      (∀ e ∈ tm.gate.toList ++ tm.key.toList, ∃ u, HasTy p (compScope p) [] e u) ∧
+      (∀ d, tm.delay = .some d → ∃ u, HasTy p (compScope p) [] d u ∧ u.le .number = true))
 
 /-- The gate step keeps timers well formed: it moves only their deadlines. -/
 theorem TimersOK.gateStep {p : Program} {ts ts' slots st now store view} (h : TimersOK p ts)
     (hg : gateStep p slots st now ts store view = .ok ts') : TimersOK p ts' := fun tm' hm => by
-  obtain ⟨tm, htm, ha, hgate, hkey, howner⟩ := gateStep_mem hg tm' hm
+  obtain ⟨tm, htm, ha, hgate, hkey, howner, hdelay⟩ := gateStep_mem hg tm' hm
   obtain ⟨hact, hgk⟩ := h tm htm
-  exact ⟨by rw [ha]; exact hact, by rw [hgate, hkey, howner]; exact hgk⟩
+  exact ⟨by rw [ha]; exact hact, by rw [hgate, hkey, howner, hdelay]; exact hgk⟩
 
 /-- A well-typed configuration. Its slots are present and every derive and
 resource settled, unless nothing can run (no element, no timer: the
@@ -244,8 +246,8 @@ theorem GoodW.map {α β} {E : Err → Prop} {P : α → Prop} {Q : β → Prop}
   | ok a => exact hf a h
   | error e => exact h
 
-/-- The gate step fails only legitimately: every gate and key is well
-typed in the component's scope, and a key that is no key is a refusal. -/
+/-- The gate step fails only legitimately: every root gate, key and computed
+delay is well typed in the component's scope, and an invalid key or delay is a refusal. -/
 theorem gateStep_good {p : Program} (hp : WellTyped p) {slots st now ts store view}
     (henv : EnvOKE p Strict (compScope p)
       { prog := p, slots, derives := st.derives, resources := st.resources, now, idle := st.idle })
@@ -258,10 +260,12 @@ theorem gateStep_good {p : Program} (hp : WellTyped p) {slots st now ts store vi
   split
   case h_2 =>
     split
-    · exact ⟨trivial, by simp⟩
     · trivial
+    · exact ⟨trivial, by simp⟩
+    · exact ⟨trivial, by simp⟩
+    · exact ⟨trivial, by simp⟩
   next ho =>
-  have hg := (hts tm htm).2 ho
+  obtain ⟨hgk, hdl⟩ := (hts tm htm).2 ho
   unfold gateTimer
   split
   · trivial
@@ -270,18 +274,34 @@ theorem gateStep_good {p : Program} (hp : WellTyped p) {slots st now ts store vi
       split
       · trivial
       · next g hgate =>
-        obtain ⟨u, hu⟩ := hg g (by simp [hgate])
+        obtain ⟨u, hu⟩ := hgk g (by simp [hgate])
         exact GoodW.bind (eval_sound_E hfn hE henv LocalsOK.nil hu) fun _ _ => trivial
     · split
       · trivial
-      · refine GoodW.bind (P := fun _ => True) ?_ fun _ _ => trivial
-        unfold gateKey
-        split
-        · trivial
-        · next k hkey =>
-          obtain ⟨u, hu⟩ := hg k (by simp [hkey])
-          exact GoodW.bind (eval_sound_E hfn hE henv LocalsOK.nil hu) fun v _ =>
-            GoodW.bind (rowKey_good hE v) fun _ _ => trivial
+      · refine GoodW.bind (P := fun _ => True) ?_ fun key _ => ?_
+        · unfold gateKey
+          split
+          · trivial
+          · next k hkey =>
+            obtain ⟨u, hu⟩ := hgk k (by simp [hkey])
+            exact GoodW.bind (eval_sound_E hfn hE henv LocalsOK.nil hu) fun v _ =>
+              GoodW.bind (rowKey_good hE v) fun _ _ => trivial
+        · split
+          · trivial
+          · split
+            · trivial
+            · refine GoodW.bind (P := fun _ => True) ?_ fun _ _ => trivial
+              split
+              · next d hdelay =>
+                obtain ⟨u, hu, hle⟩ := hdl d hdelay
+                unfold gateDelay
+                refine GoodW.bind (eval_sound_E hfn hE henv LocalsOK.nil hu) fun v hv => ?_
+                obtain ⟨ms, rfl⟩ := (ValTy.mono hv hle).num_inv
+                dsimp only
+                split
+                · trivial
+                · exact ⟨trivial, by simp⟩
+              · trivial
 
 /-! ## Actions -/
 
@@ -823,8 +843,8 @@ theorem advance_go_sound {p : Program} (hp : WellTyped p) {o applyChanges due pi
     have hset : TimersOK p (c.timers.set i tm.fired) := fun y hy => by
       rcases List.mem_or_eq_of_mem_set hy with hy | rfl
       · exact hc.timers y hy
-      · obtain ⟨ha', hg', hk', ho'⟩ := tm.fired_fields
-        exact ⟨by rw [ha']; exact ⟨a, ha⟩, by rw [hg', hk', ho']; exact hgk⟩
+      · obtain ⟨ha', hg', hk', ho', hd'⟩ := tm.fired_fields
+        exact ⟨by rw [ha']; exact ⟨a, ha⟩, by rw [hg', hk', ho', hd']; exact hgk⟩
     dsimp only
     generalize hr : timerCommit p o { c with timers := c.timers.set i tm.fired, now := if tm.change && tm.next < c.now then c.now else tm.next } tm = r
     obtain ⟨c₂, out₂⟩ := r
@@ -977,9 +997,11 @@ theorem boot_configOK {p : Program} (hp : WellTyped p) (o : Oracle) : ConfigOK p
   have hcomp := settle_complete hst
   have htimers₀ : TimersOK p timers := by
     intro tm htm
-    obtain ⟨t, htk, ha, hg, hk, ho⟩ := startTimers_tasks ht tm htm
-    refine ⟨by rw [ha]; exact (hp.taskActions t htk).imp fun _ h => h.1, ?_⟩
-    rw [hg, hk, ho]; exact hp.taskGates t htk
+    obtain ⟨t, htk, ha, hg, hk, ho, hd⟩ := startTimers_tasks ht tm htm
+    refine ⟨by rw [ha]; exact (hp.taskActions t htk).imp fun _ h => h.1, fun ho' => ?_⟩
+    rw [ho] at ho'
+    exact ⟨by rw [hg, hk]; exact hp.taskGates t htk ho',
+      fun d hde => by rw [hd d hde]; exact hp.tasks t htk ho'⟩
   split at hb
   · exact empty hb
   next st₂ hst₂ =>

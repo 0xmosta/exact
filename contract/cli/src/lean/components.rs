@@ -69,7 +69,7 @@ fn is_action(t: &Option<TypeExpr>) -> bool {
 }
 
 impl Emitter<'_> {
-    fn components(&self, name: &str) -> Result<String, CompileError> {
+    pub(super) fn components(&self, name: &str) -> Result<String, CompileError> {
         let checked: &Checked = self.checked;
         let file = checked.file;
         let mut o = String::new();
@@ -152,7 +152,7 @@ impl Emitter<'_> {
         let view = self.cnodes(screen.as_deref().unwrap_or(&c.view), &mut ids)?;
         let resources = self.resources_list(c, ct, &[])?;
         let mutations = self.mutations_list(c, ct, &[], &[])?;
-        let tasks = self.tasks_list(c, &[], &[])?;
+        let tasks = self.tasks_list(c, &[], &[], &[])?;
         Ok(format!(
             "{{\n      name := {}, props := [{}], injects := [{}], provides := [{}], slot := {},\n      \
              states := [{}],\n      derives := {},\n      resources := {},\n      mutations := {},\n      \
@@ -275,5 +275,148 @@ impl Emitter<'_> {
             }
             Node::Children { .. } => format!("(.children {})", next(ids)),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    /// Beside an app `fn hit`, a child's `hit(ms)` calls the child's `action hit`
+    /// unless a binder named `hit` shadows it, through either entry point.
+    /// `Contract.Expand` resolves a child's computed delay by the same rule
+    /// (`semantics/Apps/Proofs/ComputedDelay.lean`).
+    #[test]
+    fn a_child_action_shadows_a_fn_of_its_name_unless_a_binder_does() {
+        let src = |derive: &str| {
+            format!(
+                "\
+fn hit(x: number): number = x * 2
+component App
+  view
+    Child(ms=25)
+component Child
+  props
+    ms: number
+  state n = 0
+  action hit
+    n = n + 1
+  derive d = {derive}
+  view
+    text `${{d}}`
+"
+            )
+        };
+        let free = src("hit(ms)");
+        for refused in [
+            crate::lean::lean(&free, "free"),
+            lean_components(&free, "free"),
+        ] {
+            let err = refused.expect_err("`hit(ms)` calls the child's action");
+            assert_eq!(err.id, "type-arity", "{err:?}");
+        }
+        let bound = src("match some(1) { case some(hit) => hit(ms), case none => 0 }");
+        let flat = crate::lean::lean(&bound, "bound").expect("flat");
+        assert!(
+            flat.contains(r#"(.call "hit" [(.num 0x4039000000000000)])"#),
+            "{flat}"
+        );
+        let components = lean_components(&bound, "bound").expect("components");
+        assert!(
+            components.contains(r#"(.call "hit" [(.var "ms")])"#),
+            "{components}"
+        );
+    }
+
+    /// Strings tables in `en` and `de`, each holding `rows`.
+    fn strings(rows: &[(&str, &str)]) -> Arc<contract_types::strings::Strings> {
+        let table: BTreeMap<String, String> = rows
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let tables = ["en", "de"].map(|l| (l.to_string(), table.clone())).into();
+        Arc::new(contract_types::strings::Strings {
+            base: "en".into(),
+            tables,
+        })
+    }
+
+    /// A placeholder's value is a one-part template through either entry
+    /// point, so an app's `fn toString` or a child's `action toString` does
+    /// not print it.
+    #[test]
+    fn a_placeholder_is_not_a_call_a_declaration_can_take() {
+        let file = contract_syntax::parse(
+            "\
+fn toString(x: number): string = \"fn\"
+component App
+  state n = 3
+  view
+    text t(\"greeting\", name=n)
+    Child(ms=25)
+component Child
+  props
+    ms: number
+  state m = 0
+  action toString
+    m = 1
+  view
+    text t(\"greeting\", name=ms)
+",
+        )
+        .expect("parse");
+        let strings = strings(&[("greeting", "Hello, {$name}!")]);
+        let flat =
+            super::super::emit_file(&file, "flat", Some(strings.clone()), true).expect("flat");
+        let components = emit_file(&file, "components", Some(strings)).expect("components");
+        for (emitted, placeholders) in [
+            (&flat, [r#"(.var "n")"#, r#"(.num 0x4039000000000000)"#]),
+            (&components, [r#"(.var "n")"#, r#"(.var "ms")"#]),
+        ] {
+            for value in placeholders {
+                assert!(
+                    emitted.contains(&format!(r#"(.str "name"), (.template [{value}])])"#)),
+                    "{emitted}"
+                );
+            }
+            assert!(!emitted.contains(r#"(.call "toString""#), "{emitted}");
+        }
+    }
+
+    /// A child's `t(…)` and `formatNumber(…)` read the app's locale and format
+    /// slots, which `Contract.Expand` must admit in a child's delay.
+    #[test]
+    fn a_child_reads_the_locale_and_format_slots() {
+        let file = contract_syntax::parse(
+            "\
+component App
+  view
+    Child()
+component Child
+  derive a = t(\"title\").length
+  derive b = formatNumber(1000, \"decimal\").length
+  view
+    text `${a}:${b}`
+",
+        )
+        .expect("parse");
+        let emitted =
+            emit_file(&file, "localized", Some(strings(&[("title", "Ready")]))).expect("emit");
+        for slot in ["#locale", "#format"] {
+            assert!(
+                emitted.contains(&format!(r#"(.var "{slot}")"#)),
+                "{emitted}"
+            );
+        }
+        assert!(
+            emitted.contains(r##"locale := .some "#locale""##),
+            "{emitted}"
+        );
+        assert!(
+            emitted.contains(r##"format := .some "#format""##),
+            "{emitted}"
+        );
     }
 }
