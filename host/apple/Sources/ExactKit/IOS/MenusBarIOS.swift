@@ -15,12 +15,18 @@ extension MenuHost {
     /// Whether `source` opens `pop` as UIKit's menu when the agent does not
     /// paint it (`sync`): a native button in the page its `role="menu"`
     /// popover, and any other invoker, a bar item included, its menu-shaped
-    /// one, as its pull-down.
+    /// one, as its pull-down. A bar item is one whichever chrome draws it.
     func platformMenu(_ pop: NodeView, from source: NodeView) -> Bool {
         guard let presenter, !isConfirmation(pop), presenter.invocation(of: source)?.target === pop else { return false }
-        let inBar: Bool
-        if case .success? = presenter.navigation.barItem(source) { inBar = true } else { inBar = false }
-        return source.isNativeButton && !inBar ? pop.props["accessibilityRole"] == "menu" : pop.menuShaped
+        return source.isNativeButton && !presenter.navigation.standsForBarItem(source) ? pop.props["accessibilityRole"] == "menu" : pop.menuShaped
+    }
+    /// Whether `node`'s agent tap stands in for UIKit's `UIMenu` (a row inside a
+    /// painted substitute menu or an in-page pull-down opener), which carries no touch.
+    func usesPlatformMenuPress(_ node: NodeView, pressing target: NodeView? = nil) -> Bool {
+        if agentOpen.values.contains(where: { $0.substitutesMenu && $0.popover.map { node.isDescendant(of: $0) } == true }) { return true }
+        guard let target, let source = invoker(from: node), let invocation = presenter?.invocation(of: source),
+              invocation.opens, platformMenu(invocation.target, from: source) else { return false }
+        return target === source || !target.isDescendant(of: source)
     }
     #endif
     /// UIKit's bar item says nothing of its menu's life (`UIBarButtonItem`

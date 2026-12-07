@@ -267,17 +267,17 @@ extension NodeView {
         return run.handlers.contains("press") || (presenter.session != nil && !(run.props["href"] ?? "").isEmpty)
     }
     /// `at`: the pointer's location in the window, or `nil` for keyboard / assistive activation (0, 0).
-    func activateInline(_ id: UInt32, at: CGPoint? = nil) -> Bool {
+    func activateInline(_ id: UInt32, at: CGPoint? = nil, input: PressInput? = nil) -> Bool {
         guard canActivateInline(id), let presenter, let run = presenter.inlineText(id) else { return false }
         if run.handlers.contains("press") {
             #if os(iOS)
             if presenter.activationButton(from: self, inline: id) != nil {
-                presenter.menus.activating(from: self, pressing: nil) { presenter.press(id, at: at) }
-            } else { presenter.press(id, at: at) }
+                presenter.menus.activating(from: self, pressing: nil) { presenter.press(id, at: at, input: input) }
+            } else { presenter.press(id, at: at, input: input) }
             #elseif os(macOS)
-            presenter.menus.activating(from: self, pressing: nil, inline: id) { presenter.press(id, at: at) }
+            presenter.menus.activating(from: self, pressing: nil, inline: id) { presenter.press(id, at: at, input: $0 ?? input) }
             #else
-            presenter.press(id, at: at)
+            presenter.press(id, at: at, input: input)
             #endif
             return true
         }

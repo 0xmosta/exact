@@ -71,12 +71,12 @@ extension MenuHost {
 
     /// The owner for `pop` opened from `source`, or nil — logged with why —
     /// for a shape the menu cannot present (iOS's refusals, word for word).
-    func confirmation(of pop: NodeView, from source: NodeView, bubbled: Bool = false) -> Confirmation? {
+    func confirmation(of pop: NodeView, from source: NodeView, bubbled: Bool = false, quiet: Bool = false) -> Confirmation? {
         let children = pop.childNodes
         let actions = children.filter { $0.isButton && $0.handlers.contains("press") }
         let cancels = children.filter { $0.isButton && !$0.handlers.contains("press") && closes($0, pop) }
         func refuse(_ why: String) -> Confirmation? {
-            presenter?.session?.log("confirmation \(pop.props["id"] ?? "?") refused: \(why)")
+            if !quiet { presenter?.session?.log("confirmation \(pop.props["id"] ?? "?") refused: \(why)") }
             return nil
         }
         guard !actions.isEmpty else { return refuse("no action (a button with press)") }

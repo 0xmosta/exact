@@ -857,19 +857,17 @@ package final class Presenter {
     var nativeClick: NSEvent?
     /// Where a synthetic agent inline tap landed in the window when no `NSEvent` exists.
     var pressWindowPoint: CGPoint?
-    /// Where that click was in the viewport, its `MouseEvent`'s `clientX`/`clientY`
-    /// (LLP 1021 D2); none for a key's or VoiceOver's press, which DOM puts at 0, 0.
-    var pressPoint: CGPoint? {
-        if let click = pressClick ?? nativeClick, [.leftMouseDown, .leftMouseUp].contains(click.type) {
-            return client(NodeView.point(click, in: viewport.window))
-        }
-        return pressWindowPoint.map(client)
-    }
+    /// Explicit press input (checkbox/switch clicks or painted `NSMenu` rows); takes precedence over `activeClick`.
+    var pressGivenInput: PressInput?
+    private var activeClick: NSEvent? { (pressClick ?? nativeClick).flatMap { [.leftMouseDown, .leftMouseUp].contains($0.type) ? $0 : nil } }
+    /// Click point in the viewport (`MouseEvent.clientX`/`clientY`, LLP 1021 D2); none for eventless presses.
+    var pressPoint: CGPoint? { activeClick.map { client(NodeView.point($0, in: viewport.window)) } ?? pressWindowPoint.map(client) }
+    /// Click count and device (`MouseEvent.detail`/`pointerType`); none for eventless presses.
+    var pressInput: PressInput? { pressGivenInput ?? activeClick.map(NodeView.pressInput(of:)) ?? (pressWindowPoint == nil ? nil : PressInput(detail: 1, pointerType: "mouse")) }
     /// The row of the split's list the press being sent is (`press`), which its batch carries (`Batch.splitPress`).
     var pressSplitRow: (row: UInt32, list: UInt32)?
-    /// `splitList`: the split's table whose row this press is (`TableFeed.pressRow`).
-    package func press(_ id: UInt32, fromNativeMenu: Bool = false, held: String = "", bubbled: Bool = false, outsideModal: Bool = false, click: NSEvent? = nil, at: CGPoint? = nil, splitList: UInt32? = nil) {
-        pressHeld = held; pressWindowPoint = at; defer { pressHeld = ""; pressWindowPoint = nil } // `outsideModal`: an app-wide menu item's (ShortcutsMac `enabled`)
+    /// `splitList`: the split's table whose row this press is (`TableFeed.pressRow`); `outsideModal`: an app-wide menu item's (`ShortcutsMac.enabled`).
+    package func press(_ id: UInt32, fromNativeMenu: Bool = false, held: String = "", bubbled: Bool = false, outsideModal: Bool = false, click: NSEvent? = nil, nativeClick: NSEvent? = nil, at: CGPoint? = nil, input: PressInput? = nil, splitList: UInt32? = nil) {
         guard let node = textHost(id), !(bubbled || outsideModal ? node.authoredInert : node.inert), !node.disabled,
               fromNativeMenu || (segments.shown(node) ?? sidebar.shows(node) ?? dataTables.shows(node) ?? !node.isHiddenOrHasHiddenAncestor) || toolbar.contains(node) else { return }
         fieldSelections.flush(); commitPendingEdit() // the press no longer ends a field's editing (FocusMac.swift)
@@ -886,8 +884,8 @@ package final class Presenter {
             return
         }
         // A link takes its press, whether it is followed, follows nothing or invokes: no `press` above it hears
-        if node.isButton, !node.handlers.contains("press") { if node.id != id || node.defaultLink == nil { dispatchButtonAncestor(node, click: click ?? pressClick) } }
-        else if (command == nil && popover == nil) || node.handlers.contains("press") { pressClick = click ?? pressClick; onPress?(id); pressClick = nil }
+        if node.isButton, !node.handlers.contains("press") { if node.id != id || node.defaultLink == nil { dispatchButtonAncestor(node, held: held, click: click, nativeClick: nativeClick, at: at, input: input) } }
+        else if (command == nil && popover == nil) || node.handlers.contains("press") { dispatchPress(id, held: held, click: click, nativeClick: nativeClick, at: at, input: input) }
         guard views[node.id] === node else { return }
         guard node !== menus.invocationOwner else { return }
         dialogs.command(node, fromNativeMenu: fromNativeMenu, bubbled: bubbled)?()

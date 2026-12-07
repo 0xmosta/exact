@@ -155,7 +155,7 @@ final class BubbledPress {
         guard !cancelled else { return }
         node.pressed = false
         presenter.menus.activating(from: source ?? node, pressing: node) {
-            presenter.press(node.id, held: KeyCodes.held(event.modifierFlags), bubbled: true, click: event)
+            presenter.press(node.id, held: KeyCodes.held(event.modifierFlags), bubbled: true, click: event, input: $0)
         }
     }
 }
@@ -545,7 +545,7 @@ extension NodeView {
         // exit, it raises. A menu item chosen with Return leaves its key's up
         // as the current event when `popUp` returns, where the right press
         // that opened the menu ends its hold (MenusMac.swift `track`).
-        let pen = e.map { Self.subtyped.contains($0.type) && $0.subtype == .tabletPoint } ?? false
+        let type = e.map(Self.pointerType(of:)) ?? "mouse", pen = type == "pen"
         // The event's own button too: a synthesized one (the agent's) moves
         // no hardware state. AppKit's first five bits are DOM's. An other
         // button made by `NSEvent.mouseEvent` says 0: the middle's.
@@ -569,8 +569,16 @@ extension NodeView {
         let pressure = lifted || buttons == 0 ? 0 : pen ? Double(e?.pressure ?? 0) : 0.5
         let client = e.flatMap { e in presenter.map { $0.client(Self.point(e, in: $0.viewport.window)) } } ?? .zero
         return PointerSample(x: Double(point.x - box.minX), y: Double(point.y - box.minY), buttons: buttons,
-                             pressure: pressure, type: pen ? "pen" : "mouse", id: pen ? 2 : 1,
+                             pressure: pressure, type: type, id: pen ? 2 : 1,
                              clientX: Double(client.x), clientY: Double(client.y), held: KeyCodes.held(e?.modifierFlags ?? []), button: button)
+    }
+    /// DOM's `pointerType` for an AppKit pointer event (`"pen"` for tablet stylus, else `"mouse"`).
+    static func pointerType(of event: NSEvent) -> String {
+        subtyped.contains(event.type) && event.subtype == .tabletPoint ? "pen" : "mouse"
+    }
+    /// The click count and device of a `press` this click makes.
+    package static func pressInput(of click: NSEvent) -> PressInput {
+        PressInput(detail: click.clickCount, pointerType: pointerType(of: click))
     }
     /// DOM's `MouseEvent.button` for AppKit's `buttonNumber` (UI Events):
     /// AppKit counts left, right, middle, back, forward; DOM primary,

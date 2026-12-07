@@ -54,6 +54,8 @@ package final class MenuHost: NSObject {
         var hasFallbacks: Bool
         var focusedItem: NSMenuItem?
         var tracking = false
+        /// Painted in place of `NSMenu` (LLP 1021 D4): row clicks carry the native item's `(0, "")`.
+        var substitutesMenu = false
         /// An alertdialog presented as a menu: what each action showed.
         var confirmation: Confirmation?
         package init(_ popover: NodeView, source: NodeView?, previous: NSView?, run: UInt32?, bubbled: Bool = false) {
@@ -72,6 +74,12 @@ package final class MenuHost: NSObject {
     /// Painted in the page's top layer, not AppKit's popover: the driver's
     /// own chrome, and a test of that presentation.
     var painted = ExactEnv.authoredChrome
+    /// Paints menus and choosers instead of tracking `NSMenu`: the agent's driver, and tests of it.
+    var paintsMenus = ExactEnv.agentMode
+    /// Whether `node` sits inside an open painted popover standing in for `NSMenu`.
+    func inSubstitutedMenu(_ node: NodeView) -> Bool {
+        entries.contains { $0.substitutesMenu && node.isDescendant(of: $0.popover) }
+    }
     /// Popovers AppKit is still taking away (PopoversMac.swift).
     var leaving: [NativePopover] = []
     /// The click with which AppKit closed an invoker's own popover.
@@ -403,13 +411,17 @@ package final class MenuHost: NSObject {
         let entry = Entry(pop, source: source, previous: focusOwner(window), run: run, bubbled: bubbled)
         presentations[pop.id, default: 0] += 1
         revalidate()
-        if !ExactEnv.agentMode, let source {
-            if isConfirmation(pop) {
-                // A shape the menu cannot present is said, and stays painted.
-                if let owner = confirmation(of: pop, from: source, bubbled: entry.bubbled) { entry.confirmation = owner; entry.menu = menu(of: owner) }
-            } else if isMenuShaped(pop) {
-                menuOpener = MenuOpener(pop, opener: source) // what opened it, `showPopover(source=)` too
-                entry.menu = menu(of: pop, from: opens(source, pop) ? source : nil, bubbled: entry.bubbled)
+        if let source {
+            if !paintsMenus {
+                if isConfirmation(pop) {
+                    // A shape the menu cannot present is said, and stays painted.
+                    if let owner = confirmation(of: pop, from: source, bubbled: entry.bubbled) { entry.confirmation = owner; entry.menu = menu(of: owner) }
+                } else if isMenuShaped(pop) {
+                    menuOpener = MenuOpener(pop, opener: source) // what opened it, `showPopover(source=)` too
+                    entry.menu = menu(of: pop, from: opens(source, pop) ? source : nil, bubbled: entry.bubbled)
+                }
+            } else {
+                entry.substitutesMenu = isConfirmation(pop) ? confirmation(of: pop, from: source, bubbled: entry.bubbled, quiet: true) != nil : isMenuShaped(pop)
             }
         }
         entry.order = presenter.dialogs.nextTopLayerOrder()
@@ -481,7 +493,7 @@ package final class MenuHost: NSObject {
             }
             // As an NSMenu, one that is not menu-shaped would be closed by the
             // next batch's `sync` before it tracked, and nothing would open.
-            if ExactEnv.agentMode || !self.isMenuShaped(pop) { self.show(pop, from: source, run: run, contextMenu: true); return }
+            if paintsMenus || !self.isMenuShaped(pop) { self.show(pop, from: source, run: run, contextMenu: true); return }
             // A new presentation only if it has an item: it retires picks of the last.
             guard pop.menuRowsThroughSections.contains(where: \.isButton) else { return }
             self.presentations[pop.id, default: 0] += 1
@@ -923,7 +935,7 @@ package final class MenuHost: NSObject {
               presenter.toolbar.contains(source) || presenter.statusItems.places(source) else { return }
         if source.handlers.contains("press") {
             presenter.commitPendingEdit()
-            presenter.onPress?(source.id)
+            presenter.dispatchPress(source.id)
         }
         guard live(source), !source.inert, !source.disabled else { return }
         guard let pop = toolbarPopover(of: source) else {

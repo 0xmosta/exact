@@ -317,6 +317,18 @@ extension Agent {
         return nil
     }
 
+    /// Click count and device for an agent tap: touch on iOS; neutral on tvOS
+    /// and where the agent paints what UIKit presses with no touch: a row of
+    /// a substitute menu, a pull-down opener, a header button the bar shows.
+    func agentPressInput(for node: NodeView, pressing target: NodeView? = nil) -> PressInput {
+        #if os(iOS)
+        presenter.menus.usesPlatformMenuPress(node, pressing: target) || presenter.navigation.standsForBarItem(target ?? node)
+            ? .neutral : PressInput(detail: 1, pointerType: "touch")
+        #else
+        .neutral
+        #endif
+    }
+
     /// What a finger's lift at `p` does once its pointer events are sent,
     /// against what it reached where it landed (`reach`), never a fresh hit
     /// test: a run's or a link's activation, else the press's focus
@@ -329,7 +341,7 @@ extension Agent {
         // activation, no press and no focus change.
         guard reach.layoutHit?.isLive ?? true, reach.lifetime?.isLive(in: presenter) ?? true, reach.presentationsOpen, reach.path?.isLive(in: presenter) ?? true, reach.invocation?.isLive(in: presenter) ?? true,
               let node = reach.reached?.live(in: presenter), !node.disabled else { return ["pressed": NSNull()] }
-        if let run = reach.run, !node.inert, node.activateInline(run, at: p) { return ["pressed": Int(run)] }
+        if let run = reach.run, !node.inert, node.activateInline(run, at: p, input: agentPressInput(for: node)) { return ["pressed": Int(run)] }
         if let href = reach.href {
             if node.pressReaderAtom(href) { return ["pressed": Int(node.id)] } // an inline atom (LLP 1045.000 D7)
             presenter.session?.follow(href)
@@ -369,13 +381,13 @@ extension Agent {
         guard reach.layoutHit?.isLive ?? true, reach.lifetime?.survivesFocus(in: presenter) ?? true else { return ["pressed": NSNull()] }
         // The press, its target checked after the focus's callbacks too.
         var pressed: Any = NSNull()
-        if let element = reach.element, let node = reach.reached?.live(in: presenter), !node.disabled, !node.inert { node.activateSvg(element, held: held); pressed = Int(element) }
+        if let element = reach.element, let node = reach.reached?.live(in: presenter), !node.disabled, !node.inert { node.activateSvg(element, held: held, input: agentPressInput(for: node)); pressed = Int(element) }
         if reach.element == nil, reach.presentationsOpen, reach.reached?.live(in: presenter) === node {
             let target = stillPresses(reach)
             if target != nil || reach.action == nil && reach.invocation?.isLive(in: presenter) == true {
                 presenter.menus.activating(from: node, pressing: target, consumed: reach.consumed) {
                     if let target {
-                        presenter.press(target.id, held: held, at: p, bubbled: reach.path?.bubbled == true || presenter.pressBox(of: target, from: node) !== target)
+                        presenter.press(target.id, held: held, at: p, input: agentPressInput(for: node, pressing: target), bubbled: reach.path?.bubbled == true || presenter.pressBox(of: target, from: node) !== target)
                         pressed = Int(target.id)
                     }
                 }

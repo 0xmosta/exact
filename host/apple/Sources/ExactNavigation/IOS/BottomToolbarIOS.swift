@@ -8,12 +8,17 @@ final class BottomToolbarItems: ProjectedBarItems {
 }
 
 extension NavigationHost {
-    func projectBottomToolbar(_ c: RouteController, in nav: UINavigationController?) {
+    /// The bottom toolbars `c` declares, whichever chrome draws them; its navigation controller's toolbar shows the first.
+    func bottomRows(of c: RouteController) -> [NodeView] {
         let placed = presenter.chrome.ids("toolbarPlacement")
-        let rows = nav != nil && !ExactEnv.authoredChrome && !placed.isEmpty ? c.node.childNodes.filter {
+        return placed.isEmpty ? [] : c.node.childNodes.filter {
             placed.contains($0.id) && $0.props["toolbarPlacement"] == "bottom" && $0.props["accessibilityRole"] == "toolbar"
                 && $0.style["display"]?.string != "none" && !$0.cssVisibilityHidden
-        } : []
+        }
+    }
+
+    func projectBottomToolbar(_ c: RouteController, in nav: UINavigationController?) {
+        let rows = nav != nil && !ExactEnv.authoredChrome ? bottomRows(of: c) : []
         guard !rows.isEmpty || c.bottomToolbar != nil else { return }
         let previous = c.liftedBottomRows
         let changed = !previous.elementsEqual(rows, by: ===)

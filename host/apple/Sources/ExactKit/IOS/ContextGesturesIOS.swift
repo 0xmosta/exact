@@ -157,7 +157,7 @@ extension NodeView {
         let box = run.flatMap { inlineRects($0).first } ?? contentBox()
         let client = presenter.client(convert(point, to: nil))
         let sample = PointerSample(x: Double(point.x - box.minX), y: Double(point.y - box.minY), buttons: 1, pressure: 0.5, type: "touch", id: 2,
-                                   clientX: Double(client.x), clientY: Double(client.y))
+                                   clientX: Double(client.x), clientY: Double(client.y), isPrimary: false)
         presenter.contextmenu(target, line: sample.line)
     }
 }

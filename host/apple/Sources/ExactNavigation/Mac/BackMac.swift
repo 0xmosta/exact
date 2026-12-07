@@ -282,7 +282,7 @@ extension NavigationHost {
             guard let control = presenter.views[id], !sequence(first: control as NSView, next: { self.presenter.menus.parent(of: $0) })
                 .contains(where: { ($0 as? NodeView)?.props["inert"] == "true" }) else { return "its navigationBack control is inert" }
             presenter.commitPendingEdit()
-            presenter.onPress?(id)
+            presenter.dispatchPress(id)
         } else { take(how, from: root, route) }
         return nil
     }

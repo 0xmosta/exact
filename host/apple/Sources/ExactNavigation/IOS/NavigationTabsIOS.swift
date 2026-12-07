@@ -74,9 +74,11 @@ extension NavigationHost {
         primaryStacks.compactMap { $0 as? UINavigationController } + presentedNavigations
     }
 
+    /// Whether Exact's tab bar stands for the root tabs, whichever chrome draws them.
+    var tabBarHoldsTabs: Bool { tabController != nil && tabOwner === tabController && !tablistAppearanceNone }
     /// Whether Exact's tab bar shows: not under the agent's own chrome,
     /// which sees the authored tablist (LLP 1021 D4's one presentation).
-    package var tabBarShows: Bool { tabController != nil && tabOwner === tabController && !ExactEnv.authoredChrome && !tablistAppearanceNone }
+    package var tabBarShows: Bool { tabBarHoldsTabs && !ExactEnv.authoredChrome }
     /// Whether the app's own `tabContainer` hatch owns the tabs (neither Exact's
     /// `UITabBarController` nor its drawn container for >5 `appearance="none"` tabs).
     var hasAppTabContainer: Bool { tabController == nil && tabOwner != nil && !(tabOwner is DrawnTabContainer) }

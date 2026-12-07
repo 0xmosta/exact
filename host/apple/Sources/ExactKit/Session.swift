@@ -757,7 +757,7 @@ public final class ExactSession {
         }
         presenter.onClose = { [unowned self] id in admit(id) { apply(runtime.closeEvent(id, now: now())) } }
         presenter.onCancel = { [unowned self] id in applyInput(runtime.cancel(id, now: now()), at: id) }
-        presenter.onPress = { [unowned self] id in withRevealSource(.press) { applyInput(runtime.press(id, held: presenter.pressHeld, at: presenter.pressPoint, splitRow: pressSplitRow, now: now()), at: id) } }
+        presenter.onPress = { [unowned self] id in withRevealSource(.press) { applyInput(runtime.press(id, held: presenter.pressHeld, at: presenter.pressPoint, input: presenter.pressInput, splitRow: pressSplitRow, now: now()), at: id) } }
         // A text field's `input` and `change` carry the selection the edit
         // left, its `select` the one the person or a script made (x2apps
         // codeedit #2, `FieldSelections`).

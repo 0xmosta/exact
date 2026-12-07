@@ -557,7 +557,7 @@ extension Agent {
                 return ["tapped": Int(id), "hover": true]
             }
             if req["contextmenu"] == nil, req["dblclick"] == nil, req["pinch"] == nil,
-               node.activateInline(id, at: tapPoint(req, node: node).map(windowPoint)) {
+               node.activateInline(id, at: tapPoint(req, node: node).map(windowPoint), input: agentPressInput(for: node)) {
                 return delivered(["tapped": Int(id), "delivery": "host-activation", "native": "inline-text"], node)
             }
         }
@@ -588,7 +588,7 @@ extension Agent {
         // A host activation is a press's: a wheel, a hover, a long press, a double tap or a pinch makes none.
         let pressing = ["wheel", "hover", "contextmenu", "dblclick", "pinch"].allSatisfy { req[$0] == nil }
         if let id = req["id"] as? Int, let node = presenter.views[UInt32(id)], pressing,
-           let activated = presenter.menus.activate(node) {
+           let activated = presenter.menus.activate(node, input: agentPressInput(for: node)) {
             return activated ? delivered(["tapped": id, "delivery": "host-activation", "native": "confirmation"], node)
                 : ["error": "confirmation #\(id) is unavailable, transitioning, or its source is no longer active; `clock settle` first waits out a push or sheet still moving"]
         }

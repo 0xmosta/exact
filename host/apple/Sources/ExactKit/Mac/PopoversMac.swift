@@ -109,7 +109,7 @@ final class NativePopover: NSObject, NSPopoverDelegate {
 extension MenuHost {
     func wantsWindow(_ pop: NodeView) -> Bool {
         pop.style["position_try_fallbacks"] == nil && !painted
-            && !(ExactEnv.agentMode && (isMenuShaped(pop) || isConfirmation(pop)))
+            && !(paintsMenus && (isMenuShaped(pop) || isConfirmation(pop)))
     }
 
     func paint(_ entry: Entry, in window: NSWindow) {

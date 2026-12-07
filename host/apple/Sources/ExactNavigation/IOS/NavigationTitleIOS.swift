@@ -644,6 +644,17 @@ extension NavigationHost {
 
 extension NavigationHost {
 
+    /// The header of each route whose stack has a bar in the app, as that
+    /// bar projects it, whichever chrome draws it.
+    private var barShapes: [HeaderShape] {
+        let back = backName
+        return barStackRoutes.flatMap { routes in
+            routes.enumerated().compactMap { index, controller in
+                (controller as? RouteController).flatMap { HeaderShape.bar(of: $0.node, back: back, backIsUIKits: index > 0) }
+            }
+        }
+    }
+
     /// The authored header nodes the iOS navigation bar would not show
     /// (LLP 1116 D2), by id. Under the agent's own chrome the header paints
     /// as on the web, so such a node still answers `expect` and shows in a
@@ -652,35 +663,38 @@ extension NavigationHost {
     /// as the agent's chrome draws it) is judged by `HeaderShape.presents`.
     func unshownByBar() -> [UInt32: String] {
         var out: [UInt32: String] = [:]
-        let back = backName
-        for routes in barStackRoutes {
-            for (index, controller) in routes.enumerated() {
-                guard let c = controller as? RouteController,
-                      let shape = HeaderShape.bar(of: c.node, back: back, backIsUIKits: index > 0) else { continue }
-                func walk(_ node: NodeView) {
-                    for case let child as NodeView in node.container.subviews {
-                        if !shape.presents(child) { out[child.id] = RouteGeometry.unshownReason }
-                        walk(child)
-                    }
+        for shape in barShapes {
+            func walk(_ node: NodeView) {
+                for case let child as NodeView in node.container.subviews {
+                    if !shape.presents(child) { out[child.id] = RouteGeometry.unshownReason }
+                    walk(child)
                 }
-                walk(shape.header)
             }
+            walk(shape.header)
         }
         return out
     }
+
+    #if os(iOS)
+    /// Whether one of the app's bars shows `node`, or the control holding it, as UIKit's own, whose press carries no
+    /// touch (`BarPress`, `pressFromBar`, `pressTab`), whichever chrome draws it: what a route's header or the top
+    /// sheet's places (`HeaderShape.placed`; a sheet beneath takes no press), a route's bottom toolbar, a root tab.
+    /// The agent's chrome paints it in the page.
+    func standsForBarItem(_ node: NodeView) -> Bool {
+        let sheet = presenter.dialogs.topDialog.flatMap { DialogShape.paintsOwnSurface($0) ? nil : HeaderShape.dialogBar(of: $0) }
+        let toolbars = controllers.values.compactMap { $0.navigationController == nil ? nil : bottomRows(of: $0).first }
+        let tabs = tabBarHoldsTabs ? container.flatMap { NavigationTabs.of($0, presenter)?.tabs } ?? [] : []
+        let stands = (barShapes + (sheet.map { [$0] } ?? [])).flatMap(\.placed) + toolbars + tabs
+        return stands.contains { HeaderShape.inside(node, $0) }
+    }
+    #endif
 
     /// Under the agent's chrome, what is painted in the page that the app's
     /// bars stand for: each route's header its navigation bar projects, and
     /// the tablist its tab bar does. Empty under `--chrome platform`.
     func paintedForBars() -> [NodeView] {
         guard ExactEnv.authoredChrome else { return [] }
-        var out: [NodeView] = []
-        let back = backName
-        for routes in barStackRoutes {
-            for (index, controller) in routes.enumerated() {
-                if let c = controller as? RouteController, let shape = HeaderShape.bar(of: c.node, back: back, backIsUIKits: index > 0) { out.append(shape.header) }
-            }
-        }
+        var out = barShapes.map(\.header)
         if let list = adoptedTablist.flatMap({ presenter.views[$0] }) ?? container.flatMap({ NavigationTabs.of($0, presenter)?.tablist }) { out.append(list) }
         return out.filter { $0.window != nil && !$0.isHidden }
     }

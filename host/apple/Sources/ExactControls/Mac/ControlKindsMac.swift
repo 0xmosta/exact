@@ -47,17 +47,45 @@ class AccentToggleMac: NSButton, AccentControl {
     }
 }
 
-final class CheckboxMac: AccentToggleMac {
+/// Scopes a mouse click's input to AppKit's release delivery so callbacks firing
+/// during tracking or re-entrantly see `(0, "")`.
+fileprivate protocol ClickInputControl: NSControl {
+    var trackedClick: (down: NSEvent, before: NSEvent?)? { get set }
+    var pendingClickInput: PressInput? { get set }
+}
+fileprivate extension ClickInputControl {
+    func trackClick(_ event: NSEvent, _ superMouseDown: () -> Void) {
+        guard !contextClicked(event) else { return }
+        trackedClick = (event, NSApp.currentEvent)
+        defer { trackedClick = nil }
+        superMouseDown()
+    }
+    func deliverClickAction(_ superSend: () -> Bool) -> Bool {
+        guard pendingClickInput == nil, let tracked = trackedClick, trackedRelease(of: tracked.down, after: tracked.before) != nil else { return superSend() }
+        trackedClick = nil; pendingClickInput = NodeView.pressInput(of: tracked.down)
+        defer { pendingClickInput = nil }
+        return superSend()
+    }
+    func takeClickInput() -> PressInput? { defer { pendingClickInput = nil }; return pendingClickInput }
+}
+
+final class CheckboxMac: AccentToggleMac, ClickInputControl {
     override class var cellClass: AnyClass? { get { AriaButtonCellMac.self } set {} }
-    override func mouseDown(with event: NSEvent) { if !contextClicked(event) { super.mouseDown(with: event) } }
+    fileprivate var trackedClick: (down: NSEvent, before: NSEvent?)?
+    fileprivate var pendingClickInput: PressInput?
+    override func mouseDown(with event: NSEvent) { trackClick(event) { super.mouseDown(with: event) } }
+    override func sendAction(_ action: Selector?, to target: Any?) -> Bool { deliverClickAction { super.sendAction(action, to: target) } }
     override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
         if attribute == .enabled, ariaUnavailableFromNode { return false }
         return super.accessibilityAttributeValue(attribute)
     }
 }
 
-final class SwitchMac: NSSwitch {
-    override func mouseDown(with event: NSEvent) { if !contextClicked(event) { super.mouseDown(with: event) } }
+final class SwitchMac: NSSwitch, ClickInputControl {
+    fileprivate var trackedClick: (down: NSEvent, before: NSEvent?)?
+    fileprivate var pendingClickInput: PressInput?
+    override func mouseDown(with event: NSEvent) { trackClick(event) { super.mouseDown(with: event) } }
+    override func sendAction(_ action: Selector?, to target: Any?) -> Bool { deliverClickAction { super.sendAction(action, to: target) } }
     // An assistive app's press flips it once AppKit's request has returned (`NativeButtonCellMac`).
     override func accessibilityPerformPress() -> Bool {
         guard isEnabled else { return false }
@@ -159,6 +187,9 @@ final class BuiltInControlKinds: ControlKinding {
             return true
         }
         if !["checkbox", "switch", "radio"].contains(host.kinds[node.id]) { return host.openValue(control) }
+        let input = control as? any ClickInputControl
+        input?.pendingClickInput = PressInput(detail: 1, pointerType: "mouse")
+        defer { input?.pendingClickInput = nil }
         if let b = control as? NSButton { b.performClick(nil) } else {
             host.setOn(control, !host.isOn(control))
             host.changed(control)
@@ -186,13 +217,14 @@ final class BuiltInControlKinds: ControlKinding {
 
 extension ControlHost {
     @objc func changed(_ sender: NSControl) {
+        let input = (sender as? any ClickInputControl)?.takeClickInput()
         let id = UInt32(sender.tag)
         guard let node = presenter.views[id] else { return }
         // Read first: the press's batch syncs a bound control back to `checked`.
         let on = isOn(sender)
         // A click on a checkbox is heard before its `input` and `change` (HTML
         // dispatches `click`, then fires those as its activation behaviour).
-        if node.handlers.contains("press") { presenter.press(id) }
+        if node.handlers.contains("press") { presenter.press(id, input: input) }
         presenter.checked(id, on)
         // The committed state is authoritative: an action that refused the
         // toggle snaps the control back (D4).

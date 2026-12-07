@@ -156,10 +156,10 @@ package final class NativeButtonIOS: UIButton {
         if touches.contains(where: { owner?.presenter?.cancelledPressTouches.contains($0) == true }) { return }
         super.touchesBegan(touches, with: event)
     }
-    /// Where the touch lifted while UIKit sends the action it ends with (in
-    /// `super.touchesEnded`): its press's point (LLP 1021 D2). VoiceOver's
-    /// activation sends the action with no touch, and has none.
+    /// Lift point and click/device while UIKit sends `.primaryActionTriggered`; none for VoiceOver.
     private(set) var lifted: CGPoint?
+    private(set) var liftedInput: PressInput?
+    func takeLifted() -> (point: CGPoint?, input: PressInput?) { defer { lifted = nil; liftedInput = nil }; return (lifted, liftedInput) }
     package override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         if touches.contains(where: { owner?.presenter?.cancelledPressTouches.contains($0) == true }) { return }
         #if os(iOS)
@@ -169,7 +169,8 @@ package final class NativeButtonIOS: UIButton {
         }
         #endif
         lifted = touches.first?.location(in: nil)
-        defer { lifted = nil }
+        liftedInput = touches.first?.pressInput
+        defer { lifted = nil; liftedInput = nil }
         super.touchesEnded(touches, with: event)
     }
     /// What was last written, so a batch that changes nothing writes nothing.
@@ -392,7 +393,7 @@ extension NodeView {
     /// resolved first; then the press's focus
     /// (`focusForPress`), and `press` when there is a target, at `lifted`,
     /// the window point a touch lifted at (none from a key or VoiceOver).
-    func activateNative(at lifted: CGPoint? = nil) {
+    func activateNative(at lifted: CGPoint? = nil, input: PressInput? = nil) {
         guard let presenter, !disabled, !inert else { return }
         // A button with its own press takes the action UIKit sent for its touch-up, which tolerates a lift a little past
         // its bounds, so it is tested at its centre; the lift point tests an ancestor
@@ -415,7 +416,7 @@ extension NodeView {
         guard !bubbled || path?.isLive(in: presenter) == true,
               lifetimes.allSatisfy({ $0() }), let target = heldTarget?.live(in: presenter), target.takesPress(bubbled: bubbled) else { return }
         presenter.menus.activating(from: self, pressing: target) {
-            presenter.press(target.id, at: lifted, bubbled: bubbled)
+            presenter.press(target.id, at: lifted, input: input, bubbled: bubbled)
         }
     }
 }
@@ -431,7 +432,9 @@ extension ControlHost {
         // identity and explicit name from its first frame as on a bare button.
         button.isAccessibilityElement = true
         button.accessibilityTraits.insert(.button)
-        button.addAction(UIAction { [weak button] _ in button?.owner?.activateNative(at: button?.lifted) }, for: .primaryActionTriggered)
+        button.addAction(UIAction { [weak button] _ in
+            if let lifted = button?.takeLifted() { button?.owner?.activateNative(at: lifted.point, input: lifted.input) }
+        }, for: .primaryActionTriggered)
         return button
     }
 

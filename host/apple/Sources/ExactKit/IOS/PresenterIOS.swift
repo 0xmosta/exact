@@ -660,19 +660,8 @@ package final class Presenter {
     /// Where its touch lifted in the viewport, its `MouseEvent`'s `clientX`/`clientY`
     /// (LLP 1021 D2); none for a key's press, which DOM puts at 0, 0.
     var pressPoint: CGPoint?
-    /// `at`: the touch's point in the window.
-    package func press(_ id: UInt32, held: String = "", at: CGPoint? = nil, bubbled: Bool = false) {
-        fieldSelections.flush(); navigation.finishBootOwner()
-        let finishActivation = views[id].flatMap(navigation.beginSearchActivation)
-        defer { finishActivation?() }
-        pressHeld = held; pressPoint = at.map(client); defer { pressHeld = ""; pressPoint = nil }
-        let original = views[id]
-        // A link takes its press, followed or not: no `press` above it hears
-        if let original, let url = original.defaultLink {
-            if original.activateLink(url, bubbled: bubbled) { return }
-        } else { dispatchPressHandler(id, from: original) }
-        if let original, views[id] === original { menus.invoke(original, bubbled: bubbled) }
-    }
+    /// Click count and device for the press being sent (`MouseEvent.detail`, `MouseEvent.pointerType`).
+    var pressInput: PressInput?
     package func change(_ id: UInt32, _ value: String) { send(id) { [self] in onChange?(id, value) } }
     /// A text field typed into since it took the focus: its `change` fires
     /// when the editing ends or Enter commits it, HTML's `change` (LLP

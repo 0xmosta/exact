@@ -9,7 +9,42 @@
 #if os(iOS) || os(tvOS)
 import UIKit
 
+extension UITouch {
+    #if os(iOS)
+    var exactPointerType: String { type == .pencil ? "pen" : type == .indirectPointer ? "mouse" : "touch" }
+    #else
+    var exactPointerType: String { "touch" }
+    #endif
+    package var pressInput: PressInput { PressInput(detail: tapCount, pointerType: exactPointerType) }
+    /// Mouse is always primary; a touch or pen is primary when no other of its type is down
+    /// in the window (for simultaneous touches, the first by identity), read from `UIEvent.allTouches`.
+    func isPrimary(in event: UIEvent?) -> Bool {
+        let type = exactPointerType
+        guard type != "mouse" else { return true }
+        return !(event?.allTouches ?? []).contains { other in
+            guard other !== self, other.window === window, other.exactPointerType == type else { return false }
+            return other.phase == .moved || other.phase == .stationary
+                || (other.phase == .began && phase == .began && ObjectIdentifier(other) < ObjectIdentifier(self))
+        }
+    }
+}
+
 extension Presenter {
+    /// `at`: touch point in window; `input`: touch or agent press input, nil for eventless presses.
+    package func press(_ id: UInt32, held: String = "", at: CGPoint? = nil, input: PressInput? = nil, bubbled: Bool = false) {
+        fieldSelections.flush(); navigation.finishBootOwner()
+        let finishActivation = views[id].flatMap(navigation.beginSearchActivation)
+        defer { finishActivation?() }
+        let saved = (pressHeld, pressPoint, pressInput)
+        pressHeld = held; pressPoint = at.map(client); pressInput = input
+        defer { (pressHeld, pressPoint, pressInput) = saved }
+        let original = views[id]
+        // A link takes its press, followed or not: no `press` above it hears
+        if let original, let url = original.defaultLink {
+            if original.activateLink(url, bubbled: bubbled) { return }
+        } else { dispatchPressHandler(id, from: original) }
+        if let original, views[id] === original { menus.invoke(original, bubbled: bubbled) }
+    }
     /// Touches whose `pointerdown` retired or rebound the hit node or closed an
     /// opening they cross before the hit view's down: UIKit's touches are never
     /// shared between sessions.
@@ -47,11 +82,12 @@ final class PointerRecognizer: UIGestureRecognizer {
         @NodeRef var node: NodeView? = nil
         weak var presenter: Presenter?
         let id: Int
+        let isPrimary: Bool
         var buttons: Int
         let path: [NodeRef]
-        init(touch: UITouch, node: NodeView, presenter: Presenter?, id: Int, buttons: Int, path: [NodeRef]) {
+        init(touch: UITouch, node: NodeView, presenter: Presenter?, id: Int, isPrimary: Bool, buttons: Int, path: [NodeRef]) {
             self.touch = touch; self.node = node; self.presenter = presenter
-            self.id = id; self.buttons = buttons; self.path = path
+            self.id = id; self.isPrimary = isPrimary; self.buttons = buttons; self.path = path
         }
     }
     private var contacts: [ObjectIdentifier: Contact] = [:]
@@ -129,7 +165,8 @@ final class PointerRecognizer: UIGestureRecognizer {
             // the others from here up leave the touch to it (`nearer`), so it
             // sends the bubbling down and up for them all.
             let path = Self.bubbling(from: targetNode, relayed: relay != nil).map { NodeRef(wrappedValue: $0) }
-            let contact = Contact(touch: t, node: targetNode, presenter: presenter, id: touchId, buttons: buttons, path: path)
+            let contact = Contact(touch: t, node: targetNode, presenter: presenter, id: touchId,
+                                  isPrimary: t.isPrimary(in: event), buttons: buttons, path: path)
             contacts[key] = contact
             let start = source.flatMap(NodeView.innermost)
             let hit = initialHits[key] ?? start.flatMap { hitNode -> HeldNode? in
@@ -205,12 +242,13 @@ final class PointerRecognizer: UIGestureRecognizer {
     private func sample(_ t: UITouch, contact: Contact, lifted: Bool = false, button: Int, at node: NodeView) -> PointerSample {
         let point = t.location(in: node), box = node.contentBox()
         let client = node.presenter?.client(t.location(in: nil)) ?? .zero
-        let type = t.type == .pencil ? "pen" : t.type == .indirectPointer ? "mouse" : "touch"
+        let type = t.exactPointerType
         let pressure = lifted ? 0 : t.maximumPossibleForce > 0 ? Double(t.force / t.maximumPossibleForce) : 0.5
         // The keys a hardware keyboard holds, an iPad's ⇧ or ⌘ (gallery F20).
         return PointerSample(x: Double(point.x - box.minX), y: Double(point.y - box.minY), buttons: lifted ? 0 : contact.buttons,
                              pressure: pressure, type: type, id: type == "mouse" ? 1 : contact.id,
-                             clientX: Double(client.x), clientY: Double(client.y), held: KeyCodes.held(modifierFlags), button: button)
+                             clientX: Double(client.x), clientY: Double(client.y), held: KeyCodes.held(modifierFlags),
+                             button: button, isPrimary: contact.isPrimary)
     }
     /// Whether an enabled pointer node between the touched view and `target`
     /// takes the touch: the innermost does, as on the web and macOS.
@@ -593,14 +631,14 @@ extension NodeView {
         guard !disabled else { pressed = false; inlinePressed = nil; linkPressed = nil; svgPressed = nil; return }
         if let target = svgPressed {
             svgPressed = nil
-            if let touch = heldTouch, presenter?.svg?.target(id, at: local(touch.location(in: nil))) == target { activateSvg(target) }
+            if let touch = heldTouch, presenter?.svg?.target(id, at: local(touch.location(in: nil))) == target { activateSvg(target, input: touch.pressInput) }
             return
         }
         if let run = inlinePressed {
             inlinePressed = nil
             if let touch = heldTouch {
                 let point = touch.location(in: nil)
-                if inlineActivationTarget(at: local(point))?.id == run { _ = activateInline(run, at: point) }
+                if inlineActivationTarget(at: local(point))?.id == run { _ = activateInline(run, at: point, input: touch.pressInput) }
             }
             return
         }
@@ -648,14 +686,14 @@ extension NodeView {
         let row = lands ? cells?.select(self) : nil
         pressed = overlayHoldsPress
         if lands {
-            let held = KeyCodes.held(event?.modifierFlags ?? []), at = heldTouch?.location(in: nil), bubbled = contact.bubbled
+            let held = KeyCodes.held(event?.modifierFlags ?? []), at = heldTouch?.location(in: nil), input = heldTouch?.pressInput, bubbled = contact.bubbled
             let pressedRef = NodeRef(wrappedValue: self), pressedID = id
             pressAfterDoubleTap(from: touched) {
                 guard let self = pressedRef.wrappedValue,
                       let presenter = self.presenter,
                       self.id == pressedID, presenter.views[pressedID] === self,
                       !self.disabled, !(bubbled ? self.authoredInert : self.inert) else { return }
-                let deliver = { presenter.press(pressedID, held: held, at: at, bubbled: bubbled) }
+                let deliver = { presenter.press(pressedID, held: held, at: at, input: input, bubbled: bubbled) }
                 let run = {
                     if let touched = touchedRef.wrappedValue, touched.id == touchedID, presenter.views[touchedID] === touched {
                         _ = presenter.menus.activating(from: touched, pressing: self, deliver)
@@ -702,8 +740,8 @@ extension NodeView {
         return target ?? invoker
     }
 
-    func activateSvg(_ element: UInt32, held: String = "") {
-        presenter?.menus.activating(from: self, pressing: nil) { presenter?.press(element, held: held) }
+    func activateSvg(_ element: UInt32, held: String = "", input: PressInput? = nil) {
+        presenter?.menus.activating(from: self, pressing: nil) { presenter?.press(element, held: held, input: input) }
     }
 
     /// `handoff`: VoiceOver's activation, which hands the press's focus on as a tap's does (`activate(at:)`).

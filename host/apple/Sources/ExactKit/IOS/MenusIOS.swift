@@ -253,9 +253,10 @@ package final class MenuHost {
                 let actionId = UIAction.Identifier("exact.confirmation")
                 let invokerRef = NodeRef(wrappedValue: v), popRef = NodeRef(wrappedValue: pop)
                 button.removeAction(identifiedBy: actionId, for: .touchUpInside)
-                button.addAction(UIAction(identifier: actionId) { [weak self] _ in
+                button.addAction(UIAction(identifier: actionId) { [weak self, weak button] _ in
+                    let input = (button as? InvokerButton)?.takeLiftedInput()
                     guard let self, let v = invokerRef.wrappedValue, let pop = popRef.wrappedValue else { return }
-                    _ = self.openConfirmation(from: v, popover: pop, modal: self.showsModal(v))
+                    _ = self.openConfirmation(from: v, popover: pop, modal: self.showsModal(v), input: input)
                 }, for: .touchUpInside)
                 if button.superview !== v { v.addSubview(button); button.setPaintForeground() }
                 button.frame = v.bounds; overlays[v.id] = button
@@ -1134,7 +1135,7 @@ package final class MenuHost {
     }
     /// Public UIKit has no UIAlertAction view/rectangle. Activation is named
     /// honestly, and only works while this original action is presented.
-    func activate(_ node: NodeView) -> Bool? {
+    func activate(_ node: NodeView, input: PressInput? = nil) -> Bool? {
         if node.isNativeButton && !ownsConfirmationNode(node) { return nil }
         if ownsConfirmationNode(node) {
             guard let owner = confirmation, !inTransition, valid(owner) else { return false }
@@ -1156,7 +1157,7 @@ package final class MenuHost {
         // A bar item's button, hidden in the page while the bar shows it: pressed as its item is (`activateChrome`).
         if !eligible(node), eligible(node, inBar: true) { return nil }
         guard opens(node, pop) else { return false }
-        return openConfirmation(from: node, popover: pop, modal: showsModal(node))
+        return openConfirmation(from: node, popover: pop, modal: showsModal(node), input: input)
     }
     /// A sheet action's handler: the action at `index` as presented, nil
     /// for the cancel. Its own entry, never a successor's at that index.
@@ -1305,7 +1306,7 @@ package final class MenuHost {
     /// (`UIMenuLeaf.presentationSourceItem`), such as the button whose menu
     /// held the row that asked.
     func openConfirmation(from source: NodeView?, popover pop: NodeView, modal: Bool, anchorItem: AnyObject? = nil,
-                                  dispatchPress: Bool = true, announce: Bool = true, restoring: [PromptField.Snapshot] = []) -> Bool {
+                                  dispatchPress: Bool = true, input: PressInput? = nil, announce: Bool = true, restoring: [PromptField.Snapshot] = []) -> Bool {
         #if os(iOS)
         if let source { (overlays[source.id] as? MenuButton)?.markTouched() }
         #endif
@@ -1316,7 +1317,7 @@ package final class MenuHost {
         if dispatchPress, let source, pressTarget(of: source) != nil {
             guard confirmation == nil || confirmation?.finishing == true, !sheets.owns(pop), eligible(source), live(pop) else { return false }
             let token = source.incarnation, popToken = pop.incarnation, popName = pop.props["id"] ?? "?"
-            pressAsTouched(source)
+            pressAsTouched(source, input: input)
             guard source.incarnation == token, presenter?.views[source.id] === source,
                   let now = presenter?.invocation(of: source), now.opens else { return false }
             if now.target !== pop || now.target.incarnation != popToken {

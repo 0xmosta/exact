@@ -203,7 +203,8 @@ extension Presenter {
         // A secondary click's menu is that button's; a Control-click's and a key's, the primary's.
         let sample = PointerSample(x: Double(local.x - box.minX), y: Double(local.y - box.minY),
                                    buttons: 0, pressure: 0, type: "mouse", id: 1,
-                                   clientX: Double(client.x), clientY: Double(client.y), button: click?.type == .rightMouseDown ? 2 : 0)
+                                   clientX: Double(client.x), clientY: Double(client.y),
+                                   button: click?.type == .rightMouseDown ? 2 : 0, isPrimary: false)
         return node.dispatchContextMenu(at: node.convert(windowPoint, from: nil), sample: sample,
                                         bubbled: source.map { $0 !== node } ?? false, click: click)
     }
@@ -334,18 +335,15 @@ extension NodeView {
             // The element has no view of its own: the `svg`'s view stands for it.
             if !inert, presenter?.svg?.target(id, at: local(event.locationInWindow)) == target {
                 presenter?.menus.activating(from: self, pressing: nil) {
-                    presenter?.pressHeld = KeyCodes.held(event.modifierFlags); presenter?.pressClick = event
-                    presenter?.onPress?(target); presenter?.pressHeld = ""; presenter?.pressClick = nil
+                    presenter?.dispatchPress(target, held: KeyCodes.held(event.modifierFlags), click: event, input: $0)
                 }
             }
             return
         }
         if let run = inlinePressed?.id {
             inlinePressed = nil
-            if inlineTarget(at: local(event.locationInWindow), handler: "press")?.id == run {
-                presenter?.pressClick = event
-                _ = activateInline(run)
-                presenter?.pressClick = nil
+            if inlineTarget(at: local(event.locationInWindow), handler: "press")?.id == run, canActivateInline(run) {
+                presenter?.menus.activating(from: self, pressing: nil, inline: run) { presenter?.press(run, click: event, input: $0) }
             }
             return
         }
@@ -356,7 +354,7 @@ extension NodeView {
         if pressInside(event.locationInWindow) {
             let canvas = inputCanvas, ownerWindow = window
             presenter?.menus.activating(from: presenter?.mouseChain.pressSource ?? self, pressing: self) {
-                presenter?.press(id, held: KeyCodes.held(event.modifierFlags), click: event)
+                presenter?.press(id, held: KeyCodes.held(event.modifierFlags), click: event, input: $0)
             }
             finishPress(canvas: canvas, window: ownerWindow, pointer: true)
         }
@@ -374,7 +372,7 @@ extension NodeView {
         let outer = presenter.defaultPrevented
         presenter.defaultPrevented = false
         defer { presenter.defaultPrevented = outer }
-        if action { presenter.mouseEvent(id, 10, sample.line) }
+        if action { presenter.mouseEvent(id, 10, sample.line(primary: false)) }
         // In the browser this ancestor's popover opens behind the modal, inert.
         if menu, !inert { presenter.menus.context(self, at: point, click: click) }
         return action || menu
@@ -467,7 +465,7 @@ extension NodeView {
         let local = self.local(point), client = presenter.client(point)
         let sample = PointerSample(x: Double(local.x - first.minX), y: Double(local.y - first.minY),
                                    buttons: 0, pressure: 0, type: "mouse", id: 1,
-                                   clientX: Double(client.x), clientY: Double(client.y))
+                                   clientX: Double(client.x), clientY: Double(client.y), isPrimary: false)
         return dispatchInlineContextMenu(target, at: convert(point, from: nil), sample: sample)
     }
 
@@ -491,7 +489,7 @@ extension NodeView {
         let outer = presenter.defaultPrevented
         presenter.defaultPrevented = false
         defer { presenter.defaultPrevented = outer }
-        if run.handlers.contains("contextmenu") { presenter.mouseEvent(run.id, 10, sample.line) }
+        if run.handlers.contains("contextmenu") { presenter.mouseEvent(run.id, 10, sample.line(primary: false)) }
         if run.props["contextPopover"]?.isEmpty == false { presenter.menus.context(self, at: point, run: run.id, click: click) }
         return true
     }

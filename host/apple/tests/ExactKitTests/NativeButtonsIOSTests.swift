@@ -512,6 +512,7 @@ final class NativeButtonsIOSTests: XCTestCase {
         p.onPress = { pressed.append($0) }
         let node = try XCTUnwrap(p.views[2]), touch = try TouchRunner(self)
         defer { touch.connection.cancel() }
+        touch.waitForWindow(window)
         func drag(_ node: NodeView, from: CGFloat, to: CGFloat) throws {
             var request = try TouchRunner.aim(node.convert(CGPoint(x: from, y: 17), to: window), in: window)
             let end = try TouchRunner.aim(node.convert(CGPoint(x: to, y: 17), to: window), in: window)

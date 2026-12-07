@@ -310,10 +310,10 @@ final class NativeButtonMac: NSButton {
         refusesFirstResponder = true
         defer { refusesFirstResponder = false }
         clicked = false
-        tracked = event
+        tracked = (event, NSApp.currentEvent)
+        defer { tracked = nil }
         super.mouseDown(with: event)
         owner?.holdPresenter?.mouseLayoutPan.trackingEnded(event)
-        tracked = nil
         owner?.pointerReleased(nil)
         // The loop ends a click with the action; the second of two is then
         // a double click, heard from the node up after its press, the web's
@@ -322,26 +322,43 @@ final class NativeButtonMac: NSButton {
     }
     /// The tracking loop sent the action: the click landed.
     private var clicked = false
-    /// The press AppKit is tracking: the click an action sent inside the
-    /// loop is, its release the current event (VoiceOver's press, with no
-    /// loop, has none, whatever click is still current).
-    private var tracked: NSEvent?
-    var trackedClick: NSEvent? { tracked.map { NSApp.currentEvent?.type == .leftMouseUp ? NSApp.currentEvent ?? $0 : $0 } }
+    /// The press AppKit is tracking and the event current as it began: the
+    /// action the loop sends at its release carries that click (VoiceOver's
+    /// press, with no loop, has none, whatever click is still current).
+    private var tracked: (down: NSEvent, before: NSEvent?)?
+    private var pendingClick: NSEvent?
+    func takePendingClick() -> NSEvent? { defer { pendingClick = nil }; return pendingClick }
     /// AppKit has no cancelled mouse-up; an agent's cancellation withdraws its action.
     private var heldContact = false
     private var cancelsHeldContact = false
     func beginHeldContact() { heldContact = true }
     func cancelHeldContact() { if heldContact || tracked != nil { cancelsHeldContact = true } }
     override func sendAction(_ action: Selector?, to target: Any?) -> Bool {
-        if let tracked { owner?.holdPresenter?.mouseLayoutPan.trackingEnded(tracked) }
+        if let tracked { owner?.holdPresenter?.mouseLayoutPan.trackingEnded(tracked.down) }
         // This guards cancellation, independent of re-entry. AppKit has no cancelled mouse-up.
         guard !cancelsHeldContact else { return false }
+        let release = tracked.flatMap { trackedRelease(of: $0.down, after: $0.before) }
         // A release AppKit tracked to its laid-out frame, where a move no longer shows the face, is no click, as one off
         // the face is: neither its press nor its double click
-        if let release = trackedClick, let owner, !owner.pressInside(release.locationInWindow) { return false }
+        if let click = release ?? tracked?.down, let owner, !owner.pressInside(click.locationInWindow) { return false }
+        // Only the release's action takes the click, once: one sent earlier in the loop, or inside this one, has none.
+        if release != nil { tracked = nil }
         clicked = true
         owner?.pointerReleased(nil)
+        pendingClick = release
+        defer { pendingClick = nil }
         return super.sendAction(action, to: target)
+    }
+}
+
+extension NSControl {
+    /// The release of `down` in which AppKit's tracking loop sends the control's action: the current event, a left
+    /// mouse-up in its window with `down`'s event number (a mouse-up carries its mouse-down's, `CGEventField.mouseEventNumber`)
+    /// other than `before`, the event current as tracking began. An action sent at any other time carries no click.
+    package func trackedRelease(of down: NSEvent, after before: NSEvent?) -> NSEvent? {
+        guard let current = NSApp.currentEvent, current.type == .leftMouseUp, current !== before,
+              current.eventNumber == down.eventNumber, current.windowNumber == window?.windowNumber else { return nil }
+        return current
     }
 }
 
@@ -412,8 +429,7 @@ extension NodeView {
         }
         guard presenter.views[target.id] === target else { return }
         presenter.menus.activating(from: self, pressing: target) {
-            presenter.nativeClick = mouse; defer { presenter.nativeClick = nil }
-            presenter.press(target.id, bubbled: bubbled)
+            presenter.press(target.id, bubbled: bubbled, nativeClick: mouse, input: $0)
         }
         if !bubbled { target.finishPointerPress() }
     }
@@ -447,7 +463,7 @@ extension ControlHost {
 
     @objc func nativePressed(_ sender: NSControl) {
         guard let button = sender as? NativeButtonMac else { return }
-        button.owner?.activateNative(mouse: button.trackedClick)
+        button.owner?.activateNative(mouse: button.takePendingClick())
     }
 
     /// Its look, face, accent, enabled state and accessibility, written only
@@ -523,12 +539,18 @@ extension ControlHost {
     }
 }
 extension Presenter {
-    func dispatchButtonAncestor(_ source: NodeView, click: NSEvent?) {
+    /// Dispatches `onPress` with isolated press state so nested eventless presses stay neutral.
+    package func dispatchPress(_ id: UInt32, held: String = "", click: NSEvent? = nil, nativeClick: NSEvent? = nil, at: CGPoint? = nil, input: PressInput? = nil) {
+        let saved = (pressHeld, pressClick, self.nativeClick, pressWindowPoint, pressGivenInput)
+        pressHeld = held; pressClick = click; self.nativeClick = nativeClick; pressWindowPoint = at; pressGivenInput = input
+        defer { (pressHeld, pressClick, self.nativeClick, pressWindowPoint, pressGivenInput) = saved }
+        onPress?(id)
+    }
+
+    func dispatchButtonAncestor(_ source: NodeView, held: String = "", click: NSEvent? = nil, nativeClick: NSEvent? = nil, at: CGPoint? = nil, input: PressInput? = nil) {
         let point = click.flatMap { [.leftMouseDown, .leftMouseUp].contains($0.type) ? $0.locationInWindow : nil }
         guard let listener = buttonPressListener(above: source, at: point) else { return }
-        pressClick = click
-        defer { pressClick = nil }
-        onPress?(listener.id)
+        dispatchPress(listener.id, held: held, click: click, nativeClick: nativeClick, at: at, input: input)
     }
 }
 #endif
