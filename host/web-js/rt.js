@@ -42,7 +42,7 @@ export function usePaint(pass) {
 export { conforms, eq, equal, Refusal, Failed };
 // optimistic writes shown over answers (the runner's writes.rs)
 import * as Ov from './overlay.js';
-import { heldAsks, heldReplies, Open, closeLetGo } from './held.js';
+import { createInflight, heldAsks, heldReplies, notifySettle, Open, closeLetGo } from './held.js';
 export { heldAsks, heldReplies };
 // the agent's `state.writes`
 export const writeRecords = () => Ov.Writes.list.map(w => ({ id: w.id, mutation: w.m.name, landed: !!w.landed }));
@@ -1053,6 +1053,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
         return result;
       } finally {
         unrun('its tree update failed');
+        if (globalThis.__exactRender) notifySettle();
       }
     }),
     { unrun: () => unrun('its tree update never ran') },
@@ -1464,7 +1465,7 @@ export const Inspections = DEVELOPMENT_STORE
   : { track() {}, begin() {}, placeholder() {}, stoodIn() {}, take() {}, fail() {} };
 // Each new request can interrupt an agent clock jump so its reply lands before the next timer.
 // A queued style refresh runs at the browser's microtask checkpoint without interrupting the jump.
-export const inflight = { n: 0 };
+export const inflight = globalThis.__exactRender ? createInflight() : { n: 0 };
 // A development build's only: the dev page's hold asks for it so, as a bundled page serves no rt.js; not on `exact`,
 // which says the runtime is up.
 if (DEVELOPMENT_STORE) globalThis.__exactPressFeedback = pressFeedback;

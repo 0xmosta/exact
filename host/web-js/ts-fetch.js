@@ -110,7 +110,7 @@ function counting(kind, start, background, wait) {
   // The hook that counted the start counts the end, so the two always pair.
   const loose = answering.loose;
   const end = () => {
-    if (globalThis.__exactRender) RenderIO--;
+    if (globalThis.__exactRender) { RenderIO--; answering.onSettle?.(); }
     // A let-go call whose admitted effectful fetch outlives it keeps running as module work (LLP 1146 D2).
     if (wait?.effects && letGo(wait.keep)) wait.keep.kept = true;
     if (call) { call[kind]--; if (kind === 'held') answering.heldReply(call); call.recount?.(); } else loose(-1);

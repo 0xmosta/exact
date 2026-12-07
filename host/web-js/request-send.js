@@ -1,4 +1,4 @@
-import { counted, longPollEnded, longPollReplied, trackAnswer, Open } from "./held.js";
+import { counted, longPollEnded, longPollReplied, notifySettle, trackAnswer, Open } from "./held.js";
 import { rt } from "./rt-link.js";
 import { failureCode, failureReason } from "./shape.js";
 
@@ -11,7 +11,7 @@ export function sendRequest(t, land, out, data, inflight, say) {
       if (t.closed) return;
       if (t.waiting && !(more && t.upload)) { t.waiting = false; counted(t, inflight); } // an upload is in flight until its reply
       // A render's unavailable storage or visitor leaves the source pending for adoption (LLP 1048.000 D9).
-      if (o.refused) { t.refused = o.refused; return; }
+      if (o.refused) { t.refused = o.refused; if (globalThis.__exactRender) notifySettle(); return; }
       t.elapsed = Math.max(0, Math.round(performance.now() - started));
       if (more) { const ms = o.streamed ?? [o]; t.messages += o.messages ?? ms.length; t.coalesced += ms.reduce((n, m) => n + (m.coalesced ?? 0), 0); o.more = true; } else { Open.delete(t); longPollEnded(t); }
       say(`${more ? "message" : "reply"} ${t.id}; wall ${t.elapsed} ms`); land(o);

@@ -1,5 +1,6 @@
 // Resources and mutations (LLP 1016): a resource's value, the arguments it settled with and its one ticket in flight;
 // a mutation's slot and its newest-winning, queued or parallel tickets; each request's reply lands in its own commit.
+import { notifySettle } from './held.js';
 import { sendRequest } from './request-send.js';
 import { takeSourceFault, takeSourceAnswer } from '../web/faults.js';
 import {
@@ -786,6 +787,7 @@ export function res(
           r.waiting = true;
           data.ready(() => {
             r.waiting = false;
+            if (globalThis.__exactRender) notifySettle();
             const readyCause = r.deferred?.[0] ?? r.askCause ?? Origin.person();
             r.forced = r.reconciling = true;
             r.baked ||= shown;

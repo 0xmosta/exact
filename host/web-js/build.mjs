@@ -531,7 +531,7 @@ if (launchWeb.length) {
 }
 // Held fetches and fetches tied to no answer (LLP 1016.000 D9): ts-fetch.js counts them through held.js, which it
 // does not import. Each entry imports this first, so a fetch an app module makes as it loads is counted too.
-if (ts) writeFileSync(resolve(gen, 'held-hooks.js'), "import { answering } from './ts-fetch.js'; import { heldReply, looseFetch } from './held.js'; Object.assign(answering, { loose: looseFetch, heldReply });\n");
+if (ts) writeFileSync(resolve(gen, 'held-hooks.js'), "import { answering } from './ts-fetch.js'; import { heldReply, looseFetch, notifySettle } from './held.js'; Object.assign(answering, { loose: looseFetch, heldReply }); if (globalThis.__exactRender) answering.onSettle = notifySettle;\n");
 const rustAdmissionImports = rustLinked ? ["import { setAppGrantSet } from './admission.js'; import { tsGrantSet, rustGrantSet } from './admission-data.js';"] : [];
 const rustAdmission = rustLinked ? [
   'data.grants = setAppGrantSet(tsGrantSet, rustGrantSet);',
@@ -831,7 +831,7 @@ writeFileSync(resolve(gen, 'main-server.js'), [
   ...(soundTable ? [`import { install as sounds } from './sounds.js'; sounds(${soundTable});`] : []),
   // A drag's data is admitted before the page is written, as the browser entry admits it (drag.js).
   ...(drag ? [`import { install as drag } from './drag.js'; import { PropHooks as dragHooks, say as dragSay } from './rt.js'; drag({ PropHooks: dragHooks, say: dragSay, document: null, roles: ${dragRoles} });`] : []),
-  "import { data, clock, inflight, Resources, Mutations, routeAt, Head, canSetStatus, resolvedLanguage, res, commit, refused, Hooks } from './rt.js'; import { answersAtWork, looseOut } from './held.js';",
+  "import { data, clock, inflight, Resources, Mutations, routeAt, Head, canSetStatus, resolvedLanguage, res, commit, refused, Hooks } from './rt.js'; import { answersAtWork, looseOut, waitForSettle } from './held.js';",
   "import { types, sourceTypes, pages, viewportMedia, activation, markdownPaths } from './names.js';",
   "import { segmentOf } from './route-pattern.js';",
   ...(siteBase === '/' ? [] : ["import { appLocation } from './site.js';"]),
@@ -873,10 +873,11 @@ writeFileSync(resolve(gen, 'main-server.js'), [
   '  let listed;',
   '  if (commit(() => { listed = res("pages", source, () => args, undefined, undefined, "[s", []); listed(); }, "pages") === false) throw refused();',
   '  const r = listed.r;',
-  '  while (r.settled === undefined && !r.failed) {',
-  '    if (performance.now() >= end) throw new Error("it didn\'t answer before the deadline");',
-  '    if (r.ticket?.refused || r.ticket?.call?.refused || r.ticket?.ctl?.refused) throw new Error(String(r.ticket.refused ?? r.ticket.call?.refused ?? r.ticket.ctl?.refused));',
-  '    await new Promise(resolve => setTimeout(resolve, 1));',
+  '  const pageRefusal = () => r.ticket?.refused ?? r.ticket?.call?.refused ?? r.ticket?.ctl?.refused;',
+  '  await waitForSettle(() => r.settled !== undefined || !!r.failed || !!pageRefusal(), end);',
+  '  if (r.settled === undefined && !r.failed) {',
+  '    const why = pageRefusal();',
+  '    throw new Error(why ? String(why) : "it didn\'t answer before the deadline");',
   '  }',
   '  if (r.failed) throw new Error(r.error);',
   "  return r.value.map(value => { try { return { value, location: pattern.split('/').map(s => s[0] === ':' ? segmentOf(value) : s).join('/') }; } catch (error) { return { value, error: error?.message ?? String(error) }; } });",
@@ -903,7 +904,7 @@ writeFileSync(resolve(gen, 'main-server.js'), [
   // A stream refused storage or visitor credentials started no request, and holds nothing.
   '  const unmessaged = t => !!t && (!!t.stream || !!t.req?.stream) && !t.messages && !t.closed && !t.refused && !t.ctl?.refused;',
   '  const outstanding = () => inflight.n > 0 || Resources.some(r => r.waiting || (r.pending() && unmessaged(r.ticket))) || answersAtWork() || looseOut() || (waitStatus && unfinished());',
-  '  do await new Promise(r => setTimeout(r, 1)); while (outstanding() && performance.now() < end);',
+  '  await waitForSettle(() => !outstanding(), end, true);',
   '  markBars(document.getElementById("exact-root")); // the bars the glue marks, so their symbols are the size they will be',
   '  markRoutes(document.getElementById("exact-root")); Hooks.documentScroll?.mark(); // a hidden route\'s page scroller is off the page',
   '  const hero = document.heroPreload(); // before the root is written: it marks the hero <img>',

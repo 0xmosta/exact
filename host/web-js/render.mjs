@@ -11,7 +11,7 @@
 //   bun host/web-js/render.mjs <dist> --serve [--port 8830]        the site, as `serve` serves it (host/web/serve.mjs)
 import { parseFaults } from '../web/faults.js';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import vm from 'node:vm';
 import { brotliCompressSync, createBrotliCompress, constants } from 'node:zlib';
@@ -25,6 +25,13 @@ import { buildPageFiles, pageRoute, writeCrawlerFiles } from '../web/crawl.mjs';
 import { buildBase, generationOf, treeAt, withGenerationBase } from '../web/generations.mjs';
 import { lockHeld } from '../web/build-lock.mjs';
 import { webPathQuery } from '../web/navigation/urls.js';
+import {
+  attachDiagnostics, BODY_KIND, BUILD_CONCURRENCY, captureInitBody, createCapturedConsole,
+  createDiagnosticCapture, errorDiagnostics, flushDiagnostics, makeSpoolDirPath, mapOrdered,
+  MAX_IPC_CHUNK_BYTES, MAX_PENDING_DIAGNOSTIC_BYTES, runBuildPages,
+} from './render-build.mjs';
+
+export { BUILD_CONCURRENCY, errorDiagnostics, flushDiagnostics, mapOrdered, MAX_IPC_CHUNK_BYTES, MAX_PENDING_DIAGNOSTIC_BYTES };
 
 const DEADLINE = 3000;
 const requestCredentials = (input, init) => {
@@ -188,7 +195,7 @@ export const deferredPath = path => /^\/\.exact\/checkpoint\/([0-9a-f]{32})\.jso
  * the generation each composed head names in its base (generations.mjs `withGenerationBase`).
  * The absolute HTTP(S) page URL passed to the returned function is the allow-list for `net.fetch self`.
  * The embedder validates that URL against its own tenants and never derives it from Host or forwarded headers. */
-export function renderer(dist, { closed = false, buildOrigin, read = path => readFileSync(resolve(dist, path)), generation = null } = {}) {
+export function renderer(dist, { closed = false, buildOrigin, read = path => readFileSync(resolve(dist, path)), generation = null, fetched: customFetch = null, captureConsole = false, diagnosticSpoolDir = null, onDiagnostic = null } = {}) {
   const published = buildOrigin == null ? null : new URL(buildOrigin);
   if (published && !['http:', 'https:'].includes(published.protocol)) throw new TypeError('build origin must be HTTP(S)');
   const script = new vm.Script(read('.gen/server.js').toString('utf8'), { filename: 'server.js' });
@@ -206,7 +213,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   // Every render's fetches share one HTTP cache, for as long as each answer's headers allow (http-cache.mjs).
   const outbound = globalThis.fetch;
   const fetched = closed ? () => Promise.reject(new Error('network data is unavailable during Markdown compilation'))
-    : cachingFetch((input, init) => outbound(input, { ...init, credentials: 'omit' }));
+    : customFetch ?? cachingFetch((input, init) => outbound(input, { ...init, credentials: 'omit' }));
   const name = unesc(/<title>([^<]*)<\/title>/.exec(shell)?.[1] ?? '');
   const themeColorTags = (raw, kind) => {
     const t = String(raw ?? '').trim();
@@ -264,7 +271,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   // A realm for one render: a document, a context with the server bundle run in it, and its location, which `begin`
   // fills in. Nothing has run in it but the bundle's own loading, so making it ahead takes that off a request's path
   // and every render still has a realm of its own (LLP 1048.000 D10, as the render host's `make_realm`).
-  const realm = () => {
+  const realm = (capture = captureConsole) => {
     const document = createDocument(shell);
     let pageOrigin;
     // The bake's page facts (runner/src/page.rs): visible, online, focused, no share sheet or pickers. The
@@ -295,9 +302,30 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     };
     // `SubtleCrypto`'s own operations, the calls `salted` judges; what it inherits, such as `toString`, passes through
     const operations = new Set(Object.getOwnPropertyNames(SubtleCrypto.prototype).filter(name => name !== 'constructor'));
-    const owner = new AbortController(), timers = new Set(), errors = [], missingOrigin = new Set();
-    let disposed = false;
-    const dispose = () => { disposed = true; owner.abort(); for (const timer of timers) clearTimeout(timer); timers.clear(); };
+    const owner = new AbortController(), timers = new Set(), immediates = new Set(), errors = [], missingOrigin = new Set();
+    let disposed = false, diagError = null;
+    const diagFailure = Promise.withResolvers();
+    diagFailure.promise.catch(() => {});
+    const onDiagError = error => {
+      if (diagError !== null) return;
+      diagError = error;
+      owner.abort(error);
+      diagFailure.reject(error);
+    };
+    const diagCapture = capture && !onDiagnostic ? createDiagnosticCapture(diagnosticSpoolDir, onDiagError) : null;
+    const realmConsole = capture
+      ? (onDiagnostic ? createCapturedConsole((stream, bytes) => { if (!disposed) onDiagnostic(stream, bytes); }) : diagCapture.console)
+      : console;
+    const finishDiagnostics = () => diagCapture ? diagCapture.finish() : null;
+    const dispose = () => {
+      disposed = true;
+      diagCapture?.finish();
+      owner.abort();
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
+      for (const id of immediates) clearImmediate(id);
+      immediates.clear();
+    };
     const failedCallback = error => { if (!disposed) errors.push(`callback: ${error?.message ?? error}`); };
     const callback = (fn, ...args) => {
       if (disposed) return;
@@ -312,6 +340,12 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
       timers.add(id); return id;
     };
     const stopTimer = id => { timers.delete(id); clearTimeout(id); };
+    const defer = fn => {
+      if (disposed) return () => {};
+      const id = setImmediate(() => { immediates.delete(id); callback(fn); });
+      immediates.add(id);
+      return () => { immediates.delete(id); clearImmediate(id); };
+    };
     // A path-only render has an origin only when the app configured one. Never send
     // the synthetic URL used by the router to the network.
     class PageRequest extends Request {
@@ -327,13 +361,24 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
             throw error;
           }
         }
-        super(input, init);
+        const { hasBody, bodyKind, superInit } = captureInitBody(init);
+        const inheritedBodyKind = !hasBody && input instanceof Request
+          ? (Object.hasOwn(input, BODY_KIND) ? input[BODY_KIND] : (input.body === null ? 'none' : 'stream'))
+          : null;
+        super(input, superInit);
+        Object.defineProperty(this, BODY_KIND, {
+          value: hasBody ? bodyKind() : (inheritedBodyKind ?? 'none'),
+        });
         // Bun reports "include" on every Request. Preserve Fetch's effective credentials for anonymous renders.
-        const credentials = requestCredentials(input, init);
+        const credentials = requestCredentials(input, superInit);
         if (!['omit', 'same-origin', 'include'].includes(credentials)) throw new TypeError('credentials must be omit, same-origin or include');
         Object.defineProperty(this, 'credentials', { value: credentials });
       }
-      clone() { return new PageRequest(super.clone(), { credentials: this.credentials }); }
+      clone() {
+        const raw = super.clone();
+        Object.defineProperty(raw, BODY_KIND, { value: this[BODY_KIND] });
+        return new PageRequest(raw, { credentials: this.credentials });
+      }
     }
     const fetchOwned = async (input, init, admits) => {
       if (disposed) throw owner.signal.reason;
@@ -348,13 +393,18 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
           if (credentials === 'include' || (credentials === 'same-origin' && [location.origin, ctx.__exactRenderOrigin].includes(new URL(request.url).origin)))
             throw Object.assign(new Error('fetch() with credentials'), { renderDeferred: true });
           if (request.redirect !== 'follow') return noted(await fetched(request));
-          const response = await fetched(request.body ? request.clone() : request, { redirect: 'manual' });
+          // Check `BODY_KIND` rather than `request.body` so fixed-length POST bodies are not
+          // materialized into chunked streams before `clone()`.
+          const response = await fetched(request[BODY_KIND] !== 'none' ? request.clone() : request, { redirect: 'manual' });
           const to = [301, 302, 303, 307, 308].includes(response.status) ? response.headers.get('location') : null;
           if (!to) {
             if (followed) {
-              const mark = r => Object.defineProperties(r, {
-                redirected: {value: true}, url: {value: response.url}, clone: {configurable: true, writable: true, value() { return mark(Response.prototype.clone.call(this)); }}
-              });
+              const mark = r => {
+                const baseClone = r.clone;
+                return Object.defineProperties(r, {
+                  redirected: {value: true}, url: {value: response.url}, clone: {configurable: true, writable: true, value() { return mark(baseClone.call(this)); }}
+                });
+              };
               mark(response);
               read.fresh = 0;
             }
@@ -379,7 +429,8 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
             for (const key of ['content-encoding', 'content-language', 'content-location', 'content-type', 'content-length']) headers.delete(key);
             request.body?.cancel().catch(() => {});
           }
-          request = new PageRequest(target.href, { method: get ? 'GET' : request.method, headers, body: get ? null : request.body,
+          request = new PageRequest(target.href, { method: get ? 'GET' : request.method, headers,
+            body: get ? null : request[BODY_KIND] === 'fixed' ? new Uint8Array(await request.arrayBuffer()) : request.body,
             cache: request.cache, mode: request.mode, referrer: request.referrer, referrerPolicy: request.referrerPolicy,
             integrity: request.integrity, keepalive: request.keepalive, signal: options.signal, credentials });
           followed = true;
@@ -403,7 +454,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
       innerWidth: 390, innerHeight: 844,
       matchMedia: media => ({ media, matches: prefers.has(media.replace(/\s+/g, '')), addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }),
       setTimeout: later, clearTimeout: stopTimer, queueMicrotask: fn => queueMicrotask(() => callback(fn)),
-      performance, console, Request: PageRequest, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, AbortSignal,
+      performance, console: realmConsole, Request: PageRequest, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, AbortSignal,
       ReadableStream, WritableStream, TransformStream, CountQueuingStrategy, ByteLengthQueuingStrategy, CompressionStream, DecompressionStream, TextEncoderStream, TextDecoderStream,
       fetch: fetchOwned,
       crypto: { subtle: new Proxy(crypto.subtle, { get: (subtle, name) => !operations.has(name) ? Reflect.get(subtle, name) : (...a) => {
@@ -411,7 +462,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
         return salted(name, a) ? made.then(result => { read.random = true; return result; }) : made;
       } }), getRandomValues: view => { const filled = crypto.getRandomValues(view); if (filled.byteLength > 0) read.random = true; return filled; },
       randomUUID: drew(() => crypto.randomUUID()) },
-      WebAssembly, atob, btoa, CSS: createCSS(), Event: class {}, CustomEvent: class {}, __exactRender: true, __files: files,
+      WebAssembly, atob, btoa, CSS: createCSS(), Event: class {}, CustomEvent: class {}, __exactRender: true, __exactDefer: defer, __files: files,
       // A draw a Rust module reports (rust-data.js)
       __exactDrew: () => { read.random = true; },
       // Ambient clock and Math.random() reads from ts-fetch.js (LLP 1195.000 D2.4):
@@ -428,7 +479,8 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     for (const prototype of realmPrototypes.runInContext(ctx)) rejectionOwners.set(prototype, failedCallback);
     utcIntl.runInContext(ctx);
     utcDate.runInContext(ctx);
-    try { script.runInContext(ctx); } catch (error) { dispose(); throw error; }
+    try { script.runInContext(ctx); } catch (error) { dispose(); throw attachDiagnostics(diagError ?? error, finishDiagnostics()); }
+    if (diagError) { dispose(); throw attachDiagnostics(diagError, finishDiagnostics()); }
     loaded = true;
     // Reset per-render observations while preserving module-level ambient taint (LLP 1195.000 D2.4).
     Object.assign(read, { fresh: Infinity, random: false, clock: false, viewport: false });
@@ -448,7 +500,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     };
     const mount = new URL(base, 'http://render.invalid');
     at(mount.pathname + mount.search);
-    return { ctx, at, read, prefers, dispose, errors, missingOrigin };
+    return { ctx, at, read, prefers, dispose, errors, missingOrigin, finishDiagnostics, diagError: () => diagError, diagFailed: diagFailure.promise };
   };
   // The next render's realm, made once the last render is done and nothing waits (`render.ahead` false turns it off).
   let ahead = null, making = false;
@@ -461,12 +513,12 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   async function begin(location, viewport = PAGE, faults) {
     const activeFaults = render.production === false ? faults : undefined;
     if (activeFaults !== undefined) parseFaults(activeFaults);
-    const made = ahead ?? realm();
+    const made = ahead ?? realm(captureConsole);
     ahead = null;
     const { ctx, read } = made;
     if (activeFaults !== undefined) ctx.__exactLaunchFaults = activeFaults;
     let url;
-    try { url = made.at(location); } catch (error) { made.dispose(); throw error; }
+    try { url = made.at(location); } catch (error) { made.dispose(); throw attachDiagnostics(error, made.finishDiagnostics()); }
     Object.assign(made.ctx, { innerWidth: viewport.width, innerHeight: viewport.height });
     made.prefers.clear();
     made.missingOrigin.clear();
@@ -475,15 +527,23 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     // page drops the head's modulepreloads, and an undeclared one adds them
     // after its head once its render chose `eager` (page.rs `head_js`).
     let info, head, eager = false, wakeFull = false;
+    const raceDiag = promise => {
+      if (promise?.catch) promise.catch(() => {});
+      return Promise.race([made.diagFailed, promise]);
+    };
     try {
-      info = await ctx.__start();
+      if (made.diagError()) throw made.diagError();
+      info = await raceDiag(ctx.__start());
+      if (made.diagError()) throw made.diagError();
       eager = info.activate !== 'interaction' && info.activate !== 'inferred';
       wakeFull = Boolean(info.wakeFullscreen && !eager);
       head = headOf(eager, info.language, wakeFull);
-    } catch (error) { made.dispose(); throw error; }
+    } catch (error) { made.dispose(); throw attachDiagnostics(made.diagError() ?? error, made.finishDiagnostics()); }
     return { ...info, location, head, dispose: made.dispose, async finish(deadline = DEADLINE) {
       try {
-        const out = await ctx.__render(deadline, info.canSetStatus !== false);
+        if (made.diagError()) throw made.diagError();
+        const out = await raceDiag(ctx.__render(deadline, info.canSetStatus !== false));
+        if (made.diagError()) throw made.diagError();
         out.failed = [...(out.failed ?? []), ...made.errors];
         const activate = info.activate === 'inferred' ? infer(out) : info.activate;
         const late = info.activate === 'inferred' && activate !== 'interaction' ? preloads : '';
@@ -530,7 +590,9 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
         // at most 60 s (LLP 1048.007 D8).
         const drew = read.random || read.moduleRandom, clocked = read.clock || read.moduleClock;
         const keep = status === 200 && settled && !out.failed?.length && out.activation?.kept === false && !out.rust && !drew && !clocked && read.fresh > 0 && read.fresh < Infinity ? Math.min(read.fresh, 60000) : 0;
-        return { html: markedHead + body(''), rest: marked + body(late), status, settled, failed: out.failed ?? [], missingOrigin: [...made.missingOrigin], refused, render: out.render, location, policy: info.policy, activate, keep, drew, clocked, viewport: read.viewport, robots: out.robots, origin: out.origin };
+        return { html: markedHead + body(''), rest: marked + body(late), status, settled, failed: out.failed ?? [], missingOrigin: [...made.missingOrigin], refused, render: out.render, location, policy: info.policy, activate, keep, drew, clocked, viewport: read.viewport, robots: out.robots, origin: out.origin, diagnostics: made.finishDiagnostics() };
+      } catch (error) {
+        throw attachDiagnostics(made.diagError() ?? error, made.finishDiagnostics());
       } finally { made.dispose(); }
     } };
   }
@@ -544,7 +606,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   render.pages = async ({ name, pattern, source, args }, deadline = DEADLINE) => {
     let made, timer;
     try {
-      made = realm();
+      made = realm(false);
       const expired = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("it didn't answer before the deadline")), deadline); });
       return await Promise.race([made.ctx.__pages(pattern, source, args, deadline), expired]);
     } catch (error) {
@@ -552,7 +614,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     } finally { clearTimeout(timer); made?.dispose(); }
   };
   render.markdown = async () => {
-    const made = realm();
+    const made = realm(false);
     try {
       await made.ctx.__start();
       return await made.ctx.__markdown();
@@ -837,6 +899,11 @@ export function workerPages(dist) {
   return pages;
 }
 
+/** Render `pages` for a `--build` run, using isolated worker threads when `limit > 1` so sibling
+ * synchronous work cannot exhaust another page's deadline, and sharing one HTTP cache across all
+ * pages. Outcomes are delivered to `onResult(page, entry, index)` strictly in index order. */
+export const renderBuildPages = (dist, pages, options = {}) => runBuildPages(dist, pages, { deadline: DEADLINE, ...options, renderer });
+
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const dist = resolve(args[0]);
@@ -845,64 +912,86 @@ if (import.meta.main) {
     const port = Number(opt('--port', 8830));
     const { serve } = await import('../web/serve.mjs');
     process.exitCode = await serve([dist, '--port', String(port), '--loopback'], { js: true, workerPages });
+  } else if (args.includes('--build')) {
+    const buildRoutes = JSON.parse(readFileSync(resolve(dist, 'routes.json'), 'utf8'));
+    const listed = JSON.parse(readFileSync(resolve(dist, '.gen/pages.json'), 'utf8')), pages = [], docs = [];
+    const { routes } = buildRoutes;
+    const outbound = globalThis.fetch;
+    const sharedFetch = cachingFetch((input, init) => outbound(input, { ...init, credentials: 'omit' }));
+    const buildSpoolDir = makeSpoolDirPath();
+    let mainRender = null;
+    const getMainRender = () => (mainRender ??= Object.assign(
+      renderer(dist, { buildOrigin: buildRoutes?.origin, fetched: sharedFetch, captureConsole: true, diagnosticSpoolDir: buildSpoolDir }),
+      { ahead: false },
+    ));
+    // A build reports every refusal in its one run: it lists and renders every page, then fails
+    let failed = false;
+    for (const route of listed) {
+      // Refuse a pattern that takes the not-found document's location, as the render host does (page.rs
+      // `build_locations`, LLP 1048.000 D7): the document would be that route's page
+      const taken = route.notfound ? routes[matchPattern(routes, canonical(route.location))]?.name : undefined;
+      if (taken !== undefined) {
+        console.error(`the not-found document renders at ${route.location}, which route \`${taken}\` matches, so it would be that route's page. Give \`${taken}\` a pattern that doesn't match ${route.location}, or declare the not-found route render=request or render=client`);
+        failed = true;
+        continue;
+      }
+      if (!route.source) { pages.push(route); continue; }
+      try {
+        const found = listedPages(route, await getMainRender().pages(route), routes);
+        pages.push(...found.pages);
+        for (const refusal of found.refused) { console.error(refusal); failed = true; }
+      } catch (error) { console.error(error.message); failed = true; }
+    }
+    const files = buildPageFiles(dist, pages, routes);
+    const base = buildBase(dist);
+    const warnedViewport = new Set();
+    let origin = null;
+    try {
+      await renderBuildPages(dist, pages, {
+        buildOrigin: buildRoutes?.origin,
+        base,
+        fetched: sharedFetch,
+        mainRender: getMainRender,
+        diagnosticSpoolDir: buildSpoolDir,
+        onResult: async (page, p, i) => {
+          await flushDiagnostics(page.diagnostics, buildSpoolDir);
+          // Write no page whose render drew randomness or read the ambient clock (LLP 1048.000 D7, LLP 1069.005 D2, LLP 1195.000 D2.4)
+          if (page.drew || page.clocked) {
+            failed = true;
+            // A draw is LLP 1069.005 D2's to refuse; `Math.random()`, which is one, and the clock are LLP 1195.000 D2.4's.
+            const why = [page.drew && 'drew randomness', page.clocked && 'read the ambient clock'].filter(Boolean).join(' and ');
+            console.error(`${p.location}: route \`${pageRoute(p, routes)?.name}\` is render=build, but its render ${why}, and a page made at build would bake a build-time value for every reader (${page.drew ? 'LLP 1069.005 D2, ' : ''}LLP 1195.000 D2.4). Declare the route render=request, rendered for each request, or render=client, rendered in the browser`);
+            return;
+          }
+          const routeName = pageRoute(p, routes)?.name ?? p.location;
+          if (page.viewport && !warnedViewport.has(routeName)) {
+            warnedViewport.add(routeName);
+            console.warn(`warning: route \`${routeName}\` is render=build and read exactViewport(); static HTML bakes the build-time viewport (${PAGE.width}x${PAGE.height}) until hydration. Prefer \`@media (min-width: ...)\` or fluid CSS (responsive-columns recipe), or declare the route render=cached, render=request, or render=client`);
+          }
+          docs.push({ location: canonical(p.location), notfound: p.notfound, status: page.status, robots: page.robots });
+          origin ??= page.origin;
+          const file = files[i];
+          mkdirSync(dirname(resolve(dist, file)), { recursive: true });
+          writeFileSync(resolve(dist, file), page.html);
+          console.log(`${p.location} → ${file} (${page.html.length} B${page.settled ? '' : ', at the deadline'})`);
+          for (const failure of page.failed) console.log(`  ${p.location}: resource ${failure}`);
+          if (page.failed.length && page.missingOrigin?.length && !page.failed.some(f => f.includes('app.origin'))) {
+            console.log(`  ${p.location}: relative fetch (${page.missingOrigin.join(', ')}) had no page origin at build; set app.origin in app.json or answer from local data when the request fails`);
+          }
+          for (const refused of page.refused) console.log(`  ${p.location}: ${refusedLine(refused)}`);
+        },
+      });
+    } catch (error) {
+      await flushDiagnostics(errorDiagnostics(error), buildSpoolDir);
+      throw error;
+    } finally {
+      rmSync(buildSpoolDir, { recursive: true, force: true });
+    }
+    if (failed) process.exitCode = 1;
+    else writeCrawlerFiles(dist, docs, origin, routes, base);
   } else {
-    const buildRoutes = args.includes('--build') ? JSON.parse(readFileSync(resolve(dist, 'routes.json'), 'utf8')) : null;
-    const render = renderer(dist, { buildOrigin: buildRoutes?.origin });
-    if (args.includes('--build')) {
-      const listed = JSON.parse(readFileSync(resolve(dist, '.gen/pages.json'), 'utf8')), pages = [], docs = [];
-      const { routes } = buildRoutes;
-      render.ahead = false;
-      // A build reports every refusal in its one run: it lists and renders every page, then fails
-      let failed = false;
-      for (const route of listed) {
-        // Refuse a pattern that takes the not-found document's location, as the render host does (page.rs
-        // `build_locations`, LLP 1048.000 D7): the document would be that route's page
-        const taken = route.notfound ? routes[matchPattern(routes, canonical(route.location))]?.name : undefined;
-        if (taken !== undefined) {
-          console.error(`the not-found document renders at ${route.location}, which route \`${taken}\` matches, so it would be that route's page. Give \`${taken}\` a pattern that doesn't match ${route.location}, or declare the not-found route render=request or render=client`);
-          failed = true;
-          continue;
-        }
-        if (!route.source) { pages.push(route); continue; }
-        try {
-          const found = listedPages(route, await render.pages(route), routes);
-          pages.push(...found.pages);
-          for (const refusal of found.refused) { console.error(refusal); failed = true; }
-        } catch (error) { console.error(error.message); failed = true; }
-      }
-      const files = buildPageFiles(dist, pages, routes);
-      const warnedViewport = new Set();
-      let origin = null;
-      for (const [i, p] of pages.entries()) {
-        const page = await render(withBase(p.location, buildBase(dist)));
-        // Write no page whose render drew randomness or read the ambient clock (LLP 1048.000 D7, LLP 1069.005 D2, LLP 1195.000 D2.4)
-        if (page.drew || page.clocked) {
-          failed = true;
-          // A draw is LLP 1069.005 D2's to refuse; `Math.random()`, which is one, and the clock are LLP 1195.000 D2.4's.
-          const why = [page.drew && 'drew randomness', page.clocked && 'read the ambient clock'].filter(Boolean).join(' and ');
-          console.error(`${p.location}: route \`${pageRoute(p, routes)?.name}\` is render=build, but its render ${why}, and a page made at build would bake a build-time value for every reader (${page.drew ? 'LLP 1069.005 D2, ' : ''}LLP 1195.000 D2.4). Declare the route render=request, rendered for each request, or render=client, rendered in the browser`);
-          continue;
-        }
-        const routeName = pageRoute(p, routes)?.name ?? p.location;
-        if (page.viewport && !warnedViewport.has(routeName)) {
-          warnedViewport.add(routeName);
-          console.warn(`warning: route \`${routeName}\` is render=build and read exactViewport(); static HTML bakes the build-time viewport (${PAGE.width}x${PAGE.height}) until hydration. Prefer \`@media (min-width: ...)\` or fluid CSS (responsive-columns recipe), or declare the route render=cached, render=request, or render=client`);
-        }
-        docs.push({ location: canonical(p.location), notfound: p.notfound, status: page.status, robots: page.robots });
-        origin ??= page.origin;
-        const file = files[i];
-        mkdirSync(dirname(resolve(dist, file)), { recursive: true });
-        writeFileSync(resolve(dist, file), page.html);
-        console.log(`${p.location} → ${file} (${page.html.length} B${page.settled ? '' : ', at the deadline'})`);
-        for (const failure of page.failed) console.log(`  ${p.location}: resource ${failure}`);
-        if (page.failed.length && page.missingOrigin?.length && !page.failed.some(f => f.includes('app.origin'))) {
-          console.log(`  ${p.location}: relative fetch (${page.missingOrigin.join(', ')}) had no page origin at build; set app.origin in app.json or answer from local data when the request fails`);
-        }
-        for (const refused of page.refused) console.log(`  ${p.location}: ${refusedLine(refused)}`);
-      }
-      if (failed) process.exitCode = 1;
-      else writeCrawlerFiles(dist, docs, origin, routes, buildBase(dist));
-    } else for (const location of args.slice(1)) {
+    const render = renderer(dist);
+    for (const location of args.slice(1)) {
       const page = await render(withBase(location, buildBase(dist)));
       for (const failure of page.failed) console.error(`${location}: resource ${failure}`);
       if (page.failed.length && page.missingOrigin?.length && !page.failed.some(f => f.includes('app.origin'))) {

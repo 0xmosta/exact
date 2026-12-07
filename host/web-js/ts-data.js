@@ -494,6 +494,7 @@ function readRangeArgs(args) {
 function refuseInRender(api, owner, unavailable = 'storage') {
   rt.journal.push(`t=${rt.clock.now} ${unavailable} refused (render): ${owner?.name ?? owner?.streamName ?? 'background work'}: ${api}: a page rendered on the server has no ${unavailable}; the reader's page asks again`);
   if (owner) { owner.refused = api; owner.recount?.(); }
+  answering.onSettle?.();
   return new Promise(() => {});
 }
 // Set as this module loads, before any app module's code can make a file-body fetch (a prewarmed realm evaluates them
