@@ -3016,14 +3016,18 @@ repo cannot build (such as `windows`) refuses a deploy that does not name
 `--platform`, and not one that names only other platforms.
 
 `deploy` publishes the commit at `HEAD` of the app's repository and refuses
-when the files it reads differ from that commit. Files git ignores count as
-source too, with two exceptions: the workspaces Exact generates for the app
-under `.exact/` (including `.exact/package-gpu/`, one per package GPU module),
-which the snapshot builds again, and what Exact records of
-its own runs (`app.contract.d.ts`, its logs under `.exact/`). `--dirty`
-publishes the working tree instead; the table is marked `(DIRTY)` and lists
-what differs. An app's first build for a platform edits `app.json`: commit
-after it. `push` always publishes the working tree.
+when the files it reads differ from that commit. Files Git ignores count as
+source too. The snapshot leaves out build outputs such as `target/`,
+`node_modules/`, and `dist/` at their build roots, generated workspaces
+under `.exact/`, and run records such as `app.contract.d.ts` and logs under
+`.exact/`. It also leaves out the repository's nested linked Git worktrees and untracked
+entries under `.claude/worktrees/`. You can deploy from a worktree. Relative
+dependency paths through a symlink beside it are staged when they lead to
+captured source.
+
+`--dirty` publishes the working tree and lists what differs in the table
+marked `(DIRTY)`. An app's first build for a platform edits `app.json`.
+Commit that edit before deploying. `push` always publishes the working tree.
 
 When the non-base language tables together reach 4 KiB gzipped, the JS web root
 includes a content-named file for each of them. A static host serves

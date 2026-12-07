@@ -1168,9 +1168,9 @@ test('file dependencies reject actual native roots and retain relocatable refere
   const file = put('library/package.json', '{}');
   expect(unrelocatableContractDependency(`file:${dirname(file)}`)).toBe(true);
   expect(unrelocatableContractDependency(pathToFileURL(dirname(file)).href)).toBe(true);
-  for (const spec of ['file:../library', 'file:./library', 'file:library', 'workspace:*', '^1.0.0', null])
+  for (const spec of ['file:../library', 'file:./library', 'file:library', '../library', './library', 'bundles/library-1.0.0.tgz', 'https://example.com/library.tgz', 'workspace:*', '^1.0.0', '~1.0.0', null])
     expect(unrelocatableContractDependency(spec)).toBe(false);
-  for (const spec of ['file:/absolute', 'file://server/share/library', 'link:../library', 'link:library'])
+  for (const spec of ['file:/absolute', 'file://server/share/library', '/absolute', '/absolute/library.tgz', '~/library', '~/library.tgz', 'file:~/library', 'link:../library', 'link:library'])
     expect(unrelocatableContractDependency(spec)).toBe(true);
 });
 
