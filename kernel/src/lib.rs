@@ -99,7 +99,7 @@ pub use kernel::{
     ReservedRegion, ScrollTerms, SessionUpdate, StickyConstraint, TablePlace, VerticalBarEdge,
     WindowCorners, WindowMap,
 };
-pub use layout::LayoutReceipt;
+pub use layout::{LayoutAnchor, LayoutReceipt};
 pub use motion::{motion_node, MotionSync};
 pub use node::NodeFacts;
 pub use props::{PropList, PropValue};

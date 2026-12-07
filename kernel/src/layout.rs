@@ -36,6 +36,7 @@ pub mod size_cache;
 mod table;
 pub(crate) mod text_item;
 mod titles;
+pub use hoist::LayoutAnchor;
 pub use publication::compute;
 pub(crate) use publication::overflow_extent;
 

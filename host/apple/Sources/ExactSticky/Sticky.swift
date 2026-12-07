@@ -101,14 +101,33 @@ final class StickyHost: StickyHosting {
         }
     }
 
+    #if os(iOS) || os(tvOS)
+    func expectedOffsets(_ constraints: [String: [String: Any]]) -> [UInt32: CGPoint] {
+        var out: [UInt32: CGPoint] = [:]
+        out.reserveCapacity(constraints.count)
+        for (key, payload) in constraints {
+            guard let id = UInt32(key), let c = StickyConstraint(payload) else {
+                preconditionFailure("boxes: unreadable kernel sticky constraint for #\(key)")
+            }
+            guard let view = presenter.views[id] else { continue }
+            out[id] = drawnOffset(c.offset(offset(of: c.scroller)), for: view)
+        }
+        return out
+    }
+    #endif
+
     private func place(_ id: UInt32) {
         guard let c = boxes[id], let view = presenter.views[id] else { return }
         place(view, c.offset(offset(of: c.scroller)))
     }
-    private func place(_ view: NodeView, _ offset: CGPoint) {
+    private func drawnOffset(_ offset: CGPoint, for view: NodeView) -> CGPoint {
         // On the pixel grid: the moved box's own edges rounded, not the
         // displacement apart from them (`PixelGridIOS.swift`, `PixelGridMac.swift`).
-        let offset = view.grid.map { PixelGrid.shift($0, by: offset, scale: presenter.gridScale) } ?? offset
+        view.grid.map { PixelGrid.shift($0, by: offset, scale: presenter.gridScale) } ?? offset
+    }
+
+    private func place(_ view: NodeView, _ offset: CGPoint) {
+        let offset = drawnOffset(offset, for: view)
         guard view.stickyOffset != offset else { return }
         view.stickyOffset = offset
         view.applyTransform()

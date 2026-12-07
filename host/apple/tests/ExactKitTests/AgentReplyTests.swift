@@ -432,6 +432,8 @@ final class AgentReplyTests: XCTestCase {
 
         let boxes = try dispatch(behindAgent, ["op": "boxes"])
         XCTAssertNil(boxes["error"])
+        let scale = try XCTUnwrap(boxes["scale"] as? Int)
+        XCTAssertGreaterThanOrEqual(scale, 1)
         let boxMap = try XCTUnwrap(boxes["boxes"] as? [String: [Any]])
         for id in [wideId, eyeId] {
             let rect = try XCTUnwrap(boxMap["\(id)"])
@@ -441,6 +443,28 @@ final class AgentReplyTests: XCTestCase {
         let siblingRect = try XCTUnwrap(boxMap["\(siblingId)"] as? [Double])
         XCTAssertEqual(siblingRect.count, 4)
         XCTAssertTrue(siblingRect.allSatisfy(\.isFinite))
+        let originMap = try XCTUnwrap(boxes["origins"] as? [String: [Double]])
+        let siblingOrigin = try XCTUnwrap(originMap["\(siblingId)"])
+        XCTAssertEqual(siblingOrigin.count, 2)
+        XCTAssertTrue(siblingOrigin.allSatisfy(\.isFinite))
+        let sizes = try XCTUnwrap(boxes["sizes"] as? [String: [Double]])
+        XCTAssertEqual(sizes["\(siblingId)"]?.count, 2)
+        let spaceMap = try XCTUnwrap(boxes["spaces"] as? [String: Int])
+        XCTAssertEqual(Set(spaceMap.keys), Set(boxMap.keys))
+        XCTAssertTrue(spaceMap.values.allSatisfy { $0 > 0 })
+        let spaceOwnerMap = try XCTUnwrap(boxes["spaceOwners"] as? [String: Any])
+        XCTAssertEqual(Set(spaceOwnerMap.keys), Set(spaceMap.values.map(String.init)))
+        let spacerMap = try XCTUnwrap(boxes["spacers"] as? [String: [String: Any]])
+        XCTAssertTrue(spacerMap.isEmpty)
+        let stickyMap = try XCTUnwrap(boxes["stickies"] as? [String: [String: Any]])
+        XCTAssertTrue(stickyMap.isEmpty)
+        let anchorMap = try XCTUnwrap(boxes["anchors"] as? [String: [Any]])
+        let stageId = try XCTUnwrap(behindIds["stage"])
+        let spineId = try XCTUnwrap(behindIds["spine"])
+        XCTAssertEqual(anchorMap["\(spineId)"] as? [Int], [stageId, stageId])
+        XCTAssertEqual(anchorMap["\(wideId)"] as? [Int], [spineId, spineId])
+        XCTAssertEqual(anchorMap["\(eyeId)"] as? [Int], [stageId, stageId])
+        XCTAssertNil(anchorMap["\(siblingId)"])
         XCTAssertFalse(try nonFiniteReport(in: boxes).paths.isEmpty)
         #endif
 
@@ -452,6 +476,76 @@ final class AgentReplyTests: XCTestCase {
         XCTAssertEqual(tapSibling["tapped"] as? Int, siblingId)
     }
 
+    #if os(iOS)
+    @MainActor
+    func testBoxesReportsVirtualizedSpacerAxesAndExtents() throws {
+        let (session, agent, ids) = try boot("SCROLL_SNAP")
+        defer { session.destroy() }
+        session.presenter.scrollPump.settle()
+        waitForMainQueue("initial list continuations")
+
+        let tree = try decode(Data(session.agent(#"{"op":"tree"}"#).utf8))
+        let nodes = try XCTUnwrap(tree["nodes"] as? [[String: Any]])
+        let boxes = try decode(try XCTUnwrap(Agent.encodeReply(agent.boxes())))
+        XCTAssertNil(boxes["error"])
+        let spacers = try XCTUnwrap(boxes["spacers"] as? [String: [String: Any]])
+        let spaces = try XCTUnwrap(boxes["spaces"] as? [String: Int])
+        let owners = try XCTUnwrap(boxes["spaceOwners"] as? [String: Any])
+        for (name, axis) in [("strip", "x"), ("center-y", "y")] {
+            let list = try XCTUnwrap(ids[name])
+            let spacer = try XCTUnwrap(nodes.first { node in
+                (node["parent"] as? Int) == list
+                    && ((node["props"] as? [String: Any])?["dataset"] as? String) == #"{"exact-list-spacer":""}"#
+            }?["id"] as? Int)
+            let metadata = try XCTUnwrap(spacers[String(spacer)])
+            XCTAssertEqual(metadata["axis"] as? String, axis)
+            let snapshot = try XCTUnwrap(session.presenter.collections.snapshot(UInt32(list)))
+            let unmounted = snapshot.count - snapshot.rows.count
+            XCTAssertGreaterThan(unmounted, 0)
+            XCTAssertEqual(try XCTUnwrap(metadata["extent"] as? Double), 150 * Double(unmounted), accuracy: 0.001)
+            let space = try XCTUnwrap(spaces[String(spacer)])
+            XCTAssertEqual(owners[String(space)] as? Int, list)
+        }
+    }
+
+    @MainActor
+    func testBoxesProjectsKernelStickyTranslationThroughTransformedParent() throws {
+        let (session, agent, ids) = try boot("STICKY_TAP")
+        defer { session.destroy() }
+        let port = try XCTUnwrap(ids["port"])
+        let header = try XCTUnwrap(ids["header"])
+        let portView = try XCTUnwrap(session.presenter.views[UInt32(port)])
+        let headerView = try XCTUnwrap(session.presenter.views[UInt32(header)])
+        let scroll = try XCTUnwrap(portView.scrollView)
+        let parent = try XCTUnwrap(headerView.superview)
+        XCTAssertFalse(parent === scroll)
+        parent.transform = CGAffineTransform(scaleX: 1, y: 2)
+        scroll.contentOffset = CGPoint(x: 0, y: 200)
+        session.presenter.stickies.scrolled(UInt32(port))
+        let drawn = headerView.stickyOffset
+        XCTAssertGreaterThan(drawn.y, 0)
+        let layout = try decode(Data(session.agent(#"{"op":"boxLayout"}"#).utf8))
+        let constraints = try XCTUnwrap(layout["stickies"] as? [String: [String: Any]])
+        var stale = try XCTUnwrap(constraints[String(header)])
+        stale["insets"] = [20, NSNull(), NSNull(), NSNull()] as [Any]
+        session.presenter.stickies.apply(UInt32(header), stale)
+        XCTAssertEqual(headerView.stickyOffset.y, drawn.y + 20, accuracy: 0.001)
+
+        let boxes = try decode(try XCTUnwrap(Agent.encodeReply(agent.boxes())))
+        XCTAssertNil(boxes["error"])
+        let offsets = try XCTUnwrap(boxes["stickies"] as? [String: [String: Any]])
+        let tree = try decode(Data(session.agent(#"{"op":"tree"}"#).utf8))
+        let nodes = try XCTUnwrap(tree["nodes"] as? [[String: Any]])
+        let label = try XCTUnwrap(nodes.first { ($0["parent"] as? Int) == header }?["id"] as? Int)
+        for id in [header, label] {
+            let entry = try XCTUnwrap(offsets[String(id)])
+            XCTAssertEqual(entry["sources"] as? [Int], [header])
+            let point = try XCTUnwrap(entry["offset"] as? [Double])
+            XCTAssertEqual(point[0], Double(drawn.x), accuracy: 0.001)
+            XCTAssertEqual(point[1], 2 * Double(drawn.y), accuracy: 0.001)
+        }
+    }
+    #endif
     /// `op: "layout"` with `targets` resolves targets against the live runner tree,
     /// measures them in one host snapshot via the targeted node-detail path, and rejects malformed requests.
     @MainActor

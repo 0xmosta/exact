@@ -9,9 +9,9 @@
 //! answer of that part when the tree holds no list.
 use super::*;
 use crate::list_api::{
-    CollectionEdges, CollectionFeedback, CollectionFill, CollectionSnapshot, ListTextPolicy,
-    ListTextPosition, ReorderBinding, ReorderFrame, ReorderGeometry, ReorderProgress, ReorderStart,
-    ReorderStep, ReorderToken,
+    CollectionEdges, CollectionFeedback, CollectionFill, CollectionSnapshot, ListAxis,
+    ListTextPolicy, ListTextPosition, ReorderBinding, ReorderFrame, ReorderGeometry,
+    ReorderProgress, ReorderStart, ReorderStep, ReorderToken,
 };
 use exact_kernel::{
     Display, Kernel, NodeKey, NodeType, Op, PropId, StyleId, StyleMask, Visibility,
@@ -32,6 +32,14 @@ pub trait Lists<D: DataSource> {
     /// List `view`'s snapshot.
     fn collection(&self, _: &Tree, _view: ViewId) -> Option<CollectionSnapshot> {
         None
+    }
+    /// Generated spacers as (id, axis, extent, gap).
+    fn collection_spacers(
+        &self,
+        _: &Tree,
+        _: usize,
+    ) -> Result<Vec<(ViewId, ListAxis, f64, f64)>, &'static str> {
+        Ok(Vec::new())
     }
     /// List `view`'s mounted rows into `out`.
     fn collection_mounted(&self, _: &Tree, _view: ViewId, _out: &mut Vec<(ViewId, u64)>) {}
@@ -433,6 +441,16 @@ impl<D: DataSource> Runner<D> {
     /// One list's entry of [`Runner::collections`].
     pub fn collection(&self, view: ViewId) -> Option<CollectionSnapshot> {
         self.seams.lists.collection(self.tree.as_ref()?, view)
+    }
+    /// Generated spacers for a geometry comparison, straight from the list index.
+    pub fn collection_spacers(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(ViewId, ListAxis, f64, f64)>, &'static str> {
+        match &self.tree {
+            Some(tree) => self.seams.lists.collection_spacers(tree, limit),
+            None => Ok(Vec::new()),
+        }
     }
     /// [`Tree::collection_mounted`].
     pub fn collection_mounted(&self, view: ViewId, out: &mut Vec<(ViewId, u64)>) {

@@ -450,6 +450,15 @@ impl Kernel {
         self.has_matching_scaled_descendant(key, |s| s.scale.x != 1.0 || s.scale.y != 1.0)
     }
 
+    /// For every live node whose X or Y layout position comes from a containing block rather than
+    /// its parent's normal flow, returns `(id, x_anchor, y_anchor)` in preorder.
+    pub fn layout_anchors(&self) -> Vec<(ViewId, crate::LayoutAnchor, crate::LayoutAnchor)> {
+        self.layout
+            .as_deref()
+            .and_then(LayoutMirror::tree_ref)
+            .map_or_else(Vec::new, |tree| tree.layout_anchors(&self.arena))
+    }
+
     /// Nodes the layout engine holds: the live nodes, when every removal
     /// reached it.
     #[cfg(test)]

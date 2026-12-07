@@ -172,7 +172,9 @@ test('runTests skips tests scoped to another host before resolving fetch faults,
       let opens = 0;
       const fakeSession = (host = 'ios') => ({
         host, now: 0,
-        op: async (req) => req?.op === 'boxes' ? { boxes: {} } : req?.op === 'tree' ? { nodes: [] } : { clock: 0, lines: [] },
+        op: async (req) => req?.op === 'boxes'
+          ? { scale: 2, boxes: {}, origins: {}, sizes: {}, spaces: {}, spaceOwners: {}, spacers: {}, anchors: {}, stickies: {}, stickyRules: {} }
+          : req?.op === 'tree' ? { nodes: [] } : { clock: 0, lines: [] },
         clock: async () => ({}),
         state: async () => ({ mutationRequests: 0, slots: { ready: true } }),
         logs: async () => ({ lines: [] }),
