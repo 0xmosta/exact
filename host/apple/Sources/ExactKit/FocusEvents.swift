@@ -34,6 +34,9 @@ extension Presenter {
         #if os(macOS)
         tabStart = nil
         #endif
+        if focusEvents.focused != id || focusEvents.blurring != nil {
+            session?.canvases.reconcileFocus(focused: views[id])
+        }
         focusEvents.focus(id)
         #if os(iOS)
         session?.view?.setNeedsLayout()
