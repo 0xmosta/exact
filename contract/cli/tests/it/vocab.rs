@@ -398,6 +398,21 @@ fn an_unknown_name_gets_the_compilers_suggestion_and_exit_1() {
 }
 
 #[test]
+fn an_unindexed_host_property_has_a_separated_refusal_hint() {
+    let name = "--exact-window-safe-area-inset-bottom";
+    let hint = format!("a pattern; `{name}` is what the host reports");
+    let plain = vocab(&[name]);
+    assert_eq!(plain.status.code(), Some(1), "{plain:?}");
+    let error = String::from_utf8(plain.stderr).unwrap();
+    assert!(error.contains(&hint), "{error}");
+
+    let json = vocab(&["--json", name]);
+    assert_eq!(json.status.code(), Some(1), "{json:?}");
+    let doc: Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert!(doc["refused"].as_str().unwrap().contains(&hint), "{doc}");
+}
+
+#[test]
 fn text_path_refusal_names_the_supported_svg_text() {
     for args in [vec!["textPath"], vec!["textPath", "--json"]] {
         let output = vocab(&args);
@@ -1464,4 +1479,21 @@ fn right_to_left_leads_to_the_strings_table() {
     }
     let out = stdout(&vocab(&["direction"]));
     assert!(out.contains("`contract vocab rtl`"), "{out}");
+}
+
+#[test]
+fn host_safe_area_custom_properties_look_up_the_safe_area_concept() {
+    for name in [
+        "--exact-safe-area-inset-bottom",
+        "--exact-owner-safe-area-inset-bottom",
+    ] {
+        let out = stdout(&vocab(&[name]));
+        assert!(out.contains("safe-area (a concept)"), "{name}: {out}");
+        assert!(
+            out.contains("--exact-owner-safe-area-inset-"),
+            "{name}: {out}"
+        );
+        assert!(out.contains("docs/recipes/safe-areas.md"), "{name}: {out}");
+    }
+    assert_eq!(vocab(&["--unknown-flag"]).status.code(), Some(2));
 }

@@ -1029,15 +1029,17 @@ percentages, the safe-area insets and viewport lengths: `padding-bottom="clamp(1
 env(safe-area-inset-bottom), 60px)"`, `bottom="calc(max(15px,
 env(safe-area-inset-bottom)) + 44px)"`, `width="min(50%, 600px)"`. `env()` is the
 document's safe area; `var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`,
-`-left`) is the part of the safe area that reaches the box itself (LLP 1123 D9). A
-route lays its content out inside its safe area, its bars included, so a box inside
-it reads 0 there; `-exact-safe-area-ignore="container top"` on a box lets it extend
-under the bar, where it then reads the bar's depth (D3, D4). On native hosts a margin
-that reads its own box's inset moves the edge it reads (`lower-value-moves-reader`); a
-browser resolves the inset by CSS inheritance, so a read only the web reaches is not
-warned. `docs/recipes/safe-areas.md` has the forms. Supported values are property-specific; this is not
-an unrestricted browser stylesheet. The compiler and kernel reject unsupported
-names or values. `line-height=1.5` is a ratio; `line-height="24px"` is fixed.
+`-left`, `-start`, `-end`) is the part of the safe area that reaches the box on a native
+host (LLP 1123 D9). A route and any child whose border-box edge stays clear of the band
+read 0 there.
+`-exact-safe-area-ignore="container bottom"` lets the route or an edge box extend into the
+bottom band and read its depth (D3, D4). On Apple hosts
+`var(--exact-owner-safe-area-inset-<side>, <fallback>)` reads the owner view's current raw
+`safeAreaInsets` from inside the route. Other hosts use the fallback (D17). On native hosts
+a margin that reads its own box's inset moves the edge it reads (`lower-value-moves-reader`).
+A browser resolves the inset by CSS inheritance. See the [safe-area recipe](recipes/safe-areas.md).
+The compiler and kernel check supported values for each property. `line-height=1.5` is a ratio
+and `line-height="24px"` is fixed.
 
 A reusable `style` contains literal style values:
 

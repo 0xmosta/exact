@@ -907,13 +907,13 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   Cause: under the default `viewport-fit="auto"`, a root that holds a native
   container (a root `tablist`, a navigation stack) covers the whole screen so its
   bars reach under the status bar, but `env()` stays 0; the host clears each route's
-  content of the status bar and its bars instead, by padding the route or by UIKit's
-  inset on its scroller (LLP 1123 D1). The same `env()` padding inside a route only
-  seems to work: it adds 0 to that clearance. Fix: pad or place the banner with
-  `var(--exact-safe-area-inset-top)`, which outside every route is the screen's
-  inset and inside a route that route's own, its bars included (LLP 1123 D9):
-  `top="calc(var(--status-top) + 8px)"`, with
-  `--status-top="var(--exact-safe-area-inset-top)"` on the root. A `top` that reads
+  content of the status bar and its bars in its content root instead (LLP 1123 D1, D3).
+  Padding by `env()` inside a route adds 0 to that clearance. To place the banner,
+  use `top="calc(var(--status-top) + 8px)"` with
+  `--status-top="var(--exact-safe-area-inset-top)"` on the full-height root outside all
+  owners (LLP 1123 D9). The route itself reads 0 on every edge it keeps cleared.
+  Add `-exact-safe-area-ignore` to take an edge, or read the raw owner's inset on
+  Apple with `var(--exact-owner-safe-area-inset-top, 0px)`. A `top` that reads
   the banner's own inset warns `lower-value-moves-reader`. A box that covers the
   screen pads its top with the inset and its bottom with `var(--exact-safe-area-inset-bottom)`: its
   background still reaches the screen's edges, and its rows start below the status

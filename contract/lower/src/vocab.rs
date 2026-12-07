@@ -553,17 +553,23 @@ pub fn refusal(name: &str) -> String {
         written: true,
     };
     let attr = crate::lint::unknown_attr("view", &attr).message;
+    let mut refusal = format!("`{name}` is not a tag or an attribute");
     let mut hints: Vec<&str> = Vec::new();
     for (message, prefix) in [
         (&tag, format!("unknown tag `{name}`")),
         (&attr, format!("`view` has no attribute `{name}`")),
     ] {
-        let hint = message.strip_prefix(&prefix).unwrap_or(message);
+        let suffix = message.strip_prefix(&prefix);
+        let hint = suffix.unwrap_or(message);
         if !hint.is_empty() && !hints.contains(&hint) {
+            if suffix.is_none() {
+                refusal.push_str("; ");
+            }
+            refusal.push_str(hint);
             hints.push(hint);
         }
     }
-    format!("`{name}` is not a tag or an attribute{}", hints.concat())
+    refusal
 }
 
 #[cfg(test)]

@@ -27,6 +27,7 @@ use contract::functions::{self, Function};
 use contract_lower::tags::{self, AttrTarget, Tag};
 use contract_lower::vocab;
 use contract_syntax::HOST_COMMANDS;
+use exact_kernel::style::safe_area_properties::HOST_PREFIX;
 use exact_kernel::{PropId, StyleId};
 use serde_json::{json, Value};
 use std::process::ExitCode;
@@ -45,8 +46,11 @@ pub fn run(args: &[String]) -> ExitCode {
             }
             "--json" => json = true,
             "--all" => all = true,
-            // A vendor-prefixed name (`-exact-fit`, `-webkit-line-clamp`) is a name, not a flag.
-            _ if !arg.starts_with('-') || (arg.len() > 2 && !arg.starts_with("--")) => {
+            // Vendor-prefixed names and host custom properties also begin with hyphens.
+            _ if !arg.starts_with('-')
+                || (arg.len() > 2 && !arg.starts_with("--"))
+                || arg.starts_with(HOST_PREFIX) =>
+            {
                 names.push(arg.as_str())
             }
             _ => {

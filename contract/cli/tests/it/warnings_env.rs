@@ -1086,3 +1086,84 @@ fn a_read_the_web_answers_and_an_app_that_ships_no_web_are_not_warned() {
         []
     );
 }
+
+#[test]
+fn reply_bar_patterns_above_a_routes_bottom_band_compile_quietly_with_fallbacks() {
+    let compile_with_hosts = |name: &str, src: &str| {
+        let dir =
+            super::scratch::Scratch::new(format!("exact-reply-bar-{name}-{}", std::process::id()));
+        std::fs::write(
+            dir.join("app.json"),
+            r#"{"app":{"id":"dev.test.replybar","name":"ReplyBar"},"host":{"ios":{},"android":{},"web":{}}}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("app.contract"), src).unwrap();
+        let (result, warnings) =
+            contract::compile_path_all_warned(&dir.join("app.contract"), false);
+        result.unwrap_or_else(|e| panic!("{name}: {e:?}\n{src}"));
+        warnings
+            .into_iter()
+            .map(|w| (w.id, w.span.line, w.message))
+            .collect::<Vec<_>>()
+    };
+
+    // 1. Bar extends into the bottom band and pads from the screen's bottom.
+    let extend = sided(
+        r#"-exact-safe-area-ignore="container top" position="absolute" inset=0 display="flex" flex-direction="column""#,
+        concat!(
+            "          scroll flex=1 min-height=0\n",
+            "            text \"Body\"\n",
+            "          column -exact-safe-area-ignore=\"container bottom\" padding=\"8px 12px max(40px, calc(6px + var(--exact-safe-area-inset-bottom)))\"\n",
+            "            text \"Field\"\n",
+        ),
+    );
+    assert_eq!(compile_with_hosts("extend", &extend), []);
+
+    // 2. Route takes the bottom band, pads its bottom and captures `--foot`.
+    let route_capture = sided(
+        r#"-exact-safe-area-ignore="container top bottom" padding-bottom="var(--exact-safe-area-inset-bottom)" --foot="var(--exact-safe-area-inset-bottom)" position="absolute" inset=0 display="flex" flex-direction="column""#,
+        concat!(
+            "          scroll flex=1 min-height=0\n",
+            "            text \"Body\"\n",
+            "          column padding=\"8px 12px max(6px, calc(40px - var(--foot, 0px)))\"\n",
+            "            text \"Field\"\n",
+        ),
+    );
+    assert_eq!(compile_with_hosts("route-capture", &route_capture), []);
+
+    // 3. Outer `main` captures `--foot`; child uses raw owner read with `--foot` fallback.
+    let owner_with_fallback = concat!(
+        "routes nav\n  home \"/\"\ncomponent App\n  view\n",
+        "    main id=\"root\" navigationKey=`${top(nav).id}` --foot=\"var(--exact-safe-area-inset-bottom)\" width=\"100%\" height=\"100%\"\n",
+        "      for e in stack(nav) key=e.id\n",
+        "        column navigationKey=`${e.id}` -exact-safe-area-ignore=\"container top\" position=\"absolute\" inset=0 display=\"flex\" flex-direction=\"column\"\n",
+        "          scroll flex=1 min-height=0\n",
+        "            text \"Body\"\n",
+        "          column padding=\"8px 12px max(6px, calc(40px - var(--exact-owner-safe-area-inset-bottom, var(--foot, 0px))))\"\n",
+        "            text \"Field\"\n",
+    );
+    assert_eq!(
+        compile_with_hosts("owner-fallback", owner_with_fallback),
+        []
+    );
+
+    // 4. Bare raw owner read warns on web unavailability, never on `lower-value-moves-reader`.
+    let owner_bare = sided(
+        r#"-exact-safe-area-ignore="container top" position="absolute" inset=0 display="flex" flex-direction="column""#,
+        concat!(
+            "          scroll flex=1 min-height=0\n",
+            "            text \"Body\"\n",
+            "          column padding=\"8px 12px max(6px, calc(40px - var(--exact-owner-safe-area-inset-bottom)))\"\n",
+            "            text \"Field\"\n",
+        ),
+    );
+    let bare_warnings = compile_with_hosts("owner-bare", &owner_bare);
+    assert_eq!(bare_warnings.len(), 1, "{bare_warnings:#?}");
+    assert_eq!(bare_warnings[0].0, "lower-web-unavailable-read");
+    assert!(
+        bare_warnings[0]
+            .2
+            .contains("var(--exact-owner-safe-area-inset-bottom)"),
+        "{bare_warnings:#?}"
+    );
+}

@@ -3782,15 +3782,13 @@ build names such a box (`lower-safe-area-observed-max`). Put
 `-exact-safe-area-track="observed-max"` on that box (or, for a capture like
 `--bar-top`, on the element declaring the capture) to hold the largest band the
 route has had in its current bars, title mode, size class, orientation and
-window size; `exactGeometry` still reads the band as it is. Until hosts report
-the route's configuration (LLP 1123's activation) it reads the band as it is
-too.
+window size; `exactGeometry` still reads the band as it is.
 `-exact-safe-area-bar` makes a box a bar on one edge: `none`, or an edge (`top`, `right`, `bottom`, `left`,
 `start` or `end`), then `edge-effect` and `region` if wanted, in that order, as in `bottom edge-effect`; any
-other value is refused with `lower-attr-value`. With `region`, a bar of an owner's root on iOS 27.1 and later is to lie on UIKit's
-bar layout region for its edge (`UIView.LayoutRegion.bar(onEdge:extent:)`), between the region's sides and past
-earlier bars on that edge, reserving only how far it reaches past what is reserved before it. The iOS host does not
-report those regions yet, so today, as before iOS 27.1 and on the other native hosts, it lies as any bar. The web has
+other value is refused with `lower-attr-value`. With `region`, a bar of an owner's root on iOS 27.1 and later
+lies on UIKit's bar layout region for its edge (`UIView.LayoutRegion.bar(onEdge:extent:)`), between the
+region's sides and past earlier bars on that edge, reserving only how far it reaches past what is reserved
+before it; before iOS 27.1 and on the other native hosts it lies as any bar. The web has
 no counterpart for `-exact-safe-area-bar` or `-exact-safe-area-track` and writes no CSS for them; the JS build warns
 once for each that an app sets to anything but its initial value.
 A route that does not scroll (a game's canvas at `inset=0`, `width="100%" height="100%"`) is
@@ -7556,7 +7554,8 @@ the related targets (`presenter`, `session`, `root`, `window` and the rest) by `
 Each has `kinds` (`navigation`, `tab`, `split`, `column`), `id`, `generation`, `frame` (its
 bounds in its window) and `insets` (its raw safe area in its own coordinates), the last two
 `none` while it is unavailable. It answers `available` false, its `entries` `none`, where the
-host reported no chain, as no host does yet.
+host reports no native chain (Apple hosts report it; Android, Linux, Windows, the web and the
+terminal do not).
 `exactSafeAreaUnsettled()` answers `available`, `count`, the boxes the last layout left
 unsettled, and `ids`, the `id`s of those that have one.
 
@@ -9334,16 +9333,17 @@ pads with them stays under the status bar
 On the web JS target the root element's `viewport-fit` and `interactive-widget` are
 literals: the page's HTML fixes the viewport policy before the app runs, so the build
 refuses a computed one (`interactive-widget=(open ? "resizes-content" : "resizes-visual")`).
-`var(--exact-safe-area-inset-top|right|bottom|left)` is the safe area where the box
-is, a term in the same places as `env()` (LLP 1123 D9). Inside a route, a tab, a
-sheet or an arranged pane it is that container's own, as UIKit's `safeAreaInsets` has
-it: the status bar, the navigation bar and a large title, the tab bar, the home
-indicator, a sheet's edges. Outside every route it is what the page itself reaches under: on
-iOS the status bar and the home indicator whenever a root stack or `tablist` takes
-the whole screen, even where `env()` is 0. On the web and a host that draws no bars
-it is `env()`'s, and a web sheet's top is 0. It takes no fallback, and it follows
-the bars as the host lays them out (a rotation, a bar shown or hidden). It is read
-only: a box changes what its subtree reads by taking the band
+`var(--exact-safe-area-inset-top|right|bottom|left|start|end)` is the safe area at the box's
+final border-box edge, a term in the same places as `env()` (LLP 1123 D9). Inside a content
+owner it measures how far that edge reaches into the unsafe area (status bar, navigation bar
+and large title, tab bar, bottom toolbar, home indicator, sheet edges). An edge inside the
+safe region reads `0`. Outside every owner it is what the page itself reaches
+under: on iOS and Android the screen's status bar and home indicator or gesture bar whenever
+a root stack or `tablist` fills the screen, even where `env()` is 0. On the web it inherits
+`env(safe-area-inset-*, 0px)` from `:root` (0 at a sheet's top,
+0 at the bottom above a root bottom `tablist`). It takes an optional length fallback (applied
+when unavailable, such as `-start`/`-end` on the web), and follows bars as the host lays them
+out. It is read only: a box changes what its subtree reads by taking the band
 (`-exact-safe-area-ignore`) or adding to it (`-exact-additional-safe-area`).
 A box may also declare its own custom property, `--name="<length>"`, on the node or
 in a `style` class. The name must not start with `--exact-`. A length in its subtree reads
@@ -9356,6 +9356,35 @@ and gives no fallback, is invalid, and a `var()` of it takes its fallback. The c
 refuses a `var()` with no fallback whose name no node of the app declares and no design
 token has (`forma-unknown-token`), and warns `lower-var-undeclared` at one that gives a
 fallback.
+
+Raw native-target observations (LLP 1123 D9) read a native view's current `safeAreaInsets` in
+that view's coordinates.
+
+- `var(--exact-owner-safe-area-inset-<side>)` reads entry 1 of the owner's native chain
+  (`UIViewController.view.safeAreaInsets` on iOS, iPadOS and tvOS; `NSView.safeAreaInsets` on
+  macOS), including its bars and any Exact contributions written to that controller or view.
+- `var(--exact-<kind>-safe-area-inset-<side>)` names the nearest chain entry of kind `owner`,
+  `parent`, `tab`, `split`, `column` or UIKit's `navigation`.
+  `var(--exact-native-<n>-safe-area-inset-<side>)` reads the 1-based chain entry.
+- `var(--exact-<relation>-safe-area-inset-<side>)` reads a relational target.
+  Apple hosts can report `presenter`, `session`, `root` and `window`. macOS also reports
+  `window-content` and `screen`. UIKit reports `tab-content` inside a `UITabBarController`
+  on iOS, iPadOS and tvOS 26 or later.
+- `var(--exact-system-minimum-layout-margins-inset-<side>)` reads the owner controller's
+  `systemMinimumLayoutMargins` on iOS, iPadOS and tvOS.
+- `var(--exact-target-<name>-safe-area-inset-<side>)` reads a named target registered inside
+  the ExactKit package on iOS, iPadOS and macOS.
+
+Raw reads are independent of the reading box's frame, so they work inside a route without
+`-exact-safe-area-ignore` and avoid `lower-value-moves-reader`. The current inset can be 0 in a
+centered iPad form sheet. In paired search results, UIKit's raw bottom inset can include the
+keyboard and toolbar search field while Exact adjusts the ordinary layout band. Lowering
+refuses raw reads in `-exact-additional-safe-area` and `-exact-safe-area-padding` (LLP 1123 D5).
+
+Android, Linux, Windows, web and terminal use the supplied fallback for these reads (LLP 1123
+D17). With a web target, omitting the fallback warns `lower-web-unavailable-read`. A fallback
+that reads the box's own inset can still warn `lower-value-moves-reader`.
+
 `var(--exact-keyboard-inset-top|right|bottom|left)` is how far the docked keyboard
 reaches into the box from that edge, and
 `var(--exact-keyboard-undocked-inset-top|right|bottom|left)` is the same reading that
@@ -9363,9 +9392,11 @@ also follows an undocked keyboard. Both take a fallback, which applies where the
 reading is unavailable: `padding-bottom="var(--exact-keyboard-inset-bottom, 8px)"`.
 UIKit's default keyboard guide composes as
 `max(var(--exact-keyboard-inset-bottom), var(--exact-safe-area-inset-bottom))`.
-On the web `--exact-keyboard-inset-bottom` is the browser's `env(keyboard-inset-height)`.
-The native hosts report none of these readings yet, so there each takes its fallback:
-write one.
+On iOS and Android these follow the software keyboard. A dismissed or unreported keyboard
+gives `0px` on native hosts, including desktop. An unplaced top-layer box takes the fallback.
+On the web, `--exact-keyboard-inset-bottom` reads `env(keyboard-inset-height)` where the browser
+supplies it. The fallback covers browsers without that value, the other edges and all
+`--exact-keyboard-undocked-inset-*` readings.
 
 On Android a bar of your own needs neither `cover` nor a negative margin: a box whose
 edge touches an edge of the page paints its background (colour and gradients, not border,
@@ -9384,16 +9415,57 @@ Use `var(--exact-bar-inset-start)` and `var(--exact-bar-inset-end)` for the widt
 
 In a left-to-right box, `padding-left="max(10px, calc(22px - max(env(safe-area-inset-left), var(--exact-bar-inset-start))))"` leaves 22 points where both insets are zero and 10 where either reaches 12 points. For the same physical left padding in a right-to-left box, use `--exact-bar-inset-end`.
 
-The host lays each route out in its content root, the route's area less its safe area
-(LLP 1123 D3), on every host with bars: nothing is added to the route's padding, so
-`padding-top=16` under a 106-point bar puts the content at 122, and a box inside the route
-reads `var(--exact-safe-area-inset-top)` as 0, as a `UIView` inside the safe region
-reports none. A scroller at the route's top or bottom reaches into the band there and
-takes it as its content inset. `-exact-safe-area-ignore` on the route or a box inside it
-takes the band back: `container` for every edge, `container top` for one, `keyboard` for
-the keyboard's region. A box that takes an edge is extended to the band's outer side and
-reads the band's depth there, so it pads its content clear of the chrome with
-`padding-top="var(--exact-safe-area-inset-top)"`. A header the bar replaces takes no space.
+The host lays each native route out in its content root, the route's area less its safe area
+(LLP 1123 D3). The route keeps its authored padding, so `padding-top=16` under a 106-point
+bar puts the content at 122. On an edge the route clears, every box whose final border-box
+edge stays clear of the band reads `var(--exact-safe-area-inset-<edge>)` as 0. If the route
+ends at 810 in an 844-point viewport, an absolutely positioned child at `bottom="-12px"`
+relative to the route ends at 822 and reads 12 on that edge. A scroller at the route's top or bottom
+reaches into the band there and takes it as its content inset. `-exact-safe-area-ignore` on
+the route or a box inside it takes the band back:
+`container` for every edge, `container top` for one, `keyboard` for the keyboard's region. A
+box that takes an edge is extended to the band's outer side and reads the band's depth there,
+so it pads its content clear of the chrome with `padding-top="var(--exact-safe-area-inset-top)"`.
+A header the bar replaces takes no space.
+
+A reply bar whose field should sit 40 points from the screen's bottom can use
+`padding-bottom="max(6px, calc(40px - var(--foot, 0px)))"` when `--foot` measures the band
+already cleared below the bar. Declare `--foot="var(--exact-safe-area-inset-bottom)"` where
+that band is readable. A native route that keeps its bottom safe area reads 0 there.
+
+- If the native route already clears the session's bottom band, capture on an ancestor
+  outside every content owner whose border box reaches the band's outer edge. A full-height
+  `main` or a stack-holding `tabpanel` can capture it where the session's band reaches that box.
+  A scroller can capture on the same condition. Native scroll reach can extend its view past
+  its border box, so use an ancestor if the border box falls short of that edge. A
+  direct-content `tabpanel` clears its own band when the host gives it a content root (LLP 1123
+  D2). It can take and pad its bottom edge the same way as a route to capture its own band.
+  On Android, the panel's keyed route children have content roots. A session capture
+  measures the home indicator or gesture band. A route's own band can differ when a tab bar,
+  toolbar or sheet changes what it clears.
+- To reserve and capture the route's own band, add `bottom` to its ignored edges
+  (`-exact-safe-area-ignore="container top bottom"` if it already ignores `container top`).
+  Set `padding-bottom="var(--exact-safe-area-inset-bottom)"` and `--foot` on the route.
+  Use `box-sizing="border-box"` with an explicit height, or
+  `position="absolute" inset=0` with automatic height, to fit the padding inside the route.
+  An explicit `height="100%"` with `content-box` adds the padding beyond that height.
+- On Apple hosts, `var(--exact-owner-safe-area-inset-bottom, var(--foot, 0px))` reads the owner
+  view's current `safeAreaInsets.bottom` and uses `--foot` where the raw read is unavailable.
+  For subtraction, use this expression when the reading or fallback matches the cleared band.
+
+On web, use the route padding above if a full-height route has yet to clear the band, including
+when a raw owner read falls back to `--foot`. The browser can report a bottom inset under either
+`viewport-fit` policy (LLP 1123 D1, D17). If a full-height route reaches the viewport bottom
+with a 34px inset, subtracting `--foot` before reserving the band leaves the field 6px from
+the bottom. Reserving it once leaves 40px.
+
+To extend the reply bar's background into the band, keep the route's bottom safe area and
+remove any route padding used to reserve that band. Put `-exact-safe-area-ignore="container bottom"`
+on the bar and pad from the outer edge with
+`padding="8px 12px max(40px, calc(6px + var(--exact-safe-area-inset-bottom)))"`. The web host
+writes no CSS for `-exact-safe-area-ignore`, so lay the bar flush with the viewport bottom.
+The field stays 40 points up for a band of up to 34 points and at least 6 points clear for
+a deeper band.
 
 In an Android sheet, the route clears the visible grabber and the header that the
 sheet's bar replaces. This clearance moves the origin of an absolutely positioned
@@ -9481,10 +9553,11 @@ A `dblclick` listener on a box there, or on one of its ancestors, runs instead o
 window's own title-bar action (zoom, minimize or fill); ground with no listener keeps the
 action the person set. The Mac agent refuses a
 held contact's `move` from there.
-Elsewhere the area is undefined, so give it a fallback (`contract vocab titlebar-area`). Unsupported: `em`, a unitless number where a length goes
-(write `0px`, not `0`), a `var()` naming neither a design token, one of those four,
-nor an author's `--name` property, more than 32 values or 32 levels (LLP 1001 §2,
-"Comparisons").
+Elsewhere the area is undefined, so give it a fallback (`contract vocab titlebar-area`).
+A length's `var()` can name a design token, a defined host observation (`--exact-*`) or an
+author's `--name` property. Length calculations require a unit where a length is expected,
+including `0px` for zero, and reject `em`. Multipliers and divisors can be unitless.
+Calculations are limited to 32 values and 32 levels (LLP 1001 §2, "Comparisons").
 
 `translate` takes one or two lengths, each in px, a percentage of the box's own
 border box, or a `calc()` of the two, as CSS's does: `left="50%" top="50%"

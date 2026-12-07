@@ -2011,7 +2011,7 @@ A keyboard's height, a bar's, a device's name or its size is none of the layout'
 More: `contract vocab safe-area`, docs/recipes/foldables.md, docs/recipes/keyboard-and-focus.md
 
 ## safe-area: the notch, the status bar and the home indicator
-names: env(), safe-area-inset, safe-area-inset-top, safe-area-inset-bottom, safe-area-inset-left, safe-area-inset-right, SafeAreaView, useSafeAreaInsets, react-native-safe-area-context, safeAreaInsets, notch, home indicator, home-indicator, --exact-safe-area-inset-top, --exact-safe-area-inset-bottom, --exact-safe-area-inset-left, --exact-safe-area-inset-right, bar height, navigation bar height, headerHeight, useHeaderHeight, -exact-safe-area-ignore, ignoresSafeArea, contentInsetAdjustmentBehavior
+names: env(), safe-area-inset, safe-area-inset-top, safe-area-inset-bottom, safe-area-inset-left, safe-area-inset-right, SafeAreaView, useSafeAreaInsets, react-native-safe-area-context, safeAreaInsets, notch, home indicator, home-indicator, --exact-safe-area-inset-top, --exact-safe-area-inset-bottom, --exact-safe-area-inset-left, --exact-safe-area-inset-right, --exact-safe-area-inset-start, --exact-safe-area-inset-end, --exact-owner-safe-area-inset-top, --exact-owner-safe-area-inset-right, --exact-owner-safe-area-inset-bottom, --exact-owner-safe-area-inset-left, --exact-owner-safe-area-inset-start, --exact-owner-safe-area-inset-end, bar height, navigation bar height, headerHeight, useHeaderHeight, -exact-safe-area-ignore, ignoresSafeArea, contentInsetAdjustmentBehavior
 
 Inside a route, leave it unsaid: the host keeps the route's content clear of the status bar
 and its bars (UIKit's inset on the route's scroller, else the route's safe-area band), and a
@@ -2026,14 +2026,45 @@ route's bars. On the web `env()` is the browser's. `var(--exact-layout-margins-i
 UIKit's layout margin.
 
 `var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`, `-left`, `-start`, `-end`) is the
-safe area where the box is (LLP 1123 D9): inside a route, a tab or a sheet its own, the status
-bar, the bars and a large title included, as UIKit's `safeAreaInsets` and React Navigation's
-`useHeaderHeight` give it; outside every route the screen's, even where `env()` is 0. A
-background under the navigation bar uses `-exact-safe-area-ignore="container top"` (or
-`-exact-safe-area-extend-bounds="top"`) on the box at the route's top, or `-exact-safe-area-ignore`
-on the route with `padding-top="var(--exact-safe-area-inset-top)"` on its content. Use
-`-exact-safe-area-bar` to reserve space for a bar, `-exact-additional-safe-area` to add safe
-area for descendants, and `-exact-safe-area-padding` to pad by the observed safe area.
+safe area remaining at the box's final edge on native hosts (LLP 1123 D9). A route and any
+child whose border box stays clear of the band read `0` there. Once a box takes an edge with
+`-exact-safe-area-ignore="container <edge>"`, it reads the band it entered — the status bar,
+bars, large title and home indicator included. Outside every owner it reads the session's band
+where the document covers it, even where `env()` is 0. A background under the navigation bar uses
+`-exact-safe-area-ignore="container top"` (or `-exact-safe-area-extend-bounds="top"`) on the
+box at the route's top, or `-exact-safe-area-ignore` on the route with
+`padding-top="var(--exact-safe-area-inset-top)"` on its content. Use `-exact-safe-area-bar` to
+reserve space for a bar. Both `-exact-additional-safe-area` and `-exact-safe-area-padding` change
+the unsafe area inside a box (LLP 1123 D11).
+
+`max(6px, calc(40px - var(--foot, 0px)))` works as the bar's bottom padding when `--foot`
+measures the band already cleared below it. Declare
+`--foot="var(--exact-safe-area-inset-bottom)"` on an ancestor outside every owner whose
+border box reaches the band's outer edge, such as a full-height `main` or a stack-holding
+`tabpanel` that reaches that edge. Capture on a scroller only if its border box reaches
+that edge. Native scroll reach can extend its view past the border box. A direct-content
+`tabpanel` clears its own band when the host gives it a content root. The outer capture
+reads the session's band, which can differ from what a route clears inside a sheet or
+above a tab bar or toolbar.
+
+To reserve the route's own band, add `bottom` to its ignored edges. A route that already
+ignores `container top` uses `-exact-safe-area-ignore="container top bottom"`. Set
+`padding-bottom="var(--exact-safe-area-inset-bottom)"` and the same `--foot` on the route.
+Use `box-sizing="border-box"` with an explicit height or `position="absolute" inset=0` with
+automatic height. On web, use this padding before subtracting `--foot` if a full-height route
+has yet to clear the band. The browser can report an inset under either `viewport-fit` policy
+(LLP 1123 D1, D17).
+
+`var(--exact-owner-safe-area-inset-<side>, <fallback>)` reads the owner view's current raw
+`safeAreaInsets` on Apple hosts and takes the fallback elsewhere. The bar can use
+`var(--exact-owner-safe-area-inset-bottom, var(--foot, 0px))` when the selected reading measures
+the cleared band. The same padding rule applies when the expression falls back to `--foot`.
+
+To extend the bar into the band, remove any route padding used to reserve the band. Keep the
+route's bottom safe area and put `-exact-safe-area-ignore="container bottom"` on the bar.
+On web, lay the bar flush with the viewport bottom. Pad the bar by
+`max(40px, calc(6px + var(--exact-safe-area-inset-bottom)))`.
+
 On Android a bar of your own needs neither `cover` nor that margin: a box at the top or bottom
 of the page, with square corners there and nothing above it that clips or scrolls, paints its
 background on under the status or navigation bar (LLP 1115.001 D3.7).
@@ -2068,7 +2099,7 @@ component App
 - A scroller's last row sits its `padding-bottom` above UIKit's inset: subtract the inset
   from the original's gap rather than adding `env(safe-area-inset-bottom)`.
 
-More: docs/agent-pitfalls.md ("Native presentation and navigation (iOS)"), docs/contract-grammar.md (length strings)
+More: docs/recipes/safe-areas.md, docs/agent-pitfalls.md ("Native presentation and navigation (iOS)"), docs/contract-grammar.md (length strings)
 
 ## var: a design token by CSS's `var(--name)`, and a stylesheet's custom properties
 names: var(), custom-property, custom-properties, tokens.css
