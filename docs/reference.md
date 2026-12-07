@@ -5397,9 +5397,10 @@ register beside them under this grant.
   ephemeral authorization, it asks nothing. Then the app registers, and the call answers the
   system's answer: the subscription, or `AbortError` with the system's
   message.
-- `pushSubscription()` reads `{apple: {deviceToken, appId, installationId}}`, the
-  token's bytes in lowercase hex, the installed bundle id and a UUID for the
-  installation, or on Android
+- `pushSubscription()` reads `{apple: {deviceToken, appId, installationId,
+  environment}}`, the token's bytes in lowercase hex, the installed bundle id,
+  a UUID for the installation and the APNs environment the token was issued
+  in, or on Android
   `{android: {installationId, token, appId}}`, the Firebase Installations ID,
   FCM registration token and installed package id. Apple's `installationId`
   stays the same when APNs replaces the token, so a server can replace the
@@ -5407,7 +5408,16 @@ register beside them under this grant.
   only, so a backup restored to another device gets a new one. It is empty while
   the Keychain cannot give one (before the device's first unlock, or a signature
   without a data-protection Keychain); on iOS readers are told again after the
-  first unlock.
+  first unlock. Apple's `environment`, `"development"` or `"production"`, is
+  read once per process: on a Mac, the signed
+  `com.apple.developer.aps-environment` entitlement; on a simulator,
+  `"development"`; on an iPhone or iPad, the `aps-environment` entitlement of
+  the provisioning profile installed with the app (a development, Ad Hoc or
+  enterprise install; the latter two carry `"production"`), or `"production"`
+  when the app carries none (TestFlight, the App Store). iOS has no public call
+  that reads the app's signed entitlements, and Apple does not promise the
+  profile's encoding, so a profile that cannot be read, or names neither word,
+  gives `null`, never a guess (LLP 1133.004 §9 P3).
   Otherwise it reads null. It never asks: its
   first read in a launch registers once when permission is already granted, as
   Apple asks of every launch (on Android, once the app has subscribed), and a
@@ -5539,15 +5549,14 @@ app's imported `app.json`: `extra.eas.projectId` names its Expo project. The
 subscription's `appId` supplies the installed package or bundle id, with the
 selected variant's suffix and, on Android, its normalization.
 
-An APNs token also needs `options.development`: `true` when the build
-registers with APNs's sandbox (a simulator, or a development profile), `false`
-for an Ad Hoc, TestFlight or App Store build. Expo uses the sandbox for a token
+For an APNs token, Expo's `development` is `true` when the subscription's
+`apple.environment` is `"development"`. Expo uses the sandbox for a token
 exchanged with `true`
 ([`ExpoPushTokenOptions`](https://github.com/expo/expo/blob/main/packages/expo-notifications/src/Tokens.types.ts)),
-and APNs answers `BadDeviceToken` to a token from the other environment. The
-app states it because Exact does not read it: iOS has no public call that
-reads the signed `aps-environment` (LLP 1133.004 §9 P3). Without it the call
-throws and sends nothing. An FCM token ignores it.
+and APNs answers `BadDeviceToken` to a token from the other environment. When
+`environment` is `null`, the app states it as `options.development`; without
+it the call throws `TypeError` and sends nothing. An `options.development` that
+contradicts a known `environment` throws `TypeError`. An FCM token ignores it.
 
 Expo's `deviceId` is a UUID made from the first 16 bytes of the SHA-256 of the
 subscription's `installationId` (case-sensitive), with the v4 version and
@@ -5568,31 +5577,21 @@ The app needs no Firebase file. Give the Expo project an Apple Push
 Notifications service key with `eas credentials`, as
 [Expo's setup guide](https://docs.expo.dev/push-notifications/push-notifications-setup/#get-credentials-for-development-builds)
 describes. The Contract is the Android example's below, without the `push`
-handler. In `app.ts` the exchange names the APNs environment the build
-registers with:
+handler. In `app.ts` the exchange takes the APNs environment from the
+subscription:
 
 ```ts
-const APNS_SANDBOX = import.meta.env.APNS_SANDBOX ?? '';
-
 export const answer: Answer = async (source, args) => {
   if (source === 'exchangePush') {
     const [subscription] = args;
     if (!subscription?.apple) return { type: 'expo', data: '' };
-    const token = await getExpoPushTokenAsync(subscription, manifest, { development: APNS_SANDBOX === '1' });
+    const token = await getExpoPushTokenAsync(subscription, manifest);
     // Save token.data on the backend, as the Android example does.
     return token;
   }
   throw new Error(`Unknown source ${source}`);
 };
 ```
-
-Exact does not read the environment, so the build supplies it: declare
-`"env": ["APNS_SANDBOX"]` in `app.json` and set `APNS_SANDBOX=1` in the
-commands that build for a simulator or sign with a development profile. The
-value follows the signing, not the variant or the build mode: App Store
-Connect signs a TestFlight or App Store build for production. A build that
-leaves it unset exchanges as production. A wrong value still exchanges, and
-APNs then refuses the token as `BadDeviceToken`.
 
 On Apple no app code runs when a push arrives. The backend sends `title` and
 `body` at the top level of the message, which the system shows, and `navigate`
@@ -5693,7 +5692,7 @@ Under the agent nothing reaches APNs or FCM, and `pushSubscription()` reads null
 while the permission is not granted, as on the phone. A subscribe while
 `prompt` waits on the
 `permission` ticket (`tap @t allow`), then on the subscription's value (`type
-@t '{"apple":{"deviceToken":"ab12","appId":"com.example.app","installationId":"6f1d3a52-8c0e-4b7a-9e21-5d4c3b2a1f00"}}'`); `prefer extension
+@t '{"apple":{"deviceToken":"ab12","appId":"com.example.app","installationId":"6f1d3a52-8c0e-4b7a-9e21-5d4c3b2a1f00","environment":"development"}}'`); `prefer extension
 push.pushSubscription=<json>` sets the value later, as a rotation.
 
 Android's data-message routing, deadline, registration and token rotation have

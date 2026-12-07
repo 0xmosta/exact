@@ -47,10 +47,11 @@ means the token belongs to the other environment (the other `HOST`).
 ## Simulator (an Apple silicon Mac)
 
 1. `bun packages/push/test/drive.mjs --bound --sim <udid> --keep`: the drive
-   prints the token's length and keeps the app. Read the token with
-   `bun exact.mjs agent ios --bind push tree` in the kept app (the `token`
-   row). Measured 2026-11-11 on an iPhone 17 Pro simulator, iOS 27.0: the
-   simulator answered a token (80 bytes).
+   prints the token's length, confirms `subscription.apple.environment` is
+   `"development"`, and keeps the app. Read the token with
+   `bun exact.mjs agent ios --bind push tree` in the kept app (the `token` and
+   `environment` rows). Measured 2026-11-11 on an iPhone 17 Pro simulator, iOS
+   27.0: the simulator answered a token (80 bytes).
 2. Send the push above to `api.sandbox.push.apple.com` with that token and the
    kept app's bundle id, the app in the background: the banner shows.
 3. Tap it: the app opens `/thread/42` (the `got` row reads `/thread/42`).
@@ -65,15 +66,17 @@ means the token belongs to the other environment (the other `HOST`).
    `aps-environment` `development`; a profile without Push Notifications is
    refused before building, naming it.
 6. Turn on push: the system's prompt; Allow; the token row shows a token
-   (32 bytes on a phone, so 64 hex digits).
+   (32 bytes on a phone, so 64 hex digits) and the environment row reads
+   `development` (read from the installed profile).
 7. Send to `api.sandbox.push.apple.com`: the banner, on the Lock Screen too;
    tap it, `/thread/42`. Quit the app and tap another: the app launches at
    `/thread/42`.
 8. Quit and reopen without pressing anything: the token row shows the same
-   token (the relaunch only reads `pushSubscription()`).
+   token and `development` (the relaunch only reads `pushSubscription()`).
 9. Archive with the Ad Hoc profile (`--archive`), install it, turn on push:
-   the token differs from step 6's; send to `api.push.apple.com`: the banner,
-   and its tap opens the route.
+   the token differs from step 6's and the environment row reads `production`
+   (read from the installed profile despite `ProvisionedDevices`); send to
+   `api.push.apple.com`: the banner, and its tap opens the route.
 10. In an app that also has a Live Activity taking pushes, the archive of step
     9 builds (registration beside the activity, under `device.push`), and the
     activity's update token and the device token both arrive.
@@ -97,14 +100,37 @@ the team's APNs key for. Mocked fetch covers the exchange's request; these
 steps cover Expo's answer and the delivery.
 
 13. In a development build of that app, signed as step 5's is, exchange with
-    `development: true`: the call answers `ExponentPushToken[…]`.
+    `getExpoPushTokenAsync(subscription, manifest)` (no `development` option;
+    `subscription.apple.environment` supplies `"development"`): the call answers
+    `ExponentPushToken[…]`.
 14. Send to that token with [Expo's push tool](https://expo.dev/notifications)
     and data `{ "navigate": "/thread/42" }`: Expo's ticket and receipt are
     `ok`, the banner shows, and its tap opens `/thread/42`.
 15. In an Ad Hoc build of that app, signed as step 9's is, exchange with
-    `development: false` and send again: the same.
-16. Exchange step 13's token again with `development: false` and send: no
-    banner shows. Record Expo's receipt.
+    `getExpoPushTokenAsync(subscription, manifest)` (no `development` option;
+    `subscription.apple.environment` reads `"production"` from the installed
+    profile) and send again: the same.
+16. Pass `{ development: false }` against step 13's `"development"`
+    subscription: `getExpoPushTokenAsync` throws `TypeError` naming both values
+    and sends nothing. To verify Expo's mismatched-environment receipt, pass a
+    copy with `environment: null` and `{ development: false }`, send, and record
+    that no banner shows and what Expo's receipt reports.
+
+### APNs environment by install kind (owed)
+
+Unit tests (`word.swift`) cover parsing fixture profiles and missing-file
+behaviour, and `drive.mjs --bound` covers the iOS simulator (`"development"`).
+Every hardware install kind below is owed until a person runs it on a device;
+do not claim these rows as verified before then.
+
+| Install kind | Profile in bundle | Expected `subscription.apple.environment` | Status |
+|---|---|---|---|
+| Development profile (device) | `embedded.mobileprovision` (`aps-environment = development`) | `"development"` | owed |
+| Ad Hoc profile (device) | `embedded.mobileprovision` (`aps-environment = production`, `ProvisionedDevices`, `get-task-allow = false`) | `"production"` | owed |
+| Enterprise (In-House) profile (device) | `embedded.mobileprovision` (`aps-environment = production`, `ProvisionsAllDevices`) | `"production"` | owed |
+| TestFlight (device) | none | `"production"` | owed |
+| App Store (device) | none | `"production"` | owed |
+| Mac app signed with a push profile | `Contents/embedded.provisionprofile` | the signed `com.apple.developer.aps-environment` | owed |
 
 ## Android through Expo
 

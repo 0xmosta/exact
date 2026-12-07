@@ -359,6 +359,15 @@ pub(crate) fn compatibility_id_inner(
         compat.inputs["eventRecordFields"] = serde_json::json!(true);
         compat.id = compatibility_digest(&compat.inputs);
     }
+    // A cohort's receipt is frozen with the shape its binary answers push's
+    // subscription in, so a binary that answers another starts its own stream.
+    for plan in shipped() {
+        if let Some(shape) = crate::receipt::push_subscription_shape(plan)? {
+            compat.inputs["pushSubscription"] = shape;
+            compat.id = compatibility_digest(&compat.inputs);
+            break;
+        }
+    }
     if !target.contains("watchos") {
         crate::icon_rules::raster_inputs(app_dir, &mut compat.inputs, shipped())?;
         compat.id = compatibility_digest(&compat.inputs);
@@ -1471,3 +1480,7 @@ mod windows_tests;
 #[cfg(test)]
 #[path = "compat_signing_tests.rs"]
 mod signing_tests;
+
+#[cfg(test)]
+#[path = "compat_push_tests.rs"]
+mod push_tests;

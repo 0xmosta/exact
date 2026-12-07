@@ -95,11 +95,62 @@ public final class PushModule: NSObject, ExactPackage {
     }
 
     /// The value app code reads: the credential under the platform's key,
-    /// with the bundle id APNs issued it to, a server's `apns-topic`, and the
-    /// installation it was issued to, which outlives the token.
+    /// with the bundle id APNs issued it to, a server's `apns-topic`, the
+    /// installation it was issued to, which outlives the token, and the APNs
+    /// environment that issued it.
     private func subscription(_ token: String) -> [String: Any] {
         Self.installationId = Self.installationId ?? Self.installation()
-        return ["apple": ["deviceToken": token, "appId": Bundle.main.bundleIdentifier ?? "", "installationId": Self.installationId ?? ""]]
+        return ["apple": ["deviceToken": token, "appId": Bundle.main.bundleIdentifier ?? "", "installationId": Self.installationId ?? "",
+                          "environment": Self.apnsEnvironment as Any? ?? NSNull()]]
+    }
+
+    /// The APNs environment this process registers with, read once (LLP 1133.004 §9 P3).
+    /// iOS has no public call that reads an app's signed entitlements, so a device reads
+    /// the provisioning profile installed with the app. Apple does not promise the
+    /// profile's encoding or its absence from a store install, so a profile that cannot
+    /// be read is `nil`, never a guess.
+    private static let apnsEnvironment: String? = environment()
+
+    static func environment() -> String? {
+        #if os(macOS)
+        return validEnvironment(macEntitlement)
+        #elseif os(iOS) && targetEnvironment(simulator)
+        return "development"
+        #elseif os(iOS)
+        return profileEnvironment(at: Bundle.main.bundleURL.appendingPathComponent("embedded.mobileprovision"))
+        #else
+        return nil
+        #endif
+    }
+
+    private static let maxProfileBytes = 1024 * 1024
+
+    /// The profile's `Entitlements["aps-environment"]`, or production when no file is
+    /// there (TestFlight, the App Store). Never inferred from the file's presence,
+    /// `ProvisionedDevices` or `get-task-allow`: an Ad Hoc or enterprise profile carries
+    /// production.
+    static func profileEnvironment(at url: URL) -> String? {
+        guard let handle = FileHandle(forReadingAtPath: url.path) else {
+            var status = stat()
+            return lstat(url.path, &status) != 0 && errno == ENOENT ? "production" : nil
+        }
+        defer { try? handle.close() }
+        return (try? handle.read(upToCount: maxProfileBytes + 1)).flatMap(parseProfileEnvironment)
+    }
+
+    /// The profile is a CMS envelope around an XML property list: parse only the bytes
+    /// from `<?xml` to the first `</plist>` after it.
+    static func parseProfileEnvironment(_ data: Data) -> String? {
+        guard data.count <= maxProfileBytes, let start = data.range(of: Data("<?xml".utf8)),
+              let end = data.range(of: Data("</plist>".utf8), in: start.upperBound..<data.endIndex),
+              let plist = try? PropertyListSerialization.propertyList(from: data[start.lowerBound..<end.upperBound], format: nil),
+              let entitlements = (plist as? [String: Any])?["Entitlements"] as? [String: Any] else { return nil }
+        return validEnvironment(entitlements["aps-environment"])
+    }
+
+    static func validEnvironment(_ value: Any?) -> String? {
+        guard let word = value as? String, word == "development" || word == "production" else { return nil }
+        return word
     }
 
     /// The installation's ID, once read.
@@ -145,13 +196,19 @@ public final class PushModule: NSObject, ExactPackage {
         }
     }
 
+    #if os(macOS)
+    private static let macEntitlement: Any? = {
+        guard let task = SecTaskCreateFromSelf(nil) else { return nil }
+        return SecTaskCopyValueForEntitlement(task, "com.apple.developer.aps-environment" as CFString, nil)
+    }()
+    #endif
+
     #if os(iOS) || os(macOS)
     /// Whether the build signs push's entitlement: always on iOS, whose
     /// bake writes it; on a Mac only under a profile that allows it.
     private static let entitled: Bool = {
         #if os(macOS)
-        guard let task = SecTaskCreateFromSelf(nil) else { return false }
-        return SecTaskCopyValueForEntitlement(task, "com.apple.developer.aps-environment" as CFString, nil) != nil
+        return macEntitlement != nil
         #else
         return true
         #endif

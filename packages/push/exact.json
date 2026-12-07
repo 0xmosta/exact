@@ -1,7 +1,7 @@
 {
   "kind": "interface",
   "name": "@exact/push",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "start": "load",
   "grants": [
     "device.push"
@@ -21,7 +21,8 @@
     "ApplePushSubscription": {
       "deviceToken": "string",
       "appId": "string",
-      "installationId": "string"
+      "installationId": "string",
+      "environment": "option<enum<development|production>>"
     },
     "AndroidPushSubscription": {
       "installationId": "string",

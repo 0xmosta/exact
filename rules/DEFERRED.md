@@ -1382,6 +1382,15 @@ names no take; `:focus-within` remains out.
   Activity that begins while its app is not running. Take: none named; the
   ruling stands as its own waiver. Built; owed on a device: a start delivered
   through APNs. Still refused: a session booted for a push-to-start's launch.
+  **Expanded (Charlie, 2026-12-05, "lets just go w all your recs", on
+  expo/exact#3301; LLP 1133.004 §9 P3, amended):** `ApplePushSubscription.environment`,
+  the APNs environment the host reads at run time from the signed entitlement
+  (macOS) or the installed provisioning profile (iOS, iPadOS), with public API
+  only. Consumer: expo/exact#3301, whose builds named the environment by a
+  variable per command and failed silently when it was wrong. Unblocks a server
+  that picks APNs's host from the subscription. Take: waived by the ruling.
+  Simulator verified; development, Ad Hoc, enterprise, TestFlight and App Store
+  device rows remain owed (`packages/push/test/checklist.md`).
 
 **Components** — roughly 15 built-in tags, not 40; roughly 12 Facet components, not 47.
 

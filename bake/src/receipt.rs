@@ -635,6 +635,17 @@ fn shape(plan: &exact_plan::Plan, ty: exact_plan::TypesId, depth: usize) -> Resu
     })
 }
 
+/// The answer of `@exact/push`'s declared `pushSubscription`, when the plan
+/// uses the package: the shape the binary answers it in (LLP 1133.004 §9 P3).
+pub(crate) fn push_subscription_shape(plan: &exact_plan::Plan) -> Result<Option<Value>, String> {
+    let declared = (plan.modules.iter()).find(|row| {
+        plan.str(row.package) == "@exact/push" && plan.str(row.declared) == "pushSubscription"
+    });
+    declared
+        .map(|row| shape(plan, plan.source(row.source).ty, 0))
+        .transpose()
+}
+
 /// Files that need raster renditions in an Apple asset catalog. Template
 /// paths and SF Symbols keep their vector presentation.
 pub(crate) fn apple_icons(plan: &exact_plan::Plan) -> Result<Vec<Value>, String> {
