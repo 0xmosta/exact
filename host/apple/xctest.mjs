@@ -329,6 +329,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/pushed-barless-route.contract'), '-o', env[`${prefix}_PUSHED_BARLESS_ROUTE_PLAN`] = resolve(dir, 'pushed-barless-route.plan')]);
   // FoldRouteIOSTests': a route with no bar on a laptop fold's lower segment.
   contract([resolve(root, 'host/apple/tests/fixtures/fold-route.contract'), '-o', env[`${prefix}_FOLD_ROUTE_PLAN`] = resolve(dir, 'fold-route.plan')]);
+  // NavigationBottomEdgeIOSTests': bottom-edge scroller swap and fresh-build differential.
+  contract([resolve(root, 'host/apple/tests/fixtures/bottom-edge-swap.contract'), '-o', env[`${prefix}_BOTTOM_EDGE_SWAP_PLAN`] = resolve(dir, 'bottom-edge-swap.plan')]);
   // ContentOwnersIOSTests': a virtualized list as an arranged pane that UIKit hides and shows.
   contract([resolve(root, 'host/apple/tests/fixtures/arranged-list.contract'), '-o', env[`${prefix}_ARRANGED_LIST_PLAN`] = resolve(dir, 'arranged-list.plan')]);
   // HeldStateTests' own (a card that presses over a flat leaf), beside them.

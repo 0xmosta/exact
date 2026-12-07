@@ -404,11 +404,13 @@ extension NodeView {
         guard let terms = extras?.scrollTerms else {
             presenter?.pinnedRoom.forget(sv, node: self)
             if reach != .zero { setReach(.zero) } else { placeScroll(sv) }
+            if presenter?.scrollFitOwed.remove(id) != nil { fitScroll() }
             ScrollInsetsIOS.release(sv)
             return false
         }
         let reach = ScrollInsetsIOS.edgeInsets(terms.reach)
         if !reachGiven || self.reach != reach { setReach(reach) } else { placeScroll(sv) }
+        if presenter?.scrollFitOwed.remove(id) != nil { fitScroll() }
         guard let owner = termsOwner else { return false }
         let room = extras?.nativeScrollContentInsets ?? .zero
         // A keyboard toolbar's term stays out of the content's least height (`scrollFloor`), so short content rises only
