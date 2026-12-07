@@ -512,3 +512,87 @@ fn layout_distinguishes_display_none_from_unavailable_geometry() {
         assert_eq!(node["visible"]["hidden"], true);
     }
 }
+
+/// A walk's remembered `hidden` answers every node as the climb to the root
+/// does, whatever order the walk asks in: under a pushed route, a closed
+/// popover, and with the stage still drawing the covered route. It reads each
+/// node's own part once per walk, where climbing from every node read its
+/// whole ancestry again.
+#[test]
+fn a_walks_remembered_hidden_matches_the_climb_for_every_node() {
+    let source = r##"routes nav
+  home "/"
+    next "/next"
+component App
+  action open
+    nav = push(nav, "/next")
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      for e in stack(nav).filter(x => x.name == "home") key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0
+          button "Open" testId="open" press=open
+          column testId="deep"
+            row
+              column
+                box testId="leaf" width=10 height=10
+          column id="menu" popover="auto" role="menu"
+            row
+              text "Inside"
+      for e in stack(nav).filter(x => x.name == "next") key=e.id
+        column navigationKey=`${e.id}` navigationPresentation="push" position="absolute" inset=0
+          row
+            text "Next"
+"##;
+    let (mut p, error) = Presenter::boot_with(
+        &crate::test_plan(source),
+        (),
+        (400., 600.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert_eq!(error, None);
+    let check = |p: &Presenter<()>, state: &str| {
+        let host = &p.host;
+        let kernel = host.kernel();
+        let all = kernel.preorder_where(&host.roots(), |_, _| true);
+        assert!(all.len() > 10, "{state}: {}", all.len());
+        // The home route's root, as a stage drawing it while it is covered names it.
+        let home = kernel.node(id(p, "deep")).and_then(|n| n.parent).unwrap();
+        let mut hidden_somewhere = false;
+        for shown in [vec![], vec![home]] {
+            for order in [all.clone(), all.iter().rev().copied().collect()] {
+                let mut memo = crate::navigation::HiddenMemo::default();
+                for &node in &order {
+                    let climbed = host.route_hidden_but(node, &shown);
+                    hidden_somewhere |= climbed;
+                    assert_eq!(
+                        host.route_hidden_memo(node, &shown, &mut memo),
+                        climbed,
+                        "{state}, shown {shown:?}, node {node:?}"
+                    );
+                }
+                assert!(
+                    memo.read <= all.len(),
+                    "{state}: read {} for {} nodes",
+                    memo.read,
+                    all.len()
+                );
+            }
+        }
+        hidden_somewhere
+    };
+    // The closed popover hides its subtree before any push.
+    assert!(check(&p, "home"));
+    let target = id(&p, "open");
+    let (x, y) = p.box_of(target).unwrap().center();
+    let now = p.host.now();
+    p.pointer_down(x, y, now + 1.).unwrap();
+    p.pointer_up(x, y, now + 2.).unwrap();
+    assert!(
+        p.host.route_visibility(id(&p, "leaf")).0,
+        "home covered after the push"
+    );
+    assert!(check(&p, "pushed"));
+}

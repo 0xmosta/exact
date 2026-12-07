@@ -209,10 +209,8 @@ impl<D: DataSource> Presenter<D> {
         }
         let walk = {
             let host = &self.host;
-            let hidden = |id: ViewId| match shows.is_empty() {
-                true => host.route_visibility(id).0,
-                false => host.route_hidden_but(id, shows),
-            };
+            let memo = std::cell::RefCell::new(crate::navigation::HiddenMemo::default());
+            let hidden = |id: ViewId| host.route_hidden_memo(id, shows, &mut memo.borrow_mut());
             let presented = |id: ViewId| host.presented(id);
             let clips = |id: ViewId| host.presented_clip(id);
             let scroll = override_scroll.unwrap_or(&self.scroll);
@@ -303,10 +301,8 @@ impl<D: DataSource> Presenter<D> {
         // out) keeps its pictures, as the painter draws it (`stage_shows`).
         let shows = self.stage_shows();
         let host = &self.host;
-        let hidden = |id: ViewId| match shows.is_empty() {
-            true => host.route_visibility(id).0,
-            false => host.route_hidden_but(id, &shows),
-        };
+        let memo = std::cell::RefCell::new(crate::navigation::HiddenMemo::default());
+        let hidden = |id: ViewId| host.route_hidden_memo(id, &shows, &mut memo.borrow_mut());
         let boxes = |id: &ViewId| {
             let index = index.get_or_init(|| {
                 let mut index = std::collections::HashMap::new();

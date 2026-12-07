@@ -1414,6 +1414,18 @@ impl<D: DataSource> Host<D> {
         self.navigation.hidden_but(self.runner.kernel(), id, shown)
     }
 
+    /// [`Host::route_hidden_but`] for the many nodes one walk asks about, the
+    /// tree unchanged while `memo` lives: what a walk's `hidden` answers.
+    pub(crate) fn route_hidden_memo(
+        &self,
+        id: ViewId,
+        shown: &[ViewId],
+        memo: &mut crate::navigation::HiddenMemo,
+    ) -> bool {
+        self.navigation
+            .hidden_but_memo(self.runner.kernel(), id, shown, memo)
+    }
+
     pub(crate) fn route_visibility_to(&self, id: ViewId, roots: &[ViewId]) -> (bool, bool) {
         self.navigation
             .visibility_to(self.runner.kernel(), id, true, roots)
