@@ -566,12 +566,12 @@ extension NavigationHost: NavigationHosting {
     #endif
 
     private func backButtonID(_ source: BarSource?) -> UInt32? {
-        guard let source, source.bar == .header, source.canGoBack, let name = container?.props["navigationBack"] else { return nil }
+        guard let source, source.bar == .header, source.canGoBack, let name = backName else { return nil }
         return source.placed.first { presenter.views[$0]?.props["id"] == name }
     }
 
     func backButtonBar(_ node: NodeView) -> UINavigationBar? {
-        guard !ExactEnv.authoredChrome, let id = node.props["id"], id == container?.props["navigationBack"] else { return nil }
+        guard !ExactEnv.authoredChrome, let name = backName, node.props["id"] == name else { return nil }
         for route in controllers.values where backButtonID(route.projectedSource) == node.id {
             guard let nav = route.navigationController, nav.topViewController === route, barShows(nav),
                   nav.presentedViewController == nil, route.presentedViewController == nil,

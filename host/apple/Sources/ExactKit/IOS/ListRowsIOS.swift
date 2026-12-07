@@ -35,7 +35,7 @@ package final class ListRowDependencies {
         presenter.listRowDependencyBuilds += 1
         #endif
         let navigation = presenter.navigation, chrome = presenter.chrome, views = presenter.views
-        let back = navigation.container?.props["navigationBack"]
+        let back = NavigationBack.name(navigation.container?.props["navigationBack"])
         // The names a route's header buttons invoke (a route's header is a
         // `header` child of a node with a `navigationKey`): whether each
         // opens a popover is the header rule's to read, wherever that is.

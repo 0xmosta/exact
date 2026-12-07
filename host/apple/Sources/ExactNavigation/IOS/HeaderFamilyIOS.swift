@@ -171,7 +171,7 @@ extension NavigationHost {
         let refresh = { [weak self, weak presenter = livePresenter, weak nav, weak stack] in
             guard let self, presenter != nil, let nav, let stack, stacks[ObjectIdentifier(nav)] === stack else { return }
             for case let route as RouteController in nav.stackRoutes where route.titleInk.hasHeaderFamily && controllers[route.node.id] === route {
-                guard let shape = HeaderShape.bar(of: route.node, back: container?.props["navigationBack"], backIsUIKits: route.pushed),
+                guard let shape = HeaderShape.bar(of: route.node, back: backName, backIsUIKits: route.pushed),
                       let family = HeaderFamily(shape) else { continue }
                 let fonts = barFonts(of: shape, in: route)
                 route.titleInk.updateFamily(family, shape: shape, route: route, bar: nav.navigationBar,

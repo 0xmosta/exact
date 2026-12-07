@@ -350,7 +350,7 @@ public final class HeadlessSession {
         guard let container = nodes[root] else { return nil }
         let routes = container.children.filter { nodes[$0]?.props["navigationKey"] != nil }
         guard let route = routes.first(where: { nodes[$0]?.props["navigationKey"] == key }) else { return nil }
-        let name = container.props["navigationBack"]
+        let name = NavigationBack.name(container.props["navigationBack"])
         let named = name.map { name in nodes.values.filter { $0.props["id"] == name } } ?? []
         let control = NavigationBack.control(named: name, among: named, id: \.id, htmlID: { $0.props["id"] },
             pressable: { $0.handlers.contains("press") }, disabled: { $0.props["disabled"] == "true" },

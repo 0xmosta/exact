@@ -282,7 +282,7 @@ extension NavigationHost {
     func sheetRoutes(_ routes: [NodeView], selected: Int, root: NodeView, concerned: Bool) -> [(base: NodeView, route: NodeView, header: SheetHeader?)] {
         guard !presenter.dialogs.painted, presenter.viewport.window != nil, routes.indices.contains(selected) else { return [] }
         var found: [(base: NodeView, route: NodeView, header: SheetHeader?)] = []
-        let back = root.props["navigationBack"].flatMap { $0.isEmpty ? nil : $0 }
+        let back = NavigationBack.name(root.props["navigationBack"])
         let prefix = Array(routes.prefix(selected + 1))
         let segments = NavigationRules.segments(presentations: prefix.map { $0.props["navigationPresentation"] })
         for segment in segments.reversed() where !segment.isEmpty {

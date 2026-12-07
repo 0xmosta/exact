@@ -652,7 +652,7 @@ extension NavigationHost {
     /// as the agent's chrome draws it) is judged by `HeaderShape.presents`.
     func unshownByBar() -> [UInt32: String] {
         var out: [UInt32: String] = [:]
-        let back = container?.props["navigationBack"]
+        let back = backName
         for routes in barStackRoutes {
             for (index, controller) in routes.enumerated() {
                 guard let c = controller as? RouteController,
@@ -675,7 +675,7 @@ extension NavigationHost {
     func paintedForBars() -> [NodeView] {
         guard ExactEnv.authoredChrome else { return [] }
         var out: [NodeView] = []
-        let back = container?.props["navigationBack"]
+        let back = backName
         for routes in barStackRoutes {
             for (index, controller) in routes.enumerated() {
                 if let c = controller as? RouteController, let shape = HeaderShape.bar(of: c.node, back: back, backIsUIKits: index > 0) { out.append(shape.header) }

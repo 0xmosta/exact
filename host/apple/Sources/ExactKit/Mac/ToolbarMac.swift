@@ -570,7 +570,7 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
     private func readHeader(in window: NSWindow) -> WindowHeader? {
         guard !ExactEnv.authoredChrome, !declares(in: window),
               let (root, route, pushed) = presenter.navigation.headerRoute, route.window === window, visible(route) else { decide(nil); return nil }
-        let back = root.props["navigationBack"].flatMap { $0.isEmpty ? nil : $0 }
+        let back = NavigationBack.name(root.props["navigationBack"])
         switch WindowHeader.read(route: route, back: back, pushed: pushed, shown: visible) {
         case .none:
             decide(nil)
@@ -593,7 +593,7 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
             decideBeside(nil)
             return nil
         }
-        let back = routes.root.props["navigationBack"].flatMap { $0.isEmpty ? nil : $0 }
+        let back = NavigationBack.name(routes.root.props["navigationBack"])
         // The bar's own Back stands for its stack's Back control where the route is pushed (`splitPushed`).
         switch WindowHeader.read(route: route, back: back, pushed: presenter.navigation.splitPushed(route), shown: visible) {
         case .none:

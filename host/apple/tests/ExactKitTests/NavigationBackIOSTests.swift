@@ -420,5 +420,50 @@ final class NavigationBackIOSTests: XCTestCase {
         XCTAssertEqual(listRoot.navigationItem.backButtonTitle, unauthored, "clearing detail stack must reset list root Back title")
         XCTAssertNil(detail.navigationItem.backAction, "popped detail must clear Exact's backAction once unnested")
     }
+
+    /// Issue #3610: on an unnamed root (`navigationBack=""`), a pushed route's header button whose
+    /// `id` computes to `""` stays an ordinary bar item, never sets UIKit's Back title, and is hit
+    /// as its own item while the separate system Back returns home.
+    func testEmptyIDHeaderButtonStaysOrdinaryBarItemAndSystemBackReturnsHome() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "navigation bar projection requires a hosted window scene") }
+        let session = try boot("EMPTY_ID_BACK", in: scene)
+        until("home shown") { session.presenter.navigationHost.primaryNavigation?.topViewController?.viewIfLoaded?.window != nil }
+        let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
+        let home = try XCTUnwrap(nav.topViewController as? RouteController)
+        try pushRoute("open-detail", in: nav)
+        let detail = try XCTUnwrap(nav.topViewController as? RouteController)
+        let photo = try XCTUnwrap(node("photo"))
+        let navHost = session.presenter.navigationHost
+
+        // Header projection, Back title, list-row dependencies and hit testing all treat `""` as unnamed.
+        XCTAssertEqual(detail.navigationItem.rightBarButtonItems?.count, 1, "Photo stays an ordinary bar item")
+        XCTAssertFalse(detail.navigationItem.hidesBackButton, "system Back stays shown")
+        XCTAssertNil(navHost.namedBackControl(in: detail), "empty navigationBack names no Back title source")
+        let unauthored: String? = nav.traitCollection.placesVerticalBar ? "Home" : nil
+        XCTAssertEqual(home.navigationItem.backButtonTitle, unauthored, "Back title does not come from Photo")
+        XCTAssertNil(navHost.backButtonBar(photo), "Photo is not aimed as UIKit's Back button")
+        XCTAssertNotNil(navHost.barButtonItem(photo), "Photo resolves to its own bar button item")
+        XCTAssertNil(ListRowDependencies(session.presenter, scrolls: []).back)
+        XCTAssertFalse(try XCTUnwrap(HeaderShape.bar(of: detail.node, back: "", backIsUIKits: true)).authoredBack)
+
+        // Tapping Photo through the agent hits its own bar item and increments `zooms` without popping.
+        let reply = Agent(session: session).tap(["id": Int(photo.id)])
+        XCTAssertNil(reply["error"], "tapping Photo in the header must succeed: \(reply)")
+        until("Photo incremented zooms while staying on detail") { self.stateInt(session, "zooms") == 1 }
+        XCTAssertEqual(nav.viewControllers.count, 2)
+
+        // Even with appearance="none", an empty-id header button is never the authored Back control.
+        session.presenter.apply(wireBatch([["op": "style", "id": Int(photo.id), "style": ["appearance": "none", "written": ["appearance"]]]]))
+        XCTAssertFalse(try XCTUnwrap(HeaderShape.bar(of: detail.node, back: "", backIsUIKits: true)).authoredBack)
+        XCTAssertFalse(detail.navigationItem.hidesBackButton, "system Back stays shown beside an appearance=none empty-id button")
+        session.presenter.apply(wireBatch([["op": "style", "id": Int(photo.id), "style": ["appearance": "auto", "written": ["appearance"]]]]))
+
+        // Pressing UIKit's rendered Back control returns home without invoking Photo.
+        try pressRenderedBackControl(on: nav)
+        until("system Back returns home") {
+            nav.viewControllers.count == 1 && nav.transitionCoordinator == nil && !navHost.transitioning
+        }
+        XCTAssertEqual(stateInt(session, "zooms"), 1, "system Back must not invoke Photo")
+    }
 }
 #endif

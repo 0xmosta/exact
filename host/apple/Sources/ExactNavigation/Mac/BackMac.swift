@@ -47,7 +47,7 @@ extension NavigationHost {
     /// The Back controls a route declares: the live elements in it whose
     /// `id` is the root's `navigationBack`.
     private func backControls(in route: NodeView, of root: NodeView) -> [NodeView] {
-        guard let name = root.props["navigationBack"] else { return [] }
+        guard let name = NavigationBack.name(root.props["navigationBack"]) else { return [] }
         // The views of that name alone (`ChromeIndex.named`), in id order as `carrying` gives them:
         // asked by every batch's check of the window's bar, not a sort of every named view.
         return (presenter.chrome.named[name] ?? []).sorted().compactMap { presenter.views[$0] }.filter { presenter.menus.contains(route, $0) }

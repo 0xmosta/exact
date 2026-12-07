@@ -265,6 +265,12 @@ final class NavigationRulesTests: XCTestCase {
         XCTAssertEqual(resolve("close"), 3)
         XCTAssertNil(resolve("missing"))
         XCTAssertNil(resolve(nil))
+        // An empty id names no element, and an empty navigationBack names no control (expo/exact#3610).
+        XCTAssertNil(NavigationBack.name(nil))
+        XCTAssertNil(NavigationBack.name(""))
+        XCTAssertEqual(NavigationBack.name("back"), "back")
+        let empty = [C(id: 6, html: "", press: true, disabled: false)]
+        XCTAssertNil(NavigationBack.control(named: "", among: empty, id: \.id, htmlID: \.html, pressable: \.press, disabled: \.disabled, inActiveRoute: \.active))
         // All disabled: nothing may begin.
         let disabled = [C(id: 1, html: "back", press: true, disabled: true)]
         XCTAssertNil(NavigationBack.control(named: "back", among: disabled, id: \.id, htmlID: \.html, pressable: \.press, disabled: \.disabled, inActiveRoute: \.active))
@@ -282,6 +288,44 @@ final class NavigationRulesTests: XCTestCase {
         XCTAssertNil(resolveShared(shared.filter { $0.id == 5 }), "another route's control is that route's")
         XCTAssertEqual(resolveShared(shared + [S(id: 8, html: "back", press: true, disabled: false, active: true, routed: true)]), 8, "the route's own first")
         XCTAssertNil(resolveShared([S(id: 2, html: "back", press: true, disabled: true, active: false, routed: false)]), "a disabled shared control refuses")
+    }
+
+    /// Issue #3610: an unnamed navigation root (`navigationBack=""`) declares no Back control,
+    /// so the Mac's Back never resolves to a pushed route's button whose `id` is "", and
+    /// `HeaderRule` keeps that button as an ordinary bar item instead of omitting it as Back.
+    func testEmptyNavigationBackNamesNoControlOnMac() throws {
+        _ = NSApplication.shared
+        let p = Presenter()
+        defer { p.reset() }
+        func apply(_ ops: [[String: Any]]) { p.apply(batchFixture(ops: ops, timers: false, motion: false, clock: nil, error: nil)) }
+        apply([
+            ["op": "create", "id": 1, "kind": "view", "props": ["navigationBack": "", "navigationKey": "next"]],
+            ["op": "create", "id": 2, "kind": "view", "props": ["navigationKey": "home"]],
+            ["op": "create", "id": 3, "kind": "view", "props": ["navigationKey": "next"]],
+            ["op": "create", "id": 4, "kind": "view", "props": ["semanticTag": "header"]],
+            ["op": "create", "id": 5, "kind": "text", "props": ["accessibilityRole": "heading", "headingLevel": "2", "text": "Detail"]],
+            ["op": "create", "id": 6, "kind": "button", "props": ["id": ""], "handlers": ["press"]],
+            ["op": "children", "id": 4, "ids": [5, 6]],
+            ["op": "children", "id": 3, "ids": [4]],
+            ["op": "children", "id": 1, "ids": [2, 3]],
+            ["op": "roots", "ids": [1]],
+        ])
+        let next = try XCTUnwrap(p.views[3]), photo = try XCTUnwrap(p.views[6])
+        XCTAssertFalse(p.navigationHost.backOffered, "an empty navigationBack declares no Back control")
+        XCTAssertNil(p.navigationHost.back, "a button whose id is empty is never Back")
+        let unnamed = try XCTUnwrap(HeaderRule(route: next, back: "", backIsPlatforms: true, projected: true))
+        XCTAssertEqual(unnamed.trailing.map(\.id), [photo.id], "an empty-id header button stays an ordinary bar item")
+        // Named on both sides, the same button is Back and left to the platform's Back button.
+        apply([["op": "props", "id": 1, "set": ["navigationBack": "photo"]], ["op": "props", "id": 6, "set": ["id": "photo"]]])
+        XCTAssertTrue(p.navigationHost.backOffered)
+        XCTAssertEqual(p.navigationHost.back, .press(6))
+        let named = try XCTUnwrap(HeaderRule(route: next, back: "photo", backIsPlatforms: true, projected: true))
+        XCTAssertTrue(named.trailing.isEmpty, "a named Back control is left to the platform's Back")
+        apply([["op": "props", "id": 1, "set": ["navigationBack": ""]], ["op": "props", "id": 6, "set": ["id": ""]]])
+        XCTAssertFalse(p.navigationHost.backOffered)
+        XCTAssertNil(p.navigationHost.back)
+        let cleared = try XCTUnwrap(HeaderRule(route: next, back: "", backIsPlatforms: true, projected: true))
+        XCTAssertEqual(cleared.trailing.map(\.id), [photo.id])
     }
 
     /// LLP 1115 D5: the authored control when it resolves; refused while a

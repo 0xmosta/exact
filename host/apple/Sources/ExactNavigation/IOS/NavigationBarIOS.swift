@@ -657,7 +657,7 @@ extension NavigationHost {
     /// The header shape and the bar a route shows in its stack
     private func barShape(of c: RouteController, in nav: UINavigationController?) -> (HeaderShape?, NavigationRules.Bar) {
         guard nav.map(barShows) ?? false else { return (nil, .hidden) }
-        return (HeaderShape.bar(of: c.node, back: container?.props["navigationBack"], backIsUIKits: c.pushed), bar(of: c.node, pushed: c.pushed))
+        return (HeaderShape.bar(of: c.node, back: backName, backIsUIKits: c.pushed), bar(of: c.node, pushed: c.pushed))
     }
 
     /// An app changed `c`'s top or bottom selection, from a hatch, a menu action or anywhere else,

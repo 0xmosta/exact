@@ -68,7 +68,7 @@ package struct HeaderRule {
         if button { facts |= 1 << 19 }
         // A button that opens a popover or a dialog, or closes a dialog (`fact::COMMANDS`).
         if let invocation = node.presenter?.invocation(of: node), invocation.opens || invocation.action == .close { facts |= 16 }
-        if back != nil, node.props["id"] == back { facts |= 32 }
+        if let back = NavigationBack.name(back), node.props["id"] == back { facts |= 32 }
         if node.props["semanticTag"] == "header" { facts |= 64 }
         // A plain box, which shows nothing of its own (`fact::BOX`).
         if node.kind == "view" { facts |= 32768 }

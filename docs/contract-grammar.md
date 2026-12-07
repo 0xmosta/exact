@@ -3044,7 +3044,9 @@ The compiler validates arity and
 available payload types; tags and hosts constrain where events make sense.
 `navigate` belongs on the first root element, outside any region, which must
 also carry `navigationKey` (the navigation root; its `navigationBack`, naming the
-Back control, is optional). `historyswipe` belongs there too: on macOS it
+Back control, is optional). An empty `id` is no id (DOM's rule), so an element whose
+`id` is `""` is never the Back control: `id=(cond ? "photo" : "")` names it only
+where `cond` holds. `historyswipe` belongs there too: on macOS it
 hears the two-finger swipe back or forward as AppKit tracks it, so an app can
 draw its own sign of the swipe (an arrow at the window's edge) while the step
 stays the platform's (LLP 1115.000

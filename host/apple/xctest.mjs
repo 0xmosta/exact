@@ -396,6 +396,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   // NavigationBarIOSTests': a header's title drawn as a face, in an ink per scheme.
   contract([resolve(root, 'host/apple/tests/fixtures/bar-face-scheme.contract'), '-o', env[`${prefix}_BAR_FACE_SCHEME_PLAN`] = resolve(dir, 'bar-face-scheme.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/nav-back-guard.contract'), '-o', env[`${prefix}_NAV_BACK_GUARD_PLAN`] = resolve(dir, 'nav-back-guard.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/empty-id-back.contract'), '-o', env[`${prefix}_EMPTY_ID_BACK_PLAN`] = resolve(dir, 'empty-id-back.plan')]);
   // NavigationBackIOSTests': the named Back control's written font, in a stack and with `home` as a split's list.
   const backFont = resolve(root, 'host/apple/tests/fixtures/back-font.contract'), backFontSplit = resolve(dir, 'back-font-split.contract');
   contract([backFont, '-o', env[`${prefix}_BACK_FONT_PLAN`] = resolve(dir, 'back-font.plan')]);

@@ -352,6 +352,7 @@ struct HeaderShape: Equatable {
     /// when there is one (`backIsUIKits`): the root of a presented stack
     /// has none, so there it is an item like the others.
     init?(route: NodeView, back: String?, backIsUIKits: Bool = true, projected: Bool = false, routeFamily: Bool = false) {
+        let back = NavigationBack.name(back)
         // What is header-shaped is the kernel's rule, read over this route's views (`HeaderRule`, LLP 1115.001 D11).
         guard let rule = HeaderRule(route: route, back: back, backIsPlatforms: backIsUIKits, projected: projected) else { return nil }
         // Every role the header rule assigns can remain authored. In

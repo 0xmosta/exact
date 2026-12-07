@@ -154,11 +154,14 @@ extension NavigationHost {
         }
     }
 
+    /// The `id` the root's `navigationBack` names, or `nil` when unnamed.
+    var backName: String? { NavigationBack.name(container?.props["navigationBack"]) }
+
     /// D1: resolved at use, by HTML id, among live enabled press controls —
     /// never captured at a gesture's start (`NavigationBack.control`).
     private func backControl(in route: NodeView) -> NodeView? {
         let routes = routeIDs.compactMap { presenter.views[$0] }
-        return NavigationBack.control(named: container?.props["navigationBack"], among: presenter.carrying("id"),
+        return NavigationBack.control(named: backName, among: presenter.carrying("id"),
                                            id: \.id, htmlID: { $0.props["id"] }, pressable: { $0.handlers.contains("press") }, disabled: \.disabled,
                                            inActiveRoute: { $0 === route || $0.isDescendant(of: route) },
                                            inAnyRoute: { control in routes.contains { control === $0 || control.isDescendant(of: $0) } })
@@ -181,7 +184,7 @@ extension NavigationHost {
 
     /// Whether a route holds an element named by the root's `navigationBack`.
     func declaresBack(_ route: NodeView) -> Bool {
-        guard let name = container?.props["navigationBack"] else { return false }
+        guard let name = backName else { return false }
         return presenter.carrying("id").contains { $0.props["id"] == name && ($0 === route || $0.isDescendant(of: route)) }
     }
 
