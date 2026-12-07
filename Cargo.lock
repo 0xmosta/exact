@@ -2247,6 +2247,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-linux-web"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "libloading",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "exact-listen"
 version = "0.1.0"
 dependencies = [
