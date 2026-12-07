@@ -638,6 +638,11 @@ impl Plan {
             }
         }
         for (i, t) in self.timers.iter().enumerate() {
+            if t.computed_delay
+                && (!t.once || t.frame || t.change || (!t.gated && !t.keyed) || t.interval_ms != 0)
+            {
+                return Err(PlanError::TimerDelay { timer: i as u32 });
+            }
             if t.change
                 && (!t.keyed
                     || !t.once
@@ -659,7 +664,7 @@ impl Plan {
             if t.frame && (t.interval_ms != 0 || t.once) {
                 return Err(PlanError::FrameTimer { timer: i as u32 });
             }
-            if !t.frame && !t.change && t.interval_ms == 0 {
+            if !t.frame && !t.change && !t.computed_delay && t.interval_ms == 0 {
                 return Err(PlanError::ZeroInterval { timer: i as u32 });
             }
         }

@@ -14,6 +14,7 @@ mod call_id;
 mod canvas2d;
 mod change_tasks;
 mod children;
+mod computed_delay;
 mod declared_source;
 mod each;
 mod end_anchor;

@@ -663,6 +663,16 @@
           "name": "key",
           "codec": "code",
           "_comment": "@ref LLP 1092 D9: the key, a string, number or bool; the constant `true` when not keyed."
+        },
+        {
+          "name": "computed_delay",
+          "codec": "bool",
+          "_comment": "@ref LLP 1092 D8, D9: `after(expr, action)` under a gate or key: the delay is evaluated from `delay` on arming rows, and `interval_ms` is 0."
+        },
+        {
+          "name": "delay",
+          "codec": "code",
+          "_comment": "@ref LLP 1092 D8, D9: a computed `after` delay, a whole number of milliseconds from 1 to 4294967295; the constant `true` when `computed_delay` is false."
         }
       ]
     },

@@ -1631,7 +1631,10 @@ component Clock
 ```
 
 `every(ms, action)` first fires one interval after its instance mounts, and
-`after(ms, action)` fires once, `ms` after that mount. Intervals are whole-number literals of at least 1.
+`after(ms, action)` fires once, `ms` after that mount. `every` and `mount` intervals are
+whole-number literals of at least 1; a gated or keyed `after(expr, action)` may compute its
+delay (a whole number from 1 to 4,294,967,295), read when the gate turns true or `key=`
+changes (`key=` is how the delay is read again).
 `every(frame, action)` runs once per presented frame without catching up missed
 frames. Each task body contains one schedule. A child at a bounded use owns the
 same forms for its instance's lifetime; each firing runs in that instance's frame.
@@ -1660,7 +1663,7 @@ The timer exists while `toast != ""` holds, as an `if` arm's nodes do, and a new
 `toastUntil` restarts it, as a new key makes a new `for` row: a replaced toast
 gets its whole five seconds. Nothing runs when the gate changes, and an idle task
 keeps no host awake. The action runs at the deadline exactly, so it clears the
-toast without testing the time again. Gates and keys read state, never `performanceNow()`
+toast without testing the time again. Gates, keys and computed delays read state, never `performanceNow()`
 (LLP 1092).
 
 `performanceNow()` reads milliseconds since this launch of the app on the runner's clock (it

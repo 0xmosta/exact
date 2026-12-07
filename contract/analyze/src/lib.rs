@@ -266,7 +266,12 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
         errors.extend(check_mutation_then(scoped, &types.components[ci].mutations));
         errors.extend(sends::check(scoped));
         if ci == 0 {
-            errors.extend(gates::check(scoped, &file.fns));
+            errors.extend(gates::check(
+                scoped,
+                &expanded.task_owners,
+                &file.fns,
+                &types.shapes,
+            ));
         }
         let view = View {
             checking: &checking,

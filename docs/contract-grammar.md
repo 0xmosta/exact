@@ -569,9 +569,18 @@ per frame. Reload restarts timers over the carried state. A gated task (`when co
 timer only while `cond` holds, armed from the commit that made it true; `key=`
 re-arms it from the commit that changed the key (compared as a `for` key),
 and `key=` alone is `when true key=…`. The gate is a bool (`type-task-gate`), the
-key a string, number or bool (`type-task-key`), and neither reads `performanceNow()`,
-directly or through a derive or a `fn` (`analyze-task-gate-clock`). The named timer action takes no parameters;
-a millisecond interval is a literal whole number of at least 1.
+key a string, number or bool (`type-task-key`), and a computed `after` delay a
+number (`type-task-delay`); none reads `performanceNow()`, directly or through a
+derive or a `fn` (`analyze-task-gate-clock`). The named timer action takes no
+parameters. An `every` interval and a `mount` task's interval are literal whole
+numbers from 1 to 4,294,967,295 (`lower-timer-literal`, `lower-timer-interval`).
+`wait=` takes one of `frame`, `update`, `scrollend` or `idle`, `max=` takes a
+literal whole number from 1 to 4,294,967,295 (with `scrollend` or `idle`), and
+`tolerance=` takes a literal whole number from 0 to 4,294,967,295
+(`lower-timer-wait`). On a task with `when` or `key=`, `after(expr, action)` may
+take a computed delay, read only when the gate turns true or `key=` changes
+(`key=` is how the delay is read again); a value that is not a whole number from
+1 to 4,294,967,295 refuses the arming commit (`TaskInterval`).
 A `change(action)` schedule requires `key=` and accepts no timer options. It queues
 one action after the first active commit, a changed key or a reopened gate. Pending
 changes coalesce, a closed gate cancels them, and a refused action waits for another

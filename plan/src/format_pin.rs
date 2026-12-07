@@ -73,10 +73,13 @@ use crate::FORMAT_DIGEST;
 /// `EventKind::Compositionstart` and `EventKind::Compositionend` bracket an
 /// input method's composition session on a plain text field (LLP 1005,
 /// expo/exact#2787): every plan-reading host rebuilds for them.
+/// Computed `after` delays (`timers.computed_delay`, `timers.delay`; LLP
+/// 1092 D8/D9, expo/exact#3336) evaluate a gated or keyed one-shot task's
+/// delay on arming commits: every plan-reading host rebuilds for them.
 /// The digest covers all of `tables/format.json`, including comments.
 #[test]
 fn the_format_digest_is_pinned() {
-    const PINNED: u64 = 0x1359_6add_d536_aec2;
+    const PINNED: u64 = 0xfe02_c288_c24b_8cd0;
     assert_eq!(
         FORMAT_DIGEST, PINNED,
         "the plan format digest moved from {PINNED:#018x} to {FORMAT_DIGEST:#018x}: \

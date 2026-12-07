@@ -23,22 +23,25 @@ const Q = {
   // arms or drops (rt.js `commit`).
   save() {
     Asked = new Set();
-    return [Mutations.map(m => m.wait && [m, m.wait.slice(), m.stall]), Gates.length ? [clock.timers.slice(), Gates.map(g => [g, g.armed, g.kt, g.due, g.base, g.k, g.gen, g.ready, g.stepped, g.cause])] : null];
+    return [Mutations.map(m => m.wait && [m, m.wait.slice(), m.stall]), Gates.length ? [clock.timers.slice(), Gates.map(g => [g, g.armed, g.kt, g.due, g.base, g.k, g.gen, g.ready, g.stepped, g.cause, g.ms])] : null];
   },
   restore([queues, timers]) {
     for (const q of queues) if (q) { q[0].wait = q[1]; q[0].stall = q[2]; }
-    if (timers) { clock.timers.splice(0, Infinity, ...timers[0]); for (const [g, ...state] of timers[1]) [g.armed, g.kt, g.due, g.base, g.k, g.gen, g.ready, g.stepped, g.cause] = state; }
+    if (timers) { clock.timers.splice(0, Infinity, ...timers[0]); for (const [g, ...state] of timers[1]) [g.armed, g.kt, g.due, g.base, g.k, g.gen, g.ready, g.stepped, g.cause, g.ms] = state; }
   },
-  /** D8's step, inside the commit after its settlement: each gate and key over the settled state, at the commit's
-   * time. A key that is no key refuses the commit (`TaskKey`); else a false gate drops its timer, a gate turned true
-   * or a changed key arms it from now, and anything else leaves it (an `every`'s phase, a spent `after`). */
+  /** D8's step, inside the commit after its settlement: each gate, key, and (on arming rows)
+   * computed `after` delay over the settled state, at the commit's time. A key that is no key
+   * refuses (`TaskKey`) and an invalid computed delay refuses (`TaskInterval`); else a false
+   * gate drops its timer, a gate turned true or a changed key arms it from now, and anything
+   * else leaves it (an `every`'s phase, a spent `after`). */
   gates(list = Gates) {
     if (!list.length) return;
     const seen = untracked(() => list.map(g => {
-      if (!taskScopeLive(g.scope)) return [false, undefined];
+      if (!taskScopeLive(g.scope)) return [false, undefined, g.ms];
       const on = g.gate() === true, kt = on && g.key ? keyText(g.key()) : undefined;
       if (kt === null) throw new Refusal(`TaskKey { task: ${JSON.stringify(g.name)} }`);
-      return [on, kt];
+      const ms = on && (!g.armed || kt !== g.kt) && g.delay ? delayMs(g.delay(), g.task) : g.ms;
+      return [on, kt, ms];
     }));
     list.forEach((g, k) => step(g, ...seen[k]));
   },
@@ -106,19 +109,25 @@ export function queues(state) {
 }
 /** One key's text, as the runner's `key_text`: a string, a finite number (`-0` is `0`), a bool; anything else none. */
 const keyText = v => typeof v === "string" ? "s:" + v : typeof v === "number" ? (Number.isFinite(v) ? "n:" + (v === 0 ? 0 : v) : null) : typeof v === "boolean" ? "b:" + v : null;
-function step(g, on, kt) {
+/** A computed `after` delay must be a whole number of milliseconds in [1, 4294967295] (LLP 1092 D8). */
+const delayMs = (v, task) => {
+  if (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 4294967295) return v;
+  throw new Refusal(`TaskInterval { task: ${JSON.stringify(task)} }`);
+};
+function step(g, on, kt, ms = g.ms) {
   g.stepped = true;
   const at = clock.timers.indexOf(g);
-  if (!on) { if (at >= 0) clock.timers.splice(at, 1); g.armed = false; g.kt = undefined; g.cause = null; return; }
+  if (!on) { if (at >= 0) clock.timers.splice(at, 1); g.armed = false; g.kt = undefined; g.cause = null; if (g.delay) g.ms = 0; return; }
   if (g.armed && kt === g.kt) return;
   g.armed = true; g.ready = !g.change; g.kt = kt; g.cause = Origin.cause(); g.gen = (g.gen ?? 0) + 1; // a new instance, which a live advance tells from the one that fired
+  g.ms = ms;
   if (g.frame) { g.base = clock.now; g.k = 1; g.due = clock.now + 1000 / 60; } else g.due = clock.now + g.ms;
   if (at < 0) { const i = clock.timers.findIndex(t => timerOrder(t, g) > 0); clock.timers.splice(i < 0 ? clock.timers.length : i, 0, g); }
   if (!clock.agent && !g.change) g.frame ? paint() : drive();
 }
 /** `task name when gate key=key` (LLP 1092 D7): idle until its gate holds over the state at mount or at a commit. */
-export function gated(ms, action, once, frame, gate, key, name, wait = 0, max = 0, tolerance = 0, change = false, index = order(), path = null) {
-  const g = { ms, action, wait, max, tolerance, change: !!change, once: !!once, frame: !!frame, gate, key: key || null, name: path === null ? name : name + "@" + path, i: index, path, scope: path === null ? null : owner(), armed: false, kt: undefined, cause: null, due: Infinity };
+export function gated(ms, action, once, frame, gate, key, name, wait = 0, max = 0, tolerance = 0, change = false, index = order(), path = null, delay = null) {
+  const g = { ms, delay: delay || null, task: name, action, wait, max, tolerance, change: !!change, once: !!once, frame: !!frame, gate, key: key || null, name: path === null ? name : name + "@" + path, i: index, path, scope: path === null ? null : owner(), armed: false, kt: undefined, cause: null, due: Infinity };
   g.instance = path === null ? 0 : order();
   Gates.push(g); Tasks.push(g);
   if (path !== null) onEnd(() => {
@@ -132,7 +141,8 @@ export function gated(ms, action, once, frame, gate, key, name, wait = 0, max = 
   if (path !== null && PrepareTasks) return;
   const on = untracked(() => gate() === true), kt = on && g.key ? keyText(untracked(g.key)) : undefined;
   if (kt === null) throw new Refusal(`TaskKey { task: ${JSON.stringify(name)} }`);
-  step(g, on, kt);
+  const armedMs = on && g.delay ? delayMs(untracked(g.delay), name) : g.ms;
+  step(g, on, kt, armedMs);
   // Root tasks are installed after mount. A child's change waits for its
   // mounting commit's scan, after the prepared view and commands are applied.
   if (g.change && g.armed && path === null) { g.ready = true; if (!clock.agent) drive(); }

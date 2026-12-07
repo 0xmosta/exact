@@ -2495,14 +2495,14 @@ browser as the oracle, the same shape layout already has. In exchange, not in v1
   toasts, trivia's round (their diaries' Top-5). Unblocks an app that does
   no work at rest while nothing is showing. Take: none offered. Still out:
   an implicit reaction to a state change (LLP 1017 P4c's `task … when [dep]`),
-  action-started timers, computed intervals, a gate
+  action-started timers, a computed `every` interval, a gate
   that reads `performanceNow()`, and cancelling a queued send.
   **Expanded (LLP 1035.005.004 §7/D6; waived by Charlie, 2026-11-16, expo/exact#476):**
   a child used outside data-sized repetition may own the root's task forms,
   including `every(frame, …)`. Each task lives with its instance, runs only
   while its `when` holds, restarts on `key=` changes, and runs its action in
   the instance's frame. Unblocks a tab or screen that owns its polling or
-  delayed work. Still out: action-started timers, computed intervals, timers
+  delayed work. Still out: action-started timers, a computed `every` interval, timers
   under a data-sized `for`, per-row timers, and a child's `sequence`.
   **Expanded (Charlie, 2026-11-12, request to implement Hirbod's open issues;
   #177):** a root `task NAME [when COND] key=EXPR` may use `change(action)`
@@ -2511,8 +2511,9 @@ browser as the oracle, the same shape layout already has. In exchange, not in v1
   cycles through its trigger inputs. This unblocks layout reads and host commands
   following state or resource changes in the dice game. Take waived by the request;
   implicit dependency tracking, component reactions and another value graph stay out.
-  **Expanded (user request, 2026-10-27/28; LLP 1147):** root timers accept `wait=frame|update|scrollend|idle` and bounded scroll or idle waits, or `tolerance=` for wake coalescing. The request explicitly includes all host platforms and deterministic coverage; the follow-up admits wake tolerance. Computed intervals, combined waits and per-node timer callbacks remain deferred.
+  **Expanded (user request, 2026-10-27/28; LLP 1147):** root timers accept `wait=frame|update|scrollend|idle` and bounded scroll or idle waits, or `tolerance=` for wake coalescing. The request explicitly includes all host platforms and deterministic coverage; the follow-up admits wake tolerance. A computed `every` interval, combined waits and per-node timer callbacks remain deferred.
   **Qualification deferred (user request, 2026-10-28; LLP 1147):** actual energy-savings measurements, including iPhone battery and full-app Mac power measurements, and timer qualification with GPU rendering. Timer correctness, cancellation, admission instrumentation and `wait=update` performance remain in scope; Windows JavaScript qualification is not deferred.
+  **Expanded (Charlie, 2026-12-05, "lets just go w all your recs"; expo/exact#3336; LLP 1092 D8; take waived, none offered):** `after(expr, action)` on a task with `when` or `key=` takes a computed number of milliseconds, read when the task arms and when `key=` re-arms it, never while it is armed; a value that is not a whole number from 1 to 4294967295 refuses the arming commit. The waiver stands in for LLP 1092 §7's measured cost of chat's poll. Unblocks backoff, jitter and a server's retry delay as one task. Still out: a computed `every` interval, a computed delay on a `mount` task, computed `wait=`, `max=` and `tolerance=`, a delay that reads `performanceNow()`, and action-started timers.
 - **A second value graph.** No shared-value plane, derived values, bindings, or
   plan node graph. The style row is the binding.
   **Expanded (Charlie, 2026-09-27, LLP 1057.003: "approve those"; take waived, none

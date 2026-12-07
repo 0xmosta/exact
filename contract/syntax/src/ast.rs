@@ -934,10 +934,29 @@ pub struct Task {
     pub key: Option<Expr>,
     /// `(ms, action)` and the entry's span.
     pub timer: (Expr, String, Span),
+    /// Whether the author wrote the delay as a literal (`after(250, …)`,
+    /// `after("250", …)`), preserved across child-component substitution so a
+    /// substituted numeric literal still lowers as a computed delay and an
+    /// authored non-number literal keeps `type-timer`.
+    pub literal_delay: bool,
     /// Named scheduling options, validated by lowering.
     pub options: Vec<(String, Expr, Span)>,
     /// Where.
     pub span: Span,
+}
+
+impl Task {
+    /// Whether this task is an `after` under `when` or `key=`, whose delay
+    /// expression may be computed at arming time (LLP 1092 D8).
+    pub fn allows_computed_delay(&self) -> bool {
+        self.kind == TaskKind::After && (self.gate.is_some() || self.key.is_some())
+    }
+
+    /// Whether this task lowers as a computed `after` delay rather than an
+    /// authored literal (LLP 1092 D8).
+    pub fn is_computed_delay(&self) -> bool {
+        self.allows_computed_delay() && !self.literal_delay
+    }
 }
 
 /// A task's schedule.

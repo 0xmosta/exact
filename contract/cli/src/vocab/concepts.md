@@ -658,9 +658,11 @@ More: docs/recipes/list-rows.md (search, filter, the long-press menu)
 names: every, after, timer, interval, setInterval, setTimeout, debounce
 
 A `task` has one schedule: `every(ms, action)` repeats, `after(ms, action)` fires once,
-`every(frame, action)` ticks once a display frame per armed instance. `task t mount` runs from mount; `task t
-when cond` only while `cond` holds, and `key=x` restarts it when `x` changes. The interval is
-a literal number of milliseconds, and the action takes no parameters.
+`every(frame, action)` ticks each frame per armed instance. `task t mount` runs from mount;
+`task t when cond` only while `cond` holds, and `key=x` restarts it when `x` changes. The
+action takes no parameters. `every` and `mount` take literal milliseconds; `after(expr, action)`
+under `when` or `key=` also takes a computed delay, read on arm or `key=` change (`key=` reads
+it again).
 
 ```contract
 component App

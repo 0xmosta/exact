@@ -116,7 +116,7 @@ impl<D: DataSource> Runner<D> {
             let row = self.timer_row(i);
             if row.once
                 && t.next_ms.is_finite()
-                && row.interval_ms as f64 <= STARTUP_TIMER_WINDOW_MS
+                && self.timer_interval_ms(i) as f64 <= STARTUP_TIMER_WINDOW_MS
             {
                 out.one_shots
                     .push(self.plan.str(self.plan.action(row.action).name).to_string());

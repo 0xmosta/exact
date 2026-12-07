@@ -6454,8 +6454,9 @@ A task has one `every(ms, action)`, `after(ms, action)`,
   task ticker mount
     every(1000, tick)
 ```
- The action is parameterless. Millisecond intervals
-are whole-number literals of at least 1. The frame form has no delta-time argument and does not
+ The action is parameterless. `every` and `mount` millisecond intervals are
+whole-number literals from 1 to 4,294,967,295; a gated or keyed `after` may take a
+computed delay ("Retry backoff" below). The frame form has no delta-time argument and does not
 catch up missed display frames. For deterministic tests, use the driver's clock.
 The clock moves in advances, and one advance runs at most 4,096 timer actions
 and `then`s (`TIMER_FIRE_LIMIT`), those that change nothing included; the rest is
@@ -6505,8 +6506,8 @@ at its deadline, its action seeing `performanceNow()` equal to it under a test's
 clock and no earlier on a device: clear without re-testing the time (a strict
 `performanceNow() > until` can do nothing there). A repeat that missed ticks while the app was
 suspended fires once on a device, so measure time with `performanceNow()`, never by ticks. The
-gate is a bool and the key a string, number or bool; neither may read `performanceNow()`
-(`analyze-task-gate-clock`): gate on state and let the timer measure time. A
+gate is a bool, the key a string, number or bool, and a computed `after` delay a number; none
+may read `performanceNow()` (`analyze-task-gate-clock`): gate on state and let the timer measure time. A
 toast, a debounce (`when draft != saved key=draft` with `after(800, save)`), a
 round's tick (`when screen == "play"`), a flight's frames
 (`when flying` with `every(frame, step)`) and a sheet's opening
@@ -6522,26 +6523,27 @@ On the deterministic clock, equal-deadline tasks run in declaration order;
 instances of one declaration run in creation order. A gate or key change keeps
 that order; destroying and recreating an instance gives it a new place.
 
-**Retry backoff.** For a bounded ladder of delays, use one gated task per step.
-Only the active step has a timer, which wakes once at its deadline:
+**Retry backoff.** On a task with `when` or `key=`, `after(expr, action)` takes a
+computed delay in milliseconds (a whole number from 1 to 4,294,967,295; any other
+value refuses the arming commit). The expression is evaluated only when the gate
+turns true or `key=` changes, never while armed — `key=` is how the delay is read
+again (LLP 1092 D8):
 
 ```text
   state waiting = false
   state attempt = 1
-  task retry1 when waiting and attempt == 1
-    after(250, again)
-  task retry2 when waiting and attempt == 2
-    after(500, again)
-  task retry3 when waiting and attempt >= 3
-    after(1000, again)
+  state delayMs = 250
+  task retry when waiting key=attempt
+    after(delayMs, again)
 ```
 
-Have `again` clear `waiting` and send the request. On failure, increment `attempt`
-and set `waiting` again; reset `attempt` to 1 on success. A new attempt then arms
-its step's timer. If the step stays active between retries, use `key=attempt` to
-restart its timer. Computed intervals remain refused. A wait that must track a
-continuous value can use a gated `every(frame, check)` and compare
-`performanceNow()` with its deadline; see "Following the transport" for tempo.
+Have `again` clear `waiting` and send the request. On failure, compute the next
+`delayMs`, increment `attempt` and set `waiting` again; reset `attempt` to 1 on
+success. The delay may not read `performanceNow()` (`analyze-task-gate-clock`).
+`every`, `mount` tasks, and `wait=`/`max=`/`tolerance=` still take literal
+intervals. A wait that must track a continuous value can use a gated
+`every(frame, check)` and compare `performanceNow()` with its deadline; see
+"Following the transport" for tempo.
 
 **Repeating while a condition holds.** Use a task with `when` and `every`. The
 timer runs only while the condition is true. Any action that makes it false
