@@ -703,6 +703,44 @@ final class DropAcceptIOSTests: XCTestCase {
 
     // MARK: 7. Spring loading on a `NodeView`, bar buttons and a `UITab`, and segmented controls that stay authored
 
+    /// A spring-loadable node that hears `dragenter` or `dragover` paints its own hover, so its interaction carries an
+    /// effect that draws nothing in place of UIKit's, which darkens the whole view, whether or not it takes drops; a node
+    /// that hears neither keeps UIKit's, `drop` or not. A node that takes up or gives up those handlers gets the other
+    /// effect at the next sync (LLP 1094.002 D5).
+    func testASpringLoadableNodeThatPaintsItsHoverLeavesTheCueToTheApp() throws {
+        let (p, _) = makePresenter([
+            ["op": "create", "id": 1, "kind": "button", "handlers": ["press", "drop", "dragenter"],
+             "props": ["springload": "true", "dropAccept": "x-exact/landmark"]],
+            ["op": "create", "id": 2, "kind": "button", "handlers": ["press", "dragover"], "props": ["springload": "true"]],
+            ["op": "create", "id": 3, "kind": "button", "handlers": ["press", "drop"],
+             "props": ["springload": "true", "dropAccept": "x-exact/landmark"]],
+            ["op": "create", "id": 4, "kind": "button", "handlers": ["press"], "props": ["springload": "true"]],
+            ["op": "roots", "ids": [1, 2, 3, 4]],
+            ["op": "frame", "id": 1, "x": 10.0, "y": 10.0, "w": 120.0, "h": 44.0],
+            ["op": "frame", "id": 2, "x": 10.0, "y": 60.0, "w": 120.0, "h": 44.0],
+            ["op": "frame", "id": 3, "x": 10.0, "y": 110.0, "w": 120.0, "h": 44.0],
+            ["op": "frame", "id": 4, "x": 10.0, "y": 160.0, "w": 120.0, "h": 44.0],
+        ])
+        func springs(_ id: UInt32) throws -> [UISpringLoadedInteraction] {
+            try XCTUnwrap(p.views[id]).interactions.compactMap { $0 as? UISpringLoadedInteraction }
+        }
+        func quiet(_ id: UInt32) throws -> Bool { try XCTUnwrap(try springs(id).first).interactionEffect is OwnHoverSpringLoadEffect }
+        XCTAssertTrue(try quiet(1), "a drop target that paints its hover draws no spring cue")
+        XCTAssertTrue(try quiet(2), "nor does a node that paints its hover and takes no drops")
+        XCTAssertFalse(try quiet(3), "a drop target that paints no hover keeps UIKit's effect")
+        XCTAssertFalse(try quiet(4), "as does a node that only springs")
+        // Node 4 takes up `dragenter`, and node 1 gives it up
+        let springOnly = try XCTUnwrap(try springs(4).first)
+        try XCTUnwrap(p.views[4]).handlers.insert("dragenter")
+        try XCTUnwrap(p.views[1]).handlers.remove("dragenter")
+        p.dragIn?.sync()
+        XCTAssertEqual(try springs(4).count, 1)
+        XCTAssertTrue(try quiet(4))
+        XCTAssertFalse(try XCTUnwrap(try springs(4).first) === springOnly)
+        XCTAssertEqual(try springs(1).count, 1)
+        XCTAssertFalse(try quiet(1))
+    }
+
     func testSpringLoadOrdinaryNodeViewGroupedCellBarButtonsAndTabs() throws {
         // (a) A `NodeView`'s `UISpringLoadedInteraction`, the drags a node that also declares `drop` accepts, and parking
         do {

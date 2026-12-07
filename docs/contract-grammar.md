@@ -3292,7 +3292,10 @@ carries `types`, the drag's offered types sorted, on every drag event but
 of the first 256 that carried an accepted custom value, together at most 1 MiB.
 `springload` on a `link`, a `button` or a `tab` opens it when a drag rests on
 it, through UIKit's and AppKit's own spring loading; with `drop` beside it, only
-for a drag the node takes. Android, Linux and Windows read none of these: a `drop` node there takes what the paragraph above says.
+for a drag the node takes. Where the authored view itself handles spring
+loading, a `dragenter` or `dragover` on it leaves the spring highlight to the
+app, which paints the hover; a button or tab shown in an iOS system bar and a
+row whose native cell handles spring loading keep their usual cues. Android, Linux and Windows read none of these: a `drop` node there takes what the paragraph above says.
 
 `dragenter` and `dragleave` are DOM's, as a node hears them when it ignores
 moves between its own descendants (the `currentTarget.contains(relatedTarget)`
