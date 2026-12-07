@@ -3725,24 +3725,38 @@ beneath (`nav = go(nav, url)` pops to it), or, with no handler, the runner pops 
 router itself, as `nav = back(nav)` would (LLP 1115 D5). On the web the browser's
 Forward and a `link` to a declared route do the same with no handler: the runner goes
 there itself, as `nav = go(nav, url)` would (LLP 1115.000 D4.3); a native host's link
-still needs the handler. On the web, a Back or Forward to an entry this document wrote
-carries its visit on both targets (with or without a navigation root), and an older entry
-supplies its location. `go` to an owned entry's location in answer to it returns to that
-visit at the entry's whole location, not the nearest one at the URL, and makes a visit
-Back dropped again where the entry had it, while fragment entries can share a visit
-(LLP 1038 §3, D7). A web page with no
-navigation root is a document: on the JS target its link is a new visit, as `nav = push(nav, url)`
-would make, and a new history entry, however often its address was visited (on the wasm
-target a link is still the runner's `go`). On both targets, a move to another path in a
-page with no navigation root closes an open `popover="auto"` or `popover="hint"`, a menu
-included, as a browser's load of that page shows none; the move itself closes no
-`popover="manual"` and no `dialog`, and a move to another query or fragment closes none; a
-popover whose opener leaves the screen closes there as anywhere. A native host's Forward goes to the nearest location that Back
+still needs the handler. On the web (both targets, with or without a navigation root),
+`go` outside a traversal follows without popping to a visit beneath on the selected
+stack: a link to the exact location shown adds no entry (an explicit fragment can still
+reveal its target), another fragment on the top visit updates that visit in place
+(adding a browser history entry that shares the visit), a link to another tab's top
+selects that tab, and any other link — including one to an earlier visit beneath on the
+selected stack — pushes a fresh visit and adds a history entry while `back(nav)` still
+pops; native hosts keep `go`'s pop everywhere. On the web, a Back or Forward to a
+paired entry — one this document wrote, or an earlier same-document entry verified on
+reload by its Navigation API key, canonical location, and recorded tab — carries its
+visit on both targets (with or without a navigation root), while an unpaired entry
+supplies its location. `go` to a paired entry's location in answer to it returns to
+that visit at the entry's whole location, not the nearest one at the URL, and makes a
+visit Back dropped again where the entry had it, while fragment entries can share a
+visit (LLP 1038 §3, D7).
+On both web targets, a move to another path in a page with no navigation root closes an
+open `popover="auto"` or `popover="hint"`, a menu included, as a browser's load of that
+page shows none; the move itself closes no `popover="manual"` and no `dialog`, and a
+move to another query or fragment closes none; a popover whose opener leaves the screen
+closes there as anywhere. A native host's Forward goes to the nearest location that Back
 left, as a browser's does. When the handler's `go` pops to an earlier visit at that
-location, the visits it pops are not offered to a later Forward. A web page reloaded on a deep route launches with the page's
-earlier visits beneath it, as the runner's own `go` to each in turn leaves them, so the
-browser's Back still pops, and the app bar's steps back to the entry beneath rather than
-pushing one (games, on the wasm target, launch with the URL's chain alone). A declared but disabled
+location, the visits it pops are not offered to a later Forward. A web page reloaded on
+a deep route replays the readable earlier same-document locations before it with
+`follow` (applying the same current-location, fragment, and tab-top rules) so repeated
+URLs on the selected stack stay distinct visits; when the Navigation API lists keys for
+those entries and the reloaded entry's recorded tab agrees with the rebuilt tab, each
+matching entry on the selected stack pairs with its reconstructed visit once a
+traversal verifies its Navigation API key, canonical location, and recorded tab, so
+browser Back and Forward jumps return to that visit and the app bar's Back steps back
+to the entry beneath rather than pushing one, while unpaired entries (missing key,
+mismatched tab, or before a fragment split) deliver by location (games, on the wasm
+target, launch with the URL's chain alone). A declared but disabled
 control refuses them, as does `closedby="none"` on a sheet. Where the app's own Back and
 Forward go less far than its router (a palette open over the page, a history capped at
 so many visits), bind the root's `navigationHistory` to the ways it offers now (`"back

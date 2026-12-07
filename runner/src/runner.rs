@@ -876,11 +876,14 @@ impl<D: DataSource> Runner<D> {
                     .map(|(_, _, reads)| reads.clone().retain_granted(store.granted()))
             })
             .collect();
-        let router = match links.router {
+        let platform = crate::page::BootPlatform::resolve()?;
+        let mut router = match links.router {
             Some(routing) => routing(plan)?,
             None => None,
         };
-        let platform = crate::page::BootPlatform::resolve()?;
+        if let Some(router) = router.as_mut() {
+            router.set_web(platform.host == crate::page::Platform::Web);
+        }
         let (launched_place, sites) = (crate::time::launch_place(), program.sites(links.keyframes));
         let strings = program.strings_for(platform.page.keyboard());
         // Its own buffers before its role overrides, which forget the token
