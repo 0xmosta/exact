@@ -1214,6 +1214,14 @@ internal object Exact {
         else onMainHost { Extensions.finishPictureDelivery(id); Native.answer(id, answer) }
     }
 
+    /** The answer to a request ordered behind earlier [open] calls on the owner's handler queue, rather than
+     * through [OwnerReplies] (which an in-flight agent turn drains ahead of posted handler jobs). */
+    fun answerQueued(id: Int, answer: String?) {
+        val o = owner
+        if (o != null) o.call { Extensions.finishPictureDelivery(id); Native.answer(id, answer) }
+        else onMainHost { Extensions.finishPictureDelivery(id); Native.answer(id, answer) }
+    }
+
     fun refuseModule(id: Int, error: String, message: String?) {
         val o = owner
         if (o != null) o.hand(OwnerReplies.Handed.Refused(id, error, message))

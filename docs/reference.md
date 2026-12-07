@@ -5121,30 +5121,38 @@ allow an immediate retry. Returning focus to the app does not end the wait.
 `openAuthSession` answers 501 on the headless Linux host and Windows, and on Android
 when no system browser resolves or `ephemeral: true` is requested (this build has no
 ephemeral session support). Android supports custom-scheme and claimed HTTPS callbacks
-from `auth.callback` grants. HTTPS uses Auth Tab when Exact can target a supporting
-browser before launch (the default or sole available browser), otherwise a verified
-App Link on the callback's exact path (including when a browser chooser is shown). The bake writes
-the filter; the callback host must serve `assetlinks.json` with the app's package
-and signing fingerprints. See the [OAuth recipe](recipes/oauth.md) for the domain
+from `auth.callback` grants. Both use Auth Tab when Exact can target a supporting
+browser before launch (the default or sole available browser, Chrome 137 and later).
+Otherwise, a custom-scheme callback opens a Custom Tab, plain browser or browser
+chooser returning through its manifest scheme filter, and an HTTPS callback opens a
+plain browser or browser chooser returning through a verified App Link on the
+callback's exact path. The bake writes
+the filter; for HTTPS, the callback host must serve `assetlinks.json` with the app's
+package and signing fingerprints. See the [OAuth recipe](recipes/oauth.md) for the domain
 associations and publishing. HTTP loopback and reserved `/.exact/auth/callback`
-web popup callbacks answer 501. An Auth Tab wait ends on its result or the ten-minute
-bound; returning to the activity alone keeps it. For a custom-scheme or App Link wait,
+web popup callbacks answer 501. An Auth Tab wait ends on its result—including
+immediate 499 when dismissed with Back before `onStop`, and 502 when a returned URI
+fails full scheme, host, path or state checks—or at the ten-minute bound; returning to
+the activity without an Auth Tab result keeps it, while an action that closes the Auth
+Tab without a matching callback (such as an ordinary `singleTask` link clearing
+activities above the activity) ends it through `RESULT_CANCELED` with 499 (a matching
+callback delivered by intent on that return still settles the wait first). For a
+non-Auth-Tab wait (fallback Custom Tab, plain browser, browser chooser or App Link),
 returning after the activity stopped without a callback cancels with 499, whether by
 Back or another link that brings the activity forward. A pause without a stop—such as
-a permission dialog, a multi-window focus change, or a Custom Tab closed with Back
-before the activity reaches `onStop`—keeps the wait on that resume; it still ends on a
-callback or Auth Tab result, on a later return after `onStop` without a callback (499,
-for a custom-scheme or App Link wait only), when the app releases or supersedes the
-request, or at the ten-minute bound. While `pending(signedIn)` is
-true, offer Cancel (`signedIn = none`) or let a new press supersede the pending sign-in
-so a fast-closed Custom Tab cannot block retries. Callbacks
-are routed by endpoint and state: a stale, wrong-state or missing-state callback is
-consumed without completing the live sign-in or cancelling it on that resume.
+a permission dialog, a multi-window focus change, or a fallback Custom Tab closed with
+Back before the activity reaches `onStop`—keeps the wait on that resume; it still ends
+on a callback, on a later return after `onStop` without a callback (499), when the app
+releases or supersedes the request, or at the ten-minute bound. While `pending(signedIn)`
+is true, offer Cancel (`signedIn = none`) or let a new press supersede the pending
+sign-in so a fallback Custom Tab closed before `onStop` cannot block retries. Intent
+callbacks are routed by endpoint and state: a stale, wrong-state or missing-state
+callback is consumed without completing the live sign-in or cancelling it on that resume.
 A matching state with invalid callback data, such as repeated state or userinfo,
 settles with 502. Callbacks without a live session are discarded. Reload retires the old wait. A browser wait survives activity
 recreation in the live process so a callback or Auth Tab result can still complete it;
-recreating without a callback after `onStop` still cancels a custom-scheme or App Link
-wait with 499 on resume. Every wait expires after ten minutes, including device sleep,
+recreating without a callback after `onStop` still cancels a non-Auth-Tab wait with 499
+on resume. Every wait expires after ten minutes, including device sleep,
 with 499. A launch
 delivered while no activity is attached cancels with 499. A sign-in
 interrupted by process death must be started again.

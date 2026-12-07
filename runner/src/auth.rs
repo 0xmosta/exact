@@ -721,21 +721,26 @@ pub fn complete<D: DataSource>(
 /// endpoint is addressed, and a sign-in answer nobody. An addressed logout's
 /// sign-in answer settles with 502.
 pub fn receive_callback<D: DataSource>(runner: &mut Runner<D>, url: &str) -> bool {
-    // A malformed response query still belongs to this endpoint, never to navigation.
+    // Recognize the endpoint even with malformed userinfo or query, then reject it in `complete`.
     let endpoint = url.split(['?', '#']).next().unwrap_or(url);
-    let Some(got) = Url::parse(endpoint) else {
+    let Some((scheme, rest)) = endpoint.split_once(':') else {
         return false;
     };
-    // Recognize the endpoint even with userinfo, then reject it in `complete`.
+    let (host, path) = match rest.strip_prefix("//") {
+        Some(after) => {
+            let (auth, path) = after.split_at(after.find('/').unwrap_or(after.len()));
+            (Some(auth.rsplit_once('@').map_or(auth, |(_, h)| h)), path)
+        }
+        None => (None, rest),
+    };
     let endpoint_matches = |callback: &str| {
         Url::parse(callback).is_some_and(|want| {
             want.scheme != "http"
-                && want.scheme == got.scheme
-                && want.authority.map(str::to_ascii_lowercase)
-                    == got
-                        .authority
-                        .map(|a| a.rsplit('@').next().unwrap_or(a).to_ascii_lowercase())
-                && want.path == got.path
+                && want.scheme.eq_ignore_ascii_case(scheme)
+                && want.authority.map_or(host.is_none(), |w| {
+                    host.is_some_and(|g| w.eq_ignore_ascii_case(g))
+                })
+                && want.path == path
         })
     };
     if !callbacks(runner.data().grants())
