@@ -8,6 +8,8 @@
 //! `EXACT_AGENT_FAIL_FETCH` at launch under the agent, or by the agent's
 //! `faults` operation.
 
+#[path = "fault_prefix.rs"]
+mod fault_prefix;
 #[path = "fetch_log.rs"]
 mod fetch_log;
 use super::stream_fixture_spec::{
@@ -19,6 +21,9 @@ use crate::{
     Advanced, DataSource, Dispatch, FailureKind, Outcome, Request, RequestOut, Response, Timed,
     Work,
 };
+use exact_grants::same_fault_prefix;
+use fault_prefix::url_prefix_match_len;
+pub(in crate::runner) use fault_prefix::url_starts_with_prefix;
 use fetch_log::{FetchLog, RecordedRequest};
 use std::sync::{Arc, Mutex};
 
@@ -50,7 +55,7 @@ impl<D: DataSource> Runner<D> {
                     && !p.refused
                     && p.stream_url
                         .as_deref()
-                        .is_some_and(|url| url.starts_with(prefix))
+                        .is_some_and(|url| url_starts_with_prefix(url, prefix))
             })
             .map(|p| p.ticket)
             .collect();
@@ -316,44 +321,42 @@ impl Fault {
             || self.escapes_prefix()
     }
 
-    fn matches(&self, url: &str, method: &str, answers: bool) -> bool {
-        self.family == FaultFamily::Fetch
-            && self.live()
-            && (answers || self.response.is_none())
-            && url.starts_with(&self.prefix)
-            && self
+    pub(super) fn match_priority(
+        &self,
+        family: FaultFamily,
+        url: &str,
+        method: &str,
+        answers: bool,
+    ) -> Option<(usize, bool)> {
+        debug_assert!(matches!(
+            family,
+            FaultFamily::Fetch | FaultFamily::Hold | FaultFamily::Stream
+        ));
+        if self.family != family
+            || !self.live()
+            || !answers && self.response.is_some()
+            || self
                 .method
                 .as_deref()
-                .is_none_or(|m| m.eq_ignore_ascii_case(method))
+                .is_some_and(|m| !m.eq_ignore_ascii_case(method))
+        {
+            return None;
+        }
+        Some((
+            url_prefix_match_len(url, &self.prefix)?,
+            self.method.is_some(),
+        ))
     }
 
     fn is_source_hold(&self, source: &str) -> bool {
         self.family == FaultFamily::HoldSource && self.armed && self.prefix == source
     }
 
-    fn matches_hold(&self, url: &str, method: &str) -> bool {
-        self.family == FaultFamily::Hold
-            && self.live()
-            && url.starts_with(&self.prefix)
-            && self
-                .method
-                .as_deref()
-                .is_none_or(|m| m.eq_ignore_ascii_case(method))
-    }
-
-    pub(super) fn matches_stream(&self, url: &str, method: &str) -> bool {
-        self.family == FaultFamily::Stream
-            && self.live()
-            && self.stream.is_some()
-            && url.starts_with(&self.prefix)
-            && self
-                .method
-                .as_deref()
-                .is_none_or(|m| m.eq_ignore_ascii_case(method))
-    }
-
-    pub(super) fn priority(&self) -> (usize, bool) {
-        (self.prefix.len(), self.method.is_some())
+    fn same_prefix(&self, prefix: &str) -> bool {
+        match self.family {
+            FaultFamily::Source | FaultFamily::HoldSource => self.prefix == prefix,
+            _ => same_fault_prefix(&self.prefix, prefix),
+        }
     }
 
     fn live(&self) -> bool {
@@ -578,7 +581,7 @@ impl Faults {
                         .into(),
                 );
             }
-            faults.retain(|f| f.family != family || f.prefix != prefix || f.method != method);
+            faults.retain(|f| f.family != family || !f.same_prefix(&prefix) || f.method != method);
             faults.push(Fault {
                 family,
                 prefix: prefix.to_string(),
@@ -631,7 +634,9 @@ impl Faults {
         }
         let mut table = self.table();
         let mut next = table.clone();
-        next.retain(|f| f.family != FaultFamily::Fetch || f.prefix != prefix || f.method.is_some());
+        next.retain(|f| {
+            f.family != FaultFamily::Fetch || !f.same_prefix(prefix) || f.method.is_some()
+        });
         next.push(Fault {
             family: FaultFamily::Fetch,
             prefix: prefix.to_string(),
@@ -643,7 +648,7 @@ impl Faults {
             failure_hits: table
                 .iter()
                 .find(|f| {
-                    f.family == FaultFamily::Fetch && f.prefix == prefix && f.method.is_none()
+                    f.family == FaultFamily::Fetch && f.same_prefix(prefix) && f.method.is_none()
                 })
                 .map_or(0, |f| f.failure_hits),
             armed: true,
@@ -676,7 +681,9 @@ impl Faults {
         }
         let mut table = self.table();
         let mut next = table.clone();
-        next.retain(|f| f.family != FaultFamily::Fetch || f.prefix != prefix || f.method != method);
+        next.retain(|f| {
+            f.family != FaultFamily::Fetch || !f.same_prefix(prefix) || f.method != method
+        });
         next.push(Fault {
             family: FaultFamily::Fetch,
             prefix: prefix.into(),
@@ -686,7 +693,7 @@ impl Faults {
             failure_hits: table
                 .iter()
                 .find(|f| {
-                    f.family == FaultFamily::Fetch && f.prefix == prefix && f.method == method
+                    f.family == FaultFamily::Fetch && f.same_prefix(prefix) && f.method == method
                 })
                 .map_or(0, |f| f.failure_hits),
             armed: true,
@@ -726,7 +733,7 @@ impl Faults {
         let mut table = self.table();
         let mut next = table.clone();
         next.retain(|f| {
-            f.family != FaultFamily::Stream || f.prefix != prefix || f.method != method
+            f.family != FaultFamily::Stream || !f.same_prefix(prefix) || f.method != method
         });
         next.push(Fault {
             family: FaultFamily::Stream,
@@ -739,7 +746,7 @@ impl Faults {
             failure_hits: table
                 .iter()
                 .find(|f| {
-                    f.family == FaultFamily::Stream && f.prefix == prefix && f.method == method
+                    f.family == FaultFamily::Stream && f.same_prefix(prefix) && f.method == method
                 })
                 .map_or(0, |f| f.failure_hits),
             armed: true,
@@ -762,7 +769,9 @@ impl Faults {
         }
         let mut table = self.table();
         let mut next = table.clone();
-        next.retain(|f| f.family != FaultFamily::Hold || f.prefix != prefix || f.method != method);
+        next.retain(|f| {
+            f.family != FaultFamily::Hold || !f.same_prefix(prefix) || f.method != method
+        });
         next.push(Fault {
             family: FaultFamily::Hold,
             prefix: prefix.into(),
@@ -773,7 +782,9 @@ impl Faults {
             hits: 0,
             failure_hits: table
                 .iter()
-                .find(|f| f.family == FaultFamily::Hold && f.prefix == prefix && f.method == method)
+                .find(|f| {
+                    f.family == FaultFamily::Hold && f.same_prefix(prefix) && f.method == method
+                })
                 .map_or(0, |f| f.failure_hits),
             armed: true,
             response: None,
@@ -793,7 +804,7 @@ impl Faults {
         for entry in table.iter_mut().filter(|f| {
             f.family == FaultFamily::Hold
                 && f.armed
-                && f.prefix == prefix
+                && f.same_prefix(prefix)
                 && method.is_none_or(|m| f.method.as_deref() == Some(m))
         }) {
             entry.armed = false;
@@ -805,14 +816,17 @@ impl Faults {
     pub(super) fn match_hold(&self, url: &str, method: &str) -> Option<(String, Option<String>)> {
         self.table()
             .iter()
-            .filter(|f| f.matches_hold(url, method))
-            .max_by_key(|f| f.priority())
-            .map(|f| (f.prefix.clone(), f.method.clone()))
+            .filter_map(|f| {
+                f.match_priority(FaultFamily::Hold, url, method, true)
+                    .map(|p| (p, f))
+            })
+            .max_by_key(|(p, _)| *p)
+            .map(|(_, f)| (f.prefix.clone(), f.method.clone()))
     }
 
     pub(super) fn count_hold_hit(&self, prefix: &str, method: Option<&str>) {
         if let Some(entry) = self.table().iter_mut().find(|f| {
-            f.family == FaultFamily::Hold && f.prefix == prefix && f.method.as_deref() == method
+            f.family == FaultFamily::Hold && f.same_prefix(prefix) && f.method.as_deref() == method
         }) {
             entry.hits += 1;
         }
@@ -820,7 +834,7 @@ impl Faults {
 
     pub(super) fn count_hold_timeout(&self, prefix: &str, method: Option<&str>) {
         if let Some(entry) = self.table().iter_mut().find(|f| {
-            f.family == FaultFamily::Hold && f.prefix == prefix && f.method.as_deref() == method
+            f.family == FaultFamily::Hold && f.same_prefix(prefix) && f.method.as_deref() == method
         }) {
             entry.failure_hits += 1;
         }
@@ -835,7 +849,7 @@ impl Faults {
     ) {
         if let Some(entry) = self.table().iter_mut().find(|f| {
             f.family == FaultFamily::Fetch
-                && f.prefix == prefix
+                && f.same_prefix(prefix)
                 && f.response.as_ref().is_some_and(|r| Arc::ptr_eq(r, fixture))
         }) {
             entry.hits += 1;
@@ -856,7 +870,7 @@ impl Faults {
         let mut found = false;
         for entry in table
             .iter_mut()
-            .filter(|f| f.family == FaultFamily::Fetch && f.prefix == prefix)
+            .filter(|f| f.family == FaultFamily::Fetch && f.same_prefix(prefix))
         {
             entry.armed = false;
             found = true;
@@ -870,7 +884,7 @@ impl Faults {
         let mut found = false;
         for entry in table
             .iter_mut()
-            .filter(|f| f.family == FaultFamily::Stream && f.prefix == prefix)
+            .filter(|f| f.family == FaultFamily::Stream && f.same_prefix(prefix))
         {
             entry.armed = false;
             found = true;
@@ -1047,7 +1061,9 @@ impl Faults {
 
     pub(super) fn count_stream_hit(&self, prefix: &str, method: Option<&str>, is_failure: bool) {
         if let Some(entry) = self.table().iter_mut().find(|f| {
-            f.family == FaultFamily::Stream && f.prefix == prefix && f.method.as_deref() == method
+            f.family == FaultFamily::Stream
+                && f.same_prefix(prefix)
+                && f.method.as_deref() == method
         }) {
             entry.hits += 1;
             if is_failure {
@@ -1058,7 +1074,9 @@ impl Faults {
 
     pub(super) fn count_stream_failure(&self, prefix: &str, method: Option<&str>) {
         if let Some(entry) = self.table().iter_mut().find(|f| {
-            f.family == FaultFamily::Stream && f.prefix == prefix && f.method.as_deref() == method
+            f.family == FaultFamily::Stream
+                && f.same_prefix(prefix)
+                && f.method.as_deref() == method
         }) {
             entry.failure_hits += 1;
         }
@@ -1078,8 +1096,12 @@ impl Faults {
         let mut table = self.table();
         let hit = table
             .iter_mut()
-            .filter(|f| f.matches(url, method, answers))
-            .max_by_key(|f| f.priority());
+            .filter_map(|f| {
+                f.match_priority(FaultFamily::Fetch, url, method, answers)
+                    .map(|p| (p, f))
+            })
+            .max_by_key(|(p, _)| *p)
+            .map(|(_, f)| f);
         match hit {
             Some(f) => {
                 f.hits += 1;
@@ -1097,7 +1119,10 @@ impl Faults {
     /// a presence move there until it is passed (LLP 1133.010 §9, drive 4).
     pub fn holds(&self, point: &str) -> bool {
         self.table().iter().any(|f| {
-            f.family == FaultFamily::Fetch && f.live() && f.response.is_none() && f.prefix == point
+            f.family == FaultFamily::Fetch
+                && f.live()
+                && f.response.is_none()
+                && f.same_prefix(point)
         })
     }
 
@@ -1228,7 +1253,9 @@ impl<D: DataSource> Runner<D> {
         if !answers
             || request.storage.is_some()
             || request.continuation.is_some()
-            || (!request.url.starts_with("http://") && !request.url.starts_with("https://"))
+            || !request.url.split_once("://").is_some_and(|(s, _)| {
+                s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https")
+            })
         {
             return false;
         }
@@ -1348,9 +1375,12 @@ impl<D: DataSource> Runner<D> {
             .faults
             .table()
             .iter()
-            .filter(|f| f.matches(&request.url, &request.method, answers))
-            .max_by_key(|f| f.priority())
-            .map(|f| {
+            .filter_map(|f| {
+                f.match_priority(FaultFamily::Fetch, &request.url, &request.method, answers)
+                    .map(|p| (p, f))
+            })
+            .max_by_key(|(p, _)| *p)
+            .map(|(_, f)| {
                 (
                     f.prefix.clone(),
                     f.method.clone(),

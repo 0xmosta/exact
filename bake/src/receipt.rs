@@ -109,9 +109,10 @@ pub(crate) fn emit(
         compat.id = crate::compat::compatibility_digest(&compat.inputs);
     }
     let pictures = asset_islands(app, &assets);
+    let typescript = compat.embedded["typescript"] == true;
     let (widget_assets, plans) = crate::widgets::emit(
         out,
-        matches!(platform, "ios" | "macos" | "android" | "linux") && app.join("app.ts").is_file(),
+        matches!(platform, "ios" | "macos" | "android" | "linux") && typescript,
         entries,
     )?;
     assets.extend(widget_assets);
@@ -221,6 +222,9 @@ pub(crate) fn emit(
     compat.embedded = json!({"seq":0,"plan":plan_card,"assets":assets,"entryDigest":null,
         "genesis":true,"trust":trust,
         "version":compat.embedded["version"],"buildNumber":compat.embedded["buildNumber"]});
+    if typescript {
+        compat.embedded["typescript"] = json!(true);
+    }
     if platform == "linux" {
         compat.embedded["displayName"] = json!(manifest.name);
         if let Some(window) = manifest.json.pointer("/host/linux/window") {

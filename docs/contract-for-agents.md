@@ -9013,8 +9013,8 @@ test does not start with `clock settle`. `before data`, a launch line, skips the
 wait; what has landed then is the host's (a native app runs on real time before
 the driver connects).
 
-To test an error path, fail the fetch: `fail fetch "<url prefix>"` makes every
-later fetch whose URL starts with it fail exactly as a refused connection does
+To test an error path, use `fail fetch "<url prefix>"`. Every later fetch that
+matches the URL prefix fails as a refused connection does
 on that host (a TypeScript source's `fetch` rejects with `FetchError` kind
 `"Network"`; a Rust source's request settles `Failed { kind: Network }`), and it
 never goes out. Leading the test it is armed before the first data load, so
@@ -9032,6 +9032,11 @@ it), or let the pending one settle (`clock data`) first. The app's own `catch`, 
 retry run, so this checks the real error handling (LLP 1103). A drive takes
 `--fail-fetch <prefix>` at open and the ops `"fail fetch <prefix> [times N]"`
 and `"pass fetch <prefix>"`; `state.faults` shows each prefix's hits.
+URL prefixes match literally or by normalized origin and a case-sensitive path,
+query and fragment. On native hosts, a path such as `"/api/"` resolves against
+the selected backend or the build's concrete `net.fetch` grants, including those
+from its Rust data crate. Use a full URL when the concrete grants leave the
+backend ambiguous.
 On the web, with a `net.fetch self` grant, the ops and a test's steps can write the
 prefix as `self`, `self/<path>` or `/<path>` for the page's own origin; `--fail-fetch`
 takes only `/<path>`. `/<path>` is refused as ambiguous when the app also grants an

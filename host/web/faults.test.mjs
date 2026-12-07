@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { answeredFetch, checkpointFaults, drivenCheckpoint, faultSpecOf, faultMatches, faultOp, faultsJson, fetchesJson, parseFaults, setFaultLog, takeFault, takeSourceFault } from './faults.js';
+import { answeredFetch, checkpointFaults, drivenCheckpoint, faultSpecOf, faultMatches, faultOp, faultsJson, fetchesJson, parseFaults, prefixMatchLen, setFaultLog, takeFault, takeSourceFault } from './faults.js';
 import { request } from './http-body.js';
 import { fetchWith } from '../web-js/admission.js';
 import { rt } from '../web-js/rt-link.js';
@@ -1169,6 +1169,115 @@ test('answer fetch records issue order, headers, no-cors, ceiling refusals, and 
     const unread = fetchesJson(true).find(f => f.prefix === anyUrl);
     expect(unread.times).toBe(3);
     expect(unread.last).toEqual({ unreadable: true });
+  } finally {
+    rt.clock = prevClock;
+    rt.LetGo = prevLetGo;
+    rt.drive = prevDrive;
+  }
+});
+
+test('canonical HTTP(S)/WS(S) prefix matching covers mixed case, default ports, and expanded IPv6 across web faults, holds, streams, and checkpoints', async () => {
+  const prevClock = rt.clock, prevLetGo = rt.LetGo, prevDrive = rt.drive;
+  const clock = { now: 0, agent: true, timers: [] };
+  rt.clock = clock;
+  rt.LetGo = [];
+  rt.drive = () => {};
+  try {
+    const set = normalized('net.fetch https://api.example.com\nnet.fetch http://[::1]:9\nnet.fetch http://[::1]');
+
+    // 1. Mixed-case host + explicit default port `:443` literal prefix intercepts canonical requests on both web executors,
+    //    preserving case-sensitive path matching.
+    expect(faultOp({ fail: 'https://Api.Example.com:443/api/' }).error).toBeUndefined();
+    expect((await fetchWith(set, 'https://api.example.com/api/items').catch(e => e)).kind).toBe('Network');
+    const wasmFail = await request({ method: 'GET', url: 'https://api.example.com/api/items', headers: [] }, { grantSet: set, controllers: new Set() });
+    expect(wasmFail.kind).toBe(1);
+    expect(takeFault('https://api.example.com/Api/items')).toBe(false);
+    expect(faultOp({ pass: 'https://api.example.com/api/' }).error).toBeUndefined();
+    expect(takeFault('https://api.example.com/api/items')).toBe(false);
+
+    // 2. Expanded IPv6 prefix/request parity (both non-default port `:9` and default port `:80`),
+    //    and canonical priority prevents `:443` or expanded IPv6 from outranking a longer path prefix.
+    expect(faultOp({ answer: 'https://Api.Example.com:443/a', response: { status: 200, headers: {}, body: 'short' } }).error).toBeUndefined();
+    expect(faultOp({ answer: 'https://api.example.com/api/', response: { status: 200, headers: {}, body: 'specific' } }).error).toBeUndefined();
+    expect(await (await fetchWith(set, 'https://Api.Example.com:443/api/items')).text()).toBe('specific');
+    const wasmPrio = await request({ method: 'GET', url: 'https://api.example.com/api/items', headers: [] }, { grantSet: set, controllers: new Set() });
+    expect(new TextDecoder().decode(wasmPrio.body)).toBe('specific');
+
+    expect(faultOp({ answer: 'http://[0:0:0:0:0:0:0:1]:9/a', response: { status: 200, headers: {}, body: 'v6-short' } }).error).toBeUndefined();
+    expect(faultOp({ answer: 'http://[::1]:9/api/', response: { status: 200, headers: {}, body: 'v6-specific' } }).error).toBeUndefined();
+    expect(await (await fetchWith(set, 'http://[0:0:0:0:0:0:0:1]:9/api/items')).text()).toBe('v6-specific');
+    const wasmV6 = await request({ method: 'GET', url: 'http://[0:0:0:0:0:0:0:1]:9/api/items', headers: [] }, { grantSet: set, controllers: new Set() });
+    expect(new TextDecoder().decode(wasmV6.body)).toBe('v6-specific');
+    expect(takeFault('http://[0:0:0:0:0:0:0:1]:9/Api/items', true)).toBe(false);
+
+    // 3. Hold and release match mixed-case + `:443` and expanded IPv6 canonically.
+    expect(faultOp({ hold: 'https://Api.Example.com:443/held/' }).error).toBeUndefined();
+    expect(faultOp({ answer: 'https://api.example.com/held/', response: { status: 200, headers: {}, body: 'released' } }).error).toBeUndefined();
+    const held = fetchWith(set, 'https://api.example.com/held/one', {}, null, undefined, undefined, 'app', false, undefined, { call: { plain: 1 }, kind: 'plain' });
+    await Promise.resolve();
+    expect(faultsJson().find(f => f.family === 'hold' && f.prefix === 'https://Api.Example.com:443/held/')).toMatchObject({ armed: true, parked: 1 });
+    expect(faultOp({ release: 'https://api.example.com/held/' }).error).toBeUndefined();
+    expect(faultsJson().find(f => f.family === 'hold' && f.prefix === 'https://Api.Example.com:443/held/')).toMatchObject({ armed: false, parked: 0 });
+    expect(await (await held).text()).toBe('released');
+
+    // 4. `answer stream` and `dropStream` (`prefixMatchLen`) match canonical HTTP(S)/WS(S) URLs.
+    const schedule = { status: 200, headers: {}, mode: 'events', steps: [{ kind: 'event', data: 'hi', afterMs: 0 }, { kind: 'end', afterMs: 10 }] };
+    expect(faultOp({ answerStream: 'https://Api.Example.com:443/events', stream: schedule }).error).toBeUndefined();
+    const ctl = new AbortController();
+    ctl.clock = { clock };
+    ctl.fixtureOpened = () => {};
+    const events = [];
+    const streamRun = request({ method: 'GET', url: 'https://api.example.com/events/1', headers: [], stream: true, streamOpen: true }, { grantSet: set, controllers: new Set(), controller: ctl, message: m => events.push(m) });
+    await Promise.resolve();
+    clock.now = 10;
+    clock.timers.shift().action();
+    await streamRun;
+    expect(events.map(e => e.data)).toEqual(['', 'hi']);
+    expect(faultOp({ passStream: 'https://api.example.com/events' }).error).toBeUndefined();
+    expect(faultsJson().find(f => f.family === 'stream')).toMatchObject({ armed: false });
+    expect(prefixMatchLen('wss://api.example.com/socket', 'WSS://Api.Example.com:443/socket')).toBe('wss://api.example.com/socket'.length);
+    expect(prefixMatchLen('http://[0:0:0:0:0:0:0:1]:9/stream', 'http://[::1]:9/stream')).toBe('http://[::1]:9/stream'.length);
+    expect(prefixMatchLen('http://[::1]:9/Stream', 'http://[0:0:0:0:0:0:0:1]:9/stream')).toBe(-1);
+
+    // 5. Checkpoint URLs match canonical prefixes, trailing colon stays raw, and partial mixed-case origins do not match.
+    expect(checkpointFaults({ urls: [['https://api.example.com/api/items'], ['https://api.example.com/other']] })).toEqual([0]);
+    expect(prefixMatchLen('http://127.0.0.1:8080/api', 'http://127.0.0.1:')).toBe('http://127.0.0.1:'.length);
+    expect(prefixMatchLen('http://127.0.0.1/api', 'http://127.0.0.1:')).toBe(-1);
+    for (const [url, prefix] of [
+      ['https://api.example.com/v1', 'https://Api.Example'],
+      ['http://localhost:3000/api', 'HTTP://localhost:30'],
+      ['https://shop.example.com:8443/v1', 'https://Shop.Example.com:84'],
+    ]) {
+      expect(prefixMatchLen(url, prefix), `${prefix} vs ${url}`).toBe(-1);
+    }
+
+    delete globalThis.__exactFaults;
+    const ip = 'http://127.0.0.1';
+    faultOp({ answer: ip, response: { status: 201, headers: {}, body: '' } });
+    faultOp({ answer: 'http://127.0', response: { status: 202, headers: {}, body: '' } });
+    expect(takeFault(ip + '/items', true)).toMatchObject({ status: 201 });
+    expect(takeFault('http://127.0.0.2/items', true)).toMatchObject({ status: 202 });
+
+    // At equal canonical lengths, the last entry of the most specific method wins.
+    delete globalThis.__exactFaults;
+    expect(faultOp({ answer: 'https://api.example:443/a', response: { status: 201, headers: {}, body: 'first' } }).error).toBeUndefined();
+    expect(faultOp({ answer: 'https://api.example/a', response: { status: 202, headers: {}, body: 'second' } }).error).toBeUndefined();
+    expect(takeFault('https://api.example/a', true)).toMatchObject({ status: 202, body: 'second' });
+    expect(faultsJson()).toHaveLength(1);
+    expect(faultOp({ pass: 'https://Api.Example:443/a' }).error).toBeUndefined();
+    expect(takeFault('https://api.example/a', true)).toBe(false);
+
+    delete globalThis.__exactFaults;
+    expect(faultOp({ answer: 'https://api.example/a', response: { status: 202, headers: {}, body: 'first' } }).error).toBeUndefined();
+    expect(faultOp({ answer: 'https://api.example:443/a', response: { status: 201, headers: {}, body: 'second' } }).error).toBeUndefined();
+    expect(takeFault('https://api.example/a', true)).toMatchObject({ status: 201, body: 'second' });
+
+    delete globalThis.__exactFaults;
+    expect(faultOp({ answer: 'https://api.example:443/a', method: 'GET', response: { status: 201, headers: {}, body: 'scoped-first' } }).error).toBeUndefined();
+    expect(faultOp({ answer: 'https://api.example/a', response: { status: 202, headers: {}, body: 'any' } }).error).toBeUndefined();
+    expect(takeFault('https://api.example/a', true)).toMatchObject({ status: 201, body: 'scoped-first' });
+    expect(faultOp({ answer: 'https://api.example/a', method: 'GET', response: { status: 203, headers: {}, body: 'scoped-second' } }).error).toBeUndefined();
+    expect(takeFault('https://api.example/a', true)).toMatchObject({ status: 203, body: 'scoped-second' });
   } finally {
     rt.clock = prevClock;
     rt.LetGo = prevLetGo;

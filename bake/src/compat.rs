@@ -266,6 +266,7 @@ pub(crate) fn compatibility_id_inner(
         if platform == "android" {
             compat.inputs["hermesBytecode"] = meta["bytecodeVersion"].clone();
         }
+        compat.embedded["typescript"] = serde_json::json!(true);
         compat.id = compatibility_digest(&compat.inputs);
     }
     // The origins its declared sources carry are the binary's grants too

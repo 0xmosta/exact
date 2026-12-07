@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { awaitBuildOutput, bakeTarget, buildBake, carriesWebView, copyShaders, developmentBuildEnv, resolveApp, windowsFile } from '../../scripts/app.mjs';
+import { buildHasTypescript } from '../../js/bake/src/__exact_env.mjs';
 import { buildCommand } from '../../scripts/cargo-check.mjs';
 import { namesPlatform } from '../../scripts/app-shells.mjs';
 import { guardFlags, reportBuilt } from '../../scripts/help.mjs';
@@ -299,7 +300,19 @@ export function readPackagedProducts(output) {
 export function writePackagedReceipt(app, build, output, runtime = []) {
   const products = build.products.filter((product) => /\.(exe|dll)$/.test(product.path)).concat(runtime)
     .map((product) => ({ path: windowsFile(app, product.path), sha256: product.sha256 }));
-  writeAtomic(resolve(output, 'receipt.json'), JSON.stringify({ build: { backendOrigin: build.backendOrigin ?? null, products } }, null, 2) + '\n');
+  const compatFile = resolve(output, 'compat.json');
+  const compatSha256 = existsSync(compatFile)
+    ? createHash('sha256').update(readFileSync(compatFile)).digest('hex')
+    : undefined;
+  const typescript = buildHasTypescript(build);
+  writeAtomic(resolve(output, 'receipt.json'), JSON.stringify({
+    build: {
+      ...(typescript !== undefined ? { typescript } : {}),
+      backendOrigin: build.backendOrigin ?? null,
+      ...(compatSha256 ? { compatSha256 } : {}),
+      products,
+    },
+  }, null, 2) + '\n');
 }
 
 /** Remove DLLs from `previousProducts` (captured before publishing the new `receipt.json`) that this packaging

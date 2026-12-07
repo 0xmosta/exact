@@ -67,12 +67,13 @@ function streamTiming(start) {
     messageRate: +(r.messages / seconds).toFixed(2), commitRate: +(r.commits / seconds).toFixed(2), decodeRate: +(r.decodes / seconds).toFixed(2), busy: +(r.busy / 1000 / seconds).toFixed(4), toEntry: pct(r.toEntry), toDecode: pct(r.toDecode), toCommit: pct(r.toCommit) })) };
 }
 import { observe } from './check.js';
-import { faultOp, faultOperationError, faultsJson, fetchesJson, setFaultLog } from '../web/faults.js';
+import { faultOp, faultOperationError, faultsJson, fetchesJson, setFaultLog, urlMatchesPrefix } from '../web/faults.js';
 import { Open } from './held.js';
 
 function dropStreams(prefix) {
   if (typeof prefix !== 'string' || !prefix) return { error: 'drop stream needs a URL prefix' };
-  const matches = [...Open].filter(t => !t.ctl.signal.aborted && t.ctl.active() && t.ctl.streamUrl?.startsWith(prefix));
+  const matches = [...Open].filter(t => !t.ctl.signal.aborted && t.ctl.active() && typeof t.ctl.streamUrl === 'string'
+    && urlMatchesPrefix(t.ctl.streamUrl, prefix));
   if (!matches.length) return { error: `drop stream ${JSON.stringify(prefix)} matched no open stream` };
   for (const { ctl } of matches) {
     ctl.dropped = true;

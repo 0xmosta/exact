@@ -395,3 +395,59 @@ test('a JS development render refuses unknown launch entries directly and over H
     rmSync(dist, { recursive: true, force: true });
   }
 });
+
+test('JS drop stream matches canonical HTTP(S)/WS(S) origins (mixed case, default port, IPv6) with case-sensitive paths', async () => {
+  const saved = new Map(['document', 'location'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  mkdirSync(resolve(ROOT, 'target'), { recursive: true });
+  const dir = mkdtempSync(resolve(ROOT, 'target/fault-drop-'));
+  try {
+    stageRuntime(dir, ['agent.js'], {
+      'navigation.js': { animationClock: '() => ({ register() {}, seek() {} })' },
+      'held.js': { Open: 'new Set()' },
+      'perf.js': {},
+    });
+    writeFileSync(resolve(dir, 'names.js'), 'export default {}; export const types = {}; export const sourceTypes = {};');
+    writeFileSync(resolve(dir, 'faults.js'), 'export * from ' + JSON.stringify(new URL('./faults.js', import.meta.url).href));
+    const { Open } = await import(resolve(dir, 'held.js'));
+    const dropped = [];
+    const openStream = (streamUrl) => {
+      const ctl = { signal: { aborted: false }, active: () => !ctl.signal.aborted, streamUrl, abort() { ctl.signal.aborted = true; dropped.push(streamUrl); } };
+      Open.add({ ctl });
+    };
+    openStream('https://api.example.com/stream/1');
+    openStream('http://[0:0:0:0:0:0:0:1]:9/stream/2');
+    openStream('wss://api.example.com/live/3');
+    globalThis.document = { querySelector: () => null, querySelectorAll: () => [], addEventListener() {} };
+    const exact = { clock: { now: 0 }, After: [], resources: [], commit: fn => fn() };
+    const { install } = await import(resolve(dir, 'agent.js'));
+    install(exact);
+    const send = faults => exact.agentSettled({ op: 'prefer', faults });
+
+    // Path prefix stays case-sensitive.
+    expect((await send({ dropStream: 'https://Api.Example.com:443/Stream' })).error).toMatch(/matched no open stream/);
+    expect(dropped).toEqual([]);
+
+    expect((await send({ dropStream: 'https://Api.Example.com:443/stream' })).error).toBeUndefined();
+    expect((await send({ dropStream: 'http://[::1]:9/stream' })).error).toBeUndefined();
+    expect((await send({ dropStream: 'WSS://API.EXAMPLE.COM:443/live' })).error).toBeUndefined();
+    expect(dropped).toEqual([
+      'https://api.example.com/stream/1',
+      'http://[0:0:0:0:0:0:0:1]:9/stream/2',
+      'wss://api.example.com/live/3',
+    ]);
+
+    // Parity with web wasm (`Runner::drop_streams`): a rooted path prefix must not prepend `location.origin`.
+    globalThis.location = { origin: 'https://app.example' };
+    openStream('https://app.example/events');
+    expect((await send({ dropStream: '/events' })).error).toMatch(/matched no open stream/);
+    expect(dropped).not.toContain('https://app.example/events');
+    expect((await send({ dropStream: 'https://app.example/events' })).error).toBeUndefined();
+    expect(dropped).toContain('https://app.example/events');
+  } finally {
+    for (const [key, desc] of saved) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete globalThis[key];
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

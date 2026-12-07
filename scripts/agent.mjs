@@ -90,7 +90,7 @@ import { fileURLToPath } from 'node:url';
 import { checkOp } from './agent-check.mjs';
 import { compareScreenshot, referenceNote, samplePoints } from './agent-compare.mjs';
 import { dragInWords, parseDrag, heldRead } from './agent-drag.mjs';
-import { driveNotes, runTests, reloadWeb, fetchOrigins, loopbackOrigins, faultRequest, testScope } from './agent-test.mjs';
+import { driveNotes, runTests, reloadWeb, fetchOrigins, loopbackOrigins, resolveNativeFaultOrigins, faultRequest, testScope } from './agent-test.mjs';
 import { phone } from '../host/apple/devices.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
 import { open } from './agent-session.mjs';
@@ -434,7 +434,8 @@ export async function main(argv, injected = {}) {
     );
   // The app's own server, if it has one (LLP 1116.008 D1): started under the store's lock, and stopped if the launch
   // fails.
-  let served = null;
+  const drivesFetchFaults = flags.stdin || ops.some(line => /(?:^|")\s*(?:fail|pass|hold|release)\s+fetch\s+\S/.test(line));
+  let served = null, faultContext = { origins: [] };
   const launch = async () => {
     if (elsewhere) {
       const entry = (await import('./app-server.mjs')).serverEntry(resolveApp(flags.app).dir)?.entry;
@@ -442,6 +443,12 @@ export async function main(argv, injected = {}) {
     } else if (injected.driveServer) served = await injected.driveServer();
     else served = await (await import('./verify.mjs')).driveServer(resolveApp(flags.app).dir, flags.storage, undefined, { fresh: fresh && (compares || !!flags.resetStorage) });
     try {
+      if (drivesFetchFaults) {
+        const app = resolveApp(flags.app);
+        faultContext = host === 'web'
+          ? { origins: fetchOrigins(resolve(flags.webDist ?? defaultWebDist(app))) }
+          : resolveNativeFaultOrigins(app, process.env, { host, device: Boolean(flags.device), reader: flags.reader });
+      }
       return await (injected.open ?? open)({
         host,
         appServerUrl: served?.url,
@@ -686,11 +693,11 @@ export async function main(argv, injected = {}) {
       case 'fail':
       case 'pass':
       case 'hold':
-      case 'release':
-        r = await s.op(
-          faultRequest(op, args, fetchOrigins(resolve(flags.webDist ?? defaultWebDist(resolveApp(flags.app)))), console.warn, { host }),
-        );
+      case 'release': {
+        const { origins, backend, unavailable } = faultContext;
+        r = await s.op(faultRequest(op, args, origins, console.warn, { host, backend, unavailable }));
         break;
+      }
       case 'perf':
         // `during` measures one session's work.
         r = await perfOp(s, args, line, l => {

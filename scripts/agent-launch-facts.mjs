@@ -1,5 +1,5 @@
 // Launch facts shared by the agent CLI, programmatic driver and test runner.
-import { faultPayloadKind, faultPrefixPayload, faultSpecOf, fixtureResponse, fixtureStream, parseFaults } from '../host/web/faults.js';
+import { faultPayloadKind, faultPrefixKey, faultPrefixPayload, faultSpecOf, fixtureResponse, fixtureStream, parseFaults } from '../host/web/faults.js';
 import { equalJson } from '../host/web-js/declared-values.js';
 import { editQuery } from '../host/web/agent-parameters.js';
 
@@ -132,9 +132,12 @@ export function unsupportedPlatformView(nodes, manifest, scope, preferred, line,
 /** What had failed when a test launched: nothing (LLP 1146 D4). */
 export const NO_FAILURES = Object.freeze({ failures: {}, failed: {}, mutations: {}, faults: {}, sourceFaultMessages: {}, journal: 0 });
 
-const faultMarkKey = (f) => f.family === 'stream' || f.family === 'source' || f.family === 'hold' || f.method !== undefined
-  ? JSON.stringify([f.family ?? 'fetch', f.prefix, f.method ?? null])
-  : f.prefix;
+const faultMarkKey = (f) => {
+  const prefix = f.family === 'source' ? f.prefix : faultPrefixKey(f.prefix);
+  return f.family === 'stream' || f.family === 'source' || f.family === 'hold' || f.method !== undefined
+    ? JSON.stringify([f.family ?? 'fetch', prefix, f.method ?? null])
+    : prefix;
+};
 
 const faultFailureCount = (f) => f.failureHits ?? (
   f.family === 'hold' ? 0
@@ -198,7 +201,9 @@ export function leadingFaultStep(st, facts, armed, armedSources, early) {
   if (st.op === 'fail-fetch') {
     early(st);
     add(st.times == null ? st.prefix : `${st.prefix}\t${st.times}`);
-    if (st.times != null) armed.set(st.prefix, st.line);
+    const key = faultPrefixKey(st.prefix);
+    if (st.times != null) armed.set(key, st);
+    else armed.delete(key);
     return true;
   }
   if (st.op === 'fail-source') {
@@ -211,6 +216,7 @@ export function leadingFaultStep(st, facts, armed, armedSources, early) {
     return true;
   }
   if (st.op === 'answer-fetch' || st.op === 'answer-stream') {
+    if (st.op === 'answer-fetch' && st.method === undefined) armed.delete(faultPrefixKey(st.prefix));
     add(faultSpecOf([st.op === 'answer-stream' ? { family: 'stream', prefix: st.prefix, method: st.method, hits: 0, armed: true, stream: st.stream } : { prefix: st.prefix, method: st.method, hits: 0, armed: true, response: st.response }]));
     return true;
   }
@@ -234,7 +240,7 @@ export async function runFaultStep(st, { s, n, leading, beforeData, loaded, host
       if (beforeData && !loaded) early(st);
       await unfired(st.prefix);
       await send({ fail: st.prefix, ...(st.times != null ? { times: st.times } : {}) });
-      if (st.times != null) armed.set(st.prefix, st.line);
+      if (st.times != null) armed.set(faultPrefixKey(st.prefix), st);
       return;
     case 'answer-fetch':
       if (n < leading) return;
@@ -311,7 +317,8 @@ function shapeOf(value) {
  * count, and never the expected operand, which may be a live password's text (LLP 1156.001 D6). */
 export function fetchExpectation(state, step) {
   const method = step.method?.toUpperCase();
-  const entry = (state?.fetches ?? []).find(f => f.prefix === step.prefix && f.method?.toUpperCase() === method);
+  const key = faultPrefixKey(step.prefix);
+  const entry = (state?.fetches ?? []).find(f => f.method?.toUpperCase() === method && faultPrefixKey(f.prefix) === key);
   const label = `fetch ${JSON.stringify(step.prefix)}${method ? ` method ${method}` : ''}`;
   const opSym = COMPARISON_SYMBOLS[step.comparison] ?? step.comparison;
   if (step.kind === 'times') {

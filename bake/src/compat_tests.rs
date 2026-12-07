@@ -1297,9 +1297,11 @@ fn a_stored_module_client_pins_its_module_into_the_id() {
         let error = id(&manifest, "aarch64-apple-ios", Some(bad)).unwrap_err();
         assert_eq!(error, "missing module hash");
     }
-    // Without a store nothing is pinned.
+    // Without a store nothing is pinned, while embedded.typescript still marks the module bake.
+    assert!(plain.embedded.get("typescript").is_none());
     manifest.json["deploy"] = serde_json::json!({"store": {"ios": "0"}});
-    assert!(ios(&manifest, receipt("aa")).inputs["typescriptModule"].is_null());
+    let zero = ios(&manifest, receipt("aa"));
+    assert!(zero.inputs["typescriptModule"].is_null() && zero.embedded["typescript"] == true);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

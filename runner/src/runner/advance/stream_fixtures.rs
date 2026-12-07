@@ -691,9 +691,17 @@ impl<D: DataSource> Runner<D> {
             .faults
             .table()
             .iter()
-            .filter(|f| f.matches_stream(&request.url, &request.method))
-            .max_by_key(|f| f.priority())
-            .and_then(|f| Some((f.prefix.clone(), f.method.clone(), f.stream.clone()?)))?;
+            .filter_map(|f| {
+                f.match_priority(
+                    super::super::faults::FaultFamily::Stream,
+                    &request.url,
+                    &request.method,
+                    true,
+                )
+                .map(|p| (p, f))
+            })
+            .max_by_key(|(p, _)| *p)
+            .and_then(|(_, f)| Some((f.prefix.clone(), f.method.clone(), f.stream.clone()?)))?;
 
         if let Some(why) = request
             .body_from

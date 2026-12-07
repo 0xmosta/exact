@@ -1098,10 +1098,10 @@ step          = "tap" "midi" STRING ( HEX { HEX } | "clock" NUMBER NUMBER ) NL
               | extension-preference NL               (* subsequent calls see the value *)
               | "prefer" midi-fact { midi-fact } NL  (* each fact at most once *)
               | "reload" NL
-              | "fail" "fetch" STRING [ "times" NUMBER ] NL (* later fetches whose URL starts with it fail *)
+              | "fail" "fetch" STRING [ "times" NUMBER ] NL (* later fetches that match the URL prefix fail *)
               | "pass" "fetch" STRING NL             (* it stops failing *)
               | "answer" "source" IDENT "with" json NL (* the source answers anew; its readers ask again *)
-              | "drop" "stream" STRING NL           (* ends open streams whose URL starts with it *)
+              | "drop" "stream" STRING NL           (* ends open streams that match the URL prefix *)
               | "prefer" IDENT STRING NL             (* quoted media preference or root-font-size *)
               | "request" METHOD STRING [ json ] [ "as" ( IDENT | STRING ) ] [ "expect" NUMBER ] NL
                                                      (* the driver writes through the app's server *)
@@ -1458,11 +1458,18 @@ saying so. Before the first step, and
 after a `reload`, the driver waits for the app's data as `clock data` does (its
 module activated, every request in flight answered and each answer's `then`
 landed, the clock unmoved); `before data` skips the wait. `fail fetch "<prefix>"`
-(LLP 1103) makes every later fetch whose URL starts with the prefix fail as a
+(LLP 1103) makes every later fetch that matches the URL prefix fail as a
 refused connection does, on every host: a TypeScript source's `fetch` rejects
 with `FetchError` of kind `"Network"`, a Rust source's request settles
 `Failed { kind: Network }`, and the request never goes out. `times N` (a
 positive whole number) fails only the next N; `pass fetch "<prefix>"` stops it.
+On native hosts, a path such as `"/api/"` can resolve against the selected
+build's `net.fetch` grants, including grants from its Rust data crate. Use a
+full URL when the grants leave the backend ambiguous. HTTP(S) and WS(S) schemes
+and authorities use URL origin normalization, so host case, default ports and
+equivalent IPv6 spellings identify the same prefix. Path, query and fragment
+matching stays literal and case-sensitive. A prefix can also match the URL's
+literal spelling, including a prefix ending inside a host or port.
 Leading the steps, or at the top of the file, `fail fetch` is a launch line,
 armed before the app's first data load; later it is a step. Several prefixes may
 be armed; the longest matching prefix decides, and arming a prefix again
@@ -1524,8 +1531,10 @@ A repeated header keeps its values in order. Request validation, grants, file-bo
 preparation, aborts, deadlines and response-size limits still apply. A refused fixture records no hit
 or answered journal line.
 
-The longest matching prefix wins. At the same prefix, an explicit method wins
-over a rule that matches any method. `fail fetch` replaces the rule for any
+The longest matching prefix wins. Measure the canonical prefix when the origins
+match and the literal prefix for a literal-only match. At equal lengths, an
+explicit method wins over a rule that matches any method, then the later entry
+wins. `fail fetch` replaces the rule for any
 method. `pass fetch` clears all rules at that prefix. Long polls ignore answer entries when choosing a failure, so
 a longer answer prefix does not hide a shorter failure. Otherwise the request
 goes to the network. Each test starts with its own table; `reload` keeps the
