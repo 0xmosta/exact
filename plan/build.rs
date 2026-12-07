@@ -1082,7 +1082,7 @@ fn main() {
     );
     for f in &schema.header {
         let expr = if f.codec == "string" {
-            "r.string()?".into()
+            format!("r.string_for(\"header.{}\")?", f.name)
         } else {
             let Codec::Opt(t) = parse_codec(&f.codec) else {
                 unreachable!()
@@ -1104,10 +1104,10 @@ fn main() {
     // The bytecode and data pools stay in a static plan's bytes.
     let _ = writeln!(
         w,
-        "        let lend = |r: &mut Reader| -> Result<std::borrow::Cow<'static, [u8]>, PlanError> {{ let n = r.count()?; let at = bytes.len() - r.remaining(); let pool = r.bytes(n)?; Ok(match lent {{ Some(lent) => std::borrow::Cow::Borrowed(&lent[at..at + n]), None => std::borrow::Cow::Owned(pool.to_vec()) }}) }};"
+        "        let lend = |r: &mut Reader, table: &'static str| -> Result<std::borrow::Cow<'static, [u8]>, PlanError> {{ let n = r.count_for(table)?; let at = bytes.len() - r.remaining(); let pool = r.bytes(n)?; Ok(match lent {{ Some(lent) => std::borrow::Cow::Borrowed(&lent[at..at + n]), None => std::borrow::Cow::Owned(pool.to_vec()) }}) }};"
     );
-    let _ = writeln!(w, "        let code = lend(&mut r)?;");
-    let _ = writeln!(w, "        let data = lend(&mut r)?;");
+    let _ = writeln!(w, "        let code = lend(&mut r, \"code\")?;");
+    let _ = writeln!(w, "        let data = lend(&mut r, \"data\")?;");
     // The rows read through a sticky reader: no branch per field, and the
     // first failing read's error, as an early return would give it.
     let _ = writeln!(w, "        let mut s = crate::bytes::Sticky::new(r);");
@@ -1120,8 +1120,8 @@ fn main() {
         if lent {
             let _ = writeln!(
                 w,
-                "        let n = s.count(); let at = s.position(); let mut {} = Rows::default();",
-                t.name
+                "        let n = s.count_for(\"{name}\"); let at = s.position(); let mut {name} = Rows::default();",
+                name = t.name
             );
             let _ = writeln!(
                 w,
@@ -1131,8 +1131,8 @@ fn main() {
         } else {
             let _ = writeln!(
                 w,
-                "        let n = s.count(); let mut {} = Vec::with_capacity(s.reserve(n, {row}));",
-                t.name
+                "        let n = s.count_for(\"{name}\"); let mut {name} = Vec::with_capacity(s.reserve(n, {row}));",
+                name = t.name
             );
         }
         let _ = writeln!(w, "        for _ in 0..n {{ if s.failed() {{ break; }}");
@@ -1197,7 +1197,31 @@ fn main() {
     // validate
     let _ = writeln!(w, "    /// Check every cross-reference. A compiler-built plan must pass this before it is encoded; a decoded plan has passed it.");
     let _ = writeln!(w, "    pub fn validate(&self) -> Result<(), PlanError> {{");
-    let _ = writeln!(w, "        if self.code.len() > crate::bytes::MAX_COUNT {{ return Err(PlanError::BadCount(u32::try_from(self.code.len()).unwrap_or(u32::MAX))); }}");
+    for f in &schema.header {
+        if f.codec == "string" {
+            let _ = writeln!(
+                w,
+                "        if self.{f}.len() > crate::bytes::MAX_COUNT {{ return Err(PlanError::BadCount {{ table: \"header.{f}\", count: self.{f}.len() }}); }}",
+                f = f.name
+            );
+        }
+    }
+    let _ = writeln!(w, "        self.validate_strings()?;");
+    let _ = writeln!(
+        w,
+        "        if self.code.len() > crate::bytes::MAX_COUNT {{ return Err(PlanError::BadCount {{ table: \"code\", count: self.code.len() }}); }}"
+    );
+    let _ = writeln!(
+        w,
+        "        if self.data.len() > crate::bytes::MAX_COUNT {{ return Err(PlanError::BadCount {{ table: \"data\", count: self.data.len() }}); }}"
+    );
+    for t in &schema.tables {
+        let _ = writeln!(
+            w,
+            "        if self.{t}.len() > crate::bytes::MAX_COUNT {{ return Err(PlanError::BadCount {{ table: \"{t}\", count: self.{t}.len() }}); }}",
+            t = t.name
+        );
+    }
     let _ = writeln!(w, "        let strings = self.strings.len() as u64; let code_len = self.code.len() as u64; let data_len = self.data.len() as u64;");
     let _ = writeln!(w, "        let _ = (strings, code_len, data_len);");
     let _ = writeln!(

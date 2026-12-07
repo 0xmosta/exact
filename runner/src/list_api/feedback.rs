@@ -373,7 +373,10 @@ impl CollectionFeedback {
         let mut r = Reader::new(bytes);
         (|| -> Result<(Self, CollectionFill), exact_plan::PlanError> {
             if r.u32()? != 4 {
-                return Err(exact_plan::PlanError::BadCount(0));
+                return Err(exact_plan::PlanError::BadCount {
+                    table: "count",
+                    count: 0,
+                });
             }
             let view = r.u32()?;
             let revision = r.u64()?;
@@ -393,7 +396,10 @@ impl CollectionFeedback {
                 || flags & 6 == 6
                 || (flags & 16 != 0 && (flags & 2 != 0 || limit == u32::MAX))
             {
-                return Err(exact_plan::PlanError::BadCount(flags));
+                return Err(exact_plan::PlanError::BadCount {
+                    table: "count",
+                    count: flags as usize,
+                });
             }
             let mut fill = CollectionFill {
                 velocity,
@@ -417,7 +423,10 @@ impl CollectionFeedback {
                 .and_then(|n| n.checked_add(if flags & 256 != 0 { 8 } else { 0 }))
                 != Some(r.remaining())
             {
-                return Err(exact_plan::PlanError::BadCount(count as u32));
+                return Err(exact_plan::PlanError::BadCount {
+                    table: "count",
+                    count,
+                });
             }
             let mut measurements = Vec::with_capacity(count);
             for _ in 0..count {

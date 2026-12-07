@@ -106,7 +106,7 @@ fn inspect_table(plan: &str, out: &str) -> ExitCode {
     let _every = modes::every(true);
     let written = std::fs::read(plan)
         .map_err(|e| e.to_string())
-        .and_then(|bytes| exact_plan::Plan::decode(&bytes).map_err(|e| format!("{e:?}")))
+        .and_then(|bytes| exact_plan::Plan::decode(&bytes).map_err(|e| format!("{e}")))
         .and_then(|plan| emit::Sites::new(&plan).and_then(|sites| inspect::table(&plan, &sites)))
         .and_then(|table| std::fs::write(out, table).map_err(|e| e.to_string()));
     match written {
@@ -457,7 +457,7 @@ fn main() -> ExitCode {
                 .and_then(|rust_sources| {
                     let bytes = std::fs::read(plan).map_err(|e| format!("{plan}: {e}"))?;
                     let decoded =
-                        exact_plan::Plan::decode(&bytes).map_err(|e| format!("{plan}: {e:?}"))?;
+                        exact_plan::Plan::decode(&bytes).map_err(|e| format!("{plan}: {e}"))?;
                     let app = app.as_deref().ok_or("declarations requires --app <dir>")?;
                     write_declarations(
                         std::path::Path::new(out),

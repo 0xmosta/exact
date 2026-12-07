@@ -368,7 +368,7 @@ pub fn within_linked(plan: &[u8], receipt: Option<&str>, compat: &str) -> Result
     let Some(linked) = compat.inputs.and_then(|inputs| inputs.android_linked) else {
         return Ok(());
     };
-    let plan = exact_plan::Plan::decode(plan).map_err(|e| format!("{e:?}"))?;
+    let plan = exact_plan::Plan::decode(plan).map_err(|e| format!("{e}"))?;
     let uses: Vec<String> = exact_runner::uses(&plan)
         .iter()
         .map(|c| c.name().to_string())

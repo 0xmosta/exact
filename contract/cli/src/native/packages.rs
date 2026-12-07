@@ -394,7 +394,7 @@ pub fn write_desktop_packages(
     if !matches!(platform, "linux" | "windows") {
         return Ok(());
     }
-    let plan = exact_plan::Plan::decode(plan).map_err(|e| format!("{e:?}"))?;
+    let plan = exact_plan::Plan::decode(plan).map_err(|e| format!("{e}"))?;
     // Absolute, so the search for installed packages walks past a relative
     // root (`..`, as an app's host crate names its app) to the repository's.
     let app_root =

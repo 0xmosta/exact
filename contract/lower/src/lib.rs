@@ -569,11 +569,7 @@ fn lower_with_sites(
             Ok(None)
         }
         Ok(()) => {
-            let mut plan = l.b.finish().map_err(|e| LowerError {
-                id: "lower-invalid-plan",
-                message: format!("{e:?}"),
-                span: root.span,
-            })?;
+            let mut plan = l.b.finish().map_err(|e| error::plan_error(e, root.span))?;
             // LLP 1101.003 D9: the plan says which medium it was written for.
             plan.surface = match profile {
                 Profile::Terminal => "terminal",

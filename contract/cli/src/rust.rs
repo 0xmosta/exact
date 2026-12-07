@@ -205,8 +205,7 @@ pub fn write_output(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// Pass the call-record names from [`compile_path_for_rust`], or an empty set
 /// for a plan from [`crate::compile`], which cannot import native modules.
 pub fn rust(plan: &Plan, call_records: &BTreeSet<String>) -> Result<String, String> {
-    plan.redecode()
-        .map_err(|e| format!("invalid plan: {e:?}"))?;
+    plan.redecode().map_err(|e| format!("invalid plan: {e}"))?;
     // One struct per shape name and one enum per named `enum` declaration;
     // the plan may hold a type more than once.
     let mut named = BTreeMap::new();

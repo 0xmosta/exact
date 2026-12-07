@@ -210,7 +210,7 @@ pub fn source_plan(entries: &BTreeMap<String, Entry>, plan: &Plan) -> Result<Pla
     }
     builder
         .finish()
-        .map_err(|e| format!("invalid entry source contract: {e:?}"))
+        .map_err(|e| format!("invalid entry source contract: {e}"))
 }
 
 fn signature(plan: &Plan, source: &exact_plan::SourcesRow) -> String {

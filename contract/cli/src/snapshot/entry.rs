@@ -715,7 +715,7 @@ pub(super) fn compile_file(
         let ty = builder.record("", &fields);
         plan = builder
             .finish()
-            .map_err(|e| vec![fail(format!("invalid configuration: {e:?}"))])?;
+            .map_err(|e| vec![fail(format!("invalid configuration: {e}"))])?;
         plan.slots[slot].ty = ty;
         configuration_ty = Some(ty);
     }
@@ -732,7 +732,7 @@ pub(super) fn compile_file(
         let refresh = builder.source(refresh, &params, timeline);
         plan = builder
             .finish()
-            .map_err(|e| vec![fail(format!("invalid refresh signature: {e:?}"))])?;
+            .map_err(|e| vec![fail(format!("invalid refresh signature: {e}"))])?;
         plan.snapshot_refresh = Some(refresh);
     } else {
         super::activities::placements(&mut plan)?;
@@ -740,7 +740,7 @@ pub(super) fn compile_file(
     plan.snapshot_entry = widget.kind.to_owned();
     // The snapshot reader exercises the same validating decoder as its host.
     let plan = Plan::decode_snapshot(&plan.encode(), widget.kind)
-        .map_err(|e| vec![fail(format!("invalid snapshot plan: {e:?}"))])?;
+        .map_err(|e| vec![fail(format!("invalid snapshot plan: {e}"))])?;
     super::inline::check(&plan, widget.families, span)?;
     Ok(plan)
 }

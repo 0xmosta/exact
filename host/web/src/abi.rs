@@ -799,14 +799,18 @@ impl<D: DataSource> Bridge<D> {
         }
         use exact_motion::{HoldEnd, Property, Value};
         let decoded = (|| -> Result<_, exact_plan::PlanError> {
-            let mut r = exact_plan::bytes::Reader::new(
-                self.input
-                    .get(..len)
-                    .filter(|_| len == 48)
-                    .ok_or(exact_plan::PlanError::BadCount(len as u32))?,
-            );
+            let mut r =
+                exact_plan::bytes::Reader::new(self.input.get(..len).filter(|_| len == 48).ok_or(
+                    exact_plan::PlanError::BadCount {
+                        table: "count",
+                        count: len,
+                    },
+                )?);
             if r.u32()? != 1 {
-                return Err(exact_plan::PlanError::BadCount(0));
+                return Err(exact_plan::PlanError::BadCount {
+                    table: "count",
+                    count: 0,
+                });
             }
             Ok((
                 r.u32()?,

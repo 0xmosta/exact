@@ -108,7 +108,7 @@ pub(crate) fn name_into(
             format!("the app bake must write OUT_DIR/app.plan before compatibility_id: {e}")
         })?;
         let plan = exact_plan::Plan::decode(&bytes)
-            .map_err(|e| format!("the baked plan is invalid: {e:?}"))?;
+            .map_err(|e| format!("the baked plan is invalid: {e}"))?;
         let entries = entries.values().map(|entry| &entry.plan);
         composed(
             app,

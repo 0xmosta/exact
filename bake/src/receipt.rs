@@ -82,7 +82,7 @@ pub(crate) fn emit(
         format!("the app bake must write OUT_DIR/app.plan before compatibility_id: {e}")
     })?;
     let mut plan = exact_plan::Plan::decode(&plan_bytes)
-        .map_err(|e| format!("the baked plan is invalid: {e:?}"))?;
+        .map_err(|e| format!("the baked plan is invalid: {e}"))?;
     if plan.app_id.is_empty() {
         plan.app_id.clone_from(&manifest.id);
         plan_bytes = plan.encode();
@@ -667,10 +667,10 @@ fn decode_graph_plan(
 ) -> Result<exact_plan::Plan, String> {
     if let Some(name) = entry {
         if name.is_empty() {
-            return exact_plan::Plan::decode(plan_bytes).map_err(|e| format!("the plan: {e:?}"));
+            return exact_plan::Plan::decode(plan_bytes).map_err(|e| format!("the plan: {e}"));
         }
         if name == "watch" && manifest.watch()?.is_some() {
-            return exact_plan::Plan::decode(plan_bytes).map_err(|e| format!("the plan: {e:?}"));
+            return exact_plan::Plan::decode(plan_bytes).map_err(|e| format!("the plan: {e}"));
         }
         let declared = manifest.widgets()?.iter().any(|w| w.kind == name)
             || manifest.live_activities()?.iter().any(|a| a.kind == name);
@@ -678,7 +678,7 @@ fn decode_graph_plan(
             return Err(format!("unknown entry `{name}` in app.json"));
         }
         return exact_plan::Plan::decode_snapshot(plan_bytes, name)
-            .map_err(|e| format!("the plan: {e:?}"));
+            .map_err(|e| format!("the plan: {e}"));
     }
     match exact_plan::Plan::decode(plan_bytes) {
         Ok(plan) => Ok(plan),
@@ -695,7 +695,7 @@ fn decode_graph_plan(
             }
             Err(format!("the plan: {:?}", exact_plan::PlanError::WrongEntry))
         }
-        Err(e) => Err(format!("the plan: {e:?}")),
+        Err(e) => Err(format!("the plan: {e}")),
     }
 }
 

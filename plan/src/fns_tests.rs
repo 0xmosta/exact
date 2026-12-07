@@ -193,11 +193,22 @@ fn wire_code_pool_limit_refuses_oversized_pool_on_validate() {
     oversized.code = std::borrow::Cow::Owned(pool);
     assert_eq!(
         oversized.validate(),
-        Err(PlanError::BadCount(MAX_COUNT as u32 + 1))
+        Err(PlanError::BadCount {
+            table: "code",
+            count: MAX_COUNT + 1,
+        })
+    );
+    let err = PlanBuilder::from_plan(oversized).finish().unwrap_err();
+    assert_eq!(
+        err,
+        PlanError::BadCount {
+            table: "code",
+            count: MAX_COUNT + 1,
+        }
     );
     assert_eq!(
-        PlanBuilder::from_plan(oversized).finish(),
-        Err(PlanError::BadCount(MAX_COUNT as u32 + 1))
+        err.to_string(),
+        "the plan's code pool comes to 67,108,865 bytes, over the plan format's limit of 67,108,864 bytes (MAX_COUNT)"
     );
 }
 

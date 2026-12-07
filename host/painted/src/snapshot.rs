@@ -62,7 +62,7 @@ impl<D: DataSource> Session<D> {
         font_scale: f32,
     ) -> Result<Self, String> {
         let plan = Plan::decode_snapshot(entry.plan, entry.kind)
-            .map_err(|e| format!("widget {}: plan: {e:?}", entry.kind))?;
+            .map_err(|e| format!("widget {}: plan: {e}", entry.kind))?;
         let carried = exact_runner::entry::slots(&plan, entry.props, entry.configuration)?;
         link_grammars();
         let text = TextEngine::shared_for_plan(&plan, assets);
@@ -158,7 +158,7 @@ pub fn timeline<D: DataSource>(
         return Err("widget refresh timed out".into());
     }
     let plan = Plan::decode_snapshot(entry.plan, entry.kind)
-        .map_err(|e| format!("widget {}: plan: {e:?}", entry.kind))?;
+        .map_err(|e| format!("widget {}: plan: {e}", entry.kind))?;
     link_grammars();
     let kernel = Kernel::new(Box::new(exact_kernel::MonospaceMeasurer::default()));
     let mut runner = Runner::boot(

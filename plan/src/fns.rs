@@ -260,9 +260,10 @@ impl Plan {
     /// - every `fns` row is reached from some root through callees.
     pub(crate) fn validate_fns(&self) -> Result<(), PlanError> {
         if self.code.len() > MAX_COUNT {
-            return Err(PlanError::BadCount(
-                u32::try_from(self.code.len()).unwrap_or(u32::MAX),
-            ));
+            return Err(PlanError::BadCount {
+                table: "code",
+                count: self.code.len(),
+            });
         }
         if self.fns.is_empty() {
             return Ok(());
