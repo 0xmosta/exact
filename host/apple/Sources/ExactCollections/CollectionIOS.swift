@@ -253,14 +253,14 @@ extension CollectionHost {
     }
     /// The content size the list's extent needs.
     private func fit(_ node: NodeView, _ scroll: UIScrollView, extent: Double) {
-        let content = node.contentBox()
+        let content = node.contentBox(), origin = node.contentGridOrigin
         if entries[node.id]?.snapshot.horizontal ?? false {
             let right = node.layoutBounds.width - content.maxX
-            let width = max(node.scrollFloorWidth(scroll), PixelGrid.length(max(CGFloat(extent) + content.minX + right, node.content.width), from: node.grid?.origin ?? .zero, vertical: false, scale: presenter?.gridScale ?? 1))
+            let width = max(node.scrollFloorWidth(scroll), PixelGrid.length(max(CGFloat(extent) + content.minX + right, node.content.width), from: origin, vertical: false, scale: presenter?.gridScale ?? 1))
             if scroll.contentSize.width != width { scroll.contentSize.width = width }
         } else {
             let bottom = node.layoutBounds.height - content.maxY
-            let height = max(node.scrollFloor(scroll), PixelGrid.length(max(CGFloat(extent) + content.minY + bottom, node.content.height), from: node.grid?.origin ?? .zero, vertical: true, scale: presenter?.gridScale ?? 1))
+            let height = max(node.scrollFloor(scroll), PixelGrid.length(max(CGFloat(extent) + content.minY + bottom, node.content.height), from: origin, vertical: true, scale: presenter?.gridScale ?? 1))
             // A scroll to the top holds it back as it holds a scroller's
             let size = CGSize(width: scroll.contentSize.width, height: height)
             if !node.holdsSize(scroll, for: size), scroll.contentSize != size { scroll.contentSize = size }

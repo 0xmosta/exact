@@ -228,12 +228,11 @@ impl Observations {
         self.clear_scroll_max();
     }
 
-    /// Measure again the readers of `owner`'s band, the session's for `None`,
-    /// and every box that ignores, since a change to a band or a keyboard can
-    /// move what any of them takes.
+    /// Measure again the readers and takers of `owner`'s band, the session's for `None`, since a
+    /// change to a band or a keyboard can move what any of them observes or takes in that space.
     pub(crate) fn invalidate_band(&mut self, owner: Option<u32>) {
         self.readouts.retain(|_, r| r.owner != owner);
-        self.takings.measured.clear();
+        self.takings.measured.retain(|_, &mut o| o != owner);
     }
 
     /// Forget cached readouts for `readers` so the next layout checks them against the current candidate.
@@ -431,6 +430,7 @@ impl Kernel {
             .ok_or(LayoutError::UnknownView(view))?;
         check_band(band.as_ref(), contributions)?;
         let cleared = super::block::clearance(&self.arena, slot);
+        let eff_before = reservation::effective_reserved(&self.arena, slot);
         let band = band.map(|raw| provenance::incoming(raw, contributions));
         // The root's own additional insets as UIKit applied them, which D3 clears
         let root = self.arena.local_id(slot);
@@ -443,16 +443,18 @@ impl Kernel {
             None => observations.root_effects.remove(&slot).is_some(),
         };
         if observations.bands.insert(slot, band) == Some(band) {
-            // The root's own effect alone moved: what it moves is the clearance and its slots
-            let moved = effect_moved && super::block::clearance(&self.arena, slot) != cleared;
-            return Ok(
-                moved || effect_moved && super::block::Blocks::slots_moved(&self.arena, slot)
-            );
+            if !effect_moved || reservation::effective_reserved(&self.arena, slot) == eff_before {
+                return Ok(false);
+            }
+            self.arena.observations.invalidate_band(Some(slot));
+            let moved = super::block::clearance(&self.arena, slot) != cleared;
+            let slots = super::block::Blocks::slots_moved(&self.arena, slot);
+            return Ok(moved || slots || self.band_read(Some(slot)));
         }
         observations.invalidate_band(Some(slot));
         let moved = super::block::clearance(&self.arena, slot) != cleared;
         let slots = super::block::Blocks::slots_moved(&self.arena, slot);
-        Ok(moved || slots || self.band_read())
+        Ok(moved || slots || self.band_read(Some(slot)))
     }
 
     /// Set the session view's band, top right bottom left in the document's
@@ -467,7 +469,7 @@ impl Kernel {
         }
         self.arena.observations.session = band;
         self.arena.observations.invalidate_band(None);
-        Ok(self.band_read())
+        Ok(self.band_read(None))
     }
 
     /// The session view's band last set, top right bottom left in the document's space.
@@ -482,17 +484,21 @@ impl Kernel {
             .and_then(|s| self.arena.observations.band(s))
     }
 
-    /// Whether a band's change can move a layout though the content root
-    /// does not move: some box reads an observation, some box inside a
-    /// root ignores the band (an owner's root's taking is its clearance),
-    /// or some box other than an owner's root has bars, whose slots begin
-    /// past what it observes (D12); an owner's root's own bars move with its
-    /// band only where it takes an edge (`Blocks::slots_moved`).
-    pub(super) fn band_read(&self) -> bool {
+    /// Whether a band change in `owner` (`None` for the session) can move a layout though the
+    /// content root does not move: some box in that space reads an observation, some non-root box
+    /// in that space ignores the band, or some non-root box in that space has bars (D12).
+    pub(super) fn band_read(&self, owner: Option<u32>) -> bool {
         let arena = &self.arena;
-        !arena.readers.observers.is_empty()
-            || (arena.ignoring.iter()).any(|s| !super::block::owns(arena, s))
-            || super::bar::slotted(arena)
+        let in_space = |s: u32| match super::area::holder(arena, s) {
+            super::area::Holder::Owner(o) => owner == Some(o),
+            _ => owner.is_none(),
+        };
+        arena.readers.observers.iter().any(in_space)
+            || (arena.ignoring.iter()).any(|s| !super::block::owns(arena, s) && in_space(s))
+            || (!arena.observations.bars.styled.is_empty()
+                && super::bar::parents(arena)
+                    .into_iter()
+                    .any(|p| !super::block::owns(arena, p) && in_space(p)))
     }
 
     /// What `view` observes of its safe area, top right bottom left, as the
@@ -959,7 +965,7 @@ impl Kernel {
                 f.x + left,
             ];
             let now = (
-                reservation::reserved(arena, s),
+                reservation::effective_reserved(arena, s),
                 edges,
                 super::bar::reserved(arena, s, None),
             );
@@ -997,7 +1003,7 @@ impl Kernel {
         let readers: Vec<u32> = (observations.readouts.keys().copied())
             .filter(|&r| under(r))
             .collect();
-        let takers: Vec<u32> = (observations.takings.measured.iter().copied())
+        let takers: Vec<u32> = (observations.takings.measured.keys().copied())
             .filter(|&t| under(t))
             .collect();
         let observations = &mut self.arena.observations;

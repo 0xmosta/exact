@@ -961,7 +961,9 @@ extension NodeView {
     /// frame lies, so its glyphs are as crisp as the box's own edges.
     func textPlace(scale: CGFloat) -> CGPoint {
         let origin = grid?.origin ?? .zero
-        return PixelGrid.place(paragraphBox(), in: origin, scale: origin.scale > 0 ? CGFloat(origin.scale) : scale).drawn.origin
+        let o = laidOutOrigin
+        let placed = PixelGrid.place(paragraphBox().offsetBy(dx: -o.x, dy: -o.y), in: origin, scale: origin.scale > 0 ? CGFloat(origin.scale) : scale).drawn.origin
+        return CGPoint(x: placed.x + o.x, y: placed.y + o.y)
     }
 
     /// The paragraph's pixels at its box (`textPlace`), as a label is at

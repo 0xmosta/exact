@@ -214,7 +214,7 @@ extension NodeView {
     }
     func layoutField() {
         guard let field else { return }
-        field.frame = isNativeTextControl ? bounds : contentBox()
+        field.frame = isNativeTextControl ? ownBox : contentBox()
         layoutStepper()
         #if !os(tvOS)
         if let chrome = searchChrome {

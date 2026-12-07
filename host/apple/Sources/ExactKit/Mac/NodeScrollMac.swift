@@ -3,13 +3,26 @@
 #if os(macOS)
 import AppKit
 
+extension NSScrollView {
+    /// Effective clip-origin scroll range accounting for `contentInsets` and magnification (`ScrollInsetsMac`).
+    var scrollRange: (minX: CGFloat, maxX: CGFloat, minY: CGFloat, maxY: CGFloat) {
+        let i = contentInsets, z = max(magnification, 0.01)
+        let port = contentView.bounds.size
+        let doc = documentView?.frame.size ?? port
+        let minX = -i.left / z, minY = -i.top / z
+        let maxX = max(minX, doc.width + i.right / z - port.width)
+        let maxY = max(minY, doc.height + i.bottom / z - port.height)
+        return (minX, maxX, minY, maxY)
+    }
+}
+
 extension NodeView {
     @objc func clipScrolled() {
         // A collection's knob keeps the offset the reader saw (CollectionMac.swift).
         if let sv = scroll, presenter?.collections.admitsScroll(sv) == false { return }
         if let sv = scroll {
-            let o = sv.contentView.bounds.origin
-            presenter?.onScrolled?(id, Double(o.x - sv.contentShift.x), Double(o.y - sv.contentShift.y))
+            let o = sv.contentView.bounds.origin, r = sv.scrollRange
+            presenter?.onScrolled?(id, Double(o.x - sv.contentShift.x - r.minX), Double(o.y - sv.contentShift.y - r.minY))
         }
         if let sv = scroll { presenter?.session?.frameHealth.trackScrolled(sv) }
         presenter?.stickies.scrolled(id)
@@ -33,32 +46,32 @@ extension NodeView {
     }
     func sendScrollEvent() {
         if let sv = scroll, let zoom = sv.zoom { return sendZoomScrollEvent(sv, zoom) }
-        guard handlers.contains("scroll"), let sv = scroll,
-              case let raw = sv.contentView.bounds.origin,
-              case let point = NSPoint(x: raw.x - sv.contentShift.x, y: raw.y - sv.contentShift.y),
-              point != lastScrollEvent,
-              presenter?.views[id] === self, hasLayoutBox else { return }
+        guard handlers.contains("scroll"), let sv = scroll else { return }
+        let raw = sv.contentView.bounds.origin, r = sv.scrollRange
+        let point = NSPoint(x: raw.x - sv.contentShift.x - r.minX, y: raw.y - sv.contentShift.y - r.minY)
+        guard point != lastScrollEvent, presenter?.views[id] === self, hasLayoutBox else { return }
         lastScrollEvent = point
         // CSS's extents (`ScrollEvent`): the port, and the port plus the range the clip
         // view clamps to, so at the end `scrollHeight - scrollTop - clientHeight` is 0 (chat F4).
-        let port = sv.contentView.bounds.size, document = sv.documentView?.frame.size ?? port
-        let range = CGSize(width: max(0, document.width - port.width), height: max(0, document.height - port.height))
+        let port = sv.contentView.bounds.size
+        let range = CGSize(width: max(0, r.maxX - r.minX), height: max(0, r.maxY - r.minY))
         presenter?.scroll(id, [point.x, point.y, port.width + range.width, port.height + range.height,
                                port.width, port.height].map(Double.init))
     }
 
     func applyPendingScroll(instant: Bool = false) {
         defer { pendingScrollTop = nil; pendingScrollLeft = nil }
-        guard let sv = scroll, let doc = sv.documentView else { return }
+        guard let sv = scroll, sv.documentView != nil else { return }
         guard hasLayoutBox else {
             if hiddenScroll == nil { hiddenScroll = beforeLayoutScroll ?? .zero }
             return
         }
+        let r = sv.scrollRange
         if let saved = hiddenScroll {
             hiddenScroll = nil
             let target = NSPoint(
-                x: min(max(saved.x + sv.contentShift.x, 0), max(0, doc.bounds.width - sv.contentView.bounds.width)),
-                y: min(max(saved.y + sv.contentShift.y, 0), max(0, doc.bounds.height - sv.contentView.bounds.height)))
+                x: min(max(saved.x + sv.contentShift.x + r.minX, r.minX), r.maxX),
+                y: min(max(saved.y + sv.contentShift.y + r.minY, r.minY), r.maxY))
             if sv.contentView.bounds.origin != target {
                 sv.contentView.scroll(to: target)
                 sv.reflectScrolledClipView(sv.contentView)
@@ -66,8 +79,8 @@ extension NodeView {
         }
         guard pendingScrollTop != nil || pendingScrollLeft != nil else { return }
         cancelElementScroll()
-        let y = pendingScrollTop.map { let v = CGFloat($0) + sv.contentShift.y; return v == sv.contentView.bounds.minY ? sv.contentView.bounds.minY : min(max(v, 0), max(0, doc.bounds.height - sv.contentView.bounds.height)) } ?? sv.contentView.bounds.minY
-        let x = pendingScrollLeft.map { let v = CGFloat($0) + sv.contentShift.x; return v == sv.contentView.bounds.minX ? sv.contentView.bounds.minX : min(max(v, 0), max(0, doc.bounds.width - sv.contentView.bounds.width)) } ?? sv.contentView.bounds.minX
+        let y = pendingScrollTop.map { let v = CGFloat($0) + sv.contentShift.y + r.minY; return v == sv.contentView.bounds.minY ? sv.contentView.bounds.minY : min(max(v, r.minY), r.maxY) } ?? sv.contentView.bounds.minY
+        let x = pendingScrollLeft.map { let v = CGFloat($0) + sv.contentShift.x + r.minX; return v == sv.contentView.bounds.minX ? sv.contentView.bounds.minX : min(max(v, r.minX), r.maxX) } ?? sv.contentView.bounds.minX
         let target = NSPoint(x: x, y: y), at = sv.contentView.bounds.origin
         guard at != target else { return }
         // An authored offset is not snapped: along an axis it moves, the scroller rests on no snap area (`ScrollSnap.resnap`).

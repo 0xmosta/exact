@@ -166,6 +166,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             // even when the value stands (a list hiding its hidden sections every batch).
             guard super.isHidden != hidden else { return }
             super.isHidden = hidden
+            coverHiddenChanged()
             if !hidden {
                 presenter?.shownAgain(self); materializeAppearingGlass()
                 presenter?.session?.rasters?.affected(under: self)
@@ -537,9 +538,9 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         let ring = focusRing ?? CAShapeLayer()
         #if os(tvOS)
         // Across a room the ring stands clear of the content: outside the box, padded and rounded.
-        ring.path = UIBezierPath(roundedRect: clipsToBounds ? bounds.insetBy(dx: 2, dy: 2) : bounds.insetBy(dx: -10, dy: -5), cornerRadius: 12).cgPath
+        ring.path = UIBezierPath(roundedRect: clipsToBounds ? ownBox.insetBy(dx: 2, dy: 2) : ownBox.insetBy(dx: -10, dy: -5), cornerRadius: 12).cgPath
         #else
-        ring.path = roundedPath(in: bounds.insetBy(dx: 1.5, dy: 1.5), inset: 1.5).cgPath
+        ring.path = roundedPath(in: ownBox.insetBy(dx: 1.5, dy: 1.5), inset: 1.5).cgPath
         #endif
         ring.fillColor = nil
         #if os(tvOS)
@@ -960,7 +961,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if isSurfaceControl, !inert, !isHidden, !cssVisibilityHidden, isUserInteractionEnabled, hitBounds.contains(point) { return self }
         // A touch landing on a native swipe row: its cell mounts now, before
         // UIKit gathers the touch's recognizers, so the cell's swipe sees it.
-        if event?.type == .touches, props["swipeContent"] != nil, !isHidden, isUserInteractionEnabled, bounds.contains(point) {
+        if event?.type == .touches, props["swipeContent"] != nil, !isHidden, isUserInteractionEnabled, ownBox.contains(point) {
             presenter?.swipeActions.touch(self)
         }
         // UIKit's default rejects a view when alpha is near zero. CSS opacity
@@ -974,7 +975,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             // A scroller's scroll view drawn past its box, into the page's bands or by reach, takes
             // touches there too (LLP 1130 D3, LLP 1123 D13).
             let outset = scrollView == nil ? .zero : scrollOutset
-            let box = surface?.frame ?? laidOutBox
+            let box = surface?.frame ?? ownBox
             let outsideX = point.x < box.minX - outset.left || point.x > box.maxX + outset.right
             let outsideY = point.y < box.minY - outset.top || point.y > box.maxY + outset.bottom
             if outsideX && (style["overflow_x"]?.string ?? "visible") != "visible" { return nil }
@@ -1170,11 +1171,13 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// A native container comes or goes under the same authored parent
     /// (`GlassGroups.moving`, boot navigation): no authored reparenting.
     package static var containerMoves = 0
+    package override func willMove(toSuperview newSuperview: UIView?) { coverWillMove(to: newSuperview); super.willMove(toSuperview: newSuperview) }
     package override func didMoveToSuperview() {
         Self.scrollLayoutEpoch &+= 1; textStyleEpoch &+= 1; presenter?.menus.kept.syncOwed = true
         presenter?.session?.rasters?.destinationsChanged(under: self)
         if Self.containerMoves == 0 { pressEpoch &+= 1; cancelPressContact(reparenting: true); presenter?.unshown(self) } // a new parent: shown elsewhere
         super.didMoveToSuperview()
+        coverDidMoveToSuperview()
         if superview != nil { presenter?.session?.natives.retryWaitingScreens(in: self) }
         Self.textRasterAncestryChanged(self)
         Self.extensionsUnder(self)
@@ -1195,7 +1198,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if skipUnchangedStyle(s) { return }
         styleApplied = true; boxLayerDisplayed = false
         style = s
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         // A scroller's rows are among the writer's inputs: new ones write it again with the batch's others (LLP 1123 D14)
         if extras?.scrollTerms != nil, scrollView != nil, ScrollInsetsIOS.Rows(style: old) != ScrollInsetsIOS.Rows(style: s) {
             presenter?.owners.write(id)
@@ -1210,7 +1213,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if kind == "image" || symbolView != nil { updateSymbol() }
         syncDynamicRange(from: old)
         if s["clip_path"] != nil || clipPath != nil {
-            (clipPath, clipRule) = (ClipPath.path(s["clip_path"], size: bounds.size), ClipPath.rule(s["clip_path"]))
+            (clipPath, clipRule) = (ClipPath.path(s["clip_path"], size: laidOutBox.size), ClipPath.rule(s["clip_path"]))
         }
         applyBoxMask()
         applyFilter()
@@ -1218,6 +1221,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         syncVibrancy()
         presenter?.accent.restyled(self)
         syncScroll()
+        coverStyleChanged(from: old, to: s)
         applyAffordances()
         if textArea != nil { styleTextArea() }
         if field != nil { applyFieldStyle() }
@@ -1244,7 +1248,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if extras?.scrollportHolder != nil { ScrollportBars.raise(in: self) }
         if scrolls && scroll == nil && !scrollWaits && !groupedOwner {
             if reach != .zero { setReach(.zero) } // the box's own reach, or a native list's, goes as the scroll view comes
-            let sv = ScrollView(frame: bounds)
+            let sv = ScrollView(frame: laidOutBox)
             sv.holdChildren()
             sv.backgroundColor = .clear
             sv.contentInsetAdjustmentBehavior = .never
@@ -1384,13 +1388,14 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             // A canvas nested under a canvas painted through its surface: its
             // picture into the ancestor's capture (LLP 1014); its own Metal
             // layer is not seen there.
-            UIImage(cgImage: picture).draw(in: bounds)
+            UIImage(cgImage: picture).draw(in: laidOutBox)
         }
         // The first pixel is on its way: the GPU module may load now (LLP
         // 1009 D4), on the next turn (LLP 1014's readback fixture found a
         // batch's own attempt too early).
         if presenter?.views[id] === self { firstDraw?.drawn() }
-        let path = roundedPath(in: bounds)
+        let box = ownBox
+        let path = roundedPath(in: box)
         let uniform = number("border_width")
         // A box Core Animation can say is the layer's (`applyBoxLayer`);
         // the background within its `background-clip` (LLP 1077 D6).
@@ -1402,9 +1407,9 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             let widths = ["top", "right", "bottom", "left"].map { devicePixels(number("border_width_" + $0, uniform)) }
             let top = color("border_color_top", .clear)
             let colors = ["top", "right", "bottom", "left"].map { color("border_color_" + $0, top).cgColor }
-            let radii = BorderPaint.radii(style, in: bounds)
+            let radii = BorderPaint.radii(style, in: box)
             let styles = ["top", "right", "bottom", "left"].map { style["border_style_" + $0]?.string ?? "solid" }
-            BorderPaint.paint(ctx, box: bounds, widths: widths, colors: colors, radii: radii, styles: styles, shape: CornerShape(style["corner_shape"]))
+            BorderPaint.paint(ctx, box: box, widths: widths, colors: colors, radii: radii, styles: styles, shape: CornerShape(style["corner_shape"]))
         }
         // The pixels are drawn only where no layer shows them, or where a capture draws a pixelated image's samples
         let drawsImage = imageLayer == nil || (flightLook == nil && Capture.capturing && ImageLink.pixelated?.owns(imageLayer) == true)
@@ -1454,7 +1459,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if !cssVisibilityHidden, Capture.capturing, let picture = Capture.web[id] {
             // A capture that populated an arm snapshot draws that one WebKit
             // source at the node's hierarchy position (@ref LLP 1020 D4).
-            picture.draw(in: bounds)
+            picture.draw(in: ownBox)
         }
     }
 

@@ -52,14 +52,16 @@ final class GroupedReachIOSTests: GroupedListFixture {
         XCTAssertEqual([collection.contentInset.left, collection.contentInset.right], [0, 0])
         XCTAssertEqual([collection.adjustedContentInset.left, collection.adjustedContentInset.right], [0, 0])
         XCTAssertEqual(try cell(), card, "the cards inset from the band once")
-        // A shallower reservation or an ignored container side shrinks the allowance through layout margins while the
-        // collection still spans the band
+        // Under ancestor covering, the collection receives UIKit's real side safe area; per LLP 1123 D14, UIKit's
+        // compositional list layout still clears at least its own `safeAreaInsets` without negative content insets
+        // when a reservation is shallower or the container edge is ignored
         if band.right > 20 {
+            XCTAssertEqual(collection.safeAreaInsets.right, band.right, accuracy: 0.5, "ancestor cover propagates UIKit's side band")
             write(.init(reach: [0, band.right, 0, band.left], reserved: [nil, 20, nil, nil]))
-            XCTAssertEqual(try cell().maxX, card.maxX + (band.right - 20), accuracy: 0.5, "shallower reservation clears only 20")
+            XCTAssertEqual(try cell().maxX, card.maxX, accuracy: 0.5, "UIKit's real safe area floor holds the card")
             XCTAssertEqual(collection.adjustedContentInset.right, 0, accuracy: 0.5)
             write(.init(reach: [0, band.right, 0, band.left], container: [true, false, true, true]))
-            XCTAssertEqual(try cell().maxX, card.maxX + band.right, accuracy: 0.5, "ignored container clears none of the band")
+            XCTAssertEqual(try cell().maxX, card.maxX, accuracy: 0.5, "ignored container keeps UIKit's safe area floor with no negative inset")
             XCTAssertEqual(collection.adjustedContentInset.right, 0, accuracy: 0.5)
             write(.init(reach: [0, band.right, 0, band.left]))
             XCTAssertEqual(try cell(), card, "restored to full band")
@@ -149,7 +151,7 @@ final class GroupedReachIOSTests: GroupedListFixture {
         let box = CGRect(x: 0, y: band.top, width: root.view.bounds.width, height: root.view.bounds.height - band.top - band.bottom)
         p.apply(wireBatch([["op": "frame", "id": 1, "x": box.minX, "y": box.minY, "w": box.width, "h": box.height]]))
         root.view.layoutIfNeeded()
-        let header = { () -> CGFloat in collection.layoutIfNeeded(); return avatar.convert(avatar.bounds, to: node).minX }
+        let header = { () -> CGFloat in collection.layoutIfNeeded(); return avatar.convert(avatar.bounds, to: node).minX - node.laidOutBox.minX }
         let card = { () throws -> CGRect in
             collection.layoutIfNeeded()
             return collection.convert(try XCTUnwrap(collection.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))).frame, to: root.view)

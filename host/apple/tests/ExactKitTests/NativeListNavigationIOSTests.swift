@@ -451,7 +451,7 @@ final class NativeListNavigationIOSTests: XCTestCase {
             id == listID ? GroupedListModel(sections: [.init(view: sectionID, rows: rows)]) : nil
         }
         let children = route.node.container.subviews.compactMap { ($0 as? NodeView).map { $0 === original ? listID : $0.id } }
-        let frame = original.frame
+        let frame = original.grid?.layout ?? original.frame
         var listProps = ["id": "list-second", "listStyle": "inset-grouped"]
         if let initialTop { listProps["scrollTop"] = String(initialTop) }
         if followEnd { listProps["scrollFollowEnd"] = "true" }
@@ -491,7 +491,7 @@ final class NativeListNavigationIOSTests: XCTestCase {
         spin(0.3)
         // If the initial scroll collapsed the large title during `spin`, the live kernel updated
         // `route.node` and `original`; sync the injected list's box and terms with `original`.
-        if original.frame != node.frame || original.extras?.scrollTerms != node.extras?.scrollTerms {
+        if original.grid?.layout != node.grid?.layout || original.extras?.scrollTerms != node.extras?.scrollTerms {
             try followKernelTerms(session, to: node)
             collection.layoutIfNeeded()
         }
@@ -502,7 +502,7 @@ final class NativeListNavigationIOSTests: XCTestCase {
     /// the kernel still lays out the scroller it knows there and answers a change of the band for it.
     private func followKernelTerms(_ session: ExactSession, to node: NodeView) throws {
         let original = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "list-second" && $0 !== node })
-        let box = original.frame
+        let box = original.grid?.layout ?? original.frame
         session.presenter.apply(wireBatch([["op": "frame", "id": node.id, "x": Double(box.minX), "y": Double(box.minY), "w": Double(box.width), "h": Double(box.height)],
                                            termsOp(node.id, try XCTUnwrap(original.extras?.scrollTerms))]))
     }

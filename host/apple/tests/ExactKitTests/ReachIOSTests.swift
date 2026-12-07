@@ -143,11 +143,11 @@ final class ReachIOSTests: XCTestCase {
         let (list, listScroll, listOwner) = try scroller(in: scene, at: .middle)
         list.setReach(reach)
         ScrollInsetsIOS.write(listScroll, in: listOwner, terms: terms, rows: .init())
-        XCTAssertEqual([listScroll.frame.minX, listScroll.frame.width], [-30, list.laidOutBox.width + 50])
+        XCTAssertEqual([listScroll.frame.minX - list.laidOutBox.minX, listScroll.frame.width], [-30, list.laidOutBox.width + 50])
         XCTAssertEqual(listScroll.contentSize.width, list.laidOutBox.width, accuracy: 0.5)
         XCTAssertEqual(listScroll.contentSize.width + listScroll.adjustedContentInset.left + listScroll.adjustedContentInset.right,
                        listScroll.bounds.width, accuracy: 0.5, "no sideways range")
-        XCTAssertEqual(listScroll.convert(CGPoint.zero, to: list).x, 0, accuracy: 0.5, "the content's left is the box's")
+        XCTAssertEqual(listScroll.convert(CGPoint.zero, to: list).x, list.laidOutBox.minX, accuracy: 0.5, "the content's left is the box's")
         // A scroller of both axes, 2000 wide: CSS `scrollLeft` lies past the left inset, in a write,
         // the `scroll` event, the kernel's position and a touch in the strip
         let (node, scroll, owner) = try scroller(in: scene, at: .middle, wide: true)
@@ -164,7 +164,7 @@ final class ReachIOSTests: XCTestCase {
         XCTAssertEqual([node.lastScrollEvent[0], node.lastScrollEvent[2]], [100, 2000], "scrollLeft and scrollWidth")
         node.scrollViewDidScroll(scroll)
         XCTAssertEqual(heard.last ?? -1, 100, accuracy: 0.5, "the kernel's x")
-        XCTAssertTrue(isScroll(node.hitTest(CGPoint(x: -15, y: 100), with: nil), scroll), "a touch in the left strip")
+        XCTAssertTrue(isScroll(node.hitTest(CGPoint(x: node.laidOutBox.minX - 15, y: 100), with: nil), scroll), "a touch in the left strip")
         node.pendingScrollLeft = nil
         node.retainScrollPosition(from: scroll)
         XCTAssertEqual(node.pendingScrollLeft, 100, "the scrollLeft a replaced scroll view carries")
@@ -203,11 +203,11 @@ final class ReachIOSTests: XCTestCase {
         // A reached scroller's native frame is its scroll view's, which UIKit reports by default, and the node, which is no
         // element, keeps its laid-out box, as `layout` does (D13)
         let (node, scroll, _) = try scroller(in: scene, at: .middle)
-        let screen = { (v: UIView) in UIAccessibility.convertToScreenCoordinates(v.bounds, in: v) }
+        let screen = { (v: UIView, rect: CGRect) in UIAccessibility.convertToScreenCoordinates(rect, in: v) }
         node.setReach(UIEdgeInsets(top: 0, left: 30, bottom: 0, right: 20))
         XCTAssertEqual(scroll.frame.width, node.laidOutBox.width + 50)
-        XCTAssertEqual(scroll.accessibilityFrame, screen(scroll), "the scroll view, its reached frame")
-        XCTAssertEqual(node.accessibilityFrame, UIAccessibility.convertToScreenCoordinates(node.laidOutBox, in: node), "the node, its box")
+        XCTAssertEqual(scroll.accessibilityFrame, screen(scroll, scroll.bounds), "the scroll view, its reached frame")
+        XCTAssertEqual(node.accessibilityFrame, screen(node, node.laidOutBox), "the node, its box")
         XCTAssertFalse(node.isAccessibilityElement)
     }
 

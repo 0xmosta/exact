@@ -659,8 +659,22 @@ fn claims_set_together_settle_a_pending_anchor_correction_against_their_new_rang
         height(&mut p, "above", 60.);
         height(&mut p, "trailing", 80.);
         p.host.layout().unwrap();
-        let claim_a = (a, Some(([0.; 4], [10., 0., 0., 0.])));
-        let claim_b = (b, Some(([0.; 4], [0., 0., 20., 0.])));
+        let claim_a = (
+            a,
+            Some(crate::safe_area::ScrollClaim {
+                reach: [0.; 4],
+                insets: [10., 0., 0., 0.],
+                pinned_depth: 0.,
+            }),
+        );
+        let claim_b = (
+            b,
+            Some(crate::safe_area::ScrollClaim {
+                reach: [0.; 4],
+                insets: [0., 0., 20., 0.],
+                pinned_depth: 0.,
+            }),
+        );
         let claims = match a_first {
             true => vec![claim_a, claim_b],
             false => vec![claim_b, claim_a],

@@ -57,6 +57,7 @@ final class NavigationBottomEdgeIOSTests: XCTestCase {
     }
 
     private func box(_ view: UIView) -> CGRect { view.convert(view.bounds, to: nil) }
+    private func laidBox(_ view: NodeView) -> CGRect { view.convert(view.laidOutBox, to: nil) }
 
     /// Whether the tab bar shows at the window's foot, where a route's bottom-edge scroller runs under it
     private func tabBarAtFoot() -> Bool {
@@ -159,8 +160,8 @@ final class NavigationBottomEdgeIOSTests: XCTestCase {
         let route = try XCTUnwrap(session.presenter.navigationHost.activeRoute, file: file, line: line)
         let target = try node(testId)
         return Snapshot(
-            routeBox: box(route.node),
-            nodeBox: box(target),
+            routeBox: laidBox(route.node),
+            nodeBox: laidBox(target),
             scrollInsets: target.scrollView?.adjustedContentInset,
             scrollBox: target.scrollView.map(box),
             endLineMaxY: shown("end-line").map { box($0).maxY },
@@ -351,13 +352,13 @@ final class NavigationBottomEdgeIOSTests: XCTestCase {
         let partwaySafeEdge = box(partwayRoute.surface).maxY - partwayBottom
         let partwayContent = try node("content")
         let partwaySv = try XCTUnwrap(partwayContent.scrollView)
-        let partwayOverlap = max(0, box(partwayContent).maxY - partwaySafeEdge)
+        let partwayOverlap = max(0, laidBox(partwayContent).maxY - partwaySafeEdge)
         if partwayBottom > 20 {
             XCTAssertGreaterThan(partwayOverlap, 10, "partway fixed-height scroller overlaps the bottom safe area")
             XCTAssertEqual(partwaySv.adjustedContentInset.bottom, partwayBottom, accuracy: 0.5,
                            "partway scroller reaches the outer edge and takes the full bottom band (LLP 1123 D13, D14)")
             let endRest = box(try node("end-line")).maxY
-            XCTAssertEqual(endRest, box(partwayContent).maxY - 12, accuracy: 0.5,
+            XCTAssertEqual(endRest, laidBox(partwayContent).maxY - 12, accuracy: 0.5,
                            "at rest, end-line lies 12 pt inside the laid-out scroller box")
             let maxOffset = max(-partwaySv.adjustedContentInset.top,
                                 partwaySv.contentSize.height + partwaySv.adjustedContentInset.bottom - partwaySv.bounds.height)
@@ -381,7 +382,7 @@ final class NavigationBottomEdgeIOSTests: XCTestCase {
         let minMaxBottom = minMaxRoute.surface.safeAreaInsets.bottom
         let minMaxSafeEdge = box(minMaxRoute.surface).maxY - minMaxBottom
         let minMaxContent = try node("content")
-        let minMaxOverlap = max(0, box(minMaxContent).maxY - minMaxSafeEdge)
+        let minMaxOverlap = max(0, laidBox(minMaxContent).maxY - minMaxSafeEdge)
         if minMaxBottom > 45 {
             XCTAssertGreaterThan(minMaxOverlap, 30, "min-max partway scroller grows into the bottom safe area")
             XCTAssertEqual(try XCTUnwrap(minMaxContent.scrollView).adjustedContentInset.bottom, minMaxBottom, accuracy: 0.5,
@@ -392,7 +393,7 @@ final class NavigationBottomEdgeIOSTests: XCTestCase {
         // 6. Fixed height with safe-area calc (settles inside the bottom band under D9) and max-height > content root.
         try pressAndSettle("home-loading")
         try pressAndSettle("home-fixed-at-bar")
-        let fixedBox = box(try node("content"))
+        let fixedBox = laidBox(try node("content"))
         let fixedEnd = box(try node("end-line"))
         XCTAssertEqual(fixedEnd.maxY, fixedBox.maxY - 12, accuracy: 0.5, "fixed-height scroller keeps 12 pt inner padding without extra gutter")
         try assertMatchesFreshBuild("content", underBar: true)

@@ -709,8 +709,17 @@ extension NodeView {
         if layer.contents != nil { layer.contents = nil }
         if hasOwnBoxShadow { clearOwnBoxShadow() }
         drewFallbackText = false
-        // Nor an extension: the next node's is set for it (`setExtension`)
+        // Nor an extension, reach, or ancestor cover: the next node's is set for it (`setExtension`, `setReach`)
         if boxExtension != nil || extras?.extensionAsked != .zero { setExtension(.zero) }
+        if let extras, extras.reach != .zero || extras.reachGiven || extras.cover != .zero || extras.laidOutOrigin != .zero {
+            let hadOutset = extras.reach != .zero || extras.cover != .zero || extras.laidOutOrigin != .zero
+            extras.reach = .zero
+            extras.reachGiven = false
+            extras.cover = .zero
+            extras.laidOutOrigin = .zero
+            if hadOutset, let place = grid { frame = place.drawn }
+        }
+        if bounds.origin != .zero { bounds.origin = .zero }
         // Its material goes, whichever ask made it, its children back in the
         // node (LLP 1068 §4.1): the next row's props and style make a new one.
         if materialView != nil {

@@ -84,7 +84,9 @@ final class OwnerUpdateMacTests: XCTestCase {
         XCTAssertTrue(NSEdgeInsetsEqual(claim.scrollers, NSEdgeInsetsZero),
                       "the claim finds the zero scroller insets it was made with: no chrome writer changed them first")
         XCTAssertEqual(sv.convert(sv.bounds, to: container).minY, 0, accuracy: 0.5, "it reaches the container's top")
-        XCTAssertEqual(list.convert(list.bounds, to: container).minY, safe, accuracy: 0.5, "its box lies below the title bar")
+        XCTAssertEqual(list.convert(list.laidOutBox, to: container).minY, safe, accuracy: 0.5, "its box lies below the title bar")
+        XCTAssertEqual(list.convert(list.bounds, to: container).minY, 0, accuracy: 0.5, "its view covers the reached strip")
+        XCTAssertEqual(sv.safeAreaInsets.top, safe, accuracy: 0.5, "AppKit propagates safeAreaInsets into the reached scroller")
         XCTAssertFalse(sv.automaticallyAdjustsContentInsets)
         XCTAssertEqual(sv.contentInsets.top, safe, accuracy: 0.5, "its content starts below the bar")
     }

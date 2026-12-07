@@ -111,12 +111,12 @@ final class LocalInsetsIOSTests: XCTestCase {
             return abs(self.onScreen(first).minY - bars.top) < 0.5
         }
         let sidebar = try XCTUnwrap(node(session, "sidebar")), list = try XCTUnwrap(node(session, "list"))
-        XCTAssertEqual(onScreen(route).minY, bars.top, accuracy: 0.5, "the route lays out in its content root, below the bar")
+        XCTAssertEqual(route.convert(route.laidOutBox, to: nil).minY, bars.top, accuracy: 0.5, "the route lays out in its content root, below the bar")
         XCTAssertEqual(sidebar.convert(sidebar.laidOutBox, to: nil).minY, bars.top, accuracy: 0.5, "the sidebar's margin reads 0 there")
         XCTAssertEqual(onScreen(sidebar).minY, 0, accuracy: 0.5, "its background reaches the screen's top, under the bar (LLP 1123 D13)")
         let first = try XCTUnwrap(node(session, "sidebar-first"))
         XCTAssertEqual(onScreen(first).minY, bars.top, accuracy: 0.5, "its content starts below the bar: \(bars.top) points, read, not written")
-        XCTAssertEqual(onScreen(list).minY, bars.top, accuracy: 0.5, "the list beside it already cleared the bar and stays")
+        XCTAssertEqual(list.convert(list.laidOutBox, to: nil).minY, bars.top, accuracy: 0.5, "the list beside it already cleared the bar and stays")
         let absolute = try XCTUnwrap(node(session, "absolute-probe"))
         XCTAssertEqual(onScreen(absolute).minY, bars.top, accuracy: 0.5, "the absolute child, which reads 0, clears the bar once")
         let probe = try XCTUnwrap(node(session, "root-probe"))

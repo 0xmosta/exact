@@ -112,7 +112,8 @@ extension NodeView {
         guard kind == "svg" || kind == "canvas2d", let presenter else { return }
         let box = contentBox()
         if kind == "svg" { presenter.svg?.place(id, in: box); return }
-        let radii = BorderPaint.contentRadii(cornerSizes(in: bounds), outer: bounds, inner: box)
+        let outer = laidOutBox
+        let radii = BorderPaint.contentRadii(cornerSizes(in: outer), outer: outer, inner: box)
         presenter.canvas2d.place(id, in: box, radii: radii) { [weak self] natural in
             guard let self else { return box }
             return IconPath.placed(natural: natural, fit: self.style["object_fit"]?.string ?? "fill",

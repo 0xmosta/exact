@@ -145,7 +145,7 @@ extension NavigationHost {
     /// `clip-path` keeps its own box, so what a shape shows outside an empty box is not
     /// counted. Empty where it paints nothing.
     func paintedBox(_ node: NodeView, in root: UIView) -> CGRect {
-        let own = node.convert(node.bounds, to: root)
+        let own = node.convert(node.ownBox, to: root)
         guard own.isEmpty, node.clipPath == nil else { return own }
         let content = node.container
         let views = PanelSiblings.nodes(in: content).filter { !$0.isHidden }.map { paintedBox($0, in: root) }

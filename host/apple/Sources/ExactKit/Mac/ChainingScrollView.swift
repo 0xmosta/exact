@@ -304,6 +304,8 @@ package final class ChainingScrollView: NSScrollView {
     /// The geometry a routing decision reads. Passed in so a test can state
     /// one without building a window.
     struct Extent {
+        var minX: CGFloat = 0
+        var minY: CGFloat = 0
         var maxX: CGFloat
         var maxY: CGFloat
         var origin: CGPoint
@@ -315,8 +317,8 @@ package final class ChainingScrollView: NSScrollView {
     }
 
     var extent: Extent {
-        let overflow = documentOverflow
-        return Extent(maxX: max(0, overflow.width), maxY: max(0, overflow.height),
+        let r = scrollRange
+        return Extent(minX: r.minX, minY: r.minY, maxX: r.maxX, maxY: r.maxY,
                       origin: contentView.bounds.origin, chains: hasChainDestination(on:delta:))
     }
 
@@ -334,8 +336,8 @@ package final class ChainingScrollView: NSScrollView {
         while let current = responder {
             if current is DialogBackdrop { return false }
             if let scroll = current as? ChainingScrollView {
-                let overflow = scroll.documentOverflow
-                if vertical ? scroll.scrollsY && overflow.height > 0 : scroll.scrollsX && overflow.width > 0 { return true }
+                let r = scroll.scrollRange
+                if vertical ? scroll.scrollsY && r.maxY > r.minY : scroll.scrollsX && r.maxX > r.minX { return true }
                 if vertical ? scroll.containY : scroll.containX { return false }
             } else if let scroll = current as? NSScrollView, scroll.documentView != nil {
                 // How far its clip travels: the document and the clip's content insets, in the clip's bounds' units.
@@ -377,8 +379,8 @@ package final class ChainingScrollView: NSScrollView {
         // none chains, unless the tick's axis is contained here. A mouse
         // wheel does not rubber-band on this platform, whoever scrolls it.
         if !phased {
-            if take(dx, scrolls: scrollsX, limit: extent.maxX, at: extent.origin.x)
-                || take(dy, scrolls: scrollsY, limit: extent.maxY, at: extent.origin.y) {
+            if take(dx, scrolls: scrollsX, min: extent.minX, limit: extent.maxX, at: extent.origin.x)
+                || take(dy, scrolls: scrollsY, min: extent.minY, limit: extent.maxY, at: extent.origin.y) {
                 return taken
             }
             return (dx != 0 && containX) || (dy != 0 && containY) ? .drop : .chain
@@ -386,8 +388,9 @@ package final class ChainingScrollView: NSScrollView {
         // The dominant axis decides who owns a gesture: a gesture is one thing.
         let vertical = abs(dy) >= abs(dx)
         let scrolls = vertical ? scrollsY : scrollsX
+        let low = vertical ? extent.minY : extent.minX
         let limit = vertical ? extent.maxY : extent.maxX
-        let room = scrolls && limit > 0
+        let room = scrolls && limit > low
         // A contained axis never hands a gesture to an ancestor. Contained
         // with nowhere to go, it stops here: passing it on is exactly what
         // `contain` forbids. With room the gesture is AppKit's, under the
@@ -398,7 +401,7 @@ package final class ChainingScrollView: NSScrollView {
         // Per axis: can this view move in the delta's direction? (Flipped
         // document: origin grows as content scrolls up; a negative delta
         // scrolls content up.)
-        if take(vertical ? dy : dx, scrolls: scrolls, limit: limit,
+        if take(vertical ? dy : dx, scrolls: scrolls, min: low, limit: limit,
                 at: vertical ? extent.origin.y : extent.origin.x) {
             return taken
         }
@@ -415,8 +418,8 @@ package final class ChainingScrollView: NSScrollView {
         driverOwner = view
     }
 
-    private func take(_ delta: CGFloat, scrolls: Bool, limit: CGFloat, at origin: CGFloat) -> Bool {
-        scrolls && delta != 0 && limit > 0 && ((delta < 0 && origin < limit) || (delta > 0 && origin > 0))
+    private func take(_ delta: CGFloat, scrolls: Bool, min low: CGFloat, limit: CGFloat, at origin: CGFloat) -> Bool {
+        scrolls && delta != 0 && limit > low && ((delta < 0 && origin < limit) || (delta > 0 && origin > low))
     }
 
     /// Chrome's wheel scroll latching for a trackpad gesture (LLP 1070 G1):
@@ -558,10 +561,10 @@ package final class ChainingScrollView: NSScrollView {
             collectionWillScroll?()
             // The agent's wheel: what this view can take of it, it takes
             // itself, at once, and the rest is dropped.
-            if !take(dx, scrolls: scrollsX, limit: extent.maxX, at: extent.origin.x) { dx = 0 }
-            if !take(dy, scrolls: scrollsY, limit: extent.maxY, at: extent.origin.y) { dy = 0 }
-            let target = NSPoint(x: min(max(extent.origin.x - dx, 0), extent.maxX),
-                                 y: min(max(extent.origin.y - dy, 0), extent.maxY))
+            if !take(dx, scrolls: scrollsX, min: extent.minX, limit: extent.maxX, at: extent.origin.x) { dx = 0 }
+            if !take(dy, scrolls: scrollsY, min: extent.minY, limit: extent.maxY, at: extent.origin.y) { dy = 0 }
+            let target = NSPoint(x: min(max(extent.origin.x - dx, extent.minX), extent.maxX),
+                                 y: min(max(extent.origin.y - dy, extent.minY), extent.maxY))
             contentView.scroll(to: target)
             reflectScrolledClipView(contentView)
         }

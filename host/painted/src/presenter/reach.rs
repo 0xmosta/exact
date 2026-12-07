@@ -2,7 +2,7 @@
 //! sets from `Kernel::box_reach` after each layout.
 use super::*;
 
-type ScrollClaimUpdate = (ViewId, Option<([f32; 4], [f32; 4])>);
+type ScrollClaimUpdate = (ViewId, Option<crate::safe_area::ScrollClaim>);
 
 impl<D: DataSource> Presenter<D> {
     /// Each box that can reach takes the reach the kernel gives it (LLP 1123 D13, D14), each
@@ -53,10 +53,18 @@ impl<D: DataSource> Presenter<D> {
         let mut extensions: Vec<(exact_kernel::NodeKey, Option<[f32; 4]>)> = (extending
             .into_iter())
         .filter_map(|key| {
-            kernel.node_by_key(key)?;
-            let ext = kernel
-                .extension(key)
-                .filter(|e| e.iter().any(|&v| v != 0.0));
+            let node = kernel.node_by_key(key)?;
+            let ext = (kernel.can_extend(key)
+                && node
+                    .props
+                    .str(exact_kernel::PropId::BackgroundMaterial)
+                    .is_none())
+            .then(|| {
+                kernel
+                    .extension(key)
+                    .filter(|e| e.iter().any(|&v| v != 0.0))
+            })
+            .flatten();
             Some((key, ext))
         })
         .collect();
@@ -67,8 +75,14 @@ impl<D: DataSource> Presenter<D> {
                 }
             }
         }
-        let all_terms: exact_kernel::id::IdMap<exact_kernel::NodeKey, exact_kernel::ScrollTerms> =
-            kernel.all_scroll_terms().into_iter().collect();
+        let all_terms: exact_kernel::id::IdMap<
+            exact_kernel::NodeKey,
+            (exact_kernel::ScrollTerms, [f32; 4]),
+        > = kernel
+            .all_scroll_terms_with_band()
+            .into_iter()
+            .map(|(k, t, band)| (k, (t, band)))
+            .collect();
         let scroll_nodes = kernel.scrollers();
         let scroll_set = self.host.safe_area.has_scrollers().then(|| {
             scroll_nodes
@@ -79,28 +93,28 @@ impl<D: DataSource> Presenter<D> {
         let mut scrollers: Vec<ScrollClaimUpdate> = (scroll_nodes.into_iter())
             .filter_map(|key| {
                 let node = kernel.node_by_key(key)?;
-                let claim =
-                    (all_terms.get(&key).copied().zip(kernel.scroll_band(key))).map(|(t, band)| {
-                        let rare = &node.style.rare;
-                        let points = |d: &exact_kernel::Dimension| match d {
-                            exact_kernel::Dimension::Points(v) => *v,
-                            _ => 0.0,
+                let claim = all_terms.get(&key).copied().map(|(t, band)| {
+                    let rare = &node.style.rare;
+                    let env = kernel.env_of(node.id);
+                    let authored = [
+                        rare.scroll_content_inset_top.at_basis(&env, 0.0),
+                        rare.scroll_content_inset_right.at_basis(&env, 0.0),
+                        rare.scroll_content_inset_bottom.at_basis(&env, 0.0),
+                        rare.scroll_content_inset_left.at_basis(&env, 0.0),
+                    ];
+                    let insets = std::array::from_fn(|e| {
+                        let container = match t.container[e] {
+                            true => t.reserved[e].unwrap_or(band[e]),
+                            false => 0.0,
                         };
-                        let authored = [
-                            points(&rare.scroll_content_inset_top),
-                            points(&rare.scroll_content_inset_right),
-                            points(&rare.scroll_content_inset_bottom),
-                            points(&rare.scroll_content_inset_left),
-                        ];
-                        let insets = std::array::from_fn(|e| {
-                            let container = match t.container[e] {
-                                true => t.reserved[e].unwrap_or(band[e]),
-                                false => 0.0,
-                            };
-                            authored[e] + container.max(t.keyboard[e])
-                        });
-                        (t.reach, insets)
+                        authored[e] + container.max(t.keyboard[e])
                     });
+                    crate::safe_area::ScrollClaim {
+                        reach: t.reach,
+                        insets,
+                        pinned_depth: t.pinned_depth.unwrap_or(0.0),
+                    }
+                });
                 Some((node.id, claim))
             })
             .collect();
@@ -177,6 +191,11 @@ impl<D: DataSource> Presenter<D> {
     /// `ScrollClaim::displacement` gives its CSS offset. The CSS offset stays as it was, clamped to the new range.
     /// Whether it changed; a change is painted in full.
     pub fn set_scroll_claim(&mut self, view: ViewId, claim: Option<([f32; 4], [f32; 4])>) -> bool {
+        let claim = claim.map(|(reach, insets)| crate::safe_area::ScrollClaim {
+            reach,
+            insets,
+            pinned_depth: 0.0,
+        });
         self.set_scroll_claims(vec![(view, claim)])
     }
 
@@ -197,8 +216,6 @@ impl<D: DataSource> Presenter<D> {
         let claims: Vec<_> = (claims.into_iter())
             .filter_map(|(view, claim)| {
                 let key = self.host.kernel().node(view)?.key;
-                let claim =
-                    claim.map(|(reach, insets)| crate::safe_area::ScrollClaim { reach, insets });
                 Some((view, key, claim, self.rests_at_end(view)))
             })
             .collect();

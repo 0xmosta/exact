@@ -415,7 +415,8 @@ package final class OwnerBlocks {
     /// batch brought or withdrew, whose box it moved, whose rows it changed, and those a new scroll view or a window
     /// took kept terms for, in the order asked, with the set of them, and the buffer a drain walks.
     private var termsCame: [UInt32] = [], termsQueued: Set<UInt32> = [], draining: [UInt32] = [], termsChanged: Set<UInt32> = [], deferredTermsChanged: Set<UInt32> = []
-    private var passThroughNodes: Set<UInt32> = []
+    /// Nodes whose ancestor cover or deferred frame needs settlement in `syncCovers()` (LLP 1123 D13).
+    private var coverDirty: Set<UInt32> = []
 
     /// The owners' updates sampled with these blocks and the session's update where it changed,
     /// framed to go with the blocks in one call, which the kernel lays out once (LLP 1123 D2;
@@ -447,6 +448,7 @@ package final class OwnerBlocks {
             edgeScrollers[op.id] = nil
             nativeTerms[op.id] = nil
             nativeTermsTouched.remove(op.id)
+            coverDirty.remove(op.id)
             if ownerWrites.removeValue(forKey: op.id) != nil || ownerWriteControllers[op.id] != nil {
                 if let prev = ownerWriteControllers.removeValue(forKey: op.id)?.value {
                     ContributionsIOS.existing(on: prev)?.writeRoot(op.id, additional: .zero, padding: .zero)
@@ -545,8 +547,10 @@ package final class OwnerBlocks {
     /// Syncs D15 iframes (`writeObscured`) and native views (`syncSafeArea`) after geometry, band,
     /// or configuration changes.
     func syncEmbeddedSafeAreas() {
-        for node in presenter.views.values where node.web != nil {
-            node.syncWebObscured()
+        if !presenter.webNodes.isEmpty {
+            for id in presenter.webNodes {
+                presenter.views[id]?.syncWebObscured()
+            }
         }
         guard let natives = presenter.session?.natives else { return }
         let ids = Set(nativeTerms.keys).union(nativeTermsTouched)
@@ -557,18 +561,57 @@ package final class OwnerBlocks {
         }
     }
 
+    /// Marks `id` for ancestor-cover and frame settlement in `syncCovers()` (LLP 1123 D13).
+    func noteCoverDirty(_ id: UInt32) {
+        #if os(iOS) || os(tvOS)
+        coverDirty.insert(id)
+        #endif
+    }
+
+    #if os(iOS) || os(tvOS)
+    /// Recomputes `cover` bottom-up (pure layout geometry) and settles `frame`/`laidOutOrigin`
+    /// top-down for every node marked dirty during the batch and its `NodeView` ancestors up to the
+    /// owner view, so container and child frames stay motionless when `laidOutOrigin` absorbs bar
+    /// motion. Returns only the nodes whose `frame` itself actually changed, shallowest first.
+    @discardableResult
+    private func syncCovers() -> [NodeView] {
+        guard !coverDirty.isEmpty else { return [] }
+        var affected: Set<UInt32> = []
+        for id in coverDirty {
+            var current = presenter.views[id]
+            while let node = current, affected.insert(node.id).inserted {
+                current = node.parentNode
+            }
+        }
+        coverDirty.removeAll(keepingCapacity: true)
+        let ordered = affected.compactMap { presenter.views[$0] }
+            .map { (Self.depth(of: $0), $0) }
+            .sorted { $0.0 > $1.0 }
+        for (_, node) in ordered {
+            node.storeCover(node.requiredCover())
+        }
+        var movedFrames: [NodeView] = []
+        for (_, node) in ordered.reversed() {
+            if node.applyCoverFrame(excludingChildren: affected) { movedFrames.append(node) }
+        }
+        return movedFrames
+    }
+    #endif
+
     /// Writes each queued scroller from its terms, the batch's frames standing (LLP 1123 D14), and those its writes ask
     /// for in turn, for at most eight passes; called again as the batch ends, for what its later passes asked for. Each
-    /// pass writes a scroller after those it lies in, so one measures its band once the scrollers above it have reached
-    /// and kept their offsets. A scroller still asked for after the eighth pass is placed at its box and written with
-    /// the next batch, and the session's log names it.
+    /// pass applies every queued scroller's reach and settles ancestor cover bottom-up first so container and scroller
+    /// moves land once, then writes each scroller after those it lies in so one measures its band once the scrollers
+    /// above it have reached and kept their offsets. A scroller still asked for after the eighth pass is placed at its
+    /// box and written with the next batch, and the session's log names it.
     func writeScrollers() {
         #if os(iOS) || os(tvOS)
-        syncPassThroughReach()
+        syncOwnerWrites()
         var passes = 0
         while !termsCame.isEmpty {
             guard passes < 8 else {
                 presenter.session?.log("scroll terms: \(termsCame) still asked for after 8 passes; they are written with the next batch")
+                syncCovers()
                 for id in termsCame { if let v = presenter.views[id], let sv = v.scrollView, sv.frame != v.scrollFrame { sv.frame = v.scrollFrame } }
                 return
             }
@@ -576,11 +619,33 @@ package final class OwnerBlocks {
             swap(&termsCame, &draining)
             termsQueued.removeAll(keepingCapacity: true)
             let nodes = draining.enumerated().compactMap { i, id in presenter.views[id].map { (i, Self.depth(of: $0), $0) } }
-            for (_, _, v) in nodes.sorted(by: { ($0.1, $0.0) < ($1.1, $1.0) }) { v.writeTerms() }
+                .sorted { ($0.1, $0.0) < ($1.1, $1.0) }
             draining.removeAll(keepingCapacity: true)
+            var prepared: [(node: NodeView, state: NodeView.PreparedTerms)] = []
+            prepared.reserveCapacity(nodes.count)
+            for (_, _, v) in nodes {
+                if let state = v.prepareTermsReach() {
+                    prepared.append((v, state))
+                    noteCoverDirty(v.id)
+                }
+            }
+            SafeAreaSteps.stepping {
+                let movedFrames = syncCovers()
+                for (v, state) in prepared { v.placePreparedScroll(state) }
+                // Flush UIKit's safe-area propagation only when a covering view's own `frame`
+                // actually changed (not on steady bar-scroll frames where `frame` stays motionless).
+                if !movedFrames.isEmpty {
+                    for (_, state) in prepared { (state.sv as? any SafeIndicators)?.clearPendingRewrite() }
+                    for node in movedFrames where node.window != nil {
+                        node.setNeedsLayout()
+                        node.layoutIfNeeded()
+                    }
+                    for (_, state) in prepared { (state.sv as? any SafeIndicators)?.clearPendingRewrite() }
+                }
+                for (v, state) in prepared { v.finishTerms(state) }
+            }
         }
-        syncPassThroughReach()
-        syncOwnerWrites()
+        syncCovers()
         syncEmbeddedSafeAreas()
         if !termsChanged.isEmpty {
             let changed = termsChanged
@@ -631,52 +696,6 @@ package final class OwnerBlocks {
         #endif
     }
 
-    /// Expands transparent ancestors between each reaching scroller and its owner's view over the reached band
-    /// (with shifted `bounds.origin`) so UIKit propagates real `safeAreaInsets` straight to the scroll view (LLP 1123 D13).
-    private func syncPassThroughReach() {
-        #if os(iOS) || os(tvOS)
-        var needed: [UInt32: UIEdgeInsets] = [:]
-        for scroller in presenter.scrollers {
-            guard let v = presenter.views[scroller], v.scrollView != nil,
-                  let terms = v.extras?.scrollTerms, let place = v.grid else { continue }
-            let rawReach = ScrollInsetsIOS.edgeInsets(terms.reach)
-            let reach = v.groupedOwner ? UIEdgeInsets(top: rawReach.top, left: 0, bottom: rawReach.bottom, right: 0) : rawReach
-            guard reach != .zero else { continue }
-            var rect = place.drawn.inset(by: UIEdgeInsets(top: -reach.top, left: -reach.left, bottom: -reach.bottom, right: -reach.right))
-            var cur = v.nodeSuperview
-            while let anc = cur, anc.scrollView == nil, anc.clipBox == nil, anc.materialView == nil, let aPlace = anc.grid {
-                let box = CGRect(origin: .zero, size: aPlace.drawn.size)
-                let add = UIEdgeInsets(
-                    top: max(0, box.minY - rect.minY),
-                    left: max(0, box.minX - rect.minX),
-                    bottom: max(0, rect.maxY - box.maxY),
-                    right: max(0, rect.maxX - box.maxX)
-                )
-                if add != .zero {
-                    let prev = needed[anc.id] ?? .zero
-                    needed[anc.id] = UIEdgeInsets(
-                        top: max(prev.top, add.top),
-                        left: max(prev.left, add.left),
-                        bottom: max(prev.bottom, add.bottom),
-                        right: max(prev.right, add.right)
-                    )
-                }
-                if presenter.navigation.routeSurfaces[anc.id] != nil { break }
-                rect = rect.offsetBy(dx: aPlace.drawn.minX, dy: aPlace.drawn.minY)
-                cur = anc.nodeSuperview
-            }
-        }
-        let affected = passThroughNodes.union(needed.keys)
-        guard !affected.isEmpty else { return }
-        passThroughNodes = Set(needed.keys)
-        let ordered = affected.compactMap { id in presenter.views[id].map { (Self.depth(of: $0), $0) } }
-            .sorted { $0.0 < $1.0 }
-        for (_, anc) in ordered {
-            anc.setPassThroughReach(needed[anc.id] ?? .zero)
-        }
-        #endif
-    }
-
     /// The number of views above `view`: a scroller lies deeper than every scroller it lies in.
     private static func depth(of view: UIView) -> Int {
         var n = 0, at = view.superview
@@ -720,8 +739,8 @@ package final class OwnerBlocks {
     /// Whether the batch has yet to write scroller `id` (`writeScrollers`).
     func owes(_ id: UInt32) -> Bool { termsQueued.contains(id) }
 
-    /// Whether any scroller or native view waits for a write from `writeScrollers`.
-    var needsScrollerWrite: Bool { !termsCame.isEmpty || !nativeTermsTouched.isEmpty }
+    /// Whether any scroller, native view, or covered ancestor waits for a write from `writeScrollers`.
+    var needsScrollerWrite: Bool { !termsCame.isEmpty || !nativeTermsTouched.isEmpty || !coverDirty.isEmpty }
 
     /// Rewrites D14 insets for scrollers and native views at or under `view` after `view`'s transform
     /// changes (`NodeView.applyTransform`), since UIKit's band overlap depends on the transform chain.
@@ -761,21 +780,19 @@ package final class OwnerBlocks {
     /// whether a window shows that view: a route under a pushed one, or in a
     /// tab not selected, is out of the window.
     private var routes: [(route: any RouteSurface, view: UIView, block: CGRect, shown: Bool, presented: Bool)] {
-        // The keyboard's editor, found once for every route's block: finding it asks the responder chain
-        let editor = presenter.keyboardEditor
-        return presenter.navigation.primaryStacks.flatMap { routes(of: $0, presented: false, editor: editor) }
-            + presenter.modals.navigations.flatMap { routes(of: $0, presented: true, editor: editor) }
+        return presenter.navigation.primaryStacks.flatMap { routes(of: $0, presented: false) }
+            + presenter.modals.navigations.flatMap { routes(of: $0, presented: true) }
     }
 
     /// A stack's routes: a navigation controller's, or a plain tab's one route.
-    private func routes(of stack: UIViewController, presented: Bool, editor: UIView?) -> [(route: any RouteSurface, view: UIView, block: CGRect, shown: Bool, presented: Bool)] {
+    private func routes(of stack: UIViewController, presented: Bool) -> [(route: any RouteSurface, view: UIView, block: CGRect, shown: Bool, presented: Bool)] {
         var controllers = stack.stackRoutes
         if let leaving = (stack as? UINavigationController)?.transitionCoordinator?.viewController(forKey: .from),
            !controllers.contains(where: { $0 === leaving }) { controllers.append(leaving) }
         return controllers.compactMap { controller in
             guard let route = controller as? any RouteSurface, let view = route.bootSurface ?? route.viewIfLoaded,
                   presenter.views[route.node.id] === route.node else { return nil }
-            let block = self.block(in: view, editor: editor)
+            let block = self.block(in: view)
             route.fitContentViewport(in: block)
             return (route, view, block, view.window != nil && !block.isEmpty, presented)
         }
@@ -783,10 +800,7 @@ package final class OwnerBlocks {
 
     /// A native route keeps its controller's bounds and avoids only its own keyboard.
     /// Authored chrome keeps the document's allocation.
-    package func block(in view: UIView) -> CGRect { block(in: view, editor: presenter.keyboardEditor) }
-
-    /// `block(in:)`, the keyboard's editor (`Presenter.keyboardEditor`) given
-    private func block(in view: UIView, editor: UIView?) -> CGRect {
+    package func block(in view: UIView) -> CGRect {
         var block = view.bounds
         if ExactEnv.authoredChrome, let document = presenter.navigation.container, view.isDescendant(of: document) {
             let end = view.convert(CGPoint(x: 0, y: document.bounds.height), from: document).y
@@ -799,12 +813,12 @@ package final class OwnerBlocks {
     /// first box begins its boundary. Retiring routes remain visible but
     /// claim no modal boundary (LLP 1123 D2).
     var presented: [TopLayerBox] {
-        let top = presenter.modals.topNavigation, editor = presenter.keyboardEditor
+        let top = presenter.modals.topNavigation
         var boxes = presenter.modals.navigations.flatMap { nav in
             let backdrop = (nav === top ? nav.parent?.presentationController : nil)
                 .flatMap { NativeGeometry.sheetBackdrop(of: $0, in: presenter.viewport) }
                 .map { (presenter.viewportPoints($0.bounds), $0.excluding.map(presenter.viewportPoints)) }
-            return routes(of: nav, presented: true, editor: editor).filter(\.shown).map { route in
+            return routes(of: nav, presented: true).filter(\.shown).map { route in
                 TopLayerBox(view: route.view,
                             frame: (route.route.node.id, presenter.viewportPoints(NativeGeometry.convert(route.block, from: route.view, to: presenter.viewport)), nil),
                             modal: nav === top ? nav : nil, backdrop: backdrop)
@@ -1067,10 +1081,9 @@ package final class OwnerBlocks {
         }
         var shownPlaceholders: Set<UInt32> = []
         var placeholderShows: [(UInt32, Bool)] = []
-        let editor = presenter.keyboardEditor
         for placeholder in presenter.navigation.splitPlaceholders {
             let id = placeholder.root.id
-            let block = self.block(in: placeholder.view, editor: editor)
+            let block = self.block(in: placeholder.view)
             guard placeholder.shown, !block.isEmpty else { continue }
             shownPlaceholders.insert(id)
             let place: BlockPlacement? = presenter.navigation.container.flatMap { owner in
@@ -1273,6 +1286,7 @@ package final class OwnerBlocks {
         draining.removeAll()
         termsChanged.removeAll()
         deferredTermsChanged.removeAll()
+        coverDirty.removeAll()
         #endif
         revealOwed = false
         keyboardTransitioning = false

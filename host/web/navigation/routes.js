@@ -646,7 +646,7 @@ export function pageTitle(said = saidTitle) {
 // (`document.title` collapses its spaces), the app's name, and the page's address: the top visit's, which the
 // browser's own lags while it makes a traversal, and with no router the document's.
 export const pageSaid = () => (title ?? pageTitle(), [title, appName, (last?.url ?? location.pathname + location.search).split("#")[0]]);
-const barHeights = new WeakMap(), clearBars = new WeakMap(), pendingBars = new Set();
+const barHeights = new WeakMap(), clearBars = new WeakMap(), liveClearBars = new Set(), pendingBars = new Set();
 let barResized, barFrame = 0;
 /** A route that says `navigationBar="transparent"` lays its bar over its top, clear (neutral.css), as iOS gives the bar
  * a clear scroll-edge appearance and insets no content (NavigationBarIOS.swift `transparentBar`): what follows the bar
@@ -669,6 +669,7 @@ function clearBar(route) {
       }
       barResized?.unobserve(el);
       clearBars.delete(el);
+      liveClearBars.delete(el);
     }
   }
   if (!clear) {
@@ -683,6 +684,7 @@ function clearBar(route) {
   if (!clearBars.has(header)) {
     barResized ??= watchClearBars();
     clearBars.set(header, route);
+    liveClearBars.add(header);
     header.setAttribute("data-exact-clear", "");
     barResized?.observe(header, { box: "border-box" });
   }
@@ -710,13 +712,17 @@ function measureBars() {
   }
 }
 function watchClearBars() {
-  document.addEventListener("scroll", () => {
-    const facts = [...root.querySelectorAll("[data-exact-clear]")].map(header => {
+  document.addEventListener("scroll", (event) => {
+    const target = event.target;
+    for (const header of liveClearBars) {
       const route = clearBars.get(header);
-      return route && { header, scrolled: (contentScroller(route) ?? document.scrollingElement)?.scrollTop > 0 };
-    });
-    for (const fact of facts) {
-      if (fact) fact.header.setAttribute("data-exact-clear", fact.scrolled ? "scrolled" : "");
+      if (!header.isConnected || !route) { clearBars.delete(header); liveClearBars.delete(header); continue; }
+      const scroller = contentScroller(route) ?? document.scrollingElement;
+      if (target !== scroller && target !== document && target !== window) continue;
+      const next = (scroller?.scrollTop ?? 0) > 0 ? "scrolled" : "";
+      if (header.getAttribute("data-exact-clear") !== next) {
+        header.setAttribute("data-exact-clear", next);
+      }
     }
   }, { capture: true, passive: true });
   return globalThis.ResizeObserver ? new ResizeObserver((entries) => {

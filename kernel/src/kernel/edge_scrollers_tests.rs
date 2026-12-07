@@ -138,3 +138,34 @@ fn a_bottom_edge_with_no_contact_falls_back_to_the_owners_vertical_scroller() {
     let k = holding(&[(3, spacer), (4, sideways), (5, below)], None);
     assert_eq!(registered(&k), [None, None]);
 }
+
+#[test]
+fn top_layer_popover_and_hidden_navigation_scroll_targets_do_not_register() {
+    // 3 is a scrolling popover (`TopLayer` boundary) before the owner's real scroller 4:
+    // the popover holds its own top-layer area and must not hijack owner 2's registration.
+    let mut k = holding(&[(3, scroller(&[])), (4, scroller(&[]))], None);
+    k.apply(0, 9, &[prop(3, crate::PropId::Popover, "auto")])
+        .unwrap();
+    lay_out(&mut k);
+    assert_eq!(registered(&k), [Some(4), Some(4)]);
+
+    // `navigationScroll` pointing to a `display: none` scroller does not register that hidden node.
+    let mut k = holding(
+        &[
+            (3, scroller(&[(StyleId::Display, "none")])),
+            (4, scroller(&[])),
+        ],
+        None,
+    );
+    k.apply(
+        0,
+        9,
+        &[
+            prop(2, crate::PropId::NavigationScroll, "hidden-list"),
+            prop(3, crate::PropId::Id, "hidden-list"),
+        ],
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(registered(&k), [None, None]);
+}

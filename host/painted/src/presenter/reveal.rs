@@ -31,16 +31,28 @@ impl<D: DataSource> Presenter<D> {
                 .and_then(|id| self.host.kernel().node(id))
                 .is_some_and(|n| n.key == *key)
         });
-        for key in arrivals.into_iter().chain(focus) {
+        for (key, clear_pinned) in arrivals
+            .into_iter()
+            .map(|k| (k, false))
+            .chain(focus.into_iter().map(|k| (k, true)))
+        {
             let Some(id) = self.host.kernel().node_by_key(key).map(|n| n.id) else {
                 continue;
             };
-            self.scroll_into_with(id, false, true, false, Geometry::Current, |t, p| {
-                (
-                    aligned("nearest", t.0, t.0 + t.2, p.0, p.2) - p.0,
-                    aligned("nearest", t.1, t.1 + t.3, p.1, p.3) - p.1,
-                )
-            });
+            self.scroll_into_with(
+                id,
+                false,
+                true,
+                false,
+                clear_pinned,
+                Geometry::Current,
+                |t, p| {
+                    (
+                        aligned("nearest", t.0, t.0 + t.2, p.0, p.2) - p.0,
+                        aligned("nearest", t.1, t.1 + t.3, p.1, p.3) - p.1,
+                    )
+                },
+            );
         }
     }
     /// `{"revealed":id,"scrolled":…}`, with the observed middle before and after the request.
@@ -304,7 +316,7 @@ impl<D: DataSource> Presenter<D> {
         };
         let (block, inline) = (text(1).unwrap_or("start"), text(2).unwrap_or("nearest"));
         let glide = self.reveal_glides(text(3));
-        self.scroll_into_with(id, true, true, glide, Geometry::Presented, |t, p| {
+        self.scroll_into_with(id, true, true, glide, false, Geometry::Presented, |t, p| {
             (
                 aligned(inline, t.0, t.0 + t.2, p.0, p.2) - p.0,
                 aligned(block, t.1, t.1 + t.3, p.1, p.3) - p.1,
@@ -610,18 +622,28 @@ impl<D: DataSource> Presenter<D> {
         completion: bool,
         by: impl Fn(Rect4, Rect4) -> (f32, f32),
     ) -> bool {
-        self.scroll_into_with(id, spacing, completion, false, Geometry::Presented, by)
+        self.scroll_into_with(
+            id,
+            spacing,
+            completion,
+            false,
+            false,
+            Geometry::Presented,
+            by,
+        )
     }
 
     /// [`Self::scroll_into`], each move a glide when `glide` says so: the
     /// destinations are found as for a jump, then each port is put back
     /// where it was and glides there from it.
+    #[allow(clippy::too_many_arguments)]
     fn scroll_into_with(
         &mut self,
         id: ViewId,
         spacing: bool,
         completion: bool,
         glide: bool,
+        clear_pinned: bool,
         geometry: Geometry,
         by: impl Fn(Rect4, Rect4) -> (f32, f32),
     ) -> bool {
@@ -714,7 +736,15 @@ impl<D: DataSource> Presenter<D> {
             // painted, so the region begins at the port's laid-out start and is as long as the clear region.
             let port = match self.host.presented(a).scroll {
                 Some(c) => {
-                    let [t, r, b, l] = std::array::from_fn(|i| c.insets[i] - c.reach[i]);
+                    let bottom_inset = if clear_pinned {
+                        c.insets[2].max(c.pinned_depth)
+                    } else {
+                        c.insets[2]
+                    };
+                    let t = c.insets[0] - c.reach[0];
+                    let r = c.insets[1] - c.reach[1];
+                    let b = bottom_inset - c.reach[2];
+                    let l = c.insets[3] - c.reach[3];
                     inset(port, [0.0, l + r, t + b, 0.0])
                 }
                 None => port,

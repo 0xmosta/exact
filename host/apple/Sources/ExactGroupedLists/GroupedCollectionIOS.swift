@@ -79,6 +79,7 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     var baseline: ScrollInsetsIOS.Baseline?
     var written: ScrollInsetsIOS.Baseline?
     private var rewriteOwed = false
+    func clearPendingRewrite() { rewriteOwed = false }
     #if EXACT_INSPECT
     override var automaticallyAdjustsScrollIndicatorInsets: Bool {
         didSet { ScrollInsetsIOS.claimed(self, of: owner, "automaticallyAdjustsScrollIndicatorInsets", oldValue != automaticallyAdjustsScrollIndicatorInsets) }
@@ -112,6 +113,10 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     /// (`bounds`) and any view no frame has shown are placed (`Presenter.moveOrPlace`): animated, its self-sizing cells
     /// would grow from their estimated size down the list. A list that showed moves its cells with the animation.
     override func layoutSubviews() {
+        if rewriteOwed {
+            rewriteOwed = false
+            rewrite?()
+        }
         syncLayoutMargins()
         layOut()
         // UIKit's list layout dropped the heights its cells gave and moved the offset while they were estimates
@@ -123,12 +128,6 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
                 let kept = PixelGrid.offset(held, in: self)
                 if !PixelGrid.same(kept, contentOffset, in: self) { UIView.performWithoutAnimation { contentOffset = kept } }
             }
-        }
-        if rewriteOwed {
-            rewriteOwed = false
-            let before = appliedMargins
-            rewrite?()
-            if appliedMargins != before { layOut() }
         }
         var paintsShadows = hasCardShadowStyle
         #if os(iOS)
@@ -190,15 +189,15 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     }
 
     /// The depth the layout clears on each side, UIKit's safe area or `allowed`, whichever is deeper, top right bottom
-    /// left, which D14's writer leaves to the layout.
+    /// left, which D14's writer leaves to the layout (LLP 1123 D14, D15).
     package var consumedBand: [CGFloat] {
         let safe = safeAreaInsets
         return [0, max(safe.right, allowed.right), 0, max(safe.left, allowed.left)]
     }
 
     /// Combines the controller's system minimum margins (when respected: `-exact-respects-system-minimum-layout-margins`)
-    /// with the effective side clearance (`max(safe, allowed)`) into `directionalLayoutMargins`, leaving manually set
-    /// margins untouched when neither a controller nor side clearance applies.
+    /// with the effective side clearance (`max(safeAreaInsets, allowed)`) into `directionalLayoutMargins`,
+    /// leaving manually set margins untouched when neither a controller nor side clearance applies.
     func syncLayoutMargins() {
         let safe = safeAreaInsets
         let clearLeft = max(safe.left, allowed.left), clearRight = max(safe.right, allowed.right)

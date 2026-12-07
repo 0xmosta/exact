@@ -40,7 +40,7 @@ impl Kernel {
             (None, n) => observations.session_max = n,
         }
         observations.invalidate_band(slot);
-        self.band_read()
+        self.band_read(slot)
     }
 }
 

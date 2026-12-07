@@ -323,6 +323,29 @@ pub(crate) fn children_changed(
     layout.restyle(arena, parent, node);
 }
 
+/// Whether any bar on `parent`'s `edge_idx` before `via` (or any bar when `via` is `None`) asks
+/// for UIKit's bar layout region (`region`, D12), whose slot can lie inside the band rather than
+/// stacking strictly past it.
+pub(crate) fn has_region_bar(
+    arena: &NodeArena,
+    parent: u32,
+    edge_idx: usize,
+    via: Option<u32>,
+) -> bool {
+    if !has_bars(arena, parent) {
+        return false;
+    }
+    for &child in arena.children(parent) {
+        if Some(child) == via && edge(arena, child).is_some() {
+            break;
+        }
+        if edge(arena, child) == Some(edge_idx) && wants_region(arena, child) {
+            return true;
+        }
+    }
+    false
+}
+
 /// How deep `parent`'s bars reserve on each edge, top right bottom left, for a descendant
 /// through its child `via`: every bar where `via` is none, else only the bars before it, as a
 /// bar observes the area the earlier bars make and not its own or a later one's (D9). Each is

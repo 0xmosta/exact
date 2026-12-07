@@ -57,12 +57,14 @@ package struct ScrollInsetsIOS: Equatable {
             return write(scroll, in: owner, terms: terms, rows: rows, held: held, consumed: lent, title: title, ownerNow: ownerNow)
         }
         (scroll as? any SafeIndicators)?.rewrite = { _ = apply() }
+        (scroll as? any SafeIndicators)?.clearPendingRewrite()
         (scroll as? ScrollView)?.rewriteApplied = apply
         writing += 1
         defer { writing -= 1 }
         SafeAreaSteps.stepping {
+            let beforeOffset = scroll.contentOffset
             let before = scroll.adjustedContentInset, free = scroll.scrollsItself
-            let top = scroll.contentOffset.y + before.top, left = scroll.contentOffset.x + before.left
+            let top = beforeOffset.y + before.top, left = beforeOffset.x + before.left
             // A list that keeps its end and is there keeps it; the rest keep CSS `scrollTop` and `scrollLeft`
             let atEnd = (scroll as? ScrollView).flatMap { !free && $0.restsAtEnd ? $0 : nil }
             // The first write claims the scroll view and keeps what it held, which `release` gives back: its insets and
@@ -83,14 +85,24 @@ package struct ScrollInsetsIOS: Equatable {
             let refreshing = false
             #endif
             // UIKit's `UIRefreshControl` holds its spinner room either in `contentInset.top` while
-            // refreshing or in the system adjustment above `safeAreaInsets.top` across pull, refresh,
-            // and the async collapse animation after `endRefreshing()`; preserve that room out of
-            // `platform` and on top of the non-refresh baseline so D14's writer neither cancels it
-            // (including on unclamped branches) nor double-counts it across repeated writes.
+            // actively refreshing or in the system adjustment above UIKit's safe-area adjustment
+            // across refresh and its async collapse animation; preserve that room out of `platform`
+            // and on top of the non-refresh baseline so D14's writer neither cancels nor double-counts
+            // it, while unwinding `contentInset.top` cleanly once `endRefreshing()` completes.
             let writtenTop = (scroll as? any SafeIndicators)?.written?.content.top
             let refreshContent: CGFloat = refreshing ? writtenTop.map { max(0, inset.top - $0) } ?? 0 : 0
             let rawPlatformTop = adjusted.top - inset.top
-            let safeAdjTop = rows.adjustment == .never ? 0 : scroll.safeAreaInsets.top
+            let adjustsTop: Bool = switch rows.adjustment {
+            case .never: false
+            case .always: true
+            case .scrollableAxes: scroll.alwaysBounceVertical || scroll.contentSize.height > scroll.bounds.height
+            case .automatic:
+                scroll.alwaysBounceVertical || scroll.contentSize.height > scroll.bounds.height
+                    || ViewPresentation.controller(for: scroll, layout: true)?.navigationController != nil
+                    || ViewPresentation.controller(for: scroll, layout: true)?.tabBarController != nil
+            @unknown default: true
+            }
+            let safeAdjTop = adjustsTop ? scroll.safeAreaInsets.top : 0
             let refreshPlatform: CGFloat = hasRefresh ? max(0, rawPlatformTop - safeAdjTop) : 0
             let platform = edges(UIEdgeInsets(top: rawPlatformTop - refreshPlatform, left: adjusted.left - inset.left,
                                               bottom: adjusted.bottom - inset.bottom, right: adjusted.right - inset.right))
@@ -127,7 +139,9 @@ package struct ScrollInsetsIOS: Equatable {
             }
             let now = scroll.adjustedContentInset
             if behaviorChanged || insetChanged || !near(before, now, half) || atEnd != nil {
-                let target = PixelGrid.offset(CGPoint(x: left - now.left, y: atEnd?.heldEnd(under: now) ?? top - now.top), in: scroll, clamped: !free)
+                let target = free
+                    ? PixelGrid.offset(beforeOffset, in: scroll, clamped: false)
+                    : PixelGrid.offset(CGPoint(x: left - now.left, y: atEnd?.heldEnd(under: now) ?? top - now.top), in: scroll, clamped: true)
                 if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { ScrollView.writingOffset { scroll.contentOffset = target } }
             }
             (scroll as? ScrollView)?.kept(under: now)
@@ -157,17 +171,20 @@ package struct ScrollInsetsIOS: Equatable {
         writing += 1
         defer { writing -= 1 }
         SafeAreaSteps.stepping {
-            let before = scroll.adjustedContentInset
-            let top = scroll.contentOffset.y + before.top, left = scroll.contentOffset.x + before.left
+            let beforeOffset = scroll.contentOffset
+            let before = scroll.adjustedContentInset, free = scroll.scrollsItself
+            let top = beforeOffset.y + before.top, left = beforeOffset.x + before.left
             scroll.contentInset = base.content
             scroll.verticalScrollIndicatorInsets = base.verticalIndicator
             scroll.horizontalScrollIndicatorInsets = base.horizontalIndicator
             scroll.contentInsetAdjustmentBehavior = base.adjustment
             scroll.automaticallyAdjustsScrollIndicatorInsets = base.indicatorsAdjust
-            (scroll as? BandConsumer)?.allow(left: 0, right: 0)
             own.writtenWhole = false
+            (scroll as? BandConsumer)?.allow(left: 0, right: 0)
             let now = scroll.adjustedContentInset
-            let target = PixelGrid.offset(CGPoint(x: left - now.left, y: top - now.top), in: scroll, clamped: !scroll.scrollsItself)
+            let target = free
+                ? PixelGrid.offset(beforeOffset, in: scroll, clamped: false)
+                : PixelGrid.offset(CGPoint(x: left - now.left, y: top - now.top), in: scroll, clamped: true)
             if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { ScrollView.writingOffset { scroll.contentOffset = target } }
             (scroll as? ScrollView)?.kept(under: now)
         }
@@ -215,9 +232,16 @@ package struct ScrollInsetsIOS: Equatable {
             content[e] = rows.authored[e] + held[e] + (clamped ? max(0, past) : past)
         }
         // D14's indicators, written whole with UIKit's adjustment off. A large title's part of the top edge is its inline
-        // bar's depth where Exact reserves nothing there, every other obstruction keeping its whole depth
+        // bar's depth where Exact reserves nothing there or stacks additively onto the live band (`bandExtra`), every
+        // other obstruction keeping its whole depth
         var covered = occupied
-        if let title, terms.reserved[0] == nil { covered[0] = max(min(containers[0], title), terms.keyboard[0], 0) }
+        if let title {
+            if let extra = terms.bandExtra[0], terms.container[0] {
+                covered[0] = max(min(band[0], title) + extra, terms.keyboard[0], 0)
+            } else if terms.reserved[0] == nil {
+                covered[0] = max(min(containers[0], title), terms.keyboard[0], 0)
+            }
+        }
         let indicator = { (authored: [CGFloat]) in
             (0..<4).map { e -> CGFloat in
                 guard rows.indicatorsFollow else { return authored[e] }
@@ -404,6 +428,103 @@ extension UIScrollView {
 
 #if os(iOS) || os(tvOS)
 extension NodeView {
+    /// State captured before `OwnerBlocks.writeScrollers()` settles reaches and ancestor cover in
+    /// one bottom-up pass (`prepareTermsReach` → `syncCovers` → `finishTerms`).
+    struct PreparedTerms {
+        let sv: UIScrollView
+        let oldReach: UIEdgeInsets
+        let sizeBefore: CGSize
+        let consumedBefore: [CGFloat]?
+        let beforeOffset: CGPoint
+        let beforeScreenOrigin: CGPoint?
+        let top: CGFloat
+        let left: CGFloat
+        let free: Bool
+        let portMark: ListPortMark?
+    }
+
+    /// Screen-space origin of `sv`'s scrollport in its window, used to compensate `contentOffset`
+    /// only by an actual scrollport screen shift during an active drag/deceleration.
+    static func scrollScreenOrigin(_ sv: UIScrollView) -> CGPoint? {
+        guard let window = sv.window, let superview = sv.superview else { return nil }
+        return superview.convert(sv.frame.origin, to: window)
+    }
+
+    /// Places `sv` at `scrollFrame` and fits its corners/content without writing `contentOffset` yet.
+    func placePreparedScroll(_ state: PreparedTerms) {
+        let sv = state.sv
+        guard state.oldReach != reach || sv.frame != scrollFrame else { return }
+        moveOrPlace {
+            let nextFrame = scrollFrame
+            if sv.frame != nextFrame { sv.frame = nextFrame }
+            syncScrollCorner()
+            fitScroll()
+        }
+    }
+
+    /// Restores `sv`'s visible position after `sv.frame` and UIKit's `safeAreaInsets` stand: at rest
+    /// by CSS `scrollTop`/`scrollLeft`, and during an active drag/deceleration by shifting
+    /// `beforeOffset` only by any actual screen-origin change of `sv`'s scrollport.
+    func restoreScrollOffset(_ sv: UIScrollView, top: CGFloat, left: CGFloat,
+                             beforeOffset: CGPoint, beforeScreenOrigin: CGPoint?, free: Bool) {
+        let target: CGPoint
+        if free {
+            if let before = beforeScreenOrigin, let after = Self.scrollScreenOrigin(sv) {
+                let dx = after.x - before.x, dy = after.y - before.y
+                target = PixelGrid.offset(CGPoint(x: beforeOffset.x + dx, y: beforeOffset.y + dy), in: sv, clamped: false)
+            } else {
+                target = PixelGrid.offset(beforeOffset, in: sv, clamped: false)
+            }
+        } else {
+            target = PixelGrid.offset(CGPoint(x: left - scrollLeftInset(sv), y: top - scrollTopInset(sv)), in: sv, clamped: false)
+        }
+        if !PixelGrid.same(sv.contentOffset, target, in: sv) {
+            ScrollView.writingOffset { sv.contentOffset = target }
+        }
+    }
+
+    /// Phase 1 of batched terms settlement: records pre-move state and updates `reach` and
+    /// `clipsToBounds` without placing `sv.frame` yet, so `OwnerBlocks.syncCovers()` settles every
+    /// scroller and ancestor frame once before `placePreparedScroll(_:)` and `finishTerms(_:)` run.
+    func prepareTermsReach() -> PreparedTerms? {
+        guard let sv = scrollView else { return nil }
+        let state = PreparedTerms(sv: sv, oldReach: reach, sizeBefore: sv.bounds.size,
+                                  consumedBefore: groupedOwner ? (sv as? BandConsumer)?.consumedBand : nil,
+                                  beforeOffset: sv.contentOffset,
+                                  beforeScreenOrigin: Self.scrollScreenOrigin(sv),
+                                  top: sv.contentOffset.y + scrollTopInset(sv),
+                                  left: sv.contentOffset.x + scrollLeftInset(sv),
+                                  free: sv.scrollsItself,
+                                  portMark: presenter?.collections.portMark(id))
+        if let terms = extras?.scrollTerms {
+            let next = ScrollInsetsIOS.edgeInsets(terms.reach)
+            if !reachGiven { more.reachGiven = true }
+            if reach != next { more.reach = next }
+        } else if reach != .zero {
+            more.reach = .zero
+        }
+        if surface?.clippedSelf != true, clipsToBounds != clipsItself { clipsToBounds = clipsItself }
+        return state
+    }
+
+    /// Phase 2 of batched terms settlement: restores `sv`'s scroll offset once cover layout and
+    /// UIKit safe-area propagation have settled, then writes or releases D14 insets and notifies
+    /// grouped lists when size or horizontal clearance changed.
+    @discardableResult
+    func finishTerms(_ state: PreparedTerms) -> Bool {
+        let sv = state.sv
+        let reachMoved = state.oldReach != reach
+        if reachMoved {
+            moveOrPlace {
+                restoreScrollOffset(sv, top: state.top, left: state.left,
+                                    beforeOffset: state.beforeOffset, beforeScreenOrigin: state.beforeScreenOrigin, free: state.free)
+            }
+        }
+        if reachMoved, let mark = state.portMark { presenter?.collections.portMoved(id, since: mark) }
+        if presenter?.scrollFitOwed.remove(id) != nil { fitScroll() }
+        return writeTermsInsets(sv, sizeBefore: state.sizeBefore, oldReach: state.oldReach, consumedBefore: state.consumedBefore)
+    }
+
     /// Applies the kernel's terms (`OwnerBlocks.applyReach`) to its scroll view: their reach first, frame and offset
     /// together (`setReach`), or the frame alone where the box moved and the reach did not, and then, once the scroll
     /// view is in its owner's window, D14's writer for its insets, from the terms and its rows, in the view of the
@@ -414,26 +535,35 @@ extension NodeView {
     @discardableResult
     package func writeTerms() -> Bool {
         guard let sv = scrollView else { return false }
+        let sizeBefore = sv.bounds.size, oldReach = reach
+        let consumedBefore = groupedOwner ? (sv as? BandConsumer)?.consumedBand : nil
+        if let terms = extras?.scrollTerms {
+            let next = ScrollInsetsIOS.edgeInsets(terms.reach)
+            let reachChanged = !reachGiven || reach != next
+            if reachChanged { setReach(next, settleGrouped: false) } else { placeScroll(sv) }
+        } else {
+            if reach != .zero { setReach(.zero, settleGrouped: false) } else { placeScroll(sv) }
+        }
+        if presenter?.scrollFitOwed.remove(id) != nil { fitScroll() }
+        return writeTermsInsets(sv, sizeBefore: sizeBefore, oldReach: oldReach, consumedBefore: consumedBefore)
+    }
+
+    @discardableResult
+    private func writeTermsInsets(_ sv: UIScrollView, sizeBefore: CGSize, oldReach: UIEdgeInsets, consumedBefore: [CGFloat]?) -> Bool {
+        func notifyGroupedIfNeeded() {
+            guard groupedOwner else { return }
+            let changed = sv.bounds.size != sizeBefore || oldReach.left != reach.left || oldReach.right != reach.right
+                || consumedBefore != (sv as? BandConsumer)?.consumedBand
+            if changed { presenter?.groupedLists?.geometryChanged(id) }
+        }
         guard let terms = extras?.scrollTerms else {
             presenter?.pinnedRoom.forget(sv, node: self)
-            let reachChanged = reach != .zero
-            let consumedBefore = groupedOwner ? (sv as? BandConsumer)?.consumedBand : nil
-            if reachChanged { setReach(.zero, settleGrouped: false) } else { placeScroll(sv) }
-            if presenter?.scrollFitOwed.remove(id) != nil { fitScroll() }
             ScrollInsetsIOS.release(sv)
-            if groupedOwner, reachChanged || consumedBefore != (sv as? BandConsumer)?.consumedBand {
-                presenter?.groupedLists?.geometryChanged(id)
-            }
+            notifyGroupedIfNeeded()
             return false
         }
-        let owner = termsOwner
-        let reach = ScrollInsetsIOS.edgeInsets(terms.reach)
-        let reachChanged = !reachGiven || self.reach != reach
-        let consumedBefore = groupedOwner ? (sv as? BandConsumer)?.consumedBand : nil
-        if reachChanged { setReach(reach, settleGrouped: false, adjustOffset: owner == nil) } else { placeScroll(sv) }
-        if presenter?.scrollFitOwed.remove(id) != nil { fitScroll() }
-        guard let owner else {
-            if reachChanged, groupedOwner { presenter?.groupedLists?.geometryChanged(id) }
+        guard let owner = termsOwner else {
+            notifyGroupedIfNeeded()
             return false
         }
         let room = extras?.nativeScrollContentInsets ?? .zero
@@ -448,9 +578,7 @@ extension NodeView {
                                           held: ScrollInsetsIOS.edges(room.adding(UIEdgeInsets(top: 0, left: 0, bottom: extras?.pinnedRoom ?? 0, right: 0))),
                                           title: inlineTitleDepth, ownerNow: { [weak self] in self?.termsOwner })
         if wrote { presenter?.navigation.syncScrollOrigin(for: self) }
-        if groupedOwner, reachChanged || consumedBefore != (sv as? BandConsumer)?.consumedBand {
-            presenter?.groupedLists?.geometryChanged(id)
-        }
+        notifyGroupedIfNeeded()
         return wrote
     }
 
@@ -494,9 +622,12 @@ extension NodeView {
     /// tvOS, which has no large titles.
     var inlineTitleDepth: CGFloat? {
         #if os(iOS)
-        guard let sv = scrollView,
-              let route = presenter?.navigation.routeSurfaces.values.first(where: { $0.collapseScroll === self || presenter?.owners.edgeScrollers[$0.node.id]?.top == self.id })
-        else { return nil }
+        guard let sv = scrollView else { return nil }
+        let matches: (any RouteSurface) -> Bool = { $0.collapseScroll === self || self.presenter?.owners.edgeScrollers[$0.node.id]?.top == self.id }
+        let route: (any RouteSurface)? = (ViewPresentation.controller(for: self, layout: true) as? any RouteSurface)
+            .flatMap { matches($0) ? $0 : nil }
+            ?? presenter?.navigation.routeSurfaces.values.first(where: matches)
+        guard let route else { return nil }
         return ScrollInsetsIOS.inlineTitleDepth(for: sv, in: route.navigationController, item: route.navigationItem)
         #else
         return nil
@@ -507,11 +638,11 @@ extension NodeView {
 #if os(iOS)
 
 /// The height of a navigation bar showing its title inline, in the configuration of a bar that may be showing a large
-/// one: what a bar of its own measures at that bar's width, laid hidden in its window with its size classes. UIKit
-/// gives no public height of the collapsed bar while the title is large, and D14 needs it before the first collapse.
-/// Out of a window a bar measures UIKit's former 44 points, not the inline bar's (58 on the iPhone Duo and 54 on the
-/// iPhone 18 Pro under iOS 27, measured), so the probe goes into the window for the measure, kept for the last
-/// window, width and size classes.
+/// one: what a bar of its own measures at that bar's width, laid hidden in its window with its size classes and
+/// content size category. UIKit gives no public height of the collapsed bar while the title is large, and D14 needs it
+/// before the first collapse. Out of a window a bar measures UIKit's former 44 points, not the inline bar's (58 on the
+/// iPhone Duo and 54 on the iPhone 18 Pro under iOS 27, measured), so the probe goes into the window for the measure,
+/// kept weakly for the last window, width, size classes, and content size category.
 enum InlineBar {
     private static let probe: UINavigationBar = {
         let bar = UINavigationBar()
@@ -520,15 +651,28 @@ enum InlineBar {
         bar.isHidden = true
         return bar
     }()
-    private static var measured: (key: [AnyHashable], height: CGFloat)?
+    private struct Key: Equatable {
+        weak var window: UIWindow?
+        var width: CGFloat
+        var horizontal: UIUserInterfaceSizeClass
+        var vertical: UIUserInterfaceSizeClass
+        var category: UIContentSizeCategory
+        static func == (lhs: Key, rhs: Key) -> Bool {
+            lhs.window != nil && lhs.window === rhs.window && lhs.width == rhs.width
+                && lhs.horizontal == rhs.horizontal && lhs.vertical == rhs.vertical && lhs.category == rhs.category
+        }
+    }
+    private static var measured: (key: Key, height: CGFloat)?
 
     static func height(beside bar: UINavigationBar) -> CGFloat {
         guard let window = bar.window else { return bar.bounds.height }
         let traits = bar.traitCollection
-        let key: [AnyHashable] = [ObjectIdentifier(window), bar.bounds.width, traits.horizontalSizeClass.rawValue, traits.verticalSizeClass.rawValue]
+        let key = Key(window: window, width: bar.bounds.width, horizontal: traits.horizontalSizeClass,
+                      vertical: traits.verticalSizeClass, category: traits.preferredContentSizeCategory)
         if let measured, measured.key == key { return measured.height }
         probe.traitOverrides.horizontalSizeClass = traits.horizontalSizeClass
         probe.traitOverrides.verticalSizeClass = traits.verticalSizeClass
+        probe.traitOverrides.preferredContentSizeCategory = traits.preferredContentSizeCategory
         window.addSubview(probe)
         defer { probe.removeFromSuperview() }
         let height = probe.sizeThatFits(CGSize(width: bar.bounds.width, height: .greatestFiniteMagnitude)).height

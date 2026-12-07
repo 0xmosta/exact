@@ -198,7 +198,8 @@ extension NodeView {
     /// box resolved against the box as it stands now, as CSS resolves them,
     /// so a box that changes size stays where `-50% -50%` puts it.
     package var translate: CGPoint {
-        CGPoint(x: translatePx.x + translatePercent.x / 100 * bounds.width, y: translatePx.y + translatePercent.y / 100 * bounds.height)
+        let size = laidOutBox.size
+        return CGPoint(x: translatePx.x + translatePercent.x / 100 * size.width, y: translatePx.y + translatePercent.y / 100 * size.height)
     }
 
     #if os(iOS) || os(tvOS)
@@ -284,7 +285,7 @@ extension NodeView {
     /// `transform-origin` in the box's own coordinates (LLP 1061 D6): each
     /// axis points or `{"pct": n}` of the border box; the centre when unset.
     var transformOriginPoint: CGPoint {
-        Self.resolveTransformOrigin(style, in: bounds)
+        Self.resolveTransformOrigin(style, in: laidOutBox)
     }
 
     package static func resolveTransformOrigin(_ style: NodeStyle, in bounds: CGRect) -> CGPoint {
@@ -316,6 +317,9 @@ extension NodeView {
         defer {
             if !CATransform3DEqualToTransform(before, layer.transform) {
                 ImageLink.pixelated?.refresh(under: self)
+                if CATransform3DIsIdentity(before) != CATransform3DIsIdentity(layer.transform) {
+                    coverTransformChanged()
+                }
                 presenter?.owners.transformChanged(self)
             }
         }
@@ -380,7 +384,7 @@ extension NodeView {
         // scales about the centre.
         let z = zoomFactor, shift = zoomShift
         guard z != 1 || shift != .zero else { return placed }
-        return placed.concatenating(CGAffineTransform(a: z, b: 0, c: 0, d: z, tx: (z - 1) * bounds.width / 2 + shift.x, ty: (z - 1) * bounds.height / 2 + shift.y))
+        return placed.concatenating(CGAffineTransform(a: z, b: 0, c: 0, d: z, tx: (z - 1) * bounds.midX + shift.x, ty: (z - 1) * bounds.midY + shift.y))
     }
     /// The border box in `viewport`'s visible space as an open top-layer box
     /// is told to the runner: before its own transform, which the runner
@@ -388,8 +392,8 @@ extension NodeView {
     /// UIKit transforms a view about its center.
     package func topLayerFrame(in viewport: UIScrollView, containingBlock: CGRect? = nil) -> CGRect {
         guard let parent = superview else { return .zero }
-        let box = (containingBlock ?? CGRect(origin: .zero, size: bounds.size))
-            .offsetBy(dx: -bounds.width / 2, dy: -bounds.height / 2)
+        let box = (containingBlock ?? laidOutBox)
+            .offsetBy(dx: -bounds.midX, dy: -bounds.midY)
             .applying(hostPlacement).offsetBy(dx: center.x, dy: center.y)
         return NativeGeometry.convert(box, from: parent, to: viewport).offsetBy(dx: -viewport.pageOrigin.x, dy: -viewport.pageOrigin.y)
     }

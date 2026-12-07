@@ -359,12 +359,13 @@ extension NodeView {
             insetCaster?.removeFromSuperlayer(); insetCaster = nil
             return
         }
-        var sizes = precomputedRadii ?? BorderPaint.reduced(BorderPaint.radii(style, in: bounds), in: bounds)
+        let box = ownBox
+        var sizes = precomputedRadii ?? BorderPaint.reduced(BorderPaint.radii(style, in: box), in: box)
         // A default surface's corner where its author wrote none, its shadow cast from it.
         var outline = makeOutline()
         if let r = defaultSurfaceRadius, !writesCorner {
-            sizes = BorderPaint.reduced(Array(repeating: CGSize(width: r, height: r), count: 4), in: bounds)
-            outline = BorderPaint.roundedRect(bounds, sizes, shape: CornerShape(nil))
+            sizes = BorderPaint.reduced(Array(repeating: CGSize(width: r, height: r), count: 4), in: box)
+            outline = BorderPaint.roundedRect(box, sizes, shape: CornerShape(nil))
         }
         let shape = CornerShape(style["corner_shape"])
         let outer = all.filter { !$0.inset }
@@ -386,7 +387,7 @@ extension NodeView {
                 if spec.spread == 0 {
                     path = outline
                 } else {
-                    let grown = bounds.insetBy(dx: -spec.spread, dy: -spec.spread)
+                    let grown = box.insetBy(dx: -spec.spread, dy: -spec.spread)
                     if grown.width > 0 && grown.height > 0 {
                         let radii = sizes.map { CGSize(width: BoxShadowSpec.spreadRadius($0.width, spec.spread),
                                                        height: BoxShadowSpec.spreadRadius($0.height, spec.spread)) }
@@ -408,9 +409,9 @@ extension NodeView {
                 let caster = shadowCaster ?? ShadowCaster()
                 if caster.superlayer !== outerHost { outerHost.insertSublayer(caster, at: 0) }
                 shadowCaster = caster
-                caster.cast(box: bounds, outline: outline, shadows: outer.map { spec in
+                caster.cast(box: box, outline: outline, shadows: outer.map { spec in
                     guard spec.spread != 0 else { return (outline, spec) }
-                    let grown = bounds.insetBy(dx: -spec.spread, dy: -spec.spread)
+                    let grown = box.insetBy(dx: -spec.spread, dy: -spec.spread)
                     let radii = sizes.map { CGSize(width: BoxShadowSpec.spreadRadius($0.width, spec.spread),
                                                     height: BoxShadowSpec.spreadRadius($0.height, spec.spread)) }
                     return (grown.width > 0 && grown.height > 0 ? BorderPaint.roundedRect(grown, radii, shape: shape) : CGMutablePath(), spec)
@@ -420,9 +421,9 @@ extension NodeView {
             let caster = shadowCaster ?? ShadowCaster()
             if caster.superlayer !== outerHost { outerHost.insertSublayer(caster, at: 0) }
             shadowCaster = caster
-            caster.cast(box: bounds, outline: outline, shadows: outer.map { spec in
+            caster.cast(box: box, outline: outline, shadows: outer.map { spec in
                 guard spec.spread != 0 else { return (outline, spec) }
-                let grown = bounds.insetBy(dx: -spec.spread, dy: -spec.spread)
+                let grown = box.insetBy(dx: -spec.spread, dy: -spec.spread)
                 let radii = sizes.map { CGSize(width: BoxShadowSpec.spreadRadius($0.width, spec.spread),
                                                 height: BoxShadowSpec.spreadRadius($0.height, spec.spread)) }
                 return (grown.width > 0 && grown.height > 0 ? BorderPaint.roundedRect(grown, radii, shape: shape) : CGMutablePath(), spec)
@@ -441,7 +442,7 @@ extension NodeView {
         guard let host, !inner.isEmpty else { insetCaster?.removeFromSuperlayer(); insetCaster = nil; return }
         let uniform = number("border_width")
         let w = ["top", "right", "bottom", "left"].map { number("border_width_" + $0, uniform) }
-        let padding = CGRect(x: w[3], y: w[0], width: max(0, bounds.width - w[1] - w[3]), height: max(0, bounds.height - w[0] - w[2]))
+        let padding = CGRect(x: box.minX + w[3], y: box.minY + w[0], width: max(0, box.width - w[1] - w[3]), height: max(0, box.height - w[0] - w[2]))
         let padRadii = [CGSize(width: sizes[0].width - w[3], height: sizes[0].height - w[0]),
                         CGSize(width: sizes[1].width - w[1], height: sizes[1].height - w[0]),
                         CGSize(width: sizes[2].width - w[1], height: sizes[2].height - w[2]),
@@ -452,7 +453,7 @@ extension NodeView {
         // Where `insertBoxSublayer` puts it: with the picture, in an extended box's extension picture (LLP 1123 D13)
         let home = pictureHost
         if caster.superlayer !== home { insertInsetCaster(caster, into: host) }
-        caster.cast(box: bounds, padding: BorderPaint.roundedRect(padding, padRadii, shape: shape), shadows: inner.map { spec in
+        caster.cast(box: box, padding: BorderPaint.roundedRect(padding, padRadii, shape: shape), shadows: inner.map { spec in
             let hole = padding.insetBy(dx: spec.spread, dy: spec.spread)
             let radii = padRadii.map { CGSize(width: max(0, $0.width - spec.spread), height: max(0, $0.height - spec.spread)) }
             return (hole.width > 0 && hole.height > 0 ? BorderPaint.roundedRect(hole, radii, shape: shape) : CGMutablePath(), spec)
@@ -472,7 +473,7 @@ extension NodeView {
     #else
     /// The shadow at the node's current size.
     func applyShadow() {
-        applyShadow(outline: roundedPath(in: bounds).cgPath)
+        applyShadow(outline: roundedPath(in: ownBox).cgPath)
     }
 
     /// The shadow for direct offscreen drawing, before the box. The casting
@@ -556,7 +557,7 @@ extension NodeView {
 
     /// Overflow clips at the padding edge; a one-axis clip has square corners.
     var overflowPaddingBox: CGRect {
-        let box = surface?.frame ?? bounds
+        let box = surface?.frame ?? laidOutBox
         let width = number("border_width")
         let top = number("border_width_top", width), right = number("border_width_right", width)
         let bottom = number("border_width_bottom", width), left = number("border_width_left", width)

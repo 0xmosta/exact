@@ -14,12 +14,12 @@ extension Presenter {
     /// map is reported, as on iOS.
     package func sessionUpdate(of view: NSView) -> SessionUpdateWire {
         var update = SessionUpdateWire()
-        let sampled = OwnerUpdateMac.sample(view, session: view)
+        let context = OwnerUpdateMac.sessionContext(view)
         let zoom = max(viewport.magnification, 0.01), safe = view.safeAreaInsets
         update.band = .init(top: safe.top / zoom, right: safe.right / zoom, bottom: safe.bottom / zoom, left: safe.left / zoom)
-        update.chain = sampled.chain
-        update.relations = sampled.relations
-        update.configuration = sampled.configuration
+        update.chain = context.chain
+        update.relations = context.relations
+        update.configuration = context.configuration
         return update
     }
 }

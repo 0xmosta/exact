@@ -174,12 +174,13 @@ package final class ContributionsIOS {
 
     private func measure() {
         guard let controller, let view = controller.viewIfLoaded else { return }
-        let app = Self.minus(controller.additionalSafeAreaInsets, written)
-        guard inputs(controller, view, app: app) != measured else { return }
         guard !entries.isEmpty || written != .zero else {
-            measured = inputs(controller, view, app: app)
+            measured = nil
             return
         }
+        let app = Self.minus(controller.additionalSafeAreaInsets, written)
+        let current = inputs(controller, view, app: app)
+        guard current != measured else { return }
         let began = revision
         SafeAreaSteps.stepping {
             writing = true

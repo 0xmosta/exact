@@ -270,12 +270,14 @@ extension NodeView {
         boxBorder?.applyColorRange(limit: limit)
         boxFill?.applyColorRange(limit: limit)
         boxGradient?.applyColorRange(limit: limit)
-        #if os(iOS) || os(tvOS)
         if let ext = boxExtension {
+            #if os(iOS) || os(tvOS)
             ext.picture?.layer.applyColorRange(limit: limit)
+            #else
+            ext.picture?.layer?.applyColorRange(limit: limit)
+            #endif
             (ext.view as? ExtensionStrip)?.strip.applyColorRange(limit: limit)
         }
-        #endif
         shadowCaster?.applyColorRange(limit: limit, deep: true)
         insetCaster?.applyColorRange(limit: limit, deep: true)
         #if os(iOS) || os(tvOS)

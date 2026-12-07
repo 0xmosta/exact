@@ -375,28 +375,58 @@ extension OwnerUpdateIOS {
 enum ReadableWidthIOS {
     nonisolated(unsafe) private static var key: UInt8 = 0
 
-    /// `host`'s measuring view, if one was made.
-    static func view(in host: UIView) -> UIView? {
-        (objc_getAssociatedObject(host, &key) as? UIView).flatMap { $0.superview === host ? $0 : nil }
+    private final class Box {
+        let view: UIView
+        var cached: (traits: TraitKey, width: CGFloat)?
+        init(_ view: UIView) { self.view = view }
     }
 
-    /// The width as `host`'s measuring view gives it, the view made on first use.
+    private struct TraitKey: Equatable {
+        let horizontal: UIUserInterfaceSizeClass
+        let category: UIContentSizeCategory
+        let legibility: UILegibilityWeight
+        let scale: CGFloat
+        init(_ t: UITraitCollection) {
+            horizontal = t.horizontalSizeClass
+            category = t.preferredContentSizeCategory
+            legibility = t.legibilityWeight
+            scale = t.displayScale
+        }
+    }
+
+    /// `host`'s measuring view, if one was made.
+    static func view(in host: UIView) -> UIView? {
+        (objc_getAssociatedObject(host, &key) as? Box).flatMap { $0.view.superview === host ? $0.view : nil }
+    }
+
+    /// The width as `host`'s measuring view gives it, cached per trait combination so sampling
+    /// avoids running Auto Layout on every scroll or geometry frame.
     static func of(in host: UIView) -> CGFloat {
-        let measure: UIView
-        if let held = view(in: host) {
-            measure = held
+        let box: Box
+        if let held = objc_getAssociatedObject(host, &key) as? Box, held.view.superview === host {
+            box = held
         } else {
-            measure = UIView(frame: CGRect(x: 0, y: 0, width: 10_000, height: 10))
+            let measure = UIView(frame: CGRect(x: 0, y: 0, width: 10_000, height: 10))
             measure.isHidden = true
             measure.isUserInteractionEnabled = false
             measure.insetsLayoutMarginsFromSafeArea = false
             measure.preservesSuperviewLayoutMargins = false
             measure.layoutMargins = .zero
             host.insertSubview(measure, at: 0)
-            objc_setAssociatedObject(host, &key, measure, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            box = Box(measure)
+            objc_setAssociatedObject(host, &key, box, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         }
-        measure.layoutIfNeeded()
-        return measure.readableContentGuide.layoutFrame.width
+        guard host.window != nil else {
+            box.cached = nil
+            box.view.layoutIfNeeded()
+            return box.view.readableContentGuide.layoutFrame.width
+        }
+        let traits = TraitKey(host.traitCollection)
+        if let cached = box.cached, cached.traits == traits { return cached.width }
+        box.view.layoutIfNeeded()
+        let width = box.view.readableContentGuide.layoutFrame.width
+        if width > 0 { box.cached = (traits, width) }
+        return width
     }
 }
 

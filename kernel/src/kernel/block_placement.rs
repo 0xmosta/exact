@@ -254,19 +254,8 @@ pub(crate) fn cleared_taking_at(
     };
     // A root its own placement sets in from an edge clears only what its box does not of the band
     // and the keyboard there, as UIKit gives a view the safe area its own frame overlaps; its
-    // padding stacks after
-    let reserved = reservation::reserved(arena, held.slot);
-    let mut r = reserved.unwrap_or_default();
-    // Its additional insets as UIKit applied them where its host wrote and measured them, which a
-    // child controller's floor can hold short of a negative one, as the incoming band does (D11)
-    if let Some(effect) = arena
-        .observations
-        .root_effects
-        .get(&held.slot)
-        .filter(|_| reserved.is_some())
-    {
-        r.added = *effect;
-    }
+    // padding stacks after, with UIKit's child-controller floor applied through `effective_reserved`
+    let r = reservation::effective_reserved(arena, held.slot).unwrap_or_default();
     let covered = r.inside_covered(band, cover);
     std::array::from_fn(|e| (covered[e] - r.padding[e] - offset[e]).max(0.0) + r.padding[e])
 }

@@ -14,10 +14,11 @@ extension Agent {
               let parent = flat["parent"] as? UInt32, let host = presenter.views[parent],
               let x = flat["x"] as? Double, let y = flat["y"] as? Double,
               let w = flat["w"] as? Double, let h = flat["h"] as? Double else { return nil }
-        let origin = host.grid?.origin ?? .zero
+        let origin = host.contentGridOrigin
         let place = PixelGrid.place(CGRect(x: x, y: y, width: w, height: h),
                                     in: origin, scale: presenter.gridScale(under: origin))
-        return FlatBox(id: id, host: host, rect: place.drawn)
+        let shift = host.container === host ? host.laidOutOrigin : .zero
+        return FlatBox(id: id, host: host, rect: shift == .zero ? place.drawn : place.drawn.offsetBy(dx: shift.x, dy: shift.y))
     }
 
     func flatBoxForRequest(_ req: [String: Any]) -> FlatBox? {

@@ -114,6 +114,21 @@ package final class BlockHost {
     /// its authored parent leaves it there.
     package func owns(_ node: NodeView) -> Bool { entries[node.id]?.node === node }
 
+    /// Whether `container` currently hosts at least one content-owner entry (excluding non-owner popovers/sidebars).
+    func isOwnerContainer(_ container: NSView) -> Bool {
+        entries.values.contains { $0.owner && $0.node.superview === container }
+    }
+
+    /// The topmost visible content-owner root mounted in `container`, if any.
+    func activeOwner(in container: NSView) -> UInt32? {
+        for subview in container.subviews.reversed() {
+            guard let node = subview as? NodeView, !node.isHidden,
+                  let entry = entries[node.id], entry.owner, entry.node === node else { continue }
+            return node.id
+        }
+        return nil
+    }
+
     /// The subtrees in containers of their own, in the order they were
     /// shown: the page a walk of the root does not reach.
     var shown: [NodeView] { entries.values.sorted { $0.turn < $1.turn }.map(\.node) }

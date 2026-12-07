@@ -50,54 +50,60 @@ extension Presenter {
 }
 
 extension NodeView {
-    /// The vertical scroller at this box's top, itself or through boxes each at their parent's top (this box's content
-    /// box, a deeper box's bounds), as layout put them.
-    package func scrollerAtTop(root: Bool = true) -> NodeView? {
-        if scrollsVertically, scrollView != nil { return self }
-        let top = root ? contentBox().minY : bounds.minY
-        for case let child as NodeView in container.subviews where !child.isHidden
-            && convert(ControlBars.laid(child), from: child.superview).minY <= top + 0.5 {
-            if let found = child.scrollerAtTop(root: false) { return found }
-        }
-        return nil
-    }
-
     /// Reach (LLP 1123 D13): the scroll view's frame grows past the box by `reach` on each edge,
     /// as the kernel's terms give it, keeping CSS `scrollTop` and `scrollLeft` unclamped. D14's
     /// writer, called next, measures every term from the reached frame, writes the insets that put
     /// the content back where layout put it, and clamps the offset to the range they make; so its
     /// reach is applied first and the writer after it (`NodeView.writeTerms`), as reach grows
     /// and as it shrinks.
-    package func setReach(_ reach: UIEdgeInsets, settleGrouped: Bool = true, adjustOffset: Bool = true) {
+    package func setReach(_ reach: UIEdgeInsets, settleGrouped: Bool = true) {
         guard scrollView != nil else { reachBox(reach); return }
         let changed = !reachGiven || reach != self.reach
         if !reachGiven { more.reachGiven = true }
         // The scroller's frame and offset move as one: inside an animation UIKit has open, only if the last frame showed it
-        moveOrPlace { reachScroll(reach, adjustOffset: adjustOffset) }
+        moveOrPlace { reachScroll(reach) }
         // A grouped list's geometry and reported margins follow a standalone reach change now, not at its next batch;
         // `writeTerms()` settles once after D14's writer updates its allowance.
         if settleGrouped, changed, groupedOwner { presenter?.groupedLists?.geometryChanged(id) }
     }
 
-    /// The scroll view's move for D13 reach.
-    func reachScroll(_ reach: UIEdgeInsets, adjustOffset: Bool = true) {
+    /// The scroll view's move for D13 reach, covering the scroll view on this node and its native
+    /// ancestors so UIKit propagates `safeAreaInsets` natively.
+    func reachScroll(_ reach: UIEdgeInsets) {
         guard let sv = scrollView, reach != self.reach else { return }
-        let beforeTop = scrollTopInset(sv), beforeLeft = scrollLeftInset(sv)
-        let top = sv.contentOffset.y + beforeTop, left = sv.contentOffset.x + beforeLeft
+        let beforeOffset = sv.contentOffset
+        let beforeOrigin = Self.scrollScreenOrigin(sv)
+        let top = beforeOffset.y + scrollTopInset(sv), left = beforeOffset.x + scrollLeftInset(sv)
+        let free = sv.scrollsItself
         let mark = presenter?.collections.portMark(id)
         defer { if let mark { presenter?.collections.portMoved(id, since: mark) } }
         more.reach = reach
         // A layout transition's surface that took the clip over keeps it until it ends (`endSurface`)
         if surface?.clippedSelf != true, clipsToBounds != clipsItself { clipsToBounds = clipsItself }
-        applyEffectiveBoxReach()
-        sv.frame = scrollFrame
-        syncScrollCorner()
-        fitScroll()
-        guard adjustOffset else { return }
-        let afterTop = scrollTopInset(sv), afterLeft = scrollLeftInset(sv)
-        let target = PixelGrid.offset(CGPoint(x: left - afterLeft, y: top - afterTop), in: sv, clamped: false)
-        if !PixelGrid.same(sv.contentOffset, target, in: sv) {
-            ScrollView.writingOffset { sv.contentOffset = target }
+        SafeAreaSteps.stepping {
+            let chain = collectCoverChain(from: self)
+            let highest = applyCoverChainTopDown(chain)
+            let nextFrame = scrollFrame
+            if sv.frame != nextFrame { sv.frame = nextFrame }
+            syncScrollCorner()
+            fitScroll()
+            if let highest, window != nil {
+                var layoutChain: [NodeView] = []
+                var cur: NodeView? = self
+                while let node = cur {
+                    layoutChain.append(node)
+                    if node === highest { break }
+                    cur = node.parentNode
+                }
+                (sv as? any SafeIndicators)?.clearPendingRewrite()
+                for node in layoutChain.reversed() {
+                    node.setNeedsLayout()
+                    node.layoutIfNeeded()
+                }
+                (sv as? any SafeIndicators)?.clearPendingRewrite()
+            }
+            restoreScrollOffset(sv, top: top, left: left,
+                                beforeOffset: beforeOffset, beforeScreenOrigin: beforeOrigin, free: free)
         }
     }
 }

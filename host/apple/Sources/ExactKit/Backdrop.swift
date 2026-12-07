@@ -206,32 +206,33 @@ extension NodeView {
         guard let scroll else { return }
         let each: [CACornerMask] = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
         var radius: CGFloat = 0, corners = CACornerMask(each), curve = CALayerCornerCurve.circular, edge: CGPath?, border = UIEdgeInsets.zero
+        let box = laidOutBox
         if materialView != nil, defaultSurfaceRadius != nil {
             // The corner the glass has: the author's (one circle) or the default's.
-            radius = effectiveCornerSizes(in: bounds).first?.width ?? 0
+            radius = effectiveCornerSizes(in: box).first?.width ?? 0
             curve = .continuous
         } else if scrollOutset == .zero {
-            let sizes = cornerSizes(in: bounds), shape = CornerShape(style["corner_shape"])
+            let sizes = cornerSizes(in: box), shape = CornerShape(style["corner_shape"])
             let uniform = number("border_width")
             let widths = ["top", "right", "bottom", "left"].map { devicePixels(number("border_width_" + $0, uniform)) }
             let hasBorder = widths.contains { $0 > 0 }
             let hasRadius = sizes.contains { $0.width > 0 && $0.height > 0 }
             if hasBorder {
-                let inner = CGRect(x: widths[3], y: widths[0], width: max(0, bounds.width - widths[1] - widths[3]),
-                                   height: max(0, bounds.height - widths[0] - widths[2]))
-                edge = BorderPaint.roundedRect(inner, BorderPaint.contentRadii(sizes, outer: bounds, inner: inner), shape: shape)
+                let inner = CGRect(x: widths[3], y: widths[0], width: max(0, box.width - widths[1] - widths[3]),
+                                   height: max(0, box.height - widths[0] - widths[2]))
+                edge = BorderPaint.roundedRect(inner, BorderPaint.contentRadii(sizes, outer: box, inner: inner), shape: shape)
                 border = UIEdgeInsets(top: widths[0], left: widths[3], bottom: widths[2], right: widths[1])
             } else if !clipsItself, hasRadius {
                 let widest = sizes.map(\.width).max() ?? 0
                 // One circle within Core Animation's own limit, half the shorter side, as `applyBoxLayer` asks of the box's.
-                let oneCircle = widest <= min(bounds.width, bounds.height) / 2 + 0.01 && (shape?.isAppleContinuous ?? true)
+                let oneCircle = widest <= min(box.width, box.height) / 2 + 0.01 && (shape?.isAppleContinuous ?? true)
                     && sizes.allSatisfy { abs($0.width - $0.height) < 0.01 && ($0.width == 0 || abs($0.width - widest) < 0.01) }
                 if oneCircle {
                     radius = widest
                     corners = CACornerMask(zip(sizes, each).filter { $0.0.width > 0 }.map(\.1))
                     if shape != nil { curve = .continuous }
                 } else {
-                    edge = BorderPaint.roundedRect(bounds, sizes, shape: shape)
+                    edge = BorderPaint.roundedRect(box, sizes, shape: shape)
                 }
             }
         }

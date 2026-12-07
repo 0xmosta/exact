@@ -297,7 +297,7 @@ package final class ArrangementHost {
     /// arrangement in its content: its reach is its scroll view's.
     func fitReachedBox(_ node: NodeView) {
         guard node.scrollView == nil, let entry = entries[node.id], entry.node === node, let holder = entry.controller.view.superview else { return }
-        entry.controller.view.frame = node.convert(node.bounds, to: holder)
+        entry.controller.view.frame = node.convert(node.ownBox, to: holder)
     }
 
     func sync() {
@@ -322,7 +322,7 @@ package final class ArrangementHost {
             for holder in entry.holders { paneHolders[holder.node.id] = (entry, holder) }
             give(id, to: controller, animated: false)
             owner.addChild(controller)
-            controller.view.frame = node.container.bounds
+            controller.view.frame = node.scrollView == nil ? node.ownBox : node.container.bounds
             controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             node.container.addSubview(controller.view)
             if node.reach != .zero { fitReachedBox(node) }

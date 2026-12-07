@@ -66,7 +66,7 @@ package final class NativeGeometry {
         guard x || y else { return rect }
         let outset = node.scrollOutset
         let local = node.scrollView == nil ? node.overflowPaddingBox
-            : (node.surface?.frame ?? node.bounds).inset(by: UIEdgeInsets(top: -outset.top, left: -outset.left, bottom: -outset.bottom, right: -outset.right))
+            : (node.surface?.frame ?? node.laidOutBox).inset(by: UIEdgeInsets(top: -outset.top, left: -outset.left, bottom: -outset.bottom, right: -outset.right))
         let box = convert(local, from: node, to: destination)
         var reach = rect
         if x { reach.origin.x = box.minX; reach.size.width = box.width }

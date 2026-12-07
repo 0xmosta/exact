@@ -181,7 +181,7 @@ extension NodeView {
             imageLayer?.removeFromSuperlayer(); imageLayer = nil; return
         }
         if let look = flightLook {
-            guard let crop = RasterGeometry.crop(look.image, to: look.contentClip ?? bounds, flipped: true) else {
+            guard let crop = RasterGeometry.crop(look.image, to: look.contentClip ?? ownBox, flipped: true) else {
                 imageLayer?.removeFromSuperlayer(); imageLayer = nil; return
             }
             CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -212,14 +212,15 @@ extension NodeView {
         var radius: CGFloat = 0
         var corners: CACornerMask = []
         let fits: Bool
+        let paintBox = ownBox
         if hasRadius {
-            let sizes = cornerSizes(in: bounds)
+            let sizes = cornerSizes(in: paintBox)
             let r0 = sizes[0].width, r1 = sizes[1].width, r2 = sizes[2].width, r3 = sizes[3].width
             radius = max(max(r0, r1), max(r2, r3))
             let oneRadius = sizes.allSatisfy { abs($0.width - $0.height) < 0.01 }
                 && (r0 == 0 || abs(r0 - radius) < 0.01) && (r1 == 0 || abs(r1 - radius) < 0.01)
                 && (r2 == 0 || abs(r2 - radius) < 0.01) && (r3 == 0 || abs(r3 - radius) < 0.01)
-                && radius <= min(bounds.width, bounds.height) / 2 + 0.01
+                && radius <= min(paintBox.width, paintBox.height) / 2 + 0.01
             let shape = CornerShape(style["corner_shape"])
             let box = laidOutBox
             let entire = abs(content.minX - box.minX) < 0.01 && abs(content.minY - box.minY) < 0.01
@@ -236,7 +237,7 @@ extension NodeView {
         // fitted image wherever it reaches them: a `contain` image a hair
         // narrower than its box (an author's ratio, a decoded bitmap's whole
         // pixels) is clipped as a `cover` one is, not drawn on the main thread.
-        let clip = radius > 0 ? bounds : shown
+        let clip = radius > 0 ? paintBox : shown
         guard fits, !shown.isNull, !shown.isEmpty, rect.width > 0, rect.height > 0 else {
             imageLayer?.removeFromSuperlayer(); imageLayer = nil
             return
@@ -389,17 +390,17 @@ extension NodeView {
             presenter?.noteFixedGradient(self, fixed: false)
             return
         }
-        defer { if reach != .zero || passThroughReach != .zero || bounds.origin != .zero { applyEffectiveBoxReach() } }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let g = boxGradient ?? CAGradientLayer()
         boxGradient = g
+        let paintBox = ownBox
         if g.superlayer !== pictureHost { insertBoxSublayer(g) }
-        if g.frame != layer.bounds { g.frame = layer.bounds }
-        if drawsPaint || (layer.cornerRadius == 0 && cornerRadii(in: bounds).contains { $0 > 0 }) {
+        if g.frame != paintBox { g.frame = paintBox }
+        if drawsPaint || (layer.cornerRadius == 0 && cornerRadii(in: paintBox).contains { $0 > 0 }) {
             // Over the shaped box: its outline, whatever its corners.
             let outline = (g.mask as? CAShapeLayer) ?? CAShapeLayer()
-            let path = roundedPath(in: bounds).cgPath
+            let path = roundedPath(in: g.bounds).cgPath
             if outline.path != path { outline.path = path }
             if g.mask !== outline { g.mask = outline }
             if g.cornerRadius != 0 { g.cornerRadius = 0 }
@@ -411,7 +412,7 @@ extension NodeView {
             if g.cornerCurve != layer.cornerCurve { g.cornerCurve = layer.cornerCurve }
             if g.masksToBounds != (layer.cornerRadius > 0) { g.masksToBounds = layer.cornerRadius > 0 }
         }
-        gradient.apply(g, bounds: layer.bounds, box: gradientBox, dark: drawsDark, limit: style["dynamic_range_limit"]?.string)
+        gradient.apply(g, bounds: paintBox, box: gradientBox, dark: drawsDark, limit: style["dynamic_range_limit"]?.string)
         aimedGradient = nil
         presenter?.noteFixedGradient(self, fixed: fixed)
     }
@@ -432,9 +433,10 @@ extension NodeView {
         CATransaction.setDisableActions(!mounted || CATransaction.disableActions())
         defer { CATransaction.commit() }
         if !mounted { boxPattern = p; insertBoxSublayer(p) }
-        if layer.cornerRadius == 0 && cornerRadii(in: bounds).contains(where: { $0 > 0 }) {
+        let paintBox = ownBox
+        if layer.cornerRadius == 0 && cornerRadii(in: paintBox).contains(where: { $0 > 0 }) {
             let outline = (p.mask as? CAShapeLayer) ?? CAShapeLayer()
-            let path = roundedPath(in: bounds).cgPath
+            let path = roundedPath(in: CGRect(origin: .zero, size: paintBox.size)).cgPath
             if outline.path != path { outline.path = path }
             if p.mask !== outline { p.mask = outline }
             if p.cornerRadius != 0 { p.cornerRadius = 0 }
@@ -447,7 +449,7 @@ extension NodeView {
             // Each gradient's layer is turned and overhangs the box.
             if !p.masksToBounds { p.masksToBounds = true }
         }
-        p.show(layers, bounds: layer.bounds, box: gradientBox, dark: drawsDark, scale: window?.screen.scale ?? contentScaleFactor)
+        p.show(layers, bounds: paintBox, box: gradientBox, dark: drawsDark, scale: window?.screen.scale ?? contentScaleFactor)
     }
 
     /// `background-attachment: fixed` (LLP 1066 D7) on iOS is always the
@@ -474,7 +476,7 @@ extension NodeView {
     /// a fling frame's re-aim).
     func reaimFixedGradient() {
         guard let g = boxGradient, let source = style["background_image"] else { return }
-        let bounds = layer.bounds, box = gradientBox, dark = drawsDark
+        let bounds = ownBox, box = gradientBox, dark = drawsDark
         let tint = source.namesTint ? gradientTint : nil
         let last = aimedGradient.flatMap { $0.layer === g && $0.source == source && $0.dark == dark && $0.tint == tint ? $0 : nil }
         if let last, last.bounds == bounds, last.box == box { return }
@@ -531,6 +533,8 @@ extension NodeView {
             applyColorRanges()
             return
         }
+        let paintBox = ownBox
+        let coveredPastOwn = hasCoverPastOwn
         defer {
             let percentRadius = style["border_radius"]?.string?.contains("%") == true
                 || style["border_radius_top_left"]?.string?.contains("%") == true
@@ -540,7 +544,7 @@ extension NodeView {
             boxResizeDisplay = boxDrawn || boxGradient != nil || boxPattern != nil || boxBorder is CAShapeLayer || boxFill != nil
                 || shadowCaster != nil || insetCaster != nil || hasOwnBoxShadow || groupedShadowCard != nil || defaultSurfaceShadow != nil
                 || boxExtension != nil || extras?.lentFill != nil || scroll != nil || style["background_image"] != nil
-                || style["box_shadow"] != nil || style["corner_shape"] != nil || percentRadius
+                || style["box_shadow"] != nil || style["corner_shape"] != nil || percentRadius || coveredPastOwn
             syncEllipticalClip(); applyColorRanges()
         }
         let c0: CGColor?, c1: CGColor?, c2: CGColor?, c3: CGColor?
@@ -564,14 +568,14 @@ extension NodeView {
         let radius: CGFloat, oneRadius: Bool
         let cornerSizesCached: [CGSize]?
         if hasRadius {
-            let sizes = cornerSizes(in: bounds)
+            let sizes = cornerSizes(in: paintBox)
             cornerSizesCached = sizes
             r0 = sizes[0].width; r1 = sizes[1].width; r2 = sizes[2].width; r3 = sizes[3].width
             radius = max(max(r0, r1), max(r2, r3))
             oneRadius = sizes.allSatisfy { abs($0.width - $0.height) < 0.01 }
                 && (r0 == 0 || abs(r0 - radius) < 0.01) && (r1 == 0 || abs(r1 - radius) < 0.01)
                 && (r2 == 0 || abs(r2 - radius) < 0.01) && (r3 == 0 || abs(r3 - radius) < 0.01)
-                && radius <= min(bounds.width, bounds.height) / 2 + 0.01
+                && radius <= min(paintBox.width, paintBox.height) / 2 + 0.01
         } else {
             cornerSizesCached = nil
             r0 = 0; r1 = 0; r2 = 0; r3 = 0; radius = 0; oneRadius = true
@@ -587,8 +591,8 @@ extension NodeView {
         // A border that draws is under the children, as the web paints it,
         // unless none can reach it: they are clipped, scrolled, or painted
         // through a surface. Then it is the layer's own, which Core Animation
-        // paints over the sublayers.
-        let own = clipsToBounds || clipBox != nil || scrollView != nil || groupedOwner || overlay != nil
+        // paints over the sublayers (never on `layer` while ancestor cover expands `bounds`).
+        let own = !coveredPastOwn && (clipsToBounds || clipBox != nil || scrollView != nil || groupedOwner || overlay != nil)
         // Sides in one colour that differ only in width, square-cornered and
         // under the children (a row's `border-bottom` separator): each side
         // a rectangle of one shape layer. Where two sides meet, the web's
@@ -632,10 +636,9 @@ extension NodeView {
         // A backing store (`paintsContent`) paints under sublayers, so a sublayer fill would cover it.
         let cover = bg.flatMap { $0.alpha >= 1 && !gradient && !paintsContent && backgroundClip == "border-box" && !anyBorder
             && materialView == nil && glassBody == nil && extras?.lentFill == nil && !animatesBackground && flightLook == nil ? $0 : nil }
-        applyShadow(outline: BorderPaint.roundedRect(bounds, cornerSizesCached ?? [CGSize](repeating: .zero, count: 4), shape: shape ?? CornerShape(nil)),
+        applyShadow(outline: BorderPaint.roundedRect(paintBox, cornerSizesCached ?? [CGSize](repeating: .zero, count: 4), shape: shape ?? CornerShape(nil)),
                     radii: cornerSizesCached, cover: cover,
-                    direct: cover != nil && ground == nil && !shapedRadii && vibrancyView == nil && boxExtension == nil)
-        defer { if reach != .zero || passThroughReach != .zero || bounds.origin != .zero { applyEffectiveBoxReach() } }
+                    direct: !coveredPastOwn && cover != nil && ground == nil && !shapedRadii && vibrancyView == nil && boxExtension == nil)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         if let box = clipBox {
@@ -645,9 +648,12 @@ extension NodeView {
         }
         if layer.cornerCurve != curve { layer.cornerCurve = curve }
         syncScrollCorner()
-        applyCornerFill(shapedRadii ? bg : nil)
-        let layerFill = shapedRadii ? nil : bg
         let picture = boxExtension?.picture?.layer
+        let plainFill = shapedRadii ? nil : bg
+        let sublayerFill = shapedRadii || coveredPastOwn
+        applyBoxFill(sublayerFill && extras?.lentFill == nil && picture == nil ? bg : nil,
+                     in: paintBox, cornerRadius: cornerRadius, maskedCorners: corners, cornerCurve: curve, shaped: shapedRadii)
+        let layerFill = coveredPastOwn ? nil : plainFill
         if let lent = extras?.lentFill {
             // Lent to a menu's stand-in: the current fill and outline go on
             // the sublayer it draws, the layer's own and an extension's
@@ -655,25 +661,26 @@ extension NodeView {
             if layer.backgroundColor != nil { layer.backgroundColor = nil }
             if picture?.backgroundColor != nil { picture?.backgroundColor = nil }
             #if os(iOS)
-            lent.frame = layer.bounds
-            lent.path = (LiftTarget.rounded(self) ?? UIBezierPath(rect: bounds)).cgPath
+            lent.frame = paintBox
+            lent.path = (LiftTarget.rounded(self) ?? UIBezierPath(rect: lent.bounds)).cgPath
             #endif
-            if lent.fillColor != layerFill { lent.fillColor = layerFill }
+            if lent.fillColor != plainFill { lent.fillColor = plainFill }
         } else if let picture {
             // Mirrored past the border box (LLP 1123 D13): the fill is the picture's, which the extension mirrors
             if layer.backgroundColor != nil { layer.backgroundColor = nil }
-            if picture.backgroundColor != layerFill { picture.backgroundColor = layerFill }
+            if picture.backgroundColor != plainFill { picture.backgroundColor = plainFill }
         } else if layer.backgroundColor != layerFill { layer.backgroundColor = layerFill }
         // A flight interpolates the radius itself (LLP 1013.000 D4).
-        if flightLook == nil, layer.cornerRadius != cornerRadius { layer.cornerRadius = cornerRadius }
+        let layerRadius = coveredPastOwn ? 0 : cornerRadius
+        if flightLook == nil, layer.cornerRadius != layerRadius { layer.cornerRadius = layerRadius }
         if let v = vibrancyView, !isParagraph {
             v.layer.cornerRadius = cornerRadius
             v.layer.maskedCorners = corners
             v.clipsToBounds = cornerRadius > 0
         }
-        if cornerRadius > 0, layer.maskedCorners != corners { layer.maskedCorners = corners }
+        if layerRadius > 0, layer.maskedCorners != corners { layer.maskedCorners = corners }
         if let picture {
-            picture.cornerRadius = layer.cornerRadius; picture.maskedCorners = layer.maskedCorners; picture.cornerCurve = curve
+            picture.cornerRadius = cornerRadius; picture.maskedCorners = corners; picture.cornerCurve = curve
         } else if let strip = boxExtension?.view as? ExtensionStrip {
             // Before iOS 26 only the colour extends (LLP 1123 D13)
             strip.colour = bg
@@ -696,13 +703,14 @@ extension NodeView {
             boxBorder = b
             insertBoxSublayer(b)
         }
-        if b.frame != bounds { b.frame = bounds }
+        if b.frame != paintBox { b.frame = paintBox }
         if let shape = b as? CAShapeLayer {
+            let local = b.bounds
             if shapedRadii {
-                let path = roundedPath(in: bounds).cgPath.mutableCopy()!
-                let inner = bounds.insetBy(dx: width, dy: width)
+                let path = roundedPath(in: local).cgPath.mutableCopy()!
+                let inner = local.insetBy(dx: width, dy: width)
                 if inner.width > 0, inner.height > 0 {
-                    let sizes = BorderPaint.contentRadii(cornerSizes(in: bounds), outer: bounds, inner: inner)
+                    let sizes = BorderPaint.contentRadii(cornerSizes(in: local), outer: local, inner: inner)
                     path.addPath(BorderPaint.roundedRect(inner, sizes))
                 }
                 if shape.path != path { shape.path = path }
@@ -711,7 +719,7 @@ extension NodeView {
                 return
             }
             shape.fillRule = .nonZero
-            let (w, h) = (bounds.width, bounds.height)
+            let (w, h) = (local.width, local.height)
             let path = CGMutablePath()
             if w0 > 0, w > 0 { path.addRect(CGRect(x: 0, y: 0, width: w, height: w0)) }
             if w1 > 0, h > 0 { path.addRect(CGRect(x: w - w1, y: 0, width: w1, height: h)) }
@@ -722,7 +730,7 @@ extension NodeView {
             return
         }
         if b.cornerRadius != cornerRadius { b.cornerRadius = cornerRadius }
-        if b.maskedCorners != layer.maskedCorners { b.maskedCorners = layer.maskedCorners }
+        if b.maskedCorners != corners { b.maskedCorners = corners }
         if b.cornerCurve != curve { b.cornerCurve = curve }
         if b.borderWidth != width { b.borderWidth = width }
         if b.borderColor != border { b.borderColor = border }

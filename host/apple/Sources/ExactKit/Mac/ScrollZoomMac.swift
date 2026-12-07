@@ -24,12 +24,15 @@ final class ScrollZoomMac: NSObject {
     var reported: [Double] = []
     var lastEvent: [Double] = []
     var magnifying = false
+    /// Last magnification placed into `contentInsets` so plain scroll ticks do not rewrite insets.
+    var lastMagnification: CGFloat = 1
     /// The zoomed child's placement as content insets (`NodeView.placeZoom`), which D14's writer adds to its
     /// held terms on a scroller it holds (`ScrollInsetsMac.Claim`).
     var placement = NSEdgeInsetsZero
 
     init(owner: NodeView, scroll: ChainingScrollView) {
         self.owner = owner
+        self.lastMagnification = scroll.magnification
         super.init()
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(boundsChanged), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
@@ -38,8 +41,11 @@ final class ScrollZoomMac: NSObject {
     }
     func detach() { NotificationCenter.default.removeObserver(self) }
 
-    /// The magnification moved the clip's bounds: the insets follow the zoom.
-    @objc func boundsChanged() { owner?.placeZoom() }
+    /// The magnification moved the clip's bounds: the insets follow the zoom, skipping plain scroll ticks.
+    @objc func boundsChanged() {
+        guard let sv = owner?.scroll, abs(sv.magnification - lastMagnification) > 1e-4 else { return }
+        owner?.placeZoom()
+    }
     @objc func magnifyStarted() {
         magnifying = true
         reported.removeAll()
@@ -155,6 +161,7 @@ extension NodeView {
     /// ones and the other half after it, in unscaled points.
     func placeZoom() {
         guard let sv = scroll, let zoom = sv.zoom, let child = zoom.child, let f = child.grid?.layout else { return }
+        zoom.lastMagnification = sv.magnification
         let origin = sv.kernelDocumentOrigin, port = sv.contentView.frame.size
         let lead = CGRect(x: f.minX - origin.x, y: f.minY - origin.y, width: f.width, height: f.height)
         let place = zoomPlace(sv.magnification, child: child, frame: lead, port: port), trail = zoomTrail(child)

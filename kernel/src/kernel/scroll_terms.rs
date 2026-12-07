@@ -32,6 +32,12 @@ pub struct ScrollTerms {
     /// included. It replaces the native band there, as it holds Exact's writes and a negative
     /// inset's reduction, which UIKit's band may not; `None` where nothing is reserved.
     pub reserved: [Option<f32>; 4],
+    /// When `reserved[e]` stacks purely non-negatively on top of the live incoming band (no
+    /// reduction, no detached reservation, no D4 carry, no session margin, no `region` bar, and
+    /// no owner-root controller write on edge `e`), the extra depth past the live band (`>= 0`).
+    /// Hosts evaluate `live_band[e] + band_extra[e]` across live native bar animations instead of
+    /// holding a stale snapshot of `band` inside `reserved[e]`.
+    pub band_extra: [Option<f32>; 4],
     /// D14's `keyboard` term: under `resizes-visual`, and in an owner under `resizes-content`, the
     /// docked keyboard's overlap with the reached box on the bottom edge, where the scroller takes
     /// it (D7, D13); under `overlays-content`, the depth up to a lifted keyboard toolbar's raised
@@ -128,6 +134,40 @@ impl Kernel {
         space: &Space,
     ) -> Option<ScrollTerms> {
         space.placed().then(|| terms(&self.arena, slot, space))
+    }
+
+    /// [`Self::all_scroll_terms`] paired with each scroller's painted `band` depth in one walk,
+    /// avoiding a second `area::walk` per scroller on hosts without native safe areas.
+    pub fn all_scroll_terms_with_band(&self) -> Vec<(NodeKey, ScrollTerms, [f32; 4])> {
+        let mut cache = super::pinned_depth::PinnedCache::default();
+        self.arena
+            .reach_slots
+            .0
+            .iter()
+            .filter_map(|slot| {
+                let key = self.arena.key(slot);
+                if !area::scroll_view(&self.arena, slot) {
+                    return None;
+                }
+                self.laid_out_frame(key)?;
+                let space = area::band_at(self, slot);
+                let mut terms = self.scroll_terms_without_pinned(slot, &space)?;
+                terms.pinned_depth = super::pinned_depth::pinned_depth_cached(
+                    self, slot, &space, &terms, &mut cache,
+                );
+                let band = match space.band {
+                    Some(band) => {
+                        let edges = space.edges(&self.arena, slot);
+                        std::array::from_fn(|e| match terms.band_reaches[e] {
+                            true => area::depth([0.0, band[e]], edges[e] - terms.reach[e]),
+                            false => 0.0,
+                        })
+                    }
+                    None => [0.0; 4],
+                };
+                Some((key, terms, band))
+            })
+            .collect()
     }
 
     /// D14's `band` term for a host with no native safe area of its own (the painted hosts): how deep the band of the
@@ -265,6 +305,16 @@ impl Kernel {
         Some(reach_on(arena, slot, &space, &reached.sides, named, reached.stops).0)
     }
 
+    /// Whether `key` is statically eligible to show a background extension strip (LLP 1123 D13):
+    /// a plain view or image box with visible overflow, no clip-path/mask/filter, and no filtered
+    /// ancestor whose filter the strip would escape.
+    pub fn can_extend(&self, key: NodeKey) -> bool {
+        let Some(slot) = self.arena.resolve(key) else {
+            return false;
+        };
+        can_extend_slot(&self.arena, slot)
+    }
+
     /// How far the box `key`'s picture is mirrored past its laid-out border box on each edge, top
     /// right bottom left (D13's extension), in points in its layout's space. On an edge it extends
     /// on, `auto` is the distance reach would have there were the box to reach that edge, whatever
@@ -342,25 +392,32 @@ pub(super) fn terms_holding(
         arena,
         slot,
         space,
+        band,
         area.sides,
         area.reserving,
         area.band_reaches,
+        area.carried,
+        area.band_relative,
         area.stops,
     );
     (terms, area.held)
 }
 
 /// Builds D14 `ScrollTerms` and session-margin reach (`past`) for scroller `slot` from the
-/// drawable incoming area (`sides`, `reserving`, `band_reaches`, `stops`). Shared by
-/// [`terms_holding`] and `area::cross_pass` so cross-axis settled-inset checks use the exact terms
-/// published to hosts.
+/// drawable incoming area (`sides`, `reserving`, `band_reaches`, `carried`, `band_relative`,
+/// `stops`). Shared by [`terms_holding`] and `area::cross_pass` so cross-axis settled-inset checks
+/// use the exact terms published to hosts.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn build_terms(
     arena: &NodeArena,
     slot: u32,
     space: &Space,
+    band: [f32; 4],
     mut sides: [[f32; 2]; 4],
     mut reserving: [bool; 4],
     band_reaches: [bool; 4],
+    carried: [bool; 4],
+    band_relative: [bool; 4],
     stops: Option<([f32; 4], [bool; 4])>,
 ) -> (ScrollTerms, [f32; 4]) {
     let ignored = ignore::edges(arena, slot, SafeAreaIgnore::Container);
@@ -391,7 +448,8 @@ pub(super) fn build_terms(
         // A reach that goes on into the session's margin carries the margin as its depth, measured
         // at the page's offset zero, to the page's area's edge, unless it ignores the region there
         let margin = past[e] > 0.0 && container[e];
-        let from_outer = match (reserving[e], margin) {
+        let explicit = reserving[e] || carried[e];
+        let from_outer = match (explicit, margin) {
             (true, true) if sides[e][0] <= tolerance && sides[e][1] >= -tolerance => {
                 Some(area::depth([-space.margins[e], sides[e][1].max(0.0)], at))
             }
@@ -408,12 +466,32 @@ pub(super) fn build_terms(
             (a, b) => a.or(b),
         }
     });
+    let band_extra = std::array::from_fn(|e| {
+        if !reserving[e]
+            || !band_relative[e]
+            || !band_reaches[e]
+            || carried[e]
+            || past[e] > 0.0
+            || roots[e]
+            || own[e].is_some()
+        {
+            return None;
+        }
+        let at = edges[e] - reach[e];
+        if at > tolerance {
+            return None;
+        }
+        let res = reserved[e]?;
+        let base = area::depth([0.0, band[e]], at);
+        (res >= base - tolerance).then_some((res - base).max(0.0))
+    });
     // A keyboard toolbar it meets raises its bottom term (D7, `overlays-content`)
     let kb = keyboard::taken(arena, slot, space, reach[2])
         .max(keyboard::under_toolbars_in(arena, slot, space, reach[2]));
     let terms = ScrollTerms {
         reach,
         reserved,
+        band_extra,
         keyboard: [0.0, 0.0, kb, 0.0],
         band_reaches,
         container,
@@ -646,17 +724,59 @@ fn plain_fill(arena: &NodeArena, slot: u32) -> bool {
     !material && plain_style(arena.style(slot))
 }
 
+/// Whether `slot` is statically eligible to extend its picture past its border box (LLP 1123 D13):
+/// a plain view or image box with visible overflow, no clip-path/mask/filter, and no filtered
+/// ancestor whose filter the strip would escape.
+fn can_extend_slot(arena: &NodeArena, slot: u32) -> bool {
+    if !matches!(
+        arena.node_type(slot),
+        crate::NodeType::View | crate::NodeType::Image
+    ) {
+        return false;
+    }
+    if area::overflow(arena, slot) != (Overflow::Visible, Overflow::Visible) {
+        return false;
+    }
+    let style = arena.style(slot);
+    if style.rare.clip_path.has_path()
+        || style.rare.mask_image.gradient().is_some()
+        || !style.filter.is_none()
+    {
+        return false;
+    }
+    let mut at = arena.parent(slot);
+    while let Some(a) = at {
+        if !arena.style(a).filter.is_none() {
+            return false;
+        }
+        at = arena.parent(a);
+    }
+    true
+}
+
+/// Whether `c` paints visibly in either appearance (LLP 1123 D13).
+fn color_paints(c: crate::style::ColorValue) -> bool {
+    use crate::style::ColorValue;
+    match c {
+        ColorValue::Fixed(c) => c.a() > 0,
+        ColorValue::LightDark(a, b) => a.a() > 0 && b.a() > 0,
+        ColorValue::Wide(id) => crate::style::wide::wide(id)
+            .is_some_and(|w| w.half(false).alpha > 0.0 && w.half(true).alpha > 0.0),
+        ColorValue::Moving(_, a) => a > 0,
+        ColorValue::Profiled(id) => {
+            crate::style::profiled::profiled(id).is_some_and(|p| p.alpha > 0.0)
+        }
+        ColorValue::Role(_) | ColorValue::Platform(_) => true,
+    }
+}
+
 /// Whether the style `s` paints a plain colour fill, its material aside ([`plain_fill`]).
 fn plain_style(s: &StyleProps) -> bool {
-    use crate::style::ColorValue;
-    // A colour paints in either appearance, which the host picks: `currentColor`, a role and a
-    // platform colour do
+    // A colour paints in either appearance, which the host picks: `currentColor` resolves through
+    // `text_color`, and a role or platform colour paints unless known transparent
     let coloured = match s.background_color {
-        Some(ColorValue::Fixed(c)) => c.a() > 0,
-        Some(ColorValue::LightDark(a, b)) => a.a() > 0 && b.a() > 0,
-        Some(ColorValue::Wide(id)) => crate::style::wide::wide(id)
-            .is_some_and(|w| w.half(false).alpha > 0.0 && w.half(true).alpha > 0.0),
-        _ => true,
+        Some(c) => color_paints(c),
+        None => color_paints(s.text_color),
     };
     // It fills the border box, which has no border here, unless clipped to the content or text
     let fills = matches!(

@@ -174,24 +174,13 @@ impl Painter {
     }
 }
 
-/// Whether `node` may extend (LLP 1123 D13): its paint is its own plain picture, so it clips no overflow, scrolls not,
-/// and has no clip path, mask or filter, nor a filtered ancestor, whose filter the strip would escape.
+/// Whether `node` may extend (LLP 1123 D13): its paint is its own plain picture, so it is a view
+/// or image box that clips no overflow, scrolls not, and has no clip path, mask, filter, material,
+/// or filtered ancestor whose filter the strip would escape.
 fn extends(kernel: &Kernel, node: &NodeRef<'_>) -> bool {
-    let plain = |n: &NodeRef<'_>| n.style.filter.is_none();
-    if effective_overflow(node) != (Overflow::Visible, Overflow::Visible)
-        || node.style.rare.clip_path.has_path()
-        || node.style.rare.mask_image.gradient().is_some()
-        || !plain(node)
-    {
-        return false;
-    }
-    let mut at = node.parent;
-    while let Some(id) = at {
-        let Some(n) = kernel.node(id) else { break };
-        if !plain(&n) {
-            return false;
-        }
-        at = n.parent;
-    }
-    true
+    kernel.can_extend(node.key)
+        && node
+            .props
+            .str(exact_kernel::PropId::BackgroundMaterial)
+            .is_none()
 }

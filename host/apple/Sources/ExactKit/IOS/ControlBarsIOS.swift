@@ -5,10 +5,12 @@
 import UIKit
 
 package enum ControlBars {
-    /// Where layout put `node`, before any transform.
+    /// Where layout put `node`, before any transform or reach/cover outset.
     package static func laid(_ node: NodeView) -> CGRect {
-        CGRect(x: node.center.x - node.bounds.width / 2, y: node.center.y - node.bounds.height / 2,
-               width: node.bounds.width, height: node.bounds.height)
+        let laid = node.laidOutBox
+        return CGRect(x: node.center.x - node.bounds.width / 2 - node.bounds.minX + laid.minX,
+                      y: node.center.y - node.bounds.height / 2 - node.bounds.minY + laid.minY,
+                      width: laid.width, height: laid.height)
     }
 
     /// Syncs UIKit's scroll-edge interactions for all authored `edge-effect` bars (LLP 1123 D12).

@@ -295,9 +295,10 @@ extension CollectionHost {
 
     func rowRecords(_ id: UInt32) -> CollectionRecords? {
         guard let entry = entries[id], let presenter, let node = presenter.views[id], let scroll = node.scroll else { return nil }
-        if entry.records.origin != node.grid?.origin {
+        let origin = node.grid == nil ? nil : node.contentGridOrigin
+        if entry.records.origin != origin {
             for row in entry.records.rows.keys { entry.records.invalidate(row, measurement: false, pending: false) }
-            entry.records.origin = node.grid?.origin
+            entry.records.origin = origin
         }
         entry.records.refresh(entry.snapshot, presenter: presenter, scroll: scroll)
         return entry.records

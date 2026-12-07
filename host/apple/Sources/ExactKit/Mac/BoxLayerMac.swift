@@ -216,16 +216,20 @@ extension NodeView {
         // (setting one sets `masksToBounds`), so the backing layer carries a
         // radius only where the overflow clips; a rounded box that does not
         // clip fills a sublayer of its own under the children.
-        let layerRadius = clipsToBounds && p.oneRadius && !p.shaped && !p.partialCorners ? p.radius : 0
+        let coverPastOwn = hasCoverPastOwn
+        let paintBox = ownBox
+        let layerRadius = clipsToBounds && !coverPastOwn && p.oneRadius && !p.shaped && !p.partialCorners ? p.radius : 0
         // A flight interpolates the radius itself (LLP 1013.000 D4).
         if flightLook == nil, layer.cornerRadius != layerRadius { layer.cornerRadius = layerRadius }
         if layerRadius > 0, layer.maskedCorners != p.corners { layer.maskedCorners = p.corners }
         if layer.cornerCurve != p.curve { layer.cornerCurve = p.curve }
         let fill = onLayer && !away && !cssVisibilityHidden ? p.fill : nil
-        let fillsSublayer = fill != nil && p.radius > 0 && layerRadius == 0
+        // An extended box's picture paints in its extension, at the border box (LLP 1123 D13);
+        // a covering ancestor paints its own fill only in `ownBox`, leaving the cover strip clear.
+        let host = pictureHost ?? layer
+        let fillsSublayer = fill != nil && ((p.radius > 0 && layerRadius == 0) || (host === layer && coverPastOwn))
         let bg = fillsSublayer ? nil : fill
-        // An extended box's picture paints in its extension, at the border box (LLP 1123 D13)
-        let host = pictureHost ?? layer, box = host.bounds
+        let box = host === layer ? paintBox : host.bounds
         if host !== layer, layer.backgroundColor != nil { layer.backgroundColor = nil }
         if host.backgroundColor != bg { host.backgroundColor = bg }
         if fillsSublayer, let fill {
@@ -237,7 +241,8 @@ extension NodeView {
             if f.superlayer !== host { insertBoxSublayer(f) }
             if f.frame != box { f.frame = box }
             if let shape = f as? CAShapeLayer {
-                shape.path = BorderPaint.roundedRect(box, cornerSizes(in: box), shape: CornerShape(style["corner_shape"]))
+                let local = CGRect(origin: .zero, size: box.size)
+                shape.path = BorderPaint.roundedRect(local, cornerSizes(in: local), shape: CornerShape(style["corner_shape"]))
                 shape.fillColor = fill
             } else {
                 if f.backgroundColor != fill { f.backgroundColor = fill }
@@ -247,30 +252,31 @@ extension NodeView {
             if f.cornerCurve != p.curve { f.cornerCurve = p.curve }
         } else if let f = boxFill { f.removeFromSuperlayer(); boxFill = nil }
         let cornerRadius = p.oneRadius ? p.radius : 0
-        let ownWidth = p.own && !p.partialCorners && border != nil ? p.widths[0] : 0
+        let ownWidth = p.own && !p.partialCorners && !coverPastOwn && border != nil ? p.widths[0] : 0
         if layer.borderWidth != ownWidth { layer.borderWidth = ownWidth }
         if ownWidth > 0, layer.borderColor != border { layer.borderColor = border }
-        guard let border, !p.own || p.partialCorners else { boxBorder?.removeFromSuperlayer(); boxBorder = nil; return }
+        guard let border, !p.own || p.partialCorners || coverPastOwn else { boxBorder?.removeFromSuperlayer(); boxBorder = nil; return }
         if let old = boxBorder, (old is CAShapeLayer) != (p.edges || p.partialCorners) { old.removeFromSuperlayer(); boxBorder = nil }
         let b = boxBorder ?? ((p.edges || p.partialCorners) ? CAShapeLayer() : CALayer())
         boxBorder = b
         if b.superlayer !== layer { if p.own { layer.addSublayer(b) } else { insertBoxSublayer(b) } }
-        if b.frame != bounds { b.frame = bounds }
+        if b.frame != paintBox { b.frame = paintBox }
         if let shape = b as? CAShapeLayer, p.partialCorners {
             let width = p.widths[0], cornerShape = CornerShape(style["corner_shape"])
-            let outerRadii = cornerSizes(in: bounds)
-            let inner = CGRect(x: bounds.minX + width, y: bounds.minY + width,
-                width: max(0, bounds.width - 2 * width), height: max(0, bounds.height - 2 * width))
+            let local = CGRect(origin: .zero, size: paintBox.size)
+            let outerRadii = cornerSizes(in: local)
+            let inner = CGRect(x: width, y: width,
+                width: max(0, local.width - 2 * width), height: max(0, local.height - 2 * width))
             let innerRadii = BorderPaint.reduced(outerRadii.map {
                 CGSize(width: max(0, $0.width - width), height: max(0, $0.height - width))
             }, in: inner)
-            let path = BorderPaint.roundedRect(bounds, outerRadii, shape: cornerShape)
+            let path = BorderPaint.roundedRect(local, outerRadii, shape: cornerShape)
             path.addPath(BorderPaint.roundedRect(inner, innerRadii, shape: cornerShape))
             shape.path = path; shape.fillRule = .evenOdd; shape.fillColor = border
             return
         }
         if let shape = b as? CAShapeLayer {
-            let (w, h) = (bounds.width, bounds.height)
+            let (w, h) = (paintBox.width, paintBox.height)
             let path = CGMutablePath()
             // The layer is flipped as the view is: y grows down.
             let d = p.widths
@@ -304,25 +310,26 @@ extension NodeView {
     private func syncScrollCorner(plan: BoxPlan?) {
         guard let scroll else { return }
         var radius: CGFloat = 0, curve = CALayerCornerCurve.circular, widths: [CGFloat] = [0, 0, 0, 0], edge: CGPath?
+        let box = laidOutBox
         if materialView != nil, paintedMenuRadius != nil {
-            radius = effectiveCornerSizes(in: bounds).first?.width ?? 0
+            radius = effectiveCornerSizes(in: box).first?.width ?? 0
         } else if NSEdgeInsetsEqual(reach, NSEdgeInsetsZero) {
             let p = plan ?? boxPlan
-            let sizes = cornerSizes(in: bounds)
+            let sizes = cornerSizes(in: box)
             let borderWidths = p.widths
             if borderWidths.contains(where: { $0 > 0 }) {
                 widths = borderWidths
-                let inner = CGRect(x: widths[3], y: widths[0], width: max(0, bounds.width - widths[1] - widths[3]),
-                                   height: max(0, bounds.height - widths[0] - widths[2]))
+                let inner = CGRect(x: widths[3], y: widths[0], width: max(0, box.width - widths[1] - widths[3]),
+                                   height: max(0, box.height - widths[0] - widths[2]))
                 // Each radius less the borders beside it. No radius of a layer the size of the border box is that curve.
-                edge = BorderPaint.roundedRect(inner, BorderPaint.contentRadii(sizes, outer: bounds, inner: inner),
+                edge = BorderPaint.roundedRect(inner, BorderPaint.contentRadii(sizes, outer: box, inner: inner),
                                                shape: CornerShape(style["corner_shape"]))
             } else if !clipsItself, sizes.contains(where: { $0.width > 0 && $0.height > 0 }) {
                 if p.scrollRadius > 0 {
                     radius = p.scrollRadius
                     curve = p.curve
                 } else {
-                    edge = BorderPaint.roundedRect(bounds, sizes, shape: CornerShape(style["corner_shape"]))
+                    edge = BorderPaint.roundedRect(box, sizes, shape: CornerShape(style["corner_shape"]))
                 }
             }
         }

@@ -138,6 +138,8 @@ extension NodeView {
         // pixels land: a fresh row has none, and rasterizes its first ones as
         // it shows (`TextRasterizer.ensure`, urgent).
         if textRaster != nil { dropTextRaster() }
+        if boxExtension != nil { setExtension(NSEdgeInsetsZero) }
+        if hasFrameOutset { setReach(NSEdgeInsetsZero); setCover(NSEdgeInsetsZero) }
         renewScroll()
     }
 

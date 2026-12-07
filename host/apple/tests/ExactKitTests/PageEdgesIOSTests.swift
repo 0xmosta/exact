@@ -82,7 +82,8 @@ final class PageEdgesIOSTests: XCTestCase {
         node.setReach(band)
         XCTAssertFalse(node.clipsToBounds)
         XCTAssertTrue(scroll.clipsToBounds)
-        XCTAssertEqual(scroll.frame.minY, -56)
+        XCTAssertEqual(scroll.frame.minY - node.laidOutBox.minY, -56)
+        XCTAssertEqual(scroll.convert(scroll.bounds, to: node.superview).minY, 0)
         node.syncScroll()
         XCTAssertFalse(node.clipsToBounds, "a restyle keeps the reach's clip off")
         node.setReach(.zero)
@@ -180,7 +181,7 @@ final class PageEdgesIOSTests: XCTestCase {
         XCTAssertEqual(sv.contentOffset.y + list.scrollTopInset(sv), 0, accuracy: 0.5, "scrollTop 0 is the rest under the band")
         let top = try node(session, "list-top")
         XCTAssertEqual(top.convert(top.bounds, to: nil).minY, safe.top, accuracy: 0.5, "its content shows where it did")
-        // The CSS port is the box: the band is neither port nor content.
+        // The CSS port is the laid-out box: the band is neither port nor content.
         XCTAssertEqual(sv.bounds.height - list.scrollPortInsets(sv).top - list.scrollPortInsets(sv).bottom, list.laidOutBox.height, accuracy: 0.5)
         // A scroller that clips its own overflow (`overflow-x: hidden`) keeps its reach, its clip given to its scroll view
         list.style["overflow_x"] = .string("hidden")
@@ -217,7 +218,7 @@ final class PageEdgesIOSTests: XCTestCase {
         until("the list's scroll view reaches the page's margins") { list.reach == margins }
         let sv = try XCTUnwrap(list.scroll)
         XCTAssertTrue(sv.writtenWhole, "the writer holds it")
-        let area = p.viewport.convert(p.viewport.bounds.inset(by: margins), to: nil), page = list.convert(list.bounds, to: nil)
+        let area = p.viewport.convert(p.viewport.bounds.inset(by: margins), to: nil), page = list.convert(list.laidOutBox, to: nil)
         let reached = sv.convert(sv.bounds, to: nil)
         for (edge, margin, past) in [("top", margins.top, page.minY - reached.minY), ("right", margins.right, reached.maxX - page.maxX),
                                      ("bottom", margins.bottom, reached.maxY - page.maxY), ("left", margins.left, page.minX - reached.minX)] {

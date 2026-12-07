@@ -110,7 +110,8 @@ extension Presenter {
         if let fixed = fixedOverlay.gridOrigin(above: holder) { return fixed }
         var ancestor: NSView? = holder
         while let a = ancestor, !(a is NodeView) { ancestor = a.superview }
-        guard let node = ancestor as? NodeView, node.container === holder else { return .zero }
+        guard let node = ancestor as? NodeView,
+              node.container === holder || holder === ScrollportBars.holders.object(forKey: node) else { return .zero }
         return node.grid?.origin ?? .zero
     }
 
@@ -141,19 +142,30 @@ extension Presenter {
         let laid = v.frameInScrollDocument(rect)
         if let cell = v.superview as? DataTableCell { cell.place() }
         else if !dialogs.frame(v, laid) && !menus.frame(v, laid) && !tables.frame(v, laid) {
-            // A box that does not scroll is drawn past its frame by its reach, its children where layout put them (LLP 1123 D13)
+            // A box is drawn past its frame by its reach and ancestor cover, its children where layout put them (LLP 1123 D13)
             let reached = v.reached(place)
+            let wantOrigin = reached?.origin ?? .zero
             v.frame = reached.map { v.frameInScrollDocument($0.frame) } ?? frame
-            if let origin = reached?.origin ?? (v.bounds.origin == .zero ? nil : .zero) { v.setBoundsOrigin(origin) }
+            if v.bounds.origin != wantOrigin {
+                v.setBoundsOrigin(wantOrigin)
+                if v.hasBoxPaint || v.clipsToBounds || v.clipBox != nil || v.scroll != nil || v.boxExtension != nil { v.applyClipRadius() }
+            }
+            if v.hasFrameOutset || v.parentNode.map({ !NSEdgeInsetsEqual($0.cover, NSEdgeInsetsZero) }) == true {
+                v.syncAncestorsCover()
+            }
         }
         v.arrangeShift = .zero
         v.textRasterGeometryChanged()
-        v.scroll?.frame = v.scrollFrame
+        if !(isApplying && ownerTerms.terms[v.id] != nil), let sv = v.scroll {
+            let sf = v.scrollFrame
+            if sv.frame != sf { sv.frame = sf }
+        }
         ScrollportBars.raise(in: v); fixedOverlay.raise(in: v)
         v.layoutField()
         v.layoutTextArea()
-        v.metal?.frame = v.bounds
-        v.overlay?.frame = v.bounds
+        v.metal?.frame = v.laidOutBox
+        v.overlay?.frame = v.laidOutBox
+        v.placeExtension()
         v.placeWeb()
         v.applyShadow()
         v.fitScroll()
@@ -161,7 +173,7 @@ extension Presenter {
         if v.surface != nil { v.applySurface() } // its size is the laid-out one plus `layoutResize`
         if v.kind == "image" {
             v.hasPresenterFrame = true
-            if v.hasLayoutBox, v.bounds.width <= 0 || v.bounds.height <= 0, v.flightLook == nil { session?.rasters?.resized(v) }
+            if v.hasLayoutBox, v.laidOutBox.width <= 0 || v.laidOutBox.height <= 0, v.flightLook == nil { session?.rasters?.resized(v) }
         }
         v.layoutContent()
         stickies.regridded(v.id)
@@ -172,7 +184,9 @@ extension Presenter {
     func regridChildren(of parent: NodeView) {
         let origin = fixedOverlay.gridOrigin(above: parent.container) ?? parent.grid?.origin ?? .zero
         let scale = gridScale(under: origin)
-        for case let child as NodeView in parent.container.subviews {
+        var children = parent.container.subviews
+        if let holder = ScrollportBars.holders.object(forKey: parent) { children.append(contentsOf: holder.subviews) }
+        for case let child as NodeView in children {
             guard let old = child.grid else { continue }
             let direct = !hostPlaces(child) && flightHost.slot(of: child) == nil
             let place = direct
@@ -180,14 +194,14 @@ extension Presenter {
                 : gridPlace(child, old.layout)
             guard place != old else { continue }
             // Drawn where it was in its parent (which moved by whole pixels) at the same scale,
-            // with no reach outset or arrange shift: keep the view's frame and only advance its
+            // with no reach/cover outset or arrange shift: keep the view's frame and only advance its
             // grid origin for descendants.
             let dx = place.origin.layoutX - old.origin.layoutX
             let dy = place.origin.layoutY - old.origin.layoutY
             let wholeShift = abs(dx * scale - CGFloat(place.origin.pixelX - old.origin.pixelX)) < 1e-6
                 && abs(dy * scale - CGFloat(place.origin.pixelY - old.origin.pixelY)) < 1e-6
             if direct && wholeShift && place.drawn == old.drawn && place.origin.scale == old.origin.scale
-                && NSEdgeInsetsEqual(child.reach, NSEdgeInsetsZero) && child.arrangeShift == .zero {
+                && !child.hasFrameOutset && child.arrangeShift == .zero {
                 child.grid = place
                 if child.scroll != nil { child.fitScroll() }
                 stickies.regridded(child.id)

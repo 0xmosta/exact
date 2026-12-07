@@ -43,7 +43,13 @@ impl Kernel {
         if let Some(name) = named {
             let found = in_owner(arena, owner)
                 .find(|&s| arena.props(s).str(PropId::Id) == Some(name))
-                .filter(|&s| area::scroll_view(arena, s))
+                .filter(|&s| {
+                    area::scroll_view(arena, s)
+                        && !replaced_over(arena, s)
+                        && self
+                            .laid_out_frame(arena.key(s))
+                            .is_some_and(|(f, _)| f.width > 0.0 && f.height > 0.0)
+                })
                 .map(|s| arena.local_id(s));
             return [found; 2];
         }
@@ -67,7 +73,7 @@ impl Kernel {
             {
                 fallback[0] = Some(id);
             }
-            let edges = space.edges(arena, slot);
+            let edges = space.placed_edges(arena, slot);
             for (i, &e) in EDGES.iter().enumerate() {
                 if found[i].is_none() && edges[e] <= band[e] + tolerance {
                     found[i] = Some(id);
@@ -84,14 +90,19 @@ impl Kernel {
     }
 }
 
-/// The boxes in `owner`'s subtree in tree order, `owner` first, leaving out each owner nested in it
-/// with its subtree.
+/// The boxes in `owner`'s subtree in tree order, `owner` first, leaving out each nested owner and
+/// top-layer box with its subtree.
 fn in_owner(arena: &NodeArena, owner: u32) -> impl Iterator<Item = u32> + '_ {
     let mut stack = vec![owner];
     std::iter::from_fn(move || {
         let slot = stack.pop()?;
         let children = arena.children(slot);
-        stack.extend(children.iter().rev().filter(|&&c| !owns(arena, c)));
+        stack.extend(
+            children
+                .iter()
+                .rev()
+                .filter(|&&c| area::holds(arena, c).is_none()),
+        );
         Some(slot)
     })
 }

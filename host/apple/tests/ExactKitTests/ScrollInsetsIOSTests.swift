@@ -839,6 +839,85 @@ final class ScrollInsetsIOSTests: XCTestCase {
         XCTAssertEqual(collapsing.adjustedContentInset.top, baseTop2 + 40, accuracy: 0.5)
     }
 
+    /// A purely additive `bandExtra` term (such as a 58-point bar stacked under a hiding navigation bar) keeps
+    /// `contentInset.top` constant across every live UIKit band value without waiting for an async kernel layout,
+    /// while `inlineTitleDepth` still sets the indicator baseline cleanly.
+    func testBandExtraKeepsContentInsetConstantAcrossLiveBandCollapse() {
+        let rows = ScrollInsetsIOS.Rows()
+        let terms = ScrollInsetsIOS.Terms(reserved: [140, nil, nil, nil], bandExtra: [58, nil, nil, nil])
+        // Hiding navigation bar (82 -> 55 -> 24): contentInset.top stays constant 58 while indicator follows live occupied.
+        for bandTop: CGFloat in [82, 55, 24] {
+            let band: [CGFloat] = [bandTop, 0, 34, 0]
+            let result = ScrollInsetsIOS.insets(terms: terms, rows: rows, band: band, platform: band,
+                                                device: [24, 0, 34, 0])
+            XCTAssertEqual(result.content.top, 58, accuracy: 0.01, "contentInset.top stays constant at bandTop=\(bandTop)")
+            XCTAssertEqual(result.verticalIndicator.top, bandTop + 58, accuracy: 0.01, "indicator tracks live bar + bandExtra")
+        }
+        // Collapsing large title (134 -> 108 -> 82) with inline title depth 82: indicator pins to inline + bandExtra (140).
+        for bandTop: CGFloat in [134, 108, 82] {
+            let band: [CGFloat] = [bandTop, 0, 34, 0]
+            let result = ScrollInsetsIOS.insets(terms: terms, rows: rows, band: band, platform: band,
+                                                device: [24, 0, 34, 0], title: 82)
+            XCTAssertEqual(result.content.top, 58, accuracy: 0.01, "contentInset.top stays constant during large-title collapse")
+            XCTAssertEqual(result.verticalIndicator.top, 140, accuracy: 0.01, "title indicator baseline tracks inline + bandExtra")
+        }
+    }
+
+    /// During an active drag (`free == true`), `restoreScrollOffset` leaves `contentOffset` untouched when the
+    /// scrollport's screen origin did not move (e.g. Duo nav bar hide) and shifts it by the exact screen-origin delta
+    /// when the scrollport itself moves on screen so content stays glued under the finger.
+    func testFreeLiveDragMovePreservesVisualPositionAcrossFixedAndShiftedScrollport() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "scrollport screen origin requires a window") }
+        let p = Presenter()
+        presenter = p
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 320, height: 600)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        self.window = window
+        p.viewport.frame = root.view.bounds
+        root.view.addSubview(p.viewport)
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["overflow_y": "scroll"]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 82.0, "w": 320.0, "h": 518.0],
+            ["op": "content", "id": 1, "w": 320.0, "h": 3000.0],
+        ]))
+        let node = try XCTUnwrap(p.views[1])
+        let dragged = Dragged(frame: node.laidOutBox)
+        dragged.contentSize = CGSize(width: 320, height: 3000)
+        dragged.contentOffset = CGPoint(x: 0, y: 200)
+        node.addSubview(dragged)
+        root.view.layoutIfNeeded()
+
+        // Case 1: scrollport screen origin stays fixed (reach shrinks top by 58 while node frame moves up by 58,
+        // as on Duo nav bar hide) -> contentOffset stays untouched (no ±58 pt snag/jump).
+        node.setReach(UIEdgeInsets(top: 82, left: 0, bottom: 0, right: 0))
+        dragged.frame = node.scrollFrame
+        dragged.contentOffset = CGPoint(x: 0, y: 200)
+        let beforeFixed = NodeView.scrollScreenOrigin(dragged)
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": 0.0, "y": 24.0, "w": 320.0, "h": 576.0]]))
+        node.setReach(UIEdgeInsets(top: 24, left: 0, bottom: 0, right: 0))
+        dragged.frame = node.scrollFrame
+        node.restoreScrollOffset(dragged, top: 282, left: 0,
+                                 beforeOffset: CGPoint(x: 0, y: 200), beforeScreenOrigin: beforeFixed, free: true)
+        XCTAssertEqual(dragged.contentOffset.y, 200, accuracy: 0.5, "fixed screen origin produces zero offset jump mid-drag")
+
+        // Case 2: scrollport screen origin shifts up by 58 pt (from y=82 to y=24) -> offset shifts by -58 so
+        // the document point at the finger stays at the same window y.
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": 0.0, "y": 82.0, "w": 320.0, "h": 518.0]]))
+        node.setReach(.zero)
+        dragged.frame = node.scrollFrame
+        dragged.contentOffset = CGPoint(x: 0, y: 200)
+        let beforeShifted = NodeView.scrollScreenOrigin(dragged)
+        node.setReach(UIEdgeInsets(top: 58, left: 0, bottom: 0, right: 0))
+        dragged.frame = node.scrollFrame
+        node.restoreScrollOffset(dragged, top: 200, left: 0,
+                                 beforeOffset: CGPoint(x: 0, y: 200), beforeScreenOrigin: beforeShifted, free: true)
+        XCTAssertEqual(dragged.contentOffset.y, 142, accuracy: 0.5, "shifted screen origin compensates by exact delta")
+    }
+
     /// An Exact list following its end, filling the root view of a window of `scene`, 3000 tall,
     /// and the root view, the owner's view here.
     private func follower(in scene: UIWindowScene) throws -> (ScrollView, UIView) {

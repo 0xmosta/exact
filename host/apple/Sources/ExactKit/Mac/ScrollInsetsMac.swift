@@ -52,7 +52,7 @@ package struct ScrollInsetsMac: Equatable {
                                mask: [CGFloat] = [0, 0, 0, 0]) -> ScrollInsetsMac {
         let containers = terms.container(band: band)
         let occupied = (0..<4).map { e in max(containers[e], terms.keyboard[e], 0) }
-        let content = (0..<4).map { e in rows.authored[e] + held[e] + occupied[e] - (terms.container[e] ? consumed[e] : 0) }
+        let content = (0..<4).map { e in rows.authored[e] + held[e] + occupied[e] - (terms.container[e] ? min(occupied[e], max(0, consumed[e])) : 0) }
         let scrollers = (0..<4).map { e in
             let authored = (e == 0 || e == verticalSide ? rows.verticalIndicator : rows.horizontalIndicator)[e]
             let indicator = authored + (rows.indicatorsFollow ? occupied[e] : 0)
@@ -89,7 +89,8 @@ package struct ScrollInsetsMac: Equatable {
     /// end of a list that keeps its end (`scrollStart="end"`, `scrollFollowEnd`) and rested there. Out
     /// of a window, or out of `owner`, the band is unavailable (D9) and nothing is written.
     package static func write(_ scroll: NSScrollView, in owner: NSView, terms: ScrollTerms, rows: Rows,
-                              held: [CGFloat] = [0, 0, 0, 0], consumed: [CGFloat] = [0, 0, 0, 0]) {
+                              held: [CGFloat] = [0, 0, 0, 0], consumed: [CGFloat] = [0, 0, 0, 0],
+                              band precomputed: [CGFloat]? = nil) {
         guard scroll.window != nil, scroll.isDescendant(of: owner) else { return }
         let claim = claim(of: scroll) ?? {
             let made = Claim(scroll)
@@ -97,12 +98,13 @@ package struct ScrollInsetsMac: Equatable {
             return made
         }()
         (claim.owner, claim.terms, claim.rows, claim.held, claim.consumed) = (owner, terms, rows, held, consumed)
-        let side = (scroll.verticalScroller?.frame.midX ?? .infinity) < scroll.bounds.midX ? 3 : 1
+        let side = scroll.verticalScroller.flatMap { !$0.frame.isEmpty ? ($0.frame.midX < scroll.bounds.midX ? 3 : 1) : nil }
+            ?? (scroll.userInterfaceLayoutDirection == .rightToLeft ? 3 : 1)
         let zoom = (scroll as? ChainingScrollView)?.zoom?.placement ?? NSEdgeInsetsZero
         let placed = [zoom.top, zoom.right, zoom.bottom, zoom.left]
         let clip = (scroll as? ChainingScrollView)?.clipInsets ?? NSEdgeInsetsZero
         let mask = [clip.top, clip.right, clip.bottom, clip.left]
-        let next = insets(terms: terms, rows: rows, held: (0..<4).map { held[$0] + placed[$0] }, band: band(of: scroll, in: owner),
+        let next = insets(terms: terms, rows: rows, held: (0..<4).map { held[$0] + placed[$0] }, band: precomputed ?? band(of: scroll, in: owner),
                           consumed: consumed, verticalSide: side, mask: mask)
         keepingOffset(scroll) {
             if scroll.automaticallyAdjustsContentInsets { scroll.automaticallyAdjustsContentInsets = false }
@@ -148,12 +150,14 @@ package struct ScrollInsetsMac: Equatable {
     /// the reach, keeps the offset from before `move`, clamped to the range those insets give (D14).
     package static func moving(_ scroll: NSScrollView, _ move: () -> Void) {
         let clip = scroll.contentView, inset = scroll.contentInsets, origin = clip.bounds.origin, z = max(scroll.magnification, 0.01)
+        let live = (scroll as? ChainingScrollView).map { $0.liveScrolling || $0.zoom?.magnifying == true } ?? false
         // A record no write has taken up yet, still valid, holds the offset from before an earlier move: it is kept
         let pending = (objc_getAssociatedObject(scroll, &movedKey) as? Moved).flatMap { $0.at == origin ? $0 : nil }
         let top = pending?.top ?? origin.y * z + inset.top, left = pending?.left ?? origin.x * z + inset.left
-        let atEnd = pending?.atEnd ?? (keepsEnd(scroll) && origin.y >= end(of: scroll, under: inset) - 1)
+        let atEnd = pending?.atEnd ?? (!live && keepsEnd(scroll) && origin.y >= end(of: scroll, under: inset) - 1)
         move()
         objc_setAssociatedObject(scroll, &movedKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        guard !live else { return }
         let wanted = NSPoint(x: (left - inset.left) / z, y: (top - inset.top) / z)
         let kept = clip.constrainBoundsRect(NSRect(origin: wanted, size: clip.bounds.size)).origin
         if kept != clip.bounds.origin {
@@ -177,14 +181,15 @@ package struct ScrollInsetsMac: Equatable {
     /// clip's origin, in the document's, times the magnification.
     private static func keepingOffset(_ scroll: NSScrollView, _ writes: (CGFloat) -> Void) {
         let clip = scroll.contentView, before = scroll.contentInsets, origin = clip.bounds.origin, z = max(scroll.magnification, 0.01)
+        let live = (scroll as? ChainingScrollView).map { $0.liveScrolling || $0.zoom?.magnifying == true } ?? false
         let moved = (objc_getAssociatedObject(scroll, &movedKey) as? Moved).flatMap { $0.at == origin ? $0 : nil }
         objc_setAssociatedObject(scroll, &movedKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         let top = moved?.top ?? origin.y * z + before.top, left = moved?.left ?? origin.x * z + before.left
-        let atEnd = moved?.atEnd ?? (keepsEnd(scroll) && origin.y >= end(of: scroll, under: before) - 1)
+        let atEnd = moved?.atEnd ?? (!live && keepsEnd(scroll) && origin.y >= end(of: scroll, under: before) - 1)
         let half = 0.5 / max(scroll.window?.backingScaleFactor ?? 1, 1)
         writes(half)
         let now = scroll.contentInsets
-        if moved == nil && NSEdgeInsetsEqual(before, now) { return }
+        if live || (moved == nil && NSEdgeInsetsEqual(before, now)) { return }
         let target = NSPoint(x: (left - now.left) / z, y: atEnd ? end(of: scroll, under: now) : (top - now.top) / z)
         let kept = clip.constrainBoundsRect(NSRect(origin: target, size: clip.bounds.size)).origin, at = clip.bounds.origin
         if abs(at.x - kept.x) > half || abs(at.y - kept.y) > half {

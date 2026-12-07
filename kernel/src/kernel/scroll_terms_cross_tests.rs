@@ -1121,3 +1121,139 @@ fn a_paint_only_transform_that_overflows_stops_the_pass_at_once() {
     .unwrap();
     assert_eq!(extension(&k, 4), Some([0.0; 4]));
 }
+
+#[test]
+fn band_extra_tracks_pure_additive_stacks_and_clears_when_non_additive() {
+    // A 58-point D12 bar on the owner root stacks purely onto the live band, so `band_extra[0]`
+    // is 58 while `reserved[0]` is `47 + 58 = 105`.
+    let k = owner_with(
+        Some(BAND),
+        &[],
+        &[(3, bar("top", "58")), (4, scroller(&[]))],
+        &[],
+        &[],
+        None,
+    );
+    let t = terms(&k, 4);
+    assert_eq!(t.reserved[0], Some(105.0));
+    assert_eq!(t.band_extra[0], Some(58.0));
+
+    // A non-owner inner ancestor adding positive safe-area inset also stacks onto the live band.
+    let k = owner_with(
+        Some(BAND),
+        &[],
+        &[(
+            3,
+            column(&[
+                (StyleId::AdditionalSafeAreaTop, "12"),
+                (StyleId::FlexGrow, "1"),
+            ]),
+        )],
+        &[(3, 4, scroller(&[]))],
+        &[],
+        None,
+    );
+    let t = terms(&k, 4);
+    assert_eq!(t.reserved[0], Some(59.0));
+    assert_eq!(t.band_extra[0], Some(12.0));
+
+    // A negative ancestor inset is non-additive: `band_extra` stays `None` while `reserved` stands.
+    let k = owner_with(
+        Some(BAND),
+        &[(StyleId::SafeAreaIgnore, "container top")],
+        &[(
+            3,
+            column(&[
+                (StyleId::AdditionalSafeAreaTop, "-10"),
+                (StyleId::FlexGrow, "1"),
+            ]),
+        )],
+        &[(3, 4, scroller(&[]))],
+        &[],
+        None,
+    );
+    let t = terms(&k, 4);
+    assert_eq!(t.reserved[0], Some(37.0));
+    assert_eq!(t.band_extra[0], None);
+
+    // An owner root's own `additional_safe_area` is written to UIKit's `additionalSafeAreaInsets`
+    // (`owner_writes`), so it must not be duplicated into `band_extra`.
+    let k = owner_with(
+        Some(BAND),
+        &[(StyleId::AdditionalSafeAreaTop, "12")],
+        &[(4, scroller(&[]))],
+        &[],
+        &[],
+        None,
+    );
+    let t = terms(&k, 4);
+    assert_eq!(t.reserved[0], Some(59.0));
+    assert_eq!(t.band_extra[0], None);
+
+    // A `region` bar replaces rather than stacks onto the live band, so `band_extra` stays `None`.
+    let region_bar = vec![
+        (StyleId::SafeAreaBar, "top region"),
+        (StyleId::Height, "58"),
+    ];
+    let k = owner_with(
+        Some(BAND),
+        &[],
+        &[(3, region_bar), (4, scroller(&[]))],
+        &[],
+        &[],
+        None,
+    );
+    let t = terms(&k, 4);
+    assert_eq!(t.band_extra[0], None);
+}
+
+#[test]
+fn d4_passed_outer_scroller_emits_explicit_carried_depth_including_zero() {
+    // 6 is a filling outer scroller that passes its top band under D4 (`-exact-safe-area-ignore: container top`);
+    // 4 inside it carries that depth explicitly in `reserved[0]` even when the band is 0, while
+    // `band_extra[0]` stays `None` because the band passed through an outer scroller.
+    let mut outer = scroller(&[(StyleId::SafeAreaIgnore, "container top")]);
+    outer.push((StyleId::Height, "100%"));
+    let k = owner_with(
+        Some([0.0; 4]),
+        &[],
+        &[(6, outer)],
+        &[(6, 4, scroller(&[]))],
+        &[],
+        None,
+    );
+    let t = terms(&k, 4);
+    assert_eq!(t.reserved[0], Some(0.0));
+    assert_eq!(t.band_extra[0], None);
+    assert!(t.band_reaches[0]);
+}
+
+#[test]
+fn non_filling_scrolling_owner_root_reserves_only_its_cleared_depth() {
+    // Owner root 2 scrolls vertically (`overflow-y: scroll`) and has a fixed height of 300 inside
+    // an 844-point block under `BAND` ([47, 0, 34, 0]). Its bottom edge stops well short of the
+    // 34-point bottom band, so its own scrolling reservation must not stretch across empty space
+    // to claim the bottom band or reach past its own bottom.
+    let k = owner_with(
+        Some(BAND),
+        &[
+            (StyleId::OverflowY, "scroll"),
+            (StyleId::Height, "300"),
+            (StyleId::FlexGrow, "0"),
+        ],
+        &[(4, vec![(StyleId::Height, "1000")])],
+        &[],
+        &[],
+        None,
+    );
+    let t = terms(&k, 2);
+    assert_eq!(t.reach[0], 47.0);
+    assert_eq!(
+        t.reach[2], 0.0,
+        "non-filling scrolling root does not reach the bottom band"
+    );
+    assert_eq!(
+        t.reserved[2], None,
+        "no bottom reservation stretched across empty space"
+    );
+}

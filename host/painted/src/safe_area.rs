@@ -8,12 +8,14 @@
 use exact_kernel::{Kernel, NodeKey, ViewId};
 use std::collections::HashMap;
 
-/// A scroller's claim (D13, D14): how far its scrollport reaches past its laid-out box and its content insets, each
-/// top right bottom left in points. Its displacement and range follow (`ScrollClaim::displacement`, `ScrollBounds`).
+/// A scroller's claim (D13, D14): how far its scrollport reaches past its laid-out box, its
+/// content insets (each top right bottom left in points), and its D14 `pinned_depth` for focus
+/// reveals. Its displacement and range follow (`ScrollClaim::displacement`, `ScrollBounds`).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct ScrollClaim {
     pub(crate) reach: [f32; 4],
     pub(crate) insets: [f32; 4],
+    pub(crate) pinned_depth: f32,
 }
 
 impl ScrollClaim {
@@ -186,8 +188,14 @@ impl SafeArea {
         key: NodeKey,
         claim: Option<ScrollClaim>,
     ) -> bool {
-        let finite = |c: &ScrollClaim| c.reach.iter().chain(&c.insets).all(|v| v.is_finite());
-        let moves = |c: &ScrollClaim| c.reach.iter().chain(&c.insets).any(|v| *v != 0.0);
+        let finite = |c: &ScrollClaim| {
+            c.reach.iter().chain(&c.insets).all(|v| v.is_finite())
+                && c.pinned_depth.is_finite()
+                && c.pinned_depth >= 0.0
+        };
+        let moves = |c: &ScrollClaim| {
+            c.reach.iter().chain(&c.insets).any(|v| *v != 0.0) || c.pinned_depth > 0.0
+        };
         let claim = claim.filter(|c| finite(c) && c.reach.iter().all(|v| *v >= 0.0) && moves(c));
         let changed = match claim {
             Some(c) => self.scrollers.insert(key, c) != Some(c),

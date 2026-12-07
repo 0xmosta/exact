@@ -286,9 +286,12 @@ final class NodeExtras {
     /// How far D13's reach outsets its scroll view past its box on each edge, as the kernel's
     /// terms give it (LLP 1123 D13); D14's writer holds the insets that go with it.
     var reach = UIEdgeInsets.zero
-    /// Additional reach on a transparent ancestor so a reaching descendant scroller inherits UIKit's real
-    /// `safeAreaInsets` (LLP 1123 D13).
-    var passThroughReach = UIEdgeInsets.zero
+    /// Extra outsets beyond `laidOutBox` covered so UIKit propagates safe-area insets into reached
+    /// descendants or its own reached scroll view (LLP 1123 D13).
+    var cover = UIEdgeInsets.zero
+    /// Origin of `laidOutBox` inside `bounds` while reach or ancestor cover extends `frame` past
+    /// the laid-out box, keeping `bounds.origin` at `.zero` for native UIKit safe-area propagation.
+    var laidOutOrigin = CGPoint.zero
     /// Whether the kernel has given its reach (`setReach`), zero included.
     var reachGiven = false
     /// The kernel's terms for its scroller, which D14's writer writes it from (`NodeView.writeTerms`).
@@ -358,13 +361,16 @@ extension NodeView {
             setNeedsDisplay()
             return
         }
-        if let b = boxBorder, !(b is CAShapeLayer), b.frame != bounds {
-            if Presenter.animationMayBeOpen {
-                b.frame = bounds
-            } else {
-                CATransaction.begin(); CATransaction.setDisableActions(true)
-                b.frame = bounds
-                CATransaction.commit()
+        if let b = boxBorder, !(b is CAShapeLayer) {
+            let box = ownBox
+            if b.frame != box {
+                if Presenter.animationMayBeOpen {
+                    b.frame = box
+                } else {
+                    CATransaction.begin(); CATransaction.setDisableActions(true)
+                    b.frame = box
+                    CATransaction.commit()
+                }
             }
         }
     }
@@ -533,7 +539,13 @@ extension NodeView {
     /// A `value` that arrived while text was marked, applied when the composition ends.
     var pendingValue: String? { get { extras?.pendingValue } set { if newValue != nil || extras != nil { more.pendingValue = newValue } } }
     package var video: (any VideoPlaying)? { get { extras?.video } set { if newValue != nil || extras != nil { more.video = newValue } } }
-    package var web: UIView? { get { extras?.web } set { if newValue != nil || extras != nil { more.web = newValue } } }
+    package var web: UIView? {
+        get { extras?.web }
+        set {
+            if newValue != nil || extras != nil { more.web = newValue }
+            if newValue != nil { presenter?.webNodes.insert(id) } else { presenter?.webNodes.remove(id) }
+        }
+    }
     package var metal: MetalView? { get { extras?.metal } set { if newValue != nil || extras != nil { more.metal = newValue } } }
     package var canvasInput: CanvasInput? { get { extras?.canvasInput } set { if newValue != nil || extras != nil { more.canvasInput = newValue } } }
     package var overlay: PlainView? { get { extras?.overlay } set { if newValue != nil || extras != nil { more.overlay = newValue } } }
@@ -669,6 +681,12 @@ extension NodeView {
     }
     /// Its reach (`NodeExtras.reach`).
     package var reach: UIEdgeInsets { extras?.reach ?? .zero }
+    /// Extra outsets beyond `laidOutBox` covered for reached descendants or a reached scroll view (`NodeExtras.cover`).
+    package var cover: UIEdgeInsets { extras?.cover ?? .zero }
+    /// Origin of `laidOutBox` in `bounds` while `bounds.origin` stays `.zero` (`NodeExtras.laidOutOrigin`).
+    package var laidOutOrigin: CGPoint { extras?.laidOutOrigin ?? .zero }
+    /// Whether its native frame is outset past its laid-out box by its own reach or ancestor cover.
+    package var hasFrameOutset: Bool { reach != .zero || cover != .zero }
     /// Its extension (`setExtension`), nil while its picture is not mirrored.
     package var boxExtension: BoxExtension? { extras?.boxExtension }
     /// The scroll view that scrolls its overflow other than its own (`NodeExtras.pageScroller`).
@@ -678,16 +696,13 @@ extension NodeView {
     }
     /// Whether the kernel has given its reach (`NodeExtras.reachGiven`).
     package var reachGiven: Bool { extras?.reachGiven ?? false }
-    /// Additional reach applied to a transparent ancestor so a reaching descendant scroller inherits UIKit's real
-    /// `safeAreaInsets` through its frame (LLP 1123 D13).
-    var passThroughReach: UIEdgeInsets { extras?.passThroughReach ?? .zero }
     /// Whether it reaches past its top or bottom.
     var reachesDown: Bool { reach.top > 0 || reach.bottom > 0 }
     /// A scroll view that comes or goes has no reach until asked (LLP 1123 D13).
     func forgetReach() {
-        guard let extras, reach != .zero || reachGiven else { return }
-        (extras.reach, extras.reachGiven) = (.zero, false)
-        applyEffectiveBoxReach()
+        guard reach != .zero || reachGiven || cover != .zero else { return }
+        if let extras { (extras.reach, extras.reachGiven) = (.zero, false) }
+        syncCoverAfterReachChange()
     }
     /// How far its scroll view lies past its box on each edge (`reach`).
     package var scrollOutset: UIEdgeInsets { reach }
@@ -734,16 +749,24 @@ extension NodeView {
         if clipsOneAxis { return oneAxisClipContains(point) }
         let uniform = number("border_width")
         let widths = ["top", "right", "bottom", "left"].map { number("border_width_" + $0, uniform) }
-        let box = surface?.frame ?? bounds
+        let box = surface?.frame ?? ownBox
         if x && y { return innerOutline(widths, in: box).contains(point) }
         return x ? point.x >= box.minX + widths[3] && point.x <= box.maxX - widths[1]
             : point.y >= box.minY + widths[0] && point.y <= box.maxY - widths[2]
     }
-    /// Its scroll view's frame: its bounds when the node covers its reach, else its laid-out box outset by `scrollOutset`.
+    /// Its scroll view's frame: its laid-out box outset by `scrollOutset` on the pixel grid, so a
+    /// covered scroll view fills `bounds` exactly without sub-pixel `f32` drift.
     package var scrollFrame: CGRect {
         let o = scrollOutset
-        if effectiveBoxReach == o, o != .zero { return bounds }
-        return laidOutBox.inset(by: UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right))
+        guard o != .zero, let place = grid, let presenter else {
+            return laidOutBox.inset(by: UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right))
+        }
+        let origin = presenter.gridOrigin(above: self)
+        let outset = UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right)
+        let snapped = PixelGrid.place(place.layout.inset(by: outset), in: origin, scale: presenter.gridScale(under: origin)).drawn
+        return CGRect(x: laidOutOrigin.x + snapped.minX - place.drawn.minX,
+                      y: laidOutOrigin.y + snapped.minY - place.drawn.minY,
+                      width: snapped.width, height: snapped.height)
     }
     /// Native padding, footer space, and D14's temporary reveal room (`pinnedRoom`) are content-only,
     /// moving the scroll range without shrinking the scrollport (LLP 1123, "The writer").
@@ -779,8 +802,7 @@ extension NodeView {
         #endif
         let keyboard = extras?.keyboardInset ?? 0
         let o = scrollOutset
-        guard case .inset(let top, let bottom)? = presenter?.navigation.covers[id] else { return max(0, sv.bounds.height - o.top - o.bottom - keyboard) }
-        return max(0, sv.bounds.height - top - bottom - o.top - o.bottom - keyboard)
+        return max(0, sv.bounds.height - o.top - o.bottom - keyboard)
     }
     /// The least content width UIKit takes: the box's width, the scroll view's less its side reach.
     package func scrollFloorWidth(_ sv: UIScrollView) -> CGFloat {

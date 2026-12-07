@@ -781,7 +781,9 @@ impl Kernel {
             return false;
         }
         self.arena.observations.invalidate_band(Some(slot));
-        super::block::clearance(&self.arena, slot) != cleared || now.2 != laid.2 || self.band_read()
+        super::block::clearance(&self.arena, slot) != cleared
+            || now.2 != laid.2
+            || self.band_read(Some(slot))
     }
 }
 

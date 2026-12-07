@@ -318,7 +318,7 @@ package final class FlatLeaves {
         guard let view = presenter.views[id], view.kind == "view", view.paintRank == 0,
               view.handlers.isEmpty, view.props.isEmpty, view.subviews.isEmpty, !holdsLeaves(id),
               view.layoutHits == nil, view.surface == nil, view.boxFilter == nil, !presenter.boxAnimations.animatesBox(id),
-              (presenter.viewport as? Viewport)?.authoredBars[id] == nil, view.reach == .zero,
+              (presenter.viewport as? Viewport)?.authoredBars[id] == nil, view.reach == .zero, view.cover == .zero,
               let flat = FlatPaint(view.style), !flat.positioned else { return }
         var ancestor = view.superview
         while let v = ancestor, !(v is NodeView) { ancestor = v.superview }
@@ -356,19 +356,27 @@ package final class FlatLeaves {
     /// children from its own when that moved.
     private func reposition(_ leaf: FlatLeaf) {
         let placed = place(leaf)
+        let shift = leaf.parent.flatMap { presenter.views[$0] }.map { $0.container === $0 ? $0.laidOutOrigin : .zero } ?? .zero
+        let frame = shift == .zero ? placed.drawn : placed.drawn.offsetBy(dx: shift.x, dy: shift.y)
         let moved = placed.origin != leaf.origin
-        leaf.frame = placed.drawn
+        leaf.frame = frame
         leaf.origin = placed.origin
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        leaf.layer.bounds = CGRect(origin: .zero, size: placed.drawn.size)
-        leaf.layer.position = placed.drawn.origin
+        leaf.layer.bounds = CGRect(origin: .zero, size: frame.size)
+        leaf.layer.position = frame.origin
         CATransaction.commit()
         paint(leaf)
         guard moved else { return }
         for id in order[leaf.id] ?? [] { if let kid = leaves[id] { reposition(kid) } }
     }
     private func place(_ leaf: FlatLeaf) -> GridPlace {
-        let origin = leaf.parent.flatMap { leaves[$0]?.origin ?? presenter.views[$0]?.grid?.origin } ?? .zero
+        let origin: GridOrigin = leaf.parent.flatMap { id in
+            if let parentLeaf = leaves[id] { return parentLeaf.origin }
+            if let parentView = presenter.views[id] {
+                return parentView.grid == nil ? nil : parentView.contentGridOrigin
+            }
+            return nil
+        } ?? .zero
         return PixelGrid.place(leaf.layout, in: origin, scale: presenter.gridScale(under: origin))
     }
     /// Every parent's leaves drawn again (a new display's grid).
@@ -379,10 +387,12 @@ package final class FlatLeaves {
     func hasChildren(of parent: UInt32) -> Bool { order[parent]?.isEmpty == false }
 
     func regrid(parent: NodeView) {
+        let shift = parent.container === parent ? parent.laidOutOrigin : .zero
         for id in order[parent.id] ?? [] {
             guard let leaf = leaves[id] else { continue }
             let placed = place(leaf)
-            guard placed.drawn != leaf.frame || placed.origin != leaf.origin else { continue }
+            let frame = shift == .zero ? placed.drawn : placed.drawn.offsetBy(dx: shift.x, dy: shift.y)
+            guard frame != leaf.frame || placed.origin != leaf.origin else { continue }
             reposition(leaf)
             touch(leaf)
         }
@@ -661,9 +671,10 @@ package final class FlatLeaves {
         view.applyStyle(style ?? leaf.style)
         view.applyProps(set: leaf.faceBoxSize.map { ["faceBoxSize": $0] } ?? [:], clear: [])
         let placed = place(leaf)
+        let shift = leaf.parent.flatMap { presenter.views[$0] }.map { $0.container === $0 ? $0.laidOutOrigin : .zero } ?? .zero
         // A new view, so it takes its place at once inside an animation UIKit has open (`Presenter.moveOrPlace`)
         presenter.moveOrPlace(view) {
-            view.frame = placed.drawn
+            view.frame = shift == .zero ? placed.drawn : placed.drawn.offsetBy(dx: shift.x, dy: shift.y)
             view.grid = placed
             if let content = leaf.content { view.applyKernelContentBox(content.box, padding: content.padding) }
             view.presentOpacity(CGFloat(leaf.opacity))

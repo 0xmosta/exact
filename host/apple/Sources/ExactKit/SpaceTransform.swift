@@ -361,21 +361,25 @@ extension NodeView {
         // its layout origin too, so a right-aligned root ends at the viewport.
         let extent = grid.map { place in
             let scale = CGFloat(place.origin.scale)
-            return CGSize(width: PixelGrid.length(content.width, from: place.origin, vertical: false, scale: scale),
-                          height: PixelGrid.length(content.height, from: place.origin, vertical: true, scale: scale))
+            #if os(iOS) || os(tvOS)
+            let origin = contentGridOrigin
+            #else
+            let origin = place.origin
+            #endif
+            return CGSize(width: PixelGrid.length(content.width, from: origin, vertical: false, scale: scale),
+                          height: PixelGrid.length(content.height, from: origin, vertical: true, scale: scale))
         } ?? content
         var reach = scale.x == 0 || scale.y == 0 ? CGRect.null : drawnRect(CGRect(origin: .zero, size: extent), in: document)
         // A transform may extend the scroll area, but its original border
         // box still counts, even when one axis collapses.
         if let parent = superview {
             #if os(iOS) || os(tvOS)
-            let laid = laidOutBox
-            let original = laid != bounds ? placedFrame
-                : CGRect(x: layer.position.x - laid.width * layer.anchorPoint.x,
-                         y: layer.position.y - laid.height * layer.anchorPoint.y,
-                         width: laid.width, height: laid.height)
+            let original = grid.map { unreachedFrameInParent(at: $0) }
+                ?? CGRect(x: layer.position.x - bounds.width * layer.anchorPoint.x,
+                          y: layer.position.y - bounds.height * layer.anchorPoint.y,
+                          width: bounds.width, height: bounds.height)
             #else
-            let original = placedFrame
+            let original = grid?.drawn ?? frame
             #endif
             reach = reach.union(parent.convert(original, to: document))
         }

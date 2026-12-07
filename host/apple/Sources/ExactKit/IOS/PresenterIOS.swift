@@ -112,7 +112,7 @@ package final class Presenter {
     }
     package func carrying(_ key: String) -> [NodeView] { chrome.ids(key).sorted().compactMap { views[$0] } }
     package func takeChangedNames() -> Set<String> { chrome.takeChangedNames() }
-    var scrollers: Set<UInt32> = []
+    var scrollers: Set<UInt32> = [], webNodes: Set<UInt32> = []
     /// Each scroller's offset, held while the scene is in the background (`holdScrollPlaces`)
     var snapshotPlaces: [UInt32: SnapshotPlace] = [:]
     var pendingScrolls: Set<UInt32> = [], scrollFitOwed: Set<UInt32> = []; package var scrollAskCount: UInt64 = 0 // every ask of a scroller to move (`NodeView.lastScrollAsk`)
@@ -1202,7 +1202,7 @@ package final class Presenter {
         groupedLists?.sync(changed: changed)
         // Frame, fit, and inset scrollers before registering them on route edges so UIKit receives
         // each new scroller at its native start (LLP 1123, the insets model's rule 4).
-        owners.writeScrollers(); flushScrollFits()
+        owners.writeScrollers(); flushScrollFits(); flats.flush()
         if rowFill, pageGeometryOwed || fillScrollers != pageScrollers { rowFill = false }
         if !rowFill { pageGeometryOwed = false; reachPageEdges() }
         if !flightHost.isEmpty { flightHost.batchApplied() }
@@ -1248,8 +1248,8 @@ package final class Presenter {
         #if os(iOS)
         ApplyProfile.time("pass.dragIn") { dragIn?.sync() }
         if #available(iOS 27.1, *) { arrangements.sync() }
-        owners.writeScrollers(); flushScrollFits() // and what the batch's later passes asked for
         #endif
+        owners.writeScrollers(); flushScrollFits(); flats.flush() // and what the batch's later passes asked for
         afterBatch { [weak self] in
             guard let self else { return }
             syncAccessibility(changed: named.union(ariaMoved), disabledRoots: disabledRoots); presentTips()
@@ -1292,6 +1292,7 @@ package final class Presenter {
         drags.retire(id)
         chrome.forget(id)
         if !scrollers.isEmpty { scrollers.remove(id) }
+        if !webNodes.isEmpty { webNodes.remove(id) }
         if !pendingScrolls.isEmpty { pendingScrolls.remove(id) }
         if !materialNodes.isEmpty { materialNodes.remove(id) }
         if !contextNodes.isEmpty { contextNodes.remove(id) }

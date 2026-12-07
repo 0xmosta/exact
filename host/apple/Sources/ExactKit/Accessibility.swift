@@ -1124,13 +1124,14 @@ extension Presenter {
                     guard sibling !== view, let cover = sibling as? NodeView,
                           !cover.cssVisibilityHidden, !cover.isHidden, !hidden(cover),
                           !isLeaving(cover), cover.alphaValue == 1, let layer = cover.layer,
-                          layer.opacity == 1, layer.backgroundColor?.alpha == 1,
-                          layer.cornerRadius == 0, layer.mask == nil, CATransform3DIsIdentity(layer.transform)
+                          layer.opacity == 1, (layer.backgroundColor ?? cover.boxFill?.backgroundColor)?.alpha == 1,
+                          layer.cornerRadius == 0, (cover.boxFill?.cornerRadius ?? 0) == 0,
+                          layer.mask == nil, CATransform3DIsIdentity(layer.transform)
                     else { return false }
                     // Only a painted opaque rectangle covering the entire
                     // dialog establishes occlusion. Intersecting boxes do not.
                     // AppKit's visibleRect can extend beyond an unclipped box.
-                    return cover.convert(cover.visibleRect.intersection(cover.bounds), to: node).contains(node.bounds) && inFront(cover, of: view)
+                    return cover.convert(cover.visibleRect.intersection(cover.ownBox), to: node).contains(node.ownBox) && inFront(cover, of: view)
                 }) { return false }
                 if view === viewport { break }
             }
@@ -1173,12 +1174,12 @@ extension Presenter {
                       cover.alpha == 1, cover.layer.shownOpacity == 1,
                       cover.surface == nil, cover.vibrancyView == nil || cover.isParagraph,
                       cover.backgroundClip == "border-box", fill?.alpha == 1,
-                      cover.cornerRadii(in: cover.bounds).allSatisfy({ $0 == 0 }),
+                      cover.cornerRadii(in: cover.ownBox).allSatisfy({ $0 == 0 }),
                       cover.clipPath == nil, cover.style["mask_image"] == nil, cover.layer.boxMask == nil,
                       CATransform3DIsIdentity(cover.layer.transform)
                 else { return false }
                 // Only a painted opaque rectangle covering the entire dialog establishes occlusion.
-                return cover.convert(cover.bounds, to: modal).contains(modal.bounds)
+                return cover.convert(cover.ownBox, to: modal).contains(modal.ownBox)
             }
             guard sibling.next is UIViewController, sibling.alpha > 0 else { return false }
             return sibling.convert(sibling.bounds, to: modal).contains(modal.bounds)

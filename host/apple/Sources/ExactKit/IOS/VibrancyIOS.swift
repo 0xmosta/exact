@@ -79,6 +79,7 @@ extension NodeView {
                 old?.removeFromSuperview()
             }
             presenter?.flats.containerChanged(id)
+            if cover != .zero || !subviews.isEmpty { syncCoverAfterReachChange() }
         }
         guard let materialView else { rehomeMaterialChildren(); return }
         if cssVisibilityHidden { materialView.effect = nil }

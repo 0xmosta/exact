@@ -50,25 +50,26 @@ extension NodeView {
             for case let holder as FrameScaleHolder in subviews { holder.removeFromSuperview() }
             return
         }
+        let box = ownBox
         let s = frameGeometryScale
         var holder = web.superview as? FrameScaleHolder
         if holder == nil, s != CGPoint(x: 1, y: 1) {
             // An empty holder stays from a web view a new partition replaced.
-            let made = subviews.lazy.compactMap { $0 as? FrameScaleHolder }.first ?? FrameScaleHolder(frame: bounds)
+            let made = subviews.lazy.compactMap { $0 as? FrameScaleHolder }.first ?? FrameScaleHolder(frame: box)
             made.wantsLayer = true
             if made.superview !== self { addSubview(made, positioned: .below, relativeTo: web) }
             made.addSubview(web)
             holder = made
         }
         guard let holder else {
-            web.frame = bounds
+            web.frame = box
             syncWebObscured()
             return
         }
         let o = transformOriginPoint
-        holder.frame = NSRect(x: o.x - (o.x - bounds.minX) * s.x, y: o.y - (o.y - bounds.minY) * s.y,
-                              width: bounds.width * s.x, height: bounds.height * s.y)
-        holder.bounds = NSRect(origin: .zero, size: bounds.size)
+        holder.frame = NSRect(x: o.x - (o.x - box.minX) * s.x, y: o.y - (o.y - box.minY) * s.y,
+                              width: box.width * s.x, height: box.height * s.y)
+        holder.bounds = NSRect(origin: .zero, size: box.size)
         web.frame = holder.bounds
         syncWebObscured()
     }

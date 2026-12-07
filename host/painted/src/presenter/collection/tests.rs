@@ -233,10 +233,12 @@ fn a_claimed_list_reports_its_reached_port_and_its_insets_as_padding() {
     let vertical = crate::safe_area::ScrollClaim {
         reach: [40., 0., 60., 0.],
         insets: [40., 0., 100., 0.],
+        pinned_depth: 0.0,
     };
     let horizontal = crate::safe_area::ScrollClaim {
         reach: [0., 60., 0., 40.],
         insets: [0., 100., 0., 40.],
+        pinned_depth: 0.0,
     };
     for (list, claim) in [
         ("list virtualized=true width=200 height=100", vertical),

@@ -1296,8 +1296,8 @@ pub(crate) fn dimension(out: &mut String, d: Dimension) {
             num_into(out, plus.abs());
             out.push_str("px)");
         }
-        // The browser resolves the inset itself (under `viewport-fit=cover`, which the glue sets
-        // from the root's prop; zero otherwise).
+        // The browser resolves the inset itself (non-zero when the root sets a non-`auto`
+        // `viewport-fit`, which `page.rs` emits; zero otherwise, LLP 1123 D17).
         Dimension::Env(edge, plus) => {
             let inset = if plus == 0.0 { "env(" } else { "calc(env(" };
             out.push_str(inset);

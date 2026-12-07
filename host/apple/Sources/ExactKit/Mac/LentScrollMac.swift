@@ -26,7 +26,7 @@ package final class LentScrollMac {
             let i = layout(NSEdgeInsets(top: allowed[0], left: allowed[3], bottom: allowed[2], right: allowed[1]))
             return [i.top, i.right, i.bottom, i.left]
         } ?? [0, 0, 0, 0]
-        let consumed = (0..<4).map { e in said[e].isFinite ? min(max(0, said[e]), allowed[e]) : 0 }
+        let consumed = (0..<4).map { e in said[e].isFinite ? min(max(0, said[e]), max(0, allowed[e])) : 0 }
         ScrollInsetsMac.write(view, in: owner, terms: terms, rows: rows, consumed: consumed)
     }
 

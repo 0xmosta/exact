@@ -227,6 +227,7 @@ impl<D: DataSource> Host<D> {
             if node.is_inline_run()
                 || self.flat.nodes.contains(&id)
                 || self.native_protected_id(id)
+                || !kernel.can_extend(key)
                 || !self.mirror.get(&id).is_some_and(|m| m.kind.is_some())
             {
                 continue;

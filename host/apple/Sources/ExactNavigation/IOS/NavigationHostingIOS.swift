@@ -104,7 +104,9 @@ extension NavigationHost: NavigationHosting {
     }
 
     func syncScrollOrigin(for node: NodeView) {
-        guard let c = controllers.values.first(where: { $0.collapseScroll === node }) else { return }
+        let direct = (ViewPresentation.controller(for: node, layout: true) as? RouteController)
+            .flatMap { $0.collapseScroll === node ? $0 : nil }
+        guard let c = direct ?? controllers.values.first(where: { $0.collapseScroll === node }) else { return }
         syncScrollOrigin(of: c)
     }
 
@@ -417,9 +419,10 @@ extension NavigationHost: NavigationHosting {
         var frame: CGRect
         if let node = container, node.scroll != nil {
             // Content coordinates stay fixed when the authored scroller moves.
-            frame = CGRect(origin: .zero, size: node.bounds.size)
+            frame = CGRect(origin: .zero, size: node.laidOutBox.size)
         } else {
-            frame = !ExactEnv.authoredChrome && presenter.inDocument(root) ? viewport.convert(viewport.pageBounds, to: root) : root.bounds
+            let rootBounds = (root as? NodeView)?.laidOutBox ?? root.bounds
+            frame = !ExactEnv.authoredChrome && presenter.inDocument(root) ? viewport.convert(viewport.pageBounds, to: root) : rootBounds
         }
         frame.size.height += ownerKeyboardExtension(owner)
         // The authored tablist the agent paints takes its own place in the

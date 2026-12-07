@@ -57,6 +57,8 @@ package final class FixedOverlay {
 
     package func isLifted(_ view: NodeView) -> Bool { mountedIn[view.id] != nil }
 
+    func owner(of holder: FixedHolder) -> NodeView? { holderOwners[ObjectIdentifier(holder)]?.view }
+
     package func gridOrigin(above holder: UIView) -> GridOrigin? {
         if holder === viewportHolder { return .zero }
         guard let owner = holderOwners[ObjectIdentifier(holder)]?.view else { return nil }

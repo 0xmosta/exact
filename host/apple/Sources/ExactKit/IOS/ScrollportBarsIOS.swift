@@ -19,7 +19,6 @@ package final class ScrollportHolder: UIView {
     package override init(frame: CGRect) {
         super.init(frame: frame)
         clipsToBounds = true
-        autoresizingMask = [.flexibleWidth, .flexibleHeight]
     }
 
     @available(*, unavailable)
@@ -68,14 +67,15 @@ package enum ScrollportBars {
         let border = UIEdgeInsets(top: parent.number("border_width_top", uniform), left: parent.number("border_width_left", uniform),
                                   bottom: parent.number("border_width_bottom", uniform), right: parent.number("border_width_right", uniform))
         let frame = parent.laidOutBox.inset(by: border)
+        let borderOrigin = CGPoint(x: border.left, y: border.top)
         if holder.frame != frame { holder.frame = frame }
-        if holder.bounds.origin != frame.origin { holder.bounds.origin = frame.origin }
+        if holder.bounds.origin != borderOrigin { holder.bounds.origin = borderOrigin }
         parent.bringSubviewToFront(holder)
     }
 
     private static func mount(_ bars: [NodeView], keeping ids: Set<UInt32>, in parent: NodeView, _ presenter: Presenter) {
         let holder = parent.scrollportHolder ?? {
-            let made = ScrollportHolder(frame: parent.bounds)
+            let made = ScrollportHolder(frame: parent.laidOutBox)
             parent.addSubview(made)
             parent.scrollportHolder = made
             return made

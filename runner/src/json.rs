@@ -175,6 +175,16 @@ pub fn scroll_terms(t: &exact_kernel::ScrollTerms, out: &mut String) {
             None => out.push_str("null"),
         }
     }
+    out.push_str("],\"bandExtra\":[");
+    for (i, e) in t.band_extra.into_iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        match e {
+            Some(e) => num(f64::from(e)).push_to(out),
+            None => out.push_str("null"),
+        }
+    }
     out.push_str("],\"keyboard\":");
     edges(t.keyboard, out);
     for (name, flags) in [("bandReaches", t.band_reaches), ("container", t.container)] {
@@ -403,6 +413,7 @@ mod tests {
         let mut t = exact_kernel::ScrollTerms {
             reach: [47.0, 0.0, 34.0, 0.0],
             reserved: [Some(97.0), None, Some(74.0), None],
+            band_extra: [Some(50.0), None, None, None],
             keyboard: [0.0, 0.0, 300.0, 0.0],
             band_reaches: [true, true, false, true],
             container: [true, false, true, true],

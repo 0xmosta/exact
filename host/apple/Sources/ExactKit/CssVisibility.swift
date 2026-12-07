@@ -141,16 +141,18 @@ extension NodeView {
     }
 
     #if os(macOS)
-    /// `pointer-events: none`, or this box's own hit while it is
-    /// `visibility: hidden` or `collapse`. A descendant node, and a visible inline run,
-    /// are not refused.
+    /// `pointer-events: none`, this box's own hit while it is `visibility: hidden` or `collapse`,
+    /// or a click in a cover-only strip that holds reached descendants alone (LLP 1123 D13). A
+    /// descendant node, and a visible inline run inside `ownBox`, are not refused.
     func refusesOwnHit(_ hit: NSView, local: CGPoint) -> Bool {
         let events = style["pointer_events"]?.string == "none"
-        guard events || cssVisibilityHidden else { return false }
+        let outsideOwn = hasCoverPastOwn && !ownBox.contains(local)
+            && !(scroll.map { hit.isDescendant(of: $0) } ?? false)
+        guard events || cssVisibilityHidden || outsideOwn else { return false }
         var owner: NSView? = hit
         while let view = owner, !(view is NodeView) { owner = view.superview }
         guard owner === self else { return false }
-        return events || !inlineRunShows(at: local)
+        return events || outsideOwn || !inlineRunShows(at: local)
     }
     #endif
 }

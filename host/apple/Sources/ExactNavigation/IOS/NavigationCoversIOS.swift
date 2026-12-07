@@ -154,7 +154,7 @@ extension NavigationHost {
     /// it is (LLP 1123 D1).
     func unsafeEdges(of node: NodeView) -> HostCover.Edges? {
         guard wantsWholeView, presenter.viewportFit != "cover", let view = presenter.session?.view, view.window != nil else { return nil }
-        let rect = node.convert(node.bounds, to: view).intersection(view.bounds)
+        let rect = node.convert(node.laidOutBox, to: view).intersection(view.bounds)
         guard !rect.isNull, !rect.isEmpty else { return nil }
         let safe = view.bounds.inset(by: view.safeAreaInsets)
         let edges = HostCover.Edges(top: max(0, min(rect.height, safe.minY - rect.minY)), right: max(0, min(rect.width, rect.maxX - safe.maxX)),

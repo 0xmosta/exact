@@ -93,7 +93,7 @@ package final class Presenter {
         refreshVisibleText()
     }
     /// Scroll containers: the only views with a position to keep across a batch.
-    var scrollers: Set<UInt32> = []
+    var scrollers: Set<UInt32> = [], webNodes: Set<UInt32> = []
     /// Nodes carrying drag, sticky, flight, animation, table, block, SVG or canvas state.
     var subsystemTracked: Set<UInt32> = []
     let glassGroups = GlassGroups()
@@ -818,10 +818,12 @@ package final class Presenter {
         // A view made later may have this one's identifier: its `autofocus` is its own to offer.
         if let view = views[id] { autofocusProcessed.remove(ObjectIdentifier(view)) }
         let gone = views.removeValue(forKey: id)
+        if let gone { ScrollportBars.forget(gone, in: self) }
         ownerTerms.forget(id)
         if let retiring { retiring.pointee.insert(id) } else { chrome.forget(id) }
         // Only a scroller reports what covers it.
         if scrollers.remove(id) != nil || gone?.scroll != nil { covers.report("scroller-\(id)", [:]) }
+        webNodes.remove(id)
         pendingScrolls.remove(id)
         listViews.removeValue(forKey: id)
         listTravel.removeValue(forKey: id)

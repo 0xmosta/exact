@@ -30,7 +30,7 @@ extension ContentOwnersIOSTests {
         // How far each pane's box, its content root, ends before its holder's right edge, and its scroller's right inset
         func clearance(_ holder: ArrangementPaneController) -> (box: CGFloat, inset: CGFloat) {
             let pane = holder.node
-            return (holder.view.bounds.maxX - pane.convert(pane.bounds, to: holder.view).maxX, pane.scrollView?.adjustedContentInset.right ?? -1)
+            return (holder.view.bounds.maxX - pane.convert(pane.laidOutBox, to: holder.view).maxX, pane.scrollView?.adjustedContentInset.right ?? -1)
         }
         func clears(_ holder: ArrangementPaneController) -> Bool {
             let (box, inset) = clearance(holder), band = holder.view.safeAreaInsets.right
@@ -161,14 +161,14 @@ extension ContentOwnersIOSTests {
         XCTAssertTrue(p.arrangements.set(box.id, controller: nil))
         until("retiring the arrangement returns the box and the CSS scrollers to their route") {
             self.window?.layoutIfNeeded()
-            return box.reach == .zero && box.frame == place.drawn && panes.allSatisfy {
+            return box.reach == .zero && box.grid?.drawn == place.drawn && panes.allSatisfy {
                 p.owners.told[$0.node.id] == nil && $0.node.superview === box.container
                     && self.paneFits($0, allocation: self.cssAllocation($0, in: route), in: route)
             }
         }
         XCTAssertEqual(box.grid?.layout, place.layout)
         XCTAssertEqual(box.reach, .zero)
-        XCTAssertEqual(box.frame, place.drawn)
+        XCTAssertEqual(box.grid?.drawn, place.drawn)
         for pane in panes { assertPane(pane, allocation: cssAllocation(pane, in: route), in: route) }
         if twoPaneArrangements == 0 { throw XCTSkip("This scene shows one pane at a time.") }
     }

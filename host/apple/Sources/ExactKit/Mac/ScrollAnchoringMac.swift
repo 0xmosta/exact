@@ -8,20 +8,23 @@ import AppKit
 
 extension NodeView {
     func captureScrollPosition(focused: @autoclosure () -> NodeView?) {
-        beforeLayoutScroll = scroll.map { CGPoint(x: $0.contentView.bounds.minX - $0.contentShift.x, y: $0.contentView.bounds.minY - $0.contentShift.y) }
+        beforeLayoutScroll = scroll.map {
+            let r = $0.scrollRange
+            return CGPoint(x: $0.contentView.bounds.minX - $0.contentShift.x - r.minX,
+                           y: $0.contentView.bounds.minY - $0.contentShift.y - r.minY)
+        }
         followedScroll = nil
         scrollAnchor = nil
         // A hidden (`display: none`) follower is left to `hiddenScroll`, which
         // puts its offset back when the box returns.
         guard let sv = scroll, let doc = sv.documentView, hasLayoutBox else { return }
-        let top = sv.contentView.bounds.minY
+        let top = sv.contentView.bounds.minY, r = sv.scrollRange
         if props["scrollFollowEnd"] == "true" {
-            let maximum = max(0, doc.bounds.height - sv.contentView.bounds.height)
-            followedScroll = (top, top >= maximum - 1)
-            if top >= maximum - 1 { return }
+            followedScroll = (top, top >= r.maxY - 1)
+            if top >= r.maxY - 1 { return }
         }
         // No anchor at the scroll origin (spec §2.2): content inserted there shows.
-        guard sv.contentShift.y > 0 ? top - sv.contentShift.y < -0.5 : top > 0 else { return }
+        guard sv.contentShift.y > 0 ? top - sv.contentShift.y < r.minY - 0.5 : top > r.minY else { return }
         scrollAnchor = ScrollAnchoring.anchor(in: self, space: doc, port: doc.convert(sv.contentView.bounds, from: sv.contentView), focused: focused())
     }
 
@@ -30,7 +33,7 @@ extension NodeView {
     func restoreScrollPosition(authored: Bool = false) {
         defer { followedScroll = nil; scrollAnchor = nil }
         guard let sv = scroll, let doc = sv.documentView else { return }
-        let maximum = max(0, doc.bounds.height - sv.contentView.bounds.height)
+        let r = sv.scrollRange
         var y: CGFloat
         if props["scrollFollowEnd"] == "true", followedScroll?.end ?? true {
             // The app's scroll owns the offset until it settles: one the batch
@@ -39,10 +42,10 @@ extension NodeView {
             // included, and after only where it rests at the end (LLP 1070.000 §15).
             if authored || scrollEnd?.elementAnimation != nil { return }
             // Past the end, the rubber band settles there itself (`CollectionHost.leavesRubberBand`).
-            if sv.contentView.bounds.minY > maximum + 0.5 { return }
-            y = maximum
+            if sv.contentView.bounds.minY > r.maxY + 0.5 { return }
+            y = r.maxY
         } else {
-            let top = followedScroll?.top ?? beforeLayoutScroll.map { $0.y + sv.contentShift.y } ?? sv.contentView.bounds.minY
+            let top = followedScroll?.top ?? beforeLayoutScroll.map { $0.y + sv.contentShift.y + r.minY } ?? sv.contentView.bounds.minY
             let shift = scrollAnchor.flatMap { anchor in
                 ScrollAnchoring.shift(of: anchor, in: self, space: doc, changes: presenter?.anchorChanges ?? .init(),
                                       live: { [weak self] in self?.presenter?.views[$0.id] === $0 })
@@ -52,7 +55,7 @@ extension NodeView {
             // to touch. Without an anchor it keeps its numeric offset, as
             // AppKit left it; a followed one is put back where it was.
             guard (shift ?? 0) != 0 || followedScroll != nil else { return }
-            y = ScrollAnchoring.adjusted(top: top, before: 0, after: shift ?? 0, minimum: 0, maximum: maximum)
+            y = ScrollAnchoring.adjusted(top: top, before: 0, after: shift ?? 0, minimum: r.minY, maximum: r.maxY)
         }
         if sv.contentView.bounds.minY != y {
             sv.contentView.scroll(to: NSPoint(x: sv.contentView.bounds.minX, y: y))

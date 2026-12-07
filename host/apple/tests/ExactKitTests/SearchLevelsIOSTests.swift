@@ -65,7 +65,7 @@ final class SearchLevelsIOSTests: XCTestCase {
             if mode == .secondaryOnly, let block = results.block {
                 // The hidden list's view keeps its frame, and covers none of the results
                 let safe = results.view.bounds.inset(by: results.view.safeAreaInsets)
-                let root = block.root.convert(block.root.bounds, to: results.view)
+                let root = block.root.convert(block.root.laidOutBox, to: results.view)
                 XCTAssertEqual(root.minX, safe.minX, accuracy: 1, "the results start at the detail's edge: \(fixture.searchFacts)")
                 XCTAssertEqual(root.width, safe.width, accuracy: 1, "the results take the detail's width: \(fixture.searchFacts)")
             }
