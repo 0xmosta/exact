@@ -70,7 +70,7 @@ export function webPathQuery({ pathname, search, href }) {
 
 // LLP 1007 §4: the base is for files. A leading pair of slashes in a path
 // must survive writing that path back to an attribute without naming a host.
-function pageHref(href, path, origin) {
+export function pageHref(href, path, origin) {
   const resolved = new URL(href, origin + path).href.slice(origin.length);
   return resolved.startsWith("//") ? "/." + resolved : resolved;
 }
@@ -113,16 +113,20 @@ function refreshPageHrefs() {
 function watchPageHrefs() {
   if (address !== undefined || globalThis.__exactRender || !globalThis.history) return;
   address = webPathQuery(location);
-  for (const method of ["pushState", "replaceState"]) {
-    const write = history[method];
-    history[method] = function (...args) {
-      const result = write.apply(this, args);
-      refreshPageHrefs();
+  addEventListener("popstate", refreshPageHrefs, true);
+  if (globalThis.navigation?.currentEntry) globalThis.navigation.addEventListener("currententrychange", refreshPageHrefs);
+  else for (const method of ["pushState", "replaceState"]) {
+    const owner = Object.hasOwn(history, method) ? history : Object.getPrototypeOf(history);
+    const descriptor = Object.getOwnPropertyDescriptor(owner, method);
+    if (!descriptor?.writable || typeof descriptor.value !== "function") continue;
+    const original = descriptor.value;
+    const wrapped = function (...args) {
+      const result = original.apply(this, args);
+      if (this === history) refreshPageHrefs();
       return result;
     };
+    Object.defineProperty(owner, method, { ...descriptor, value: wrapped });
   }
-  addEventListener("popstate", refreshPageHrefs, true);
-  globalThis.navigation?.addEventListener?.("currententrychange", refreshPageHrefs);
 }
 
 export function writeLinkHref(el, authored, written = authored) {

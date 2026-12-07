@@ -10,6 +10,7 @@ import { serveBuildTree } from '../../../host/web/serve.mjs';
 import { releaseStatePrefix } from '../../../host/web-js/glue.mjs';
 import { site } from '../constants/site.ts';
 import { markdownHeadings } from '../tools/markdown-headings.ts';
+import { registerFragmentLinkTests } from './fragment-links.mjs';
 
 const dist = resolve(import.meta.dir, '../dist');
 let browser, server, origin;
@@ -55,6 +56,8 @@ test('a table-of-contents link scrolls the article to its heading', () => withPa
   await headingInView(page);
   expect(new URL(page.url()).hash).toBe('#a-deep-link');
 }));
+
+registerFragmentLinkTests({ visit, withPage });
 
 test('a fragment survives initial page activation', () => withPage({}, async page => {
   await page.clock.install();

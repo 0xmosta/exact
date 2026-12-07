@@ -5,7 +5,7 @@
 // 127.0.0.1 only, as the app's `serve` verb does unless given --lan.
 // Usage: bun host/web/serve.mjs [<dir> | --origin <dir>] [--port <n>] [--loopback|--lan]
 import { createServer } from 'node:http';
-import { brotliCompressSync, constants as zlib, createBrotliCompress, createGzip, gzipSync } from 'node:zlib';
+import { constants as zlib, createBrotliCompress, createGzip } from 'node:zlib';
 import { createHash, randomBytes } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -24,8 +24,8 @@ import { guardFlags } from '../../scripts/help.mjs';
 import { slashRelative, within } from '../../scripts/paths.mjs';
 import { webPathQuery } from './navigation/urls.js';
 import { INSTALL_FILES, INSTALL_PUBLIC, installRoute, installNetworkPage } from '../../scripts/install-page.mjs';
-import { compressible, acceptedEncodings, bodyDigest, byteRange, compressionCache, matchesETag } from './compression.mjs';
-import { buildBase, foreignBeside, generationPath, keepGeneration, reapGenerations, servedFile, treeNames } from './generations.mjs';
+import { compressible, acceptedEncodings, bodyDigest, byteRange, compressionCache, matchesETag, fileEncoding, compressPage } from './compression.mjs';
+import { buildBase, foreignBeside, generationPath, keepGeneration, reapGenerations, servedFile, treeNames, withPageReferences } from './generations.mjs';
 import { hostedPage, sendNoFile } from './hosting-rule.mjs';
 import { builtFile } from '../web-js/content-names.mjs';
 
@@ -970,29 +970,26 @@ export async function serveBuildTree(dist, req, res, { base = buildBase(dist), p
         if (z) z.end(); else res.end();
         return;
       }
-      const body = encoding === 'br' ? brotliCompressSync(page.html, { params: { [zlib.BROTLI_PARAM_QUALITY]: 5 } }) : encoding ? gzipSync(page.html) : page.html;
+      const body = compressPage(page.html, encoding);
       sendStaticBody(req, res, body, { ...headers, ...(vary ? { vary } : {}), ...(encoding ? { 'content-encoding': encoding } : {}) }, page.status);
       return;
     }
   }
   if (!r.body) return sendNoFile(req, res, target, r,
     async () => (await servedFile(dist, target.pathname, 'text/html', { pinned, base })).status);
-  const type = webContentType(r.route);
-  if (!compression || r.status !== 200) { sendStaticBody(req, res, r.body, { 'content-type': type, 'cache-control': 'no-store', ...(negotiated ? { vary: 'Accept' } : {}) }, r.status); return; }
-  const body = Buffer.isBuffer(r.body) ? r.body : Buffer.from(r.body), digest = bodyDigest(body);
-  let encoding = null;
-  if (compressible(type)) {
-    const accepted = acceptedEncodings(req.headers['accept-encoding']);
-    encoding = byteRange(req) ? null : ['br', 'gzip'].find(name => accepted.has(name) && compression.get(digest, name)) ?? null;
-    void compression.warm(digest, body);
-  }
+  const type = webContentType(r.route), file = Buffer.isBuffer(r.body) ? r.body : Buffer.from(r.body);
+  const body = withPageReferences(file, r, target);
+  if (!compression || r.status !== 200) { sendStaticBody(req, res, body, { 'content-type': type, 'cache-control': 'no-store', ...(negotiated ? { vary: 'Accept' } : {}) }, r.status); return; }
+  const digest = bodyDigest(body);
+  const visit = body !== file;
+  const encoding = fileEncoding(req, compressible(type) && compression, digest, body, visit);
   const headers = { 'content-type': type, 'cache-control': r.immutable ? 'public, max-age=31536000, immutable' : 'no-cache', etag: `"${digest}${encoding ? `-${encoding}` : ''}"`,
     ...(compressible(type) || negotiated ? { vary: [negotiated && 'Accept', compressible(type) && 'Accept-Encoding'].filter(Boolean).join(', ') } : {}), ...(encoding ? { 'content-encoding': encoding } : {}) };
   if (matchesETag(req.headers['if-none-match'], headers.etag)) {
     const { 'content-type': _, 'content-encoding': __, ...validators } = headers;
     res.writeHead(304, validators); res.end(); return;
   }
-  sendStaticBody(req, res, encoding ? compression.get(digest, encoding) : body, headers);
+  sendStaticBody(req, res, encoding ? (visit ? compressPage(body, encoding) : compression.get(digest, encoding)) : body, headers);
 }
 
 const assetTrees = (rust) => ['assets', 'deck', 'shaders', 'plans', 'activities', ...(rust ? ['rust'] : [])];
@@ -1233,19 +1230,16 @@ export async function serveStatic(dist, req, res, listener, compression = null, 
   const result = await readWebRequest(dist, target.pathname, req.headers.accept, reading);
   const { found, index, status } = result;
   if (!found) return sendNoFile(req, res, target, result, () => (result.page ? 200 : 404));
-  if (status === 404) return sendStaticBody(req, res, found.body,
+  if (status === 404) return sendStaticBody(req, res, withPageReferences(found.body, found, target),
     { 'content-type': webContentType(found.route), 'cache-control': 'no-store', vary: 'Accept' }, status);
   let body = !found.immutable && INSTALL_FILES.includes(found.route) ? found.body.toString().replace('<!-- exact-serving -->Static hosting<!-- /exact-serving -->', found.published ? 'Hosted release' : 'Development server') : found.body;
   if (!found.immutable && !found.published && INSTALL_FILES.includes(found.route)) body = installNetworkPage(body, listener ?? {host:req.socket.localAddress,port:req.socket.localPort});
-  body = Buffer.isBuffer(body) ? body : Buffer.from(body);
+  const file = Buffer.isBuffer(body) ? body : Buffer.from(body);
+  body = withPageReferences(file, found, target);
   const type = webContentType(found.route), digest = bodyDigest(body);
-  const compressed = compression && compressible(type);
-  let encoding = null;
-  if (compressed) {
-    const accepted = acceptedEncodings(req.headers['accept-encoding']);
-    encoding = byteRange(req) ? null : ['br', 'gzip'].find(name => accepted.has(name) && compression.get(digest, name)) ?? null;
-    void compression.warm(digest, body);
-  }
+  const compressed = compressible(type) && compression;
+  const visit = body !== file;
+  const encoding = fileEncoding(req, compressed, digest, body, visit);
   const vary = [index && 'Accept', compressed && 'Accept-Encoding'].filter(Boolean).join(', ');
   const headers = { 'content-type': type, 'cache-control': webCacheControl(found), etag: `"${digest}${encoding ? `-${encoding}` : ''}"`,
     ...(vary ? { vary } : {}), ...(encoding ? { 'content-encoding': encoding } : {}),
@@ -1254,7 +1248,7 @@ export async function serveStatic(dist, req, res, listener, compression = null, 
     const { 'content-type': _, 'content-encoding': __, ...validators } = headers;
     res.writeHead(304, validators); res.end(); return;
   }
-  sendStaticBody(req, res, encoding ? compression.get(digest, encoding) : body, headers);
+  sendStaticBody(req, res, encoding ? (visit ? compressPage(body, encoding) : compression.get(digest, encoding)) : body, headers);
 }
 
 /** `serve` with `args`, as its command line takes them; `js` and `workerPages` from a caller that knows them

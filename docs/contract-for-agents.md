@@ -6351,13 +6351,13 @@ JSON-LD. A page's own title and metas stay its `head` element's.
 - The build refuses another tag, a malformed entry or attribute name, and what Exact
   writes or reads itself (the charset, the viewport, the `head` element's fields, the icon,
   manifest, theme colour and colour scheme, a `meta` named `exact-…`, a script or preload
-  of its own `app.js`, `glue.js` or `app.wasm` however its URL is spelt, and a script or
-  link of an `application/vnd.exact.…` type such as its checkpoint), naming the entry. A
-  `rel` is read as its words, so `"shortcut icon"` is an icon.
+  of its own `app.js`, `glue.js` or `app.wasm` however its URL is spelt, a link marked
+  `data-wasm`, and a script or link of an `application/vnd.exact.…` type such as its
+  checkpoint), naming the entry. A `rel` is read as its words, so `"shortcut icon"` is an icon.
 - A script runs once per document. When the runtime changes the route in place, the tags
   stay and do not run again, so an analytics tag counts that change only if it watches the
-  browser history. A page that loads no runtime (an `interaction` page with no handlers)
-  follows a link as a new document, which runs them again.
+  browser history. A link that loads a new document runs them again. A fragment-only link
+  keeps the current document even while an `interaction` page waits for its runtime.
 - A script does not write inside `#exact-root`: the runtime owns that tree, and the page's
   sheet keeps the rules there only for what Exact writes (LLP 1047.003 D1). What a script
   adds elsewhere, such as a banner on `body`, meets every rule of the sheet.

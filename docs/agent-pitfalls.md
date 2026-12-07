@@ -2755,6 +2755,14 @@ are in [Pitfalls when writing Exact games](game-pitfalls.md).
   `export function window(w)` is the window hatch, and inside that file
   `window.innerWidth` is then the function's property. Reach the global as
   `globalThis` (the hatch's `w.window` is it too).
+- **An anchor a web module or a hatch creates itself resolves against `<base>`.**
+  Exact sets `<base>` to the app's file root, including the development
+  generation when there is one. For a page-relative link in a module, include
+  the page's path in `href` and preserve its query for a fragment. A Contract
+  link written with just the fragment or query follows the page's address.
+  Exact's server supplies the request path and query for prebuilt pages even
+  with scripts disabled. On a plain static file host with scripts disabled,
+  a prebuilt page's links use the build-time path and query.
 - **On Linux, Windows and Android `changed` also means the node's size
   changed.** A hatch that acts whenever `element` is called again (a click, an
   input) loops when its act changes the node's own size, a label's width, say.

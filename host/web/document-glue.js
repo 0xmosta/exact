@@ -98,11 +98,8 @@ function documentBoot(options) {
       if (event.button > 0 || event.target.closest("a[href]")) return;
       const el = els.find(el => hears(el, "press"));
       if (el) {
-        // The inline capture script keeps the sample beside the control it identified.
-        const sample = event.p ?? event;
-        const click = sample.type === "click";
-        const detail = click ? sample.detail ?? 0 : 0;
-        const device = click && ["mouse", "pen", "touch"].includes(sample.pointerType) ? sample.pointerType : "";
+        const detail = event.detail ?? 0;
+        const device = ["mouse", "pen", "touch"].includes(event.pointerType) ? event.pointerType : "";
         enqueue(el, "press", detail || device ? `0,0,,${detail},${device}` : "");
       }
     } else if (event.type === "input" || event.type === "change") {
@@ -148,6 +145,57 @@ function documentBoot(options) {
     if (!holding || !usable(event.target) || event.target.closest("a[href]")) return;
     if (chain(event.target).some(el => ["press", "input", "change", "focus", "blur", "focusin", "focusout", "key", "submit"].some(kind => hears(el, kind)))) start();
   };
+  // Take over the inline listeners while the runtime loads. A detached anchor
+  // can miss an address change, so refresh it again before a native link action.
+  globalThis.exact?.taps?.(true);
+  const links = new AbortController();
+  const capture = { capture: true, signal: links.signal };
+  const refreshLink = link => {
+    if (!(link instanceof HTMLAnchorElement)) return;
+    const authored = link.dataset.exactHref;
+    if (!/^[\0- ]*[#?]/.test(authored)) return;
+    if (location.pathname[0] === "/" && location.origin !== "null") {
+      const url = new URL(authored, location.href);
+      if (link.href !== url.href) link.href = url.href;
+    } else if (link.getAttribute("href") !== authored) {
+      link.setAttribute("href", authored);
+    }
+  };
+  const linkAction = event => refreshLink(event.composedPath().find(node => node instanceof HTMLAnchorElement));
+  for (const kind of ["click", "pointerover", "pointerdown", "auxclick", "contextmenu", "dragstart", "focusin"]) {
+    globalThis.addEventListener?.(kind, linkAction, capture);
+  }
+  let lastAddress;
+  const refreshLinks = () => {
+    if (!holding) return;
+    const address = location.href.split("#", 1)[0];
+    if (lastAddress === address) return;
+    lastAddress = address;
+    document.querySelectorAll("a[data-exact-href]").forEach(refreshLink);
+  };
+  if (typeof location === "object") {
+    globalThis.addEventListener?.("popstate", refreshLinks, capture);
+    if (globalThis.navigation?.currentEntry) globalThis.navigation.addEventListener("currententrychange", refreshLinks, capture);
+    else if (typeof history === "object") {
+      for (const method of ["pushState", "replaceState"]) {
+        const owner = Object.hasOwn(history, method) ? history : Object.getPrototypeOf(history);
+        const descriptor = Object.getOwnPropertyDescriptor(owner, method);
+        if (!descriptor?.writable || typeof descriptor.value !== "function") continue;
+        const original = descriptor.value;
+        const wrapped = function (...args) {
+          const result = original.apply(this, args);
+          if (this === history) refreshLinks();
+          return result;
+        };
+        Object.defineProperty(owner, method, { ...descriptor, value: wrapped });
+        links.signal.addEventListener("abort", () => {
+          const current = Object.getOwnPropertyDescriptor(owner, method);
+          if (current?.writable && current.value === wrapped) Object.defineProperty(owner, method, descriptor);
+        }, { once: true });
+      }
+    }
+    refreshLinks();
+  }
   const kinds = ["click", "input", "change", "focusin", "focusout", "keydown", "keyup", "compositionstart", "compositionend"];
   for (const kind of kinds) root.addEventListener(kind, record, true);
   for (const kind of ["pointerdown", "keydown", "focusin"]) root.addEventListener(kind, intent, true);
@@ -156,7 +204,15 @@ function documentBoot(options) {
   const wakes = el => el.matches?.('[popover][role="menu"]') || el.querySelector?.(':scope > [data-alertpart="message"]');
   root.addEventListener("beforetoggle", event => { if (holding && event.newState === "open" && wakes(event.target)) start(); }, true);
   if (root.querySelector('dialog[open] > [data-alertpart="message"]' + ((globalThis.CSS?.supports?.("selector(:popover-open)") ?? true) ? ', [popover][role="menu"]:popover-open' : ''))) start(); // one opened before this loaded
-  for (const event of options.early?.splice(0) ?? []) record(event);
+  // Both capture and the ordinary glue queue the browser event before this entry owns replay.
+  for (const event of options.early?.splice(0) ?? []) {
+    if (event.type === "click") {
+      record(event);
+    } else if ((event.key === "Enter" || event.key === " ") && event.target instanceof Element) {
+      const target = event.target.closest("[data-exact-on~=press]");
+      if (target && !target.matches("a,button,input,select,summary,textarea")) record({ type: "click", target });
+    }
+  }
   if (!interaction) {
     // Beside the wasm: now, when its download began at the first paint;
     // otherwise after the glue's own fetch, which it makes as this resolves.
@@ -209,6 +265,7 @@ function documentBoot(options) {
       if (composing.size) { releaseAfterComposition = [apply, inputReady, onAdopted]; return; }
       releaseAfterComposition = null;
       holding = false;
+      links.abort();
       for (const kind of kinds) root.removeEventListener(kind, record, true);
       for (const kind of ["pointerdown", "keydown", "focusin"]) root.removeEventListener(kind, intent, true);
       for (const off of wakeOff.splice(0)) off();

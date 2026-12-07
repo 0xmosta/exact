@@ -463,7 +463,7 @@ component App
     const dark = client ? 'rgb(16, 17, 18)' : 'rgb(0, 0, 0)', light = client ? 'rgb(241, 242, 243)' : 'rgb(255, 255, 255)';
     expect(await painted()).toBe(dark);
     expect(await page.locator('meta[name=exact-scheme]').getAttribute('content')).toBe(key);
-    expect(await page.locator('script').evaluateAll(nodes => nodes.filter(node => node.textContent.includes('meta[name=\"exact-scheme\"]')).length)).toBe(1);
+    expect(await page.locator('script').evaluateAll(nodes => nodes.filter(node => !node.src && node.textContent.includes('exact-scheme')).length)).toBe(1);
     if (interaction) expect(loaded).toBe(false);
     const shot = await page.screenshot();
     expect(await page.evaluate(async bytes => {
