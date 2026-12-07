@@ -670,10 +670,6 @@ impl Catalog {
             _ => (0.0, 0.0, 0.0),
         }
     }
-    pub(super) fn line_height(&mut self, run: &Run) -> f32 {
-        run.line_height
-            .unwrap_or_else(|| self.normal_line_height(run))
-    }
     pub(super) fn choice(&self, family: u16) -> Vec<FamilyChoice> {
         self.families
             .get(family as usize)
@@ -697,7 +693,7 @@ impl Catalog {
         layout
     }
     /// A face's own vertical metrics, unscaled (swash's, as cosmic-text
-    /// read them), once per face.
+    /// read them), once per face. Negative line gaps clamp to zero, as Chrome does.
     pub(super) fn raw_metrics(&mut self, font: &FontData) -> Option<shaping::RawFontMetrics> {
         let id = FaceId::of(font);
         if let Some(m) = self.raw.get(&id) {
@@ -711,7 +707,7 @@ impl Catalog {
                 units_per_em: m.units_per_em,
                 ascent: m.ascent,
                 descent: m.descent,
-                leading: m.leading,
+                leading: m.leading.max(0.0),
                 cap_height: m.cap_height,
                 x_height: m.x_height,
                 underline_offset: m.underline_offset,

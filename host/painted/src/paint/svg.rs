@@ -501,8 +501,8 @@ impl Painter {
             // Chrome's baselines from the first run's font: integer ascent
             // and descent, x-height about half an em (LLP 1055.000 D11).
             let (ascent, descent, size) = shaped.first().map_or((0.0, 0.0, 0.0), |(p, r)| {
-                let a = p.first_baseline.round();
-                (a, (p.height - p.first_baseline).round(), r.style.font_size)
+                let (a, d) = p.strut_font();
+                (a.round(), d.round(), r.style.font_size)
             });
             let shift = match chunk.baseline {
                 DominantBaseline::Middle => 0.53 * size / 2.0,

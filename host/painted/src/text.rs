@@ -11,9 +11,10 @@
 //! wrappers. It is cached by (spec, width); the measurer answers
 //! from it and the painter paints from it, so what was measured is what is
 //! painted, by construction. `line-height: normal` is the font's ascent +
-//! descent + line gap (the browser's); a set line height centers the glyphs
-//! in the box. Glyphs are rasterized by swash once per (glyph, color) into
-//! small premultiplied pixmaps.
+//! descent + line gap, with the top share of the gap rounded to match
+//! Chrome's baseline placement. An explicit line height centers the ascent
+//! and descent in the box. Swash rasterizes glyphs once per (glyph, color)
+//! into small premultiplied pixmaps.
 
 #[cfg(target_os = "android")]
 pub(crate) mod android_advances;
@@ -424,6 +425,11 @@ impl Paragraph {
     /// The canonical runs referenced by this paragraph's glyphs.
     pub fn runs(&self) -> &[Run] {
         &self.source.spec.runs
+    }
+
+    /// The paragraph's strut font's unrounded ascent and descent, in points.
+    pub(crate) fn strut_font(&self) -> (f32, f32) {
+        self.source.data.strut_font
     }
 
     /// Root font cap height in points when the paragraph breaks onto a single line.

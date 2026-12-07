@@ -333,10 +333,9 @@ impl ShapedSource {
         old: Option<&ShapedSource>,
     ) -> Self {
         let mut catalog = lease.borrow_mut();
-        let minimum = catalog.line_height(&spec.strut);
-        let (ascent, descent, leading) = catalog.font_metrics(&spec.strut);
-        let half = (minimum - ascent - descent - leading) / 2.0;
-        let strut = (ascent + half, descent + leading + half);
+        let strut_metrics = catalog.font_metrics(&spec.strut);
+        let strut = inline_box_extents(strut_metrics, spec.strut.line_height);
+        let (ascent, descent, _) = strut_metrics;
         let run_metrics: Vec<_> = spec.runs.iter().map(|r| catalog.font_metrics(r)).collect();
         let wrap = if spec.white_space.model().wraps() {
             parley::TextWrapMode::Wrap
@@ -1230,6 +1229,49 @@ pub(super) fn box_extent(spec: &Spec, catalog: &mut catalog::Catalog, run: usize
     (above, b.height - above)
 }
 
+/// Inline-box extents above and below the baseline (CSS 2.1 §10.8.1).
+fn inline_box_extents(
+    (ascent, descent, leading): FontMetrics,
+    line_height: Option<f32>,
+) -> (f32, f32) {
+    debug_assert!(!ascent.is_nan() && !descent.is_nan() && leading >= 0.0);
+    let content = ascent + descent;
+    let height = line_height.unwrap_or(content + leading);
+    // A finite font size or line-height multiplier can overflow in points.
+    if !content.is_finite() || !height.is_finite() || height < 0.0 {
+        return (ascent, descent);
+    }
+    let above = ascent
+        + match line_height {
+            Some(_) => (height - content) / 2.0,
+            // Chrome assigns an odd pixel of normal leading below the baseline.
+            None => (leading.round() / 2.0).floor(),
+        };
+    let below = height - above;
+    if !above.is_finite() || !below.is_finite() {
+        return (ascent, descent);
+    }
+    // A short line can cancel two large, opposite-signed extents.
+    let scale = height.abs().max(above.abs()).max(below.abs());
+    debug_assert!(
+        (f64::from(above) + f64::from(below) - f64::from(height)).abs()
+            <= f64::from(f32::EPSILON) * f64::from(scale)
+    );
+    (above, below)
+}
+
+#[cfg(test)]
+#[test]
+fn line_box_handles_overflowing_font_metrics() {
+    let size = 3e38_f32;
+    let metrics = (size / 2048.0 * 1901.0, size / 2048.0 * 483.0, 0.0);
+    assert!((metrics.0 + metrics.1).is_infinite());
+    assert_eq!(inline_box_extents(metrics, None), (metrics.0, metrics.1));
+
+    let metrics = (f32::INFINITY, metrics.1, 0.0);
+    assert_eq!(inline_box_extents(metrics, None), (metrics.0, metrics.1));
+}
+
 /// A line's box (CSS 2 §10.8): the strut, grown by each glyph's own face
 /// where its run's `line-height` is normal, or by its run's authored box.
 /// Returns the space above and below the baseline, and whether an explicit
@@ -1252,29 +1294,26 @@ pub(super) fn line_box<'a>(
             continue;
         }
         last = Some(key);
-        let Some(face) = faces.get(glyph.face as usize) else {
-            continue;
-        };
-        let Some(m) = catalog.raw_metrics(&face.font) else {
-            continue;
-        };
-        if m.units_per_em == 0 {
-            continue;
-        }
-        let scale = glyph.font_size / m.units_per_em as f32;
+        let run_line_height = spec.runs[run].line_height;
+        let run_explicit = run_line_height.is_some();
         // Explicit lengths size the authored inline box; only normal
         // expands to the actual fallback glyph font.
-        let (ascent, descent, leading) = if spec.runs[run].line_height.is_some() {
+        let metrics = if run_explicit {
             run_metrics[run]
         } else {
+            let Some(face) = faces.get(glyph.face as usize) else {
+                continue;
+            };
+            let Some(m) = catalog.raw_metrics(&face.font) else {
+                continue;
+            };
+            if m.units_per_em == 0 {
+                continue;
+            }
+            let scale = glyph.font_size / m.units_per_em as f32;
             (m.ascent * scale, m.descent.abs() * scale, m.leading * scale)
         };
-        let height = spec.runs[run]
-            .line_height
-            .unwrap_or(ascent + descent + leading);
-        let half = (height - ascent - descent - leading) / 2.0;
-        let run_explicit = spec.runs[run].line_height.is_some();
-        let (a, b) = (ascent + half, descent + leading + half);
+        let (a, b) = inline_box_extents(metrics, run_line_height);
         if a > above {
             above = a;
             above_explicit = run_explicit;
