@@ -1336,6 +1336,7 @@ fn merge(into: &mut LayoutReceipt, round: LayoutReceipt) {
     union(&mut into.changed, round.changed);
     union(&mut into.updated, round.updated);
     union(&mut into.flow_changed, round.flow_changed);
+    union(&mut into.restyled, round.restyled);
     // Each pass lists every refusal under its root, so the last round's stand
     into.flow_skipped = round.flow_skipped;
     into.fragment_skipped = round.fragment_skipped;
