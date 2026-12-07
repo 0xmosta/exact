@@ -46,6 +46,7 @@ public final class ExactView: NSView {
     private var shortcutMonitor: Any?
     private var windowToolbarObservation: NSKeyValueObservation?
     private var toolbarVisibilityObservation: NSKeyValueObservation?
+    private var windowTitleVisibilityObservation: NSKeyValueObservation?
     private var geometryObservers: [NSObjectProtocol] = []
     private var insetsPending = false
 
@@ -369,6 +370,7 @@ public final class ExactView: NSView {
         ExactApp.shared.refreshDevPills() // in the window it joined, or another's (DevPill.swift)
         observeEnvironment()
         toolbarVisibilityObservation = nil
+        windowTitleVisibilityObservation = window?.observe(\.titleVisibility, options: [.new]) { [weak self] _, _ in self?.scheduleInsets() }
         windowToolbarObservation = window?.observe(\.toolbar, options: [.initial, .new]) { [weak self] window, _ in
             guard let self else { return }
             self.toolbarVisibilityObservation = window.toolbar?.observe(\.isVisible, options: [.new]) { [weak self] _, _ in self?.scheduleInsets() }
@@ -478,6 +480,7 @@ public final class ExactView: NSView {
         }
         session.presenter.insetScrollersFromChrome()
         session.presenter.ownerTerms.rewriteAll()
+        session.presenter.toolbar.fitListSeparator()
         guard session.booted else { return }
         session.presenter.blocks.publishSession()
         let regions = LayoutRegionsMac.insets(of: self).map(css)

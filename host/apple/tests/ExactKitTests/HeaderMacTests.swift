@@ -1397,5 +1397,39 @@ final class HeaderMacTests: XCTestCase {
         XCTAssertEqual(page.frame.minY, header.frame.maxY)
         XCTAssertEqual(window.title, "Shelf")
     }
+
+    /// Releasing `HeaderSearch` removes its NotificationCenter observers even
+    /// when `item` holds the last strong reference to the lent `NSSearchField`,
+    /// and `SearchFieldWatch.watch(nil)` still cleans up if the watched field
+    /// was already deallocated.
+    func testReleasingHeaderSearchRemovesObserversWhenTheLentFieldDeallocates() throws {
+        let p = fixture(extra: [
+            ["op": "create", "id": 18, "kind": "input", "props": ["type": "search", "placeholder": "Search"]],
+            ["op": "frame", "id": 18, "x": 0, "y": 0, "w": 120, "h": 28],
+            children(10, [11, 12, 13, 14, 18]),
+        ])
+        let route = try node(p, 2)
+        guard case .shown(let header) = WindowHeader.read(route: route, back: "back", pushed: false, shown: { _ in true }) else {
+            return XCTFail("expected a projected header with search")
+        }
+        let search = HeaderSearch()
+        autoreleasepool {
+            XCTAssertNotNil(search.update(header, enabled: true))
+            XCTAssertEqual(search.fieldWatch.watching.count, 2)
+        }
+        // Not in any toolbar: after `reclaimLentField()`, `search.item` holds the last strong reference to the lent field.
+        autoreleasepool { search.release() }
+        XCTAssertTrue(search.fieldWatch.watching.isEmpty, "observers are removed before the lent field deallocates")
+
+        // Clearing after the watched field has already deallocated still removes observers.
+        let watch = SearchFieldWatch {}
+        autoreleasepool {
+            let field = NSSearchField()
+            watch.watch(field) { nil }
+            XCTAssertEqual(watch.watching.count, 2)
+        }
+        watch.watch(nil) { nil }
+        XCTAssertTrue(watch.watching.isEmpty)
+    }
 }
 #endif

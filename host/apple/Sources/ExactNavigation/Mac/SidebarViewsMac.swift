@@ -507,7 +507,10 @@ public final class ExactSidebarController: NSSplitViewController {
               view.window != nil, splitView.bounds.width > 0 else { return }
         let want = wantedListWidth
         placing = true
-        defer { placing = false }
+        defer {
+            placing = false
+            exactView.session.presenter.toolbar.fitListSeparator()
+        }
         splitView.layoutSubtreeIfNeeded()
         guard let columns = splitColumns else { return }
         let current = columns.list.frame.width, span = current + columns.detail.frame.width
@@ -589,6 +592,7 @@ public final class ExactSidebarController: NSSplitViewController {
             }
         }
         guard splits, !placing, !configuringInspector, let columns = splitColumns else { return }
+        defer { exactView.session.presenter.toolbar.fitListSeparator() }
         if var track = dividerTrack {
             let widthChanged = abs(splitView.bounds.width - track.splitWidth) > 0.01
             track.splitWidth = splitView.bounds.width
