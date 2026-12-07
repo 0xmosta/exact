@@ -108,7 +108,7 @@ package final class ControlHost: NSObject {
             controls[node.id] = kept
             kinds[node.id] = kind
             #if os(iOS)
-            presenter.menus.adoptNativeMenu(kept, of: node.id)
+            presenter.menus.adoptNativeMenu(kept, of: node)
             #endif
             presenter.menus.kept.syncOwed = true
             return kept
@@ -138,7 +138,8 @@ package final class ControlHost: NSObject {
     /// reaches whichever node owns it, so nothing of one row reaches the
     /// next. A button leaving the window and a new one configured cost a
     /// list's new row more than the rest of it. A pull-down keeps its menu,
-    /// built again for the next row (`MenuHost.adoptNativeMenu`). One not
+    /// built again for a next row that opens one and ended for one that
+    /// does not (`MenuHost.adoptNativeMenu`). One not
     /// made yet (in a closed popover, `unshown`) parks as its bare node,
     /// the shape the next row's create ops give it (`NodePool.take`).
     func parks(_ node: NodeView) -> Bool {

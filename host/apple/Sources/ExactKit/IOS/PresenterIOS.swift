@@ -847,11 +847,11 @@ package final class Presenter {
             HostPhases.shared.end(phase)
         }
         collections.beginBatch(batch)
-        let rowsOnly = onlyListRows(batch)
+        let (rowsOnly, skipsMenus) = classifyListRows(batch)
         var rowFill = rowsOnly && onlyRowFill(batch)
-        let skipRowsPasses = rowsOnly && !batch.ops.isEmpty
+        let skipRowsPasses = rowsOnly && batch.changesNodes
         // An empty batch skips only when no sync is owed (LLP 1075.003 §3.5, LLP 1021 D3).
-        var menusNeedSync = !emptyForMenus && (!skipRowsPasses || menus.needsBatchSync || rowBatchTouchesMenus(batch, dependencies: listRowDependencies))
+        var menusNeedSync = !emptyForMenus && (!skipsMenus || menus.needsBatchSync)
         #if os(iOS)
         let statusBarOwed = !chrome.ids("statusBarStyle").isEmpty || !chrome.ids("systemBarsHidden").isEmpty
         #endif
@@ -1074,7 +1074,7 @@ package final class Presenter {
                 #endif
                 owners.applied(op)
                 if let v = viewport as? Viewport { v.authoredBars[id] = nil; v.scrollportBars.remove(id); v.childLists[id] = nil }
-                listRowDependencies?.rows.removeValue(forKey: id); listRowDependencies?.rowOwners.removeValue(forKey: id); listRowDependencies?.viewless.remove(id)
+                listRowDependencies?.forget(id)
                 views[id]?.holdGone()
                 elements.destroyed(id)
                 stickies.forget(id); fixedOverlay.forget(id)
@@ -1262,9 +1262,7 @@ package final class Presenter {
         #if os(iOS)
         if #available(iOS 27.1, *) { arrangements.remove(id) }
         #endif
-        if let deps = listRowDependencies {
-            deps.rows.removeValue(forKey: id); deps.rowOwners.removeValue(forKey: id); deps.viewless.remove(id)
-        }
+        listRowDependencies?.forget(id)
         focusEvents.removed(id)
         if session?.canvases.isEmpty == false { session?.canvases.destroy(view: id) }
         let view = views[id]

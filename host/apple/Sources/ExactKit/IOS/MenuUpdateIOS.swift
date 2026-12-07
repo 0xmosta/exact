@@ -19,6 +19,13 @@ final class KeptMenu {
     var shape: [String] = []
     var syncOwed = true
     var syncedFlatPromoted = -1
+    #if os(iOS)
+    /// Pull-down buttons presenting a menu, each noted as its `isPresentingMenu` changes.
+    let presentingPullDowns = NSHashTable<UIButton>.weakObjects()
+    func notePullDown(_ button: UIButton, presenting: Bool) {
+        if presenting { presentingPullDowns.add(button) } else { presentingPullDowns.remove(button) }
+    }
+    #endif
     #if DEBUG
     package var syncCount = 0
     #endif
@@ -40,7 +47,7 @@ extension MenuHost {
             return true
         }
         #if os(iOS)
-        if barMenu != nil || context.needsBatchSync { return true }
+        if barMenu != nil || context.needsBatchSync || kept.presentingPullDowns.anyObject != nil { return true }
         #endif
         return false
     }
@@ -62,22 +69,10 @@ extension MenuHost {
         ApplyProfile.time("pass.menus") { sync(); updateKeptMenu() }
         kept.syncedFlatPromoted = presenter.flats.promoted
         if !outermost || !empty || wasInFlight || !presenter.flightHost.isEmpty
-            || focus.suspendedForPresentation || needsBatchSync || hasPresentingPullDown() {
+            || focus.suspendedForPresentation || needsBatchSync {
             kept.syncOwed = true
         }
         return true
-    }
-
-    private func hasPresentingPullDown() -> Bool {
-        #if os(iOS)
-        guard let presenter else { return false }
-        if nativeMenus.values.contains(where: \.isPresentingMenu) { return true }
-        return ["popovertarget", "commandfor"].contains { key in
-            presenter.chrome.ids(key).contains { presenter.views[$0]?.subviews.contains { ($0 as? MenuButton)?.isPresentingMenu == true } == true }
-        }
-        #else
-        return false
-        #endif
     }
 
     /// The identifier of the top of every menu Exact gives UIKit, so an

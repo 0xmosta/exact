@@ -163,8 +163,9 @@ final class MenuButton: InvokerButton {
     weak var menus: MenuHost?
     @NodeRef var popover: NodeView? = nil
     var toggled: ((Bool) -> Void)?
-    private(set) var isMenuOpen = false
-    private var menuConfiguration: UIContextMenuConfiguration?
+    private(set) var isMenuOpen = false { didSet { notePresenting() } }
+    private var menuConfiguration: UIContextMenuConfiguration? { didSet { notePresenting() } }
+    private func notePresenting() { menus?.kept.notePullDown(self, presenting: isPresentingMenu) }
     /// Monotonic: set once UIKit asks this overlay for any menu callback or its popover is shown;
     /// never cleared for the life of the button, so only an untouched overlay at rest parks.
     private(set) var touched = false

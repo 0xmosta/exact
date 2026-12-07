@@ -280,12 +280,15 @@ package final class NativeButtonIOS: UIButton {
     /// A native invoker of a `role="menu"` popover shows it as its own
     /// pull-down (`MenuHost.nativeMenu`), as `MenuButton` does for a custom one.
     weak var menuFocus: MenuFocus?
+    /// Set by its first pull-down and kept through parking, so a menu it shows for a later row is noted too.
+    weak var menus: MenuHost?
     @NodeRef var popover: NodeView? = nil
     var toggled: ((Bool) -> Void)?
     /// The target and heading its menu was built for.
     var menuShape: String?
-    private(set) var isMenuOpen = false
-    private var menuConfiguration: UIContextMenuConfiguration?
+    private(set) var isMenuOpen = false { didSet { notePresenting() } }
+    private var menuConfiguration: UIContextMenuConfiguration? { didSet { notePresenting() } }
+    private func notePresenting() { menus?.kept.notePullDown(self, presenting: isPresentingMenu) }
     /// True once an un-displayed configuration was cancelled by `dismissMenu()` while in a window,
     /// so the native button retires as a heavy leaf instead of parking into the next row.
     private var menuAbandoned = false
@@ -567,6 +570,7 @@ extension MenuHost {
         if button.popover !== pop { button.dismissMenu() }
         button.popover = pop
         button.menuFocus = focus
+        button.menus = self
         button.toggled = menuToggle(for: pop)
         button.showsMenuAsPrimaryAction = true
         button.preferredMenuElementOrder = Self.order(v.props["menuOrder"])
@@ -583,13 +587,19 @@ extension MenuHost {
         button.toggled = nil
         button.menuFocus = nil
     }
-    /// A parked button with a menu is `id`'s now. Its menu answers only the
-    /// row it was built for (`rows(of:)` checks the incarnation), so the
-    /// sync builds `id`'s, or ends it if `id` opens no menu.
-    func adoptNativeMenu(_ button: NativeButtonIOS, of id: UInt32) {
+    /// A parked button with a menu is `node`'s now. Its menu answers only the
+    /// row it was built for (`rows(of:)` checks the incarnation), so the sync
+    /// builds `node`'s, or ends it if `node` opens no menu. A node that names
+    /// no target ends it here, since its batch may skip that sync
+    /// (`classifyListRows`).
+    func adoptNativeMenu(_ button: NativeButtonIOS, of node: NodeView) {
         guard button.menu != nil else { return }
+        guard node.props["popovertarget"] != nil || node.props["commandfor"] != nil else {
+            Self.endNativeMenu(button)
+            return
+        }
         button.menuShape = nil
-        nativeMenus[id] = button
+        nativeMenus[node.id] = button
     }
     /// The native button no longer opens a menu: its primary action is its activation again.
     static func endNativeMenu(_ button: NativeButtonIOS) {

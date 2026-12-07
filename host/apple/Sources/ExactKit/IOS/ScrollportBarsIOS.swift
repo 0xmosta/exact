@@ -47,10 +47,11 @@ package enum ScrollportBars {
 
     /// `parent`'s children as its children op lists them less its bars on its scrollport, which
     /// this mounts in its holder in their order; the rest are the caller's to place in its
-    /// container. A scroller's list is kept, to mount it again when its bars change (`set`).
+    /// container. A scroller's or row container's list is kept: `set` mounts it again when its bars
+    /// change, and `authoredChildIDs` reads its order while `FixedOverlay` lifts a child out.
     static func place(_ parent: NodeView, _ ids: [UInt32], in presenter: Presenter) -> [UInt32] {
         guard let viewport = presenter.viewport as? Viewport else { return ids }
-        if parent.scrollView != nil || viewport.childLists[parent.id] != nil { viewport.childLists[parent.id] = ids.isEmpty ? nil : ids }
+        if parent.scrollView != nil || parent.holdsRows || viewport.childLists[parent.id] != nil { viewport.childLists[parent.id] = ids.isEmpty ? nil : ids }
         let on = viewport.scrollportBars
         let bars = on.isEmpty ? [] : ids.filter(on.contains)
         guard !bars.isEmpty || parent.scrollportHolder != nil else { return ids }
