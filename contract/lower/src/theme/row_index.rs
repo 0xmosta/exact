@@ -140,7 +140,7 @@ fn token_words(text: &str) -> impl Iterator<Item = &str> {
     let mut i = 0;
     std::iter::from_fn(move || {
         while i < bytes.len() {
-            let role = text[i..].starts_with("-exact-") && (i == 0 || bytes[i - 1] != b'-');
+            let role = bytes[i..].starts_with(b"-exact-") && (i == 0 || bytes[i - 1] != b'-');
             if !role && !(bytes[i].is_ascii_alphabetic() || bytes[i] == b'_') {
                 i += 1;
                 continue;
@@ -422,6 +422,12 @@ fn reached_slice<'r>(rows: &'r [Row], hit: &HashSet<String>) -> (Vec<&'r Row>, b
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn non_ascii_token_words_do_not_panic() {
+        let words: Vec<&str> = super::token_words("café -exact-accent 12px").collect();
+        assert_eq!(words, vec!["caf", "-exact-accent"]);
+    }
+
     use super::*;
     use crate::box_transform::BoxTransform;
     use crate::theme::rows::Place;
