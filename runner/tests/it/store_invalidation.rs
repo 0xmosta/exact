@@ -196,13 +196,17 @@ fn writing_a_reasks_only_a_not_disjoint_secret_or_external_readers() {
 
     // Peer snapshot refresh (`store_changed`) re-asks only readers of the changed secret.
     reloaded
-        .store_changed(vec![
-            (
-                "a".into(),
-                reloaded.store().get("a").unwrap().as_bytes().to_vec(),
-            ),
-            ("b".into(), b"peer-b".to_vec()),
-        ])
+        .store_changed(
+            vec![
+                (
+                    "a".into(),
+                    reloaded.store().get("a").unwrap().as_bytes().to_vec(),
+                ),
+                ("b".into(), b"peer-b".to_vec()),
+            ],
+            exact_plan::PersistScope::App,
+            None,
+        )
         .unwrap();
     assert_eq!(
         (count("read_a"), count("read_b"), count("read_ext")),
