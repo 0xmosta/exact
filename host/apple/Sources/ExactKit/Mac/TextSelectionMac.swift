@@ -775,11 +775,10 @@ package final class TextSelection {
             // Mount the data's edge before choosing the edge paragraph. A
             // textless trail can fill the port and retire every data row.
             // Fixed paragraphs stay mounted on either side of this window.
-            let clip = scroll.contentView
-            let maximum = max(0, (clip.documentView?.frame.height ?? 0) - clip.bounds.height)
+            let clip = scroll.contentView, r = scroll.scrollRange
             let snapshot = presenter?.collections.snapshot(list.id)
             let dataEnd = snapshot.map { $0.extent - ($0.fixed.last?.size ?? 0) }
-            let offset = toStart ? 0 : dataEnd.map { min(maximum, max(0, list.contentBox().minY + CGFloat($0) - clip.bounds.height)) } ?? maximum
+            let offset = toStart ? r.minY : dataEnd.map { min(r.maxY, max(r.minY, list.laidOutContentBox().minY + CGFloat($0) - clip.bounds.height)) } ?? r.maxY
             clip.scroll(to: CGPoint(x: clip.bounds.minX, y: offset))
             scroll.reflectScrolledClipView(clip)
             presenter?.collections.changed(list.id, user: true)

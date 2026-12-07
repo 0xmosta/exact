@@ -149,9 +149,14 @@ final class StickyHost: StickyHosting {
     private func offset(of scroller: UInt32) -> CGPoint {
         guard let v = presenter.views[scroller] else { return .zero }
         #if os(macOS)
-        if let sv = v.scroll { return CGPoint(x: sv.contentView.bounds.origin.x - sv.contentShift.x, y: sv.contentView.bounds.origin.y - sv.contentShift.y) }
+        if let sv = v.scroll {
+            let r = sv.scrollRange
+            return CGPoint(x: sv.contentView.bounds.origin.x - sv.contentShift.x - r.minX, y: sv.contentView.bounds.origin.y - sv.contentShift.y - r.minY)
+        }
         guard v.superview === presenter.root else { return .zero }
-        let page = presenter.viewport.contentView.bounds.origin
+        let pr = presenter.viewport.scrollRange
+        let page = CGPoint(x: presenter.viewport.contentView.bounds.origin.x - pr.minX,
+                           y: presenter.viewport.contentView.bounds.origin.y - pr.minY)
         #else
         // CSS's scrollLeft and scrollTop: past the insets UIKit gives it under
         // a bar, a page band (LLP 1130 D3) or a side band, so `top: 0` sticks

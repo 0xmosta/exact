@@ -481,18 +481,19 @@ extension NodeView {
     /// (`castShadow`), so a spread ring has the shadow's colour.
     func drawCapturedShadow(_ ctx: CGContext) {
         guard Capture.capturing, shadowCaster != nil || insetCaster != nil else { return }
-        let outline = roundedPath(in: bounds).cgPath
-        let sizes = BorderPaint.reduced(BorderPaint.radii(style, in: bounds), in: bounds)
+        let box = ownBox
+        let outline = roundedPath(in: box).cgPath
+        let sizes = BorderPaint.reduced(BorderPaint.radii(style, in: box), in: box)
         let shape = CornerShape(style["corner_shape"])
         // The last first, so the first is on top, as the live casters stack.
         for spec in boxShadows.reversed() where !spec.inset {
             let (x, y, blur) = (spec.offset.width, spec.offset.height, spec.blur)
-            let grown = bounds.insetBy(dx: -spec.spread, dy: -spec.spread)
+            let grown = box.insetBy(dx: -spec.spread, dy: -spec.spread)
             let radii = sizes.map { CGSize(width: BoxShadowSpec.spreadRadius($0.width, spec.spread),
                                             height: BoxShadowSpec.spreadRadius($0.height, spec.spread)) }
             let cast = spec.spread == 0 ? outline : BorderPaint.roundedRect(grown, radii, shape: shape)
             let outside = CGMutablePath()
-            outside.addRect(bounds.insetBy(dx: -spec.reach, dy: -spec.reach))
+            outside.addRect(box.insetBy(dx: -spec.reach, dy: -spec.reach))
             outside.addPath(outline)
             ctx.saveGState()
             ctx.addPath(outside)
@@ -508,8 +509,9 @@ extension NodeView {
         guard Capture.capturing, insetCaster != nil else { return }
         let uniform = number("border_width")
         let w = ["top", "right", "bottom", "left"].map { number("border_width_" + $0, uniform) }
-        let padding = CGRect(x: w[3], y: w[0], width: max(0, bounds.width - w[1] - w[3]), height: max(0, bounds.height - w[0] - w[2]))
-        let sizes = BorderPaint.reduced(BorderPaint.radii(style, in: bounds), in: bounds)
+        let box = ownBox
+        let padding = CGRect(x: box.minX + w[3], y: box.minY + w[0], width: max(0, box.width - w[1] - w[3]), height: max(0, box.height - w[0] - w[2]))
+        let sizes = BorderPaint.reduced(BorderPaint.radii(style, in: box), in: box)
         let shape = CornerShape(style["corner_shape"])
         let padRadii = [CGSize(width: sizes[0].width - w[3], height: sizes[0].height - w[0]),
                         CGSize(width: sizes[1].width - w[1], height: sizes[1].height - w[0]),

@@ -117,6 +117,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             let wasHidden = super.isHidden
             let hidden = hostHidden || css || sectionInTable
             super.isHidden = hidden
+            if wasHidden != hidden { coverHiddenChanged() }
             if wasHidden && !hidden {
                 presenter?.session?.rasters?.affected(under: self)
                 presenter?.session?.rasters?.destinationsChanged(under: self)
@@ -290,7 +291,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
                 springHighlightLayer = h
                 return h
             }()
-            highlight.frame = bounds
+            highlight.frame = ownBox
             highlight.cornerRadius = layer.cornerRadius
             let alpha: CGFloat = springLoadingHighlight == .emphasized ? 0.24 : 0.12
             effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -455,7 +456,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     package override func resetCursorRects() {
         super.resetCursorRects()
         guard !held, !cursorInert else { return }
-        if let cursor = boxCursor { addCursorRect(bounds, cursor: cursor); return }
+        if let cursor = boxCursor { addCursorRect(ownBox, cursor: cursor); return }
         // An inline link has a pointing hand over its own fragments (LLP 1115 §3).
         for run in inlineText where run.isLink && !run.hidden {
             for rect in inlineRects(run) { addCursorRect(rect, cursor: .pointingHand) }
@@ -592,7 +593,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// The view is gone: no load in flight may report for it.
     func forget() {
         springLoadingHighlight = .none
-        scroll?.snap = ScrollSnap.State()
+        if let sv = scroll { detachScroll(sv) }
         holdGone() // out of the map: a hold on it is let go (HeldState.swift)
         presenter?.forgetParagraph(self)
         if let p = presenter, !p.oneAxisClips.isEmpty { p.oneAxisClips.remove(ObjectIdentifier(self)) }
@@ -1121,7 +1122,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
                 for child in sv.documentView?.subviews ?? [] where child is NodeView { (overlay ?? materialContent ?? self).addSubview(child) }
                 sv.removeFromSuperview()
             }
-            observeLiveScroll(nil, replacing: sv)
+            detachScroll(sv)
             scroll = nil
             presenter?.covers.report("scroller-\(id)", [:])
             presenter?.scrollers.remove(id)
@@ -1277,6 +1278,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             presenter?.session?.rasters?.destinationsChanged(under: self)
             retint()
             if layerBoxEligible && hasBoxPaint { layerPaintCache = nil; needsDisplay = true }
+            if web != nil { syncWebObscured() }
+            if kind == "native", let terms = presenter?.ownerTerms.nativeTerms[id] { presenter?.session?.natives.syncSafeArea(self, terms: terms) }
         }
         glassFollower?.follow() // its display link runs only in a window (`GlassGeometryMac.swift`)
         presenter?.transformGeometry.changed()
@@ -1360,9 +1363,10 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         let layerPaint = layerBoxEligible && (!Capture.capturing || captureShowsLayerPaint)
         if layerPaint, !Capture.capturing { applyLayerPaint() }
         let paintsBox = hasBoxPaint && (!layerPaint || boxNeedsDraw) && !cssVisibilityHidden
-        let rounded = cornerRadii(in: bounds).contains { $0 > 0 }
+        let box = ownBox
+        let rounded = cornerRadii(in: box).contains { $0 > 0 }
         // The box's outline only where something is painted through it.
-        lazy var path = roundedPath(in: bounds)
+        lazy var path = roundedPath(in: box)
         // A layout transition's size shows the surface on its own layer.
         if paintsBox, materialContent == nil { drawBackground(path, rounded: rounded) }
         if !cssVisibilityHidden, let ctx = NSGraphicsContext.current?.cgContext { drawCapturedInsetShadow(ctx) }

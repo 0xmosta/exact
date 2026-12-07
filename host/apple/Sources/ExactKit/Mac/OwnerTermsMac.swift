@@ -79,11 +79,13 @@ package final class OwnerTermsMac {
     /// was queued checks every other held scroller shallowest-first (after shallower scrollers have updated their
     /// reach/insets) and rewrites those whose owner or band moved.
     func writeScrollers(geometryChanged: @autoclosure () -> Bool = false) {
+        let writesChanged = ownerWritesDirty
         syncOwnerWrites()
         let forced = queuedSet
         let hasQueued = !queued.isEmpty
         (queued, queuedSet) = ([], [])
-        let checkAll = !terms.isEmpty && (hasQueued || geometryChanged())
+        let geom = geometryChanged()
+        let checkAll = !terms.isEmpty && (hasQueued || geom)
         let candidates: Set<UInt32> = checkAll ? forced.union(terms.keys) : forced
         var reachChangedIDs: Set<UInt32> = []
         if !candidates.isEmpty {
@@ -115,7 +117,20 @@ package final class OwnerTermsMac {
             }
         }
         if !coverDirty.isEmpty { syncCovers() }
-        syncEmbeddedSafeAreas()
+        presenter.flushScrollFits()
+        if geom || hasQueued || writesChanged || !nativeTermsTouched.isEmpty {
+            syncEmbeddedSafeAreas()
+        }
+    }
+
+    /// Re-checks claimed scrollers under `node` after a transform moves it outside a batch.
+    func transformChanged(_ node: NodeView) {
+        guard !terms.isEmpty, !presenter.applying else { return }
+        if terms[node.id] != nil, let band = changedBand(node.id) { write(node.id, band: band) }
+        let ids = terms.keys.filter { $0 != node.id && presenter.views[$0]?.isDescendant(of: node) == true }
+        for id in depthOrdered(ids) {
+            if let band = changedBand(id) { write(id, band: band) }
+        }
     }
 
     /// Settles `cover` bottom-up across all dirty nodes and their `NodeView` ancestors, applying

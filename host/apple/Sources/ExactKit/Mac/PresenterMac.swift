@@ -98,7 +98,7 @@ package final class Presenter {
     var subsystemTracked: Set<UInt32> = []
     let glassGroups = GlassGroups()
     /// Views with an authored offset waiting for their frames.
-    var pendingScrolls: Set<UInt32> = []
+    var pendingScrolls: Set<UInt32> = [], scrollFitOwed: Set<UInt32> = []
     var oneAxisClips: Set<ObjectIdentifier> = []
     /// Scrollers that may owe a re-snap (`settleOwedSnaps`).
     var snapOwed: Set<UInt32> = []
@@ -448,10 +448,9 @@ package final class Presenter {
             // Elastic overscroll past either end returns to the edge it left:
             // neither the bounce nor the frame that lands back on the edge
             // is travel for the fill to lead.
-            if let document = scroll.documentView {
-                let insets = scroll.contentInsets
-                let first = horizontal ? -insets.left : -insets.top
-                let last = max(first, (horizontal ? document.frame.width + insets.right : document.frame.height + insets.bottom) - length)
+            if scroll.documentView != nil {
+                let r = scroll.scrollRange
+                let first = horizontal ? r.minX : r.minY, last = horizontal ? r.maxX : r.maxY
                 if at < first - 0.5 || at > last + 0.5 || travel.top < first - 0.5 || travel.top > last + 0.5 {
                     listTravel[id] = ListTravel(top: at, time: now)
                     continue
@@ -498,7 +497,7 @@ package final class Presenter {
 
     /// A scroll container moved. Nothing here may take long: AppKit is inside
     /// its scroll synchronizer, and the scrolling thread is waiting on it.
-    func scrolled() {
+    func scrolled(id: UInt32? = nil) {
         ImageLink.pixelated?.refresh(in: self)
         ImageLink.animated?.poke()
         followPointerAfterScroll()
@@ -512,7 +511,11 @@ package final class Presenter {
         // Most ticks move inside the band the mounted rows already cover: then
         // there is nothing to report, and nothing here reads or writes the
         // scroll view again until AppKit next calls in.
-        sampleListTravel()
+        if let id {
+            if listViews[id] != nil, !collections.owns(id) { sampleListTravel(only: id) }
+        } else {
+            sampleListTravel()
+        }
         leaves?.scrolled()
         // Only what is already on screen without paint; the rest is pumped.
         textPending = refreshVisibleText(limit: 0) || textPending
@@ -825,7 +828,7 @@ package final class Presenter {
         // Only a scroller reports what covers it.
         if scrollers.remove(id) != nil || gone?.scroll != nil { covers.report("scroller-\(id)", [:]) }
         webNodes.remove(id)
-        pendingScrolls.remove(id)
+        pendingScrolls.remove(id); scrollFitOwed.remove(id)
         listViews.removeValue(forKey: id)
         listTravel.removeValue(forKey: id)
         listFillCosts.removeValue(forKey: id)
@@ -1238,7 +1241,7 @@ package final class Presenter {
                 if let v = views[id] {
                     v.content = CGSize(width: op.w, height: op.h)
                     v.contentOrigin = CGPoint(x: op.x, y: op.y)
-                    v.fitScroll()
+                    if isApplying { scrollFitOwed.insert(id) } else { v.fitScroll() }
                 }
             case .present:
                 guard let v = views[id] ?? leaving[id]?.view else { continue }
@@ -1270,6 +1273,13 @@ package final class Presenter {
         navigation.sync(batch, reparented: stage.map { reparented.subtracting($0.tops.keys) } ?? reparented)
         sidebar.sync(batch)
         if !pendingTips.isEmpty { settleTips() }
+        // The page's canvas colour is the first root's background — what
+        // shows beyond a document shorter than the viewport, as a browser
+        // paints the root element's background over the whole canvas.
+        // Unset, the platform's window background (LLP 1115 D2).
+        paintCanvas(canvasColor())
+        insetScrollersFromChrome()
+        ownerTerms.writeScrollers(geometryChanged: structureChanged || stage != nil || batch.ops.contains { $0.op == .frame || $0.op == .present })
         if !keepFit || !viewport.hasCurrentDocumentFit {
             if !batch.ops.isEmpty || batch.rootTabs != nil || batch.routeInspectors != nil || batch.controls || batch.layoutProvisional || stage != nil {
                 textViewportIndex = nil
@@ -1278,13 +1288,6 @@ package final class Presenter {
         } else if batch.ops.contains(where: { $0.property != "opacity" && selection.mayMoveParagraph($0.id) }) {
             textViewportIndex = nil
         }
-        // The page's canvas colour is the first root's background — what
-        // shows beyond a document shorter than the viewport, as a browser
-        // paints the root element's background over the whole canvas.
-        // Unset, the platform's window background (LLP 1115 D2).
-        paintCanvas(canvasColor())
-        insetScrollersFromChrome()
-        ownerTerms.writeScrollers(geometryChanged: structureChanged || stage != nil || batch.ops.contains { $0.op == .frame })
         let first = root.subviews.first as? NodeView
         let fit = first?.props["viewportFit"]
         if fit != viewportFit { viewportFit = fit; onViewportFit?() }

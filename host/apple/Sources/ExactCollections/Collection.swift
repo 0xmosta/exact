@@ -282,7 +282,7 @@ final class CollectionHost: ListHosting {
     func readerScrolling(_ id: UInt32) -> Bool {
         #if os(macOS)
         guard !ExactEnv.agentFreezes, let scroll = presenter?.views[id]?.scroll, let entry = entries[id] else { return false }
-        return KnobDrag.of(scroll)?.live == true || entry.quietDue
+        return scroll.scrollsItself || KnobDrag.of(scroll)?.live == true || entry.quietDue
         #else
         return false
         #endif
@@ -788,7 +788,7 @@ final class CollectionHost: ListHosting {
         #else
         guard isAttached(id) else { return false }
         refreshMacRows(id)
-        guard !entry.rowsChanged, !entry.rowsUnacknowledged else { return false }
+        guard !entry.rowsChanged, !entry.rowsUnacknowledged, covered(id) == entry.covered else { return false }
         let focus = focusedView()
         #endif
         guard (owningCollection(focus) == id ? focus : nil) == previous.focus,
@@ -1232,11 +1232,7 @@ final class CollectionHost: ListHosting {
                 // opens on none, and the first visible report, its reading changed, is sent
                 let reading = Reading(scrolling: readerScrolling(id), gesture: entry.gesture, animating: animating.contains(id) || visibleFacts == nil)
                 // What the bars cover goes to the runner with a report, so a change of it alone owes one
-                #if os(iOS) || os(tvOS)
                 let coveredMoved = covered(id) != entry.covered
-                #else
-                let coveredMoved = false
-                #endif
                 #if os(macOS)
                 refreshMacRows(id)
                 #endif
@@ -1294,9 +1290,7 @@ final class CollectionHost: ListHosting {
                     entry.lastLimit = limit
                     reported = true
                     shiftedUncovered.remove(id)
-                    #if os(iOS) || os(tvOS)
                     reportCovered(id, entry)
-                    #endif
                     // While its outer list moves, an inner list builds only
                     // what it owes (LLP 1070 F2); its pending report
                     // continues once the outer list rests.

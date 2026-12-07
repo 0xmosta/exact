@@ -237,5 +237,27 @@ final class BoxReachMacTests: XCTestCase {
         XCTAssertEqual(wrapper.frame, NSRect(x: 0, y: 0, width: 320, height: 600), "parent remains flush at top")
         XCTAssertTrue(observedFrames.isEmpty, "parent box must not jump through stale-cover intermediate frames, saw \(observedFrames)")
     }
+
+    /// A reached material box keeps its content view's bounds origin aligned to `materialBox` so children stay in layout space.
+    func testReachedMaterialPreservesChildCoordinates() throws {
+        let p = try presenter()
+        let box = try XCTUnwrap(p.views[2]), child = try XCTUnwrap(p.views[3])
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["backgroundMaterial": "popover"]]]))
+        let resting = child.convert(child.bounds, to: nil)
+        p.setReach(2, NSEdgeInsets(top: 47, left: 0, bottom: 0, right: 0))
+        XCTAssertEqual(child.convert(child.bounds, to: nil), resting, "material reach does not shift child into titlebar")
+    }
+
+    /// Deferred cover settlement preserves `stickyOffset` when `setCover` rewrites the frame.
+    func testDeferredCoverSettlementPreservesStickyOffset() throws {
+        let p = try presenter()
+        let box = try XCTUnwrap(p.views[2])
+        p.setReach(2, NSEdgeInsets(top: 47, left: 0, bottom: 0, right: 0))
+        box.stickyOffset = CGPoint(x: 0, y: 30)
+        box.applyTransform()
+        XCTAssertEqual(box.frame.minY, 83, accuracy: 0.5)
+        p.apply(wireBatch([["op": "frame", "id": 2, "x": 0.0, "y": 100.0, "w": 300.0, "h": 120.0]]))
+        XCTAssertEqual(box.frame.minY, 83, accuracy: 0.5, "sticky offset remains applied after deferred cover settles")
+    }
 }
 #endif

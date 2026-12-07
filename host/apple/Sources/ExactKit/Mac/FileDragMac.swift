@@ -807,10 +807,11 @@ enum FileDrag {
         let canMove = { (dx: CGFloat, dy: CGFloat) in
             clip.constrainBoundsRect(NSRect(origin: NSPoint(x: b.origin.x + dx, y: b.origin.y + dy), size: b.size)).origin != b.origin
         }
+        let r = clip.enclosingScrollView?.scrollRange
         let dy = axis(local.y, b.minY, b.maxY)
-        if dy != 0, doc.frame.height > b.height, canMove(0, dy) { return NSPoint(x: 0, y: dy) }
+        if dy != 0, (r.map { $0.maxY - $0.minY > 0.5 } ?? (doc.frame.height > b.height)), canMove(0, dy) { return NSPoint(x: 0, y: dy) }
         let dx = axis(local.x, b.minX, b.maxX)
-        if dx != 0, doc.frame.width > b.width, canMove(dx, 0) { return NSPoint(x: dx, y: 0) }
+        if dx != 0, (r.map { $0.maxX - $0.minX > 0.5 } ?? (doc.frame.width > b.width)), canMove(dx, 0) { return NSPoint(x: dx, y: 0) }
         return .zero
     }
 

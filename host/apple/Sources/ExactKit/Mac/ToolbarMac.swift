@@ -855,12 +855,13 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         if back, backItem.isEnabled != navigation.canGoBack { backItem.isEnabled = navigation.canGoBack }
         if back, showsHistory { historyItem.isEnabled = syncHistory(installing: true) }
         appliedSubtitle = header?.subtitle?.drawnContent ?? ""
-        if window.subtitle != appliedSubtitle { window.subtitle = appliedSubtitle }
+        let subtitleChanged = window.subtitle != appliedSubtitle
+        if subtitleChanged { window.subtitle = appliedSubtitle }
         appliedTitle = title(over: savedTitle)
         if window.title != appliedTitle { window.title = appliedTitle }
         let content = contentSize, attaching = window.toolbar !== toolbar
         if attaching { window.toolbar = toolbar }
-        if installing { onChange?() }
+        if installing || attaching || subtitleChanged { onChange?() }
         // After the window's owner has styled the toolbar (`onChange`).
         if attaching { keepContent(content) }
         hatchToolbar()

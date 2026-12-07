@@ -178,9 +178,11 @@ extension Presenter {
         if fragment.isEmpty { return arrive(route, among: nodes, visit: visit) }
         for node in nodes where node === route || node.isDescendant(of: route) {
             #if os(macOS)
-            guard let clip = node.scroll?.contentView, clip.bounds.origin.y != 0 else { continue }
-            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: 0))
-            node.scroll?.reflectScrolledClipView(clip)
+            guard let sv = node.scroll else { continue }
+            let minY = sv.scrollRange.minY
+            guard abs(sv.contentView.bounds.minY - minY) > sv.scrollReadBackHalfPixel else { continue }
+            sv.contentView.scroll(to: NSPoint(x: sv.contentView.bounds.minX, y: minY))
+            sv.reflectScrolledClipView(sv.contentView)
             #else
             guard let sv = node.scrollView else { continue }
             let top = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv)

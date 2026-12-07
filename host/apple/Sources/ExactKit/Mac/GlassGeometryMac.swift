@@ -279,7 +279,7 @@ extension NodeView {
             if content.autoresizingMask != mask { content.autoresizingMask = mask }
             let frame = content.isDescendant(of: material) ? CGRect(origin: .zero, size: material.bounds.size) : box
             if content.frame != frame { content.frame = frame }
-            let inner = CGRect(origin: .zero, size: box.size)
+            let inner = box
             if content.bounds != inner { content.bounds = inner }
         }
         applyMaterialRadius()

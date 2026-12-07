@@ -93,7 +93,7 @@ extension Presenter {
             AriaCarriers.forget(presenter: self)
             scrollers.removeAll()
             subsystemTracked.removeAll()
-            pendingScrolls.removeAll(); snapOwed.removeAll(); oneAxisClips.removeAll()
+            pendingScrolls.removeAll(); scrollFitOwed.removeAll(); snapOwed.removeAll(); oneAxisClips.removeAll()
             pendingTips.removeAll()
             regionsUntold.removeAll()
             regionMeasures = PositionArea.MeasureCache()
@@ -112,6 +112,14 @@ extension Presenter {
             textPending = false; dirtyCursorRects.removeAll()
             waiting.removeAll(); afterBatchWork.removeAll(); intrinsicSizes.removeAll()
         }
+    }
+
+    /// Fits any scroller whose frame or content changed during a batch once covers and reaches stand.
+    func flushScrollFits() {
+        guard !scrollFitOwed.isEmpty else { return }
+        let ids = scrollFitOwed
+        scrollFitOwed.removeAll(keepingCapacity: true)
+        for id in ids { views[id]?.fitScroll() }
     }
 }
 #endif

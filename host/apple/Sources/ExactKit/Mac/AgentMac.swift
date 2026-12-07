@@ -125,7 +125,7 @@ extension Agent {
         guard let window = presenter.viewport.window, let content = window.contentView else {
             return ["error": "no window to resize"]
         }
-        let cover = presenter.viewportFit == "cover" || session.view?.controlsOverlay == true
+        let cover = session.view?.underlapsChrome ?? (presenter.viewportFit == "cover")
         window.setContentSize(size)
         let initial = window.contentRect(forFrameRect: window.frame).size
         let allowance = cover ? 0 : size.height - window.contentLayoutRect.height
@@ -238,9 +238,8 @@ extension Agent {
     /// How far `sv`'s offset travels on each axis from one end to the other (LLP 1012 `rx`/`ry`): its document past its
     /// clip view, the clip view's content insets included.
     static func range(of sv: NSScrollView) -> [String: Any] {
-        let document = sv.documentView?.frame.size ?? .zero, visible = sv.contentView.bounds.size, i = sv.contentView.contentInsets
-        return ["rx": r2(max(0, document.width + i.left + i.right - visible.width)),
-                "ry": r2(max(0, document.height + i.top + i.bottom - visible.height))]
+        let r = sv.scrollRange
+        return ["rx": r2(max(0, r.maxX - r.minX)), "ry": r2(max(0, r.maxY - r.minY))]
     }
 
     /// A zoomable scroller's offsets and ranges in zoomed points, and its
@@ -255,9 +254,9 @@ extension Agent {
 
     /// The same, for a live scroller.
     static func overscroll(of sv: NSScrollView) -> (CGFloat, CGFloat) {
-        overscroll(origin: sv.contentView.bounds.origin,
-                   document: sv.documentView?.frame.size ?? .zero,
-                   visible: sv.contentView.bounds.size)
+        let o = sv.contentView.bounds.origin, r = sv.scrollRange
+        return overscroll(origin: CGPoint(x: o.x - r.minX, y: o.y - r.minY),
+                          document: CGSize(width: r.maxX - r.minX, height: r.maxY - r.minY), visible: .zero)
     }
 
     func layout() -> [String: Any] {
@@ -273,9 +272,9 @@ extension Agent {
             }
             if let sv = v.scroll {
                 n["scrollGeometry"] = Self.scrollGeometry(sv)
-                let o = sv.contentView.bounds.origin
-                n["sx"] = Agent.r2(o.x - sv.contentShift.x)
-                n["sy"] = Agent.r2(o.y - sv.contentShift.y)
+                let o = sv.contentView.bounds.origin, r = sv.scrollRange
+                n["sx"] = Agent.r2(o.x - sv.contentShift.x - r.minX)
+                n["sy"] = Agent.r2(o.y - sv.contentShift.y - r.minY)
                 n.merge(Agent.range(of: sv)) { _, new in new }
                 if sv.zoom != nil { n.merge(Agent.zoomed(v, sv)) { _, new in new } }
                 // How far past its own ends this scroller currently sits.

@@ -163,8 +163,8 @@ public final class ExactView: NSView {
         session.view = self
         viewport.visibleSizeChanged = { [weak self] in self?.fit() }
         session.presenter.onViewportFit = { [weak self] in
-            self?.syncInsets()
             self?.onViewportFit?()
+            self?.scheduleInsets()
         }
         var names: [Notification.Name] = [NSWindow.didChangeScreenNotification, NSApplication.didChangeScreenParametersNotification,
                                           NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification]
@@ -254,6 +254,8 @@ public final class ExactView: NSView {
     public var viewportFit: String? { session.presenter.viewportFit }
     /// What the window's root route says of full-size content (LLP 1123 D16), `nil` where it says nothing.
     public var fullSizeContent: Bool? { session.presenter.rootFullSizeContent }
+    /// Whether content underlaps the window's title bar and toolbar (`fullSizeContent`, `viewport-fit=cover`, or `controlsOverlay`).
+    public var underlapsChrome: Bool { fullSizeContent ?? (viewportFit == "cover" || controlsOverlay) }
 
     public override func layout() {
         super.layout()
@@ -467,7 +469,7 @@ public final class ExactView: NSView {
         // In CSS px: the view's points over the page zoom, as a browser's `env()` lengths are.
         let zoom = session.presenter.viewport.magnification
         func css(_ points: CGFloat) -> CGFloat { points / zoom }
-        let safe = viewportFit == "cover" ? safeAreaInsets : NSEdgeInsetsZero
+        let safe = (viewportFit == "cover" || fullSizeContent == true) ? safeAreaInsets : NSEdgeInsetsZero
         let next = NSEdgeInsets(top: css(safe.top), left: css(safe.left), bottom: css(safe.bottom), right: css(safe.right))
         let prev = session.presenter.insets
         if next.top != prev.top || next.left != prev.left || next.bottom != prev.bottom || next.right != prev.right {
@@ -484,7 +486,7 @@ public final class ExactView: NSView {
             session.presenter.regions = regions
             session.regions(regions)
         }
-        let area = TitleBarAreaMac.rect(of: self, cover: viewportFit == "cover" || controlsOverlay, overlay: controlsOverlay)?.map(css)
+        let area = TitleBarAreaMac.rect(of: self, cover: underlapsChrome, overlay: controlsOverlay)?.map(css)
         if !titlebarTold || area != session.presenter.titlebarArea {
             titlebarTold = true
             session.presenter.titlebarArea = area

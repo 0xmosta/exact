@@ -444,7 +444,14 @@ extension NodeView {
         defer { refreshPressTranslation() }
         defer { overflowClipGeometryChanged() }
         let before = layer?.transform ?? CATransform3DIdentity
-        defer { if !CATransform3DEqualToTransform(before, layer?.transform ?? CATransform3DIdentity) { ImageLink.pixelated?.refresh(under: self) } }
+        defer {
+            let after = layer?.transform ?? CATransform3DIdentity
+            if !CATransform3DEqualToTransform(before, after) {
+                ImageLink.pixelated?.refresh(under: self)
+                if CATransform3DIsIdentity(before) != CATransform3DIsIdentity(after) { coverTransformChanged() }
+                presenter?.ownerTerms.transformChanged(self)
+            }
+        }
         // A backdrop mirrors its box as the transform moves and scales it.
         defer { if !backdropOperations.isEmpty { applyBackdrop() } }
         // A frame's web view takes its scale by geometry (`FrameScaleMac.swift`).
@@ -473,7 +480,7 @@ extension NodeView {
         // there, turn, move it back. A press folds into the scale.
         let anchor = layer?.anchorPoint ?? .zero
         let origin = transformOriginPoint
-        let o = CGPoint(x: origin.x - bounds.width * anchor.x, y: origin.y - bounds.height * anchor.y)
+        let o = CGPoint(x: origin.x - (bounds.minX + bounds.width * anchor.x), y: origin.y - (bounds.minY + bounds.height * anchor.y))
         if glassGeometry != nil {
             applyGlassPress()
             return

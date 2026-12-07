@@ -338,7 +338,8 @@ final class RegionReaderParagraph {
                 session.apply(session.runtime.textReady(index: index, generation: generation, revision: revision))
                 if let top, let scroll = node.enclosingScrollView, let document = scroll.documentView {
                     let y = node.convert(CGPoint(x: 0, y: node.contentBox().minY + top), to: document).y
-                    scroll.contentView.scroll(to: CGPoint(x: scroll.contentView.bounds.minX, y: max(0, y)))
+                    let r = scroll.scrollRange
+                    scroll.contentView.scroll(to: CGPoint(x: scroll.contentView.bounds.minX, y: min(r.maxY, max(r.minY, y + r.minY))))
                     scroll.reflectScrolledClipView(scroll.contentView)
                 }
             }
