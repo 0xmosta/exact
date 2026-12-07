@@ -298,7 +298,7 @@ final class NativeViews: NativeModuleHosting {
     fileprivate var observers: [NSObjectProtocol] = []
     #endif
     deinit {
-        if let host = assetResolverHost { unregisterHatchAssetResolver(host: host) }
+        assets?.end()
         #if os(iOS) || os(tvOS)
         for o in observers { NotificationCenter.default.removeObserver(o) }
         #endif
@@ -439,9 +439,7 @@ final class NativeViews: NativeModuleHosting {
     var tabCalls: (HatchTabsFn, HatchTabContainerFn)?
     var elementCall: HatchElementFn?
     var toolbarCall: HatchToolbarFn?
-    private let retainedResolversLock = NSLock()
-    private var retainedResolvers: [ObjectIdentifier: AssetResolver] = [:]
-    private var assetResolverHost: UnsafeMutableRawPointer?
+    private var assets: SessionAssets?
 
     /// The session's one module instance, made at the first view or long
     /// call that needs it. Main thread.
@@ -462,16 +460,7 @@ final class NativeViews: NativeModuleHosting {
             return .failure(failure)
         }
         instance = made
-        assetResolverHost = host
-        let app = session.app
-        registerHatchAssetResolver(host: host) { [weak self, weak app] name in
-            guard let self, let app, let resolver = app.resolver else { return nil }
-            guard let url = resolver.url(name, maximumBytes: 128 * 1024 * 1024, cacheBytes: false) else { return nil }
-            if resolver.isComplete {
-                self.retainedResolversLock.withLock { self.retainedResolvers[ObjectIdentifier(resolver)] = resolver }
-            }
-            return url
-        }
+        if let host { assets = SessionAssets(app: session.app, host: host) }
         log("module instance made (agent \(ExactEnv.agentMode)) \(sincePixel)")
         sessionViewChanged()
         if Self.hatchesOff { log("hatches: off (EXACT_HATCHES=off); no hatch is connected or called") }
@@ -695,11 +684,11 @@ final class NativeViews: NativeModuleHosting {
         pendingHatches = nil
         // The session's end gives its breadcrumb slot back (LLP 1075.003.000.001 §4.4).
         if let crumbSlot { HatchBreadcrumb.shared?.free(crumbSlot); self.crumbSlot = nil }
-        if let host = assetResolverHost {
-            unregisterHatchAssetResolver(host: host)
-            assetResolverHost = nil
+        // The module and its packages may read a file they were handed until their `destroy` returns (LLP 1067.001 D1).
+        defer {
+            assets?.end()
+            assets = nil
         }
-        retainedResolversLock.withLock { retainedResolvers.removeAll() }
         guard let instance, case .success(let table)? = NativeProcess.table else { return }
         self.instance = nil
         hatchesConnected = false

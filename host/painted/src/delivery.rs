@@ -2,7 +2,11 @@
 //! The host owns sessions and assets; the higher adapter owns store policy.
 use crate::image::AssetResolver;
 use exact_runner::Delivery;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+/// The running update's copier of its listed assets (`exact_update::AssetSet::copier`).
+pub type CopyAsset = Arc<dyn Fn(&str, &Path) -> Result<Option<PathBuf>, String> + Send + Sync>;
 
 /// A pinned plan with its complete asset resolver.
 pub struct Selection {
@@ -16,30 +20,47 @@ pub struct Selection {
     pub assets: AssetResolver,
     /// Every name the signed asset index lists.
     pub names: Vec<String>,
-    /// The directory a reader opens files from (LLP 1030.006 D1).
-    /// Absent where the resolver has no directory.
-    pub dir: Option<std::path::PathBuf>,
+    /// The directory a reader opens files from (LLP 1030.006 D1), and its copier for a
+    /// package's lookup (LLP 1067.001 D5). Absent where the resolver has no directory.
+    pub dir: Option<(PathBuf, CopyAsset)>,
     /// Verify every file against its signed card before committing activation
     /// or exposing the directory to a reader. Inspection leaves assets lazy.
     pub verify_assets: Box<dyn Fn() -> Result<(), String> + Send + Sync>,
 }
 
-/// The running generation's asset directory, for a reader that opens
-/// sounds, videos and pages by path: a selected update's verified
-/// directory, or none for the embedded assets (LLP 1030.006 D1).
-static READER_ROOT: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+/// The running generation's asset directory, for a reader that opens sounds,
+/// videos and pages by path, with its copier for a package's lookup: a selected
+/// update's verified directory, or none for the embedded assets (LLP 1030.006 D1).
+static READER_ROOT: std::sync::Mutex<Option<(PathBuf, CopyAsset)>> = std::sync::Mutex::new(None);
 
-/// The reader's asset directory is now `dir` (none: the embedded assets).
-pub fn set_reader_root(dir: Option<std::path::PathBuf>) {
+/// The reader's asset directory and copier are now `dir`'s (none: the embedded assets).
+pub fn set_reader_root(dir: Option<(PathBuf, CopyAsset)>) {
     *READER_ROOT.lock().unwrap_or_else(|e| e.into_inner()) = dir;
 }
 
-/// The reader's asset directory, when an update's is running.
-pub fn reader_root() -> Option<std::path::PathBuf> {
+/// The reader's asset directory and copier, when an update's is running.
+pub fn reader_root() -> Option<(PathBuf, CopyAsset)> {
     READER_ROOT
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone()
+}
+
+/// A package's asset (LLP 1067.001 D5): this process's checked copy, in its spool, of the file
+/// the running update lists as `name` under `assets/`, made at the first lookup. `Ok(None)`
+/// under entry zero, whose assets the host reads, and for a name the update omits.
+pub fn package_asset(name: &str) -> Result<Option<PathBuf>, String> {
+    let Some((_, copy)) = reader_root().filter(|_| name.starts_with("assets/")) else {
+        return Ok(None);
+    };
+    let spool = crate::image::remote::spool_dir()?;
+    let answer = copy(name, &spool);
+    // Android may clear the cache during the copy, the spool with it: the copy is made once more,
+    // in the spool made in its place.
+    match crate::image::remote::spool_dir()? {
+        next if next != spool => copy(name, &next),
+        _ => answer,
+    }
 }
 
 /// Operations the presenter needs from a linked delivery adapter.

@@ -471,6 +471,8 @@ object Native {
     @JvmStatic external fun removeAppTree(path: String): Boolean
     /** The running generation's asset directory when a signed update's is running, else null ([AssetRoot]). */
     @JvmStatic external fun assetRoot(): String?
+    /** This process's checked copy of an asset the running signed update lists, or null for none ([AssetRoot]). */
+    @JvmStatic external fun packageAsset(path: String): String?
     /** The app's directory [index] names: 0 `data`, 1 `cache`, 2 `tmp` ([ExtensionContext.data]). */
     @JvmStatic external fun appRoot(index: Int): String?
     /** Whether extension [name] is told it runs under the agent ([ExtensionContext.agent]). Any thread. */

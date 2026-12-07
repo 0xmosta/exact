@@ -190,10 +190,15 @@ public final class ExactModuleContext: @unchecked Sendable {
     public func file(_ path: String) -> URL? { ExactExtensions.file(path, self) }
 
     /// Resolve a declared asset under `assets/` from the active generation (embedded, dev, or OTA), or `nil` if absent/invalid (LLP 1067.001). Any thread once connected.
-    public func asset(_ path: String) -> URL? {
+    public func asset(_ path: String) -> URL? { resolveAsset(path, strict: false) }
+
+    /// `strict`: `ExactPackageContext.asset(_:)` (LLP 1067.001 D5), no URL and only a regular file at exactly that spelling.
+    func resolveAsset(_ path: String, strict: Bool) -> URL? {
         guard let fn = assetLock.withLock({ assetFn }) else { return nil }
-        let input = Array(path.utf8)
-        guard !input.isEmpty else { return nil }
+        let raw = Array(path.utf8)
+        // A leading NUL marks a package's lookup to `hatchAsset`; no path begins with one.
+        guard !raw.isEmpty, raw[0] != 0 else { return nil }
+        let input = strict ? [UInt8(0)] + raw : raw
         var cap = 256
         for _ in 0..<3 {
             var buf = [UInt8](repeating: 0, count: cap)

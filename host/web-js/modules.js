@@ -30,7 +30,8 @@
 // its own commit (D6).
 import { data, Resources, commit, R, Failed, nextTicket, say, clock, agentMode, order, drive, Clocked, After, time, Store, Hosts, navigateRoot, locationOf, inflight, Origin, viewId } from "./rt.js";
 import { reportTime } from "./navigation.js";
-import { packageContext, packageFiles, packageInstances, packageServices } from "./package-session.js";
+import { releaseAsset, assetUrl } from "./elements.js";
+import { packageAsset, packageContext, packageFiles, packageInstances, packageServices } from "./package-session.js";
 import { packageViews } from "./views.js";
 import { packagePictures } from "./pictures.js";
 import { appGrantSet, coversPath, rawGrantText } from "./admission.js";
@@ -48,6 +49,8 @@ import { sheets } from "./sheets.js";
 import { errorCode, object, complete, handlesAt, overlay, partial, equalJson, serdeJson, fill, value } from "./declared-values.js";
 import { hatchClock } from "./hatches.js";
 import { loadOnce } from '../web/load-once.js';
+
+const APP_ASSETS = null; // The generation's files under `assets/`, for `context.asset` (build.mjs; LLP 1067.001 D5).
 
 // `rows`: source → [extension.name, send, substitute, type, request, options' type, live, and for an `answersWidget`
 // source each reader's type by its resource's name (LLP 1126.005 D4)];
@@ -418,10 +421,11 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
   }));
   const { tracks, audioSession } = packageServices();
   const files = packageFiles(fileStore);
+  const asset = packageAsset(Set.prototype.has.bind(new Set(APP_ASSETS)), url => assetUrl("img", "src", releaseAsset("src", url)));
   // The extension's chunk, and the session's one instance of its implementation, which its names and its views share
   // (LLP 1133.008 D8 item 1).
   const { chunk, instance, loaded } = packageInstances(bound, async (extension, m) => {
-    const context = { changed: key => reask([...byKey.values()].filter(r => r.key.split("#")[0] === key && route(r) !== "substitute").map(r => r.key)), agent: clock.agent, ...(clock.agent && extension === "clipboard" && { clipboard: clock.clipboard ??= { item: null } }), config: m.config ?? {}, now: () => { time(); return clock.now; }, clocked: fn => { Clocked.push(fn); }, foreground: shown, log: say, tracks, files, audioSession,
+    const context = { changed: key => reask([...byKey.values()].filter(r => r.key.split("#")[0] === key && route(r) !== "substitute").map(r => r.key)), agent: clock.agent, ...(clock.agent && extension === "clipboard" && { clipboard: clock.clipboard ??= { item: null } }), config: m.config ?? {}, now: () => { time(); return clock.now; }, clocked: fn => { Clocked.push(fn); }, foreground: shown, log: say, tracks, files, asset, audioSession,
       after: (ms, body) => hatchClock.after(ms, body),
       // The app's grant lines, and the host's auth session for an implementation (LLP 1133.014 D10 item 3).
       grants: data.grants ?? "", get authSession() { return globalThis.exact?.authSession; },

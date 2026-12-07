@@ -24,9 +24,24 @@ macro_rules! canvas_jni_start {
             _class: jclass,
         ) -> jstring {
             match $crate::delivery::reader_root() {
-                Some(dir) => $crate::canvas::field::java(env, &dir.to_string_lossy()),
+                Some((dir, _)) => $crate::canvas::field::java(env, &dir.to_string_lossy()),
                 None => std::ptr::null_mut(),
             }
+        }
+
+        /// A package's asset from the running signed update (`delivery::package_asset`), or null.
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_packageAsset(
+            env: *mut JNIEnv,
+            _class: jclass,
+            name: jstring,
+        ) -> jstring {
+            match $crate::delivery::package_asset(&string(env, name)) {
+                Ok(Some(file)) => return $crate::canvas::field::java(env, &file.to_string_lossy()),
+                Ok(None) => {}
+                Err(why) => $crate::android::log(&format!("exact: package asset: {why}")),
+            }
+            std::ptr::null_mut()
         }
 
         /// The process environment the host reads, from the reader's files

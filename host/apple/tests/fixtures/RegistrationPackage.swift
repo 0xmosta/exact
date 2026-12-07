@@ -34,6 +34,15 @@ final class RegistrationPackage: ExactPackage {
         case "reenter":
             context.emit("reenter", [])
             reply(callContext())
+        case "asset":
+            let path = args["path"] as? String ?? ""
+            if args["worker"] as? Bool == true {
+                DispatchQueue.global(qos: .userInitiated).async { [context] in
+                    reply(["path": context.asset(path)?.path ?? NSNull()])
+                }
+            } else {
+                reply(["path": context.asset(path)?.path ?? NSNull()])
+            }
         default:
             guard let number = context.registration else { return reply(["error": "missing number"]) }
             installed.insert(number)

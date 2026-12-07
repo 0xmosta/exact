@@ -633,7 +633,7 @@ impl<D: DataSource> Presenter<D> {
             crate::delivery::set_reader_root(candidate_dir.clone());
             self.request(super::Request::Assets(
                 candidate_dir
-                    .map(|d| d.display().to_string())
+                    .map(|(d, _)| d.display().to_string())
                     .unwrap_or_default(),
             ));
             self.host.log("exact update: activated the staged bundle");

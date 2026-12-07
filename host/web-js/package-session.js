@@ -3,6 +3,14 @@ export function packageContext(context, development) {
   return Object.defineProperty(context, "development", { value: development, enumerable: true });
 }
 
+/** App asset lookup under LLP 1067.001 D1 and D5. A colon in the first segment makes it a URL's scheme (`data:`,
+ * `app:`), not a relative path (RFC 3986 §4.2); a dot-prefixed segment is never served. */
+export const packageAsset = (has, resolve) => path => {
+  const name = typeof path === "string" ? (path.startsWith("assets/") ? path.slice(7) : path) : "";
+  if (!name || name.length > 128 || /^[^/]*:|\\|[^\x20-\x7e]/.test(name) || name.split("/").some(part => !part || part.startsWith("."))) return null;
+  return has(name) ? resolve("/assets/" + name.split("/").map(encodeURIComponent).join("/")) : null;
+};
+
 /** Device handles shared by the web implementations in one session (LLP 1133.009 D10). */
 export function packageServices() {
   // The session's track table (LLP 1133.009 D10 item 6): tracks and streams by id, each track with the

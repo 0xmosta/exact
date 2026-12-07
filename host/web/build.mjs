@@ -53,7 +53,7 @@ import { guardFlags, reportBuilt } from '../../scripts/help.mjs';
 import { BINARYEN_DOWNLOAD, optimizeWasm, placeholderImports, splitStages, stripWasm, Unsplittable, unsplitReason } from './stages.mjs';
 import { interfaceStyle, launchBackground, launchSplash, schemeHead, withInterfaceStyle, withLook } from './look.mjs';
 import { webIconLinks, webThemeColors } from '../../scripts/app-icons.mjs';
-import { appManifestDigest, appSources, buildFileCards, copyStaticTreeIfPresent, listAssets, planRouteTable, planViewTable, publicFileCards, replaceBuild, webEnvelope, moduleCards, MODULE_FILES } from './serve.mjs';
+import { appManifestDigest, appSources, assetNames, buildFileCards, copyStaticTreeIfPresent, listAssets, planRouteTable, planViewTable, publicFileCards, replaceBuild, webEnvelope, moduleCards, MODULE_FILES } from './serve.mjs';
 import { hostingNotes } from './hosting-rule.mjs';
 import { foreignBeside } from './generations.mjs';
 import { writeLinkFiles } from './association.mjs';
@@ -358,8 +358,10 @@ export async function buildPackageViews(appDir, placed, provided, stage, product
     }
     const runtime = resolve(SDK_ROOT, 'host/web/wasm/package-views.js');
     const entry = resolve(gen, 'views.js');
+    // Web-served files under `assets/`, every name not dot-prefixed, for `context.asset` (LLP 1067.001 D5).
+    const assets = assetNames(stage, ['assets'], name => !name.startsWith('.')).map(name => name.slice('assets/'.length));
     writeFileSync(entry, `import { packageHost } from ${JSON.stringify(runtime)};
-globalThis.exact.wasmViewHost = (session, options) => packageHost(${JSON.stringify(views)}, {${loaders.join(',')}}, session, options, ${!production});
+globalThis.exact.wasmViewHost = (session, options) => packageHost(${JSON.stringify(views)}, {${loaders.join(',')}}, session, options, ${!production}, ${JSON.stringify(assets)});
 `);
     const { rolldown } = await import('rolldown');
     const { bundleOptions } = await import('../../js/bake/src/typescript.mjs');

@@ -95,7 +95,7 @@ mod published;
 pub use published::PublishedImage;
 pub(crate) use published::Publisher;
 #[path = "image/remote.rs"]
-mod remote;
+pub(crate) mod remote;
 pub(crate) use remote::keep_on_disk;
 #[path = "image/reveal.rs"]
 pub(crate) mod reveal;

@@ -315,6 +315,9 @@ class ExtensionContext internal constructor(
     /** A directory for the module to fill or empty ([place]): a directory, or nothing there yet; null for a file. */
     fun directory(path: String): java.io.File? = place(path)?.takeUnless { it.isFile }
 
+    /** A readable regular file for an app asset under `assets/` in the running generation (LLP 1067.001 D1, D5). */
+    fun asset(path: String): java.io.File? = AssetRoot.packageAsset(application, path)
+
     /** Open an admitted `app:/` regular file for reading relative to its app root, through no symbolic link. */
     fun openRead(path: String): android.os.ParcelFileDescriptor? =
         try { Native.openApp(path) } catch (_: UnsatisfiedLinkError) { null }

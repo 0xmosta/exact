@@ -1012,25 +1012,23 @@ export function assetCards(files) {
     .sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
 }
 
+/** Every regular file below `dir`'s `trees` whose every name there `keep` admits, through no symbolic link, named from `dir`. */
+export function assetNames(dir, trees, keep = () => true) {
+  const walk = (sub) => readdirSync(resolve(dir, sub), { withFileTypes: true }).flatMap((entry) => {
+    const rel = `${sub}/${entry.name}`;
+    return !keep(entry.name) ? [] : entry.isDirectory() ? walk(rel) : entry.isFile() ? [rel] : [];
+  });
+  return trees.filter((tree) => optionalInfo(resolve(dir, tree))?.isDirectory()).flatMap(walk);
+}
+
 /** Every file under assets/, deck/, shaders/ and plans/, sorted by name.
  * Read and digested here, one file at a time: a build of a large asset tree
  * must not pass every byte through the filesystem reader's reply. */
 export function listAssets(dir, rust = false, extraTrees = []) {
-  const files = [];
-  const walk = (sub) => {
-    const abs = resolve(dir, sub);
-    if (!existsSync(abs)) return;
-    for (const entry of readdirSync(abs, { withFileTypes: true })) {
-      const rel = `${sub}/${entry.name}`;
-      if (entry.isDirectory()) walk(rel);
-      else if (entry.isFile()) {
-        const bytes = readFileSync(resolve(dir, rel));
-        files.push({ name: rel, url: `./${rel}`, sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length });
-      }
-    }
-  };
-  for (const tree of [...assetTrees(rust), ...extraTrees]) walk(tree);
-  return files.sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
+  return assetNames(dir, [...assetTrees(rust), ...extraTrees]).map((name) => {
+    const bytes = readFileSync(resolve(dir, name));
+    return { name, url: `./${name}`, sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length };
+  }).sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
 }
 
 /** A dev generation's identity (LLP 1007 §6): the SHA-256 of the canonical

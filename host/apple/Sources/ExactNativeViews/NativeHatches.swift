@@ -365,9 +365,9 @@ private let hatchService: @convention(c) (UnsafeMutableRawPointer?, UnsafePointe
 
 /// Thread-safe per-session resolver registry for `ExactModuleContext.asset(_:)` (LLP 1067.001 D4).
 private let hatchAssetLock = NSLock()
-private var hatchAssetResolvers: [UInt: (String) -> URL?] = [:]
+private var hatchAssetResolvers: [UInt: (String, Bool) -> URL?] = [:]
 
-package func registerHatchAssetResolver(host: UnsafeMutableRawPointer?, resolve: @escaping (String) -> URL?) {
+package func registerHatchAssetResolver(host: UnsafeMutableRawPointer?, resolve: @escaping (String, Bool) -> URL?) {
     let key = UInt(bitPattern: host)
     guard key != 0 else { return }
     hatchAssetLock.withLock { hatchAssetResolvers[key] = resolve }
@@ -379,6 +379,28 @@ package func unregisterHatchAssetResolver(host: UnsafeMutableRawPointer?) {
     _ = hatchAssetLock.withLock { hatchAssetResolvers.removeValue(forKey: key) }
 }
 
+/// Per-session `asset(_:)` lookup (LLP 1067.001 D1, D4, D5): keeps each update a file came from until `end()`.
+package final class SessionAssets {
+    private let host: UnsafeMutableRawPointer
+    private let lock = NSLock()
+    private var kept: [ObjectIdentifier: AssetResolver] = [:]
+
+    package init(app: ExactApp, host: UnsafeMutableRawPointer) {
+        self.host = host
+        registerHatchAssetResolver(host: host) { [weak self, weak app] name, exact in
+            guard let self, let resolver = app?.resolver,
+                  let url = resolver.url(name, maximumBytes: 128 * 1024 * 1024, cacheBytes: false, exact: exact) else { return nil }
+            if resolver.isComplete { self.lock.withLock { self.kept[ObjectIdentifier(resolver)] = resolver } }
+            return url
+        }
+    }
+
+    package func end() {
+        unregisterHatchAssetResolver(host: host)
+        lock.withLock { kept.removeAll() }
+    }
+}
+
 /// Canonicalize an app module asset path strictly into `assets/<rel>` (LLP 1067.001 D1).
 package func canonicalModuleAssetPath(_ raw: String) -> String? {
     let rel = raw.hasPrefix("assets/") ? String(raw.dropFirst(7)) : raw
@@ -386,14 +408,22 @@ package func canonicalModuleAssetPath(_ raw: String) -> String? {
     return "assets/" + rel
 }
 
-/// `asset(host, path, len, out, cap) -> len` (LLP 1067.001 D3): resolves a declared asset under
+/// `asset(host, path, len, out, cap) -> len` (LLP 1067.001 D3, D5): resolves a declared asset under
 /// `assets/` from the active generation on any thread; writes UTF-8 path into `out` when it fits.
+/// A path that begins with a NUL byte is a package's (D5), which the module form never sends: it
+/// answers nothing for a URL and, in an embedded or development tree, only a regular file at exactly
+/// that spelling, as an update's roster answers.
 package typealias HatchAssetFn = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, UInt32, UnsafeMutablePointer<UInt8>?, UInt32) -> UInt32
 package let hatchAsset: HatchAssetFn = { host, bytes, length, out, cap in
-    guard let bytes, length > 0, let name = canonicalModuleAssetPath(hatchText(bytes, length)) else { return 0 }
+    guard let bytes, length > 0 else { return 0 }
+    let strict = bytes[0] == 0
+    let raw = strict ? hatchText(bytes + 1, length - 1) : hatchText(bytes, length)
+    guard let name = canonicalModuleAssetPath(raw) else { return 0 }
+    // A colon in the first segment makes it a URL's scheme (`data:`, `app:`), not a relative path (RFC 3986 §4.2).
+    if strict && name.dropFirst(7).prefix(while: { $0 != "/" }).contains(":") { return 0 }
     let key = UInt(bitPattern: host)
     let resolve = hatchAssetLock.withLock { hatchAssetResolvers[key] }
-    guard let url = resolve?(name) else { return 0 }
+    guard let url = resolve?(name, strict) else { return 0 }
     let data = Data(url.path.utf8)
     if let out, data.count <= Int(cap) { data.copyBytes(to: out, count: data.count) }
     return UInt32(data.count)

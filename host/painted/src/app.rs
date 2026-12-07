@@ -323,8 +323,8 @@ pub struct Config {
     pub entry: Option<String>,
     /// The selected generation's complete, lazily verified asset roster.
     pub selected_assets: Option<AssetResolver>,
-    /// The selected generation's verified asset directory.
-    pub selected_dir: Option<std::path::PathBuf>,
+    /// The selected generation's verified asset directory ([`crate::delivery::Selection::dir`]).
+    pub selected_dir: Option<(std::path::PathBuf, crate::delivery::CopyAsset)>,
     /// Explicit development logic paired with the selected plan.
     pub module: Result<Option<crate::delivery::Module>, String>,
     /// The update store, opened before the boot it selects (`run`); the

@@ -2454,8 +2454,10 @@ dependencies = [
 name = "exact-painted-update"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "caltrain",
  "caltrain-data",
+ "ed25519-dalek",
  "exact-kernel",
  "exact-painted",
  "exact-runner",

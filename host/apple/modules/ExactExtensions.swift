@@ -662,6 +662,7 @@ extension ExactExtensions {
             file: { [weak module] path in module.flatMap { file(path, $0) } },
             directory: { [weak module] path in module.flatMap { directory(path, $0) } },
             replaceDirectory: { [weak module] path in module.flatMap { replaceDirectory(path, $0) } },
+            asset: { [weak module] path in module?.resolveAsset(path, strict: true) },
             audioSession: ExactAudioSession(defersActivation: AudioClaims.defersActivation) { [weak m] mode, options, background, events in
                 m?.hatches.flatMap { AudioClaims.claim($0, mode: mode, options: options, background: background, events: events) }
             },

@@ -979,3 +979,114 @@ test('the agent clock delivers a show posted by a click at the same instant', as
     expect(result).toEqual({ before: ['click'], after: ['click', 0, 'click', 0] });
   } finally { await browser?.close(); server.stop(true); }
 });
+
+test('context.asset answers a file the generation has under assets/, by LLP 1067.001 D1, on the JS and wasm targets', async () => {
+  // The generation's asset files, which the build binds into modules.js (host/web-js/build.mjs).
+  // The trailing entries match URL/invalid forms so a missing file cannot make those rejections pass.
+  const shipped = ['x.png', 'sub/nested.png', 'assets/x.png', 'a'.repeat(128), 'my pin.png', 'a%2fsecret', '..%2fsecret', 'x.png?v=1#top',
+    'pins/store:night.png', 'data:,pin', 'app:/data/pin.png', 'pin:blue.png', 'data:image', 'assets\\x.png', 'é.png', 'a'.repeat(129), '.', 'sub/'];
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+    const url = new URL(request.url), path = url.pathname;
+    if (path === '/') {
+      const base = url.searchParams.get('base');
+      return new Response(`${base ? `<base href="${base}">` : ''}<div id="exact-root"></div>`, { headers: { 'content-type': 'text/html' } });
+    }
+    if (path.endsWith('/names.js')) return new Response('export const sourceTypes = {};', { headers: { 'content-type': 'text/javascript' } });
+    if (path === '/host/web-js/modules.js') {
+      const source = readFileSync(resolve(root, 'host/web-js/modules.js'), 'utf8');
+      if (!source.includes('const APP_ASSETS = null;')) throw new Error('modules.js no longer declares APP_ASSETS');
+      return new Response(source.replace('const APP_ASSETS = null;', `const APP_ASSETS = ${JSON.stringify(shipped)};`), { headers: { 'content-type': 'text/javascript' } });
+    }
+    const local = resolve(root, '.' + path);
+    const file = existsSync(local) ? local : resolve(root, 'host/web', path.split('/').at(-1));
+    return existsSync(file) ? new Response(hostFixtureFile(file), { headers: { 'content-type': 'text/javascript' } }) : new Response('Not found', { status: 404 });
+  } });
+  let browser;
+  try {
+    browser = await suiteBrowser();
+    const cases = [
+      { base: null, prefix: '/' },
+      { base: '/.exact/root/web/releases/' + 'a'.repeat(64) + '/', prefix: './' },
+      { base: '/.exact/gen/' + 'b'.repeat(32) + '/', prefix: './' },
+    ];
+    for (const { base, prefix } of cases) {
+      const page = await browser.newPage();
+      await page.goto(base ? `${server.url.href}?base=${encodeURIComponent(base)}` : server.url.href);
+      const out = await page.evaluate(async () => {
+        const { modules } = await import('/host/web-js/modules.js');
+        let ctx;
+        modules(
+          { probe: ['assetprobe.probe', true, { implementation: true }, 's'] },
+          { assetprobe: async () => ({ implementation: context => { ctx = context; return { probe: () => 'ok' }; } }) },
+        );
+        await exact.extensions.call({ extension: 'assetprobe', send: 'probe' });
+        const nothing = [
+          '', 'assets/', '../secret', 'assets/../x', 'assets/sub/../x', 'assets/./x', '.', 'assets/.', '..%2fsecret', 'sub/', 'assets/sub/',
+          '/assets/x.png', '/etc/passwd', 'https://example.com/x.png', 'http://example.com/x.png', 'file:///etc/passwd',
+          'data:image/png;base64,AA==', 'data:,pin', 'assets/data:,pin', 'app:/data/pin.png', 'assets/app:/data/pin.png',
+          'pin:blue.png', 'assets/pin:blue.png', 'data:image', 'assets\\x.png', 'é.png', 'a'.repeat(129), 'a\0b', null, undefined,
+          // A directory, and a file the generation does not have.
+          'sub', 'assets/sub', 'missing.png', 'assets/missing.png',
+        ];
+        return {
+          bare: ctx.asset('x.png'),
+          prefixed: ctx.asset('assets/x.png'),
+          nested: ctx.asset('sub/nested.png'),
+          nestedPrefixed: ctx.asset('assets/sub/nested.png'),
+          doublePrefixed: ctx.asset('assets/assets/x.png'),
+          maxLen: ctx.asset('a'.repeat(128)),
+          spaced: ctx.asset('my pin.png'),
+          encodedSlash: ctx.asset('assets/a%2fsecret'),
+          queryLike: ctx.asset('assets/x.png?v=1#top'),
+          // Only a first segment's colon is a URL's scheme.
+          colon: [ctx.asset('pins/store:night.png'), ctx.asset('assets/pins/store:night.png')],
+          nothing: nothing.map(p => [String(p), ctx.asset(p)]),
+        };
+      });
+      await page.close();
+      expect(out.bare).toBe(`${prefix}assets/x.png`);
+      expect(out.prefixed).toBe(out.bare);
+      expect(out.nested).toBe(`${prefix}assets/sub/nested.png`);
+      expect(out.nestedPrefixed).toBe(out.nested);
+      expect(out.doublePrefixed).toBe(`${prefix}assets/assets/x.png`);
+      expect(out.maxLen).toBe(`${prefix}assets/${'a'.repeat(128)}`);
+      expect(out.spaced).toBe(`${prefix}assets/my%20pin.png`);
+      expect(out.encodedSlash).toBe(`${prefix}assets/a%252fsecret`);
+      expect(out.queryLike).toBe(`${prefix}assets/x.png%3Fv%3D1%23top`);
+      expect(out.colon).toEqual([`${prefix}assets/pins/store%3Anight.png`, `${prefix}assets/pins/store%3Anight.png`]);
+      for (const [label, value] of out.nothing) expect(value, label).toBeNull();
+    }
+
+    // The wasm target's package host: a development page's dev generation, else the files staged beside the page.
+    const wasmPage = await browser.newPage();
+    await wasmPage.goto(server.url.href);
+    const wasmOut = await wasmPage.evaluate(async () => {
+      const { packageHost } = await import('/host/web/wasm/package-views.js');
+      globalThis.exact = { assetURL: u => `/resolved${u}`, nativeHost: ({ packages }) => ({ packages }), compat: { inputs: { app: 'test.wasm' } } };
+      const answers = async devAssets => {
+        let ctx;
+        const host = { incarnation: 1, devAssets, packageViewOwners: { 'probe-view': 'probe' } };
+        const bound = { probe: async () => ({ implementation: context => { ctx = context; return {}; }, roster: { 'probe-view': { view: class {} } } }) };
+        const native = packageHost({ 'probe-view': ['probe', false, [], {}, 'probe'] }, bound, { host, generation: 1, agentMode: false, now: () => 0, foreground: () => true, changed: () => {} }, { log: () => {} }, true, ['built.png', 'data:,pin', 'app:/data/pin.png']);
+        await native.packages.make('probe-view', { element: document.createElement('div') });
+        const live = ['dev.png', 'assets/dev.png', '.pins/shop.png', 'assets/.pins/shop.png', '.hidden.png', 'built.png', 'missing.png', '../secret', 'https://example.com/x.png', 'data:,pin', 'app:/data/pin.png'].map(p => ctx.asset(p));
+        host.incarnation = 2;
+        if (devAssets) host.devAssets = new Map([['assets/next.png', { url: 'http://127.0.0.1/gen2/assets/next.png' }]]);
+        host.packageViews.dispose();
+        return { live, retired: ['dev.png', 'next.png', 'built.png'].map(p => ctx.asset(p)) };
+      };
+      return { dev: await answers(new Map([
+        ['assets/dev.png', { url: 'http://127.0.0.1/gen/assets/dev.png' }],
+        ['assets/.pins/shop.png', { url: 'http://127.0.0.1/gen/assets/.pins/shop.png' }],
+        ['assets/.hidden.png', { url: 'http://127.0.0.1/gen/assets/.hidden.png' }],
+        ['assets/data:,pin', { url: 'http://127.0.0.1/gen/assets/data%3A%2Cpin' }],
+        ['assets/app:/data/pin.png', { url: 'http://127.0.0.1/gen/assets/app%3A/data/pin.png' }],
+      ])), release: await answers(null) };
+    });
+    await wasmPage.close();
+    expect(wasmOut).toEqual({
+      dev: { live: ['/resolved/assets/dev.png', '/resolved/assets/dev.png', null, null, null, null, null, null, null, null, null], retired: [null, null, null] },
+      release: { live: [null, null, null, null, null, '/resolved/assets/built.png', null, null, null, null, null], retired: [null, null, null] },
+    });
+  } finally { await browser?.close(); server.stop(true); }
+});

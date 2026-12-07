@@ -5200,6 +5200,27 @@ creates it; an existing destination of the other kind is refused, as is a path t
 leads through a symbolic link. The result is a path, not an open handle, so a package
 opens or empties it promptly (LLP 1133.009 D10).
 
+A package asks the same context for a file the app ships under `assets/`, by its path
+there with or without the leading `assets/`. The rest of the path is printable ASCII, at
+most 128 bytes, with no `\`, no `:` in its first segment (a URL such as `data:,pin` or
+`app:/data/pin.png` answers nothing), and no `.`, `..` or empty segment. It is answered
+from the generation the app runs; any other path, or one where that generation has no
+regular file at exactly that name (letter case included), answers nothing (LLP 1067.001
+D1, D5):
+
+- Apple: `ExactPackageContext.asset(_ path: String) -> URL?`, a file URL from the bundle,
+  the development build or a verified update, on any thread. The file stays readable
+  until the session ends.
+- Android: `ExtensionContext.asset(path: String): File?`, the file extracted from the
+  APK, or this process's copy of the file a signed update lists, checked against its
+  signed card, at its name in that update's tree, so files resolved together sit as they
+  do in `assets/`. The copy is in the app's cache directory: it stays readable while the
+  process runs unless Android clears the cache to free space, and asking again copies it
+  anew.
+- Web: `context.asset(path)`, the URL an `<img>` loads that file from in this build or
+  release (content-hashed where the plan names the file), or `null` (including for
+  dot-prefixed segments, which web servers never serve).
+
 ### A package source on the web
 
 When a package has no web implementation, a source in its `exact.json` can
