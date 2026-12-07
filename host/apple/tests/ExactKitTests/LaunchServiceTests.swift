@@ -199,4 +199,14 @@ final class LaunchServiceTests: XCTestCase {
         XCTAssertFalse(ExactLaunch.serviceIsReady(.afterStartup, presented: true, settled: false, suppressed: false), "normal startup still waits for interactivity")
         XCTAssertTrue(ExactLaunch.serviceIsReady(.afterStartup, presented: true, settled: true, suppressed: false))
     }
+
+    func testPrepareEnvironmentRunsSanitizeAndGroupConfigBeforePreloads() {
+        var order: [String] = []
+        ExactLaunch.prepareEnvironment(
+            sanitize: { order.append("sanitize") },
+            configureGroup: { order.append("configureGroup") },
+            then: { order.append("begin") }
+        )
+        XCTAssertEqual(order, ["sanitize", "configureGroup", "begin"])
+    }
 }

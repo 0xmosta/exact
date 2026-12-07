@@ -13,13 +13,29 @@ public enum WidgetContainer {
         guard let group = Bundle.main.infoDictionary?["ExactAppGroup"] as? String else { return nil }
         return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
     }
-    /// Called before any session. Only widget-enabled binaries carry these keys.
+    /// Called before any session or launch preload thread. Only widget-enabled
+    /// binaries carry these keys. Skips `setenv` when each variable already
+    /// holds the target value, so a later call after background threads start
+    /// never mutates `environ`.
     public static func configure() {
         guard let root, let appID else { return }
-        setenv("EXACT_APP_GROUP_ROOT", root.path, 1)
-        setenv("EXACT_APP_GROUP_APP", appID, 1)
-        if Bundle.main.infoDictionary?["ExactWidgetKinds"] != nil {
-            setenv("EXACT_WIDGET_WRITER", appID, 1)
+        configure(root: root, appID: appID, writer: Bundle.main.infoDictionary?["ExactWidgetKinds"] != nil)
+    }
+    package static func configure(
+        root: URL,
+        appID: String,
+        writer: Bool,
+        get: (String) -> String? = { getenv($0).map { String(cString: $0) } },
+        set: (String, String) -> Void = { setenv($0, $1, 1) }
+    ) {
+        func setIfChanged(_ name: String, _ value: String) {
+            if get(name) == value { return }
+            set(name, value)
+        }
+        setIfChanged("EXACT_APP_GROUP_ROOT", root.path)
+        setIfChanged("EXACT_APP_GROUP_APP", appID)
+        if writer {
+            setIfChanged("EXACT_WIDGET_WRITER", appID)
         }
     }
     /// The updater holds lifetime file locks; only published generations belong in the App Group.

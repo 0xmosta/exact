@@ -313,5 +313,41 @@ final class WidgetContainerTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: base.appendingPathComponent("signalled")), try Data(contentsOf: base.appendingPathComponent("current")))
         XCTAssertFalse(try publish())
     }
+
+    func testConfigureSkipsSetenvWhenValuesAlreadyMatch() {
+        let root = URL(fileURLWithPath: "/tmp/exact-group-idempotent")
+        var env: [String: String] = [:]
+        var writes: [(String, String)] = []
+        let configure: (Bool) -> Void = { writer in
+            WidgetContainer.configure(
+                root: root,
+                appID: "com.example.widgets",
+                writer: writer,
+                get: { env[$0] },
+                set: { name, value in
+                    writes.append((name, value))
+                    env[name] = value
+                }
+            )
+        }
+        configure(true)
+        XCTAssertEqual(writes.map(\.0), ["EXACT_APP_GROUP_ROOT", "EXACT_APP_GROUP_APP", "EXACT_WIDGET_WRITER"])
+        XCTAssertEqual(env["EXACT_APP_GROUP_ROOT"], root.path)
+        XCTAssertEqual(env["EXACT_APP_GROUP_APP"], "com.example.widgets")
+        XCTAssertEqual(env["EXACT_WIDGET_WRITER"], "com.example.widgets")
+
+        writes.removeAll()
+        configure(true)
+        XCTAssertTrue(writes.isEmpty, "a repeat call with matching values must not mutate environ")
+
+        writes.removeAll()
+        configure(false)
+        XCTAssertTrue(writes.isEmpty, "a non-writer call skips unchanged group variables")
+
+        env["EXACT_APP_GROUP_ROOT"] = "/tmp/other"
+        configure(true)
+        XCTAssertEqual(writes.map(\.0), ["EXACT_APP_GROUP_ROOT"])
+        XCTAssertEqual(env["EXACT_APP_GROUP_ROOT"], root.path)
+    }
 }
 #endif
