@@ -163,7 +163,8 @@ final class StickyHost: StickyHosting {
         // moved past the block's top.
         if let sv = v.superview?.scrollHolder ?? v.superview as? UIScrollView {
             let i = sv.adjustedContentInset
-            return CGPoint(x: max(0, sv.contentOffset.x + i.left - v.frame.minX), y: max(0, sv.contentOffset.y + i.top - v.frame.minY))
+            let laid = v.laidOutFrame
+            return CGPoint(x: max(0, sv.contentOffset.x + i.left - laid.minX), y: max(0, sv.contentOffset.y + i.top - laid.minY))
         }
         guard v.superview === presenter.root else { return .zero }
         let page = presenter.viewport.contentOffset

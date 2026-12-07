@@ -706,13 +706,15 @@ final class SwipeActionsHost: SwipeActionsHosting {
             }
             // A row at a new size closes; one under a pushed screen stays as
             // it was, as UIKit's table keeps a revealed row through a push.
-            if priorSize != owner.bounds.size {
+            let ownerBox = owner.laidOutBox
+            if priorSize != ownerBox.size {
                 table.setEditing(false, animated: false)
             }
-            priorSize = owner.bounds.size
-            owner.moveOrPlace(new: tableNew) { table.frame = owner.bounds }
+            priorSize = ownerBox.size
+            owner.moveOrPlace(new: tableNew) { table.frame = ownerBox }
             // The cell follows the row: UIKit keeps a row's height until it reloads.
-            if table.rowHeight != body.bounds.height { table.rowHeight = body.bounds.height; table.reloadData() }
+            let rowHeight = body.laidOutBox.height
+            if table.rowHeight != rowHeight { table.rowHeight = rowHeight; table.reloadData() }
             if content.superview !== cell.contentView { cell.contentView.addSubview(content) }
             // Keep the original ancestors between content and the row. Their
             // opacity, clips, inherited semantics and input restrictions apply.
@@ -758,7 +760,7 @@ final class SwipeActionsHost: SwipeActionsHosting {
         }
         func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { 1 }
         func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell { cell ?? UITableViewCell() }
-        func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat { body.bounds.height }
+        func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat { body.laidOutBox.height }
         // tvOS has no row editing or swipe actions.
         #if !os(tvOS)
         func tableView(_ tableView: UITableView, willBeginEditingRowAt indexPath: IndexPath) {

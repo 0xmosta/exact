@@ -965,6 +965,45 @@ final class ScrollInsetsIOSTests: XCTestCase {
         XCTAssertEqual(scroll.contentOffset.y, aligned, accuracy: 0.001, "release keeps physical deceleration offset")
     }
 
+    /// `ScrollView.settlePort()` keeps a scroller resting at its vertical start pinned to `-now.top`
+    /// when a bar inset grows, never yanks a scrolled list back to the top when safe areas change,
+    /// and `UIScrollView.scrollsItself` covers zoom gestures and zoom bounce.
+    func testSettlePortTracksStartRestExplicitlyAndScrollsItselfCoversZoom() throws {
+        guard #available(iOS 17.4, tvOS 17.4, *) else { throw XCTSkip("start-keeping requires iOS 17.4+") }
+        guard let scene = hostedWindowScene() else { throw missing("scene", "insets settlement requires a window") }
+        final class ZoomingScroll: ScrollView {
+            var fakeZooming = false, fakeZoomBouncing = false
+            override var isZooming: Bool { fakeZooming }
+            override var isZoomBouncing: Bool { fakeZoomBouncing }
+        }
+        let scroll = ZoomingScroll()
+        scroll.scrollsY = true
+        scroll.contentInsetAdjustmentBehavior = .never
+        let (_, owner) = try scrollView(in: scene, scroll)
+        scroll.contentInset = UIEdgeInsets(top: 60, left: 0, bottom: 0, right: 0)
+        scroll.contentOffset = CGPoint(x: 0, y: -60)
+        scroll.kept(under: scroll.adjustedContentInset)
+
+        // At rest at start: growing top inset moves offset to `-96`
+        scroll.contentInset = UIEdgeInsets(top: 96, left: 0, bottom: 0, right: 0)
+        owner.layoutIfNeeded()
+        XCTAssertEqual(scroll.contentOffset.y, -96, accuracy: 0.5, "start rest follows growing top inset")
+
+        // Scrolled away from start: changing top inset never yanks offset back to start
+        scroll.contentOffset = CGPoint(x: 0, y: 120)
+        scroll.contentInset = UIEdgeInsets(top: 44, left: 0, bottom: 0, right: 0)
+        owner.layoutIfNeeded()
+        XCTAssertEqual(scroll.contentOffset.y, 120, accuracy: 0.5, "scrolled list is never yanked back to top")
+
+        // Zoom and zoom-bounce states report `scrollsItself == true`
+        XCTAssertFalse(scroll.scrollsItself)
+        scroll.fakeZooming = true
+        XCTAssertTrue(scroll.scrollsItself)
+        scroll.fakeZooming = false
+        scroll.fakeZoomBouncing = true
+        XCTAssertTrue(scroll.scrollsItself)
+    }
+
     /// An Exact list following its end, filling the root view of a window of `scene`, 3000 tall,
     /// and the root view, the owner's view here.
     private func follower(in scene: UIWindowScene) throws -> (ScrollView, UIView) {

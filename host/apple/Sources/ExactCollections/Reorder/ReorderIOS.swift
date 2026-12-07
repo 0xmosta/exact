@@ -63,9 +63,9 @@ extension ReorderHold {
     /// The List's actual scrollTop (what its collection feedback reports), and
     /// where the pointer is against its port.
     func portFacts() -> (top: Double, inside: Bool, offset: Double, height: Double)? {
-        guard let presenter, let scroll = presenter.views[state.list]?.scroll,
+        guard let presenter, let node = presenter.views[state.list], let scroll = node.scroll,
               let top = presenter.collections.mainOffset(state.list) else { return nil }
-        let port = scroll.bounds.inset(by: scroll.adjustedContentInset)
+        let port = scroll.bounds.inset(by: node.scrollPortInsets(scroll))
         let p = scroll.convert(point, from: nil)
         return (top, port.contains(p), Double(p.y - port.minY), Double(port.height))
     }
@@ -75,8 +75,9 @@ extension ReorderHold {
         let insets = scroll.adjustedContentInset
         let top = -insets.top, bottom = max(top, scroll.contentSize.height + insets.bottom - scroll.bounds.height)
         let y = min(bottom, max(top, scroll.contentOffset.y + CGFloat(delta)))
-        guard y != scroll.contentOffset.y else { return false }
-        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y), animated: false)
+        let target = PixelGrid.offset(CGPoint(x: scroll.contentOffset.x, y: y), in: scroll)
+        guard !PixelGrid.same(scroll.contentOffset, target, in: scroll) else { return false }
+        ScrollView.writingOffset { scroll.setContentOffset(target, animated: false) }
         return true
     }
 }

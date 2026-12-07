@@ -13,7 +13,7 @@ import UIKit
 
 extension UIView {
     /// The direct parent `NodeView` in the native view hierarchy, if any.
-    var parentNode: NodeView? { superview as? NodeView }
+    package var parentNode: NodeView? { superview as? NodeView }
 }
 
 extension NodeView {
@@ -213,8 +213,9 @@ extension NodeView {
 
     /// Keeps cover in sync when a node's 2D/3D transform transitions between identity and non-identity.
     func coverTransformChanged() {
+        // Only a view with its own reach or cover contributes to ancestor cover (`requiredCover`)
+        guard hasFrameOutset else { return }
         let parent = parentNode
-        guard hasFrameOutset || cover != .zero || parent?.cover != .zero else { return }
         if presenter?.applying == true {
             presenter?.owners.noteCoverDirty(id)
             if let parent { presenter?.owners.noteCoverDirty(parent.id) }
@@ -363,7 +364,7 @@ extension NodeView {
     /// Syncs an iframe's obscured insets against its enclosing owner controller's view (LLP 1123 D15).
     package func syncWebObscured() {
         guard web != nil, let controller = ViewPresentation.controller(for: self, layout: true),
-              let owner = controller.viewIfLoaded else { return }
+              let owner = (controller as? any RouteSurface)?.surface ?? controller.viewIfLoaded else { return }
         writeObscured(in: owner, configuration: OwnerUpdateIOS.configuration(of: controller, view: owner, tabs: controller.tabBarController))
     }
 
@@ -376,7 +377,8 @@ extension NodeView {
     /// out of `owner`, nothing is written. Called as its reach and the band move.
     package func writeObscured(in owner: UIView, configuration: UInt64?) {
         guard let web, web.window != nil, web.isDescendant(of: owner), let presenter else { return }
-        let b = ScrollInsetsIOS.band(of: web, in: owner)
+        let b = owner.ordinaryBand.map { ScrollInsetsIOS.band(of: web, in: owner, insets: $0) }
+            ?? ScrollInsetsIOS.band(of: web, in: owner)
         presenter.session?.webviews.obscure(self, top: b[0], left: b[3], bottom: b[2], right: b[1], configuration: configuration)
     }
 

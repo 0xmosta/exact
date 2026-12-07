@@ -34,7 +34,7 @@ extension NodeView {
                 authoredScrollAnimating = authored
                 DispatchQueue.main.async { [weak self, weak scrollView] in
                     guard let self, let scrollView, scrollView === self.scrollView, !scrollView.scrollsItself else { return }
-                    if scrollView.contentOffset != next { scrollView.setContentOffset(next, animated: true) }
+                    if !PixelGrid.same(scrollView.contentOffset, next, in: scrollView) { scrollView.setContentOffset(next, animated: true) }
                     else { self.scrollViewDidEndScrollingAnimation(scrollView) }
                 }
                 return
@@ -62,13 +62,19 @@ extension NodeView {
     /// Whether it started an animation.
     @discardableResult private func followEndIfOwed() -> Bool {
         guard followsEndAfterInteraction, let sv = scrollView else { return false }
+        // Keep the follow owed when a finger caught the deceleration or a zoom is active
+        guard !sv.isTracking, !sv.isDragging, !sv.isZooming, !sv.isZoomBouncing else { return false }
         followsEndAfterInteraction = false
         let maximum = max(-sv.adjustedContentInset.top, sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height)
         anchoredScrollTop = maximum
-        guard sv.contentOffset.y >= maximum - 80, abs(sv.contentOffset.y - maximum) > 0.5, !authorOwnsScroll(sv) else { return false }
+        let target = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: maximum), in: sv)
+        guard sv.contentOffset.y >= maximum - 80, abs(sv.contentOffset.y - maximum) > 0.5,
+              !PixelGrid.same(sv.contentOffset, target, in: sv), !authorOwnsScroll(sv) else { return false }
+        let animate = !ExactEnv.agentFreezes && window != nil
         afterScrollAnimation = nil
-        sv.setContentOffset(PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: maximum), in: sv), animated: true)
-        return true
+        followingEndAnimated = animate
+        sv.setContentOffset(target, animated: animate)
+        return animate
     }
 
     func trackIntersections(previous: Presenter? = nil, listening: Bool = true) {

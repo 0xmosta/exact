@@ -496,7 +496,12 @@ final class CollectionHost: ListHosting {
             for (view, entry) in entries {
                 entry.batchInsets = batchPortInsets(view); entry.batchStart = batchOffset(view)
                 #if os(iOS) || os(tvOS)
-                (entry.batchRows, entry.batchShown) = rowsAtBegin(view)
+                // Skip capturing pre-batch row snapshots while the scroller moves itself (`rideBatch` is a no-op then)
+                if presenter?.views[view]?.scroll?.scrollsItself == true {
+                    entry.batchRows = [:]; entry.batchShown = []
+                } else {
+                    (entry.batchRows, entry.batchShown) = rowsAtBegin(view)
+                }
                 #endif
             }
         }
@@ -670,7 +675,12 @@ final class CollectionHost: ListHosting {
             // The corrections landed under the geometry just kept: where the port rests now says whether it is at its end
             if !animating.contains(view) { held?.judgeEnd(settledNow: true) }
             #endif
-            if batchDepth == 1 { entry.batchStart = nil }
+            if batchDepth == 1 {
+                entry.batchStart = nil
+                #if os(iOS) || os(tvOS)
+                entry.batchRows = [:]; entry.batchShown = []
+                #endif
+            }
             dirty.insert(view)
         }
         #if os(iOS) || os(tvOS)

@@ -242,10 +242,8 @@ final class GroupedListHost: GroupedLists {
     /// The owner's frame moved outside a batch: the list mounts again by it, seats its custom headers by the settled
     /// layout, and tells the kernel the margins that layout gives.
     func geometryChanged(_ id: UInt32) {
-        guard let list = lists[id], list.movingRow == nil else { return }
+        guard let list = lists[id], list.movingRow == nil, !list.mounting else { return }
         list.mount(looks: false)
-        list.collection.layoutIfNeeded()
-        list.carryHeaders()
         tellSoon()
     }
 
@@ -278,12 +276,14 @@ final class GroupedListHost: GroupedLists {
                let reshaped, !reshaped.contains(owner.id),
                list.modelWidth == owner.contentBox().width,
                !list.sidebarStateChanged {
+                let ancestorReshaped = !reshaped.isEmpty
+                    && (owner.parentNode.map { sequence(first: $0, next: \.parentNode).contains { reshaped.contains($0.id) } } ?? false)
                 let needsMount = !presenter.applying
                     || changed?.contains(owner.id) == true
                     || list.restoredInPrepare
                     || list.resized
                     || list.collection.superview !== owner
-                    || !reshaped.isEmpty
+                    || ancestorReshaped
                 if needsMount {
                     list.mount(looks: false)
                     anySynced = true
@@ -579,6 +579,8 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     var resized = false
     /// Whether `prepare` sent any carried row or hidden section home, requiring `mount` after the batch.
     var restoredInPrepare = false
+    /// Re-entry guard for `mount` so `writeTerms` -> `geometryChanged` never recurses into `mount`
+    private(set) var mounting = false
     /// Each custom row's height when it was last carried: what the layout
     /// learned of its item, the first time from its configured cell's
     /// preferred attributes; a cell reused for another row takes that row's.
@@ -732,7 +734,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
                 else if let below = model.spaceBelow { insets.bottom = below }
             }
             section.contentInsets = insets
-            (collection as? GroupedCollectionView)?.decorate(section, at: index)
+            collection.decorate(section, at: index)
             // A plain list's footer stays under its rows, as its header
             // stays at their top: UIKit pins both by default.
             for item in section.boundarySupplementaryItems where item.elementKind == UICollectionView.elementKindSectionFooter {
@@ -876,6 +878,8 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     /// `looks`: whether a batch changed what is in the list, so that a
     /// custom row's look is read again (`refreshLooks`).
     func mount(looks: Bool = true) {
+        mounting = true
+        defer { mounting = false }
         restoredInPrepare = false
         if collection.superview !== owner { owner.addSubview(collection); ScrollportBars.raise(in: owner) }
         let horizontal = UIEdgeInsets(top: 0, left: owner.padding("left"), bottom: 0, right: owner.padding("right"))
@@ -888,22 +892,24 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
                 + (model.sections.last?.footer != nil ? model.spaceBelow ?? 0 : 0), right: 0)
         let roomChanged = added != addedInsets
         owner.mountNativeScrollView(collection, contentInsets: added)
-        if roomChanged { addedInsets = added; if !owner.reachOwed { owner.writeTerms() } }
+        let deferred = owner.scrollFrameDeferred
+        if roomChanged {
+            addedInsets = added
+            if host.presenter.applying { owner.writeKeptTerms() } else if !deferred { owner.writeTerms() }
+        }
         // A short settings list bounces, as UIKit's collection default would not.
         assign(collection, \.alwaysBounceVertical, owner.scrollsVertically)
         assign(collection, \.bounces, owner.style["overscroll_behavior_y"]?.string != "none")
-        // Moved in an animation UIKit has open only where the last frame showed the list (`moveOrPlace`): results
-        // a search shows again take their place at once, as UIKit fades its results in. Not while the batch owes the
-        // list a new reach: its write places the collection with it (`NodeView.reachOwed`, LLP 1123 D13).
-        if !owner.reachOwed { owner.moveOrPlace { assign(collection, \.frame, owner.scrollFrame) } }
-        collection.syncLayoutMargins()
+        // Skip frame, layout, and shadow settlement while the batch still owes a reach or cover write (`owners.writeScrollers`)
+        if !deferred { owner.moveOrPlace { assign(collection, \.frame, owner.scrollFrame) } }
+        collection.syncLayoutMargins(force: true)
         if looks { refreshLooks() }
         for cell in collection.visibleCells {
             guard let cell = cell as? GroupedCell, let id = cell.row else { continue }
             carry(id, into: cell)
             interact(cell, id)
         }
-        carryHeaders()
+        if deferred { carryHeaders() }
         // A switch shows its control as it now stands, which a batch may
         // change without changing the row.
         #if !os(tvOS)
@@ -917,11 +923,15 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         }
         remeasure()
         if resized { resized = false; collection.collectionViewLayout.invalidateLayout() }
-        // Skip layout while a reach write is still owed this batch (`owners.writeScrollers()` and `finishScrollPositions` settle it)
-        if !owner.reachOwed { collection.layoutIfNeeded() }
-        (collection as? GroupedCollectionView)?.castCardShadows()
-        // The CSS origin can change without moving UIKit's physical offset.
-        if roomChanged { owner.scrollViewDidScroll(collection) }
+        if deferred {
+            collection.shadowsOwed = true
+        } else {
+            collection.layoutIfNeeded()
+            carryHeaders()
+            collection.castCardShadows()
+            // The CSS origin can change without moving UIKit's physical offset.
+            if roomChanged { owner.scrollViewDidScroll(collection) }
+        }
     }
 
     func hiddenSection(_ node: NodeView) -> Bool {

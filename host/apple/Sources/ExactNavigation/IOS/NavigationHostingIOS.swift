@@ -110,11 +110,12 @@ extension NavigationHost: NavigationHosting {
         syncScrollOrigin(of: c)
     }
 
-    /// Whether `sv` is pulled past its resting top (`origin`, or `0` on a transparent/barless route, or
-    /// past its live `adjustedContentInset.top` before `origin` is re-seeded after a configuration change).
+    /// Whether `sv` is pulled past its resting top (`origin`, or `0` on a barless route with no top inset,
+    /// or past its live `adjustedContentInset.top` before `origin` is re-seeded after a configuration change).
     private static func isStretched(_ sv: UIScrollView, origin: CGFloat, allowZero: Bool) -> Bool {
         if origin > 0 { return sv.contentOffset.y < -origin - 0.5 }
-        return (allowZero && sv.contentOffset.y < -0.5) || sv.contentOffset.y < -sv.adjustedContentInset.top - 0.5
+        return (allowZero && sv.adjustedContentInset.top <= 0.5 && sv.contentOffset.y < -0.5)
+            || sv.contentOffset.y < -sv.adjustedContentInset.top - 0.5
     }
 
     /// Maintains `scrollOrigin` on `c.collapseScroll` (LLP 1123 D9): the resting expanded-title inset, updated at rest
@@ -179,10 +180,9 @@ extension NavigationHost: NavigationHosting {
             syncScrollOrigin(of: c)
         }
         let barless = !barAbove
-        let transparent = RouteGeometry.transparentBar(c.node)
         let topEffect = update.contributions.reduce(CGFloat(0)) { $0 + $1.effect.top }
         let incomingTop = max(0, rawTop - topEffect)
-        let stretched = Self.isStretched(sv, origin: node.scrollOrigin, allowZero: barless || transparent)
+        let stretched = Self.isStretched(sv, origin: node.scrollOrigin, allowZero: barless)
         let regionTop = update.barRegions.first.flatMap { $0?.distance }
         if !stretched && !refreshing {
             guard commit, settled, !c.safeAreaNeedsLayout else { return }

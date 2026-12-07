@@ -98,8 +98,7 @@ package struct ScrollInsetsIOS: Equatable {
             case .scrollableAxes: scroll.alwaysBounceVertical || scroll.contentSize.height > scroll.bounds.height
             case .automatic:
                 scroll.alwaysBounceVertical || scroll.contentSize.height > scroll.bounds.height
-                    || ViewPresentation.controller(for: scroll, layout: true)?.navigationController != nil
-                    || ViewPresentation.controller(for: scroll, layout: true)?.tabBarController != nil
+                    || (ViewPresentation.controller(for: scroll, layout: true).map { $0.navigationController != nil || $0.tabBarController != nil } ?? false)
             @unknown default: true
             }
             let safeAdjTop = adjustsTop ? scroll.safeAreaInsets.top : 0
@@ -548,7 +547,9 @@ extension NodeView {
     private func writeTermsInsets(_ sv: UIScrollView, sizeBefore: CGSize, oldReach: UIEdgeInsets, consumedBefore: [CGFloat]?) -> Bool {
         func notifyGroupedIfNeeded() {
             guard groupedOwner else { return }
-            let changed = sv.bounds.size != sizeBefore || oldReach.left != reach.left || oldReach.right != reach.right
+            let changed = abs(sv.bounds.width - sizeBefore.width) > 0.5
+                || (sizeBefore.height == 0) != (sv.bounds.height == 0)
+                || oldReach.left != reach.left || oldReach.right != reach.right
                 || consumedBefore != (sv as? BandConsumer)?.consumedBand
             if changed { presenter?.groupedLists?.geometryChanged(id) }
         }
@@ -583,6 +584,12 @@ extension NodeView {
     private var termsOwner: UIView? {
         guard let controller = ViewPresentation.controller(for: self, layout: true) else { return nil }
         return (controller as? any RouteSurface)?.surface ?? controller.view
+    }
+
+    /// Whether this batch still owes `self` a reach or cover frame write (`OwnerBlocks.writeScrollers`), so a grouped
+    /// list defers placing and laying out its collection until frame and reach settle together (LLP 1123 D13).
+    package var scrollFrameDeferred: Bool {
+        reachOwed || presenter?.owners.isDeferred(id) == true
     }
 
     /// Whether the batch has yet to write it a reach other than the one it has. Its box can already stand where that

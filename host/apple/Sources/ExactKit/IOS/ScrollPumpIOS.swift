@@ -167,7 +167,7 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         sample(node, now: clock())
         updateRasterTravel()
         if p.collections.snapshot(node.id)?.seeking == true,
-           scroll.isTracking || scroll.isDecelerating { p.collections.gestureBegan(node.id) }
+           scroll.scrollsItself { p.collections.gestureBegan(node.id) }
     }
     private func sample(_ node: NodeView, now: TimeInterval) {
         guard let scroll = node.scrollView else { return }
@@ -184,7 +184,7 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         // points as the bars' insets reached it (r25's photos), which the
         // runner took for the reader leaving the end (`leave_end_if_moved`),
         // and the tab bar's inset then left its last row under the bar.
-        if t.layout != layout, !scroll.isTracking, !scroll.isDecelerating {
+        if t.layout != layout, !scroll.scrollsItself {
             travel[node.id] = Travel(top: top, time: now, layout: layout)
             return
         }
@@ -399,7 +399,7 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         if FrameClock.shared.wants(self) { stop(); heldForRest = true }
     }
     private var scrollerMoves: Bool {
-        moving.allObjects.contains { $0.window != nil && ($0.isTracking || $0.isDecelerating) }
+        moving.allObjects.contains { $0.window != nil && $0.scrollsItself }
     }
     /// A scroller came to rest: its drag ended without a fling, or its
     /// deceleration ended. Work still owed takes the clock held for it, unless

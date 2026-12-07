@@ -802,9 +802,12 @@ extension NavigationHost {
         // offset, which the bar reads as scrolled, and the title stayed shut.
         // On the next turn: before UIKit lays the bar out for the new mode,
         // pulling the scroller opens nothing.
-        if opens, let sv = contentScrollView(of: c), sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top {
+        if opens, let sv = contentScrollView(of: c), !sv.scrollsItself, sv.refreshControl?.isRefreshing != true,
+           sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top {
             DispatchQueue.main.async { [weak self, weak presenter = livePresenter, weak c, weak sv] in
-                guard let self, presenter != nil, let c, let sv, sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
+                guard let self, presenter != nil, let c, let sv, c.navigationController?.topViewController === c,
+                      !sv.scrollsItself, sv.refreshControl?.isRefreshing != true,
+                      sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
                 self.restAtTop(sv, in: c)
             }
         }

@@ -234,18 +234,20 @@ extension Presenter {
         if v.fieldWaits, rect.width > 0 || rect.height > 0 { v.makeWaitingField() } // its box laid out (MenuHost.waitingFields)
         if v.field != nil { v.layoutField() }
         if v.textArea != nil { v.layoutTextArea() }
-        if let m = v.metal, m.frame != v.laidOutBox { m.frame = v.laidOutBox }
-        if let o = v.overlay, o.frame != v.laidOutBox { o.frame = v.laidOutBox }
-        if v.scrollportHolder != nil { ScrollportBars.raise(in: v) }
-        if v.boxExtension != nil { v.placeExtension() }
-        if let w = v.web, w.frame != v.ownBox { w.frame = v.ownBox }
-        if v.reach != .zero || reached != nil { v.fitArrangement() }
+        if !deferCover {
+            if let m = v.metal, m.frame != v.laidOutBox { m.frame = v.laidOutBox }
+            if let o = v.overlay, o.frame != v.laidOutBox { o.frame = v.laidOutBox }
+            if v.scrollportHolder != nil { ScrollportBars.raise(in: v) }
+            if v.boxExtension != nil { v.placeExtension() }
+            if let w = v.web, w.frame != v.ownBox { w.frame = v.ownBox }
+            if v.reach != .zero || reached != nil { v.fitArrangement() }
+            v.applyTransform()
+            menus.framed(v)
+            fixedOverlay.raise(in: v)
+            stickies.regridded(v.id)
+        }
         if v.scroll != nil { if applying { scrollFitOwed.insert(v.id) } else { v.fitScroll() } }
-        if !deferCover { v.applyTransform() }
         if v.surface != nil { v.applySurface() } // its size is the laid-out one plus `layoutResize`
-        menus.framed(v)
-        fixedOverlay.raise(in: v)
-        stickies.regridded(v.id)
         if moved, v.hasChildNodes || v.scrollportHolder != nil || flats.hasChildren(of: v.id) {
             if applying { gridMoved.append(v) } else { regridChildren(of: v) }
         }

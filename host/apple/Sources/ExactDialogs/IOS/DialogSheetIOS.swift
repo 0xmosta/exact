@@ -326,8 +326,10 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         #if os(iOS)
-        // The bar came, went or changed height: a fitted sheet holds it above the dialog.
-        if authoredDetents == nil, barHeight != fittedBar, let sheet = presentedSheet { sheet.invalidateDetents() }
+        // Invalidate fitted detents only when the bar changed at rest, not during scroll-driven large-title collapse
+        if authoredDetents == nil, barHeight != fittedBar, !scroller.scrollsItself,
+           scroller.contentOffset.y <= 0.5 - scroller.adjustedContentInset.top,
+           let sheet = presentedSheet { sheet.invalidateDetents() }
         fittedDidLayoutSubviews()
         if settlingInitialFit { return }
         scheduleTerminalSyncIfNeeded()

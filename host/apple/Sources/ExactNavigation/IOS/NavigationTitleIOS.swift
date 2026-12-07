@@ -798,10 +798,16 @@ extension NavigationHost {
         #if !os(tvOS)
         guard shows, !inSearch, let c, c.navigationItem.largeTitleDisplayMode == .always else { return }
         let open = { [weak self, weak presenter = livePresenter, weak c] in
-            guard let self, presenter != nil, let c, let sv = self.contentScrollView(of: c), sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
+            guard let self, presenter != nil, let c, c.navigationController?.topViewController === c,
+                  let sv = self.contentScrollView(of: c), !sv.scrollsItself, sv.refreshControl?.isRefreshing != true,
+                  sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
             self.restAtTop(sv, in: c)
         }
-        if let transition = nav.transitionCoordinator { transition.animate(alongsideTransition: nil) { _ in open() } } else { DispatchQueue.main.async(execute: open) }
+        if let transition = nav.transitionCoordinator {
+            transition.animate(alongsideTransition: nil) { context in if !context.isCancelled { open() } }
+        } else {
+            DispatchQueue.main.async(execute: open)
+        }
         #endif
     }
 

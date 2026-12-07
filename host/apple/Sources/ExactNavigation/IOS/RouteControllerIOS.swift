@@ -285,6 +285,7 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     // Its route is laid out in this view's bounds (LLP 1123 D2).
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        guard !NodeView.probingScroll else { return }
         fitContentViewport()
         if safeAreaNeedsLayout {
             safeAreaNeedsLayout = false

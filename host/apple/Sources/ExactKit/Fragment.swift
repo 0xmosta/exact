@@ -183,8 +183,8 @@ extension Presenter {
             node.scroll?.reflectScrolledClipView(clip)
             #else
             guard let sv = node.scrollView else { continue }
-            let top = CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top)
-            if sv.contentOffset != top { ScrollView.writingOffset { sv.setContentOffset(top, animated: false) } }
+            let top = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), in: sv)
+            if !PixelGrid.same(sv.contentOffset, top, in: sv) { ScrollView.writingOffset { sv.setContentOffset(top, animated: false) } }
             #endif
         }
         // The scrollers that present the route, above it.

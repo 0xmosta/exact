@@ -73,11 +73,13 @@ extension GroupedListView {
         if headerHeights.updateValue(drawn.height, forKey: id).map({ $0 != drawn.height }) ?? (sized && abs(view.frame.height - drawn.height) > 0.5) {
             resized = true
         }
-        if node.superview !== view.contentView {
+        let arrived = node.superview !== view.contentView
+        if arrived {
             view.contentView.addSubview(node)
             host.presenter.requestTextPublication()
         }
-        node.frame = drawn.offsetBy(dx: shift(of: view), dy: 0)
+        let targetFrame = drawn.offsetBy(dx: shift(of: view), dy: 0)
+        if arrived { UIView.performWithoutAnimation { node.frame = targetFrame } } else if node.frame != targetFrame { node.frame = targetFrame }
         // One heading, unless it holds a control, which stays its own element.
         let name = node.authoredLabel ?? section.header
         view.speaks = name != nil && !section.headerParts

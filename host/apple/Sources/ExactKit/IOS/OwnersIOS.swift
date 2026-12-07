@@ -568,6 +568,15 @@ package final class OwnerBlocks {
         #endif
     }
 
+    /// Whether `id` still awaits frame or cover settlement in `writeScrollers()` this batch.
+    func isDeferred(_ id: UInt32) -> Bool {
+        #if os(iOS) || os(tvOS)
+        termsCame.contains(id) || coverDirty.contains(id)
+        #else
+        false
+        #endif
+    }
+
     #if os(iOS) || os(tvOS)
     /// Recomputes `cover` bottom-up (pure layout geometry) and settles `frame`/`laidOutOrigin`
     /// top-down for every node marked dirty during the batch and its `NodeView` ancestors up to the
