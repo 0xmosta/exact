@@ -942,3 +942,54 @@ fn theme_token_fractional_alpha_and_explicit_interpolation_round_trip() {
         Some(explicit_srgb)
     );
 }
+
+/// CSS Syntax 3 §4.3.12 (consume a number) and CSS Values 4 §5: a number's
+/// `.` needs a digit after it, and `inf`/`nan` are no number. Chrome 159 drops
+/// each of these, so a gradient that the browser refuses must not paint on a
+/// native host.
+#[test]
+fn a_gradient_number_is_a_css_number() {
+    for bad in [
+        "linear-gradient(5.deg, red, blue)",
+        "linear-gradient(0., red, blue)",
+        "linear-gradient(infdeg, red, blue)",
+        "linear-gradient(red 5.%, blue)",
+        "linear-gradient(red 5.px, blue)",
+        "linear-gradient(red 0., blue)",
+        "linear-gradient(red 5.e1%, blue)",
+        "linear-gradient(red inf%, blue)",
+        "linear-gradient(red infinitypx, blue)",
+        "linear-gradient(red nan%, blue)",
+        "conic-gradient(red 5.deg, blue)",
+        "conic-gradient(red 5.%, blue)",
+        "radial-gradient(circle 5.px, red, blue)",
+        "radial-gradient(at 5.px 0px, red, blue)",
+        "radial-gradient(at 5.% 0%, red, blue)",
+        "radial-gradient(at 0. 0, red, blue)",
+        "linear-gradient(1e-50, red, blue)",
+        "linear-gradient(1e-350, red, blue)",
+        "linear-gradient(red 1e-46, blue)",
+        "linear-gradient(red 1e-350, blue)",
+        "radial-gradient(at 1e-46 0, red, blue)",
+        "radial-gradient(at 1e-350 0, red, blue)",
+    ] {
+        assert!(BackgroundImage::check(bad).is_err(), "{bad}");
+        assert!(BackgroundImage::parse(bad).is_none(), "{bad}");
+    }
+    for good in [
+        "linear-gradient(5.5deg, red, blue)",
+        "linear-gradient(red .5%, blue)",
+        "linear-gradient(red +5e0px, blue)",
+        "linear-gradient(red 0, blue)",
+        "conic-gradient(red 5.5deg, blue)",
+        "radial-gradient(circle 5.5px at .5px 0, red, blue)",
+        "radial-gradient(at 50.5% 0%, red, blue)",
+        "linear-gradient(1e-50deg, red, blue)",
+        "linear-gradient(0, red, blue)",
+        "linear-gradient(-0, red, blue)",
+        "linear-gradient(0.0, red, blue)",
+        "linear-gradient(0e+99, red, blue)",
+    ] {
+        assert!(BackgroundImage::check(good).is_ok(), "{good}");
+    }
+}
