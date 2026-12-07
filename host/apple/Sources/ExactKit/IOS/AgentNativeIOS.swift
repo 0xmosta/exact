@@ -237,6 +237,30 @@ extension Agent {
 
     func layout() -> [String: Any] { layout(bars: drawnBarBoxes()) }
 
+    func layoutDetails(_ ids: [Int], plan: Bool, expected: SnapshotTags) -> [String: Any] {
+        #if os(iOS)
+        if presenter.navigation.holdsAgentTargets {
+            return ["error": "The UIKit targets are moving. Run clock settle first."]
+        }
+        #endif
+        let bars = ids.isEmpty ? [:] : drawnBarBoxes()
+        let scrolls = PresentedScrolls(presenter.viewport)
+        let reply = Self.assembleLayoutDetails(
+            ids: ids,
+            expected: expected,
+            readTags: currentSnapshotTags,
+            readDetail: { layoutNodeDetail($0, includePlan: plan, bars: bars, scrolls: scrolls) },
+            clock: session.now(),
+            viewport: presenter.viewport.bounds.size
+        )
+        #if os(iOS)
+        if reply["error"] == nil, reply["malformed"] == nil, presenter.navigation.holdsAgentTargets {
+            return ["error": "The UIKit targets are moving. Run clock settle first."]
+        }
+        #endif
+        return reply
+    }
+
     func layout(bars: [UInt32: BarLayoutBox]) -> [String: Any] {
         let vp = presenter.viewport, shown = PresentedScrolls(vp)
         var nodes: [[String: Any]] = []

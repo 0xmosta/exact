@@ -7,6 +7,42 @@ import AppKit
 import XCTest
 @testable import ExactKit
 
+/// Spy web host proving `op: "layout", targets` never invokes `WebHosting.tree`
+/// (which requests iframe guest outlines and pumps `RunLoop.main`).
+private final class SpyWebViews: WebHosting {
+    let inner = NoWebViews()
+    var treeCalls = 0
+    var session: ExactSession? {
+        get { inner.session }
+        set { inner.session = newValue }
+    }
+    var status: String { inner.status }
+    func create(owner: NodeView) -> ExactWebPlatformView? { inner.create(owner: owner) }
+    func update(_ owner: NodeView) { inner.update(owner) }
+    func obscure(_ owner: NodeView, top: CGFloat, left: CGFloat, bottom: CGFloat, right: CGFloat, configuration: UInt64?) {
+        inner.obscure(owner, top: top, left: left, bottom: bottom, right: right, configuration: configuration)
+    }
+    func reloadDocument(_ owner: NodeView) { inner.reloadDocument(owner) }
+    func destroy(id: UInt32) { inner.destroy(id: id) }
+    func hatched(_ id: UInt32) { inner.hatched(id) }
+    func hasFrame(_ target: String) -> Bool { inner.hasFrame(target) }
+    func command(_ name: String, _ args: [Any]) { inner.command(name, args) }
+    func postMessage(_ target: String, _ text: String) { inner.postMessage(target, text) }
+    func endSession() { inner.endSession() }
+    func snapshots() -> [UInt32: ExactWebImage] { inner.snapshots() }
+    func answered(_ reply: [String: Any], request: [String: Any]) -> Bool { inner.answered(reply, request: request) }
+    func tree(_ line: String) -> [String: Any] {
+        treeCalls += 1
+        return inner.tree(line)
+    }
+    func tap(_ owner: NodeView, request values: [String: Any], at: [Double]) -> [String: Any] {
+        inner.tap(owner, request: values, at: at)
+    }
+    func type(_ owner: NodeView, request values: [String: Any]) -> [String: Any] {
+        inner.type(owner, request: values)
+    }
+}
+
 /// Agent reply JSON encoding and #3195 reproduction: a child passing behind the
 /// eye of a `perspective` box must never break JSON serialization of replies.
 final class AgentReplyTests: XCTestCase {
@@ -414,6 +450,371 @@ final class AgentReplyTests: XCTestCase {
         let tapSibling = try dispatch(behindAgent, ["op": "tap", "id": siblingId])
         XCTAssertNil(tapSibling["error"], "tap on unaffected sibling must succeed: \(tapSibling)")
         XCTAssertEqual(tapSibling["tapped"] as? Int, siblingId)
+    }
+
+    /// `op: "layout"` with `targets` resolves targets against the live runner tree,
+    /// measures them in one host snapshot via the targeted node-detail path, and rejects malformed requests.
+    @MainActor
+    func testLayoutTargetsSnapshotMatchesSingleTargetedLayout() throws {
+        let spy = SpyWebViews()
+        let savedMakeWeb = MediaLink.makeWeb
+        MediaLink.makeWeb = { spy }
+        defer { MediaLink.makeWeb = savedMakeWeb }
+
+        let (session, agent, ids) = try boot("AGENT_PERSPECTIVE_PLAIN")
+        defer { session.destroy() }
+        let stageId = try XCTUnwrap(ids["stage"])
+        let siblingId = try XCTUnwrap(ids["sibling"])
+
+        // Confirm `SpyWebViews` is wired and ordinary `op: "tree"` calls `webviews.tree`.
+        let treeReply = try dispatch(agent, ["op": "tree"])
+        XCTAssertNil(treeReply["error"])
+        XCTAssertEqual(spy.treeCalls, 1)
+
+        let treeGeneration = try XCTUnwrap(treeReply["generation"] as? Int)
+        let treeIncarnation = try XCTUnwrap(treeReply["incarnation"] as? Int)
+        let treeEpoch = try XCTUnwrap(treeReply["epoch"] as? Int)
+
+        let singleStage = try dispatch(agent, ["op": "layout", "id": stageId])
+        let singleSibling = try dispatch(agent, ["op": "layout", "id": siblingId])
+        let singleStageVp = try XCTUnwrap(((singleStage["node"] as? [String: Any])?["space"] as? [String: Any])?["viewport"] as? [String: Double])
+        let singleSiblingVp = try XCTUnwrap(((singleSibling["node"] as? [String: Any])?["space"] as? [String: Any])?["viewport"] as? [String: Double])
+
+        let byTarget = try dispatch(agent, ["op": "layout", "targets": ["stage", "sibling", "missing", "stage"]])
+        XCTAssertNil(byTarget["error"])
+        XCTAssertNil(byTarget["nodes"])
+        XCTAssertEqual(spy.treeCalls, 1, "layout targets must not request iframe guest outlines via webviews.tree")
+        XCTAssertEqual(byTarget["generation"] as? Int, treeGeneration)
+        XCTAssertEqual(byTarget["incarnation"] as? Int, treeIncarnation)
+        XCTAssertEqual(byTarget["epoch"] as? Int, treeEpoch)
+        XCTAssertEqual(byTarget["ids"] as? [Int], [stageId, siblingId])
+        let targetTree = try XCTUnwrap(byTarget["tree"] as? [[String: Any]])
+        XCTAssertFalse(targetTree.isEmpty)
+        let targetDetails = try XCTUnwrap(byTarget["details"] as? [[String: Any]])
+        XCTAssertEqual(targetDetails.count, 2)
+        for detail in targetDetails {
+            XCTAssertEqual(detail["generation"] as? Int, treeGeneration)
+            XCTAssertEqual(detail["incarnation"] as? Int, treeIncarnation)
+            XCTAssertEqual(detail["epoch"] as? Int, treeEpoch)
+        }
+        XCTAssertEqual(targetDetails[0]["id"] as? Int, stageId)
+        XCTAssertEqual((targetDetails[0]["props"] as? [String: Any])?["testId"] as? String, "stage")
+        XCTAssertEqual(targetDetails[1]["id"] as? Int, siblingId)
+        XCTAssertEqual((targetDetails[1]["props"] as? [String: Any])?["testId"] as? String, "sibling")
+        XCTAssertEqual(try XCTUnwrap((targetDetails[0]["space"] as? [String: Any])?["viewport"] as? [String: Double]), singleStageVp)
+        XCTAssertEqual(try XCTUnwrap((targetDetails[1]["space"] as? [String: Any])?["viewport"] as? [String: Double]), singleSiblingVp)
+
+        for bad: [String: Any] in [
+            ["op": "layout", "targets": [] as [String]],
+            ["op": "layout", "id": stageId, "targets": ["stage"], "world": true],
+            ["op": "layout", "targets": ["stage"], "entity": "hero"],
+            ["op": "layout", "targets": ["stage"], "agree": false],
+            ["op": "layout", "targets": ["stage"], "native": false],
+            ["op": "layout", "targets": [1]],
+            ["op": "layout", "targets": Array(repeating: "stage", count: Agent.maxLayoutTargets + 1)],
+            ["op": "layout", "agree": true, "world": true],
+            ["op": "layout", "id": stageId, "native": [:] as [String: Any], "world": true],
+        ] {
+            let reply = try dispatch(agent, bad)
+            XCTAssertEqual(reply["malformed"] as? Bool, true, "expected malformed refusal for \(bad), got \(reply)")
+        }
+
+        // Canonically equivalent testIds (`\u{00e9}` vs `e\u{0301}`) match and deduplicate by UTF-8 bytes,
+        // matching the runner, web, and painted hosts rather than Swift String canonical equality.
+        let composed = "\u{00e9}"
+        let decomposed = "e\u{0301}"
+        let rawPayload = try JSONSerialization.data(withJSONObject: [
+            "nodes": [
+                ["id": 10, "props": ["testId": composed]],
+                ["id": 11, "props": ["testId": decomposed]],
+            ],
+            "targets": [composed, decomposed, composed],
+        ])
+        let parsed = try decode(rawPayload)
+        let canonNodes = try XCTUnwrap(parsed["nodes"] as? [[String: Any]])
+        let canonTargets = try XCTUnwrap(parsed["targets"] as? [String])
+        XCTAssertEqual(Agent.resolveLayoutTargetIds(nodes: canonNodes, targets: [canonTargets[0]]), [10])
+        XCTAssertEqual(Agent.resolveLayoutTargetIds(nodes: canonNodes, targets: [canonTargets[1]]), [11])
+        XCTAssertEqual(Agent.resolveLayoutTargetIds(nodes: canonNodes, targets: canonTargets), [10, 11])
+    }
+
+    func testLayoutSnapshotPinsCommitAndRefusesSpannedCommits() throws {
+        let viewport = CGSize(width: 390, height: 844)
+        let treeNodes: [[String: Any]] = [
+            ["id": 1, "type": "Button", "props": ["testId": "row"]],
+            ["id": 2, "type": "Box", "props": ["testId": "row-at"]],
+        ]
+        func treeReply(_ tags: Agent.SnapshotTags) -> [String: Any] {
+            [
+                "generation": tags.generation,
+                "incarnation": tags.incarnation,
+                "epoch": tags.epoch,
+                "nodes": treeNodes,
+            ]
+        }
+        func detailReply(_ id: Int, testId: String, top: Double, tags: Agent.SnapshotTags) -> [String: Any] {
+            [
+                "generation": tags.generation,
+                "incarnation": tags.incarnation,
+                "epoch": tags.epoch,
+                "id": id,
+                "type": id == 1 ? "Button" : "Box",
+                "props": ["testId": testId],
+                "space": ["viewport": ["x": 0.0, "y": top, "w": 120.0, "h": 40.0]],
+            ]
+        }
+
+        // Consistent commit preserves generation, incarnation and epoch from the resolving tree.
+        let pinned = Agent.SnapshotTags(generation: 3, incarnation: 2, epoch: 7)
+        let ok = Agent.assembleLayoutTargets(
+            targets: ["row", "row-at"],
+            readTree: { treeReply(pinned) },
+            applyVisibility: { $0 },
+            readDetails: { ids, expected in
+                Agent.assembleLayoutDetails(
+                    ids: ids,
+                    expected: expected,
+                    readTags: { pinned },
+                    readDetail: { id in detailReply(id, testId: id == 1 ? "row" : "row-at", top: id == 1 ? 26 : 20, tags: pinned) },
+                    clock: 300,
+                    viewport: viewport
+                )
+            }
+        )
+        XCTAssertNil(ok["error"])
+        XCTAssertEqual(Agent.SnapshotTags(ok), pinned)
+        XCTAssertEqual(ok["ids"] as? [Int], [1, 2])
+        XCTAssertEqual((ok["details"] as? [[String: Any]])?.count, 2)
+
+        // Commit adding a second `row` between the tree read and detail #1 refuses the snapshot.
+        let nextEpoch = Agent.SnapshotTags(generation: 3, incarnation: 2, epoch: 8)
+        let afterTreeCommit = Agent.assembleLayoutTargets(
+            targets: ["row", "row-at"],
+            readTree: { treeReply(pinned) },
+            applyVisibility: { $0 },
+            readDetails: { ids, expected in
+                Agent.assembleLayoutDetails(
+                    ids: ids,
+                    expected: expected,
+                    readTags: { nextEpoch },
+                    readDetail: { id in detailReply(id, testId: id == 1 ? "row" : "row-at", top: 20, tags: nextEpoch) },
+                    clock: 300,
+                    viewport: viewport
+                )
+            }
+        )
+        XCTAssertNotNil(afterTreeCommit["error"] as? String)
+        XCTAssertNil(afterTreeCommit["malformed"])
+        XCTAssertNil(afterTreeCommit["details"])
+
+        // Commit between detail #1 (`row.top = 26` at epoch 7) and detail #2 (`row-at.top = 20` at epoch 8) is refused.
+        let midDetailsCommit = Agent.assembleLayoutTargets(
+            targets: ["row", "row-at"],
+            readTree: { treeReply(pinned) },
+            applyVisibility: { $0 },
+            readDetails: { ids, expected in
+                Agent.assembleLayoutDetails(
+                    ids: ids,
+                    expected: expected,
+                    readTags: { nextEpoch },
+                    readDetail: { id in
+                        id == 1
+                            ? detailReply(1, testId: "row", top: 26, tags: pinned)
+                            : detailReply(2, testId: "row-at", top: 20, tags: nextEpoch)
+                    },
+                    clock: 300,
+                    viewport: viewport
+                )
+            }
+        )
+        XCTAssertNotNil(midDetailsCommit["error"] as? String)
+        XCTAssertNil(midDetailsCommit["malformed"])
+        XCTAssertNil(midDetailsCommit["details"])
+
+        // Commit after the last detail before the final tags read is refused (including empty `ids`).
+        for wanted in [["row", "row-at"], ["missing"]] {
+            let afterDetailsCommit = Agent.assembleLayoutTargets(
+                targets: wanted,
+                readTree: { treeReply(pinned) },
+                applyVisibility: { $0 },
+                readDetails: { ids, expected in
+                    Agent.assembleLayoutDetails(
+                        ids: ids,
+                        expected: expected,
+                        readTags: { nextEpoch },
+                        readDetail: { id in detailReply(id, testId: id == 1 ? "row" : "row-at", top: 20, tags: pinned) },
+                        clock: 300,
+                        viewport: viewport
+                    )
+                }
+            )
+            XCTAssertNotNil(afterDetailsCommit["error"] as? String, "expected refusal for \(wanted)")
+            XCTAssertNil(afterDetailsCommit["malformed"], "commit span must stay a host refusal for \(wanted)")
+            XCTAssertNil(afterDetailsCommit["details"])
+        }
+
+        // Generation change, incarnation change, and omitted detail commit tags are all refused.
+        for shifted in [
+            Agent.SnapshotTags(generation: 4, incarnation: 2, epoch: 7),
+            Agent.SnapshotTags(generation: 3, incarnation: 3, epoch: 7),
+        ] {
+            let changed = Agent.assembleLayoutDetails(
+                ids: [1, 2],
+                expected: pinned,
+                readTags: { shifted },
+                readDetail: { id in detailReply(id, testId: id == 1 ? "row" : "row-at", top: 20, tags: shifted) },
+                clock: 300,
+                viewport: viewport
+            )
+            XCTAssertNotNil(changed["error"] as? String)
+            XCTAssertNil(changed["malformed"])
+            XCTAssertNil(changed["details"])
+        }
+
+        // Missing or invalid commit identity is a protocol fault (`malformed: true`), never a deferred host refusal.
+        for badDetail: [String: Any] in [
+            ["id": 1, "type": "Button", "props": ["testId": "row"]],
+            ["generation": -1, "incarnation": 2, "epoch": 7, "id": 1, "type": "Button", "props": ["testId": "row"]],
+            ["generation": 3, "incarnation": true, "epoch": 7, "id": 1, "type": "Button", "props": ["testId": "row"]],
+            ["error": "node #1: unreadable"],
+        ] {
+            let missingTagsDetail = Agent.assembleLayoutDetails(
+                ids: [1],
+                expected: pinned,
+                readTags: { pinned },
+                readDetail: { _ in badDetail },
+                clock: 300,
+                viewport: viewport
+            )
+            XCTAssertEqual(missingTagsDetail["malformed"] as? Bool, true, "missing/invalid detail tags must set malformed: \(badDetail)")
+            XCTAssertNotNil(missingTagsDetail["error"] as? String)
+            XCTAssertNil(missingTagsDetail["details"])
+        }
+
+        let unreadableFinalTags = Agent.assembleLayoutDetails(
+            ids: [1],
+            expected: pinned,
+            readTags: { nil },
+            readDetail: { id in detailReply(id, testId: "row", top: 20, tags: pinned) },
+            clock: 300,
+            viewport: viewport
+        )
+        XCTAssertEqual(unreadableFinalTags["malformed"] as? Bool, true)
+        XCTAssertNotNil(unreadableFinalTags["error"] as? String)
+        XCTAssertNil(unreadableFinalTags["details"])
+
+        for badTree: [String: Any]? in [
+            nil,
+            ["nodes": treeNodes, "incarnation": 2, "epoch": 7],
+            ["generation": 3, "incarnation": 2, "epoch": 7],
+        ] {
+            let unreadableTree = Agent.assembleLayoutTargets(
+                targets: ["row"],
+                readTree: { badTree },
+                applyVisibility: { $0 },
+                readDetails: { _, _ in XCTFail("readDetails must not run for unreadable tree"); return [:] }
+            )
+            XCTAssertEqual(unreadableTree["malformed"] as? Bool, true)
+            XCTAssertNotNil(unreadableTree["error"] as? String)
+            XCTAssertNil(unreadableTree["details"])
+        }
+    }
+
+    /// A layout snapshot joins the runner's tree to the presenter's views. A batch the runner made after the
+    /// carrier's `drainAll` (one the owner published, or on the Mac one that staged) lands before the read; one that
+    /// cannot land refuses the read as a host refusal, not a malformed reply.
+    @MainActor
+    func testLayoutSnapshotReadsTheCommitThePresenterApplied() throws {
+        let (session, agent, ids) = try boot("AGENT_LAYOUT_SWAP")
+        defer { session.destroy() }
+        let swap = UInt32(try XCTUnwrap(ids["swap"]))
+        let first = try XCTUnwrap(ids["row"]), second = try XCTUnwrap(ids["other"])
+        func rowTop() throws -> (id: Int, top: Double) {
+            let reply = try dispatch(agent, ["op": "layout", "targets": ["row"]])
+            XCTAssertNil(reply["error"], "\(reply)")
+            let detail = try XCTUnwrap((reply["details"] as? [[String: Any]])?.first, "\(reply)")
+            let viewport = try XCTUnwrap((detail["space"] as? [String: Any])?["viewport"] as? [String: Any])
+            return (try XCTUnwrap(detail["id"] as? Int), try XCTUnwrap(viewport["y"] as? Double))
+        }
+        let resting = try rowTop()
+        XCTAssertEqual(resting.id, first)
+
+        // The owner's press, published and not landed: the runner's "row" is the second box, 140 points lower.
+        session.publishTickForTests(session.runtime.press(swap, now: session.now()))
+        let pressed = try rowTop()
+        XCTAssertEqual(pressed.id, second)
+        XCTAssertEqual(pressed.top - resting.top, 140, accuracy: 0.5)
+
+        // A single published batch mid-apply (`landFill` already removed it from `pending` before calling `applyNow`):
+        // every queue is empty, yet the presenter still holds the old rectangle until `presenter.apply` runs.
+        var landingCallbackRuns = 0
+        session.onApplyForTests = { _ in
+            landingCallbackRuns += 1
+            XCTAssertNil(session.stage)
+            XCTAssertTrue(session.pending.isEmpty)
+            XCTAssertFalse(session.hasPublished())
+            let refused = try! self.dispatch(agent, ["op": "layout", "targets": ["row"]])
+            XCTAssertNotNil(refused["error"] as? String, "single-batch landFill callback must refuse targets: \(refused)")
+            XCTAssertNil(refused["malformed"])
+            XCTAssertNil(refused["details"])
+        }
+        defer { session.onApplyForTests = nil }
+        session.publishTickForTests(session.runtime.press(swap, now: session.now()))
+        session.landFill()
+        session.onApplyForTests = nil
+        XCTAssertEqual(landingCallbackRuns, 1)
+        let backAfterSingleLanding = try rowTop()
+        XCTAssertEqual(backAfterSingleLanding.id, first)
+        XCTAssertEqual(backAfterSingleLanding.top, resting.top, accuracy: 0.5)
+
+        // A single direct `apply` mid-apply (`landing` is false and every queue is empty; `insideApply` is true).
+        var directCallbackRuns = 0
+        session.onApplyForTests = { _ in
+            directCallbackRuns += 1
+            XCTAssertFalse(session.landing)
+            XCTAssertTrue(session.insideApply)
+            XCTAssertNil(session.stage)
+            XCTAssertTrue(session.pending.isEmpty)
+            XCTAssertFalse(session.hasPublished())
+            let refused = try! self.dispatch(agent, ["op": "layout", "targets": ["row"]])
+            XCTAssertNotNil(refused["error"] as? String, "single-batch direct apply callback must refuse targets: \(refused)")
+            XCTAssertNil(refused["malformed"])
+            XCTAssertNil(refused["details"])
+        }
+        session.apply(session.runtime.press(swap, now: session.now()))
+        session.onApplyForTests = nil
+        XCTAssertEqual(directCallbackRuns, 1)
+        let directApplied = try rowTop()
+        XCTAssertEqual(directApplied.id, second)
+        XCTAssertEqual(directApplied.top - resting.top, 140, accuracy: 0.5)
+
+        // A request served inside a landing cannot land what the owner published meanwhile.
+        session.landing = true
+        session.publishTickForTests(session.runtime.press(swap, now: session.now()))
+        let refused = try dispatch(agent, ["op": "layout", "targets": ["row"]])
+        XCTAssertNotNil(refused["error"] as? String, "\(refused)")
+        XCTAssertNil(refused["malformed"])
+        XCTAssertNil(refused["details"])
+        session.landing = false
+        let back = try rowTop()
+        XCTAssertEqual(back.id, first)
+        XCTAssertEqual(back.top, resting.top, accuracy: 0.5)
+
+        #if os(macOS)
+        // Under the platform's timing the press's batch stages, and the read reveals it first. An occluded window
+        // would make the page hidden, which stages at once (`stagesAtOnce`); one ordered out counts for nothing.
+        let minimumOps = StagePlan.minimumOps
+        StagePlan.minimumOps = 5
+        defer { StagePlan.minimumOps = minimumOps }
+        windows.last?.orderOut(nil)
+        session.clock = nil
+        session.apply(session.runtime.press(swap, now: session.now()))
+        XCTAssertNotNil(session.stage, "the press's batch stages")
+        let revealed = try rowTop()
+        XCTAssertNil(session.stage)
+        XCTAssertEqual(revealed.id, second)
+        XCTAssertEqual(revealed.top - resting.top, 140, accuracy: 0.5)
+        #endif
     }
 }
 #endif

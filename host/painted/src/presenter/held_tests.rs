@@ -144,7 +144,7 @@ fn a_held_active_is_the_press_paint_until_real_input_lets_it_go() {
     assert_eq!(pixel(&mut p, at), BLUE);
     // `layout` says what is held and the rows it shows.
     let card = view(&p, "card");
-    let layout: Value = serde_json::from_str(&p.layout_held(Some(card), false)).unwrap();
+    let layout: Value = serde_json::from_str(&p.layout_json(Some(card), false)).unwrap();
     assert_eq!(
         layout["node"]["held"]["rows"],
         json!([{"name": "press_background_color", "value": "#0000ff"}])
@@ -158,7 +158,7 @@ fn a_held_active_is_the_press_paint_until_real_input_lets_it_go() {
     );
     let own = layout["node"].clone();
     let layout: Value =
-        serde_json::from_str(&p.layout_held(Some(view(&p, "child")), false)).unwrap();
+        serde_json::from_str(&p.layout_json(Some(view(&p, "child")), false)).unwrap();
     assert_eq!(
         layout["node"]["held"]["rows"],
         json!([{"name": "press_background_color", "value": "#0000ff"}]),
@@ -220,7 +220,7 @@ fn a_held_hover_or_focus_is_the_look_until_the_pointer_or_focus_crosses() {
     );
     assert_eq!(pixel(&mut p, at), YELLOW, "at once, no handler told");
     let card = view(&p, "card");
-    let layout: Value = serde_json::from_str(&p.layout_held(Some(card), false)).unwrap();
+    let layout: Value = serde_json::from_str(&p.layout_json(Some(card), false)).unwrap();
     assert_eq!(
         layout["node"]["held"]["rows"],
         json!([{"name": "background_color", "value": "#ffff00"}])
@@ -728,4 +728,44 @@ fn a_frame_of_another_plan_and_an_earlier_streams_let_go_say_nothing() {
     // Nor is a frame kept on the old stream taken again on the new one.
     p.rehold();
     assert!(p.held().is_none() && reports(&mut p).is_empty());
+}
+
+/// Both targeted layout forms (`id` and `targets`) share the same
+/// held-state decoration on both the held control and an asked child inside it.
+#[test]
+fn layout_snapshots_include_held_state_matching_single_layout() {
+    let mut p = boot();
+    let card = view(&p, "card");
+    let child = view(&p, "child");
+    let held_reply: Value = serde_json::from_str(&crate::agent::handle(
+        &mut p,
+        &format!(r#"{{"op":"tap","id":{child},"holdState":"active"}}"#),
+    ))
+    .unwrap();
+    assert_eq!(held_reply["holdState"], "active", "{held_reply}");
+    let single_card: Value = serde_json::from_str(&crate::agent::handle(
+        &mut p,
+        &format!(r#"{{"op":"layout","id":{card}}}"#),
+    ))
+    .unwrap();
+    let single_child: Value = serde_json::from_str(&crate::agent::handle(
+        &mut p,
+        &format!(r#"{{"op":"layout","id":{child}}}"#),
+    ))
+    .unwrap();
+    assert_eq!(single_card["node"]["held"]["state"], "active");
+    assert_eq!(
+        single_card["node"]["held"]["rows"],
+        json!([{"name": "press_background_color", "value": "#0000ff"}])
+    );
+    assert_eq!(single_child["node"]["held"], single_card["node"]["held"]);
+
+    let by_targets: Value = serde_json::from_str(&crate::agent::handle(
+        &mut p,
+        r#"{"op":"layout","targets":["card","child"]}"#,
+    ))
+    .unwrap();
+    assert_eq!(by_targets["ids"], json!([card, child]));
+    assert_eq!(by_targets["details"][0], single_card["node"]);
+    assert_eq!(by_targets["details"][1], single_child["node"]);
 }

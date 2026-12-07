@@ -13,7 +13,14 @@ import { evaluateDragCheckpoints, planDragStep } from './agent-drag-during.mjs';
 import { dragExpectation } from './agent-drag-out.mjs';
 import { nameExpectation } from './agent-ax.mjs';
 import { equalJson } from '../host/web-js/declared-values.js';
-import { compareBox, offsetBoxMeasure, samplePoints } from './agent-compare.mjs';
+import {
+  compareBox,
+  compareLayoutMeasures,
+  measureLayoutBox,
+  samplePoints,
+  unopenedHint,
+} from './agent-compare.mjs';
+export { unopenedHint } from './agent-compare.mjs';
 import { perfDelta, readBox } from './agent-inspect.mjs';
 import { compareWithFreshBuild } from './agent-rebuild.mjs';
 import { backendClock, backendClockNote, backendHead } from './agent-backend-clock.mjs';
@@ -78,18 +85,6 @@ function runsOf(nodes, node, live = false) {
   return runs;
 }
 
-/** For a target no view carries: the tab panels never opened, whose contents do not exist until their tab is first
- * selected (LLP 1075.003 §3.7), each with the step that selects it. Nothing is opened for the drive. */
-export function unopenedHint(nodes) {
-  const panels = nodes.filter((n) => n.unopened);
-  if (!panels.length) return '';
-  const named = panels.map((p) => {
-    const tab = nodes.find((n) => n.props.accessibilityRole === 'tab' && p.props.id != null && n.props.accessibilityControls === p.props.id);
-    return `${p.props.testId ?? p.props.id ?? `#${p.id}`}${tab ? ` (\`tap ${tab.props.testId ?? tab.id}\`)` : ''}`;
-  });
-  return `; not yet opened: ${named.join(', ')}, a tab whose views exist once it is first selected`;
-}
-
 /** The node a test's target names in a tree: a covered screen's copy only when no active one carries it (shop F16). */
 const targetNode = (nodes, target) => { const matches = nodes.filter((n) => n.props.testId === target); return matches.find((m) => !m.inactive) ?? matches[0]; };
 
@@ -134,41 +129,24 @@ export function focusedExpectation(nodes, target) {
   return { message: `expected "${target}" focused, ${was}` };
 }
 
-/** Read presented boxes in viewport points. Both sides of a comparison use the same tree snapshot. */
+/** Read presented boxes in viewport points through targeted `layout <id>` reads. Both sides of a comparison use the same tree snapshot. */
 export async function layoutExpectation(s, nodes, st) {
-  const round = v => Math.round(v * 100) / 100;
   async function measure({ target, dimension }) {
     const n = targetNode(nodes, target), said = `${dimension} of "${target}"`;
     if (!n) return { message: `${said} is absent (no view carries that testId${unopenedHint(nodes)})` };
     if (n.unshown) return { message: `testId "${target}" is in the tree, but ${n.unshown}`, unshown: true };
-    const space = (await s.layout(n.id)).node?.space;
-    let box;
-    try { box = readBox(space?.viewport, n.id); } catch (e) { return { message: `${said} is unknown: ${e.message}` }; }
-    if (!box) return { message: `${said} is unknown: ${space?.unavailable ?? 'the host reports no box for it'}` };
-    const { x, y, w, h } = box;
-    if (dimension === 'baseline' && !Number.isFinite(space.baseline))
-      return { message: `${said} is unknown: the host reports no text baseline for it` };
-    const values = { baseline: space.baseline, width: w, height: h, x, left: x, y, top: y, right: x + w, bottom: y + h, centerX: x + w / 2, centerY: y + h / 2 };
-    return { value: round(values[dimension]), said, size: `${round(w)}×${round(h)}` };
+    const reply = await s.layout(n.id);
+    if (reply?.error) throw Object.assign(new Error(`layout: ${reply.error}`), { reply });
+    const detail = reply?.node;
+    if (detail?.error) throw Object.assign(new Error(`layout: ${detail.error}`), { reply: detail });
+    const space = detail?.space;
+    return measureLayoutBox(space?.viewport, n.id, said, dimension, space?.baseline, space?.unavailable);
   }
   const lhs = await measure(st);
   if (lhs.message) return lhs;
   const rhs = typeof st.value === 'number' ? { value: st.value } : await measure(st.value);
   if (rhs.message) return rhs;
-  const offset = st.value?.offset;
-  const shifted = offset === undefined || offset === 0 ? null : offsetBoxMeasure(lhs.value, rhs.value, offset, st.tolerance ?? 0);
-  const delta = shifted?.delta ?? lhs.value - rhs.value;
-  const tolerance = shifted?.tolerance ?? (st.tolerance ? st.tolerance + Number.EPSILON * Math.max(1, Math.abs(lhs.value), Math.abs(rhs.value)) : 0);
-  const holds = { equal: delta >= -tolerance && delta <= tolerance, 'at-least': delta >= -tolerance, 'at-most': delta <= tolerance };
-  if (holds[st.comparison]) return null;
-  const sign = { equal: offset === undefined ? '' : '== ', 'at-least': '>= ', 'at-most': '<= ' }[st.comparison];
-  let expected = rhs.said ? `${rhs.said} (${rhs.value})` : rhs.value;
-  if (offset !== undefined) {
-    const move = offset < 0 ? `- ${-offset}` : `+ ${offset}`;
-    expected = `${rhs.said} ${move} (${rhs.value} ${move} = ${shifted?.formatTarget() ?? rhs.value})`;
-  }
-  const within = st.tolerance === undefined ? '' : ` within ${st.tolerance} pt`;
-  return { message: `${lhs.said} is ${lhs.value}, expected ${sign}${expected}${within} (its box is ${lhs.size})` };
+  return compareLayoutMeasures(lhs, rhs, st);
 }
 
 async function paintExpectation(s, st, file) {

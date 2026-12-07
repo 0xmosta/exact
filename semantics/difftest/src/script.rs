@@ -730,6 +730,10 @@ mod tests {
                 "tap \"add\" drag 0 -40 mouse hold 300 during \"expect state n >= 1\"",
                 "drag",
             ),
+            (
+                "tap \"add\" drag 0 0 press 300 hold 300 during \"expect layout \\\"add\\\" top >= layout \\\"at\\\" top + 2\"",
+                "drag",
+            ),
             ("pick \"file\" cancel", "pick"),
             ("resize 800x600", "resize"),
             ("prefer color-scheme dark", "prefer"),

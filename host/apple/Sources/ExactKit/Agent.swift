@@ -351,6 +351,7 @@ public final class Agent {
         if !session.frameHealth.liveCapture, ExactEnv.agentFreezes || !ExactEnv.agentMode || op == "perf" {
             session.measurePerf()
         }
+        if op == "layout", let inspected = inspectLayout(req) { emit(tagged(inspected)); return }
         if Agent.worldRequest(req) { emit(tagged(world(req))); return }
         // `tap @t` / `type @t` answer a held device request in the library,
         // before any view is looked up (LLP 1069.007 D4).
@@ -391,7 +392,7 @@ public final class Agent {
             tree = MediaLink.pictureDecorate?(self, tree) ?? tree // LLP 1042 §9.1
             #endif
             emit(session.canvases.decorate(req, tree))
-        case "layout": emit(tagged(inspectLayout(req) ?? layout(req))) // LLP 1080.001: `native`, `agree`
+        case "layout": emit(tagged(layout(req)))
         #if os(iOS) || os(tvOS)
         case "boxes": emit(tagged(boxes()))
         #else
@@ -701,12 +702,11 @@ public final class Agent {
 
     /// `layout <node>` for a live node the host mounted no view for (a native
     /// button's face draws its svg): the runner's rows, no box, and why.
-    static func unmounted(_ node: [String: Any], into reply: [String: Any], now: Double) -> [String: Any] {
-        var node = node, reply = reply
+    static func unmounted(_ node: [String: Any], now: Double) -> [String: Any] {
+        var node = node
         node["native"] = ["mounted": false, "reason": "no view of its own: the host draws it inside another's (a native control's face)"]
         node["observed"] = ["clock": now, "wall": Date().timeIntervalSince1970 * 1000]
-        reply["node"] = node
-        return reply
+        return node
     }
 
     // Whole logical points, with an area ceiling to keep this diagnostic

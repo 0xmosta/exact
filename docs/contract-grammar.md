@@ -1624,13 +1624,29 @@ refuses it; macOS drags with the mouse anyway). A finger's drag the browser
 takes to scroll an ancestor ends in `panrelease` and a `pan cancelled` journal
 line naming the `touch-action` that keeps it. `during "op" …`: each quoted op is a read
 (`tree`, `layout`, `state`, `logs`, `screenshot`), `clock`, or — on a leg that
-moves — a single-reply expectation (`expect state …`, `expect tree has|missing
-"…"`, `expect text "…" == "…"`), run while the contact is down, after its leg's
-move and before its hold (LLP 1080.000 §11 AR6). Plain reads return their
+moves, or on an explicit zero-travel leg (`drag 0 0`, `then 0 0`) with `hold > 0` —
+a checkpoint expectation (`expect state …`, `expect tree has|missing "…"`,
+`expect text "…" == "…"`, `expect layout …`), run while the contact is down, after its
+leg's press or move and inside its hold (LLP 1080.000 §11 AR6). Plain reads return their
 replies in a drive's `during` list (`bun exact.mjs agent macos 'tap knob drag 0
 40 mouse hold 300 during "state"'`) and are not compared in a test file. A
-checkpoint expectation sends the same plain `state` or `tree` read at the
-waypoint, keeps its reply, and compares it once in order after the drag lifts —
+checkpoint `expect state`, `expect tree` or `expect text` sends the plain `state` or
+`tree` read at the waypoint. A checkpoint `expect layout` resolves its operands and
+measures their geometry in one host layout snapshot via the host's targeted geometry
+routine, refusing unlisted, ambiguous, unshown or boxless operands after reveal and
+before pointer down (`baseline` on either operand is refused at parse and plan time).
+The runner verifies that every entry in the returned tree has a unique node id, that
+the snapshot's returned ids match the uniquely resolved, shown targets in its tree, and
+that each detail matches its tree entry's id, `testId`, type, generation, incarnation
+and epoch, with a box of finite or null coordinates and no negative size. An Apple host
+lands what the runner committed before it reads and refuses the read during an active
+landing or apply or while an unapplied batch remains; an attached painted display
+likewise refuses the read until its acknowledged frame matches the runner's commit. A
+contradictory or malformed reply aborts the drag
+and stops subsequent test steps (cancelling the contact where the carrier can, lifting
+on macOS where AppKit has no cancel, and waiting for an already scheduled iOS
+`--touch platform` gesture to finish before surfacing the error). The runner keeps
+each checkpoint's reply and compares it once in order after the drag lifts —
 one sample with no retry (an ordinary `expect` step after the drag reads the
 state after lift), failing with its leg number (`checkpoint 1: moves is 0,
 expected >= 1`). Because a plain `state` read masks live password field values,
@@ -1639,11 +1655,12 @@ leg number without printing either value (authored literals are not checked). Wh
 checkpoint asserts is the reply read at that waypoint and nothing about how the
 drag ended: the drag step itself passes or fails exactly as a plain `during`
 drag does, so a test that cares how the gesture ended asserts it with an
-`expect` after the step. Stationary legs (`dx` and `dy` both 0, including a
+`expect` after the step. Stationary legs without `hold > 0` (and any
 `drag to` whose resolved delta is zero, which is refused before pointer input is
-sent), more than 32
-checkpoint expectations on one leg, and every other `expect` form (such as
-`expect layout`, `expect sample` and `expect screenshot`) are refused by name.
+sent), `baseline` inside `during "expect layout …"`, more than 32
+checkpoint expectations on one leg, more than 64 distinct `expect layout` targets
+across one drag, and every other `expect` form (such as
+`expect sample` and `expect screenshot`) are refused by name.
 The gesture takes its `press`,
 `over` and `hold` on the test's clock, so `performanceNow()` in the app's pointer
 actions reads them: a move's samples are a frame apart on the clock, the first

@@ -265,7 +265,7 @@ export async function dragTap({ s, carrier, node, target, host, timing, tapRefus
     const real = carrier.touches ? ['past the screen a drag is the scroll view\'s own (recognized), not a real touch: one ends inside the screen'] : [];
     return noted(await s.landed({ ...r, target, ...(scrolled ? { scrolled } : {}), drag: said, carrier: host, mode: timing }), [...real, ...still(r, target), ...await reorderNotes(s, mark)]);
   }
-  if (opts.beforeInput) opts.beforeInput(legs);
+  if (opts.beforeInput) await opts.beforeInput(legs);
   // Each op runs with input refused; the runner path bounds each one by the gesture.
   const held = (op) => async () => { s.held = target; try { return await op(); } finally { s.held = null; } };
   if (carrier.touches) {

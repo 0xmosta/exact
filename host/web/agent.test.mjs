@@ -1133,7 +1133,7 @@ test('a targeted wasm tree reads logical runs with browser activity inherited fr
 
 // Uncontrolled fields live in the presenter; inspection must read what the
 // person typed without writing it into Contract state.
-test('wasm tree and node detail report live text field values without mutating runner props', () => {
+test('wasm tree and node detail report live text field values without mutating runner props', async () => {
   const f = fixture();
   vm.runInContext(declaration('tree'), f);
   for (const C of [f.HTMLInputElement, f.HTMLTextAreaElement]) {
@@ -1149,6 +1149,15 @@ test('wasm tree and node detail report live text field values without mutating r
     field.value = '';
     expect(f.exact.agent({ op: 'tree' }).nodes[0].props.value).toBe('');
   }
+  const byTarget = f.exact.agent({ op: 'layout', targets: ['field', 'missing'] });
+  expect(byTarget.nodes).toBeUndefined();
+  expect(byTarget.ids).toEqual([1]);
+  expect(byTarget.tree[0].props.testId).toBe('field');
+  expect(byTarget.details[0].id).toBe(1);
+  const bad = [{ targets: [] }, { id: 1, targets: ['field'], world: true }, { targets: ['field'], entity: 'hero' }, { targets: ['field'], agree: false }, { targets: ['field'], native: false }, { targets: [1] }, { targets: Array(65).fill('field') }, { agree: true, world: true }, { id: 1, native: {}, world: true }];
+  for (const req of bad) expect(f.exact.agent({ op: 'layout', ...req }).malformed).toBe(true);
+  f.exact.gpu = { settled: async () => [], handle() { throw new Error('world reached'); } };
+  for (const req of bad) expect((await f.exact.agent({ op: 'layout', ...req })).malformed).toBe(true);
 });
 
 function listFixture() {

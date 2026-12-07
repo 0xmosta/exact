@@ -8,12 +8,13 @@
 // Everything is measured on a grid of one cell a point, each cell the area mean of the pixels it covers (flattened on
 // white first). Two cells match when each lies within INK of the other's 3×3 neighbourhood, so anti-aliasing and
 // sub-point offsets do not count.
-import { MalformedOperation } from './agent-keys.mjs';
+import assert from 'node:assert/strict';
+import { MalformedOperation, refusalMessage } from './agent-keys.mjs';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, relative, resolve } from 'node:path';
 import { crop, decodePng, encodePng, readSrgbPng, shrink } from './png.mjs';
-import { scaledLines } from './agent-inspect.mjs';
+import { readBox, scaledLines } from './agent-inspect.mjs';
 
 const INK = 40; // a channel difference (of 255) beyond the other image's neighbourhood that makes a cell differ
 const EDGE = 12; // the least channel difference across a box's edge
@@ -554,6 +555,268 @@ export function offsetBoxMeasure(left, right, offset, within) {
     return `${target < 0n ? '-' : ''}${digits.slice(0, -scale)}${fraction ? `.${fraction}` : ''}`;
   }
   return { delta: lhs - target, tolerance, formatTarget };
+}
+
+/** For a target no view carries: the tab panels never opened, whose contents do not exist until their tab is first
+ * selected (LLP 1075.003 §3.7), each with the step that selects it. Nothing is opened for the drive. */
+export function unopenedHint(nodes) {
+  const panels = nodes.filter((n) => n.unopened);
+  if (!panels.length) return '';
+  const named = panels.map((p) => {
+    const tab = nodes.find((n) => n.props.accessibilityRole === 'tab' && p.props.id != null && n.props.accessibilityControls === p.props.id);
+    return `${p.props.testId ?? p.props.id ?? `#${p.id}`}${tab ? ` (\`tap ${tab.props.testId ?? tab.id}\`)` : ''}`;
+  });
+  return `; not yet opened: ${named.join(', ')}, a tab whose views exist once it is first selected`;
+}
+
+const roundLayout = (v) => Math.round(v * 100) / 100;
+
+/** Most targets one `layout` `targets` snapshot request accepts on every host. */
+export const MAX_LAYOUT_TARGETS = 64;
+
+const isPlainObject = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+const isNonNegNodeId = (v) => Number.isInteger(v) && v >= 0 && v <= 0xFFFF_FFFF;
+const isNonNegSafeInt = (v) => Number.isSafeInteger(v) && v >= 0;
+
+function requireSnapshotIdentity(obj, kind, { requireEpoch = false } = {}) {
+  if (!isPlainObject(obj)) throw new Error(`layout snapshot ${kind} must be a plain object`);
+  if (!isNonNegSafeInt(obj.generation)) throw new Error(`layout snapshot ${kind} omitted valid generation`);
+  if (!isNonNegSafeInt(obj.incarnation)) throw new Error(`layout snapshot ${kind} omitted valid incarnation`);
+  if (requireEpoch && !isNonNegSafeInt(obj.epoch)) throw new Error(`layout snapshot ${kind} omitted valid epoch`);
+  if (obj.epoch !== undefined && !isNonNegSafeInt(obj.epoch)) {
+    throw new Error(`layout snapshot ${kind} returned invalid epoch`);
+  }
+  return { generation: obj.generation, incarnation: obj.incarnation, epoch: obj.epoch };
+}
+
+function assertDetailIdentityMatchesReply(detail, replyTags, { required }) {
+  for (const field of ['generation', 'incarnation', 'epoch']) {
+    const value = detail[field];
+    if (value === undefined) {
+      if (required) throw new Error(`layout snapshot detail omitted valid ${field}`);
+      continue;
+    }
+    if (!isNonNegSafeInt(value)) throw new Error(`layout snapshot detail returned invalid ${field}`);
+    if (value !== replyTags[field]) {
+      throw new Error(`layout snapshot detail ${field} (${value}) contradicted reply ${field} (${replyTags[field]})`);
+    }
+  }
+}
+
+/** A measured detail's geometry, checked before it is kept: `space` is absent or an object; its `viewport` is absent,
+ *  or `{x, y, w, h}` with each coordinate a finite number or null (the host has no finite rectangle, `NO_FINITE_RECT`)
+ *  and no negative size; its `baseline` is absent, null or finite. Anything else is a protocol fault and throws. */
+function assertDetailGeometry(detail) {
+  const space = detail.space;
+  if (space === undefined || space === null) return;
+  if (!isPlainObject(space)) throw new Error(`layout snapshot detail #${detail.id} returned invalid space`);
+  const box = space.viewport;
+  const coordinate = (v) => v === null || Number.isFinite(v);
+  if (box != null && (!isPlainObject(box) || ![box.x, box.y, box.w, box.h].every(coordinate) || box.w < 0 || box.h < 0)) {
+    throw new Error(`layout snapshot detail #${detail.id} returned invalid viewport box ${JSON.stringify(box)}`);
+  }
+  if (space.baseline != null && !Number.isFinite(space.baseline)) {
+    throw new Error(`layout snapshot detail #${detail.id} returned invalid baseline ${JSON.stringify(space.baseline)}`);
+  }
+}
+
+/** The host's refusal on a layout reply or detail (a non-empty `error` or a well-formed `refused`), or null. A
+ *  `malformed` flag, or an `error` or `refused` of any other shape, is a protocol fault and throws: its geometry is
+ *  never trusted and it is never deferred as a refusal. */
+function layoutRefusal(obj, kind) {
+  assert(isPlainObject(obj), `layout snapshot ${kind} must be a plain object`);
+  if (obj.malformed === true) {
+    const message = typeof obj.error === 'string' && obj.error.length ? obj.error : `malformed layout ${kind}`;
+    throw Object.assign(new MalformedOperation(message), { reply: obj });
+  }
+  if (obj.malformed !== undefined && obj.malformed !== false) {
+    throw Object.assign(
+      new MalformedOperation(`layout snapshot ${kind} returned invalid malformed flag`),
+      { reply: obj },
+    );
+  }
+  if (obj.error !== undefined && (typeof obj.error !== 'string' || !obj.error.length)) {
+    throw new Error(`layout snapshot ${kind} returned invalid error`);
+  }
+  if (obj.refused !== undefined && refusalMessage(obj) == null) {
+    throw new Error(`layout snapshot ${kind} returned invalid refusal`);
+  }
+  return obj.error ?? refusalMessage(obj);
+}
+
+/** Whether an error from a host read op is a host-level JSON refusal rather than transport or malformed protocol failure. */
+export function isHostReadRefusal(error) {
+  if (!error || error.transport || error.malformed || !isPlainObject(error.reply)) return false;
+  try { return layoutRefusal(error.reply, 'reply') != null; } catch { return false; }
+}
+
+/** Every entry in a returned tree must be a plain object with a unique non-negative u32 node id. */
+export function assertUniqueTreeNodeIds(nodes) {
+  if (!Array.isArray(nodes)) throw new Error('layout snapshot tree must be an array');
+  const seen = new Set();
+  for (const node of nodes) {
+    if (!isPlainObject(node) || !isNonNegNodeId(node.id)) {
+      throw new Error('layout snapshot tree entry omitted valid node id');
+    }
+    if (seen.has(node.id)) {
+      throw new Error(`layout snapshot tree reused node id #${node.id}`);
+    }
+    seen.add(node.id);
+  }
+}
+
+/** Resolve one `testId` against `nodes`: unique active node, else unique covered node. */
+export function resolveLayoutTarget(nodes, target) {
+  const matches = nodes.filter((n) => n?.props?.testId === target);
+  const active = matches.filter((n) => !n.inactive);
+  const candidates = active.length ? active : matches;
+  if (!candidates.length) return { absent: true };
+  if (candidates.length > 1) return { ambiguous: candidates.length, active: active.length > 0 };
+  const node = candidates[0];
+  if (node.unshown) return { node, unshown: node.unshown };
+  return { node };
+}
+
+/**
+ * Resolve `targets` against the live tree and measure every uniquely resolved shown target's
+ * geometry in one synchronous host `layout` snapshot. Well-formed host read refusals (for example
+ * UIKit moving-target refusals or a commit spanning two valid tags) return `{ error }` so a drag
+ * checkpoint reports them after lift; invalid reply shapes, mismatched counts, returned ids that
+ * contradict the uniquely resolved shown targets in `tree`, missing or contradictory identity,
+ * malformed protocol replies, and transport errors throw.
+ */
+export async function readLayoutTargetsSnapshot(s, targets) {
+  assert(typeof s?.op === 'function', 'layout snapshot requires session.op');
+  assert(
+    Array.isArray(targets) && targets.length >= 1 && targets.length <= MAX_LAYOUT_TARGETS
+      && targets.every((t) => typeof t === 'string'),
+    `layout targets snapshot expects 1..=${MAX_LAYOUT_TARGETS} string testIds`,
+  );
+  let reply;
+  try { reply = await s.op({ op: 'layout', targets }); } catch (error) {
+    if (!isHostReadRefusal(error)) throw error;
+    return { error: layoutRefusal(error.reply, 'reply') };
+  }
+  if (!isPlainObject(reply)) throw new Error('layout snapshot returned invalid reply shape');
+  const replyError = layoutRefusal(reply, 'reply');
+  if (replyError != null) return { error: replyError };
+  const replyTags = requireSnapshotIdentity(reply, 'reply', { requireEpoch: true });
+  const maxIds = new Set(targets).size;
+  if (
+    !Array.isArray(reply.tree)
+    || !Array.isArray(reply.ids)
+    || !Array.isArray(reply.details)
+    || reply.ids.length !== reply.details.length
+    || reply.ids.length > maxIds
+    || reply.tree.some((n) => !isPlainObject(n))
+    || reply.ids.some((id) => !isNonNegNodeId(id))
+    || reply.details.some((d) => !isPlainObject(d))
+  ) {
+    throw new Error('layout snapshot returned mismatched tree or detail count');
+  }
+  assertUniqueTreeNodeIds(reply.tree);
+  const byId = new Map();
+  for (let i = 0; i < reply.ids.length; i++) {
+    if (byId.has(reply.ids[i])) throw new Error('layout snapshot returned duplicate node id');
+    const detail = reply.details[i];
+    const detailError = layoutRefusal(detail, 'detail');
+    assertDetailIdentityMatchesReply(detail, replyTags, { required: detailError == null });
+    if (detailError == null) assertDetailGeometry(detail);
+    byId.set(reply.ids[i], detail);
+  }
+  const expectedIds = [];
+  const seenTargets = new Set();
+  for (const target of targets) {
+    if (seenTargets.has(target)) continue;
+    seenTargets.add(target);
+    const hit = resolveLayoutTarget(reply.tree, target);
+    if (!hit.node || hit.unshown) continue;
+    assert(isNonNegNodeId(hit.node.id), 'validated tree entry must have a valid node id');
+    expectedIds.push(hit.node.id);
+  }
+  if (
+    reply.ids.length !== expectedIds.length
+    || expectedIds.some((id, i) => reply.ids[i] !== id)
+  ) {
+    throw new Error(
+      `layout snapshot ids ([${reply.ids.join(', ')}]) contradicted resolved tree targets ([${expectedIds.join(', ')}])`,
+    );
+  }
+  assert(byId.size === expectedIds.length, 'snapshot detail map must match resolved target ids');
+  return {
+    nodes: reply.tree,
+    byId,
+    generation: replyTags.generation,
+    epoch: replyTags.epoch,
+    incarnation: replyTags.incarnation,
+  };
+}
+
+/** Verify a targeted layout detail identifies the requested operand before trusting its box: the host's refusal on
+ *  the detail is returned as its message, else null. A missing detail, missing or contradictory commit identity
+ *  (`generation`, `incarnation`, `epoch`), or another node id, testId or type than the resolving tree's entry
+ *  throws: a tree and a detail of one commit cannot disagree, so the caller aborts rather than trusting or
+ *  deferring the snapshot. */
+export function validateLayoutDetail(detail, target, expectedNode, treeTags, replyTags) {
+  if (!isPlainObject(detail)) throw new Error(`layout snapshot omitted detail for "${target}" (#${expectedNode.id})`);
+  const detailError = layoutRefusal(detail, 'detail');
+  const enclosing = requireSnapshotIdentity(replyTags, 'reply', { requireEpoch: true });
+  assertDetailIdentityMatchesReply(detail, enclosing, { required: detailError == null });
+  if (detailError != null) return detailError;
+  const resolving = requireSnapshotIdentity(treeTags, 'tree');
+  if (enclosing.generation !== resolving.generation) {
+    throw new Error(`target generation changed during inspection (tree ${resolving.generation}, layout ${enclosing.generation})`);
+  }
+  if (enclosing.incarnation !== resolving.incarnation) {
+    throw new Error(`target incarnation changed during inspection (tree ${resolving.incarnation}, layout ${enclosing.incarnation})`);
+  }
+  const changed = (what) => new Error(`layout: target "${target}" changed during inspection (${what})`);
+  if (detail.id !== expectedNode.id) throw changed(`expected node #${expectedNode.id}, got #${detail.id}`);
+  if (detail.props?.testId !== target) {
+    const actual = detail.props?.testId;
+    throw changed(`node #${expectedNode.id} ${actual != null ? `now carries testId ${JSON.stringify(actual)}` : 'has no testId'}`);
+  }
+  if (typeof expectedNode.type !== 'string' || !expectedNode.type.length || detail.type !== expectedNode.type) {
+    const expected = typeof expectedNode.type === 'string' && expectedNode.type.length ? expectedNode.type : 'a node type';
+    const actual = typeof detail.type === 'string' && detail.type.length
+      ? detail.type
+      : (detail.type == null ? 'no type' : JSON.stringify(detail.type));
+    throw changed(`expected ${expected}, got ${actual}`);
+  }
+  return null;
+}
+
+export function measureLayoutBox(box, id, said, dimension, baseline, unavailable) {
+  let rect;
+  try { rect = readBox(box, id); } catch (e) { return { message: `${said} is unknown: ${e.message}` }; }
+  if (!rect) return { message: `${said} is unknown: ${unavailable ?? 'the host reports no box for it'}` };
+  const { x, y, w, h } = rect;
+  if (dimension === 'baseline' && !Number.isFinite(baseline)) {
+    return { message: `${said} is unknown: the host reports no text baseline for it` };
+  }
+  const values = { baseline, width: w, height: h, x, left: x, y, top: y, right: x + w, bottom: y + h, centerX: x + w / 2, centerY: y + h / 2 };
+  if (!Object.hasOwn(values, dimension)) {
+    return { message: `${said} is unknown: unsupported layout measure ${JSON.stringify(dimension)}` };
+  }
+  return { value: roundLayout(values[dimension]), said, size: `${roundLayout(w)}×${roundLayout(h)}` };
+}
+
+export function compareLayoutMeasures(lhs, rhs, st) {
+  const offset = st.value?.offset;
+  const shifted = offset === undefined || offset === 0 ? null : offsetBoxMeasure(lhs.value, rhs.value, offset, st.tolerance ?? 0);
+  const delta = shifted?.delta ?? lhs.value - rhs.value;
+  const tolerance = shifted?.tolerance ?? (st.tolerance ? st.tolerance + Number.EPSILON * Math.max(1, Math.abs(lhs.value), Math.abs(rhs.value)) : 0);
+  const holds = { equal: delta >= -tolerance && delta <= tolerance, 'at-least': delta >= -tolerance, 'at-most': delta <= tolerance };
+  if (!Object.hasOwn(holds, st.comparison)) throw new Error(`expect layout: unsupported comparison ${JSON.stringify(st.comparison)}`);
+  if (holds[st.comparison]) return null;
+  const sign = { equal: offset === undefined ? '' : '== ', 'at-least': '>= ', 'at-most': '<= ' }[st.comparison];
+  let expected = rhs.said ? `${rhs.said} (${rhs.value})` : rhs.value;
+  if (offset !== undefined) {
+    const move = offset < 0 ? `- ${-offset}` : `+ ${offset}`;
+    expected = `${rhs.said} ${move} (${rhs.value} ${move} = ${shifted?.formatTarget() ?? rhs.value})`;
+  }
+  const within = st.tolerance === undefined ? '' : ` within ${st.tolerance} pt`;
+  return { message: `${lhs.said} is ${lhs.value}, expected ${sign}${expected}${within} (its box is ${lhs.size})` };
 }
 
 /** The CLI's `screenshot <png> compare <reference.png>` (`args` after `screenshot`). On iOS the capture includes the

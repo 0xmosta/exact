@@ -138,7 +138,21 @@ pub(crate) fn answer<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String 
 }
 fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
     let id = || field_num(line, "id").map(|n| n as u32);
-    let q: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
+    let op = field_str(line, "op");
+    let q: serde_json::Value = match serde_json::from_str(line) {
+        Ok(q) => q,
+        // An undecodable `targets` request (`1e400`) must not read as the
+        // plain `layout`, which answers every box.
+        Err(_) if op.as_deref() == Some("layout") => {
+            return malformed("layout: unreadable request");
+        }
+        Err(_) => serde_json::Value::Null,
+    };
+    if op.as_deref() == Some("layout") {
+        if let Err(err) = crate::presenter::layout_json::parse_layout_snapshot(&q) {
+            return err;
+        }
+    }
     if let Some(view) = id() {
         if q["entity"].is_string()
             || field_bool(line, "world")
@@ -169,7 +183,7 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
         p.answer_document(line, &reply);
         return reply;
     }
-    match field_str(line, "op").as_deref() {
+    match op.as_deref() {
         Some("tree") => tree(p, line),
         Some("keyboard") => p.agent_keyboard(&q),
         // The agent's clock presents no frame (LLP 1079 D4); the display
@@ -273,26 +287,7 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
             }
             s
         }
-        // LLP 1080.001: neither inspection form has platform views here.
-        Some("layout") if line.contains("\"agree\"") => format!(
-            "{{\"agreement\":{{\"unavailable\":\"no platform views\"}},{}",
-            &exact_runner::agent::tags(p.host.runner())[1..]
-        ),
-        Some("layout") if line.contains("\"native\"") => {
-            let mut reply: serde_json::Value =
-                match serde_json::from_str(&p.layout_held(id(), field_bool(line, "plan"))) {
-                    Ok(reply) => reply,
-                    Err(_) => return error("layout: unreadable"),
-                };
-            if let Some(o) = reply.as_object_mut() {
-                o.remove("nodes");
-            }
-            if let Some(native) = reply.pointer_mut("/node/native") {
-                native["subviews"] = serde_json::json!({ "unavailable": "no platform views" });
-            }
-            reply.to_string()
-        }
-        Some("layout") => p.layout_held(id(), field_bool(line, "plan")),
+        Some("layout") => p.layout_request(line, &q, id()),
         Some("tap") => {
             // Input variants use the full JSON parser before any delivery.
             let request: serde_json::Value = match serde_json::from_str(line) {
@@ -938,11 +933,14 @@ fn resize<D: DataSource>(p: &mut Presenter<D>, request: &serde_json::Value) -> S
 /// Linux carries an iframe's box but has no web engine (LLP 1020 D5), and
 /// a native module's box but no module (LLP 1024 D1).
 fn tree<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
+    tree_value(p, line).to_string()
+}
+
+pub(crate) fn tree_value<D: DataSource>(p: &mut Presenter<D>, line: &str) -> serde_json::Value {
     p.boxes();
     // @ref LLP 1080.002 D2 — a headless drive has no platform window to query.
     if field_bool(line, "ax") {
-        return serde_json::json!({"ax": {"unavailable": true, "reason": "no AT-SPI tree (LLP 1015 §7)"}})
-            .to_string();
+        return serde_json::json!({"ax": {"unavailable": true, "reason": "no AT-SPI tree (LLP 1015 §7)"}});
     }
     // The request as asked: the runner scopes a target and `shallow`.
     let mut tree: serde_json::Value = serde_json::from_str(&p.host().agent(line)).unwrap();
@@ -983,7 +981,7 @@ fn tree<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
         }
     }
     held::name_pending(p, &mut tree);
-    tree.to_string()
+    tree
 }
 
 /// The engine's settle time (ms) while transitions, reorder ghosts, pads, wheel snaps or wheel zooms run.

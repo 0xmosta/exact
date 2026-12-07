@@ -1394,21 +1394,8 @@ extension Agent {
         var reply = reply
         reply["pending"] = pendingRequests()
         let focus = (stateSections()["focus"] as? [String: Any])?["logical"] as? Int
-        #if os(macOS)
-        // Under a full-screen route's cover nothing else is a target (LLP 1115.002 D7.6).
-        let hasCover = presenter.navigation.stackSplit.blockingCoverPane != nil
-        #endif
-        #if os(iOS) || os(tvOS)
-        // A header node the navigation bar leaves out (LLP 1116 D2).
-        let unshown = presenter.navigation.unshownByBar()
-        #endif
-        reply["nodes"] = (reply["nodes"] as? [[String: Any]] ?? []).map { row in
+        let decorated: [[String: Any]] = (reply["nodes"] as? [[String: Any]] ?? []).map { row in
             var row = editorValued(row)
-            #if os(macOS)
-            if hasCover, let id = row["id"] as? Int, let node = presenter.textHost(UInt32(id)), presenter.coverBlocks(node) {
-                row["inactive"] = true
-            }
-            #endif
             if let id = row["id"] as? Int, let node = presenter.views[UInt32(id)] {
                 row["focused"] = focus == id
                 if row["type"] as? String == "NativeView" {
@@ -1420,7 +1407,6 @@ extension Agent {
                 if node.props["popover"] != nil { row["open"] = presenter.menus.isOpen(node) }
                 #if os(iOS) || os(tvOS)
                 if node.video?.state()["pictureInPicture"] as? Bool == true { row["pictureInPicture"] = ["presentation": "system"] }
-                if let why = unshown[node.id] { row["unshown"] = why }
                 #endif
                 #if os(iOS)
                 if let search = presenter.navigation.searchChrome(node) { row["search"] = search }
@@ -1428,6 +1414,7 @@ extension Agent {
             }
             return row
         }
+        reply["nodes"] = applyTreeVisibility(decorated)
         return reply
     }
 }

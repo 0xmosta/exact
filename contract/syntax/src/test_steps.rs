@@ -2,13 +2,13 @@
 use crate::{Expr, Span, TapForm};
 
 /// One entry in a drag leg's `during` clause: a plain read or clock op, or a
-/// single-reply expectation checked against its waypoint's recorded reply after
-/// the gesture lifts (LLP 1080.000 §11 AR6).
+/// checkpoint expectation sampled while held and compared once after lift
+/// (LLP 1080.000 §11 AR6).
 #[derive(Debug, Clone, PartialEq)]
 pub enum DuringOp {
     /// A quoted read or clock op (`tree`, `layout`, `state`, `logs`, `screenshot`, `clock`).
     Read(String),
-    /// A single-reply expectation (`ExpectState`, `ExpectTree`, or `ExpectText`).
+    /// A checkpoint expectation (`ExpectState`, `ExpectTree`, `ExpectText`, or `ExpectLayout`).
     Expect(Box<Step>),
 }
 
@@ -18,6 +18,26 @@ impl DuringOp {
         match self {
             Self::Read(_) => None,
             Self::Expect(step) => Some(step.span()),
+        }
+    }
+}
+
+impl Step {
+    /// Whether `during` admits this expectation at a drag waypoint (LLP 1080.000 §11 AR6).
+    /// `expect layout` with `baseline` on either operand is refused.
+    pub fn admitted_during_expect(&self) -> bool {
+        match self {
+            Self::ExpectState { .. } | Self::ExpectTree { .. } | Self::ExpectText { .. } => true,
+            Self::ExpectLayout {
+                dimension, value, ..
+            } => {
+                dimension != "baseline"
+                    && !matches!(
+                        value,
+                        LayoutOperand::BoxMeasure { dimension, .. } if dimension == "baseline"
+                    )
+            }
+            _ => false,
         }
     }
 }

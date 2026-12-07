@@ -9004,8 +9004,7 @@ drag of 120 points from the target's middle or `at`; iOS, where a test file take
 touches for it),
 `tap "id" drag dx dy [from x y] [mouse] [press ms] [over ms] [hold ms] [into keyboard] [during "op" …]`
 (a finger, `pointerType` touch, where the carrier has one, unless `mouse` names the left button; `during`
-is last: quoted reads, `clock`, or — on a leg that moves — single-reply `expect state`, `expect tree` or
-`expect text` checked once in order against each waypoint's recorded reply after the drag lifts; `press` and `hold` advance the virtual clock, except under
+is last: quoted reads, `clock`, or — on a leg that moves or an explicit zero-travel leg with `hold > 0` — `expect state`, `expect tree`, `expect text` or `expect layout` (excluding `baseline`) checked once in order against each waypoint's recorded reply after the drag lifts, with `expect layout` preflighting unlisted, ambiguous, unshown or boxless operands before pointer down; `press` and `hold` advance the virtual clock, except under
 `--timing platform`, and `over` does not, so on the virtual clock a GPU surface's
 samples of one move share its time, `at_ms`: give them times with `--timing platform`,
 or with a contact's phases, each hold before the step it times, as `tap sky down`,

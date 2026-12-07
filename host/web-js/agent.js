@@ -119,6 +119,23 @@ const TYPES = { BUTTON: 'Pressable', INPUT: 'TextInput', TEXTAREA: 'TextInput', 
 /** The view an operation names: its id, else the first node with that testId on an active screen, a covered
  * screen's or an unselected tab's copy only when no active one carries it, as the runner's `target`. */
 const targetOf = (nodes, t) => { const named = nodes.filter(n => n.props.testId === t); return nodes.find(n => n.id === t) ?? named.find(n => !n.inactive) ?? named[0]; };
+const hasField = (obj, keys) => keys.some(k => Object.hasOwn(obj, k) && obj[k] !== undefined);
+const resolveLayoutTargetIds = (nodes, targets) => {
+  const ids = [], seenTargets = new Set(), seenIds = new Set();
+  for (const target of targets) {
+    if (seenTargets.has(target)) continue;
+    seenTargets.add(target);
+    const matches = nodes.filter(n => n?.props?.testId === target);
+    const active = matches.filter(n => !n.inactive);
+    const candidates = active.length ? active : matches;
+    if (candidates.length !== 1) continue;
+    const node = candidates[0];
+    if (node.unshown || !Number.isInteger(node.id) || seenIds.has(node.id)) continue;
+    seenIds.add(node.id);
+    ids.push(node.id);
+  }
+  return ids;
+};
 /** The reads an attached session makes of a page a person has open (LLP 1012.000 D3). */
 const PASSIVE = new Set(['tree', 'layout', 'logs', 'perf', 'state', 'tags']);
 /** The agent's door into this page: `exact.agentSettled`, which takes the page's clock and animations. `passive`
@@ -442,6 +459,22 @@ export function install(exact, { passive = false } = {}) {
       case 'layout': {
         // `picture`: the boxes where a screenshot shows them, a transition under way held at its end (`compare`).
         if (req.picture) { seek(false); anim.hold(); }
+        if (req.targets !== undefined) {
+          if (hasField(req, ['id', 'native', 'agree', 'world', 'entity', 'contact', 'x', 'y'])) {
+            return { error: 'layout: targets cannot be combined with id, native, agree, at or world', malformed: true };
+          }
+          if (!Array.isArray(req.targets) || !req.targets.length || req.targets.length > 64 || !req.targets.every(t => typeof t === 'string')) {
+            return { error: 'layout: targets must be a non-empty array of at most 64 string testIds', malformed: true };
+          }
+          const treeNodes = all();
+          const ids = resolveLayoutTargetIds(treeNodes, req.targets);
+          const details = ids.map(nid => {
+            const node = nodeDetail(nid);
+            if (!node.error && req.plan && exact.plan) node.planDigest = exact.plan;
+            return node;
+          });
+          return { viewport: { w: innerWidth, h: innerHeight }, env: environment(), tree: treeNodes, ids, details, ...tags() };
+        }
         // Every view, a zero box too (an empty text, a closed popover), as
         // the wasm host's layout reports them.
         // The viewport, its safe-area environment and a port's scroll offsets, as glue.js's reply.

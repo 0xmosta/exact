@@ -316,17 +316,14 @@ extension Agent {
     /// whether it is hidden, in the viewport or clipped away, and what was
     /// mounted for it. Hidden and inert ancestors are observed, never
     /// guessed. A stale id is refused by name.
-    func layout(_ req: [String: Any]) -> [String: Any] {
-        var reply = layout()
-        guard let id = req["id"] as? Int else { return reply }
-        let includePlan = req["plan"] as? Bool == true
+    func layoutNodeDetail(_ id: Int, includePlan: Bool) -> [String: Any] {
         guard let d = session.agent("{\"op\":\"node\",\"id\":\(id),\"plan\":\(includePlan)}").data(using: .utf8),
               var node = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return ["error": "node #\(id): unreadable"] }
-        if let e = node["error"] { return ["error": e] }
+        if node["error"] != nil { return node }
         node = editorValued(node)
         // A live node with no view of its own (a native button's face draws
         // its svg): the runner's rows, and that nothing was mounted for it.
-        guard let v = presenter.textHost(UInt32(id)) else { return Self.unmounted(node, into: reply, now: session.now()) }
+        guard let v = presenter.textHost(UInt32(id)) else { return Self.unmounted(node, now: session.now()) }
         MainActor.assumeIsolated { if let held = HeldState.rows(for: UInt32(id), in: presenter) { node["held"] = held } } // what is held on it (LLP 1122 D8)
         if presenter.inlineText(UInt32(id)) == nil, presenter.toolbar.observation(v) == nil {
             node["radii"] = v.cornerSizes(in: v.laidOutBox).map { [Double($0.width), Double($0.height)] }
@@ -429,8 +426,7 @@ extension Agent {
         v.glassAgentFields(&native)
         node["native"] = native
         node["observed"] = ["clock": session.now(), "wall": Date().timeIntervalSince1970 * 1000]
-        reply["node"] = node
-        return reply
+        return node
     }
 
     package func view(_ req: [String: Any]) -> NodeView? {

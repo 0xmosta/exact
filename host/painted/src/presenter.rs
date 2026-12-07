@@ -80,7 +80,7 @@ mod history;
 pub mod ime;
 #[cfg(test)]
 mod launch_tests;
-mod layout_json;
+pub(crate) mod layout_json;
 mod media;
 mod number;
 mod painter;

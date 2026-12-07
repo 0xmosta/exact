@@ -27,11 +27,11 @@ extension Agent {
         return flatBox(node)
     }
 
-    func flatLayout(_ node: [String: Any]) -> [String: Any]? {
+    func flatLayout(_ node: [String: Any], scrolls: PresentedScrolls? = nil) -> [String: Any]? {
         guard let flat = flatBox(node) else { return nil }
         var node = node
         let holder = flat.host.container, frame = flat.rect
-        let shift = PresentedScrolls(presenter.viewport).shift(of: holder)
+        let shift = (scrolls ?? PresentedScrolls(presenter.viewport)).shift(of: holder)
         let b = box(holder, region: frame).offsetBy(dx: shift.x, dy: shift.y)
         func rect(_ r: CGRect) -> [String: Double] {
             ["x": Agent.r2(r.minX), "y": Agent.r2(r.minY), "w": Agent.r2(r.width), "h": Agent.r2(r.height)]

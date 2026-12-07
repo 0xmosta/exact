@@ -12,7 +12,7 @@ pub fn passive<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
     match field_str(line, "op").as_deref() {
         Some("tree") => super::tree(p, line),
         Some("state") if !field_bool(line, "reveal") => super::state::reply(p, line, None),
-        Some("layout") => p.layout_held(
+        Some("layout") => p.layout_json(
             field_num(line, "id").map(|n| n as u32),
             field_bool(line, "plan"),
         ),

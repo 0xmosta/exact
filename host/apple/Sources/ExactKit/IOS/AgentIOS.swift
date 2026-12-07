@@ -289,14 +289,20 @@ extension Agent {
         let bars = drawnBarBoxes()
         var reply = layout(bars: bars)
         guard let id = req["id"] as? Int else { return reply }
-        // A flat leaf (FlatLeavesIOS) is a layer in the view it is drawn in: answered as one, its own id kept.
-        let leaf = presenter.textHost(UInt32(id)) == nil ? presenter.flats.leaves[UInt32(id)] : nil
-        let includePlan = req["plan"] as? Bool == true
+        let detail = layoutNodeDetail(id, includePlan: req["plan"] as? Bool == true, bars: bars, scrolls: PresentedScrolls(presenter.viewport))
+        if let e = detail["error"] { return ["error": e] }
+        reply["node"] = detail
+        return reply
+    }
+
+    func layoutNodeDetail(_ id: Int, includePlan: Bool, bars: [UInt32: BarLayoutBox], scrolls: PresentedScrolls) -> [String: Any] {
         guard let d = session.agent("{\"op\":\"node\",\"id\":\(id),\"plan\":\(includePlan)}").data(using: .utf8),
               var node = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return ["error": "node #\(id): unreadable"] }
-        if let e = node["error"] { return ["error": e] }
+        if node["error"] != nil { return node }
+        // A flat leaf (FlatLeavesIOS) is a layer in the view it is drawn in: answered as one, its own id kept.
+        let leaf = presenter.textHost(UInt32(id)) == nil ? presenter.flats.leaves[UInt32(id)] : nil
         node = editorValued(node)
-        if let flat = flatLayout(node) { reply["node"] = flat; return reply }
+        if let flat = flatLayout(node, scrolls: scrolls) { return flat }
         MainActor.assumeIsolated { if let held = HeldState.rows(for: UInt32(id), in: presenter) { node["held"] = held } } // what is held on it (LLP 1122 D8)
         if let leaf, let parent = presenter.flats.host(of: leaf.id), let frame = presenter.flats.frameInHost(leaf.id) {
             let holder = parent.container, b = box(parent, region: parent.convert(frame, from: holder))
@@ -308,17 +314,15 @@ extension Agent {
                                   hiddenBy: presenter.flats.hiddenBox(of: leaf.id).map { "#\($0)" }).facts) { _, new in new }
             node["native"] = ["view": "CALayer", "flatLeaf": true, "parent": "#\(parent.id)", "sheet": presenter.modals.active]
             node["observed"] = ["clock": session.now(), "wall": Date().timeIntervalSince1970 * 1000]
-            reply["node"] = node
-            return reply
+            return node
         }
         // A live node with no view of its own (a button face's svg): its rows, nothing mounted.
-        guard let v = presenter.textHost(UInt32(id)) else { return Self.unmounted(node, into: reply, now: session.now()) }
+        guard let v = presenter.textHost(UInt32(id)) else { return Self.unmounted(node, now: session.now()) }
         if presenter.menus.ownsConfirmationNode(v) {
             node["space"] = ["unavailable": "UIAlertAction exposes no public action geometry"]
             node["native"] = ["presentation": "confirmation"]
             node["visible"] = ["unavailable": "use the native presentation observation and a window capture"]
-            reply["node"] = node
-            return reply
+            return node
         }
         // A bar's segment is answered where UIKit draws it.
         if let scope = presenter.navigation.barSegment(v), let window = scope.control.window {
@@ -330,8 +334,7 @@ extension Agent {
             node["visible"] = ["hidden": false, "inert": v.disabled, "inViewport": true, "clipped": false]
             node["native"] = ["view": "UISegmentedControl segment", "accessibilityLabel": v.accessibleName]
             node["observed"] = ["clock": session.now(), "wall": Date().timeIntervalSince1970 * 1000]
-            reply["node"] = node
-            return reply
+            return node
         }
         if presenter.swipeActions.ownsAction(UInt32(id)) {
             let button = presenter.swipeActions.actionView(UInt32(id))
@@ -347,8 +350,7 @@ extension Agent {
             node["visible"] = ["hidden": button == nil, "inert": v.disabled, "inViewport": button != nil]
             node["native"] = ["view": "UIKit swipe action", "accessibilityLabel": button?.accessibilityLabel ?? "", "geometryAvailable": button != nil, "activationEvents": button?.allControlEvents.rawValue ?? 0]
             node["observed"] = ["clock": session.now(), "wall": Date().timeIntervalSince1970 * 1000]
-            reply["node"] = node
-            return reply
+            return node
         }
         if presenter.inlineText(UInt32(id)) == nil {
             node["radii"] = v.effectiveCornerSizes(in: v.laidOutBox).map { [Double($0.width), Double($0.height)] }
@@ -362,7 +364,7 @@ extension Agent {
         let rect = { (r: CGRect) -> [String: Any] in ["x": Agent.r2(r.origin.x), "y": Agent.r2(r.origin.y), "w": Agent.r2(r.width), "h": Agent.r2(r.height)] }
         // A box reach draws past its laid-out box keeps that box here (LLP 1123 D13)
         let local = presenter.inlineText(UInt32(id)).map { host.inlineBounds($0) ?? .zero } ?? host.laidOutBox
-        let shift = PresentedScrolls(vp).shift(of: host) // a running scroll shows it there (LLP 1012 `layout`)
+        let shift = scrolls.shift(of: host) // a running scroll shows it there (LLP 1012 `layout`)
         let b = (presenter.inlineFrame(UInt32(id)) ?? box(host, region: local)).offsetBy(dx: shift.x, dy: shift.y)
         var space: [String: Any] = ["viewport": rect(b), "local": ["w": Agent.r2(local.width), "h": Agent.r2(local.height)],
                                     "capture": ["scale": Agent.r2(vp.window?.screen.scale ?? vp.traitCollection.displayScale)]]
@@ -416,7 +418,7 @@ extension Agent {
             native["symbol"] = symbol
         }
         if let drawn = bars[UInt32(id)], let window = drawn.view.window {
-            let shift = PresentedScrolls(vp).shift(of: drawn.view)
+            let shift = scrolls.shift(of: drawn.view)
             let from = vp.convert(CGPoint.zero, to: window), to = vp.convert(shift, to: window)
             let frame = drawn.view.convert(drawn.region, to: window).offsetBy(dx: to.x - from.x, dy: to.y - from.y)
             let viewport = box(drawn.view, region: drawn.region).offsetBy(dx: shift.x, dy: shift.y)
@@ -438,8 +440,7 @@ extension Agent {
         }
         node["native"] = native
         node["observed"] = ["clock": session.now(), "wall": Date().timeIntervalSince1970 * 1000]
-        reply["node"] = node
-        return reply
+        return node
     }
 
     func view(_ req: [String: Any]) -> NodeView? {

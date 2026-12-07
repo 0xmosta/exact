@@ -152,10 +152,7 @@ fn during_json(during: &[DuringOp], s: &mut String) {
         match op {
             DuringOp::Read(text) => q(text, s),
             DuringOp::Expect(step) => {
-                debug_assert!(matches!(
-                    step.as_ref(),
-                    Step::ExpectState { .. } | Step::ExpectTree { .. } | Step::ExpectText { .. }
-                ));
+                debug_assert!(step.admitted_during_expect());
                 step_json(step, s);
             }
         }

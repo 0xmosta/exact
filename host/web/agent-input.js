@@ -200,12 +200,14 @@ export function viewBox(el) {
   const t = range.getBoundingClientRect(), p = el.parentElement;
   if (!p) return t;
   const cs = getComputedStyle(p), b = p.getBoundingClientRect(), n = s => parseFloat(cs[s]) || 0;
-  const left = b.left + n("borderLeftWidth") + n("paddingLeft"), right = b.right - n("borderRightWidth") - n("paddingRight");
-  const top = b.top + n("borderTopWidth") + n("paddingTop"), bottom = b.bottom - n("borderBottomWidth") - n("paddingBottom");
+  if (!b.width && !b.height && !t.width && !t.height) return new DOMRect(0, 0, 0, 0);
+  const sx = p.offsetWidth ? b.width / p.offsetWidth : 1, sy = p.offsetHeight ? b.height / p.offsetHeight : 1;
+  const left = b.left + (n("borderLeftWidth") + n("paddingLeft")) * sx, right = b.right - (n("borderRightWidth") + n("paddingRight")) * sx;
+  const top = b.top + (n("borderTopWidth") + n("paddingTop")) * sy, bottom = b.bottom - (n("borderBottomWidth") + n("paddingBottom")) * sy;
   const flex = /flex|grid/.test(cs.display), row = flex && cs.display.includes("flex") && !cs.flexDirection.startsWith("column");
   const stretch = !flex || /normal|stretch/.test(cs.alignItems);
-  if (row) return stretch ? new DOMRect(t.x, top, t.width, bottom - top) : t;
-  return stretch ? new DOMRect(left, t.y, right - left, t.height) : t;
+  if (row) return stretch ? new DOMRect(t.x, top, t.width, Math.max(0, bottom - top)) : t;
+  return stretch ? new DOMRect(left, t.y, Math.max(0, right - left), t.height) : t;
 }
 
 // An empty inline block's bottom margin edge is its CSS baseline. Put it in

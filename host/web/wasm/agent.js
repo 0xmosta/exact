@@ -294,6 +294,24 @@ function agentReply(request) {
         ...gpu?.waiting(name) ?? true ? { held: true } : {}
       });
     }
+    // Validate mutually exclusive layout selectors before world/entity dispatch.
+    if (request.op === "layout") {
+      const hasField = (keys) => keys.some((k) => Object.hasOwn(request, k) && request[k] !== undefined);
+      if (request.targets !== undefined) {
+        if (hasField(["id", "native", "agree", "world", "entity", "contact", "x", "y"])) {
+          return tagged({ error: "layout: targets cannot be combined with id, native, agree, at or world", malformed: true });
+        }
+        if (!Array.isArray(request.targets) || !request.targets.length || request.targets.length > 64 || !request.targets.every((t) => typeof t === "string")) {
+          return tagged({ error: "layout: targets must be a non-empty array of at most 64 string testIds", malformed: true });
+        }
+      }
+      if (request.agree !== undefined && hasField(["id", "native", "world", "entity", "contact", "x", "y"])) {
+        return tagged({ error: "layout agree: refused with a target, at or world (no scoped form)", malformed: true });
+      }
+      if (request.native !== undefined && hasField(["agree", "world", "entity", "contact", "x", "y"])) {
+        return tagged({ error: "layout native: refused with agree, at or world", malformed: true });
+      }
+    }
     // the driver's `post` (LLP 1139.004 D1)
     if (request.entity !== undefined || request.world === true || request.contact !== undefined) {
       return globalThis.exact.gpu?.handle(request, ask, tagged) ?? { error: `view ${request.id} has no world` };
@@ -463,6 +481,38 @@ function agentReply(request) {
         return st;
       }
       case "layout": {
+        if (request.targets !== undefined) {
+          const treeReply = tree({ op: "tree" });
+          if (treeReply.error) {
+            return treeReply;
+          }
+          const treeNodes = treeReply.nodes ?? [];
+          const ids = [], seenTargets = new Set(), seenIds = new Set();
+          for (const target of request.targets) {
+            if (seenTargets.has(target)) continue;
+            seenTargets.add(target);
+            const matches = treeNodes.filter((n) => n?.props?.testId === target);
+            const active = matches.filter((n) => !n.inactive);
+            const candidates = active.length ? active : matches;
+            if (candidates.length !== 1) continue;
+            const node = candidates[0];
+            if (node.unshown || !Number.isInteger(node.id) || seenIds.has(node.id)) continue;
+            seenIds.add(node.id);
+            ids.push(node.id);
+          }
+          const details = ids.map((nid) => nodeDetail(nid, request.plan === true));
+          return tagged({
+            clock: now(),
+            viewport: {
+              w: innerWidth,
+              h: innerHeight
+            },
+            env: environment(),
+            tree: treeNodes,
+            ids,
+            details
+          });
+        }
         const nodes = host.layoutBoxes(views, exact.gpu);
         const reply = {
           clock: now(),

@@ -9,6 +9,26 @@
 import AppKit
 
 extension Agent {
+    func layout(_ req: [String: Any]) -> [String: Any] {
+        var reply = layout()
+        guard let id = req["id"] as? Int else { return reply }
+        let detail = layoutNodeDetail(id, includePlan: req["plan"] as? Bool == true)
+        if let e = detail["error"] { return ["error": e] }
+        reply["node"] = detail
+        return reply
+    }
+
+    func layoutDetails(_ ids: [Int], plan: Bool, expected: SnapshotTags) -> [String: Any] {
+        Self.assembleLayoutDetails(
+            ids: ids,
+            expected: expected,
+            readTags: currentSnapshotTags,
+            readDetail: { layoutNodeDetail($0, includePlan: plan) },
+            clock: session.now(),
+            viewport: presenter.viewport.contentView.bounds.size
+        )
+    }
+
     func nativeSubviews(_ id: UInt32, depth: Int, limit: Int, plan: Bool) -> [String: Any] {
         let runner = runnerNode(id, plan: plan)
         if let e = runner["error"] { return ["error": e] }

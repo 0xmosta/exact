@@ -872,6 +872,10 @@ final class SearchLevelsIOSTests: XCTestCase {
         XCTAssertEqual(fixture.agent.tap(["id": startsRoute, "phase": "down"])["delivery"] as? String, "recognized")
         XCTAssertNotEqual(fixture.host.selectedKey, before)
         XCTAssertTrue(fixture.host.holdsAgentTargets)
+        XCTAssertEqual(
+            fixture.agent.inspectLayout(["op": "layout", "targets": ["contact-starts-route"]])?["error"] as? String,
+            "The UIKit targets are moving. Run clock settle first."
+        )
         XCTAssertEqual(fixture.agent.tap(["phase": "cancel"])["delivery"] as? String, "recognized")
         XCTAssertNil(fixture.agent.panContact)
         XCTAssertEqual(fixture.count("contactPresses"), 0)
