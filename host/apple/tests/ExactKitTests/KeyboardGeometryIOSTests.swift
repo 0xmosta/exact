@@ -345,5 +345,48 @@ final class KeyboardGeometryIOSTests: XCTestCase {
         XCTAssertTrue(error.contains("last accepted overlap: 0"), error)
         XCTAssertTrue(error.contains("last resting overlap: 0"), error)
     }
+
+    func testCancelledPanOffBaselineStopsDisplayLinkWithinBound() throws {
+        let (session, view, window) = try makeSession("d11-pan-watch-bound")
+        let coord = KeyboardGeometryCoordinatorIOS.shared
+        coord.ownerSessionOverrideForTests = session
+        coord.syncOwner()
+        coord.panWatchDurationForTests = 0.08
+
+        let on300 = CGRect(x: 0, y: 544, width: 390, height: 300)
+        let on220 = CGRect(x: 0, y: 624, width: 390, height: 220)
+        coord.handleWill(.show, notification: note(UIResponder.keyboardWillShowNotification, window: window, endFrame: on300))
+        guideOverrides[ObjectIdentifier(session)] = 300
+        view.fit()
+        coord.handleDid(.show, notification: note(UIResponder.keyboardDidShowNotification, window: window, endFrame: on300))
+        XCTAssertEqual(numbers(try state(session), "events"), [300])
+        XCTAssertFalse(coord.isDisplayLinkRunningForTests)
+
+        // Interactive pan released without a will* notification starts the display link.
+        coord.panDidBegin(in: window)
+        guideOverrides[ObjectIdentifier(session)] = 220
+        view.fit()
+        var waitReply: [String: Any]?
+        session.keyboardGeometry.awaitKeyboard(wantOverlap: true, timeout: 2.0, in: session) { waitReply = $0 }
+        coord.panDidEnd(in: window)
+        coord.checkPostPanNextTurnNow()
+        XCTAssertTrue(coord.isDisplayLinkRunningForTests, "unnotified pan release starts the display link")
+
+        // Resting off the 300 baseline stops the display link within the hard bound without announcing.
+        probeAnimating = false
+        waitFor("post-pan display link stops within its bound", cap: 2.0) {
+            !coord.isDisplayLinkRunningForTests
+        }
+        XCTAssertFalse(coord.isDisplayLinkRunningForTests)
+        XCTAssertNil(waitReply, "off-baseline plateau never wakes await keyboard")
+        XCTAssertEqual(numbers(try state(session), "events"), [300])
+
+        // A later matched completion still fires keyboardgeometrychange once (LLP 1039 D11).
+        coord.handleDid(.changeFrame, notification: note(UIResponder.keyboardDidChangeFrameNotification, window: window, endFrame: on220))
+        coord.handleDid(.changeFrame, notification: note(UIResponder.keyboardDidChangeFrameNotification, window: window, endFrame: on220))
+        XCTAssertEqual(numbers(try state(session), "events"), [300, 220])
+        XCTAssertEqual((waitReply?["keyboard"] as? [String: Any])?["height"] as? Double, 220)
+        XCTAssertFalse(coord.isDisplayLinkRunningForTests)
+    }
 }
 #endif
