@@ -389,6 +389,7 @@ extension NodeView {
             presenter?.noteFixedGradient(self, fixed: false)
             return
         }
+        defer { if reach != .zero || passThroughReach != .zero || bounds.origin != .zero { applyEffectiveBoxReach() } }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let g = boxGradient ?? CAGradientLayer()
@@ -634,6 +635,7 @@ extension NodeView {
         applyShadow(outline: BorderPaint.roundedRect(bounds, cornerSizesCached ?? [CGSize](repeating: .zero, count: 4), shape: shape ?? CornerShape(nil)),
                     radii: cornerSizesCached, cover: cover,
                     direct: cover != nil && ground == nil && !shapedRadii && vibrancyView == nil && boxExtension == nil)
+        defer { if reach != .zero || passThroughReach != .zero || bounds.origin != .zero { applyEffectiveBoxReach() } }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         if let box = clipBox {

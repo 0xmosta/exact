@@ -87,6 +87,7 @@ package protocol GroupedLists: AnyObject {
     // LLP 1080.001 D3: what the inspection walk accounts for.
     func inspectionOwns(_ view: UIView) -> Bool
     func hides(_ node: NodeView) -> Bool
+    func ownsCover(_ id: UInt32) -> Bool
     func hidSection(_ node: NodeView) -> Bool
     func projects(_ view: UIView) -> Bool
     /// The authored parent of a row carried into a cell.

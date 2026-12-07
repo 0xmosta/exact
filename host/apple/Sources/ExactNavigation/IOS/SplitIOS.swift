@@ -30,9 +30,10 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     let list: UINavigationController
     /// The detail's column, N1: the routes above the root.
     let detail: UINavigationController
-    /// The detail while the stack is at its root: a controller with no words, which keeps N1's bar and with it UIKit's
-    /// sidebar button (LLP 1127 D17).
-    let empty = UIViewController()
+    /// The detail while the stack is at its root: keeps N1's bar (and with it UIKit's
+    /// sidebar button) and mounts the root route's `navigationSplit="placeholder"` box when
+    /// one is authored and the split is expanded (LLP 1127 D17).
+    let empty = SplitPlaceholderController()
     /// What UIKit shows changed: it collapsed or expanded, or showed or hid the list.
     var changed: () -> Void = {}
     var columnsWillChange: () -> Void = {}
@@ -272,6 +273,7 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
         self.list = list
         self.detail = detail
         super.init()
+        empty.split = self
         #if os(iOS)
         empty.view.backgroundColor = .systemBackground
         #endif

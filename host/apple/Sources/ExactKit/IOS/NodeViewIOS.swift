@@ -161,7 +161,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             // `hiddenByHost` once.
             let css = style["display"]?.string == "none" || props["fixedHidden"] == "true"
             if !(newValue && css && !hostHidden && super.isHidden) { hostHidden = newValue }
-            let hidden = hostHidden || css
+            let hidden = hostHidden || css || disclosureHidden
             // UIKit's setter walks the subtree's backdrop masks and accessibility
             // even when the value stands (a list hiding its hidden sections every batch).
             guard super.isHidden != hidden else { return }
@@ -974,7 +974,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             // A scroller's scroll view drawn past its box, into the page's bands or by reach, takes
             // touches there too (LLP 1130 D3, LLP 1123 D13).
             let outset = scrollView == nil ? .zero : scrollOutset
-            let box = surface?.frame ?? bounds
+            let box = surface?.frame ?? laidOutBox
             let outsideX = point.x < box.minX - outset.left || point.x > box.maxX + outset.right
             let outsideY = point.y < box.minY - outset.top || point.y > box.maxY + outset.bottom
             if outsideX && (style["overflow_x"]?.string ?? "visible") != "visible" { return nil }

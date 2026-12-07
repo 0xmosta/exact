@@ -9,7 +9,7 @@ package struct ChromeIndex {
                        "contextTarget", "contextPopover", "href", "toolbarPlacement", "accessibilityKeyShortcuts", "menuPlacement",
                        "commandfor", "swipeContent", "id", "accessibilityLive", "autofocus", "listStyle",
                        "accessibilityModal", "accessibilityDescribedBy", "accessibilityActions", "accessibilityLabelledBy", "focusGuide", "statusBarStyle",
-                       "systemBarsHidden", "tip", "draggable", "arrangement"]
+                       "systemBarsHidden", "tip", "draggable", "arrangement", "rowDisclosure"]
     /// Props a pass reads for one value. Every list row has a role and every
     /// `main` or `header` a tag, so these are indexed by that value, never by
     /// presence.
@@ -19,7 +19,8 @@ package struct ChromeIndex {
                          ("type:checkbox", "type", "checkbox"), ("type:radio", "type", "radio"), ("type:select", "type", "select"),
                          ("type:range", "type", "range"), ("type:date", "type", "date"),
                          ("type:time", "type", "time"), ("type:datetime-local", "type", "datetime-local"),
-                         ("type:button", "type", "button"), ("type:progress", "type", "progress")]
+                         ("type:button", "type", "button"), ("type:progress", "type", "progress"),
+                         ("navigationSplit:placeholder", "navigationSplit", "placeholder")]
     private enum Rule {
         case presence(String)
         case values([String: String])

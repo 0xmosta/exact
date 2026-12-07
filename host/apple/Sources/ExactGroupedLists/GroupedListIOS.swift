@@ -482,6 +482,7 @@ final class GroupedListHost: GroupedLists {
     func inspectionOwns(_ view: UIView) -> Bool { lists.values.contains { $0.collection === view } }
     func hidSection(_ node: NodeView) -> Bool { lists.values.contains { $0.hiddenSection(node) } }
     func hides(_ node: NodeView) -> Bool { lists.values.contains { $0.hidesAuthored(node) } }
+    func ownsCover(_ id: UInt32) -> Bool { covered[id] != nil }
     func projects(_ view: UIView) -> Bool { lists.values.contains { $0.carried.keys.contains((view as? NodeView)?.id ?? 0) } }
 
     func projectedRect(for node: NodeView, in scroll: UIScrollView) -> CGRect? {
@@ -1114,7 +1115,9 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
 
     func accessories(_ row: GroupedListModel.Row, cell: GroupedCell) -> [UICellAccessory] {
         switch row.accessory {
-        case "disclosure": return sidebar ? [] : [.disclosureIndicator()]
+        case "disclosure":
+            let always = row.accessoryView.flatMap { host.presenter.views[$0] }?.props["rowDisclosure"] == "always"
+            return sidebar && !always ? [] : [.disclosureIndicator()]
         case "checkmark": return [.checkmark()]
         // A radio is the chosen row's checkmark, as a list of choices in
         // Settings has it (LLP 1115.000 D13.2); UIKit has no radio.

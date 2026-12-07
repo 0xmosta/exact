@@ -416,6 +416,12 @@ package protocol NavigationHosting: AnyObject {
     /// The authored parent of a paired search's results root, which UIKit's results controller holds out of it, where
     /// `view` is that root: a press there bubbles to the parent. Nil for any other view.
     func searchResultsParent(of view: UIView) -> NodeView?
+    /// Shown split placeholders (LLP 1127 D17): each placeholder box mounted in an expanded split's empty detail.
+    var splitPlaceholders: [(root: NodeView, controller: UIViewController, view: UIView, shown: Bool, restyled: Bool)] { get }
+    /// The authored parent of a mounted split placeholder, so events and presses bubble to its route.
+    func splitPlaceholderParent(of view: UIView) -> NodeView?
+    /// Clears pending restyle flags on mounted split placeholders after `OwnersIOS` sends their show records.
+    func clearPlaceholderRestyled()
     /// A paired search's results fitted to their controller now (LLP 1127.000 D1): the root, the view that holds it,
     /// its block in that view, and whether UIKit shows it. Nil with no paired search.
     func measureSearchResults() -> (root: NodeView, view: UIView, block: CGRect, shown: Bool)?
@@ -832,6 +838,9 @@ package final class NoNavigation: NavigationHosting {
     package func retainsRemovedView(_ node: NodeView) -> Bool { false }
     package func logicalParent(of route: NodeView) -> NodeView? { nil }
     package func searchResultsParent(of view: UIView) -> NodeView? { nil }
+    package var splitPlaceholders: [(root: NodeView, controller: UIViewController, view: UIView, shown: Bool, restyled: Bool)] { [] }
+    package func splitPlaceholderParent(of view: UIView) -> NodeView? { nil }
+    package func clearPlaceholderRestyled() {}
     package func measureSearchResults() -> (root: NodeView, view: UIView, block: CGRect, shown: Bool)? { nil }
     package var searchResultsMount: (root: NodeView, mount: UIView)? { nil }
     package func sampleSearchResults() -> (root: NodeView, controller: UIViewController, view: UIView, bottom: CGFloat, field: CGRect?)? { nil }

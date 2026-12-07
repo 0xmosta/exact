@@ -35,6 +35,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     var split: SplitIOS?
     weak var focusAcrossColumns: NodeView?
     var tabSplits: [UInt32: SplitIOS] = [:]
+    var hiddenDisclosures: Set<UInt32> = []
     /// The runner could not say whether the stack splits (`reshape`), and
     /// asks again on the main queue's next turn.
     var splitAskOwed = false
@@ -314,6 +315,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         #if os(iOS)
         if searchOwns(node, under: parent) { return true }
         #endif
+        if placeholderOwns(node, under: parent) { return true }
         return (parent === container || (parent !== container && logicalChildren[parent.id] != nil)) &&
             container?.props["navigationBack"] != nil &&
             node.props["navigationKey"] != nil && controllers[node.id]?.node === node
@@ -1137,34 +1139,6 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
             .contains { ($0 as? NodeView)?.style["display"]?.string == "none" }
     }
 
-    /// The key of the route a view is mounted under, for `layout <node>`
-    /// (LLP 1035.002 D1) — an observation of UIKit's containment.
-    func routeKey(containing view: UIView, layout: Bool = false) -> String? {
-        #if os(iOS)
-        if let results = pairedSearch?.results, let root = results.root, view.isDescendant(of: root) || view === root {
-            return results.owner?.key
-        }
-        #endif
-        return ViewPresentation.controllers(for: view, layout: layout).compactMap { ($0 as? RouteController)?.key }.first
-    }
-
-    func isInactiveRoute(containing view: UIView, layout: Bool = false) -> Bool {
-        if searchCovers(view) { return true }
-        guard let selected = selectedKey,
-              let key = routeKey(containing: view, layout: layout) else { return false }
-        // A split's list beside its detail is live; the detail under the list
-        // over it, and the columns under a sheet, show and are not (LLP 1127 D5)
-        #if os(iOS)
-        if let split, split.paired, key == split.searchOwner?.key { return !split.searchState.primaryExposed }
-        #endif
-        // The detail UIKit keeps behind the folded list is out of sight (LLP 1127 D12)
-        if self.split?.kept.contains(where: { $0.key == key }) == true { return true }
-        let split = splitShown
-        if split.beside.contains(where: { $0.key == key }) { return false }
-        if split.under.contains(where: { $0.key == key }) { return true }
-        return key != selected
-    }
-
     /// Where each pop recognizer's first touch went down, in its view. A
     /// pan's translation at `shouldBegin` leaves out the travel before it
     /// recognized: a real touch from x = 1 read as starting at 30, past the
@@ -1448,6 +1422,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         tabAccessoryNoted = []
         #endif
         retireSplit()
+        releaseHiddenDisclosures()
         heardSplit = nil
         if let primaryNavigation { retireStack(primaryNavigation) }
         // An open dialog's header its sheet's bar stands for stays covered (DialogBarIOS.swift), and a pane a native

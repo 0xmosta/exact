@@ -71,7 +71,8 @@ package struct ScrollInsetsIOS: Equatable {
                 own.writtenWhole = true
                 own.baseline = Baseline(of: scroll)
             }
-            if scroll.contentInsetAdjustmentBehavior != rows.adjustment { scroll.contentInsetAdjustmentBehavior = rows.adjustment }
+            let behaviorChanged = scroll.contentInsetAdjustmentBehavior != rows.adjustment
+            if behaviorChanged { scroll.contentInsetAdjustmentBehavior = rows.adjustment }
             if scroll.automaticallyAdjustsScrollIndicatorInsets { scroll.automaticallyAdjustsScrollIndicatorInsets = false }
             let adjusted = scroll.adjustedContentInset, inset = scroll.contentInset
             #if os(iOS)
@@ -116,7 +117,8 @@ package struct ScrollInsetsIOS: Equatable {
             let next = insets(terms: terms, rows: rows, held: held, band: given, platform: platform, consumed: consumed,
                               device: band(of: scroll, in: window), title: title, mask: mask,
                               signed: (0..<4).map { given[$0] < raw[$0] - half })
-            if !near(inset, next.content, half) { scroll.contentInset = next.content }
+            let insetChanged = !near(inset, next.content, half)
+            if insetChanged { scroll.contentInset = next.content }
             if !near(scroll.verticalScrollIndicatorInsets, next.verticalIndicator, half) {
                 scroll.verticalScrollIndicatorInsets = next.verticalIndicator
             }
@@ -124,8 +126,10 @@ package struct ScrollInsetsIOS: Equatable {
                 scroll.horizontalScrollIndicatorInsets = next.horizontalIndicator
             }
             let now = scroll.adjustedContentInset
-            let target = PixelGrid.offset(CGPoint(x: left - now.left, y: atEnd?.heldEnd(under: now) ?? top - now.top), in: scroll, clamped: !free)
-            if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { ScrollView.writingOffset { scroll.contentOffset = target } }
+            if behaviorChanged || insetChanged || !near(before, now, half) || atEnd != nil {
+                let target = PixelGrid.offset(CGPoint(x: left - now.left, y: atEnd?.heldEnd(under: now) ?? top - now.top), in: scroll, clamped: !free)
+                if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { ScrollView.writingOffset { scroll.contentOffset = target } }
+            }
             (scroll as? ScrollView)?.kept(under: now)
             if let own = scroll as? any SafeIndicators {
                 var saved = Baseline(of: scroll)
@@ -422,12 +426,13 @@ extension NodeView {
             }
             return false
         }
+        let owner = termsOwner
         let reach = ScrollInsetsIOS.edgeInsets(terms.reach)
         let reachChanged = !reachGiven || self.reach != reach
         let consumedBefore = groupedOwner ? (sv as? BandConsumer)?.consumedBand : nil
-        if reachChanged { setReach(reach, settleGrouped: false) } else { placeScroll(sv) }
+        if reachChanged { setReach(reach, settleGrouped: false, adjustOffset: owner == nil) } else { placeScroll(sv) }
         if presenter?.scrollFitOwed.remove(id) != nil { fitScroll() }
-        guard let owner = termsOwner else {
+        guard let owner else {
             if reachChanged, groupedOwner { presenter?.groupedLists?.geometryChanged(id) }
             return false
         }
@@ -490,7 +495,7 @@ extension NodeView {
     var inlineTitleDepth: CGFloat? {
         #if os(iOS)
         guard let sv = scrollView,
-              let route = presenter?.navigation.routeSurfaces.values.first(where: { $0.collapseScroll === self })
+              let route = presenter?.navigation.routeSurfaces.values.first(where: { $0.collapseScroll === self || presenter?.owners.edgeScrollers[$0.node.id]?.top == self.id })
         else { return nil }
         return ScrollInsetsIOS.inlineTitleDepth(for: sv, in: route.navigationController, item: route.navigationItem)
         #else

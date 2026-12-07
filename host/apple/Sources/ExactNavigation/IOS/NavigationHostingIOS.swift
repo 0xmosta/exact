@@ -216,6 +216,36 @@ extension NavigationHost: NavigationHosting {
         return nil
     }
 
+    /// The key of the route a view is mounted under, for `layout <node>`
+    /// (LLP 1035.002 D1) — an observation of UIKit's containment.
+    func routeKey(containing view: UIView, layout: Bool = false) -> String? {
+        #if os(iOS)
+        if let results = pairedSearch?.results, let root = results.root, view.isDescendant(of: root) || view === root {
+            return results.owner?.key
+        }
+        #endif
+        if let key = placeholderRouteKey(containing: view) { return key }
+        return ViewPresentation.controllers(for: view, layout: layout).compactMap { ($0 as? RouteController)?.key }.first
+    }
+
+    func isInactiveRoute(containing view: UIView, layout: Bool = false) -> Bool {
+        if searchCovers(view) { return true }
+        if let inactive = placeholderInactive(containing: view) { return inactive }
+        guard let selected = selectedKey,
+              let key = routeKey(containing: view, layout: layout) else { return false }
+        // A split's list beside its detail is live; the detail under the list
+        // over it, and the columns under a sheet, show and are not (LLP 1127 D5)
+        #if os(iOS)
+        if let split, split.paired, key == split.searchOwner?.key { return !split.searchState.primaryExposed }
+        #endif
+        // The detail UIKit keeps behind the folded list is out of sight (LLP 1127 D12)
+        if self.split?.kept.contains(where: { $0.key == key }) == true { return true }
+        let split = splitShown
+        if split.beside.contains(where: { $0.key == key }) { return false }
+        if split.under.contains(where: { $0.key == key }) { return true }
+        return key != selected
+    }
+
     var searchResultsMount: (root: NodeView, mount: UIView)? {
         #if os(iOS)
         pairedSearch?.results?.block.map { ($0.root, $0.view) }

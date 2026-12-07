@@ -12,7 +12,18 @@ import UIKit
 
 extension NodeView {
     /// `bounds` grown by the hit slop: where a point reaches this node itself.
-    var hitBounds: CGRect { slopped(bounds) }
+    /// A transparent ancestor covering a safe-area band for a reaching descendant takes no touches of its own
+    /// outside its own box and reach (LLP 1123 D13).
+    var hitBounds: CGRect {
+        #if os(iOS) || os(tvOS)
+        if scrollView == nil, passThroughReach != .zero {
+            let own = reach == .zero ? laidOutBox
+                : laidOutBox.inset(by: UIEdgeInsets(top: -reach.top, left: -reach.left, bottom: -reach.bottom, right: -reach.right))
+            return slopped(own)
+        }
+        #endif
+        return slopped(bounds)
+    }
 
     /// `box`, a rectangle of this node, grown by the node's hit slop. A node
     /// that clips its overflow cuts the result at its own edges, as the

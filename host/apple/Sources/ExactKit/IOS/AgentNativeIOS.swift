@@ -515,6 +515,7 @@ extension Presenter {
     /// The host that hid `n`, when one may (D3's hiders).
     private func inspectionHider(_ n: NodeView) -> String? {
         if n.placementHidden { return "placement" }
+        if n.disclosureHidden { return "navigation" }
         // Lifted out of a hidden ancestor's view, so hidden itself (`fixedHidden`, LLP 1083.001 D4).
         if n.props["fixedHidden"] == "true" { return "fixed" }
         if segments.hides(n) { return "segments" }

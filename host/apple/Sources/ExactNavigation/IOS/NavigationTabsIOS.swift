@@ -1029,6 +1029,7 @@ extension NavigationHost {
         tablistOwed = nil
         tablistHidBar = false
         for columns in tabSplits.values {
+            columns.empty.releasePlaceholder()
             release(columns.list)
             release(columns.detail)
         }
@@ -1084,6 +1085,8 @@ extension NavigationHost {
         }
         presenter.modalHost.inheritFromAncestors()
         followAuthoredTablist()
+        notePlaceholderBatch(batch)
+        if syncRowDisclosures().changed { reportCovers() }
         #if os(iOS)
         barHosted.refreshNames()
         // A batch that projects nothing (a scroller's rows, a pane given back) can change the accessory's authored

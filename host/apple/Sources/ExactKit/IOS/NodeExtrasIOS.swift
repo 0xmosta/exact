@@ -253,6 +253,7 @@ final class NodeExtras {
     var storedAccessibilityLabel: String?
     var storedAccessibilityIdentifier: String?
     var placementHidden = false
+    var disclosureHidden = false
     var materialView: UIVisualEffectView?
     /// While a pull-down's menu has this invoker (`MenuButton`), its fill is
     /// painted here, which UIKit's stand-in draws, instead of on its layer.
@@ -285,6 +286,9 @@ final class NodeExtras {
     /// How far D13's reach outsets its scroll view past its box on each edge, as the kernel's
     /// terms give it (LLP 1123 D13); D14's writer holds the insets that go with it.
     var reach = UIEdgeInsets.zero
+    /// Additional reach on a transparent ancestor so a reaching descendant scroller inherits UIKit's real
+    /// `safeAreaInsets` (LLP 1123 D13).
+    var passThroughReach = UIEdgeInsets.zero
     /// Whether the kernel has given its reach (`setReach`), zero included.
     var reachGiven = false
     /// The kernel's terms for its scroller, which D14's writer writes it from (`NodeView.writeTerms`).
@@ -674,12 +678,16 @@ extension NodeView {
     }
     /// Whether the kernel has given its reach (`NodeExtras.reachGiven`).
     package var reachGiven: Bool { extras?.reachGiven ?? false }
+    /// Additional reach applied to a transparent ancestor so a reaching descendant scroller inherits UIKit's real
+    /// `safeAreaInsets` through its frame (LLP 1123 D13).
+    var passThroughReach: UIEdgeInsets { extras?.passThroughReach ?? .zero }
     /// Whether it reaches past its top or bottom.
     var reachesDown: Bool { reach.top > 0 || reach.bottom > 0 }
     /// A scroll view that comes or goes has no reach until asked (LLP 1123 D13).
     func forgetReach() {
         guard let extras, reach != .zero || reachGiven else { return }
         (extras.reach, extras.reachGiven) = (.zero, false)
+        applyEffectiveBoxReach()
     }
     /// How far its scroll view lies past its box on each edge (`reach`).
     package var scrollOutset: UIEdgeInsets { reach }
@@ -731,10 +739,11 @@ extension NodeView {
         return x ? point.x >= box.minX + widths[3] && point.x <= box.maxX - widths[1]
             : point.y >= box.minY + widths[0] && point.y <= box.maxY - widths[2]
     }
-    /// Its scroll view's frame: its bounds, outset by `scrollOutset`.
+    /// Its scroll view's frame: its bounds when the node covers its reach, else its laid-out box outset by `scrollOutset`.
     package var scrollFrame: CGRect {
         let o = scrollOutset
-        return bounds.inset(by: UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right))
+        if effectiveBoxReach == o, o != .zero { return bounds }
+        return laidOutBox.inset(by: UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right))
     }
     /// Native padding, footer space, and D14's temporary reveal room (`pinnedRoom`) are content-only,
     /// moving the scroll range without shrinking the scrollport (LLP 1123, "The writer").
@@ -759,6 +768,15 @@ extension NodeView {
     /// rises only by what the keyboard would cover of its rows, as a
     /// collection view's does, not by the whole keyboard.
     package func scrollFloor(_ sv: UIScrollView) -> CGFloat {
+        #if os(iOS)
+        // A scroller under a bar that opens and collapses with scroll keeps its natural content height (as UIKit's
+        // UITableView/UICollectionView do): flooring against a live `reach.top` grows `contentSize` as the bar
+        // collapses, turning every intermediate bar height into a resting scroll bottom.
+        if presenter?.navigation.routeSurfaces.values.contains(where: {
+            ($0.collapseScroll === self || presenter?.owners.edgeScrollers[$0.node.id]?.top == self.id)
+                && $0.navigationItem.barOpensAtTop
+        }) == true { return 0 }
+        #endif
         let keyboard = extras?.keyboardInset ?? 0
         let o = scrollOutset
         guard case .inset(let top, let bottom)? = presenter?.navigation.covers[id] else { return max(0, sv.bounds.height - o.top - o.bottom - keyboard) }
@@ -889,6 +907,17 @@ extension NodeView {
     }
 }
 extension NodeView {
+    /// Whether the platform hides this semantic row disclosure in an expanded split sidebar (LLP 1084.000 D3).
+    package var disclosureHidden: Bool {
+        get { extras?.disclosureHidden ?? false }
+        set {
+            guard newValue != disclosureHidden else { return }
+            if newValue || extras != nil { more.disclosureHidden = newValue }
+            let saved = hiddenByHost
+            isHidden = saved
+        }
+    }
+
     /// The box's opacity, through its filter when a lone `opacity()` plays it.
     func presentOpacity(_ value: CGFloat) {
         presentedOpacity = value

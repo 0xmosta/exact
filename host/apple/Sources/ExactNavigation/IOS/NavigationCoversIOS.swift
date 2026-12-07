@@ -54,11 +54,11 @@ extension NavigationHost {
         let shown = primaryRoutes.filter { $0.viewIfLoaded?.window != nil && presenter.views[$0.node.id] === $0.node }
         let routes = shown.map { c in
             let parent = logicalParent(of: c.node) ?? root
-            let frame = parent.container.convert(presenter.owners.placed(c.node.id, laid: c.node.frame), to: root)
-            let within = frame.intersection(parent.convert(parent.bounds, to: root))
+            let frame = parent.container.convert(presenter.owners.placed(c.node.id, laid: c.node.placedFrame), to: root)
+            let within = frame.intersection(parent.convert(parent.laidOutBox, to: root))
             return within.isEmpty ? frame : within
         }.filter { !$0.isEmpty }
-        let drawn = shown.map { $0.node.convert(presenter.owners.placed($0.node.id, laid: $0.node.bounds), to: root) }.filter { !$0.isEmpty }
+        let drawn = shown.map { $0.node.convert(presenter.owners.placed($0.node.id, laid: $0.node.laidOutBox), to: root) }.filter { !$0.isEmpty }
         var owned = Set(tabPanels + (tablistAppearanceNone ? [] : [adoptedTablist].compactMap { $0 }))
         if let footer = sidebarFooter() { owned.insert(footer.id) }
         #if os(iOS)
@@ -274,6 +274,7 @@ extension NavigationHost {
         var changes: [(UInt32, HostCover?)] = []
         var wanted: [UInt32: HostCover] = [:]
         if let hiddenSidebarFooter { wanted[hiddenSidebarFooter.id] = .whole }
+        for id in syncRowDisclosures().ids { wanted[id] = .whole }
         #if os(iOS)
         wanted.merge(dialogBarCovers) { a, _ in a }
         #endif

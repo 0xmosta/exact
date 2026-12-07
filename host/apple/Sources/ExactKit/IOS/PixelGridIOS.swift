@@ -199,7 +199,7 @@ extension Presenter {
             v.hasPresenterFrame = true
             if v.hasLayoutBox, v.bounds.width <= 0 || v.bounds.height <= 0, v.flightLook == nil { session?.rasters?.resized(v) }
         }
-        if let origin = reached?.origin ?? (v.reach != .zero && v.scrollView == nil ? .zero : nil), v.bounds.origin != origin { v.bounds.origin = origin }
+        if let origin = reached?.origin ?? (v.bounds.origin != .zero && v.surface == nil ? .zero : nil), v.bounds.origin != origin { v.bounds.origin = origin }
         if v.isParagraph { v.textRasterGeometryChanged() }
         // A scroller the kernel gives terms is placed with its reach as the batch writes it (`OwnerBlocks.write`), so a
         // box and a reach that move in one batch place its scroll view once. A native scroll view (a grouped list's) is

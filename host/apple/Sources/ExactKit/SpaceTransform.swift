@@ -369,11 +369,13 @@ extension NodeView {
         // box still counts, even when one axis collapses.
         if let parent = superview {
             #if os(iOS) || os(tvOS)
-            let original = CGRect(x: layer.position.x - bounds.width * layer.anchorPoint.x,
-                                  y: layer.position.y - bounds.height * layer.anchorPoint.y,
-                                  width: bounds.width, height: bounds.height)
+            let laid = laidOutBox
+            let original = laid != bounds ? placedFrame
+                : CGRect(x: layer.position.x - laid.width * layer.anchorPoint.x,
+                         y: layer.position.y - laid.height * layer.anchorPoint.y,
+                         width: laid.width, height: laid.height)
             #else
-            let original = frame
+            let original = placedFrame
             #endif
             reach = reach.union(parent.convert(original, to: document))
         }
@@ -387,20 +389,21 @@ extension NodeView {
         let rootCarried = placedAncestor != nil || drawnOffFrame
         let matchFlip = document.isFlipped
         #endif
-        let rootOrigin: CGPoint? = !rootCarried ? translationOrigin(in: document) : nil
+        let rootOrigin: CGPoint? = !rootCarried && bounds.origin == .zero ? translationOrigin(in: document) : nil
         var below: [(NodeView, Bool, AxisClip?, CGPoint?)] = [(self, rootCarried, nil, rootOrigin)]
         while let (child, carried, clip, knownOrigin) = below.popLast() {
             guard child.style["display"]?.string != "none", child.props["semanticTag"] != "dialog",
                   child.props["popover"] == nil else { continue }
             guard child.scale.x != 0, child.scale.y != 0 else { continue }
-            if child.bounds.width > 0, child.bounds.height > 0 {
+            let laid = child.laidOutBox
+            if laid.width > 0, laid.height > 0 {
                 let raw: CGRect
                 if carried {
-                    raw = child.drawnRect(child.bounds, in: document)
-                } else if let origin = knownOrigin {
-                    raw = CGRect(origin: origin, size: child.bounds.size)
+                    raw = child.drawnRect(laid, in: document)
+                } else if let origin = knownOrigin, child.bounds.origin == .zero {
+                    raw = CGRect(origin: origin, size: laid.size)
                 } else {
-                    raw = child.convert(child.bounds, to: document)
+                    raw = child.convert(laid, to: document)
                 }
                 if raw.origin.x.isFinite, raw.origin.y.isFinite, raw.width.isFinite, raw.height.isFinite,
                    let box = clip == nil ? raw : clip!.apply(raw) {
@@ -438,8 +441,8 @@ extension NodeView {
             for next in child.childNodes {
                 let nextCarried = carried || next.transformsLocally
                 let nextOrigin: CGPoint?
-                if !nextCarried, let base = fastOrigin, Self.isTranslationStep(next, matchingFlip: matchFlip) {
-                    nextOrigin = CGPoint(x: base.x + next.frame.origin.x, y: base.y + next.frame.origin.y)
+                if !nextCarried, let base = fastOrigin, next.bounds.origin == .zero, Self.isTranslationStep(next, matchingFlip: matchFlip) {
+                    nextOrigin = CGPoint(x: base.x + next.placedFrame.origin.x, y: base.y + next.placedFrame.origin.y)
                 } else {
                     nextOrigin = nil
                 }

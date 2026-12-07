@@ -103,7 +103,7 @@ extension Presenter {
         if let node = view as? NodeView, navigation.routeSurfaces[node.id]?.node === node, modals.mounts(node) {
             return eventParent(of: node)
         }
-        return navigation.searchResultsParent(of: view) ?? navigation.lifted?.parent(of: view) ?? view.superview
+        return navigation.searchResultsParent(of: view) ?? navigation.splitPlaceholderParent(of: view) ?? navigation.lifted?.parent(of: view) ?? view.superview
     }
 
     /// The next view a press bubbles to (`listenerParent`), through a
@@ -257,6 +257,8 @@ package final class OwnerBlocks {
     private var toldSideBars: [UInt32: UIEdgeInsets] = [:]
     /// The stacks last told they show their detail in place (`NavigationHosting.stacksInPlace`).
     private var toldInPlace: Set<UInt32> = []
+    /// The split placeholder boxes last told shown (`Runner::show_split_placeholder`).
+    private var toldPlaceholders: Set<UInt32> = []
     /// What the runtime had been told before the last take that found something to tell, put back where the runtime
     /// refuses the call carrying that take's records (`callRefused`).
     private var beforeTake: Told?
@@ -413,6 +415,7 @@ package final class OwnerBlocks {
     /// batch brought or withdrew, whose box it moved, whose rows it changed, and those a new scroll view or a window
     /// took kept terms for, in the order asked, with the set of them, and the buffer a drain walks.
     private var termsCame: [UInt32] = [], termsQueued: Set<UInt32> = [], draining: [UInt32] = [], termsChanged: Set<UInt32> = [], deferredTermsChanged: Set<UInt32> = []
+    private var passThroughNodes: Set<UInt32> = []
 
     /// The owners' updates sampled with these blocks and the session's update where it changed,
     /// framed to go with the blocks in one call, which the kernel lays out once (LLP 1123 D2;
@@ -561,6 +564,7 @@ package final class OwnerBlocks {
     /// the next batch, and the session's log names it.
     func writeScrollers() {
         #if os(iOS) || os(tvOS)
+        syncPassThroughReach()
         var passes = 0
         while !termsCame.isEmpty {
             guard passes < 8 else {
@@ -575,6 +579,7 @@ package final class OwnerBlocks {
             for (_, _, v) in nodes.sorted(by: { ($0.1, $0.0) < ($1.1, $1.0) }) { v.writeTerms() }
             draining.removeAll(keepingCapacity: true)
         }
+        syncPassThroughReach()
         syncOwnerWrites()
         syncEmbeddedSafeAreas()
         if !termsChanged.isEmpty {
@@ -623,6 +628,52 @@ package final class OwnerBlocks {
         let changed = deferredTermsChanged
         deferredTermsChanged.removeAll(keepingCapacity: true)
         revealForTermsChanged(changed)
+        #endif
+    }
+
+    /// Expands transparent ancestors between each reaching scroller and its owner's view over the reached band
+    /// (with shifted `bounds.origin`) so UIKit propagates real `safeAreaInsets` straight to the scroll view (LLP 1123 D13).
+    private func syncPassThroughReach() {
+        #if os(iOS) || os(tvOS)
+        var needed: [UInt32: UIEdgeInsets] = [:]
+        for scroller in presenter.scrollers {
+            guard let v = presenter.views[scroller], v.scrollView != nil,
+                  let terms = v.extras?.scrollTerms, let place = v.grid else { continue }
+            let rawReach = ScrollInsetsIOS.edgeInsets(terms.reach)
+            let reach = v.groupedOwner ? UIEdgeInsets(top: rawReach.top, left: 0, bottom: rawReach.bottom, right: 0) : rawReach
+            guard reach != .zero else { continue }
+            var rect = place.drawn.inset(by: UIEdgeInsets(top: -reach.top, left: -reach.left, bottom: -reach.bottom, right: -reach.right))
+            var cur = v.nodeSuperview
+            while let anc = cur, anc.scrollView == nil, anc.clipBox == nil, anc.materialView == nil, let aPlace = anc.grid {
+                let box = CGRect(origin: .zero, size: aPlace.drawn.size)
+                let add = UIEdgeInsets(
+                    top: max(0, box.minY - rect.minY),
+                    left: max(0, box.minX - rect.minX),
+                    bottom: max(0, rect.maxY - box.maxY),
+                    right: max(0, rect.maxX - box.maxX)
+                )
+                if add != .zero {
+                    let prev = needed[anc.id] ?? .zero
+                    needed[anc.id] = UIEdgeInsets(
+                        top: max(prev.top, add.top),
+                        left: max(prev.left, add.left),
+                        bottom: max(prev.bottom, add.bottom),
+                        right: max(prev.right, add.right)
+                    )
+                }
+                if presenter.navigation.routeSurfaces[anc.id] != nil { break }
+                rect = rect.offsetBy(dx: aPlace.drawn.minX, dy: aPlace.drawn.minY)
+                cur = anc.nodeSuperview
+            }
+        }
+        let affected = passThroughNodes.union(needed.keys)
+        guard !affected.isEmpty else { return }
+        passThroughNodes = Set(needed.keys)
+        let ordered = affected.compactMap { id in presenter.views[id].map { (Self.depth(of: $0), $0) } }
+            .sorted { $0.0 < $1.0 }
+        for (_, anc) in ordered {
+            anc.setPassThroughReach(needed[anc.id] ?? .zero)
+        }
         #endif
     }
 
@@ -883,6 +934,7 @@ package final class OwnerBlocks {
         var barItems: Set<UInt32>
         var sideBars: [UInt32: UIEdgeInsets]
         var inPlace: Set<UInt32>
+        var placeholders: Set<UInt32>
         #if os(iOS) || os(tvOS)
         var updates: [UInt32: OwnerUpdateIOS]
         var pending: [UInt32: OwnerUpdateIOS]
@@ -893,13 +945,13 @@ package final class OwnerBlocks {
         get {
             #if os(iOS) || os(tvOS)
             Told(blocks: told, shown: toldShown, barItems: toldBarItems, sideBars: toldSideBars, inPlace: toldInPlace,
-                 updates: toldUpdates, pending: pending, session: toldSession)
+                 placeholders: toldPlaceholders, updates: toldUpdates, pending: pending, session: toldSession)
             #else
-            Told(blocks: told, shown: toldShown, barItems: toldBarItems, sideBars: toldSideBars, inPlace: toldInPlace)
+            Told(blocks: told, shown: toldShown, barItems: toldBarItems, sideBars: toldSideBars, inPlace: toldInPlace, placeholders: toldPlaceholders)
             #endif
         }
         set {
-            (told, toldShown, toldBarItems, toldSideBars, toldInPlace) = (newValue.blocks, newValue.shown, newValue.barItems, newValue.sideBars, newValue.inPlace)
+            (told, toldShown, toldBarItems, toldSideBars, toldInPlace, toldPlaceholders) = (newValue.blocks, newValue.shown, newValue.barItems, newValue.sideBars, newValue.inPlace, newValue.placeholders)
             #if os(iOS) || os(tvOS)
             (toldUpdates, pending, toldSession) = (newValue.updates, newValue.pending, newValue.session)
             #endif
@@ -1013,6 +1065,37 @@ package final class OwnerBlocks {
                 : told[results.root.id]?.placement
             now[results.root.id] = (.stretch(results.block.size), placement)
         }
+        var shownPlaceholders: Set<UInt32> = []
+        var placeholderShows: [(UInt32, Bool)] = []
+        let editor = presenter.keyboardEditor
+        for placeholder in presenter.navigation.splitPlaceholders {
+            let id = placeholder.root.id
+            let block = self.block(in: placeholder.view, editor: editor)
+            guard placeholder.shown, !block.isEmpty else { continue }
+            shownPlaceholders.insert(id)
+            let place: BlockPlacement? = presenter.navigation.container.flatMap { owner in
+                guard owner.window != nil, owner.window === placeholder.view.window else { return nil }
+                return BlockPlacement(rect: NativeGeometry.convert(block, from: placeholder.view, to: owner), within: owner.id)
+            }
+            now[id] = (.size(block.size), place)
+            #if os(iOS)
+            if !ExactEnv.authoredChrome, let tabs = presenter.navigation.tabController, placeholder.controller.tabBarController === tabs {
+                let insets = tabs.barInsets(beside: placeholder.view)
+                if insets != .zero { sideBars[id] = insets }
+            }
+            #endif
+            #if os(iOS) || os(tvOS)
+            sample(id, placeholder.controller, placeholder.view)
+            #endif
+            if !toldPlaceholders.contains(id) || placeholder.restyled || placeholder.root.style["display"]?.string == "none" {
+                placeholderShows.append((id, true))
+            }
+        }
+        for id in toldPlaceholders where !shownPlaceholders.contains(id) && presenter.views[id] != nil {
+            placeholderShows.append((id, false))
+        }
+        toldPlaceholders = shownPlaceholders
+        presenter.navigation.clearPlaceholderRestyled()
         #if os(iOS) || os(tvOS)
         // The results' band is their ordinary band, and a paired search receives there (LLP 1123, "Paired search")
         if samplesOwners, let results = presenter.navigation.sampleSearchResults() {
@@ -1081,12 +1164,12 @@ package final class OwnerBlocks {
         let (inPlace, nowInPlace) = stacksInPlace()
         guard withShown else {
             if !shownChanges().isEmpty || !inPlace.isEmpty { publish() }
-            return Runtime.blockRecords(blocks, placements: placements, barItems: barItems, sideBars: sideChanges, fitUnsettled: fitUnsettled, fitAdopts: fitAdopts) + updates
+            return Runtime.blockRecords(blocks, placements: placements, shows: placeholderShows, barItems: barItems, sideBars: sideChanges, fitUnsettled: fitUnsettled, fitAdopts: fitAdopts) + updates
         }
         let shown = shownChanges()
         toldShown = visibilityClaims()
         toldInPlace = nowInPlace
-        return Runtime.blockRecords(blocks, placements: placements, shown: shown, inPlace: inPlace, barItems: barItems, sideBars: sideChanges, fitUnsettled: fitUnsettled, fitAdopts: fitAdopts) + updates
+        return Runtime.blockRecords(blocks, placements: placements, shows: placeholderShows, shown: shown, inPlace: inPlace, barItems: barItems, sideBars: sideChanges, fitUnsettled: fitUnsettled, fitAdopts: fitAdopts) + updates
     }
 
     /// The stacks that show their detail in place, and how that changed since it was last told, a stack no split holds
@@ -1161,6 +1244,7 @@ package final class OwnerBlocks {
         toldBarItems = []
         toldSideBars = [:]
         toldInPlace = []
+        toldPlaceholders = []
         beforeTake = nil
         blockRects = [:]
         for (id, held) in ownerWriteControllers {

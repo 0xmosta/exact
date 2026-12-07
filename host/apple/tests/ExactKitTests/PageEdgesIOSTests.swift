@@ -181,7 +181,7 @@ final class PageEdgesIOSTests: XCTestCase {
         let top = try node(session, "list-top")
         XCTAssertEqual(top.convert(top.bounds, to: nil).minY, safe.top, accuracy: 0.5, "its content shows where it did")
         // The CSS port is the box: the band is neither port nor content.
-        XCTAssertEqual(sv.bounds.height - list.scrollPortInsets(sv).top - list.scrollPortInsets(sv).bottom, list.bounds.height, accuracy: 0.5)
+        XCTAssertEqual(sv.bounds.height - list.scrollPortInsets(sv).top - list.scrollPortInsets(sv).bottom, list.laidOutBox.height, accuracy: 0.5)
         // A scroller that clips its own overflow (`overflow-x: hidden`) keeps its reach, its clip given to its scroll view
         list.style["overflow_x"] = .string("hidden")
         list.syncScroll()
@@ -462,7 +462,7 @@ final class PageEdgesIOSTests: XCTestCase {
         let band = route.view.safeAreaInsets
         XCTAssertGreaterThan(band.bottom, 0.5)
         var v = try XCTUnwrap(list()), sv = try XCTUnwrap(v.scrollView)
-        let box = v.convert(v.bounds, to: nil)
+        let box = v.convert(v.laidOutBox, to: nil)
         XCTAssertEqual(box.maxY, foot() - band.bottom, accuracy: 0.5, "laid out in the content root, above the band")
         XCTAssertEqual(v.reach, band, "it reaches the band on each edge it meets, under the status bar too, as a tab's table runs")
         XCTAssertEqual(sv.convert(sv.bounds, to: nil).maxY, foot(), accuracy: 0.5, "its scroll view reaches the route's foot, under the bar")
@@ -516,7 +516,7 @@ final class PageEdgesIOSTests: XCTestCase {
         let v = try XCTUnwrap(shown("list")), sv = try XCTUnwrap(v.scrollView), lead = try XCTUnwrap(shown("lead"))
         let bar = try XCTUnwrap(route.navigationController?.navigationBar), foot = route.view.convert(route.view.bounds, to: nil).maxY
         XCTAssertFalse(route.collapseScroll === v, "the scroller is not the title's")
-        XCTAssertEqual(v.convert(v.bounds, to: nil).maxY, foot - band.bottom, accuracy: 0.5, "laid out in the content root, above the band")
+        XCTAssertEqual(v.convert(v.laidOutBox, to: nil).maxY, foot - band.bottom, accuracy: 0.5, "laid out in the content root, above the band")
         XCTAssertEqual(v.reach.bottom, band.bottom, accuracy: 0.5, "its foot reaches the band")
         XCTAssertEqual(v.reach.top, 0, accuracy: 0.5, "its top keeps its place")
         XCTAssertEqual(sv.convert(sv.bounds, to: nil).maxY, foot, accuracy: 0.5, "its scroll view reaches the route's foot, under the bar")

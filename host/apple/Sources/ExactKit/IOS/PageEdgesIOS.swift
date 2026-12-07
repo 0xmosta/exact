@@ -68,31 +68,36 @@ extension NodeView {
     /// the content back where layout put it, and clamps the offset to the range they make; so its
     /// reach is applied first and the writer after it (`NodeView.writeTerms`), as reach grows
     /// and as it shrinks.
-    package func setReach(_ reach: UIEdgeInsets, settleGrouped: Bool = true) {
+    package func setReach(_ reach: UIEdgeInsets, settleGrouped: Bool = true, adjustOffset: Bool = true) {
         guard scrollView != nil else { reachBox(reach); return }
         let changed = !reachGiven || reach != self.reach
         if !reachGiven { more.reachGiven = true }
         // The scroller's frame and offset move as one: inside an animation UIKit has open, only if the last frame showed it
-        moveOrPlace { reachScroll(reach) }
+        moveOrPlace { reachScroll(reach, adjustOffset: adjustOffset) }
         // A grouped list's geometry and reported margins follow a standalone reach change now, not at its next batch;
         // `writeTerms()` settles once after D14's writer updates its allowance.
         if settleGrouped, changed, groupedOwner { presenter?.groupedLists?.geometryChanged(id) }
     }
 
     /// The scroll view's move for D13 reach.
-    func reachScroll(_ reach: UIEdgeInsets) {
+    func reachScroll(_ reach: UIEdgeInsets, adjustOffset: Bool = true) {
         guard let sv = scrollView, reach != self.reach else { return }
-        let top = sv.contentOffset.y + scrollTopInset(sv), left = sv.contentOffset.x + scrollLeftInset(sv)
+        let beforeTop = scrollTopInset(sv), beforeLeft = scrollLeftInset(sv)
+        let top = sv.contentOffset.y + beforeTop, left = sv.contentOffset.x + beforeLeft
         let mark = presenter?.collections.portMark(id)
         defer { if let mark { presenter?.collections.portMoved(id, since: mark) } }
         more.reach = reach
         // A layout transition's surface that took the clip over keeps it until it ends (`endSurface`)
         if surface?.clippedSelf != true, clipsToBounds != clipsItself { clipsToBounds = clipsItself }
+        applyEffectiveBoxReach()
         sv.frame = scrollFrame
         syncScrollCorner()
         fitScroll()
-        ScrollView.writingOffset {
-            sv.contentOffset = PixelGrid.offset(CGPoint(x: left - scrollLeftInset(sv), y: top - scrollTopInset(sv)), in: sv, clamped: false)
+        guard adjustOffset else { return }
+        let afterTop = scrollTopInset(sv), afterLeft = scrollLeftInset(sv)
+        let target = PixelGrid.offset(CGPoint(x: left - afterLeft, y: top - afterTop), in: sv, clamped: false)
+        if !PixelGrid.same(sv.contentOffset, target, in: sv) {
+            ScrollView.writingOffset { sv.contentOffset = target }
         }
     }
 }

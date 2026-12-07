@@ -828,7 +828,10 @@ extension NodeView {
         guard extras?.nativeScrollView !== view else { return }
         presenter?.pinnedRoom.forget(scrollView, node: self)
         resetScrollSnap()
-        if reach != .zero || reachGiven { more.reach = .zero; more.reachGiven = false } // its reach goes, which its successor takes anew (LLP 1123 D13)
+        if reach != .zero || reachGiven {
+            more.reach = .zero; more.reachGiven = false
+            applyEffectiveBoxReach()
+        } // its reach goes, which its successor takes anew (LLP 1123 D13)
         more.nativeScrollView = view
         more.nativeScrollSnap = view.map { _ in ScrollSnap.State() }
         more.nativeScrollDelegate = view?.delegate

@@ -99,7 +99,7 @@ final class GroupedReachIOSTests: GroupedListFixture {
                            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": Double(node.bounds.width), "h": Double(node.bounds.height + 1)]]))
         let collection = try list(p).collection
         XCTAssertTrue(node.reachGiven, "the kernel's reach is the collection's")
-        let box = node.convert(node.bounds, to: root.view)
+        let box = node.convert(node.laidOutBox, to: root.view)
         XCTAssertEqual(collection.convert(collection.bounds, to: root.view), box.inset(by: UIEdgeInsets(top: 0, left: -20, bottom: 0, right: -20)),
                        "reached in the batch that mounted it")
     }

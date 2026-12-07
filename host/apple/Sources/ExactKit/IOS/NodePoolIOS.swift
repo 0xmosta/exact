@@ -769,6 +769,7 @@ extension NodeView {
         if presenter?.pressHandoff?.control === self { presenter?.pressHandoff = nil } // another node's view now
         clearPropsForRebind()
         // UIKit's setters are not free, even to the same value.
+        if extras?.disclosureHidden == true { disclosureHidden = false }
         if isHidden { isHidden = false }
         if presentedOpacity != 1 || alpha != 1 || boxFilter != nil { presentOpacity(1) }
         translatePx = .zero; translatePercent = .zero; layoutOffset = .zero; stickyOffset = .zero; zoomFactor = 1; zoomShift = .zero; layoutResize = .zero; endSurface(); scale = CGPoint(x: 1, y: 1); rotate = 0; if !isZeroRotationAxis { rotationAxis = Self.zeroAxis }; stopPressEase(); press = PressFeedback(); dropPressPaint()

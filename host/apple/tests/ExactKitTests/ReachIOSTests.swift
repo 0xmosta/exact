@@ -31,14 +31,16 @@ final class ReachIOSTests: XCTestCase {
             reached += 1
             XCTAssertTrue(node.clipsToBounds, "\(edge): the box clips its other axis")
             node.setReach(edge.reach(band))
-            XCTAssertEqual(edge == .top ? scroll.frame.minY : scroll.frame.maxY, edge == .top ? -band : node.bounds.height + band, "\(edge)")
+            XCTAssertEqual(edge == .top ? scroll.frame.minY : scroll.frame.maxY, edge == .top ? -band : node.laidOutBox.height + band, "\(edge)")
             XCTAssertFalse(node.clipsToBounds, "\(edge): the box's own clip would cut the reached strip off")
             ScrollInsetsIOS.write(scroll, in: owner, terms: .init(reach: edge.edges(band)), rows: .init())
+            owner.layoutIfNeeded()
+            XCTAssertEqual(edge == .top ? scroll.safeAreaInsets.top : scroll.safeAreaInsets.bottom, band, accuracy: 0.5, "\(edge): UIKit propagates real safeAreaInsets")
             if edge == .top {
                 XCTAssertEqual(scroll.convert(CGPoint.zero, to: node).y, 0, accuracy: 0.5, "the content's top is the box's")
             } else {
                 scroll.contentOffset.y = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
-                XCTAssertEqual(scroll.convert(CGPoint(x: 0, y: scroll.contentSize.height), to: node).y, node.bounds.height, accuracy: 0.5,
+                XCTAssertEqual(scroll.convert(CGPoint(x: 0, y: scroll.contentSize.height), to: node).y, node.laidOutBox.height, accuracy: 0.5,
                                "the content's end is the box's")
             }
             node.setReach(.zero)
@@ -141,8 +143,8 @@ final class ReachIOSTests: XCTestCase {
         let (list, listScroll, listOwner) = try scroller(in: scene, at: .middle)
         list.setReach(reach)
         ScrollInsetsIOS.write(listScroll, in: listOwner, terms: terms, rows: .init())
-        XCTAssertEqual([listScroll.frame.minX, listScroll.frame.width], [-30, list.bounds.width + 50])
-        XCTAssertEqual(listScroll.contentSize.width, list.bounds.width, accuracy: 0.5)
+        XCTAssertEqual([listScroll.frame.minX, listScroll.frame.width], [-30, list.laidOutBox.width + 50])
+        XCTAssertEqual(listScroll.contentSize.width, list.laidOutBox.width, accuracy: 0.5)
         XCTAssertEqual(listScroll.contentSize.width + listScroll.adjustedContentInset.left + listScroll.adjustedContentInset.right,
                        listScroll.bounds.width, accuracy: 0.5, "no sideways range")
         XCTAssertEqual(listScroll.convert(CGPoint.zero, to: list).x, 0, accuracy: 0.5, "the content's left is the box's")
@@ -167,10 +169,10 @@ final class ReachIOSTests: XCTestCase {
         node.retainScrollPosition(from: scroll)
         XCTAssertEqual(node.pendingScrollLeft, 100, "the scrollLeft a replaced scroll view carries")
         // Scrolling sideways with content the box's width, the side reach adds no sideways range
-        let (fits, fitsScroll, fitsOwner) = try scroller(in: scene, at: .middle, wide: true, width: list.bounds.width)
+        let (fits, fitsScroll, fitsOwner) = try scroller(in: scene, at: .middle, wide: true, width: list.laidOutBox.width)
         fits.setReach(reach)
         ScrollInsetsIOS.write(fitsScroll, in: fitsOwner, terms: terms, rows: .init())
-        XCTAssertEqual(fitsScroll.contentSize.width, fits.bounds.width, accuracy: 0.5)
+        XCTAssertEqual(fitsScroll.contentSize.width, fits.laidOutBox.width, accuracy: 0.5)
         XCTAssertEqual(fitsScroll.contentSize.width + fitsScroll.adjustedContentInset.left + fitsScroll.adjustedContentInset.right,
                        fitsScroll.bounds.width, accuracy: 0.5, "no sideways range")
     }
@@ -203,9 +205,9 @@ final class ReachIOSTests: XCTestCase {
         let (node, scroll, _) = try scroller(in: scene, at: .middle)
         let screen = { (v: UIView) in UIAccessibility.convertToScreenCoordinates(v.bounds, in: v) }
         node.setReach(UIEdgeInsets(top: 0, left: 30, bottom: 0, right: 20))
-        XCTAssertEqual(scroll.frame.width, node.bounds.width + 50)
+        XCTAssertEqual(scroll.frame.width, node.laidOutBox.width + 50)
         XCTAssertEqual(scroll.accessibilityFrame, screen(scroll), "the scroll view, its reached frame")
-        XCTAssertEqual(node.accessibilityFrame, screen(node), "the node, its box")
+        XCTAssertEqual(node.accessibilityFrame, UIAccessibility.convertToScreenCoordinates(node.laidOutBox, in: node), "the node, its box")
         XCTAssertFalse(node.isAccessibilityElement)
     }
 
@@ -272,6 +274,55 @@ final class ReachIOSTests: XCTestCase {
         XCTAssertEqual(innerScroll.convert(CGPoint.zero, to: owner).x, band.left - 100, accuracy: 0.5)
     }
 
+    func testTransparentAncestorPassesUIKitSafeAreaToReachedScroller() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the band is a scene window's safe area") }
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        self.window = window
+        root.view.layoutIfNeeded()
+        let area = root.view.safeAreaInsets
+        let bandTop = area.top, bandBottom = area.bottom
+        try XCTSkipIf(bandTop + bandBottom < 1, "no top or bottom band on this device")
+        let p = Presenter()
+        presenter = p
+        p.viewport.frame = root.view.bounds
+        root.view.addSubview(p.viewport)
+        let innerH = root.view.bounds.height - bandTop - bandBottom
+        let terms: [String: Any] = [
+            "reach": [Double(bandTop), 0.0, Double(bandBottom), 0.0],
+            "reserved": [NSNull(), NSNull(), NSNull(), NSNull()],
+            "keyboard": [0.0, 0.0, 0.0, 0.0],
+            "bandReaches": [true, true, true, true],
+            "container": [true, true, true, true],
+        ]
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": [:]],
+            ["op": "create", "id": 2, "kind": "view", "style": ["overflow_y": "scroll"]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": Double(bandTop), "w": Double(root.view.bounds.width), "h": Double(innerH)],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": Double(root.view.bounds.width), "h": Double(innerH)],
+            ["op": "content", "id": 2, "w": Double(root.view.bounds.width), "h": 2000.0],
+            ["op": "scrollTerms", "id": 2, "scrollTerms": terms],
+        ]))
+        root.view.layoutIfNeeded()
+        let ancestor = try XCTUnwrap(p.views[1]), node = try XCTUnwrap(p.views[2]), scroll = try XCTUnwrap(node.scroll)
+        // Re-run the writer after UIKit's layout pass delivers the ancestor's propagated safe area.
+        node.writeTerms()
+        XCTAssertEqual(ancestor.frame.minY, 0, accuracy: 0.5, "transparent ancestor covers top band")
+        XCTAssertEqual(ancestor.frame.maxY, root.view.bounds.height, accuracy: 0.5, "transparent ancestor covers bottom band")
+        XCTAssertEqual(scroll.safeAreaInsets.top, bandTop, accuracy: 0.5, "UIKit delivers real top safeAreaInsets")
+        XCTAssertEqual(scroll.safeAreaInsets.bottom, bandBottom, accuracy: 0.5, "UIKit delivers real bottom safeAreaInsets")
+        XCTAssertEqual(scroll.contentInset.top, 0, accuracy: 0.5, "no synthetic top contentInset needed")
+        XCTAssertEqual(scroll.contentInset.bottom, 0, accuracy: 0.5, "no synthetic bottom contentInset needed")
+        // Transparent ancestor takes no touches of its own outside its laid-out box.
+        if bandTop >= 10 {
+            XCTAssertFalse(ancestor.hitBounds.contains(CGPoint(x: 20, y: -bandTop / 2)))
+        }
+    }
     private func isScroll(_ hit: UIView?, _ scroll: UIScrollView) -> Bool {
         hit.map { $0 === scroll || $0.isDescendant(of: scroll) } ?? false
     }

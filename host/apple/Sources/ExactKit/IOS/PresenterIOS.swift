@@ -149,7 +149,7 @@ package final class Presenter {
     /// Whether `id` is drawn, as a view or as a flat leaf.
     package func draws(_ id: UInt32) -> Bool { views[id] != nil || flats.isFlat(id) }
     /// Whether a container tells the kernel that `id` is uncovered.
-    package func uncovers(_ id: UInt32) -> Bool { draws(id) && !menus.ownsCover(id) }
+    package func uncovers(_ id: UInt32) -> Bool { draws(id) && !menus.ownsCover(id) && groupedLists?.ownsCover(id) != true }
     /// The native swipe rows (LLP 1008 §9), a grouped list's included.
     package lazy var swipeActions: any SwipeActionsHosting = SwipeActionsLink.make?(self) ?? NoSwipeActions()
     package lazy var rowCells: any RowCellsHosting = SwipeActionsLink.makeRowCells?(self) ?? NoRowCells()
@@ -370,7 +370,8 @@ package final class Presenter {
         for r in root.subviews {
             let v = r as? NodeView, extent = v.flatMap { $0.scrollView == nil && !$0.overflowClips && !$0.isHidden ? $0.content : nil }
             let reach = extent.flatMap { _ in v?.documentOverflow(in: root) } ?? .zero
-            size = CGSize(width: max(size.width, r.frame.maxX, reach.maxX), height: max(size.height, r.frame.maxY, reach.maxY))
+            let placed = v?.placedFrame ?? r.frame
+            size = CGSize(width: max(size.width, placed.maxX, reach.maxX), height: max(size.height, placed.maxY, reach.maxY))
         }
         let frame = CGRect(origin: CGPoint(x: m.left, y: m.top), size: size)
         if root.frame != frame { root.frame = frame }

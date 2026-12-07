@@ -8,34 +8,89 @@
 import UIKit
 
 extension NodeView {
+    /// Whether this box paints chrome tied to `bounds` that must not expand into a safe-area band for pass-through.
+    private var paintsOnOwnBounds: Bool {
+        boxDrawn || boxBorder != nil || layer.borderWidth > 0 || layer.cornerRadius > 0
+            || materialView != nil || glassBody != nil || vibrancyView != nil
+            || paintExtras != nil || imageLayer != nil || boxExtension != nil
+            || clipBox != nil || layer.mask != nil || layer.shadowOpacity > 0
+            || surface != nil || transform != .identity
+    }
+
+    /// Whether a non-scrolling ancestor can expand its frame over a reaching descendant's band without painting there.
+    var canCoverBandAsAncestor: Bool {
+        guard scrollView == nil, !clipsToBounds, !paintsOnOwnBounds, layer.backgroundColor == nil else { return false }
+        if presenter?.groupedLists?.carriesRows == true, let place = grid, presenter?.groupedLists?.cellFrame(of: self, at: place) != nil { return false }
+        return true
+    }
+
+    /// Whether a scroller's own node can expand its frame to its scroll view's reach so UIKit propagates real
+    /// `safeAreaInsets` into `scrollView`.
+    var canCoverBandAsScroller: Bool {
+        guard scrollView != nil, !paintsOnOwnBounds else { return false }
+        if presenter?.groupedLists?.carriesRows == true, let place = grid, presenter?.groupedLists?.cellFrame(of: self, at: place) != nil { return false }
+        return true
+    }
+
+    /// The reach applied to this node's own `frame` and `bounds.origin`: for a scroller, its reach when its view can
+    /// cover the band (vertical edges only for a grouped list, whose side clearance is managed through layout margins);
+    /// for a non-scroller, its own reach combined with any transparent ancestor pass-through reach.
+    var effectiveBoxReach: UIEdgeInsets {
+        if scrollView != nil {
+            guard canCoverBandAsScroller else { return .zero }
+            return groupedOwner ? UIEdgeInsets(top: reach.top, left: 0, bottom: reach.bottom, right: 0) : reach
+        }
+        let pt = canCoverBandAsAncestor ? passThroughReach : .zero
+        guard pt != .zero else { return reach }
+        return UIEdgeInsets(top: max(reach.top, pt.top), left: max(reach.left, pt.left),
+                            bottom: max(reach.bottom, pt.bottom), right: max(reach.right, pt.right))
+    }
+
     /// Its laid-out border box in its own coordinates: where reach draws it past its frame on the
     /// pixel grid, the box at its origin, as the grid drew it; else its bounds.
     package var laidOutBox: CGRect {
-        guard scrollView == nil, reach != .zero, let place = grid else { return bounds }
+        guard effectiveBoxReach != .zero, let place = grid else { return bounds }
         return CGRect(origin: .zero, size: place.drawn.size)
     }
 
     /// Its frame as placed on the pixel grid, less what reach draws past it.
     package var placedFrame: CGRect {
-        guard scrollView == nil, reach != .zero, let place = grid else { return frame }
+        guard effectiveBoxReach != .zero, let place = grid else { return frame }
         return unreachedFrame(at: place)
     }
 
     /// A box that does not scroll drawn past its laid-out frame by `reach` (`setReach`).
     func reachBox(_ reach: UIEdgeInsets) {
         guard reach != self.reach || !reachGiven else { return }
-        let hadReach = self.reach != .zero
         more.reachGiven = true
         more.reach = reach
+        applyEffectiveBoxReach()
+    }
+
+    /// Updates transparent pass-through reach for an ancestor of a reaching scroller (LLP 1123 D13).
+    func setPassThroughReach(_ reach: UIEdgeInsets) {
+        guard reach != passThroughReach else { return }
+        if reach != .zero || extras != nil { more.passThroughReach = reach }
+        applyEffectiveBoxReach()
+    }
+
+    /// Synchronises `frame` and `bounds.origin` with `effectiveBoxReach` on the pixel grid.
+    func applyEffectiveBoxReach() {
         guard let place = grid else { return }
+        let r = reached(place)
+        let targetFrame = r?.frame ?? unreachedFrame(at: place)
+        let targetOrigin = r?.origin ?? .zero
+        guard frame != targetFrame || bounds.origin != targetOrigin else { return }
         moveOrPlace {
-            let r = reached(place)
-            guard r != nil || hadReach || bounds.origin != .zero else { return }
             let t = transform
             transform = .identity
-            frame = r?.frame ?? unreachedFrame(at: place)
-            bounds.origin = r?.origin ?? .zero
+            if frame != targetFrame { frame = targetFrame }
+            if bounds.origin != targetOrigin { bounds.origin = targetOrigin }
             transform = t
+            if let sv = scrollView {
+                let sf = scrollFrame
+                if sv.frame != sf { sv.frame = sf }
+            }
             placeExtension()
             web?.frame = bounds
             syncWebObscured()
@@ -83,9 +138,10 @@ extension NodeView {
     /// whose scroll view reaches; a row a grouped list carries into its cell, which the cell places;
     /// a box a surface paints at its own size; and one that reaches nothing.
     func reached(_ place: GridPlace) -> (frame: CGRect, origin: CGPoint)? {
-        guard scrollView == nil, reach != .zero, surface == nil, let presenter else { return nil }
+        let r = effectiveBoxReach
+        guard r != .zero, surface == nil, let presenter else { return nil }
         if presenter.groupedLists?.carriesRows == true, presenter.groupedLists?.cellFrame(of: self, at: place) != nil { return nil }
-        let r = reach, origin = presenter.gridOrigin(above: self)
+        let origin = presenter.gridOrigin(above: self)
         let outset = UIEdgeInsets(top: -r.top, left: -r.left, bottom: -r.bottom, right: -r.right)
         let drawn = PixelGrid.place(place.layout.inset(by: outset), in: origin, scale: presenter.gridScale(under: origin)).drawn
         return (drawn, CGPoint(x: drawn.minX - place.drawn.minX, y: drawn.minY - place.drawn.minY))
