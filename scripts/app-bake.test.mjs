@@ -1329,9 +1329,9 @@ test('game web, release and unwired gpu-dev bakes never open registry generation
       const appPath=${JSON.stringify(resolve(import.meta.dir,'app.mjs'))}, checkPath=${JSON.stringify(resolve(import.meta.dir,'cargo-check.mjs'))};
       // Each stub is written into the module that defines its function, and the check refuses a run without both.
       const stubbed=new Set();
-      globalThis.stubBuild=(command,args)=>{
+      globalThis.stubBuild=(command,args,_at,env)=>{
         assert.equal(command,'cargo');
-        const pkg=args[args.indexOf('-p')+1]; builds.push(pkg);
+        const pkg=args[args.indexOf('-p')+1]; builds.push([pkg,env.EXACT_BAKE_SNAPSHOT]);
         return {stdout:JSON.stringify({reason:'compiler-artifact',package_id:pkg,filenames:[dir+'/'+pkg+'.so']})};
       };
       globalThis.stubReceipt=(app,platform,target,graph,messages,roots)=>{
@@ -1355,18 +1355,19 @@ test('game web, release and unwired gpu-dev bakes never open registry generation
       const {buildBake}=await import(appPath);
       assert.deepEqual([...stubbed].sort(),['buildCommand','completeBuild']);
       const dir=${JSON.stringify(dir)};
-      for(const [platform,profile,target] of [['web','web','wasm32-unknown-unknown'],['linux','release',${JSON.stringify(bakeTarget('linux'))}],['linux','gpu-dev',${JSON.stringify(bakeTarget('linux'))}]]) {
+      for(const [platform,profile,target,check] of [['web','web','wasm32-unknown-unknown',false],['web','web','wasm32-unknown-unknown',true],['linux','release',${JSON.stringify(bakeTarget('linux'))},false],['linux','gpu-dev',${JSON.stringify(bakeTarget('linux'))},false]]) {
         const name='fixture-'+platform;
         const host={id:name,name,manifest_path:dir+'/host/Cargo.toml',targets:[{kind:[platform==='web'?'cdylib':'bin'],name:'fixture'}]};
         const gpu={id:'fixture-gpu',name:'fixture-gpu',manifest_path:dir+'/gpu/Cargo.toml',targets:[{kind:['cdylib'],name:'surface'}]};
         const metadata={workspace_root:dir,packages:[host,gpu],resolve:{nodes:[{id:host.id,deps:[]},{id:gpu.id,deps:[]}]}};
         const app={dir,workspace:dir,target:dir+'/target',hasGpu:true,manifest:{app:{id:'fixture'},rust:false,game:{}},crate:kind=>'fixture-'+kind,prepare:()=>metadata};
         const before=builds.length;
-        const receipt=buildBake(app,platform,target,{kind:platform,profile,output:dir+'/bakes',env:{EXACT_UPDATE_TRUST:'development'}});
-        assert.deepEqual(builds.slice(before),[gpu.name,host.name]);
+        const receipt=buildBake(app,platform,target,{kind:platform,profile,check,output:dir+'/bakes',env:{EXACT_UPDATE_TRUST:'development',EXACT_BAKE_SNAPSHOT:'1'}});
+        const snap=platform==='web'&&check?'1':undefined;
+        assert.deepEqual(builds.slice(before),[[gpu.name,snap],[host.name,snap]]);
         assert.equal(receipt.products.length,2); assert.equal(calls,0);
       }
-      assert.equal(receipts,3); assert.equal(lints,2); assert.equal(calls,0);
+      assert.equal(receipts,4); assert.equal(lints,3); assert.equal(calls,0);
     `);
     const result=spawnSync(process.execPath,[script],{cwd:dir,encoding:'utf8'});
     assert.equal(result.status,0,result.stderr);

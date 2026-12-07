@@ -8,9 +8,9 @@
 //        machine, so no app's first build compiles them.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, constants as fsConstants, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, normalize, posix, relative, resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 // Also for its PATH: the pinned binaryen (and Cargo) as every web build has
@@ -19,17 +19,18 @@ import { awaitBuildOutput, bakeWatchEnv, cargoCheckout, refuseStdLockfile, WEB_S
 import { appCrateName, authoredWebBake, rustDataOf, undeclaredDataCrate } from '../../scripts/app-shells.mjs';
 import { namesApp } from '../../scripts/variants.mjs';
 import { appCrates, linkedCrate } from '../../scripts/cargo-check.mjs';
-import { SETUP_FETCHES, filesystemRead, withHostDeployment } from '../../scripts/filesystem.mjs';
+import { SETUP_FETCHES, filesystem, filesystemRead, withHostDeployment } from '../../scripts/filesystem.mjs';
 import { appSourceFiles } from '../../scripts/app-imports.mjs';
 import { copyBytes } from './glue.mjs';
 import { withoutBase } from './route-pattern.js';
-import { buildTreeFile, planRows, replaceBuild, webContentType } from '../web/serve.mjs';
+import { buildTreeFile, copyStaticTreeIfPresent, listAssets, planRows, replaceBuild, webContentType } from '../web/serve.mjs';
+import { fileCard, readAssetIndex } from '../../scripts/deploy-signing.mjs';
 import { builtSettings } from '../../js/bake/src/__exact_env.mjs';
 import { webPackageBindingChanged, webPackageEntries } from '../../js/bake/src/package-config.mjs';
 import { proofInputs } from '../../game/inputs.mjs';
 import { keptProducts } from '../../scripts/kept.mjs';
 import { RustMissing, compilerFrom, fromSet, fromSets, fetchedTool, launch, rustMissing, freshCompiler } from '../../scripts/tools.mjs';
-import { EXE, slashRelative, within, writtenPath } from '../../scripts/paths.mjs';
+import { EXE, physicalPath, slashRelative, within, writtenPath } from '../../scripts/paths.mjs';
 import { sourceDateEpoch } from '../../scripts/install-page.mjs';
 // Most tables use only ECMAScript at import time. Detect a host read even under
 // `typeof` or a caught exception, so an answer for the build VM never qualifies a browser-only branch.
@@ -635,7 +636,7 @@ export function resolveTypeScriptMounts(appDir, manifest) {
 }
 
 /** Stage an app's TypeScript capture for `configure`, shared by `build.mjs` and `webGrants`. */
-export function stageTypeScript(appDir, stage, { manifest, mounts, output = null, fixture = null, declarations = '', privateInputs = false }) {
+export function stageTypeScript(appDir, stage, { manifest, mounts, output = null, fixture = null, declarations = '', target = 'web', privateInputs = false }) {
   mkdirSync(stage, { recursive: true });
   const realStage = realpathSync(stage), realApp = realpathSync(appDir);
   const captured = new Map(), files = appSourceFiles(appDir, { manifest, mounts, output });
@@ -649,7 +650,7 @@ export function stageTypeScript(appDir, stage, { manifest, mounts, output = null
     if ((file === fixture || /\.(ts|[cm]?js)$/.test(file)) && !file.endsWith('.d.ts')) captured.set(file, readFileSync(path, 'utf8'));
   }
   writeFileSync(resolve(realStage, 'app.contract.d.ts'), declarations);
-  writeFileSync(resolve(realStage, '__exact_paths.json'), JSON.stringify({ app: realApp, mounts, target: 'web', privateInputs }));
+  writeFileSync(resolve(realStage, '__exact_paths.json'), JSON.stringify({ app: realApp, mounts, target, privateInputs }));
   writeFileSync(resolve(realStage, '__exact_backend_source.json'), JSON.stringify(Object.fromEntries(captured)));
   return realStage;
 }
@@ -971,7 +972,9 @@ export function webCompiler(options) {
   if (selected) return launch(selected.path);
   if (rustMissing()) throw new RustMissing('exact-web-js');
   const started = Date.now();
-  return launch('cargo', ['run', '-q', '-p', 'exact-web-js', '--'], () => compilerKept().keep(started));
+  const tool = launch('cargo', ['run', '-q', '-p', 'exact-web-js', '--'], () => compilerKept().keep(started));
+  if (tool.env?.CARGO_TARGET_DIR) tool.env = { ...tool.env, CARGO_TARGET_DIR: resolve(tool.env.CARGO_TARGET_DIR) };
+  return tool;
 }
 /** The selected compiler's tool set supplies the web build's Cargo metadata (LLP 1174 D5). */
 export function compilerSet() {
@@ -1143,6 +1146,222 @@ async function hasWebPackageEntry(appDir, ext, pkg) {
   try { await bundle.generate({ format: 'esm' }); } finally { await bundle.close(); }
   if (unresolved.length) throw new Error(unresolved.join('\n'));
   return true;
+}
+
+const approvedWebPlans = new Set();
+const sha256Hex = (b) => createHash('sha256').update(b).digest('hex');
+const cardOk = (b, c) => b && b.length === c.bytes && sha256Hex(b) === c.sha256;
+const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+const bakeFail = (m) => { throw new Error(`${m}: build again`); };
+const decodeBase64 = (raw) => (raw === null ? null : Buffer.from(raw, 'base64'));
+const BAKE_URL = new URL('https://exact.invalid/');
+const HTML_NS = 'http://www.w3.org/1999/xhtml';
+// WHATWG HTML §13.2.5.80 Windows-1252 C1 numeric character reference remapping.
+const HTML_C1 = {
+  0x80: 0x20ac, 0x82: 0x201a, 0x83: 0x0192, 0x84: 0x201e, 0x85: 0x2026, 0x86: 0x2020,
+  0x87: 0x2021, 0x88: 0x02c6, 0x89: 0x2030, 0x8a: 0x0160, 0x8b: 0x2039, 0x8c: 0x0152,
+  0x8e: 0x017d, 0x91: 0x2018, 0x92: 0x2019, 0x93: 0x201c, 0x94: 0x201d, 0x95: 0x2022,
+  0x96: 0x2013, 0x97: 0x2014, 0x98: 0x02dc, 0x99: 0x2122, 0x9a: 0x0161, 0x9b: 0x203a,
+  0x9c: 0x0153, 0x9e: 0x017e, 0x9f: 0x0178,
+};
+// WHATWG HTML §13.2.5.73 legacy named character references admitted without a semicolon in attributes.
+const HTML_LEGACY_ENTITIES = new Set((
+  'AElig AMP Aacute Acirc Agrave Aring Atilde Auml COPY Ccedil ETH Eacute Ecirc Egrave Euml GT ' +
+  'Iacute Icirc Igrave Iuml LT Ntilde Oacute Ocirc Ograve Oslash Otilde Ouml QUOT REG THORN ' +
+  'Uacute Ucirc Ugrave Uuml Yacute aacute acirc acute aelig agrave amp aring atilde auml brvbar ' +
+  'ccedil cedil cent copy curren deg divide eacute ecirc egrave eth euml frac12 frac14 frac34 ' +
+  'gt iacute icirc iexcl igrave iquest iuml laquo lt macr micro middot nbsp not ntilde oacute ' +
+  'ocirc ograve ordf ordm oslash otilde ouml para plusmn pound quot raquo reg sect shy sup1 ' +
+  'sup2 sup3 szlig thorn times uacute ucirc ugrave uml uuml yacute yen yuml'
+).split(' '));
+const HAS_URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
+function decodeNamedEntity(name) {
+  if (name.length > 32) return `&${name};`;
+  let out = '';
+  Bun.markdown.render(`x&${name};x`, { paragraph: (c) => c, text: (t) => ((out += t), t) });
+  return out.slice(1, -1);
+}
+export const decodeHtmlAttr = (s) => s.replace(/&(?:#[xX]([0-9a-fA-F]+);?|#([0-9]+);?|([A-Za-z][A-Za-z0-9]*);|([A-Za-z][A-Za-z0-9]*)(?![=0-9A-Za-z]))/g, (m, hex, dec, named, legacy) => {
+  if (named) return decodeNamedEntity(named);
+  if (legacy) return HTML_LEGACY_ENTITIES.has(legacy) ? decodeNamedEntity(legacy) : m;
+  const n = parseInt(hex ?? dec, hex ? 16 : 10);
+  if (Object.hasOwn(HTML_C1, n)) return String.fromCodePoint(HTML_C1[n]);
+  return Number.isSafeInteger(n) && n > 0 && n <= 0x10ffff && (n < 0xd800 || n > 0xdfff) ? String.fromCodePoint(n) : '\uFFFD';
+});
+const escapeHtmlAttr = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+function localBakePath(href, base, origin) {
+  if (href == null || !URL.canParse(href, base)) return null;
+  const url = new URL(href, base);
+  if (url.origin !== origin) return null;
+  try {
+    const decoded = decodeURIComponent(url.pathname);
+    if (decoded.includes('\\') || decoded.includes('\0')) return null;
+    return posix.resolve('/', decoded);
+  } catch { return null; }
+}
+function rebasedHref(rawHref, base, baseHref, rootUrl, hasOrigin) {
+  const trimmed = rawHref.trim();
+  if (!URL.canParse(trimmed, base)) return rawHref;
+  const resolved = new URL(trimmed, base);
+  // A path-absolute reference starting `//` would name a host; the URL serializer writes such a path as `/.//`.
+  if (resolved.origin === rootUrl.origin) return (resolved.pathname.startsWith('//') ? '/.' : '') + resolved.pathname + resolved.search + resolved.hash;
+  if (!hasOrigin && !HAS_URL_SCHEME.test(trimmed) && !HAS_URL_SCHEME.test(baseHref)) {
+    return '//' + resolved.href.slice(resolved.protocol.length + 2);
+  }
+  return resolved.href;
+}
+/** The head tags of the bake's page that this build's page carries, rebased against that page's `<base href>`, and
+ *  whether the page links the envelope, which staging then requires. */
+export function bakeHeadLinks(html, origin) {
+  const hasOrigin = URL.canParse('/', origin ?? '');
+  const rootUrl = hasOrigin ? new URL('/', origin) : BAKE_URL;
+  let baseUrl = null, baseHref = '', inert = 0;
+  const tags = [];
+  // A template's contents are a fragment apart from the document (HTML §4.12.3): nothing in it is the head's. An
+  // element of the same name in SVG or MathML is not HTML's, and is none of these.
+  new HTMLRewriter().on('template', {
+    element(el) {
+      if (el.namespaceURI !== HTML_NS) return;
+      inert++;
+      el.onEndTag(() => { inert--; });
+    },
+  }).on('base[href], link[rel], meta[name]', {
+    element(el) {
+      if (inert || el.namespaceURI !== HTML_NS) return;
+      if (el.tagName === 'base') {
+        if (!baseUrl) {
+          baseHref = decodeHtmlAttr(el.getAttribute('href') ?? '').trim();
+          const parsed = URL.canParse(baseHref, rootUrl) ? new URL(baseHref, rootUrl) : null;
+          // HTML's frozen base URL: one that fails to parse, or is `data:` or `javascript:`, leaves the document's.
+          baseUrl = parsed && parsed.protocol !== 'data:' && parsed.protocol !== 'javascript:' ? parsed : rootUrl;
+        }
+        return;
+      }
+      const attrs = [], seen = new Set();
+      for (const [k, v] of el.attributes) {
+        if (seen.has(k)) continue;
+        seen.add(k);
+        attrs.push([k, decodeHtmlAttr(v)]);
+      }
+      tags.push([el.tagName, attrs]);
+    },
+  }).transform(html);
+  const base = baseUrl ?? rootUrl, rebase = base.href !== rootUrl.href, links = [];
+  let hasEnvelope = false;
+  for (const [tag, attrs] of tags) {
+    const raw = (k) => attrs.find(([n]) => n === k)?.[1];
+    const a = (k) => (raw(k) ?? '').trim();
+    const link = tag === 'link';
+    const rels = link ? a('rel').toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean) : [];
+    const type = a('type').toLowerCase().split(';')[0].trim();
+    if (link) {
+      const href = raw('href');
+      if (href !== undefined && !URL.canParse(href.trim(), base)) continue;
+      if (rels.includes('alternate')) {
+        const path = localBakePath(href === undefined ? null : href.trim(), base, rootUrl.origin);
+        // The site answers that type only with exact.json, at whichever of its paths it negotiates the envelope.
+        if (path === '/exact.json' || (type === 'application/vnd.exact.envelope+json' && path !== null)) hasEnvelope = true;
+      }
+    }
+    // Carried: the tags the bake's page writes itself and this build does not, the envelope and manifest links and the
+    // theme colours. `host.web.head` may write none of them, and this build writes its entries itself.
+    if (link ? !rels.includes('manifest') && !type.startsWith('application/vnd.exact.') : a('name').toLowerCase() !== 'theme-color') continue;
+    const emitted = link && rebase
+      ? attrs.map(([k, v]) => [k, k === 'href' ? rebasedHref(v, base, baseHref, rootUrl, hasOrigin) : v])
+      : attrs;
+    links.push(`<${tag}${emitted.map(([k, v]) => ` ${k}="${escapeHtmlAttr(v)}"`).join('')}>`);
+  }
+  return { links, hasEnvelope };
+}
+function readRegularFile(path) {
+  const fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0) | (fsConstants.O_CLOEXEC ?? 0));
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error(`${path}: expected a regular file`);
+    return readFileSync(fd);
+  } finally { closeSync(fd); }
+}
+export function stageBakePlans(planPath, gen, { production = false, origin = null } = {}) {
+  const planBytes = readRegularFile(planPath);
+  writeFileSync(resolve(gen, 'app.plan'), planBytes);
+  const bake = physicalPath(dirname(planPath)), genReal = physicalPath(gen);
+  if (!bake) bakeFail(`${dirname(planPath)}: cannot resolve bake directory`);
+  if (!genReal) bakeFail(`${gen}: cannot resolve staging directory`);
+  const stage = resolve(genReal, 'entry-plans');
+  mkdirSync(stage, { recursive: true });
+  for (const sub of ['plans', 'activities']) {
+    if (!copyStaticTreeIfPresent(resolve(bake, sub), resolve(stage, sub))) continue;
+    // The copy keeps files alone, and the bake writes this tree flat: a directory in it would vanish unrefused.
+    const nested = readdirSync(resolve(bake, sub), { withFileTypes: true }).find((e) => !e.isFile());
+    if (nested) bakeFail(`${resolve(bake, sub, nested.name)}: expected a regular file`);
+  }
+  if (!production) return null;
+  const get = (p) => decodeBase64(filesystem({ op: 'get', root: bake, path: p }));
+  let envBuf = get('exact.json'), idxBuf = null;
+  const html = get('index.html');
+  if (!html) bakeFail('bake index.html was absent during staging');
+  const { links, hasEnvelope } = bakeHeadLinks(html.toString('utf8'), origin);
+  if (!envBuf) {
+    if (hasEnvelope) bakeFail('index.html links to exact.json, which was absent during staging');
+    copyStaticTreeIfPresent(resolve(bake, 'rust'), resolve(stage, 'rust'));
+    return { links };
+  }
+  const env = JSON.parse(envBuf.toString('utf8')), staged = new Map(listAssets(stage).map((c) => [c.name, c]));
+  if (!cardOk(planBytes, env?.plan ?? {})) bakeFail('exact.json does not match staged app.plan');
+  if (env.assets) {
+    idxBuf = get('assets.json');
+    const cards = readAssetIndex(env.assets, idxBuf, { bounded: false }).filter((c) => /^(?:plans|activities)\//.test(c.name));
+    if (cards.length !== staged.size) bakeFail('assets.json entry plans do not match staged plans/activities');
+    for (const c of cards) {
+      const s = staged.get(c.name);
+      if (!s || s.bytes !== c.bytes || s.sha256 !== c.sha256) bakeFail(`staged ${c.name} does not match assets.json`);
+    }
+  } else if (staged.size) bakeFail('exact.json omits assets.json for staged entry plans');
+  const stageCard = (card, dir, base, label) => {
+    fileCard(card, label);
+    const name = card.url.replace(/^\.\//, ''), body = get(name), dest = resolve(base, name);
+    if (dest === dir || !within(dir, dest) || !cardOk(body, card)) bakeFail(`staged ${label} ${name} does not match exact.json`);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, body);
+    return name;
+  };
+  if (env.module != null) {
+    if (!isObj(env.module)) bakeFail('exact.json has invalid module cards');
+    const modDir = resolve(stage, 'module');
+    for (const card of Object.values(env.module)) card.url = `./module/${stageCard(card, modDir, modDir, 'module')}`;
+    envBuf = Buffer.from(JSON.stringify(env) + '\n', 'utf8');
+  }
+  if (env.rust != null) {
+    if (!isObj(env.rust)) bakeFail('exact.json has invalid rust cards');
+    const rustDir = resolve(stage, 'rust');
+    for (const [kind, v] of Object.entries(env.rust)) {
+      if (!isObj(v)) bakeFail(`exact.json has invalid rust.${kind} card`);
+      for (const slot of ['receipt', 'module']) stageCard(v[slot], rustDir, stage, 'rust');
+    }
+  }
+  writeFileSync(resolve(stage, 'exact.json'), envBuf);
+  if (idxBuf) writeFileSync(resolve(stage, 'assets.json'), idxBuf);
+  return { links };
+}
+export function checkWebPlanBuffers(entries, compiler = webCompiler({ sayKept() {} })) {
+  // Keyed by path too: an entry plan decodes only under its own kind's name.
+  const todo = entries.filter(([, b]) => b).map(([n, b]) => [n, b, `${n}\0${sha256Hex(b)}`]).filter(([, , k]) => !approvedWebPlans.has(k));
+  if (!todo.length) return;
+  const stage = mkdtempSync(resolve(tmpdir(), 'exact-web-plan-'));
+  try {
+    for (const [n, b] of todo) {
+      const p = resolve(stage, n);
+      if (!within(stage, p)) throw new Error(`invalid plan path: ${n}`);
+      mkdirSync(dirname(p), { recursive: true });
+      writeFileSync(p, b);
+    }
+    const r = spawnSync(compiler.cmd, [...compiler.pre, 'check-web-plan', stage], { cwd: root, env: compiler.env, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', maxBuffer: 16 << 20 });
+    if (r.status !== 0) throw new Error((r.error ? `${compiler.cmd}: ${r.error.message}` : r.stderr ?? '').trim() || `check-web-plan exited ${r.status ?? r.signal}`);
+    compiler.done();
+    for (const [, , k] of todo) {
+      if (approvedWebPlans.size >= 64) approvedWebPlans.delete(approvedWebPlans.values().next().value);
+      approvedWebPlans.add(k);
+    }
+  } finally { rmSync(stage, { recursive: true, force: true }); }
 }
 
 if (import.meta.main) {

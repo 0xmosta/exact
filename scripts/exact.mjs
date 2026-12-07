@@ -53,7 +53,7 @@ import { basename, delimiter, dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { webCompilesRust } from './app-shells.mjs';
 import { grantAdvice } from './grant-advice.mjs';
-import { checkoutPath, contractLauncherEnv, launcherRuns, linkCheckout, modulesMissing, modulesRefusal, writeStream, writtenPath } from './paths.mjs';
+import { checkoutPath, contractLauncherEnv, launcherRuns, linkCheckout, modulesMissing, modulesRefusal, physicalPath, writeStream } from './paths.mjs';
 import { installedFileDependencies } from './file-dependencies.mjs';
 import { addOutside, installIn, outsideSpecifier } from './package-manager.mjs';
 import { builtContract, compilerCargo, contractTool, hostTriple, launch, prebuildCompilerSpawn, prebuiltWebTools, rustMissing, sweepCompilerTarget } from './tools.mjs';
@@ -70,7 +70,7 @@ const { chromium } = await import('./agent-launch.mjs');
 const { androidLockCommand, usesHermes, crateManifest, androidSdk, androidSdkPackages, androidSdkFix, androidJavaEnv, androidJavaFix, androidJavaRisk, androidToolchainEnv } = await import('./agent-android.mjs');
 const { hermesAndroidBundle } = await import('./hermes-android.mjs');
 const { guardFlags, helpText } = await import('./help.mjs');
-const { checkWarningLine, checkWarnings, contractHelpRequested, lockApp, typeDiagnostics } = await import('./app-cli.mjs');
+const { checkWarningLine, checkWarnings, contractHelpRequested, contractSourceDir, dirTargetsWeb, lockApp, targetsWeb, typeDiagnostics } = await import('./app-cli.mjs');
 const { backendOrigin, literalBackendOrigin } = await import('../js/bake/src/typescript.mjs');
 // Snapback's client (snapback4/) is optional: a checkout without it builds every app that does not mount it.
 const snapbackDevice = existsSync(new URL('../snapback4/web/device-build.mjs', import.meta.url)) ? await import('../snapback4/web/device-build.mjs') : null;
@@ -654,21 +654,21 @@ export async function contract(args, env = process.env, { debug } = {}) {
   if (result.status === 101 && tool.cmd === 'cargo') { const fault = cargoProxyFault(tool.pin, tool.env); if (fault) console.error(`exact contract: ${fault}`); }
   if (tool.cmd === 'cargo' && result.status === 0 && !jsonOutput) sweepCompilerTarget(tool);
   if (result.status === 0 && input) {
-    const source = resolve(input), dir = dirname(source), app = basename(source) === 'app.contract';
-    if (app) refreshTypes(dir, tool.cmd === 'cargo' ? launch(COMPILER) : tool, {quiet: json});
-    // `--errors-only` leaves out the check's warnings in either form: captured, then said without them.
-    const errorsOnly = args.includes('--errors-only'), typed = app && hasTypeScriptApp(dir);
-    // The type check compiles the plan for the JS target itself; a build it does not cover gets that compile alone,
-    // of the file the compiler read: the path as written, where the system follows a link before a later `..`.
-    const built = typed ? source : writtenPath(input);
-    const checked = typed ? checkTypes(dir, {capture: json || errorsOnly}) : jsTargetBuilds(args, built) ? await checkWebTarget(built) : null;
+    const target = contractSourceDir(input), errorsOnly = args.includes('--errors-only');
+    if (target?.app) refreshTypes(target.dir, tool.cmd === 'cargo' ? launch(COMPILER) : tool, {quiet: json});
+    const typed = !!target?.app && hasTypeScriptApp(target.dir);
+    // The type check compiles the plan for the JS target itself; an untyped build gets the target's compile alone. Both
+    // read the file in the directory the system reaches, so a diagnostic names it even past a link and a later `..`.
+    const built = target?.source ?? input;
+    const checked = !target ? { status: 1, report: `error [contract-source-dir]: cannot resolve source directory of ${input}\n` }
+      : typed ? checkTypes(target.dir, {capture: json || errorsOnly, native: !webPlan(args, built)}) : await checkWebTarget(args, built, target);
     if (checked) {
       if (!json && (errorsOnly || !typed)) await writeStream(process.stderr, errorsOnly ? checked.report.split(/(?<=\n)/).filter((line) => !checkWarningLine(line)).join('') : checked.report);
       if (!json) return checked.status;
       const diagnostics = JSON.parse(result.stdout);
       if (checked.status) diagnostics.push(...typeDiagnostics(checked.report, built, {target: !typed}));
       // The type check's warnings, after every refusal as the compiler's are (LLP 1116 D6), unless `--errors-only`.
-      if (typed && !errorsOnly) diagnostics.push(...checkWarnings(checked.report, source));
+      if (typed && !errorsOnly) diagnostics.push(...checkWarnings(checked.report, target.source));
       diagnostics.sort((a, b) => (a.severity === 'warning') - (b.severity === 'warning'));
       await writeStream(process.stdout, `${JSON.stringify(diagnostics)}\n`);
       return checked.status;
@@ -691,19 +691,19 @@ export function hermesRefusal(bundle, env = process.env) {
 
 /** An app's directory alone: the type check is the app build's, which reads its app.json. */
 const hasTypeScriptApp = (dir) => existsSync(resolve(dir, 'app.ts')) && existsSync(resolve(dir, 'app.json'));
-/** Whether the web's JS target builds the plan `contract build <args>` made of `source`. It builds none of: a widget's
- * plan (`--entry`); a terminal's (`--surface terminal`, or an app's terminal entry, `terminal.contract`, LLP 1101); a
- * game's, whose web build is the wasm target. */
-const jsTargetBuilds = (args, source) => !args.includes('--entry') && !args.some((arg, i) => arg === '--surface' && args[i + 1] === 'terminal')
-  && basename(source) !== 'terminal.contract' && !gameDefaults(dirname(source));
+/** Whether the plan `contract build <args>` makes of `source` is one the web builds: not a widget's (`--entry`) or a
+ *  terminal's (`--surface terminal`, or an app's terminal entry, `terminal.contract`, LLP 1101). */
+const webPlan = (args, source) => !args.includes('--entry') && !args.some((arg, i) => arg === '--surface' && args[i + 1] === 'terminal')
+  && basename(source) !== 'terminal.contract';
 
 /** `app.ts` against the plan just built, by the type check every host's build runs (the web JS
  * target's `--check`, which compiles that plan for the target first), so a TypeScript error surfaces at the build an
  * author runs most, not at an iOS build. Its report goes to stderr, or is returned as `report` when `capture`
  * (`--json`). Supervised (scripts/check-supervise.mjs): a check that outlasts its bound, or outlives its caller, is stopped, its process
- * group with it; one this checkout's node_modules is missing for is refused before it starts. `builder`: the check's
+ * group with it; one this checkout's node_modules is missing for is refused before it starts. `native`: the plan built
+ * is one the web does not build, so the check is the native one (build.mjs `--native`). `builder`: the check's
  * script (a test's stand-in); `root`: the checkout whose node_modules it needs. */
-export function checkTypes(dir, {capture = false, builder = resolve(ROOT, 'host/web-js/build.mjs'), root = ROOT} = {}) {
+export function checkTypes(dir, {capture = false, native = false, builder = resolve(ROOT, 'host/web-js/build.mjs'), root = ROOT} = {}) {
   if (!hasTypeScriptApp(dir)) return {status: 0, report: ''};
   if (modulesMissing(root)) {
     const report = `error: ${modulesRefusal(root)}\n`;
@@ -712,28 +712,27 @@ export function checkTypes(dir, {capture = false, builder = resolve(ROOT, 'host/
   }
   const out = mkdtempSync(resolve(tmpdir(), 'exact-check-'));
   try {
-    const r = spawnSync(process.execPath, [resolve(ROOT, 'scripts/check-supervise.mjs'), String(process.pid), builder, basename(dir), '--check', '--out', out], { stdio: ['ignore', capture ? 'pipe' : 2, capture ? 'pipe' : 2], encoding: 'utf8', maxBuffer: 1 << 26, env: { ...process.env, EXACT_APP_DIR: dir } });
+    const r = spawnSync(process.execPath, [resolve(ROOT, 'scripts/check-supervise.mjs'), String(process.pid), builder, basename(dir), '--check', ...(native ? ['--native'] : []), '--out', out], { stdio: ['ignore', capture ? 'pipe' : 2, capture ? 'pipe' : 2], encoding: 'utf8', maxBuffer: 1 << 26, env: { ...process.env, EXACT_APP_DIR: dir } });
     return {status: r.status ?? 1, report: `${r.stdout ?? ''}${r.stderr ?? ''}`};
   } finally { rmSync(out, { recursive: true, force: true }); }
 }
-/** The plan of `source` compiled for the web's JS target, by that target's compiler as its build launches it
- * (host/web-js/build.mjs `compilePlan`), so what the target refuses (`web-target`, LLP 1143 D3) fails the build an
- * author runs most, not only a web build. A refusal's lines are the `report`; a plan the target takes says nothing:
- * this check reports refusals alone. No `--app`: the app's manifest and widgets are not this file's to answer for. */
-async function checkWebTarget(source) {
+/** The plan `contract build <args>` made of `source`, compiled again by the web's compiler, reporting only refusals
+ * (LLP 1143 D3), or null for a plan the web does not build (`webPlan`). An app the web ships gets the JS target's
+ * compile (`js`); a game's web build is the wasm target, so it gets what the web refuses of every plan and not what
+ * the JS target refuses (`declarations --web`); an app the web does not ship, the native bake's checks
+ * (`declarations`). `--app`, for `app.contract`, checks the manifest's entries too; another file is checked alone. */
+async function checkWebTarget(args, source, { app = false, dir = dirname(source) } = {}) {
+  if (!webPlan(args, source)) return null;
+  const real = physicalPath(dir) ?? dir, game = gameDefaults(real), appDir = app && existsSync(resolve(real, 'app.json')) ? real : null;
+  const web = game ? targetsWeb(game, real) : dirTargetsWeb(real), mode = game ? ['declarations', ...(web ? ['--web'] : [])] : [web ? 'js' : 'declarations'];
   const { webCompiler } = await import('../host/web-js/module.mjs');
   let compiler;
   try { compiler = webCompiler({ sayKept() {} }); } catch (error) { if (!error.rustMissing) throw error; return { status: 1, report: `${error.message}\n` }; }
-  const { cmd, pre } = compiler;
-  let { env } = compiler;
-  if (cmd === 'cargo') {
-    console.error('exact contract: building the compiler for the web\'s JS target (about a minute when it is cold)…');
-    // Cargo runs from the checkout's root, and builds into the directory the compiler is then looked for in.
-    if (env.CARGO_TARGET_DIR) env = { ...env, CARGO_TARGET_DIR: resolve(env.CARGO_TARGET_DIR) };
-  }
+  const { cmd, pre, env } = compiler;
+  if (cmd === 'cargo') console.error('exact contract: building the compiler for the web\'s JS target (about a minute when it is cold)…');
   const out = mkdtempSync(resolve(tmpdir(), 'exact-check-'));
   try {
-    const r = spawnSync(cmd, [...pre, 'js', source, '-o', out], { cwd: ROOT, env, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', maxBuffer: 64 << 20 });
+    const r = spawnSync(cmd, [...pre, ...mode, source, '-o', out, ...(appDir ? ['--app', appDir] : [])], { cwd: ROOT, env, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', maxBuffer: 64 << 20 });
     if (r.status === 0) { compiler.done(); return { status: 0, report: '' }; }
     return { status: r.status ?? 1, report: r.error ? `${cmd}: ${r.error.message}\n` : r.stderr ?? '' };
   } finally { rmSync(out, { recursive: true, force: true }); }

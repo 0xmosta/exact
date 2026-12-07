@@ -161,38 +161,12 @@ pub use sources::{
 };
 pub(crate) use sources::{Compiled, Sources};
 
-/// Refuses a plan that runs `scrollBy(x, y)` for a host that does not run it
-/// (LLP 1010 §6.5).
-pub(crate) fn refuse_unrun_commands<'a>(
-    plans: impl IntoIterator<Item = &'a exact_plan::Plan>,
-    platform: &str,
-) -> Result<(), String> {
-    if matches!(platform, "ios" | "macos" | "tvos" | "watchos" | "apple")
-        && plans
-            .into_iter()
-            .any(exact_runner::uses::runs_document_scroll_by)
-    {
-        return Err("`scrollBy(x, y)` is unavailable on Apple hosts".into());
-    }
-    Ok(())
-}
-
-/// `deploy.store.<platform>`, but `"0"` for a Mac App Store build (`EXACT_APPSTORE`,
-/// which `host/apple/build.mjs --appstore` sets): App Review Guideline 2.4.5(vii)
-/// allows updates only through the store, so it links no update store and app.json
-/// keeps its value for the Developer ID build (LLP 1030.005 D3).
-fn store_level(manifest: &Manifest, platform: &str) -> String {
-    let appstore = std::env::var_os("EXACT_APPSTORE").is_some_and(|v| v == "1");
-    store_level_of(manifest, platform, appstore)
-}
-
-/// [`store_level`] with the Mac App Store build's switch given.
-pub(crate) fn store_level_of(manifest: &Manifest, platform: &str, appstore: bool) -> String {
-    if appstore && platform == "macos" {
-        return "0".into();
-    }
-    manifest.store(platform)
-}
+#[path = "compat_checks.rs"]
+mod checks;
+use checks::store_level;
+#[cfg(test)]
+pub(crate) use checks::store_level_of;
+pub(crate) use checks::{check_listed_input, refuse_unrun_commands};
 
 pub(crate) fn compatibility_id_inner(
     app_dir: &Path,
@@ -316,15 +290,28 @@ pub(crate) fn compatibility_id_inner(
     let out = std::env::var_os("OUT_DIR").map(std::path::PathBuf::from);
     let other = crate::icon_rules::shipped(app_dir, plan, out.as_deref())?;
     let ships = other.as_ref().or(plan);
-    let plans = || ships.into_iter().chain(entries.values().map(|e| &e.plan));
+    let shipped = || ships.into_iter().chain(entries.values().map(|e| &e.plan));
     let has_set = match (
-        check_web_only(app_dir, Some(requested_platform), target, plans()),
-        refuse_unrun_commands(plans(), requested_platform),
+        check_web_only(app_dir, Some(requested_platform), target, shipped()),
+        refuse_unrun_commands(shipped(), requested_platform),
     ) {
         (Ok(has_set), Ok(())) => has_set,
         (Err(a), Err(b)) => return Err(format!("{a}\n{b}")),
         (Err(e), Ok(())) | (Ok(_), Err(e)) => return Err(e),
     };
+    // The main plan is `app.contract`'s; with none, it is a game's (`icon_rules::shipped`).
+    let main = if plan.is_some() {
+        "app.contract"
+    } else {
+        "app/app.contract"
+    };
+    let sourced = (ships.map(|p| (main, p)).into_iter())
+        .chain(entries.values().map(|e| (e.declaration.source(), &e.plan)));
+    if check_listed_input(requested_platform, sourced)? {
+        compat.inputs["listedInput"] =
+            serde_json::json!(exact_runner::runner::LISTED_INPUT_REVISION);
+        compat.id = compatibility_digest(&compat.inputs);
+    }
     // From the plan that ships, which the APK's build reads: a TypeScript
     // bake's marks the resources its module answers, which link the host's
     // I/O, and the `app.contract` plan alone does not.
@@ -350,7 +337,6 @@ pub(crate) fn compatibility_id_inner(
     }
     crate::icon_rules::apply(&mut compat, ships, entries)?;
     crate::atom_faces::apply(&mut compat, ships, entries);
-    let shipped = || ships.into_iter().chain(entries.values().map(|e| &e.plan));
     if shipped().any(exact_runner::viewport::plan_reads_fullscreen) {
         compat.inputs["viewportFullscreen"] = serde_json::json!(true);
         compat.id = compatibility_digest(&compat.inputs);
@@ -1464,6 +1450,9 @@ mod alternate_icons_tests;
 #[cfg(test)]
 #[path = "compat_file_handlers_tests.rs"]
 mod file_handlers_tests;
+#[cfg(test)]
+#[path = "compat_listed_tests.rs"]
+mod listed_tests;
 #[cfg(test)]
 #[path = "compat_share_target_tests.rs"]
 mod share_target_tests;

@@ -20,6 +20,12 @@ pub struct Entry {
     pub plan: Plan,
 }
 
+impl std::borrow::Borrow<Plan> for Entry {
+    fn borrow(&self) -> &Plan {
+        &self.plan
+    }
+}
+
 /// The entry kind determines whether a timeline refresh exists.
 #[derive(Debug, Clone)]
 pub enum Declaration {
@@ -29,6 +35,16 @@ pub enum Declaration {
     Activity(Activity),
     /// The app's watch entry: a live plan, not a snapshot (LLP 1126.002 D4).
     Watch(WatchEntry),
+}
+
+impl Declaration {
+    /// The Contract file the entry compiles from, relative to the app's directory.
+    pub fn source(&self) -> &str {
+        match self {
+            Declaration::Widget(_) | Declaration::Activity(_) => "app.contract",
+            Declaration::Watch(w) => &w.source,
+        }
+    }
 }
 
 pub(super) struct RenderEntry<'a> {
@@ -128,35 +144,88 @@ pub fn compile_entries(
     }
 }
 
-/// Write compiled entries beside the app plan, replacing the prior entry tree.
-pub fn write_entries(entries: &BTreeMap<String, Entry>, out: &Path) -> Result<(), String> {
-    let directory = out.join("plans");
-    if directory.exists() {
-        std::fs::remove_dir_all(&directory).map_err(|e| e.to_string())?;
+/// Whether `entry_files` can produce `rel`: the only names a build may replace or remove as its own.
+pub fn is_entry_file(rel: &str) -> bool {
+    let kind = |name: &str, suffix: &str| {
+        name.strip_suffix(suffix)
+            .is_some_and(exact_plan::entry_identifier)
+    };
+    match rel.split_once('/') {
+        Some(("plans", name)) => {
+            matches!(name, "widgets.json" | "activities.json") || kind(name, ".plan")
+        }
+        Some(("activities", name)) => kind(name, ".schema.json") || kind(name, ".d.ts"),
+        _ => false,
     }
-    if !entries.is_empty() {
-        std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
-        let registry: Vec<_> = entries
-            .values()
-            .filter_map(|e| match &e.declaration {
-                Declaration::Widget(w) => Some(
-                    serde_json::json!({"kind":w.kind, "families":w.families, "watchFamilies":w.watch_families, "requiresSecrets":w.requires_secrets, "preview":w.preview, "configuration":w.configuration.as_ref().map(Configuration::json)}),
-                ),
-                Declaration::Activity(_) | Declaration::Watch(_) => None,
-            })
-            .collect();
-        if !registry.is_empty() {
-            std::fs::write(
-                directory.join("widgets.json"),
-                serde_json::to_vec(&registry).unwrap(),
-            )
-            .map_err(|e| e.to_string())?;
+}
+
+/// Refuse in `root`'s `plans/` and `activities/` what `entry_files` cannot have written there: a name
+/// [`is_entry_file`] does not admit, or anything but a regular file.
+pub fn check_entry_trees(root: &Path) -> Result<(), String> {
+    for tree in ["plans", "activities"] {
+        let dir = root.join(tree);
+        let io = |e: std::io::Error| format!("{}: {e}", dir.display());
+        let list = match std::fs::read_dir(&dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            other => other.map_err(io)?,
+        };
+        for e in list {
+            let e = e.map_err(io)?;
+            let at = e.path().display().to_string();
+            if !is_entry_file(&format!("{tree}/{}", e.file_name().to_string_lossy())) {
+                return Err(format!("{at}: not an entry file a build writes"));
+            }
+            if !e.file_type().map_err(io)?.is_file() {
+                return Err(format!("{at}: expected a regular file"));
+            }
         }
     }
-    super::activities::write(entries, out)?;
+    Ok(())
+}
+
+/// Encoded entry plans and registries as `(relative_path, bytes)` under `plans/` and `activities/`.
+pub fn entry_files(entries: &BTreeMap<String, Entry>) -> Vec<(String, Vec<u8>)> {
+    if entries.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let registry: Vec<_> = entries
+        .values()
+        .filter_map(|e| match &e.declaration {
+            Declaration::Widget(w) => Some(
+                serde_json::json!({"kind":w.kind, "families":w.families, "watchFamilies":w.watch_families, "requiresSecrets":w.requires_secrets, "preview":w.preview, "configuration":w.configuration.as_ref().map(Configuration::json)}),
+            ),
+            Declaration::Activity(_) | Declaration::Watch(_) => None,
+        })
+        .collect();
+    if !registry.is_empty() {
+        out.push((
+            "plans/widgets.json".into(),
+            serde_json::to_vec(&registry).unwrap(),
+        ));
+    }
+    out.extend(super::activities::files(entries));
     for (kind, entry) in entries {
-        std::fs::write(directory.join(format!("{kind}.plan")), entry.plan.encode())
-            .map_err(|e| e.to_string())?;
+        out.push((format!("plans/{kind}.plan"), entry.plan.encode()));
+    }
+    debug_assert!(out.iter().all(|(rel, _)| is_entry_file(rel)));
+    out
+}
+
+/// Write compiled entries beside the app plan, replacing the prior entry tree.
+pub fn write_entries(entries: &BTreeMap<String, Entry>, out: &Path) -> Result<(), String> {
+    for sub in ["plans", "activities"] {
+        let dir = out.join(sub);
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        }
+    }
+    for (rel, bytes) in entry_files(entries) {
+        let path = out.join(&rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -742,6 +811,7 @@ pub(super) fn compile_file(
     let plan = Plan::decode_snapshot(&plan.encode(), widget.kind)
         .map_err(|e| vec![fail(format!("invalid snapshot plan: {e}"))])?;
     super::inline::check(&plan, widget.families, span)?;
+    crate::declaration::origin::check_plan(app.map(|d| d.join("app.contract")).as_deref(), &plan)?;
     Ok(plan)
 }
 

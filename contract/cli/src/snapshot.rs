@@ -33,7 +33,10 @@ pub const VIEWPORT_SLOT: &str = "snapshot_viewport";
 /// holds the chosen values, initially the defaults, and the host replaces
 /// them with the person's choices at render.
 pub const CONFIGURATION_SLOT: &str = "snapshot_configuration";
-pub use entry::{compile, compile_entries, write_entries, Declaration, Entry};
+pub use entry::{
+    check_entry_trees, compile, compile_entries, entry_files, is_entry_file, write_entries,
+    Declaration, Entry,
+};
 
 use crate::CompileError;
 use contract_lower::tags::{attr_valued, AttrTarget};

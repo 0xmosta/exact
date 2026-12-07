@@ -105,3 +105,23 @@ test('a missing pinned browser names the Chrome installed here', () => {
   assert.equal(systemChrome({ environment: {}, platform: 'darwin', executable: (path) => path.endsWith('/Chromium') }), '/Applications/Chromium.app/Contents/MacOS/Chromium');
   assert.equal(systemChrome({ environment: { PATH: resolve('/x') }, platform: 'win32', executable: () => true }), undefined);
 });
+
+test.skipIf(process.platform === 'win32')('physicalPath resolves POSIX paths with literal backslashes and returns null on loops or non-directories', () => {
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-phys-')));
+  try {
+    mkdirSync(resolve(dir, 'real/nested'), { recursive: true });
+    mkdirSync(resolve(dir, 'dir\\literal'), { recursive: true });
+    writeFileSync(resolve(dir, 'real/notes.contract'), '');
+    writeFileSync(resolve(dir, 'dir\\literal/file.txt'), '');
+    symlinkSync(resolve(dir, 'real/nested'), resolve(dir, 'link\\dir'));
+    symlinkSync(resolve(dir, 'loop-b'), resolve(dir, 'loop-a'));
+    symlinkSync(resolve(dir, 'loop-a'), resolve(dir, 'loop-b'));
+    symlinkSync('real/notes.contract/', resolve(dir, 'file-dir-link'));
+    assert.equal(paths.physicalPath(`${dir}/link\\dir/../notes.contract`), resolve(dir, 'real/notes.contract'));
+    assert.equal(paths.physicalPath(`${dir}/dir\\literal/file.txt`), resolve(dir, 'dir\\literal/file.txt'));
+    assert.equal(paths.physicalPath(`${dir}/loop-a`), null);
+    assert.equal(paths.physicalPath(`${dir}/file-dir-link`), null);
+    assert.equal(paths.physicalPath(`${dir}/real/notes.contract/..`), null);
+    assert.equal(paths.physicalPath(''), null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

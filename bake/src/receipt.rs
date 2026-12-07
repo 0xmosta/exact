@@ -70,6 +70,7 @@ pub(crate) fn emit(
         "EXACT_BAKE_OUTPUT",
         "EXACT_BAKE_INPUTS",
         "EXACT_BAKE_ANALYSIS",
+        "EXACT_BAKE_SNAPSHOT",
         "EXACT_RUST_BUNDLE",
         "EXACT_GPU_PRODUCT",
         "EXACT_GPU_MODULES",
@@ -177,6 +178,7 @@ pub(crate) fn emit(
             "viewportFullscreen",
             "eventRecordFields",
             "dropAcceptEndings",
+            "listedInput",
         ] {
             let value = &entry_graph["artifacts"][0]["requires"][key];
             if !value.is_null() {
@@ -873,6 +875,15 @@ fn merge_reserved_shape(base: &mut Value, extra: &Value, depth: usize) -> Result
     }
 }
 
+/// The name `plan` ships under, for a refusal with no source file to name: `app.plan`, or an
+/// entry's `plans/<kind>.plan` (`contract::snapshot::entry_files`).
+fn artifact_name(plan: &exact_plan::Plan) -> String {
+    match plan.snapshot_entry.as_str() {
+        "" => "app.plan".into(),
+        kind => format!("plans/{kind}.plan"),
+    }
+}
+
 /// `pictures`: whether an SVG image the app bundles can show an island
 /// (`asset_islands`).
 fn artifact_graph(
@@ -981,6 +992,13 @@ fn artifact_graph(
     }
     if exact_runner::commands::plan_uses_drop_accept_endings(plan) {
         requires.insert("dropAcceptEndings".into(), json!(true));
+    }
+    let platform = inputs["platform"].as_str().unwrap_or("");
+    if crate::compat::check_listed_input(platform, [(artifact_name(plan), plan)])? {
+        requires.insert(
+            "listedInput".into(),
+            json!(exact_runner::runner::LISTED_INPUT_REVISION),
+        );
     }
     // The plan's source table covers resource calls and sends, including
     // branches not mounted during bake. Installed cohorts retain their own
@@ -1231,6 +1249,7 @@ fn literal<'p>(
 /// frozen until the binary-producing build runs again.
 pub fn write_development_artifacts(plan: &exact_plan::Plan) -> Result<(), String> {
     let Some(path) = std::env::var_os("EXACT_DEV_BAKE") else {
+        crate::compat::check_listed_input("web", [(artifact_name(plan), plan)])?;
         return Ok(());
     };
     let path = PathBuf::from(path);

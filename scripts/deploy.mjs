@@ -796,7 +796,7 @@ function bakeJs(app, run, web, exactRoot, sourceRoot) {
 }
 
 /** Bake the web app into `<run>/web` (`host/web/build.mjs` with `EXACT_WEB_DIST`): its output goes to stderr so stdout stays the table. Returns the directory. */
-export function bake(app, run, exactRoot, sourceRoot) {
+export function bake(app, run, exactRoot, sourceRoot, { wantOrigin = true } = {}) {
   mkdirSync(run, { recursive: true });
   const web = resolve(run, 'web');
   const env = { ...deployBakeEnv(app, sourceRoot), EXACT_WEB_DIST: web };
@@ -804,8 +804,8 @@ export function bake(app, run, exactRoot, sourceRoot) {
   else env.EXACT_APP_DIR = app.dir;
   // An app's bake needs no wasm (`--bake`: the build script's outputs and the
   // origin files; its web root is the JS build, below); a game's web root
-  // is the wasm build (LLP 1071 §8).
-  const r = spawnSync(process.execPath, [resolve(exactRoot, 'host/web/build.mjs'), app.crate('web'), app.manifest.game === undefined ? '--bake' : '--wasm'], {
+  // is the wasm build (LLP 1071 §8), unless no web root will be published.
+  const r = spawnSync(process.execPath, [resolve(exactRoot, 'host/web/build.mjs'), app.crate('web'), app.manifest.game === undefined || !wantOrigin ? '--bake' : '--wasm'], {
     cwd: exactRoot, env, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
   });
   if (r.stdout) process.stderr.write(r.stdout);
@@ -1286,7 +1286,7 @@ async function deployCaptured(opts, capsule) {
   ));
   const webOnly = app.manifest.game === undefined && !namesNative(app.manifest);
   log(`snapshot ${snapshot.id}${snapshot.sources.length > 1 ? ` (${snapshot.sources.map((source) => `${source.roles.join('+')} ${source.commit.slice(0, 7)}`).join(', ')})` : ''}${snapshot.dirty ? ' + uncommitted changes (--dirty)' : ''}; ${webOnly ? 'building the web root, no stream named,' : 'baking'} into ${run}`);
-  const web = webOnly ? null : bake(app, run, exactRoot, sourceRoot);
+  const web = webOnly ? null : bake(app, run, exactRoot, sourceRoot, { wantOrigin });
   const webRoot = wantOrigin && app.manifest.game === undefined ? bakeJs(app, run, web, exactRoot, sourceRoot) : web;
   const bundle = webOnly ? null : readBundle(web, app);
   const builds = webOnly ? {} : {web:readBuilds(app,{EXACT_UPDATE_TRUST:'production',EXACT_BAKE_OUTPUT:resolve(run,'bake')}).find(r=>r.compat.inputs.platform==='web')};

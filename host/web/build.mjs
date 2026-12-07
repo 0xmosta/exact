@@ -862,11 +862,11 @@ const renderBin = crate.replace(/-web$/, '-render');
 const renderAt = webRendererHost(app.dir, renderBin);
 // Pay for what you use: an app that renders nothing at build builds and runs
 // no render entry (the wasm says which locations it renders, from its plan).
-// `--bake` has no wasm to ask: the entry, where there is one, renders what the plan declares.
+// `--bake` builds a target-neutral snapshot (no wasm, no browser HTML documents).
 const locationsLen = typeof exports.exact_build_locations === 'function' ? exports.exact_build_locations() : null;
-const buildLocations = bakeOnly ? (renderAt ? ['the plan\'s'] : []) : locationsLen === null ? [] : JSON.parse(Buffer.from(new Uint8Array(exports.memory.buffer, exports.exact_out(), locationsLen)).toString('utf8'));
+const buildLocations = bakeOnly || locationsLen === null ? [] : JSON.parse(Buffer.from(new Uint8Array(exports.memory.buffer, exports.exact_out(), locationsLen)).toString('utf8'));
 if (buildLocations.error) throw new Error(`the plan's render=build routes: ${buildLocations.error}`);
-let documentNote = buildLocations.length ? `${buildLocations.length} declared, but no ${renderBin} entry in ${app.crate('linux')} or ${crate}` : 'none declared';
+let documentNote = bakeOnly ? 'none (--bake)' : buildLocations.length ? `${buildLocations.length} declared, but no ${renderBin} entry in ${app.crate('linux')} or ${crate}` : 'none declared';
 if (buildLocations.length && renderAt) {
   const renderCrate = renderAt === 'web' ? crate : app.crate('linux');
   // A build-time tool, never shipped: it renders the plan it is handed, so
@@ -876,6 +876,7 @@ if (buildLocations.length && renderAt) {
   // reran its build script and relinked it.
   const renderEnv = { ...buildEnv, ...bakeWatchEnv(app), CARGO_TARGET_DIR: app.target, EXACT_UPDATE_TRUST: 'development' };
   delete renderEnv.EXACT_BAKE_OUTPUT;
+  delete renderEnv.EXACT_BAKE_SNAPSHOT;
   const rendered = spawnSync('cargo', ['run', '-q', '-p', renderCrate, '--bin', renderBin, '--', '--plan', planOut,
     '--name', webManifest.name, ...(app.origin ? ['--origin', app.origin] : []), '--shell', resolve(stage, 'index.html'), '--build'],
   { cwd: app.dir, env: renderEnv, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });

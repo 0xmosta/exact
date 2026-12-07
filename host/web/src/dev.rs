@@ -283,21 +283,15 @@ impl Session {
         // While a scrub previews, the builds stay on it: a value-only build
         // changes only what its end restores (an empty batch, which the loop
         // does not send); a new plan ends it. A released one's build (what
-        // it wrote) goes from it, and ends it.
-        if self.released {
-            self.released = false;
-            let shown = self.scrub.take().map(|(_, t)| t);
-            if let (Some(shown), Some((_, committed))) = (shown, self.design.as_mut()) {
-                *committed = shown;
-            }
-        }
-        let previewing = self.scrub.as_ref().map(|(_, t)| t.clone());
+        // it wrote) goes from it, and ends it. Commit scrub and design state
+        // only after validation and publication succeed.
         let live = design_only
             .then(|| {
                 let (published, committed) = self.design.as_ref()?;
-                let (from, to) = match &previewing {
-                    Some(shown) => (shown, shown),
-                    None => (committed, &tokens),
+                let (from, to) = match (self.released, &self.scrub) {
+                    (true, Some((_, shown))) => (shown, &tokens),
+                    (false, Some((_, shown))) => (shown, shown),
+                    (_, None) => (committed, &tokens),
                 };
                 let batch = (*published == structure)
                     .then(|| exact_runner::design::batch(&shape, from, to))??;
@@ -305,9 +299,6 @@ impl Session {
                 Some(Live { batch, snapshot })
             })
             .flatten();
-        if live.is_none() {
-            self.scrub = None;
-        }
         let bytes = baked.encode();
         exact_bake::write_development_artifacts(&baked)?;
         // Publish the map first, then its plan. Readers must check the digest
@@ -323,6 +314,10 @@ impl Session {
         // the file (`EXACT_DEV_PLAN=<path>`, which restarts from it); the
         // stream publishes only its batch.
         write_atomic(&self.out, &bytes)?;
+        if self.released || live.is_none() {
+            self.released = false;
+            self.scrub = None;
+        }
         self.design = Some((structure, tokens));
         self.design_source = design_before.filter(|b| design_bytes().as_ref() == Some(b));
         self.shape = shape;

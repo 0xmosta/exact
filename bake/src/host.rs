@@ -474,6 +474,8 @@ pub fn bake<D: DataSource>(
     }
     let (plan, map, swift) =
         compiled.unwrap_or_else(|errors| panic!("app.contract: {}", errors[0]));
+    crate::compat::check_listed_input(platform, [("app.contract", &plan)])
+        .unwrap_or_else(|e| panic!("{e}"));
     // Compatibility reads the source declarations before the bake adds boot answers.
     let mut boot_plan = plan.clone();
     if boot_plan.app_id.is_empty() {

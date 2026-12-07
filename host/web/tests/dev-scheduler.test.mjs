@@ -77,6 +77,47 @@ test('large module warning replies keep the producer alive and discard supersede
   assert.equal(killed, 0);
 });
 
+test('refused module generation preserves current module, design state, scrub flags, and forma', () => {
+  let receive, killed = 0, competed = 0;
+  const said = [], published = [];
+  const child = { stdout: { on(event, callback) { assert.equal(event, 'data'); receive = callback; } } };
+  const prevModule = new Map([['app.plan', Buffer.from('prev')]]);
+  const prevDesign = { structure: 's1', shape: 'sh1', digest: 'd1', tokens: [] };
+  const prevSnapshot = { kind: 'forma-snapshot', design: 'd1', tokens: [] };
+  const prevScrubbed = { shape: 'sh1', digest: 'd0', tokens: [] };
+  const context = {
+    child, dev: child, buffered: '',
+    active: { id: 1, saved: Date.now(), started: Date.now(), stage: 's1', output: 'g1', design: 'new-design', contract: '' },
+    moduleRun: 1, scrubAsks: new Map(),
+    console: { error: line => said.push(line), log() {} },
+    killCompiler: () => { killed++; }, process: { exit: code => { throw new Error(`dev loop exited ${code}`); } },
+    acceptModuleReply: (line, active, run) => acceptModuleReply(line, active, run, warning => said.push(warning)),
+    early: null, contractReady() {}, readFileSync: path => Buffer.from(path),
+    MODULE_FILES: { native: 'app.hbc', web: 'app.js' }, captureAssets: () => new Map(),
+    currentModule: prevModule, assetCards: () => [], isEntryFile: () => false,
+    moduleDesign: prevDesign, moduleScrubbed: prevScrubbed, moduleReleased: true,
+    designBytes: () => 'new-design', designSource: 'old-design', designSnapshot: prevSnapshot,
+    forma: { compete() { competed++; } },
+    app: { id: 'test.refuse' }, moduleCards() {}, seq: 0,
+    captureGeneration() { throw new Error('[web-listed-input] refused'); },
+    pending: new Map(), sayReady() {}, announcement: () => ({ seq: context.seq }),
+    push: message => published.push(message), watchPackages() {}, rmSync() {}, moduleStage: null, produce() {},
+    current: null, clients: new Set(), releaseMark: null, ...unreached('designBatch', 'scrubBatch', 'keepMap', 'announcePlan', 'scrubShown', 'pushDesign'),
+  };
+  dev.runIn(dev.between("  child.stdout.on('data', chunk => {", "\n  child.on('error'", { after: 'function startModuleCompiler()' }), context);
+  receive(Buffer.from(JSON.stringify({ id: 1, ok: true, receipt: {}, design: { structure: 's2', shape: 'sh2', digest: 'd2', tokens: [] }, warnings: [] }) + '\n'));
+  assert.equal(context.currentModule, prevModule);
+  assert.equal(context.moduleDesign, prevDesign);
+  assert.equal(context.designSnapshot, prevSnapshot);
+  assert.equal(context.designSource, 'old-design');
+  assert.equal(context.moduleScrubbed, prevScrubbed);
+  assert.equal(context.moduleReleased, true);
+  assert.equal(competed, 0);
+  assert.equal(published.length, 1);
+  assert.equal(published[0].error, '[web-listed-input] refused');
+  assert.equal(killed, 0);
+});
+
 test('the JS dev loop carries state by built logic revision and refreshes host facts', async () => {
   // RealWorld has routes and text fields but no GPU surface. Keep this proof
   // independent of an optional renderer: a failure then identifies the dev

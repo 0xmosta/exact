@@ -14,7 +14,7 @@ use std::path::Path;
 pub(crate) mod enum_order;
 mod implementation;
 mod json;
-mod origin;
+pub(crate) mod origin;
 mod permissions;
 
 pub(crate) use json::{agent_shapes, agent_value_fits};
@@ -123,6 +123,7 @@ pub(crate) fn read(
             )))
         }
     }
+    origin::check_listed(&file).map_err(refuse)?;
     Ok(file)
 }
 
@@ -505,6 +506,7 @@ fn member_decl(
             ))
         }
     };
+    origin::checked(member, sub.get("origin"), &Map::new(), false)?;
     let owner_extension = owner_package.rsplit('/').next().unwrap_or(owner_package);
     sub.insert(
         "memberOf".into(),
@@ -516,7 +518,7 @@ fn member_decl(
             sub.insert(field.into(), spec[field].clone());
         }
     }
-    origin::checked(member, sub.get("origin"), &Map::new())?;
+    origin::checked(member, sub.get("origin"), &Map::new(), false)?;
     if !interface["grants"].is_null() && !sub.contains_key("grants") {
         sub.insert("grants".into(), interface["grants"].clone());
     }
@@ -573,6 +575,7 @@ fn substitute(entry: &Value, interface: &Value) -> Result<String, String> {
         Value::Object(map) => map.clone(),
         other => return Err(format!("a `substitute` is an object, not `{other}`")),
     };
+    origin::checked(name, out.get("origin"), object(&entry["options"]), false)?;
     // An interface's `authenticator` is the entry a data capability calls in
     // process, with the store's operations' substitute (LLP 1133.010 D13, §7):
     // the runner reads it from any name of the interface. Its `agent` names
@@ -1071,7 +1074,8 @@ fn substitute(entry: &Value, interface: &Value) -> Result<String, String> {
         };
         out.insert(key.into(), value.clone());
     }
-    origin::checked(name, out.get("origin"), object(&entry["options"]))?;
+    let listed = entry["event"].is_null();
+    origin::checked(name, out.get("origin"), object(&entry["options"]), listed)?;
     Ok(Value::Object(out).to_string())
 }
 

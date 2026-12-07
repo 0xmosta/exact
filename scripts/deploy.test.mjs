@@ -1284,7 +1284,7 @@ test('a production web root serves every authenticated asset card, including act
       if (run.status !== 0) throw new Error(run.stdout + run.stderr);
     };
     build(bake);
-    for (const [name, body] of [['plans/card.plan', 'snapshot'], ['activities/card.schema.json', '{"type":"object"}'], ['activities/card.d.ts', 'export type State = {};']]) {
+    for (const [name, body] of [['plans/card.plan', readFileSync(join(bake, 'app.plan'))], ['activities/card.schema.json', '{"type":"object"}'], ['activities/card.d.ts', 'export type State = {};']]) {
       mkdirSync(dirname(join(bake, name)), {recursive:true});
       writeFileSync(join(bake, name), body);
     }

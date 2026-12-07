@@ -1004,6 +1004,7 @@ fn compile_loaded(
     }
     native::implementation_imports(path, app_root, &mut plan)?;
     reach::from_manifest(path, manifest, &file, &mut plan)?;
+    declaration::origin::check_plan(Some(path), &plan)?;
     Ok((plan, sites.map(|sites| SourceMap::new(sites, sources))))
 }
 

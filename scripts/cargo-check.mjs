@@ -7,8 +7,8 @@ import { BUILD_SCRIPT_FAILED_LINE, buildScriptFailed, throwContractErrors } from
 import { basename, delimiter, dirname, parse, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
-import { resolveAppleLLVM, writtenPath } from './paths.mjs';
-export { writtenPath } from './paths.mjs';
+import { physicalPath, resolveAppleLLVM, writtenPath } from './paths.mjs';
+export { physicalPath, writtenPath } from './paths.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -478,22 +478,6 @@ export function cargoBuildEnv(cwd, env) {
     }
   }
   return result;
-}
-
-/** `path` as the system reaches it, or null when a part of it cannot be read. Windows collapses a `..` before it
- * opens a path, as `path.resolve` does; POSIX follows each link before a later `..`, which `path.resolve`, and Bun's
- * `realpathSync.native`, collapse first, so there a path with `..` is followed part by part, split at `/` alone. Bun
- * 1.4.2's `realpathSync` cannot read a POSIX name that holds a backslash, which the system and Node read, so such a
- * path gives null here and its root is remapped only as written. */
-export function physicalPath(path) {
-  const written = writtenPath(path), { root } = parse(written);
-  const parts = written.slice(root.length).split(/\/+/).filter(part => part && part !== '.');
-  try {
-    if (process.platform === 'win32' || !parts.includes('..')) return realpathSync.native(resolve(written));
-    let at = realpathSync.native(root);
-    for (const part of parts) at = part === '..' ? dirname(at) : realpathSync.native(resolve(at, part));
-    return at;
-  } catch { return null; }
 }
 
 /** The `--config` that gives `target` the rustflags `flags` beside those its Cargo configuration gives it. A TOML array

@@ -172,7 +172,10 @@ fn mismatch(plan: &Plan, ty: TypesId, value: &Value, at: &str) -> Option<String>
 
 /// The combined data contract for tooling such as TypeScript declarations.
 /// This copy is not the app's shipped render plan.
-pub fn source_plan(entries: &BTreeMap<String, Entry>, plan: &Plan) -> Result<Plan, String> {
+pub fn source_plan<T: std::borrow::Borrow<Plan>>(
+    entries: &BTreeMap<String, T>,
+    plan: &Plan,
+) -> Result<Plan, String> {
     let mut builder = PlanBuilder::from_plan(plan.clone());
     // Each name's signature, and the widget that declared it when no app source did.
     let mut signatures = BTreeMap::new();
@@ -183,7 +186,7 @@ pub fn source_plan(entries: &BTreeMap<String, Entry>, plan: &Plan) -> Result<Pla
         );
     }
     for (kind, entry) in entries {
-        let from = &entry.plan;
+        let from = entry.borrow();
         let Some(refresh) = from.snapshot_refresh else {
             continue;
         };

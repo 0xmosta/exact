@@ -322,3 +322,62 @@ fn compiler_refuses_listed_origin_smuggled_in_substitute() {
         assert!(m.message.contains("origin"), "unexpected member error: {m}");
     }
 }
+
+#[test]
+fn scan_listed_validates_every_row_without_short_circuiting() {
+    use exact_runner::runner::scan_listed;
+    let base = contract::compile("component App\n  view\n    text \"x\"\n").unwrap();
+    assert_eq!(scan_listed(&base), Ok(None));
+
+    // Valid listed row 0 followed by malformed listed row 1 must return row 1's error.
+    let mut b = PlanBuilder::from_plan(base.clone());
+    let s = b.primitive(TypeKind::String);
+    let id1 = b.source("listed.a", &[], s);
+    let id2 = b.source("other.b", &[], s);
+    b.module(
+        id1,
+        ("listed", "@fixture/listed"),
+        "a",
+        false,
+        false,
+        "never",
+        "",
+        r#"{"origin":{"input":["window"]}}"#,
+    );
+    b.module(
+        id2,
+        ("other", "@fixture/other"),
+        "b",
+        false,
+        false,
+        "never",
+        "",
+        r#"{"origin":{"input":["bogus"]}}"#,
+    );
+    let bad = b.finish().unwrap();
+    let err = scan_listed(&bad).expect_err("malformed second row must not be masked");
+    assert!(
+        err.contains("@fixture/other.b") && err.contains("bogus"),
+        "{err}"
+    );
+
+    // Valid listed row returns its `package.declared` name.
+    let mut b = PlanBuilder::from_plan(base);
+    let s = b.primitive(TypeKind::String);
+    let id = b.source("listed.a", &[], s);
+    b.module(
+        id,
+        ("listed", "@fixture/listed"),
+        "a",
+        false,
+        false,
+        "never",
+        "",
+        r#"{"origin":{"input":["window","shortcut"]}}"#,
+    );
+    let ok = b.finish().unwrap();
+    assert_eq!(scan_listed(&ok), Ok(Some("@fixture/listed.a".into())));
+    // The scan is target-neutral: a web boot on this thread does not change its answer.
+    let on_web = exact_runner::page::Platform::Web.boot(|| scan_listed(&ok));
+    assert_eq!(on_web, Ok(Some("@fixture/listed.a".into())));
+}

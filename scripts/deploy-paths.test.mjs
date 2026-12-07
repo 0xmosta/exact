@@ -143,6 +143,7 @@ test('web deploys copy completed receipts and generated entries from a stable ca
       const build=JSON.parse(readFileSync('fixture.json')), out=process.env.EXACT_BAKE_OUTPUT;
       const stem='web-${target}';
       appendFileSync('outputs',out+'\\n');
+      appendFileSync('flags',process.argv.slice(2).join(' ')+'\\n');
       mkdirSync(resolve(out,stem+'.entries/plans'),{recursive:true});
       for(const [suffix,bytes] of [['.json',JSON.stringify(build.compat)],['.artifacts.json',JSON.stringify(build.graph)],['.plan','web plan'],['.build.json',JSON.stringify(build)],['.entries/plans/widget.plan','widget plan']]) writeFileSync(resolve(out,stem+suffix),bytes);
       mkdirSync(process.env.EXACT_WEB_DIST,{recursive:true});
@@ -155,8 +156,14 @@ test('web deploys copy completed receipts and generated entries from a stable ca
       expect(readFileSync(output+'.entries/plans/widget.plan')).toEqual(entry);
       expect(readdirSync(join(dir,run,'bake')).every(name=>name.startsWith(`web-${target}`))).toBe(true);
     }
+    const gameApp = { ...app, manifest: { ...app.manifest, game: {} } };
+    bake(gameApp, join(dir, 'game-web'), dir, dir, { wantOrigin: true });
+    bake(gameApp, join(dir, 'game-native'), dir, dir, { wantOrigin: false });
+    expect(readFileSync(join(dir, 'flags'), 'utf8').trim().split('\n')).toEqual([
+      'receipts-web --bake', 'receipts-web --bake', 'receipts-web --wasm', 'receipts-web --bake',
+    ]);
     expect(readFileSync(interrupted,'utf8')).toBe('{"version":');
-    expect(readFileSync(join(dir,'outputs'),'utf8').trim().split('\n')).toEqual([cache,cache]);
+    expect(readFileSync(join(dir,'outputs'),'utf8').trim().split('\n')).toEqual([cache,cache,cache,cache]);
     writeFileSync(join(cache,`web-${target}.entries/plans/widget.plan`),'incomplete entry');
     expect(()=>copyBake(app,join(dir,'corrupt'),build,cache)).toThrow('not the file');
     expect(existsSync(join(dir,'corrupt/bake',`web-${target}.build.json`))).toBe(false);

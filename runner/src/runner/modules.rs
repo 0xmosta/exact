@@ -56,7 +56,7 @@ mod invoke;
 mod keyed;
 mod letgo;
 pub(in crate::runner) mod listed;
-pub use listed::{read_listed, ListedKinds};
+pub use listed::{read_listed, scan_listed, ListedKinds, LISTED_INPUT_REVISION};
 mod members;
 mod network;
 mod permits;

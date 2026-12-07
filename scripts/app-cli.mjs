@@ -3,11 +3,11 @@
 // a builder reading it learns where the verbs are (`bun exact.mjs --help`), not this code. An
 // exact.mjs written before this file held all of it, and still runs; `bun exact.mjs update` thins it.
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { noteBunLoaded } from '../js/bake/src/__exact_env.mjs';
-import { contractLauncherEnv, launcherRuns, modulesMissing, modulesRefusal, parseManifest } from './paths.mjs';
+import { contractLauncherEnv, launcherRuns, modulesMissing, modulesRefusal, parseManifest, physicalPath, writtenPath } from './paths.mjs';
 export { parseManifest } from './paths.mjs';
 
 /** The hosts a `test`, `agent` or `verify` may name first. */
@@ -45,14 +45,40 @@ const LEGS = {
   android: () => true,
 };
 
+function isFile(path) {
+  try { return statSync(path).isFile(); }
+  catch { return false; }
+}
+const manifestTargets = (m) => new Set([m?.host, m?.deploy?.store, m?.deploy?.binaries].flatMap((t) => Object.keys(t ?? {})));
+/** Whether the web ships the app: its manifest names the web or no platform at all, as `shippedHost` reads it, or
+ *  `dir` holds an authored web crate (`web/Cargo.toml`). A native crate leaves the default in place: deploy ships no
+ *  stream for a platform the manifest does not name (`nativePlatforms`), and a `linux/` crate may hold only the web
+ *  build's page renderer. */
+export function targetsWeb(manifest, dir = null) {
+  const named = manifestTargets(manifest), real = dir && physicalPath(dir);
+  return !named.size || named.has('web') || (!!real && isFile(resolve(real, 'web', 'Cargo.toml')));
+}
+export function dirTargetsWeb(dir) {
+  const real = physicalPath(dir), manifest = real && resolve(real, 'app.json');
+  if (!manifest || !isFile(manifest)) return true;
+  try { return targetsWeb(parseManifest(readFileSync(manifest, 'utf8')), real); }
+  catch { return true; }
+}
+export function contractSourceDir(input) {
+  const written = writtenPath(input), lex = dirname(resolve(input)), phys = physicalPath(dirname(written));
+  if (!phys) return null;
+  const dir = phys !== physicalPath(lex) ? phys : lex;
+  return { written, dir, source: resolve(dir, basename(written)), app: basename(written) === 'app.contract' };
+}
+
 /** The host a `test`, `agent` or `verify` that names none runs on: the web when the manifest names it (`host.web`, a
  *  web store or binary) or names no platform at all, as an app `exact new` made does; else the first platform the
  *  manifest names (under `host`, `deploy.store` or `deploy.binaries`, as the build and deploy read them) that the verb
  *  drives on `os`, this machine's own first. With none, `host` is null and `why` says so in a line: a web run would
  *  check a host the app does not ship. */
 export function shippedHost(verb, manifest, os = process.platform) {
-  const named = new Set([manifest?.host, manifest?.deploy?.store, manifest?.deploy?.binaries].flatMap((table) => Object.keys(table ?? {})));
-  if (!named.size || named.has('web')) return { host: 'web' };
+  const named = manifestTargets(manifest);
+  if (targetsWeb(manifest)) return { host: 'web' };
   const own = { darwin: ['ios', 'macos'], win32: ['windows'], linux: ['linux'] }[os] ?? [];
   const order = [...new Set([...own, 'ios', 'macos', 'windows', 'linux', 'android'])];
   const leg = (p) => p in LEGS ? LEGS[p](os, verb) : `${verb} has no host for it`;

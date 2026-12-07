@@ -23,6 +23,9 @@ use std::collections::BTreeMap;
 /// Maximum staged or live issued listed Contract mutation requests retained at once.
 const MAX_ISSUED: usize = 256;
 
+/// Compatibility revision of the listed input-origin reader ([`read_listed`]).
+pub const LISTED_INPUT_REVISION: u32 = 1;
+
 /// Input kinds admitted by a listed row (`"origin": {"input": [...]}`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ListedKinds(u8);
@@ -58,6 +61,16 @@ pub fn read_listed(plan: &Plan, index: usize) -> Result<Option<ListedKinds>, Str
     assert!(index < plan.modules.len(), "row {index} out of bounds");
     let parsed = parse_object(plan.str(plan.modules[index].substitute))?;
     read_listed_with(plan, index, &parsed, None)
+}
+
+/// Validate every module row through [`read_listed`] and return the first listed row's
+/// `package.declared` name. Target-neutral: the web's refusal is the caller's.
+pub fn scan_listed(plan: &Plan) -> Result<Option<String>, String> {
+    let rows = read_rows(plan).map_err(|e| format!("{e:?}"))?;
+    Ok(rows.iter().position(Option::is_some).map(|i| {
+        let r = &plan.modules[i];
+        format!("{}.{}", plan.str(r.package), plan.str(r.declared))
+    }))
 }
 
 fn read_listed_with(
@@ -196,25 +209,39 @@ fn read_listed_with(
     Ok(Some(ListedKinds(bits)))
 }
 
-/// Validate every module row's settings under its own name, then validate listed rows.
-pub(in crate::runner) fn listed_rows(plan: &Plan) -> Result<Listed, RunnerError> {
-    let err = |r: &ModulesRow, reason| RunnerError::InvalidModuleSettings {
-        module: format!("{}.{}", plan.str(r.package), plan.str(r.declared)),
+fn settings_error(plan: &Plan, row: &ModulesRow, reason: String) -> RunnerError {
+    RunnerError::InvalidModuleSettings {
+        module: format!("{}.{}", plan.str(row.package), plan.str(row.declared)),
         reason,
-    };
+    }
+}
+
+/// Validate every module row's settings under its own name, then read each row's listed kinds.
+fn read_rows(plan: &Plan) -> Result<Vec<Option<ListedKinds>>, RunnerError> {
     let objects = (plan.modules.iter())
-        .map(|r| parse_object(plan.str(r.substitute)).map_err(|e| err(r, e)))
+        .map(|r| parse_object(plan.str(r.substitute)).map_err(|e| settings_error(plan, r, e)))
         .collect::<Result<Vec<_>, _>>()?;
     let rows = (0..plan.modules.len())
         .map(|i| {
             read_listed_with(plan, i, &objects[i], Some(&objects))
-                .map_err(|e| err(&plan.modules[i], e))
+                .map_err(|e| settings_error(plan, &plan.modules[i], e))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let any = rows.iter().any(Option::is_some);
+    debug_assert_eq!(rows.len(), plan.modules.len());
+    Ok(rows)
+}
+
+/// [`read_rows`] for a boot, which refuses a listed row on the web.
+pub(in crate::runner) fn listed_rows(plan: &Plan) -> Result<Listed, RunnerError> {
+    let rows = read_rows(plan)?;
+    let first = rows.iter().position(Option::is_some);
+    if let (crate::page::Platform::Web, Some(i)) = (crate::page::Platform::at_boot(), first) {
+        let msg = "[web-listed-input] listed `origin.input` is unavailable on the web";
+        return Err(settings_error(plan, &plan.modules[i], msg.into()));
+    }
     Ok(Listed {
         rows,
-        any,
+        any: first.is_some(),
         staged: Vec::new(),
         issued: BTreeMap::new(),
     })

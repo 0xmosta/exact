@@ -1,4 +1,4 @@
-import { appdropOrigin, validateChannel, channelOf, channelOrigin, checkAppdropSigning, sha256, blobPath } from './origin.mjs';
+import { DirectoryOrigin, appdropOrigin, validateChannel, channelOf, channelOrigin, checkAppdropSigning, sha256, blobPath, streamPath } from './origin.mjs';
 import { EXE } from './paths.mjs';
 import {expect, mock, test} from 'bun:test';
 import * as fs from 'node:fs';
@@ -12,7 +12,6 @@ import {canonicalBytes, classify} from './deploy.mjs';
 import {publicSnapshot, publishedModule, publishStream, streamHead} from './publisher.mjs';
 import {admitHead, authenticatedReleaseFloor, binaryInputFile, cohortFiles, cohortReceipt, latestRecord, readCohortReceiptBlob, recoverCohort} from './deploy-heads.mjs';
 import {needsMarkAdvance, readMark, resolveKeysDir, verifyMarksWritable} from './deploy-marks.mjs';
-import {DirectoryOrigin, streamPath} from './origin.mjs';
 import {createHash, generateKeyPairSync, sign} from 'node:crypto';
 import {filesystem, filesystemRead, filesystemTree} from './filesystem.mjs';
 import {streamBundle, unbundledTextures} from './texture-families.mjs';
@@ -1384,11 +1383,10 @@ test('a text update retains the main and widget raster catalog inventory', async
   const widget = { svg: 'widget.svg', viewBox: '0 0 20 40' };
   const rendition = { sha256: 'installed', viewBox: main.viewBox };
   const graphs = Object.fromEntries([['plan', main], ['widget', widget]].map(([name, icon]) => [name,
-    { appleIcons: [icon], artifacts: [{ name: 'app.plan', requires: { appleRasterIcons: { [icon.svg]: rendition } } }] }]));
+    { appleIcons: [icon], artifacts: [{ name: 'app.plan', requires: { appleRasterIcons: { [icon.svg]: rendition }, ...(name === 'widget' ? { listedInput: 1 } : {}) } }] }]));
   const { root, app, cohort, streamCandidates } = harness(classifyArtifacts, 4, { graphs, entries: { 'plans/widget.plan': 'widget' } });
   try {
-    cohort.compat.inputs.platform = 'ios';
-    cohort.compat.inputs.appleRasterIcons = { [main.svg]: rendition, [widget.svg]: rendition };
+    Object.assign(cohort.compat.inputs, { platform: 'ios', appleRasterIcons: { [main.svg]: rendition, [widget.svg]: rendition }, listedInput: 1 });
     cohort.compat.target = 'aarch64-apple-ios';
     fs.mkdirSync(resolve(root, 'assets'));
     for (const icon of [main, widget]) fs.writeFileSync(resolve(root, 'assets', icon.svg), '<svg/>');
@@ -1405,6 +1403,8 @@ test('a text update retains the main and widget raster catalog inventory', async
     expect(candidate.build.graph.artifacts.find(card => card.name === 'plans/widget.plan').requires).toEqual(graphs.widget.artifacts[0].requires);
     const key = { id: 'test', public: 'public' };
     expect(classifyArtifacts(candidate.build, cohort, key).bundle).toBe(true);
+    const { listedInput: _, ...withoutListed } = cohort.compat.inputs;
+    expect(classifyArtifacts(candidate.build, { ...cohort, compat: { ...cohort.compat, inputs: withoutListed } }, key).missing).toContain('plans/widget.plan: listedInput (requires 1)');
     graphs.widget.artifacts[0].requires.appleRasterIcons[widget.svg] = { ...rendition, sha256: 'changed' };
     const [changed] = await streamCandidates(app, { get: async () => evidence }, [{ stream, head: { assets: [] }, cohort, platform: 'ios' }],
       { EXACT_UPDATE_TRUST: 'production', EXACT_GAME_PROOF_PROFILE: 'release' }, { snapshot });
@@ -1444,7 +1444,7 @@ test('older cohorts reject bundles that add, change, or remove plan-bound requir
     commands: '1111111111111111',
     iconFillRules: ['evenodd'],
     atomFace: ['source', 'label'],
-    viewportFullscreen: true,
+    viewportFullscreen: true, listedInput: 1,
     alternateIcons: ['dark'],
     faces: [{ signature: 'add(number)', face: { doors: ['apple'] } }],
     controls: [{ control: { kind: 'go' }, digest: 'a' }],
@@ -1465,9 +1465,9 @@ test('older cohorts reject bundles that add, change, or remove plan-bound requir
     const removed = { ...base, [key]: null };
     expect(classifyArtifacts(makeCandidate(removed), makeCohort(base)).bundle, `removed ${key}`).toBe(false);
   }
-  const widget = { name: 'plans/card.plan', requires: { iconFillRules: ['evenodd'], atomFace: ['source', 'label'], viewportFullscreen: true } };
+  const widget = { name: 'plans/card.plan', requires: { iconFillRules: ['evenodd'], atomFace: ['source', 'label'], viewportFullscreen: true, listedInput: 1 } };
   expect(classifyArtifacts(makeCandidate({}, [widget]), makeCohort({})).bundle).toBe(false);
-  expect(classifyArtifacts(makeCandidate({}, [widget]), makeCohort({ iconFillRules: ['evenodd'], atomFace: ['source', 'label'], viewportFullscreen: true })).bundle).toBe(true);
+  expect(classifyArtifacts(makeCandidate({}, [widget]), makeCohort({ iconFillRules: ['evenodd'], atomFace: ['source', 'label'], viewportFullscreen: true, listedInput: 1 })).bundle).toBe(true);
 });
 
 test('public release records omit machine identity and dirty file paths (LLP 1156.008.000 D1)', async () => {

@@ -133,6 +133,34 @@ export function writtenPath(path) {
   return base + (base.endsWith(sep) ? '' : sep) + path.slice(root.length);
 }
 
+/** `path` as the system reaches it, or null when unreadable. POSIX resolves links part by part (admitting `\` in names). */
+export function physicalPath(path) {
+  if (!path) return null;
+  const written = writtenPath(path), { root } = parse(written);
+  if (process.platform === 'win32') try { return realpathSync.native(resolve(written)); } catch { return null; }
+  let at = root, hops = 0, steps = 0, wantDir = written.endsWith('/') && written !== '/';
+  const queue = written.slice(root.length).split(/\/+/).filter(Boolean).reverse();
+  try {
+    lstatSync(at);
+    while (queue.length) {
+      if (++steps > 8192) return null;
+      const part = queue.pop();
+      if (part === '.') continue;
+      if (part === '..') { at = dirname(at); continue; }
+      const next = at === '/' ? `/${part}` : `${at}/${part}`, stat = lstatSync(next);
+      if (stat.isSymbolicLink()) {
+        if (++hops > 40) return null;
+        const target = readlinkSync(next);
+        if (target.startsWith('/')) at = '/';
+        if (!queue.length && target.endsWith('/')) wantDir = true;
+        queue.push(...target.split(/\/+/).filter(Boolean).reverse());
+      } else if ((queue.length || wantDir) && !stat.isDirectory()) return null;
+      else at = next;
+    }
+    return at;
+  } catch { return null; }
+}
+
 /** Preserve the caller's LLVM directory before a child starts in another directory. */
 export function resolveAppleLLVM(env) {
   const bin = env.EXACT_APPLE_LLVM_BIN;

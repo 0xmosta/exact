@@ -158,7 +158,7 @@ mod live_time;
 pub mod midi;
 mod modules;
 pub use modules::{check_arrival_field, check_source_substitute, source_answer_readers, AppState};
-pub use modules::{read_listed, ListedKinds};
+pub use modules::{read_listed, scan_listed, ListedKinds, LISTED_INPUT_REVISION};
 mod calls;
 pub use calls::CallHow;
 mod module_seam;
