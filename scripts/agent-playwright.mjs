@@ -1,6 +1,7 @@
 // Firefox and WebKit carrier for scripts/agent.mjs. Chrome deliberately stays
 // in agent-web.mjs on its direct CDP pipe; importing Playwright is deferred until
 // one of these browsers is selected.
+import { checkModeInPage, checkWebInputs, finishWebPrefer } from './agent-prefer.mjs';
 import { pageStateLine, storedScript, substitutesScript, unbootedPage } from './agent-web.mjs';
 import { MalformedOperation, keyArguments } from './agent-keys.mjs';
 import { spawnSync } from 'node:child_process';
@@ -31,6 +32,37 @@ const FIREFOX_PREFS = {
 };
 
 const systemLibraries = message => [...new Set([...message.matchAll(/\b(lib[\w.+-]+\.so(?:\.\d+)*)/g)].map(m => m[1]))];
+
+export async function preferPlaywright({ name, emulated, page, frame, ask, media, pageFacts, mode = {} }) {
+  if (Object.hasOwn(pageFacts, 'safe-area')) throw new Error(`prefer safe-area: ${name} uses the device's insets; choose Chromium to set them`);
+  const unsupported = Object.entries(media).find(([key, value]) => key === 'display-mode' || key === 'pointer' || key === 'hover' || (key === 'prefers-reduced-transparency' && value !== 'no-preference') || (key === 'prefers-contrast' && !['more', 'no-preference'].includes(value)));
+  if (unsupported) throw new Error(`${name} prefer cannot emulate ${unsupported[0]} ${unsupported[1]} through Playwright`);
+  if (pageFacts['display-scale'] != null && pageFacts['display-scale'] !== 1) throw new Error(`${name} prefer cannot set display-scale ${pageFacts['display-scale']}: a browser's scale is fixed when it launches, and Playwright's is 1 here`);
+  await checkWebInputs(pageFacts, mode, () => page.evaluate(checkModeInPage, mode), 1);
+  const before = { ...emulated }, hasMode = Object.keys(mode).length > 0;
+  let mediaApplied = false;
+  const apply = async (target, restoring = false) => {
+    await page.emulateMedia({ colorScheme: target['prefers-color-scheme'], reducedMotion: target['prefers-reduced-motion'], contrast: target['prefers-contrast'] });
+    if (!restoring) mediaApplied = true;
+    for (const k of Object.keys(emulated)) if (!Object.hasOwn(target, k)) delete emulated[k];
+    Object.assign(emulated, target);
+    await frame();
+  };
+  let pageReply = null;
+  try {
+    await apply({ ...emulated, ...media });
+    // @ref LLP 1121 D13 — the page's own `setMode`s, as the Chrome carrier sends them
+    pageReply = Object.keys(pageFacts).length || hasMode ? await ask({ op: 'prefer', ...(Object.keys(pageFacts).length ? { page: pageFacts } : {}), ...(hasMode ? { mode } : {}) }) : null;
+    if (pageReply?.error) throw new Error(pageReply.error);
+  } catch (error) {
+    if (mediaApplied) {
+      try { await apply(before, true); }
+      catch (re) { throw new Error(`${error.message} (rollback failed: ${re?.message ?? re})`, { cause: error }); }
+    }
+    throw error;
+  }
+  return finishWebPrefer(pageReply, frame, () => page.evaluate(() => Object.fromEntries(Object.entries({ 'prefers-reduced-motion': ['reduce', 'no-preference'], 'prefers-reduced-transparency': ['reduce', 'no-preference'], 'prefers-contrast': ['more', 'less', 'custom', 'no-preference'], 'prefers-color-scheme': ['dark', 'light'] }).map(([k, vs]) => [k, vs.find(v => matchMedia(`(${k}: ${v})`).matches) ?? vs.at(-1)]))), pageReply ? { page: pageReply.page, ...(hasMode ? { mode: pageReply.mode } : {}) } : {});
+}
 
 function unavailable(name, error) {
   const message = String(error?.message ?? error), libraries = systemLibraries(message);
@@ -461,27 +493,7 @@ export async function openPlaywrightWeb({ browser: name, plan, world, size, url:
       },
       ask,
       async reveal(id) { const r = await ask({ op: 'reveal', id }); if (r.scrolled) await frame(); return r; },
-      async prefer(media, pageFacts, fold = {}, mode = {}) {
-        if (Object.hasOwn(pageFacts, 'safe-area')) throw new Error(`prefer safe-area: ${name} uses the device's insets; choose Chromium to set them`);
-        const unsupported = Object.entries(media).find(([key, value]) => key === 'display-mode' || key === 'pointer' || key === 'hover' || (key === 'prefers-reduced-transparency' && value !== 'no-preference') || (key === 'prefers-contrast' && !['more', 'no-preference'].includes(value)));
-        if (unsupported) throw new Error(`${name} prefer cannot emulate ${unsupported[0]} ${unsupported[1]} through Playwright`);
-        if (pageFacts['display-scale'] != null && pageFacts['display-scale'] !== 1) throw new Error(`${name} prefer cannot set display-scale ${pageFacts['display-scale']}: a browser's scale is fixed when it launches, and Playwright's is 1 here`);
-        Object.assign(emulated, media);
-        const options = { colorScheme: emulated['prefers-color-scheme'], reducedMotion: emulated['prefers-reduced-motion'], contrast: emulated['prefers-contrast'] };
-        if (Object.keys(options).length) { await page.emulateMedia(options); await frame(); }
-        const hasMode = Object.keys(mode).length > 0; // @ref LLP 1121 D13 — the page's own `setMode`s, as the Chrome carrier sends them
-        const pageReply = Object.keys(pageFacts).length || hasMode ? await ask({ op: 'prefer', ...(Object.keys(pageFacts).length ? { page: pageFacts } : {}), ...(hasMode ? { mode } : {}) }) : null;
-        if (pageReply?.error) throw new Error(pageReply.error);
-        if (pageReply) await frame();
-        const current = await page.evaluate(() => {
-          const choices = {
-            'prefers-reduced-motion': ['reduce', 'no-preference'], 'prefers-reduced-transparency': ['reduce', 'no-preference'],
-            'prefers-contrast': ['more', 'less', 'custom', 'no-preference'], 'prefers-color-scheme': ['dark', 'light'],
-          };
-          return Object.fromEntries(Object.entries(choices).map(([key, values]) => [key, values.find(value => matchMedia(`(${key}: ${value})`).matches) ?? values.at(-1)]));
-        });
-        return { media: current, ...(pageReply ? { page: pageReply.page, ...(hasMode ? { mode: pageReply.mode } : {}) } : {}) };
-      },
+      prefer(media, pageFacts, fold = {}, mode = {}) { return preferPlaywright({ name, emulated, page, frame, ask, media, pageFacts, mode }); },
       async input(id, kind, opts) {
         if (kind === 'history') { const reply = await ask({ op: 'tap', id, history: opts.history }); if (reply.error) throw new Error(reply.error); await frame(); return reply; }
         // @ref LLP 1098 D10 — the handler the browser would call, through the media glue's `act`, as the

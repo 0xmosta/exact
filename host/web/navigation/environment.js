@@ -281,25 +281,36 @@ export function onFold(changed) {
   globalThis.navigator?.devicePosture?.addEventListener?.("change", changed);
   addEventListener("resize", changed);
 }
-/** The grid a host without a fold makes for `prefer segments <cols>x<rows> [gap <points>]`: the viewport split evenly, the gap centred on each divider; refused by name. */
-export function evenSegments(width, height, cols, rows, gap = 0) {
-  if (!(cols >= 1 && rows >= 1)) {
+/** 8-bit `foldBits` wire and kernel axis limit (LLP 1078 D6) and 16×16 `env(viewport-segment-*)` rectangle cap (D10). */
+export const MAX_FOLD_AXIS = 255, MAX_SEGMENT_RECTS = 256;
+function segmentSpans(width, height, cols, rows, gap = 0) {
+  if (!(Number.isInteger(cols) && Number.isInteger(rows) && cols >= 1 && rows >= 1)) {
     throw Object.assign(new Error(`segments ${cols}x${rows}: each count is at least 1`), { malformed: true });
+  }
+  if (cols > MAX_FOLD_AXIS || rows > MAX_FOLD_AXIS) {
+    throw new Error(`segments ${cols}x${rows}: each count is at most ${MAX_FOLD_AXIS}`);
   }
   if (!(Number.isFinite(gap) && gap >= 0)) {
     throw Object.assign(new Error(`segments: gap ${gap} is not a non-negative length`), { malformed: true });
   }
-  if (cols * rows === 1) {
-    return [];
-  }
+  if (cols === 1 && rows === 1) return null;
   const span = (total, n) => {
     const bands = (n - 1) * gap;
-    if (bands >= total) {
+    if (!(bands < total)) {
       throw new Error(`segments ${cols}x${rows} gap ${gap}: the gap is wider than the viewport (${width} × ${height})`);
     }
     return (total - bands) / n;
   };
-  const w = span(width, cols), h = span(height, rows), out = [];
+  return [span(width, cols), span(height, rows)];
+}
+/** The grid a host without a fold makes for `prefer segments <cols>x<rows> [gap <points>]`: the viewport split evenly, the gap centred on each divider; refused by name. */
+export function evenSegments(width, height, cols, rows, gap = 0) {
+  const spans = segmentSpans(width, height, cols, rows, gap);
+  if (!spans) return [];
+  if (cols * rows > MAX_SEGMENT_RECTS) {
+    throw new Error(`segments ${cols}x${rows}: at most ${MAX_SEGMENT_RECTS} segments`);
+  }
+  const [w, h] = spans, out = [];
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++) {
       out.push([
@@ -315,15 +326,12 @@ export function evenSegments(width, height, cols, rows, gap = 0) {
 /** The window event an agent dispatches once its fold substitute is set or dropped, which no browser event reports. */
 export const FOLD_EVENT = "exact-fold";
 /** The agent's substitute (`prefer`'s `fold` group): `posture`, `cols`, `rows`, `gap`; `null` drops it and the browser's own readings return. The caller announces it (`FOLD_EVENT`) once the whole `prefer` is applied. */
-export function preferFold(request) {
-  if (request == null) {
-    (globalThis.exact ??= {}).foldSubstitute = null;
-    return foldEnv();
-  }
-  const next = { ...fold() };
+export function checkFold(request, checkSize = true, current = null, size = null, buildRects = true) {
+  if (request == null) return null;
+  const next = { ...(current ?? fold()) };
   let gap = 0, grid = false;
   for (const [name, raw] of Object.entries(request)) {
-    const n = Number(raw);
+    const n = typeof raw === "number" || typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
     switch (name) {
       case "posture":
         if (raw !== "folded" && raw !== "continuous") {
@@ -335,6 +343,9 @@ export function preferFold(request) {
       case "rows":
         if (!(Number.isInteger(n) && n >= 1)) {
           throw Object.assign(new Error(`prefer: segments: ${raw} ${name === "cols" ? "columns" : "rows"} is not a count`), { malformed: true });
+        }
+        if (n > MAX_FOLD_AXIS) {
+          throw new Error(`prefer: segments: ${raw} ${name === "cols" ? "columns" : "rows"} is at most ${MAX_FOLD_AXIS}`);
         }
         next[name] = n;
         grid = true;
@@ -350,13 +361,22 @@ export function preferFold(request) {
     }
   }
   if (grid) {
-    try {
-      next.rects = evenSegments(innerWidth, innerHeight, next.cols, next.rows, gap);
-    } catch (e) {
-      throw Object.assign(new Error(`prefer: ${e.message}`), { malformed: e.malformed });
+    if (checkSize) {
+      const w = size?.w ?? innerWidth, h = size?.h ?? innerHeight;
+      try {
+        if (buildRects) next.rects = evenSegments(w, h, next.cols, next.rows, gap);
+        else segmentSpans(w, h, next.cols, next.rows, gap);
+      } catch (e) {
+        throw Object.assign(new Error(`prefer: ${e.message}`), { malformed: e.malformed });
+      }
+    } else if (buildRects && next.cols * next.rows > MAX_SEGMENT_RECTS) {
+      throw new Error(`prefer: segments ${next.cols}x${next.rows}: at most ${MAX_SEGMENT_RECTS} segments`);
     }
   }
-  (globalThis.exact ??= {}).foldSubstitute = next;
+  return next;
+}
+export function preferFold(request) {
+  (globalThis.exact ??= {}).foldSubstitute = checkFold(request);
   return foldEnv();
 }
 // @ref LLP 1061 D4, LLP 1069.000 D1: media facts ride each boot and resize.
@@ -398,10 +418,13 @@ export const preferences = () => {
 // until the next one, and the page's own `display-mode` query does not change. It is a global of its own, which the
 // carrier also sets in each new document before the page's scripts run: the web-js agent reads its own copy of this
 // module, and the wasm glue replaces `globalThis.exact` at boot. The caller re-answers the runner.
-export function preferDisplayMode(value) {
+export function checkDisplayMode(value) {
   if (!DISPLAY_MODES.includes(value)) {
     throw Object.assign(new Error(`prefer: display-mode: ${value} is not a display mode`), { malformed: true });
   }
+}
+export function preferDisplayMode(value) {
+  checkDisplayMode(value);
   globalThis.__exactDisplayMode = value;
 }
 // a dev pin's scheme is the system's (LLP 1122 D4; dev.js), else the manifest's fixed `userInterfaceStyle` (the shell's `<meta name="color-scheme">`, look.mjs), as `UIUserInterfaceStyle` is an iOS app's
@@ -444,6 +467,89 @@ export const onPreferences = (changed, watchAnyInput = true) => {
   const rescaled = () => { watch(); changed(); };
   watch();
 };
+const BOOL_PAGE = new Set(["frozen", "online", "can-share", "can-share-files", "can-share-pictures", "can-open-files", "has-focus", "iframe-partition", "presented"]);
+const ENUM_PAGE = new Map([["screen-reader", ["on", "off", "unknown"]], ["visibility-state", ["visible", "hidden"]], ["gpu-tier", ["low", "mid", "high"]]]);
+export function checkPage(page, platform = globalThis) {
+  const scale = platform.devicePixelRatio > 0 ? platform.devicePixelRatio : 1, next = {};
+  for (const [name, raw] of Object.entries(page ?? {})) {
+    const value = String(raw), n = Number(value);
+    if (ENUM_PAGE.get(name)?.includes(value)) next[name] = value;
+    else if (BOOL_PAGE.has(name) && (value === "true" || value === "false")) next[name] = value === "true";
+    else if (name === "root-font-size" && n > 0 && Number.isFinite(n)) next[name] = n;
+    else if (name === "display-scale" && n > 0 && Number.isFinite(n)) {
+      if (Math.abs(scale - n) > .01) throw new Error(`prefer: display-scale: ${value}: the page's is ${scale}, which the browser sets (its own emulation, or the device)`);
+    } else throw Object.assign(new Error(`prefer: ${name}: ${value} is not a page fact this host sets`), ["keyboard-navigation", "bold-text", "ask-siri"].includes(name) ? {} : { malformed: true });
+  }
+  return next;
+}
+/** A `prefer`'s steps in order. Applying, a failed step throws; restoring, every step still runs, so one restore that
+ * fails leaves no other fact as the refused command set it, and what failed is returned to add to the refusal. */
+export function preferSteps(restoring, steps) {
+  const failed = [];
+  for (const step of steps) {
+    try {
+      step();
+    } catch (e) {
+      if (!restoring) throw e;
+      failed.push(e?.message ?? String(e));
+    }
+  }
+  return failed.length ? ` (rollback failed: ${failed.join("; ")})` : "";
+}
+const PREFER_ROOT_FONT = "exact-prefer-root-font-size";
+// Pending-substitution `font: var(...)` (even after CSSOM splits a sibling longhand) serializes `font-size` as "";
+// writing `style.fontSize` would overwrite the live variable binding, so use a reversible low-specificity rule instead.
+const isPendingFontSize = (style) => Boolean(style && style.length > 0 && Array.prototype.includes.call(style, "font-size") && !style.getPropertyValue?.("font-size"));
+function preferRootFontRule(doc, root, text) {
+  const existing = doc?.getElementById?.(PREFER_ROOT_FONT);
+  if (text == null) { existing?.remove(); return; }
+  const rule = existing ?? doc?.createElement?.("style");
+  if (!rule) return;
+  if (!existing) {
+    rule.id = PREFER_ROOT_FONT;
+    const host = doc.head ?? root;
+    if (host?.prepend) host.prepend(rule);
+    else host?.append?.(rule);
+  }
+  rule.textContent = text;
+}
+// Snapshot only the root font declarations `prefer root-font-size` writes (`font-size`, `#exact-prefer-root-font-size`,
+// and `--exact-host-font-size`), preserving priority, sibling longhands and unrelated inline styles written later.
+function snapshotRootFont(root) {
+  const el = root?.style ? root : null, style = el ? el.style : root, doc = el?.ownerDocument ?? null;
+  const val = (p) => style.getPropertyValue?.(p) ?? (p === "font-size" ? style.fontSize ?? "" : "");
+  const prio = (p) => style.getPropertyPriority?.(p) ?? "";
+  const has = (p) => style.length > 0 ? Array.prototype.includes.call(style, p) : Boolean(val(p) || prio(p));
+  const size = val("font-size"), sizePrio = prio("font-size"), pending = isPendingFontSize(style);
+  const ruleText = doc?.getElementById?.(PREFER_ROOT_FONT)?.textContent ?? null;
+  const host = val("--exact-host-font-size"), hostPrio = prio("--exact-host-font-size"), hasHost = has("--exact-host-font-size");
+  return () => {
+    const set = (p, v, pr) => style.setProperty ? style.setProperty(p, v, pr) : p === "font-size" && (style.fontSize = v);
+    const del = (p) => style.removeProperty ? style.removeProperty(p) : p === "font-size" && (style.fontSize = "");
+    const failed = [];
+    const step = (fn) => { try { fn(); } catch (e) { failed.push(e); } };
+    step(() => preferRootFontRule(doc, el, ruleText));
+    if (!pending) step(() => {
+      if (size) set("font-size", size, sizePrio);
+      else del("font-size");
+    });
+    step(() => {
+      if (hasHost) set("--exact-host-font-size", host || " ", hostPrio);
+      else del("--exact-host-font-size");
+    });
+    if (failed.length) throw failed.length === 1 ? failed[0] : new Error(failed.map((e) => e?.message ?? String(e)).join("; "));
+  };
+}
+export function preparePrefer(req, readBefore, root, checkFoldSize = true) {
+  const display = req.media?.["display-mode"] ?? undefined, foldReq = req.fold ? (Object.keys(req.fold).length ? req.fold : null) : undefined;
+  if (req.page) checkPage(req.page);
+  if (display != null) checkDisplayMode(display);
+  const nextFold = foldReq !== undefined ? checkFold(foldReq, checkFoldSize) : undefined;
+  const read = req.page ? readBefore() : null;
+  const page = read ? Object.fromEntries(Object.keys(req.page).filter((k) => k !== "display-scale" && Object.hasOwn(read, k)).map((k) => [k, read[k]])) : undefined;
+  const before = { page, font: req.page?.["root-font-size"] !== undefined && root ? snapshotRootFont(root) : null, fold: req.fold ? (globalThis.exact?.foldSubstitute ? { ...globalThis.exact.foldSubstitute } : null) : undefined, display: display != null ? ("__exactDisplayMode" in globalThis ? globalThis.__exactDisplayMode : null) : undefined };
+  return { display, foldReq, nextFold, before };
+}
 // LLP 1069.000 D2/D6: pack page facts; agent preferences replace browser readings except display scale.
 // Picture sharing is agent-only; persisted pageshow events count back/forward cache restores.
 export function pageReporter(agent, platform = globalThis) {
@@ -520,32 +626,16 @@ export function pageReporter(agent, platform = globalThis) {
     ].indexOf(f["gpu-tier"])) << 11 | (f["iframe-partition"] ? 8192 : 0) | (f.restores & 65535) << 16) >>> 0;
   };
   const prefer = (page) => {
-    const next = { ...facts };
-    for (const [name, raw] of Object.entries(page ?? {})) {
-      const value = String(raw);
-      if (name === "screen-reader" && ["on", "off", "unknown"].includes(value) || name === "visibility-state" && (value === "visible" || value === "hidden") || name === "gpu-tier" && [
-        "low",
-        "mid",
-        "high"
-      ].includes(value)) {
-        next[name] = value;
-      } else if ((name === "frozen" || name === "online" || name === "can-share" || name === "can-share-files" || name === "can-share-pictures" || name === "can-open-files" || name === "has-focus" || name === "iframe-partition" || name === "presented") && (value === "true" || value === "false")) {
-        next[name] = value === "true";
-      } else if (name === "root-font-size" && Number(value) > 0 && Number.isFinite(Number(value))) {
-        next[name] = Number(value);
-      } else if (name === "display-scale" && Number(value) > 0 && Number.isFinite(Number(value))) {
-        if (Math.abs(displayScale() - Number(value)) > .01) {
-          throw new Error(`prefer: display-scale: ${value}: the page's is ${displayScale()}, which the browser sets (its own emulation, or the device)`);
-        }
-      } else {
-        throw Object.assign(new Error(`prefer: ${name}: ${value} is not a page fact this host sets`), ["keyboard-navigation", "bold-text", "ask-siri"].includes(name) ? {} : { malformed: true });
-      }
-    }
-    Object.assign(facts, next);
+    Object.assign(facts, checkPage(page, platform));
     if (page?.["root-font-size"] !== undefined) {
-      const { style } = platform.document.documentElement;
-      style.fontSize = `${facts["root-font-size"]}px`;
-      style.setProperty("--exact-host-font-size", style.fontSize);
+      const doc = platform.document, root = doc.documentElement, { style } = root, px = `${facts["root-font-size"]}px`;
+      if (isPendingFontSize(style)) {
+        preferRootFontRule(doc, root, `:where(:root){font-size:${px}!important}`);
+      } else {
+        preferRootFontRule(doc, root, null);
+        style.fontSize = px;
+      }
+      style.setProperty("--exact-host-font-size", px);
     }
     // the size an app's percentage is of
   };

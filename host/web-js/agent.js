@@ -80,7 +80,7 @@ function dropStreams(prefix) {
   }
   return { dropped: true };
 }
-import { inertAncestor, displayMode, rootFullscreen, environment, navigation, routeFlags, foldEnv, preferFold, FOLD_EVENT, preferDisplayMode, typedControl, settleValue, animationClock, pageReporter } from './navigation.js';
+import { inertAncestor, displayMode, rootFullscreen, environment, navigation, routeFlags, foldEnv, checkFold, FOLD_EVENT, preferDisplayMode, typedControl, settleValue, animationClock, preferSteps, preparePrefer, pageReporter } from './navigation.js';
 import { backButton } from './input-glue.js';
 import { guestOutline, guestTap, guestType, viewBox, textBaseline, reveal, selectAll, scrollRange, typeControl, typeRefusal, watchGlides, glidesSettled, scrollsSeen } from './agent-input.js';
 import { loadOnce } from '../web/load-once.js';
@@ -142,7 +142,7 @@ const PASSIVE = new Set(['tree', 'layout', 'logs', 'perf', 'state', 'tags']);
  * instead returns a reader for an attached session (LLP 1012.000 D2, D3): the page keeps its own clock, animations,
  * storage and journal; it answers only the reads in PASSIVE, waits for no work and presents nothing. */
 export function install(exact, { passive = false } = {}) {
-  const views = exact.views, id = exact.viewId;
+  const views = exact.views, id = exact.viewId, preferTagged = new WeakSet();
   let page;
   const ownPage = () => page ??= (f => ({ prefer: p => { f.prefer(p); return f.read(); }, read: () => f.read() }))(pageReporter(!passive));
   if (!passive) {
@@ -816,11 +816,68 @@ export function install(exact, { passive = false } = {}) {
           await Promise.resolve();
           return { faults: faultsJson() };
         }
-        if (req.extension || req.permission) return exact.extensions ? exact.extensions.prefer(req, "drive") : { error: 'prefer: this app reads no module' }; if (req.midi) return exact.midi ? exact.midi.prefer(req.midi) : { error: 'prefer midi: this plan keeps no MIDI queue' }; const pins = Object.entries(req.mode ?? {}), why = req.mode && (exact.modes ? exact.modes.check(pins) : pins.length > 0 && `${pins.map(([a, v]) => `\`${a}=${v}\``).join(" ")} names an axis or value the app's design lacks, or an axis twice`); if (why) return { error: `prefer mode: ${why}` }; try { const facts = (exact.page ?? ownPage()).prefer(req.page ?? {}); if (req.page?.['root-font-size'] !== undefined) dispatchEvent(new Event('resize')); if (req.page?.['visibility-state'] !== undefined) exact.foreground?.(facts['visibility-state'] !== 'hidden'); const fold = !req.fold ? foldEnv() : exact.fold ? exact.fold.prefer(req.fold) : preferFold(Object.keys(req.fold).length ? req.fold : null); const display = req.media?.['display-mode']; if (display != null) (exact.displayMode?.prefer ?? preferDisplayMode)(display); if (req.mode) exact.modes?.set(pins); if (req.fold) dispatchEvent(new Event(FOLD_EVENT)); return { page: facts, fold, ...(req.mode ? { mode: exact.modes?.read() ?? {} } : {}) }; } catch (e) { return { error: e.message, ...(e.malformed === true ? { malformed: true } : {}) }; } } // @ref LLP 1121 D13 — the mode group: checked before any fact is set, set after the rest
+        if (req.extension || req.permission) return exact.extensions ? exact.extensions.prefer(req, "drive") : { error: 'prefer: this app reads no module' };
+        if (req.midi) return exact.midi ? exact.midi.prefer(req.midi) : { error: 'prefer midi: this plan keeps no MIDI queue' };
+        const finish = (reply, tag = true) => {
+          let out = reply;
+          if (tag) { try { out = { ...tags(), ...reply }; } catch {} }
+          preferTagged.add(out);
+          return out;
+        };
+        const pins = Object.entries(req.mode ?? {}), why = req.mode && (exact.modes ? exact.modes.check(pins) : pins.length > 0 && `${pins.map(([a, v]) => `\`${a}=${v}\``).join(" ")} names an axis or value the app's design lacks, or an axis twice`);
+        if (why) return finish({ error: `prefer mode: ${why}` });
+        const pageApi = exact.page ?? ownPage();
+        const checkFoldSize = !Object.keys(req.page ?? {}).some(k => k !== 'display-scale');
+        let prep, foldChanged = false, displayChanged = false, modesChanged = false, tagThrew = false;
+        const apply = (target, restoring = false) => {
+          let facts, fold;
+          const failed = preferSteps(restoring, [
+            () => { facts = pageApi.prefer(target.page ?? {}); },
+            () => target.font?.(),
+            () => req.page?.['root-font-size'] !== undefined && dispatchEvent(new Event('resize')),
+            () => target.page?.['visibility-state'] !== undefined && exact.foreground?.(String(target.page['visibility-state']) !== 'hidden'),
+            () => {
+              if (restoring) { if (foldChanged) (globalThis.exact ??= {}).foldSubstitute = target.fold; return; }
+              if (req.fold) {
+                (globalThis.exact ??= {}).foldSubstitute = checkFoldSize ? prep.nextFold : checkFold(prep.foldReq);
+                foldChanged = true;
+              }
+              fold = (exact.fold?.env ?? foldEnv)();
+            },
+            () => {
+              if (restoring && !displayChanged) return;
+              if (!restoring && target.display !== undefined) displayChanged = true;
+              if (target.display === null) { delete globalThis.__exactDisplayMode; exact.keyboardChanged?.(); }
+              else if (target.display !== undefined) (exact.displayMode?.prefer ?? preferDisplayMode)(target.display);
+            },
+            () => {
+              if (!target.pins?.length) return;
+              if (!restoring) modesChanged = true;
+              const bad = exact.modes?.set(target.pins);
+              if (bad) { if (!restoring) modesChanged = false; throw new Error(`prefer mode: ${bad}`); }
+            },
+            () => (restoring ? foldChanged : req.fold) && dispatchEvent(new Event(FOLD_EVENT)),
+          ]);
+          if (restoring) return failed;
+          let replyTags;
+          try { replyTags = tags(); } catch (e) { tagThrew = true; throw e; }
+          return finish({ ...replyTags, page: facts, fold, ...(req.mode ? { mode: exact.modes?.read() ?? {} } : {}) }, false);
+        };
+        // @ref LLP 1121 D13 — every group checked before any fact is set, mode set after the rest
+        try {
+          prep = preparePrefer(req, () => pageApi.read(), document.documentElement, checkFoldSize);
+          const beforeModes = pins.length ? exact.modes?.read() ?? {} : null;
+          prep.before.pins = beforeModes ? pins.filter(([a]) => Object.hasOwn(beforeModes, a)).map(([a]) => [a, beforeModes[a]]) : null;
+          return apply({ page: req.page ?? {}, display: prep.display, pins: pins.length ? pins : null });
+        } catch (e) {
+          const back = prep ? apply(modesChanged ? prep.before : { ...prep.before, pins: null }, true) : '';
+          return finish({ error: `${e?.message ?? String(e)}${back}`, ...(e?.malformed === true ? { malformed: true } : {}) }, !tagThrew);
+        }
+      }
       default: return { error: `${req.op} is not carried by the JS target` };
     }
   };
-  const settled = async req => { const reply = await answer(req); return { ...tags(), ...reply }; };
+  const settled = async req => { const reply = await answer(req); return reply && preferTagged.has(reply) ? reply : { ...tags(), ...reply }; };
   if (passive) return settled;
   exact.agentSettled = settled;
   return true;

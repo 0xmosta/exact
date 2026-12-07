@@ -8527,7 +8527,11 @@ Production artifacts do not need a development source map.
 The driver has ten operations: `tree`, `screenshot`, `tap`, `type`, `state`,
 `layout`, `logs`, `clock`, `prefer`, and `perf`. Variations are arguments, not new
 commands; `prefer` takes CSS's media feature names (`"prefer prefers-color-scheme dark"`,
-`"prefer prefers-reduced-motion reduce"`). The display's scale, which a hairline is one
+`"prefer prefers-reduced-motion reduce"`). On the web, a refused `prefer` of `media`, `page`, `fold`
+or `mode` facts changes none of them; on the other hosts an earlier group can stay applied. Outside
+that rule are `midi.*`, `permission.*`, `extension` and fault forms (sent first as their own
+requests), app actions that ran on an earlier step, and a frame wait, read-back or tag read that
+fails after the page has answered, which leaves the command applied. The display's scale, which a hairline is one
 device pixel of, is the device's: a simulator's or the Mac's own, and on the web and the
 Linux host what `EXACT_SCALE=2` launches them at (1 otherwise; `"prefer display-scale 2"`
 changes it under a native host, and `layout` shows the boxes that follow). Targets are `testId`s (or view ids): give every control a `testId` and

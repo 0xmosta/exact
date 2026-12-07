@@ -1,5 +1,5 @@
 import { views, ask, shownValue, host, INHERITED_CSS, now, root, iframeLoading, waiting, httpHelpers, loadGpuIfNeeded, heldNamed, loadAfterPaint, stageLoaded, loadStage, agentMode, gpuInPlay, register, seek, postSurface, deferFulfill, documentsGlue, picker, t0, log, readOut, presence, byTicket, writeIn, pageFacts, pageChanged, notifyKeyboardGeometry, foldChanged, followOffset, pieces, moduleReady, SETTLE_DEADLINE_MS, mediaAttached, GLIDE_BOUND_MS, collections, settleCandidate } from "../glue.js";
-import { inertAncestor, routeFlags, navigation, environment, keyboardInset, preferKeyboardHeight, preferFold, FOLD_EVENT, preferDisplayMode, foldEnv, typedControl, settleValue, faultOperationError } from "../navigation.js";
+import { inertAncestor, routeFlags, navigation, environment, keyboardInset, preferKeyboardHeight, FOLD_EVENT, preferSteps, preparePrefer, foldEnv, typedControl, settleValue, faultOperationError } from "../navigation.js";
 import { applyBatch, sendBatch } from "./commit.js";
 import { replacements } from "./boot.js";
 import { loadOnce } from '../load-once.js';
@@ -268,7 +268,9 @@ export function agent(request) {
   return agentMode && gpuInPlay() ? settleGpu().then((pending) => pending.length ? gpuPendingReply(request, pending) : agentNow(request)) : agentNow(request);
 }
 function agentNow(request) {
-  const r = agentReply(request), decorate = globalThis.exact.gpu?.decorate;
+  const r = agentReply(request);
+  if (r && host.preferTagged?.has(r)) return r;
+  const decorate = globalThis.exact.gpu?.decorate;
   return decorate ? decorate(request, r) : r;
 }
 function agentReply(request) {
@@ -590,59 +592,85 @@ function agentReply(request) {
         }
         // @ref LLP 1125 §4: the agent's MIDI ports and a message from one are the runner's
         // @ref LLP 1069.000 D6 — the page group; the driver sets media through CDP. @ref LLP 1078 D7 — the fold group: an empty one re-reads the browser (the driver's CDP override), a filled one is the substitute.
+        const finish = (reply, tag = true) => {
+          let out = reply;
+          if (tag) { try { out = tagged(reply); } catch {} }
+          (host.preferTagged ??= new WeakSet()).add(out);
+          return out;
+        };
         if (Object.entries(request.mode ?? {}).some((p) => p.some((x) => /[,=]/.test(String(x))))) {
-          return {
+          return finish({
             malformed: true,
             error: "prefer mode: an axis or value holds no `,` or `=`"
-          };
+          });
         }
         const pins = Object.entries(request.mode ?? {}).map(([a, v]) => `${a}=${v}`).join(","), checked = request.mode ? JSON.parse(readOut(host.wasm.exact_set_mode(writeIn(`?${pins}`)))) : null;
         if (checked?.error) {
-          return { error: `prefer mode: ${checked.error}` };
+          return finish({ error: `prefer mode: ${checked.error}` });
         }
+        let prep, presentedChanged = false, modesChanged = false, tagThrew = false;
+        const apply = ({ page, font, fold, display, modePins }, restoring = false) => {
+          let out = null;
+          const failed = preferSteps(restoring, [
+            () => page && pageFacts.prefer(page),
+            () => font?.(),
+            () => { if (fold !== undefined) (globalThis.exact ??= {}).foldSubstitute = fold; },
+            () => {
+              if (display === null) delete globalThis.__exactDisplayMode;
+              else if (display !== undefined) globalThis.__exactDisplayMode = display;
+            },
+            () => pageChanged(),
+            // `presented` is the runner's latch, not a page bit (LLP 1069.000 D6)
+            () => {
+              if (page?.presented === undefined || !host.wasm.exact_prefer_presented || (restoring && !presentedChanged)) return;
+              const len = host.wasm.exact_prefer_presented(String(page.presented) === "true" ? 2 : 1);
+              if (!restoring) presentedChanged = true;
+              const batch = JSON.parse(readOut(len));
+              if (!restoring && batch?.error != null) presentedChanged = false;
+              applyBatch(batch);
+              if (batch?.error != null) throw new Error(`prefer presented: ${batch.error}`);
+            },
+            // Announce a fold group once the whole `prefer` is applied, to every fold listener, glue's `foldChanged` among them
+            () => fold !== undefined ? dispatchEvent(new Event(FOLD_EVENT)) : foldChanged(),
+            /* LLP 1139.003 D2: each world's renderer made again at the new tier's rung */
+            () => page?.["gpu-tier"] && globalThis.exact?.gpu?.retier?.(page["gpu-tier"]),
+            () => {
+              if (modePins === undefined) return;
+              const len = host.wasm.exact_set_mode(writeIn(modePins || "?"));
+              if (!restoring && modePins) modesChanged = true;
+              out = JSON.parse(readOut(len));
+              if (!restoring && out?.error) modesChanged = false;
+              if (modePins) applyBatch(out);
+              if (restoring && out?.error) throw new Error(`prefer mode: ${out.error}`);
+            }
+          ]);
+          return restoring ? failed : out;
+        };
+        const rollback = () => apply(modesChanged ? prep.before : { ...prep.before, modePins: undefined }, true);
         try {
-          if (request.page) {
-            pageFacts.prefer(request.page);
-          }
-          if (request.fold) {
-            preferFold(Object.keys(request.fold).length ? request.fold : null);
-          }
-          if (request.media?.["display-mode"] != null) {
-            preferDisplayMode(request.media["display-mode"]);
-          }
-        } catch (e) {
-          return {
-            error: e.message,
-            ...e.malformed === true ? { malformed: true } : {}
+          prep = preparePrefer(request, () => pageFacts.read(), document.documentElement);
+          prep.before.modePins = pins && checked?.modes ? Object.keys(request.mode).filter((a) => Object.hasOwn(checked.modes, a)).map((a) => `${a}=${checked.modes[a]}`).join(",") || undefined : undefined;
+          const modes = apply({ page: request.page, fold: prep.nextFold, display: prep.display, modePins: request.mode ? pins : undefined });
+          if (modes?.error) return finish({ error: `prefer mode: ${modes.error}${rollback()}` });
+          // @ref LLP 1121 D13 — the mode group: checked before any fact is set, the runner's `setMode`s in one commit after the rest
+          const raw = {
+            page: { ...pageFacts.read() },
+            fold: foldEnv(),
+            ...modes ? { mode: modes.modes } : {}
           };
+          const decorate = globalThis.exact?.gpu?.decorate, out = decorate ? decorate(request, raw) : raw;
+          if (out?.error) {
+            const back = rollback();
+            return finish({ ...out, error: `${out.error}${back}` });
+          }
+          let reply;
+          try { reply = tagged(out); } catch (e) { tagThrew = true; throw e; }
+          return finish(reply, false);
+        } catch (e) {
+          // A check refuses before any change (no `prep`); a step that throws is answered as `agentReply` answers one.
+          const back = prep ? rollback() : "";
+          return finish({ error: prep ? `${String(e)}${back}` : e.message, ...e?.malformed === true ? { malformed: true } : {} }, !tagThrew);
         }
-        pageChanged();
-        // `presented` is the runner's latch, not a page bit (LLP 1069.000 D6)
-        if (request.page?.presented !== undefined && host.wasm.exact_prefer_presented) {
-          applyBatch(JSON.parse(readOut(host.wasm.exact_prefer_presented(String(request.page.presented) === "true" ? 2 : 1))));
-        }
-        // Announce a fold group once the whole `prefer` is applied, to every fold listener, glue's `foldChanged` among them
-        if (request.fold) {
-          dispatchEvent(new Event(FOLD_EVENT));
-        } else {
-          foldChanged();
-        }
-        if (request.page?.["gpu-tier"]) {
-          globalThis.exact.gpu?.retier?.(request.page["gpu-tier"]);
-        }
-        /* LLP 1139.003 D2: each world's renderer made again at the new tier's rung */ const modes = request.mode ? JSON.parse(readOut(host.wasm.exact_set_mode(writeIn(pins || "?")))) : null;
-        if (pins) {
-          applyBatch(modes);
-        }
-        if (modes?.error) {
-          return { error: `prefer mode: ${modes.error}` };
-        }
-        // @ref LLP 1121 D13 — the mode group: checked before any fact is set, the runner's `setMode`s in one commit after the rest
-        return tagged({
-          page: { ...pageFacts.read() },
-          fold: foldEnv(),
-          ...modes ? { mode: modes.modes } : {}
-        });
       }
       case "focus": {
         const el = views.get(request.id);
@@ -774,7 +802,8 @@ export async function agentSettled(request) {
   if (host.textflow) {
     await host.textflow.settle();
   }
-  return tagged(await agent(request));
+  const reply = await agent(request);
+  return reply && host.preferTagged?.has(reply) ? reply : tagged(reply);
 }
 // Every reply carries the runner's `generation`, `epoch`, `incarnation` and `clock` (LLP
 // 1035.002 D3), read after the operation; a reply's own `clock` (where a
