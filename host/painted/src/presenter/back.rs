@@ -215,6 +215,10 @@ impl<D: DataSource> Presenter<D> {
     /// repeats go back no further. With nowhere to go back to nothing
     /// happens: a desktop app is not left by its Back key.
     pub(crate) fn back_key_down(&mut self, name: &str, code: &str, repeat: bool, now_ms: f64) {
+        self.defer_role_recovery(|p| p.back_key_down_inner(name, code, repeat, now_ms));
+    }
+
+    fn back_key_down_inner(&mut self, name: &str, code: &str, repeat: bool, now_ms: f64) {
         let kernel = self.host.kernel();
         // With nothing focused the root's handlers hear it (`key_event`).
         let hears = self.focus.is_none_or(|id| {
@@ -401,6 +405,7 @@ impl<D: DataSource> Presenter<D> {
     /// System Back at `now_ms`: whether the app took it. `false` is the
     /// shell's to act on (Android finishes the activity).
     pub fn system_back(&mut self, now_ms: f64) -> bool {
+        self.advance_overdue(now_ms);
         // D6 step 2: an open select's menu, or an open surface of the top
         // layer (D10), closes before any route is asked, where its own rule
         // lets Back close it.
@@ -511,6 +516,7 @@ impl<D: DataSource> Presenter<D> {
     /// it went: not with nothing ahead, nor while a surface of the top
     /// layer is open, which Forward does not close.
     pub fn system_forward(&mut self, now_ms: f64) -> bool {
+        self.advance_overdue(now_ms);
         if self.surface_takes_back() {
             return false;
         }

@@ -50,6 +50,7 @@ impl<D: DataSource> Host<D> {
         let a = self
             .runner
             .host_navigation_at(NativeNavigation::Forward(root), self.now_ms);
+        self.acts.dispatch_focus_yield |= a.needs_apply && self.has_focus_yield();
         self.commit(&a.receipts, a.error.map(|e| format!("host forward: {e:?}")))
     }
 
@@ -60,6 +61,7 @@ impl<D: DataSource> Host<D> {
         let a = self
             .runner
             .host_navigation_at(NativeNavigation::BackToFirstTab { root, from }, self.now_ms);
+        self.acts.dispatch_focus_yield |= a.needs_apply && self.has_focus_yield();
         self.commit(
             &a.receipts,
             a.error.map(|e| format!("host tab back: {e:?}")),

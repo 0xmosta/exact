@@ -1238,6 +1238,7 @@ impl<D: DataSource> Presenter<D> {
     /// the bar's own top left. A target is lit while a finger holds it and
     /// chosen when the finger lifts in it; a finger that leaves it lets go.
     pub fn bar_event(&mut self, which: i32, action: i32, x: f32, y: f32, now_ms: f64) {
+        self.advance_overdue(now_ms);
         // The finger itself, which a move off its target leaves down: only
         // its lift or its cancel ends it. Each bar is a view of its own, with
         // a finger of its own.

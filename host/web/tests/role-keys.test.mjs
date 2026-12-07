@@ -136,7 +136,7 @@ check('each key case moves the focus and presses as the kernel answers', () => i
 // goes down, and the focus leaves the group. A menu sets no stop (D1), which on the web leaves each item its own: Tab
 // reaches every one in turn.
 check('each Tab-stop case stops where the kernel answers', () => inChrome(async (evaluate, key) => {
-  const differ = [], stopped = cases.filter(c => c.key === undefined);
+  const differ = [], stopped = cases.filter(c => c.stop !== undefined);
   expect(stopped.length).toBeGreaterThan(0);
   /** The members a walk of Tab (or Shift-Tab) from `from` to `to` focuses; any other place it reaches ends it. */
   const walk = async (members, from, to, shift) => {

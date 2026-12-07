@@ -73,6 +73,7 @@ impl<D: DataSource> Presenter<D> {
         let live = self.host.kernel().node(focus).is_some();
         if !live || self.host.route_visibility(focus).1 {
             self.focus = None;
+            self.watch_focus(None);
             self.dirty = true;
             self.route_focus.inert = live.then_some(focus);
         }
@@ -95,11 +96,13 @@ impl<D: DataSource> Presenter<D> {
                 .retain(|id| attached(kernel, *id) || parked.contains(id));
         }
         if !kernel.has_prop(PropId::Autofocus) {
+            self.sync_autofocus();
             return None;
         }
         let candidates = kernel.preorder_where(&kernel.roots(), |_, props| {
             props.bool(PropId::Autofocus) == Some(true)
         });
+        let mut probed = None;
         for id in candidates {
             if self.autofocus_processed.contains(&id)
                 || !self.focusable(id)
@@ -107,10 +110,15 @@ impl<D: DataSource> Presenter<D> {
             {
                 continue;
             }
-            if !self
-                .box_of(id)
-                .is_some_and(|b| b.rect.2 > 0.0 && b.rect.3 > 0.0)
-            {
+            let has_box = if self.display.attached() {
+                let (b, i) =
+                    probed.get_or_insert_with(|| self.geometry_probe(&self.stage_shows(), false));
+                self.has_box_in(id, b, i)
+            } else {
+                self.box_of(id)
+                    .is_some_and(|b| b.rect.2 > 0.0 && b.rect.3 > 0.0)
+            };
+            if !has_box {
                 continue;
             }
             self.autofocus_processed.insert(id);
@@ -118,10 +126,12 @@ impl<D: DataSource> Presenter<D> {
             // take: on the web that node has it, and an `autofocus` yields.
             let waiting = self.host.flights.focus.is_some();
             if !waiting && (self.focus.is_none() || self.focus == self.autofocus_from) {
+                self.sync_autofocus();
                 return self.set_focus(Some(id), self.host.now());
             }
             break;
         }
+        self.sync_autofocus();
         None
     }
 

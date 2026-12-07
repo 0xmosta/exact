@@ -1252,6 +1252,7 @@ impl<D: DataSource> Presenter<D> {
     /// opens or closes its menu, and on one of the menu's options chooses
     /// it, as a press on its row does.
     pub fn access_act(&mut self, id: i32, action: i32, value: f32, now_ms: f64) -> bool {
+        self.advance_overdue(now_ms);
         let Some(node) = self.access.nodes.iter().find(|n| n.id == id).cloned() else {
             return false;
         };

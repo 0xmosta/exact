@@ -181,8 +181,8 @@ pub(super) struct State {
     /// The shell's painter: `Some` on a host whose shell makes windows.
     painter: Option<Box<dyn SurfacePainter>>,
     pub(super) open: Option<Open>,
-    toggles: Vec<(NodeKey, bool, bool)>,
-    closes: Vec<NodeKey>,
+    pub(super) toggles: Vec<(NodeKey, bool, bool)>,
+    pub(super) closes: Vec<NodeKey>,
     /// The last serial given.
     last: u32,
     /// The surface the shell shows as it was last told: serial and revision.
@@ -722,6 +722,10 @@ impl<D: DataSource> Presenter<D> {
     /// go: a menu always, an alert unless its `closedby` is `none`. Whether
     /// a surface was open to take it.
     pub(super) fn dismiss_surface(&mut self, now_ms: f64) -> bool {
+        self.defer_role_recovery(|p| p.dismiss_surface_inner(now_ms))
+    }
+
+    fn dismiss_surface_inner(&mut self, now_ms: f64) -> bool {
         let Some(open) = &self.top.open else {
             return self.alert_close_request(now_ms);
         };
@@ -767,6 +771,10 @@ impl<D: DataSource> Presenter<D> {
 
     /// Row `index` chosen; `pressed`, where a pointer chose it, in the page.
     fn choose(&mut self, index: usize, now_ms: f64, pressed: Option<(f32, f32)>) {
+        self.defer_role_recovery(|p| p.choose_inner(index, now_ms, pressed));
+    }
+
+    fn choose_inner(&mut self, index: usize, now_ms: f64, pressed: Option<(f32, f32)>) {
         if let Some(select) = self.select_surface() {
             self.choose_option(select, index, now_ms);
             return;

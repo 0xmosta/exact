@@ -299,8 +299,8 @@ pub struct Presenter<D: DataSource> {
     pub(crate) focus_reveal: Option<exact_kernel::NodeKey>,
     /// What was typed into a menu in its last half second (`tabs.rs`).
     type_ahead: exact_kernel::TypeAhead,
-    /// Last connected path from the focused node, for a removal commit.
-    focus_out: Vec<(ViewId, Event)>,
+    /// Last connected `focusout` path, group recovery snapshot, and focus move count.
+    pub(crate) focus_state: tabs::FocusState,
     /// The current pointer press may yield its focus to a newly mounted field.
     pub(crate) autofocus_from: Option<ViewId>,
     /// The controls commits disabled and blurred (`blur_disabled_focus`) since
@@ -698,7 +698,7 @@ impl<D: DataSource> Presenter<D> {
             focus: None,
             focus_reveal: None,
             type_ahead: Default::default(),
-            focus_out: Vec::new(),
+            focus_state: Default::default(),
             autofocus_from: None,
             disabled_blur: Vec::new(),
             edited: None,
@@ -831,6 +831,7 @@ impl<D: DataSource> Presenter<D> {
         let kept = preferences::app_dark(p.host.runner().asked().scheme.as_ref());
         p.init_scheme(kept, p.host.runner().viewport().preferences.dark);
         p.prepare_boot_modules(services.shell);
+        p.watch_focus(None);
         let e = p.after_commit();
         p.booting = false;
         if let Some(reason) = p.assets.take_refusal() {
@@ -964,10 +965,12 @@ impl<D: DataSource> Presenter<D> {
     pub(crate) fn after_commit(&mut self) -> Option<String> {
         self.dirty |= self.brush.paint_epoch != Some(self.host.kernel().epoch());
         self.sync_accent_seed();
-        self.finish_commit()
+        let (a, b) = (self.finish_commit(), self.drain_dispatch_focus_yield());
+        a.or(b)
     }
 
     fn finish_commit(&mut self) -> Option<String> {
+        self.host.acts.sync_dispatch += 1;
         let error = self.service_commit();
         self.drag_committed();
         self.size_controls();
@@ -977,6 +980,7 @@ impl<D: DataSource> Presenter<D> {
         let refined = crate::traced(c"exact refine collections", || self.refine_collections());
         let geometry = self.refresh_transform_geometry();
         self.sync_surface();
+        self.host.acts.sync_dispatch -= 1;
         error.or(refined).or(geometry)
     }
     // Collection feedback calls this directly: never recurse through refinement.
@@ -985,6 +989,8 @@ impl<D: DataSource> Presenter<D> {
         self.service_commit()
     }
     fn service_commit(&mut self) -> Option<String> {
+        self.focus_state.servicing += 1;
+        self.host.acts.sync_dispatch += 1;
         self.sync_split();
         let top = self.stage_top();
         self.sync_stage();
@@ -1116,10 +1122,7 @@ impl<D: DataSource> Presenter<D> {
                 self.fragment_armed = Some((op.activation, self.person_scrolls));
             }
         }
-        if !commands.is_empty() {
-            self.commands.extend(commands);
-            self.executor.notify();
-        }
+        self.queue_commit_commands(commands);
         let renewed = self.renew();
         let mut error = renewed.or(self.sync_images());
         if !self.booting {
@@ -1131,7 +1134,7 @@ impl<D: DataSource> Presenter<D> {
         }
         // A focusout can synchronously reveal the route this commit hid.
         self.retire_scroll_ends();
-        let (focus_sent, focus_error) = self.clear_removed_focus();
+        let (focus_sent, focus_error, recovery) = self.clear_removed_focus();
         error = error.or(focus_error);
         if !focus_sent {
             self.sync_zoom();
@@ -1144,12 +1147,16 @@ impl<D: DataSource> Presenter<D> {
             error = error.or(self.autofocus());
             self.arrive();
         }
+        let recovered = recovery.and_then(|r| self.schedule_or_recover(r));
+        error = error.or(recovered);
         // Hidden windows service commits without painting. Invalidate kept rows
         // and maintain measured text here so neither waits for a display frame.
         self.advance_snap_layout();
         let dirty = self.host.row_dirty.take_changes();
         self.brush.rows_dirty(self.host.kernel(), dirty);
         self.text.borrow_mut().maintain();
+        self.host.acts.sync_dispatch -= 1;
+        self.focus_state.servicing -= 1;
         error
     }
 

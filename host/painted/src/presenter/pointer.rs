@@ -556,6 +556,11 @@ impl<D: DataSource> Presenter<D> {
         y: f32,
         now_ms: f64,
     ) -> bool {
+        self.advance_overdue(now_ms);
+        self.defer_role_recovery(|p| p.aux_pointer_inner(before, after, x, y, now_ms))
+    }
+
+    fn aux_pointer_inner(&mut self, before: u32, after: u32, x: f32, y: f32, now_ms: f64) -> bool {
         let primary = self.pointer_buttons & 1;
         let buttons = primary | after as u8;
         let mut prevented = false;
@@ -646,6 +651,10 @@ impl<D: DataSource> Presenter<D> {
     /// `stopPropagation()`. True when one called `preventDefault()`: the
     /// caller does not scroll.
     pub(crate) fn wheel_event(&mut self, x: f32, y: f32, dx: f32, dy: f32) -> bool {
+        self.defer_role_recovery(|p| p.wheel_event_inner(x, y, dx, dy))
+    }
+
+    fn wheel_event_inner(&mut self, x: f32, y: f32, dx: f32, dy: f32) -> bool {
         let mut path = Vec::new();
         let mut at = self.hit(x, y);
         while let Some(hit) = at.and_then(|hit| self.pointer_node(hit, &[EventKind::Wheel])) {

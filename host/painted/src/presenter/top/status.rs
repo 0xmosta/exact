@@ -265,6 +265,7 @@ impl<D: DataSource> Presenter<D> {
     /// A pointer in the status menu's window (0 down, 1 up, 2 move), at the
     /// menu's own points.
     pub fn status_menu_pointer(&mut self, phase: i32, x: f32, y: f32, now_ms: f64) {
+        self.advance_overdue(now_ms);
         if self.top.open.as_ref().is_some_and(|open| open.detached) {
             self.menu_pointer(phase, x, y, now_ms);
         }
@@ -284,6 +285,7 @@ impl<D: DataSource> Presenter<D> {
 
     /// A key in the status menu's window, by `KeyboardEvent.key`'s name.
     pub fn status_menu_key(&mut self, name: &str, now_ms: f64) {
+        self.advance_overdue(now_ms);
         if !self.top.open.as_ref().is_some_and(|open| open.detached) {
             return;
         }

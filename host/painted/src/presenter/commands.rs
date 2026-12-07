@@ -148,9 +148,19 @@ impl<D: DataSource> Presenter<D> {
         let (mut floats, mut frames) = (Vec::new(), Vec::new());
         let commands = std::mem::take(&mut self.commands);
         let ran_commands = !commands.is_empty();
-        for c in commands {
-            let lineage = c.lineage;
-            self.issued(lineage, |p| p.run_command(c, &mut floats, &mut frames));
+        let mut recovered = false;
+        if let Some(p) = self.focus_state.pending.as_mut() {
+            p.next_turn = false;
+        }
+        self.focus_state.draining_commands += 1;
+        let mut iter = commands.into_iter();
+        while let Some(c) = iter.next() {
+            recovered |= self.flush_recovery_before_batch(c.batch, iter.as_slice());
+            let (lineage, batch) = (c.lineage, c.batch);
+            self.issued(lineage, |p| {
+                p.cancel_recovery_for_command(&c);
+                p.with_open_scope(Some(batch), |p| p.run_command(c, &mut floats, &mut frames));
+            });
         }
         for (id, reason, lineage) in floats {
             self.issued(lineage, |p| p.refuse_picture_in_picture(&id, reason));
@@ -160,11 +170,14 @@ impl<D: DataSource> Presenter<D> {
         }
         // Selection events are queued tasks: the input's commands run first. They and a popover's
         // toggle report a change, which is no act of the person's (LLP 1123 D6)
-        self.not_the_persons(|p| {
-            p.drain_field_select_tasks();
-            p.dispatch_toggles();
-        });
-        ran_commands
+        self.not_the_persons(Self::drain_field_select_tasks);
+        self.with_open_scope(None, |p| p.not_the_persons(Self::dispatch_toggles));
+        self.focus_state.draining_commands -= 1;
+        let (did, error) = self.flush_pending_recovery();
+        if let Some(error) = error {
+            self.host.log(error);
+        }
+        ran_commands || recovered || did
     }
 
     /// Run `f`, a command's work, so that what the command dispatches keeps the issuing commit's

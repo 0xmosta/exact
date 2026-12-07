@@ -315,7 +315,7 @@ impl<D: DataSource> Runner<D> {
         }
         // The font rows' presented values (LLP 1019 §13 D10).
         if let Some(tail) = self.settle_text_axes(axes, &receipt)? {
-            super::apply::take_tail(&mut receipt, tail);
+            super::apply::take_tail(&mut self.kernel, &mut receipt, tail);
         }
         if !self.kernel.is_detached() && self.ids.remembered() > 2 * self.kernel.live_count() + 256
         {

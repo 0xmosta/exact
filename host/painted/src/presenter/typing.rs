@@ -582,6 +582,7 @@ impl<D: DataSource> Presenter<D> {
     /// scrolled into view, as the browser's is and WinUI's
     /// `BringIntoViewOnFocusChange` has it.
     pub(crate) fn move_focus(&mut self, backward: bool, now_ms: f64) -> Option<String> {
+        self.advance_overdue(now_ms);
         let before = self.focus;
         let error = self.step_focus(backward, now_ms);
         if let Some(id) = self.focus.filter(|f| Some(*f) != before) {
@@ -750,6 +751,7 @@ impl<D: DataSource> Presenter<D> {
     /// [`Self::key_down`] with the key's physical position (`code`) and
     /// whether it is an auto-repeat, which its `KeyboardEvent` carries.
     pub(crate) fn key_down_with(&mut self, name: &str, code: &str, repeat: bool, now_ms: f64) {
+        self.advance_before_key(now_ms);
         // A hatch observes the key after its handlers and its default
         // action (LLP 1075.003.000.001 §2.2.2).
         let mark = self.hatch_key_mark();
@@ -761,6 +763,10 @@ impl<D: DataSource> Presenter<D> {
     }
 
     fn key_pressed(&mut self, name: &str, code: &str, repeat: bool, now_ms: f64) {
+        self.defer_role_recovery(|p| p.key_pressed_inner(name, code, repeat, now_ms));
+    }
+
+    fn key_pressed_inner(&mut self, name: &str, code: &str, repeat: bool, now_ms: f64) {
         // A held Select chooses nothing in a surface it opened either
         // (LLP 1115.001.003 D3).
         if repeat && code == "Select" && self.page_inert() {

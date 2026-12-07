@@ -199,6 +199,10 @@ impl<D: DataSource> Presenter<D> {
     /// `button` 2, `buttons` 0). A key's, and a listener's with no box, get
     /// the record the runner gives a menu asked for with no point.
     fn context_menu_default(&mut self, id: ViewId, point: (f32, f32), mouse: bool) -> bool {
+        self.defer_role_recovery(|p| p.context_menu_default_inner(id, point, mouse))
+    }
+
+    fn context_menu_default_inner(&mut self, id: ViewId, point: (f32, f32), mouse: bool) -> bool {
         let Some(node) = self.host.kernel().node(id) else {
             return false;
         };

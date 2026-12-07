@@ -169,9 +169,11 @@ impl<D: DataSource> Runner<D> {
                 } else if advanced.error.is_none() {
                     self.clock.admission = Some(cutoff);
                 }
+                let continuing =
+                    !matches!(advanced.error, Some(RunnerError::TimerFireLimit { .. }));
                 return Admitted {
                     advanced,
-                    continuing: true,
+                    continuing,
                 };
             }
         }
@@ -203,6 +205,13 @@ impl<D: DataSource> Runner<D> {
             needs_apply: false,
         };
         if let Some((i, nominal)) = candidate {
+            if !self.allow_fire(0) {
+                self.clock.admission = None;
+                return Admitted {
+                    advanced: self.fire_limit(Vec::new()),
+                    continuing: false,
+                };
+            }
             self.now_ms = self.now_ms.max(cutoff);
             match self.fire_timer(i, nominal, self.now_ms, cutoff, true) {
                 Ok(receipt) => advanced.receipts.extend(receipt.map(|receipt| Timed {

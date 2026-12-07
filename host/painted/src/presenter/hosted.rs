@@ -551,6 +551,7 @@ impl<D: DataSource> Presenter<D> {
         focused: bool,
         now_ms: f64,
     ) {
+        self.advance_overdue(now_ms);
         if !self.hosted_live(id, generation) {
             return;
         }
@@ -612,6 +613,7 @@ impl<D: DataSource> Presenter<D> {
         (start, end): (u32, u32),
         now_ms: f64,
     ) {
+        self.advance_overdue(now_ms);
         if !self.hosted_live(id, generation) {
             return;
         }
@@ -693,6 +695,7 @@ impl<D: DataSource> Presenter<D> {
         (start, end): (u32, u32),
         now_ms: f64,
     ) {
+        self.advance_overdue(now_ms);
         if !self.hosted_live(id, generation) {
             return;
         }
@@ -729,6 +732,7 @@ impl<D: DataSource> Presenter<D> {
     ///   puts the keyboard away;
     /// - Tab and Shift+Tab are the page's own Tab.
     pub fn reader_field_action(&mut self, id: ViewId, generation: u32, action: i32, now_ms: f64) {
+        self.advance_overdue(now_ms);
         if !self.hosted_live(id, generation) || self.top_inert(id) || !self.focusable(id) {
             return;
         }

@@ -435,6 +435,16 @@ impl<D: DataSource> Presenter<D> {
         event_ms: f64,
         clicks: u32,
     ) -> Result<bool, String> {
+        self.advance_overdue(now_ms);
+        self.defer_role_recovery(|p| p.pointer_down_inner((x, y), (now_ms, event_ms), clicks))
+    }
+
+    fn pointer_down_inner(
+        &mut self,
+        (x, y): (f32, f32),
+        (now_ms, event_ms): (f64, f64),
+        clicks: u32,
+    ) -> Result<bool, String> {
         // Before anything routes it: a scrollbar's, a sheet's or a menu's
         // press makes no contact, and holds a replacement all the same.
         self.pressed |= 1;
@@ -472,7 +482,12 @@ impl<D: DataSource> Presenter<D> {
                         && c.retained.is_none()
                         && !crate::fields::hosts(&node)
                         && (field || (c.candidate.is_none() && !c.group)))
-                        .then_some((hit, c.origin, field))
+                        .then_some((
+                            hit,
+                            c.origin,
+                            field,
+                            !field && self.pointerdown_prevents_focus(node.id),
+                        ))
                 });
                 let from = self.commands.len();
                 match self.pointer_pressed(x, y, now_ms) {
@@ -482,8 +497,8 @@ impl<D: DataSource> Presenter<D> {
                         if let Some(contact) = &mut self.contact {
                             contact.focus_blocked = blocked;
                         }
-                        if let Some((key, point, field)) = focus {
-                            self.focus_on_down(key, point, now_ms, field);
+                        if let Some((key, point, field, retains)) = focus {
+                            self.focus_on_down(key, point, now_ms, field, retains);
                         }
                         if let Some(key) = self.contact.as_ref().and_then(|c| {
                             (c.canvas.is_none() && c.retained.is_none())
@@ -515,7 +530,14 @@ impl<D: DataSource> Presenter<D> {
         // A contact that may drag a sheet is taken, whatever it presses.
         result.map(|taken| taken || self.stage_drag_pending())
     }
-    fn focus_on_down(&mut self, key: NodeKey, point: (f32, f32), now_ms: f64, field: bool) {
+    fn focus_on_down(
+        &mut self,
+        key: NodeKey,
+        point: (f32, f32),
+        now_ms: f64,
+        field: bool,
+        retains: bool,
+    ) {
         if self.contact_is_direct() || self.menu.is_some() {
             return;
         }
@@ -530,7 +552,7 @@ impl<D: DataSource> Presenter<D> {
             .focus
             .and_then(|id| self.host.kernel().node(id))
             .is_some_and(|node| node.node_type == NodeType::TextInput);
-        if hit.is_some_and(|id| {
+        if hit.map_or(retains, |id| {
             self.pointerdown_prevents_focus(id) || (editing && self.control_target(id).is_some())
         }) {
             return;
@@ -785,6 +807,7 @@ impl<D: DataSource> Presenter<D> {
         now_ms: f64,
         event_ms: f64,
     ) -> Result<bool, String> {
+        self.advance_overdue(now_ms);
         self.handler_tap_moved((x, y), event_ms);
         if self.brush.winui_focus {
             self.brush.pointer_modality = true;
@@ -1113,6 +1136,7 @@ impl<D: DataSource> Presenter<D> {
         now_ms: f64,
         event_ms: f64,
     ) -> Result<bool, String> {
+        self.advance_overdue(now_ms);
         self.pressed &= !1;
         self.pointers.cancelled &= !1;
         self.agent_contact = crate::agent::contact::AgentContact::None;
@@ -1124,7 +1148,7 @@ impl<D: DataSource> Presenter<D> {
             return Ok(true);
         }
         let mark = self.hatch_pointer_mark(crate::hatches::Phase::Up, x, y);
-        let result = self.pointer_lift(x, y, now_ms, event_ms);
+        let result = self.defer_role_recovery(|p| p.pointer_lift(x, y, now_ms, event_ms));
         self.field_drag = None;
         self.mouse_selection.release();
         self.forget_range_drag();

@@ -326,6 +326,7 @@ pub(crate) struct DocumentCommit {
     created: IdSet<u32>,
     left: IdMap<NodeKey, NodeKey>,
     leavers: Vec<crate::handoff::Leaver>,
+    pub(crate) removed_focus: Option<crate::kernel::document::CapturedFocus>,
     pub(crate) failed: bool,
 }
 
@@ -342,6 +343,7 @@ impl DocumentCommit {
             created: IdSet::default(),
             left: IdMap::default(),
             leavers: Vec::new(),
+            removed_focus: None,
             failed: false,
         }
     }

@@ -28,6 +28,11 @@ impl<D: DataSource> Presenter<D> {
     /// center, else the point of its box nearest the center that does — or
     /// refused; one without never presses a control inside it.
     pub fn tap_at(&mut self, id: ViewId, at: Option<(f32, f32)>) -> Result<String, String> {
+        self.advance_overdue(self.host.now());
+        self.defer_role_recovery(|p| p.tap_at_inner(id, at))
+    }
+
+    fn tap_at_inner(&mut self, id: ViewId, at: Option<(f32, f32)>) -> Result<String, String> {
         self.boxes();
         self.touched();
         // A painted select list takes the tap before its holder can; visible

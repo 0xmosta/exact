@@ -8,6 +8,7 @@ use super::super::{
     Advanced, CommitReceipt, DataSource, Event, InputCommit, NativeNavigation, Runner, RunnerError,
     Timed, ViewId, TIMER_FIRE_LIMIT,
 };
+use super::FocusMark;
 
 /// An input waiting on the work due by its arrival.
 pub(super) struct Held {
@@ -121,6 +122,61 @@ impl<D: DataSource> Runner<D> {
         self.clock.held.front().map(|h| h.at)
     }
 
+    pub(in crate::runner) fn focus_yield_mark(&self) -> FocusMark {
+        FocusMark {
+            removed: self.kernel.has_removed_focus(),
+            autofocus: self.kernel.has_autofocus_yield(),
+            fragment: self.kernel.watching_focus() && self.fragment_ready(),
+            commands: self.commands.len(),
+        }
+    }
+
+    pub(in crate::runner) fn focus_yield(&self, mark: FocusMark) -> bool {
+        (!mark.removed && self.kernel.has_removed_focus())
+            || (!mark.autofocus && self.kernel.has_autofocus_yield())
+            || (self.kernel.watching_focus()
+                && ((!mark.fragment && self.fragment_ready())
+                    || self.commands[mark.commands..]
+                        .iter()
+                        .any(crate::Command::affects_focus)))
+    }
+
+    /// Share one timer-firing allowance across focus-yielding resumptions (`true` = owner).
+    pub fn enter_fire_budget(&mut self) -> bool {
+        let owned = self.clock.fire_budget.is_none();
+        if owned {
+            self.clock.fire_budget = Some(TIMER_FIRE_LIMIT);
+        }
+        owned
+    }
+    /// End the timer-firing allowance established by the enclosing host operation.
+    pub fn clear_fire_budget(&mut self) {
+        self.clock.fire_budget = None;
+    }
+    pub(in crate::runner) fn allow_fire(&mut self, local_fires: usize) -> bool {
+        if local_fires >= TIMER_FIRE_LIMIT {
+            return false;
+        }
+        let Some(remaining) = &mut self.clock.fire_budget else {
+            return true;
+        };
+        if *remaining == 0 {
+            return false;
+        }
+        *remaining -= 1;
+        true
+    }
+
+    pub(in crate::runner) fn fire_limit(&self, receipts: Vec<Timed>) -> Advanced {
+        Advanced::stopped(
+            receipts,
+            self.now_ms,
+            Some(RunnerError::TimerFireLimit {
+                limit: TIMER_FIRE_LIMIT,
+            }),
+        )
+    }
+
     /// The held inputs that arrived by `cutoff`, in order, each after the
     /// work due by its arrival. A refusal of that work rides along and the
     /// work after it goes on, so the input still runs, at its arrival; a
@@ -141,7 +197,12 @@ impl<D: DataSource> Runner<D> {
             needs_apply: false,
         };
         let mut next_refused = false;
+        let mark = self.focus_yield_mark();
         'held: while let Some(at) = self.held_input_due().filter(|at| *at <= cutoff) {
+            if self.focus_yield(mark) {
+                a.needs_apply = true;
+                break 'held;
+            }
             let due = self.seek_cutoff(at);
             for _ in 0..TIMER_FIRE_LIMIT {
                 self.queues.stopped_on_next = false;

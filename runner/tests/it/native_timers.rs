@@ -156,7 +156,7 @@ fn frame_and_admission_timers_remain_on_their_explicit_paths() {
     assert_eq!(count(&r, "b"), 0.0);
     r.release_waits(WaitKinds::FRAME, 100.0);
     assert_eq!(count(&r, "b"), 1.0);
-    r.frame_tasks(100.0);
+    r.complete_frame_tasks(100.0);
     assert_eq!(count(&r, "a"), 1.0);
 }
 

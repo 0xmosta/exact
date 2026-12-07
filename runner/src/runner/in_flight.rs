@@ -154,6 +154,16 @@ impl<D: DataSource> Runner<D> {
         true
     }
 
+    /// Monotonic counter of request tickets allocated by this runner.
+    pub fn next_ticket(&self) -> u64 {
+        self.next_ticket
+    }
+
+    /// Whether queued commands or a ready pending fragment can change element focus.
+    pub fn has_focus_command(&self) -> bool {
+        self.commands.iter().any(crate::Command::affects_focus) || self.fragment_ready()
+    }
+
     /// Every request in flight: the resource's or mutation's name and its ticket.
     pub fn pending(&self) -> Vec<(String, u64)> {
         let mut out: Vec<(String, u64)> = self

@@ -335,13 +335,30 @@ impl<D: DataSource> Presenter<D> {
     /// moved, or become clipped while its route was covered. This geometry
     /// walk draws no pixels and leaves the frame's tapes and hit boxes alone.
     fn return_boxes(&self, beneath: ViewId) -> Vec<PaintedBox> {
-        let displaced = self.displaced_scroll(&self.scroll);
+        self.geometry_probe(&[beneath], true).0
+    }
+
+    /// Unpainted geometry walk for the committed tree without altering an
+    /// attached display's acknowledged boxes or `boxes_serial`.
+    pub(in crate::presenter) fn geometry_probe(
+        &self,
+        shows: &[ViewId],
+        use_displaced: bool,
+    ) -> (Vec<PaintedBox>, super::links::InlineBoxes) {
+        let _roles = self.host.runner().bind_roles();
+        let displaced = use_displaced
+            .then(|| self.displaced_scroll(&self.scroll))
+            .flatten();
         let host = &self.host;
         let roots = host.roots();
+        let hidden = |id| match shows.is_empty() {
+            true => host.route_visibility(id).0,
+            false => host.route_hidden_but(id, shows),
+        };
         let scene = Scene {
             kernel: host.kernel(),
             roots: &roots,
-            hidden: &|id| host.route_hidden_but(id, &[beneath]),
+            hidden: &hidden,
             presented: &|id| host.presented(id),
             scaled_presented: host.scaled_presented(),
             paths: &|id| host.presented_path(id),
@@ -363,9 +380,14 @@ impl<D: DataSource> Presenter<D> {
             self.brush.scale,
             Box::new(crate::raster::Raster::new()),
         );
-        painter
+        painter.dark = self.brush.dark;
+        painter.alerts.clone_from(&self.brush.alerts);
+        painter.placements.clone_from(&self.brush.placements);
+        painter.split = self.brush.split.clone();
+        let boxes = painter
             .paint_for(&scene, self.viewport, FrameTarget::Geometry)
             .map(|f| f.boxes)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        (boxes, painter.inline_text)
     }
 }

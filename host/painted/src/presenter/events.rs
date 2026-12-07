@@ -5,6 +5,13 @@
 //! single-line input, and `hover` in and out as the pointer crosses nodes.
 use super::*;
 
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub(super) enum FocusService {
+    None,
+    Sync,
+    After,
+}
+
 impl<D: DataSource> Presenter<D> {
     /// A carrier's memory-pressure notification releases idle painter targets.
     pub fn memory_warning(&mut self) {
@@ -87,6 +94,7 @@ impl<D: DataSource> Presenter<D> {
         payload: String,
         now_ms: f64,
     ) -> bool {
+        self.advance_overdue(now_ms);
         let valid = session == self.brush.native_session
             && self
                 .host
@@ -276,49 +284,62 @@ impl<D: DataSource> Presenter<D> {
         } else {
             None
         };
-        self.focus_out = self
+        self.focus_state.moves = self.focus_state.moves.wrapping_add(1);
+        self.focus_state.pending = None;
+        self.focus_state.out = self
             .focus
             .map(|id| self.host.runner().focus_bubble(id, None, false))
             .unwrap_or_default();
+        self.watch_focus(self.focus);
+        self.sync_autofocus();
     }
 
     /// A removed (or route-hidden) focused node still sends `focusout` to
     /// its ancestors that remain mounted, on the path snapshotted before
     /// the commit removed it. True when a handler ran: that handler's commit
-    /// has then been serviced.
-    pub(crate) fn clear_removed_focus(&mut self) -> (bool, Option<String>) {
+    /// has then been serviced. When an actual removal drops a `roles`-table
+    /// member, returns its commit-boundary recovery for `service_commit` to
+    /// run or defer (LLP 1166.000 D6).
+    pub(crate) fn clear_removed_focus(
+        &mut self,
+    ) -> (bool, Option<String>, Option<tabs::PendingRecovery>) {
         let Some(id) = self.focus else {
-            return (false, None);
+            return (false, None, None);
         };
         // A control a commit disabled or hid via CSS loses the focus (except a
         // disabled control under a TV remote, where there is nowhere else for
         // it until an arrow moves it; remote_tests.rs), unless its route hid it
         // too, in which case the route's path below keeps it to restore
-        // (`route_focus.inert`).
-        if self.focus_fixup(id) && !self.host.route_visibility(id).1 {
-            return self.blur_disabled_focus(id);
-        }
-        // A hidden `portal` mover is live and shown nowhere: its focus goes as
-        // a disabled control's does, `blur` included (LLP 1013.002 D5).
-        if self.in_hidden_mover(id) {
-            return self.blur_disabled_focus(id);
+        // (`route_focus.inert`). A hidden `portal` mover blurs the same way
+        // (LLP 1013.002 D5).
+        if (self.focus_fixup(id) && !self.host.route_visibility(id).1) || self.in_hidden_mover(id) {
+            let (sent, error) = self.blur_disabled_focus(id);
+            return (sent, error, None);
         }
         if self.host.kernel().node(id).is_some() && !self.host.route_visibility(id).1 {
-            self.focus_out = self.host.runner().focus_bubble(id, None, false);
-            return (false, None);
+            self.focus_state.out = self.host.runner().focus_bubble(id, None, false);
+            self.watch_focus(Some(id));
+            return (false, None, None);
         }
         // A TV remote's focus on a bar's target: its node is inert under the
         // route the bar lifted it from, and keeps the focus (LLP 1115.001.003 D4).
         if self.host.kernel().node(id).is_some() && self.remote() && self.bar_node(id) {
-            self.focus_out = self.host.runner().focus_bubble(id, None, false);
-            return (false, None);
+            self.focus_state.out = self.host.runner().focus_bubble(id, None, false);
+            self.watch_focus(None);
+            return (false, None, None);
         }
         // Gone, or inert under its route (`arrive.rs` keeps which).
+        let gone = self.host.kernel().node(id).is_none();
+        let removed = gone
+            .then(|| self.host.runner_mut().kernel_mut().take_removed_focus())
+            .flatten();
         self.release_focus();
-        let mut error = None;
-        let mut sent = false;
-        let now = self.host.now();
-        for (at, event) in std::mem::take(&mut self.focus_out) {
+        let moves = self.focus_state.moves;
+        let saved_batches = removed
+            .is_some()
+            .then(|| self.focus_state.record_batches.replace(Vec::new()));
+        let (mut error, mut sent, now) = (None, false, self.host.now());
+        for (at, event) in std::mem::take(&mut self.focus_state.out) {
             if self.host.kernel().node(at).is_some() {
                 error = error.or(self.host.dispatch_at(at, event, now));
                 sent = true;
@@ -332,7 +353,21 @@ impl<D: DataSource> Presenter<D> {
         if sent {
             error = error.or(self.sync_commit());
         }
-        (sent, error)
+        let recorded = saved_batches.map(|prev| self.end_record_batches(prev, true));
+        let pending = removed.map(|(recovery, removed_id, batch)| {
+            let mut batches = recorded.unwrap_or_default();
+            tabs::push_unique(&mut batches, batch);
+            tabs::PendingRecovery {
+                recovery,
+                removed_id,
+                moves,
+                batch,
+                batches,
+                open_scope: self.focus_state.defer_recovery > 0,
+                next_turn: false,
+            }
+        });
+        (sent, error, pending)
     }
 
     /// Whether `id` loses focus under HTML's focus fixup: hidden via CSS
@@ -341,21 +376,9 @@ impl<D: DataSource> Presenter<D> {
     /// select; not a link, box, or progress — and kept on a TV remote until an
     /// arrow leaves it).
     pub(crate) fn focus_fixup(&self, id: ViewId) -> bool {
-        let kernel = self.host.kernel();
-        if css_hidden(kernel, id, &self.alert_roots()) {
-            return true;
-        }
-        !self.remote()
-            && kernel.node(id).is_some_and(|node| {
-                crate::surfaces::controls::disabled_control(&node)
-                    && !matches!(
-                        exact_kernel::ControlKind::of(node.node_type, node.props),
-                        Some(
-                            exact_kernel::ControlKind::Progress
-                                | exact_kernel::ControlKind::ProgressBar
-                        )
-                    )
-            })
+        self.host
+            .kernel()
+            .focus_lost(id, self.remote(), &self.alert_roots())
     }
 
     /// Between one press's events (a checkbox's click, input and change), a
@@ -378,7 +401,7 @@ impl<D: DataSource> Presenter<D> {
         self.disabled_blur.push(id);
         let now = self.host.now();
         // Every event first, then one servicing, as a removed focus's path.
-        let (sent, mut error) = self.move_focus_serviced(None, now, false, None, true);
+        let (sent, mut error) = self.move_focus_serviced(None, now, FocusService::None, None, true);
         if sent {
             error = error.or(self.sync_commit());
         }
@@ -389,15 +412,14 @@ impl<D: DataSource> Presenter<D> {
     // event. Other commands retain their order and wake the host as usual.
     fn take_focus_commands(&mut self) -> bool {
         let commands = self.host.take_commands();
+        let had = !commands.is_empty();
         let stopped = commands.iter().any(|c| c.name == "stopPropagation");
-        if !commands.is_empty() {
+        let host: Vec<_> = commands.into_iter().filter(Self::is_host_command).collect();
+        if !host.is_empty() {
+            self.queue_commit_commands(host);
+        } else if had {
             self.executor.notify();
         }
-        self.commands.extend(
-            commands
-                .into_iter()
-                .filter(|c| c.name != "stopPropagation" && c.name != "preventDefault"),
-        );
         stopped
     }
 
@@ -590,7 +612,8 @@ impl<D: DataSource> Presenter<D> {
     /// Move the focus in DOM order, with both bubbling paths fixed before an
     /// action on either path can change the tree.
     pub(crate) fn set_focus(&mut self, next: Option<ViewId>, now_ms: f64) -> Option<String> {
-        self.move_focus_serviced(next, now_ms, true, None, true).1
+        self.move_focus_serviced(next, now_ms, FocusService::After, None, true)
+            .1
     }
 
     pub(crate) fn set_focus_ring(
@@ -599,7 +622,7 @@ impl<D: DataSource> Presenter<D> {
         now_ms: f64,
         ring: bool,
     ) -> Option<String> {
-        self.move_focus_serviced(next, now_ms, true, Some(ring), true)
+        self.move_focus_serviced(next, now_ms, FocusService::After, Some(ring), true)
             .1
     }
 
@@ -612,22 +635,29 @@ impl<D: DataSource> Presenter<D> {
         now_ms: f64,
         reveal: bool,
     ) -> Option<String> {
-        self.move_focus_serviced(next, now_ms, true, Some(false), reveal)
+        self.move_focus_serviced(next, now_ms, FocusService::After, Some(false), reveal)
             .1
     }
 
-    /// [`Self::set_focus`]; `service` false leaves its handlers' commits to the
-    /// caller (inside `service_commit`: one `sync_commit` after the last
+    /// [`Self::set_focus`]; `FocusService::None` leaves its handlers' commits to
+    /// the caller (inside `service_commit`: one `sync_commit` after the last
     /// event, so no autofocus or route arrival runs between a blur and its
-    /// focusout). Whether a handler ran, and the first error.
-    fn move_focus_serviced(
+    /// focusout), while `FocusService::Sync` services each event with
+    /// `sync_commit` without recursing through collection refinement.
+    pub(super) fn move_focus_serviced(
         &mut self,
         next: Option<ViewId>,
         now_ms: f64,
-        service: bool,
+        service: FocusService,
         ring: Option<bool>,
         reveal: bool,
     ) -> (bool, Option<String>) {
+        if service == FocusService::After {
+            self.advance_overdue(now_ms);
+            if next.is_some_and(|id| self.host.kernel().node(id).is_none()) {
+                return (false, None);
+            }
+        }
         if next.is_some_and(|id| !self.alert_allows(id)) {
             return (
                 false,
@@ -646,8 +676,16 @@ impl<D: DataSource> Presenter<D> {
         }
         let previous = self.focus;
         if previous == next {
+            if next.is_none() {
+                self.focus_state.moves = self.focus_state.moves.wrapping_add(1);
+                self.focus_state.pending = None;
+            } else {
+                debug_assert!(self.focus_state.pending.is_none());
+            }
             return (false, None);
         }
+        self.focus_state.moves = self.focus_state.moves.wrapping_add(1);
+        self.focus_state.pending = None;
         if next.is_some() {
             self.focus_start = None;
         }
@@ -662,6 +700,9 @@ impl<D: DataSource> Presenter<D> {
         let incoming = next
             .map(|id| self.host.runner().focus_bubble(id, previous, true))
             .unwrap_or_default();
+        if let Some(rec) = self.focus_state.record_batches.as_mut() {
+            rec.clear();
+        }
         self.focus = next;
         self.focus_reveal = None;
         if reveal {
@@ -670,86 +711,94 @@ impl<D: DataSource> Presenter<D> {
         if next.is_some() {
             self.pads_follow_focus();
         }
-        self.focus_out = next
+        self.focus_state.out = next
             .map(|id| self.host.runner().focus_bubble(id, None, false))
             .unwrap_or_default();
+        self.watch_focus(next);
         self.dirty = true;
-        // A typed field commits as it loses the focus, before its `blur`.
-        let (mut error, mut dispatched) = match previous {
-            Some(id) => match self.commit_text(id, now_ms) {
-                Some(result) => (result, true),
+        let run_events = |p: &mut Self| {
+            // A typed field commits as it loses the focus, before its `blur`.
+            let (mut error, mut dispatched) = match previous {
+                Some(id) => match p.commit_text(id, now_ms) {
+                    Some(result) => (result, true),
+                    None => (None, false),
+                },
                 None => (None, false),
-            },
-            None => (None, false),
+            };
+            let mut events = Vec::new();
+            if let Some(id) =
+                previous.filter(|&id| p.host.runner().handlers_of(id).contains(&EventKind::Blur))
+            {
+                events.push((id, Event::Blur));
+            }
+            events.extend(out);
+            if let Some(id) =
+                next.filter(|&id| p.host.runner().handlers_of(id).contains(&EventKind::Focus))
+            {
+                events.push((id, Event::Focus));
+            }
+            events.extend(incoming);
+            let mut stage = 0;
+            let mut stopped = false;
+            let mut detached = None;
+            for (id, event) in events.iter().cloned() {
+                let next_stage = match event {
+                    Event::Focusout { .. } => 1,
+                    Event::Focus => 2,
+                    Event::Focusin { .. } => 3,
+                    _ => 0,
+                };
+                if next_stage != stage {
+                    stage = next_stage;
+                    stopped = false;
+                }
+                if stopped {
+                    continue;
+                }
+                let live = p.host.kernel().node(id).is_some();
+                let eligible = if stage == 1 {
+                    detached
+                        .as_ref()
+                        .map_or(live, |path: &Vec<ViewId>| path.contains(&id))
+                } else {
+                    live
+                };
+                if eligible {
+                    error = error.or(p.host.dispatch_at(id, event, now_ms));
+                    if stage == 0 && previous.is_some_and(|id| p.host.kernel().node(id).is_none()) {
+                        detached = Some(
+                            events
+                                .iter()
+                                .filter(|(_, event)| matches!(event, Event::Focusout { .. }))
+                                .take_while(|(id, _)| p.host.kernel().node(*id).is_none())
+                                .map(|(id, _)| *id)
+                                .collect(),
+                        );
+                    }
+                    dispatched = true;
+                    let stop = p.take_focus_commands();
+                    match service {
+                        FocusService::After => error = error.or(p.after_commit()),
+                        FocusService::Sync => error = error.or(p.sync_commit()),
+                        FocusService::None => {}
+                    }
+                    stopped = stop && (stage == 1 || stage == 3);
+                }
+            }
+            if dispatched {
+                match service {
+                    FocusService::After => error = error.or(p.after_commit()),
+                    FocusService::Sync => error = error.or(p.sync_commit()),
+                    FocusService::None => {}
+                }
+            }
+            (dispatched, error)
         };
-        let mut events = Vec::new();
-        if let Some(id) = previous.filter(|&id| {
-            self.host
-                .runner()
-                .handlers_of(id)
-                .contains(&EventKind::Blur)
-        }) {
-            events.push((id, Event::Blur));
+        if service != FocusService::None {
+            self.defer_role_recovery(run_events)
+        } else {
+            run_events(self)
         }
-        events.extend(out);
-        if let Some(id) = next.filter(|&id| {
-            self.host
-                .runner()
-                .handlers_of(id)
-                .contains(&EventKind::Focus)
-        }) {
-            events.push((id, Event::Focus));
-        }
-        events.extend(incoming);
-        let mut stage = 0;
-        let mut stopped = false;
-        let mut detached = None;
-        for (id, event) in events.iter().cloned() {
-            let next_stage = match event {
-                Event::Focusout { .. } => 1,
-                Event::Focus => 2,
-                Event::Focusin { .. } => 3,
-                _ => 0,
-            };
-            if next_stage != stage {
-                stage = next_stage;
-                stopped = false;
-            }
-            if stopped {
-                continue;
-            }
-            let live = self.host.kernel().node(id).is_some();
-            let eligible = if stage == 1 {
-                detached
-                    .as_ref()
-                    .map_or(live, |path: &Vec<ViewId>| path.contains(&id))
-            } else {
-                live
-            };
-            if eligible {
-                error = error.or(self.host.dispatch_at(id, event, now_ms));
-                if stage == 0 && previous.is_some_and(|id| self.host.kernel().node(id).is_none()) {
-                    detached = Some(
-                        events
-                            .iter()
-                            .filter(|(_, event)| matches!(event, Event::Focusout { .. }))
-                            .take_while(|(id, _)| self.host.kernel().node(*id).is_none())
-                            .map(|(id, _)| *id)
-                            .collect(),
-                    );
-                }
-                dispatched = true;
-                let stop = self.take_focus_commands();
-                if service {
-                    error = error.or(self.after_commit());
-                }
-                stopped = stop && (stage == 1 || stage == 3);
-            }
-        }
-        if dispatched && service {
-            error = error.or(self.after_commit());
-        }
-        (dispatched, error)
     }
 
     /// A modifier key went down or up, by its code (`ShiftLeft`…): what
@@ -856,46 +905,46 @@ impl<D: DataSource> Presenter<D> {
             }
             capture.reverse();
         }
-        let (mut error, mut prevented) = (None, false);
-        for (id, phase) in capture
-            .into_iter()
-            .map(|id| (id, EventKind::Keycapture))
-            .chain(path.into_iter().map(|id| (id, kind)))
-        {
-            let key = exact_runner::KeyboardEvent {
-                key: name.to_owned(),
-                code: code.to_owned(),
-                repeat: repeat && kind == EventKind::Key,
-                // No input method composes text here (LLP 1005).
-                is_composing: false,
-                held: self.modifiers(),
-            };
-            let event = if phase == EventKind::Keycapture {
-                Event::Keycapture(key)
-            } else if phase == EventKind::Keyup {
-                Event::Keyup(key)
-            } else {
-                Event::Key(key)
-            };
-            let from = self.commands.len();
-            error = error.or(self
-                .host
-                .dispatch_at(id, event, now_ms)
-                .or(self.after_commit()));
-            prevented |= self.prevented_since(from);
-            // `stopPropagation()`: no ancestor hears it (files diary F8).
-            let queued = self.commands.len();
-            self.commands.retain(|c| c.name != "stopPropagation");
-            if self.commands.len() != queued {
-                break;
+        self.defer_role_recovery(|p| {
+            let (mut error, mut prevented) = (None, false);
+            for (id, phase) in capture
+                .into_iter()
+                .map(|id| (id, EventKind::Keycapture))
+                .chain(path.into_iter().map(|id| (id, kind)))
+            {
+                let key = exact_runner::KeyboardEvent {
+                    key: name.to_owned(),
+                    code: code.to_owned(),
+                    repeat: repeat && kind == EventKind::Key,
+                    // No input method composes text here (LLP 1005).
+                    is_composing: false,
+                    held: p.modifiers(),
+                };
+                let event = if phase == EventKind::Keycapture {
+                    Event::Keycapture(key)
+                } else if phase == EventKind::Keyup {
+                    Event::Keyup(key)
+                } else {
+                    Event::Key(key)
+                };
+                let from = p.commands.len();
+                error = error.or(p.host.dispatch_at(id, event, now_ms).or(p.after_commit()));
+                prevented |= p.prevented_since(from);
+                // `stopPropagation()`: no ancestor hears it (files diary F8).
+                let queued = p.commands.len();
+                p.commands.retain(|c| c.name != "stopPropagation");
+                if p.commands.len() != queued {
+                    break;
+                }
             }
-        }
-        (error, prevented)
+            (error, prevented)
+        })
     }
 
     /// A key's release at the focus (or the root): its `keyup` handlers (#140), by the
     /// name its keydown had (`Space` is " "). A release has no default here.
     pub(crate) fn key_up(&mut self, key: &str, code: &str, now_ms: f64) {
+        self.advance_before_key(now_ms);
         let name = match key {
             "Space" => " ",
             "NumpadEnter" => "Enter",
@@ -914,6 +963,7 @@ impl<D: DataSource> Presenter<D> {
     /// Enter in a single-line input: the web's implicit submission, at the
     /// input's own `submit` handler.
     pub(crate) fn submit_event(&mut self, input: ViewId, now_ms: f64) -> Option<String> {
+        self.advance_overdue(now_ms);
         if !self
             .host
             .runner()
@@ -931,6 +981,7 @@ impl<D: DataSource> Presenter<D> {
     /// handler it left and into every one it entered, outermost first, each
     /// on its own — the web's `mouseleave`/`mouseenter`.
     pub(crate) fn hover_at(&mut self, at: Option<(f32, f32)>, now_ms: f64) -> Option<String> {
+        self.advance_overdue(now_ms);
         self.hover_point = at;
         let mut under = Vec::new();
         let hit = at.and_then(|(x, y)| self.hit(x, y));
@@ -965,19 +1016,21 @@ impl<D: DataSource> Presenter<D> {
             return None;
         }
         self.hovered = under;
-        let mut error = None;
-        for (id, over) in left
-            .into_iter()
-            .map(|id| (id, false))
-            .chain(entered.into_iter().map(|id| (id, true)))
-        {
-            if self.host.kernel().node(id).is_some() {
-                error = error.or(self.host.dispatch_at(id, Event::Hover(over), now_ms));
-                // A focused control a hover disabled loses the focus before the next.
-                error = error.or(self.blur_disabled_now());
+        self.defer_role_recovery(|p| {
+            let mut error = None;
+            for (id, over) in left
+                .into_iter()
+                .map(|id| (id, false))
+                .chain(entered.into_iter().map(|id| (id, true)))
+            {
+                if p.host.kernel().node(id).is_some() {
+                    error = error.or(p.host.dispatch_at(id, Event::Hover(over), now_ms));
+                    // A focused control a hover disabled loses the focus before the next.
+                    error = error.or(p.blur_disabled_now());
+                }
             }
-        }
-        error.or(self.after_commit())
+            error.or(p.after_commit())
+        })
     }
 
     /// After a painted frame: what the layout, a scroll or the tree moved
@@ -1190,23 +1243,7 @@ impl<D: DataSource> Presenter<D> {
 /// Whether `id` is hidden by CSS `visibility` (inherited) or by
 /// `display: none` on itself or an ancestor, stopping at an open alert's root.
 pub(crate) fn css_hidden(kernel: &exact_kernel::Kernel, id: ViewId, shown: &[ViewId]) -> bool {
-    let Some(node) = kernel.node(id) else {
-        return false;
-    };
-    if !crate::paint::paints(kernel, id, None) {
-        return true;
-    }
-    let mut at = Some(node);
-    while let Some(node) = at {
-        if node.style.display == exact_kernel::Display::None {
-            return true;
-        }
-        if shown.contains(&node.id) {
-            break;
-        }
-        at = node.parent.and_then(|parent| kernel.node(parent));
-    }
-    false
+    kernel.css_hidden(id, shown)
 }
 
 #[cfg(test)]

@@ -4042,11 +4042,16 @@ prefix for its member IDs, fallback ID and `focus()` targets, mirror `ArrowLeft`
 `ArrowRight` with the page's writing direction (`exactPage().dir`), track current focus
 separately from the remembered stop so unfocused removal does not steal focus, and call
 `focus(id)` on a surviving neighbour — or a fallback control outside the group — when the
-focused item is removed. Roving `tabindex` keeps the group to one Tab stop on the web, macOS, iOS and Android (with
-a hardware keyboard), Linux and Windows (the terminal walks every eligible control whatever
-its `tabindex`, while running arrow movement and removal recovery). On tvOS, arrow keys do
-not reach `key=`, so the example keeps every enabled member at `tabindex=0` when
-`exactPage().platform` is `"tvos"`:
+focused item is removed. That removal `focus(id)` is for groups with no row in the `roles`
+table (and for hosts without built-in removal recovery yet): for a painted `radiogroup`,
+`tablist` or `menu` on Linux, Windows and Android, the host moves the focus to the next
+eligible member, else the nearest preceding one, when a surviving group's focused member is
+removed, unless the commit's own `focus(id)`, `blur()` or another surface takes it
+(LLP 1166.000 D6). Roving `tabindex` keeps the group to one Tab stop on the web, macOS,
+iOS and Android (with a hardware keyboard), Linux and Windows (the terminal walks every
+eligible control whatever its `tabindex`, while running arrow movement and removal
+recovery). On tvOS, arrow keys do not reach `key=`, so the example keeps every enabled
+member at `tabindex=0` when `exactPage().platform` is `"tvos"`:
 
 ```contract
 shape Page

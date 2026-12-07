@@ -13,6 +13,11 @@ impl<D: DataSource> Presenter<D> {
     /// its top left; a key; a dismissal; a refusal. What it says of a
     /// surface that is no longer the one open is dropped.
     pub fn surface_event(&mut self, serial: u32, what: i32, x: f32, y: f32, now_ms: f64) {
+        self.advance_overdue(now_ms);
+        self.defer_role_recovery(|p| p.surface_event_inner(serial, what, x, y, now_ms));
+    }
+
+    fn surface_event_inner(&mut self, serial: u32, what: i32, x: f32, y: f32, now_ms: f64) {
         // A press in the surface's own window reaches no `pointer_down`. Its
         // lift, its cancel or the window's end ends it; a key does not.
         match what {

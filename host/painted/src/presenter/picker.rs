@@ -40,7 +40,7 @@ struct AgentFile {
 
 pub(super) type Inbox = std::sync::Arc<std::sync::Mutex<Vec<(u32, Result<Copies, String>)>>>;
 
-pub(super) struct Copies(Vec<exact_runner::Picked>);
+pub(super) struct Copies(pub(super) Vec<exact_runner::Picked>);
 
 impl Drop for Copies {
     fn drop(&mut self) {
@@ -355,30 +355,25 @@ impl<D: DataSource> Presenter<D> {
         })
     }
 
-    fn finish_files(&mut self, view: ViewId, result: Result<Copies, String>) {
+    pub(super) fn finish_files(&mut self, view: ViewId, result: Result<Copies, String>) {
         if !self.is_file_input(view) {
             return;
         }
         let event = match result {
             Ok(mut files) if !files.0.is_empty() => {
                 let event = Event::Change(ControlValue::Files(files.0.clone()));
-                let event = event.acted(self.host.in_act());
-                let now = self.host.now();
-                let advanced = self.host.runner_mut().dispatch_at_with_receipt(
+                let error = self.host.dispatch_at_with(
                     view,
                     event,
-                    now,
-                    move |committed| {
+                    self.host.now(),
+                    Some(Box::new(move |committed| {
                         if matches!(committed, exact_runner::InputCommit::Committed { .. }) {
                             files.0.clear();
                         }
-                    },
+                    })),
                 );
-                if let Some(error) = self.host.advanced(advanced).0 {
+                if let Some(error) = error {
                     eprintln!("exact: {error}");
-                } else {
-                    self.images
-                        .begin_reveal(crate::image::reveal::RevealCause::TextInput);
                 }
                 self.dirty = true;
                 if let Some(error) = self.after_commit() {

@@ -765,6 +765,7 @@ fn no_way_round() {
         args,
         source,
         lineage,
+        batch: 0,
     });
     let eff = r.take_module_effects_linked(0);
     r.run_module_effects_linked(eff);

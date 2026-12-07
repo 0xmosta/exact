@@ -39,6 +39,7 @@ impl<D: DataSource> Presenter<D> {
         state: &str,
         now_ms: f64,
     ) -> bool {
+        self.advance_overdue(now_ms);
         if session != self.brush.native_session {
             return false;
         }

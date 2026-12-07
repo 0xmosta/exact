@@ -3970,14 +3970,18 @@ macOS, iOS, iPadOS and Android with a hardware keyboard, Linux, Windows):
   `keycapture`, `key` and `keyup` handlers hear the key after the
   `aria-keyshortcuts` buttons, as the DOM's `window` listeners hear a key
   whose target is `<body>`, and a `preventDefault()` there cancels the key's
-  default (Tab's move to the first stop; the terminal's scroll). Hearing a
-  key this way does not focus the root: it gets no `focus` event and no
-  ring. So on the web, macOS, iOS, Linux, Windows and Android. Nor is the first root
-  a Tab stop for what it hears this way: a `key`, `keyup`, `copy`, `cut` or
-  `paste` handler alone gives it no `tabindex` on the web and no focus on
-  the other hosts, so a click on the page's text does not focus the root
-  and Tab does not stop at it; a `press`, `focus` or `blur` handler, or a
-  `tabindex`, makes it a stop as it makes any element one. On tvOS, where
+  default (Tab's move to the first stop; the terminal's scroll). On Linux,
+  Windows and Android, one removal does not leave nothing focused: removing the
+  focused member of a surviving `radiogroup`, `tablist` or `menu` moves the
+  focus to the next eligible member, else the nearest preceding one, unless the
+  commit's own `focus(id)`, `blur()` or another surface takes it (LLP 1166.000
+  D6). Hearing a key at the root does not focus it: it gets no `focus` event
+  and no ring. So on the web, macOS, iOS, Linux, Windows and Android. Nor is
+  the first root a Tab stop for what it hears this way: a `key`, `keyup`,
+  `copy`, `cut` or `paste` handler alone gives it no `tabindex` on the web and
+  no focus on the other hosts, so a click on the page's text does not focus
+  the root and Tab does not stop at it; a `press`, `focus` or `blur` handler,
+  or a `tabindex`, makes it a stop as it makes any element one. On tvOS, where
   a node hears the remote only while it holds the focus, such a root stays
   a stop. The terminal's root hears `key` alone, and first, as its focused
   node's handler does: before the shortcuts and a dialog's Escape. On Android,

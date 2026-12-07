@@ -751,7 +751,8 @@ impl<D: DataSource> Presenter<D> {
             return None;
         }
         let held = self.zooms.held.take()?;
-        self.press_lifted(held.contact, held.at.0, held.at.1, self.host.now())
+        let now = self.host.now();
+        self.defer_role_recovery(|p| p.press_lifted(held.contact, held.at.0, held.at.1, now))
             .err()
     }
 

@@ -6,6 +6,8 @@
 //! the app: the host's shell opens it (LLP 1115.001 D5), and a host with no
 //! shell, which has no browser, logs it instead.
 use super::*;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 pub(super) type UrlOpener = Box<dyn Fn(&str) -> Result<(), String>>;
 pub(super) type FileViewer =
@@ -17,6 +19,8 @@ pub(crate) struct PressLink {
     /// An inert or disabled link takes the press with no destination.
     pub(crate) href: Option<String>,
 }
+
+pub(super) type InlineBoxes = HashMap<ViewId, Rc<crate::paint::inline_frame::PaintedInline>>;
 
 impl<D: DataSource> Presenter<D> {
     /// Use the window's default browser, mail app or dialer for external links.
@@ -269,6 +273,10 @@ impl<D: DataSource> Presenter<D> {
 
     /// The paragraph whose paint box the inline node `id` shares.
     pub(super) fn inline_block(&self, id: ViewId) -> Option<ViewId> {
+        self.inline_block_in(id, &self.boxes)
+    }
+
+    fn inline_block_in(&self, id: ViewId, boxes: &[PaintedBox]) -> Option<ViewId> {
         let kernel = self.host.kernel();
         let mut parent = kernel.node(id)?.parent?;
         loop {
@@ -276,7 +284,7 @@ impl<D: DataSource> Presenter<D> {
             if node.node_type != NodeType::Text {
                 return None;
             }
-            if self.boxes.iter().any(|b| b.id == parent) {
+            if boxes.iter().any(|b| b.id == parent) {
                 return Some(parent);
             }
             parent = node.parent?;
@@ -286,16 +294,39 @@ impl<D: DataSource> Presenter<D> {
     /// Inline nodes keep the paragraph's captured ownership and placement,
     /// including wrapping, fragmentation and its scroll mapping.
     pub(super) fn inline_box(&self, id: ViewId) -> Option<PaintedBox> {
+        self.inline_box_in(id, &self.boxes, &self.brush.inline_text)
+    }
+
+    pub(super) fn inline_box_in(
+        &self,
+        id: ViewId,
+        boxes: &[PaintedBox],
+        inline: &InlineBoxes,
+    ) -> Option<PaintedBox> {
         let kernel = self.host.kernel();
         let node = kernel.node(id)?;
         if node.node_type != NodeType::Text || !crate::paint::paints(kernel, id, None) {
             return None;
         }
-        let parent = self.inline_block(id)?;
-        let mut painted = self.boxes.iter().find(|b| b.id == parent)?.clone();
-        let paragraph = self.brush.inline_text.get(&parent)?;
+        let parent = self.inline_block_in(id, boxes)?;
+        let mut painted = boxes.iter().find(|b| b.id == parent)?.clone();
+        let paragraph = inline.get(&parent)?;
         painted.id = id;
         painted.with_scroll_rect(paragraph.local_frame(id)?)
+    }
+
+    pub(super) fn has_box_in(
+        &self,
+        id: ViewId,
+        boxes: &[PaintedBox],
+        inline: &InlineBoxes,
+    ) -> bool {
+        let positive = |b: &PaintedBox| b.rect.2 > 0.0 && b.rect.3 > 0.0;
+        boxes.iter().find(|b| b.id == id).is_some_and(positive)
+            || self
+                .inline_box_in(id, boxes, inline)
+                .as_ref()
+                .is_some_and(positive)
     }
 
     /// Each non-empty wrapped line fragment of inline node `id`, paired with a
@@ -410,6 +441,7 @@ impl<D: DataSource> Presenter<D> {
     /// it, at its scheme's registered `protocol_handlers` template when there
     /// is one (`app::incoming_location`). The refusal, else `None`.
     pub fn open_location(&mut self, href: &str, now_ms: f64) -> Option<String> {
+        self.advance_overdue(now_ms);
         let Some(location) = crate::app::incoming_location_at(href, &self.host.incoming_links)
         else {
             return Some(format!("open {href}: URL is outside this app"));

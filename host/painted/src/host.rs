@@ -109,7 +109,7 @@ pub(super) const PAN_RELEASE_DONE: u8 = 2;
 /// One runner, one painter.
 pub struct Host<D: DataSource> {
     runner: Runner<D>,
-    acts: dispatch::Acts,
+    pub(crate) acts: dispatch::Acts,
     pub(crate) incoming_links: crate::app::IncomingLinks,
     secret_session: system::SecretSession,
     doc_watch: Option<crate::doc_watch::DocWatch>,
@@ -997,7 +997,7 @@ impl<D: DataSource> Host<D> {
     /// agent's jump ([`exact_runner::Runner::advance_until_request`]).
     /// While a node declares a layout transition, in steps (`presence.rs`).
     pub fn advance_until_request(&mut self, now_ms: f64) -> Option<String> {
-        self.advance_in_layout_steps(now_ms)
+        self.advance_in_layout_steps(now_ms).0
     }
 
     /// The `then`s an agent's input settled, the clock unmoved
@@ -1015,11 +1015,10 @@ impl<D: DataSource> Host<D> {
 
     /// A presented frame (LLP 1073 D2): the timers due by `now_ms`, then
     /// every frame task once at it; effects as [`Host::advance_effects`].
-    pub(crate) fn frame(&mut self, now_ms: f64) -> (Option<String>, bool) {
+    pub(crate) fn frame(&mut self, now_ms: f64) -> exact_runner::Advanced {
         // The frame source started: frame tasks are its, not the timers' (LLP 1073 D4).
         self.runner.present_frames(true);
-        let a = self.runner.frame(now_ms);
-        self.advanced(a)
+        self.runner.frame(now_ms)
     }
 
     pub(crate) fn advanced(&mut self, a: exact_runner::Advanced) -> (Option<String>, bool) {

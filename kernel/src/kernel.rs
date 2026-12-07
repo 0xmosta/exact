@@ -25,7 +25,7 @@ pub(crate) mod area;
 pub(crate) mod bar;
 pub(crate) mod block;
 mod cover;
-mod document;
+pub(crate) mod document;
 mod edge_bar;
 mod edge_scrollers;
 mod environment;
@@ -428,6 +428,7 @@ pub struct Kernel {
     pub(crate) inline_image_paragraphs: Vec<NodeKey>,
     /// This kernel as a holder of wide colours, for the table's sweep.
     wide: crate::style::wide::Holder,
+    focus_watch: document::FocusWatch,
 }
 
 /// The engine tree, which a layout path has made sure of with `mirror`.
@@ -529,6 +530,7 @@ impl Kernel {
             segments_revision: None,
             inline_image_paragraphs: Vec::new(),
             wide: Default::default(),
+            focus_watch: Default::default(),
         }
     }
 
@@ -1122,6 +1124,7 @@ impl Kernel {
         self.restyled.clear();
         self.awaiting.clear();
         self.inline_image_paragraphs.clear();
+        self.focus_watch = Default::default();
         self.incarnation += 1;
         self.epoch += 1;
         self.wide_changed();
@@ -1163,6 +1166,7 @@ impl Kernel {
             segments_revision: None,
             inline_image_paragraphs: Vec::new(),
             wide: Default::default(),
+            focus_watch: Default::default(),
         }
         .published()
     }

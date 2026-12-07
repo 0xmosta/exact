@@ -155,105 +155,254 @@ impl<D: DataSource> Presenter<D> {
         self.advance_yielding(now_ms).0
     }
 
-    /// [`Self::advance`], and whether the runner yielded with work still due by `now_ms`: a
-    /// receipt it returned before a change action, which a later turn runs.
-    pub(super) fn advance_yielding(&mut self, now_ms: f64) -> (Option<String>, bool) {
-        let advanced = self.host.runner_mut().advance_timed(now_ms);
-        let yielded = advanced.needs_apply;
-        (self.apply_advance(now_ms, advanced), yielded)
+    fn focus_blocked(&self) -> bool {
+        let s = &self.focus_state;
+        s.servicing > 0
+            || s.defer_recovery > 0
+            || s.draining_commands > 0
+            || self.host.acts.sync_dispatch > 0
     }
 
-    /// Land what is due at the runner's clock, change actions and held inputs, firing no timer
-    /// that elapsed since ([`exact_runner::Runner::land_then`]), and whether it yielded with more.
-    /// Its batch applies as at `at_ms`, the input's time, so applying it admits no timer's wait
-    /// that came due later either (`admit_timer_waits`, which fires what is due).
+    fn step_budgeted<R>(&mut self, mut step: impl FnMut(&mut Self) -> Option<R>) -> Option<R> {
+        let owned = self.host.runner_mut().enter_fire_budget();
+        let mut out = None;
+        // A change task can yield before its firing as well as after it.
+        for _ in 0..=2 * exact_runner::TIMER_FIRE_LIMIT {
+            if let Some(done) = step(self) {
+                out = Some(done);
+                break;
+            }
+        }
+        if owned {
+            self.host.runner_mut().clear_fire_budget();
+        }
+        out
+    }
+
+    fn fire_limit_error() -> String {
+        let limit = exact_runner::TIMER_FIRE_LIMIT;
+        format!("{:?}", exact_runner::RunnerError::TimerFireLimit { limit })
+    }
+
+    fn resume_focus_steps(
+        &mut self,
+        mut step: impl FnMut(&mut Self) -> (Option<String>, bool, bool),
+    ) -> (Option<String>, bool) {
+        self.step_budgeted(|p| {
+            let (error, yielded, focus) = step(p);
+            (!yielded || !focus || error.is_some() || p.host.runner().is_poisoned())
+                .then_some((error, yielded))
+        })
+        .unwrap_or_else(|| (Some(Self::fire_limit_error()), true))
+    }
+
+    fn finish_advanced(
+        &mut self,
+        advanced: exact_runner::Advanced,
+        extra_dirty: bool,
+        release_overdue: bool,
+    ) -> (Option<String>, bool, bool) {
+        let (needs_apply, focus_yield) = (advanced.needs_apply, self.host.has_focus_yield());
+        let (e, paint) = self.host.advanced(advanced);
+        self.dirty |= paint || extra_dirty;
+        if release_overdue {
+            self.release_overdue();
+        }
+        let after = self.finish_commit();
+        if focus_yield || self.focus_state.pending.is_some() {
+            self.finish_removed_commit();
+        }
+        (e.or(after), needs_apply, focus_yield)
+    }
+
+    fn finish_advance_tail(&mut self) -> Option<String> {
+        let held = self.release_held_tap(false);
+        self.settle_wheel_snaps();
+        self.settle_wheel_zooms();
+        held.or(self.deliver_scroll_ends())
+    }
+
+    /// Run overdue timers and pending recovery before an input inspects focus or dispatches.
+    pub(crate) fn advance_overdue(&mut self, now_ms: f64) {
+        if self.focus_blocked() || !now_ms.is_finite() {
+            return;
+        }
+        let cutoff = now_ms.max(self.host.now());
+        let done = self.step_budgeted(|p| {
+            if !p.host.runner().timer_due_ms().is_some_and(|d| d <= cutoff) {
+                return Some(());
+            }
+            let (error, yielded) = p.not_the_persons(|p| p.advance_yielding(cutoff));
+            let failed = error.is_some();
+            if let Some(error) = error {
+                p.host.log(error);
+            }
+            if yielded && !p.commands.is_empty() {
+                p.not_the_persons(Self::finish_removed_commit);
+            }
+            (!yielded || failed || p.host.runner().is_poisoned()).then_some(())
+        });
+        if done.is_none() {
+            self.host.log(Self::fire_limit_error());
+        }
+    }
+
+    /// A key's target is the focus left by the preceding input and any due timers.
+    pub(super) fn advance_before_key(&mut self, now_ms: f64) {
+        if !self.focus_blocked()
+            && (self.focus_state.pending.is_some()
+                || self
+                    .commands
+                    .iter()
+                    .any(exact_runner::Command::affects_focus))
+        {
+            self.finish_removed_commit();
+        }
+        self.advance_overdue(now_ms);
+    }
+
+    pub(super) fn drain_dispatch_focus_yield(&mut self) -> Option<String> {
+        if !self.host.acts.dispatch_focus_yield || self.focus_blocked() {
+            return None;
+        }
+        self.host.acts.dispatch_focus_yield = false;
+        self.not_the_persons(Self::finish_removed_commit);
+        if self.host.runner().is_poisoned() {
+            return None;
+        }
+        let now_ms = self.host.now();
+        let (error, _) = self.not_the_persons(|p| p.advance_yielding(now_ms));
+        self.sync_accent_seed();
+        error
+    }
+
+    pub(super) fn finish_removed_commit(&mut self) {
+        let s = &self.focus_state;
+        let blocked = s.servicing > 0
+            || s.defer_recovery > 0
+            || s.draining_commands > 0
+            || s.pending.as_ref().is_some_and(|p| p.next_turn);
+        if !blocked && (!self.commands.is_empty() || s.pending.is_some()) {
+            self.host.acts.sync_dispatch += 1;
+            self.run_commands_now();
+            self.host.acts.sync_dispatch -= 1;
+        }
+    }
+
+    fn has_wait_timers(&self) -> bool {
+        self.live_clock.is_some() && self.host.runner().plan().timers.iter().any(|r| r.wait != 0)
+    }
+
+    /// [`Self::advance`], and whether the runner yielded with work still due by `now_ms`.
+    pub(super) fn advance_yielding(&mut self, now_ms: f64) -> (Option<String>, bool) {
+        let (error, yielded) = self.resume_focus_steps(|p| {
+            let a = p.host.runner_mut().advance_timed(now_ms);
+            p.finish_advanced(a, p.stage_moving(), true)
+        });
+        self.hatch_timers(now_ms);
+        let err = error
+            .or(self.finish_advance_tail())
+            .or(self.admit_timer_waits(now_ms, false));
+        (err, yielded)
+    }
+
+    /// Land what is due at the runner's clock without firing elapsed timers.
     pub(super) fn land_yielding(&mut self, at_ms: f64) -> (Option<String>, bool) {
         let advanced = self.host.runner_mut().land_then();
         let yielded = advanced.needs_apply;
         (self.apply_advance(at_ms, advanced), yielded)
     }
 
-    /// Land due queue turns and their required `then` actions during exit
-    /// without advancing the clock or firing unrelated actions.
+    /// Land due queue turns and their required `then` actions during exit.
     pub(crate) fn land_due_queues(&mut self) -> Option<String> {
-        let advanced = self
+        let a = self
             .host
             .runner_mut()
             .land_due(exact_runner::DueMode::Queues);
-        let (e, _) = self.host.advanced(advanced);
+        let error = self.host.advanced(a).0;
         let after = self.finish_commit();
-        e.or(after)
+        error.or(after)
     }
 
-    /// Apply what an advance of the runner's clock to `now_ms` returned, through the
-    /// presenter's receipt path.
+    /// Apply what an advance of the runner's clock to `now_ms` returned.
     pub(super) fn apply_advance(
         &mut self,
         now_ms: f64,
         advanced: exact_runner::Advanced,
     ) -> Option<String> {
-        let stage_was_moving = self.stage_moving();
-        let (e, paint) = self.host.advanced(advanced);
-        self.dirty |= paint || stage_was_moving;
-        self.release_overdue();
-        let after = self.finish_commit();
+        let moving = self.stage_moving();
+        let (e, _, _) = self.finish_advanced(advanced, moving, true);
         self.hatch_timers(now_ms);
-        let held = self.release_held_tap(false);
-        self.settle_wheel_snaps();
-        self.settle_wheel_zooms();
-        let ends = self.deliver_scroll_ends();
-        e.or(after)
-            .or(held)
-            .or(ends)
+        e.or(self.finish_advance_tail())
             .or(self.admit_timer_waits(now_ms, false))
     }
 
-    /// A display frame for the frame tasks (LLP 1073 D5): timers due by
-    /// `now_ms`, then every frame task once at it.
+    /// A display frame for the frame tasks (LLP 1073 D5): timers due by `now_ms`, then frame tasks.
     pub fn animation_frame(&mut self, now_ms: f64) -> Option<String> {
-        let stage_was_moving = self.stage_moving();
-        let admission = self.admit_timer_waits(now_ms, true);
-        let (e, paint) = if self.live_clock.is_some()
-            && self
-                .host
-                .runner()
-                .plan()
-                .timers
-                .iter()
-                .any(|row| row.wait != 0)
-        {
-            let a = self.host.runner_mut().complete_frame_tasks(now_ms);
-            self.host.advanced(a)
-        } else {
-            self.host.frame(now_ms)
-        };
-        self.dirty |= paint || stage_was_moving;
-        let after = self.finish_commit();
+        let (moving, admission, wait_timers) = (
+            self.stage_moving(),
+            self.admit_timer_waits(now_ms, true),
+            self.has_wait_timers(),
+        );
+        let (error, _) = self.resume_focus_steps(|p| {
+            let a = if wait_timers {
+                p.host.runner_mut().complete_frame_tasks(now_ms)
+            } else {
+                p.host.frame(now_ms)
+            };
+            p.finish_advanced(a, moving, false)
+        });
         self.hatch_presented(now_ms);
         self.settle_wheel_snaps();
         self.settle_wheel_zooms();
-        let ends = self.deliver_scroll_ends();
-        admission.or(e).or(after).or(ends)
+        admission.or(error).or(self.deliver_scroll_ends())
     }
 
-    /// Move the clock: timers fire, motion is seeked to where the clock
-    /// landed. Returns the landing time and the error.
+    fn clock_steps(
+        &mut self,
+        stop_on_request: bool,
+        mut step: impl FnMut(&mut Self) -> (Option<String>, bool, bool),
+    ) -> (f64, Option<String>) {
+        let mut landed = self.host.now();
+        let (error, _) = self.resume_focus_steps(|p| {
+            let (error, stopped, yielded) = step(p);
+            let ticket = p.host.runner().next_ticket();
+            let focus = p.host.has_focus_yield();
+            landed = p.host.now();
+            p.host.tick(landed);
+            // Seeking can move motion without changing the commit epoch.
+            p.dirty = true;
+            let after = p.after_commit();
+            if focus || p.focus_state.pending.is_some() {
+                p.finish_removed_commit();
+            }
+            let sent = stop_on_request && p.host.runner().next_ticket() != ticket;
+            (error.or(after), yielded && !stopped && !sent, focus)
+        });
+        (landed, error.or(self.finish_advance_tail()))
+    }
+
+    /// Move the clock: timers fire, motion is seeked to where the clock landed.
     pub fn clock(&mut self, to_ms: f64) -> (f64, Option<String>) {
-        let e = self.host.advance(to_ms);
-        self.clocked(e)
+        self.clock_steps(false, |p| {
+            let a = p.host.runner_mut().advance_timed(to_ms);
+            let needs_apply = a.needs_apply;
+            (p.host.advanced(a).0, false, needs_apply)
+        })
     }
 
-    /// [`Presenter::clock`], stopping after a timer that sends as well: an
-    /// agent's jump ([`exact_runner::Runner::advance_until_request`]).
+    /// [`Presenter::clock`], stopping after a timer that sends as well.
     pub fn clock_until_request(&mut self, to_ms: f64) -> (f64, Option<String>) {
-        let e = self.host.advance_until_request(to_ms);
-        self.clocked(e)
+        self.clock_steps(true, |p| p.host.advance_in_layout_steps(to_ms))
     }
 
     /// The `then`s an agent's input settled, the clock unmoved (LLP 1012 §2).
     pub fn land_then(&mut self) -> (f64, Option<String>) {
-        let e = self.host.land_then();
-        self.clocked(e)
+        self.clock_steps(false, |p| {
+            let a = p.host.runner_mut().land_then();
+            let needs_apply = a.needs_apply;
+            (p.host.advanced(a).0, false, needs_apply)
+        })
     }
 
     /// The display's clock owns time (`Some`), or a driver's seekable one
@@ -312,10 +461,7 @@ impl<D: DataSource> Presenter<D> {
         if a.receipts.is_empty() && a.error.is_none() {
             return None;
         }
-        let (e, paint) = self.host.advanced(a);
-        self.dirty |= paint;
-        let after = self.finish_commit();
-        e.or(after)
+        self.finish_advanced(a, false, false).0
     }
 
     pub(super) fn give_clock(&mut self) {
@@ -352,19 +498,11 @@ impl<D: DataSource> Presenter<D> {
     }
 
     pub(crate) fn admit_timer_waits(&mut self, cutoff: f64, frame: bool) -> Option<String> {
-        if self.live_clock.is_none()
-            || !self
-                .host
-                .runner()
-                .plan()
-                .timers
-                .iter()
-                .any(|row| row.wait != 0)
-        {
+        if !self.has_wait_timers() {
             return None;
         }
         let mut error = None;
-        loop {
+        for _ in 0..=2 * exact_runner::TIMER_FIRE_LIMIT {
             let scrolling = !self.timers_hidden && self.scroll_activity();
             let demand = !self.timers_hidden
                 && (self
@@ -389,14 +527,12 @@ impl<D: DataSource> Presenter<D> {
             }
             let batch = self.host.runner_mut().release_waits(kinds, cutoff);
             let continuing = batch.continuing;
-            let (e, paint) = self.host.advanced(batch.advanced);
-            self.dirty |= paint;
-            error = error.or(e).or(self.finish_commit());
+            error = error.or(self.finish_advanced(batch.advanced, false, false).0);
             if !continuing || self.host.runner().is_poisoned() {
-                break;
+                return error;
             }
         }
-        error
+        error.or_else(|| Some(Self::fire_limit_error()))
     }
 
     /// Sample idle after applying ordinary and admitted batches, before the loop sleeps.
@@ -457,10 +593,7 @@ impl<D: DataSource> Presenter<D> {
             .host
             .runner_mut()
             .release_waits(exact_runner::WaitKinds::IDLE, now);
-        let needs_apply = batch.advanced.needs_apply;
-        let (e, paint) = self.host.advanced(batch.advanced);
-        self.dirty |= paint;
-        let result = e.or(self.finish_commit());
+        let (result, needs_apply, _) = self.finish_advanced(batch.advanced, false, false);
         self.idle_timer_retry = result.is_none() && self.host.runner().waits().idle.held;
         (result, needs_apply)
     }
@@ -468,20 +601,6 @@ impl<D: DataSource> Presenter<D> {
     /// Schedule another turn without waiting for a deadline or reply.
     pub fn request_turn(&self) {
         self.executor.notify();
-    }
-
-    fn clocked(&mut self, e: Option<String>) -> (f64, Option<String>) {
-        let landed = self.host.now();
-        self.host.tick(landed);
-        // A seek can move motion with no commit (a press's scale, a
-        // transition), and `after_commit` repaints only for a new epoch.
-        self.dirty = true;
-        let after = self.after_commit();
-        let held = self.release_held_tap(false);
-        self.settle_wheel_snaps();
-        self.settle_wheel_zooms();
-        let ends = self.deliver_scroll_ends();
-        (landed, e.or(after).or(held).or(ends))
     }
 }
 

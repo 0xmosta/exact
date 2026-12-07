@@ -1158,6 +1158,13 @@ impl<D: DataSource> Runner<D> {
         self.log_router_refusals();
     }
 
+    pub(in crate::runner) fn fragment_ready(&self) -> bool {
+        self.router.as_ref().is_some_and(|r| r.fragment_due())
+            && self.data_source_ready()
+            && !self.has_pending()
+            && !self.commands.iter().any(|c| c.name == "scrollIntoView")
+    }
+
     /// The host's scroll to the selected visit's fragment, as the command
     /// `scrollToFragment(visit, fragment, activation)`, once the content it
     /// waits for has arrived: the data source is ready and no request is in
@@ -1190,7 +1197,9 @@ impl<D: DataSource> Runner<D> {
             Value::Number(activation as f64),
         ];
         let lineage = self.issued_with_lineage();
-        (self.commands).push(super::Command::own("scrollToFragment", args, lineage));
+        let mut command = super::Command::own("scrollToFragment", args, lineage);
+        command.batch = self.batch;
+        self.commands.push(command);
     }
 
     /// A refused commit's navigation intent goes with it (LLP 1153 D5).

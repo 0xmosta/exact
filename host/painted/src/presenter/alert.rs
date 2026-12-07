@@ -528,6 +528,10 @@ impl<D: DataSource> Presenter<D> {
         self.back_changed();
     }
     pub(super) fn alert_close_request(&mut self, now: f64) -> bool {
+        self.defer_role_recovery(|p| p.alert_close_request_inner(now))
+    }
+
+    fn alert_close_request_inner(&mut self, now: f64) -> bool {
         let Some(open) = self.dismissible_alert() else {
             return false;
         };

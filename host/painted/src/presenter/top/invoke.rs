@@ -41,10 +41,12 @@ impl<D: DataSource> Presenter<D> {
             return None;
         }
         let key = self.host.kernel().node(invoker)?.key;
-        if (self.host.runner().handlers_of(invoker)).contains(&EventKind::Press) {
-            self.dispatch_press(invoker, now_ms, pointer);
-        }
-        self.follow_invocation(key, invoker, now_ms);
+        self.defer_role_recovery(|p| {
+            if (p.host.runner().handlers_of(invoker)).contains(&EventKind::Press) {
+                p.dispatch_press(invoker, now_ms, pointer);
+            }
+            p.follow_invocation(key, invoker, now_ms);
+        });
         Some(invoker)
     }
 
@@ -124,10 +126,12 @@ impl<D: DataSource> Presenter<D> {
     /// gave something to invoke.
     pub(crate) fn press_then_follow(&mut self, id: ViewId, now_ms: f64, pointer: bool) {
         let key = self.host.kernel().node(id).map(|node| node.key);
-        self.dispatch_press(id, now_ms, pointer);
-        if let Some(key) = key {
-            self.follow_invocation(key, id, now_ms);
-        }
+        self.defer_role_recovery(|p| {
+            p.dispatch_press(id, now_ms, pointer);
+            if let Some(key) = key {
+                p.follow_invocation(key, id, now_ms);
+            }
+        });
     }
 
     pub(in crate::presenter) fn popover_command(
@@ -220,6 +224,7 @@ impl<D: DataSource> Presenter<D> {
     /// ([`Self::lift_moved`]). Whether a node took it. Nothing on a host
     /// with no top layer.
     pub fn long_press(&mut self, x: f32, y: f32, now_ms: f64) -> bool {
+        self.advance_overdue(now_ms);
         let menu = self.context_menu_at(x, y);
         let source = self.lift_source_at(x, y);
         if self.recognize_arrange_hold(now_ms) {
@@ -309,17 +314,19 @@ impl<D: DataSource> Presenter<D> {
         }
         // The platform's own long-press click.
         self.request(Request::Haptic(Haptic::ImpactHeavy));
-        if hears {
-            let event = record.map_or(Event::Contextmenu, Event::ContextmenuAt);
-            let error = self.host.dispatch_at(id, event, now_ms);
-            if let Some(e) = error.or(self.after_commit()) {
-                eprintln!("exact: {e}");
+        self.defer_role_recovery(|p| {
+            if hears {
+                let event = record.map_or(Event::Contextmenu, Event::ContextmenuAt);
+                let error = p.host.dispatch_at(id, event, now_ms);
+                if let Some(e) = error.or(p.after_commit()) {
+                    eprintln!("exact: {e}");
+                }
             }
-        }
-        if let Some(name) = names {
-            let menu = self.element(&name);
-            self.present(menu, &name, Some(id), Some((x, y)), false, now_ms);
-        }
+            if let Some(name) = names {
+                let menu = p.element(&name);
+                p.present(menu, &name, Some(id), Some((x, y)), false, now_ms);
+            }
+        });
         true
     }
 

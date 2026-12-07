@@ -1,5 +1,6 @@
 //! Host-owned date answers; never baked or carried.
 //! @ref LLP 1027.000.000
+use super::advance::FocusMark;
 use super::{DataError, DataSource, ResourceChange, Runner, RunnerError, Target};
 use crate::time::{Place, WallTime, SOURCE};
 use exact_kernel::CommitReceipt;
@@ -586,10 +587,14 @@ impl<D: DataSource> Runner<D> {
     /// where they wait.
     pub(crate) fn apply_announced_sources(&mut self) -> (Vec<CommitReceipt>, Option<RunnerError>) {
         let mut receipts = Vec::new();
+        let mark = self.focus_yield_mark();
         while let Some(source) = self.announced.take_source() {
             match self.changed(ResourceChange::Source(&source)) {
                 Ok(receipt) => receipts.extend(receipt),
                 Err(error) => return (receipts, Some(error)),
+            }
+            if self.focus_yield(mark) {
+                break;
             }
         }
         (receipts, None)
@@ -607,8 +612,14 @@ impl<D: DataSource> Runner<D> {
     /// delivers at its end wait, in order, for the next call, and the host is
     /// woken to make it.
     pub fn apply_announced(&mut self) -> (Vec<CommitReceipt>, Option<RunnerError>) {
-        // A module's reply that carried handles may have left its
-        // implementation for a request no longer in flight (LLP 1133.009 D6).
+        self.apply_announced_yielding(false)
+    }
+
+    /// Apply announcements, optionally stopping when a commit needs host focus service.
+    pub fn apply_announced_yielding(
+        &mut self,
+        yield_focus: bool,
+    ) -> (Vec<CommitReceipt>, Option<RunnerError>) {
         self.dispose_dropped();
         let AnnouncementBatch { items, dropped, .. } = self.announced.take();
         if dropped != 0 {
@@ -616,28 +627,25 @@ impl<D: DataSource> Runner<D> {
                 "module announcements: dropped {dropped} emitted events"
             ));
         }
-        let mut items = VecDeque::from(items);
-        let mut receipts = Vec::new();
-        if let Err(error) = self.walk_announced(&mut items, &mut receipts) {
-            // A poisoned runner refuses every commit: the rest is dropped, not
-            // left to be refused entry by entry.
+        let (mut items, mut receipts) = (VecDeque::from(items), Vec::new());
+        let mark = yield_focus.then(|| self.focus_yield_mark());
+        let error = self.walk_announced(&mut items, &mut receipts, mark).err();
+        if error.is_some() || mark.is_some_and(|mark| self.focus_yield(mark)) {
             if !self.poisoned {
                 self.announced.put_back(items.into());
             }
-            return (receipts, Some(error));
+            return (receipts, error);
         }
-        // Then the module events raised meanwhile (LLP 1133.004 D6).
         let (events, error) = self.deliver_module_events();
         receipts.extend(events);
         (receipts, error)
     }
 
-    /// Handle `items` from the front. A refusal leaves in `items` what was
-    /// not reached.
     fn walk_announced(
         &mut self,
         items: &mut VecDeque<Announced>,
         receipts: &mut Vec<CommitReceipt>,
+        mark: Option<FocusMark>,
     ) -> Result<(), RunnerError> {
         let said = [
             super::modules::EMITTED,
@@ -650,20 +658,21 @@ impl<D: DataSource> Runner<D> {
         ];
         let mut changed = Vec::new();
         while let Some(item) = items.pop_front() {
-            // A source's refresh and what a module said are handled in order,
-            // after the topics announced before them.
             if matches!(item, Announced::Source(_) | Announced::Word(_)) {
                 if let Err(error) = self.changed_together(&mut changed, receipts) {
                     items.push_front(item);
                     return Err(error);
                 }
+                if mark.is_some_and(|mark| self.focus_yield(mark)) {
+                    items.push_front(item);
+                    return Ok(());
+                }
             }
             match item {
-                Announced::Topic(topic) => {
-                    if !changed.iter().any(|t| t == &topic) {
-                        changed.push(topic);
-                    }
+                Announced::Topic(topic) if !changed.iter().any(|t| t == &topic) => {
+                    changed.push(topic)
                 }
+                Announced::Topic(_) | Announced::Owed => {}
                 Announced::Native(raw) => {
                     for topic in self.declaration_topics(vec![raw]).into_iter().rev() {
                         items.push_front(if said.iter().any(|p| topic.starts_with(p)) {
@@ -677,7 +686,9 @@ impl<D: DataSource> Runner<D> {
                     receipts.extend(self.changed(ResourceChange::Source(&source))?);
                 }
                 Announced::Word(word) => self.apply_announced_word(&word, receipts)?,
-                Announced::Owed => {}
+            }
+            if mark.is_some_and(|mark| self.focus_yield(mark)) {
+                return Ok(());
             }
         }
         self.changed_together(&mut changed, receipts)

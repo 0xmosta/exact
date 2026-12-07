@@ -743,6 +743,7 @@ impl<D: DataSource> Runner<D> {
                 args,
                 source: self.input_source,
                 lineage: self.issued_with_lineage(),
+                batch: 0,
             });
         }
         // The app's chosen language, before the settlement reads its tables.
@@ -977,7 +978,10 @@ impl<D: DataSource> Runner<D> {
         }
         // Commands are journaled only once the update committed: a failure
         // there poisons the runner and clears them.
-        if result.is_ok() {
+        if let Ok(receipt) = &result {
+            for c in &mut self.commands[first_command..] {
+                c.batch = receipt.batch;
+            }
             for line in commands {
                 self.log(line);
             }

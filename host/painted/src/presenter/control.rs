@@ -112,16 +112,18 @@ impl<D: DataSource> Presenter<D> {
                 return true;
             }
             let key = node.key;
-            self.dispatch_control_press(press, now_ms, pointer);
-            // Picker and menu defaults read the committed control, which its
-            // click may have removed, disabled or replaced.
-            let Some(node) = self.host.kernel().node_by_key(key).filter(|node| {
-                node.props.bool(PropId::Disabled) != Some(true)
-                    && ControlKind::of(node.node_type, node.props) == kind
-            }) else {
-                return true;
-            };
-            return self.toggle_control_with_press(node.id, now_ms, None, false);
+            return self.defer_role_recovery(|p| {
+                p.dispatch_control_press(press, now_ms, pointer);
+                // Picker and menu defaults read the committed control, which its
+                // click may have removed, disabled or replaced.
+                let Some(node) = p.host.kernel().node_by_key(key).filter(|node| {
+                    node.props.bool(PropId::Disabled) != Some(true)
+                        && ControlKind::of(node.node_type, node.props) == kind
+                }) else {
+                    return true;
+                };
+                p.toggle_control_with_press(node.id, now_ms, None, false)
+            });
         }
         self.toggle_control_with_press(id, now_ms, press, pointer)
     }
@@ -133,6 +135,7 @@ impl<D: DataSource> Presenter<D> {
         press: Option<ViewId>,
         mouse_click: bool,
     ) -> bool {
+        self.advance_overdue(now_ms);
         let Some(node) = self.host.kernel().node(id) else {
             return false;
         };
@@ -192,26 +195,28 @@ impl<D: DataSource> Presenter<D> {
         }
         self.dirty = true;
         // HTML checks the control before click, then emits input and change.
-        let mut dispatched = self.dispatch_control_press(press, now_ms, mouse_click);
-        for (event, kind) in [
-            (Event::Input(on.into()), EventKind::Input),
-            (Event::Change(on.into()), EventKind::Change),
-        ] {
-            if let Some(e) = dispatched.then(|| self.blur_disabled_now()).flatten() {
-                eprintln!("exact: {e}");
-            }
-            if self.host.runner().handlers_of(id).contains(&kind) {
-                if let Some(e) = self.host.dispatch_at(id, event, now_ms) {
+        self.defer_role_recovery(|p| {
+            let mut dispatched = p.dispatch_control_press(press, now_ms, mouse_click);
+            for (event, kind) in [
+                (Event::Input(on.into()), EventKind::Input),
+                (Event::Change(on.into()), EventKind::Change),
+            ] {
+                if let Some(e) = dispatched.then(|| p.blur_disabled_now()).flatten() {
                     eprintln!("exact: {e}");
                 }
-                dispatched = true;
+                if p.host.runner().handlers_of(id).contains(&kind) {
+                    if let Some(e) = p.host.dispatch_at(id, event, now_ms) {
+                        eprintln!("exact: {e}");
+                    }
+                    dispatched = true;
+                }
             }
-        }
-        if dispatched {
-            if let Some(e) = self.after_commit() {
-                eprintln!("exact: {e}");
+            if dispatched {
+                if let Some(e) = p.after_commit() {
+                    eprintln!("exact: {e}");
+                }
             }
-        }
+        });
         true
     }
 
@@ -335,32 +340,35 @@ impl<D: DataSource> Presenter<D> {
     ) -> Result<String, String> {
         self.close_menu();
         let now = self.host.now();
+        self.advance_overdue(now);
         let before = self.chosen.get(&id).cloned();
         // Watched from here: a commit of these actions that writes the value ends the watch.
         self.host.values.watch(id, Some(self.bound_text(id)));
-        let mut error = None;
-        let mut dispatched = false;
-        // What `change` carries: the value the control shows after its
-        // `input`, as the web's `change` reads the element that action left.
-        let mut carried = std::borrow::Cow::Borrowed(value);
-        for &kind in kinds {
-            let event = match kind {
-                EventKind::Input => Event::Input(value.into()),
-                _ => Event::Change((&*carried).into()),
-            };
-            // A control its input disabled loses the focus before its change.
-            if dispatched {
-                error = error.or(self.blur_disabled_now());
-            }
-            if self.host.runner().handlers_of(id).contains(&kind) {
-                error = error.or(self.host.dispatch_at(id, event, now));
-                dispatched = true;
-                if kind == EventKind::Input && !self.host.values.watching(id) {
-                    carried = self.bound_text(id).into();
+        let (error, after) = self.defer_role_recovery(|p| {
+            let mut error = None;
+            let mut dispatched = false;
+            // What `change` carries: the value the control shows after its
+            // `input`, as the web's `change` reads the element that action left.
+            let mut carried = std::borrow::Cow::Borrowed(value);
+            for &kind in kinds {
+                let event = match kind {
+                    EventKind::Input => Event::Input(value.into()),
+                    _ => Event::Change((&*carried).into()),
+                };
+                // A control its input disabled loses the focus before its change.
+                if dispatched {
+                    error = error.or(p.blur_disabled_now());
+                }
+                if p.host.runner().handlers_of(id).contains(&kind) {
+                    error = error.or(p.host.dispatch_at(id, event, now));
+                    dispatched = true;
+                    if kind == EventKind::Input && !p.host.values.watching(id) {
+                        carried = p.bound_text(id).into();
+                    }
                 }
             }
-        }
-        let after = self.after_commit();
+            (error, p.after_commit())
+        });
         let committed = !self.host.values.watching(id);
         if let Some(e) = error.or(after) {
             return Err(e);

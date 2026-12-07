@@ -121,3 +121,198 @@ fn a_press_at_nan_is_refused_not_held() {
     );
     assert_eq!(a.receipts.len(), 1);
 }
+
+#[test]
+fn dispatch_at_yields_when_due_timer_removes_watched_role_member() {
+    // Round 5 A4: a due timer that removes the watched focused role member must yield
+    // `needs_apply` before independent later timers or the waiting input run.
+    let source = r#"component App
+  state tabs = ["a", "b", "c", "d"]
+  state disableC = false
+  state pressed = false
+  task dropB mount
+    after(10, doDrop)
+  task disable mount
+    after(20, doDisable)
+  action doDrop
+    tabs = tabs.filter(t => t != "b")
+  action doDisable
+    disableC = true
+  action onPress
+    pressed = true
+  view
+    column
+      row role="tablist" aria-label="Views"
+        for t in tabs key=t
+          button t id=t role="tab" testId=t disabled=(disableC && t == "c")
+      button "Go" testId="go" press=onPress
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut r = Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
+    let view = |r: &Runner<()>, name: &str| {
+        let k = r.kernel();
+        k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
+    };
+    let b = view(&r, "b");
+    let go = view(&r, "go");
+    r.kernel_mut().watch_focus(Some(b), false, None);
+    let first = r.dispatch_at(go, Event::Press, 20.);
+    assert!(first.error.is_none(), "{:?}", first.error);
+    assert!(first.needs_apply, "must yield on watched-focus removal");
+    assert_eq!(first.now_ms, 10.);
+    assert!(r.kernel().has_removed_focus());
+    assert_eq!(r.slot("disableC"), Some(&Value::Bool(false)));
+    assert_eq!(r.slot("pressed"), Some(&Value::Bool(false)));
+    assert!(r.kernel_mut().take_removed_focus().is_some());
+    let rest = r.advance_timed(20.);
+    assert!(rest.error.is_none(), "{:?}", rest.error);
+    assert!(!rest.needs_apply);
+    assert_eq!(r.slot("disableC"), Some(&Value::Bool(true)));
+    assert_eq!(r.slot("pressed"), Some(&Value::Bool(true)));
+}
+
+#[test]
+fn held_input_removal_yields_before_later_held_input_and_later_timer() {
+    // Round 6 B5: a held Press removing the watched focused role member must yield `needs_apply`
+    // before a second held input or a later timer runs.
+    let source = r#"component App
+  state tabs = ["a", "b", "c", "d"]
+  state seed = 0
+  state seen = 0
+  state disableC = false
+  state second = false
+  task bump mount
+    after(5, doBump)
+  task onSeed key=seed
+    change(doSeed)
+  task disable mount
+    after(20, doDisable)
+  action doBump
+    seed = 1
+  action doSeed
+    seen = seed
+  action doDrop
+    tabs = tabs.filter(t => t != "b")
+  action doDisable
+    disableC = true
+  action doSecond
+    second = true
+  view
+    column
+      row role="tablist" aria-label="Views"
+        for t in tabs key=t
+          button t id=t role="tab" testId=t disabled=(disableC && t == "c")
+      button "Drop" testId="drop" press=doDrop
+      button "Second" testId="second" press=doSecond
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut r = Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
+    let view = |r: &Runner<()>, name: &str| {
+        let k = r.kernel();
+        k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
+    };
+    let (b, drop, second_btn) = (view(&r, "b"), view(&r, "drop"), view(&r, "second"));
+    r.kernel_mut().watch_focus(Some(b), false, None);
+    // Drain the initial mount firing of `onSeed` at 0 ms so `doBump` at 5 ms triggers `change`.
+    let boot_change = r.advance_timed(0.);
+    assert!(boot_change.error.is_none());
+    // 10 ms Press is held behind the 5 ms bump/change yield; 15 ms Press queues behind it.
+    let a1 = r.dispatch_at(drop, Event::Press, 10.);
+    assert!(a1.needs_apply && a1.error.is_none());
+    let a2 = r.dispatch_at(second_btn, Event::Press, 15.);
+    assert!(a2.needs_apply && a2.error.is_none());
+    assert_eq!(r.slot("seen"), Some(&Value::Number(1.)));
+    assert_eq!(r.slot("disableC"), Some(&Value::Bool(false)));
+    assert_eq!(r.slot("second"), Some(&Value::Bool(false)));
+    // Advancing to 20 ms runs the 10 ms held Press (removing B) and must yield before the 15 ms
+    // held Press and before the 20 ms doDisable timer.
+    let a3 = r.advance_timed(20.);
+    assert!(a3.error.is_none(), "{:?}", a3.error);
+    assert!(
+        a3.needs_apply,
+        "held Press removal must yield before next held input"
+    );
+    assert!(r.kernel().has_removed_focus());
+    assert_eq!(r.slot("second"), Some(&Value::Bool(false)));
+    assert_eq!(r.slot("disableC"), Some(&Value::Bool(false)));
+    assert!(r.kernel_mut().take_removed_focus().is_some());
+    let a4 = r.advance_timed(20.);
+    assert!(a4.error.is_none(), "{:?}", a4.error);
+    assert!(!a4.needs_apply);
+    assert_eq!(r.slot("second"), Some(&Value::Bool(true)));
+    assert_eq!(r.slot("disableC"), Some(&Value::Bool(true)));
+}
+
+#[test]
+fn two_announced_sources_yield_after_first_removes_watched_focus() {
+    struct BoolSources;
+    impl DataSource for BoolSources {
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, crate::DataError> {
+            Ok(Value::Bool(false))
+        }
+    }
+    let source = r#"component App
+  resource dropB = s1() as shape bool
+  resource disableC = s2() as shape bool
+  view
+    column
+      row role="tablist" aria-label="Views"
+        button "a" id="a" role="tab" testId="a"
+        if not dropB
+          button "b" id="b" role="tab" testId="b"
+        button "c" id="c" role="tab" testId="c" disabled=disableC
+        button "d" id="d" role="tab" testId="d"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut r = Runner::boot(
+        plan,
+        BoolSources,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let b = {
+        let k = r.kernel();
+        k.node_by_key(k.find_by_test_id("b")[0]).unwrap().id
+    };
+    r.kernel_mut().watch_focus(Some(b), false, None);
+    r.faults()
+        .answer_source("s1", serde_json::json!(true))
+        .unwrap();
+    r.faults()
+        .answer_source("s2", serde_json::json!(true))
+        .unwrap();
+    r.announce_source("s1");
+    r.announce_source("s2");
+    let first = r.land_then();
+    assert!(first.error.is_none(), "{:?}", first.error);
+    assert!(first.needs_apply, "must yield after first source removes B");
+    assert!(r.kernel().has_removed_focus());
+    assert!(r.has_announced(), "second source must remain queued");
+    let c = {
+        let k = r.kernel();
+        k.node_by_key(k.find_by_test_id("c")[0]).unwrap().id
+    };
+    assert_ne!(
+        r.kernel()
+            .node(c)
+            .unwrap()
+            .props
+            .bool(exact_kernel::PropId::Disabled),
+        Some(true),
+        "second source must not disable C before recovery"
+    );
+    assert!(r.kernel_mut().take_removed_focus().is_some());
+    let rest = r.land_then();
+    assert!(rest.error.is_none(), "{:?}", rest.error);
+    assert!(!rest.needs_apply);
+    assert_eq!(
+        r.kernel()
+            .node(c)
+            .unwrap()
+            .props
+            .bool(exact_kernel::PropId::Disabled),
+        Some(true)
+    );
+}
