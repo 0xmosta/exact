@@ -8,6 +8,20 @@
 use crate::generated::{PropId, PropKind};
 use smol_str::SmolStr;
 
+/// Refusal detail shared by every non-web target for authored set positions.
+pub const ARIA_SET_NATIVE_REFUSAL: &str = "native reporting of a written position is not built yet (expo/exact#2779); until then, put the position in the label text";
+
+impl PropId {
+    /// The author-facing name and minimum for a set position attribute.
+    pub fn aria_set_number(self) -> Option<(&'static str, i32)> {
+        match self {
+            Self::AccessibilityPosInSet => Some(("aria-posinset", 1)),
+            Self::AccessibilitySetSize => Some(("aria-setsize", -1)),
+            _ => None,
+        }
+    }
+}
+
 /// The list column's width a `navigationSplit` value names, in px: a whole
 /// number from 1 to 999999, digits with no leading zero, and nothing else (LLP
 /// 1127 D1), whose values every float type holds exactly; any other word names

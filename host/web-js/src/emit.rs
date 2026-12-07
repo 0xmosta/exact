@@ -9,7 +9,7 @@
 //! last. Everything reactive is lazy, so declaration order is free.
 
 use crate::code::{self, Scope, Uses};
-use crate::style;
+use crate::{style, svg_lengths};
 use exact_kernel::{NodeType, PropId};
 use exact_plan::{BindingKind, EventKind, NodesId, Plan, Value};
 use exact_web::host::template::{omits_empty, Parts};
@@ -59,7 +59,7 @@ mod resources;
 #[path = "rows.rs"]
 mod rows;
 #[path = "said.rs"]
-mod said;
+pub(crate) mod said;
 #[path = "sides.rs"]
 mod sides;
 #[path = "sites.rs"]
@@ -206,6 +206,7 @@ struct Em<'a> {
     path_arms: Vec<bool>,
     /// Per-node and per-arm `sharedElement` arrival summaries (`motion.rs`).
     shared: motion::SharedPlan,
+    set_positions: Vec<(PropId, Option<String>)>,
 }
 
 /// The runner's reserved sources the JS runtime answers itself: the page's
@@ -320,6 +321,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         routes: navigation::deferred_route_sites(plan),
         path_arms: sites::instance_paths(plan),
         shared,
+        set_positions: said::plan_set_positions(plan),
     };
     em.heights = em.drag_targets(PropId::HeightDragFor);
     em.transforms = em.drag_targets(PropId::TransformDragFor);
@@ -1177,7 +1179,7 @@ impl Em<'_> {
                         && v.as_str().is_some_and(exact_plan::shortcut::portable))
                     && (b.kind != BindingKind::Prop
                         || !exact_runner::bridge::prop_value(b.id, &v)
-                            .is_err_and(|e| crate::svg_lengths::refused(&e)))
+                            .is_err_and(|e| said::deferred_prop_refusal(&e)))
                 {
                     continue;
                 }
@@ -1223,9 +1225,7 @@ impl Em<'_> {
                         format!("()=>{{const v=({f})();return v==null?v:!v}}")
                     } else if prop == PropId::GlassGroup {
                         format!("()=>{{const v=({f})();return v===-1?\"auto\":v}}")
-                    } else if let Some(value) =
-                        crate::svg_lengths::binding(&mut self.uses, prop, &f, &e)
-                    {
+                    } else if let Some(value) = svg_lengths::binding(&mut self.uses, prop, &f, &e) {
                         value
                     } else if matches!(prop, PropId::Wakelock | PropId::Orientationlock) {
                         // The value as computed, which wakelock.js and orientationlock.js journal.

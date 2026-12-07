@@ -293,7 +293,10 @@ pub fn prop_value(id: u16, value: &Value) -> Result<(PropId, PropValue), BridgeE
                 if n.is_finite()
                     && n.fract() == 0.0
                     && *n >= i64::MIN as f64
-                    && *n < -(i64::MIN as f64) =>
+                    && *n < -(i64::MIN as f64)
+                    && prop.aria_set_number().is_none_or(|(_, min)| {
+                        (f64::from(min)..=f64::from(i32::MAX)).contains(n)
+                    }) =>
             {
                 PropValue::Int(*n as i64)
             }

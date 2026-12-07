@@ -61,6 +61,11 @@ fn native_bakes_refuse_composition_handlers_by_name_and_web_admits_them() {
             "{p}/{t}"
         );
     }
+    let err = id("web", "aarch64-linux-android").unwrap_err();
+    assert!(
+        err.contains("android does not support compositionend, compositionstart"),
+        "{err}"
+    );
     let bytes = contract::compile_path(&source).unwrap().encode();
     std::fs::create_dir(dir.join("app")).unwrap();
     std::fs::rename(&source, dir.join("app/app.contract")).unwrap();
@@ -70,6 +75,233 @@ fn native_bakes_refuse_composition_handlers_by_name_and_web_admits_them() {
     let inputs = serde_json::json!({"platform": "linux"});
     let err = crate::receipt::plan_graph(&bytes, &inputs, "x86_64-unknown-linux-gnu", &dir);
     assert!(err.unwrap_err().ends_with(msg));
+}
+
+#[test]
+fn native_bakes_refuse_set_positions_by_name_and_web_admits_them() {
+    let dir = app("set-position");
+    let src = "component Repro\n  view\n    column role=\"listbox\" aria-label=\"Fruits\"\n      text \"Apple\" role=\"option\" aria-selected=false aria-posinset=5 aria-setsize=100\n      text \"Pear\" role=\"option\" aria-setsize=-1\n";
+    let source = dir.join("app.contract");
+    std::fs::write(&source, src).unwrap();
+    let mut manifest = Manifest::read(&dir).unwrap();
+    manifest.json["deploy"]["store"] = serde_json::json!({ "windows": "0" });
+    let id = |p, t| super::compatibility_id(&dir, p, t, &manifest, Some(""), false);
+    let check_err = |p: &str, e: &str| {
+        e.contains(&format!("{p} does not support aria-posinset, aria-setsize"))
+            && e.contains("expo/exact#2779")
+            && e.contains("label text")
+    };
+    for (p, t, named) in TARGETS
+        .into_iter()
+        .map(|(p, t)| (p, t, if t.contains("tvos") { "tvos" } else { p }))
+        .chain([
+            ("ios", "aarch64-apple-tvos-sim", "tvos"),
+            ("ios", "aarch64-apple-watchos", "watchos"),
+            ("ios", "aarch64-apple-darwin", "macos"),
+            ("ios", "x86_64-unknown-linux-gnu", "linux"),
+            ("macos", "aarch64-apple-ios", "ios"),
+            ("ios", "x86_64-pc-windows-msvc", "windows"),
+            ("ios", "x86_64-linux", "ios"),
+            ("ios", "wasm32-unknown-unknown", "ios"),
+            ("linux", "x86_64-unknown-linux-gnu", "linux"),
+            ("linux", "aarch64-linux-android", "android"),
+            ("windows", "x86_64-pc-windows-gnu", "windows"),
+            ("web", "aarch64-linux-android", "web"),
+            ("web", "aarch64-apple-darwin", "web"),
+            ("web", "aarch64-apple-tvos", "web"),
+        ])
+    {
+        assert!(
+            id(p, t).map_or_else(|e| p != "web" && check_err(named, &e), |_| p == "web"),
+            "{p}/{t}"
+        );
+    }
+    let bytes = contract::compile_path(&source).unwrap().encode();
+    std::fs::create_dir(dir.join("app")).unwrap();
+    std::fs::rename(&source, dir.join("app/app.contract")).unwrap();
+    let err = id("macos", "aarch64-apple-darwin").unwrap_err();
+    assert!(check_err("macos", &err), "{err}");
+    for (platform, target, named) in [
+        (Some("linux"), "x86_64-unknown-linux-gnu", "linux"),
+        (Some("ios"), "aarch64-apple-tvos", "tvos"),
+        (Some("ios"), "aarch64-apple-darwin", "macos"),
+        (Some("ios"), "x86_64-linux", "ios"),
+        (Some(""), "x86_64-unknown-linux-gnu", "linux"),
+        (None, "x86_64-unknown-linux-gnu", "linux"),
+        (None, "aarch64-apple-darwin", "macos"),
+        (None, "aarch64-apple-ios", "ios"),
+        (None, "aarch64-apple-tvos", "tvos"),
+        (None, "aarch64-apple-watchos", "watchos"),
+        (None, "aarch64-linux-android", "android"),
+        (None, "x86_64-pc-windows-msvc", "windows"),
+        (None, "wasm32-unknown-unknown", "wasm32-unknown-unknown"),
+        (None, "", "non-web target"),
+    ] {
+        let inputs = platform.map_or_else(
+            || serde_json::json!({}),
+            |p| serde_json::json!({"platform": p}),
+        );
+        let err = crate::receipt::plan_graph(&bytes, &inputs, target, &dir).unwrap_err();
+        assert!(check_err(named, &err), "{platform:?}/{target}: {err}");
+    }
+    let mut web_android_receipt = None;
+    for target in [
+        "wasm32-unknown-unknown",
+        "aarch64-linux-android",
+        "aarch64-apple-tvos",
+    ] {
+        let compat = id("web", target).unwrap_or_else(|e| panic!("web/{target}: {e}"));
+        assert_eq!(compat.inputs["platform"], "web", "web/{target}");
+        let receipt: serde_json::Value = serde_json::from_str(&compat.to_json()).unwrap();
+        assert_eq!(receipt["inputs"]["platform"], "web", "receipt {target}");
+        let graph = crate::receipt::plan_graph(&bytes, &receipt["inputs"], target, &dir)
+            .unwrap_or_else(|e| panic!("web graph {target}: {e}"));
+        assert!(graph["artifacts"][0]["requires"]["faces"].is_null());
+        if target == "aarch64-linux-android" {
+            web_android_receipt = Some(receipt);
+        }
+    }
+    let web_android_receipt = web_android_receipt.unwrap();
+    // Combining composition handlers, authored set positions, and `scrollBy(x, y)` reports all refusals in one run.
+    let combined_src = "component Both\n  action a(v: string)\n    let x = v\n  action down\n    scrollBy(0, 200)\n  view\n    column\n      input value=\"\" compositionstart=a\n      button \"Down\" press=down\n      column role=\"listbox\" aria-label=\"Fruits\"\n        text \"Apple\" role=\"option\" aria-posinset=5 aria-setsize=100\n";
+    let combined_path = dir.join("app/app.contract");
+    std::fs::write(&combined_path, combined_src).unwrap();
+    let combined_bytes = contract::compile_path(&combined_path).unwrap().encode();
+    let web_android_both = id("web", "aarch64-linux-android").unwrap_err();
+    assert!(
+        web_android_both.contains("android does not support compositionstart")
+            && !web_android_both.contains("aria-posinset")
+            && !web_android_both.contains("scrollBy"),
+        "{web_android_both}"
+    );
+    let web_android_graph_both = crate::receipt::plan_graph(
+        &combined_bytes,
+        &web_android_receipt["inputs"],
+        "aarch64-linux-android",
+        &dir,
+    )
+    .unwrap_err();
+    assert!(
+        web_android_graph_both.contains("android does not support compositionstart")
+            && !web_android_graph_both.contains("aria-posinset"),
+        "{web_android_graph_both}"
+    );
+    let web_wasm_both = id("web", "wasm32-unknown-unknown").unwrap();
+    assert_eq!(web_wasm_both.inputs["platform"], "web");
+    assert!(crate::receipt::plan_graph(
+        &combined_bytes,
+        &web_wasm_both.inputs,
+        "wasm32-unknown-unknown",
+        &dir
+    )
+    .is_ok());
+    for (p, t, comp_who, set_who, apple_scroll) in [
+        ("linux", "x86_64-unknown-linux-gnu", "linux", "linux", false),
+        ("ios", "aarch64-apple-ios", "ios", "ios", true),
+        ("macos", "aarch64-apple-darwin", "macos", "macos", true),
+        ("ios", "aarch64-apple-tvos", "ios", "tvos", true),
+        ("ios", "aarch64-linux-android", "android", "android", true),
+    ] {
+        let err = id(p, t).unwrap_err();
+        assert!(
+            err.contains(&format!("{comp_who} does not support compositionstart"))
+                && check_err(set_who, &err)
+                && (err.contains("scrollBy(x, y)") == apple_scroll),
+            "compat {p}/{t}: {err}"
+        );
+        let inputs = serde_json::json!({"platform": p});
+        let graph_err = crate::receipt::plan_graph(&combined_bytes, &inputs, t, &dir).unwrap_err();
+        assert!(
+            graph_err.contains(&format!("{comp_who} does not support compositionstart"))
+                && check_err(set_who, &graph_err),
+            "graph {p}/{t}: {graph_err}"
+        );
+    }
+    // Set positions + `scrollBy(x, y)` without composition handlers still report both Apple refusals together.
+    std::fs::write(
+        &combined_path,
+        "component Pair\n  action down\n    scrollBy(0, 200)\n  view\n    column role=\"listbox\" aria-label=\"Fruits\"\n      text \"Apple\" role=\"option\" aria-posinset=5\n      button \"Down\" press=down\n",
+    )
+    .unwrap();
+    let pair_err = id("ios", "aarch64-apple-ios").unwrap_err();
+    assert!(
+        pair_err.contains("ios does not support aria-posinset")
+            && pair_err.contains("scrollBy(x, y)")
+            && pair_err.contains("Apple hosts"),
+        "{pair_err}"
+    );
+    let pair_web_android = id("web", "aarch64-linux-android").unwrap();
+    assert_eq!(pair_web_android.inputs["platform"], "web");
+    let pair_bytes = contract::compile_path(&combined_path).unwrap().encode();
+    assert!(crate::receipt::plan_graph(
+        &pair_bytes,
+        &pair_web_android.inputs,
+        "aarch64-linux-android",
+        &dir
+    )
+    .is_ok());
+    assert!(id("web", "wasm32-unknown-unknown").is_ok());
+    // Target-derived Android checks (sRGB colours and plain cohorts) stay unchanged under `--platform web --target aarch64-linux-android` across both `compat` and `plan_graph`.
+    let _ = std::fs::remove_file(&combined_path);
+    for (label, src) in [
+        (
+            "plain-p3",
+            "component P3\n  view\n    text \"Hi\" color=\"color(display-p3 1 0 0)\"\n",
+        ),
+        (
+            "option-p3",
+            "component P3\n  view\n    column role=\"listbox\" aria-label=\"Fruits\"\n      text \"Apple\" role=\"option\" aria-posinset=5 color=\"color(display-p3 1 0 0)\"\n",
+        ),
+    ] {
+        std::fs::write(&source, src).unwrap();
+        let p3_bytes = contract::compile_path(&source).unwrap().encode();
+        let err = id("web", "aarch64-linux-android").unwrap_err();
+        assert!(err.contains("outside sRGB"), "{label} compat: {err}");
+        let graph_err = crate::receipt::plan_graph(
+            &p3_bytes,
+            &web_android_receipt["inputs"],
+            "aarch64-linux-android",
+            &dir,
+        )
+        .unwrap_err();
+        assert!(
+            graph_err.contains("outside sRGB"),
+            "{label} graph: {graph_err}"
+        );
+        assert!(id("web", "wasm32-unknown-unknown").is_ok(), "{label}");
+        assert!(
+            crate::receipt::plan_graph(
+                &p3_bytes,
+                &serde_json::json!({"platform": "web"}),
+                "wasm32-unknown-unknown",
+                &dir,
+            )
+            .is_ok(),
+            "{label} web graph"
+        );
+    }
+    std::fs::write(
+        &source,
+        "component Hdr\n  view\n    column role=\"listbox\" aria-label=\"Fruits\"\n      text \"Apple\" role=\"option\" aria-posinset=5 color=\"color(rec2100-linear 2 2 2)\"\n",
+    )
+    .unwrap();
+    let hdr_bytes = contract::compile_path(&source).unwrap().encode();
+    assert!(id("web", "wasm32-unknown-unknown")
+        .unwrap_err()
+        .contains("CSS Color HDR"));
+    assert!(crate::receipt::plan_graph(
+        &hdr_bytes,
+        &serde_json::json!({"platform": "web"}),
+        "wasm32-unknown-unknown",
+        &dir,
+    )
+    .unwrap_err()
+    .contains("CSS Color HDR"));
+    std::fs::write(&source, "component Plain\n  view\n    text \"Hi\"\n").unwrap();
+    let plain_web_android = id("web", "aarch64-linux-android").unwrap();
+    let plain_android = id("android", "aarch64-linux-android").unwrap();
+    assert_eq!(plain_web_android.inputs["platform"], "android");
+    assert_eq!(plain_web_android.to_json(), plain_android.to_json());
 }
 
 /// A faced tool's signature is compiled into the binaries with its door

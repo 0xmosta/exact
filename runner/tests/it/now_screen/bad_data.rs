@@ -202,8 +202,13 @@ fn an_invalid_value_from_data_unsets_its_row_and_is_journaled() {
     r.act("paint", vec![Value::str("#445566")]).unwrap();
     assert!(has_background(&r));
     assert_eq!(position(&r), Some(exact_kernel::PropValue::Int(1)));
-    r.act("place", vec![Value::Number(1.5)]).unwrap();
-    assert_eq!(position(&r), None);
+    for invalid in [1.5, 0.] {
+        r.act("place", vec![Value::Number(invalid)]).unwrap();
+        assert_eq!(position(&r), None);
+    }
+    assert!(r
+        .journal()
+        .any(|l| l.contains("invalid accessibilityPosInSet value 0; unset")));
     r.act("place", vec![Value::Number(3.)]).unwrap();
     assert_eq!(position(&r), Some(exact_kernel::PropValue::Int(3)));
 }

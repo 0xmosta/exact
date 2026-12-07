@@ -129,7 +129,11 @@ fn attrs<'a>(tag: &str, attrs: impl IntoIterator<Item = &'a Attr>, errors: &mut 
                 "the watch lifts nothing to drag; remove `dataTransfer` from the watch entry",
             )),
             Some(AttrTarget::Prop(p) | AttrTarget::InvertedBoolProp(p)) if !admits_prop(p) => {
-                errors.push(fail("watch-prop", "the watch driver does not draw this prop; remove it from the watch entry"));
+                let why = p.aria_set_number().map_or(
+                    "the watch driver does not draw this prop; remove it from the watch entry",
+                    |_| exact_kernel::props::ARIA_SET_NATIVE_REFUSAL,
+                );
+                errors.push(fail("watch-prop", why));
             }
             Some(AttrTarget::Styles(_) | AttrTarget::Shorthand | AttrTarget::Flex) => {
                 if let Ok(rows) = contract_lower::style_values(&a.name, &a.value) {
@@ -430,6 +434,22 @@ mod tests {
         assert_eq!(errs.len(), 2);
         for (e, n) in errs.iter().zip(["compositionstart", "compositionend"]) {
             assert!(e.id == "watch-handler" && e.message.contains(n), "{e}");
+        }
+    }
+
+    #[test]
+    fn set_positions_are_refused_by_name() {
+        let src = "component Root\n  view\n    column role=\"listbox\" aria-label=\"Fruits\"\n      text \"Apple\" role=\"option\" aria-posinset=5 aria-setsize=100\n";
+        let errs = check(&contract_syntax::parse(src).unwrap()).unwrap_err();
+        assert_eq!(errs.len(), 2);
+        for (e, n) in errs.iter().zip(["aria-posinset", "aria-setsize"]) {
+            assert!(
+                e.id == "watch-prop"
+                    && e.message.contains(n)
+                    && e.message.contains("expo/exact#2779")
+                    && e.message.contains("label text"),
+                "{e}"
+            );
         }
     }
 }

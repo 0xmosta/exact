@@ -58,3 +58,174 @@ fn unused_component_anchor_insets_reuse_lowering_placement_checks() {
     let ids: Vec<_> = errs.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(ids, ["type-operand", "lower-anchor-inset"], "{errs:?}");
 }
+
+#[test]
+fn unused_component_set_numbers_refuse_non_numeric_literal_leaves() {
+    for (label, src, expect_ty, expect_line) in [
+        (
+            "string-posinset",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    text \"Apple\" role=\"option\" aria-posinset=\"5\"\n",
+            "`string`",
+            6,
+        ),
+        (
+            "string-setsize",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    text \"Apple\" role=\"option\" aria-setsize=\"10\"\n",
+            "`string`",
+            6,
+        ),
+        (
+            "bool-posinset",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    text \"Apple\" role=\"option\" aria-posinset=true\n",
+            "`bool`",
+            6,
+        ),
+        (
+            "template-posinset",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    text \"Apple\" role=\"option\" aria-posinset=`5`\n",
+            "`string`",
+            6,
+        ),
+        (
+            "option-none",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    text \"Apple\" role=\"option\" aria-posinset=none\n",
+            "`option`",
+            6,
+        ),
+        (
+            "option-some",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    text \"Apple\" role=\"option\" aria-posinset=some(5)\n",
+            "`option`",
+            6,
+        ),
+        (
+            "list-posinset",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    text \"Apple\" role=\"option\" aria-posinset=[5]\n",
+            "`list`",
+            6,
+        ),
+        (
+            "ternary-string",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  state ok = true\n  view\n    text \"Apple\" role=\"option\" aria-posinset=(ok ? \"5\" : \"6\")\n",
+            "`string`",
+            7,
+        ),
+        (
+            "match-string",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  props\n    maybe: option<string>\n  view\n    text \"Apple\" role=\"option\" aria-setsize=(match maybe { case some(v) => v, case none => \"10\" })\n",
+            "`string`",
+            8,
+        ),
+        (
+            "svg-foreign-object-string",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    svg width=100 height=100\n      foreignObject width=100 height=100\n        text \"Apple\" role=\"option\" aria-posinset=\"5\"\n",
+            "`string`",
+            8,
+        ),
+        (
+            "theme-color-mix-posinset",
+            "theme\n  brand = \"#112233\"\ncomponent App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    text \"Apple\" role=\"option\" aria-posinset=\"color-mix(in srgb, brand 50%, black)\"\n",
+            "`string`",
+            8,
+        ),
+        (
+            "theme-ternary-string-arms",
+            "theme\n  ink = \"#000\"\ncomponent App\n  view\n    text \"Hi\"\ncomponent Unused\n  state ok = true\n  view\n    text \"A\" role=\"option\" aria-posinset=(ok ? \"rgb(ink)\" : \"5\")\n",
+            "`string`",
+            9,
+        ),
+        (
+            "theme-ternary-setsize",
+            "theme\n  ink = \"#000\"\ncomponent App\n  view\n    text \"Hi\"\ncomponent Unused\n  state ok = true\n  view\n    text \"A\" role=\"option\" aria-setsize=(ok ? \"rgb(ink)\" : \"10\")\n",
+            "`string`",
+            9,
+        ),
+        (
+            "folded-template-concat-arm-posinset",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  state ok = true\n  view\n    text \"A\" role=\"option\" aria-posinset=(ok ? (`x` + \"y\") : \"5\")\n",
+            "`string`",
+            7,
+        ),
+        (
+            "folded-template-concat-arm-setsize",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  state ok = true\n  view\n    text \"A\" role=\"option\" aria-setsize=(ok ? (`x` + \"y\") : \"10\")\n",
+            "`string`",
+            7,
+        ),
+        (
+            "folded-template-concat-both-arms-posinset",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  state ok = true\n  view\n    text \"A\" role=\"option\" aria-posinset=(ok ? (`x` + \"y\") : (`a` + \"b\"))\n",
+            "`string`",
+            7,
+        ),
+        (
+            "folded-template-concat-both-arms-setsize",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  state ok = true\n  view\n    text \"A\" role=\"option\" aria-setsize=(ok ? (`x` + \"y\") : (`a` + \"b\"))\n",
+            "`string`",
+            7,
+        ),
+    ] {
+        let e = contract::compile(src).expect_err(label);
+        assert_eq!(e.id, "lower-attr-type", "{label}: {e}");
+        assert!(
+            e.message.contains("takes a whole number") && e.message.contains(expect_ty),
+            "{label}: {e}"
+        );
+        assert_eq!(e.span.line, expect_line, "{label}: {e}");
+    }
+    // Using the theme-named string component produces the same `lower-attr-type` refusal.
+    let used = contract::compile(
+        "theme\n  brand = \"#112233\"\ncomponent App\n  view\n    Unused()\ncomponent Unused\n  view\n    text \"Apple\" role=\"option\" aria-posinset=\"color-mix(in srgb, brand 50%, black)\"\n",
+    )
+    .expect_err("used theme-named string");
+    assert_eq!(used.id, "lower-attr-type", "{used}");
+    // Beside an earlier type error, `lint` still reports an out-of-range numeric arm next to a theme-named string leaf.
+    let errs = contract::compile_path_source_all(
+        std::path::Path::new("app.contract"),
+        "theme\n  ink = \"#000\"\ncomponent App\n  state ok = true\n  view\n    text \"A\" role=\"option\" aria-posinset=(ok ? 0 : \"rgb(ink)\")\n",
+        false,
+    )
+    .err()
+    .expect("type error + range error");
+    let ids: Vec<_> = errs.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(ids, ["type-branches", "lower-attr-value"], "{errs:?}");
+    // Unused and used components report the exact same folded span when template concats appear in one or both arms.
+    for expr in [
+        "(ok ? (`x` + \"y\") : \"5\")",
+        "(ok ? (`x` + \"y\") : (`a` + \"b\"))",
+    ] {
+        let unused_concat = contract::compile(&format!(
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  state ok = true\n  view\n    text \"A\" role=\"option\" aria-posinset={expr}\n"
+        ))
+        .expect_err(expr);
+        let used_concat = contract::compile(&format!(
+            "component App\n  view\n    Unused()\ncomponent Unused\n  state ok = true\n  view\n    text \"A\" role=\"option\" aria-posinset={expr}\n"
+        ))
+        .expect_err(expr);
+        assert_eq!(
+            unused_concat.id, "lower-attr-type",
+            "{expr}: {unused_concat}"
+        );
+        assert_eq!(
+            (
+                unused_concat.id,
+                unused_concat.span.line,
+                unused_concat.span.col
+            ),
+            (used_concat.id, used_concat.span.line, used_concat.span.col),
+            "{expr}"
+        );
+    }
+    // Filtered-out diagnostics in an unused component never crowd out a set-position diagnostic behind MAX_REFUSALS.
+    let noise: String = (0..25).map(|i| format!("      box bogus{i}=1\n")).collect();
+    let crowded = contract::compile(&format!(
+        "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    column\n{noise}      text \"A\" role=\"option\" aria-posinset=0\n"
+    ))
+    .expect_err("crowded unused component");
+    assert_eq!(crowded.id, "lower-attr-value", "{crowded}");
+    // Valid CSS theme expressions and unrelated `lower-attr-type` style diagnostics in unused components stay as on main.
+    contract::compile(
+        "theme\n  brand = \"#112233\"\ncomponent App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    box box-shadow=5 background-color=\"color-mix(in srgb, brand 50%, black)\"\n",
+    )
+    .expect("one-sidedness for unused CSS theme expressions and unrelated lower-attr-type");
+}

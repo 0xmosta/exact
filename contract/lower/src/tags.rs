@@ -790,6 +790,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "rel" => AttrTarget::Prop(p("rel")),
         "aria-activedescendant" => AttrTarget::Prop(p("accessibilityActiveDescendant")),
         "aria-selected" => AttrTarget::Prop(p("accessibilitySelected")),
+        "aria-posinset" => AttrTarget::Prop(PropId::AccessibilityPosInSet),
+        "aria-setsize" => AttrTarget::Prop(PropId::AccessibilitySetSize),
         "aria-expanded" => AttrTarget::Prop(p("accessibilityExpanded")),
         "aria-pressed" => AttrTarget::Prop(p("accessibilityPressed")),
         "aria-disabled" => AttrTarget::Prop(p("accessibilityDisabled")),
@@ -897,10 +899,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "textY" => AttrTarget::Prop(p("textY")),
         "textDx" => AttrTarget::Prop(p("textDx")),
         "textDy" => AttrTarget::Prop(p("textDy")),
-        "x1" => AttrTarget::Prop(p("x1")),
-        "y1" => AttrTarget::Prop(p("y1")),
-        "x2" => AttrTarget::Prop(p("x2")),
-        "y2" => AttrTarget::Prop(p("y2")),
+        "x1" | "y1" | "x2" | "y2" => AttrTarget::Prop(p(name)),
         _ => return None,
     })
 }

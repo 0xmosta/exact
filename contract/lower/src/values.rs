@@ -1247,7 +1247,7 @@ pub(crate) fn check_prop_value(
     if prop == PropId::ImageSource {
         symbols::check(value, span)?;
     }
-    if want == tags::PropTy::Int {
+    if want == tags::PropTy::Int && prop.aria_set_number().is_none() {
         if let Some(number) = numeric_literal(value) {
             if !whole_i64(number) {
                 return err(

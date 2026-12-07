@@ -281,3 +281,82 @@ fn empty_aria_and_field_hints_omit_in_js_output_and_rust_document() {
         assert!(html.contains("aria-expanded=\"false\"") && html.contains(" alt"));
     }
 }
+
+#[test]
+fn constant_computed_out_of_range_set_numbers_emit_runtime_guards() {
+    let plan = contract::compile(
+        r#"fn zero(): number = 0
+fn bad(): number = -2
+
+component App
+  view
+    column role="listbox" aria-label="Fruits"
+      text "Apple" role="option" aria-posinset=zero() aria-setsize=100
+      text "Pear" role="option" aria-posinset=2 aria-setsize=bad()
+      Child()
+
+component Child
+  derive place = 0
+  view
+    text "Plum" role="option" aria-posinset=place aria-setsize=50
+"#,
+    )
+    .unwrap();
+    let out = crate::emit::emit(&plan, false, false).unwrap();
+    assert!(!out.js.contains("\"aria-posinset\":\"0\""), "{}", out.js);
+    assert!(!out.js.contains("\"aria-setsize\":\"-2\""), "{}", out.js);
+    assert!(out.js.contains("\"aria-setsize\":\"100\""), "{}", out.js);
+    assert!(out.js.contains("\"aria-posinset\":\"2\""), "{}", out.js);
+    assert!(out.js.contains("\"aria-setsize\":\"50\""), "{}", out.js);
+    assert!(
+        out.js.contains("P(v0,\"aria-posinset\"")
+            && out.js.contains("P(v0,\"aria-setsize\"")
+            && out.js.contains("invalid aria-posinset value")
+            && out.js.contains("invalid aria-setsize value"),
+        "{}",
+        out.js
+    );
+    // A metered expression validates its set number inside `tg(...)` so a trap unsets once
+    // without also passing the trap handler's `null` through the range guard.
+    let metered = contract::compile(
+        "component App\n  state n = 5\n  view\n    text \"Apple\" role=\"option\" aria-posinset=range(n).length\n",
+    )
+    .unwrap();
+    let metered_js = crate::emit::emit(&metered, false, false).unwrap().js;
+    assert!(
+        metered_js.contains("P(e0,\"aria-posinset\",tg("),
+        "{metered_js}"
+    );
+    assert!(
+        metered_js.contains("invalid aria-posinset value"),
+        "{metered_js}"
+    );
+}
+
+#[test]
+fn omitted_set_numbers_emit_po_only_in_plans_that_use_them() {
+    let plain = contract::compile("component App\n  view\n    text \"Hi\"\n").unwrap();
+    let plain_js = crate::emit::emit(&plain, false, false).unwrap().js;
+    assert!(!plain_js.contains("Po("), "{plain_js}");
+
+    let branched = contract::compile(
+        r#"component App
+  state mode = "a" persist
+  view
+    column role="listbox"
+      if mode == "a"
+        text "Apple" role="option" aria-posinset=5 aria-setsize=100
+      else
+        text "Apple" role="option" aria-setsize=-1
+"#,
+    )
+    .unwrap();
+    let js = crate::emit::emit(&branched, false, false).unwrap().js;
+    assert!(js.contains("Po(v0,[\"aria-posinset\"])"), "{js}");
+    let served_arm = js
+        .split_once("\"aria-posinset\":\"5\"")
+        .expect("served arm")
+        .1;
+    let served_end = served_arm.find("},").unwrap_or(served_arm.len());
+    assert!(!served_arm[..served_end].contains("Po("), "{js}");
+}

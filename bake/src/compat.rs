@@ -316,19 +316,15 @@ pub(crate) fn compatibility_id_inner(
     let out = std::env::var_os("OUT_DIR").map(std::path::PathBuf::from);
     let other = crate::icon_rules::shipped(app_dir, plan, out.as_deref())?;
     let ships = other.as_ref().or(plan);
-    check_composition(
-        app_dir,
-        platform,
-        ships
-            .into_iter()
-            .chain(entries.values().map(|entry| &entry.plan)),
-    )?;
-    refuse_unrun_commands(
-        ships
-            .into_iter()
-            .chain(entries.values().map(|entry| &entry.plan)),
-        requested_platform,
-    )?;
+    let plans = || ships.into_iter().chain(entries.values().map(|e| &e.plan));
+    let has_set = match (
+        check_web_only(app_dir, Some(requested_platform), target, plans()),
+        refuse_unrun_commands(plans(), requested_platform),
+    ) {
+        (Ok(has_set), Ok(())) => has_set,
+        (Err(a), Err(b)) => return Err(format!("{a}\n{b}")),
+        (Err(e), Ok(())) | (Ok(_), Err(e)) => return Err(e),
+    };
     // From the plan that ships, which the APK's build reads: a TypeScript
     // bake's marks the resources its module answers, which link the host's
     // I/O, and the `app.contract` plan alone does not.
@@ -372,6 +368,10 @@ pub(crate) fn compatibility_id_inner(
         routes::apply(&mut compat, plan);
         crate::controls::derive(&mut compat, plan, manifest, platform, target)?;
     }
+    if has_set && requested_platform == "web" && platform != "web" {
+        compat.inputs["platform"] = serde_json::Value::String("web".into());
+        compat.id = compatibility_digest(&compat.inputs);
+    }
     if let Some(out) = std::env::var_os("OUT_DIR") {
         // A native artifact's composition is part of its cohort (LLP
         // 1047.001 D2), named before anything binds the id.
@@ -392,28 +392,50 @@ pub(crate) fn compatibility_id_inner(
     Ok(compat)
 }
 
-pub(crate) fn check_composition<'a>(
+pub(crate) fn check_web_only<'a>(
     app: &Path,
-    platform: &str,
+    platform: Option<&str>,
+    target: &str,
     plans: impl IntoIterator<Item = &'a exact_plan::Plan>,
-) -> Result<(), String> {
-    use exact_plan::EventKind::{Compositionend, Compositionstart};
-    if platform != "web" {
-        let names: std::collections::BTreeSet<_> = plans
-            .into_iter()
-            .flat_map(|plan| &plan.handlers)
-            .filter(|handler| matches!(handler.event, Compositionend | Compositionstart))
-            .map(|handler| handler.event.name())
-            .collect();
-        if !names.is_empty() {
-            return Err(format!(
-                "{}: {platform} does not support {}",
-                app.display(),
-                names.into_iter().collect::<Vec<_>>().join(", ")
-            ));
-        }
+) -> Result<bool, String> {
+    use exact_kernel::PropId;
+    use exact_plan::{BindingKind::Prop, EventKind::*};
+    use std::collections::BTreeSet;
+    let comp_p = platform.map(|p| [p, "android"][usize::from(target.contains("android"))]);
+    let (do_comp, do_set) = (comp_p.is_some_and(|p| p != "web"), platform != Some("web"));
+    let (mut comp, mut set) = (BTreeSet::new(), BTreeSet::new());
+    for p in plans {
+        let hs = p.handlers.iter().filter(|_| do_comp);
+        let c = hs.filter(|h| matches!(h.event, Compositionend | Compositionstart));
+        comp.extend(c.map(|h| h.event.name()));
+        let bs = p.bindings.iter().filter(|b| b.kind == Prop);
+        set.extend(bs.filter_map(|b| Some(PropId::from_wire(b.id)?.aria_set_number()?.0)));
     }
-    Ok(())
+    let has_set = !set.is_empty();
+    let join = |s: BTreeSet<&str>| s.into_iter().collect::<Vec<_>>().join(", ");
+    let (app, mut errs) = (app.display(), Vec::new());
+    if let (false, Some(p)) = (comp.is_empty(), comp_p) {
+        errs.push(format!("{app}: {p} does not support {}", join(comp)));
+    }
+    if do_set && has_set {
+        let hosts = [
+            "tvos", "watchos", "android", "ios", "macos", "darwin", "windows", "linux",
+        ];
+        let known = || hosts.into_iter().find(|p| target.contains(p));
+        let who = (target.matches('-').count() >= 2)
+            .then(known)
+            .flatten()
+            .or(platform.filter(|p| !p.is_empty()))
+            .or_else(known)
+            .map(|p| if p == "darwin" { "macos" } else { p })
+            .or_else(|| (!target.is_empty()).then_some(target))
+            .unwrap_or("non-web target");
+        let (list, why) = (join(set), exact_kernel::props::ARIA_SET_NATIVE_REFUSAL);
+        errs.push(format!("{app}: {who} does not support {list}: {why}"));
+    }
+    errs.is_empty()
+        .then_some(has_set)
+        .ok_or_else(|| errs.join("\n"))
 }
 
 /// The faced tools compiled into this binary's doors (LLP 1133.023 D8, LLP 1111.000 D1).

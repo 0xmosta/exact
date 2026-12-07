@@ -165,6 +165,17 @@ by name pending their slices, and the web wasm target ignores them until its
 slice. The admission excludes `compositionupdate`, the Markdown editor,
 `KeyboardEvent.keyCode` and changes to bound-value write-back.
 
+**Authored set position and size (`aria-posinset`, `aria-setsize`, Charlie,
+2026-12-05; #2779):** an element with a literal `role="option"` outside a
+`list virtualized=true` takes `aria-posinset` (a whole number from 1 through
+2147483647) and `aria-setsize` (a whole number from 0 through 2147483647, or
+`-1` for an unknown size); a computed value outside that range is unset and
+journaled. The web targets write both; native builds, the terminal and watchOS
+refuse them by name pending their slices. Reporting written values on Linux,
+Windows and Android is owed, not ruled out, and the other set-item roles (`tab`,
+`radio`, `menuitem`, `row`, `treeitem`, `listitem`, `article`) follow in later
+slices.
+
 **Taken off (Charlie, 2026-09-23: "Take off Messages as the Snapback4
 consumer. We don't need that on the list"):** the trade for web rendering
 (LLP 1048, below). Messages is no longer the Snapback4 consumer admitted

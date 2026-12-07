@@ -2226,6 +2226,10 @@ A literal `role` must name a concrete ARIA role, or it is refused.
 | ARIA attribute | Value | Meaning |
 | --- | --- | --- |
 | `aria-actions` | Space-separated element ids | Offers each target's press under its accessible name. A literal reference must name another element with a literal id in the expanded view and a press handler or link destination. Computed references resolve against mounted elements. |
+| `aria-posinset` | Whole number `1..=2147483647` | One-based position of an option in a hand-windowed set. A computed value outside the range is unset and journaled. |
+| `aria-setsize` | Whole number `0..=2147483647`, or `-1` (size unknown) | Total count of items in a hand-windowed set (WAI-ARIA 1.2). A computed value outside the range is unset and journaled. |
+
+The two attributes `aria-posinset` and `aria-setsize` are written on the web, on an element with a literal `role="option"`; a native, terminal or watchOS build that meets them stops and names them, and they are refused anywhere inside a `list virtualized=true`, which numbers its own rows.
 
 A known attribute binds to the module's box, and the box takes only layout,
 box and paint rows, handlers, `testId`, `id`, `class`, `data-*`, `role`, ARIA,

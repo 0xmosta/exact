@@ -167,7 +167,7 @@ pub fn static_tree(
                         value,
                     }),
                     Err(bridge::BridgeError::Unset(_)) => {}
-                    Err(e) if crate::svg_lengths::refused(&e) => {}
+                    Err(e) if crate::emit::said::deferred_prop_refusal(&e) => {}
                     Err(e) => return Err(format!("node {i}: {e:?}")),
                 },
                 (BindingKind::Prop, None) => {

@@ -1168,8 +1168,8 @@ impl Em<'_> {
         props: &exact_kernel::SortedMap<String, String>,
     ) {
         // Clear stale attributes for literal `""` values stripped by `omits_empty`
-        // when adoption reuses a served element from another branch.
-        let mut omitted: Vec<(PropId, Option<String>)> = Vec::new();
+        // or omitted set-position props when adoption reuses a served element from another branch.
+        let mut omitted = self.set_positions.clone();
         for b in self
             .plan
             .node(NodesId(i))
@@ -1177,15 +1177,15 @@ impl Em<'_> {
             .iter()
             .map(|b| self.plan.binding(b))
         {
-            if b.kind != BindingKind::Prop {
-                continue;
-            }
-            let Some(prop) =
-                PropId::from_wire(b.id).filter(|p| p.kind() == exact_kernel::PropKind::Str)
+            let Some(prop) = (b.kind == BindingKind::Prop)
+                .then(|| PropId::from_wire(b.id))
+                .flatten()
             else {
                 continue;
             };
-            let entry = style::literal(self.plan, self.plan.code(b.expr))
+            let entry = (prop.kind() == exact_kernel::PropKind::Str)
+                .then(|| style::literal(self.plan, self.plan.code(b.expr)))
+                .flatten()
                 .filter(|v| v.as_str() == Some(""))
                 .and_then(|_| style::prop_name(node_type, prop).ok())
                 .filter(|name| exact_web::host::template::omits_empty(prop, name));

@@ -712,9 +712,11 @@ pub fn plan_graph_entry(
 ) -> Result<Value, String> {
     let manifest = contract::Manifest::read(app)?;
     let plan = decode_graph_plan(plan_bytes, &manifest, entry)?;
-    if let Some(platform) = inputs["platform"].as_str() {
-        crate::compat::check_composition(app, platform, [&plan])?;
+    let p = inputs["platform"].as_str();
+    if let Some(c) = [p, Some("android")][usize::from(target.contains("android"))] {
+        crate::colors::check_plan(app, &plan, c)?;
     }
+    crate::compat::check_web_only(app, p, target, [&plan])?;
     let mut inputs = inputs.clone();
     if !target.contains("watchos") {
         crate::icon_rules::raster_inputs(app, &mut inputs, [&plan])?;
