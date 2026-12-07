@@ -287,6 +287,52 @@ fn a_finger_that_scrolls_across_a_range_sets_nothing_and_a_tap_sets_it() {
     assert_eq!(log(&p), "i7 c7 ", "a tap sets the value under it, once");
 }
 
+/// A range turned a quarter by its `transform`: its track runs down the screen.
+const TURNED: &str = r#"component App
+  state level = 50
+  state log = ""
+  action slide(v: number)
+    level = v
+    log = `${log}i${v} `
+  action settle(v: number)
+    log = `${log}c${v} `
+  view
+    column width=400
+      input type="range" min=0 max=100 step=1 value=level input=slide change=settle testId="r" width=200 height=20 transform="matrix(0, 1, -1, 0, 0, 0)"
+      box height=300
+"#;
+
+/// A finger is told from the page by the track's own axes: along a turned
+/// track it drags the thumb as a mouse does, and across it it is the page's.
+#[test]
+fn a_finger_along_a_turned_ranges_track_drags_it() {
+    let mut dragged = Vec::new();
+    for pointer in [PointerKind::Mouse, PointerKind::Touch] {
+        let mut p = boot(TURNED);
+        p.set_pointer_kind(pointer);
+        let (x, y, w, h) = p.box_of(named(&p, "r")).unwrap().rect;
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        drag(&mut p, (x, y), &[(x, y + 20.0), (x, y + 40.0)]);
+        dragged.push(level(&p));
+    }
+    assert!(
+        dragged[0] > 50.0,
+        "the mouse drag moves the thumb: {dragged:?}"
+    );
+    assert_eq!(dragged[0], dragged[1], "a finger drags as the mouse does");
+
+    let mut p = boot(TURNED);
+    p.set_pointer_kind(PointerKind::Touch);
+    let (x, y, w, h) = p.box_of(named(&p, "r")).unwrap().rect;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    drag(&mut p, (x, y), &[(x + 40.0, y + 3.0), (x + 80.0, y + 6.0)]);
+    assert_eq!(
+        log(&p),
+        "",
+        "a finger across the turned track is the page's"
+    );
+}
+
 const KEYED: &str = r#"component App
   state level = 50
   state log = ""

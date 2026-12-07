@@ -67,6 +67,7 @@ impl Painter {
             || p.scale != (1.0, 1.0)
             || p.rotate != 0.0
             || p.rotate_axis.is_3d()
+            || p.transform.is_some()
             || p.press != 1.0
             || p.press_translate != [0.0; 4]
             || p.press_background != 0.0
@@ -162,8 +163,7 @@ impl Painter {
         let rect = self.node_rect(node, offset, p);
         let (x, y, w, h) = rect;
         let box_ts = if p.moves() {
-            let origin = s.transform_origin.resolve(w, h);
-            ts.pre_concat(p.transform(rect, origin))
+            ts.pre_concat(p.node_transform(node, rect))
         } else {
             ts
         };

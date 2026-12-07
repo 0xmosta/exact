@@ -234,7 +234,8 @@ impl super::PaintedBox {
             None => (x, y),
         };
         let rect = self.scroll_rect();
-        Some((lx - rect.0, ly - rect.1))
+        let (lx, ly) = (lx - rect.0, ly - rect.1);
+        (lx.is_finite() && ly.is_finite()).then_some((lx, ly))
     }
 
     /// Whether the point survives the border's corner cutouts, in hit space.

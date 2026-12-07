@@ -170,8 +170,10 @@ pub trait Backend {
     /// A new frame of this size in points at this scale, cleared to the
     /// page's colour ([`Backend::page`]; white until one is told).
     fn begin(&mut self, width: f32, height: f32, scale: f32);
-    /// The raster backing's origin and size in device pixels after `begin`.
-    fn raster_extent(&self) -> Option<crate::placement::RasterExtent> {
+    /// The raster backing after `begin`, as [`crate::placement::PixelSpace`]
+    /// gives it; `None` for a backend whose backing is the frame's own
+    /// points over the window.
+    fn pixel_space(&self) -> Option<crate::placement::PixelSpace> {
         None
     }
     /// Release idle renderer storage, keeping the visible frame unless hidden.
@@ -308,6 +310,11 @@ pub trait Backend {
     fn pop_filter(&mut self) {}
     /// Composite a rendered canvas child (not a decoded image asset).
     fn surface_image(&mut self, pixels: Arc<Pixmap>, dst: Rect4);
+    /// [`Self::surface_image`] with `dst` in the backing's points
+    /// ([`Self::pixel_space`]).
+    fn backing_image(&mut self, pixels: Arc<Pixmap>, dst: Rect4) {
+        self.surface_image(pixels, dst);
+    }
     /// Composite a 2D canvas's bitmap into `dst`, clipped (LLP 1056 D7).
     fn canvas(&mut self, pixels: &Arc<Pixmap>, dst: Rect4, clips: &[Shape], ts: Transform);
     /// Composite a canvas snapshot whose changed backing pixels are known.

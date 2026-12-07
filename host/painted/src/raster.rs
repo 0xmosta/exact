@@ -69,6 +69,7 @@ pub struct Raster {
     /// The device pixel at the frame's top-left: a picture of part of the
     /// page (`paint/box_filter.rs`) starts where that part does.
     origin: (f32, f32),
+    view: Option<Transform>,
     width: u32,
     height: u32,
     clips: Vec<Option<Rc<Mask>>>,
@@ -101,21 +102,6 @@ impl Raster {
         Raster::default()
     }
 
-    pub(crate) fn transparent() -> Self {
-        Self {
-            transparent: true,
-            ..Self::default()
-        }
-    }
-
-    /// A transparent picture whose top-left is device pixel `origin`.
-    pub(crate) fn transparent_at(origin: (f32, f32)) -> Self {
-        Self {
-            origin,
-            ..Self::transparent()
-        }
-    }
-
     fn active_clip(&self) -> Option<&Rc<Mask>> {
         let idx = self.clips.len().checked_sub(1)?;
         if let Some(mask) = self.clips[idx].as_ref() {
@@ -131,6 +117,7 @@ impl Raster {
     }
 
     fn device(&self, ts: Transform) -> Transform {
+        let ts = self.view.map_or(ts, |v| v.pre_concat(ts));
         let dev = Transform::from_scale(self.scale, self.scale).pre_concat(ts);
         match self.origin {
             (0.0, 0.0) => dev,
@@ -380,8 +367,13 @@ impl Backend for Raster {
         self.frame_storage = Some(pixels);
     }
 
-    fn raster_extent(&self) -> Option<crate::placement::RasterExtent> {
-        Some((self.origin, (self.width, self.height)))
+    fn pixel_space(&self) -> Option<crate::placement::PixelSpace> {
+        let to_backing = self.view.unwrap_or_default();
+        let to_backing = match self.origin {
+            (0.0, 0.0) => to_backing,
+            (x, y) => to_backing.post_translate(-x / self.scale, -y / self.scale),
+        };
+        Some((to_backing, (self.width, self.height)))
     }
 
     fn begin_damage(
@@ -995,6 +987,14 @@ impl Backend for Raster {
 
     fn surface_image(&mut self, image: Arc<Pixmap>, dst: Rect4) {
         self.canvas(&image, dst, &[], Transform::identity());
+    }
+
+    fn backing_image(&mut self, image: Arc<Pixmap>, dst: Rect4) {
+        // The view and origin are what carry the frame's points to the
+        // backing's; `dst` is there already.
+        let (view, origin) = (self.view.take(), std::mem::take(&mut self.origin));
+        self.surface_image(image, dst);
+        (self.view, self.origin) = (view, origin);
     }
 
     fn canvas(&mut self, image: &Arc<Pixmap>, dst: Rect4, clips: &[Shape], ts: Transform) {

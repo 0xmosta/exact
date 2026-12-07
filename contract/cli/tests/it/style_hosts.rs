@@ -39,9 +39,9 @@ fn svg_blends_draw_on_every_graphical_host() {
 
 #[test]
 fn best_effort_and_an_unset_value_say_nothing() {
-    // A backdrop blur differs on iOS and macOS, and a turned box's shadow
-    // where the paint walk draws: `vocab` says both, the lint neither.
-    let glass = "component App\n  view\n    column\n      box backdrop-filter=\"blur(8px)\" filter=\"drop-shadow(2px 2px 2px #000000)\" width=20 height=20\n      svg width=20 height=20\n        rect width=10 height=10 mix-blend-mode=\"normal\"\n";
+    // A backdrop blur differs on iOS and macOS: `vocab` says so, the lint
+    // does not.
+    let glass = "component App\n  view\n    column\n      box backdrop-filter=\"blur(8px)\" width=20 height=20\n      svg width=20 height=20\n        rect width=10 height=10 mix-blend-mode=\"normal\"\n";
     assert_eq!(
         undrawn(&app(
             "glass",
@@ -286,7 +286,11 @@ fn box_transform_reports_style_undrawn_for_native_hosts_only() {
         rect width=10 height=10 transform="skewX(-3deg)"
 "#;
     assert_eq!(
-        undrawn(&app("transform-web", "\"web\": {}", view)),
+        undrawn(&app(
+            "transform-desktop",
+            "\"web\": {}, \"linux\": {}, \"windows\": {}",
+            view
+        )),
         Vec::<String>::new()
     );
     let messages = undrawn(&app(
@@ -294,19 +298,23 @@ fn box_transform_reports_style_undrawn_for_native_hosts_only() {
         "\"ios\": {}, \"tvos\": {}, \"macos\": {}, \"linux\": {}, \"windows\": {}, \"android\": {}, \"web\": {}",
         view,
     ));
-    assert_eq!(messages.len(), 1, "{messages:?}");
-    let msg = &messages[0];
-    assert!(
-        msg.starts_with("`transform` is not drawn on ")
-            && msg.contains("expo/exact#3322")
-            && msg.contains("set 5 times, the first at line 4")
-            && msg.contains("`contract vocab transform`"),
-        "{msg}"
-    );
-    for host in ["ios", "tvos", "macos", "linux", "windows", "android"] {
-        assert!(msg.contains(host), "missing {host} in {msg}");
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    for msg in &messages {
+        assert!(
+            msg.starts_with("`transform` is not drawn on ")
+                && msg.contains("expo/exact#3322")
+                && msg.contains("set 5 times, the first at line 4")
+                && msg.contains("`contract vocab transform`"),
+            "{msg}"
+        );
     }
-    assert!(!msg.contains("host.web"), "unexpected web in {msg}");
+    let joined = messages.join("\n");
+    for host in ["ios", "tvos", "macos", "android"] {
+        assert!(joined.contains(host), "missing {host} in {joined}");
+    }
+    for host in ["linux", "windows", "host.web"] {
+        assert!(!joined.contains(host), "unexpected {host} in {joined}");
+    }
     // Rewritten-only box transforms (including beside `@media scale` or `@media transform="none"`)
     // lower to individual rows and emit no warning.
     let rewritten = "component App\n  view\n    column\n      box transform=\"translate(0px, 25px) scale(0.8)\" width=100 height=40\n      box transform=\"translate(0px, 25px)\" width=100 height=40\n        @media (min-width: 600px)\n          scale=2\n      box transform=\"translateY(50%)\" width=100 height=40\n        @media (min-width: 600px)\n          transform=\"none\"\n";

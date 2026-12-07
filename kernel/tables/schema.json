@@ -4650,9 +4650,9 @@
       "codec": "transform",
       "_comment": "@ref LLP 1055.000 D5: CSS `transform` on SVG elements (SVG's attribute grammar as its presentation attribute) and boxes (CSS's 2D function list, composed after `translate`, `rotate` and `scale`).",
       "hosts": [
-        { "host": "ios", "on": "box", "fidelity": "none", "why": "a box's `transform` list draws on the web only; native hosts do not draw it yet (expo/exact#3322, LLP 1055.000 D5)" },
-        { "host": "macos", "on": "box", "fidelity": "none", "why": "a box's `transform` list draws on the web only; native hosts do not draw it yet (expo/exact#3322, LLP 1055.000 D5)" },
-        { "host": "painted", "on": "box", "fidelity": "none", "why": "a box's `transform` list draws on the web only; native hosts do not draw it yet (expo/exact#3322, LLP 1055.000 D5)" }
+        { "host": "ios", "on": "box", "fidelity": "none", "why": "a box's `transform` list does not draw on Apple hosts yet (expo/exact#3322, LLP 1055.000 D5)" },
+        { "host": "macos", "on": "box", "fidelity": "none", "why": "a box's `transform` list does not draw on Apple hosts yet (expo/exact#3322, LLP 1055.000 D5)" },
+        { "host": "android", "on": "box", "fidelity": "none", "why": "a box's `transform` list does not draw on Android yet (expo/exact#3322, LLP 1055.000 D5)" }
       ],
       "cold": true
     },
@@ -4779,9 +4779,6 @@
       "capability": "effects",
       "codec": "filter",
       "_comment": "@ref LLP 1055.000 D14: CSS `filter` on SVG elements: none, url(#id) and the filter functions, in order.",
-      "hosts": [
-        { "host": "painted", "on": "box", "fidelity": "best-effort", "why": "on a box rotated or skewed in the plane, a `drop-shadow()` falls along the screen's axes, not the box's" }
-      ],
       "cold": true
     },
     {

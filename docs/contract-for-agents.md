@@ -9660,11 +9660,11 @@ and angles, comma-separated arguments, no percentage in `translate`, no 3D funct
 no three-argument `rotate`). It composes after the box's individual `translate`,
 `rotate` and `scale` rows about `transform-origin`: `T(origin) · translate · rotate ·
 scale · transform · T(−origin)` (CSS Transforms 2 §6.1; LLP 1055.000 D5). At rest it
-draws on the web today; Apple and painted hosts do not draw a box's `transform` list
-yet (`style-undrawn`, expo/exact#3322; a `transform` alone that lowers to `translate`,
-`rotate` and `scale` still draws everywhere). Animating `transform` in `keyframes` or
-`transition` is not built yet; use `translate`, `rotate` and `scale` for animated
-transforms.
+draws on the web, Linux and Windows today; Apple and Android hosts do not draw a box's
+`transform` list yet (`style-undrawn`, expo/exact#3322; a `transform` alone that lowers
+to `translate`, `rotate` and `scale` still draws everywhere). Animating `transform` in
+`keyframes` or `transition` is not built yet; use `translate`, `rotate` and `scale` for
+animated transforms.
 
 Transitions animate translate/scale/rotate/opacity, box paint (color,
 background-color, border colors, -exact-tint-color, box-shadow), SVG paint/geometry

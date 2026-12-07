@@ -23,6 +23,13 @@ impl<'a> crate::NodeRef<'a> {
     pub fn content_reversed(&self) -> [bool; 2] {
         self.arena.content_reversed(self.slot)
     }
+
+    /// This node's CSS transform reference box `(rx, ry, rw, rh)` in border-box space
+    /// (content box for `content-box`/`fill-box`, border box otherwise; CSS Transforms 1 §5).
+    pub fn transform_reference_box(&self, w: f32, h: f32) -> (f32, f32, f32, f32) {
+        self.arena
+            .transform_reference_box(self.slot, self.style, w, h)
+    }
 }
 
 impl crate::arena::NodeArena {
@@ -53,16 +60,16 @@ impl crate::arena::NodeArena {
         })
     }
 
-    /// `slot`'s composed 2D box transform in border-box space against its `transform-box`
+    /// `slot`'s CSS transform reference box `(rx, ry, rw, rh)` in border-box space
     /// (content box for `content-box`/`fill-box`, border box otherwise; CSS Transforms 1 §5).
-    pub fn box_transform(
+    pub fn transform_reference_box(
         &self,
         slot: u32,
         style: &crate::StyleProps,
         w: f32,
         h: f32,
-    ) -> crate::svg::transform::BoxTransform {
-        let r = match (style.transform_box, self.inset(slot)) {
+    ) -> (f32, f32, f32, f32) {
+        match (style.transform_box, self.inset(slot)) {
             (crate::TransformBox::ContentBox | crate::TransformBox::FillBox, Some(i)) => {
                 let ([bl, bt, br, bb], [pl, pt, pr, pb], [v, hb]) =
                     (i.border, i.padding, i.scrollbar);
@@ -74,7 +81,19 @@ impl crate::arena::NodeArena {
                 )
             }
             _ => (0.0, 0.0, w, h),
-        };
+        }
+    }
+
+    /// `slot`'s composed 2D box transform in border-box space against its `transform-box`
+    /// (content box for `content-box`/`fill-box`, border box otherwise; CSS Transforms 1 §5).
+    pub fn box_transform(
+        &self,
+        slot: u32,
+        style: &crate::StyleProps,
+        w: f32,
+        h: f32,
+    ) -> crate::svg::transform::BoxTransform {
+        let r = self.transform_reference_box(slot, style, w, h);
         crate::svg::transform::box_transform(style, r)
     }
 }
@@ -458,6 +477,31 @@ impl Kernel {
             item.y = 0.0;
         }
         Some(item)
+    }
+
+    /// Whether a descendant has a non-identity `scale` row or a non-SVG box `transform` list.
+    pub fn has_transformed_descendant(&self, key: NodeKey) -> bool {
+        self.has_matching_scaled_descendant(key, |_| true)
+    }
+
+    pub(crate) fn has_matching_scaled_descendant(
+        &self,
+        key: NodeKey,
+        matches: impl Fn(&crate::StyleProps) -> bool,
+    ) -> bool {
+        self.arena.scaled.iter().any(|slot| {
+            if !matches(self.arena.style(slot)) {
+                return false;
+            }
+            let mut parent = self.arena.parent(slot);
+            while let Some(at) = parent {
+                if self.arena.key(at) == key {
+                    return true;
+                }
+                parent = self.arena.parent(at);
+            }
+            false
+        })
     }
 
     /// The CSS padding the last layout resolved, in points: left, top,

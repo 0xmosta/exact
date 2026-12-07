@@ -1305,8 +1305,7 @@ impl Painter {
         );
         let p = (walk.scene.presented)(id);
         let rect = self.node_rect(&node, placed, &p);
-        let space =
-            ts.pre_concat(p.transform(rect, node.style.transform_origin.resolve(rect.2, rect.3)));
+        let space = ts.pre_concat(p.node_transform(&node, rect));
         let covered = self
             .kept_bounds(walk, &node, space, placed)
             .map_or(covered, |bounds| {

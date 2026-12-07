@@ -13,9 +13,7 @@
 use crate::gpu::Gpu;
 use crate::host::{Host, HostError, PlanBytes};
 use crate::image::{AssetResolver, Assets, Images};
-use crate::paint::{
-    content_size, effective_overflow, Backend, Frame, PaintedBox, Painter, Rect4, Scene,
-};
+use crate::paint::{effective_overflow, Backend, Frame, PaintedBox, Painter, Rect4, Scene};
 use crate::raster::Raster;
 use crate::text::{Measurer, Shared, TextEngine};
 use exact_kernel::{NodeType, Overflow, PropId, ViewId};
@@ -669,6 +667,7 @@ impl<D: DataSource> Presenter<D> {
             host.log(note.to_string());
         }
         let mut brush = Painter::new(text.clone(), scale, backend);
+        brush.set_box_transform(host.box_transform_enabled());
         brush.canvases.drawings = host.canvas_snapshots().clone();
         let mut p = Presenter {
             last_wheel: None,

@@ -934,7 +934,7 @@ impl<D: DataSource> Presenter<D> {
         if focus {
             self.focus_for_press(hit, (x, y), now_ms, self.direct());
         }
-        if self.press_range(hit, x) {
+        if self.press_range(hit, (x, y)) {
             if let Some(target) = click {
                 self.dispatch_press(target, now_ms, true);
             }

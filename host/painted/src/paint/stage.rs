@@ -1076,7 +1076,7 @@ impl Painter {
             .filter(|_| self.backend.name() == "tape")
     }
 
-    pub(super) fn record_layer(&mut self, draw: impl FnOnce(&mut Self)) -> Tape {
+    pub(crate) fn record_layer(&mut self, draw: impl FnOnce(&mut Self)) -> Tape {
         let recorder = Recorder::portable(&*self.backend);
         let real = std::mem::replace(&mut self.backend, Box::new(recorder.clone()));
         let boxless_native = self.boxless_native.take();

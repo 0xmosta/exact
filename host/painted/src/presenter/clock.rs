@@ -467,6 +467,8 @@ impl<D: DataSource> Presenter<D> {
     pub(super) fn give_clock(&mut self) {
         self.clock_generation = self.clock_generation.wrapping_add(1);
         self.host.flights.enabled = self.brush.backend() == "canvas";
+        self.brush
+            .set_box_transform(self.host.box_transform_enabled());
         // Without a live clock the rule stays as the boot or a takeover left it.
         if self.live_clock.is_some() {
             self.dirty |= self.host.frame_clock(self.presents);

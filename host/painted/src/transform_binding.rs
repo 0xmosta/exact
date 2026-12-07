@@ -114,7 +114,10 @@ impl<D: DataSource> Host<D> {
             };
             let p = self.presented(id);
             let node = motion_node(n.key);
-            if p.rotate != 0. || self.engine.is_active(node, Property::Rotate) {
+            if p.rotate != 0.
+                || p.transform.is_some()
+                || self.engine.is_active(node, Property::Rotate)
+            {
                 return false;
             }
             if n.key != binding.target

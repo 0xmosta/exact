@@ -29,6 +29,15 @@ fn in_place_rows() -> crate::StyleMask {
     })
 }
 
+/// Whether a node's style scales or applies a box `transform` list, so
+/// scroller overflow walks below it (`Kernel::has_transformed_descendant`, and
+/// `Kernel::has_scaled_descendant` for `scale` alone).
+fn tracks_transform(node_type: NodeType, style: &StyleProps) -> bool {
+    style.scale.x != 1.
+        || style.scale.y != 1.
+        || (!node_type.is_svg_element() && !style.transform.0.is_empty())
+}
+
 /// Whether every inset or size row `patch` writes stays a plain point or
 /// percentage value; any other form interns because some read the environment,
 /// which `readers` indexes.
@@ -131,7 +140,7 @@ impl NodeArena {
         {
             let style = Rc::make_mut(&mut self.styles[slot as usize]);
             style.apply_patch(patch);
-            if style.scale.x != 1. || style.scale.y != 1. {
+            if tracks_transform(self.node_types[slot as usize], style) {
                 self.scaled.insert(slot);
             } else {
                 self.scaled.remove(slot);
@@ -158,7 +167,7 @@ impl NodeArena {
             return;
         }
         self.relative.update(slot, &style.relative);
-        if style.scale.x != 1. || style.scale.y != 1. {
+        if tracks_transform(self.node_types[slot as usize], &style) {
             self.scaled.insert(slot);
         } else {
             self.scaled.remove(slot);
@@ -416,5 +425,35 @@ mod tests {
         arena.patch_style(b, &box_style(Dimension::Points(1.), Dimension::Percent(0.)));
         assert!(!arena.shared.unshared.contains(b));
         assert_eq!(arena.style(b).width, Dimension::Percent(0.));
+    }
+
+    #[test]
+    fn scaled_set_tracks_box_transform_and_ignores_svg_transform() {
+        let mut arena = NodeArena::default();
+        let box_slot = arena.alloc(1, NodeType::View).unwrap();
+        let svg_slot = arena.alloc(2, NodeType::SvgRect).unwrap();
+        let skew = crate::svg::TransformList::parse("skewX(20deg)").unwrap();
+
+        let with_tf = patch(|p| p.transform = skew.clone(), &[StyleId::Transform]);
+        arena.set_style(box_slot, with_tf.clone());
+        arena.set_style(svg_slot, with_tf);
+        assert!(arena.scaled.contains(box_slot));
+        assert!(!arena.scaled.contains(svg_slot));
+
+        // Resetting `scale` in place to 1 must keep `box_slot` tracked while `transform` stays set.
+        arena.patch_style(box_slot, &patch(|p| p.scale.x = 2., &[StyleId::Scale]));
+        assert!(arena.scaled.contains(box_slot));
+        arena.patch_style(box_slot, &patch(|p| p.scale.x = 1., &[StyleId::Scale]));
+        assert!(arena.scaled.contains(box_slot));
+
+        // Clearing `transform` removes `box_slot` from `scaled`.
+        arena.patch_style(
+            box_slot,
+            &patch(
+                |p| p.transform = crate::svg::TransformList::default(),
+                &[StyleId::Transform],
+            ),
+        );
+        assert!(!arena.scaled.contains(box_slot));
     }
 }

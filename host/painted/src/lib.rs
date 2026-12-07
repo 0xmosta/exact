@@ -118,6 +118,8 @@ pub mod window_title;
 mod zone;
 
 #[cfg(test)]
+mod box_transform_tests;
+#[cfg(test)]
 mod install_id_tests;
 
 #[cfg(test)]

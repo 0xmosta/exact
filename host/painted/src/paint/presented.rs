@@ -33,6 +33,9 @@ pub struct Presented {
     pub rotate: f32,
     /// The presented rotation axis, including an animated axis.
     pub rotate_axis: exact_kernel::style::space::RotateAxis,
+    /// The box's CSS `transform` row matrix and carried factor singularity
+    /// (CSS Transforms 1 §6, 2 §6.1; LLP 1055.000 D5); `None` when unset.
+    pub transform: Option<exact_kernel::svg::transform::BoxTransform>,
     /// Zero to one.
     pub opacity: f32,
     /// An SVG shape's presented `r`, `stroke-dashoffset`, `cx`, `cy`, `x`, `y`, `rx`, `ry`.
@@ -72,6 +75,7 @@ impl Presented {
         press_color: 0.0,
         rotate: 0.0,
         rotate_axis: exact_kernel::style::space::RotateAxis([0.0, 0.0, 1.0]),
+        transform: None,
         opacity: 1.0,
         svg: [None; 8],
         colors: PaintValues::NONE,
@@ -83,8 +87,44 @@ impl Presented {
         extension: [0.0; 4],
     };
 
+    /// The box's `transform` row as a matrix and carried singularity; `None` when unset,
+    /// on an SVG child element, or on Android (split to its own lane).
+    pub(crate) fn box_transform(
+        node_type: exact_kernel::NodeType,
+        s: &StyleProps,
+    ) -> Option<exact_kernel::svg::transform::BoxTransform> {
+        if cfg!(target_os = "android") || node_type.is_svg_element() || s.transform.0.is_empty() {
+            return None;
+        }
+        let matrix = s.transform.matrix_f64();
+        let singular =
+            s.transform.is_singular() || exact_kernel::svg::transform::is_singular_matrix(matrix);
+        Some(exact_kernel::svg::transform::BoxTransform { matrix, singular })
+    }
+
+    /// The committed style's values for `node` (excluding box `transform` on SVG elements).
+    pub fn from_node(node: &exact_kernel::NodeRef<'_>) -> Presented {
+        Self::from_style_for(node.node_type, node.style)
+    }
+
+    /// The committed style's values for `node`, dropping box `transform` when disabled.
+    pub(crate) fn from_node_with(
+        node: &exact_kernel::NodeRef<'_>,
+        box_transform: bool,
+    ) -> Presented {
+        let mut shown = Self::from_node(node);
+        if !box_transform {
+            shown.transform = None;
+        }
+        shown
+    }
+
     /// The committed style's values (what the engine starts from).
     pub fn from_style(s: &StyleProps) -> Presented {
+        Self::from_style_for(exact_kernel::NodeType::View, s)
+    }
+
+    fn from_style_for(node_type: exact_kernel::NodeType, s: &StyleProps) -> Presented {
         let (rotate, rotate_axis) = if s.rotate.to_bits() == 0
             && s.rotate_axis.0[0].to_bits() == 0
             && s.rotate_axis.0[1].to_bits() == 0
@@ -114,6 +154,7 @@ impl Presented {
             press_color: 0.0,
             rotate,
             rotate_axis,
+            transform: Self::box_transform(node_type, s),
             opacity: s.opacity,
             svg: [None; 8],
             colors: PaintValues::NONE,
@@ -148,8 +189,23 @@ impl Presented {
         )
     }
 
+    /// Whether this box's own transform factors are non-invertible (CSS Transforms 1 §6).
+    pub(crate) fn is_singular(&self) -> bool {
+        let (sx, sy) = (self.scale.0 * self.press, self.scale.1 * self.press);
+        sx == 0.
+            || sy == 0.
+            || !sx.is_finite()
+            || !sy.is_finite()
+            || self.transform.is_some_and(|m| m.singular)
+    }
+
     pub(super) fn changes_axes(&self) -> bool {
-        self.scale.0 * self.press != 1.0 || self.scale.1 * self.press != 1.0 || self.rotate != 0.0
+        self.scale.0 * self.press != 1.0
+            || self.scale.1 * self.press != 1.0
+            || self.rotate != 0.0
+            || self
+                .transform
+                .is_some_and(|m| m.singular || m.matrix[..4] != [1., 0., 0., 1.])
     }
 
     pub(super) fn moves(&self) -> bool {
@@ -159,25 +215,73 @@ impl Presented {
             || self.press != 1.0
             || self.press_translate != [0.; 4]
             || self.rotate != 0.0
+            || self
+                .transform
+                .is_some_and(|m| m.singular || m.matrix != [1., 0., 0., 1., 0., 0.])
             || self.layout != Presented::IDENTITY.layout
     }
 
-    /// The box `(x, y, w, h)` painted through its presentation: CSS's
-    /// individual transforms about `origin`, then outermost the layout
-    /// transition's offset (LLP 1063); its size is the surface's alone
-    /// ([`Presented::surface`]).
-    pub(crate) fn transform(
+    /// Reference box `(x, y, rw, rh)` and origin: honours `transform-box` when a box `transform`
+    /// list is set and preserves border-box dimensions otherwise.
+    pub(crate) fn reference_box(
         &self,
-        (x, y, w, h): (f32, f32, f32, f32),
-        (ox, oy): (f32, f32),
+        node: &exact_kernel::NodeRef<'_>,
+        (x, y, w, h): Rect4,
+    ) -> (Rect4, (f32, f32)) {
+        if self.transform.is_some() {
+            let r = node.transform_reference_box(w, h);
+            ((x, y, r.2, r.3), node.style.transform_origin.point(r))
+        } else {
+            ((x, y, w, h), node.style.transform_origin.resolve(w, h))
+        }
+    }
+
+    /// The box's 2D transform against its reference box.
+    pub(crate) fn node_transform(
+        &self,
+        node: &exact_kernel::NodeRef<'_>,
+        rect: Rect4,
     ) -> Transform {
+        let (basis, origin) = self.reference_box(node, rect);
+        self.transform(basis, origin)
+    }
+
+    /// The box `(x, y, w, h)` painted through its presentation: CSS's individual transforms and
+    /// `transform` list (`T(origin) · translate · rotate · scale · transform · T(−origin)`), then
+    /// outermost the layout transition's offset (LLP 1063); its size is [`Presented::surface`]'s.
+    pub(crate) fn transform(&self, (x, y, w, h): Rect4, (ox, oy): (f32, f32)) -> Transform {
         let (cx, cy) = (x + ox, y + oy);
         let [dx, dy, ..] = self.layout;
         let (tx, ty) = self.translate_at(w, h);
-        Transform::from_translate(cx + dx + tx, cy + dy + ty)
-            .pre_rotate(self.rotate)
-            .pre_scale(self.scale.0 * self.press, self.scale.1 * self.press)
-            .pre_translate(-cx, -cy)
+        let Some(m) = self.transform else {
+            return Transform::from_translate(cx + dx + tx, cy + dy + ty)
+                .pre_rotate(self.rotate)
+                .pre_scale(self.scale.0 * self.press, self.scale.1 * self.press)
+                .pre_translate(-cx, -cy);
+        };
+        let (sin, cos) = f64::from(self.rotate).to_radians().sin_cos();
+        let (sx, sy) = (
+            f64::from(self.scale.0 * self.press),
+            f64::from(self.scale.1 * self.press),
+        );
+        let r = [
+            cos * sx,
+            sin * sx,
+            -sin * sy,
+            cos * sy,
+            f64::from(dx) + f64::from(tx),
+            f64::from(dy) + f64::from(ty),
+        ];
+        let [a, b, c, d, qx, qy] = exact_kernel::svg::transform::mul_f64(r, m.matrix);
+        let (cx, cy) = (f64::from(cx), f64::from(cy));
+        Transform::from_row(
+            a as f32,
+            b as f32,
+            c as f32,
+            d as f32,
+            (cx + qx - a * cx - c * cy) as f32,
+            (cy + qy - b * cx - d * cy) as f32,
+        )
     }
 
     /// The box's surface — its background, border, shadow and the clip it
@@ -618,5 +722,105 @@ mod tests {
             ..grow
         };
         assert_eq!(map(&both, 10.0, 20.0), (40.0, 22.0));
+    }
+
+    #[test]
+    fn transform_matches_kernel_box_transform_and_preserves_none_path() {
+        use exact_kernel::svg::transform::{box_transform, TransformList, TransformOrigin};
+        use exact_kernel::StyleProps;
+
+        let mut style = StyleProps::default();
+        style.translate.x = 11.0;
+        style.translate.y = -7.0;
+        style.translate_percent.x = 10.0;
+        style.translate_percent.y = -5.0;
+        style.rotate = 17.5;
+        style.scale.x = 1.4;
+        style.scale.y = 0.75;
+        style.transform =
+            TransformList::parse("skewX(-18deg) scaleY(1.25) translate(6px, -4px) rotate(9deg)")
+                .unwrap();
+        style.transform_origin = TransformOrigin::parse("25% 10px").unwrap();
+
+        let (w, h) = (100.0, 60.0);
+        let origin = style.transform_origin.resolve(w, h);
+        let expected = box_transform(&style, (0.0, 0.0, w, h));
+        assert!(!expected.singular);
+
+        let shown = Presented::from_style(&style);
+        assert!(shown.transform.is_some());
+        assert!(!shown.is_singular());
+        assert!(shown.changes_axes());
+        assert!(shown.moves());
+
+        let got = shown.transform((0.0, 0.0, w, h), origin);
+        let got_row = [got.sx, got.ky, got.kx, got.sy, got.tx, got.ty];
+        for (i, (a, b)) in got_row.into_iter().zip(expected.matrix).enumerate() {
+            assert!(
+                (f64::from(a) - b).abs() < 1e-4,
+                "entry {i}: got {a}, expected {b}"
+            );
+        }
+
+        // At non-zero layout offset `(x, y)`, parent-space mapping shifts by `(x, y)` on both ends.
+        let (x, y) = (40.0, 30.0);
+        let shifted = shown.transform((x, y, w, h), origin);
+        let [a, b, c, d, e, f] = expected.matrix;
+        for (lx, ly) in [(0.0f32, 0.0f32), (w, 0.0), (0.0, h), (w, h)] {
+            let mut pt = [Point::from_xy(x + lx, y + ly)];
+            shifted.map_points(&mut pt);
+            let ex = f64::from(x) + a * f64::from(lx) + c * f64::from(ly) + e;
+            let ey = f64::from(y) + b * f64::from(lx) + d * f64::from(ly) + f;
+            assert!((f64::from(pt[0].x) - ex).abs() < 1e-3);
+            assert!((f64::from(pt[0].y) - ey).abs() < 1e-3);
+        }
+
+        // Non-border `transform-box: content-box` reference box matches `box_transform`.
+        let ref_box = (20.0, 0.0, 80.0, 40.0);
+        let content_origin = style.transform_origin.point(ref_box);
+        let content_expected = box_transform(&style, ref_box);
+        let content_got = shown.transform((0.0, 0.0, ref_box.2, ref_box.3), content_origin);
+        let content_row = [
+            content_got.sx,
+            content_got.ky,
+            content_got.kx,
+            content_got.sy,
+            content_got.tx,
+            content_got.ty,
+        ];
+        for (i, (a, b)) in content_row
+            .into_iter()
+            .zip(content_expected.matrix)
+            .enumerate()
+        {
+            assert!(
+                (f64::from(a) - b).abs() < 1e-4,
+                "content-box entry {i}: got {a}, expected {b}"
+            );
+        }
+
+        // Without a `transform` row, `Presented::transform` produces bit-identical results to the
+        // pre-existing translate/rotate/scale composition.
+        style.transform = TransformList::default();
+        let plain = Presented::from_style(&style);
+        assert!(plain.transform.is_none());
+        let plain_got = plain.transform((x, y, w, h), origin);
+        let (cx, cy) = (x + origin.0, y + origin.1);
+        let (tx, ty) = plain.translate_at(w, h);
+        let plain_expected = Transform::from_translate(cx + tx, cy + ty)
+            .pre_rotate(plain.rotate)
+            .pre_scale(plain.scale.0, plain.scale.1)
+            .pre_translate(-cx, -cy);
+        assert_eq!(plain_got, plain_expected);
+
+        // Singular `transform` rows report singularity, axis change, and motion.
+        let mut singular_style = StyleProps::default();
+        for css in ["matrix(1, 0, 1, 0, 0, 0)", "skew(45deg, 45deg)"] {
+            singular_style.transform = TransformList::parse(css).unwrap();
+            let s = Presented::from_style(&singular_style);
+            assert!(s.is_singular(), "{css}");
+            assert!(s.changes_axes(), "{css}");
+            assert!(s.moves(), "{css}");
+        }
     }
 }

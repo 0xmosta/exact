@@ -263,16 +263,22 @@ fn transform_vocab_names_the_box_refusal_and_individual_properties() {
         .as_str()
         .unwrap()
         .contains("SVG elements"));
-    for host in [
-        "ios",
-        "macos",
-        "linux",
-        "windows",
-        "android",
-        "expo/exact#3322",
-    ] {
+    for host in ["ios", "macos", "android", "expo/exact#3322"] {
         assert!(text.contains(host), "{host}: {text}");
     }
+    for host in ["linux", "windows"] {
+        assert!(!text.contains(host), "unexpected {host}: {text}");
+    }
+    assert!(
+        json["attribute"]["rows"][0]["hosts"]
+            .as_array()
+            .is_some_and(|hosts| {
+                hosts
+                    .iter()
+                    .any(|h| h["host"] == "android" && h["on"] == "box" && h["fidelity"] == "none")
+            }),
+        "expected android box none entry in {json}"
+    );
     for note in [text.as_str(), json["attribute"]["note"].as_str().unwrap()] {
         for expected in [
             "`transform`",

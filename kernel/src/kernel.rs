@@ -440,23 +440,14 @@ fn engine(layout: &mut Option<Box<dyn LayoutMirror>>) -> &mut LayoutTree {
 }
 
 impl Kernel {
-    /// Whether any live node has a non-identity scale row.
+    /// Whether any live node has a non-identity scale row or tracked box transform.
     pub fn has_scale(&self) -> bool {
         !self.arena.scaled.is_empty()
     }
 
     /// Whether a descendant has a non-identity scale row.
     pub fn has_scaled_descendant(&self, key: NodeKey) -> bool {
-        self.arena.scaled.iter().any(|slot| {
-            let mut parent = self.arena.parent(slot);
-            while let Some(at) = parent {
-                if self.arena.key(at) == key {
-                    return true;
-                }
-                parent = self.arena.parent(at);
-            }
-            false
-        })
+        self.has_matching_scaled_descendant(key, |s| s.scale.x != 1.0 || s.scale.y != 1.0)
     }
 
     /// Nodes the layout engine holds: the live nodes, when every removal

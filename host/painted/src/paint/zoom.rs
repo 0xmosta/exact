@@ -179,7 +179,7 @@ impl PaintedBox {
 
     pub(crate) fn local_transform(&self) -> Option<Transform> {
         let (ts, rect) = self.affine?;
-        Some(ts.invert()?.post_translate(-rect.0, -rect.1))
+        Some(super::space::inverse_affine(ts)?.post_translate(-rect.0, -rect.1))
     }
 }
 

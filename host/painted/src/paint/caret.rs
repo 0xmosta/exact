@@ -14,7 +14,7 @@ impl PaintedField {
         scale: f32,
     ) -> Vec<Rect4> {
         // The selection and clip can each cover part of the same device pixel.
-        let visible = self.transform.invert().map(|inverse| {
+        let visible = super::space::inverse_affine(self.transform).map(|inverse| {
             let margin = (inverse.ky.abs() + inverse.sy.abs()) / scale;
             clip_y.start - margin..clip_y.end + margin
         });

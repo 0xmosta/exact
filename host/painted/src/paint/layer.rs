@@ -108,7 +108,7 @@ impl Painter {
         self.rows.uncached_drag.extend(ancestors);
     }
 
-    /// Open a box's layer and compute its recording (`ts`) and hit (`hit_ts`) spaces.
+    /// Open a box's layer and compute its recording (`ts`), hit (`hit_ts`) and singularity.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn enter_box_layer(
         &mut self,
@@ -116,15 +116,15 @@ impl Painter {
         key: exact_kernel::NodeKey,
         p: &Presented,
         hit_p: &Presented,
-        rect: Rect4,
+        basis: Rect4,
         origin: (f32, f32),
         ts: Transform,
         hit_parent: Transform,
         flat: bool,
-    ) -> (Opened, Transform, Transform, bool) {
+    ) -> (Opened, Transform, Transform, bool, bool) {
         let layer = match flat {
             true => Opened { lowered: 0 },
-            false => self.box_layer(key, p, rect, origin, ts),
+            false => self.box_layer(key, p, basis, origin, ts),
         };
         self.damage.unsupported |= layer.lowered != 0;
         let prev_drag = walk.in_drag_transform;
@@ -136,7 +136,7 @@ impl Painter {
             ts.pre_translate(p.layout[0], p.layout[1])
         } else if p.moves() && !flat {
             // About `transform-origin`, the centre unless authored (LLP 1061 D6).
-            ts.pre_concat(p.transform(rect, origin))
+            ts.pre_concat(p.transform(basis, origin))
         } else {
             ts
         };
@@ -147,10 +147,44 @@ impl Painter {
         } else if !hit_p.moves() {
             hit_parent
         } else {
-            hit_parent.pre_concat(hit_p.transform(rect, origin))
+            hit_parent.pre_concat(hit_p.transform(basis, origin))
         };
-        (layer, ts, hit_ts, prev_drag)
+        // A singular transform draws nothing and takes no hit (CSS Transforms 1 §6).
+        let singular = !flat
+            && !layer.transform()
+            && (p.is_singular() || super::space::is_singular_affine(ts));
+        (layer, ts, hit_ts, prev_drag, singular)
     }
+
+    pub(super) fn finish_box_draw(
+        &mut self,
+        walk: &mut super::Walk<'_, '_>,
+        drawn: Option<super::native::PictureBackend>,
+        opacity: f32,
+        singular: bool,
+        hit_start: usize,
+        bars_start: usize,
+    ) {
+        match drawn {
+            Some(picture) => {
+                // Nothing of a transparent or singular subtree shows; a singular one takes no hit.
+                walk.boxes[hit_start..].iter_mut().for_each(|b| {
+                    b.visible = false;
+                    if singular {
+                        b.pointer_hit = false;
+                        b.editing = None;
+                    }
+                });
+                if singular {
+                    self.scrollbars.bars.truncate(bars_start);
+                }
+                drop(self.restore_picture_backend(walk.scene.kernel, picture));
+            }
+            None if opacity < 1.0 => self.backend.pop_opacity(),
+            None => {}
+        }
+    }
+
     /// Open a box's layer when its reader animates it: about its
     /// `transform-origin` (`origin`, in its box) after a layout transition's
     /// offset, in `ts` (its parent's space).

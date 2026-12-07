@@ -185,7 +185,7 @@ impl Painter {
             .as_ref()
             .and_then(|h| h.affine)
             .map_or(ts, |(ts, _)| ts);
-        let Some(inverse) = to_page.pre_concat(hit_ts).invert() else {
+        let Some(inverse) = space::inverse_affine(to_page.pre_concat(hit_ts)) else {
             return;
         };
         let screen = to_page.pre_concat(ts);

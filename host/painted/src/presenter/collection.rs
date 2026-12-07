@@ -389,6 +389,7 @@ fn geometry(
     snapshot: &CollectionSnapshot,
     viewport: f64,
     claim: Option<crate::safe_area::ScrollClaim>,
+    box_transform: bool,
 ) -> Option<Geometry> {
     let node = kernel.node(snapshot.view)?;
     let [top, right, bottom, left] = node.style.border_widths();
@@ -449,7 +450,7 @@ fn geometry(
                 ListAxis::Horizontal => wrapper.frame.height as f64,
             },
         );
-    let content = content_size(&node, kernel);
+    let content = crate::paint::space::content_size_for(&node, kernel, box_transform);
     let (content, frame) = match axis {
         ListAxis::Vertical => (content.1, node.frame.height),
         ListAxis::Horizontal => (content.0, node.frame.width),
@@ -812,6 +813,7 @@ impl<D: DataSource> Presenter<D> {
             snapshot,
             self.viewport.0 as f64,
             self.list_claim(snapshot),
+            self.host.box_transform_enabled(),
         ) else {
             return false;
         };
@@ -873,6 +875,7 @@ impl<D: DataSource> Presenter<D> {
                     snapshot,
                     self.viewport.0 as f64,
                     self.list_claim(snapshot),
+                    self.host.box_transform_enabled(),
                 )
                 .map(|g| (snapshot.view, g.max))
             })
@@ -1045,6 +1048,7 @@ impl<D: DataSource> Presenter<D> {
             &snapshot,
             self.viewport.0 as f64,
             self.list_claim(&snapshot),
+            self.host.box_transform_enabled(),
         ) else {
             return;
         };
@@ -1179,8 +1183,13 @@ impl<D: DataSource> Presenter<D> {
                 continue;
             }
             let claim = self.host.safe_area.scroll_claim(key);
-            let Some(g) = geometry(self.host.kernel(), snapshot, self.viewport.0 as f64, claim)
-            else {
+            let Some(g) = geometry(
+                self.host.kernel(),
+                snapshot,
+                self.viewport.0 as f64,
+                claim,
+                self.host.box_transform_enabled(),
+            ) else {
                 continue;
             };
             let planned = cursor.sequence;

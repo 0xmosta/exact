@@ -139,7 +139,11 @@ impl<D: DataSource> Presenter<D> {
                             return Err(());
                         }
                         if matches!(kind, EventKind::Swiperight | EventKind::Swipeleft)
-                            && !old.swipe_matches(&node, self.host.kernel())
+                            && !old.swipe_matches(
+                                &node,
+                                self.host.kernel(),
+                                self.host.box_transform_enabled(),
+                            )
                         {
                             return Err(());
                         }

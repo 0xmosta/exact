@@ -198,9 +198,7 @@ impl Painter {
             & (crate::host::lower::LOWER_TRANSFORM | crate::host::lower::LOWER_DRAG_TRANSFORM)
             == 0
         {
-            ts.pre_concat(
-                shown.transform(rect, node.style.transform_origin.resolve(rect.2, rect.3)),
-            )
+            ts.pre_concat(shown.node_transform(&node, rect))
         } else {
             ts.pre_translate(shown.layout[0], shown.layout[1])
         };

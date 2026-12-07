@@ -300,9 +300,11 @@ pub(crate) fn hits(kernel: &Kernel, b: &PaintedBox, x: f32, y: f32) -> bool {
     let Some(node) = kernel.node(b.id) else {
         return true;
     };
-    kernel
-        .fragments(node.key)
-        .is_none_or(|frags| frags.iter().any(|g| g.contains(x - b.rect.0, y - b.rect.1)))
+    let Some(frags) = kernel.fragments(node.key) else {
+        return true;
+    };
+    b.local_point(x, y)
+        .is_some_and(|(lx, ly)| frags.iter().any(|g| g.contains(lx, ly)))
 }
 
 /// Whether a point outside a painted box is in its hit slop
@@ -346,9 +348,14 @@ fn slopped(kernel: &Kernel, b: &PaintedBox) -> Option<PaintedBox> {
 /// Where the agent's `tap` aims on a box with fragments: its first
 /// fragment's centre, not the union's, which may be a gap (D12).
 pub(crate) fn center(kernel: &Kernel, b: &PaintedBox) -> Option<(f32, f32)> {
+    let b = b.for_hit();
     let g = kernel.fragments(kernel.node(b.id)?.key)?.first()?;
-    Some((
-        b.rect.0 + g.x + g.width / 2.0,
-        b.rect.1 + g.y + g.height / 2.0,
-    ))
+    let rect = b.scroll_rect();
+    let mapping = b.scroll_mapping()?;
+    let (cx, cy) = crate::placement::map(
+        &mapping,
+        rect.0 + g.x + g.width / 2.0,
+        rect.1 + g.y + g.height / 2.0,
+    );
+    (cx.is_finite() && cy.is_finite()).then_some((cx, cy))
 }
