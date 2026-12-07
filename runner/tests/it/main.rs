@@ -63,6 +63,7 @@ mod router;
 mod rust_sockets;
 mod secret_state;
 mod sockets;
+mod split_triple;
 mod store_invalidation;
 mod stream_mapper;
 mod svg_lengths;

@@ -1493,4 +1493,4 @@ mod order_tests;
 #[cfg(test)]
 mod site_tests;
 #[cfg(test)]
-pub(crate) use site_tests::count_allocations;
+pub(crate) use site_tests::{count_allocations, peak_allocation_bytes};

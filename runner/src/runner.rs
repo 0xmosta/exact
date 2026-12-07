@@ -396,6 +396,8 @@ pub struct Runner<D: DataSource> {
     inspection_digest: std::cell::OnceCell<String>,
     /// Panel templates with a route that can request a split.
     split_panel_sites: std::cell::OnceCell<Vec<NodesId>>,
+    /// Three-column split root and middle sites (`instance/tabs.rs` `split_middle_sites`).
+    split_middle_sites: std::cell::OnceCell<crate::instance::tabs::SplitMiddleSites>,
     /// The plan's tab panel sites and whether each needs a navigation controller.
     panel_navigation: std::cell::OnceCell<(Vec<NodesId>, Vec<bool>)>,
     /// [`Runner::keeps_midi`], made at the first agent read.
@@ -923,6 +925,7 @@ impl<D: DataSource> Runner<D> {
             plan,
             inspection_digest: std::cell::OnceCell::new(),
             split_panel_sites: std::cell::OnceCell::new(),
+            split_middle_sites: std::cell::OnceCell::new(),
             panel_navigation: std::cell::OnceCell::new(),
             keeps_midi: std::cell::OnceCell::new(),
             action_binding_origin: std::rc::Rc::new(()),

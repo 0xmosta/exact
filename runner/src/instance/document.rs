@@ -405,7 +405,8 @@ impl Build<'_> {
         }
         for child in list {
             if let ListChild::Fixed(view, hidden) = child {
-                if let Some(root) = super::find::locate(&n.children, view, &mut Vec::new(), &mut 0)
+                if let Some(root) =
+                    super::find::locate(&n.children, view, &mut Default::default(), None)
                 {
                     self.node(root, here, depth + 1)?;
                     if hidden {

@@ -32,12 +32,27 @@ fn empty_env<'a>(plan: &'a Plan, strings: &'a crate::vm::Strings) -> Env<'a> {
 struct Counting;
 thread_local! {
     static ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
+    static PEAK_BYTES: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
 }
 
-fn count_allocation() {
+fn note_alloc(bytes: usize) {
     let _ = ALLOCATIONS.try_with(|count| {
         if let Some(n) = count.get() {
             count.set(Some(n + 1));
+        }
+    });
+    let _ = PEAK_BYTES.try_with(|peak| {
+        if let Some((cur, max)) = peak.get() {
+            let next = cur.saturating_add(bytes);
+            peak.set(Some((next, max.max(next))));
+        }
+    });
+}
+
+fn note_dealloc(bytes: usize) {
+    let _ = PEAK_BYTES.try_with(|peak| {
+        if let Some((cur, max)) = peak.get() {
+            peak.set(Some((cur.saturating_sub(bytes), max)));
         }
     });
 }
@@ -45,14 +60,16 @@ fn count_allocation() {
 #[allow(unsafe_code)]
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count_allocation();
+        note_alloc(layout.size());
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        note_dealloc(layout.size());
         unsafe { System.dealloc(ptr, layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        count_allocation();
+        note_dealloc(layout.size());
+        note_alloc(size);
         unsafe { System.realloc(ptr, layout, size) }
     }
 }
@@ -64,6 +81,12 @@ pub(crate) fn count_allocations<T>(run: impl FnOnce() -> T) -> (T, usize) {
     assert_eq!(ALLOCATIONS.replace(Some(0)), None);
     let result = run();
     (result, ALLOCATIONS.replace(None).unwrap())
+}
+
+pub(crate) fn peak_allocation_bytes<T>(run: impl FnOnce() -> T) -> (T, usize) {
+    assert_eq!(PEAK_BYTES.replace(Some((0, 0))), None);
+    let result = run();
+    (result, PEAK_BYTES.replace(None).unwrap().1)
 }
 
 #[test]
