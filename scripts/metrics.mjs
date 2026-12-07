@@ -257,12 +257,16 @@ if (process.argv.includes('--stress-url')) {
 // retiring the JS-only rootless `rooted()` split): the starter's two rose by 405 and 407 B, RealWorld's by 431 and
 // 444 B, the video player's by 138 and 139 B, and Caltrain's by 447 and 440 B; hello links neither router.js nor
 // navigation.js and did not change. Measured on `origin/main` (2fd439320c) against this change.
+// Indexing route-pattern matching via a `WeakMap` and caching `validRouter` in `check(r)` and internal callers
+// (expo/exact#3692; route-pattern.js `indexOf`, router.js `isValid`): the starter's two rose by 104 and 91 B,
+// RealWorld's by 43 and 38 B, and Caltrain's by 115 and 135 B; hello and the video player link neither and did not
+// change. These six moved by that change's own difference.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 61509, eager: 75457 },
-  realworld: { target: 45 * 1024, entry: 82763, eager: 105736 },
+  starter: { target: 45 * 1024, entry: 61613, eager: 75548 },
+  realworld: { target: 45 * 1024, entry: 82806, eager: 105774 },
   'video-player': { target: 17 * 1024, entry: 35506, eager: 44337 },
-  caltrain: { target: 25 * 1024, entry: 77039, eager: 114783 },
+  caltrain: { target: 25 * 1024, entry: 77154, eager: 114918 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
