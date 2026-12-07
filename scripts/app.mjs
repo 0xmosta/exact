@@ -35,7 +35,7 @@ import { installedFileDependencies } from './file-dependencies.mjs';
 import { holdAppOutput, startSweep } from './sweep.mjs';
 import { WEB_TOOLCHAIN, WEB_STD, WEB_SIZE, WEB_RUSTFLAGS, webToolchainEnv, refuseStdLockfile, cargoEnvironment,
   appCrates, authoredWorkspace, buildCommand, cargoOnPath, claimTargetCrates, physicalPath, writtenPath,
-  wholeProgram, declaredWorkspace, knownWorkspace, refuseLoose, rememberWorkspace, shellsDir, targetRustflags, windowsCrtMode, windowsFlagFingerprint } from './cargo-check.mjs';
+  wholeProgram, declaredWorkspace, knownWorkspace, refuseLoose, rememberWorkspace, runUpdateTrustGate, shellsDir, targetRustflags, windowsCrtMode, windowsFlagFingerprint } from './cargo-check.mjs';
 export { WEB_TOOLCHAIN, WEB_STD, WEB_SIZE, webToolchainEnv, refuseStdLockfile, cargoEnvironment, cargoOnPath, wholeProgram } from './cargo-check.mjs';
 import { configTarget, nativePackageConfig } from '../js/bake/src/package-config.mjs';
 import { runnerOwnedSource, sourceMissing } from './source-compat.mjs';
@@ -673,7 +673,7 @@ export const PINNED_RUST = existsSync(resolve(ROOT, 'rust-toolchain.toml'))
   ? /^channel\s*=\s*"([^"]+)"/m.exec(readFileSync(resolve(ROOT, 'rust-toolchain.toml'), 'utf8'))?.[1] : null;
 let ignoredToolchain = null;
 
-/** Developer entrypoints explicitly bake unsigned-update permission. Direct Cargo/contract bakes default to production; release callers can select it here too.
+/** Developer entrypoints set EXACT_UPDATE_TRUST to development when unset (matching bake/src/compat.rs); release callers can select production here too.
  * The Rust build scripts spawn `bun`: the one that ran this script's version check leads the child's PATH. */
 export function developmentBuildEnv() {
   const env = cargoEnvironment({ ...process.env, EXACT_UPDATE_TRUST: process.env.EXACT_UPDATE_TRUST ?? 'development' });
@@ -1220,6 +1220,8 @@ export const cargoProductClaims = (app, target, units) => [...new Set(units.map(
 export const bakeWatchEnv = app => ({ EXACT_ASSET_ROOTS: ['assets', 'deck', ...(app.manifest.game ? [] : ['gpu/shaders'])].filter(root => (root === 'assets' && app.manifest.game && (app.manifest.game.assets === true || existsSync(resolve(app.dir, 'art')))) || existsSync(resolve(app.dir, root))).join(','), EXACT_BACKEND_SELECTION: existsSync(resolve(app.dir, '.exact/backend-origin')) ? 'present' : 'absent', EXACT_ENV_FILES: ['.env.local', '.env'].filter(file => existsSync(resolve(app.dir, file))).join(',') });
 /** The dev loop's bake driver (host/web/dev.mjs): an app's `<app>-dev` bin (`devBin`), else `exact-dev`, on host-dev (seconds after an edit, not release's minute), with `bakeWatchEnv` (nothing rebuilt when nothing changed): its cargo args before `--`, cwd and env over `env`. */
 export const devBinRun = (app, devBin, env) => ({ args: ['run', '-q', ...(devBin ? injectedProfiles(app) : []), '--profile', HOST_DEV, '-p', devBin ? app.crate('web') : 'exact-web', '--bin', devBin ?? 'exact-dev'], cwd: devBin ? app.workspace : ROOT, env: { ...env, ...bakeWatchEnv(app) } });
+/** Run early production update-input admission before compiling GPU or host crates (LLP 1030 D3a, LLP 1030.000). */
+export const checkUpdateTrustGate = (app, options) => runUpdateTrustGate(app, { ...options, external: !samePath(app.workspace, ROOT) });
 /** Build the target and optional GPU, returning Cargo's actual receipt. `check` builds no linked product; `options.kind` selects a crate kind independently of the receipt's platform. */
 export function buildBake(app, platform, target, options = {}) {
   const started = Date.now();
@@ -1245,7 +1247,7 @@ export function buildBake(app, platform, target, options = {}) {
   if(app.manifest.game&&(options.profile??'')!=='gpu-dev')lintGame(app.dir,app.manifest.game,{env});
   const gpuPackage=(pkg)=>pkg.id===graph.surface?.id||graph.modules.some((m)=>m.id===pkg.id), moduleProducts={}, preparedProducts=new Map();
   let generatedInputs = {products:[], watchedDirectories:[]};
-  delete env.EXACT_GPU_PRODUCT; delete env.EXACT_GPU_MODULES; delete env.EXACT_GPU_WEB_PRODUCTS; delete env.EXACT_BAKE_INPUTS;
+  delete env.EXACT_GPU_PRODUCT; delete env.EXACT_GPU_MODULES; delete env.EXACT_GPU_WEB_PRODUCTS; delete env.EXACT_BAKE_INPUTS; delete env.EXACT_UPDATE_TRUST_GATE;
   if (options.part && !bindGpuProduct(options.profile, env.EXACT_UPDATE_TRUST) && graph.surface) {
     const extension = target.includes('apple') ? 'dylib' : target.includes('windows') ? 'dll' : 'so';
     env.EXACT_GPU_DEVELOPMENT = `lib${cargoLibraryTarget(graph.surface).name.replaceAll('-','_')}.${extension}`;
@@ -1263,6 +1265,8 @@ export function buildBake(app, platform, target, options = {}) {
     if (apple || kind === 'android' || ['web', 'windows'].includes(platform)) for (const path of cargoProductClaims(app, target, selected.map(({unit}) => unit))) {
       releases.push(awaitBuildOutput(app, path, owner => console.error(`waiting for the ${platform} build of ${owner}`)));
     }
+    // Production update admission runs after `app.prepare` and before kept crates, GPU payloads, or the host.
+    if (selected.some(({ pkg }) => pkg.id === graph.root.id)) checkUpdateTrustGate(app, { kind, target, env, linkedBaker: apple && options.link && !env.EXACT_RUST_BUNDLE && linkable(app, graph.root) && !existsSync(resolve(app.dir, 'data/Cargo.toml')), platform });
     const kept = keptForBake(ROOT, app, platform, kind, target, options, env);
   for(const {pkg,unit} of selected) {
     if (pkg.id === graph.root.id && pkg.targets.some(t => t.kind.includes('custom-build'))) env.EXACT_BAKE_PACKAGE_DIR = realpathSync(dirname(pkg.manifest_path));
@@ -1276,12 +1280,13 @@ export function buildBake(app, platform, target, options = {}) {
     // bundling its whole dependency graph into a 700 MB archive nobody reads. The archive the
     // app links is asked for here, where it is built to be launched.
     const archive=apple&&pkg.id===graph.root.id, at=graph.workspaces.get(pkg.id)??(gpuPackage(pkg)?gpuView(app):app);
+    const linkedOutside = archive && options.link && !env.EXACT_RUST_BUNDLE && linkable(app, pkg);
     const whole=wholeProgram(kind,options.profile??'release');
     const args=[archive?'rustc':options.check?'check':'build',...(archive?['--crate-type','staticlib']:[]),...cargoReproducibilityFlags(at),...injectedProfiles(at),...whole,...(sized||watch?WEB_STD:[]),...(target==='wasm32-unknown-unknown'?wasmRemapFlags(at,sized?WEB_TOOLCHAIN:null,!at.manifest?.game&&usesWasmGetrandom(graph.metadata,pkg.id)?['--cfg','getrandom_backend="custom"']:[]):[]),'-p',pkg.name,'--target',target,'--profile',profile,...(['linux','windows'].includes(kind)&&pkg.id===graph.root.id?['--bin',unit.name]:['--lib']),...(gpuPackage(pkg)?['--config',`profile.${profile}.strip=false`]:[]),'--message-format=json-render-diagnostics'];
     const outputs = buildOutputs(app,graph,env);
     if (archive && app.generated) generatedInputs = inputProducts([pkg.manifest_path, ...pkg.targets.map(t => t.src_path), ...generatedPin(app.dir)], app.workspace, outputs); // a generated workspace's host crate and the generated pin beside app.json, which this build may have written after its start, are bound by their bytes before Cargo reads them
     delete env.EXACT_BAKED;
-    if (archive && options.link && !env.EXACT_RUST_BUNDLE && linkable(app,pkg)) {
+    if (linkedOutside) {
       env.EXACT_BAKED = bakeOutside(app,platform,target,env,dir =>
         buildCommand('cargo',['build',...args.slice(3)],at,{...env,EXACT_BAKED:dir},'inherit'),
       {cargoArgs:[...whole,'--profile',profile],outputs});

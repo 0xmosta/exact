@@ -87,6 +87,23 @@ export const EARLIER_APPLE_BUILD_SCRIPT = `fn main() {
 }
 `;
 
+/** Remove an optional `extern crate exact_update_trust_gate as _;` line from a stock build script
+ * before comparing against the canonical bake-only script body. */
+function stripTrustGateExtern(text) {
+  if (typeof text !== 'string') return null;
+  const lines = text.replaceAll('\r\n', '\n').split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim() === 'extern crate exact_update_trust_gate as _;') {
+      if (out.length === 0 && lines[i + 1] === '') i++;
+      else if (out.length > 0 && out[out.length - 1] === '') out.pop();
+      continue;
+    }
+    out.push(lines[i]);
+  }
+  return out.join('\n');
+}
+
 /** Whether this Apple entry can read a linked plan. Standard TypeScript
  * entries bake with exact-js-bake; Rust build scripts opt in with
  * exact_bake::take_linked and register their own compiled executable.
@@ -99,7 +116,7 @@ export function linkable(app, pkg) {
   if (!script || !entry) return false;
   if (read(script)?.includes('exact_bake::take_linked(')) return !/^(?:pub )?const (?:PLAN|COMPAT):/m.test(read(entry) ?? '');
   if (!existsSync(resolve(app.dir, 'app.ts')) || existsSync(resolve(app.dir, 'data/Cargo.toml'))) return false;
-  if (![APPLE_BUILD_SCRIPT, EARLIER_APPLE_BUILD_SCRIPT, appleBuildScript('../../..')].includes(read(script))) return false;
+  if (![APPLE_BUILD_SCRIPT, EARLIER_APPLE_BUILD_SCRIPT, appleBuildScript('../../..')].includes(stripTrustGateExtern(read(script)))) return false;
   const source = read(entry) ?? '';
   if (!/^const PLAN:/m.test(source) || !/^const COMPAT:/m.test(source)) return true;
   console.error(`host/apple: ${entry.src_path} declares PLAN and COMPAT, so the plan is compiled into the archive and a Contract edit compiles it again; \`bun exact.mjs update\` drops them, and the link then carries the plan`);
@@ -112,7 +129,7 @@ export function androidLinkable(pkg, generated = false) {
   const script = pkg.targets.find(t => t.kind.includes('custom-build'));
   if (!script || generated) return !!script;
   const read = path => readFileSync(path, 'utf8').replaceAll('\r\n', '\n');
-  const source = read(script.src_path);
+  const source = stripTrustGateExtern(read(script.src_path));
   if (/^\s*if (?:exact_bake::host|exact_js_bake)::take_android_linked\(/m.test(source)) return true;
   const entry = cargoLibraryTarget(pkg);
   const body = text => text.replace(/^(?:\/\/![^\n]*\n|\n)*/, '');
@@ -120,7 +137,8 @@ export function androidLinkable(pkg, generated = false) {
     exact_js_bake::build_android(std::path::Path::new(".."))
         .unwrap_or_else(|e| panic!("Android bake: {e}"));
 }`;
-  if (!entry || !(copiedBuildScripts().android.includes(source) || body(source).trim() === short)) return false;
+  const stockScripts = copiedBuildScripts().android.map(stripTrustGateExtern);
+  if (!entry || !(stockScripts.includes(source) || body(source).trim() === short)) return false;
   const library = body(read(entry.src_path));
   return copiedAndroidEntries().some(stock => body(stock) === library);
 }

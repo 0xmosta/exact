@@ -26,7 +26,7 @@ const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
  * takes `host.ios` (scripts/app.schema.json). */
 export const PLATFORMS = { ios: 'apple', macos: 'apple', linux: 'linux', android: 'android', windows: 'windows' };
 /** SDK dependencies whose names app and game crates may not take. */
-export const SDK_CRATES = new Set(['ibex2-sqlite', 'exact-logic', 'exact-apple', 'exact-apple-update', 'exact-js', 'exact-js-bake', 'exact-linux', 'exact-linux-update', 'exact-painted', 'exact-painted-update', 'exact-web', 'exact-web-capabilities', 'exact-js-web', 'exact-game-bake', 'exact-game-render']);
+export const SDK_CRATES = new Set(['ibex2-sqlite', 'exact-logic', 'exact-apple', 'exact-apple-update', 'exact-js', 'exact-js-bake', 'exact-linux', 'exact-linux-update', 'exact-painted', 'exact-painted-update', 'exact-update-trust-gate', 'exact-web', 'exact-web-capabilities', 'exact-js-web', 'exact-game-bake', 'exact-game-render']);
 
 /** Authored host crates own their identity. Otherwise package.json keeps the scaffold's prefix across directory
  * and display-name changes; a caller's name or the folder supplies it for an app without a package manifest. */
@@ -185,6 +185,8 @@ const cargoLints = kind => ({
  * (`exact_bake::host::app`) as its build script's one line; no exact-js, so no Hermes. `data.dependency` is the data
  * crate's dependency from the crate's directory; `updates` links the Android library's update store, as for app.ts. */
 function rustCrateFiles(kind, { name, title, dep, app, data, updates = false }) {
+  const gated = ['apple', 'linux', 'android'].includes(kind);
+  const gateExtern = gated ? 'extern crate exact_update_trust_gate as _;\n\n' : '';
   const target = { web: `[lib]\ncrate-type = ["cdylib", "rlib"]`, apple: '[lib]\ncrate-type = ["rlib"]', android: '[lib]\ncrate-type = ["cdylib"]\ntest = false\nbench = false' }[kind]
     ?? `[[bin]]\nname = "${name}-${kind}"\npath = "src/main.rs"${kind === 'windows' ? '\ntest = false\nbench = false' : ''}`;
   // The web dev loop's resident driver bakes with the source's `default()` (`exact_web::dev::main`).
@@ -214,9 +216,9 @@ exact-linux-update = ${dep('host/linux-update')}
 ` : ''}
 [build-dependencies]
 exact-bake = ${dep('bake')}
-${data.krate} = ${data.dependency}
+${data.krate} = ${data.dependency}${gated ? `\nexact-update-trust-gate = ${dep('tools/update-trust-gate')}` : ''}
 ${cargoLints(kind)}`,
-    'build.rs': `fn main() {\n    let source: ${data.ty} = ${data.source};\n    let host_work = exact_bake::hands_out_work!(source);\n    exact_bake::host::app(${JSON.stringify(kind)}, ${JSON.stringify(app)}, exact_bake::named!(${data.ty}, source), host_work);\n}\n`,
+    'build.rs': `${gateExtern}fn main() {\n    let source: ${data.ty} = ${data.source};\n    let host_work = exact_bake::hands_out_work!(source);\n    exact_bake::host::app(${JSON.stringify(kind)}, ${JSON.stringify(app)}, exact_bake::named!(${data.ty}, source), host_work);\n}\n`,
     [['linux', 'windows'].includes(kind) ? 'src/main.rs' : 'src/lib.rs']: `//! ${commentTitle(title)} on ${on}: the host over the Rust data crate (\`${data.ty}\`) and the baked plan.
 ${kind === 'windows' ? '#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]\n' : ''}
 include!(concat!(env!("OUT_DIR"), "/entry.rs"));
@@ -362,8 +364,10 @@ ${native ? '        .with_native(exact_native)\n' : ''}        .placed(TYPESCRIP
 ${plan ? `const PLAN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.plan"));
 const COMPAT: &str = include_str!(concat!(env!("OUT_DIR"), "/compat.json"));
 ` : ''}`;
+  const gated = ['apple', 'linux', 'android'].includes(kind);
+  const gateExtern = gated ? 'extern crate exact_update_trust_gate as _;\n\n' : '';
   const build = `[build-dependencies]
-exact-js-bake = ${dep('js/bake')}
+exact-js-bake = ${dep('js/bake')}${gated ? `\nexact-update-trust-gate = ${dep('tools/update-trust-gate')}` : ''}
 ${data ? `exact-data = ${dep('data')}\nexact-runner = ${dep('runner')}\n${data.krate} = ${data.dependency}\n` : ''}`;
   // What the composition links beside the TypeScript module.
   const linked = data ? `exact-data = ${dep('data')}\nexact-data-host = ${dep('data/host')}\nexact-runner = ${dep('runner')}\n${data.krate} = ${data.dependency}\n` : '';
@@ -399,7 +403,7 @@ exact-apple-update = ${dep('host/apple-update')}
 exact-js = ${dep('js')}
 ${linked}
 ${build}${cargoLints(kind)}`,
-    'build.rs': data ? beside('apple') : appleBuildScript(app),
+    'build.rs': `${gateExtern}${data ? beside('apple') : appleBuildScript(app)}`,
     // Names no app: a change to only its identity leaves the compiled archive fresh (linked-plan.mjs compiledBakeDir).
     'src/lib.rs': `//! The app on Apple: the Contract UI and the TypeScript data module.
 
@@ -421,7 +425,7 @@ ${linked}
 exact-linux-update = ${dep('host/linux-update')}
 
 ${build}${cargoLints(kind)}`,
-    'build.rs': bake('linux'),
+    'build.rs': `${gateExtern}${bake('linux')}`,
     'src/main.rs': `//! ${commentTitle(title)} on Linux (and Android): the Contract UI and the TypeScript data module.
 
 ${includes(true)}
@@ -442,15 +446,15 @@ exact-logic = ${dep('logic')}
 exact-painted = ${dep('host/painted')}
 ${updates ? `exact-painted-update = ${dep('host/painted-update')}\n` : ''}exact-js = ${dep('js')}
 ${linked}
-${build}`,
-    'build.rs': data ? beside('android') : `fn main() {
+${build}${cargoLints(kind)}`,
+    'build.rs': `${gateExtern}${data ? beside('android') : `fn main() {
     exact_js_bake::build_android(std::path::Path::new(${JSON.stringify(app)})).unwrap_or_else(|error| {
         // What the bake found (tsc's and the compiler's diagnostics), as it is: no panic around it.
         eprintln!("{error}");
         std::process::exit(1);
     });
 }
-`,
+`}`,
     'src/lib.rs': `//! ${commentTitle(title)} on Android: the Contract UI and the TypeScript data module, in the library
 //! exact2's Canvas reader loads (\`bun exact.mjs android\` builds the APK).
 
@@ -480,7 +484,7 @@ exact-windows = ${dep('host/windows')}
 exact-painted = ${dep('host/painted')}
 exact-js = ${dep('js')}
 ${linked}
-${build}`,
+${build}${cargoLints(kind)}`,
     'build.rs': bake('windows'),
     // A GUI executable in every profile, as Excord's: opened from Explorer or the desktop, a development build shows
     // no console window beside its own; a parent's handles still carry its stderr.
@@ -592,7 +596,8 @@ export function exact2Crates() {
   const listed = spawnSync('cargo', ['metadata', '--no-deps', '--offline', '--format-version', '1'], { cwd: ROOT, env: cargoEnvironment(), encoding: 'utf8', maxBuffer: 1 << 26 });
   if (listed.status !== 0) throw new Error(`cargo metadata in ${ROOT}:\n${listed.stderr || listed.error?.message}`);
   exact2CrateDirs = new Map(JSON.parse(listed.stdout).packages.map(p => [p.name, dirname(p.manifest_path)]));
-  return exact2CrateDirs.set('ibex2-sqlite', resolve(ROOT, 'vendor/ibex/crates/ibex2-sqlite'));
+  exact2CrateDirs.set('ibex2-sqlite', resolve(ROOT, 'vendor/ibex/crates/ibex2-sqlite'));
+  return exact2CrateDirs.set('exact-update-trust-gate', resolve(ROOT, 'tools/update-trust-gate'));
 }
 
 /** What the members `manifests` of a generated workspace take from exact2 by `<name>.workspace = true` beyond

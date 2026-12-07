@@ -28,7 +28,7 @@ import { packageDirectories } from './cargo-dep-info.mjs';
 import { parseColour, schemeColours } from './scheme-colours.mjs';
 import { missingDependencies } from './package-libraries.mjs';
 import { withSeedTempFile } from './agent-secrets.mjs';
-import { HOST_DEV, PINNED_RUST, androidPackageId, bakeOutput, bakeWatchEnv, buildBake, claimLive, developmentBuildEnv, hermesBundle, cargoEnvironment, copyShaders, linuxBuild, mavenProblems, resolveApp } from './app.mjs';
+import { HOST_DEV, PINNED_RUST, androidPackageId, bakeOutput, bakeWatchEnv, buildBake, checkUpdateTrustGate, claimLive, developmentBuildEnv, hermesBundle, cargoEnvironment, copyShaders, linuxBuild, mavenProblems, resolveApp } from './app.mjs';
 import { linuxBin } from './app-shells.mjs';
 import { ANDROID_MIN_API } from './hermes-android.mjs';
 import { ANDROID_TARGET, ANDROID_ABIS, ANDROID_RELEASE_PROFILES, androidAbis, androidLocaleFilterArgs, androidProduction, androidSeparateBake, assertAndroidReleaseReceipt, androidSdk, androidAdb as adb, androidToolchainEnv, androidHermesDir, androidBakeLibraryName, stageAndroidBake, stageOptionalSoundLibrary } from './android-abi.mjs';
@@ -1483,7 +1483,13 @@ if (import.meta.main && process.argv[2] === 'reverse') {
     process.exit(code);
   }
   const [cmd, ...rest] = androidBuild(app, hostBin), binary = androidBinary(app, hostBin, false);
-  const built = withSlotSync('native-build', { label: `${app.name} (android-headless)`, worktree: app.dir }, () => spawnSync(...androidCargo(cmd, rest, { cwd: app.workspace ?? app.dir, env: applyScaledBuildJobs(env).env, stdio: 'inherit' })));
+  const built = withSlotSync('native-build', { label: `${app.name} (android-headless)`, worktree: app.dir }, () => {
+    const buildEnv = applyScaledBuildJobs(env).env;
+    delete buildEnv.EXACT_UPDATE_TRUST_GATE;
+    try { checkUpdateTrustGate(app, { kind: 'linux', target: ANDROID_TARGET, env: buildEnv }); }
+    catch (error) { console.error(error.message); return { status: 1 }; }
+    return spawnSync(...androidCargo(cmd, rest, { cwd: app.workspace ?? app.dir, env: buildEnv, stdio: 'inherit' }));
+  });
   if (built.status === 0 && !existsSync(binary)) { console.error(`the Android build did not make ${binary}`); process.exit(1); }
   if (built.status === 0) { recordBuiltSettings(binary, app); console.log(binary); if (args.includes('--json')) reportBuilt({ path: binary, target: 'android', trust: process.env.EXACT_UPDATE_TRUST ?? 'development' }); }
   process.exit(built.status ?? 1);

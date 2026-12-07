@@ -4,7 +4,7 @@
 //   bun scripts/build-linux.mjs <app>      then: bun scripts/agent.mjs linux --app <app> …
 // An app outside this checkout is named by EXACT_APP_DIR, as its exact.mjs sets it.
 import { spawnSync } from 'node:child_process';
-import { bakeTarget, bakeWatchEnv, buildBake, cargoEnvironment, carriesWebView, gpuModules, HOST_DEV, linuxBinary, linuxBuild, linuxWebArgs, linuxWebProduct, resolveApp } from './app.mjs';
+import { bakeTarget, bakeWatchEnv, buildBake, cargoEnvironment, carriesWebView, checkUpdateTrustGate, gpuModules, HOST_DEV, linuxBinary, linuxBuild, linuxWebArgs, linuxWebProduct, resolveApp } from './app.mjs';
 import { linuxBin } from './app-shells.mjs';
 import { placeLibrary, prepareLibrary } from './package-libraries.mjs';
 import { guardFlags, reportBuilt } from './help.mjs';
@@ -37,7 +37,13 @@ withSlotSync('native-build', { label: `${app.name} (linux)`, worktree: app.dir }
   if (app.hasGpu || gpuModules(app.manifest, 'linux').length) {
     try { bake = buildBake(app, 'linux', bakeTarget('linux'), { profile: HOST_DEV, env: buildEnv }); built = { status: 0 }; }
     catch (error) { console.error(error.message); built = { status: 1 }; }
-  } else built = spawnSync(cmd, args, { cwd: app.workspace ?? app.dir, env: cargoEnvironment(buildEnv), stdio: 'inherit' });
+  } else {
+    try {
+      delete buildEnv.EXACT_UPDATE_TRUST_GATE;
+      checkUpdateTrustGate(app, { kind: 'linux', env: buildEnv });
+      built = spawnSync(cmd, args, { cwd: app.workspace ?? app.dir, env: cargoEnvironment(buildEnv), stdio: 'inherit' });
+    } catch (error) { console.error(error.message); built = { status: 1 }; }
+  }
   // The iframe's web module (`host/linux/web`), from this checkout, for the host's target and profile; none for a host
   // built for another system.
   const webArgs = linuxWebArgs(app);

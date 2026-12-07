@@ -871,6 +871,7 @@ dependencies = [
  "exact-apple-update",
  "exact-bake",
  "exact-logic",
+ "exact-update-trust-gate",
  "ibex2-sqlite",
 ]
 
@@ -904,6 +905,7 @@ dependencies = [
  "exact-logic",
  "exact-painted",
  "exact-render",
+ "exact-update-trust-gate",
  "ibex2-sqlite",
 ]
 
@@ -1930,6 +1932,7 @@ dependencies = [
  "exact-runner",
  "exact-svg-file",
  "exact-update",
+ "exact-update-trust",
  "ibex2",
  "libc",
  "serde",
@@ -2608,6 +2611,14 @@ dependencies = [
  "sha2 0.10.9",
  "url",
 ]
+
+[[package]]
+name = "exact-update-trust"
+version = "0.1.0"
+
+[[package]]
+name = "exact-update-trust-gate"
+version = "0.1.0"
 
 [[package]]
 name = "exact-ureq"

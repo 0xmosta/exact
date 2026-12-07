@@ -272,26 +272,30 @@ pub(crate) fn emit(
     }
     // A binary without an updater has no stream or rollback floor.
     // Native L=A artifacts still require authenticated sequence provenance.
-    let development = compat.inputs["trust"] == "development";
-    if development || compat.inputs["store"]["L"] == "0" {
-        // Explicit development artifacts and updater-free hosts have a
-        // local genesis; neither inherits a production stream receipt.
-    } else if std::env::var("EXACT_BAKE_ANALYSIS").as_deref() == Ok("1") {
-        // Classification compiles the real target before publication has a
-        // sequence. This artifact cannot launch: Baked requires a u64 seq.
-        // Only a later authenticated receipt bake may produce a release.
-        compat.embedded["analysis"] = json!(true);
-        compat.embedded["seq"] = Value::Null;
-        compat.embedded["genesis"] = json!(false);
-    } else if let Some(path) = std::env::var_os("EXACT_UPDATE_RECEIPT") {
-        let path = PathBuf::from(path);
-        println!("cargo:rerun-if-changed={}", path.display());
-        let raw = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        apply_release(compat, &raw, &plan_bytes)?;
-    } else if compat.inputs["store"]["L"] != "0"
-        && std::env::var("EXACT_UPDATE_GENESIS").as_deref() != Ok("1")
-    {
-        return Err("production embedding requires EXACT_UPDATE_RECEIPT naming its authenticated publisher receipt; a new stream must explicitly set EXACT_UPDATE_GENESIS=1 (developer builds use EXACT_UPDATE_TRUST=development)".into());
+    if compat.inputs["store"]["L"] != "0" {
+        let trust = compat.inputs["trust"].as_str().unwrap_or(trust);
+        match exact_update_trust::check_production_inputs(
+            Some(std::ffi::OsStr::new(trust)),
+            std::env::var_os("EXACT_BAKE_ANALYSIS").as_deref(),
+            std::env::var_os("EXACT_UPDATE_RECEIPT").as_deref(),
+            std::env::var_os("EXACT_UPDATE_GENESIS").as_deref(),
+        )? {
+            exact_update_trust::ProductionInput::Development
+            | exact_update_trust::ProductionInput::Genesis => {}
+            exact_update_trust::ProductionInput::Analysis => {
+                // Classification compiles the real target before publication has a
+                // sequence. This artifact cannot launch: Baked requires a u64 seq.
+                // Only a later authenticated receipt bake may produce a release.
+                compat.embedded["analysis"] = json!(true);
+                compat.embedded["seq"] = Value::Null;
+                compat.embedded["genesis"] = json!(false);
+            }
+            exact_update_trust::ProductionInput::Receipt(path) => {
+                println!("cargo:rerun-if-changed={}", path.display());
+                let raw = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                apply_release(compat, &raw, &plan_bytes)?;
+            }
+        }
     }
     if let Some(destination) = std::env::var_os("EXACT_BAKE_OUTPUT") {
         let destination = PathBuf::from(destination);

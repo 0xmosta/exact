@@ -2,6 +2,7 @@
 //! the library carries its plan and the app links exactly one archive.
 
 use contract::DataSource;
+extern crate exact_update_trust_gate as _;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");

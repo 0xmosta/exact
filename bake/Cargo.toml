@@ -35,6 +35,7 @@ sha2 = "0.10"
 exact-gpu-reflect = { path = "../gpu/reflect" }
 # The build validates publisher receipt signatures using the client parser.
 exact-update = { path = "../update" }
+exact-update-trust = { path = "../update/trust" }
 
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"

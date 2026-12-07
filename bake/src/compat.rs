@@ -201,13 +201,11 @@ pub(crate) fn compatibility_id_inner(
         println!("cargo:rerun-if-env-changed=EXACT_TYPESCRIPT_PLACEMENT");
         println!("cargo:rerun-if-env-changed=EXACT_RUST_PLACEMENT");
     }
-    let trust = match std::env::var("EXACT_UPDATE_TRUST") {
-        Ok(value) => value,
-        // Unset is development: such a binary checks only an origin the
-        // developer names (EXACT_UPDATE_ORIGIN), never the manifest's.
-        Err(std::env::VarError::NotPresent) => "development".into(),
-        Err(_) => return Err("EXACT_UPDATE_TRUST is not UTF-8".into()),
-    };
+    // Unset is development: such a binary checks only an origin the
+    // developer names (EXACT_UPDATE_ORIGIN), never the manifest's.
+    let trust =
+        exact_update_trust::Trust::parse_env(std::env::var_os("EXACT_UPDATE_TRUST").as_deref())?
+            .as_str();
     crate::reach::parsed(app_dir, grants, rust_grants, trust == "production")?;
     let ceiling = rust_grants.map(|rust| grant_union(grants.unwrap_or(""), rust));
     // Android uses the Linux bake; its launch parts read the build fallback (LLP 1153.002 D2).
@@ -237,7 +235,7 @@ pub(crate) fn compatibility_id_inner(
         target,
         manifest,
         ceiling.as_deref().or(grants),
-        &trust,
+        trust,
     )?;
     compat.host_work = host_work;
     if preloads
@@ -377,7 +375,7 @@ pub(crate) fn compatibility_id_inner(
         }
         crate::receipt::emit(
             &mut compat,
-            &trust,
+            trust,
             app_dir,
             (platform, target),
             manifest,
@@ -550,9 +548,7 @@ pub(crate) fn compatibility_with_trust(
     trust: &str,
 ) -> Result<Compat, String> {
     use serde_json::json;
-    if !matches!(trust, "production" | "development") {
-        return Err("EXACT_UPDATE_TRUST must be production or development".into());
-    }
+    exact_update_trust::Trust::parse_str(trust)?;
     if platform == "web"
         && manifest
             .json

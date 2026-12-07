@@ -1402,7 +1402,7 @@ test('rust.data generates host crates over the data crate, composed with app.ts 
     const read = file => readFileSync(resolve(workspace, file), 'utf8');
     assert.match(read('Cargo.toml'), /^members = \["web", "apple", "linux", "android", "module", "\.\.\/\.\.\/data"\]$/m);
     for (const kind of ['web', 'apple', 'linux', 'android']) {
-      assert.equal(read(`${kind}/build.rs`), `fn main() {\n    let source: pins_data::Pins = pins_data::Pins::new(3);\n    let host_work = exact_bake::hands_out_work!(source);\n    exact_bake::host::app("${kind}", "../../..", exact_bake::named!(pins_data::Pins, source), host_work);\n}\n`);
+      assert.equal(read(`${kind}/build.rs`), `${kind === 'web' ? '' : 'extern crate exact_update_trust_gate as _;\n\n'}fn main() {\n    let source: pins_data::Pins = pins_data::Pins::new(3);\n    let host_work = exact_bake::hands_out_work!(source);\n    exact_bake::host::app("${kind}", "../../..", exact_bake::named!(pins_data::Pins, source), host_work);\n}\n`);
       assert.match(read(`${kind}/Cargo.toml`), /^pins-data = \{ path = "\.\.\/\.\.\/\.\.\/data" \}$/m);
       assert.doesNotMatch(read(`${kind}/Cargo.toml`), /exact-js/);
     }
