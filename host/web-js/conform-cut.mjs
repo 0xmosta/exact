@@ -13,6 +13,7 @@ export function pageCut(dist) {
 // What each behaviour acts on, as a selector inside a root. Only what the plan makes matches one, and the compiler
 // leaves a behaviour out only where the plan can make none of it, so a match is a case its rule missed.
 export const LEFT_OUT = {
+  NAV_ROOTS: ['a navigation root', '[navigationBack]'],
   TABS: ['a tablist', '[navigationBack] [role="tablist"]'],
   SPLITS: ['a list or a split', '[navigationBack] :is([data-exact-list], [navigationSplit])'],
   SHEETS: ['a presented route', '[navigationPresentation="modal"], [navigationPresentation="popover"], [navigationPresentation="fullscreen"]'],

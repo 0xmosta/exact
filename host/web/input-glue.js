@@ -1,4 +1,4 @@
-import { navigation, clickFromInput, suppressPointerClick, focusStack, openLayers, viewChildren, knowsPopoverOpen, withOpenPopovers, linkDestination } from './navigation.js';
+import { navigation, clickFromInput, suppressPointerClick, focusStack, NAV_ROOTS, openLayers, viewChildren, knowsPopoverOpen, withOpenPopovers, linkDestination } from './navigation.js';
 import { dragEvent, installPreGlueDropGuard } from './drag-in.js';
 import { performShortcut, replayShortcuts, radioUsable, roveAllowed, rove, radioStops, radioArrow, openMenuButton } from './shortcut-keys.js';
 // Input-only glue: loaded after the baked first pixel, independently of data readiness.
@@ -1149,6 +1149,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     if (route.hasAttribute("aria-modal") === nonmodal) nonmodal ? route.removeAttribute("aria-modal") : route.setAttribute("aria-modal", "true");
   };
   const arrive = () => {
+    if (!NAV_ROOTS) return;
     const navs = root.querySelectorAll("[navigationBack]");
     if (navs.length === 0) return;
     for (const route of root.querySelectorAll(":is([navigationPresentation], [data-exact-dialog]):not([data-exiting])")) {

@@ -16,7 +16,7 @@ function fixture() {
   const frames = new Map(), timeouts = new Map(), idles = new Map(), events = new Map(), fired = [];
   const scroller = { scrollLeft: 0, scrollTop: 0, isConnected: true };
   const document = {
-    hidden: false, documentElement: { append() {} }, scrollingElement: scroller, timeline: {}, animations: [],
+    hidden: false, documentElement: { prepend() {} }, scrollingElement: scroller, timeline: {}, animations: [],
     addEventListener(type, f) { events.set(type, f); }, getAnimations() { return this.animations; },
     createElement() { return { style: {}, setAttribute() {}, remove() {} }; },
   };
@@ -278,4 +278,29 @@ test('the wasm scheduler keeps timeout wakes armed while requestFrame is pending
   expect(fired).toEqual([2000, 2050, 2050]);
   expect(timers.size).toBe(0);
   scheduler.dispose();
+});
+
+test('both timer-wait covers prepend ahead of head regardless of body and skip creation without IntersectionObserver', () => {
+  for (const hasBody of [true, false]) {
+    for (const hasIO of [true, false]) {
+      const ops = [], body = hasBody ? {} : null;
+      let created = 0, removed = 0;
+      const f = fixture();
+      f.document.body = body;
+      f.document.createElement = () => ({ style: {}, setAttribute() {}, remove() { removed++; }, id: ++created });
+      f.document.documentElement = {
+        append() { ops.push('append'); },
+        insertBefore() { ops.push('insertBefore'); },
+        prepend(node) { ops.push(['prepend', node.id]); },
+      };
+      if (!hasIO) delete globalThis.IntersectionObserver;
+      delete rt.timerWait;
+      timerWaits();
+      const scheduler = createTimerScheduler({ now: f.now, advance() {}, release() { return {}; } });
+      scheduler.update(100, false, [10, -1, -1, -1]);
+      scheduler.dispose();
+      const expected = hasIO ? [['prepend', 1], ['prepend', 2]] : [];
+      expect([hasBody, hasIO, ops, created, removed]).toEqual([hasBody, hasIO, expected, hasIO ? 2 : 0, hasIO ? 1 : 0]);
+    }
+  }
 });

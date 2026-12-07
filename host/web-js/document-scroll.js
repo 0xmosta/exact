@@ -1,5 +1,5 @@
 // @ref LLP 1048.003 D4 — the page's scroller and the places it takes between routes.
-import { viewParent, pageScroller, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked, PAGE, pageOffer, holdPage, onPageOffer, placeOf, keepPlace } from './navigation.js';
+import { NAV_ROOTS, viewParent, pageScroller, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked, PAGE, pageOffer, holdPage, onPageOffer, placeOf, keepPlace } from './navigation.js';
 import { Fit } from './document.js';
 import { Hooks } from './tree.js';
 import { onMount, onEnd } from './rt.js';
@@ -185,7 +185,7 @@ const dispatchDocScroll = (prop, ending) => ev => {
 // window's (its scroll handlers hear the page's scrolls, `dispatchDocScroll`)
 const ownsScroll = e => "$scrollTop" in e || "$scrollLeft" in e || "$followEnd" in e || !!e.$list || e.$zoom != null;
 export function markDocument() {
-  if (Launched === undefined) Launched = document.querySelector?.("#exact-root [navigationBack]")?.getAttribute("navigationKey") ?? null;
+  if (Launched === undefined) Launched = NAV_ROOTS ? document.querySelector?.("#exact-root [navigationBack]")?.getAttribute("navigationKey") ?? null : null;
   // `<html>` is served marked where the page rendered ahead scrolls the document. Once no row of that page waits to
   // be adopted, the mark is this view's to keep or take away: a page built in place of the one served, or a row built
   // afresh in it (mount.js), may have no such scroller. The first marks come before a box of that page is built, so

@@ -2,7 +2,7 @@
 // the visit it shows, where that visit stood (`placeOf`) and the browser's key for it; and each Back or Forward the
 // browser makes, delivered with its entry's stamp so that a `go` there returns to that visit (LLP 1038 §3, a traversal's
 // `go`) and settled by that delivery's own result.
-import { root, log, last, navigate, hostGo, canonicalOf, backControl, pressBack, navigation, historyURL, sheetBack, shownSheet, underlayOf } from "./routes.js";
+import { root, log, last, navigate, hostGo, canonicalOf, backControl, pressBack, navigation, historyURL, sheetBack, shownSheet, underlayOf, NAV_ROOTS } from "./routes.js";
 import { launchVisits, launchLocation } from "./environment.js";
 import { firstDisplay, landed, misplaced, placeOf, replaces, restamped } from "./history-replace.js";
 
@@ -214,7 +214,7 @@ function popped({ j, state, url, ua, sample = null }) {
   // After a reload a URL-less stamp can outlive the in-memory entry that wrote it.
   const stamped = state?.address === url && Number.isInteger(state?.exact) && typeof state.url === "string";
   const target = owned ? entry.url : stamped ? state.url : url;
-  const nav = root.querySelector("[navigationBack]");
+  const nav = NAV_ROOTS ? root.querySelector("[navigationBack]") : null;
   // A completed pop presses the selected route's Back control; a route with none still goes back by the root's `navigate`
   // with the entry's URL. Unheard, a Back one entry down is the platform's own, as iOS's (NavigationBack.way): the route's
   // control pressed (disabled refuses). Any other traversal unheard is the router's: the runner's
@@ -304,7 +304,7 @@ function judge() {
         commit(op, sample);
       }
     } else {
-      const nav = root.querySelector("[navigationBack]");
+      const nav = NAV_ROOTS ? root.querySelector("[navigationBack]") : null;
       if (back) {
         log(`history: Back refused: ${why ?? `pressing the Back control did not select entry ${entry.id}`}; restoring the entry`);
       } else {

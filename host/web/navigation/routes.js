@@ -20,7 +20,7 @@ const AGENT_ADMITTED = true; // false in a release, as the release gate writes i
 // target's build writes false each one its plan cannot make (navigation.flag), and the bundler drops its code: what an
 // `if` or `&&` on the constant guards, not the body of a loop over `FLAG ? items : []`, which it keeps. The hourly
 // conformance check fails a page holding what a left-out behaviour acts on (conform-cut.mjs `LEFT_OUT`).
-const TABS = true, SPLITS = true, SHEETS = true, BARS = true, CLEAR_BARS = true;
+const NAV_ROOTS = true, TABS = true, SPLITS = true, SHEETS = true, BARS = true, CLEAR_BARS = true;
 let last = null, refused = new WeakMap();
 // The tabpanels each root last hid or showed (one it stops naming shows again); the keys of the stack it last showed.
 let managed = new WeakMap(), shown = new WeakMap();
@@ -32,7 +32,7 @@ let pressedLink = null, heldLink = null, reportedLinkPop = false, duplicateIds =
 function inspectTestIds(root, log) {
   let inspection = duplicateIds.get(root);
   if (!inspection) duplicateIds.set(root, inspection = { left: 32, reported: new Set() });
-  if (inspection.left === 0 || root.querySelectorAll('[navigationKey]:not([navigationBack])').length < 2) return;
+  if (!NAV_ROOTS || inspection.left === 0 || root.querySelectorAll('[navigationKey]:not([navigationBack])').length < 2) return;
   inspection.left--;
   const seen = new Map();
   for (const el of root.querySelectorAll('[data-testid]')) {
@@ -63,7 +63,7 @@ function captureLink(event) {
 // or the one `pressBack` clicks with, for the press's own action to take (rt.js `act`, wasm/input.js), or, on a link, the
 // `navigate` or runner's `go` its click makes (input-glue.js, router.js)
 function capturePress(event) {
-  for (const nav of pressing ? [] : root?.querySelectorAll("[navigationBack]") ?? []) if (backControl(nav)?.contains(event.target)) pressing = beneathOf(nav);
+  if (NAV_ROOTS) for (const nav of pressing ? [] : root?.querySelectorAll("[navigationBack]") ?? []) if (backControl(nav)?.contains(event.target)) pressing = beneathOf(nav);
   if (pressing) event.exactTraversal = pressing;
   pressing = null;
 }
@@ -119,7 +119,7 @@ const shownRoutes = new WeakMap();
 const heldRoutes = new Map(), arrivingRoutes = new Map();
 const bump = (m, k, d) => { const n = (m.get(k) ?? 0) + d; n > 0 ? m.set(k, n) : m.delete(k); };
 /** Each navigation root under `root` with the routes it last showed in its selected stack, bottom first. */
-export const shownStacks = (root) => new Map([...root.querySelectorAll("[navigationBack]")].map((nav) => [nav, shownRoutes.get(nav) ?? []]));
+export const shownStacks = (root) => new Map(NAV_ROOTS ? [...root.querySelectorAll("[navigationBack]")].map((nav) => [nav, shownRoutes.get(nav) ?? []]) : []);
 /** Hold `beneath` shown and `arriving` inert, projected now; what it returns lets them go and projects again. */
 export function holdRoutes(beneath, arriving) {
   bump(heldRoutes, beneath, 1); bump(arrivingRoutes, arriving, 1);
@@ -456,7 +456,7 @@ export function unselectedForHead(nav) {
   return unselectedWithin(nav, false);
 }
 export function routeFlags(root) {
-  const off = new Set([...root.querySelectorAll("[navigationBack]")].flatMap((nav) => unselected(nav))), seen = new Map();
+  const off = new Set(NAV_ROOTS ? [...root.querySelectorAll("[navigationBack]")].flatMap((nav) => unselected(nav)) : []), seen = new Map();
   const at = (el) => {
     if (!el || el === root) {
       return 0;
@@ -605,7 +605,7 @@ let saidTitle = null, appName = null, title = null;
 // The first navigation root is found by a selector, which the server renderer's DOM answers too (web-js/dom.js): the
 // page's title is settled after every commit, and a walk in script is a millisecond for each 2,500 elements on a phone.
 export function routeTitle(root) {
-  const nav = root?.querySelector("[navigationBack]");
+  const nav = NAV_ROOTS ? root?.querySelector("[navigationBack]") : null;
   return nav ? titleOf(selectedRoute(nav)) || null : null;
 }
 export function pageTitle(said = saidTitle) {
@@ -709,10 +709,10 @@ function watchClearBars() {
  * shows, the computed styles the presentation follows (kept as values, since computed styles are live), and `leaving`,
  * the panels and routes it hides, which focus leaves. A root with no route to show has no `key` and is left as it is. */
 function readProjections(root, log) {
-  const projections = [...root.querySelectorAll("[navigationBack]")].map((nav) => {
+  const projections = NAV_ROOTS ? [...root.querySelectorAll("[navigationBack]")].map((nav) => {
     const [list, panels] = tabsOf(nav);
     return { nav, list, panels, stacks: panels.length ? panels.map(routesIn) : [routesIn(nav)], leaving: [] };
-  });
+  }) : [];
   // A mark is its header's while that header holds it and is its route's, above the root of a stack this pass projects;
   // any other (a portal moved the control, a header took its place, the route became the root) goes before any read
   const declares = ({ stacks }, k) => stacks.some((routes) => routes.some((route) => route.getAttribute("navigationKey") === k));
@@ -853,7 +853,7 @@ function settleBar(nav, routes, index, split, headerShown) {
 * stamp of the visit beneath (LLP 1038 D7), or `record`, the browser's Back a sheet dismisses itself for. The history
 * follows the commit as it follows any Back the app takes (history.js `commit`). Why the control refused, if it did. */
 function appBack(route, record) {
-  const nav = route?.parentElement?.closest("[navigationBack]");
+  const nav = NAV_ROOTS ? route?.parentElement?.closest("[navigationBack]") : null;
   if (!nav || route !== selectedRoute(nav)) {
     return;
   }
@@ -888,7 +888,7 @@ export const closedNone = (route) => sheet(route) && route.getAttribute("closedb
  * inert, and an inspector's only while it holds the focus. A route pushed inside a sheet is its Back too, which goes
  * to the route before it in the sheet, as Android's Back does there. */
 export function shownSheet() {
-  for (const nav of [...(root?.querySelectorAll("[navigationBack]") ?? [])].reverse()) {
+  if (NAV_ROOTS) for (const nav of [...(root?.querySelectorAll("[navigationBack]") ?? [])].reverse()) {
     const route = selectedRoute(nav), routes = routesOf(nav), inSheet = route && sheetAt(routes, routes.indexOf(route)) >= 0;
     if (!(inSheet || sheet(route)) || (route?.getAttribute("data-exact-split") === "inspector" && !route.contains(document.activeElement)) || inertAncestor(route) || route.checkVisibility?.({ visibilityProperty: true }) === false) {
       continue;
@@ -1016,7 +1016,7 @@ export const navigation = {
       }
     });
     if (SHEETS) {
-      watchSheetDismiss(root, {
+      if (NAV_ROOTS) watchSheetDismiss(root, {
         selectedRoute, routesOf, sheetAt, sheet, inertAncestor, closedNone, backControl, sheetBack, navigate,
         beneath(below, modal) {
           const modalVisit = visitOf(modal);
@@ -1244,7 +1244,7 @@ export const navigation = {
   ...(AGENT_ADMITTED && {
     // @ref LLP 1116.006 D4 — the agent's `back` from a route: the browser's Back where the entry beneath is the route beneath, else (a reload left none) the app bar's.
     back(hostRoot) {
-      const nav = hostRoot?.querySelector("[navigationBack]"), routes = nav ? routesOf(nav) : [], route = nav && selectedRoute(nav), at = routes.indexOf(route), way = sheet(route) ? "sheet" : "route", key = nav?.getAttribute("navigationKey"), kept = () => nav.getAttribute("navigationKey") === key ? { refused: "the app kept the route: its Back control is disabled, its closedby is \"none\", or its navigate changed nothing (logs say which)" } : {};
+      const nav = NAV_ROOTS ? hostRoot?.querySelector("[navigationBack]") : null, routes = nav ? routesOf(nav) : [], route = nav && selectedRoute(nav), at = routes.indexOf(route), way = sheet(route) ? "sheet" : "route", key = nav?.getAttribute("navigationKey"), kept = () => nav.getAttribute("navigationKey") === key ? { refused: "the app kept the route: its Back control is disabled, its closedby is \"none\", or its navigate changed nothing (logs say which)" } : {};
       if (at < 1) {
         return { error: "back: nothing to go back from: no dialog is open, and no route is beneath the selected one" };
       }
@@ -1265,7 +1265,7 @@ export const navigation = {
     },
     // @ref LLP 1038 D11 — the agent uses the real browser traversal.
     travel(nav, delta) {
-      if (nav !== root.querySelector("[navigationBack]")) {
+      if (nav !== (NAV_ROOTS ? root.querySelector("[navigationBack]") : null)) {
         return { error: "history target is not the navigation root" };
       }
       if (!Number.isInteger(delta) || delta === 0) {
@@ -1277,7 +1277,7 @@ export const navigation = {
       return travel(delta);
     },
     observation(root) {
-      const nav = root.querySelector("[navigationBack]");
+      const nav = NAV_ROOTS ? root.querySelector("[navigationBack]") : null;
       const routes = routesOf(nav);
       const key = nav?.getAttribute("navigationKey") ?? null;
       const index = routes.findIndex((r) => r.getAttribute("navigationKey") === key);
@@ -1298,4 +1298,4 @@ export const navigation = {
     },
   }),
 };
-export { queue, sheet, commit, root, log, settled, pop, last, navigate, hostBack, hostGo, canonicalOf };
+export { queue, sheet, commit, root, log, settled, pop, last, navigate, hostBack, hostGo, canonicalOf, NAV_ROOTS };

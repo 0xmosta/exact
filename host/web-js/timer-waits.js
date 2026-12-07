@@ -122,7 +122,11 @@ export function timerWaits() {
   document.addEventListener('visibilitychange', changed);
   window.visualViewport?.addEventListener('scroll', () => { activity.moved(window.visualViewport, rt.wall()); changed(); }, { passive: true });
   window.visualViewport?.addEventListener('scrollend', () => { activity.ended(window.visualViewport); changed(); }, { passive: true });
-  const cover = document.createElement('div');
-  cover.style.cssText = 'position:fixed;inset:0;pointer-events:none'; cover.setAttribute('aria-hidden', 'true'); document.documentElement.append(cover);
-  if (typeof IntersectionObserver === 'function') { new IntersectionObserver(entries => { intersecting = entries.at(-1).isIntersecting; changed(); }).observe(cover); }
+  if (typeof IntersectionObserver === 'function') {
+    const cover = document.createElement('div');
+    cover.style.cssText = 'position:fixed;inset:0;pointer-events:none'; cover.setAttribute('aria-hidden', 'true');
+    // Prepend ahead of `<head>` so `head + body` and `<body>:last-child` both hold without invalidating `<body>`.
+    document.documentElement.prepend(cover);
+    new IntersectionObserver(entries => { intersecting = entries.at(-1).isIntersecting; changed(); }).observe(cover);
+  }
 }
