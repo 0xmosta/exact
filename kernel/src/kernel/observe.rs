@@ -1326,6 +1326,13 @@ pub(crate) fn margins_bits() -> Components {
         .fold(Family::SystemMinimum.bits(), |bits, f| bits | f.bits())
 }
 
+/// The components of D8's corner-variant families, which read the owner's window corners.
+pub(crate) fn corners_bits() -> Components {
+    Family::SafeAreaCorners.bits()
+        | Family::LayoutMarginsCorners.bits()
+        | Family::ReadableContentCorners.bits()
+}
+
 /// `into` with `round`'s frames, publication candidates and flow changes
 /// added, each node once, its refusals `round`'s, and its passes counted.
 fn merge(into: &mut LayoutReceipt, round: LayoutReceipt) {

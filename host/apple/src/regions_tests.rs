@@ -78,6 +78,7 @@ fn the_host_sets_the_regions_and_the_readers_lay_out_again() {
             plain: [0., 0., 0., 16.],
             minimum: Some([0., 0., 0., 20.]),
             readable_width: None,
+            corners: None,
         }),
         ..Default::default()
     };

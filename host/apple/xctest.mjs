@@ -375,6 +375,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'apps/duo-lab/fixtures/embedded.contract'), '-o', env[`${prefix}_DUO_LAB_EMBEDDED_PLAN`] = resolve(dir, 'duo-lab-embedded.plan')]);
   // LocalInsetsIOSTests': a route placed by its own left inset.
   contract([resolve(root, 'host/apple/tests/fixtures/route-own-inset.contract'), '-o', env[`${prefix}_ROUTE_OWN_INSET_PLAN`] = resolve(dir, 'route-own-inset.plan')]);
+  // CornerVariantsIOSTests': boxes padded by their corner variants.
+  contract([resolve(root, 'host/apple/tests/fixtures/corner-variants.contract'), '-o', env[`${prefix}_CORNER_VARIANTS_PLAN`] = resolve(dir, 'corner-variants.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/reset-gate.contract'), '-o', env[`${prefix}_RESET_GATE_PLAN`] = resolve(dir, 'reset-gate.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/still-page.contract'), '-o', env[`${prefix}_STILL_PAGE_PLAN`] = resolve(dir, 'still-page.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/reset-gate-admission.contract'), '-o', env[`${prefix}_RESET_GATE_ADMISSION_PLAN`] = resolve(dir, 'reset-gate-admission.plan')]);

@@ -18,7 +18,6 @@ use crate::props::PropList;
 use crate::selector::SelectorIndex;
 use crate::style::{uses_env, ColorValue, Dimension, Env, Rect, RowValue};
 use crate::text::{MonospaceMeasurer, TextMeasurer, TextRun, TextStyle};
-
 use crate::txn::{self, CommitReceipt, Target};
 use crate::wire::{self, Op};
 mod alert;
@@ -77,7 +76,7 @@ pub(crate) use cover::{
 };
 pub use edge_bar::BarEdgeEffect;
 pub use keyboard::{Keyboard, KeyboardFacts, KeyboardPolicy, KeyboardReport, PairedSearch};
-pub use margins::OwnerMargins;
+pub use margins::{OwnerMargins, WindowCorners};
 pub use owner_update::{
     decode_registration, encode_registration, BarRegion, Overscan, OwnerChrome, OwnerUpdate,
     VerticalBarEdge,

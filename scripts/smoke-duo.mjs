@@ -775,12 +775,12 @@ async function suite({ open: openSession, check: record }, reset) {
   }
 
   if (leg('reading')) {
-    // The gutter is the plain regions': a box in a route reads a corner variant as its plain region until the host reports the display's corners (LLP 1123 Q3)
-    const gutter = async (s, l, contentId, scrollId, tag) => {
+    // `reflow`'s tall body meets the bottom corner (LLP 1123 D8); the checked image rows and short keyboard bodies sit clear of corners at offset 0
+    const gutter = async (s, l, contentId, scrollId, tag, corners = false) => {
       const content = box(l, contentId), scroll = box(l, scrollId), port = await scrollFrame(s, scrollId);
-      const want = (edge) => Math.max(l.env[`safe-area-inset-${edge}`] + 16, l.env[`-exact-layout-margins-inset-${edge}`]), wantLeft = want('left'), wantRight = l.viewport.w - want('right');
+      const want = (e) => Math.max(l.env[corners ? `-exact-safe-area-corners-inset-${e}` : `safe-area-inset-${e}`] + 16, l.env[corners ? `-exact-layout-margins-corners-inset-${e}` : `-exact-layout-margins-inset-${e}`]), wantLeft = want('left'), wantRight = l.viewport.w - want('right');
       check(port && Math.abs(port.x) <= 0.5 && Math.abs(port.w - l.viewport.w) <= 0.5 && scroll?.rx === 0, `${tag}: ${scrollId}'s scroll view spans the viewport width ${l.viewport.w} with no sideways range: ${JSON.stringify(port)} rx ${scroll?.rx}`);
-      check(content && content.w > 0 && Math.abs(content.x - wantLeft) <= 1 && Math.abs(content.x + content.w - wantRight) <= 1, `${tag}: ${contentId} keeps the layout-margins gutter (${wantLeft}…${wantRight}): ${JSON.stringify(content)}`);
+      check(content && content.w > 0 && Math.abs(content.x - wantLeft) <= 1 && Math.abs(content.x + content.w - wantRight) <= 1, `${tag}: ${contentId} keeps the reading gutter (${wantLeft}…${wantRight}): ${JSON.stringify(content)}`);
     };
     for (const [tag, deg] of POSES) {
       const s = await open({ host: 'ios', app: 'duo-lab' });
@@ -801,7 +801,7 @@ async function suite({ open: openSession, check: record }, reset) {
         await s.tap('image-list', { wheel: [0, 800] }); await settle(s);
         await imageGutters(`${where}-images-scrolled`);
         await s.type('root', '/reflow'); await settle(s);
-        await gutter(s, (await facts(s, where)).l, 'document', 'reflow-scroll', where);
+        await gutter(s, (await facts(s, where)).l, 'document', 'reflow-scroll', where, true);
         // Open the route after choosing its pose to measure gutters independently of panel-switch navigation
         await s.type('root', '/keyboard'); await settle(s);
         await s.tap('keyboard-open-editor'); await settle(s);
