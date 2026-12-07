@@ -726,9 +726,8 @@ impl<D: DataSource> Presenter<D> {
         for (body, reply) in calls {
             let extension = packages::extension_of(&body).unwrap_or_default();
             if self.requests.packages.serves(&extension) {
-                crate::desktop::surface(self.viewport, self.brush.scale, self.pointer);
                 let now = self.host.now();
-                (self.requests.packages).dispatch(&body, reply, now, &wake);
+                self.dispatch_package(&extension, &body, reply, now, &wake);
             } else if self.requests.shell {
                 let id = self.queue(Request::Module(String::from_utf8_lossy(&body).into_owned()));
                 self.requests.modules.insert(id, reply);
@@ -741,9 +740,8 @@ impl<D: DataSource> Presenter<D> {
             }
         }
         if !ready.is_empty() {
-            crate::desktop::surface(self.viewport, self.brush.scale, self.pointer);
             let now = self.host.now();
-            self.requests.packages.dispatch_admitted(ready, now, &wake);
+            self.dispatch_admitted_packages(ready, now, &wake);
         }
         self.package_lines();
         if queued {

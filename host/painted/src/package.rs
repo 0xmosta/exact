@@ -56,6 +56,11 @@ pub trait Package: 'static {
     /// The app went to the foreground or left it; the context's
     /// `foreground` already says so.
     fn foreground(&mut self, _shown: bool) {}
+    /// Whether this package decodes call arguments with exact IEEE-754 float
+    /// round-trip instead of `serde_json`'s default reader.
+    fn exact_numbers(&self) -> bool {
+        false
+    }
     /// The session ends; nothing is called after.
     fn destroy(&mut self) {}
 }

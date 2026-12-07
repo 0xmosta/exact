@@ -6484,17 +6484,19 @@ JPEG is supported on both desktop hosts.
 On macOS, status is `prompt` until this install has asked, `denied` after an
 unsuccessful request, and `granted` when the OS permits capture. It is read
 again when the app becomes active. A denial is changed in System Settings.
-On macOS, select a display with `screen` from `getScreenDetails()`. A `rect` within that
-display uses display-local CSS pixels. Select a window with the handle from
-`getWindowAtPoint({x, y})` or `getFrontmostWindow()`. Both lookups use the
-capture grant and app origin. The window still adds its desktop `frame`.
-The Screen Capture API's `cursor` accepts `always` or `never` (default).
+Select a display with `screen` from `getScreenDetails()`, and optionally crop
+it with `rect` in display-local CSS pixels. The Screen Capture API's `cursor`
+accepts `always` or `never` (default). Select a window with the
+handle from `getWindowAtPoint({x, y})` or `getFrontmostWindow()`; both lookups
+use the capture grant and app origin, and the window still adds its desktop
+`frame`. Pass `point: {x, y}` in desktop CSS pixels to receive the mapped image
+pixel coordinates in each capture's `point` field across mixed-scale displays.
 See the [capture recipe](recipes/screen-capture.md) for setup and fixtures.
 
 | host | still capture |
 | --- | --- |
 | macOS 14+ | `SCScreenshotManager`, sRGB at backing pixels, Screen Recording checked at each capture |
-| Windows | per-monitor GDI for the default call. Window lookup and explicit capture selectors or cursor settings return `NotSupportedError` |
+| Windows | per-monitor GDI `BitBlt` for the default all-display freeze; Windows.Graphics.Capture for `window`, `screen`, `rect`, and `cursor: "always"`, plus `getWindowAtPoint` and `getFrontmostWindow` |
 | web, Linux | deterministic fixture images under the agent; real capture answers `NotSupportedError` |
 | mobile, TV, watch, terminal | unavailable |
 

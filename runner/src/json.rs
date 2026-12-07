@@ -383,6 +383,17 @@ pub(crate) fn after_key<'a>(json: &'a str, key: &str) -> Option<&'a str> {
     None
 }
 
+/// Response header tagging a Windows native display or capture reply for exact
+/// IEEE-754 float decoding (`exact_data::modules::reply`).
+pub const EXACT_NUMBERS_HEADER: (&str, &str) = ("exact-numbers", "1");
+
+/// Decode JSON with exact IEEE-754 float round-trip (`exact_js_value`).
+pub fn parse_exact(bytes: &[u8]) -> Result<serde_json::Value, String> {
+    exact_js_value::json::parse(bytes)
+        .map(serde_json::Value::from)
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -191,7 +191,7 @@ export const sections: NavSection[] = [
       'responsive-columns': 'Columns side by side when wide and stacked on a phone: flex items that wrap at a minimum width, as in CSS.',
       'rest-backend': 'The REST starter creates a shared-list app and a Bun server.',
       'safe-areas': 'Move an app to content owners and local safe areas: the new properties and var() forms, contract migrate, and what reads differently.',
-      'screen-capture': '@exact/screen-capture saves a still of the window under the pointer, a display or a region on macOS, after the person grants screen recording.',
+      'screen-capture': '@exact/screen-capture saves a still of a display, a region, or the window under the pointer on macOS and Windows, where macOS asks for screen recording once.',
       'shipped-data': 'Data the app ships and only reads is a JSON file app.ts imports: it is bundled with the data module on every host, with no grant and no path to get wrong.',
       'snapback-auth': 'Use the complete mixed identity app for the schema, Contract, TypeScript and browser tests.',
       'snapback-tests': 'A Snapback app needs its backend running before test web.',

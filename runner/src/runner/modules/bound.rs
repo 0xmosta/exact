@@ -23,13 +23,82 @@ use crate::request::{Reply, Request};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) fn parse_json(body: &[u8], exact: bool) -> Result<Json, String> {
+    if exact {
+        crate::json::parse_exact(body)
+    } else {
+        serde_json::from_slice(body).map_err(|e| e.to_string())
+    }
+}
+
+pub(super) fn with_field(body: &[u8], key: &str, value: Json, exact: bool) -> Vec<u8> {
+    let mut v = if exact {
+        parse_json(body, true).or_else(|_| parse_json(body, false))
+    } else {
+        parse_json(body, false)
+    }
+    .expect("forwarded module call");
+    v[key] = value;
+    v.to_string().into_bytes()
+}
+
 pub(super) fn with_authority(body: &[u8], scope: &str) -> Vec<u8> {
-    let mut body: Json = serde_json::from_slice(body).expect("forwarded module call");
-    body["authority"] = json!(scope);
-    body.to_string().into_bytes()
+    with_field(body, "authority", json!(scope), false)
 }
 
 impl<D: DataSource> Runner<D> {
+    /// `screen-capture` calls (and `window-management` replies when `replies` is
+    /// true) carry scales like 104 % text size and fractional CSS crops that
+    /// `serde_json`'s default reader shifts by an ulp; decode them with exact
+    /// IEEE-754 floats on both real and agent routes so fixtures and native
+    /// hosts compute identical crop geometry.
+    pub(super) fn exact_capture_numbers(&self, row: &ModulesRow, replies: bool) -> bool {
+        self.route(row) != Route::Substitute
+            && match self.plan.str(row.extension) {
+                "screen-capture" => true,
+                "window-management" => replies,
+                _ => false,
+            }
+    }
+
+    /// Decode `args` with exact IEEE-754 floats when `exact_capture_numbers(row, false)` holds.
+    pub(super) fn exact_args(&self, row: &ModulesRow, body: &[u8], v: &Json) -> (bool, Json) {
+        let exact = self.exact_capture_numbers(row, false);
+        let parsed = exact.then(|| parse_json(body, true).ok()).flatten();
+        let args = parsed
+            .as_ref()
+            .unwrap_or(v)
+            .get("args")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        (exact, args)
+    }
+
+    /// Tag a 200 reply for exact float decoding in `exact_data::modules::reply`
+    /// when `exact_capture_numbers(row, true)` holds.
+    pub(super) fn mark_exact_reply(
+        &self,
+        row: &ModulesRow,
+        work: crate::request::Dispatch,
+    ) -> crate::request::Dispatch {
+        if !self.exact_capture_numbers(row, true) {
+            return work;
+        }
+        let crate::request::Dispatch::Run(crate::request::Work::Later(run)) = work else {
+            return work;
+        };
+        crate::request::Dispatch::Run(crate::request::Work::Later(Box::new(move |reply| {
+            run(Reply::new(move |mut outcome| {
+                if let crate::Outcome::Response(r) = &mut outcome {
+                    if r.status == 200 {
+                        let (k, v) = crate::json::EXACT_NUMBERS_HEADER;
+                        r.headers.push((k.into(), v.into()));
+                    }
+                }
+                reply.send(outcome);
+            }));
+        })))
+    }
     /// Install the host's boot extension roster from [`crate::time::Launch`]
     /// before the first settle: the two sets only, none of `bind_extensions`'s
     /// other effects (LLP 1133 D7).
@@ -703,5 +772,231 @@ mod written_tests {
             call,
             json!({ "shortcuts": [{ "name": "Open", "icons": [{ "src": "a" }] }], "records": [null, {}] })
         );
+    }
+
+    /// Exact dispatch preserves 17-digit IEEE-754 doubles (such as 104 % text
+    /// size and a 1.5x crop edge) across `number_data_call` and `module_call`
+    /// for Windows native screen capture, while `Route::Agent` and non-Windows
+    /// hosts keep `serde_json`'s default reader.
+    #[test]
+    fn windows_capture_dispatch_preserves_each_double_exactly() {
+        use std::sync::{Arc, Mutex};
+        for value in [
+            f64::from(1.04f32),
+            90.33333333333333,
+            985.6906946328695,
+            0.10000000000000005,
+        ] {
+            let call = json!({ "args": { "screen": { "devicePixelRatio": value } } });
+            let forwarded =
+                super::with_field(call.to_string().as_bytes(), "authority", json!("app"), true);
+            let numbered = super::with_field(&forwarded, "request", json!(7), true);
+            let read = super::parse_json(&numbered, true).unwrap();
+            let arrived = read["args"]["screen"]["devicePixelRatio"].as_f64();
+            assert_eq!(arrived.map(f64::to_bits), Some(value.to_bits()), "{value}");
+            assert_eq!(read["authority"], "app");
+            assert_eq!(read["request"], 7);
+        }
+        // Default `with_authority` keeps `serde_json`'s default float reader.
+        let crop_x = json!({ "args": { "rect": { "x": 90.33333333333333_f64 } } });
+        let default_forwarded = super::with_authority(crop_x.to_string().as_bytes(), "app");
+        let default_read: serde_json::Value = serde_json::from_slice(&default_forwarded).unwrap();
+        assert_ne!(
+            default_read["args"]["rect"]["x"].as_f64().map(f64::to_bits),
+            Some(90.33333333333333_f64.to_bits())
+        );
+
+        // Runner dispatch enables exact decoding for bound `screen-capture` /
+        // `window-management` calls on both `Route::Real` and `Route::Agent`
+        // across hosts so fixtures and native hosts compute identical crops,
+        // while keeping unrelated extensions like `geolocation` on `serde_json`.
+        let mut b = exact_plan::builder::PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+        let string = b.primitive(exact_plan::TypeKind::String);
+        for (ext, name, send, sub) in [
+            ("window-management", "getScreenDetails", false, "{}"),
+            (
+                "screen-capture",
+                "captureScreens",
+                true,
+                r#"{"implementation":true}"#,
+            ),
+            ("geolocation", "getCurrentPosition", false, "{}"),
+        ] {
+            let source = b.source(name, &[], string);
+            b.module(source, (ext, ext), name, send, false, "never", "", sub);
+        }
+        b.node(
+            exact_kernel::NodeType::View as u8,
+            None,
+            None,
+            0,
+            &[],
+            &[],
+            None,
+        );
+        let plan = b.finish().unwrap();
+        let mut runner = crate::Runner::boot(
+            plan,
+            (),
+            exact_kernel::Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let captured = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let seen = captured.clone();
+        runner
+            .native_slot()
+            .host_packages(Some(Arc::new(move |body, reply| {
+                seen.lock().unwrap().push(body);
+                reply.send(crate::Outcome::Response(crate::Response {
+                    status: 200,
+                    headers: vec![],
+                    body: b"{}".to_vec(),
+                }));
+            })));
+        let wm = runner.plan.modules[0].clone();
+        let sc = runner.plan.modules[1].clone();
+        let geo = runner.plan.modules[2].clone();
+        let scale = f64::from(1.04_f32);
+        let x = 90.33333333333333_f64;
+        let call_bytes = json!({
+            "extension": "screen-capture",
+            "send": "captureScreens",
+            "args": {"screen": {"devicePixelRatio": scale}, "rect": {"x": x}}
+        })
+        .to_string()
+        .into_bytes();
+        let wm_call = json!({
+            "extension": "window-management",
+            "source": "getScreenDetails",
+            "args": {}
+        })
+        .to_string()
+        .into_bytes();
+        let geo_call = json!({
+            "extension": "geolocation",
+            "source": "getCurrentPosition",
+            "args": {}
+        })
+        .to_string()
+        .into_bytes();
+        let reply_bytes = json!({"currentScreen": {"devicePixelRatio": scale}})
+            .to_string()
+            .into_bytes();
+
+        let dispatch =
+            |runner: &mut crate::Runner<()>, raw: &[u8]| -> (serde_json::Value, crate::Response) {
+                let mut req = crate::Request::native(raw.to_vec());
+                runner.number_data_call(&mut req);
+                let Some(crate::request::Dispatch::Run(crate::request::Work::Later(work))) =
+                    runner.module_call(&req)
+                else {
+                    panic!("expected forwarded module call");
+                };
+                let reply_box = Arc::new(Mutex::new(None));
+                let slot = reply_box.clone();
+                work(crate::request::Reply::new(move |o| {
+                    *slot.lock().unwrap() = Some(o);
+                }));
+                let body = captured.lock().unwrap().pop().expect("forwarded body");
+                let Some(crate::Outcome::Response(resp)) = reply_box.lock().unwrap().take() else {
+                    panic!("expected module response");
+                };
+                (super::parse_json(&body, true).unwrap(), resp)
+            };
+        let has_exact_header = |r: &crate::Response| {
+            r.headers
+                .iter()
+                .any(|(k, v)| (k.as_str(), v.as_str()) == crate::json::EXACT_NUMBERS_HEADER)
+        };
+
+        // Windows `Route::Real`: `number_data_call` + `module_call` preserve both doubles
+        // and mark only display/capture replies, never unrelated modules like geolocation.
+        runner.set_module_target("windows");
+        runner.extensions.bound.insert("screen-capture".into());
+        runner.extensions.bound.insert("window-management".into());
+        runner.extensions.bound.insert("geolocation".into());
+        assert!(runner.route(&sc) == super::Route::Real);
+        assert!(runner.route(&wm) == super::Route::Real);
+        assert!(runner.route(&geo) == super::Route::Real);
+        let (forwarded, sc_resp) = dispatch(&mut runner, &call_bytes);
+        assert!(forwarded["request"].as_u64().is_some());
+        assert!(has_exact_header(&sc_resp));
+        assert_eq!(
+            forwarded["args"]["screen"]["devicePixelRatio"]
+                .as_f64()
+                .map(f64::to_bits),
+            Some(scale.to_bits())
+        );
+        assert_eq!(
+            forwarded["args"]["rect"]["x"].as_f64().map(f64::to_bits),
+            Some(x.to_bits())
+        );
+        // A boundary decimal that `serde_json` accepts as `f64::MAX` while
+        // `exact_num` rejects as overflow must fall back without panicking.
+        let boundary = br#"{"extension":"screen-capture","send":"captureScreens","args":{"rect":{"x":179769313486231581e291}}}"#;
+        let boundary_with_field = super::with_field(boundary, "request", json!(7), true);
+        let boundary_field_val = super::parse_json(&boundary_with_field, true).unwrap();
+        assert_eq!(boundary_field_val["request"], 7);
+        assert_eq!(
+            boundary_field_val["args"]["rect"]["x"].as_f64(),
+            Some(f64::MAX)
+        );
+        let (boundary_forwarded, boundary_resp) = dispatch(&mut runner, boundary);
+        assert!(boundary_forwarded["request"].as_u64().is_some());
+        assert!(has_exact_header(&boundary_resp));
+        assert_eq!(
+            boundary_forwarded["args"]["rect"]["x"].as_f64(),
+            Some(f64::MAX)
+        );
+        let (_, wm_resp) = dispatch(&mut runner, &wm_call);
+        assert!(has_exact_header(&wm_resp));
+        let (_, geo_resp) = dispatch(&mut runner, &geo_call);
+        assert!(!has_exact_header(&geo_resp));
+        let parsed_reply =
+            super::parse_json(&reply_bytes, runner.exact_capture_numbers(&wm, true)).unwrap();
+        assert_eq!(
+            parsed_reply["currentScreen"]["devicePixelRatio"]
+                .as_f64()
+                .map(f64::to_bits),
+            Some(scale.to_bits())
+        );
+
+        // `Route::Agent` on `screen-capture` uses the same exact decoding so
+        // fixture crops match native hosts bit-for-bit.
+        runner.extensions.bound.clear();
+        runner.extensions.agent.insert("screen-capture".into());
+        runner.extensions.agent.insert("window-management".into());
+        assert!(runner.route(&sc) == super::Route::Agent);
+        let (agent_forwarded, agent_resp) = dispatch(&mut runner, &call_bytes);
+        assert!(has_exact_header(&agent_resp));
+        assert_eq!(
+            agent_forwarded["args"]["rect"]["x"]
+                .as_f64()
+                .map(f64::to_bits),
+            Some(x.to_bits())
+        );
+
+        // Non-Windows `Route::Real` also preserves exact capture geometry while
+        // unrelated modules like `geolocation` remain on default `serde_json`.
+        runner.set_module_target("macos");
+        runner.extensions.agent.clear();
+        runner.extensions.bound.insert("screen-capture".into());
+        runner.extensions.bound.insert("window-management".into());
+        runner.extensions.bound.insert("geolocation".into());
+        assert!(runner.route(&sc) == super::Route::Real);
+        let (mac_forwarded, mac_resp) = dispatch(&mut runner, &call_bytes);
+        assert!(has_exact_header(&mac_resp));
+        assert_eq!(
+            mac_forwarded["args"]["rect"]["x"]
+                .as_f64()
+                .map(f64::to_bits),
+            Some(x.to_bits())
+        );
+        let (_, mac_wm_resp) = dispatch(&mut runner, &wm_call);
+        assert!(has_exact_header(&mac_wm_resp));
+        let (_, mac_geo_resp) = dispatch(&mut runner, &geo_call);
+        assert!(!has_exact_header(&mac_geo_resp));
     }
 }

@@ -41,16 +41,22 @@ impl<D: DataSource> Runner<D> {
         if !request.is_native() {
             return;
         }
-        let Ok(mut v) = serde_json::from_slice::<Json>(&request.body) else {
+        let Ok(v) = serde_json::from_slice::<Json>(&request.body) else {
             return;
         };
         if v["send"].as_str().is_none() || !v["request"].is_null() {
             return;
         }
-        if self.called(&request.body).is_none() {
+        let Some(row) = self.called(&request.body) else {
             return;
-        }
+        };
         self.extensions.requests += 1;
+        let exact = self.exact_capture_numbers(&row, false);
+        let mut v = if exact {
+            super::bound::parse_json(&request.body, true).unwrap_or(v)
+        } else {
+            v
+        };
         v["request"] = json!(self.extensions.requests);
         request.body = v.to_string().into_bytes();
     }

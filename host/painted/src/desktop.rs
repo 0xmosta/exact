@@ -330,7 +330,117 @@ pub(crate) fn surface(viewport: (f32, f32), scale: f32, pointer: Option<(f32, f3
 
 /// The host's display service, from now on, for every session on this thread.
 pub fn install_displays(displays: Rc<dyn Displays>) {
+    HEADLESS_DISPLAYS.with(|h| h.set(false));
     DISPLAYS.with(|d| *d.borrow_mut() = Some(displays));
+}
+
+/// Install the painted headless buffer as this thread's one display
+/// (LLP 1178 D6), so both `@exact/window-management` and `@exact/screen-capture`
+/// read and capture the same buffer.
+pub fn install_headless_displays() {
+    DISPLAYS.with(|d| *d.borrow_mut() = Some(Rc::new(FullScreen::headless())));
+    HEADLESS_DISPLAYS.with(|h| h.set(true));
+}
+
+/// Whether this thread's display service is the painted headless buffer.
+pub fn is_headless_displays() -> bool {
+    HEADLESS_DISPLAYS.with(Cell::get)
+}
+
+/// Remove any installed display service and scoped headless capture on this thread.
+pub fn clear_displays() {
+    HEADLESS_DISPLAYS.with(|h| h.set(false));
+    DISPLAYS.with(|d| *d.borrow_mut() = None);
+    HEADLESS_CAPTURE.with(|c| *c.borrow_mut() = HeadlessCapture::Inactive);
+}
+
+/// Opaque top-down RGBA8 pixels cropped immediately from a painted headless frame.
+pub struct HeadlessCrop {
+    /// Physical crop origin `[x, y]` inside the painted headless frame.
+    pub origin: [u32; 2],
+    /// Cropped width in physical pixels.
+    pub width: u32,
+    /// Cropped height in physical pixels.
+    pub height: u32,
+    /// Tightly cropped opaque RGBA8 bytes (`width * height * 4`).
+    pub rgba: Vec<u8>,
+}
+
+/// Outcome prepared by the presenter for a headless named-screen `captureScreens` call.
+pub enum HeadlessCapture {
+    /// Not a headless display capture; use the host's physical desktop path.
+    Inactive,
+    /// The headless display service owns this `screen` call, and validation,
+    /// matching, or pixel limits failed before painting.
+    NoFrame,
+    /// Painting the headless frame failed (`!last_frame_succeeded()`).
+    PaintFailed,
+    /// Pending capture queue budget is full; skip painting and fail QuotaExceededError.
+    QueueFull,
+    /// Tightly cropped opaque RGBA8 pixels of the requested region.
+    Ready(HeadlessCrop),
+}
+
+/// Crop `[x, y, cw, ch]` out of `pixmap` as opaque top-down RGBA8.
+pub(crate) fn crop_pixmap_rgba(
+    pixmap: &tiny_skia::Pixmap,
+    [x, y, cw, ch]: [u32; 4],
+) -> HeadlessCrop {
+    let (fw, fh) = (pixmap.width() as usize, pixmap.height() as usize);
+    let (x, y, cw_u, ch_u) = (x as usize, y as usize, cw as usize, ch as usize);
+    assert!(cw_u > 0 && ch_u > 0 && x + cw_u <= fw && y + ch_u <= fh);
+    let src = pixmap.data();
+    let mut rgba = vec![0u8; cw_u * ch_u * 4];
+    for row in 0..ch_u {
+        let s = ((y + row) * fw + x) * 4;
+        let d = row * cw_u * 4;
+        let dst = &mut rgba[d..d + cw_u * 4];
+        dst.copy_from_slice(&src[s..s + cw_u * 4]);
+        for pixel in dst.as_chunks_mut::<4>().0 {
+            pixel[3] = 255;
+        }
+    }
+    HeadlessCrop {
+        origin: [x as u32, y as u32],
+        width: cw,
+        height: ch,
+        rgba,
+    }
+}
+
+/// Scopes a prepared headless capture outcome for the duration of one package dispatch.
+pub(crate) struct HeadlessFrame(bool, HeadlessCapture);
+
+impl HeadlessFrame {
+    pub(crate) fn none() -> Self {
+        Self(false, HeadlessCapture::Inactive)
+    }
+
+    pub(crate) fn set(capture: HeadlessCapture) -> Self {
+        let prev =
+            HEADLESS_CAPTURE.with(|slot| std::mem::replace(&mut *slot.borrow_mut(), capture));
+        Self(true, prev)
+    }
+}
+
+impl Drop for HeadlessFrame {
+    fn drop(&mut self) {
+        if self.0 {
+            let prev = std::mem::replace(&mut self.1, HeadlessCapture::Inactive);
+            HEADLESS_CAPTURE.with(|slot| *slot.borrow_mut() = prev);
+        }
+    }
+}
+
+/// Take the prepared headless capture outcome for the active `captureScreens` call.
+pub fn take_headless_capture() -> HeadlessCapture {
+    HEADLESS_CAPTURE.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        match *slot {
+            HeadlessCapture::Inactive => HeadlessCapture::Inactive,
+            _ => std::mem::replace(&mut *slot, HeadlessCapture::NoFrame),
+        }
+    })
 }
 
 /// The host's display service, or `None` where the host keeps none.
@@ -354,6 +464,8 @@ const ACTIVATIONS_MAX: usize = 256;
 thread_local! {
     static SERVICES: RefCell<Option<Rc<dyn Services>>> = const { RefCell::new(None) };
     static DISPLAYS: RefCell<Option<Rc<dyn Displays>>> = const { RefCell::new(None) };
+    static HEADLESS_DISPLAYS: Cell<bool> = const { Cell::new(false) };
+    static HEADLESS_CAPTURE: RefCell<HeadlessCapture> = const { RefCell::new(HeadlessCapture::Inactive) };
     static SURFACE: Cell<Surface> = const { Cell::new(Surface { viewport: (0., 0.), scale: 0., pointer: None }) };
     static WATCHERS: RefCell<Vec<Watcher>> = const { RefCell::new(Vec::new()) };
     static ACTIVATIONS: RefCell<std::collections::VecDeque<Activation>> = const { RefCell::new(std::collections::VecDeque::new()) };
