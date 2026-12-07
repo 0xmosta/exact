@@ -243,9 +243,7 @@ fn build_sources(
         replace_changed(&out.join(name), bytes)?;
     }
     let native = contract::native::native_slot(app)?;
-    for file in &native.watched {
-        println!("cargo:rerun-if-changed={}", file.display());
-    }
+    native.watch_for(outside);
     let manifest = contract::Manifest::read(app)?;
     let target = std::env::var("TARGET").map_err(|e| e.to_string())?;
     let compat = exact_bake::compatibility_id_pinned(
