@@ -32,10 +32,12 @@ pub(super) struct Facts {
     /// The commits the current chain made.
     chain: u32,
     /// Whether the last delivery committed, so the layout the next one reads is that commit's
-    /// and continues the chain. A delivery that commits nothing ends the chain, and so does one
-    /// that finds no layout since the last, as after a commit the host did not lay out because
-    /// it moved no node.
+    /// and continues the chain. A delivery that commits nothing ends the chain, and so does an
+    /// independent external commit or a layout-less refresh after a delivery.
     committed: bool,
+    /// Normalized answers delivered in the current chain or budget window, used to name repeating
+    /// cycles in `geometry-feedback` (LLP 1123 D6).
+    history: Vec<Vec<(usize, Value)>>,
     /// Whether this chain's `geometry-feedback` was said.
     said: bool,
     /// The layouts a page that lays out has reported ([`Runner::refresh_geometry`]), which the
@@ -300,7 +302,13 @@ impl<D: DataSource> Runner<D> {
         let g = &mut self.geometry;
         if g.marked {
             (g.left, g.said) = (BOUND, false);
+            g.history.clear();
             g.owed |= std::mem::take(&mut g.refused);
+        } else {
+            g.committed = false;
+            g.chain = 0;
+            g.said = false;
+            g.history.clear();
         }
     }
 
@@ -329,6 +337,9 @@ impl<D: DataSource> Runner<D> {
     /// A commit begins: nothing applied outside it counts as its own, and the freshness now is
     /// what its own is compared with and what a refusal restores.
     pub(super) fn begin_geometry(&mut self) {
+        if !self.geometry.marked && self.cause().independent() {
+            self.geometry.committed = false;
+        }
         self.geometry.applied = None;
         self.geometry.asked_now.clear();
         self.geometry.before = self.geometry.marked.then(|| Before {
@@ -670,9 +681,10 @@ impl<D: DataSource> Runner<D> {
             return self.deliver_budgeted();
         }
         let (layouts, revision) = (self.facts_layouts(), self.facts_revision());
-        if self.facts_await_layout()
-            || (layouts, revision) == (self.geometry.read_at, self.geometry.read_revision)
-        {
+        if self.facts_await_layout() {
+            return Ok(None);
+        }
+        if (layouts, revision) == (self.geometry.read_at, self.geometry.read_revision) {
             self.geometry.committed = false;
             return Ok(None);
         }
@@ -681,17 +693,20 @@ impl<D: DataSource> Runner<D> {
         if !std::mem::take(&mut self.geometry.committed) {
             self.geometry.chain = 0;
             self.geometry.said = false;
+            self.geometry.history.clear();
         }
         let changed = self.changed_geometry(layouts);
         if changed.is_empty() {
             return Ok(None);
         }
+        let snapshot = self.snapshot_answers(&changed);
         if self.geometry.chain >= BOUND {
             if self.live.admitted && !std::mem::replace(&mut self.geometry.said, true) {
-                self.alert(self.geometry_feedback(&changed));
+                self.alert(self.geometry_feedback(&changed, &snapshot));
             }
             return Ok(None);
         }
+        self.geometry.history.push(snapshot);
         self.geometry.chain += 1;
         let result = self.recommit(changed, "geometry");
         self.geometry.committed = matches!(result, Ok(Some(_)));
@@ -720,13 +735,16 @@ impl<D: DataSource> Runner<D> {
         }
         let rows = candidates.iter().map(|c| c.row);
         let which: Vec<usize> = rows.chain(lists.iter().map(|l| l.0)).collect();
-        if g.left == 0 {
-            g.owed = true;
+        let snapshot = self.snapshot_answers(&which);
+        if self.geometry.left == 0 {
+            self.geometry.owed = true;
             if self.live.admitted && !std::mem::replace(&mut self.geometry.said, true) {
-                self.alert(self.geometry_feedback(&which));
+                self.alert(self.geometry_feedback(&which, &snapshot));
             }
             return Ok(None);
         }
+        self.geometry.history.push(snapshot);
+        let g = &mut self.geometry;
         // Only the delivery's own commit publishes, and only what it installs. A refused one is
         // said by its refusal and compared again at the next layout or renewal. One that stands
         // is charged when an answer it selected reached logic, whatever its commit then did with
@@ -856,19 +874,42 @@ impl<D: DataSource> Runner<D> {
         self.links.geometry.and_then(|g| g.page_box)
     }
 
-    /// `geometry-feedback`: what moved after each answer, and what to do about it.
-    fn geometry_feedback(&self, changed: &[usize]) -> String {
+    /// Normalized (generation-0) current answers for `rows`, used to detect repeating cycles.
+    fn snapshot_answers(&self, rows: &[usize]) -> Vec<(usize, Value)> {
+        rows.iter()
+            .filter_map(|&i| {
+                let state = self.resources[i].state.as_ref()?;
+                let value = self.geometry_answer_at(i, &state.args, 0).ok()?;
+                Some((i, value))
+            })
+            .collect()
+    }
+
+    /// `geometry-feedback`: what moved after each answer, whether the answers repeated in a cycle
+    /// or drifted, and what to do about it.
+    fn geometry_feedback(&self, changed: &[usize], latest: &[(usize, Value)]) -> String {
         let names: Vec<String> = changed
             .iter()
             .map(|&i| format!("`{}`", self.plan.str(self.resource_row(i).name)))
             .collect();
         let names = names.join(", ");
+        let pattern = match self.geometry.history.iter().rposition(|h| h == latest) {
+            Some(prev) => {
+                let period = self.geometry.history.len() - prev;
+                if period == 2 {
+                    " (repeating an alternating 2-step cycle)".to_string()
+                } else {
+                    format!(" (repeating a {period}-step cycle)")
+                }
+            }
+            None => " (drifting across consecutive layouts)".to_string(),
+        };
         match self.geometry.marked {
             true => format!(
-                "geometry-feedback: the session's {BOUND} geometry corrections are spent, so {names} hold their last answers until the next identified independent input. A branch on a geometry fact that moves the box it reads spends them (LLP 1123 D6)"
+                "geometry-feedback: the session's {BOUND} geometry corrections are spent{pattern}, so {names} hold their last answers until the next identified independent input. A branch on a geometry fact that moves the box it reads spends them (LLP 1123 D6)"
             ),
             false => format!(
-                "geometry-feedback: {names} changed after each of {BOUND} commits that answered them again, so what they read moves with their answers; they hold their last answers until a layout with another cause. Keep a branch on a geometry fact from moving the box it reads (LLP 1123 D6)"
+                "geometry-feedback: {names} changed after each of {BOUND} commits that answered them again{pattern}, so what they read moves with their answers; they hold their last answers until a layout with another cause. Keep a branch on a geometry fact from moving the box it reads (LLP 1123 D6)"
             ),
         }
     }

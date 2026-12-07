@@ -32,6 +32,11 @@ pub struct ScrollTerms {
     /// included. It replaces the native band there, as it holds Exact's writes and a negative
     /// inset's reduction, which UIKit's band may not; `None` where nothing is reserved.
     pub reserved: [Option<f32>; 4],
+    /// D14's carried depth where an ancestor scroller passes the band via D4
+    /// (`-exact-safe-area-ignore`) on edge `e`, including an explicit `Some(0.0)` when the carried
+    /// depth is zero. Distinct from `reserved` so reservation and bar provenance stay separate
+    /// while writers still take D14's signed branch instead of live overlap (`None` elsewhere).
+    pub carried: [Option<f32>; 4],
     /// When `reserved[e]` stacks purely non-negatively on top of the live incoming band (no
     /// reduction, no detached reservation, no D4 carry, no session margin, no `region` bar, and
     /// no owner-root controller write on edge `e`), the extra depth past the live band (`>= 0`).
@@ -448,8 +453,7 @@ pub(super) fn build_terms(
         // A reach that goes on into the session's margin carries the margin as its depth, measured
         // at the page's offset zero, to the page's area's edge, unless it ignores the region there
         let margin = past[e] > 0.0 && container[e];
-        let explicit = reserving[e] || carried[e];
-        let from_outer = match (explicit, margin) {
+        let from_outer = match (reserving[e], margin) {
             (true, true) if sides[e][0] <= tolerance && sides[e][1] >= -tolerance => {
                 Some(area::depth([-space.margins[e], sides[e][1].max(0.0)], at))
             }
@@ -465,6 +469,10 @@ pub(super) fn build_terms(
             (Some(a), Some(b)) => Some(a.max(b)),
             (a, b) => a.or(b),
         }
+    });
+    let carried_depth = std::array::from_fn(|e| {
+        let at = edges[e] - reach[e];
+        carried[e].then(|| area::depth(sides[e], at))
     });
     let band_extra = std::array::from_fn(|e| {
         if !reserving[e]
@@ -491,6 +499,7 @@ pub(super) fn build_terms(
     let terms = ScrollTerms {
         reach,
         reserved,
+        carried: carried_depth,
         band_extra,
         keyboard: [0.0, 0.0, kb, 0.0],
         band_reaches,

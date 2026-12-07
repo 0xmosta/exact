@@ -101,7 +101,7 @@ pub(super) fn kept_module(plan: &exact_plan::Plan, i: usize) -> bool {
 /// nor a declared source's, which the launch asks at boot, as it never waits
 /// for the module (LLP 1162.001 D4).
 pub(super) fn waits_for_module(plan: &exact_plan::Plan, source: &str) -> bool {
-    !exact_plan::runner_owned_source(source) && plan.fetch_named(source).is_none()
+    exact_plan::data_module_source(source) && plan.fetch_named(source).is_none()
 }
 
 /// The kept entries in `names` that no resource of `plan` seeds. A cold

@@ -902,6 +902,11 @@ impl Faults {
         if source.is_empty() || source.contains(['\t', '\r', '\n']) {
             return Err("fail source needs a source name without tabs or newlines".into());
         }
+        if exact_plan::is_geometry_source(source) {
+            return Err(format!(
+                "fail source {source}: `{source}` is a geometry fact and cannot be failed"
+            ));
+        }
         if times == Some(0) {
             return Err("fail source: `times` is a positive integer".into());
         }

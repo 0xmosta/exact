@@ -50,7 +50,7 @@ pub use error::{CodeError, PlanError};
 pub use fns::{MAX_FN_DEPTH, MAX_FN_ENTRIES};
 pub use media::{MEDIA_HAS_MAX, MEDIA_HAS_MIN, MEDIA_MAX_INCLUSIVE, MEDIA_MIN_INCLUSIVE};
 mod sources;
-pub use sources::data_module_source;
+pub use sources::{data_module_source, is_geometry_source};
 mod unsettled;
 pub use entry::entry_identifier;
 /// ActivityKit's ordered placement identities (LLP 1126.001 WP8).

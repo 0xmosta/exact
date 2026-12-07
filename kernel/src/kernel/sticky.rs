@@ -95,6 +95,7 @@ impl Kernel {
         // Sticky for layout: a popover's platform start's sticky is not.
         if crate::style::top_layer::layout_position(arena, slot) != PositionType::Sticky
             || crate::fragment::in_flow(arena, slot)
+            || super::bar::edge(arena, slot).is_some()
         {
             return None;
         }

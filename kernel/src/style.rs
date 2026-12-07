@@ -1431,7 +1431,7 @@ pub(crate) fn style_in_block(
     table::apply(arena, slot, &mut s);
     // After the mirror and a table's padding: a reservation is physical
     let reserved = crate::kernel::block::reservation::lay_out(arena, slot, &style, &env, &mut s);
-    crate::kernel::bar::lay_out(arena, slot, reserved, &mut s);
+    crate::kernel::bar::lay_out(arena, slot, &style, &env, reserved, &mut s);
     crate::kernel::ignore::lay_out(arena, slot, &mut s);
     crate::kernel::apply_block(arena, slot, block, &mut s);
     fixed::apply(arena, slot, block, &mut s);

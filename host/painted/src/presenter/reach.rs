@@ -104,7 +104,11 @@ impl<D: DataSource> Presenter<D> {
                     ];
                     let insets = std::array::from_fn(|e| {
                         let container = match t.container[e] {
-                            true => t.reserved[e].unwrap_or(band[e]),
+                            true => t.band_extra[e]
+                                .map(|extra| band[e] + extra)
+                                .or(t.reserved[e])
+                                .or(t.carried[e])
+                                .unwrap_or(band[e]),
                             false => 0.0,
                         };
                         authored[e] + container.max(t.keyboard[e])

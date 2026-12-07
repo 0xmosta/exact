@@ -784,4 +784,123 @@ fn margins_that_ignore_the_safe_area_clear_an_occlusion_at_the_windows_edge() {
     assert_eq!(hundredths(read(&k, 4)), [17.33, 84.0, 34.0, 2.33]);
     assert_eq!(hundredths(read(&k, 5)), [0.0; 4]);
     assert_eq!(hundredths(read(&k, 7)), [17.33, 17.33, 17.33, 2.33]);
+    let (insets, radii) = k.box_corners(3).expect("box corners");
+    assert_eq!(hundredths(insets), [17.33, 17.33, 17.33, 2.33]);
+    assert_eq!(radii, [8.0, 59.0, 59.0, 8.0]);
+}
+
+#[test]
+fn preserving_child_inside_scroller_does_not_double_count_band() {
+    let mut ops = vec![style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "container"),
+            (StyleId::PositionType, "relative"),
+            (StyleId::Height, "100%"),
+        ],
+    )];
+    ops.extend(create(3..=4));
+    ops.push(style(
+        3,
+        vec![],
+        &[
+            (StyleId::PositionType, "absolute"),
+            (StyleId::Left, "0"),
+            (StyleId::Top, "0"),
+            (StyleId::Width, "390"),
+            (StyleId::Height, "844"),
+            (StyleId::OverflowY, "scroll"),
+        ],
+    ));
+    ops.push(probed(
+        4,
+        ("0", "0", "390", "100"),
+        "layout-margins",
+        &[(StyleId::LayoutMarginsPreserved, "true")],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
+    let mut k = owner(390.0, 844.0, ops);
+    k.set_owner_band(2, Some([47.0, 0.0, 34.0, 0.0]), &[])
+        .unwrap();
+    k.set_owner_margins(
+        2,
+        Some(crate::kernel::OwnerMargins {
+            root: [47.0, 16.0, 34.0, 16.0],
+            plain: [8.0; 4],
+            minimum: Some([0.0, 16.0, 0.0, 16.0]),
+            readable_width: Some(672.0),
+            corners: None,
+        }),
+    )
+    .unwrap();
+    lay_out(&mut k);
+    // Scroller 3 already clears the 47-point top band; preserving child 4 keeps plain 8, not 55
+    assert_eq!(hundredths(read(&k, 4)), [8.0, 8.0, 8.0, 8.0]);
+}
+
+#[test]
+fn occlusion_clearance_clamps_to_inset_superview_on_camera_side() {
+    // Closed iPhone Duo (466×678, camera occlusion 382..466): superview 3 stops 37 points short of
+    // the right edge (0..429), and overhanging child 4 runs to 466; occlusion clearance is 47, not 84
+    let mut ops = vec![style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "container"),
+            (StyleId::PositionType, "relative"),
+            (StyleId::Height, "100%"),
+        ],
+    )];
+    ops.extend(create(3..=4));
+    ops.push(style(
+        3,
+        vec![],
+        &[
+            (StyleId::PositionType, "absolute"),
+            (StyleId::Left, "0"),
+            (StyleId::Top, "0"),
+            (StyleId::Width, "429"),
+            (StyleId::Height, "678"),
+        ],
+    ));
+    ops.push(probed(
+        4,
+        ("0", "0", "466", "678"),
+        "layout-margins-corners",
+        &[(StyleId::LayoutMarginsFromSafeArea, "false")],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
+    let mut k = owner(466.0, 678.0, ops);
+    k.set_display_scale(3.0).unwrap();
+    k.set_owner_band(2, Some([0.0, 84.0, 34.0, 0.0]), &[])
+        .unwrap();
+    let o = slot(&k, 2);
+    k.set_window_map(Some(o), Some(identity()));
+    k.set_regions(
+        Some(o),
+        Some(vec![crate::kernel::ReservedRegion {
+            id: 1,
+            kind: crate::kernel::RegionKind::Occlusion,
+            frame: [382.0, 0.0, 84.0, 174.0],
+            margins: [0.0; 4],
+            active: true,
+        }]),
+    );
+    k.set_owner_margins(
+        2,
+        Some(crate::kernel::OwnerMargins {
+            root: [0.0, 84.0, 34.0, 20.0],
+            plain: [0.0; 4],
+            minimum: Some([0.0, 0.0, 0.0, 20.0]),
+            readable_width: Some(1000.0),
+            corners: Some(crate::kernel::WindowCorners {
+                size: [466.0, 678.0],
+                radii: [8.0, 59.0, 59.0, 8.0],
+            }),
+        }),
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(hundredths(read(&k, 4))[1], 47.0);
 }

@@ -135,16 +135,26 @@ pub(crate) struct Observations {
     pub(crate) bars: super::bar::Bars,
     /// The navigation chrome beside each route, in points on the physical left and right.
     side_bars: IdMap<u32, [f32; 2]>,
-    /// What each owner's host reports of its margins (D8).
+    /// What each owner's host reports of its margins (D8), and the session's where reported.
     pub(crate) margins: IdMap<u32, super::margins::OwnerMargins>,
+    pub(crate) session_owner_margins: Option<super::margins::OwnerMargins>,
     /// The native targets owners and the session report.
     pub(crate) targets: super::targets::Targets,
     /// The segments each owner's host reports (D16).
     pub(crate) segments: IdMap<u32, std::sync::Arc<crate::style::env::SegmentGrid>>,
     /// The keyboard each owner's host reports, and the policy (D7).
     pub(crate) keyboards: super::keyboard::Keyboards,
-    /// The chrome each owner's host reports (D6).
+    /// Keyboard tracking state (`near`/`away` edges) per owner and for the session (D6, D7).
+    pub(crate) keyboard_tracking: IdMap<u32, super::owner_update::KeyboardTracking>,
+    pub(crate) session_keyboard_tracking: Option<super::owner_update::KeyboardTracking>,
+    /// Native insets and guides of scrollers reported per owner and for the session (D6, D14).
+    pub(crate) owner_scroll_facts: IdMap<u32, IdMap<ViewId, super::owner_update::ScrollGeometry>>,
+    pub(crate) session_scroll_facts: IdMap<ViewId, super::owner_update::ScrollGeometry>,
+    /// Safe-area depth consumed by native layouts per owner (D9, D14, D15).
+    pub(crate) owner_consumed_bands: IdMap<u32, IdMap<ViewId, [f32; 4]>>,
+    /// The chrome each owner's host reports, and the session's where reported (D6).
     pub(crate) chrome: IdMap<u32, super::owner_update::OwnerChrome>,
+    pub(crate) session_chrome: Option<super::owner_update::OwnerChrome>,
     /// The largest incoming band each owner's host reported for its configuration, with that
     /// configuration's identity, and the session's (D9, "Moving edges").
     pub(crate) max_bands: IdMap<u32, (u64, [f32; 4])>,
@@ -338,6 +348,9 @@ impl Observations {
         self.passing_keyboard.remove(&slot);
         self.bars.forget(slot);
         self.keyboards.forget(slot);
+        self.keyboard_tracking.remove(&slot);
+        self.owner_scroll_facts.remove(&slot);
+        self.owner_consumed_bands.remove(&slot);
         self.margins.remove(&slot);
         self.side_bars.remove(&slot);
         self.segments.remove(&slot);
@@ -1290,7 +1303,10 @@ fn measure_families(arena: &NodeArena, slot: u32, space: &Space, read: Component
     // The margins families follow D8's rule where the owner's host reports
     // its margins, and resolve to the safe area where it reports none (D10,
     // "Other hosts")
-    let reported = space.owner.and_then(|o| arena.observations.margins.get(&o));
+    let reported = space
+        .owner
+        .and_then(|o| arena.observations.margins.get(&o))
+        .or(arena.observations.session_owner_margins.as_ref());
     if let (Some(owner), Some(band)) = (reported, space.band.filter(|_| read & margins_bits() != 0))
     {
         let regions = super::margins::regions(arena, slot, space, band, owner);

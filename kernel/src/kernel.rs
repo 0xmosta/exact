@@ -78,8 +78,8 @@ pub use edge_bar::BarEdgeEffect;
 pub use keyboard::{Keyboard, KeyboardFacts, KeyboardPolicy, KeyboardReport, PairedSearch};
 pub use margins::{OwnerMargins, WindowCorners};
 pub use owner_update::{
-    decode_registration, encode_registration, BarRegion, Overscan, OwnerChrome, OwnerUpdate,
-    VerticalBarEdge,
+    decode_registration, encode_registration, BarRegion, KeyboardTracking, Overscan, OwnerChrome,
+    OwnerUpdate, ScrollGeometry, VerticalBarEdge,
 };
 pub use provenance::{Contribution, Operation};
 pub use regions::{RegionKind, ReservedRegion};

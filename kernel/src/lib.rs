@@ -94,10 +94,10 @@ pub use invocation::Invocation;
 pub use kernel::{
     decode_registration, encode_registration, BarEdgeEffect, BlockAxis, BlockMeasure, BlockShown,
     BlockSpace, FitCandidate, FitCarry, FitLimits, FitResult, FitState, FitStep, HostBlock,
-    HostCover, Kernel, Keyboard, KeyboardFacts, KeyboardPolicy, KeyboardReport, NodeRef, Overscan,
-    OwnerChrome, OwnerMargins, OwnerUpdate, PairedSearch, PresentedHeight, RegionKind,
-    ReservedRegion, ScrollTerms, SessionUpdate, StickyConstraint, TablePlace, VerticalBarEdge,
-    WindowCorners, WindowMap,
+    HostCover, Kernel, Keyboard, KeyboardFacts, KeyboardPolicy, KeyboardReport, KeyboardTracking,
+    NodeRef, Overscan, OwnerChrome, OwnerMargins, OwnerUpdate, PairedSearch, PresentedHeight,
+    RegionKind, ReservedRegion, ScrollGeometry, ScrollTerms, SessionUpdate, StickyConstraint,
+    TablePlace, VerticalBarEdge, WindowCorners, WindowMap,
 };
 pub use layout::{LayoutAnchor, LayoutReceipt};
 pub use motion::{motion_node, MotionSync};

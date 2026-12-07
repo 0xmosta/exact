@@ -87,6 +87,7 @@ fn full() -> OwnerUpdate {
         }),
         holds_editor: true,
         bounds: Some((390.0, 844.0)),
+        ..OwnerUpdate::default()
     }
 }
 
@@ -456,6 +457,7 @@ fn session() -> crate::kernel::SessionUpdate {
         configuration: Some(3),
         regions: Some(Vec::new()),
         margins: [0.0, 84.0, 0.0, 0.0],
+        ..Default::default()
     }
 }
 
@@ -757,4 +759,104 @@ fn window_map_update_skips_corner_invalidation_when_radii_are_zero_and_unocclude
     // Moving window_map alone with zero corner radii and no occlusion regions owes no layout
     update.window_map = Some(WindowMap([1.0, 0.0, 0.0, 1.0, 0.0, 24.0]));
     assert!(!k.update_owner(2, update).unwrap());
+}
+
+#[test]
+fn owner_and_session_update_extensions_round_trip_and_expose_facts() {
+    use crate::kernel::{KeyboardTracking, ScrollGeometry, SessionUpdate};
+    let tracking = KeyboardTracking {
+        near: [false, false, true, false],
+        away: [true, false, false, false],
+    };
+    let scroll = ScrollGeometry {
+        adjusted_content_inset: [82.0, 84.0, 34.0, 0.0],
+        frame_layout_guide: [0.0, 0.0, 466.0, 678.0],
+        content_layout_guide: [0.0, 0.0, 382.0, 1400.0],
+    };
+    let mut update = full();
+    update.keyboard_tracking = Some(tracking);
+    update.scroll_facts = vec![(3, scroll)];
+    update.consumed_bands = vec![(3, [0.0, 84.0, 0.0, 0.0])];
+    let bytes = update.encode();
+    assert_eq!(OwnerUpdate::decode(&bytes), Ok(update.clone()));
+    assert!(OwnerUpdate::decode(&bytes[..bytes.len() - 1]).is_err());
+
+    let mut ops = create(3..=3);
+    ops.extend([children(1, &[2]), children(2, &[3])]);
+    let mut k = owner(390.0, 844.0, ops);
+    lay_out(&mut k);
+    k.update_owner(2, update).unwrap();
+    assert_eq!(k.keyboard_tracking(3), Some(tracking));
+    assert_eq!(k.scroll_geometry(3), Some(scroll));
+    assert_eq!(k.consumed_band(3), Some([0.0, 84.0, 0.0, 0.0]));
+
+    let mut bad_scroll = full();
+    bad_scroll.scroll_facts = vec![(
+        3,
+        ScrollGeometry {
+            frame_layout_guide: [0.0, 0.0, -1.0, 10.0],
+            ..scroll
+        },
+    )];
+    assert!(k.check_owner_update(2, &bad_scroll).is_err());
+
+    let mut bad_consumed = full();
+    bad_consumed.consumed_bands = vec![(3, [0.0, -1.0, 0.0, 0.0])];
+    assert!(k.check_owner_update(2, &bad_consumed).is_err());
+
+    let mut s = session();
+    s.chrome = full().chrome;
+    s.owner_margins = full().margins;
+    s.keyboard_tracking = Some(tracking);
+    s.scroll_facts = vec![(1, scroll)];
+    let sbytes = s.encode();
+    assert_eq!(SessionUpdate::decode(&sbytes), Ok(s.clone()));
+    assert!(SessionUpdate::decode(&sbytes[..sbytes.len() - 1]).is_err());
+    k.update_session(s.clone()).unwrap();
+    assert_eq!(k.owner_chrome(1), s.chrome);
+    assert_eq!(k.keyboard_tracking(1), Some(tracking));
+    assert_eq!(k.scroll_geometry(1), Some(scroll));
+}
+
+#[test]
+fn raw_provenance_holds_through_unavailable_captures_and_unused_fallbacks() {
+    // Mark raw provenance on both unavailable captures (`--raw-missing`) and unused raw fallbacks
+    // (`--wrapped`) so reservations reject them to 0 instead of taking the fallback or value
+    let mut ops = create(3..=5);
+    ops.push(style(
+        3,
+        vec![],
+        &[(StyleId::SafeAreaIgnore, "none"), (StyleId::Height, "100")],
+    ));
+    let props = "--ok: 10px; --raw-missing: var(--exact-owner-safe-area-inset-top); --wrapped: var(--ok, var(--raw-missing))";
+    ops.push(style(2, vec![], &[(StyleId::SafeAreaProperties, props)]));
+    ops.push(style(
+        4,
+        vec![],
+        &[
+            (StyleId::AdditionalSafeAreaTop, "var(--raw-missing, 20px)"),
+            (StyleId::Height, "50"),
+        ],
+    ));
+    ops.push(style(
+        5,
+        vec![],
+        &[
+            (StyleId::AdditionalSafeAreaTop, "var(--wrapped)"),
+            (StyleId::Height, "50"),
+        ],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3, 4, 5])]);
+    let mut k = owner(390.0, 844.0, ops);
+    k.set_owner_band(2, Some([0.0; 4]), &[]).unwrap();
+    lay_out(&mut k);
+    // Neither 4 nor 5 reserves any top inset because both reference a raw observation
+    assert_eq!(
+        crate::kernel::block::reservation::reserved(&k.arena, slot(&k, 4)).map(|r| r.added[0]),
+        Some(0.0)
+    );
+    assert_eq!(
+        crate::kernel::block::reservation::reserved(&k.arena, slot(&k, 5)).map(|r| r.added[0]),
+        Some(0.0)
+    );
 }

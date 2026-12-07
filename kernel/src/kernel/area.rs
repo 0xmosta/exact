@@ -880,7 +880,10 @@ fn axis_allows_cross_pass(
             0.0
         };
         let container = if terms.container[e] {
-            terms.reserved[e].unwrap_or(live).max(0.0)
+            terms.reserved[e]
+                .or(terms.carried[e])
+                .unwrap_or(live)
+                .max(0.0)
         } else {
             0.0
         };
