@@ -10034,6 +10034,10 @@ token as they name a role, and an expression over tokens
 (`color-mix(in oklab, accent.fill 40%, surface.card)`) is folded by the build,
 written whole, in a choice's arm or inside a shadow; a mix of colours alone
 (`color-mix(in srgb, red 35%, transparent)`) is a token in the `theme` block.
+A mix built from data at run time is mixed by the host: off the web, a
+`color-mix()` built at run time paints only when it is `in srgb` over two opaque
+colours written as hex, a name or `rgb()`; any other mix is dropped with the
+same log line as before.
 `setMode("dark-style", "dim")` sets the window's mode; `-exact-mode="dark-style=black"`
 on a node holds its subtree in one (pins are `axis=value`, by spaces or commas;
 `axis:value` is refused), and inherited text inside takes the pin's value. The
