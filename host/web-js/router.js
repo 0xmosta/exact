@@ -20,6 +20,7 @@ const names = p => p.split("/").filter(s => s[0] === ":").map(s => s.slice(1));
 /** The plan's route table: [name, pattern, parent, tab, notfound, ext?, fb?] rows. */
 export function routes(table, ext = null) {
   Routes = table.map(([name, pattern, parent, tab, notfound, external = 0, fb = -1]) => ({ name, pattern, parent, tab, notfound, ext: !!external, fb }));
+  Valid = null;
   ExtDefault = !!ext?.[0];
   ExtFallback = ext?.[1] ?? -1;
   Names = [];
@@ -268,12 +269,12 @@ export const x_path = (name, ...values) => path(Routes.find(r => r.name === name
 let RouterSlot = null, Shown = null, Early = null, Again = null;
 /** The platform's own Back from the selected visit `id`, with no `navigate` handler (LLP 1115 D5): the router's `back`
  * as a commit of its own, the runner's `host_back`, for the Back or Forward `t` when one delivers it. */
-function hostBack(id, t) { const r = RouterSlot?.n.v; if (r && validRouter(r) && top_(r)[0] === id && depth_(r) > 1) { const next = back_(r); if (t) Delivered.set(next, t); Origin.as(Origin.person(), () => commit(() => W(RouterSlot, next), "host back")); } }
+function hostBack(id, t) { const r = RouterSlot?.n.v; if (r && isValid(r) && top_(r)[0] === id && depth_(r) > 1) { const next = back_(r); if (t) Delivered.set(next, t); Origin.as(Origin.person(), () => commit(() => W(RouterSlot, next), "host back")); } }
 /** The platform's own navigation to `location`, with no `navigate` handler (LLP 1115.000 D4.3), as a commit of its
  * own; nothing when it leaves the router as it is. In answer to a Back or Forward `t`, `traverse_` restores the
  * entry's visit by id (LLP 1038 §3, a traversal's `go`); otherwise `follow_` adds a visit as a browser link does. */
 function hostGo(location, t) {
-  const r = RouterSlot?.n.v; if (!r || !validRouter(r)) return;
+  const r = RouterSlot?.n.v; if (!r || !isValid(r)) return;
   const next = navigating(traversing(t), r, location); if (next === r) return; if (t) Delivered.set(next, t); Origin.as(Origin.person(), () => commit(() => W(RouterSlot, next), "host go"));
 }
 // @ref LLP 1153 D5 — the scroll to a fragment, the browser's own step made once the route's data has arrived (the
@@ -301,7 +302,7 @@ function assigned() {
   Assigned.v = undefined; Navigations = [];
   return found ?? null;
 }
-const shows = ({ visit, fragment }) => { const r = RouterSlot?.n?.v, t = r && validRouter(r) && top_(r); return !!t && t[0] === visit && t[5] === fragment; };
+const shows = ({ visit, fragment }) => { const r = RouterSlot?.n?.v, t = r && isValid(r) && top_(r); return !!t && t[0] === visit && t[5] === fragment; };
 /** Whether the route's data has arrived: no resource waiting for its source and no owned request in flight, a
  * mutation's included and a held or forgotten one not (held.js `Counting`, the runner's `has_pending`). */
 function arrived() {
@@ -347,7 +348,7 @@ function afterCommit() {
  * the runner's. The slot keeps its equal value (rt.js `write`), so the value assigned (`n[0]`) says which Back or
  * Forward it answers. */
 function again() {
-  const n = assigned(), r = RouterSlot?.n?.v, t = n && r && validRouter(r) && top_(r);
+  const n = assigned(), r = RouterSlot?.n?.v, t = n && r && isValid(r) && top_(r);
   if (!t || t[0] !== n[1] || t[5] !== n[2]) return null;
   const op = changeOf(r, t, true, [], n[0]); History.apply(op);
   return op;
@@ -401,7 +402,7 @@ export function router(slot, history) {
     if (!a || !root?.contains(a) || ev.defaultPrevented) return;
     const press = (a.dataset.exactOn ?? "").split(" ").includes("press");
     if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || (a.target && a.target !== "_self") || a.hasAttribute("download")) { if (press) ev.stopPropagation(); return; }
-    const r = RouterSlot.n?.v, shown = r && validRouter(r) ? top_(r) : null;
+    const r = RouterSlot.n?.v, shown = r && isValid(r) ? top_(r) : null;
     if (!shown) return;
     const url = linkDestination(a, shown[2]), to = url.pathname + url.search, m = matchRoute(canonical(to));
     const here = canonical(to) === shown?.[2];
@@ -467,6 +468,7 @@ export function validRouter(r) {
 /** At each commit (rt.js), before settlement: the router slot holds a valid router, or the commit is refused, as the
  * runner's `router_change`. The last value found valid is remembered. */
 let Valid = null;
+const isValid = r => r === Valid || validRouter(r);
 function routerValid() {
   const v = RouterSlot.n.v;
   if (v === Valid) return true;
@@ -475,7 +477,7 @@ function routerValid() {
 }
 /** A verb or read of an invalid router traps, as the runner's (its `call_verb`); `searchParam` reads any entry. */
 function check(r) {
-  if (!validRouter(r)) throw new Refusal("a router verb or read of an invalid router");
+  if (!isValid(r)) throw new Refusal("a router verb or read of an invalid router");
 }
 export function x_open(r, location) { check(r); return navigating(open_, r, location); }
 export function x_push(r, location) { check(r); return navigating(push_, r, location); }
