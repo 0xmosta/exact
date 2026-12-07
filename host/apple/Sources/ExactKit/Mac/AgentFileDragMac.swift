@@ -53,8 +53,8 @@ extension Agent {
 
         var offerItems: [DragAccept.OfferItem] = []
         for path in dragged {
-            let fileURL = URL(fileURLWithPath: path)
-            offerItems.append(DragAccept.OfferItem(hasFile: true, fileMimes: FileDrag.concreteMimes(for: fileURL)))
+            let files = FileDrag.PhysicalItemFiles(url: URL(fileURLWithPath: path))
+            offerItems.append(DragAccept.OfferItem(hasFile: true, fileMimes: files.fileMimes, fileName: files.knownName))
         }
         if !text.isEmpty || !url.isEmpty {
             offerItems.append(DragAccept.OfferItem(hasText: !text.isEmpty, hasUrl: !url.isEmpty))
@@ -118,7 +118,7 @@ extension Agent {
         let rel = FileDrag.agentRelease(at: p, in: win, owner: session.presenter)
         let live = node.presenter?.views[id] === node && node.renewals == renewals && node.handlers.contains("drop") && !node.inert && !node.disabled
         let filteredURLs = live && parsed.rule.allowsAnyFile
-            ? paths.map { URL(fileURLWithPath: $0) }.filter { FileDrag.fileURLMatchesRule($0, rule: parsed.rule) }
+            ? paths.compactMap { FileDrag.acceptedFileURL(URL(fileURLWithPath: $0), rule: parsed.rule) }
             : []
         let outText = (live && parsed.rule.allowsText) ? text : ""
         let outUrl = (live && parsed.rule.allowsUrl) ? url : ""

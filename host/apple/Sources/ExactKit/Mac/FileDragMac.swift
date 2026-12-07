@@ -133,9 +133,9 @@ enum FileDrag {
         OwnDrag.active(sequence: info.draggingSequenceNumber) ?? (info.draggingSource as? OwnDragSource)?.own
     }
 
-    static func concreteMimes(for url: URL) -> [String] {
+    private static func concreteMimes(for url: URL, contentType: UTType?) -> [String] {
         var out: [String] = []
-        if let values = try? url.resourceValues(forKeys: [.contentTypeKey]), let ut = values.contentType {
+        if let ut = contentType {
             for mime in mimes(for: ut) where !out.contains(where: { DragAccept.utf8Equal($0, mime) }) { out.append(mime) }
         }
         let ext = url.pathExtension
@@ -157,13 +157,74 @@ enum FileDrag {
         return []
     }
 
+    /// What a dragged file URL is on disk, read once for every `dropAccept` file predicate: a regular
+    /// file, a link's target included (with its MIME types and name), a document package (with its
+    /// content-type MIME and no name for an ending to match), or none for a plain folder, a special file,
+    /// a dangling link or a missing file, whatever their names say (LLP 1094.002 D2, D4).
+    struct ResolvedFile {
+        let url: URL
+        let mimes: [String]
+        let name: String?
+    }
+
+    static func resolveFile(of url: URL) -> ResolvedFile? {
+        guard url.isFileURL else { return nil }
+        let keys: Set<URLResourceKey> = [.isSymbolicLinkKey, .isRegularFileKey, .isPackageKey, .contentTypeKey]
+        var target = url
+        target.removeAllCachedResourceValues()
+        guard var values = try? target.resourceValues(forKeys: keys) else { return nil }
+        if values.isSymbolicLink == true {
+            target = target.resolvingSymlinksInPath()
+            target.removeAllCachedResourceValues()
+            guard let resolved = try? target.resourceValues(forKeys: keys), resolved.isSymbolicLink != true else { return nil }
+            values = resolved
+        }
+        if values.isRegularFile == true {
+            return ResolvedFile(url: target, mimes: concreteMimes(for: target, contentType: values.contentType), name: target.lastPathComponent)
+        }
+        if values.isPackage == true {
+            return ResolvedFile(url: target, mimes: values.contentType.map(mimes(for:)) ?? [], name: nil)
+        }
+        return nil
+    }
+
     /// An item's files, read through public AppKit API, its promise before its file URL;
-    /// `inspectOffer` and `receive` share them (LLP 1094.002 D4).
-    private struct PhysicalItemFiles {
-        var promise: NSFilePromiseReceiver?
-        var promiseMimes: [String] = []
-        var url: URL?
-        var urlMimes: [String] = []
+    /// `inspectOffer`, `receive` and the agent's drag share them (LLP 1094.002 D4).
+    struct PhysicalItemFiles {
+        let promise: NSFilePromiseReceiver?
+        /// The promise's MIME types, by its `fileTypes`
+        let promiseMimes: [String]
+        let url: URL?
+        /// The MIME types and name of the regular file or document package `url` resolves to;
+        /// a package carries only its content-type MIME and no name for an ending to match
+        private let urlMimes: [String]
+        private let regularName: String?
+
+        init(promise: NSFilePromiseReceiver? = nil, url: URL? = nil) {
+            var promiseMimes: [String] = []
+            for ut in (promise?.fileTypes ?? []).compactMap({ UTType($0) }) {
+                for m in FileDrag.mimes(for: ut) where !promiseMimes.contains(where: { DragAccept.utf8Equal($0, m) }) {
+                    promiseMimes.append(m)
+                }
+            }
+            (self.promise, self.promiseMimes, self.url) = (promise, promiseMimes, url)
+            let resolved = url.flatMap(FileDrag.resolveFile)
+            urlMimes = resolved?.mimes ?? []
+            regularName = resolved?.name
+        }
+
+        /// The name the item's file arrives under, where it is known as the drag moves: a promise names its
+        /// files only as they arrive (`receive`), whatever file URL the item also carries
+        var knownName: String? { promise == nil ? regularName : nil }
+
+        /// The item's file MIME types, its promise's and then its file URL's, each once
+        var fileMimes: [String] {
+            var out: [String] = []
+            for m in promiseMimes + urlMimes where !out.contains(where: { DragAccept.utf8Equal($0, m) }) {
+                out.append(m)
+            }
+            return out
+        }
     }
 
     private static func collectPhysicalFiles(_ info: NSDraggingInfo) -> (byIndex: [Int: PhysicalItemFiles], fallback: [(Int, PhysicalItemFiles)]) {
@@ -186,23 +247,9 @@ enum FileDrag {
             }
             var byIndex: [Int: PhysicalItemFiles] = [:]
             for (index, item) in pbItems.enumerated() {
-                var pf = PhysicalItemFiles()
-                if let promise = promisesByIndex[index] {
-                    pf.promise = promise
-                    for ft in promise.fileTypes {
-                        if let ut = UTType(ft) {
-                            for m in Self.mimes(for: ut) where !pf.promiseMimes.contains(where: { DragAccept.utf8Equal($0, m) }) {
-                                pf.promiseMimes.append(m)
-                            }
-                        }
-                    }
-                }
-                if let fileStr = item.string(forType: .fileURL), let u = URL(string: fileStr), u.isFileURL {
-                    pf.url = u
-                    pf.urlMimes = concreteMimes(for: u)
-                }
-                if pf.promise != nil || pf.url != nil {
-                    byIndex[index] = pf
+                let url = item.string(forType: .fileURL).flatMap { URL(string: $0) }.flatMap { $0.isFileURL ? $0 : nil }
+                if promisesByIndex[index] != nil || url != nil {
+                    byIndex[index] = PhysicalItemFiles(promise: promisesByIndex[index], url: url)
                 }
             }
             return (byIndex, [])
@@ -215,15 +262,9 @@ enum FileDrag {
             searchOptions: [.urlReadingFileURLsOnly: true]
         ) { item, index, _ in
             if let promise = item.item as? NSFilePromiseReceiver {
-                var mimes: [String] = []
-                for ft in promise.fileTypes {
-                    if let ut = UTType(ft) {
-                        for m in Self.mimes(for: ut) where !mimes.contains(where: { DragAccept.utf8Equal($0, m) }) { mimes.append(m) }
-                    }
-                }
-                fallback.append((index, PhysicalItemFiles(promise: promise, promiseMimes: mimes)))
+                fallback.append((index, PhysicalItemFiles(promise: promise)))
             } else if let url = item.item as? URL, url.isFileURL {
-                fallback.append((index, PhysicalItemFiles(url: url, urlMimes: concreteMimes(for: url))))
+                fallback.append((index, PhysicalItemFiles(url: url)))
             }
         }
         return ([:], fallback)
@@ -248,13 +289,8 @@ enum FileDrag {
         for (index, item) in pbItems.enumerated() {
             let pf = physicalFiles[index]
             let hasFile = pf != nil
-            var fileMimes: [String] = []
-            if let pf {
-                // The promise's MIME types, then the file URL's, keeping every file form of the item (LLP 1094.002 D4)
-                for m in pf.promiseMimes + pf.urlMimes where !fileMimes.contains(where: { DragAccept.utf8Equal($0, m) }) {
-                    fileMimes.append(m)
-                }
-            }
+            // Every file form of the item (LLP 1094.002 D4)
+            let fileMimes = pf?.fileMimes ?? []
             let unknownFileType = pf?.promise != nil && pf?.promiseMimes.isEmpty == true
             var hasText = false
             var hasUrl = false
@@ -288,6 +324,8 @@ enum FileDrag {
                 unknownFileType: unknownFileType,
                 provisionalUriList: false,
                 provisionalTextLink: false,
+                fileName: pf?.knownName,
+                unknownFileName: pf?.promise != nil,
                 customTypes: customTypes,
                 localCustomData: localData
             ))
@@ -296,8 +334,8 @@ enum FileDrag {
         // Read the enumerated files of a test pasteboard that has no `pasteboardItems`
         if items.isEmpty && !fallbackFiles.isEmpty {
             for (_, pf) in fallbackFiles.sorted(by: { $0.0 < $1.0 }) {
-                let mimes = pf.promiseMimes + pf.urlMimes
-                items.append(DragAccept.OfferItem(hasFile: true, fileMimes: mimes, unknownFileType: pf.promise != nil && pf.promiseMimes.isEmpty))
+                items.append(DragAccept.OfferItem(hasFile: true, fileMimes: pf.fileMimes, unknownFileType: pf.promise != nil && pf.promiseMimes.isEmpty,
+                                                  fileName: pf.knownName, unknownFileName: pf.promise != nil))
             }
         }
         let hasFiles = items.contains { $0.hasFile } || carriesFiles(info)
@@ -1017,14 +1055,18 @@ enum FileDrag {
 
     // MARK: Reading at release, as `dropAccept` admits (LLP 1094.002 D1, D4)
 
-    static func fileURLMatchesRule(_ url: URL, rule: DragAccept.DropAcceptRule) -> Bool {
+    /// The file URL to mint for `url` when `rule` takes it, else none (LLP 1094.002 D4). Under a MIME
+    /// type or an ending, a symbolic link is resolved once, so its MIME types, its name (none for a
+    /// document package) and the URL handed to minting all come from the same target, and a plain
+    /// folder, a dangling link or a missing file is refused whatever its name says.
+    static func acceptedFileURL(_ url: URL, rule: DragAccept.DropAcceptRule) -> URL? {
         switch rule {
-        case .omitted: return true
-        case .none: return false
+        case .omitted: return url
+        case .none: return nil
         case .tokens(let tokens):
-            if tokens.contains(.files) { return true }
-            let mimes = concreteMimes(for: url)
-            return mimes.contains { rule.allowsFileMime($0) }
+            if tokens.contains(.files) { return url }
+            guard let resolved = resolveFile(of: url) else { return nil }
+            return rule.allowsFile(mimes: resolved.mimes, name: resolved.name) ? resolved.url : nil
         }
     }
 
@@ -1034,8 +1076,15 @@ enum FileDrag {
         case .omitted: return true
         case .none: return false
         case .tokens(let tokens):
-            if tokens.contains(.files) || pf.promiseMimes.isEmpty { return true }
-            return pf.promiseMimes.contains { rule.allowsFileMime($0) }
+            if tokens.contains(.files) { return true }
+            if pf.promiseMimes.contains(where: { rule.allowsFileMime($0) }) { return true }
+            // Without an ending, an untyped promise stays eligible as before. With an ending, both
+            // an untyped promise and an ending-only match are provisional, so a matching file URL on
+            // the same item wins at once instead of starting the promise.
+            if tokens.contains(where: \.isEnding) {
+                return pf.url.map { acceptedFileURL($0, rule: rule) != nil } != true
+            }
+            return pf.promiseMimes.isEmpty
         }
     }
 
@@ -1047,7 +1096,7 @@ enum FileDrag {
         done: @escaping ([URL], String, String, [DragAccept.DecodedCustomItem]) -> Void
     ) {
         let (physicalFiles, fallbackFiles) = collectPhysicalFiles(info)
-        var found: [Int: [URL]] = [:], promises: [(Int, NSFilePromiseReceiver)] = []
+        var found: [Int: [(url: URL, sortName: String)]] = [:], promises: [(Int, NSFilePromiseReceiver)] = []
         if rule.allowsAnyFile {
             let entries: [(Int, PhysicalItemFiles)] = !physicalFiles.isEmpty
                 ? physicalFiles.sorted { $0.key < $1.key }
@@ -1057,8 +1106,8 @@ enum FileDrag {
                 if let promise = pf.promise, promiseEligible(pf, rule: rule) {
                     promises.append((index, promise))
                     found[index] = []
-                } else if let url = pf.url, fileURLMatchesRule(url, rule: rule) {
-                    found[index] = [url]
+                } else if let url = pf.url, let accepted = acceptedFileURL(url, rule: rule) {
+                    found[index] = [(accepted, url.lastPathComponent)]
                 }
             }
         }
@@ -1107,11 +1156,12 @@ enum FileDrag {
         let files = {
             found.keys.sorted().flatMap { index in
                 (found[index] ?? [])
-                    .filter { fileURLMatchesRule($0, rule: rule) }
+                    .compactMap { entry in acceptedFileURL(entry.url, rule: rule).map { ($0, entry.sortName) } }
                     .sorted {
-                        (names[index]?.firstIndex(of: $0.lastPathComponent) ?? .max)
-                            < (names[index]?.firstIndex(of: $1.lastPathComponent) ?? .max)
+                        (names[index]?.firstIndex(of: $0.1) ?? .max)
+                            < (names[index]?.firstIndex(of: $1.1) ?? .max)
                     }
+                    .map(\.0)
             }
         }
 
@@ -1124,15 +1174,27 @@ enum FileDrag {
         var settled = false
         for (index, promise) in promises {
             promise.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: promiseQueue) { url, error in
+                let staged: URL?
+                let failure: String?
+                if let error {
+                    staged = nil
+                    failure = "drop: a promised file did not arrive: \(error.localizedDescription)"
+                } else if let accepted = acceptedFileURL(url, rule: rule) {
+                    var copyError: String?
+                    staged = stagePromisedFile(accepted, from: url, in: folder) { copyError = $0 }
+                    failure = copyError
+                } else {
+                    try? FileManager.default.removeItem(at: url)
+                    staged = nil
+                    failure = nil
+                }
                 DispatchQueue.main.async {
-                    guard !settled else { return }
-                    if let error {
-                        session.log("drop: a promised file did not arrive: \(error.localizedDescription)")
-                    } else if fileURLMatchesRule(url, rule: rule) {
-                        found[index, default: []].append(url)
-                    } else {
-                        try? FileManager.default.removeItem(at: url)
+                    guard !settled else {
+                        if let staged, staged != url { try? FileManager.default.removeItem(at: staged.deletingLastPathComponent()) }
+                        return
                     }
+                    if let failure { session.log(failure) }
+                    if let staged { found[index, default: []].append((staged, url.lastPathComponent)) }
                     pending -= 1
                     if startedAll && pending == 0 {
                         settled = true
@@ -1153,6 +1215,57 @@ enum FileDrag {
     }
 
     static let stagingRoot = FileManager.default.temporaryDirectory.appendingPathComponent("exact-dropped", isDirectory: true)
+
+    /// Whether `url` itself resides inside `stagingRoot`, normalizing system directory links (`/var` and
+    /// `/private/var`) without following a symbolic link at `url`'s own leaf.
+    static func isStaged(_ url: URL) -> Bool {
+        guard url.isFileURL else { return false }
+        let root = stagingRoot.resolvingSymlinksInPath().standardizedFileURL.path
+        let parent = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
+        return parent == root || parent.hasPrefix(root + "/")
+    }
+
+    /// Copies an accepted promised symbolic link's resolved target into `folder` under its resolved
+    /// name and removes the link, regardless of which `dropAccept` token admitted it, so promised
+    /// files stay session-scoped copies under `stagingRoot` and never enter `keepDocument` or Open
+    /// Recent (LLP 1094.002 D4). A non-link (`accepted == promised` and not a link) stays in place.
+    private static func stagePromisedFile(_ accepted: URL, from promised: URL, in folder: URL, log: (String) -> Void) -> URL? {
+        let target: URL
+        if accepted != promised {
+            target = accepted
+        } else {
+            var probe = promised
+            probe.removeAllCachedResourceValues()
+            guard (try? probe.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true else {
+                return accepted
+            }
+            var resolved = promised.resolvingSymlinksInPath()
+            resolved.removeAllCachedResourceValues()
+            guard let values = try? resolved.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey]),
+                  values.isSymbolicLink != true,
+                  values.isRegularFile == true || values.isDirectory == true else {
+                try? FileManager.default.removeItem(at: promised)
+                log("drop: \(promised.lastPathComponent) could not be resolved")
+                return nil
+            }
+            target = resolved
+        }
+        assert(isStaged(folder.appendingPathComponent("probe")), "promise staging folder must reside inside stagingRoot")
+        let place = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let copy = place.appendingPathComponent(target.lastPathComponent)
+        do {
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: target, to: copy)
+            try? FileManager.default.removeItem(at: promised)
+            assert(isStaged(copy), "staged promised copy must reside inside stagingRoot")
+            return copy
+        } catch {
+            try? FileManager.default.removeItem(at: place)
+            try? FileManager.default.removeItem(at: promised)
+            log("drop: \(target.lastPathComponent) could not be copied: \(error.localizedDescription)")
+            return nil
+        }
+    }
 
     private static let promiseQueue: OperationQueue = {
         let queue = OperationQueue()
@@ -1256,188 +1369,5 @@ enum FileDrag {
         let items = files ? [DragAccept.OfferItem(hasFile: true)] : [DragAccept.OfferItem(hasText: true)]
         agentHover(at: point, in: window, offer: Offer(items: items, carries: true, hasFiles: files, copy: true), owner: owner)
     }
-}
-
-/// A scroller's clip view: the one `NSDraggingDestination` and
-/// `NSSpringLoadingDestination` Exact registers for a scroller and the native
-/// tables in it (LLP 1094.000 D15, LLP 1094.002 D5).
-package class DropClipView: NSClipView, NSSpringLoadingDestination {
-    weak var presenter: Presenter?
-    package var registeredTypes: [NSPasteboard.PasteboardType] = [] {
-        didSet {
-            guard registeredTypes != oldValue else { return }
-            if registeredTypes.isEmpty { unregisterDraggedTypes() }
-            else { registerForDraggedTypes(registeredTypes) }
-        }
-    }
-    package var isDestination: Bool {
-        get { !registeredTypes.isEmpty }
-        set {
-            let types = presenter?.registeredDragTypes.isEmpty == false ? presenter!.registeredDragTypes : FileDrag.baseTypes
-            registeredTypes = newValue ? types : []
-        }
-    }
-    package override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { FileDrag.moved(self, sender) ?? [] }
-    package override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { FileDrag.moved(self, sender) ?? [] }
-    package override func draggingExited(_ sender: NSDraggingInfo?) { FileDrag.exited(self, sender) }
-    package override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        if let result = FileDrag.perform(self, sender) { return result }
-        FileDrag.unclaimedDrop(sender)
-        return false
-    }
-    package override func draggingEnded(_ sender: NSDraggingInfo) { FileDrag.ended(sender) }
-
-    // MARK: NSSpringLoadingDestination (LLP 1094.002 D5)
-    package func springLoadingEntered(_ draggingInfo: NSDraggingInfo) -> NSSpringLoadingOptions {
-        SpringLoadMac.entered(self, draggingInfo)
-    }
-    package func springLoadingUpdated(_ draggingInfo: NSDraggingInfo) -> NSSpringLoadingOptions {
-        SpringLoadMac.updated(self, draggingInfo)
-    }
-    package func springLoadingHighlightChanged(_ draggingInfo: NSDraggingInfo) {
-        SpringLoadMac.highlightChanged(draggingInfo)
-    }
-    package func springLoadingActivated(_ activated: Bool, draggingInfo: NSDraggingInfo) {
-        SpringLoadMac.activated(activated, draggingInfo)
-    }
-    package func springLoadingExited(_ draggingInfo: NSDraggingInfo) {
-        SpringLoadMac.exited(draggingInfo)
-    }
-}
-
-extension Presenter {
-    /// The presenter's drag types, the base types with the plan's literal custom types
-    /// (`dragTypes`) and those its mounted nodes name, registered on every `DropClipView`
-    /// and every `NodeView` outside one as the set changes (LLP 1094.002 D4, D5)
-    func syncDragDestinations() {
-        let liveIds = Set(views.keys)
-        loggedDropRuleProps = loggedDropRuleProps.filter { liveIds.contains($0.key) }
-        for view in views.values {
-            let pair = (view.props["dropAccept"], view.props["dropReject"])
-            if pair.0 != nil || pair.1 != nil {
-                let prev = loggedDropRuleProps[view.id]
-                if prev?.0 != pair.0 || prev?.1 != pair.1 {
-                    loggedDropRuleProps[view.id] = pair
-                    for refusal in DragAccept.rule(of: view.props).refusals { session?.log(refusal) }
-                }
-            } else {
-                loggedDropRuleProps[view.id] = nil
-            }
-        }
-        let listens = views.values.contains {
-            !$0.handlers.isDisjoint(with: FileDrag.events) || $0.props["springload"] != nil
-        }
-        let hovers = listens && views.values.contains {
-            $0.handlers.contains("dragover")
-                || $0.props["dropAccept"] != nil
-                || $0.props["dropReject"] != nil
-                || $0.props["springload"] != nil
-        }
-        if hovers { FileDrag.hovering.add(self) } else { FileDrag.hovering.remove(self) }
-        guard listens || dragDestinations else { return }
-
-        if listens && planDragTypes == nil,
-           let types = session?.runtime.command(["command": "dragTypes"])["types"] as? [String] {
-            planDragTypes = types
-        }
-        var customSet = Set<String>()
-        for ty in planDragTypes ?? [] {
-            if let apple = DragAccept.appleCustomType(ty) { customSet.insert(apple) }
-        }
-        for view in views.values {
-            if let ty = view.props["dataTransferType"], let apple = DragAccept.appleCustomType(ty) {
-                customSet.insert(apple)
-            }
-            if let raw = view.props["dropAccept"] {
-                let (rule, _) = DragAccept.parseDropAcceptBound(raw)
-                for ty in rule.customTypes {
-                    if let apple = DragAccept.appleCustomType(ty) { customSet.insert(apple) }
-                }
-            }
-        }
-        let desiredTypes: [NSPasteboard.PasteboardType] = listens
-            ? FileDrag.baseTypes + customSet.sorted().map { NSPasteboard.PasteboardType($0) }
-            : []
-
-        let typesChanged = desiredTypes != registeredDragTypes || listens != dragDestinations
-        dragDestinations = listens
-        registeredDragTypes = desiredTypes
-        let clips = [viewport.contentView as? DropClipView] + views.values.map { $0.scroll?.contentView as? DropClipView }
-        for clip in clips.compactMap({ $0 }) + dataTables.clips {
-            clip.presenter = self
-            clip.registeredTypes = desiredTypes
-        }
-        for view in views.values where !view.handlers.isDisjoint(with: FileDrag.events) || view.props["springload"] != nil || !view.registeredDraggedTypes.isEmpty {
-            view.syncDropTypes(types: desiredTypes)
-        }
-        sidebar.syncDragTypes(desiredTypes)
-        if listens || typesChanged { FileDrag.owe() }
-    }
-
-    /// Whether `node`'s verdict on `info` is copy, for the sidebar's spring loading in `ExactNavigation`
-    package func acceptsDrag(_ node: NodeView, _ info: NSDraggingInfo) -> Bool {
-        FileDrag.accepts(node, info)
-    }
-}
-
-// The native text editors forward their drag callbacks (LLP 1094.002 D2, D4, D5). Where Exact takes the drag
-// or refuses it, Exact answers and `super` is not called; where Exact leaves the editor its native editing
-// (`nil`), `super` answers and its result settles `OwnDrag`. `NSSpringLoadingDestination` goes to
-// `SpringLoadMac`, which offers no spring loading while native editing owns the drag.
-extension TextArea: NSSpringLoadingDestination {
-    package override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { FileDrag.moved(self, sender) ?? super.draggingEntered(sender) }
-    package override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { FileDrag.moved(self, sender) ?? super.draggingUpdated(sender) }
-    package override func draggingExited(_ sender: NSDraggingInfo?) { FileDrag.exited(self, sender); super.draggingExited(sender) }
-    package override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { FileDrag.prepare(self, sender) ?? super.prepareForDragOperation(sender) }
-    package override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        if let taken = FileDrag.performOnField(self, sender) { return taken }
-        let ok = super.performDragOperation(sender)
-        FileDrag.nativeFieldPerformed(sender, delivered: ok)
-        return ok
-    }
-    package override func concludeDragOperation(_ sender: NSDraggingInfo?) { FileDrag.concludeOnField(self, sender) { super.concludeDragOperation(sender) } }
-    package func springLoadingEntered(_ draggingInfo: NSDraggingInfo) -> NSSpringLoadingOptions { SpringLoadMac.entered(self, draggingInfo) }
-    package func springLoadingUpdated(_ draggingInfo: NSDraggingInfo) -> NSSpringLoadingOptions { SpringLoadMac.updated(self, draggingInfo) }
-    package func springLoadingHighlightChanged(_ draggingInfo: NSDraggingInfo) { SpringLoadMac.highlightChanged(draggingInfo) }
-    package func springLoadingActivated(_ activated: Bool, draggingInfo: NSDraggingInfo) { SpringLoadMac.activated(activated, draggingInfo) }
-    package func springLoadingExited(_ draggingInfo: NSDraggingInfo) { SpringLoadMac.exited(draggingInfo) }
-}
-
-extension FieldEditor: NSSpringLoadingDestination {
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { FileDrag.moved(self, sender) ?? super.draggingEntered(sender) }
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { FileDrag.moved(self, sender) ?? super.draggingUpdated(sender) }
-    override func draggingExited(_ sender: NSDraggingInfo?) { FileDrag.exited(self, sender); super.draggingExited(sender) }
-    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { FileDrag.prepare(self, sender) ?? super.prepareForDragOperation(sender) }
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        if let taken = FileDrag.performOnField(self, sender) { return taken }
-        let ok = super.performDragOperation(sender)
-        FileDrag.nativeFieldPerformed(sender, delivered: ok)
-        return ok
-    }
-    override func concludeDragOperation(_ sender: NSDraggingInfo?) { FileDrag.concludeOnField(self, sender) { super.concludeDragOperation(sender) } }
-    func springLoadingEntered(_ draggingInfo: NSDraggingInfo) -> NSSpringLoadingOptions { SpringLoadMac.entered(self, draggingInfo) }
-    func springLoadingUpdated(_ draggingInfo: NSDraggingInfo) -> NSSpringLoadingOptions { SpringLoadMac.updated(self, draggingInfo) }
-    func springLoadingHighlightChanged(_ draggingInfo: NSDraggingInfo) { SpringLoadMac.highlightChanged(draggingInfo) }
-    func springLoadingActivated(_ activated: Bool, draggingInfo: NSDraggingInfo) { SpringLoadMac.activated(activated, draggingInfo) }
-    func springLoadingExited(_ draggingInfo: NSDraggingInfo) { SpringLoadMac.exited(draggingInfo) }
-}
-
-extension Field: NSSpringLoadingDestination {
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { FileDrag.moved(self, sender) ?? super.draggingEntered(sender) }
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { FileDrag.moved(self, sender) ?? super.draggingUpdated(sender) }
-    override func draggingExited(_ sender: NSDraggingInfo?) { FileDrag.exited(self, sender); super.draggingExited(sender) }
-    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { FileDrag.prepare(self, sender) ?? super.prepareForDragOperation(sender) }
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        if let taken = FileDrag.performOnField(self, sender) { return taken }
-        let ok = super.performDragOperation(sender)
-        FileDrag.nativeFieldPerformed(sender, delivered: ok)
-        return ok
-    }
-    override func concludeDragOperation(_ sender: NSDraggingInfo?) { FileDrag.concludeOnField(self, sender) { super.concludeDragOperation(sender) } }
-    func springLoadingEntered(_ draggingInfo: NSDraggingInfo) -> NSSpringLoadingOptions { SpringLoadMac.entered(self, draggingInfo) }
-    func springLoadingUpdated(_ draggingInfo: NSDraggingInfo) -> NSSpringLoadingOptions { SpringLoadMac.updated(self, draggingInfo) }
-    func springLoadingHighlightChanged(_ draggingInfo: NSDraggingInfo) { SpringLoadMac.highlightChanged(draggingInfo) }
-    func springLoadingActivated(_ activated: Bool, draggingInfo: NSDraggingInfo) { SpringLoadMac.activated(activated, draggingInfo) }
-    func springLoadingExited(_ draggingInfo: NSDraggingInfo) { SpringLoadMac.exited(draggingInfo) }
 }
 #endif

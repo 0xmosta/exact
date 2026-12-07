@@ -1,6 +1,6 @@
 //! @ref LLP 1094.002 D7 — `requires.dropAcceptEndings: true` on any plan
-//! artifact whose `DropAccept` bindings name a file ending literal, with no
-//! compatibility input change in this slice.
+//! artifact whose `DropAccept` bindings name a file ending literal, and the
+//! same in the compatibility inputs of a binary built from it.
 
 use super::*;
 
@@ -39,9 +39,11 @@ fn drop_accept_endings_require_capability_on_literal_and_computed_bindings() {
             false,
         )
         .unwrap();
-        assert!(
-            compat.inputs.get("dropAcceptEndings").is_none(),
-            "{name}: compat inputs must stay unchanged in this slice"
+        assert_eq!(
+            compat.inputs.get("dropAcceptEndings").is_some(),
+            want,
+            "{name}: {}",
+            compat.inputs
         );
         let graph = artifact_graph(&plan, &compat.inputs, &[], false, "aarch64-apple-ios").unwrap();
         let pushed = plan_graph(&plan.encode(), &base_inputs, "aarch64-apple-ios", &dir).unwrap();

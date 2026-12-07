@@ -619,8 +619,7 @@ extension NodeView {
         line: String
     ) -> Bool {
         guard let presenter, let session = presenter.session else { return false }
-        let staged = FileDrag.stagingRoot.standardizedFileURL.path + "/"
-        let docs = Self.droppedDocuments(urls, accepts: { ExactDocuments.accepts($0) && !$0.standardizedFileURL.path.hasPrefix(staged) },
+        let docs = Self.droppedDocuments(urls, accepts: { ExactDocuments.accepts($0) && !FileDrag.isStaged($0) },
                                          keep: { session.keepDocument($0, noting: true) }, mint: session.mintDocument)
         if docs.isEmpty, !urls.isEmpty { session.log("drop: no file could be opened") }
         guard !docs.isEmpty || !text.isEmpty || !url.isEmpty || !items.isEmpty,

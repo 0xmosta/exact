@@ -3309,11 +3309,30 @@ comma-separated: `files`, `text/plain`, `text/uri-list`, file types such as
 16 ASCII bytes of letters, digits, `+` or `.`, not ending in `.`, matched
 case-insensitively against each dropped file's name and never a folder), and
 custom types `x-exact/<name>`; left out, the node takes files, plain text and
-links, as above, and `"none"` refuses every drag. When a host cannot read a
-dragged file's name while the drag moves (a browser hides file names until the
-drop), an ending matches provisionally as copy and the drop decides from each
-delivered file's name before minting; an ending never joins `DragEvent.types`.
-macOS and iOS do not read an ending yet. `dropReject` names custom values the
+links, as above, and `"none"` refuses every drag. A file type and an ending read
+the file a dropped link points to, and neither takes a folder by its name: a
+folder named `data.csv` is no CSV. Where the host reads a file's
+name as the drag moves (a dragged file on macOS, a file dragged within the page
+on the web), a file whose name and type match nothing listed is refused as it
+hovers. Where the name comes only with the file (another app's file in a
+browser, every file on iOS, a promised file on macOS — another app's or this
+app's, written as it drops), an ending matches provisionally as copy, and the
+drop decides from each delivered file's name before minting. On iOS, when a
+representation matches a listed file type it keeps that type's normal copy path;
+when it matches only through an ending, a representation offered in place (as
+Files does) is read in place and keeps its own name. An item with several
+representations delivers the first in provider order that loads and matches,
+once every one before it has loaded or failed. A file UIKit copies instead, because the source offers only
+a copy or an in-place request comes back as one, is named from the source's
+`suggestedName`, to which UIKit may append the type's usual extension: `photo`
+typed as a JPEG arrives as `photo.jpeg`, `backup` typed as gzip as `backup.gz`
+and `rows.csv` typed as an Excel sheet as `rows.csv.xls`, while `backup.tar.gz`
+typed as gzip keeps its name. The ending matches the delivered name, so list
+`.jpg,.jpeg` or `image/jpeg` to take both spellings of a JPEG; `.tar.gz` refuses
+`backup.gz`, and `.csv` refuses `rows.csv.xls`. Another app's CSV offered only
+as a copy is a file as well as text, though its type is in `public.plain-text`'s
+tree: `files`, `text/csv` and `.csv` take the file and `text/plain` its text,
+while a dragged string is text alone. An ending never joins `DragEvent.types`. `dropReject` names custom values the
 node refuses though `dropAccept` takes their type, compared byte for byte. A
 source carries a custom value with
 `DataTransfer(type="x-exact/<name>", data=…)`, `data` up to 64 KiB, beside what

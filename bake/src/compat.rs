@@ -283,8 +283,9 @@ pub(crate) fn compatibility_id_inner(
     }
     // The plans that ship, each resolved once (the receipt writes the entry
     // plans): an even-odd icon in any moves the id (stage 14 C2,
-    // icon_rules.rs), and one that binds `atomFaces` names its record's
-    // fields (atom_faces.rs).
+    // icon_rules.rs), one that binds `atomFaces` names its record's
+    // fields (atom_faces.rs), and one that names a `dropAccept` ending
+    // says so on hosts that filter endings (drop_accept_endings.rs).
     let mut owned = None;
     let entries = crate::icon_rules::entries(app_dir, entries, &mut owned)?;
     let out = std::env::var_os("OUT_DIR").map(std::path::PathBuf::from);
@@ -337,6 +338,7 @@ pub(crate) fn compatibility_id_inner(
     }
     crate::icon_rules::apply(&mut compat, ships, entries)?;
     crate::atom_faces::apply(&mut compat, ships, entries);
+    crate::drop_accept_endings::apply(&mut compat, platform, target, ships, entries);
     if shipped().any(exact_runner::viewport::plan_reads_fullscreen) {
         compat.inputs["viewportFullscreen"] = serde_json::json!(true);
         compat.id = compatibility_digest(&compat.inputs);

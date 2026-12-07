@@ -13,6 +13,7 @@ mod channels;
 pub mod colors;
 pub mod compat;
 mod controls;
+mod drop_accept_endings;
 pub mod host;
 mod icon_rules;
 mod link;

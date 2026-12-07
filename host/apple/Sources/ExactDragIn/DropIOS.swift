@@ -1037,13 +1037,13 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
             return ["error": "view \(view.id) is covered at that point: a drag there reaches what is over it"]
         }
 
-        // Offer what another app's drag of these files, words and custom entries would
-        var offerItems: [DragAccept.OfferItem] = []
-        for path in paths {
+        // Offer what another app's drag of these files, words and custom entries would: a file's types by
+        // its extension, and its name only at the drop, as UIKit gives it
+        let pathMimes: [[String]] = paths.map { path in
             let ext = (path as NSString).pathExtension
-            let mimes = ext.isEmpty ? [] : (UTType(filenameExtension: ext).map { DropItems.mimes(for: $0.identifier) } ?? [])
-            offerItems.append(DragAccept.OfferItem(hasFile: true, fileMimes: mimes))
+            return ext.isEmpty ? [] : (UTType(filenameExtension: ext).map { DropItems.mimes(for: $0.identifier) } ?? [])
         }
+        var offerItems = pathMimes.map { DragAccept.OfferItem(hasFile: true, fileMimes: $0, unknownFileName: true) }
         if !text.isEmpty || !url.isEmpty {
             offerItems.append(DragAccept.OfferItem(hasText: !text.isEmpty, hasUrl: !url.isEmpty))
         }
@@ -1091,13 +1091,8 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
         var docs: [String] = []
         if live, release.rule.allowsAnyFile {
             for path in paths {
-                let ext = (path as NSString).pathExtension
-                let mimes = ext.isEmpty ? [] : (UTType(filenameExtension: ext).map { DropItems.mimes(for: $0.identifier) } ?? [])
-                let permitted: Bool
-                if release.rule == .omitted { permitted = true }
-                else if case .tokens(let toks) = release.rule, toks.contains(.files) { permitted = true }
-                else { permitted = mimes.contains { release.rule.allowsFileMime($0) } }
-                if permitted, let minted = presenter?.session?.mintDocument(URL(fileURLWithPath: path)) { docs.append(minted) }
+                if let taken = DropItems.acceptedFile(URL(fileURLWithPath: path), rule: release.rule),
+                   let minted = presenter?.session?.mintDocument(taken) { docs.append(minted) }
             }
         }
         let outText = (live && release.rule.allowsText) ? text : ""

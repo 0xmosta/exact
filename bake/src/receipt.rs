@@ -990,7 +990,8 @@ fn artifact_graph(
     if plan.needs_extended_event_records() {
         requires.insert("eventRecordFields".into(), json!(true));
     }
-    if exact_runner::commands::plan_uses_drop_accept_endings(plan) {
+    let platform = inputs["platform"].as_str().unwrap_or("");
+    if crate::drop_accept_endings::required(plan, platform, target) {
         requires.insert("dropAcceptEndings".into(), json!(true));
     }
     let platform = inputs["platform"].as_str().unwrap_or("");
