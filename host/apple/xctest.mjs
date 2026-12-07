@@ -264,6 +264,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     ['layout-insert', 'LAYOUT_INSERT'],
     ['search-scope', 'SEARCH_SCOPE'],
     ['barless-tab', 'BARLESS_TAB'],
+    ['hidden-tablist', 'HIDDEN_TABLIST'],
     ['pull-refresh', 'PULL_REFRESH'],
     ['edge-effect', 'EDGE_EFFECT'],
     ['sticky-bar', 'STICKY_BAR'],

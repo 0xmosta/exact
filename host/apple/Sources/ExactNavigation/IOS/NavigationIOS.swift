@@ -69,6 +69,9 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     private(set) var controllers: [UInt32: RouteController] = [:]
     /// The removed routes UIKit still shows, whose views stay until it takes them away (`prepare`).
     let retiringRoutes = NSHashTable<RouteController>.weakObjects()
+    /// Each stack Exact wrote whose animated transition has not ended, by its navigation controller (`writeStack`).
+    var stackWrites: [ObjectIdentifier: (routes: [UIViewController], token: UInt64)] = [:]
+    var nextStackWriteToken: UInt64 = 0
     /// Each route owner's logical children (the root's, each tabpanel's),
     /// while UIKit containment holds the route views (LLP 1075.003 §3.7).
     var logicalChildren: [UInt32: [UInt32]] = [:]
@@ -1395,6 +1398,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// goes.
     func retireStack(_ nav: UINavigationController) {
         let id = ObjectIdentifier(nav)
+        stackWrites.removeValue(forKey: id)
         stackWriteRefusals.removeValue(forKey: id)
         exhaustedStackWrites.removeValue(forKey: id)
         unwatchPops(nav)
@@ -1457,6 +1461,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         modalWaiting = false
         pendingPress?.pending = false; pendingPress?.settle(); pendingPress = nil
         lastTransition = "idle"; reselected = nil; tabsHeld = false
+        stackWrites.removeAll()
         stackWriteRefusals.removeAll()
         exhaustedStackWrites.removeAll()
         if clearFocus { presenter.cancelPendingFocus() }
