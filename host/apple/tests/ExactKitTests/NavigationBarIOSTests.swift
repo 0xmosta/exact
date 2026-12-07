@@ -1112,7 +1112,7 @@ final class NavigationBarIOSTests: XCTestCase {
             clipped.addSubview(duplicate)
             bar.addSubview(clipped)
             try assertBarLayout(agent, title, bar, region: titleFrame)
-            let drawn = try XCTUnwrap(bar.drawnTitleLabel("Detail"))
+            let drawn = try XCTUnwrap(bar.drawnTitleLabel("Detail")).get()
             drawn.isHidden = true
             control.isUserInteractionEnabled = false
             XCTAssertNil(bar.drawnTitleLabel("Detail"), "a disabled Back still owns its caption")

@@ -633,6 +633,10 @@ package protocol NavigationHosting: AnyObject {
     /// Every bar button item made for an authored node, with the node's id: each route's navigation bar and bottom
     /// toolbar items, and each dialog bar's.
     func madeBarItems() -> [(id: UInt32, item: UIBarButtonItem)]
+    /// The view (or same-frame copies) UIKit draws each shown navigation bar's title with, a route's or a dialog's
+    /// sheet's, with the id of the node whose element `tree --ax` joins it to: the heading it shows, or the group its
+    /// title view presses. A failure where the title lookup reached its limit.
+    func drawnTitles() -> [(id: UInt32, title: Result<UIView, TitleLookupLimit>)]
     #endif
     /// The tabs a route's search scope control shows, by segment; nil when
     /// `segments` is no route's scope control.
@@ -974,6 +978,7 @@ package final class NoNavigation: NavigationHosting {
     #if os(iOS)
     package func bottomItem(_ id: UInt32) -> (UIBarButtonItem, UINavigationController)? { nil }
     package func madeBarItems() -> [(id: UInt32, item: UIBarButtonItem)] { [] }
+    package func drawnTitles() -> [(id: UInt32, title: Result<UIView, TitleLookupLimit>)] { [] }
     #endif
     package func searchScopeTabs(of segments: UISegmentedControl) -> [UInt32]? { nil }
     #endif

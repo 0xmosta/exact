@@ -211,6 +211,29 @@ final class NavigationBackIOSTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(control.convert(control.bounds, to: bar).width, 20)
             let fallback = try XCTUnwrap(bar.drawnBackControlPublicFallback(), "public-API fallback must ignore the left-shifted inline title control")
             XCTAssertIdentical(fallback, control)
+            let crowd = UIView(frame: bar.bounds)
+            for _ in 0...TitleLookupLimit.limit { crowd.addSubview(UIView()) }
+            bar.insertSubview(crowd, at: 0)
+            defer { crowd.removeFromSuperview() }
+            let itemTitle = try XCTUnwrap(nav.topViewController?.navigationItem.title)
+            XCTAssertNil(try? bar.drawnTitleLabel(itemTitle)?.get(), "precondition: whole-bar title lookup hits its bound")
+            let crowdedFallback = try XCTUnwrap(bar.drawnBackControlPublicFallback(), "public-API fallback must still ignore the shifted inline title in a crowded bar")
+            XCTAssertIdentical(crowdedFallback, control)
+            crowd.removeFromSuperview()
+            // Crowding inside the shifted inline title control itself must not classify it as a second Back candidate.
+            let titleLabel = try XCTUnwrap(bar.drawnTitleLabel(itemTitle)?.get())
+            let titleControl = try XCTUnwrap(sequence(first: titleLabel as UIView, next: \.superview)
+                .prefix(while: { $0 !== bar }).first(where: { $0 is UIControl }) as? UIControl)
+            let innerCrowd = UIView(frame: titleControl.bounds)
+            for _ in 0...TitleLookupLimit.limit { innerCrowd.addSubview(UIView()) }
+            titleControl.addSubview(innerCrowd)
+            defer { innerCrowd.removeFromSuperview() }
+            let crowdedTitleFallback = try XCTUnwrap(bar.drawnBackControlPublicFallback(), "public-API fallback must prefer the positively identified Back button over an indeterminate title control")
+            XCTAssertIdentical(crowdedTitleFallback, control)
+            control.isHidden = true
+            XCTAssertNil(bar.drawnBackControlPublicFallback(), "an indeterminate title control alone must not be returned as Back")
+            control.isHidden = false
+            innerCrowd.removeFromSuperview()
         }
         let reply = agent.tap(["id": Int(back.id)])
         XCTAssertNil(reply["error"], "agent tap on back must succeed: \(reply)")

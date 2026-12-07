@@ -1836,7 +1836,15 @@ value alone, so write such a line as a `text` with no value whose runs carry
 every word.
 `expect name "remove" == "Remove item"` compares the whole accessible name
 of a node by its `testId`, using the platform's `tree --ax` read. This can
-come from `aria-label`, an image's `alt`, or the node's content. The step
+come from `aria-label`, an image's `alt`, or the node's content. A heading
+the platform shows as a title is read there. On iOS that is the navigation
+bar's title, inline or large, for a route's header or the header of a
+`dialog` shown as a sheet. Where UIKit draws that title it says the
+heading's words, so an `aria-label` or `aria-labelledby` on the heading does
+not name it; where Exact draws it (beside an avatar, say) it is named as the
+heading is. A title that presses the `button` around its heading is that
+button's element: read it through the button's `testId`. On macOS it is a
+sheet's title row, named as the heading is. The step
 never passes on an empty name (empty after trimming): a node the host exposes
 with no name fails as empty, a node with no joined accessibility element fails
 as unavailable, and an empty or blank expectation (`== ""`) is refused when

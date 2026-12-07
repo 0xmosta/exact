@@ -593,6 +593,27 @@ extension NavigationHost: NavigationHosting {
         }
         return stores.flatMap { store in store.barItemsMade.map { (id: $0.key, item: $0.value.bar) } }
     }
+
+    func drawnTitles() -> [(id: UInt32, title: Result<UIView, TitleLookupLimit>)] {
+        var titles: [(id: UInt32, title: Result<UIView, TitleLookupLimit>)] = []
+        guard !ExactEnv.authoredChrome else { return titles }
+        shownHeaders { source, _, _, controller, bar in
+            guard RouteGeometry.shownBar(bar) != nil, let heading = source.heading,
+                  let found = drawnTitle(source, of: controller, in: bar) else { return }
+            switch found {
+            case .success(let views):
+                assert(!views.isEmpty, "a settled title returns at least one view")
+                // A title that presses its group is the group's button, which the heading names (WAI-ARIA gives a
+                // button's content no element of its own); any other title is the heading's.
+                for view in views {
+                    titles.append(((view as? HeaderTitleView)?.tap ?? heading, .success(view)))
+                }
+            case .failure(let limit):
+                titles.append((heading, .failure(limit)))
+            }
+        }
+        return titles
+    }
     #endif
 
     private func backButtonID(_ source: BarSource?) -> UInt32? {
@@ -615,12 +636,12 @@ extension NavigationHost: NavigationHosting {
         var boxes: [UInt32: BarLayoutBox] = [:]
         #if os(iOS)
         guard !ExactEnv.authoredChrome else { return boxes }
-        func read(_ source: BarSource?, items: [UInt32], controller: UIViewController, nav: UINavigationController) {
-            guard let source, source.bar == .header, let header = source.header, nav.topViewController === controller,
-                  controller.viewIfLoaded?.window != nil else { return }
-            let bar = shownBar(of: nav), item = controller.navigationItem
-            let owner = bar.delegate as? UINavigationController ?? nav
-            guard !owner.isNavigationBarHidden else { return }
+        for store in controllers.values.compactMap(\.bottomToolbar) {
+            for id in store.barItemsMade.keys {
+                if let node = presenter.views[id] { boxes[id] = itemBox(node) }
+            }
+        }
+        shownHeaders { source, header, items, controller, bar in
             if controller is RouteController, let back = backButtonID(source),
                let control = bar.drawnBackControl() {
                 boxes[back] = BarLayoutBox(control, nil, "UINavigationBar back button")
@@ -635,28 +656,11 @@ extension NavigationHost: NavigationHosting {
                 boxes[node.id] = BarLayoutBox(field, nil, "UISearchTextField")
             }
             boxes[header] = BarLayoutBox(bar, nil, "UINavigationBar")
-            if let heading = source.heading {
-                if let title = item.titleView, title !== (controller as? RouteController)?.titleSegments?.control,
-                   RouteGeometry.shownBar(title) != nil {
-                    boxes[heading] = BarLayoutBox(title, nil, "UINavigationItem title")
-                } else if item.titleView == nil, let label = bar.drawnTitleLabel(source.title) {
-                    boxes[heading] = BarLayoutBox(label, nil, "UINavigationItem title")
-                }
-            }
-        }
-        for route in controllers.values {
-            if let store = route.bottomToolbar {
-                for id in store.barItemsMade.keys {
-                    if let node = presenter.views[id] { boxes[id] = itemBox(node) }
-                }
-            }
-            if let nav = route.navigationController, barShows(nav) {
-                read(route.projectedSource, items: Array(route.barItemsMade.keys), controller: route, nav: nav)
-            }
-        }
-        for dialog in shownDialogBars {
-            if let controller = dialog.controller, let nav = dialog.navigationController {
-                read(dialog.source, items: Array(dialog.barItemsMade.keys), controller: controller, nav: nav)
+            // The title Exact drew is the heading's box where it shows; otherwise UIKit's settled label. A label the
+            // lookup could not settle gives none, as an item UIKit shows no control for gives none.
+            guard let heading = source.heading else { return }
+            if case .success(let views)? = drawnTitle(source, of: controller, in: bar), let view = views.first {
+                boxes[heading] = BarLayoutBox(view, nil, "UINavigationItem title")
             }
         }
         #endif
@@ -664,6 +668,43 @@ extension NavigationHost: NavigationHosting {
     }
 
     #if os(iOS)
+    /// Each header a navigation bar shows, with the bar UIKit draws it in: a route's on top of its stack, and each
+    /// shown dialog bar's. None where the bar's navigation controller hides it.
+    private func shownHeaders(_ read: (_ source: BarSource, _ header: UInt32, _ items: [UInt32], _ controller: UIViewController, _ bar: UINavigationBar) -> Void) {
+        func shown(_ source: BarSource?, items: [UInt32], controller: UIViewController, nav: UINavigationController) {
+            guard let source, source.bar == .header, let header = source.header, nav.topViewController === controller,
+                  controller.viewIfLoaded?.window != nil else { return }
+            let bar = shownBar(of: nav)
+            guard !(bar.delegate as? UINavigationController ?? nav).isNavigationBarHidden else { return }
+            read(source, header, items, controller, bar)
+        }
+        for route in controllers.values {
+            if let nav = route.navigationController, barShows(nav) {
+                shown(route.projectedSource, items: Array(route.barItemsMade.keys), controller: route, nav: nav)
+            }
+        }
+        for dialog in shownDialogBars {
+            if let controller = dialog.controller, let nav = dialog.navigationController {
+                shown(dialog.source, items: Array(dialog.barItemsMade.keys), controller: controller, nav: nav)
+            }
+        }
+    }
+
+    /// What UIKit draws `source`'s heading with in `bar`: Exact's shown `HeaderTitleView` when mounted, else the
+    /// same-frame label(s) showing the item's title in the bar or, large, in the scroller the bar follows. Another
+    /// title view (a tablist's segments, a hatch's own) is no heading's, though UIKit can show the title large beside
+    /// it. A failure where the label lookup reached its limit.
+    private func drawnTitle(_ source: BarSource, of controller: UIViewController, in bar: UINavigationBar)
+        -> Result<[UIView], TitleLookupLimit>? {
+        if let drawn = (controller as? RouteController)?.titleView,
+           controller.navigationItem.titleView === drawn,
+           RouteGeometry.shownBar(drawn) != nil {
+            return .success([drawn])
+        }
+        if let labels = bar.drawnTitleLabels(source.title) { return labels.map { $0 } }
+        return controller.contentScrollView(for: .top).flatMap { bar.drawnLargeTitleLabels(source.title, in: $0)?.map { $0 } }
+    }
+
     /// The editor and collapsed button both belong to the top route's search controller.
     private func searchRoute(for node: NodeView) -> (RouteController, UINavigationController, HeaderSearch)? {
         guard node.headerSearch != nil, !ExactEnv.authoredChrome, !holdsAgentTargets, !isInactiveRoute(containing: node) else { return nil }

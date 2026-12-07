@@ -331,7 +331,8 @@ final class HeaderTitleView: UIControl {
         get { hostRef?.livePresenter != nil ? hostRef : nil }
         set { hostRef = newValue }
     }
-    private var tap: UInt32?
+    /// The group a tap on the title presses, whose button the title is.
+    private(set) var tap: UInt32?
     #if os(iOS)
     /// The pressable group the title stands for, as mounted when the title last updated
     private weak var source: NodeView?
@@ -439,8 +440,10 @@ final class HeaderTitleView: UIControl {
         if avatar.alpha != avatarAlpha { avatar.alpha = avatarAlpha }
         if title.alpha != titleAlpha { title.alpha = titleAlpha }
         if subtitle.alpha != subtitleAlpha { subtitle.alpha = subtitleAlpha }
+        // A title too faint to see is no element, and neither are the labels it is drawn with.
         let accessible = visibleOpacity >= 0.01
         if isAccessibilityElement != accessible { isAccessibilityElement = accessible }
+        if accessibilityElementsHidden == accessible { accessibilityElementsHidden = !accessible }
     }
     /// An original bitmap follows no tint: the avatar's tint parts are drawn again when the bar's
     /// tint changes, when UIKit greys it behind a modal and when it returns.
