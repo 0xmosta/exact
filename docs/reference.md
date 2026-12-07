@@ -8572,7 +8572,9 @@ other. To start one, copy the generated workspaces up and rebase what pointed in
 1. Run a native verb once (`bun exact.mjs mac`): it writes `.exact/shells/`, and `.exact/gpu/` for a
    GPU crate.
 2. Copy the host's up: `cp -R .exact/shells/. . && rm -rf module .stamp.json`. The web build makes its
-   own Rust module for an authored workspace.
+   own Rust module for an authored workspace. Keep the copied `web/` crate: the dev loop's builds for a
+   native client, `deploy` (when app.json names a native platform) and `push` (without `app.ts` or
+   `rust.module.package`) compile it.
 3. The copied files are two directories shallower than they were, so each of their paths drops two
    `../`. Run this on the root `Cargo.toml` and each copied host crate's `Cargo.toml` and `build.rs`, not
    on your own crates: `sed -i.bak 's#"\.\./\.\./#"#g' Cargo.toml web/Cargo.toml web/build.rs apple/Cargo.toml
