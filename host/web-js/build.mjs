@@ -630,29 +630,20 @@ writeFileSync(resolve(gen, 'main.js'), [
   ...(languages && containerHatches ? ["  requestAnimationFrame(() => requestAnimationFrame(() => import('./hatches.js').then(m => m.containers())));"] : []),
   symbolsFirst ? "  const owed = first(); if (owed) { const was = globalThis.exact.ready; globalThis.exact.ready = owed.then(() => was === true ? (globalThis.exact.ready = true) : was); } booted?.(owed);" : "  booted?.();",
   "};",
-  // The declared fonts are the stylesheet's `font-display: optional` faces (src/faces.rs): a face first needed while it
-  // still loads is never used on the page, so with a slow or uncached font file the page kept the fallback for good,
-  // where the wasm host waits up to 100 ms for its faces before its first render (glue.js prepareFonts). The first
-  // render here waits the same way: each face loads, for at most 100 ms, and one loaded by then is used.
-  // Only the plan's own faces (`ExactPlanStack<n>`, exact_web::host::fonts), never another stylesheet's. While it
-  // waits, `exact.ready` is a promise the boot settles, so a reader that finds the TypeScript data's early
-  // `globalThis.exact` (the dev client, inspect) waits for the runtime rather than reading a half-made one.
-  "const faces = typeof document === 'object' && document.fonts ? [...document.fonts].filter(f => /^\"?ExactPlanStack\\d+\"?$/.test(f.family) && f.status !== 'loaded') : [];",
-  "const fonts = faces.length ? Promise.race([Promise.all(faces.map(f => f.load().catch(() => {}))), new Promise(r => setTimeout(r, 100))]) : null;",
+  // Plan faces (`ExactPlanStack<n>`, src/faces.rs, boot-fonts.js) wait up to 100 ms before the first render,
+  // matching the wasm host's barrier (glue.js prepareFonts); while boot waits, `exact.ready` is a promise.
+  ...(faces ? [`import { waitForFaces${documents ? ', beforeSheetSwap' : ''} } from './boot-fonts.js';`, 'const fonts = waitForFaces();'] : ['const fonts = null;']),
   "let booted; if (fonts) (globalThis.exact ??= {}).ready = new Promise(r => { booted = r; });",
   // What armed itself at module load (sounds' output, a native page module's connection) reads `clock.agent` in a
   // callback that a font wait lets run before the first render, where `mount` sets it: set it now. A production page
   // never enters agent mode (LLP 1069.007 D2): its entry leaves `clock.agent` false here and below, and holds no early
   // animation.
   ...(production ? [] : ["if (fonts) clock.agent = agentMode();"]),
-  // A rendered page's sheet holds only what its document can match (LLP 1048.007 D4): the plan's sheet (style.css,
-  // below) replaces it before the first render, and a failed load leaves it; the language deadline of a page with
-  // language files can let the first render go on while style.css is still on its way (`go`, below). One task swaps
-  // them, so no frame is styled by both or by neither, and neither declares a face (above). High priority keeps the
-  // nonmatching sheet from loading last; setting the loaded sheet's media list, not the link's, keeps WebKit from
-  // fetching a no-store sheet again.
+  // A rendered page's sheet holds only its matched rules (LLP 1048.007 D4): fetch `style.css` at boot (high
+  // priority, `media: 'not all'`, setting the sheet's media so WebKit never re-fetches `no-store`); on WebKit,
+  // disable errored plan faces and defer the swap until face cleanup finishes (expo/exact#3657).
   ...(documents ? ["const page = typeof document === 'object' && document.querySelector('style[data-exact-page]');",
-  "const sheet = page && new Promise(r => { const l = Object.assign(document.createElement('link'), { rel: 'stylesheet', media: 'not all', fetchPriority: 'high', href: './__EXACT_SHEET__' }); l.onload = () => { l.sheet.media.mediaText = 'all'; page.remove(); r(); }; l.onerror = r; page.before(l); });",
+  `const sheet = page && new Promise(r => { const l = Object.assign(document.createElement('link'), { rel: 'stylesheet', media: 'not all', fetchPriority: 'high', href: './__EXACT_SHEET__' }); l.onload = ${faces ? "() => (l.sheet ? beforeSheetSwap(fonts, () => { if (l.sheet) { l.sheet.media.mediaText = 'all'; page.remove(); } r(); }) : r())" : "() => { if (l.sheet) { l.sheet.media.mediaText = 'all'; page.remove(); } r(); }"}; l.onerror = r; ${faces ? 'beforeSheetSwap(fonts); ' : ''}page.before(l); });`,
   // A waiting page's answers past 1 KB are named, not held (LLP 1048.007 D10): the capture script fetched them as it
   // imported this; the first render waits for them. Where they do not come (no longer kept, a failed fetch, a body
   // that cannot be read) the element stays empty, and the page is built afresh (page-checkpoint.js `read`).
@@ -691,7 +682,7 @@ writeFileSync(resolve(gen, 'main.js'), [
   // `prepareChunks`, below, writes their names here as Rolldown renders the entry.
   `for (const name of __EXACT_DEFERRED_CHUNKS__) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', fetchPriority: 'low', href: new URL(name, import.meta.url).href }));`,
 ].join('\n'));
-for (const f of ['agent.js', 'check.js', 'perf.js', 'seam.js', 'ts-seed.js', 'rust-data.js', 'rust-host.js', 'rust-link.js', 'canvas-capture.js', 'list.js', 'list-reveal.js', 'list-slack.js', 'list-text.js', 'served-keys.js', 'facts.js', 'output.js', 'store.js', 'fetches.js', 'modules.js', 'declared-values.js', 'permissions.js', 'sheets.js', 'samples.js', 'wakes.js', 'reach.js', 'devices.js', 'members.js', 'arrival.js', 'calls.js', 'update.js', 'spans.js', 'package-session.js', 'views.js', 'pictures.js', 'markdown.js', 'image-link.js', 'symbols-link.js', 'symbols.js', 'image-source.js', 'image-pass.js', 'motion.js', 'drag-target.js', 'transform.js', 'svg-transform.js', 'dataset.js', 'format.js', 'format-locale.js', 'hatches.js', 'arrange.js', 'reorder.js', 'flow.js', 'native.js', 'shared.js', 'store-reader.js', 'iframes.js', 'list-items.js', 'button-fill.js']) stageJs(f);
+for (const f of ['agent.js', 'boot-fonts.js', 'check.js', 'perf.js', 'seam.js', 'ts-seed.js', 'rust-data.js', 'rust-host.js', 'rust-link.js', 'canvas-capture.js', 'list.js', 'list-reveal.js', 'list-slack.js', 'list-text.js', 'served-keys.js', 'facts.js', 'output.js', 'store.js', 'fetches.js', 'modules.js', 'declared-values.js', 'permissions.js', 'sheets.js', 'samples.js', 'wakes.js', 'reach.js', 'devices.js', 'members.js', 'arrival.js', 'calls.js', 'update.js', 'spans.js', 'package-session.js', 'views.js', 'pictures.js', 'markdown.js', 'image-link.js', 'symbols-link.js', 'symbols.js', 'image-source.js', 'image-pass.js', 'motion.js', 'drag-target.js', 'transform.js', 'svg-transform.js', 'dataset.js', 'format.js', 'format-locale.js', 'hatches.js', 'arrange.js', 'reorder.js', 'flow.js', 'native.js', 'shared.js', 'store-reader.js', 'iframes.js', 'list-items.js', 'button-fill.js']) stageJs(f);
 const checkpointSource = readFileSync(resolve(here, 'page-checkpoint.js'), 'utf8'), checkpointFaultImport = "import { checkpointFaults } from '../web/faults.js';", checkpointModule = 'const PAGE_MODULE = true;';
 for (const [line, what] of [[checkpointFaultImport, 'imports checkpointFaults'], [checkpointModule, 'says whether the app has a page module']]) if (!checkpointSource.includes(line)) throw new Error(`page-checkpoint.js no longer ${what}`);
 // A plan with no page module links no `replay` (page-checkpoint.js), which marks an early act's copy for one.
