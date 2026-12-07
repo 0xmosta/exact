@@ -68,14 +68,11 @@ const PAGE_OF_SCROLLERS: &str = r#"component App
 /// What a statement says of scroller `id`: its flags, its revision, where
 /// it is, where its rows were painted, and its farthest offset.
 fn told(words: &[i32], id: ViewId) -> (i32, i32, [f32; 6]) {
-    let s = words
-        .as_chunks::<11>()
-        .0
-        .iter()
+    let s = statements(words)
         .find(|s| s[0] == id as i32)
         .unwrap_or_else(|| panic!("scroller {id} is not in {words:?}"));
     (
-        s[1],
+        s[1] & !PORT,
         s[2],
         std::array::from_fn(|i| f32::from_bits(s[3 + i] as u32)),
     )
@@ -291,10 +288,24 @@ fn the_reader_moves_a_scroller_and_is_told_where_it_is() {
         "not its axis"
     );
     // Told back with the same revisions: these were the reader's own moves.
-    // The page's rows were painted at 0 and are 400 px from there now.
+    // The page's rows were painted at 0 and are 400 px from there now, and
+    // scrolling the page carried `inner`'s port up to the top of the viewport.
     let all = p.reader_scrollers(&drawn, 2.).unwrap();
     assert_eq!(told(&all, inner), (2, 0, [0., 300., 0., 600., 0., 300.]));
+    let inner_stmt = statements(&all).find(|s| s[0] == inner as i32).unwrap();
+    assert_ne!(
+        inner_stmt[1] & PORT,
+        0,
+        "moved unclaimed scroller emits PORT"
+    );
+    let moved_port: [f32; 4] = std::array::from_fn(|i| f32::from_bits(inner_stmt[11 + i] as u32));
+    assert_eq!(moved_port, [0., 0., 800., 200.]);
     assert_eq!(told(&all, page), (2 | 4, 0, [0., 200., 0., 0., 0., 1020.]));
+    assert_eq!(
+        p.reader_scrollers(&drawn, 2.),
+        None,
+        "one-shot PORT does not re-emit"
+    );
 }
 
 #[test]

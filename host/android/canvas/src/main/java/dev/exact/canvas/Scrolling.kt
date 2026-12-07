@@ -223,6 +223,7 @@ internal class Scrolling(private val view: ExactView) {
     /** A zoomable scroller's pinch, double tap and pan (LLP 1057.001.000 §5). */
     private val zooming = Zooming(view, object : Zooming.Host {
         override fun pan(s: Scroller, dx: Float, dy: Float) = panBoth(s, dx, dy)
+        override fun rescale(s: Scroller) = rescale(s, view.deviceScale)
         override fun tell(f: () -> Unit) = this@Scrolling.tell(f)
         override fun took(x: Float, y: Float, tool: Int, begin: (() -> Unit)?) {
             val dragging = mode == DRAGGING
@@ -1133,7 +1134,9 @@ internal class Scrolling(private val view: ExactView) {
         val stated = HashSet<Int>()
         while (i + STATEMENT_WORDS <= w.size) {
             val claimed = w[i + 1] and CLAIMED_FLAG != 0
-            if (claimed && i + STATEMENT_WORDS + CLAIM_WORDS > w.size) break
+            val hasPort = !claimed && w[i + 1] and PORT_FLAG != 0
+            val extra = if (claimed) CLAIM_WORDS else if (hasPort) PORT_WORDS else 0
+            if (i + STATEMENT_WORDS + extra > w.size) break
             val s = scrollers.getOrPut(w[i]) { Scroller(w[i]) }
             stated.add(s.id)
             s.flags = w[i + 1]
@@ -1141,12 +1144,13 @@ internal class Scrolling(private val view: ExactView) {
             s.drawnX = f(w[i + 5]); s.drawnY = f(w[i + 6])
             s.maxPointsX = f(w[i + 7]); s.maxPointsY = f(w[i + 8])
             s.minPointsX = f(w[i + 9]); s.minPointsY = f(w[i + 10])
-            // A claimed scroller's record: its content painted past its offset, and its reached port, as the claim
-            // moves them, which a touch's answer told only as it began
+            // A claimed scroller's record carries its content displacement and reached port; an unclaimed scroller
+            // with PORT_FLAG carries its updated painted port when layout moves it
             s.claimX = if (claimed) f(w[i + 11]) else 0f; s.claimY = if (claimed) f(w[i + 12]) else 0f
             // Keep the port a reply read after this publication gave
-            if (claimed && (publication > s.portPublication || publication == s.portPublication && !s.portReplied)) {
-                s.port.set(f(w[i + 13]), f(w[i + 14]), f(w[i + 13]) + f(w[i + 15]), f(w[i + 14]) + f(w[i + 16]))
+            if ((claimed || hasPort) && (publication > s.portPublication || publication == s.portPublication && !s.portReplied)) {
+                val p = i + if (claimed) 13 else 11
+                s.port.set(f(w[p]), f(w[p + 1]), f(w[p]) + f(w[p + 2]), f(w[p + 1]) + f(w[p + 3]))
                 s.portPublication = publication; s.portReplied = false
             }
             s.nowX = s.pointsX * px; s.nowY = s.pointsY * px
@@ -1160,7 +1164,7 @@ internal class Scrolling(private val view: ExactView) {
                 sent.removeAll { it.s === s }
                 view.pendingScrolls.dropFingers(s.id)
                 s.pendX = 0f; s.pendY = 0f
-                if (mode == FLINGING && s in active) { halt(); mode = IDLE }
+                if (mode == FLINGING && (s in held || (held.isEmpty() && s in active))) { halt(); mode = IDLE }
                 if (zooming.flinging(s)) zooming.halt()
             }
             s.rev = w[i + 2]
@@ -1168,12 +1172,11 @@ internal class Scrolling(private val view: ExactView) {
             if (!reset && sent.isNotEmpty()) syncSent(s, px)
             if (scale > 0f) view.layers.statedScroller(s.id, s.pointsX, s.pointsY, s.drawnX, s.drawnY, scale, s.claimX, s.claimY)
             view.pendingScrolls.stated(s.id, s.pointsX, s.pointsY, s.minPointsX, s.maxPointsX, s.minPointsY, s.maxPointsY, s.claimX, s.claimY)
-            // A claim's record refits the indicators it shows, with the whole statement applied (its port, its range, its
-            // offset and the travel it confirmed or dropped), their fade as it was
-            if (claimed) reframe(s)
+            // A claim or port update refits active indicators when their geometry, range, or offset changed
+            if (claimed || hasPort) reframe(s)
             // A refresh this reader's pull began ends when the app's `refreshing` that followed it does.
             s.pull?.takeIf { it.spinning && !it.leaving }?.let { if (s.refreshing) s.seen = true else if (s.seen) unpull(s) }
-            i += STATEMENT_WORDS + if (claimed) CLAIM_WORDS else 0
+            i += STATEMENT_WORDS + extra
         }
         // A scroller the statement no longer has is gone (its node went, or a driver took it over): what the reader
         // kept for it goes with it.
@@ -1438,9 +1441,9 @@ internal class Scrolling(private val view: ExactView) {
         val w = s.port.width().roundToInt(); val h = s.port.height().roundToInt()
         // A port clipped to nothing shows no indicator
         if (w <= 0 || h <= 0) return s.clearBar()
-        // Redraw what it shows, which a refit of its range or offset alone does not
-        s.bar?.let { rescale(s, view.deviceScale); it.fit(view, s, w, h, it.vertical); it.invalidate() }
-        s.barH?.let { rescale(s, view.deviceScale); it.fit(view, s, w, h, it.vertical); it.invalidate() }
+        // Redraw only when the indicator's geometry, range, or offset changed
+        s.bar?.let { rescale(s, view.deviceScale); if (it.fit(view, s, w, h, it.vertical)) it.invalidate() }
+        s.barH?.let { rescale(s, view.deviceScale); if (it.fit(view, s, w, h, it.vertical)) it.invalidate() }
     }
 
     private fun configure(b: ScrollIndicator, s: Scroller, w: Int, h: Int, vertical: Boolean) {
@@ -1455,7 +1458,9 @@ internal class Scrolling(private val view: ExactView) {
         private const val STATEMENT_WORDS = 11
         /** A statement's scroller whose claim's record of [CLAIM_WORDS] follows: claimed, or its claim just released (`presenter/scrollers.rs`). */
         const val CLAIMED_FLAG = 1024
+        const val PORT_FLAG = 2048
         private const val CLAIM_WORDS = 6
+        private const val PORT_WORDS = 4
         /** A touch's answer: the scroller zooms, and a double tap there zooms it (`presenter/scrollers.rs`). */
         const val ZOOM_FLAG = 256
         const val DOUBLE_TAP_FLAG = 512

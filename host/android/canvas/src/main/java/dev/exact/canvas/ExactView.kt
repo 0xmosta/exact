@@ -159,20 +159,24 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     private fun asking() { Native.requests()?.let(asked) }
     /** exact2's own thread, when it has one ([Owner]); null: exact2 runs here, on the main thread. */
     internal var owner: Owner? = null
-        set(value) { field = value; value?.timerReader(this) }
+        set(value) { field = value; lastTimerFlags = -1; value?.timerReader(this) }
     internal var touchDown = false
-    private var timerApplied = 0L
+    private var timerApplied = 0L; private var lastTimerKey = -1L; private var lastTimerFlags = -1
     /** When the ingest of the streams [timerReport] tells of began and ended (`System.nanoTime`), 0 when none. */
-    private var ingestBegan = 0L
-    private var ingestEnded = 0L
+    private var ingestBegan = 0L; private var ingestEnded = 0L
     private var timerIdlePosted = false
     internal fun timerReport() {
+        val active = touchDown || scrolling.timerActive
+        val flags = (if (active) 1 else 0) or (if (samplerPosted) 2 else 0)
         val o = owner
         if (o != null) {
-            o.timerReport(this, touchDown || scrolling.timerActive, samplerPosted, timerApplied, ingestBegan, ingestEnded)
+            if (ingestEnded == 0L && flags == lastTimerFlags && timerApplied == lastTimerKey) return
+            lastTimerFlags = flags; lastTimerKey = timerApplied
+            o.timerReport(this, active, samplerPosted, timerApplied, ingestBegan, ingestEnded)
             ingestBegan = 0L; ingestEnded = 0L
+        } else if (started && flags != lastTimerFlags) {
+            lastTimerFlags = flags; if (Native.timerObservation(active, samplerPosted, false, false)) pump()
         }
-        else if (started && Native.timerObservation(touchDown || scrolling.timerActive, samplerPosted, false, false)) pump()
     }
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) touchDown = true

@@ -106,8 +106,8 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
   // The port's offset read: a move found there is the reader's motion, wherever it is first seen (the report, the
   // commit, the scroll event, a reorder drag's mapping), unless the glue's own smooth correction made it
   // (`hostMoves`). Whether it changed.
-  function readScroll(s) {
-    const changed = scrollChanged(s);
+  function readScroll(s, live = false) {
+    const changed = scrollChanged(s, live);
     if (changed && !hostMoves(s)) moved(s.activity);
     return changed;
   }
@@ -198,8 +198,13 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
     return doc.scrollingElement;
   };
   // Keep Safari's vertical rubber-band travel out of collection corrections; the browser owns that motion
-  const scrollOffset = (port, axis, at = port[AXES[axis].offset]) => axis === 'y'
-    ? Math.max(0, Math.min(at, Math.max(0, port.scrollHeight - port.clientHeight))) : at;
+  // Use cached `maxOffset` during hot scroll ticks to avoid forcing layout inside the scroll handler
+  const scrollOffset = (port, axis, at = port[AXES[axis].offset], max = null) => axis === 'y'
+    ? Math.max(0, Math.min(at, max ?? Math.max(0, port.scrollHeight - port.clientHeight))) : at;
+  const refreshMaxOffset = s => {
+    const A = AXES[s.axis];
+    return (s.maxOffset = Math.max(0, s.port[A.scrollSize] - s.port[A.client]));
+  };
   // The port's start edge (viewport px) and its size on each axis.
   const viewport = (port, A) => port === doc.scrollingElement
     ? { start: 0, main: doc.documentElement[A.client], cross: doc.documentElement[A.crossClient] }
@@ -210,7 +215,7 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
   function geometry(s) {
     if (!s.el.isConnected || !s.el.getClientRects().length) return null;
     const A = AXES[s.axis], css = getComputedStyle(s.el), port = viewport(s.port, A), leading = number(css[A.padStart]);
-    const at = s.port[A.offset], bounce = at - scrollOffset(s.port, s.axis, at);
+    const at = s.port[A.offset], max = refreshMaxOffset(s), bounce = at - scrollOffset(s.port, s.axis, at, max);
     const origin = s.el.getBoundingClientRect()[A.start] + s.el[A.clientStart] + leading
       - (s.el === s.port ? at : 0);
     return { raw: port.start - origin - bounce, portStart: port.start, portMain: port.main, portCross: port.cross,
@@ -281,6 +286,11 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
   // creep (two corrections: 2 px). It holds only while the port still reads exactly that.
   function place(s, at, smooth) {
     const name = AXES[s.axis].offset, was = s.port[name];
+    const A = AXES[s.axis], max = refreshMaxOffset(s);
+    if (!smooth && Math.abs(at - was) <= 0.5) {
+      s.exact = at >= 0 && at <= max && Math.abs(at - was) < 1 ? { at, read: was } : null;
+      return;
+    }
     s.port.scrollTo({ [name === 'scrollTop' ? 'top' : 'left']: at, behavior: smooth ? 'smooth' : 'instant' });
     const read = s.port[name];
     if (smooth || read !== was) s.owesScroll = true;
@@ -290,7 +300,6 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
     if (!smooth && read !== was) s.activity.ownEnd = true;
     // Only a rounding residual (under a pixel): a target the browser clamped (an offset below 0 or past
     // the end) is not where the port is, and a later correction builds on the port.
-    const A = AXES[s.axis], max = s.port[A.scrollSize] - s.port[A.client];
     s.exact = !smooth && at >= 0 && at <= max && Math.abs(at - read) < 1 ? { at, read } : null;
     echo(s);
   }
@@ -332,8 +341,9 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
   }
   // An animation stopped where the port is: the list reports again from the next frame
   function halt(s) { s.animating = s.owed = null; s.travel = null; s.stoppedIn = frames; }
-  function scrollChanged(s) {
-    const A = AXES[s.axis], at = scrollOffset(s.port, s.axis);
+  function scrollChanged(s, live = false) {
+    const A = AXES[s.axis], raw = s.port[A.offset];
+    const at = scrollOffset(s.port, s.axis, raw, live ? s.maxOffset : null);
     if (at === s.offset) return false;
     // The glue's own animation, which lands at its `scrollend`
     if (s.animating != null) { s.offset = at; s.animationMoved = true; return false; }
@@ -342,7 +352,7 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
     // painted frame's, where the port was still where it was (LLP 1070.000).
     // (Read only on a move backward: the extent and client sizes force layout in the handler, LLP 1071.001 A2.)
     if (at < s.offset) {
-      const max = s.port[A.scrollSize] - s.port[A.client];
+      const max = refreshMaxOffset(s);
       if (s.offset > max && Math.abs(at - max) <= 1) {
         s.clamp = { from: s.clamp?.from ?? s.offset, at }; s.offset = s.clampAt = at;
         return false;
@@ -666,7 +676,7 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
             dimensions: null, signature: null, lastFacts: null, corrected: null, anchor: el.style.overflowAnchor, requestAt: -Infinity };
           // A smooth correction's ticks are never sampled as travel.
           s.activity = activity(s);
-          s.scrolled = () => { const own = hostMoves(s), changed = readScroll(s); if (!own) sample(s); if (changed || s.animating != null) enqueue(s, true); };
+          s.scrolled = () => { const own = hostMoves(s), changed = readScroll(s, true); if (!own) sample(s); if (changed || s.animating != null) enqueue(s, true); };
           s.observer = new ResizeObserver(entries => {
             let changed = false, resizedPort = false, pending = false;
             for (const { target } of entries) {
@@ -737,9 +747,11 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
         if (correction && Number.isFinite(correction.from) && s.corrected !== snapshot.revision
             && BigInt(correction.scrollSequence) >= (s.jumpedAt ?? 0n)) {
           const g = geometry(s), name = AXES[axis].offset;
-          // H4: a row list moving under the user's hand is not corrected
-          // (below); a vertical one moves with its rows, mid-fling too.
-          const moving = axis === 'x' && velocity(s) !== 0;
+          const read = port[name], max = s.maxOffset ?? Math.max(0, port[AXES[axis].scrollSize] - port[AXES[axis].client]);
+          const overscrolling = read < -0.5 || read > max + 0.5;
+          // H4: a row list moving under the user's hand is not corrected; a vertical one shifts with its rows
+          // except while Safari owns an elastic rubber-band bounce past either end
+          const moving = (axis === 'x' && (velocity(s) !== 0 || s.activity.moving)) || overscrolling;
           if (g && !moving) {
             s.corrected = snapshot.revision;
             const last = s.shifted;
@@ -756,10 +768,10 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
               // The read-back offset, or where the last correction put it while the port still reads
               // just what the browser made of that: anything that moved it since (the reader, a jump,
               // an authored offset) is the base instead.
-              const read = port[name], base = s.exact && s.exact.read === read ? s.exact.at : read;
+              const base = s.exact && s.exact.read === read ? s.exact.at : read;
               const was = s.clamp?.at === read ? s.clamp.from : base;
               s.clamp = s.clampAt = null;
-              const before = port[name];
+              const before = read;
               place(s, was + correction.offset - done, false);
               s.offset = port[name]; // consume the programmatic scroll echo
               // Not the reader's travel: its velocity reads on from here (by what the browser moved,
@@ -777,10 +789,10 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
             && (BigInt(correction.scrollSequence) === s.sequence || authored(s))
             && Number.isFinite(correction.offset)) {
           const g = geometry(s), name = AXES[axis].offset;
-          // H4: a row list moving under the user's hand is not corrected;
-          // its next report carries the uncorrected offset and the runner
-          // re-anchors from that. Vertical lists correct as before.
-          const moving = axis === 'x' && velocity(s) !== 0;
+          const read = port[name], max = s.maxOffset ?? Math.max(0, port[AXES[axis].scrollSize] - port[AXES[axis].client]);
+          const overscrolling = read < -0.5 || read > max + 0.5;
+          // Non-authored absolute corrections never interrupt an active user scroll or elastic rubber band
+          const moving = !authored(s) && (s.activity.moving || velocity(s) !== 0 || overscrolling);
           if (g && !moving) {
             s.corrected = snapshot.revision;
             // Relative conversion also handles a list below siblings in its port.

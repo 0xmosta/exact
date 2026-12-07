@@ -215,6 +215,7 @@ export function markDocument() {
     }, { passive: true });
     addEventListener("scrollend", dispatchDocScroll("$docScrollEnd", true), { passive: true });
     addEventListener("resize", () => padViewport(), { passive: true });
+    globalThis.visualViewport?.addEventListener("resize", () => padViewport(), { passive: true });
   }
   // Read both places before either scroller changes how it scrolls: the page's as it is, an inner scroller's as it last
   // scrolled (`placeOf`)
@@ -239,20 +240,25 @@ export function markDocument() {
   holdPage(offered ? offer : null);
   // A lock keeps the place of the page it locked, so it is let go before the page's scroller changes and taken again
   // once the new one has its place
+  const moveTo = (target, x, y) => {
+    const curX = target === globalThis ? (globalThis.scrollX || 0) : target.scrollLeft;
+    const curY = target === globalThis ? (globalThis.scrollY || 0) : target.scrollTop;
+    if (Math.abs(curX - x) > 0.5 || Math.abs(curY - y) > 0.5) target.scrollTo(x, y);
+  };
   const route = page && routeOf(page);
   let fresh = Fresh != null && route === Fresh.id;
-  if (offered !== Offered || page && Page !== page) syncDocumentScrollLock([]);
+  if (offered !== Offered || page && Page !== page) syncDocumentScrollLock([], { restore: false });
   if (offered !== Offered) {
-    if (carried?.left?.isConnected) { carried.left.scrollTo(...carried.from); keepPlace(carried.left, carried.from); }
+    if (carried?.left?.isConnected) { moveTo(carried.left, carried.from[0], carried.from[1]); keepPlace(carried.left, carried.from); }
     if (fresh && offered) {
       Fresh = null;
       fresh = false;
       Scrolled.delete(offered);
       keepPlace(offered, [0, 0]);
-      if (scrolls && !manual(offered)) scrollTo(offered.$scrollLeft ?? 0, offered.$scrollTop ?? 0);
+      if (scrolls && !manual(offered)) moveTo(globalThis, offered.$scrollLeft ?? 0, offered.$scrollTop ?? 0);
       Own = null;
     } else {
-      if (carried?.to) scrollTo(...carried.to);
+      if (carried?.to) moveTo(globalThis, carried.to[0], carried.to[1]);
       Own = offered && WasPage.has(offered) ? carried.to : null;
     }
     Offered = offered;
@@ -277,8 +283,8 @@ export function markDocument() {
     const back = !fresh && (Navigation?.returning || Return != null && Return.at === entry() && route === String(Navigation.entry?.id));
     const kept = !fresh && Page !== page && Scrolled.has(page);
     if (scrolls && !manual(page)) {
-      if (kept) scrollTo(...Scrolled.get(page));
-      else if (!back && (Shown || route !== Launched)) scrollTo(page.$scrollLeft ?? 0, page.$scrollTop ?? 0);
+      if (kept) { const to = Scrolled.get(page); moveTo(globalThis, to[0], to[1]); }
+      else if (!back && (Shown || route !== Launched)) moveTo(globalThis, page.$scrollLeft ?? 0, page.$scrollTop ?? 0);
     }
     Own = kept ? Scrolled.get(page) : null;
     Page = page;
@@ -303,7 +309,9 @@ export function putBack() {
   if (Hold) {
     const { place, since, page, id, url } = Hold;
     Hold = null;
-    if (Navigation?.personScrolls === since && Marked && page === Page && Page?.isConnected && shows(id, url)) scrollTo(...place);
+    if (Navigation?.personScrolls === since && Marked && page === Page && Page?.isConnected && shows(id, url)) {
+      if (Math.abs((globalThis.scrollX || 0) - place[0]) > 0.5 || Math.abs((globalThis.scrollY || 0) - place[1]) > 0.5) scrollTo(...place);
+    }
   }
   if (!Return) return;
   if (entry() !== Return.at) {
@@ -314,7 +322,10 @@ export function putBack() {
   // End the return once its page is shown with its data, so a scroller a later action mounts starts as any does
   const { place, since } = Return, own = Own;
   Return = Own = null;
-  if (place && Navigation?.personScrolls === since && Marked && !manual(Page)) scrollTo(...(own ?? place));
+  if (place && Navigation?.personScrolls === since && Marked && !manual(Page)) {
+    const to = own ?? place;
+    if (Math.abs((globalThis.scrollX || 0) - to[0]) > 0.5 || Math.abs((globalThis.scrollY || 0) - to[1]) > 0.5) scrollTo(...to);
+  }
 }
 
 const PADDING = ["scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left"];
@@ -329,8 +340,11 @@ function padViewport(page = Padded) {
   const html = document.documentElement, s = page?.isConnected ? getComputedStyle(page) : null;
   for (const name of PADDING) {
     const value = s?.getPropertyValue(name);
-    if (value && value !== "auto") html?.style?.setProperty?.(name, value);
-    else html?.style?.removeProperty?.(name);
+    if (value && value !== "auto") {
+      if (html?.style?.getPropertyValue?.(name) !== value) html?.style?.setProperty?.(name, value);
+    } else if (html?.style?.getPropertyValue?.(name)) {
+      html?.style?.removeProperty?.(name);
+    }
   }
 }
 

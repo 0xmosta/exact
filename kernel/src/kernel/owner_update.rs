@@ -194,7 +194,20 @@ impl Kernel {
         let slot = self.arena.slot_of(view);
         let moved = slot.is_some_and(|s| {
             let obs = &self.arena.observations;
-            obs.margins.get(&s).is_some_and(|m| m.corners.is_some())
+            let has_occlusion = |rs: Option<&[ReservedRegion]>| {
+                rs.is_some_and(|list| {
+                    list.iter()
+                        .any(|r| r.active && r.kind == RegionKind::Occlusion)
+                })
+            };
+            let corner_active = obs
+                .margins
+                .get(&s)
+                .and_then(|m| m.corners)
+                .is_some_and(|c| c.radii.iter().any(|&r| r > 0.0))
+                || has_occlusion(obs.regions.get(&s).map(|r| &**r))
+                || has_occlusion(update.regions.as_deref());
+            corner_active
                 && (obs.window_maps.get(&s) != update.window_map.as_ref()
                     || obs.regions.get(&s).map(|r| &**r) != update.regions.as_deref())
         });

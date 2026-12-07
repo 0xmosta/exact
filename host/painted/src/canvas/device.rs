@@ -196,20 +196,28 @@ impl<D: DataSource + Default> CanvasHost<D> {
             return;
         }
         self.shell.told = true;
-        if told.scale != self.scale {
+        let scale_changed = told.scale != self.scale;
+        if scale_changed {
             self.scale = told.scale;
             self.force = true;
             crate::fields::rescale(told.scale);
-            let (w, h) = self.viewport;
-            if let Some(e) = self.p.resize_scaled(w, h, told.scale) {
+            if let Some(e) = self.p.set_scale(told.scale) {
                 eprintln!("exact: scale: {e}");
             }
         }
         let [.., state, axis, start, end] = told.geometry;
         self.p
             .folding_feature(state, axis, [start, end].map(|px| px as f32 / told.scale));
+        let epoch = self.p.host().kernel().epoch();
         if let Some(e) = self.p.set_window(told.window()) {
             eprintln!("exact: window: {e}");
+        }
+        // Re-layout when scale changed while point dimensions and insets happened to match
+        if scale_changed && self.p.host().kernel().epoch() == epoch {
+            let (w, h) = self.viewport;
+            if let Some(e) = self.p.resize(w, h) {
+                eprintln!("exact: scale: {e}");
+            }
         }
         self.fitted();
     }
@@ -244,10 +252,13 @@ impl<D: DataSource + Default> CanvasHost<D> {
             return;
         }
         let pts = ime_bottom_px.max(0) as f32 / self.scale;
-        self.p
-            .android_keyboard_resting(window_token, generation, pts, seed_silent);
-        self.fitted();
-        self.force = true;
+        if self
+            .p
+            .android_keyboard_resting(window_token, generation, pts, seed_silent)
+        {
+            self.fitted();
+            self.force = true;
+        }
     }
 
     /// LLP 1039 D11: snapshot for Android `AgentDrive` `await keyboard` waiters.

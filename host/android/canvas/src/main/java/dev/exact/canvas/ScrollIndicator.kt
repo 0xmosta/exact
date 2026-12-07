@@ -23,8 +23,12 @@ internal class ScrollIndicator(context: Context) : View(context, null, 0, R.styl
         maxOf(if (vertical) verticalScrollbarWidth else horizontalScrollbarHeight, scrollBarSize).coerceAtLeast(1)
     fun wake() { awakenScrollBars() }
 
-    /** Size and place this indicator on [s]'s port, [w] by [h], and update its range and offset. */
-    fun fit(view: ExactView, s: Scrolling.Scroller, w: Int, h: Int, vertical: Boolean) {
+    /** Size and place this indicator on [s]'s port, [w] by [h], and update its range and offset; whether anything changed. */
+    fun fit(view: ExactView, s: Scrolling.Scroller, w: Int, h: Int, vertical: Boolean): Boolean {
+        val oldV = this.vertical; val oldW = width; val oldH = height
+        val oldTx = translationX; val oldTy = translationY
+        val oldRx = rangeX; val oldRy = rangeY; val oldEx = extentX; val oldEy = extentY
+        val oldAx = atX; val oldAy = atY
         this.vertical = vertical
         isVerticalScrollBarEnabled = vertical
         isHorizontalScrollBarEnabled = !vertical
@@ -36,6 +40,8 @@ internal class ScrollIndicator(context: Context) : View(context, null, 0, R.styl
         extentX = if (!vertical) w else 0
         extentY = if (vertical) h else 0
         atX = (s.at(true) - s.minX).roundToInt(); atY = (s.at(false) - s.minY).roundToInt()
+        return oldV != vertical || oldW != width || oldH != height || oldTx != translationX || oldTy != translationY ||
+            oldRx != rangeX || oldRy != rangeY || oldEx != extentX || oldEy != extentY || oldAx != atX || oldAy != atY
     }
 
     fun place(view: ExactView, s: Scrolling.Scroller) {

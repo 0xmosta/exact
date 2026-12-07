@@ -173,6 +173,22 @@ impl<D: DataSource> Presenter<D> {
         self.window.has_hinge |= self.window.feature.is_some();
     }
 
+    /// Update display scale before [`Presenter::set_window`] lays out the page at the new window size.
+    #[cfg(target_os = "android")]
+    pub(crate) fn set_scale(&mut self, scale: f32) -> Option<String> {
+        if !scale.is_finite() || scale <= 0.0 {
+            return Some("display scale must be finite and positive".into());
+        }
+        if self.text.borrow_mut().set_advance_density(scale) {
+            self.host.runner_mut().kernel_mut().remeasure_text();
+        }
+        self.brush.scale = scale;
+        self.dirty = true;
+        crate::desktop::surface(self.viewport, scale, self.pointer);
+        self.images.fit(self.viewport, scale);
+        self.host.set_display_scale(f64::from(scale))
+    }
+
     /// The shell's window and its insets, whenever either changes: the page
     /// is laid out in it again ([`Presenter::fit_window`]).
     pub fn set_window(&mut self, window: Window) -> Option<String> {

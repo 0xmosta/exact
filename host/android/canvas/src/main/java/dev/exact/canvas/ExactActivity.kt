@@ -237,9 +237,10 @@ open class ExactActivity : Activity() {
             }
         })
         syncKeyboardGeometryCallback()
-        // A freeform window can move without laying out its children again.
+        // A freeform or multi-window activity can move without laying out its children again
         val location = IntArray(2)
         root.viewTreeObserver.addOnPreDrawListener {
+            if (!isInMultiWindowMode) return@addOnPreDrawListener true
             val x = location[0]
             val y = location[1]
             root.getLocationOnScreen(location)
@@ -816,19 +817,30 @@ open class ExactActivity : Activity() {
             syncKeyboardGeometryCallback()
             bootChromeSeen = true
         }
+        val g = android.view.Gravity.TOP or android.view.Gravity.LEFT
         for (child in listOfNotNull<View>(view, natives ?: return, fields)) {
-            child.layoutParams = FrameLayout.LayoutParams(c[2], c[3]).apply {
-                gravity = android.view.Gravity.TOP or android.view.Gravity.LEFT
-                leftMargin = c[0]; topMargin = c[1]
+            val lp = child.layoutParams as? FrameLayout.LayoutParams
+            if (lp == null || lp.width != c[2] || lp.height != c[3] || lp.leftMargin != c[0] || lp.topMargin != c[1] || lp.gravity != g) {
+                child.layoutParams = FrameLayout.LayoutParams(c[2], c[3]).apply {
+                    gravity = g
+                    leftMargin = c[0]; topMargin = c[1]
+                }
             }
         }
-        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(c[4]))
+        if (lastChromeBg != c[4]) {
+            lastChromeBg = c[4]
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(c[4]))
+        }
         val next = barAppearance(c[5])
-        val hide = next.hidden.takeIf { it != bars?.hidden }
-        bars = next
-        applyBarAppearance(window, next, hide)
-        requests.surfaces?.barAppearance(next)
+        if (next != bars) {
+            val hide = next.hidden.takeIf { it != bars?.hidden }
+            bars = next
+            applyBarAppearance(window, next, hide)
+            requests.surfaces?.barAppearance(next)
+        }
     }
+
+    private var lastChromeBg: Int? = null
 
     /** The page's last resolved bar appearance from [chrome]; null before the first chrome update. */
     internal var bars: BarAppearance? = null

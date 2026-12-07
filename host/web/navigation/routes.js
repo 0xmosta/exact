@@ -646,7 +646,7 @@ export function pageTitle(said = saidTitle) {
 // (`document.title` collapses its spaces), the app's name, and the page's address: the top visit's, which the
 // browser's own lags while it makes a traversal, and with no router the document's.
 export const pageSaid = () => (title ?? pageTitle(), [title, appName, (last?.url ?? location.pathname + location.search).split("#")[0]]);
-const barHeights = new WeakMap(), clearBars = new WeakMap(), liveClearBars = new Set(), pendingBars = new Set();
+const barHeights = new WeakMap(), clearBars = new WeakMap(), clearBarScrollers = new WeakMap(), liveClearBars = new Set(), pendingBars = new Set();
 let barResized, barFrame = 0;
 /** A route that says `navigationBar="transparent"` lays its bar over its top, clear (neutral.css), as iOS gives the bar
  * a clear scroll-edge appearance and insets no content (NavigationBarIOS.swift `transparentBar`): what follows the bar
@@ -678,6 +678,7 @@ function clearBar(route) {
       route.removeAttribute("data-exact-bar-route");
       barHeights.delete(route);
     }
+    clearBarScrollers.delete(route);
     pendingBars.delete(route);
     return;
   }
@@ -699,7 +700,10 @@ function measureBars() {
   pendingBars.clear();
   const facts = routes.map(route => {
     const header = headerOf(route);
-    return clearBars.has(header) ? { route, header, height: header.offsetHeight, scrolled: (contentScroller(route) ?? document.scrollingElement)?.scrollTop > 0 } : null;
+    if (!clearBars.has(header)) return null;
+    const scroller = contentScroller(route) ?? document.scrollingElement;
+    clearBarScrollers.set(route, scroller);
+    return { route, header, height: header.offsetHeight, scrolled: scroller?.scrollTop > 0 };
   });
   for (const fact of facts) {
     if (!fact) continue;
@@ -717,7 +721,11 @@ function watchClearBars() {
     for (const header of liveClearBars) {
       const route = clearBars.get(header);
       if (!header.isConnected || !route) { clearBars.delete(header); liveClearBars.delete(header); continue; }
-      const scroller = contentScroller(route) ?? document.scrollingElement;
+      let scroller = clearBarScrollers.get(route);
+      if (!scroller?.isConnected) {
+        scroller = contentScroller(route) ?? document.scrollingElement;
+        clearBarScrollers.set(route, scroller);
+      }
       if (target !== scroller && target !== document && target !== window) continue;
       const next = (scroller?.scrollTop ?? 0) > 0 ? "scrolled" : "";
       if (header.getAttribute("data-exact-clear") !== next) {

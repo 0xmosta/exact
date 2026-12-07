@@ -590,22 +590,35 @@ fn session_margins(
         return [0.0; 4];
     }
     let tolerance = area::tolerance(arena);
-    let overflows = page_overflow(arena, slot, space);
-    std::array::from_fn(|e| {
-        let arrives = (edges[e] - reach[e]).abs() <= tolerance;
-        match named[e] && arrives && !stopped[e] && !overflows[e] {
-            true => space.margins[e],
-            false => 0.0,
-        }
+    let active: [bool; 4] = std::array::from_fn(|e| {
+        space.margins[e] > 0.0
+            && named[e]
+            && !stopped[e]
+            && (edges[e] - reach[e]).abs() <= tolerance
+    });
+    let overflows = if active[1] || active[2] {
+        page_overflow(arena, slot, space, active[1], active[2])
+    } else {
+        [false; 4]
+    };
+    std::array::from_fn(|e| match active[e] && !overflows[e] {
+        true => space.margins[e],
+        false => 0.0,
     })
 }
 
 /// The edges, top right bottom left, past which the document's scrollable overflow extends, for
 /// `slot` a box the page scrolls: the bottom and the right, which the page scrolls toward, where
-/// what is laid out below its root passes the viewport (`scroll_extent::scroll_max`). None for a
+/// what is laid out below its root passes the viewport (`Observations::scroll_max`). None for a
 /// box the page does not scroll: a document top-layer box, one in a `fixed` box the viewport
 /// contains, and one in a root that scrolls itself.
-fn page_overflow(arena: &NodeArena, slot: u32, space: &Space) -> [bool; 4] {
+fn page_overflow(
+    arena: &NodeArena,
+    slot: u32,
+    space: &Space,
+    check_right: bool,
+    check_bottom: bool,
+) -> [bool; 4] {
     if space.root.is_some() {
         return [false; 4];
     }
@@ -620,8 +633,13 @@ fn page_overflow(arena: &NodeArena, slot: u32, space: &Space) -> [bool; 4] {
     if crate::scroll_extent::scrolls(arena, root) {
         return [false; 4];
     }
-    let past = |x: bool| crate::scroll_extent::scroll_max(arena, root, x) > 0.5;
-    [false, past(true), past(false), false]
+    let past = |x: bool| arena.observations.scroll_max(arena, root, x) > 0.5;
+    [
+        false,
+        check_right && past(true),
+        check_bottom && past(false),
+        false,
+    ]
 }
 
 /// The edges `slot`'s `-exact-safe-area-extend` extends on, top right bottom left, `start` and

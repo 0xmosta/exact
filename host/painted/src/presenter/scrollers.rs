@@ -110,6 +110,9 @@ pub(super) struct Reader {
     /// The scrollers the picture the last statement read showed claimed (LLP 1123 D14).
     #[cfg(any(target_os = "android", test))]
     claimed: std::collections::BTreeSet<ViewId>,
+    /// The last painted pixel port bits told to the reader for each tracked scroller.
+    #[cfg(any(target_os = "android", test))]
+    ports: BTreeMap<ViewId, [i32; 4]>,
     /// A move since the last statement did not land as the reader sent it
     /// (dropped, or stopped at an end): the reader draws it as sent until
     /// a stream acknowledges it.
@@ -177,6 +180,10 @@ const DOUBLE_TAP: i32 = 512;
 /// claimed, or one the first picture after its release shows unclaimed.
 #[cfg(any(target_os = "android", test))]
 const CLAIMED: i32 = 1024;
+/// Bit 11, in a statement only: an unclaimed scroller whose painted port moved
+/// since the reader was last told, followed by four pixel-rect words (x, y, w, h).
+#[cfg(any(target_os = "android", test))]
+const PORT: i32 = 2048;
 #[cfg(any(target_os = "android", test))]
 const STATEMENT_WORDS: usize = 11;
 /// A claimed scroller's record: the displacement its content is painted at
@@ -184,6 +191,8 @@ const STATEMENT_WORDS: usize = 11;
 /// y, width and height.
 #[cfg(any(target_os = "android", test))]
 const CLAIM_WORDS: usize = 6;
+#[cfg(any(target_os = "android", test))]
+const PORT_WORDS: usize = 4;
 
 /// A scroller's port as its picture painted it: a claimed one's reached frame, which takes its hits (LLP 1123 D13),
 /// else its box, within its clip.
@@ -921,6 +930,10 @@ impl<D: DataSource> Presenter<D> {
 
     fn reader_link(&mut self, s: &Scroller, flags: i32, scale: f32) -> [i32; 11] {
         let rev = self.reader_revision(s);
+        #[cfg(any(target_os = "android", test))]
+        self.reader
+            .ports
+            .insert(s.id, s.port.map(|v| bits(v * scale)));
         let px = [s.offset.0, s.offset.1, s.max.0, s.max.1];
         let mut words = [s.id as i32, flags, rev as i32, 0, 0, 0, 0, 0, 0, 0, 0];
         for (word, v) in words[3..].iter_mut().zip(px.iter().chain(&s.port)) {
@@ -949,13 +962,17 @@ impl<D: DataSource> Presenter<D> {
     ) -> Option<Vec<i32>> {
         let missed = std::mem::take(&mut self.reader.missed);
         if self.reader.tracked.is_empty() {
+            self.reader.ports.clear();
             let removed = !std::mem::take(&mut self.reader.last).is_empty();
             return (removed || missed).then(Vec::new);
         }
         let limits = self.collection_scroll_limits();
         let ids: Vec<ViewId> = self.reader.tracked.keys().copied().collect();
+        let mut base = Vec::with_capacity(ids.len() * STATEMENT_WORDS);
         let mut out = Vec::with_capacity(ids.len() * STATEMENT_WORDS);
         let mut claimed = std::collections::BTreeSet::new();
+        let mut ports = BTreeMap::new();
+        let mut any_port_changed = false;
         for id in ids {
             let Some(mut s) = self.scroller(id, &limits) else {
                 self.reader.tracked.remove(&id);
@@ -981,25 +998,41 @@ impl<D: DataSource> Presenter<D> {
             }
             let displaced = claim.map_or((0., 0.), |c| c.displacement((0., 0.)));
             let record = claim.is_some() || released;
-            let flags = self.reader_flags(&s) | if record { CLAIMED } else { 0 };
-            out.extend([id as i32, flags, rev as i32]);
-            out.extend(
-                [
-                    s.offset.0, s.offset.1, at.0, at.1, s.max.0, s.max.1, s.min.0, s.min.1,
-                ]
-                .map(bits),
-            );
+            let port = painted_box.as_ref().map_or(s.port, painted_port);
+            let port_px = port.map(|v| bits(v * scale));
+            let port_changed = !record && self.reader.ports.get(&id) != Some(&port_px);
+            any_port_changed |= port_changed;
+            ports.insert(id, port_px);
+            let base_flags = self.reader_flags(&s) | if record { CLAIMED } else { 0 };
+            let out_flags = base_flags | if port_changed { PORT } else { 0 };
+            let words = [
+                s.offset.0, s.offset.1, at.0, at.1, s.max.0, s.max.1, s.min.0, s.min.1,
+            ]
+            .map(bits);
+            base.extend([id as i32, base_flags, rev as i32]);
+            base.extend(words);
+            out.extend([id as i32, out_flags, rev as i32]);
+            out.extend(words);
             if record {
-                let port = painted_box.map_or([0.; 4], |b| painted_port(&b));
-                out.extend([displaced.0, displaced.1].map(bits));
-                out.extend(port.map(|v| bits(v * scale)));
+                let disp = [displaced.0, displaced.1].map(bits);
+                base.extend(disp);
+                base.extend(port_px);
+                out.extend(disp);
+                out.extend(port_px);
+            } else if port_changed {
+                out.extend(port_px);
             }
         }
         self.reader.claimed = claimed;
-        if !missed && out == self.reader.last && scale == self.reader.last_scale {
+        self.reader.ports = ports;
+        if !missed
+            && !any_port_changed
+            && base == self.reader.last
+            && scale == self.reader.last_scale
+        {
             return None;
         }
-        self.reader.last.clone_from(&out);
+        self.reader.last = base;
         self.reader.last_scale = scale;
         Some(out)
     }
@@ -1061,9 +1094,12 @@ impl<D: DataSource> Presenter<D> {
 fn statements(words: &[i32]) -> impl Iterator<Item = &[i32]> {
     let mut rest = words;
     std::iter::from_fn(move || {
+        let flags = *rest.get(1)?;
         let len = STATEMENT_WORDS
-            + if rest.get(1)? & CLAIMED != 0 {
+            + if flags & CLAIMED != 0 {
                 CLAIM_WORDS
+            } else if flags & PORT != 0 {
+                PORT_WORDS
             } else {
                 0
             };

@@ -516,7 +516,10 @@ export function prepareDev() {
     function restoreScroll(s, el, waiting) {
       const targets = Object.entries(s.axes).map(([name, axis]) => [name, axisTarget(el, axis, waiting, listPending)]);
       reader.delete(el);
-      el.scrollTo({ ...Object.fromEntries(targets.filter(([, a]) => a.target !== undefined).map(([name, a]) => [name, a.target])), behavior: 'instant' });
+      const wanted = targets.filter(([, a]) => a.target !== undefined);
+      if (wanted.some(([name, a]) => Math.abs(el[offsets[name]] - a.target) > 0.5)) {
+        el.scrollTo({ ...Object.fromEntries(wanted.map(([name, a]) => [name, a.target])), behavior: 'instant' });
+      }
       // Include clamping in the baseline so restoration never cancels itself.
       const at = positionOf(el);
       positions.set(el, at);

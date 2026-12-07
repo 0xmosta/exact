@@ -27,6 +27,8 @@ internal class Zooming(private val view: ExactView, private val host: Host) {
     interface Host {
         /** Move [s] by ([dx], [dy]) px as the reader's drag, within its travel. */
         fun pan(s: Scrolling.Scroller, dx: Float, dy: Float)
+        /** Bring [s]'s cached pixel coordinates up to the current display density before reading them. */
+        fun rescale(s: Scrolling.Scroller)
         /** [f], a call that tells exact2, on its thread behind the moves sent before. */
         fun tell(f: () -> Unit)
         /** The touch is this one's: a drag [Scrolling] had ends where it is, and nothing more of the touch is its.
@@ -87,7 +89,8 @@ internal class Zooming(private val view: ExactView, private val host: Host) {
                 val begin = { Native.zoom(s.id, 0, 1f, 0f, 0f, 0f, 0f) }
                 if (panning) {
                     panning = false
-                    val (x, y) = s.at(true) to s.at(false)
+                    host.rescale(s)
+        val (x, y) = s.at(true) to s.at(false)
                     host.tell { begin(); Native.scrollDrag(s.id, true, 0f, 0f, true, x, y, false) }
                 } else take(d.focusX, d.focusY, begin)
             }
@@ -262,6 +265,7 @@ internal class Zooming(private val view: ExactView, private val host: Host) {
             flung = s
             frames.postFrameCallback(flinger)
         }
+        host.rescale(s)
         val restX = s.at(true) + if (flings) fling.finalX.toFloat() else 0f
         val restY = s.at(false) + if (flings) fling.finalY.toFloat() else 0f
         host.tell { Native.scrollDrag(s.id, true, vx, vy, true, restX, restY, flings) }
@@ -290,6 +294,7 @@ internal class Zooming(private val view: ExactView, private val host: Host) {
         if (!fling.computeScrollOffset()) { halt(); view.timerReport(); return@FrameCallback }
         val dx = (fling.currX - flingX).toFloat(); val dy = (fling.currY - flingY).toFloat()
         flingX = fling.currX; flingY = fling.currY
+        host.rescale(s)
         val (x, y) = s.at(true) to s.at(false)
         host.pan(s, dx, dy)
         // At its ends it goes no further.

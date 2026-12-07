@@ -212,11 +212,16 @@ impl<D: DataSource> Presenter<D> {
         claims: Vec<ScrollClaimUpdate>,
         prune_each: bool,
     ) -> bool {
-        // A follower at its end keeps it as the claim moves its range, as UIKit's writer keeps one (`ScrollInsetsIOS`)
+        // A follower at its end keeps it as the claim moves its range, unless the reader is dragging or flinging it
         let claims: Vec<_> = (claims.into_iter())
             .filter_map(|(view, claim)| {
                 let key = self.host.kernel().node(view)?.key;
-                Some((view, key, claim, self.rests_at_end(view)))
+                Some((
+                    view,
+                    key,
+                    claim,
+                    !self.scroll_held(view) && self.rests_at_end(view),
+                ))
             })
             .collect();
         let mut area = std::mem::take(&mut self.host.safe_area);

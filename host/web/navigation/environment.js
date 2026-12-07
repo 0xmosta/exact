@@ -121,16 +121,15 @@ export function fitVisualViewport(root, resizes) {
   // Read before the mark is written: a read after it would lay the page out for the mark alone
   const height = fit ? `${Math.min(innerHeight, vv.height)}px` : "";
   root.toggleAttribute("data-exact-above-keys", above);
-  root.style.height = height;
+  if (root.style.height !== height) root.style.height = height;
   // A root that was not fitted has no height to compare (`NaN`), and is taken as made shorter
   if (above && !(parseFloat(root.style.height) >= was)) {
     requestAnimationFrame(() => {
       const editor = document.activeElement;
       if (!root.contains(editor) || !editor.matches(":read-write")) return;
-      const top = editor.getBoundingClientRect().top, reveal = (block) => editor.scrollIntoView({ block, inline: "nearest", behavior: "instant" });
-      // The least scroll moves only a box that is not whole in view
-      reveal("nearest");
-      if (editor.getBoundingClientRect().top !== top) reveal("center");
+      const box = editor.getBoundingClientRect(), rootBox = root.getBoundingClientRect();
+      if (box.top >= rootBox.top && box.bottom <= rootBox.bottom) return;
+      editor.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
     });
   }
 }

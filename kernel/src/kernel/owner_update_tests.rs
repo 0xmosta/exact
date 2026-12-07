@@ -691,3 +691,70 @@ fn a_reserved_region_of_negative_size_refuses_the_update() {
     assert!(k.update_owner(2, bad).is_err());
     assert_eq!(k.reserved_regions(3), None);
 }
+
+#[test]
+fn track_band_skips_invalidation_when_max_unchanged_or_no_observed_max_readers() {
+    let mut ops = create(3..=3);
+    ops.push(style(
+        3,
+        vec![(StyleId::PaddingTop, observed(Edge::Top, None))],
+        &[(StyleId::Height, "10")],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3])]);
+    let mut k = owner(390.0, 844.0, ops);
+    let mut update = OwnerUpdate {
+        band: Some([47.0, 0.0, 34.0, 0.0]),
+        configuration: Some(1),
+        ..OwnerUpdate::default()
+    };
+    assert!(k.update_owner(2, update.clone()).unwrap());
+    lay_out(&mut k);
+
+    // Changing configuration without an ObservedMax reader owes no layout
+    update.configuration = Some(2);
+    assert!(!k.update_owner(2, update.clone()).unwrap());
+
+    // Add ObservedMax tracking on node 3: unchanged max band under new configuration owes no layout
+    let track = style(3, vec![], &[(StyleId::SafeAreaTrack, "observed-max")]);
+    k.apply(2, 2, &[track]).unwrap();
+    lay_out(&mut k);
+    update.configuration = Some(3);
+    assert!(!k.update_owner(2, update.clone()).unwrap());
+
+    // A larger band changes observed-max and owes layout
+    update.band = Some([59.0, 0.0, 34.0, 0.0]);
+    assert!(k.update_owner(2, update).unwrap());
+}
+
+#[test]
+fn window_map_update_skips_corner_invalidation_when_radii_are_zero_and_unoccluded() {
+    let mut ops = create(3..=3);
+    ops.push(style(
+        3,
+        vec![(StyleId::PaddingTop, observed(Edge::Top, None))],
+        &[(StyleId::Height, "10")],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3])]);
+    let mut k = owner(390.0, 844.0, ops);
+    let mut update = OwnerUpdate {
+        band: Some([47.0, 0.0, 34.0, 0.0]),
+        margins: Some(OwnerMargins {
+            root: [47.0, 16.0, 34.0, 16.0],
+            plain: [8.0; 4],
+            minimum: None,
+            readable_width: None,
+            corners: Some(crate::kernel::WindowCorners {
+                size: [390.0, 844.0],
+                radii: [0.0; 4],
+            }),
+        }),
+        window_map: Some(WindowMap([1.0, 0.0, 0.0, 1.0, 0.0, 0.0])),
+        ..OwnerUpdate::default()
+    };
+    assert!(k.update_owner(2, update.clone()).unwrap());
+    lay_out(&mut k);
+
+    // Moving window_map alone with zero corner radii and no occlusion regions owes no layout
+    update.window_map = Some(WindowMap([1.0, 0.0, 0.0, 1.0, 0.0, 24.0]));
+    assert!(!k.update_owner(2, update).unwrap());
+}
