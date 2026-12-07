@@ -63,6 +63,9 @@ mod mode;
 mod navigation;
 mod presence;
 mod requests;
+mod store;
+#[cfg(test)]
+pub(crate) use store::page_snapshot;
 
 #[cfg(test)]
 mod refusal_tests;
@@ -100,14 +103,6 @@ impl<D: DataSource> Bridge<D> {
     /// `host!` macro passes [`crate::HostLinks::of`] the entry's set.
     pub fn set_links(&mut self, links: crate::HostLinks<D>) {
         self.links = links;
-    }
-
-    /// The page's snapshot of the app's kept secrets (LLP 1018 D6): the
-    /// input buffer's first `len` bytes (`page_snapshot`), taken by the next
-    /// `boot` or `boot_plan` (a `boot_plan` beside a running host carries its
-    /// store instead).
-    pub fn store(&mut self, len: usize) {
-        self.snapshot = page_snapshot(&self.input[..len.min(self.input.len())]);
     }
 
     /// A rendered page's digest, a newline, and its checkpoint as the page
@@ -1061,13 +1056,7 @@ macro_rules! host {
             EXACT_BRIDGE.with(|b| b.borrow_mut().baked_plan($compat.as_bytes()))
         }
 
-        /// The page's snapshot of the app's kept secrets (LLP 1018 D6), from
-        /// the input buffer's first `len` bytes (`name NUL value NUL …`),
-        /// for the next `exact_boot`.
-        #[no_mangle]
-        pub extern "C" fn exact_store(len: u32) {
-            EXACT_BRIDGE.with(|b| b.borrow_mut().store(len as usize))
-        }
+        $crate::store_exports!();
 
         /// A rendered page's digest and checkpoint (LLP 1048.000 D6), from
         /// the input buffer's first `len` bytes, for the next `exact_boot`.
@@ -1442,25 +1431,4 @@ macro_rules! list_exports {
             EXACT_BRIDGE.with(|b| b.borrow_mut().into_view(view, len as usize))
         }
     };
-}
-
-/// What the page holds, as `name NUL value NUL …`. `localStorage` holds
-/// text, so a kept answer's bytes are base64 there (`Batch::store`); one
-/// that is not (an older build's hex) is kept empty, so it is never used
-/// and the runner can still forget it.
-pub(crate) fn page_snapshot(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
-    let text = String::from_utf8_lossy(bytes);
-    let mut parts = text.split('\0');
-    let mut snapshot = Vec::new();
-    while let (Some(name), Some(value)) = (parts.next(), parts.next()) {
-        let value = if name.starts_with(exact_runner::Store::KEPT) {
-            exact_runner::agent::unbase64(value).unwrap_or_default()
-        } else {
-            value.as_bytes().to_vec()
-        };
-        if !name.is_empty() {
-            snapshot.push((name.to_string(), value));
-        }
-    }
-    snapshot
 }

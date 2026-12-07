@@ -49,7 +49,7 @@ fn a_windowed_set_carries_each_authored_value() {
     let advised = contract::compile_path_advised(
         &entry,
         false,
-        contract_lower::Profile::WebJs,
+        contract_lower::Profile::Web,
         contract_lower::MAX_WARNINGS,
     );
     assert!(advised.compiled.0.is_ok(), "{:?}", advised.compiled.0.err());

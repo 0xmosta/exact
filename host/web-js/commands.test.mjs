@@ -297,7 +297,7 @@ test.each([false, true])('a saved scheme waits beneath a grid copy pin (wasm: %s
   const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');
   const scheme = source('../web/scheme.js');
   const command = glueCase(source('../web/wasm/commit.js'), 'command');
-  const boot = glueDeclarations(source('../web/wasm/boot.js'), ['bootNow', 'reportColors']);
+  const boot = glueDeclarations(source('../web/wasm/boot.js'), ['restoreStore', 'bootNow', 'reportColors']);
   const client = glueNode(source('./dev.mjs'), n => n.type === 'VariableDeclarator' && n.id.name === 'client' && n.init);
   const boundary = glueNode(source('./dev.mjs'), n => n.type === 'FunctionDeclaration' && n.id.name === 'replacementBoundary' && n);
   const script = new Function('INSPECT_EVENTS', 'replacementBoundary', 'engagement', 'agentParameters', 'editQuery', 'whenRendered',
@@ -326,7 +326,7 @@ test.each([false, true])('a saved scheme waits beneath a grid copy pin (wasm: %s
       let choose;
       if (wasm) {
         const noop = () => {}, services = {
-          root: document.body, AGENT_ADMITTED: true, HAS_PACKAGE_VIEWS: false, agentMode: false,
+          root: document.body, AGENT_ADMITTED: true, HAS_PACKAGE_VIEWS: false, agentMode: false, agentKeepsStore: false,
           bootAttempt: 0, incarnation: 0, devAssets: null,
           memory: { buffer: new ArrayBuffer(128) },
           wasm: { exact_in: () => 0, exact_plan_fonts: () => '[]', exact_set_screen_reader: noop, exact_boot_plan: () => JSON.stringify({

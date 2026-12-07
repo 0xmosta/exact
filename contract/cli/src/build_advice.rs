@@ -62,7 +62,7 @@ pub fn compile_web_js(
         mapped,
         true,
         frame,
-        Profile::WebJs,
+        Profile::Web,
         Some("web"),
         None,
     )

@@ -1353,10 +1353,10 @@ the device's, as every answer there is: `Reachable` quantifies over it, so
 every theorem holds whatever a device kept, and `SlotOrigin` gains the
 stored value of its type as a third origin of a persisted state's boot value
 (`restore_cases`, `restore_conforms`). Each step's observation adds a
-`store <name> <value>` line per persisted state after the slots: what the
-runner's store keeps for it, decoded (`Runner::persisted`), against the
-slot's value in the semantics, since after every commit that stands the
-store holds the slot's value. The oracle text carries the store as
+`store <name> <value>` line per persisted state after the slots: `-` while
+a state absent at launch stays at its boot value, else what the store keeps
+for it, decoded (`Runner::persisted`), matching the semantics' `persistedRest`
+and `slots` (LLP 1018 D2). The oracle text carries the store as
 `stored <name> <value>` lines.
 
 A corpus test starts from an empty store, as an authored test does. Each
@@ -1366,12 +1366,9 @@ type, or one of another kind (`Oracle::with_store`), with the case's events
 and no `expect`s. Random programs mark about a third of the root states of a
 persistable type `persist` (drawn apart from the program's own generator)
 and always run on a filled store. `--js` hands the JS target the same store
-as its `localStorage` (`persist.js`) and compares its `store` lines too.
-Until JS first stores a key that was absent at launch, an absent key (`getItem() === null`)
-matches the runner's store while the runner holds the slot's initial value; present
-unparseable bytes never count as absent.
+as its `localStorage` (`persist.js`) and compares its `store` lines directly.
 
-The store's text, its 16 KB bound, and the compiler's refusal of `persist`
+The store's text, its 16 KB bound, `forget`, and the compiler's refusal of `persist`
 on other types (`type-persist-type`, `type-persist-child`) are the runner's
 and the compiler's: the semantics takes decoded values and any type.
 

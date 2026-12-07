@@ -95,8 +95,6 @@ pub struct Output {
     /// Build routes as JSON: locations (including the not-found page), or
     /// enumeration records with the route's name, pattern, source and arguments.
     pub pages: String,
-    /// The plan needs the web JS executor for its persisted-state resets.
-    pub forget: bool,
     /// Whether a node renders Markdown (the page fetches `markdown.wasm`).
     pub markdown: bool,
     /// The Canvas 2D surfaces nodes name (the page loads their engine,
@@ -813,7 +811,6 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
             .json(plan, em.media_rules.node_ids(), em.site_attrs),
         names: names_js,
         pages: pages::build_pages(plan),
-        forget: em.uses.commands.contains("@forget"),
         markdown: em.markdown,
         dialogs: em.dialogs,
         navigation: navigation::unused(&em, roots),

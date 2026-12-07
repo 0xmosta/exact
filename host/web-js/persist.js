@@ -220,9 +220,10 @@ function reconcile(area) {
       say(`persisted state ${k.slot}: peer read failed: ${e}`);
       return;
     }
-    if (k.peerSeen === text) { rejected.push([k, text]); continue; }
-    k.peerSeen = undefined;
     const signaled = events.has(null) || events.has(k.key);
+    // The key an event names is its own news, though its value was refused before.
+    if (k.peerSeen === text && !signaled) { rejected.push([k, text]); continue; }
+    k.peerSeen = undefined;
     if (text !== null) {
       if (text === k.saved && (!signaled || (text === k.last && k.failed === null))) continue;
       const value = decode(text, k.t);
@@ -289,6 +290,8 @@ function flush() {
     const size = text === k.rest ? k.restSize : overLimit(text);
     if (size > LIMIT) {
       say(`persisted state ${k.slot}: ${size} bytes is over the ${LIMIT} a persisted value may hold: not kept (the store keeps its last value)`);
+      // This tab's new value supersedes a peer's refused one.
+      k.peerSeen = undefined;
       if (k.rest === undefined) k.last = text;
       else {
         k.oversized = text;

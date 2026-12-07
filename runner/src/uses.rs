@@ -1012,6 +1012,13 @@ pub fn runs_document_scroll_by(plan: &Plan) -> bool {
     runs_command(plan, |name, argc| name == "scrollBy" && argc == 2)
 }
 
+/// Whether the plan's code runs `forget <slot>` (LLP 1018 D2), which a
+/// runner from before it passes to its host as an ordinary command, leaving
+/// the value stored.
+pub fn forgets_state(plan: &Plan) -> bool {
+    runs_command(plan, |name, _| name == "@forget")
+}
+
 fn runs_command(plan: &Plan, want: impl Fn(&str, u64) -> bool) -> bool {
     let mut runs = false;
     plan.each_code(&mut |code| {

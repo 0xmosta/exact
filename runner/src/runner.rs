@@ -579,6 +579,14 @@ pub struct Runner<D: DataSource> {
     /// Durable client state (LLP 1018 D1): the host's snapshot, and the
     /// writes since for the host to persist.
     store: Store,
+    /// Each persisted slot's initial value, evaluated once (LLP 1018 D2).
+    persist_initial: std::collections::BTreeMap<usize, Value>,
+    /// The value each unstored persisted slot rests at (LLP 1018 D2).
+    persist_rest: std::collections::BTreeMap<usize, Value>,
+    /// The slots the commit in progress forgets, taken in `conclude`.
+    pending_forgets: Vec<u32>,
+    /// Peer changes to persisted keys a commit refused ([`Runner::store_changed`]).
+    peer_refused: Vec<(String, Option<Vec<u8>>)>,
     persist_oversized: std::collections::BTreeMap<usize, String>,
     /// Topics the source or its native module announced since the host last
     /// applied them, from any thread ([`Runner::listen`]).
@@ -1017,6 +1025,10 @@ impl<D: DataSource> Runner<D> {
             reconciling: Vec::new(),
             refused_unsent: Vec::new(),
             store,
+            persist_initial: Default::default(),
+            persist_rest: Default::default(),
+            pending_forgets: Vec::new(),
+            peer_refused: carried.map_or_else(Vec::new, |c| c.peer_refused.clone()),
             persist_oversized: Default::default(),
             keeping: Default::default(),
             churn: Default::default(),

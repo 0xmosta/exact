@@ -295,7 +295,7 @@ final class DocumentWindow: NSObject, NSWindowDelegate, NSWindowRestoration {
         window.restorationClass = DocumentWindow.self
         session.windowStateDidChange = { [weak self] in
             guard let self else { return }
-            window.isRestorable = !session.windowState.isEmpty
+            window.isRestorable = session.keepsWindowState
             window.invalidateRestorableState()
         }
         // An embedder's window is released by its owner; this one is held by

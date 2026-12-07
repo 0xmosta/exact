@@ -1,6 +1,6 @@
 import { test, expect } from 'bun:test';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { createServer } from 'node:http';
 import { withoutBase, withBase, mountedHref } from './route-pattern.js';
 import { readManifest, webAppManifest } from '../../scripts/app.mjs';
@@ -300,6 +300,20 @@ test('unsupported renderers, update bakes and authentication refuse a non-root b
     }
     save(dir, 'app.ts', "export const grants = 'auth.session https://login.invalid\\nauth.callback test.mounted:/oauth';\nexport function answer(): string { return ''; }\n");
     const made = await build(dir); expect(made.status).not.toBe(0); expect(made.output).toContain('auth callbacks currently require /');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 120000);
+
+test('a non-root base renders with JS by default even beside a Rust render entry', async () => {
+  const dir = workspace();
+  try {
+    save(dir, 'app.json', JSON.stringify(manifest('/settings/')));
+    save(dir, 'app.contract', 'routes nav\n  home "/" render=build\n\ncomponent Settings\n  state theme = "light" persist\n  action reset\n    forget theme\n  view\n    button theme press=reset\n');
+    mkdirSync(resolve(dir, 'web/src/bin'), { recursive: true });
+    save(dir, `web/src/bin/${basename(dir)}-render.rs`, 'fn main() {}\n');
+    const child = Bun.spawn([process.execPath, 'host/web-js/build.mjs', dir, '--out', resolve(dir, 'dist')], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
+    const [status, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    expect(status, out + err).toBe(0);
+    expect(out).toContain('renders only a site at /, so its pages under /settings/ render under Bun');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 120000);
 

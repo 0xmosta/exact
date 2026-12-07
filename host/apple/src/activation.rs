@@ -148,7 +148,11 @@ impl<D: DataSource> Host<D> {
                 .adopt_store(read.values.clone())
                 .and_then(|change| self.runner.data_ready_after_store(change))
         } else {
-            self.runner.store_changed(read.values.clone())
+            // A refresh names no key: the shared store publishes only a counter. So a slot
+            // showing a value too large to store misses a peer's store-then-forget of its key
+            // between two refreshes, since both reads find it absent.
+            self.runner
+                .store_changed(read.values.clone(), exact_plan::PersistScope::App, None)
         };
         match result {
             Ok(receipt) => {

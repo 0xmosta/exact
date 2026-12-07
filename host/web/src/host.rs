@@ -759,6 +759,24 @@ impl<D: DataSource> Host<D> {
         self.told(answer, "changed")
     }
 
+    /// A peer tab changed `localStorage`, or with `window` another frame of
+    /// this tab changed `sessionStorage` (LLP 1018 D2, LLP 1126.001 WP12),
+    /// the `storage` event naming `named` (`None`: the area was cleared).
+    pub fn store_changed(
+        &mut self,
+        snapshot: Vec<(String, Vec<u8>)>,
+        window: bool,
+        named: Option<&str>,
+    ) -> String {
+        let scope = if window {
+            exact_plan::PersistScope::Window
+        } else {
+            exact_plan::PersistScope::App
+        };
+        let answer = self.runner.store_changed(snapshot, scope, named);
+        self.told(answer, "store changed")
+    }
+
     /// The viewer's locale and zone, beside the date.
     pub fn set_place(
         &mut self,

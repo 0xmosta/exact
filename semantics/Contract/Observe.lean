@@ -12,10 +12,9 @@ state in exactly this form; the two texts are compared line by line.
   `# <reason>`             after a refused or poisoned outcome or `ran`;
                            commentary, never compared
   `slot <name> <value>`    each root slot, declaration order, mutations last
-  `store <name> <value>`   each persisted state (LLP 1116 D5), declaration
-                           order: what the device's store keeps for it,
-                           which after every commit that stands is the
-                           slot's value
+  `store <name> <value>`   each persisted state (LLP 1116 D5, LLP 1018 D2),
+                           declaration order: `-` while absent at launch and
+                           still at rest, else what the device's store keeps
   `derive <name> <value>`  each derive, declaration order
   `resource <name> <value>`
   `queued <name> <count>`   each `queue` mutation's waiting sends
@@ -261,8 +260,9 @@ def lines (p : Program) (label : String) (c : Config) (out : Outcome) (commandsB
     ((c.slots.filter fun (x, _) => p.locale != .some x && x != Format.formatSlot &&
         !isOwnedMutation p x).map fun (x, v) =>
       "slot " ++ x ++ " " ++ value v) ++
-    ((p.states.filter (·.persist)).filterMap fun st => (lookup st.name c.slots).map fun v =>
-      "store " ++ st.name ++ " " ++ value v) ++
+    ((p.states.filter (·.persist)).filterMap fun st =>
+      if (lookup st.name c.persistedRest).isSome then .some ("store " ++ st.name ++ " -")
+      else (lookup st.name c.slots).map fun v => "store " ++ st.name ++ " " ++ value v) ++
     (p.derives.filterMap fun d => (lookup d.name c.settled.derives).map fun v =>
       "derive " ++ d.name ++ " " ++ value v) ++
     -- A child's resource has a value per instance, which the view shows.

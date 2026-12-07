@@ -63,14 +63,154 @@ final class StoreRefreshTests: XCTestCase {
         defer { first.destroy(); second.destroy() }
         first.restoreWindowState(["local": "17", "favourite": "true", "retired": "42"])
         let size = CGSize(width: 300, height: 400)
+        first.presenter.viewport.frame = CGRect(origin: .zero, size: size)
+        second.presenter.viewport.frame = CGRect(origin: .zero, size: size)
         XCTAssertNil(first.boot(plan: plan, size: size).error)
         XCTAssertNil(second.boot(plan: plan, size: size).error)
         XCTAssertEqual(first.windowState, ["local": "17"])
-        XCTAssertEqual(second.windowState, ["local": "0"])
+        XCTAssertEqual(second.windowState, [:])
+        XCTAssertTrue(second.keepsWindowState, "a window whose state rests unstored is still restorable")
+        let stateless = ExactApp.shared.makeSession(label: "stateless-window")
+        defer { stateless.destroy() }
+        stateless.presenter.viewport.frame = CGRect(origin: .zero, size: size)
+        let statelessPlan = try fixturePlan("GROUPED_CARD")
+        XCTAssertNil(stateless.boot(plan: statelessPlan, size: size).error)
+        XCTAssertFalse(stateless.keepsWindowState)
         let increment = try XCTUnwrap(first.presenter.views.values.first { $0.props["testId"] == "local" })
         first.apply(first.runtime.press(increment.id, now: 0))
         XCTAssertEqual(first.windowState, ["local": "18"])
-        XCTAssertEqual(second.windowState, ["local": "0"])
+        XCTAssertEqual(second.windowState, [:])
+
+        // Replacing a plan that keeps `persist window` state (stored or untouched) with one that
+        // declares none clears `keepsWindowState` and notifies the window to drop restorability.
+        var firstChanges = 0, secondChanges = 0
+        first.windowStateDidChange = { firstChanges += 1 }
+        second.windowStateDidChange = { secondChanges += 1 }
+        XCTAssertTrue(first.apply(statelessPlan))
+        XCTAssertFalse(first.keepsWindowState)
+        XCTAssertEqual(first.windowState, [:])
+        XCTAssertEqual(firstChanges, 1)
+        XCTAssertTrue(second.apply(statelessPlan))
+        XCTAssertFalse(second.keepsWindowState)
+        XCTAssertEqual(second.windowState, [:])
+        XCTAssertEqual(secondChanges, 1)
+
+        // Replacing a stateless plan with one that declares `persist window` turns it back on.
+        var statelessChanges = 0
+        stateless.windowStateDidChange = { statelessChanges += 1 }
+        XCTAssertTrue(stateless.apply(plan))
+        XCTAssertTrue(stateless.keepsWindowState)
+        XCTAssertEqual(stateless.windowState, [:])
+        XCTAssertEqual(statelessChanges, 1)
+    }
+
+    func testPersistedStateUntouchedAndForgetAcrossLaunchesAndPeers() throws {
+        let fixture = try isolatedStore()
+        defer { fixture.restore() }
+        let app = fixture.app
+        let v1 = try fixturePlan("PERSIST_FORGET")
+        let v2 = try fixturePlan("PERSIST_FORGET_V2")
+        func boot(_ plan: Data, label: String) throws -> ExactSession {
+            let session = app.makeSession(label: label)
+            XCTAssertNil(session.boot(plan: plan, size: CGSize(width: 300, height: 400)).error)
+            session.apply(session.runtime.dataReady())
+            return session
+        }
+        func tap(_ session: ExactSession, _ testID: String) throws {
+            let node = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == testID })
+            session.apply(session.runtime.press(node.id, now: 0))
+        }
+        func agentState(_ session: ExactSession) throws -> ([String: Any], [String]) {
+            let state = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(session.agent("{\"op\":\"state\"}").utf8)) as? [String: Any])
+            return (try XCTUnwrap(state["slots"] as? [String: Any]), try XCTUnwrap(state["store"] as? [String]))
+        }
+
+        // Untouched persisted states stay absent from the store and windowState.
+        let first = try boot(v1, label: "persist-first")
+        let peer = try boot(v2, label: "persist-peer")
+        defer { first.destroy(); peer.destroy() }
+        try tap(first, "bump")
+        try tap(first, "bump-a")
+        let (firstSlots, firstStore) = try agentState(first)
+        XCTAssertEqual(firstSlots["theme"] as? String, "light")
+        XCTAssertEqual(firstSlots["a"] as? Double, 2)
+        XCTAssertEqual(firstSlots["b"] as? Double, 1)
+        XCTAssertFalse(firstStore.contains("exact.state.theme"))
+        XCTAssertFalse(firstStore.contains("exact.state.b"))
+        XCTAssertEqual(first.windowState, [:])
+
+        // `persist window` writes on change and `forget` clears windowState.
+        try tap(first, "edit-draft")
+        XCTAssertEqual(first.windowState, ["draft": "\"notes\""])
+        try tap(first, "reset-draft")
+        XCTAssertEqual(try agentState(first).0["draft"] as? String, "blank")
+        XCTAssertEqual(first.windowState, [:])
+        XCTAssertTrue(first.keepsWindowState, "forgetting the last window value keeps the window restorable")
+
+        // Changing `theme` stores it and relays to peer; `forget theme` removes it and restores each window's initial.
+        try tap(first, "dark")
+        XCTAssertEqual(try agentState(peer).0["theme"] as? String, "dark")
+        try tap(first, "reset-theme")
+        let (afterResetSlots, afterResetStore) = try agentState(first)
+        let (peerResetSlots, peerResetStore) = try agentState(peer)
+        XCTAssertEqual(afterResetSlots["theme"] as? String, "light")
+        XCTAssertFalse(afterResetStore.contains("exact.state.theme"))
+        XCTAssertEqual(peerResetSlots["theme"] as? String, "system")
+        XCTAssertFalse(peerResetStore.contains("exact.state.theme"), "peer never writes its initializer back")
+
+        // `state b = a persist` captured 1 at boot; after `a == 2`, `forget b` restores 1.
+        try tap(first, "set-b")
+        XCTAssertTrue(try agentState(first).1.contains("exact.state.b"))
+        try tap(first, "reset-b")
+        XCTAssertEqual(try agentState(first).0["b"] as? Double, 1)
+        XCTAssertFalse(try agentState(first).1.contains("exact.state.b"))
+
+        // Returning to the old initializer is a choice that beats v2's newer initializer on relaunch.
+        try tap(first, "dark")
+        try tap(first, "light")
+        let relaunched = try boot(v2, label: "persist-v2")
+        defer { relaunched.destroy() }
+        XCTAssertEqual(try agentState(relaunched).0["theme"] as? String, "light")
+    }
+
+    func testUntouchedAndForgetRemoveKeysFromAppsUserDefaults() throws {
+        let isAppBundle = (Bundle.main.infoDictionary?["CFBundlePackageType"] as? String) == "APPL"
+        let defaults: UserDefaults
+        if isAppBundle {
+            defaults = UserDefaults.standard
+        } else {
+            let receipt = try XCTUnwrap(try JSONSerialization.jsonObject(with: Runtime.bakedCompat()) as? [String: Any])
+            let appID = try XCTUnwrap((receipt["inputs"] as? [String: Any])?["app"] as? String)
+            defaults = appID == Bundle.main.bundleIdentifier ? UserDefaults.standard : try XCTUnwrap(UserDefaults(suiteName: appID))
+        }
+        let keys = ["exact.state.theme", "exact.state.b"]
+        let previous = keys.map { ($0, defaults.object(forKey: $0)) }
+        let variables = ["EXACT_AGENT", "EXACT_STORE", "EXACT_APP_GROUP_ROOT", "EXACT_APP_GROUP_APP"]
+        let environment = variables.map { ($0, getenv($0).map { String(cString: $0) }) }
+        for key in variables { unsetenv(key) }
+        setenv("EXACT_STORE", "real", 1)
+        for key in keys { defaults.removeObject(forKey: key) }
+        XCTAssertTrue(defaults.synchronize())
+        defer {
+            for (key, value) in previous { defaults.set(value, forKey: key) }
+            defaults.synchronize()
+            for (key, value) in environment { if let value { setenv(key, value, 1) } else { unsetenv(key) } }
+        }
+        let plan = try fixturePlan("PERSIST_FORGET")
+        let session = ExactApp.shared.makeSession(label: "defaults-forget")
+        defer { session.destroy() }
+        XCTAssertNil(session.boot(plan: plan, size: CGSize(width: 300, height: 400)).error)
+        func tap(_ testID: String) throws {
+            let node = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == testID })
+            session.apply(session.runtime.press(node.id, now: 0))
+        }
+        try tap("bump")
+        XCTAssertNil(defaults.object(forKey: "exact.state.theme"), "untouched state is absent from UserDefaults")
+        XCTAssertNil(defaults.object(forKey: "exact.state.b"))
+        try tap("dark")
+        XCTAssertEqual(defaults.string(forKey: "exact.state.theme"), "\"dark\"")
+        try tap("reset-theme")
+        XCTAssertNil(defaults.object(forKey: "exact.state.theme"), "forget removes the key from UserDefaults")
     }
 
     func testABurstOfStoreWritesReloadsTheWidgetsOnceItIsQuiet() {

@@ -52,7 +52,8 @@ export function fixture(agentMode = true) {
     waitForInflight: async () => { const all = [...context.inflight]; if (all.some(p => p.stuck)) return false; await Promise.all(all); return true; },
     memory: { buffer: new ArrayBuffer(1024) }, readOut: value => value,
     requestsPending: 0,
-    wasm: { exact_in: () => 0, exact_plan: () => 1, exact_out: () => 0,
+    localStorage: { length: 0 }, sessionStorage: { length: 0 }, // a page with nothing stored
+    wasm: { exact_in: () => 0, exact_plan: () => 1, exact_out: () => 0, exact_store() {},
       exact_requests_pending: () => context.requestsPending,
       exact_set_screen_reader: () => {},
       exact_plan_fonts: () => '[]', exact_boot: () => '{"ops":[],"timers":true}',
@@ -85,7 +86,7 @@ export function fixture(agentMode = true) {
   context.gpuInPlay = () => Boolean(context.gpuLoading || context.exact?.gpu || context.exact?.pendingSurfaces?.length);
   context.gpuLoading = null;
   context.frameSampler = null;
-  vm.runInContext(`let toldOffset = null; const folded = () => false; /* no folded text here (LLP 1007.001) */ const backButton = ${backButton}; const viewBox = ${viewBox}; const layoutBoxes = ${layoutBoxes}; const scrollRange = ${scrollRange}; Object.assign(host, { backButton, viewBox, layoutBoxes, scrollRange });\n` + glueDeclarations(source, ['POST_BOUND', 'followOffset', 'shownValue', 'heldNamed', 'ModuleStopped', 'StageNotLoaded', 'guardedExports', 'stopModule']) + '\n' + ['nodeDetail', 'agentInputReady', 'agent', 'agentNow', 'agentReply', 'settleGpu', 'gpuPendingReply', 'agentSettled', 'tagged', 'clock', 'startClock', 'mutate', 'boot', 'bootNow', 'reportColors'].map(declaration).join('\n') + '\n' + publicObject, context);
+  vm.runInContext(`let toldOffset = null; const folded = () => false; /* no folded text here (LLP 1007.001) */ const backButton = ${backButton}; const viewBox = ${viewBox}; const layoutBoxes = ${layoutBoxes}; const scrollRange = ${scrollRange}; Object.assign(host, { backButton, viewBox, layoutBoxes, scrollRange });\n` + glueDeclarations(source, ['POST_BOUND', 'followOffset', 'shownValue', 'heldNamed', 'ModuleStopped', 'StageNotLoaded', 'guardedExports', 'stopModule', 'storeName', 'pageEntries']) + '\n' + ['nodeDetail', 'agentInputReady', 'agent', 'agentNow', 'agentReply', 'settleGpu', 'gpuPendingReply', 'agentSettled', 'tagged', 'clock', 'startClock', 'mutate', 'boot', 'restoreStore', 'bootNow', 'reportColors'].map(declaration).join('\n') + '\n' + publicObject, context);
   context.reportPlace = placeReporter(new URLSearchParams(agentMode ? 'agent=1' : ''), context);
   context.reportTime = timeReporter(new URLSearchParams(agentMode ? 'agent=1' : ''), context);
   return context;

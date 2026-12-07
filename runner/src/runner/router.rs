@@ -1110,12 +1110,17 @@ impl<D: DataSource> Runner<D> {
     fn init_slot(&mut self, i: usize, carried: Option<&Carried>) -> Result<(), RunnerError> {
         let row = &self.plan.slots[i];
         let name = self.plan.str(row.name);
-        let kept = carried
+        let mut kept = carried
             .and_then(|c| c.slots.iter().find(|(n, _)| n == name))
             .map(|(_, v)| v.clone())
             .filter(|v| v.conforms(&self.plan, row.ty));
-        let carried = kept.is_some();
-        let v = match kept {
+        // A persisted slot's initial value, which `forget` restores, is
+        // evaluated once and carried while it fits (LLP 1018 D2).
+        let initial = match row.is_persisted() {
+            true => carried.and_then(|c| self.carried_value(i, &c.persist_initial)),
+            false => kept.take(),
+        };
+        let v = match initial {
             Some(v) => v,
             None => self
                 .eval(row.init, &[], &[])
@@ -1124,12 +1129,11 @@ impl<D: DataSource> Runner<D> {
         if !v.conforms(&self.plan, row.ty) {
             return Err(RunnerError::slot_type(&self.plan, &v, row.ty, name));
         }
-        // A persisted slot takes the store's value over its initializer's
+        // A persisted slot takes the store's value over its initial one
         // (LLP 1116 D5); a carried value is this session's and wins.
-        self.slots[i] = if carried {
-            v
-        } else {
-            self.restore_persisted(i, v)
+        self.slots[i] = match row.is_persisted() {
+            true => self.init_persisted(i, v, kept, carried),
+            false => v,
         };
         Ok(())
     }

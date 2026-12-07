@@ -16,6 +16,7 @@ fn too_long(value: &Value) -> bool {
 /// and refreshes requested by an action.
 pub(super) struct Checkpoint {
     store: crate::store::StoreCheckpoint,
+    persist_rest: std::collections::BTreeMap<usize, Value>,
     /// How many let-go requests with effects were collected before it.
     letting: usize,
     slots: Vec<Value>,
@@ -80,8 +81,10 @@ impl<D: DataSource> Runner<D> {
         // What the presence backend moved since the last commit shows in
         // this one (LLP 1133.010 D5); a refused commit puts it back.
         self.adopt_presence();
+        debug_assert!(self.pending_forgets.is_empty());
         Checkpoint {
             store,
+            persist_rest: self.persist_rest.clone(),
             slots: self.slots.clone(),
             resources: self.resources.clone(),
             module_readers: self.readers_saved(),
@@ -138,12 +141,13 @@ impl<D: DataSource> Runner<D> {
         self.conclude_router(refused);
         self.conclude_geometry(!refused);
         self.conclude_asks(!refused);
+        let forgotten = std::mem::take(&mut self.pending_forgets);
         match result {
             Ok(_) => {
                 self.send_undo.truncate(c.send_undo);
                 self.module_work.standing = None;
                 self.module_work.reply_reader = None;
-                self.persist_slots();
+                self.persist_slots(&forgotten);
                 self.journal_refused();
                 self.log_store_writes(c.store.writes);
                 let audio = self.seams.audio;
@@ -156,6 +160,7 @@ impl<D: DataSource> Runner<D> {
                 self.send_undo.truncate(c.send_undo);
                 self.samples_refused();
                 self.restore_store_refused(c.store);
+                self.persist_rest = c.persist_rest;
                 self.refuse_batches(c.sockets, &crate::failure::Failure::of(e).message);
                 self.apply_failed_sockets();
             }
@@ -166,6 +171,7 @@ impl<D: DataSource> Runner<D> {
                 self.forgot = true;
                 let store_rev = c.store.revision;
                 let kept = self.restore_store_refused(c.store);
+                self.persist_rest = c.persist_rest;
                 self.slots = c.slots;
                 let mut resources = c.resources;
                 // A refused call still drew randomness, read the clock or called native code;
@@ -406,10 +412,11 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// Whether committing `outcome` would change nothing a settlement, the
-    /// view or a host reads. It sends, commands and refreshes nothing, writes
-    /// no row's slot, and writes a root slot only a value equivalent to the
-    /// one it holds, which settlement already reads as unchanged; a write to
-    /// a mutation's slot also ends its request, so it is never idle. Nothing
+    /// view or a host reads. It sends, commands, refreshes and forgets
+    /// nothing (a `forget` removes what another window stored), writes no
+    /// row's slot, and writes a root slot only a value equivalent to the one
+    /// it holds, which settlement already reads as unchanged; a write to a
+    /// mutation's slot also ends its request, so it is never idle. Nothing
     /// evaluated at a commit may read the clock: the commit would show it
     /// (a task's gate and key cannot, `analyze-task-gate-clock`).
     fn changes_nothing(&self, outcome: &vm::Outcome) -> bool {
@@ -417,6 +424,7 @@ impl<D: DataSource> Runner<D> {
         let vm::Outcome {
             value: _,
             writes,
+            forgets,
             row_writes,
             commands,
             sends,
@@ -427,6 +435,7 @@ impl<D: DataSource> Runner<D> {
             && commands.is_empty()
             && refreshes.is_empty()
             && row_writes.is_empty()
+            && forgets.is_empty()
             && writes.iter().all(|(slot, value)| {
                 crate::compare::equivalent(&self.slots[*slot as usize], value)
                     && !self.plan.mutations.iter().any(|m| m.slot.0 == *slot)
@@ -563,9 +572,11 @@ impl<D: DataSource> Runner<D> {
         let mut env = self.env(args, frames);
         env.geometry = geometry.as_ref();
         env.traversal = traversal.as_ref();
-        vm::eval(self.plan.code(row.body), &env, &allowed).map_err(|t| {
-            RunnerError::from(t).evaluated(|| format!("action {:?}", self.plan.str(row.name)))
-        })
+        vm::eval(self.plan.code(row.body), &env, &allowed)
+            .map(|outcome| self.resolve_forgets(outcome))
+            .map_err(|t| {
+                RunnerError::from(t).evaluated(|| format!("action {:?}", self.plan.str(row.name)))
+            })
     }
 
     /// Commit what an action's body asked for: its sends, its writes,
@@ -735,6 +746,7 @@ impl<D: DataSource> Runner<D> {
         for (slot, value) in outcome.writes {
             self.slots[slot as usize] = value;
         }
+        self.pending_forgets = outcome.forgets;
         for (name, args) in outcome.commands {
             self.commands.push(Command {
                 window_reach: (name == "focus" && args.is_empty())

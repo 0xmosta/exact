@@ -208,12 +208,16 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   const written = resolve(dir, 'split-ground-written.contract');
   writeFileSync(written, readFileSync(resolve(root, 'scripts/fixtures/split-ground.contract'), 'utf8').replace('list testId="books" appearance="auto"', 'list testId="books" appearance="auto" background-color="light-dark(#fff8e1, #3e2723)"'));
   contract([written, '-o', env[`${prefix}_SPLIT_GROUND_WRITTEN_PLAN`] = resolve(dir, 'split-ground-written.plan')]);
+  const persistV2 = resolve(dir, 'persist-forget-v2.contract');
+  writeFileSync(persistV2, readFileSync(resolve(root, 'scripts/fixtures/persist-forget.contract'), 'utf8').replace('state theme = "light" persist', 'state theme = "system" persist'));
+  contract([persistV2, '-o', env[`${prefix}_PERSIST_FORGET_V2_PLAN`] = resolve(dir, 'persist-forget-v2.plan')]);
   // One fixture to a line, so branches that each add one merge as a union
   const fixtures = [
     ['saved-scheme', 'SAVED_SCHEME'],
     ['grouped-card', 'GROUPED_CARD'],
     ['frame-health', 'FRAME_HEALTH'],
     ['store-refresh', 'STORE_REFRESH'],
+    ['persist-forget', 'PERSIST_FORGET'],
     ['headless', 'HEADLESS'],
     ['headless-markdown', 'HEADLESS_MARKDOWN'],
     ['headless-hidden-markdown', 'HEADLESS_HIDDEN_MARKDOWN'],

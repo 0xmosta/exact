@@ -1,5 +1,32 @@
 export const WINDOW_STATE = "exact.state.#window.";
 
+// The runner's name for key `key` of `localStorage` (the app's persisted states and kept secrets) or, `windowScoped`,
+// of `sessionStorage` (its `persist window` states); null for a key that is not the runner's there.
+export function storeName(key, windowScoped) {
+  if (typeof key !== "string") return null;
+  if (windowScoped) return key.startsWith(WINDOW_STATE) ? key : null;
+  const name = key.startsWith("exact.secret.") ? key.slice("exact.secret.".length) : key.startsWith("exact.state.") ? key : null;
+  return name?.startsWith(WINDOW_STATE) ? null : name;
+}
+
+// `text` as the runner reads it in JSON (src/abi/store.rs `page_snapshot`): each lone surrogate, which serde_json
+// refuses, as U+FFFD, as `TextEncoder` encodes it. `toWellFormed` needs Safari 16.4 or Firefox 119.
+export const wellFormed = (text) =>
+  text.toWellFormed?.() ?? text.replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, (c) => (c.length === 2 ? c : "\ufffd"));
+
+// What `localStorage` or, `windowScoped`, `sessionStorage` holds for the runner as `[name, value]` pairs, with each
+// write still `owed` (`pageStore`) in place of what the area holds (LLP 1018 D2, D6), each `wellFormed`. Throws when
+// the area cannot be read.
+export function pageEntries(windowScoped, owed = []) {
+  const area = windowScoped ? sessionStorage : localStorage, entries = new Map();
+  for (let i = 0; i < area.length; i++) {
+    const key = area.key(i), name = storeName(key, windowScoped), value = name == null ? null : area.getItem(key);
+    if (value != null) entries.set(name, value);
+  }
+  for (const [name, value] of owed) value == null ? entries.delete(name) : entries.set(name, value);
+  return Array.from(entries, ([name, value]) => [wellFormed(name), wellFormed(value)]);
+}
+
 // A store write in the page (LLP 1018 D6, LLP 1116 D5, LLP 1027 D4): a secret or state the quota refuses sets the kept answers aside, a cache the runner bounds together, and is tried once more, the kept answers put back if it fails again; a kept answer it refuses leaves the older one, which the next launch may still match, and is said.
 export function storeInPage(storage, name, value, warn = console.warn) {
   const key = name.startsWith("exact.state.") ? name : "exact.secret." + name, write = () => value == null ? storage.removeItem(key) : storage.setItem(key, value);
@@ -36,6 +63,29 @@ export function storeInPage(storage, name, value, warn = console.warn) {
   return {
     discard(name) {
       pending.delete(name);
+    },
+    // Another tab or frame wrote `name` in `localStorage` or, `windowScoped`, `sessionStorage`, or with a null `name`
+    // cleared it. That write is newer than a failed one of this page's to the same key, which is let go with its retry
+    // whatever the key holds now: `owed` cannot tell when the other tab put back the value seen at the failure.
+    heard(name, windowScoped) {
+      for (const [pendingName, entry] of pending) {
+        const named = name == null ? pendingName.startsWith(WINDOW_STATE) === windowScoped : pendingName === name;
+        if (named && Object.hasOwn(entry, "before")) pending.delete(pendingName);
+      }
+    },
+    // The writes to `localStorage` or, `windowScoped`, `sessionStorage` that failed and are owed still, as
+    // `[name, value]` (a null value removes): each while its key holds what it held at the failure, as `flush` retries
+    // it, so another tab's write to some other key leaves the choice on screen. A newer value there supersedes it, and
+    // its retry is let go.
+    owed(windowScoped) {
+      const owed = [];
+      for (const [name, entry] of pending) {
+        if (name.startsWith(WINDOW_STATE) !== windowScoped || !Object.hasOwn(entry, "before")) continue;
+        const key = name.startsWith("exact.state.") ? name : "exact.secret." + name;
+        if (storage(name).getItem(key) === entry.before) owed.push([name, entry.value]);
+        else pending.delete(name);
+      }
+      return owed;
     },
     set(name, value) {
       pending.set(name, {

@@ -170,7 +170,10 @@ extension ExactSession {
     /// in all; and they hear the topics its SQLite and file writes announced
     /// (LLP 1030.004 D2).
     func relayStore(_ batch: Batch) {
-        if let archive = batch.windowState, archive != windowState {
+        // The boot's archive comes whenever the plan keeps window state, empty
+        // while every value rests unstored: the window is restorable from then on.
+        if let archive = batch.windowState, archive != windowState || !keepsWindowState {
+            keepsWindowState = true
             windowState = archive
             windowStateDidChange?()
         }
@@ -180,6 +183,16 @@ extension ExactSession {
             if batch.stored { peer.refreshSharedStore { _ in } }
             for topic in batch.announced { peer.runtime.peerChanged(topic) }
         }
+    }
+
+    /// After a boot or replacement whose plan declares no `persist window`
+    /// state (its batch has no `windowState`), the window keeps none and is
+    /// not restorable.
+    func finishWindowState(_ batch: Batch) {
+        guard batch.windowState == nil, keepsWindowState || !windowState.isEmpty else { return }
+        keepsWindowState = false
+        windowState = [:]
+        windowStateDidChange?()
     }
 
     /// Seed this window before its first frame when the platform restores it.

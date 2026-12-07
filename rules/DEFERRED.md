@@ -2292,8 +2292,10 @@ passed as an argument.
 
 **Admitted (Charlie, 2026-12-05, waiver, #2792):** `forget <slot>` in an action
 removes the stored value of a root `persist` or `persist window` state and restores
-its initial value in the same commit (LLP 1018 D2). The web JS target supports
-the statement. Runner hosts refuse it until they support the same behavior.
+its initial value in the same commit (LLP 1018 D2). Every host that keeps
+persisted state runs it: the web's JS and wasm targets, Apple, Linux, Windows and
+Android. The terminal keeps none, and a terminal build refuses it
+(`lower-forget-host`).
 
 **Motion** — **in v1**, in the LLP 1002 shape: CSS's `transition` model. Targets
 are kernel style rows (`translate`, `scale`, `rotate`, `opacity`); a `transition`

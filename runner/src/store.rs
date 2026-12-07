@@ -591,11 +591,19 @@ impl Store {
         debug_assert!(Store::is_kept(name));
         self.remember(name);
         if self.values.remove(name).is_some() {
-            self.writes.push(StoreWrite {
-                durable: false,
-                name: name.to_string(),
-                value: None,
-            });
+            self.push_removal(name);
+        }
+    }
+
+    /// Remove a persisted state's value (`forget`, LLP 1018 D2), from the host
+    /// even when this snapshot holds none: another window may have kept one.
+    /// A phone-owned value a watch reads is never removed.
+    pub(crate) fn forget_state(&mut self, name: &str) {
+        debug_assert!(name.starts_with(Store::STATE));
+        if !self.read_only.iter().any(|n| n == name) {
+            self.remember(name);
+            self.values.remove(name);
+            self.push_removal(name);
         }
     }
 
@@ -603,6 +611,11 @@ impl Store {
     /// memory, so only the write for the host to persist.
     pub(crate) fn forget_unread_kept(&mut self, name: &str) {
         debug_assert!(Store::is_kept(name) && !self.values.contains_key(name));
+        self.push_removal(name);
+    }
+
+    /// A removal of `name` for the host to persist.
+    fn push_removal(&mut self, name: &str) {
         self.writes.push(StoreWrite {
             durable: false,
             name: name.to_string(),
@@ -726,11 +739,7 @@ impl Store {
             self.revision += 1;
             self.mark_changed(name, self.revision);
         }
-        self.writes.push(StoreWrite {
-            durable: false,
-            name: name.to_string(),
-            value: None,
-        });
+        self.push_removal(name);
         Ok(())
     }
 
@@ -798,16 +807,24 @@ impl Store {
 
     /// Adopt a host snapshot without publishing its values as new writes.
     /// The open checkpoint can restore it if settlement refuses the change.
+    /// With `window` only the persisted states a web tab's frames share in
+    /// its `sessionStorage` are adopted (LLP 1018 D2), else all but those.
     ///
     /// Presence occupancy is the backend's, never a snapshot's: the entries
     /// stay, and a locked or pending name's bytes in the snapshot are dropped
     /// (LLP 1133.010 D4).
-    pub(crate) fn refresh_snapshot(&mut self, snapshot: Vec<(String, Vec<u8>)>) -> StoreChange {
+    pub(crate) fn refresh_snapshot(
+        &mut self,
+        snapshot: Vec<(String, Vec<u8>)>,
+        window: bool,
+    ) -> StoreChange {
+        let scoped = |name: &str| name.starts_with(Store::WINDOW_STATE) == window;
         let mut next: exact_kernel::SortedMap<_, _> = snapshot
             .into_iter()
             .filter(|(name, _)| {
-                !name.starts_with(Store::WINDOW_STATE)
-                    && (self.is_granted(name)
+                scoped(name)
+                    && (window
+                        || self.is_granted(name)
                         || name
                             .strip_prefix(Store::UNAVAILABLE)
                             .is_some_and(|secret| self.is_granted(secret))
@@ -828,11 +845,13 @@ impl Store {
             next.remove(&key);
         }
         for (name, value) in self.values.iter() {
-            if name.starts_with(Store::PRESENCE) || name.starts_with(Store::WINDOW_STATE) {
+            if name.starts_with(Store::PRESENCE) || !scoped(name) {
                 next.insert(name.clone(), value.clone());
             }
         }
-        presence::settle_entries(&mut next, &self.presence);
+        if !window {
+            presence::settle_entries(&mut next, &self.presence);
+        }
         let mut names: Vec<String> = self.values.keys().chain(next.keys()).cloned().collect();
         names.sort();
         names.dedup();
@@ -1379,14 +1398,14 @@ mod tests {
         assert_eq!(store.take_writes().len(), 1);
         let revision = store.revision();
         assert_eq!(
-            store.refresh_snapshot(store.snapshot()),
+            store.refresh_snapshot(store.snapshot(), false),
             StoreChange::default()
         );
         assert_eq!(store.revision(), revision);
         let kept = format!("{}token", Store::KEPT);
         let mut peer = store.snapshot();
         peer.push((kept.clone(), b"answer".to_vec()));
-        let change = store.refresh_snapshot(peer);
+        let change = store.refresh_snapshot(peer, false);
         assert!(
             change.any && !change.read,
             "a kept answer is no reader's input"
@@ -1394,7 +1413,7 @@ mod tests {
         assert_eq!(store.revision(), revision);
         assert!(
             store
-                .refresh_snapshot(vec![("token".into(), b"peer".to_vec())])
+                .refresh_snapshot(vec![("token".into(), b"peer".to_vec())], false)
                 .read
         );
         assert_eq!(store.revision(), revision + 1);
@@ -1432,7 +1451,7 @@ mod tests {
         // Transitioning from unavailable to confirmed absent must still bump revision
         // so store-reading resources re-ask after unlock.
         let before = store.revision();
-        let change = store.refresh_snapshot(Vec::new());
+        let change = store.refresh_snapshot(Vec::new(), false);
         assert!(change.any && change.read);
         assert_eq!(store.revision(), before + 1);
         assert!(!store.has_unavailable());

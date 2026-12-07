@@ -942,12 +942,10 @@ if (!production) for (const f of readdirSync(gen).filter(f => f.endsWith('.js'))
   if (scoped !== code) writeFileSync(resolve(gen, f), scoped);
 }
 // A build that renders nothing (the dev loop's) makes no server bundle. Pages render with the app's native render
-// entry where it has one (`<app>-render`, in an authored crate) and it can run the plan, else under Bun (LLP 1153 D3.5).
+// entry where it has one (`<app>-render`, in an authored crate) and the site is at `/`, else under Bun (LLP 1153 D3.5).
 const renderBin = `${app}-render`;
 const renderAt = webRendererHost(appDir, renderBin);
-const hasForget = existsSync(resolve(gen, 'forget.flag'));
-const how = opt('--render') ?? (renderAt && !hasForget ? 'rust' : 'js');
-if (how === 'rust' && hasForget) { console.error('--render rust: `forget` requires the web JS target; use --render js'); process.exit(1); }
+const how = opt('--render') ?? (renderAt && siteBase === '/' ? 'rust' : 'js');
 if (siteBase !== '/' && how === 'rust') throw new Error('host.web.base: the Rust renderer requires /; use --render js or --render none');
 // Inject only into the app's module graph (the capture, under gen), never the copied host runtime. Oxc resolves
 // lexical bindings, so an authored local `fetch` stays local.
@@ -1389,7 +1387,9 @@ if (markdownReaders) {
   }
   if (left) console.log(`${app}: ${left} Markdown sources past 256 KB are left to the parser`);
 }
-if (pages.length && !opt('--render') && !renderAt) console.log(`${app}: no ${renderBin} entry, so its pages render under Bun (--render js)`);
+if (pages.length && !opt('--render') && how === 'js') console.log(renderAt
+  ? `${app}: ${renderBin} renders only a site at /, so its pages under ${siteBase} render under Bun (--render js)`
+  : `${app}: no ${renderBin} entry, so its pages render under Bun (--render js)`);
 if (pages.length && how === 'rust') {
   const bin = renderBin;
   if (!renderAt) { console.error(`--render rust: ${app} has no ${bin} entry; use --render js`); process.exit(1); }

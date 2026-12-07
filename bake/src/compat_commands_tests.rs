@@ -129,3 +129,38 @@ fn document_scroll_by_is_refused_on_apple_and_admitted_on_web_and_painted_hosts(
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_plan_that_forgets_a_state_requires_a_binary_that_runs_forget() {
+    use serde_json::{json, Value};
+    let dir = app("forget-state");
+    let manifest = Manifest::read(&dir).unwrap();
+    let target = "aarch64-apple-darwin";
+    let build = |reset: &str| {
+        let src = format!("component App\n  state theme = \"light\" persist\n  action reset\n    {reset}\n  view\n    button \"Reset\" press=reset\n");
+        std::fs::write(dir.join("app.contract"), src).unwrap();
+        let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
+        let compat =
+            crate::compatibility_id(&dir, "macos", target, &manifest, Some(""), false).unwrap();
+        (plan, compat)
+    };
+    let (assigns, installed) = build("theme = \"light\"");
+    let (forgets, forgetting) = build("forget theme");
+    assert!(!exact_runner::uses::forgets_state(&assigns));
+    assert!(exact_runner::uses::forgets_state(&forgets));
+    // An app that never forgets keeps its id; one that does moves to a cohort that runs it.
+    assert!(installed.inputs.get("forgetState").is_none());
+    assert_ne!(forgetting.id, installed.id);
+    let mut inputs = forgetting.inputs;
+    assert_eq!(
+        inputs.as_object_mut().unwrap().remove("forgetState"),
+        Some(json!(true))
+    );
+    assert_eq!(inputs, installed.inputs);
+    for (plan, expected) in [(assigns, Value::Null), (forgets, json!(true))] {
+        let graph =
+            crate::receipt::plan_graph(&plan.encode(), &installed.inputs, target, &dir).unwrap();
+        assert_eq!(graph["artifacts"][0]["requires"]["forgetState"], expected);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

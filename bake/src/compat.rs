@@ -354,6 +354,11 @@ pub(crate) fn compatibility_id_inner(
             break;
         }
     }
+    // A binary from before `forget <slot>` would take the update and keep the value.
+    if shipped().any(exact_runner::uses::forgets_state) {
+        compat.inputs["forgetState"] = serde_json::json!(true);
+        compat.id = compatibility_digest(&compat.inputs);
+    }
     if !target.contains("watchos") {
         crate::icon_rules::raster_inputs(app_dir, &mut compat.inputs, shipped())?;
         compat.id = compatibility_digest(&compat.inputs);

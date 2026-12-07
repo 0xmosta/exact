@@ -4656,25 +4656,23 @@ Syntax is only the first layer. In particular:
 - A state's initializer reads only props, injects and the states above it; a
   resource, derive, mutation, action or later state it names is
   `type-initializer-scope` (LLP 1088 D4).
-- `persist` (LLP 1116 D5) keeps a root state across launches under its name: a
-  stored value of its type replaces the initializer's before the first frame.
-  Successful commits update stored values; on the web JS target, a key absent at
-  launch stays absent until a standing commit leaves the state at another
-  storable value, and from then on every standing value is stored (a return to
-  the initial value included). Only a
+- `persist` (LLP 1116 D5, LLP 1018 D2) keeps a root state across launches under
+  its name: a stored value of its type replaces the initializer's before the
+  first frame, and from the first standing commit that leaves the state at
+  another storable value, the store holds the state's value after each commit
+  that stands (a return to the initial value included). Only a
   number, string or bool, or an option or list of one, at most 16 KB as JSON;
   a record, a list of records or a state holding an action is
   `type-persist-type` (keep app data in a source), a child's state
   `type-persist-child`, a derive `syntax-persist-derive`.
   `persist window` uses the same types and limit and restores the value in the
   window that saved it. A fresh window uses the initializer.
-  On the web JS target, `forget <slot>` in an action removes the stored value
-  of a root `persist` or `persist window` state and restores its initial value
-  in that commit (LLP 1018 D2). The key stays absent until a commit leaves the
-  state at a different storable value.
-  Each tab that sees a shared key's removal restores its own initial value.
-  Runner hosts refuse `forget` at build time (`lower-forget-host`), and so
-  does `contract build`, which checks the plan they run.
+  `forget <name>` in an action removes the stored value of a root `persist` or
+  `persist window` state and restores the initial value in that commit. The key
+  stays absent until a standing commit leaves the state at another storable
+  value. Another open tab or window that sees a shared key's removal restores
+  its own initial value without writing it back. The terminal keeps no
+  persisted state, so a terminal build refuses `forget` (`lower-forget-host`).
 - An action sends one mutation at most once on any path: a second send forgets
   the first's reply (LLP 1016 D5), so it is `analyze-send-twice` — unless the
   mutation is `queue`, whose sends each wait their turn (LLP 1092 D6), or

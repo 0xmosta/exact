@@ -5,6 +5,7 @@
 
 use crate::source::{boxed, Read, Source};
 use exact_kernel::Kernel;
+use exact_plan::PersistScope;
 use exact_runner::{Answer, DataError, DataSource, Runner, Store, Value};
 
 const SRC: &str = r#"
@@ -344,7 +345,11 @@ fn a_refused_reply_that_only_drew_is_asked_again_by_no_store_write() {
         body: Vec::new(),
     });
     r.fulfill(ticket, reply).unwrap();
-    r.store_changed(vec![("session".into(), b"ada".to_vec())])
-        .unwrap();
+    r.store_changed(
+        vec![("session".into(), b"ada".to_vec())],
+        PersistScope::App,
+        None,
+    )
+    .unwrap();
     assert_eq!(r.source::<Drawn>().asks, 1);
 }

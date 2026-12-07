@@ -179,6 +179,7 @@ pub(crate) fn emit(
             "eventRecordFields",
             "dropAcceptEndings",
             "listedInput",
+            "forgetState",
         ] {
             let value = &entry_graph["artifacts"][0]["requires"][key];
             if !value.is_null() {
@@ -993,6 +994,9 @@ fn artifact_graph(
     }
     if plan.needs_extended_event_records() {
         requires.insert("eventRecordFields".into(), json!(true));
+    }
+    if exact_runner::uses::forgets_state(plan) {
+        requires.insert("forgetState".into(), json!(true));
     }
     let platform = inputs["platform"].as_str().unwrap_or("");
     if crate::drop_accept_endings::required(plan, platform, target) {

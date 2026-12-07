@@ -72,10 +72,11 @@ impl Lowerer<'_> {
                 asm.store_slot(self.slot_named(target));
             }
             Stmt::Forget { target, span } => {
-                if self.profile != crate::Profile::WebJs {
+                // The terminal host boots with no store and takes no writes.
+                if self.profile == crate::Profile::Terminal {
                     return crate::err(
                         "lower-forget-host",
-                        format!("`forget {target}` requires the web JS target"),
+                        format!("`forget {target}`: the terminal keeps no persisted state"),
                         *span,
                     );
                 }
@@ -159,7 +160,7 @@ impl Lowerer<'_> {
                          `scrollBy(\"id\", x, y)` scrolls a named one",
                     ),
                     crate::Profile::Watch => Some("watchOS does not run `scrollBy(x, y)`"),
-                    crate::Profile::Web | crate::Profile::WebJs => None,
+                    crate::Profile::Web => None,
                 };
                 if let Some(message) = refused.filter(|_| name == "scrollBy" && args.len() == 2) {
                     return crate::err("lower-scroll-by-host", message, *span);

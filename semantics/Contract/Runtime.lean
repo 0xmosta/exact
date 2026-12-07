@@ -253,6 +253,9 @@ structure Config where
   nexts : List (String × F64) := []
   /-- The rows of instances' sends to children's mutations. -/
   sendRows : List SendRow := []
+  /-- Persisted root states absent from the launch store that have not left
+  their boot value (LLP 1018 D2). -/
+  persistedRest : List (String × Value) := []
   deriving Inhabited
 
 /-- A step's outcome, as a host sees it. -/
@@ -812,7 +815,8 @@ def runAction (p : Program) (o : Oracle) (c : Config) (name : String) (args : Li
               (({ c with slots, settled := st, store := live, view, timers,
                          commands := c.commands ++ hostCommands fx.commands, queued,
                          armed := armThens p c.armed answered c.now,
-                         sendRows := landSends p c.sendRows sent c.now live
+                         sendRows := landSends p c.sendRows sent c.now live,
+                         persistedRest := keepRest c.persistedRest slots
                        }.unstall).armNexts p, .ok)
             | .error e =>
               ({ c with slots, settled := st, store, poisoned := true,
@@ -868,15 +872,6 @@ def nextCommit (p : Program) (o : Oracle) (c : Config) (m : String) : Config × 
           | .error e => ({ c₀ with slots, settled := st, poisoned := true, queued := [], stalled := [],
                                     nexts := [] }, .poisoned e)
 
-/-- A root slot's boot value (LLP 1116 D5): for a persisted state, the
-store's value when it is one of the state's type; otherwise `v`, the
-initializer's (a value of another shape is ignored, as the runner keeps
-the initializer's and journals it). -/
-def restore (p : Program) (o : Oracle) (st : StateDecl) (v : Value) : Value :=
-  match st.persist, lookup st.name o.stored with
-  | true, .some w => if conforms p w st.ty then w else v
-  | _, _ => v
-
 /-- The root slots at boot, in declaration order (an initializer reads the
 slots before it), then the mutations' (`none`). A late slot holds `()`
 until boot settlement is done (the runner's slots start as unit). -/
@@ -897,31 +892,6 @@ def initSlots (p : Program) (o : Oracle) : Result (List (String × Value)) := do
           s!"slot `{st.name}` initialized with the wrong type")
       pure (slots ++ [(st.name, restore p o st v)])) []
   pure (slots ++ p.mutations.map (·.name, Value.none))
-
-/-- A restored value is of the state's type when the initializer's is. -/
-theorem restore_conforms {p : Program} {o : Oracle} {st : StateDecl} {v : Value}
-    (h : conforms p v st.ty = true) : conforms p (restore p o st v) st.ty = true := by
-  unfold restore
-  split
-  · split
-    · assumption
-    · exact h
-  · exact h
-
-/-- A restored value is the initializer's, or the store's for a persisted
-state, of its type. -/
-theorem restore_cases (p : Program) (o : Oracle) (st : StateDecl) (v : Value) :
-    restore p o st v = v ∨ (st.persist = true ∧ lookup st.name o.stored = .some (restore p o st v) ∧
-      conforms p (restore p o st v) st.ty = true) := by
-  unfold restore
-  cases hp : st.persist <;> cases hl : lookup st.name o.stored
-  · exact .inl rfl
-  · exact .inl rfl
-  · exact .inl rfl
-  · rename_i w
-    by_cases hc : conforms p w st.ty = true
-    · simp [hc]
-    · simp only [hc]; exact .inl rfl
 
 /-- The timers boot starts, one per task. -/
 def startTimers (p : Program) (slots : List (String × Value)) : Result (List Timer) :=
@@ -988,7 +958,9 @@ def boot (p : Program) (o : Oracle) : Config × Outcome :=
       | .ok (view, live) =>
         match gateStep p slots st 0 timers live view with
         | .error e => (empty, .refused e)
-        | .ok timers => ({ slots, settled := st, store := live, view, now := 0, timers }, .ok)
+        | .ok timers =>
+          ({ slots, settled := st, store := live, view, now := 0, timers,
+             persistedRest := initialRest p o slots }, .ok)
       -- A view that fails to render at boot fails the boot: there is no
       -- runner to poison.
       | .error e => (empty, .refused e)

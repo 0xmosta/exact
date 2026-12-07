@@ -1,11 +1,12 @@
 import { hostFixtureFile as readFileSync } from './glue-fixture.mjs';
-// The page's store writes (navigation.js `storeInPage`): kept answers share
+// The page's store (navigation/store.js). Its writes: kept answers share
 // `localStorage`'s quota with the app's secrets and persisted states, and
-// are the cache among them (LLP 1027 D4).
+// are the cache among them (LLP 1027 D4). Its reads: what the first boot
+// reads, and the writes that failed and are still owed (LLP 1018 D2).
 import { test, expect } from 'bun:test';
-import { storeInPage, pageStore } from '../navigation/store.js';
+import { storeInPage, pageStore, pageEntries, WINDOW_STATE } from '../navigation/store.js';
 import vm from 'node:vm';
-import { glueDeclarations } from './glue-fixture.mjs';
+import { glueDeclarations, wasmSource } from './glue-fixture.mjs';
 
 /** A `localStorage` of `quota` characters, keys and values together, refusing as a browser does. */
 function page(quota, entries = {}) {
@@ -72,6 +73,90 @@ test('a batch with no store ops retries failures, once per name until success or
   blocked = true; await apply(write('obsolete'));
   await apply(write(null)); blocked = false; await apply();
   expect(storage.getItem('exact.secret.token')).toBeNull();
+});
+
+test('a failed write is owed while its key holds what it held at the failure', async () => {
+  const storage = page(1000, { 'exact.state.theme': '"light"' }), set = storage.setItem;
+  let refusing = true;
+  storage.setItem = (k, v) => { if (refusing && k === 'exact.state.theme') throw new Error('unavailable'); set(k, v); };
+  const load = async () => (await import('../storage-environment.js')).retrySecretWrite;
+  const store = pageStore(load, () => storage, () => {}, { request: (_key, work) => work() });
+  store.set('exact.state.theme', '"dark"');
+  await store.flush();
+  // Another tab's write to another key leaves the choice owed; one to its key supersedes it, and its retry with it, so
+  // that tab's return to the value seen at the failure stands.
+  set('exact.state.b', '9');
+  expect(store.owed(false)).toEqual([['exact.state.theme', '"dark"']]);
+  expect(store.owed(true)).toEqual([]);
+  set('exact.state.theme', '"red"');
+  expect(store.owed(false)).toEqual([]);
+  set('exact.state.theme', '"light"');
+  expect(store.owed(false)).toEqual([]);
+  refusing = false;
+  await store.flush();
+  expect(storage.getItem('exact.state.theme')).toBe('"light"');
+});
+
+test("another tab's write to a key lets go of a failed write to it, even when the key holds the value seen at the failure", async () => {
+  const storage = page(1000, { 'exact.state.theme': '"light"', 'exact.state.size': '1' }), set = storage.setItem;
+  let refusing = true;
+  storage.setItem = (k, v) => { if (refusing) throw new Error('unavailable'); set(k, v); };
+  const load = async () => (await import('../storage-environment.js')).retrySecretWrite;
+  const session = page(1000), setSession = session.setItem;
+  session.setItem = (k, v) => { if (refusing) throw new Error('unavailable'); setSession(k, v); };
+  const store = pageStore(load, name => name.startsWith(WINDOW_STATE) ? session : storage, () => {}, { request: (_key, work) => work() });
+  store.set('exact.state.theme', '"dark"');
+  store.set('exact.state.size', '2');
+  store.set(WINDOW_STATE + 'draft', '"x"');
+  await store.flush();
+  // The other tab chooses red, then light again, before this one hears of either.
+  set('exact.state.theme', '"red"');
+  set('exact.state.theme', '"light"');
+  store.heard('exact.state.theme', false);
+  expect(store.owed(false)).toEqual([['exact.state.size', '2']]);
+  // A cleared area lets go of every failed write to it, and only to it.
+  store.heard(null, false);
+  expect(store.owed(false)).toEqual([]);
+  expect(store.owed(true)).toEqual([[WINDOW_STATE + 'draft', '"x"']]);
+  refusing = false;
+  await store.flush();
+  expect(storage.getItem('exact.state.theme')).toBe('"light"');
+  expect(storage.getItem('exact.state.size')).toBe('1');
+});
+
+test('a browser without toWellFormed reads the store, a lone surrogate as U+FFFD', () => {
+  const toWellFormed = String.prototype.toWellFormed;
+  delete String.prototype.toWellFormed;
+  globalThis.localStorage = page(1000, { 'exact.state.theme': '"dark"', 'exact.secret.token': 'a\ud800b\ud83d\ude00' });
+  try {
+    expect(pageEntries(false)).toEqual([['exact.state.theme', '"dark"'], ['token', 'a\ufffdb\ud83d\ude00']]);
+  } finally {
+    String.prototype.toWellFormed = toWellFormed;
+    delete globalThis.localStorage;
+  }
+});
+
+test('the first boot reads both storage areas, and one it cannot read warns and is left out', () => {
+  const area = (key, value, refused) => ({ length: 1, key: () => key, getItem() {
+    if (refused) throw new Error('storage unavailable');
+    return value;
+  } });
+  for (const refused of [false, true]) {
+    const stored = [], warnings = [];
+    const f = vm.createContext({ host: { incarnation: 0, wasm: { exact_store: text => { stored.push(text); return 0; } } },
+      agentKeepsStore: true, writeIn: value => value, WINDOW_STATE, console: { warn: (...args) => warnings.push(args) },
+      localStorage: area('exact.state.theme', '"dark"'), sessionStorage: area(WINDOW_STATE + 'selection', 'a\0b\ud800', refused) });
+    vm.runInContext(glueDeclarations(wasmSource, ['storeName', 'wellFormed', 'pageEntries', 'restoreStore']), f);
+    f.restoreStore();
+    expect(warnings).toEqual(refused ? [['exact: window state', 'Error: storage unavailable']] : []);
+    // Any text reaches the runner: a NUL as itself, a lone surrogate as U+FFFD.
+    const window = refused ? [] : [[WINDOW_STATE + 'selection', 'a\0b\ufffd']];
+    expect(stored.map(text => JSON.parse(text))).toEqual([[['exact.state.theme', '"dark"'], ...window]]);
+    // A replacement carries its runner's store.
+    f.host.incarnation = 1;
+    f.restoreStore();
+    expect(stored).toHaveLength(1);
+  }
 });
 
 test('an inaccessible localStorage cannot safely retry an unobserved secret; a nameless drive never opens it', async () => {

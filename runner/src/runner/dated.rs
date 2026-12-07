@@ -149,7 +149,7 @@ impl<D: DataSource> Runner<D> {
                 }
             }
             for body in &actions {
-                changed |= writes_dated(&mut dated, body);
+                changed |= writes_dated(&mut dated, plan, body);
             }
             if !changed {
                 break;
@@ -164,12 +164,12 @@ impl<D: DataSource> Runner<D> {
 /// what its instructions load since the last statement ended (a write, a
 /// send, a command, a refresh, a dropped value), conditions and both arms
 /// of a conditional expression included; a branch whose condition is dated
-/// marks every write in its arms, to where they join; a `let` bound from
-/// the date, or under such a branch, marks every later read of a local in
-/// the body. Parameters are not followed: they are an event's, at the
-/// device's date, or a mutation's answer, which comes only once the source
-/// is ready.
-fn writes_dated(dated: &mut Dated, body: &[Instruction]) -> bool {
+/// marks every write in its arms, to where they join, a `forget` among them;
+/// a `let` bound from the date, or under such a branch, marks every later
+/// read of a local in the body. Parameters are not followed: they are an
+/// event's, at the device's date, or a mutation's answer, which comes only
+/// once the source is ready.
+fn writes_dated(dated: &mut Dated, plan: &exact_plan::Plan, body: &[Instruction]) -> bool {
     let mut changed = false;
     let (mut statement, mut local) = (false, false);
     // The ends of the dated branches the walk is inside.
@@ -192,11 +192,25 @@ fn writes_dated(dated: &mut Dated, body: &[Instruction]) -> bool {
                 }
                 statement = false;
             }
-            Opcode::Send | Opcode::Command | Opcode::Refresh | Opcode::Pop => statement = false,
+            Opcode::Command => {
+                let slot = forgotten(plan, body, n).filter(|_| decided);
+                changed |= slot.is_some_and(|slot| Dated::mark(&mut dated.slots, slot));
+                statement = false;
+            }
+            Opcode::Send | Opcode::Refresh | Opcode::Pop => statement = false,
             _ => statement |= dated.load(i),
         }
     }
     changed
+}
+
+/// The slot the command at `body[n]` writes when it is `forget <slot>`:
+/// `@forget`, whose one argument is the name loaded just before it.
+fn forgotten(plan: &exact_plan::Plan, body: &[Instruction], n: usize) -> Option<usize> {
+    let name = |i: &Instruction| plan.strings.get(i.args[0] as usize);
+    let target = body[..n].last().filter(|i| i.op == Opcode::Str)?;
+    (name(&body[n]) == Some("@forget"))
+        .then(|| super::persist::persisted_slot(plan, name(target)?))?
 }
 
 /// Where the arms of the branch at `body[at]`, jumping to `target` when its

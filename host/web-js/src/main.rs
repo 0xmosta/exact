@@ -1085,15 +1085,6 @@ fn main() -> ExitCode {
                 }
                 // Every portable symbol role (ledger diary F10).
                 put("symbol-roles.js", symbols::every().as_bytes())?;
-                let forget = dir.join("forget.flag");
-                if out_files.forget {
-                    std::fs::write(&forget, "")
-                        .map_err(|e| format!("{}: {e}", forget.display()))?;
-                } else if let Err(e) = std::fs::remove_file(&forget) {
-                    if e.kind() != std::io::ErrorKind::NotFound {
-                        return Err(format!("{}: {e}", forget.display()));
-                    }
-                }
                 Ok(())
             })();
             if let Err(e) = wrote {

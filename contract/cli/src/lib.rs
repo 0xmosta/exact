@@ -769,13 +769,13 @@ fn game_shortcut_warnings(file: &contract_syntax::File, app_root: &Path) -> Vec<
     out
 }
 
-/// Lower a plan for declaration generation. Surface arguments are checked
-/// separately, and the plan can describe actions specific to the web JS host.
+/// Lower a plan for declaration generation, without the surface-argument check,
+/// which the author's commands make apart ([`surface_findings`]).
 pub fn compile_path_all_unchecked(
     path: &Path,
     mapped: bool,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
-    compile_path_all_warned_with(path, None, mapped, false, None, Profile::WebJs, None, None).0
+    compile_path_all_warned_with(path, None, mapped, false, None, Profile::Web, None, None).0
 }
 
 /// What a build's result and warnings are: the plan or the refusals, and

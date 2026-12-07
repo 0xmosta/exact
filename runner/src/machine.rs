@@ -285,7 +285,7 @@ pub trait Host<V> {
     /// Write `v` to slot `slot`.
     fn store(&mut self, slot: u64, v: V, pc: usize) -> Result<(), Trap>;
     /// Issue command `name` (a pool string).
-    fn command(&mut self, name: u64, args: Vec<V>);
+    fn command(&mut self, name: u64, args: Vec<V>, pc: usize) -> Result<(), Trap>;
     /// The slot mutation `m` writes.
     fn mutation_slot(&self, m: u64, pc: usize) -> Result<u64, Trap>;
     /// Send to mutation `m` from `source` (a pool string).
@@ -758,7 +758,7 @@ pub fn exec<V: Val, H: Host<V>>(
                 ins.args[1] as usize,
                 Trap::StackUnderflow { pc },
             )?;
-            host.command(a0, args);
+            host.command(a0, args, pc)?;
         }
         Opcode::Send => {
             let slot = host.mutation_slot(a0, pc)?;

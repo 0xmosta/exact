@@ -700,6 +700,8 @@ structure CConfig where
   commands : List (String × List Value) := []
   /-- The `then`s armed, as `Contract.Config.armed`. -/
   armed : List (String × ArmedThen) := []
+  /-- Persisted root states still at rest, as `Contract.Config.persistedRest`. -/
+  persistedRest : List (String × Value) := []
   deriving Inhabited
 
 def CConfig.empty : CConfig :=
@@ -771,7 +773,8 @@ def crunAction (p : CProgram) (o : Oracle) (c : CConfig) (f : Frame) (name : Str
           | .ok (view, live) =>
             ({ c with slots, settled := st, store := live, view,
                       commands := c.commands ++ hostCommands fx.commands,
-                      armed := armThens rp c.armed answered c.now }, .ok)
+                      armed := armThens rp c.armed answered c.now,
+                      persistedRest := keepRest c.persistedRest slots }, .ok)
           | .error e =>
             ({ c with slots, settled := st, store, poisoned := true,
                       commands := c.commands ++ hostCommands fx.commands }, .poisoned e)
@@ -798,7 +801,9 @@ def cboot (p : CProgram) (o : Oracle) : CConfig × Outcome :=
       | .error e => (empty, .refused e)
       | .ok st =>
         match renderRoot p slots st 0 [] [] o.everyTab o with
-        | .ok (view, live) => ({ slots, settled := st, store := live, view, now := 0, timers }, .ok)
+        | .ok (view, live) =>
+          ({ slots, settled := st, store := live, view, now := 0, timers,
+             persistedRest := initialRest rp o slots }, .ok)
         | .error e => (empty, .refused e)
 
 def cfindTestId (id : String) : List CVNode → Option CVNode
@@ -923,7 +928,7 @@ derives and resources, the commands, the view. -/
 def CConfig.toConfig (c : CConfig) : Config :=
   { slots := c.slots, settled := c.settled, store := [], view := c.view.map CVNode.toVNode,
     now := c.now, timers := c.timers, poisoned := c.poisoned, commands := c.commands,
-    armed := c.armed }
+    armed := c.armed, persistedRest := c.persistedRest }
 
 /-- `Contract.Observe.dispatchAt` for the unexpanded file: the work due by
 `c.now` first, then the event. -/

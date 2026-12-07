@@ -715,7 +715,8 @@ refused. Avoid unnecessary state that can be calculated from existing values.
 
 Use `state conversation = "" persist window` for a selection that belongs to
 one window. The browser keeps it in `sessionStorage`. Reloading the tab restores
-it. An independent tab or a link with `target="_blank"` starts fresh. A named
+it. Two frames of the app in one tab share it, and each shows the other's changes.
+An independent tab or a link with `target="_blank"` starts fresh. A named
 window with an opener initially receives a copy and then keeps its own values.
 AppKit and UIKit restore the values when the system restores the window or scene.
 
@@ -743,19 +744,22 @@ component App
 - Before the first frame the store is read: a kept value of the state's type
   replaces the initializer's. A missing one keeps the initializer's, and so does
   one of another shape (the state's type changed since), which `logs` names
-  (`persisted state units: the stored value does not fit string: …`).
-- On the web JS target, a state with no stored value at launch stays unstored
-  until a commit that stands leaves it at another value within the limit, so a
-  later release's new initializer reaches a person who never changed it. From
-  then on every change is saved, a return to the initial value included. Native
-  hosts and the wasm web target save the initial value at launch.
+  (`persisted state units: the stored value does not fit string: …`). When
+  another open tab or window, running a release whose type differs, later
+  stores such a value, this one keeps its own value and stores nothing until a
+  commit changes the state.
+- A state with no stored value at launch stays unstored until a commit that
+  stands leaves it at another value within the limit, so a later release's new
+  initializer reaches a person who never changed it. From then on every
+  standing value is saved, a return to the initial value included (LLP 1018 D2).
 - After a commit changes the state, a value within the limit is saved to the page's
   `localStorage`, the app's `UserDefaults` domain on Apple, or a file under the app's
-  data directory on Linux. Renaming the state forgets what was kept.
-- On the web JS target, `forget units` in an action removes the stored choice
-  and restores the state's initial value in that commit. Other tabs restore
-  their own initial values when they see the key's removal. Runner hosts
-  refuse the statement at build time (LLP 1018 D2).
+  data directory on Linux, Windows and Android. Renaming the state forgets what was kept.
+- `forget units` in an action removes the stored choice and restores the
+  state's initial value in that commit, on every GUI host (LLP 1018 D2). Other open
+  tabs or windows restore their own initial values when they see the key's
+  removal, without writing them back. The terminal keeps no persisted state and
+  refuses `forget` (`lower-forget-host`).
 - A release JS web build uses `exact.app/<app-id>/state.<name>`, or
   `exact.app/<app-id>/state.#window.<name>` in `sessionStorage` for `persist window`.
   `setScheme` saves the colour scheme under `exact.app/<app-id>/state.#scheme`, and

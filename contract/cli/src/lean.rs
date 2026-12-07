@@ -1089,7 +1089,7 @@ impl Emitter<'_> {
             ),
             Stmt::Forget { target, span } => {
                 return Err(refuse(
-                    format!("`forget {target}` requires the web JS target"),
+                    format!("`forget {target}` is not modeled in the Lean semantics"),
                     *span,
                 ));
             }

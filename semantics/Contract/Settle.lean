@@ -389,4 +389,48 @@ def settle (p : Program) (o : Oracle) (slots : List (String × Value)) (now : F6
       pass n st
   pass (p.derives.length + p.resources.length + 2) {}
 
+/-- A root slot's boot value (LLP 1116 D5): for a persisted state, the
+store's value when it is one of the state's type; otherwise `v`, the
+initializer's (a value of another shape is ignored, as the runner keeps
+the initializer's and journals it). -/
+def restore (p : Program) (o : Oracle) (st : StateDecl) (v : Value) : Value :=
+  match st.persist, lookup st.name o.stored with
+  | true, .some w => if conforms p w st.ty then w else v
+  | _, _ => v
+
+/-- A restored value is of the state's type when the initializer's is. -/
+theorem restore_conforms {p : Program} {o : Oracle} {st : StateDecl} {v : Value}
+    (h : conforms p v st.ty = true) : conforms p (restore p o st v) st.ty = true := by
+  unfold restore
+  split
+  · split
+    · assumption
+    · exact h
+  · exact h
+
+/-- A restored value is the initializer's, or the store's for a persisted
+state, of its type. -/
+theorem restore_cases (p : Program) (o : Oracle) (st : StateDecl) (v : Value) :
+    restore p o st v = v ∨ (st.persist = true ∧ lookup st.name o.stored = .some (restore p o st v) ∧
+      conforms p (restore p o st v) st.ty = true) := by
+  unfold restore
+  cases hp : st.persist <;> cases hl : lookup st.name o.stored
+  · exact .inl rfl
+  · exact .inl rfl
+  · exact .inl rfl
+  · rename_i w
+    by_cases hc : conforms p w st.ty = true
+    · simp [hc]
+    · simp only [hc]; exact .inl rfl
+
+/-- Persisted root states absent from `o.stored` at launch rest at their boot
+value until a standing commit leaves them at another (LLP 1018 D2). -/
+def initialRest (p : Program) (o : Oracle) (slots : List (String × Value)) : List (String × Value) :=
+  (p.states.filter fun st => st.persist && (lookup st.name o.stored).isNone).filterMap fun st =>
+    (lookup st.name slots).map (st.name, ·)
+
+/-- Drop any resting persisted slot whose committed value left its resting one. -/
+def keepRest (rest : List (String × Value)) (slots : List (String × Value)) : List (String × Value) :=
+  rest.filter fun (name, v₀) => (lookup name slots).any (Value.same v₀)
+
 end Contract

@@ -544,9 +544,8 @@ More: docs/recipes/dates-and-days.md, docs/recipes/timers.md
 names: persisted, remember, localStorage, AsyncStorage, UserDefaults
 
 The host reads a root `state` declared `persist` from storage before the first frame.
-On the web JS target, an unsaved state starts writing to storage when a commit
-first leaves it at a different value. Once saved, a return to the initial value
-is also saved.
+An unsaved state starts writing to storage when a standing commit first leaves it at
+another storable value. Once saved, a return to the initial value is also saved.
 
 ```contract
 component App
@@ -570,12 +569,12 @@ More: docs/recipes/persisted-setting.md
 
 ## forget: reset a remembered setting
 
-On the web JS target, `forget <slot>` removes the stored value of a root state
-declared `persist` or `persist window`. The action restores the state's initial
-value in the same commit. The key stays absent until a commit leaves the state
-at a different storable value. A tab that sees a shared key's removal restores
-its own initial value. Runner hosts refuse the statement at build time
-(LLP 1018 D2).
+`forget <slot>` removes the stored value of a root state declared `persist` or
+`persist window` and restores its initial value in the same commit (LLP 1018 D2).
+The key stays absent until a standing commit leaves the state at another
+storable value. Another open tab or window that sees a shared key's removal
+restores its own initial value without writing it back. The terminal keeps no
+persisted state, so a terminal build refuses `forget` (`lower-forget-host`).
 
 More: docs/recipes/persisted-setting.md
 

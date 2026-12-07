@@ -55,6 +55,16 @@ impl<D: DataSource> Bridge<D> {
     }
 }
 
+type Persisted = [(exact_plan::PersistScope, String, exact_plan::Value)];
+
+/// `Carried::persist_initial` or `persist_rest`, compared as `same_carried` compares values.
+fn same_persisted(a: &Persisted, b: &Persisted) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|((ap, an, av), (bp, bn, bv))| {
+            ap == bp && an == bn && exact_runner::compare::equivalent(av, bv)
+        })
+}
+
 /// Value's language equality merges signed zeros; a reload must preserve
 /// every distinction expressions can observe, including nested values.
 fn same_carried(a: &exact_runner::Carried, b: &exact_runner::Carried) -> bool {
@@ -91,6 +101,9 @@ fn same_carried(a: &exact_runner::Carried, b: &exact_runner::Carried) -> bool {
         read_contents,
         now_ms,
         store,
+        persist_initial,
+        persist_rest,
+        peer_refused,
         forgot_waiting,
         // The commit shares the live fault table (`Runner::share_faults`), so
         // a fault a long poll takes meanwhile does not hold the commit back.
@@ -126,6 +139,9 @@ fn same_carried(a: &exact_runner::Carried, b: &exact_runner::Carried) -> bool {
         && read_contents == &b.read_contents
         && now_ms.to_bits() == b.now_ms.to_bits()
         && store == &b.store
+        && same_persisted(persist_initial, &b.persist_initial)
+        && same_persisted(persist_rest, &b.persist_rest)
+        && peer_refused == &b.peer_refused
         && forgot_waiting == &b.forgot_waiting
         && modes == &b.modes
         && slots.len() == b.slots.len()

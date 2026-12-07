@@ -76,6 +76,12 @@ pub struct Carried {
     pub now_ms: f64,
     /// The store's kept values (LLP 1018): what the host has persisted.
     pub store: Vec<(String, Vec<u8>)>,
+    /// Each persisted slot's initial value, by scope and name (LLP 1018 D2).
+    pub persist_initial: Vec<(exact_plan::PersistScope, String, Value)>,
+    /// The value each unstored persisted slot rests at, by scope and name.
+    pub persist_rest: Vec<(exact_plan::PersistScope, String, Value)>,
+    /// Peer values a commit refused, by store name ([`super::Runner::store_changed`]).
+    pub peer_refused: Vec<(String, Option<Vec<u8>>)>,
     /// What waited and is let go: each queue's waiting sends and each send
     /// made before its source could answer, by mutation name, and each
     /// statement waiting for its module, by its name. Never carried, only
@@ -289,6 +295,9 @@ impl<D: super::DataSource> super::Runner<D> {
             epoch_at_zero: self.time.epoch_at_zero,
             now_ms: self.now_ms,
             store: self.store.snapshot(),
+            persist_initial: self.carried_persisted(|i| self.persist_initial.get(&i)),
+            persist_rest: self.carried_persisted(|i| self.persist_rest.get(&i)),
+            peer_refused: self.peer_refused.clone(),
             forgot_waiting: self.forgot_waiting(),
             faults: (!self.faults.is_empty()).then(|| self.faults.spec()),
             modes: self.modes(),

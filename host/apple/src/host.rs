@@ -628,15 +628,13 @@ impl<D: DataSource> Host<D> {
         } else {
             exact_runner::page::Platform::Ios
         };
+        // The boot sends the window archive, empty or not, exactly when the plan
+        // declares `persist window`: its absence tells Swift that the window keeps
+        // no state (`finishWindowState`, LLP 1018 D2).
         let window_state_changed = plan
             .slots
             .iter()
-            .any(|row| row.persist == exact_plan::PersistScope::Window)
-            || carried.is_some_and(|c| {
-                c.store
-                    .iter()
-                    .any(|(k, _)| k.starts_with(exact_runner::Store::WINDOW_STATE))
-            });
+            .any(|row| row.persist == exact_plan::PersistScope::Window);
         let runner = platform.boot(|| {
             Runner::boot_with_delivery_linked(
                 links.runner,

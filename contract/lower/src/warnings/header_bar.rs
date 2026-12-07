@@ -589,9 +589,7 @@ pub(crate) fn refused(
     profile: crate::Profile,
 ) -> Vec<LowerError> {
     let ios_bar = match profile {
-        crate::Profile::Web | crate::Profile::WebJs => {
-            crate::icons::shipped().iter().any(|t| t.name == "ios")
-        }
+        crate::Profile::Web => crate::icons::shipped().iter().any(|t| t.name == "ios"),
         crate::Profile::Terminal | crate::Profile::Watch => false,
     };
     if !ios_bar {
