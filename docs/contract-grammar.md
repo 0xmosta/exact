@@ -228,11 +228,11 @@ is an absolute target and its `translate` adds a 2D offset without changing
 layout. The web hit area moves with the paint, while native hosts keep the
 unpressed hit area.
 
-On the web, press-in uses the `:active` list, falling back to the node's list
-and then to platform timing. The node's list times the release, so a press with
-a `transition` only in `:active` releases on platform timing. A property left
-out of the selected list lands at once. Write `transition="none"` on the node
-for an immediate release.
+On the web, Linux, Windows and Android, press-in uses the `:active` list,
+falling back to the node's list and then to platform timing. The node's list
+times the release, so a press with a `transition` only in `:active` releases on
+platform timing. A property left out of the selected list lands at once. Write
+`transition="none"` on the node for an immediate release.
 
 ```text
 style Press

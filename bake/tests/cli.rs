@@ -268,10 +268,16 @@ fn cargo_bake_prints_the_compilers_warnings() {
             .filter(|line| line.contains(" warning [active-transition-host] "))
             .collect();
         assert_eq!(warned.len(), 1, "EXACT_FORMA_SWIFT={swift}: {said}");
+        let (location, detail) = warned[0]
+            .split_once(" warning [active-transition-host] ")
+            .unwrap_or_else(|| panic!("missing warning header: {}", warned[0]));
         assert!(
-            warned[0].starts_with(&format!("{}:5:", app.0.join("app.contract").display()))
-                && warned[0].contains("on ios (")
-                && warned[0].contains("on linux ("),
+            location.starts_with(&format!("{}:5:", app.0.join("app.contract").display())),
+            "{}",
+            warned[0]
+        );
+        assert!(
+            detail.contains("on ios (") && !detail.contains("linux"),
             "{}",
             warned[0]
         );

@@ -9925,21 +9925,19 @@ shorthand (LLP 1061 D7). On a custom node the authored paint replaces the host's
 default press and moves under Reduce Motion too. Native buttons keep their own
 feedback beneath the authored paint.
 
-On the web, the `:active` list times the press going in, falling back to the
-node's list when `:active` leaves it unwritten. The node's list times the release.
-A property left out of the selected list lands at once. If only `:active` writes
-a list, the release uses the web's 120 ms ease. Write `transition="none"` on the
-node for an immediate release. Native buttons' authored colours land at once
-in both directions. With neither list written, custom nodes use the 120 ms ease
-and native buttons' authored overrides land at once.
+On the web, Linux, Windows and Android, the `:active` list times the press going
+in, falling back to the node's list when `:active` leaves it unwritten. The
+node's list times the release. A property left out of the selected list lands at
+once. If only `:active` writes a list, the release uses the host's platform
+timing: 120 ms on the web, GTK's button timing on Linux, WinUI's on Windows and
+Compose's default spring on Android. Write `transition="none"` on the node for an
+immediate release. Native buttons' authored colours land at once in both
+directions. With neither list written, custom nodes use that platform timing and
+native buttons' authored overrides land at once.
 
-Linux, Windows and Android use the node's list for both edges. Custom nodes
-without a list use GTK's button timing on Linux, WinUI's on Windows and Compose's
-default spring on Android. Native buttons' authored colours land at once, as do
-their opacity, scale and translate unless the node's list covers them. Apple
-hosts ease authored press paint over 120 ms both ways. A build warning
-(`active-transition-host`) names shipped targets that still use these timings
-when a style writes `transition` in `:active`.
+Apple hosts ease authored press paint over 120 ms both ways. A build warning
+(`active-transition-host`) names shipped Apple targets when a style writes
+`transition` in `:active`.
 
 The `translate` of `:active`
 is an offset added to the node’s own translation: `translate="4px 4px"` moves a button onto an offset shadow

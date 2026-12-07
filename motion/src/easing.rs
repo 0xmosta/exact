@@ -251,6 +251,26 @@ impl Easing {
         self.progress_from(input, false)
     }
 
+    /// Sample during the active interval. Compare discontinuities against
+    /// their deadlines because the input ratio can round across them.
+    pub(crate) fn progress_before_end(&self, input: f64, reached: impl Fn(f64) -> bool) -> f64 {
+        debug_assert!((0.0..=1.0).contains(&input));
+        if let Self::PiecewiseLinear(stops) = self {
+            return piecewise(stops, input, reached);
+        }
+        let Self::Steps { count, position } = *self else {
+            return self.progress(input);
+        };
+        let count = f64::from(count);
+        let candidate = (input * count).ceil();
+        let step = if reached(candidate / count) {
+            candidate
+        } else {
+            candidate - 1.0
+        };
+        step_output(count, position, step.min(count - 1.0))
+    }
+
     /// [`Easing::progress`] with CSS Easing 1 §3.2's before flag: when set, a
     /// step easing at one of its jumps takes the step below it.
     pub fn progress_from(&self, input: f64, before: bool) -> f64 {
@@ -263,7 +283,7 @@ impl Easing {
             Easing::EaseInOut => bezier(0.42, 0.0, 0.58, 1.0, x),
             Easing::CubicBezier { x1, y1, x2, y2 } => bezier(*x1, *y1, *x2, *y2, x),
             Easing::Steps { count, position } => steps(*count, *position, x, before),
-            Easing::PiecewiseLinear(stops) => piecewise(stops, x),
+            Easing::PiecewiseLinear(stops) => piecewise(stops, x, |stop| x >= stop),
         }
     }
 }
@@ -335,26 +355,25 @@ fn solve_bezier_t(x1: f64, x2: f64, x: f64) -> f64 {
 
 /// CSS Easing §2.3.2, the step-easing output procedure.
 fn steps(count: u16, position: StepPosition, x: f64, before: bool) -> f64 {
-    let count = count as f64;
-    let mut current = (x * count).floor();
-    if matches!(position, StepPosition::JumpStart | StepPosition::JumpBoth) {
-        current += 1.0;
-    }
-    if before && (x * count) % 1.0 == 0.0 {
+    let count = f64::from(count);
+    let input = x * count;
+    let mut current = input.floor();
+    if before && input.fract() == 0.0 {
         current -= 1.0;
     }
-    if current < 0.0 {
-        current = 0.0;
+    step_output(count, position, current)
+}
+
+fn step_output(count: f64, position: StepPosition, mut current: f64) -> f64 {
+    if matches!(position, StepPosition::JumpStart | StepPosition::JumpBoth) {
+        current += 1.0;
     }
     let jumps = match position {
         StepPosition::JumpStart | StepPosition::JumpEnd => count,
         StepPosition::JumpNone => count - 1.0,
         StepPosition::JumpBoth => count + 1.0,
     };
-    if current > jumps {
-        current = jumps;
-    }
-    current / jumps
+    current.clamp(0.0, jumps) / jumps
 }
 
 /// CSS Easing 2 §2.1.2's `linear()` output (Editor's Draft, 2026-02-23): at
@@ -365,29 +384,27 @@ fn steps(count: u16, position: StepPosition, x: f64, before: bool) -> f64 {
 /// One case follows Chrome (155) instead of the draft, because the web host
 /// plays the browser's: before the first stop, when the first two share an
 /// input, Chrome holds the second's output where the draft says the first's.
-fn piecewise(stops: &[LinearStop], x: f64) -> f64 {
-    let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
+fn piecewise(stops: &[LinearStop], x: f64, reached: impl Fn(f64) -> bool) -> f64 {
+    let Some(first) = stops.first() else {
         return x;
     };
     if stops.len() == 1 {
         return first.output;
     }
-    if let Some(at) = stops.iter().rev().find(|s| s.input == x) {
-        return at.output;
-    }
-    let (a, b) = if x < first.input {
-        (stops[0], stops[1])
-    } else if x > last.input {
-        (stops[stops.len() - 2], stops[stops.len() - 1])
-    } else {
-        let b = stops
-            .iter()
-            .position(|s| s.input > x)
-            .expect("x is below the last stop");
-        (stops[b - 1], stops[b])
+    let next = stops.partition_point(|stop| reached(stop.input));
+    let (a, b, x) = match next {
+        0 => (stops[0], stops[1], x.min(first.input)),
+        n if n == stops.len() => (stops[n - 2], stops[n - 1], x.max(stops[n - 1].input)),
+        n => {
+            let (a, b) = (stops[n - 1], stops[n]);
+            (a, b, x.clamp(a.input, b.input))
+        }
     };
-    if a.input == b.input {
+    if a.input == b.input || x == b.input {
         return b.output;
+    }
+    if x == a.input {
+        return a.output;
     }
     a.output + (b.output - a.output) * (x - a.input) / (b.input - a.input)
 }

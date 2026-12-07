@@ -2263,12 +2263,13 @@ changes with ordinary app commits. `none` clears the offset. The node remains
 the containing block of its absolute descendants in either press state and
 when a computed target is `none` (LLP 1074).
 
-On the web, press-in uses the `:active` list, falling back to the node's list
-and then to platform timing. The node's list times the release, so a press with
-a `transition` only in `:active` releases on platform timing. A property left
-out of the selected list lands at once. Write `transition="none"` on the node
-for an immediate release. The `active-transition-host` build warning names
-shipped targets that still use their earlier press timing.
+On the web, Linux, Windows and Android, press-in uses the `:active` list,
+falling back to the node's list and then to platform timing. The node's list
+times the release, so a press with a `transition` only in `:active` releases on
+platform timing. A property left out of the selected list lands at once. Write
+`transition="none"` on the node for an immediate release. The
+`active-transition-host` build warning names shipped targets that still use
+their earlier press timing.
 
 Layout stays unchanged. On the web, the hit area moves with the paint, as
 CSS does, and the browser's click rules apply. Native hosts keep the unpressed

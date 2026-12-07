@@ -1041,8 +1041,8 @@ to the ideal end state). Still out: `rotate` and `translate` in a look, and
 **Expanded (Charlie, 2026-12-05, expo/exact#3306; LLP 1061 D7; take waived):**
 `:active` takes `transition`, which times the press going in, as CSS's
 `:active { transition }` does; the node's own times the release. Consumer: a
-press that goes down in 60 ms and springs back in 280. The web shows it, then
-the painted hosts; the build warns, naming the target, while an Apple host does
+press that goes down in 60 ms and springs back in 280. The web and the painted
+hosts show it; the build warns, naming the target, while an Apple host does
 not time an authored press by any `transition`. Still out: a `transition` in
 `:hover`, `:focus-visible`, `:disabled` or `:checked`, and the transition
 longhands.

@@ -140,10 +140,16 @@ component App
             .collect::<Vec<_>>()
     };
 
-    // Web-only app gets no warning.
+    // Web and painted targets honour `:active transition`, so shipping them alone gets no warning.
     assert!(collect(&app("active-tr-web", "\"web\": {}", view)).is_empty());
+    assert!(collect(&app(
+        "active-tr-painted",
+        "\"linux\": {}, \"windows\": {}, \"android\": {}, \"web\": {}",
+        view,
+    ))
+    .is_empty());
 
-    // App shipping iOS and Linux gets one line for two buttons sharing one `style`, at its span.
+    // App shipping iOS and Linux gets one line for two buttons sharing one `style`, naming only iOS.
     let both = collect(&app(
         "active-tr-ios-linux",
         "\"ios\": {}, \"linux\": {}, \"web\": {}",
@@ -156,10 +162,7 @@ component App
             && both[0]
                 .message
                 .contains("120 ms both ways there, whatever `transition` says")
-            && both[0].message.contains("linux")
-            && both[0]
-                .message
-                .contains("the press goes in on the node's own `transition` there")
+            && !both[0].message.contains("linux")
             && !both[0].message.contains("host.web"),
         "{}",
         both[0].message
@@ -192,10 +195,16 @@ component App
     ));
     let lines: Vec<u32> = all.iter().map(|w| w.span.line).collect();
     assert_eq!(lines, vec![5, 20, 24, 28], "{all:?}");
-    for host in ["ios", "macos", "linux", "windows", "android"] {
+    for host in ["ios", "macos"] {
         assert!(all[0].message.contains(host), "missing {host}: {}", all[0]);
     }
-    assert!(!all[0].message.contains("host.web"), "{}", all[0]);
+    for host in ["linux", "windows", "android", "host.web"] {
+        assert!(
+            !all[0].message.contains(host),
+            "unexpected {host}: {}",
+            all[0]
+        );
+    }
 }
 
 #[test]
