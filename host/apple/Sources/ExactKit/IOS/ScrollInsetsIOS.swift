@@ -542,8 +542,8 @@ extension NodeView {
             let consumedBefore = groupedOwner ? (sv as? BandConsumer)?.consumedBand : nil
             if let terms = extras?.scrollTerms {
                 let next = ScrollInsetsIOS.edgeInsets(terms.reach)
-                let reachChanged = !reachGiven || reach != next
-                if reachChanged { setReach(next, settleGrouped: false) } else { placeScroll(sv) }
+                if reach != next { setReach(next, settleGrouped: false) }
+                else { if !reachGiven { more.reachGiven = true }; placeScroll(sv) }
             } else {
                 if reach != .zero { setReach(.zero, settleGrouped: false) } else { placeScroll(sv) }
             }

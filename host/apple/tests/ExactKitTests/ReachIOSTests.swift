@@ -324,6 +324,128 @@ final class ReachIOSTests: XCTestCase {
             XCTAssertFalse(ancestor.hitBounds.contains(CGPoint(x: 20, y: -bandTop / 2)))
         }
     }
+    /// Recycling a collection row whose inner scroller carried D13/D14 reach and scroll terms clears those terms,
+    /// releases D14 insets without queuing a scroll event on a parked view, keeps the reused child at its window-space
+    /// position, and lets direct zero-reach `writeTerms()` place the scroll view (LLP 1123 D13, D14; LLP 1068).
+    func testRecycledCollectionRowClearsScrollTermsAndInsets() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        let p = Presenter()
+        host.view.addSubview(p.viewport)
+        p.viewport.frame = host.view.bounds
+        defer { p.reset(); window.isHidden = true }
+
+        p.apply(wireBatch([
+            ["op": "collections", "items": [["view": 1, "revision": 1, "scrollSequence": 0, "count": 10,
+                "totalExtent": 1200, "rows": [["view": 2, "root": 2, "epoch": 1]], "correction": NSNull()]]],
+            ["op": "create", "id": 1, "kind": "list", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 2, "kind": "view", "style": [:]],
+            ["op": "create", "id": 3, "kind": "scroll", "style": ["overflow_x": "scroll", "overflow_y": "hidden"], "handlers": ["scroll"]],
+            ["op": "create", "id": 6, "kind": "view", "style": [:]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "children", "id": 2, "ids": [3]],
+            ["op": "children", "id": 3, "ids": [6]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 2, "x": 80.0, "y": 0.0, "w": 240.0, "h": 120.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 240.0, "h": 120.0],
+            ["op": "frame", "id": 6, "x": 0.0, "y": 0.0, "w": 60.0, "h": 40.0],
+            ["op": "content", "id": 1, "w": 400.0, "h": 1200.0],
+            ["op": "content", "id": 3, "w": 1000.0, "h": 120.0],
+            ["op": "scrollTerms", "id": 3, "scrollTerms": [
+                "reach": [0.0, 0.0, 0.0, 80.0],
+                "reserved": [NSNull(), NSNull(), NSNull(), 80.0],
+                "keyboard": [0.0, 0.0, 0.0, 0.0],
+                "bandReaches": [false, false, false, true],
+                "container": [false, false, false, true],
+            ]],
+        ]))
+        let oldRow = try XCTUnwrap(p.views[2]), oldInner = try XCTUnwrap(p.views[3])
+        XCTAssertEqual(oldRow.frame, CGRect(x: 0, y: 0, width: 320, height: 120), "wrapper expanded left for reaching inner scroller")
+        XCTAssertEqual(oldRow.laidOutOrigin, CGPoint(x: 80, y: 0))
+        XCTAssertEqual(oldInner.reach.left, 80)
+
+        // Queue a scroll event before retiring so a stale main-queue callback with the old incarnation is pending
+        // when the parked node is reused in the same turn.
+        var scrolled: [UInt32] = []
+        p.onScroll = { id, _ in scrolled.append(id) }
+        defer { p.onScroll = nil }
+        oldInner.queueScrollEvent()
+        XCTAssertTrue(oldInner.scrollEventQueued)
+        var stillQueuedAfterStale = false
+        DispatchQueue.main.async { stillQueuedAfterStale = oldInner.scrollEventQueued }
+
+        // Retire the row into `NodePool` (parent destroyed before children, then `children` updated, as the runner emits).
+        p.apply(wireBatch([
+            ["op": "collections", "items": [["view": 1, "revision": 2, "scrollSequence": 0, "count": 10,
+                "totalExtent": 1200, "rows": [], "correction": NSNull()]]],
+            ["op": "destroy", "id": 2],
+            ["op": "destroy", "id": 3],
+            ["op": "destroy", "id": 6],
+            ["op": "children", "id": 1, "ids": []],
+        ]))
+        XCTAssertEqual(p.pool.parks, 1, "the row and its inner scroller parked in NodePool")
+        XCTAssertEqual(oldInner.reach, .zero)
+        XCTAssertFalse(oldInner.reachGiven)
+        XCTAssertNil(oldInner.extras?.scrollTerms, "retired scrollTerms cleared on recycle")
+        XCTAssertFalse(oldInner.scrollEventQueued, "releasing D14 insets on a parked scroller does not queue a scroll event")
+
+        // Reuse the parked tree for a new row with no scroll terms and assert visible child placement in the window.
+        p.apply(wireBatch([
+            ["op": "collections", "items": [["view": 1, "revision": 3, "scrollSequence": 0, "count": 10,
+                "totalExtent": 1200, "rows": [["view": 4, "root": 4, "epoch": 1]], "correction": NSNull()]]],
+            ["op": "create", "id": 4, "kind": "view", "style": [:]],
+            ["op": "create", "id": 5, "kind": "scroll", "style": ["overflow_x": "scroll", "overflow_y": "hidden"], "handlers": ["scroll"]],
+            ["op": "create", "id": 7, "kind": "view", "style": [:]],
+            ["op": "children", "id": 4, "ids": [5]],
+            ["op": "children", "id": 5, "ids": [7]],
+            ["op": "children", "id": 1, "ids": [4]],
+            ["op": "frame", "id": 4, "x": 80.0, "y": 120.0, "w": 240.0, "h": 120.0],
+            ["op": "frame", "id": 5, "x": 0.0, "y": 0.0, "w": 240.0, "h": 120.0],
+            ["op": "frame", "id": 7, "x": 0.0, "y": 0.0, "w": 60.0, "h": 40.0],
+            ["op": "content", "id": 5, "w": 1000.0, "h": 120.0],
+        ]))
+        let newRow = try XCTUnwrap(p.views[4]), newInner = try XCTUnwrap(p.views[5]), newItem = try XCTUnwrap(p.views[7])
+        let newScroll = try XCTUnwrap(newInner.scroll)
+        XCTAssertEqual(p.pool.takes, 1, "the parked tree was taken for the new row")
+        XCTAssertTrue(newRow === oldRow)
+        XCTAssertTrue(newInner === oldInner)
+        XCTAssertEqual(newRow.frame, CGRect(x: 80, y: 120, width: 240, height: 120), "reused wrapper keeps its laid-out frame")
+        XCTAssertEqual(newRow.frame, newRow.placedFrame)
+        XCTAssertEqual(newRow.laidOutOrigin, .zero)
+        XCTAssertEqual(newInner.reach, .zero)
+        XCTAssertFalse(newInner.reachGiven)
+        XCTAssertNil(newInner.extras?.scrollTerms)
+        XCTAssertEqual(newInner.frame, CGRect(x: 0, y: 0, width: 240, height: 120))
+        XCTAssertEqual(newScroll.frame, CGRect(x: 0, y: 0, width: 240, height: 120))
+        XCTAssertEqual(newScroll.contentInset, .zero, "D14 insets released on recycle")
+        XCTAssertEqual(newItem.convert(newItem.bounds, to: window).minX, 80, accuracy: 0.5, "child sits at the reused row's window-space x")
+        XCTAssertEqual(newItem.convert(newItem.bounds, to: window).minY, 120, accuracy: 0.5)
+        XCTAssertFalse(newInner.scrollEventQueued)
+
+        // Queue a scroll event on the reused row in the same turn and drain the main queue: the stale pre-park
+        // callback must not clear `scrollEventQueued` before the reused row's own callback runs, and only row 5 fires.
+        newInner.queueScrollEvent()
+        XCTAssertTrue(newInner.scrollEventQueued)
+        let drained = expectation(description: "queued scroll events drained")
+        DispatchQueue.main.async { drained.fulfill() }
+        wait(for: [drained], timeout: 2)
+        XCTAssertTrue(stillQueuedAfterStale, "stale pre-park async block does not clear scrollEventQueued for the reused row")
+        XCTAssertFalse(newInner.scrollEventQueued, "reused row's queued scroll event ran and cleared scrollEventQueued")
+        XCTAssertEqual(scrolled, [5], "only the reused row's scroll event delivered")
+
+        // Direct `writeTerms()` with zero-reach terms on a recycled scroller (`!reachGiven && reach == .zero`) still places `sv.frame`.
+        newScroll.frame = CGRect(x: -80, y: 0, width: 320, height: 120)
+        newInner.more.scrollTerms = ScrollInsetsIOS.Terms(reach: [0, 0, 0, 0], reserved: [nil, nil, nil, nil],
+                                                          keyboard: [0, 0, 0, 0], bandReaches: [false, false, false, false],
+                                                          container: [false, false, false, false])
+        newInner.writeTerms()
+        XCTAssertTrue(newInner.reachGiven)
+        XCTAssertEqual(newScroll.frame, CGRect(x: 0, y: 0, width: 240, height: 120), "writeTerms places sv when reach is unchanged and not yet given")
+        XCTAssertEqual(newItem.convert(newItem.bounds, to: window).minX, 80, accuracy: 0.5)
+    }
     private func isScroll(_ hit: UIView?, _ scroll: UIScrollView) -> Bool {
         hit.map { $0 === scroll || $0.isDescendant(of: scroll) } ?? false
     }

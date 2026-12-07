@@ -922,12 +922,12 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         presenter?.scroll(id, event)
     }
     package func queueScrollEvent() {
-        guard handlers.contains("scroll"), !scrollEventQueued else { return }
+        guard incarnation != 0, handlers.contains("scroll"), !scrollEventQueued else { return }
         scrollEventQueued = true
         DispatchQueue.main.async { [weak self, token = incarnation] in
-            guard let self else { return }
+            guard let self, self.incarnation == token else { return }
             self.scrollEventQueued = false
-            if self.incarnation == token { self.sendScrollEvent() }
+            self.sendScrollEvent()
         }
     }
 

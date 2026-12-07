@@ -720,6 +720,10 @@ extension NodeView {
             if hadOutset, let place = grid { frame = place.drawn }
         }
         if bounds.origin != .zero { bounds.origin = .zero }
+        if let extras {
+            extras.scrollTerms = nil
+            extras.scrollEventQueued = false
+        }
         // Its material goes, whichever ask made it, its children back in the
         // node (LLP 1068 §4.1): the next row's props and style make a new one.
         if materialView != nil {
@@ -742,6 +746,7 @@ extension NodeView {
         dropZoom()
         let delegate = sv.delegate
         sv.delegate = nil
+        ScrollInsetsIOS.release(sv)
         sv.setContentOffset(.zero, animated: false)
         (sv as? ScrollView)?.clampedLeft = nil // the reset is the new list's place, whatever UIKit clamped before
         (sv as? ScrollView)?.forgetEnd() // and its end is none, until the new list's is judged
@@ -757,6 +762,7 @@ extension NodeView {
             e.readingAnchors.removeAll(); e.activeReadingAnchor = nil; e.scrollAnchor = nil
             e.pendingScrollTop = nil; e.pendingScrollLeft = nil
             e.afterScrollAnimation = nil; e.lastScrollAsk = 0
+            e.scrollTerms = nil; e.keyboardInset = 0; e.scrollOrigin = 0
         }
     }
     /// Taken for `newID`: a fresh view's state, before its create ops, and
