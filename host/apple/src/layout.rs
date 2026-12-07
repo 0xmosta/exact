@@ -12,6 +12,9 @@ mod inert_commit_tests;
 pub(crate) mod scroll_overflow;
 #[path = "separator.rs"]
 pub(super) mod separator;
+#[cfg(test)]
+#[path = "layout_slack_tests.rs"]
+mod slack_tests;
 use scroll_overflow::scaled_content;
 
 /// The props `emit_layout` derives from a node's layout, not its author's.
@@ -267,53 +270,55 @@ impl<D: DataSource> Host<D> {
         {
             self.layout_calls += 1;
         }
-        self.sync_height_owner()?;
-        self.sync_height_motion()?;
-        self.height_presented.clear();
-        let epoch = self.runner.kernel().epoch();
-        self.height_presented
-            .extend(
+        let (w, h) = self.viewport;
+        // Re-lay out at most twice when `align-content: end` slack spacers move:
+        // once for a nested inner list, once for its enclosing list (LLP 1010 §6.5).
+        for pass in 0..3 {
+            self.sync_height_owner()?;
+            self.sync_height_motion()?;
+            let epoch = self.runner.kernel().epoch();
+            self.height_presented.clear();
+            self.height_presented.extend(
                 self.height_sampling
                     .iter()
-                    .map(|(node, px)| exact_kernel::PresentedHeight {
-                        node: *node,
-                        px: *px,
-                        epoch,
-                    }),
+                    .map(|&(node, px)| exact_kernel::PresentedHeight { node, px, epoch }),
             );
-        let (w, h) = self.viewport;
-        for root in self.runner.roots() {
-            // A miss has filled its cache on main before returning. Re-run
-            // silently, collecting both receipts so a final unchanged frame
-            // still replaces the provisional geometry the presenter never saw.
-            for attempt in 0..3 {
-                let before = self.runner.kernel().provisional_layouts();
-                if self.content_region.is_some() {
-                    self.region_layout(root, Offer::definite(w, h), batch)?;
-                } else {
-                    self.runner.count_kernel_layout();
-                    let receipt = self
-                        .runner
-                        .kernel_mut()
-                        .compute_layout_presented(
-                            root,
-                            Offer::definite(w, h),
-                            &self.height_presented,
-                        )
-                        .map_err(|e| format!("layout: {e:?}"))?;
-                    self.runner.report_flow_skipped(&receipt.flow_skipped);
-                    self.runner
-                        .report_fragment_skipped(&receipt.fragment_skipped);
-                    self.runner.moved(&receipt.changed);
-                    self.record_layout(&receipt);
+            for root in self.runner.roots() {
+                // A miss has filled its cache on main before returning. Re-run
+                // silently, collecting both receipts so a final unchanged frame
+                // still replaces the provisional geometry the presenter never saw.
+                for attempt in 0..3 {
+                    let before = self.runner.kernel().provisional_layouts();
+                    if self.content_region.is_some() {
+                        self.region_layout(root, Offer::definite(w, h), batch)?;
+                    } else {
+                        self.runner.count_kernel_layout();
+                        let receipt = self
+                            .runner
+                            .kernel_mut()
+                            .compute_layout_presented(
+                                root,
+                                Offer::definite(w, h),
+                                &self.height_presented,
+                            )
+                            .map_err(|e| format!("layout: {e:?}"))?;
+                        self.runner.report_flow_skipped(&receipt.flow_skipped);
+                        self.runner
+                            .report_fragment_skipped(&receipt.fragment_skipped);
+                        self.runner.moved(&receipt.changed);
+                        self.record_layout(&receipt);
+                    }
+                    batch.layout_provisional = self.runner.kernel().provisional_layouts() != before;
+                    if !batch.layout_provisional {
+                        break;
+                    }
+                    if attempt == 2 {
+                        return Err("layout: field chrome remained provisional after three passes; batch refused before presentation".into());
+                    }
                 }
-                batch.layout_provisional = self.runner.kernel().provisional_layouts() != before;
-                if !batch.layout_provisional {
-                    break;
-                }
-                if attempt == 2 {
-                    return Err("layout: field chrome remained provisional after three passes; batch refused before presentation".into());
-                }
+            }
+            if pass == 2 || !self.sync_laid_out_slack(batch)? {
+                break;
             }
         }
         if !self.pending_restyle.is_empty() {
@@ -647,20 +652,18 @@ impl<D: DataSource> Host<D> {
             return self.layout(batch);
         }
         if !self.height_layout_if_needed(batch)? && committed {
+            if self.sync_laid_out_slack(batch)? {
+                return self.layout(batch);
+            }
             self.judge_list_moves();
             self.emit_collections(batch)?;
         }
         Ok(())
     }
 
-    /// The lists' metadata, when it moved, after the runner has measured the
-    /// rows this layout settled (LLP 1010 §6.5).
+    /// The lists' metadata, when it moved, after `sync_laid_out_slack` has
+    /// measured the rows this layout settled (LLP 1010 §6.5).
     pub(super) fn emit_collections(&mut self, batch: &mut Batch) -> Result<(), String> {
-        if !self.native_mode() {
-            self.runner
-                .measure_laid_out_rows()
-                .map_err(|e| format!("{e:?}"))?;
-        }
         let mut heads = self.runner.collections_shallow();
         #[cfg(target_os = "macos")]
         self.publish_section_tables(batch, &heads)?;

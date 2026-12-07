@@ -561,6 +561,8 @@ pub struct Update<'a> {
     pub scroll_margin: Option<&'a dyn Fn(ViewId) -> [f64; 4]>,
     /// Row margins resolved by the kernel for a keyed list jump.
     pub row_margins: Option<&'a dyn Fn(ViewId) -> Option<[f64; 4]>>,
+    /// The reporting list's laid-out border-box height as the host measured its port.
+    pub port_box: Option<f32>,
     /// The app modes around the nodes being visited (LLP 1121 D5).
     pub theme: theme::Around,
     /// Layout viewport width in CSS px for `Plan.media` evaluation (LLP 1048.003 D3).
@@ -611,6 +613,7 @@ impl<'a> Update<'a> {
             scroll_padding: None,
             scroll_margin: None,
             row_margins: None,
+            port_box: None,
             theme,
             viewport_width: 0.0,
             media_changed,
@@ -1290,7 +1293,7 @@ pub(crate) fn invalid_face(view: ViewId, text: String, then: &str) -> String {
 pub struct Tree {
     #[cfg(test)]
     pub(crate) collection_walks: usize,
-    has_collections: bool,
+    pub(crate) has_collections: bool,
     children: Vec<Child>,
     last_roots: Vec<ViewId>,
     /// The inputs the kernel shows, as of the last create or update.

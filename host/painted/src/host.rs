@@ -1239,26 +1239,15 @@ impl<D: DataSource> Host<D> {
         let mut paint = error.is_some() || self.content_region.is_some();
         for t in receipts {
             let r = &t.receipt;
-            self.snap_changes.commit(self.runner.kernel(), r);
             self.navigation
                 .split
                 .renewed(self.runner.kernel(), &r.renewed);
-            self.flow_damage.commit(self.runner.kernel(), r);
-            self.row_dirty.commit(r, t.at_ms.min(self.now_ms));
             self.values.fields_committed(self.runner.kernel(), r);
             paint |= r.layout_invalidated
                 || !r.created.is_empty()
                 || !r.destroyed.is_empty()
                 || !r.touched.is_empty();
-            for key in &r.destroyed {
-                self.forget_height_handle(*key);
-                self.forget_transform_handle(*key);
-                if let Some(id) = self.keys.remove(key) {
-                    self.presented.remove(&id);
-                    self.scaled_presented.remove(&id);
-                    self.values.committed(id, |_| false);
-                }
-            }
+            self.note_receipt(r, t.at_ms.min(self.now_ms));
             for node in r
                 .touched
                 .iter()
@@ -1266,11 +1255,6 @@ impl<D: DataSource> Host<D> {
             {
                 self.values
                     .committed(node.id, |at| crate::paint::control::bound_at(&node, at));
-            }
-            for key in &r.created {
-                if let Some(node) = self.runner.kernel().node_by_key(*key) {
-                    self.keys.insert(*key, node.id);
-                }
             }
             // A renewed node is a new mount (LLP 1078): nothing presented
             // or pressed carries over; the presenter resets the rest.
@@ -1342,28 +1326,7 @@ impl<D: DataSource> Host<D> {
         let pan_release_done = pan_flags & PAN_RELEASE_DONE != 0;
         let receipt_count = receipts.len();
         for (idx, t) in receipts.iter().enumerate() {
-            // A pointer sample may advance presentation past an overdue timer.
-            // Keep runner due-time order, but never replay the engine backwards,
-            // nor run it past the host's clock: a live runner observes an
-            // input's commit at a sample after the input's time, and the
-            // gesture that follows (a release ending its hold) runs on at it.
-            let seek = self
-                .engine
-                .advance((t.at_ms.min(self.now_ms) / 1000.0).max(self.engine.now()));
-            debug_assert!(seek.is_ok(), "the clock never runs backwards here");
-            let first_frame = self.before_first_present();
-            self.runner
-                .kernel_mut()
-                .coalesce_restated(&t.receipt, &mut self.engine, first_frame);
-            let mut sync = self.runner.kernel().motion_sync(&t.receipt);
-            self.looks_shown
-                .motion
-                .apply(self.runner.kernel(), &mut sync);
-            self.promote_drag_layers(&sync, pan_commit && idx + 1 == receipt_count);
-            let applied = sync.apply(&mut self.engine);
-            debug_assert!(applied.is_ok(), "kernel rows are always valid engine input");
-            self.retire_svg_geometry(&sync.retired);
-            self.lower_eligibility(&sync);
+            self.sync_motion_receipt(&t.receipt, t.at_ms, pan_commit && idx + 1 == receipt_count);
             self.reconcile_drag_layers(&t.receipt);
             self.sync_paint(&t.receipt);
             self.start_flights(&t.receipt);

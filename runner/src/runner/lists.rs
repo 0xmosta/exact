@@ -65,8 +65,13 @@ impl<D: DataSource> Lists<D> for LinkedLists {
     ) -> Result<(bool, Option<CollectionEdges>), InstanceError> {
         tree.update_collection(u, feedback, fill)
     }
-    fn measure_laid_out(&self, tree: &mut Tree, kernel: &Kernel) -> Result<bool, InstanceError> {
-        tree.measure_laid_out(kernel)
+    fn measure_laid_out(
+        &self,
+        tree: &mut Tree,
+        u: &mut Update<'_>,
+        kernel: &Kernel,
+    ) -> Result<bool, InstanceError> {
+        tree.measure_laid_out(u, kernel)
     }
     fn continue_collection_visible(
         &self,

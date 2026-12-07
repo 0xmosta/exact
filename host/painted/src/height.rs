@@ -1,6 +1,6 @@
 //! One explicitly registered numeric border-box panel. No gesture recognition.
 use super::*;
-use exact_kernel::{BoxSizing, Offer, PresentedHeight};
+use exact_kernel::{BoxSizing, CommitReceipt, Offer, PresentedHeight};
 
 impl<D: DataSource> Host<D> {
     /// Register one panel at the current clock. Invalid replacement is atomic.
@@ -145,8 +145,49 @@ impl<D: DataSource> Host<D> {
         laid_out
     }
 
+    pub(super) fn note_receipt(&mut self, r: &CommitReceipt, at_ms: f64) {
+        self.snap_changes.commit(self.runner.kernel(), r);
+        self.flow_damage.commit(self.runner.kernel(), r);
+        self.row_dirty.commit(r, at_ms);
+        for key in &r.destroyed {
+            self.forget_height_handle(*key);
+            self.forget_transform_handle(*key);
+            if let Some(id) = self.keys.remove(key) {
+                self.presented.remove(&id);
+                self.scaled_presented.remove(&id);
+                self.values.committed(id, |_| false);
+            }
+        }
+        for key in &r.created {
+            if let Some(node) = self.runner.kernel().node_by_key(*key) {
+                self.keys.insert(*key, node.id);
+            }
+        }
+    }
+
+    /// Advance the engine to `at_ms` and tell it `r`'s motion. A pointer sample may
+    /// advance presentation past an overdue timer. Keep runner due-time order, but never
+    /// replay the engine backwards, nor run it past the host's clock: a live runner
+    /// observes an input's commit at a sample after the input's time, and the gesture
+    /// that follows (a release ending its hold) runs on at it.
+    pub(super) fn sync_motion_receipt(&mut self, r: &CommitReceipt, at_ms: f64, pan: bool) {
+        let t = (at_ms.min(self.now_ms) / 1000.0).max(self.engine.now());
+        let seek = self.engine.advance(t);
+        debug_assert!(seek.is_ok(), "the clock never runs backwards here");
+        let first = self.before_first_present();
+        let k = self.runner.kernel_mut();
+        k.coalesce_restated(r, &mut self.engine, first);
+        let mut sync = k.motion_sync(r);
+        self.looks_shown.motion.apply(k, &mut sync);
+        self.promote_drag_layers(&sync, pan);
+        let applied = sync.apply(&mut self.engine);
+        debug_assert!(applied.is_ok(), "kernel rows are always valid engine input");
+        self.retire_svg_geometry(&sync.retired);
+        self.lower_eligibility(&sync);
+    }
+
     fn layout_rows(&mut self) -> Result<bool, String> {
-        let changed = self.layout_anchored()?;
+        let mut changed = self.layout_anchored()?;
         let env = self.runner.kernel().arena().env();
         let safe = self
             .navigation
@@ -163,12 +204,22 @@ impl<D: DataSource> Host<D> {
                 }
             }
         }
-        // The rows this layout settled, measured after any bar-clearance reflow
-        // and before anything reads the lists' snapshots (LLP 1010 §6.5).
+        // Measure settled rows after bar-clearance reflow (LLP 1010 §6.5); re-lay out
+        // at most twice (inner list, then enclosing list) when a slack spacer moves.
         if self.content_region.is_none() {
-            self.runner
-                .measure_laid_out_rows()
-                .map_err(|e| format!("{e:?}"))?;
+            for _ in 0..2 {
+                let measured = self.runner.measure_laid_out_rows();
+                let Some(r) = measured.map_err(|e| format!("{e:?}"))? else {
+                    break;
+                };
+                debug_assert!(r.exits.is_empty() && r.handoffs.is_empty());
+                // Apply translates restated on the nodes this receipt touches before its motion sync coalesces them away
+                self.restate_translation();
+                self.note_receipt(&r, self.now_ms);
+                self.sync_motion_receipt(&r, self.now_ms, false);
+                self.layout_anchored()?;
+                changed = true;
+            }
         }
         self.scroll_anchors
             .laid_out(self.runner.kernel(), &self.runner.roots());

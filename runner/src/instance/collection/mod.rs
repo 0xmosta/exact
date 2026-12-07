@@ -196,6 +196,8 @@ pub(crate) struct Collection {
     next_epoch: u64,
     zero_heights: std::collections::BTreeSet<String>,
     geometry: Option<CollectionFeedback>,
+    /// The list's border-box height when the host measured `geometry`'s port ([`Update::port_box`]).
+    port_box: Option<f32>,
     correction: Option<AnchorCorrection>,
     follow_end: bool,
     /// Whether the list's current `scroll-behavior` asks the host to animate
@@ -320,14 +322,19 @@ impl Drop for Collection {
 }
 
 impl Collection {
-    /// A host report becomes the geometry; a change of its pins moves the
-    /// pin count ([`nest::PinEpoch`]).
-    fn set_geometry(&mut self, g: CollectionFeedback) {
+    /// A host report, less its measurements, becomes the geometry; a change
+    /// of its pins moves the pin count ([`nest::PinEpoch`]).
+    fn set_geometry(&mut self, feedback: &CollectionFeedback, port_box: Option<f32>) {
+        let g = CollectionFeedback {
+            measurements: Vec::new(),
+            ..feedback.clone()
+        };
         let pins = |g: Option<&CollectionFeedback>| g.map(|g| (g.focus_view, g.interaction_view));
         if pins(self.geometry.as_ref()) != pins(Some(&g)) {
             nest::PinEpoch::bump();
         }
         self.geometry = Some(g);
+        self.port_box = port_box;
     }
 
     /// @ref LLP 1010 §6.12 — whether the list has shown its settled first
@@ -1323,10 +1330,7 @@ impl Collection {
             },
         );
         self.set_padding(padding);
-        self.set_geometry(CollectionFeedback {
-            measurements: Vec::new(),
-            ..feedback.clone()
-        });
+        self.set_geometry(&feedback, u.port_box);
         self.correction = None;
         if changed_width {
             self.index.clear_recalled();

@@ -321,6 +321,7 @@ impl Collection {
             next_epoch: 0,
             zero_heights: Default::default(),
             geometry: None,
+            port_box: None,
             correction: None,
             follow_end,
             smooth,

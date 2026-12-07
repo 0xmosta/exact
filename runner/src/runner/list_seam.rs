@@ -61,10 +61,11 @@ pub trait Lists<D: DataSource> {
     }
     /// A host's latest travel of list `view`.
     fn collection_travel(&self, _: &mut Tree, _view: ViewId, _travel: (u64, u64, f64)) {}
-    /// [`Runner::measure_laid_out_rows`]'s pass: whether any list's snapshot changed.
+    /// [`Runner::measure_laid_out_rows`]'s pass: whether any list's snapshot or slack spacer changed.
     fn measure_laid_out(
         &self,
         _: &mut Tree,
+        _: &mut Update<'_>,
         _: &Kernel,
     ) -> Result<bool, crate::instance::InstanceError> {
         Ok(false)
@@ -505,26 +506,34 @@ impl<D: DataSource> Runner<D> {
             _ => "[]".to_string(),
         }
     }
-    /// @ref LLP 1010 §6.5 — the rows the host's last layout settled, measured
-    /// by the runner itself: a host whose kernel lays the rows out calls it
-    /// after that layout and before it writes the lists' snapshots, so no
-    /// snapshot counts a mounted row at a size other than the one it shows.
-    /// Builds no row and fires no edge; whether any snapshot changed.
-    pub fn measure_laid_out_rows(&mut self) -> Result<bool, RunnerError> {
+    /// @ref LLP 1010 §6.5 — measure rows settled by layout before writing list
+    /// snapshots, applying any `align-content: end` slack-spacer update in one
+    /// kernel transaction and returning its receipt when layout must re-run.
+    pub fn measure_laid_out_rows(&mut self) -> Result<Option<CommitReceipt>, RunnerError> {
         if self.poisoned {
             return Err(RunnerError::Poisoned);
         }
-        let Some(tree) = self.tree.as_mut() else {
-            return Ok(false);
-        };
-        let lists = self.seams.lists;
-        match lists.measure_laid_out(tree, &self.kernel) {
-            Ok(changed) => Ok(changed),
-            Err(error) => {
-                self.poison();
-                Err(error.into())
-            }
+        if !self.seams.lists.linked() || !self.tree.as_ref().is_some_and(|t| t.has_collections) {
+            return Ok(None);
         }
+        let mut tree = self.tree.take().expect("checked");
+        let mut ids = std::mem::take(&mut self.ids);
+        // The next render's: this update renders nothing
+        let pending = (ids.theme.moved, ids.media_changed);
+        let mut u = Update::new(self.env(&[], &[]), &self.sites, &mut ids);
+        let measured = (self.seams.lists).measure_laid_out(&mut tree, &mut u, &self.kernel);
+        let mut ops = u.ops;
+        (ids.theme.moved, ids.media_changed) = pending;
+        (self.tree, self.ids) = (Some(tree), ids);
+        measured.inspect_err(|_| self.poison())?;
+        if ops.is_empty() {
+            return Ok(None);
+        }
+        self.place_portals(&mut ops);
+        self.batch += 1;
+        let receipt = (self.kernel.apply(0, self.batch, &ops)).inspect_err(|_| self.poison())?;
+        self.tally(&ops, &receipt.touched);
+        Ok(Some(receipt))
     }
     /// Decode the common numeric LE protocol before touching state.
     pub fn collection_feedback_bytes(&mut self, bytes: &[u8]) -> Result<Advanced, RunnerError> {
@@ -596,6 +605,9 @@ impl<D: DataSource> Runner<D> {
             update.scroll_padding = Some(&scroll_padding);
             update.scroll_margin = Some(&scroll_margin);
             update.row_margins = Some(&row_margins);
+            update.port_box = (self.kernel.node(view))
+                .and_then(|n| self.kernel.laid_out_node(n.key))
+                .map(|n| n.frame.height);
             (self.seams.lists)
                 .update_collection(&mut tree, &mut update, feedback, fill)
                 .map(|changed| {

@@ -1279,7 +1279,7 @@
       ]
     },
     "runnerReceiptMethods": {
-      "ceiling": 79,
+      "ceiling": 80,
       "sites": [
         "runner/src/runner/activities.rs: Runner::link_activities",
         "runner/src/runner/activities.rs: Runner::set_activities",
@@ -1317,6 +1317,7 @@
         "runner/src/runner/list_seam.rs: Runner::collection_shown",
         "runner/src/runner/list_seam.rs: Runner::drop_reorder",
         "runner/src/runner/list_seam.rs: Runner::finish_reorder",
+        "runner/src/runner/list_seam.rs: Runner::measure_laid_out_rows",
         "runner/src/runner/list_seam.rs: Runner::reorder_step",
         "runner/src/runner/midi.rs: Runner::midi_input",
         "runner/src/runner/midi.rs: Runner::set_midi",
