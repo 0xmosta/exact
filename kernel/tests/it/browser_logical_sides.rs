@@ -107,11 +107,11 @@ fn an_ancestors_direction_moves_a_logical_side_without_rewriting_a_row() {
     assert_eq!(frame(&k, 3), [8.0, 0.0, 772.0, 10.0]);
 }
 
-/// A host cover reads a pair where layout placed it (LLP 1123 D3): right to
-/// left, the shorthand's left inset beside a logical start stays on the left
-/// and is credited there, as its physical twin's is.
+/// A host cover adds to a logical pair's sides where layout placed them (LLP
+/// 1123 D3): right to left, the shorthand's left inset beside a logical start
+/// stays on the left and takes the left cover there, as its physical twin does.
 #[test]
-fn a_cover_credits_a_logical_pairs_sides_where_layout_placed_them() {
+fn a_cover_adds_to_a_logical_pairs_sides_where_layout_placed_them() {
     let read = |css: &str| {
         let nodes = vec![(2, 1, css_rows(css)), (3, 2, css_rows("height:10px"))];
         let mut k = lay_out_with(props(&css_rows("direction:rtl")), nodes, &[], &[]);
@@ -124,8 +124,8 @@ fn a_cover_credits_a_logical_pairs_sides_where_layout_placed_them() {
         (k.resolved_padding(key).unwrap(), [inner.x, inner.width])
     };
     let logical = read("padding:0 env(safe-area-inset-left);padding-inline-start:8px");
-    // The author's 20 on the left, the cover's 30 credited by it.
-    assert_eq!(logical, ((20.0, 0.0, 8.0, 0.0), [30.0, 762.0]));
+    // The author's 20 on the left plus the cover's 30 on the left, and 8 on the right
+    assert_eq!(logical, ((20.0, 0.0, 8.0, 0.0), [50.0, 742.0]));
     assert_eq!(
         logical,
         read("padding:0 env(safe-area-inset-left);padding-right:8px")
