@@ -515,9 +515,9 @@ source sites. Lean and JS compare the complete steps before a list refusal
 (LLP 1151 D2, D5). `--types` also runs the Lean checker on the program.
 `--prove <Module>` regenerates
 `Apps/<Module>.lean` and builds `Apps/Proofs/<Module>.lean` (the next
-section). `contract verify` runs `cargo run -p contract-difftest --
-verify` in the checkout it was built from. Warm on a small app it takes
-a few seconds.
+section). `contract verify` runs `cargo run --profile verify -p
+contract-difftest -- verify` in the checkout it was built from. The first
+run builds `target/verify` cold; warm on a small app it takes a few seconds.
 
 An unsupported first difference remains `OUTSIDE` when an oracle reply
 is missing later in the script: the unsupported input can leave the two

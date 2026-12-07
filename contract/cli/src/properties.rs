@@ -916,13 +916,22 @@ pub fn check_suggestions_path(
     properties: &[PropertyDecl],
 ) -> Result<Vec<contract_analyze::SuggestionCheck>, Vec<CompileError>> {
     let (file, expanded) = property_program(path)?;
+    check_suggestions(&file, &expanded, properties)
+}
+
+/// Check observed suggestions against a loaded program before printing them.
+pub fn check_suggestions(
+    file: &contract_syntax::File,
+    expanded: &contract_syntax::Expanded,
+    properties: &[PropertyDecl],
+) -> Result<Vec<contract_analyze::SuggestionCheck>, Vec<CompileError>> {
     let mut resolved = properties.to_vec();
-    let errors = contract_analyze::resolve_actions(&expanded, &mut resolved);
+    let errors = contract_analyze::resolve_actions(expanded, &mut resolved);
     if !errors.is_empty() {
         return Err(errors.into_iter().map(CompileError::from).collect());
     }
     Ok(contract_analyze::check_suggestions(
-        &expanded, &file, &resolved,
+        expanded, file, &resolved,
     ))
 }
 

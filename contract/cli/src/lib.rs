@@ -73,7 +73,7 @@ use surface::fact_shape;
 mod symbols;
 pub use contract_analyze::SuggestionCheck;
 pub use properties::{
-    check_and_resolve_test_substitutes, check_properties, check_properties_path,
+    check_and_resolve_test_substitutes, check_properties, check_properties_path, check_suggestions,
     check_suggestions_path, check_test_substitutes, properties, property_program,
     resolve_properties_path, resolve_test_states_path, tests, tests_with_defaults,
 };

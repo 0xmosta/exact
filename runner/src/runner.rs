@@ -1313,13 +1313,13 @@ impl<D: DataSource> Runner<D> {
             .and_then(|i| self.derives[i].as_ref())
     }
 
-    /// The plan's `i`th slot and derive, for a walk of all of them (the
-    /// agent's `state`): looking each up by name is quadratic in the slots.
-    pub(crate) fn slot_at(&self, i: usize) -> Option<&Value> {
+    /// The plan's `i`th slot, for walking all slots without quadratic name lookups.
+    pub fn slot_at(&self, i: usize) -> Option<&Value> {
         self.slots.get(i)
     }
 
-    pub(crate) fn derive_at(&self, i: usize) -> Option<&Value> {
+    /// The plan's `i`th derive, for walking all derives without quadratic name lookups.
+    pub fn derive_at(&self, i: usize) -> Option<&Value> {
         self.derives.get(i).and_then(Option::as_ref)
     }
 
@@ -1348,12 +1348,7 @@ impl<D: DataSource> Runner<D> {
     pub fn resource(&self, name: &str) -> Option<&Value> {
         self.resource_rows()
             .position(|r| self.plan.str(r.name) == name)
-            .and_then(|i| {
-                self.resources[i]
-                    .state
-                    .as_ref()
-                    .map(|r| r.value.get(&self.plan))
-            })
+            .and_then(|i| self.resource_at(i))
     }
 
     /// The clock, in milliseconds.

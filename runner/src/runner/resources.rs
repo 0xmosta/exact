@@ -127,6 +127,18 @@ impl<D: DataSource> Runner<D> {
         (0..self.resources.len()).map(|i| self.resource_row(i))
     }
 
+    /// The plan's `i`th resource answer, without writes laid over it.
+    pub fn resource_at(&self, i: usize) -> Option<&Value> {
+        if i >= self.plan.resources.len() {
+            return None;
+        }
+        self.resources
+            .get(i)?
+            .state
+            .as_ref()
+            .map(|r| r.value.get(&self.plan))
+    }
+
     /// How many of resource `i`'s arguments identify its answer: the call's
     /// own, before its `with` context (LLP 1027.005 D1, D6).
     pub(super) fn identity_len(&self, i: usize) -> usize {
