@@ -217,6 +217,18 @@ heading, the path and the JSON-LD headline keep the heading. The build also stop
 no page, and when two pages share a `<title>`, as two guides' sections with one heading do: give one
 of them its own title in `headTitles`, and its own description in its guide's `sectionDescriptions`.
 
+## Head tags
+
+The page route's `head` in `app.contract` gives the title, description, share image and canonical
+link, and the runtime keeps their tags in step when a link opens another page. `tools/postbuild.ts`
+writes the other tags into each page's HTML: the page's Markdown link and JSON-LD, and `llms-txt`,
+`og:locale` and `twitter:site` on every page. The runtime never changes those, so postbuild also
+writes each page's Markdown link and JSON-LD to `assets/head/<path>.json` (`assets/head.json` for
+the home page), and `assets/page-head.js`, which `host.web.head` loads, puts that file's tags in the
+head once the path changes. A new tag that differs by page needs the same. `tests/browser.test.mjs`
+compares every head tag but the style sheets, after a link and after Back, with a direct load of the
+page.
+
 ## Markdown parity
 
 A page's Markdown carries everything that its HTML says. HTML that only a reader in a browser needs

@@ -468,19 +468,49 @@ test('copying delivers the onboarding prompt and the current article after navig
   expect(markdown).not.toContain('# Start here: building an app with Exact');
 }));
 
-test('the canonical link and og:url name the page a link opens, and the page Back returns to', () => withPage({}, async page => {
-  const head = () => page.evaluate(() => [
-    [...document.querySelectorAll('link[rel="canonical"]')].map(link => link.getAttribute('href')),
-    [...document.querySelectorAll('meta[property="og:url"]')].map(meta => meta.getAttribute('content')),
-  ]);
-  await visit(page, '/');
-  expect(await head()).toEqual([[`${site.origin}/`], [`${site.origin}/`]]);
-  await page.getByTestId('nav-recipeWebsite').click();
-  await page.waitForFunction(() => document.title.startsWith('Recipe: a website'));
-  expect(await head()).toEqual([[`${site.origin}/recipes/website`], [`${site.origin}/recipes/website`]]);
+const headTags = page => page.evaluate(() => [...document.head.children].filter(tag => tag.localName !== 'style').map(tag => tag.outerHTML).sort());
+const headBecomes = (page, expected) => pollUntil(() => headTags(page), found => Bun.deepEquals(found, expected), { bound: 5000 });
+
+test('after a link opens another page, also from the 404 page, and after Back, every head tag but the style sheets is the one a direct load of that page has', () => withPage({}, async page => {
+  const openWebsiteFrom = async path => {
+    await visit(page, path);
+    const direct = await headTags(page);
+    await page.getByTestId('nav-recipeWebsite').click();
+    await page.waitForURL('**/recipes/website');
+    return direct;
+  };
+  await visit(page, '/recipes/website');
+  const website = await headTags(page);
+  const home = await openWebsiteFrom('/');
+  expect(await headBecomes(page, website)).toEqual(website);
   await page.goBack();
-  await page.waitForFunction(title => document.title === title, site.homeTitle);
-  expect(await head()).toEqual([[`${site.origin}/`], [`${site.origin}/`]]);
+  await page.waitForURL(url => new URL(url).pathname === '/');
+  expect(await headBecomes(page, home)).toEqual(home);
+  await openWebsiteFrom('/no-such-page');
+  expect(await headBecomes(page, website)).toEqual(website);
+}));
+
+test('a late failed answer for a page the reader left and opened again does not take its head tags away', () => withPage({}, async page => {
+  await visit(page, '/recipes/website');
+  const website = await headTags(page);
+  let answerFirst, firstAnswered;
+  const released = new Promise(resolve => { answerFirst = resolve; });
+  const answered = new Promise(resolve => { firstAnswered = resolve; });
+  await page.route('**/assets/head/recipes/website.json', async route => {
+    await released;
+    await route.fulfill({ status: 503 });
+    firstAnswered();
+  }, { times: 1 });
+  await visit(page, '/');
+  for (const [testId, path] of [['nav-recipeWebsite', '/recipes/website'], ['nav-startHere', '/start'], ['nav-recipeWebsite', '/recipes/website']]) {
+    await page.getByTestId(testId).click();
+    await page.waitForURL(`**${path}`);
+  }
+  expect(await headBecomes(page, website)).toEqual(website);
+  answerFirst();
+  await answered;
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  expect(await headTags(page)).toEqual(website);
 }));
 
 test('small labels have at least 4.5:1 contrast in light and dark (WCAG 1.4.3)', async () => {

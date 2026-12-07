@@ -24,6 +24,12 @@
             "async": true,
             "src": "/assets/analytics.js"
           }
+        },
+        {
+          "script": {
+            "async": true,
+            "src": "/assets/page-head.js"
+          }
         }
       ]
     }
