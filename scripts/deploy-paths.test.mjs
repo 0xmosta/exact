@@ -4,7 +4,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import { DirectoryOrigin, sha256 } from './origin.mjs';
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve, sep, toNamespacedPath } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -17,7 +17,7 @@ import * as asyncLane from './async.mjs';
 import { gameAppleLeg } from './affected.mjs';
 import { pinned } from './test-workspace.mjs';
 import { packageSpecifier } from './exact.mjs';
-import { pathFrom } from './paths.mjs';
+import { pathFrom, useShellCheckout } from './paths.mjs';
 const {changedPaths, failures, owners, retainSkippedFailures} = asyncLane;
 
 beforeAll(() => {
@@ -757,6 +757,7 @@ test('a deploy snapshot omits the app\'s generated workspace and Exact\'s run re
   commit(dir);
   commit(exact);
   const appOutputs = ['.exact/shells/Cargo.toml', '.exact/shells/.stamp.json', '.exact/shells/src/lib.rs',
+    '.exact/shells.use.lock', '.exact/shells.refresh.lock',
     '.exact/gpu/Cargo.toml', '.exact/package-gpu/sky/Cargo.toml', '.exact/commands.jsonl', '.exact/runs.jsonl',
     '.exact/verify/a.png', '.exact/warnings-web.txt', '.exact/ios-build.log', '.exact/web-js-loop.json.lock',
     '.exact/typescript-inputs.json', 'app.contract.d.ts'];
@@ -997,6 +998,10 @@ test('an external app installs its captured lockfile and keeps SDK mounts frozen
     expect(snapshot.dirty).toBe(false);
     write('exact/snapback4/ts/driver.ts', 'export const driver = "edited after capture";');
     const captured = materializeSnapshot(snapshot, join(root, 'run'), app);
+    const checkoutLink = join(captured.app.dir, '.exact/checkout');
+    expect(isAbsolute(readlinkSync(checkoutLink))).toBe(false);
+    const release = useShellCheckout(captured.app.dir, captured.exactRoot);
+    release();
     for (const name of ['two', 'game', 'launcher'])
       expect(realpathSync(join(captured.app.dir, name, '.exact/checkout'))).toBe(captured.exactRoot);
     const library = join(captured.app.dir, 'node_modules/@fixture/ui/index.contract');

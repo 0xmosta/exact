@@ -115,6 +115,8 @@ test('generated commands run from an external author directory with quoted paths
     // building or opening a host. Argument and app-path forwarding are real.
     const sdk=resolve(directory,'recording SDK');
     mkdirSync(resolve(sdk,'host/windows'),{recursive:true});
+    mkdirSync(resolve(sdk,'host/web'),{recursive:true});
+    cpSync(resolve(import.meta.dir, '../host/web/build-lock.mjs'), resolve(sdk, 'host/web/build-lock.mjs'));
     mkdirSync(resolve(sdk,'scripts'),{recursive:true});
     for (const file of ['app-cli.mjs', 'bun.mjs', 'paths.mjs']) cpSync(resolve(import.meta.dir, '../scripts', file), resolve(sdk, 'scripts', file));
     symlinkSync(resolve(import.meta.dir, '../scripts/file-dependencies.mjs'), resolve(sdk, 'scripts/file-dependencies.mjs'));

@@ -573,8 +573,8 @@ Ports    none. Runs to completion.`,
     internal: ['--update'],
     body: `Also rewrites AGENTS.md's generated block and adds the use lines the app's files lack;
 app.json commands and your files are kept. EXACT=<path> names another Exact checkout.
-An app that authored no Cargo workspace has none to rewrite: its native workspace is
-generated under .exact/ by the verb that builds it.
+For an app with a generated workspace, a native build refreshes .exact/shells/
+for the selected checkout.
 Ports    none. Runs to completion.`,
     example: 'bun exact.mjs update',
   },

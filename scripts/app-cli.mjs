@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realp
 import { constants, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { noteBunLoaded } from '../js/bake/src/__exact_env.mjs';
-import { contractLauncherEnv, launcherRuns, modulesMissing, modulesRefusal, parseManifest, physicalPath, writtenPath } from './paths.mjs';
+import { contractLauncherEnv, launcherRuns, modulesMissing, modulesRefusal, parseManifest, physicalPath, useShellCheckout, writtenPath } from './paths.mjs';
 export { parseManifest } from './paths.mjs';
 
 /** The hosts a `test`, `agent` or `verify` may name first. */
@@ -385,22 +385,26 @@ const checksDesign = ([command, ...rest]) => ['check', 'eval', 'ir', 'gen', 'ser
 export async function run(options) {
   launcherRuns();
   const { args } = options;
-  if (!JSON_BUILDS.includes(args[0]) || !args.includes('--json') || args.includes('--help') || args.includes('-h')) return verbRun(options, null);
-  let said = false;
-  const reply = (object) => { said = true; console.log(JSON.stringify(object)); };
-  let status;
-  try { status = await verbRun(options, reply); }
-  catch (error) {
-    const message = String(error?.message ?? error);
-    console.error(message);
-    if (!said) reply({ code: 'build_failed', error: message });
-    return 1;
-  }
-  if (!said) reply({ code: 'build_failed', error: `${args[0]} ${status ? `failed (exit ${status})` : 'named no artifact'}; what it said is on stderr` });
-  return said && !status ? 0 : status || 1;
+  let release;
+  const holdCheckout = dir => { release ??= useShellCheckout(dir); };
+  try {
+    if (!JSON_BUILDS.includes(args[0]) || !args.includes('--json') || args.includes('--help') || args.includes('-h')) return await verbRun(options, null, holdCheckout);
+    let said = false;
+    const reply = (object) => { said = true; console.log(JSON.stringify(object)); };
+    let status;
+    try { status = await verbRun(options, reply, holdCheckout); }
+    catch (error) {
+      const message = String(error?.message ?? error);
+      console.error(message);
+      if (!said) reply({ code: 'build_failed', error: message });
+      return 1;
+    }
+    if (!said) reply({ code: 'build_failed', error: `${args[0]} ${status ? `failed (exit ${status})` : 'named no artifact'}; what it said is on stderr` });
+    return said && !status ? 0 : status || 1;
+  } finally { release?.(); }
 }
 
-async function verbRun({ dir, name, game = false, commit = null, exact2, args }, reply) {
+async function verbRun({ dir, name, game = false, commit = null, exact2, args }, reply, holdCheckout) {
   if (args[0] === 'tamber') { console.error('exact: rename the tamber verb to forma: use `bun exact.mjs forma`'); return 2; }
   // Before any process starts: which settings Bun loaded from this directory's `.env` files (LLP 1153 D4).
   noteBunLoaded();
@@ -579,6 +583,13 @@ async function verbRun({ dir, name, game = false, commit = null, exact2, args },
     console.error(`share: ${exactBuild}, so the iPhone build runs on Exact Build.`);
     process.env.EXACT_BUILD = '1';
   } else if (platform) {
+    // The preflight, before_build, and the native child all use the same checkout.
+    try { holdCheckout(dir); }
+    catch (error) {
+      console.error(error.message);
+      reply?.({ code: 'build_failed', error: error.message });
+      return log(1);
+    }
     const shells = await import(resolve(exact2, 'scripts/app-shells.mjs'));
     const named = shells.namesPlatform(existsSync(manifest) ? JSON.parse(readFileSync(manifest, 'utf8')) : {}, platform);
     const device = rest.includes('--device') || verb === 'share';
@@ -943,11 +954,14 @@ async function lockRustApp(dir) {
   const authored = authoredWorkspace(dir);
   if (!authored) {
     if (!appCrates(dir).length && !existsSync(resolve(shellsDir(dir), 'Cargo.toml'))) return `${dir}: no Rust here yet; a native verb (bun exact.mjs ios, mac, linux, android, windows) brings it`;
-    const { workspace } = ensureShells(dir);
-    // The GPU crates' lock is their own (LLP 1153.003 D5.1): Cargo.gpu.lock, captured by the same rule.
-    const gpu = ensureGpuShells(dir), said = [lockShells(dir, workspace), ...(gpu ? [lockShells(dir, gpu, resolve(dir, GPU_LOCK))] : [])];
-    const found = gpu && bindgenFinding(dir, gpu, options);
-    return [...said, ...(found ? [found] : [])].join('\n');
+    const release = useShellCheckout(dir);
+    try {
+      const { workspace } = ensureShells(dir);
+      // The GPU crates' lock is their own (LLP 1153.003 D5.1): Cargo.gpu.lock, captured by the same rule.
+      const gpu = ensureGpuShells(dir), said = [lockShells(dir, workspace), ...(gpu ? [lockShells(dir, gpu, resolve(dir, GPU_LOCK))] : [])];
+      const found = gpu && bindgenFinding(dir, gpu, options);
+      return [...said, ...(found ? [found] : [])].join('\n');
+    } finally { release(); }
   }
   const workspace = authored, lock = resolve(workspace, 'Cargo.lock');
   const before = existsSync(lock) ? readFileSync(lock, 'utf8') : '';

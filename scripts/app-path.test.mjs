@@ -45,7 +45,9 @@ test('EXACT_APP_DIR and a path selector resolve the app before reading file depe
     process.env.EXACT_APP_DIR = relative(process.cwd(), alias);
     for (const selected of [app, undefined, alias, relative(process.cwd(), alias)]) {
       const resolved = resolveApp(selected);
-      expect([resolved.dir, resolved.workspace, resolved.target]).toEqual([app, resolve(app, '.exact/shells'), resolve(app, 'target')]);
+      try {
+        expect([resolved.dir, resolved.workspace, resolved.target]).toEqual([app, resolve(app, '.exact/shells'), resolve(app, 'target')]);
+      } finally { resolved.releaseRust(); }
     }
     expect(ensureShells(alias).workspace).toBe(resolve(app, '.exact/shells'));
   } finally { rmSync(parent, { recursive: true, force: true }); }

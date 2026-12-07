@@ -35,6 +35,7 @@ const MAX_GITFILE_BYTES = 4096;
 const APP_RECORDS = new Set(['commands.jsonl', 'diary', 'nudged', 'sent.json', 'runs.jsonl', 'receipts', 'verify', 'test', 'api-test',
   'traces', 'agent', 'agent-server', 'typescript-inputs.json', 'cargo-check.json', 'web-builds', 'duo', 'simulator', 'simulator-tv',
   'appdrop.json', 'share', 'exact-build.json', 'status.json', 'art-bake.lock', 'windows-build.log', 'ios-plan-bake.log',
+  'shells.use.lock', 'shells.refresh.lock',
   ...['web', 'windows', 'ios', 'macos'].map(host => `warnings-${host}.txt`), 'ios-plan.log', 'macos-plan.log',
   ...['ios', 'macos', 'tvos'].flatMap(host => [`${host}-build.log`, `${host}-prebuild.json`, `${host}-prebuild-failed.log`]),
   ...['js', 'wasm'].flatMap(target => [`web-${target}-loop.json`, `web-${target}-loop.json.lock`])]);

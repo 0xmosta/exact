@@ -6,11 +6,13 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { applyPattern, createApp } from './new.mjs';
 import { dependencyTables, editManifest, reconcileAuthoredHosts, replaceFileAtomically, updateManifests, updateScaffold } from './update-manifests.mjs';
-import { copiedBuildScripts, ensureShells } from '../scripts/app-shells.mjs';
+import { copiedBuildScripts, ensureShells, settleLock } from '../scripts/app-shells.mjs';
+import { linkCheckout, pathWithin, useShellCheckout } from '../scripts/paths.mjs';
 import { APPLE_BUILD_SCRIPT, EARLIER_APPLE_BUILD_SCRIPT, androidLinkable } from '../scripts/linked-plan.mjs';
 import { ANDROID_TARGET } from '../scripts/android-abi.mjs';
 import { PINNED_RUST, pathFrom, resolveApp } from '../scripts/app.mjs';
 import { APP_ANDROID_LOCK_COMMAND } from '../scripts/android-maven.mjs';
+import { takeLock } from '../host/web/build-lock.mjs';
 
 const root = resolve(import.meta.dir, '..');
 const sqlite = 'vendor/ibex/crates/ibex2-sqlite';
@@ -1019,6 +1021,217 @@ test('update preserves a game name from logic/Cargo.toml or Game::ID inside a di
     assert.match(readFileSync(resolve(fallbackDir, 'AGENTS.md'), 'utf8'), /^# plain-game: an Exact game$/m);
   } finally { rmSync(parent, { recursive: true, force: true }); }
 });
+
+test('an iOS archive repairs manifests overwritten under a matching stamp (#3684)', () => {
+  const parent = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-update-shells-')));
+  const env = updateTestEnv(parent);
+  try {
+    withEnv(env, () => {
+      const checkout = realpathSync(root), oldCheckout = resolve(parent, 'old-exact');
+      write(resolve(oldCheckout, 'scripts/app-cli.mjs'), '');
+      const head = spawnSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], { env, encoding: 'utf8' });
+      assert.equal(head.status, 0, head.stderr);
+      const app = resolve(parent, 'photo-report');
+      createApp(app, { with: ['ios'] });
+      const run = (args, environment = env) => spawnSync(process.execPath, ['exact.mjs', ...args], {
+        cwd: app, env: environment, encoding: 'utf8',
+      });
+      const { workspace } = ensureShells(app);
+      const shellLock = resolve(workspace, 'Cargo.lock');
+      // Resolve the workspace lock from the index, even when the crate sources are absent.
+      const locked = spawnSync('cargo', ['update', '--workspace', '--offline'], { cwd: workspace, env, encoding: 'utf8' });
+      assert.equal(locked.status, 0, locked.stderr || locked.error?.message);
+      const captured = readFileSync(shellLock, 'utf8') + '\n# captured by the app\n';
+      write(resolve(app, 'Cargo.lock'), captured);
+      const stampPath = resolve(workspace, '.stamp.json');
+      const stamp = () => JSON.parse(readFileSync(stampPath, 'utf8'));
+      linkCheckout(app, undefined, oldCheckout);
+      // An older generator can rewrite the manifests and then fail before replacing the stamp.
+      const manifests = ['Cargo.toml', 'apple/Cargo.toml'].map(file => {
+        const path = resolve(workspace, file), current = readFileSync(path, 'utf8');
+        const from = dirname(path);
+        const stale = current.replaceAll(pathWithin(from, checkout) + '/', pathWithin(from, oldCheckout) + '/');
+        assert.notEqual(stale, current, file);
+        writeFileSync(path, stale);
+        return { path, current, stale };
+      });
+      const update = run(['update'], { ...env, EXACT: checkout });
+      assert.equal(update.status, 0, update.stdout + update.stderr);
+      assert.equal(realpathSync(resolve(app, '.exact/checkout')), checkout);
+      assert.equal(stamp().exact2, checkout);
+      for (const { path, stale } of manifests) assert.equal(readFileSync(path, 'utf8'), stale);
+
+      const archive = run(['ios', '--device', '--archive', 'out.ipa', '--unsigned']);
+      if (process.platform === 'win32') {
+        assert.equal(archive.status, 2, archive.stdout + archive.stderr);
+        assert.match(archive.stderr, /iOS builds run on Linux through WSL/);
+      } else {
+        assert.equal(archive.status, 1, archive.stdout + archive.stderr);
+        assert.match(archive.stderr, /distribution bundle requires an AppIcon/);
+      }
+      assert.equal(stamp().exact2, checkout);
+      assert.equal(stamp().commit, head.stdout.trim());
+      for (const { path, current } of manifests) assert.equal(readFileSync(path, 'utf8'), current);
+      assert.equal(readFileSync(shellLock, 'utf8'), captured);
+      const metadata = spawnSync('cargo', ['metadata', '--no-deps', '--offline', '--format-version', '1'], {
+        cwd: workspace, env, encoding: 'utf8',
+      });
+      assert.equal(metadata.status, 0, metadata.stderr || metadata.error?.message);
+      const apple = JSON.parse(metadata.stdout).packages.find(pkg => pkg.name === 'photo-report-apple');
+      assert.equal(realpathSync(apple.dependencies.find(dep => dep.name === 'exact-apple').path), realpathSync(resolve(checkout, 'host/apple')));
+    });
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+}, 60_000);
+
+test('a process from the previous checkout cannot rewrite the app workspace (#3684)', () => {
+  const parent = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-shells-checkout-')));
+  try {
+    const app = resolve(parent, 'photo-report'), next = resolve(parent, 'next-exact');
+    createApp(app, { with: ['ios'] });
+    write(resolve(next, 'scripts/app-cli.mjs'), '');
+    write(resolve(app, 'Cargo.lock'), 'version = 4\n');
+    linkCheckout(app, undefined, next);
+    assert.throws(() => ensureShells(app), error => {
+      assert.match(error.message, /From the app, run `EXACT=.* bun exact.mjs <verb>` to select this checkout/);
+      assert.ok(error.message.includes(realpathSync(root)), error.message);
+      assert.ok(error.message.includes(next), error.message);
+      return true;
+    });
+    assert.equal(existsSync(resolve(app, '.exact/shells/Cargo.toml')), false);
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+});
+
+test('a checkout switch cannot replace a native workspace in use (#3684)', () => {
+  const parent = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-shells-in-use-')));
+  try {
+    const app = resolve(parent, 'photo-report'), oldCheckout = resolve(parent, 'old-exact');
+    createApp(app);
+    write(resolve(app, 'Cargo.lock'), 'version = 4\n');
+    const { workspace } = ensureShells(app);
+    const stampPath = resolve(workspace, '.stamp.json');
+    const stamp = readFileSync(stampPath, 'utf8');
+    const manifestPath = resolve(workspace, 'Cargo.toml'), original = readFileSync(manifestPath, 'utf8');
+    write(resolve(oldCheckout, 'scripts/app-cli.mjs'), '');
+    const release = useShellCheckout(app);
+    try {
+      assert.throws(() => linkCheckout(app, undefined, oldCheckout), /Stop that build or dev loop/);
+      assert.equal(readFileSync(stampPath, 'utf8'), stamp);
+      assert.equal(readFileSync(manifestPath, 'utf8'), original);
+      assert.equal(realpathSync(resolve(app, '.exact/checkout')), realpathSync(root));
+    } finally { release(); }
+    assert.equal(linkCheckout(app, undefined, oldCheckout).retargeted, true);
+    assert.equal(realpathSync(resolve(app, '.exact/checkout')), oldCheckout);
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+});
+
+test('a failed refresh cannot leave a stamp that accepts the rewritten manifests (#3684)', () => {
+  const parent = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-shells-interrupted-')));
+  try {
+    const app = resolve(parent, 'interrupted');
+    createApp(app);
+    const manifest = JSON.parse(readFileSync(resolve(app, 'app.json'), 'utf8'));
+    const captured = resolve(app, 'Cargo.lock'), lock = 'version = 4\n';
+    writeFileSync(captured, lock);
+    const emptyPath = resolve(parent, 'empty-bin');
+    mkdirSync(emptyPath);
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== 'path'));
+    withEnv({ ...env, PATH: emptyPath }, () => {
+      const { workspace } = ensureShells(app, manifest);
+      const workspaceManifest = resolve(workspace, 'Cargo.toml'), stampPath = resolve(workspace, '.stamp.json');
+      const original = readFileSync(workspaceManifest, 'utf8');
+      rmSync(captured);
+      rmSync(resolve(workspace, 'Cargo.lock'));
+      const ios = { ...manifest, host: { ...manifest.host, ios: {} } };
+      assert.throws(() => ensureShells(app, ios), /cargo was not found on PATH/);
+      assert.match(readFileSync(workspaceManifest, 'utf8'), /members = \["web", "apple"\]/);
+      const stampedAfterFailure = existsSync(stampPath);
+
+      const release = takeLock(resolve(app, '.exact/shells.use.lock'), { shared: true });
+      try {
+        writeFileSync(captured, lock);
+        ensureShells(app, manifest);
+      } finally { release(); }
+      assert.equal(readFileSync(workspaceManifest, 'utf8'), original);
+      assert.equal(stampedAfterFailure, false);
+    });
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+});
+
+test.skipIf(process.platform === 'win32')('adding iOS refreshes the derived lock before the archive hook (#3684)', () => {
+  const parent = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-update-shell-lock-')));
+  try {
+    const env = updateTestEnv(parent), app = resolve(parent, 'photo-report');
+    withEnv(env, () => createApp(app));
+    const { workspace } = withEnv(env, () => ensureShells(app));
+    const check = (...flags) => spawnSync('cargo', ['update', '--workspace', '--offline', ...flags], { cwd: workspace, env, encoding: 'utf8' });
+    const initial = check();
+    assert.equal(initial.status, 0, initial.stderr || initial.error?.message);
+    const shellLock = resolve(workspace, 'Cargo.lock'), oldLock = readFileSync(shellLock, 'utf8');
+    assert.doesNotMatch(oldLock, /name = "photo-report-apple"/);
+
+    const manifestPath = resolve(app, 'app.json');
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    manifest.host.ios = {};
+    manifest.before_build = ['cargo', 'update', '--manifest-path', '.exact/shells/Cargo.toml', '--workspace', '--locked', '--offline'];
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+    const archive = spawnSync(process.execPath, ['exact.mjs', 'ios', '--device', '--archive', 'out.ipa', '--unsigned'], {
+      cwd: app, env, encoding: 'utf8',
+    });
+    assert.equal(archive.status, 1, archive.stdout + archive.stderr);
+    assert.match(archive.stderr, /distribution bundle requires an AppIcon/);
+    assert.match(readFileSync(shellLock, 'utf8'), /name = "photo-report-apple"/);
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+}, 120_000);
+
+test('a stale generated workspace recovers a truncated derived lock (#3684)', () => {
+  const parent = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-shells-damaged-lock-')));
+  try {
+    const env = updateTestEnv(parent), app = resolve(parent, 'photo-report');
+    withEnv(env, () => {
+      const workspace = resolve(app, '.exact/shells'), shellLock = resolve(workspace, 'Cargo.lock');
+      const truncated = 'version = 4\n[[package';
+      write(shellLock, truncated);
+      if (process.platform !== 'win32') chmodSync(shellLock, 0o000);
+      writeFileSync(resolve(workspace, '.stamp.json'), '{}');
+      ensureShells(app);
+      assert.match(readFileSync(shellLock, 'utf8'), /name = "photo-report-web"/);
+
+      const captured = resolve(app, 'Cargo.lock');
+      writeFileSync(captured, truncated);
+      assert.throws(() => settleLock(app, workspace, captured, { metadata: false }), /failed to parse lock file/);
+      assert.equal(readFileSync(captured, 'utf8'), truncated);
+    });
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+}, 120_000);
+
+test.skipIf(process.platform === 'win32')('an iOS before_build can create a local Cargo dependency while holding the checkout (#3684)', () => {
+  const parent = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-shells-before-build-')));
+  try {
+    const env = updateTestEnv(parent), app = resolve(parent, 'photo-report');
+    withEnv(env, () => createApp(app, { rust: true, with: ['ios'] }));
+    const next = resolve(parent, 'next-exact');
+    write(resolve(next, 'scripts/app-cli.mjs'), '');
+    const manifestPath = resolve(app, 'app.json'), manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    const dependency = 'data/generated/Cargo.toml';
+    const hook = `import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { linkCheckout } from ${JSON.stringify(import.meta.resolve('../scripts/paths.mjs'))};
+assert.throws(() => linkCheckout(process.cwd(), undefined, ${JSON.stringify(next)}), /Stop that build or dev loop/);
+mkdirSync('data/generated', { recursive: true });
+writeFileSync(${JSON.stringify(dependency)}, ${JSON.stringify(packageText('generated'))});
+writeFileSync('data/generated/lib.rs', '');`;
+    writeFileSync(manifestPath, JSON.stringify({ ...manifest, before_build: ['bun', '-e', hook] }));
+    const data = resolve(app, 'data/Cargo.toml');
+    writeFileSync(data, `${readFileSync(data, 'utf8')}generated = { path = "generated" }\n`);
+    const archive = spawnSync(process.execPath, ['exact.mjs', 'ios', '--device', '--archive', 'out.ipa', '--unsigned'], {
+      cwd: app, env, encoding: 'utf8',
+    });
+    assert.equal(archive.status, 1, archive.stdout + archive.stderr);
+    assert.match(archive.stderr, /distribution bundle requires an AppIcon/);
+    assert.equal(readFileSync(resolve(app, dependency), 'utf8'), packageText('generated'));
+    assert.equal(linkCheckout(app, undefined, next).retargeted, true);
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+}, 60_000);
 
 test('update preserves app-owned exact-update-trust-gate, normalizes commented older Apple build.rs, and creates atomic temps exclusively', () => {
   const scratch = mkdtempSync(resolve(tmpdir(), 'exact-trust-gate-r16-'));

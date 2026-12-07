@@ -5,6 +5,7 @@ import nodePath, { basename, delimiter, dirname, isAbsolute, parse, relative, re
 import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { takeLock } from '../host/web/build-lock.mjs';
 
 const CHECKOUT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -310,6 +311,11 @@ export function checkoutSeed(app, checkout = CHECKOUT) {
   return nodePath.isAbsolute(hint) ? '../' + basename(named) : hint;
 }
 
+export function checkoutHead(checkout = CHECKOUT) {
+  const head = spawnSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout?.trim();
+  return /^[0-9a-f]{40}$/.test(head ?? '') ? head : null;
+}
+
 /** Checkout discovery is embedded verbatim in dependency-free launchers. */
 export function checkoutLocation(app, seed, override, commit) {
   app = realpathSync(app);
@@ -358,22 +364,76 @@ export function checkoutOf(appDir, env = process.env) {
   return realpathSync(checkoutLocation(appDir, seed, override));
 }
 
-/** Bootstrap the app-local link before importing any checkout code. */
+/** Read the immediate target so a checkout alias cannot change the selection under a build. Also embedded in the launcher. */
+export function checkoutLink(link) {
+  try {
+    if (!lstatSync(link).isSymbolicLink()) throw new Error(`${link}: expected a checkout symlink; move this directory before bootstrapping`);
+    return resolve(dirname(link), readlinkSync(link));
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+/** A build can rely on a direct link while it holds a shared lease. */
+export function checkShellCheckout(app, checkout = CHECKOUT) {
+  const link = resolve(app, '.exact/checkout'), selected = checkoutLink(link);
+  if (selected !== checkout) {
+    const found = selected === null ? 'is missing' : `points to ${selected}`;
+    throw new Error(`${link} ${found} and must point directly to ${checkout}. From the app, run \`EXACT=${JSON.stringify(checkout)} bun exact.mjs <verb>\` to select this checkout.`);
+  }
+}
+
+/** Direct builders in a fresh worktree must establish a selection before joining its readers. */
+export function useShellCheckout(app, checkout = CHECKOUT) {
+  app = realpathSync(app);
+  const link = resolve(app, '.exact/checkout'), lock = resolve(app, '.exact/shells.use.lock');
+  mkdirSync(dirname(lock), { recursive: true });
+  if (checkoutLink(link) === null) {
+    let initialize;
+    try { initialize = takeLock(lock, { waitMs: 0, noFollow: true }); }
+    catch (error) {
+      // Another initializer can publish the link before our shared acquisition.
+      if (error.code !== 'ELOCKED') throw error;
+    }
+    if (initialize) {
+      try {
+        if (checkoutLink(link) === null) symlinkSync(checkout, link, process.platform === 'win32' ? 'junction' : 'dir');
+      } finally { initialize(); }
+    }
+  }
+  const release = takeLock(lock, { shared: true, noFollow: true });
+  try { checkShellCheckout(app, checkout); }
+  catch (error) { release(); throw error; }
+  return release;
+}
+
 export function linkCheckout(app, seed, override = process.env.EXACT ?? process.env.EXACT2, commit) {
+  return selectCheckout(app, checkoutLocation(app, seed, override, commit));
+}
+
+/** Bootstrap the app-local link before dispatching its command. Also embedded in the launcher. */
+export function selectCheckout(app, checkout) {
   app = realpathSync(app);
   const link = resolve(app, '.exact/checkout');
-  const checkout = checkoutLocation(app, seed, override, commit);
   const physical = realpathSync(checkout);
-  let previous;
-  try { previous = realpathSync(link); } catch { /* A fresh working tree or a broken link. */ }
-  if (previous && !lstatSync(link).isSymbolicLink()) throw new Error(`${link}: expected a checkout symlink; move this directory before bootstrapping`);
-  if (previous !== physical || readlinkSync(link) !== physical) {
-    try {
-      if (!lstatSync(link).isSymbolicLink()) throw new Error(`${link}: expected a checkout symlink; move this directory before bootstrapping`);
-      rmSync(link);
-    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  let previous = checkoutLink(link);
+  if (previous !== physical) {
     mkdirSync(dirname(link), { recursive: true });
-    symlinkSync(physical, link, process.platform === 'win32' ? 'junction' : 'dir');
+    let release;
+    try {
+      release = takeLock(resolve(app, '.exact/shells.use.lock'), { waitMs: 0, noFollow: true });
+    } catch (error) {
+      if (error.code !== 'ELOCKED') throw error;
+      throw new Error(`${link}: cannot switch to ${physical} while another process is using the workspace. Stop that build or dev loop before switching checkouts.`);
+    }
+    try {
+      previous = checkoutLink(link);
+      if (previous !== physical) {
+        rmSync(link, { force: true });
+        symlinkSync(physical, link, process.platform === 'win32' ? 'junction' : 'dir');
+      }
+    } finally { release(); }
   }
   const ignore = resolve(app, '.gitignore');
   const text = existsSync(ignore) ? readFileSync(ignore, 'utf8') : '';

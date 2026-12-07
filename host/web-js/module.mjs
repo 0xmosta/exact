@@ -503,20 +503,22 @@ export function buildModule(app, out, draw = false, dir = resolve(root, 'apps', 
   // An app whose host crates exact2 generates has the module as a member of that workspace (`.exact/shells/module`),
   // built --locked against the app's resolution, so a data crate's dependencies resolve once.
   if (resolved.generated) {
-    const workspace = resolved.rust(), crate = resolve(workspace, 'module');
-    const manifestPath = resolve(crate, 'Cargo.toml'), name = Bun.TOML.parse(readFileSync(manifestPath, 'utf8')).package.name;
-    const wasm = resolve(resolved.target, 'wasm32-unknown-unknown', dev ? DEV_PROFILE : 'web', `${name.replaceAll('-', '_')}.wasm`), done = resolve(out, 'app.module.wasm');
-    mkdirSync(out, { recursive: true });
-    moduleDepInfo.set(done, wasm.replace(/\.wasm$/, '.d'));
-    const release = awaitBuildOutput(resolved, resolve(resolved.target, '.claims', `${name}.lock`));
     try {
-      keep(resolve(crate, 'src/lib.rs'), lib);
-      prepareModule(wasm, done, { manifest: manifestPath, targetDir: resolved.target, profile: dev ? DEV_PROFILE : 'web', dev }, (_, extra) => {
-        const args = [`+${WEB}`, 'build', '--locked', '--offline', ...dev ? devProfile('web') : ['--profile', 'web'], '--target', 'wasm32-unknown-unknown', '--manifest-path', manifestPath, ...injectedProfiles({ manifest }, workspace), ...LINK_FLAGS(extra)];
-        if (spawnSync('cargo', args, { stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, CARGO_TARGET_DIR: resolved.target, EXACT_RUST_BINDINGS: '1' } }).status !== 0) throw new Error(`${app}: the module did not build; if Cargo says above that it could not download a crate offline, ${SETUP_FETCHES}`);
-      });
-      return done;
-    } finally { release(); }
+      const workspace = resolved.rust(), crate = resolve(workspace, 'module');
+      const manifestPath = resolve(crate, 'Cargo.toml'), name = Bun.TOML.parse(readFileSync(manifestPath, 'utf8')).package.name;
+      const wasm = resolve(resolved.target, 'wasm32-unknown-unknown', dev ? DEV_PROFILE : 'web', `${name.replaceAll('-', '_')}.wasm`), done = resolve(out, 'app.module.wasm');
+      mkdirSync(out, { recursive: true });
+      moduleDepInfo.set(done, wasm.replace(/\.wasm$/, '.d'));
+      const release = awaitBuildOutput(resolved, resolve(resolved.target, '.claims', `${name}.lock`));
+      try {
+        keep(resolve(crate, 'src/lib.rs'), lib);
+        prepareModule(wasm, done, { manifest: manifestPath, targetDir: resolved.target, profile: dev ? DEV_PROFILE : 'web', dev }, (_, extra) => {
+          const args = [`+${WEB}`, 'build', '--locked', '--offline', ...dev ? devProfile('web') : ['--profile', 'web'], '--target', 'wasm32-unknown-unknown', '--manifest-path', manifestPath, ...injectedProfiles({ manifest }, workspace), ...LINK_FLAGS(extra)];
+          if (spawnSync('cargo', args, { stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, CARGO_TARGET_DIR: resolved.target, EXACT_RUST_BINDINGS: '1' } }).status !== 0) throw new Error(`${app}: the module did not build; if Cargo says above that it could not download a crate offline, ${SETUP_FETCHES}`);
+        });
+        return done;
+      } finally { release(); }
+    } finally { resolved.releaseRust(); }
   }
 
   // The one the app's own host crates link by path, which they build, else the one beside app.json

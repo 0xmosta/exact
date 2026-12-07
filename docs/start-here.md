@@ -126,6 +126,11 @@ that link from authored Cargo workspaces. Run
 refreshes installed `file:` packages before checkout code consumes them. An older Android
 scaffold moves `canvas_jni!` to `exact-painted`; an authored dependency form gets the manual
 edit in the report. `update` also reports lock drift; `bun exact.mjs lock` refreshes it.
+The next native build refreshes `.exact/shells/` for the selected checkout. Run
+`bun exact.mjs update` to refresh the launcher. Current launchers refuse a
+checkout switch while an Exact build or Rust check holds the workspace. Stop
+older builds and dev loops before switching. They can still overwrite the
+generated files while a new build is using them.
 
 Keep scratch files in `.exact/` and helper scripts you commit (a screenshot comparer) in
 `tools/`: neither makes the build stale. Other files you add may (a Python helper under

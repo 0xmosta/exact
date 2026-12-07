@@ -1,7 +1,7 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { posix, win32 } from 'node:path';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, parse, relative, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -36,6 +36,42 @@ test('a written path from the filesystem root has one leading separator', () => 
   const result = spawnSync(process.execPath, ['-e', script], { cwd, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), resolve(cwd, 'tools'));
+});
+
+test('a direct build selects the checkout before sharing a fresh workspace (#3684)', () => {
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-first-lease-')));
+  const app = resolve(dir, 'app'), first = resolve(dir, 'first'), second = resolve(dir, 'second');
+  try {
+    for (const path of [app, first, second]) mkdirSync(path);
+    const release = paths.useShellCheckout(app, first);
+    try {
+      assert.throws(() => paths.useShellCheckout(app, second)(), /From the app, run `EXACT=/);
+      assert.equal(realpathSync(resolve(app, '.exact/checkout')), first);
+      const another = paths.useShellCheckout(app, first);
+      another();
+    } finally { release(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('bootstrap replaces an indirect checkout link with the physical path (#3684)', () => {
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-indirect-checkout-')));
+  const app = resolve(dir, 'app'), first = resolve(dir, 'first'), second = resolve(dir, 'second');
+  const alias = resolve(dir, 'current'), link = resolve(app, '.exact/checkout');
+  const type = process.platform === 'win32' ? 'junction' : 'dir';
+  try {
+    for (const path of [dirname(link), first, second]) mkdirSync(path, { recursive: true });
+    symlinkSync(first, alias, type);
+    symlinkSync(alias, link, type);
+    assert.throws(() => paths.useShellCheckout(app, first)(), /must point directly/);
+    paths.selectCheckout(app, alias);
+    const release = paths.useShellCheckout(app, first);
+    try {
+      rmSync(alias);
+      symlinkSync(second, alias, type);
+      assert.equal(realpathSync(link), first);
+      assert.equal(readlinkSync(link), first);
+    } finally { release(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('the process command recovers the invoked checkout entry on each platform', () => {

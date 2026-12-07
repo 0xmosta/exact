@@ -1,11 +1,69 @@
 // What a lock refresh starts Cargo from (scripts/app-shells.mjs `seedLock`, `lockShells`; LLP 1153.003 D1.4, D5.1).
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { delimiter, resolve } from 'node:path';
 import { CRATES_IO, GPU_LOCK, lockShells, outsideExact2, seedLock } from './app-shells.mjs';
 import { directoryRegistry } from './test-workspace.mjs';
+
+test.skipIf(process.platform === 'win32')('lock resolution keeps the checkout lease and releases the refresh lock (#3684)', () => {
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-lock-scope-')));
+  const write = (file, text, options) => writeFileSync(resolve(dir, file), text, options);
+  const moduleUrl = new URL('./app-shells.mjs', import.meta.url).href;
+  const lockUrl = new URL('../host/web/build-lock.mjs', import.meta.url).href;
+  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+  try {
+    const derived = 'version = 4\n# the derived lock\n';
+    const workspace = resolve(dir, '.exact/shells');
+    write('app.contract', '');
+    write('Cargo.lock', derived);
+    write('cargo', `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(resolve(dir, 'probe.mjs'))} "$@"\n`, { mode: 0o755 });
+    write('probe.mjs', `
+      import assert from 'node:assert/strict';
+      import { readFileSync } from 'node:fs';
+      import { lockHeld } from ${JSON.stringify(lockUrl)};
+      const [verb, ...flags] = process.argv.slice(2);
+      assert.equal(readFileSync('Cargo.lock', 'utf8'), ${JSON.stringify(derived)});
+      assert.ok(flags.includes('--locked'));
+      if (verb === 'metadata') {
+        assert.ok(lockHeld('../shells.use.lock', { exclusive: true }));
+        assert.ok(!lockHeld('../shells.refresh.lock', { exclusive: true }));
+        process.stdout.write('{}');
+      } else {
+        assert.equal(verb, 'update');
+        assert.ok(flags.includes('--workspace'));
+        if (flags.includes('--offline')) {
+          console.error('no matching package named example found in the offline mode');
+          process.exit(1);
+        }
+      }
+    `);
+    const driver = `
+      import assert from 'node:assert/strict';
+      import { readFileSync, rmSync } from 'node:fs';
+      import { settleLock } from ${JSON.stringify(moduleUrl)};
+      import { resolveApp } from ${JSON.stringify(new URL('./app.mjs', import.meta.url).href)};
+      import { lockHeld } from ${JSON.stringify(lockUrl)};
+      const users = [resolveApp(process.cwd()), resolveApp(process.cwd())];
+      for (const app of users) assert.equal(app.workspace, ${JSON.stringify(workspace)});
+      const active = () => lockHeld('.exact/shells.use.lock', { exclusive: true });
+      users[0].releaseRust();
+      assert.ok(active());
+      users[1].releaseRust();
+      assert.ok(!active());
+      rmSync('Cargo.lock');
+      settleLock(process.cwd(), ${JSON.stringify(workspace)}, undefined, { metadata: false });
+      assert.equal(readFileSync(${JSON.stringify(resolve(workspace, 'Cargo.lock'))}, 'utf8'), ${JSON.stringify(derived)});
+    `;
+    const result = spawnSync(process.execPath, ['-e', driver], {
+      cwd: dir, env: { ...process.env, PATH: dir + delimiter + process.env.PATH, CARGO_NET_OFFLINE: 'false' }, encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stderr, /check its existing lock .*cargo update --workspace --locked/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 // The registry holds exact2's version of each package, at exact2's checksum, and a later one, which Cargo takes
 // for a package no lock holds: only the seed decides between them.
