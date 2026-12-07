@@ -1463,3 +1463,7 @@ mod tests {
         assert_eq!(lang_attr("a\"b"), "a&quot;b");
     }
 }
+
+#[cfg(test)]
+#[path = "page_control_size_tests.rs"]
+mod control_size_tests;

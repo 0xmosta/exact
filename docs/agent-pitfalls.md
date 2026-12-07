@@ -2359,10 +2359,14 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   is `font-size` on the image, not `width`, `height` or `object-fit`. Its own
   colour is `-exact-tint-color`; the title's is `color`. Use a custom `button`
   without `appearance="auto"` for aligned image frames or arbitrary children.
-  `-exact-control-size` and `-exact-corner-style` are admitted only on an
-  explicit native button, including through classes, and `-exact-control-size`
-  also written on a segmented control, a `tablist` or `radiogroup`.
-  (LLP 1069.011.001 D8, D12–D14.)
+  `-exact-corner-style` is admitted only on a native button, including through
+  classes. `-exact-control-size` is admitted on a native button, a native
+  `select` or single-line `input` (directly or in a `control` part alongside
+  `accent-color`; currently web only — native bakes, terminal, and watchOS
+  refuse it by name until their mappings land), and a segmented control
+  (`tablist` or `radiogroup`); `textarea` and `appearance="none"` controls
+  refuse it.
+  (LLP 1069.011.001 D8, D12–D14; LLP 1104 D3; LLP 1139 D2/D6.)
 
 - **`Request::continuation` does not compile: "type annotations needed"**, or
   an Apple production build answers a source's request with `Unlinked("io")`.

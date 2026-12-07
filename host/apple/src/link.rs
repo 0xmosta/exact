@@ -739,6 +739,21 @@ pub fn missing(plan: &exact_plan::Plan, linked: Uses) -> Option<String> {
     (!missing.is_empty()).then(|| missing.to_string())
 }
 
+/// Refuse plan features Apple hosts do not honour yet (LLP 1010 §6.5, LLP 1069.011.001 D8).
+pub(crate) fn check_supported(plan: &exact_plan::Plan) -> Result<(), crate::HostError> {
+    if exact_runner::uses::runs_document_scroll_by(plan) {
+        return Err(crate::HostError::Unsupported(
+            "`scrollBy(x, y)` is unavailable on Apple hosts",
+        ));
+    }
+    if !exact_runner::uses::non_button_control_size_controls(plan).is_empty() {
+        return Err(crate::HostError::Unsupported(
+            "`-exact-control-size` on `select` and `input` is not yet supported on Apple hosts",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1041,6 +1056,41 @@ mod tests {
         .encode();
         assert!(crate::Host::boot(
             &elem,
+            (),
+            Box::new(exact_kernel::MonospaceMeasurer::default()),
+            300.,
+            200.,
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn non_button_control_size_is_refused_at_apple_boot_while_buttons_and_segments_boot() {
+        for src in [
+            "component A\n  view\n    select -exact-control-size=\"small\"\n      option \"One\"\n",
+            "component A\n  view\n    input -exact-control-size=\"small\" value=\"\"\n",
+        ] {
+            let bytes = contract::compile(src).unwrap().encode();
+            let refused = crate::Host::boot(
+                &bytes,
+                (),
+                Box::new(exact_kernel::MonospaceMeasurer::default()),
+                300.,
+                200.,
+            )
+            .map(|_| ());
+            assert!(
+                matches!(&refused, Err(crate::HostError::Unsupported(why)) if why.contains("-exact-control-size") && why.contains("Apple hosts")),
+                "{src}: {refused:?}"
+            );
+        }
+        let ok = contract::compile(
+            "component A\n  view\n    column\n      button \"Go\" appearance=\"auto\" -exact-control-size=\"small\"\n      row role=\"tablist\" -exact-control-size=\"large\"\n        button role=\"tab\" \"A\"\n      list appearance=\"auto\"\n        section\n          row\n            text \"Wi-Fi\"\n            input type=\"checkbox\" switch checked=false aria-label=\"Wi-Fi\"\n",
+        )
+        .unwrap()
+        .encode();
+        assert!(crate::Host::boot(
+            &ok,
             (),
             Box::new(exact_kernel::MonospaceMeasurer::default()),
             300.,

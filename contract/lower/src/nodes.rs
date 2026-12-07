@@ -460,7 +460,8 @@ impl Lowerer<'_> {
         let canonical_type = controls::canonical_type_attrs(tag, expanded);
         let expanded = canonical_type.as_deref().unwrap_or(expanded);
         controls::check_search_results_placement(tag, parent_tag, expanded)?;
-        let control = controls::control(tag, expanded, button.as_ref().is_some_and(|b| b.native))?;
+        let control =
+            self.check_control(tag, *span, attrs, expanded, &class_spans, native_button)?;
         let t = control.map_or(t.clone(), |kind| controls::tag(kind, t.clone()));
         let face = (control == Some("button"))
             .then(|| grouped::unsheet(children))
@@ -678,6 +679,8 @@ impl Lowerer<'_> {
         let (non_media, media_blocks, class_len) =
             crate::media_rules::extract(expanded, class_len, &class_spans)?;
         let expanded = non_media.as_slice();
+        let branches = controls::ClassBranches::new(attrs, &class_spans, &self.styles);
+        crate::media_rules::check(tag, expanded, &media_blocks, native_button, &branches)?;
         let states = self.fold_states(expanded, target, &class_meta, class_len, scope, locals)?;
         let expanded = states.as_ref().map_or(expanded, |s| s.attrs.as_slice());
         let mut bindings: Vec<BindingsRow> = Vec::new();
@@ -1041,6 +1044,7 @@ impl Lowerer<'_> {
         let mut native_font = button.as_ref().map(|b| b.native);
         if t.node_type == NodeType::TextInput {
             native_font = Some(self.field_appearance(tag, expanded, *span, &mut bindings)?);
+            controls::check_devolved_control_size(tag, expanded, &media_blocks, native_font)?;
             if let Some(origins) = &mut origins {
                 origins.resize(bindings.len(), Origin::Tag);
             }

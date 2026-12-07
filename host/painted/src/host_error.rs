@@ -18,6 +18,20 @@ pub enum HostError {
     /// A delivered generation needs what this binary was not composed with
     /// (LLP 1030.006 D4a): a new binary, never this update.
     Unlinked(String),
+    /// A plan uses a surface painted hosts do not honour yet.
+    Unsupported(String),
+}
+
+/// Refuse plan features painted hosts do not honour yet (LLP 1069.011.001 D8).
+pub(crate) fn check_supported(plan: &exact_plan::Plan) -> Result<(), HostError> {
+    let controls = exact_runner::uses::non_button_control_size_controls(plan);
+    if !controls.is_empty() {
+        return Err(HostError::Unsupported(format!(
+            "`-exact-control-size` on {} is not yet supported on painted hosts",
+            controls.join(", ")
+        )));
+    }
+    Ok(())
 }
 
 /// How long a dev generation waits for requests and waiting sends to settle.

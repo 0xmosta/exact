@@ -64,6 +64,7 @@ mod control_manifest;
 mod control_presses;
 mod control_recording;
 mod control_roles;
+mod control_size;
 mod controls;
 mod corpus;
 mod current;

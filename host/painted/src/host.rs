@@ -310,6 +310,7 @@ impl<D: DataSource> Host<D> {
             std::sync::Arc<std::sync::Mutex<crate::presenter::requests::packages::ModuleInbox>>,
         >,
     ) -> Result<(Host<D>, Option<String>), HostError> {
+        error::check_supported(&plan)?;
         // @ref LLP 1075.003.000 §3.3 — whether the plan marks nodes for a hatch.
         let hatched = plan.bindings.iter().any(|b| {
             b.kind == exact_plan::BindingKind::Prop

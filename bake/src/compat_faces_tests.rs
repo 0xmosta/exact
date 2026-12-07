@@ -304,6 +304,76 @@ fn native_bakes_refuse_set_positions_by_name_and_web_admits_them() {
     assert_eq!(plain_web_android.to_json(), plain_android.to_json());
 }
 
+#[test]
+fn native_bakes_refuse_select_and_input_control_size_by_name_and_web_admits_them() {
+    let dir = app("control-size");
+    let src = "\
+component App
+  state picked = \"a\"
+  action pick(v: string)
+    picked = v
+  view
+    column
+      SelectRow(value=picked, change=pick)
+      input value=\"\" aria-label=\"Query\"
+        @media (min-width: 600px)
+          -exact-control-size = \"large\"
+
+component SelectRow
+  props
+    value: string
+    change: action
+  parts
+    control: control
+  view
+    select part=\"control\" value=value change=change aria-label=\"Choice\" -exact-control-size=\"small\"
+      option \"One\" value=\"a\"
+";
+    let source = dir.join("app.contract");
+    std::fs::write(&source, src).unwrap();
+    let mut manifest = Manifest::read(&dir).unwrap();
+    manifest.json["deploy"]["store"] = serde_json::json!({ "windows": "0" });
+    let id = |p, t| super::compatibility_id(&dir, p, t, &manifest, Some(""), false);
+    let msg = "does not support `-exact-control-size` on input, select";
+    for (p, t) in TARGETS.into_iter().chain([
+        ("linux", "x86_64-unknown-linux-gnu"),
+        ("windows", "x86_64-pc-windows-gnu"),
+    ]) {
+        let got = id(p, t);
+        assert!(
+            got.as_ref()
+                .map_or_else(|e| p != "web" && e.ends_with(msg), |_| p == "web"),
+            "{p}/{t}: {got:?}"
+        );
+    }
+    let bytes = contract::compile_path(&source).unwrap().encode();
+    let inputs = serde_json::json!({"platform": "macos"});
+    let err = crate::receipt::plan_graph(&bytes, &inputs, "aarch64-apple-darwin", &dir);
+    assert!(err.unwrap_err().ends_with(msg));
+
+    // Native buttons, segmented controls, and implied grouped-form switches remain admitted everywhere.
+    let ok_src = "\
+component App
+  view
+    column
+      button \"Go\" appearance=\"auto\" -exact-control-size=\"small\"
+      row role=\"tablist\" -exact-control-size=\"large\"
+        button role=\"tab\" \"A\"
+      list appearance=\"auto\"
+        section
+          row
+            text \"Wi-Fi\"
+            input type=\"checkbox\" switch checked=false aria-label=\"Wi-Fi\"
+";
+    std::fs::write(&source, ok_src).unwrap();
+    for (p, t) in TARGETS.into_iter().chain([
+        ("linux", "x86_64-unknown-linux-gnu"),
+        ("windows", "x86_64-pc-windows-gnu"),
+    ]) {
+        assert!(id(p, t).is_ok(), "{p}/{t}: {:?}", id(p, t));
+    }
+}
+
 /// A faced tool's signature is compiled into the binaries with its door
 /// (LLP 1133.023 D8): Apple's and Android's, and the Mac's for the mcp door,
 /// whose helper carries the catalogue (LLP 1111.000 D1). A change to it

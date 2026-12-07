@@ -1419,7 +1419,7 @@ pub(crate) fn flex_component(value: &Expr, index: usize) -> Result<Expr, LowerEr
                     if factors.len() == 3 && factors[2] == 0.0 && basis.is_none() {
                         factors.pop();
                         factor_positions.pop();
-                        basis = Some("0px");
+                        basis = Some("0");
                     }
                     if factors.len() > 2
                         || (factors.is_empty() && basis.is_none())

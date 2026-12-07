@@ -819,7 +819,7 @@ fn platform_css(text: &str) -> String {
 }
 
 mod lengths;
-pub use lengths::{length_value, TEXT_STYLE_MAP, TEXT_STYLE_ROWS};
+pub use lengths::{length_value, TEXT_STYLE_MAP, TEXT_STYLE_ROWS, TEXT_STYLE_TABLE};
 
 /// The custom property a bound `font` shorthand writes its style's
 /// `font-weight` or `line-height` to when that longhand is bound as well
@@ -926,10 +926,11 @@ static CORNER_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
 static CONTROL_SIZE_MAPS: std::sync::LazyLock<[String; 2]> = std::sync::LazyLock::new(|| {
     use exact_web::css::control_size::{font_size, touch_floor};
     let map = |value: fn(&str) -> Option<String>| {
-        let js = |size| value(size).map_or("null".into(), |v| format!("{v:?}"));
+        let js = |s| value(s).map_or("null".into(), |v| format!("{v:?}"));
         let sizes = StyleId::ControlSize.enum_names();
         let pairs: Vec<_> = sizes.iter().map(|s| format!("{s}:{}", js(s))).collect();
-        format!("v=>v==null?v:({{{}}})[v]??{}", pairs.join(","), js(""))
+        let (p, d) = (pairs.join(","), js(""));
+        format!(r#"v=>v==null?v:/^\s*(unset)?\s*$/i.test(v)?"initial":({{{p}}})[v]??{d}"#)
     };
     [
         map(|s| Some(font_size(s))),

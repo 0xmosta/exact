@@ -580,12 +580,8 @@ impl<D: DataSource> Host<D> {
             None => None,
         };
         let carried = entry_props.as_ref().or(carried);
-        // Before anything is built from it (LLP 1047.001 D5; LLP 1010 §6.5).
-        if exact_runner::uses::runs_document_scroll_by(&plan) {
-            return Err(HostError::Unsupported(
-                "`scrollBy(x, y)` is unavailable on Apple hosts",
-            ));
-        }
+        // Before anything is built from it (LLP 1047.001 D5; LLP 1010 §6.5; LLP 1069.011.001 D8).
+        crate::link::check_supported(&plan)?;
         if let Some(names) = crate::link::missing(&plan, crate::link::linked()) {
             return Err(HostError::Unlinked(names));
         }

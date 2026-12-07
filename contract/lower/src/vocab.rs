@@ -251,6 +251,10 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
     ("apple.allowsMagnification", "`iframe`"),
     ("apple.magnification", "`iframe`"),
     ("apple.inactiveSchedulingPolicy", "`iframe`"),
+    (
+        "-exact-control-size",
+        "a native `button`, a native `select` or single-line `input` (directly or in a `control` part; currently web only, refused by native bakes, terminal, and watchOS until their mappings land), or a segmented control (`role=\"tablist\"` or `role=\"radiogroup\"`); `textarea` and `appearance=\"none\"` controls refuse it",
+    ),
 ];
 
 /// The compiler and target emitters share the collection-edge refusal.

@@ -247,7 +247,7 @@ pub fn host_css_of(
     css: String,
     tag: &str,
 ) -> String {
-    host_css_with_assets(node, parent, css, tag, None)
+    host_css_with_assets(node, parent, css, tag, None, false)
 }
 
 pub(super) fn host_css_with_assets(
@@ -256,6 +256,7 @@ pub(super) fn host_css_with_assets(
     mut css: String,
     tag: &str,
     assets: Option<&std::collections::HashMap<String, String>>,
+    control_size: bool,
 ) -> String {
     if tag == "span" && !node.is_inline_run() && !css.split(';').any(|d| d.starts_with("display:"))
     {
@@ -265,6 +266,16 @@ pub(super) fn host_css_with_assets(
         css.push_str("display:block;");
     }
     css = button_css::face(node, css);
+    if matches!(tag, "input" | "select")
+        && (control_size
+            || node.style.mask.has(StyleId::ControlSize)
+            || node.style.written.has(StyleId::ControlSize))
+    {
+        css = crate::css::control_size::control_font_size(
+            &css,
+            node.style.written.has(StyleId::FontSize),
+        );
+    }
     // @ref LLP 1084 D7 — a grouped row's separator, which the page's sheet
     // draws (index.html) in the platform's colour at the foot of its
     // padding box, below its bottom padding.

@@ -139,6 +139,136 @@ pub(crate) fn extract(
     Ok((base, blocks, class_len.saturating_sub(class_media)))
 }
 
+/// Check effective `appearance` and `-exact-control-size` / `-exact-corner-style`
+/// across every viewport-width region induced by `blocks` and every reachable
+/// conditional-class branch.
+pub(crate) fn check(
+    tag: &str,
+    base: &[Attr],
+    blocks: &[MediaBlock],
+    native_button: bool,
+    branches: &crate::controls::ClassBranches<'_>,
+) -> Result<(), LowerError> {
+    let is_control_row = |a: &Attr| {
+        a.written
+            && matches!(
+                a.name.as_str(),
+                "-exact-control-size" | "-exact-corner-style"
+            )
+    };
+    if blocks.is_empty()
+        || (!base.iter().any(is_control_row)
+            && !blocks.iter().any(|b| b.attrs.iter().any(is_control_row)))
+    {
+        return Ok(());
+    }
+    let mut bounds: Vec<f64> = blocks
+        .iter()
+        .flat_map(|b| [b.query.min, b.query.max])
+        .flatten()
+        .map(|b| b.px)
+        .collect();
+    bounds.sort_by(f64::total_cmp);
+    bounds.dedup();
+    let mut widths = Vec::with_capacity(bounds.len() * 2 + 2);
+    if bounds.first().is_none_or(|&first| first > 0.0) {
+        widths.push(0.0);
+    }
+    for (i, &px) in bounds.iter().enumerate() {
+        widths.push(px);
+        if let Some(&next) = bounds.get(i + 1) {
+            widths.push((px + next) * 0.5);
+        }
+    }
+    if let Some(&last) = bounds.last() {
+        widths.push(last + 1.0);
+    }
+    let blocks_have_control = blocks.iter().any(|b| b.attrs.iter().any(is_control_row));
+    crate::controls::each_branch(base, branches, |branch_base| {
+        if !blocks_have_control && !branch_base.iter().any(|a| is_control_row(a)) {
+            return Ok(());
+        }
+        // Hosts decide native control chrome from the base appearance, so a base
+        // `appearance="none"` control cannot become native in a `@media` block.
+        let base_bare = crate::controls::appearance_may_be_none_in(branch_base.iter().copied());
+        for &w in &widths {
+            let matching: Vec<&Attr> = blocks
+                .iter()
+                .filter(|b| b.query.matches(w))
+                .flat_map(|b| &b.attrs)
+                .collect();
+            let active = branch_base.iter().copied().chain(matching.iter().copied());
+            if let Some(corner) = matching
+                .iter()
+                .copied()
+                .chain(branch_base.iter().copied())
+                .find(|a| a.written && a.name == "-exact-corner-style")
+            {
+                let effective =
+                    crate::controls::effective_control_row(active.clone(), "-exact-corner-style");
+                if !native_button
+                    || base_bare
+                    || (effective.is_some()
+                        && crate::controls::appearance_may_be_none_in(active.clone()))
+                {
+                    let span = matching
+                        .iter()
+                        .find(|a| a.name == "-exact-corner-style" || a.name == "appearance")
+                        .map_or(corner.span, |a| a.span);
+                    return Err(crate::controls::button_style_attr_error(
+                        "-exact-corner-style",
+                        span,
+                    ));
+                }
+            }
+            if let Some(sized) = matching
+                .iter()
+                .copied()
+                .chain(branch_base.iter().copied())
+                .find(|a| a.written && a.name == "-exact-control-size")
+            {
+                let effective =
+                    crate::controls::effective_control_row(active.clone(), "-exact-control-size");
+                let media_devolves = effective.is_some()
+                    && tag == "input"
+                    && crate::fields::is_text_input(branch_base.iter().copied())
+                    && matching
+                        .iter()
+                        .copied()
+                        .filter(|a| !matches!(a.value, Expr::None(_)))
+                        .flat_map(crate::tags::rows)
+                        .any(crate::fields::disables);
+                let invalid = base_bare
+                    || if effective.is_some() {
+                        media_devolves
+                            || !crate::controls::admits_control_size(tag, active, native_button)
+                    } else {
+                        !crate::controls::tag_admits_control_size(tag, active, native_button)
+                    };
+                if invalid {
+                    let span = matching
+                        .iter()
+                        .find(|a| {
+                            a.name == "-exact-control-size"
+                                || a.name == "appearance"
+                                || (media_devolves
+                                    && !matches!(a.value, Expr::None(_))
+                                    && crate::tags::rows(a)
+                                        .into_iter()
+                                        .any(crate::fields::disables))
+                        })
+                        .map_or(sized.span, |a| a.span);
+                    return Err(crate::controls::button_style_attr_error(
+                        "-exact-control-size",
+                        span,
+                    ));
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
 impl Lowerer<'_> {
     /// Validate and compose `animation` and `animation-*` longhands within each
     /// contiguous `@media` block (matching [`extract`]'s grouping) before

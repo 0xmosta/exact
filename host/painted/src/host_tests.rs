@@ -517,6 +517,41 @@ fn an_app_keeps_a_secret_across_a_relaunch_outside_the_agent() {
         .any(|(name, _)| name == "supabase.session"));
 }
 
+#[test]
+fn non_button_control_size_is_refused_at_painted_boot_while_buttons_and_segments_boot() {
+    for src in [
+        "component A\n  view\n    select -exact-control-size=\"small\"\n      option \"One\"\n",
+        "component A\n  view\n    input -exact-control-size=\"small\" value=\"\"\n",
+    ] {
+        let bytes = contract::compile(src).unwrap().encode();
+        let refused = crate::Host::boot(
+            &bytes,
+            (),
+            Box::new(exact_kernel::MonospaceMeasurer::default()),
+            300.,
+            200.,
+        )
+        .map(|_| ());
+        assert!(
+            matches!(&refused, Err(crate::HostError::Unsupported(why)) if why.contains("-exact-control-size") && why.contains("painted hosts")),
+            "{src}: {refused:?}"
+        );
+    }
+    let ok = contract::compile(
+        "component A\n  view\n    column\n      button \"Go\" appearance=\"auto\" -exact-control-size=\"small\"\n      row role=\"tablist\" -exact-control-size=\"large\"\n        button role=\"tab\" \"A\"\n      list appearance=\"auto\"\n        section\n          row\n            text \"Wi-Fi\"\n            input type=\"checkbox\" switch checked=false aria-label=\"Wi-Fi\"\n",
+    )
+    .unwrap()
+    .encode();
+    assert!(crate::Host::boot(
+        &ok,
+        (),
+        Box::new(exact_kernel::MonospaceMeasurer::default()),
+        300.,
+        200.,
+    )
+    .is_ok());
+}
+
 #[cfg(unix)]
 #[test]
 fn persisted_state_is_absent_until_changed_and_forget_removes_it() {

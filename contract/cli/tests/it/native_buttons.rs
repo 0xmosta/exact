@@ -844,7 +844,10 @@ fn platform_rows_belong_only_to_native_buttons_and_roundtrip_through_classes() {
         "box width=20 height=20",
         "text \"Go\"",
         "button appearance=\"none\"",
-        "input",
+        "textarea",
+        "textarea appearance=\"auto\"",
+        "input appearance=\"none\"",
+        "select appearance=\"none\"\n  option \"A\"",
     ] {
         for row in [
             "-exact-control-size=\"large\"",
@@ -852,6 +855,8 @@ fn platform_rows_belong_only_to_native_buttons_and_roundtrip_through_classes() {
         ] {
             let body = if tag.starts_with("button") {
                 format!("{tag} {row}\n  text \"Go\"")
+            } else if let Some((head, tail)) = tag.split_once('\n') {
+                format!("{head} {row}\n{tail}")
             } else {
                 format!("{tag} {row}")
             };
@@ -859,6 +864,15 @@ fn platform_rows_belong_only_to_native_buttons_and_roundtrip_through_classes() {
             assert_eq!(id, "lower-button-style-attr", "{body}: {message}");
             assert!(message.contains("native button"), "{body}: {message}");
         }
+    }
+    // Native `select` and `input` still refuse `-exact-corner-style` (button-only).
+    for body in [
+        "input -exact-corner-style=\"capsule\"",
+        "select -exact-corner-style=\"capsule\"\n  option \"A\"",
+    ] {
+        let (id, message) = refused(body);
+        assert_eq!(id, "lower-button-style-attr", "{body}: {message}");
+        assert!(message.contains("native button"), "{body}: {message}");
     }
     // A segmented control takes a size, not a corner style (LLP 1069.011.001 D8)
     for role in ["tablist", "radiogroup"] {

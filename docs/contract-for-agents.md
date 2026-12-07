@@ -3401,10 +3401,19 @@ spacing. Absent means the platform's spacing, not zero; title-to-subtitle
 spacing stays the platform's. `align-items` and `justify-content` accept only
 `center`. `-exact-control-size` takes `mini`, `small`, `medium`, `large`;
 `-exact-corner-style` takes `dynamic`, `small`, `medium`, `large`, `capsule`.
-Both are style rows admitted only on native buttons, including in a class;
-`-exact-control-size` written on a segmented control (a `tablist` or
-`radiogroup`) sizes it as the platform's segmented control of that size
-(`large` is SwiftUI's large segmented picker on iOS).
+`-exact-corner-style` is admitted only on native buttons, including in a class;
+`-exact-control-size` is admitted on native buttons, native `select` and
+single-line `input` controls (directly, via classes, or in LLP 1139 `control`
+parts alongside `accent-color`), and segmented controls (a `tablist` or
+`radiogroup`, where `large` is SwiftUI's large segmented picker on iOS).
+`textarea` and `appearance="none"` controls refuse `-exact-control-size`. On
+the web, native `select` and single-line `input` controls scale through `rem`
+under fine pointers, keep a 16 px focus font floor under `(pointer: coarse)` so
+Mobile Safari does not auto-zoom, and preserve touch-target dimensions (44 px /
+24 px / 20 px) on sized controls under `(any-pointer: coarse)`. Native bakes
+(Apple, Linux, Windows, Android), terminal, and watchOS refuse
+`-exact-control-size` on `select` and `input` by name until their host mappings
+land.
 With explicit `appearance="auto"`, `border-radius` sets the authored radius
 and wins over the named corner style; under the default it makes the button bare.
 `padding` and its longhands set content insets. Absent leaves the native

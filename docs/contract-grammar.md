@@ -2452,6 +2452,12 @@ refuses what it cannot carry; `appearance="none"` asks for your box. The literal
 switch is resolved after class merging.
 Native face content, styles, transitions/keyframes, and enclosing contexts have
 an explicit allowlist in [`controls.rs`](../contract/lower/src/controls.rs).
+`-exact-control-size` (`mini`, `small`, `medium`, `large`) is admitted on
+native `button`, native `select`, native single-line `input` (directly and in
+LLP 1139 `control` parts alongside `accent-color`; web only until native host
+mappings land, refused by name on native bakes, terminal, and watchOS), and
+segmented controls (`role="tablist"` or `role="radiogroup"`), refusing `textarea`
+and `appearance="none"` controls.
 `buttonStyle` is a styleable host-policy prop whose complete vocabulary is the
 schema's `buttonStyles` table. Unsaid, a button is the platform's default: plain
 tinted text on iOS, a push button on macOS, bordered on the web and on the hosts

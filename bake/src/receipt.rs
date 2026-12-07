@@ -733,6 +733,7 @@ pub fn plan_graph_entry(
     let p = inputs["platform"].as_str();
     if let Some(c) = [p, Some("android")][usize::from(target.contains("android"))] {
         crate::colors::check_plan(app, &plan, c)?;
+        crate::compat::check_control_size(app, c, [&plan])?;
     }
     crate::compat::check_web_only(app, p, target, [&plan])?;
     let mut inputs = inputs.clone();

@@ -166,7 +166,7 @@ mod checks;
 use checks::store_level;
 #[cfg(test)]
 pub(crate) use checks::store_level_of;
-pub(crate) use checks::{check_listed_input, refuse_unrun_commands};
+pub(crate) use checks::{check_control_size, check_listed_input, refuse_unrun_commands};
 
 pub(crate) fn compatibility_id_inner(
     app_dir: &Path,
@@ -298,6 +298,7 @@ pub(crate) fn compatibility_id_inner(
         (Err(a), Err(b)) => return Err(format!("{a}\n{b}")),
         (Err(e), Ok(())) | (Ok(_), Err(e)) => return Err(e),
     };
+    check_control_size(app_dir, platform, shipped())?;
     // The main plan is `app.contract`'s; with none, it is a game's (`icon_rules::shipped`).
     let main = if plan.is_some() {
         "app.contract"
@@ -438,6 +439,9 @@ pub(crate) fn check_web_only<'a>(
         .ok_or_else(|| errs.join("\n"))
 }
 
+/// Refuses authored `-exact-control-size` on native `select` or single-line
+/// `input` controls for non-web bakes until their native mappings land
+/// (LLP 1069.011.001 D8, #3641).
 /// The faced tools compiled into this binary's doors (LLP 1133.023 D8, LLP 1111.000 D1).
 pub(crate) fn faces_of(plan: &exact_plan::Plan, platform: &str, target: &str) -> Option<Value> {
     let doors: &[&str] = match platform {

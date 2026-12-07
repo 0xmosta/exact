@@ -2,6 +2,30 @@
 //! and Mac App Store store-level selection).
 
 use contract::Manifest;
+use std::path::Path;
+
+/// Refuses `-exact-control-size` on `select` / `input` for native hosts until
+/// their native slices honour it (#3641).
+pub(crate) fn check_control_size<'a>(
+    app: &Path,
+    platform: &str,
+    plans: impl IntoIterator<Item = &'a exact_plan::Plan>,
+) -> Result<(), String> {
+    if platform != "web" {
+        let controls: std::collections::BTreeSet<_> = plans
+            .into_iter()
+            .flat_map(exact_runner::uses::non_button_control_size_controls)
+            .collect();
+        if !controls.is_empty() {
+            return Err(format!(
+                "{}: {platform} does not support `-exact-control-size` on {}",
+                app.display(),
+                controls.into_iter().collect::<Vec<_>>().join(", ")
+            ));
+        }
+    }
+    Ok(())
+}
 
 /// Refuses a plan that runs `scrollBy(x, y)` for a host that does not run it
 /// (LLP 1010 §6.5).
