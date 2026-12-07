@@ -513,20 +513,6 @@ impl<D: DataSource> Host<D> {
                 &mut prop_buf,
                 batch,
             );
-            let extension = kernel
-                .extension(key)
-                .filter(|edges| *edges != [0.0; 4])
-                .map(|edges| {
-                    prop_buf.clear();
-                    for (i, v) in edges.into_iter().enumerate() {
-                        if i > 0 {
-                            prop_buf.push(' ');
-                        }
-                        crate::style::push_num(&mut prop_buf, v);
-                    }
-                    prop_buf.as_str()
-                });
-            m.derived_prop_str(id, "boxExtension", extension, batch);
             let field_content = published_content_box(&node, kernel);
             let field_cell = node.is_cell_field();
             if self.layout_withheld

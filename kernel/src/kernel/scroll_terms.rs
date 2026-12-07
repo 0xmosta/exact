@@ -7,14 +7,13 @@
 //! it less the platform's adjustment, at least 0 where it observes the container region, Exact
 //! reserves nothing and the band reaches it (D14). And a box's extension (D13): how far its
 //! picture is mirrored past its border box, `auto` going as far as reach would.
-use super::area::{self, Space};
-use super::block::reservation;
+use super::area::{self, Pass, Space};
 use super::{block, ignore, keyboard};
 use crate::arena::NodeArena;
 use crate::generated::{SafeAreaEdges, SafeAreaExtend, SafeAreaIgnore, SafeAreaReach, StyleProps};
 use crate::style::Dimension;
 use crate::FixedContainingBlock;
-use crate::{Kernel, NodeKey, Overflow, StyleId};
+use crate::{Kernel, NodeKey, Overflow};
 
 /// A scroller's terms, each top right bottom left, in points in its layout's space: its owner's,
 /// or the viewport outside every owner.
@@ -128,11 +127,7 @@ impl Kernel {
         slot: u32,
         space: &Space,
     ) -> Option<ScrollTerms> {
-        let mut terms = space.placed().then(|| terms(&self.arena, slot, space))?;
-        // A keyboard toolbar it meets raises its bottom term (D7, `overlays-content`)
-        let under = keyboard::under_toolbars(self, slot, space, terms.reach[2]);
-        terms.keyboard[2] = terms.keyboard[2].max(under);
-        Some(terms)
+        space.placed().then(|| terms(&self.arena, slot, space))
     }
 
     /// D14's `band` term for a host with no native safe area of its own (the painted hosts): how deep the band of the
@@ -259,11 +254,15 @@ impl Kernel {
         let Some(band) = space.band.filter(|_| named.contains(&true)) else {
             return Some([0.0; 4]);
         };
-        let (edges, reserving, _, _) = sides(arena, slot, &space, band, None);
+        let pass = match arena.style(slot).rare.safe_area_reach == SafeAreaReach::Auto {
+            true => Pass::Observed,
+            false => Pass::Drawable,
+        };
+        let reached = area::walk(arena, slot, &space, band, None, pass);
         if holder && arena.style(slot).rare.safe_area_reach == SafeAreaReach::Auto {
-            named = std::array::from_fn(|e| named[e] && !reserving[e]);
+            named = std::array::from_fn(|e| named[e] && !reached.reserving[e]);
         }
-        Some(reach_on(arena, slot, &space, &edges, named).0)
+        Some(reach_on(arena, slot, &space, &reached.sides, named, reached.stops).0)
     }
 
     /// How far the box `key`'s picture is mirrored past its laid-out border box on each edge, top
@@ -283,14 +282,8 @@ impl Kernel {
         let space = area::band_at(self, slot);
         let auto = match space.band.filter(|_| space.placed()) {
             Some(band) => {
-                reach_on(
-                    arena,
-                    slot,
-                    &space,
-                    &sides(arena, slot, &space, band, None).0,
-                    named,
-                )
-                .0
+                let reached = area::walk(arena, slot, &space, band, None, Pass::Drawable);
+                reach_on(arena, slot, &space, &reached.sides, named, reached.stops).0
             }
             None => [0.0; 4],
         };
@@ -319,32 +312,63 @@ pub(super) fn terms(arena: &NodeArena, slot: u32, space: &Space) -> ScrollTerms 
 }
 
 /// [`terms`], with whether the reservation of the bar's slot `bar` lies in `slot`'s area
-/// (`area::area_holding`).
+/// (`area::walk`).
 pub(super) fn terms_holding(
     arena: &NodeArena,
     slot: u32,
     space: &Space,
     bar: Option<area::BarSlot>,
 ) -> (ScrollTerms, bool) {
-    let ignored = ignore::edges(arena, slot, SafeAreaIgnore::Container);
-    let transparent = space
-        .owner
-        .is_some_and(|o| block::transparent_bar(arena, o));
-    let mut container = ignored.map(|ignores| !ignores);
     let Some(band) = space.band else {
+        let ignored = ignore::edges(arena, slot, SafeAreaIgnore::Container);
+        let transparent = space
+            .owner
+            .is_some_and(|o| block::transparent_bar(arena, o));
+        let mut container = ignored.map(|ignores| !ignores);
         if transparent {
             container[0] = false;
         }
-        let keyboard = [0.0, 0.0, keyboard::taken(arena, slot, space, 0.0), 0.0];
+        let kb = keyboard::taken(arena, slot, space, 0.0)
+            .max(keyboard::under_toolbars_in(arena, slot, space, 0.0));
         let terms = ScrollTerms {
-            keyboard,
+            keyboard: [0.0, 0.0, kb, 0.0],
             container,
             ..Default::default()
         };
         return (terms, false);
     };
-    let band_reaches = area::open_edges(arena, slot, space, band);
-    let (sides, reserving, roots, held) = sides(arena, slot, space, band, bar);
+    let area = area::walk(arena, slot, space, band, bar, Pass::Drawable);
+    let (terms, _) = build_terms(
+        arena,
+        slot,
+        space,
+        area.sides,
+        area.reserving,
+        area.band_reaches,
+        area.stops,
+    );
+    (terms, area.held)
+}
+
+/// Builds D14 `ScrollTerms` and session-margin reach (`past`) for scroller `slot` from the
+/// drawable incoming area (`sides`, `reserving`, `band_reaches`, `stops`). Shared by
+/// [`terms_holding`] and `area::cross_pass` so cross-axis settled-inset checks use the exact terms
+/// published to hosts.
+pub(super) fn build_terms(
+    arena: &NodeArena,
+    slot: u32,
+    space: &Space,
+    mut sides: [[f32; 2]; 4],
+    mut reserving: [bool; 4],
+    band_reaches: [bool; 4],
+    stops: Option<([f32; 4], [bool; 4])>,
+) -> (ScrollTerms, [f32; 4]) {
+    let ignored = ignore::edges(arena, slot, SafeAreaIgnore::Container);
+    let transparent = space
+        .owner
+        .is_some_and(|o| block::transparent_bar(arena, o));
+    let mut container = ignored.map(|ignores| !ignores);
+    let roots = area::owner_root_reserving(arena, slot, space, &mut sides, &mut reserving);
     // A transparent navigation bar leaves only the owner's unreserved top band un-inset; an
     // ancestor bar or safe-area reservation on the top edge still insets the scroller (LLP 1123).
     if transparent && !reserving[0] {
@@ -353,7 +377,7 @@ pub(super) fn terms_holding(
     for e in (0..4).filter(|&e| roots[e]) {
         container[e] = true;
     }
-    let (reach, past) = reach_on(arena, slot, space, &sides, reached(arena, slot));
+    let (reach, past) = reach_on(arena, slot, space, &sides, reached(arena, slot), stops);
     let edges = space.edges(arena, slot);
     // Its own bars, in slots on its scrollport, are its inset to the innermost slot's inner side,
     // past what is reserved outside it where that lies further out (D12); they move no reach
@@ -384,16 +408,18 @@ pub(super) fn terms_holding(
             (a, b) => a.or(b),
         }
     });
-    let keyboard = [0.0, 0.0, keyboard::taken(arena, slot, space, reach[2]), 0.0];
+    // A keyboard toolbar it meets raises its bottom term (D7, `overlays-content`)
+    let kb = keyboard::taken(arena, slot, space, reach[2])
+        .max(keyboard::under_toolbars_in(arena, slot, space, reach[2]));
     let terms = ScrollTerms {
         reach,
         reserved,
-        keyboard,
+        keyboard: [0.0, 0.0, kb, 0.0],
         band_reaches,
         container,
         pinned_depth: None,
     };
-    (terms, held)
+    (terms, past)
 }
 
 /// How far in from the space's edges the inner side of the innermost of the scroller `slot`'s own
@@ -419,31 +445,6 @@ fn own_slots(arena: &NodeArena, slot: u32, space: &Space) -> [Option<f32>; 4] {
     inner
 }
 
-/// The area that reaches `slot` on each edge, its outer and inner sides from the space's edges,
-/// and whether Exact reserves there; for an owner's root that scrolls and reserves, what its host
-/// clears, as a controller's view lies under its own additional insets, the third value naming
-/// those edges. A root that does not scroll lies clear of its own reservations. The fourth is
-/// whether the reservation of `bar`'s slot lies in the area.
-fn sides(
-    arena: &NodeArena,
-    slot: u32,
-    space: &Space,
-    band: [f32; 4],
-    bar: Option<area::BarSlot>,
-) -> ([[f32; 2]; 4], [bool; 4], [bool; 4], bool) {
-    let (mut sides, mut reserving, held) = area::area_holding(arena, slot, space, band, bar);
-    let mut roots = [false; 4];
-    if space.owner == Some(slot) && area::scroll_view(arena, slot) {
-        let clear = space.edges(arena, slot);
-        if let Some(r) = reservation::reserved(arena, slot) {
-            for e in (0..4).filter(|&e| r.added[e] != 0.0 || r.padding[e] != 0.0) {
-                (sides[e], reserving[e], roots[e]) = ([0.0, clear[e]], true, true);
-            }
-        }
-    }
-    (sides, reserving, roots, held)
-}
-
 /// How far `slot` reaches past its border box on each edge `named` names (D13): total reach and
 /// the portion extending past the page's area into the session's margins ([`session_margins`]).
 /// Reaches to the outer side of the area that reaches it, `sides`, where that area has depth and
@@ -453,12 +454,13 @@ fn sides(
 /// reaches under the keys, and any other box stops at the keyboard's top, where the content root
 /// ends, as SwiftUI's `background(_:ignoresSafeAreaEdges:)` does. Outside every owner, a reach
 /// that arrives at the page's area's edge goes on through the session's margin there.
-fn reach_on(
+pub(super) fn reach_on(
     arena: &NodeArena,
     slot: u32,
     space: &Space,
     sides: &[[f32; 2]; 4],
     named: [bool; 4],
+    known_stops: Option<([f32; 4], [bool; 4])>,
 ) -> ([f32; 4], [f32; 4]) {
     let tolerance = area::tolerance(arena);
     let edges = space.edges(arena, slot);
@@ -476,9 +478,12 @@ fn reach_on(
     });
     let margin = |e: usize| named[e] && space.margins[e] > 0.0;
     // Walk the ancestors only where an edge would reach past the box
-    let (stops, stopped) = match (0..4).any(|e| touches[e] && edges[e] > sides[e][0] || margin(e)) {
-        true => stops(arena, slot, space),
-        false => ([0.0; 4], [false; 4]),
+    let (stops, stopped) = match known_stops {
+        Some(known) => known,
+        None if (0..4).any(|e| touches[e] && edges[e] > sides[e][0] || margin(e)) => {
+            stops(arena, slot, space)
+        }
+        None => ([0.0; 4], [false; 4]),
     };
     let reach: [f32; 4] = std::array::from_fn(|e| match touches[e] {
         true => (edges[e] - sides[e][0].max(cover[e]).max(stops[e])).max(0.0),
@@ -561,7 +566,7 @@ fn extended(arena: &NodeArena, slot: u32) -> [bool; 4] {
 /// The edges `slot`'s `-exact-safe-area-reach` reaches on, top right bottom left: every edge
 /// under `auto`, a scroller's default, else the edges it names, `start` and `end` resolved
 /// against its `direction` (D13).
-fn reached(arena: &NodeArena, slot: u32) -> [bool; 4] {
+pub(super) fn reached(arena: &NodeArena, slot: u32) -> [bool; 4] {
     let style = arena.style(slot);
     if style.rare.safe_area_reach == SafeAreaReach::Auto {
         return [true; 4];
@@ -592,20 +597,7 @@ fn stops(arena: &NodeArena, slot: u32, space: &Space) -> ([f32; 4], [bool; 4]) {
         .then(|| arena.parent(slot))
         .flatten();
     while let Some(s) = above {
-        let whole = drawn_through(arena.style(s));
-        let (x, y) = area::overflow(arena, s);
-        let (clips_x, clips_y) = (x != Overflow::Visible, y != Overflow::Visible);
-        let border = area::border(arena, s);
-        let stop: [bool; 4] = std::array::from_fn(|e| {
-            whole || border[e] > 0.0 || if e % 2 == 0 { clips_y } else { clips_x }
-        });
-        if stop.contains(&true) {
-            let padding = space.padding_edges(arena, s);
-            for e in (0..4).filter(|&e| stop[e]) {
-                limit[e] = limit[e].max(padding[e]);
-                stopped[e] = true;
-            }
-        }
+        area::apply_stop(arena, s, space, &mut limit, &mut stopped);
         above = (space.root != Some(s)).then(|| arena.parent(s)).flatten();
     }
     // An owner's root its own placement sets in past the band keeps its subtree out of the band there, as
@@ -619,24 +611,6 @@ fn stops(arena: &NodeArena, slot: u32, space: &Space) -> ([f32; 4], [bool; 4]) {
     (limit, stopped)
 }
 
-/// Whether `style` draws its box through a transform, a translation, a scale, a rotation, a press
-/// scale or translation, a perspective, a filter, a backdrop filter, a clip path or a mask (D13).
-fn drawn_through(style: &StyleProps) -> bool {
-    let m = &style.mask;
-    (m.has(StyleId::Transform) && !style.transform.0.is_empty())
-        || m.has(StyleId::Translate)
-        || m.has(StyleId::Scale)
-        || m.has(StyleId::Rotate)
-        || (m.has(StyleId::PressScale) && style.press_scale != 1.0)
-        || m.has(StyleId::PressTranslate)
-        || (m.has(StyleId::Perspective) && style.perspective > 0.0)
-        || (m.has(StyleId::Filter) && !style.filter.is_none())
-        || (m.has(StyleId::BackdropFilter) && !style.backdrop_filter.is_none())
-        || (m.has(StyleId::ClipPath) && style.rare.clip_path != crate::clip::ClipPath::default())
-        || (m.has(StyleId::MaskImage)
-            && style.rare.mask_image != crate::gradient::BackgroundImage::default())
-}
-
 /// The edges a non-scrolling box reaches on (D13): those `-exact-safe-area-reach` names, or under
 /// `auto` every edge where it paints a plain fill, or holds an owner (`holder`). None for a box
 /// whose edge is its host's drawing (a text, a replaced box, a control), one that clips its
@@ -647,7 +621,7 @@ fn box_reached(arena: &NodeArena, slot: u32, holder: bool) -> [bool; 4] {
     if arena.node_type(slot) != crate::NodeType::View
         || x != Overflow::Visible
         || y != Overflow::Visible
-        || drawn_through(style)
+        || area::drawn_through(style)
     {
         return [false; 4];
     }
@@ -718,7 +692,7 @@ pub(crate) fn reach_sets(arena: &NodeArena, slot: u32) -> (bool, bool, bool) {
     }
     let reaches = arena.node_type(slot) == crate::NodeType::View
         && area::overflow(arena, slot) == (Overflow::Visible, Overflow::Visible)
-        && !drawn_through(style)
+        && !area::drawn_through(style)
         && match style.rare.safe_area_reach == SafeAreaReach::Auto {
             true => plain_style(style),
             false => style.rare.safe_area_reach_edges != 0,

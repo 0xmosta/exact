@@ -120,7 +120,7 @@ impl Kernel {
     }
 
     /// Whether the scroller `s` lies beneath the bar's slot `bar`, whose sides along its edge are
-    /// `along`: the slot's reservation in its D14 `reserved` term there (`area::area_holding`);
+    /// `along`: the slot's reservation in its D14 `reserved` term there (`area::walk`);
     /// its reached edge past the slot's inner side toward the outside by more than D9's
     /// tolerance; and its reached frame overlapping the slot along the edge.
     fn under_slot(

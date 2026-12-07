@@ -291,5 +291,93 @@ final class InnerScrollMacTests: XCTestCase {
             XCTAssertEqual(ruled, Array(Int(top)..<Int(bottom)), "\(name): the rows of the capture that hold the rule")
         }
     }
+
+    /// Under a classic (legacy) scrollbar style, LTR stops cross-axis passing on the right gutter
+    /// edge while keeping the left band open; RTL stops both horizontal edges because Taffy
+    /// reserves an RTL vertical gutter on the left while AppKit keeps its vertical scroller on the
+    /// right (and `HostCover::Gutter` reports gutter width without physical side). Under overlay
+    /// scrollbars both side bands pass through ordinary batches.
+    func testClassicScrollbarGutterStopsCrossAxisPassOnGutterEdge() throws {
+        let restore = try forceScrollerStyle()
+        defer { restore() }
+        for direction in ["ltr", "rtl"] {
+            let plan = try compile("""
+            component App
+              view
+                column
+                  column testId="pane" height="100%"
+                    scroll testId="outer" direction="\(direction)" flex=1 min-height=0
+                      view testId="hero" width="100%" height=120 background-color="#336699" -exact-safe-area-extend="left right"
+                      row testId="strip" overflow-x="scroll" overflow-y="hidden" height=140
+                        column width=900 height=120 background-color="#228844"
+                      view height=600
+
+            """)
+            let session = ExactApp.shared.makeSession(label: "classic-gutter-cross-axis-\(direction)")
+            defer { session.destroy() }
+            let size = NSSize(width: 600, height: 400)
+            XCTAssertNil(session.boot(plan: plan, size: size).error)
+            let p = session.presenter
+            func node(_ name: String) throws -> NodeView { try XCTUnwrap(p.views.values.first { $0.props["testId"] == name }) }
+            let pane = try node("pane"), outer = try node("outer"), hero = try node("hero"), strip = try node("strip")
+            let outerScroll = try XCTUnwrap(outer.scroll), stripScroll = try XCTUnwrap(strip.scroll)
+            let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: size.width, height: size.height),
+                                  styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            let content = try XCTUnwrap(window.contentView)
+            let container = BlockView(frame: content.bounds)
+            container.autoresizingMask = [.width, .height]
+            container.additionalSafeAreaInsets = NSEdgeInsets(top: 0, left: 60, bottom: 0, right: 60)
+            content.addSubview(container)
+            window.orderFrontRegardless()
+            p.blocks.show(pane, in: container, block: .size(container.bounds.size))
+
+            let rtl = direction == "rtl"
+            func extensionEdges() -> [CGFloat] {
+                let parts = (hero.props["boxExtension"] ?? "0 0 0 0").split(separator: " ").compactMap { Double($0).map { CGFloat($0) } }
+                return parts.count == 4 ? parts : [0, 0, 0, 0]
+            }
+            for style in [NSScroller.Style.overlay, .legacy, .overlay] {
+                Self.preferredStyle = style
+                NotificationCenter.default.post(name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
+                let legacy = style == .legacy && !ExactEnv.agentFreezes
+                let expectLeft: CGFloat = legacy && rtl ? 0 : 60
+                let expectRight: CGFloat = legacy ? 0 : 60
+                waitFor("\(direction) \(style) cross-axis pass settles") {
+                    container.layoutSubtreeIfNeeded()
+                    let ext = extensionEdges()
+                    guard let terms = p.ownerTerms.terms[strip.id] else { return false }
+                    return abs(ext[3] - expectLeft) < 0.5 && abs(ext[1] - expectRight) < 0.5
+                        && abs(terms.reach[3] - expectLeft) < 0.5 && abs(terms.reach[1] - expectRight) < 0.5
+                }
+                let ext = extensionEdges()
+                XCTAssertEqual(ext[3], expectLeft, accuracy: 0.5, "\(direction) \(style): hero left extension")
+                XCTAssertEqual(ext[1], expectRight, accuracy: 0.5, "\(direction) \(style): hero right extension")
+                let stripRect = stripScroll.convert(stripScroll.bounds, to: container)
+                if expectLeft > 0 {
+                    XCTAssertEqual(stripRect.minX, 0, accuracy: 0.5, "\(direction) \(style): strip reaches left band")
+                    let pt = container.convert(NSPoint(x: 30, y: stripRect.midY), to: nil)
+                    XCTAssertTrue(content.hitTest(pt)?.isDescendant(of: stripScroll) ?? false, "\(direction) \(style): left band hits strip")
+                    outerScroll.contentView.isHidden = true
+                    XCTAssertFalse(content.hitTest(pt)?.isDescendant(of: stripScroll) ?? false, "\(direction) \(style): hidden contentView is not pierced")
+                    outerScroll.contentView.isHidden = false
+                } else {
+                    XCTAssertGreaterThanOrEqual(stripRect.minX, 60 - 0.5, "\(direction) \(style): strip stops at left safe-area edge")
+                    let pt = container.convert(NSPoint(x: 30, y: stripRect.midY), to: nil)
+                    XCTAssertFalse(content.hitTest(pt)?.isDescendant(of: stripScroll) ?? false, "\(direction) \(style): stopped left band does not hit strip")
+                }
+                if expectRight > 0 {
+                    XCTAssertEqual(stripRect.maxX, container.bounds.width, accuracy: 0.5, "\(direction) \(style): strip reaches right band")
+                    let pt = container.convert(NSPoint(x: container.bounds.width - 30, y: stripRect.midY), to: nil)
+                    XCTAssertTrue(content.hitTest(pt)?.isDescendant(of: stripScroll) ?? false, "\(direction) \(style): right band hits strip")
+                } else {
+                    XCTAssertLessThanOrEqual(stripRect.maxX, container.bounds.width - 60 + 0.5, "\(direction) \(style): strip stops at right safe-area edge")
+                    let pt = container.convert(NSPoint(x: container.bounds.width - 30, y: stripRect.midY), to: nil)
+                    XCTAssertFalse(content.hitTest(pt)?.isDescendant(of: stripScroll) ?? false, "\(direction) \(style): stopped right band does not hit strip")
+                }
+            }
+        }
+    }
 }
 #endif

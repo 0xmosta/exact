@@ -209,6 +209,69 @@ final class ReachIOSTests: XCTestCase {
         XCTAssertFalse(node.isAccessibilityElement)
     }
 
+    func testANestedHorizontalScrollerInsideAReachedVerticalScrollerReachesBothSideBands() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "reach and the band are a scene window's") }
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        let root = UIViewController()
+        root.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 80, bottom: 0, right: 60)
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        self.window = window
+        root.view.layoutIfNeeded()
+
+        let owner = root.view!
+        let band = owner.safeAreaInsets
+        let safeW = owner.bounds.width - band.left - band.right
+        let p = Presenter()
+        presenter = p
+        p.viewport.frame = owner.bounds
+        owner.addSubview(p.viewport)
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["overflow_y": "scroll", "overflow_x": "auto"]],
+            ["op": "create", "id": 2, "kind": "view", "style": ["overflow_x": "scroll", "overflow_y": "hidden"]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": band.left, "y": band.top, "w": safeW, "h": 400],
+            ["op": "content", "id": 1, "w": safeW, "h": 2000],
+            ["op": "frame", "id": 2, "x": 0, "y": 80, "w": safeW, "h": 140],
+            ["op": "content", "id": 2, "w": 2000, "h": 140],
+        ]))
+        owner.layoutIfNeeded()
+
+        let outerNode = try XCTUnwrap(p.views[1]), outerScroll = try XCTUnwrap(outerNode.scroll)
+        let innerNode = try XCTUnwrap(p.views[2]), innerScroll = try XCTUnwrap(innerNode.scroll)
+        let sideReach = UIEdgeInsets(top: 0, left: band.left, bottom: 0, right: band.right)
+        let outerTerms = ScrollInsetsIOS.Terms(reach: [0, band.right, 0, band.left], bandReaches: [true, true, true, true])
+        let innerTerms = ScrollInsetsIOS.Terms(reach: [0, band.right, 0, band.left], bandReaches: [false, true, false, true])
+
+        outerNode.setReach(sideReach)
+        ScrollInsetsIOS.write(outerScroll, in: owner, terms: outerTerms, rows: .init())
+        innerNode.setReach(sideReach)
+        ScrollInsetsIOS.write(innerScroll, in: owner, terms: innerTerms, rows: .init())
+        owner.layoutIfNeeded()
+
+        let innerInOwner = innerScroll.convert(innerScroll.bounds, to: owner)
+        XCTAssertEqual(innerInOwner.minX, 0, accuracy: 0.5, "nested horizontal scroller reaches the owner's left edge")
+        XCTAssertEqual(innerInOwner.maxX, owner.bounds.width, accuracy: 0.5, "nested horizontal scroller reaches the owner's right edge")
+        XCTAssertEqual(innerScroll.adjustedContentInset.left, band.left, accuracy: 0.5)
+        XCTAssertEqual(innerScroll.adjustedContentInset.right, band.right, accuracy: 0.5)
+        XCTAssertEqual(innerScroll.convert(CGPoint.zero, to: owner).x, band.left, accuracy: 0.5, "item 0 rests at the safe area's leading edge")
+
+        // Scrolling the outer vertical scroller never changes the nested scroller's horizontal band overlap
+        outerScroll.contentOffset.y += 40
+        let liveBand = ScrollInsetsIOS.band(of: innerScroll, in: owner)
+        XCTAssertEqual(liveBand[1], band.right, accuracy: 0.5)
+        XCTAssertEqual(liveBand[3], band.left, accuracy: 0.5)
+
+        // A touch inside the reached right band hits the nested horizontal scroller, and scrolling horizontally
+        // carries item 0 into the left band past the safe area
+        let rightMid = innerScroll.convert(CGPoint(x: innerScroll.bounds.maxX - band.right / 2, y: 70), to: window)
+        XCTAssertTrue(isScroll(window.hitTest(rightMid, with: nil), innerScroll), "touch in right side band hits the nested horizontal scroller")
+        innerScroll.contentOffset.x = 100 - innerScroll.adjustedContentInset.left
+        XCTAssertEqual(innerScroll.convert(CGPoint.zero, to: owner).x, band.left - 100, accuracy: 0.5)
+    }
+
     private func isScroll(_ hit: UIView?, _ scroll: UIScrollView) -> Bool {
         hit.map { $0 === scroll || $0.isDescendant(of: scroll) } ?? false
     }

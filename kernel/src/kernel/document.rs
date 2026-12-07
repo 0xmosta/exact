@@ -218,6 +218,7 @@ impl Kernel {
             || !receipt.touched.is_empty();
         if changed {
             self.epoch = receipt.epoch;
+            self.arena.observations.clear_scroll_max();
         }
         // A row destroyed before it showed stops waiting; live generations
         // awaited during a multi-phase commit remain held.

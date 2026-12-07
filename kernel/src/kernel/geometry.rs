@@ -112,11 +112,7 @@ impl Kernel {
 
     pub(super) fn laid_out_slot(&self, key: NodeKey) -> Option<u32> {
         let slot = self.arena.resolve(key)?;
-        if self.arena.is_inline_run(slot) || self.arena.flags(slot).has(NodeFlags::CREATED) {
-            return None;
-        }
-        self.root_above(slot)?;
-        Some(slot)
+        has_laid_out_slot(&self.arena, slot).then_some(slot)
     }
 
     /// A node's border box as if its `height` were `auto`, with presented
@@ -537,23 +533,7 @@ impl Kernel {
     /// containing block is laid out from the node that has it (LLP
     /// 1115.002 D8.2), whose flag says whether anything above hid it.
     fn root_above(&self, slot: u32) -> Option<u32> {
-        let mut top = slot;
-        let mut at = Some(slot);
-        while let Some(s) = at {
-            // A route waiting for its block has no geometry, nor has what it holds (LLP 1123)
-            if self.arena.flags(s).has(NodeFlags::HIDDEN) || self.arena.blocks.pending(s) {
-                return None;
-            }
-            top = s;
-            if self.arena.blocks.holds(s) {
-                while let Some(above) = self.arena.parent(top) {
-                    top = above;
-                }
-                return self.arena.is_root(top).then_some(s);
-            }
-            at = self.arena.parent(s);
-        }
-        self.arena.is_root(top).then_some(top)
+        root_above_in(&self.arena, slot)
     }
 
     /// Whether layout under `key` still stands in for a size a host reports
@@ -605,4 +585,30 @@ impl Kernel {
                 && self.arena.props(s).str(crate::PropId::SemanticTag) != Some("audio")
         })
     }
+}
+
+pub(super) fn has_laid_out_slot(arena: &crate::arena::NodeArena, slot: u32) -> bool {
+    !arena.is_inline_run(slot)
+        && !arena.flags(slot).has(NodeFlags::CREATED)
+        && root_above_in(arena, slot).is_some()
+}
+
+fn root_above_in(arena: &crate::arena::NodeArena, slot: u32) -> Option<u32> {
+    let mut top = slot;
+    let mut at = Some(slot);
+    while let Some(s) = at {
+        // A route waiting for its block has no geometry, nor has what it holds (LLP 1123)
+        if arena.flags(s).has(NodeFlags::HIDDEN) || arena.blocks.pending(s) {
+            return None;
+        }
+        top = s;
+        if arena.blocks.holds(s) {
+            while let Some(above) = arena.parent(top) {
+                top = above;
+            }
+            return arena.is_root(top).then_some(s);
+        }
+        at = arena.parent(s);
+    }
+    arena.is_root(top).then_some(top)
 }

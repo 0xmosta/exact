@@ -393,18 +393,24 @@ pub(super) fn passing(arena: &NodeArena, s: u32, space: &Space) -> bool {
 /// is a translation at paint: layout keeps the laid-out box.
 pub(crate) fn toolbar_lift(kernel: &Kernel, t: u32) -> f32 {
     let arena = &kernel.arena;
-    if arena
-        .props(t)
-        .str(crate::generated::PropId::ToolbarPlacement)
-        != Some("keyboard")
-        || kernel.laid_out_frame(arena.key(t)).is_none()
-    {
+    if !super::geometry::has_laid_out_slot(arena, t) {
         return 0.0;
     }
     let space = super::area::band_at(kernel, t);
     let Some(owner) = space.owner else {
         return 0.0;
     };
+    toolbar_lift_in(arena, t, owner, &space)
+}
+
+fn toolbar_lift_in(arena: &NodeArena, t: u32, owner: u32, space: &Space) -> f32 {
+    if arena
+        .props(t)
+        .str(crate::generated::PropId::ToolbarPlacement)
+        != Some("keyboard")
+    {
+        return 0.0;
+    }
     let keyboards = &arena.observations.keyboards;
     if policy_in(arena, Some(owner)) != Some(KeyboardPolicy::OverlaysContent)
         || !keyboards.editors.contains(&owner)
@@ -422,10 +428,12 @@ pub(crate) fn toolbar_lift(kernel: &Kernel, t: u32) -> f32 {
 /// bottom edge lies on a lifted toolbar's laid-out top and overlaps it across, the depth from its
 /// final bottom edge up to that toolbar's raised top, the lift and whatever it reaches under the
 /// toolbar; the deepest where two toolbars meet it, and 0 elsewhere.
-pub(super) fn under_toolbars(kernel: &Kernel, s: u32, space: &Space, reach: f32) -> f32 {
-    let arena = &kernel.arena;
+pub(super) fn under_toolbars_in(arena: &NodeArena, s: u32, space: &Space, reach: f32) -> f32 {
+    let Some(owner) = space.owner else {
+        return 0.0;
+    };
     if arena.toolbar_slots.is_empty()
-        || policy_in(arena, space.owner) != Some(KeyboardPolicy::OverlaysContent)
+        || policy_in(arena, Some(owner)) != Some(KeyboardPolicy::OverlaysContent)
         || !observes_keys(arena, s)
     {
         return 0.0;
@@ -441,10 +449,12 @@ pub(super) fn under_toolbars(kernel: &Kernel, s: u32, space: &Space, reach: f32)
     let edges = space.edges(arena, s);
     let mut deepest = 0.0f32;
     for t in arena.toolbar_slots.iter() {
-        if super::area::band_at(kernel, t).owner != space.owner {
+        if !super::geometry::has_laid_out_slot(arena, t)
+            || super::area::holder(arena, t) != super::area::Holder::Owner(owner)
+        {
             continue;
         }
-        let lift = toolbar_lift(kernel, t);
+        let lift = toolbar_lift_in(arena, t, owner, space);
         let te = space.edges(arena, t);
         let top = te[2] + arena.frame(t).height;
         let across = edges[3] < width - te[1] && width - edges[1] > te[3];

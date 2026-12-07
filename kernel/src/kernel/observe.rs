@@ -125,6 +125,9 @@ pub(crate) struct Observations {
     /// (`NodeArena::last_pass`), so that a read after a later one measures anew.
     pub(super) ranges: IdMap<u32, [f32; 4]>,
     pub(super) ranges_pass: u64,
+    /// Per-layout cached `scroll_extent::scroll_max` per `(slot, x)` for settled layouts, keyed
+    /// by `NodeArena::last_pass` and cleared on document commits and observation invalidations.
+    scroll_max_cache: std::cell::RefCell<(u64, IdMap<u32, [Option<f64>; 2]>)>,
     /// The scrollers that ignore and passed a docked keyboard to their
     /// content when its readers were last measured (D7).
     passing_keyboard: IdSet<u32>,
@@ -182,6 +185,35 @@ impl Observations {
         self.unsettled.iter().any(|s| within(arena, *s, root))
     }
 
+    /// Clears cached per-scroller `scroll_max` measurements (called on document commits and
+    /// observation invalidations).
+    pub(crate) fn clear_scroll_max(&mut self) {
+        self.scroll_max_cache.get_mut().1.clear();
+    }
+
+    /// `scroll_extent::scroll_max(arena, slot, x)`, floored at 0 as every host floors its content
+    /// to the scrollport, measured at most once per `(slot, x)` per settled layout and measured
+    /// again after any document commit (`clear_scroll_max`)
+    pub(super) fn scroll_max(&self, arena: &NodeArena, slot: u32, x: bool) -> f64 {
+        let pass = arena.last_pass();
+        let axis = usize::from(x);
+        {
+            let mut cache = self.scroll_max_cache.borrow_mut();
+            if cache.0 != pass {
+                cache.0 = pass;
+                cache.1.clear();
+            } else if let Some(v) = cache.1.get(&slot).and_then(|e| e[axis]) {
+                return v;
+            }
+        }
+        let v = crate::scroll_extent::scroll_max(arena, slot, x).max(0.0);
+        let mut cache = self.scroll_max_cache.borrow_mut();
+        if cache.0 == pass {
+            cache.1.entry(slot).or_default()[axis] = Some(v);
+        }
+        v
+    }
+
     pub(crate) fn band(&self, owner: u32) -> Option<[f32; 4]> {
         self.bands.get(&owner).copied().flatten()
     }
@@ -193,6 +225,7 @@ impl Observations {
     pub(crate) fn invalidate(&mut self) {
         self.readouts.clear();
         self.takings.measured.clear();
+        self.clear_scroll_max();
     }
 
     /// Measure again the readers of `owner`'s band, the session's for `None`,

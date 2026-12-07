@@ -11,14 +11,15 @@ use exact_kernel::{Edge, ScrollTerms, ViewId};
 use exact_runner::DataSource;
 
 /// What the presenter last heard of each scroller's terms, each native view's terms, each other
-/// box's reach, each owner's root's own placement, content-root clearance, registered scrollers
-/// and root additional-inset writes, each candidate holder's reach, and D12 scrollport/edge-effect
-/// bars.
+/// box's reach and background extension, each owner's root's own placement, content-root clearance,
+/// registered scrollers and root additional-inset writes, each candidate holder's reach, and D12
+/// scrollport/edge-effect bars.
 #[derive(Default)]
 pub(super) struct ReachSent {
     terms: IdMap<ViewId, ScrollTerms>,
     native_terms: IdMap<ViewId, ScrollTerms>,
     reach: IdMap<ViewId, [f32; 4]>,
+    extensions: IdMap<ViewId, [f32; 4]>,
     holder_reach: IdMap<ViewId, [f32; 4]>,
     offsets: IdMap<ViewId, [f32; 4]>,
     cleared: IdMap<ViewId, [f32; 4]>,
@@ -26,6 +27,30 @@ pub(super) struct ReachSent {
     owner_writes: IdMap<ViewId, ([f32; 4], [f32; 4])>,
     scrollport_bars: Vec<ViewId>,
     bar_edge_effects: Vec<(ViewId, Edge, Option<ViewId>)>,
+}
+
+impl ReachSent {
+    /// Seeds `extensions` from `old` for views kept across an in-place plan replacement whose
+    /// retained `Mirror` still carries `"boxExtension"`, so unchanged extensions emit nothing and
+    /// removed ones enter `stale` and clear.
+    pub(super) fn seed_extensions(
+        &mut self,
+        old: &Self,
+        mirror: &IdMap<ViewId, Box<super::Mirror>>,
+        order: &[ViewId],
+    ) {
+        for &id in order {
+            if mirror
+                .get(&id)
+                .is_some_and(|m| m.kind.is_some() && m.props.contains_key("boxExtension"))
+            {
+                self.extensions.insert(
+                    id,
+                    old.extensions.get(&id).copied().unwrap_or([f32::NAN; 4]),
+                );
+            }
+        }
+    }
 }
 
 impl<D: DataSource> Host<D> {
@@ -189,6 +214,62 @@ impl<D: DataSource> Host<D> {
         if sent.bar_edge_effects != bar_edge_effects {
             batch.bar_edge_effects(&bar_edge_effects);
             sent.bar_edge_effects = bar_edge_effects;
+        }
+        // Background extensions (`-exact-safe-area-extend`, LLP 1123 D13): tracked like `reach` so
+        // band changes update or clear `boxExtension` even when the node's own frame stays fixed.
+        let mut next_extensions = IdMap::default();
+        let mut changed_extensions: Vec<(ViewId, [f32; 4])> = Vec::new();
+        for key in kernel.extending_boxes() {
+            let Some(node) = kernel.node_by_key(key) else {
+                continue;
+            };
+            let id = node.id;
+            if node.is_inline_run()
+                || self.flat.nodes.contains(&id)
+                || self.native_protected_id(id)
+                || !self.mirror.get(&id).is_some_and(|m| m.kind.is_some())
+            {
+                continue;
+            }
+            let Some(ext) = kernel.extension(key).filter(|edges| *edges != [0.0; 4]) else {
+                continue;
+            };
+            if self.reach_sent.extensions.get(&id) != Some(&ext) {
+                changed_extensions.push((id, ext));
+            }
+            next_extensions.insert(id, ext);
+        }
+        let stale: Vec<ViewId> = self
+            .reach_sent
+            .extensions
+            .keys()
+            .copied()
+            .filter(|id| {
+                !next_extensions.contains_key(id)
+                    && kernel.node(*id).is_some()
+                    && !self.native_protected_id(*id)
+                    && self.mirror.get(id).is_some_and(|m| m.kind.is_some())
+            })
+            .collect();
+        self.reach_sent.extensions = next_extensions;
+        let mut prop_buf = String::new();
+        for (id, edges) in changed_extensions {
+            let Some(mirror) = self.mirror.get_mut(&id) else {
+                continue;
+            };
+            prop_buf.clear();
+            for (i, v) in edges.into_iter().enumerate() {
+                if i > 0 {
+                    prop_buf.push(' ');
+                }
+                crate::style::push_num(&mut prop_buf, v);
+            }
+            mirror.derived_prop_str(id, "boxExtension", Some(prop_buf.as_str()), batch);
+        }
+        for id in stale {
+            if let Some(mirror) = self.mirror.get_mut(&id) {
+                mirror.derived_prop_str(id, "boxExtension", None, batch);
+            }
         }
     }
 }

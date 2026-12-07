@@ -56,6 +56,17 @@ package final class ChainingScrollView: NSScrollView {
         if let mask = layer?.mask as? CAShapeLayer, let edge = mask.path,
            !edge.contains(CGPoint(x: point.x - frame.minX + bounds.minX - mask.frame.minX,
                                   y: point.y - frame.minY + bounds.minY - mask.frame.minY)) { return self }
+        // When a click lands in a reached clip strip outside `documentView.frame` (and no scroller,
+        // scroll pocket, floating view, or document child claimed it), `NSScrollView.hitTest` returns
+        // `contentView` (or `self` when `drawsBackground == false`). Forward into `FlippedView` only
+        // for those empty clip hits while `contentView` is visible.
+        if (hit === self || hit === contentView), !contentView.isHidden, let doc = documentView as? FlippedView {
+            let local = superview.map { convert(point, from: $0) }
+                ?? CGPoint(x: point.x - frame.minX + bounds.minX, y: point.y - frame.minY + bounds.minY)
+            let inClip = contentView.convert(local, from: self)
+            if contentView.bounds.contains(inClip), !doc.frame.contains(inClip),
+               let found = doc.overflowHit(inClip) { return found }
+        }
         return hit
     }
     package override func acceptsFirstMouse(for event: NSEvent?) -> Bool {

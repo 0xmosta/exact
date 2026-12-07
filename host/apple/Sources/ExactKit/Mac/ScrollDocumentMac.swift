@@ -19,6 +19,18 @@ package final class FlippedView: NSView {
         super.touchesBegan(with: event)
     }
     package override func hitTest(_ point: NSPoint) -> NSView? { raisedHit(super.hitTest(point), point) }
+
+    /// Tests subviews that reach past the document's laid-out frame into a reached clip strip
+    /// (`NSClipView` stops at `documentView.frame` before asking subviews).
+    func overflowHit(_ inClip: NSPoint) -> NSView? {
+        guard !isHidden else { return nil }
+        let local = superview.map { convert(inClip, from: $0) }
+            ?? CGPoint(x: inClip.x - frame.minX + bounds.minX, y: inClip.y - frame.minY + bounds.minY)
+        for sub in NodeView.hitOrder(subviews) {
+            if let hit = sub.hitTest(local) { return hit }
+        }
+        return nil
+    }
     /// What the mounted rows cover, in this view's coordinates; nil: anything.
     package var preparedLimit: (() -> NSRect?)?
     /// AppKit's last request, kept so rows built later can widen the answer.
