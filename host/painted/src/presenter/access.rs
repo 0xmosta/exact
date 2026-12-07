@@ -344,7 +344,7 @@ pub fn identity(kernel: &Kernel, view: ViewId) -> i32 {
     (view & 0x3fff_ffff) as i32
 }
 
-fn intersect(a: Rect4, b: Rect4) -> Option<Rect4> {
+pub(in crate::presenter) fn intersect(a: Rect4, b: Rect4) -> Option<Rect4> {
     let (x0, y0) = (a.0.max(b.0), a.1.max(b.1));
     let (x1, y1) = ((a.0 + a.2).min(b.0 + b.2), (a.1 + a.3).min(b.1 + b.3));
     (x1 - x0 > 0.5 && y1 - y0 > 0.5).then_some((x0, y0, x1 - x0, y1 - y0))

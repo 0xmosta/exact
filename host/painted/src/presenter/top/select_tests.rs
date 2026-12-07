@@ -1161,13 +1161,44 @@ fn a_long_select_menu_opens_at_its_choice_and_scrolls() {
             offset > 0. && last.1 >= clip.1 && last.1 + last.3 <= clip.1 + clip.3,
             "{host}: the chosen row shows, {last:?} in {clip:?}"
         );
-        p.reader_access(1., true);
+        p.reader_access(1., true).expect("initial select access");
+        let visible_rows = |p: &Presenter<()>| -> Vec<u64> {
+            p.surface_json()["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|r| r["visible"] == true)
+                .map(|r| r["id"].as_u64().unwrap())
+                .collect()
+        };
+        let exposed_options = |p: &Presenter<()>| -> Vec<u64> {
+            p.access_told()
+                .iter()
+                .filter(|n| n.role == role::OPTION)
+                .map(|n| n.view as u64)
+                .collect()
+        };
+        let rev_before = p.surface_json()["revision"].as_u64().unwrap();
+        let vis_before = visible_rows(&p);
+        assert!(vis_before.len() < 60, "{host}: clipped rows marked false");
+        assert_eq!(vis_before, exposed_options(&p), "{host}: before scroll");
         let list = p.access_told()[0].clone();
         assert_eq!(list.role, role::LIST_BOX);
         assert_ne!(list.flags & flag::BACKWARD, 0, "{host}: it scrolls back");
         assert!(p.access_act(list.id, act::BACKWARD, 0., p.host.now()));
         let (moved, _) = p.surface().unwrap().scroll.unwrap();
         assert!(moved < offset, "{host}: a service scrolls it");
+        let rev_after = p.surface_json()["revision"].as_u64().unwrap();
+        assert!(
+            rev_after > rev_before,
+            "{host}: scroll advances surface revision"
+        );
+        p.reader_access(1., false).expect("scroll access update");
+        assert_eq!(
+            visible_rows(&p),
+            exposed_options(&p),
+            "{host}: after scroll"
+        );
     }
 }
 

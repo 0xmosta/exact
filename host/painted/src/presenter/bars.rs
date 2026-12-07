@@ -1461,7 +1461,8 @@ impl<D: DataSource> Presenter<D> {
             serde_json::json!({"tablist": s.plan.tablist, "tabs": tabs, "frame": frame(s.frame),
                 "targets": targets(&s.layout.targets, s.frame)})
         });
-        serde_json::json!({"top": top, "bottom": bottom})
+        let sheet = self.top_sheet().map(|(id, _)| id);
+        serde_json::json!({"top": top, "bottom": bottom, "sheet": sheet})
     }
 }
 

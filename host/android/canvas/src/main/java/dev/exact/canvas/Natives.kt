@@ -3,7 +3,6 @@ package dev.exact.canvas
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Matrix
 import android.graphics.RenderNode
 import android.net.Uri
 import android.view.Choreographer
@@ -963,6 +962,9 @@ class Natives internal constructor(
 
     /** The profiles the frames shown now were made in ([Partitions.flush]). */
     fun profiles(): Set<String> = elements.values.mapNotNullTo(HashSet()) { it.profile }
+    /** The hosted views here an accessibility service can reach, which `tree --ax` does not read ([axReply]). */
+    internal fun hostedForAx(): List<HostedAx> = elements.values.filter { !it.hidden && !it.parked
+        && (it.frameWindow?.reaches ?: bounds.reaches(it.view)) && viewExposedForAx(it.view) }.map { HostedAx(it.id, it.kind, it.wanted, it.module) }
 
     private fun readyWeb(): Int = webPool.indexOfLast { (it.webViewClient as FrameClient).readyToLend }
 

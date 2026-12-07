@@ -8,7 +8,8 @@
 // width (iOS: the simulator's own size, with UIKit's bars), and runs `check` light and dark there, having read the screen's
 // accessibility tree once (verify-ax.mjs). Each test's end screen is checked the same way inside the test's own session (the web at both
 // widths, resized to each), so its secondary screens and populated states are in the report. An end on a system alert
-// gets one finding asking the test to answer it; its screen is left unjudged, including at the largest text size. Then the app
+// gets an `alert` finding asking the test to answer it and skips `check` and largest-text judging (on Android, `tree --ax`
+// still reads the front alert window, reporting any findings there with incomplete coverage). Then the app
 // relaunches once on the store a passing test left, on real time (at most REAL_MS) and under the zone, locale and seed
 // the test launched with and the date it had reached (its launch date plus its `clock` steps, as a `reload` relaunches,
 // LLP 1116.007 D3.4, LLP 1116.009 D1), and its first screen is compared with a fresh launch's under the same (the
@@ -58,7 +59,7 @@ import { holderOf } from './port-lock.mjs';
 import { selectBackendOrigin } from '../js/bake/src/typescript.mjs';
 import { contractVerify, semanticsSummary } from './verify-semantics.mjs';
 import { rustVerify } from './verify-rust.mjs';
-import { axGroup, byRule, FIRST, firstGrounds, groups, launchNotes, placesOf, RELAUNCH, ruleOf, largeRemedy, iosNavigationContent, iosTabBar } from './verify-findings.mjs';
+import { axGroup, byRule, FIRST, firstGrounds, groups, launchNotes, placesOf, readsAx, RELAUNCH, ruleOf, largeRemedy, iosNavigationContent, iosTabBar } from './verify-findings.mjs';
 import { cargoDiagnosticFilter } from './cargo-check.mjs';
 import { duoLeg, resolveDuoChoice, startParallelDuo } from './verify-duo.mjs';
 export { byRule, groups, ruleOf, largeRemedy };
@@ -371,10 +372,6 @@ async function reloadEnd(s, t, persisted = []) {
 /** `check both` on the session at each of `sizes` (null: as it is; else resized to it first), a run per size and scheme
  * tagged with its `screen`; a resource that failed is a line of each. `shot(viewport, scheme)` names a capture to keep.
  * With `ax`, the screen's accessibility tree is read once first, as it stands, and kept as the runs' `ax` (LLP 1166.002 D1). */
-/** Whether a launch verify reads the accessibility tree of asks the host to load its accessibility runtime: UIKit's
- * loads only for an assistive technology, and a simulator has none, so every screen's tree would come back unread
- * (`open`'s `ax`, as a drive that asks `tree --ax` passes it; LLP 1156.006.000 D15). */
-const readsAx = (host) => host === 'ios' && 'try'; // if the simulator allows: `withAccessibilityRuntime`
 async function checkHere(s, { screen, sizes = [null], shot, state, ax = true }) {
   const [{ checkOp }, { axHere }] = await Promise.all([import('./agent-check.mjs'), import('./verify-ax.mjs')]);
   const failed = Object.entries(state?.failed ?? {}).map(([name, why]) => `  failed   resource ${name}: ${why}; the screen shows its placeholder or last value`);
@@ -384,10 +381,10 @@ async function checkHere(s, { screen, sizes = [null], shot, state, ax = true }) 
     if (kept) await s.screenshot(kept);
     return [{ screen, size: [vp.w, vp.h], scheme: 'light', unchecked: true, ...(kept ? { shot: kept } : {}), findings: [], accepted: [], lines: failed, hidden: 0, advice: [] }];
   }
-  const runs = [];
-  if (s.host === 'android') return (await import('./agent-android.mjs')).androidCaptures(s, { screen, shot, failed });
   const read = ax ? await axHere(s, screen, ACCEPT) : null;
-  for (const size of sizes) {
+  const runs = [];
+  if (s.host === 'android') runs.push(...await (await import('./agent-android.mjs')).androidCaptures(s, { screen, shot, failed }));
+  else for (const size of sizes) {
     if (size) { await s.resize(...size); await s.clock('settle'); }
     const r = await checkOp(s, ['both'], { shots: shot, accept: ACCEPT });
     runs.push(...groups(r.text).map((g, i) => {
@@ -401,7 +398,7 @@ async function checkHere(s, { screen, sizes = [null], shot, state, ax = true }) 
 }
 
 /** What verify android does not do yet (agent-android.mjs `androidCaptures`), said in its report. */
-const ANDROID = 'not on Android yet: check\'s findings (each screen is captured unjudged, light and dark: look at them), a read of the accessibility tree (tree --ax), the largest text size, the scrolling probe (iOS\'s), a test end\'s reload (the web\'s)';
+const ANDROID = 'not on Android yet: check\'s findings (each screen is captured unjudged, light and dark: look at them), the largest text size, the scrolling probe (iOS\'s), a test end\'s reload (the web\'s)';
 
 // LLP 1116.019 D2: each screen verify visits is read again at the largest text size, and what spills is reported, counted
 // and never failing the run (LLP 1116.020 D4: uncounted, half of the builders who saw them stopped at "verify: clean"): the
@@ -580,10 +577,12 @@ export const testEnd = (host, shots, persisted, capture = true, { baseline = nul
   const shot = (vp, scheme) => (scheme === 'light' && (host !== 'web' || vp.w === near[0]) ? path : undefined);
   if (systemAlert(state)) {
     const vp = (await s.layout()).viewport, scheme = (await s.prefer({})).media?.['prefers-color-scheme'] ?? 'light';
+    const read = host === 'android' ? await (await import('./verify-ax.mjs')).axHere(s, t.name, ACCEPT) : null;
     await s.screenshot(path);
     const line = '  alert    the test ends on a system alert: the screen under it is not checked; answer the alert before the test ends to check it';
-    return { ...kept, shot: path, refusals: await refusalsIn(s, t.expectedRefusals), runs: [{ screen: t.name, size: [vp.w, vp.h], scheme, shot: path,
-      findings: [{ kind: 'alert', line }], accepted: [], lines: [line], hidden: 0, advice: [] }], reloaded: await reloadEnd(s, t, persisted) };
+    const runs = [{ screen: t.name, size: [vp.w, vp.h], scheme, shot: path, findings: [{ kind: 'alert', line }], accepted: [], lines: [line], hidden: 0, advice: [] }];
+    if (read) Object.defineProperty(runs, 'ax', { value: read });
+    return { ...kept, shot: path, refusals: await refusalsIn(s, t.expectedRefusals), runs, reloaded: await reloadEnd(s, t, persisted) };
   }
   const runs = await checkHere(s, { screen: t.name, sizes: host === 'web' ? WEB_SIZES : [null], shot, state });
   if (host === 'ios') scaledEnd(runs, t.size);

@@ -929,3 +929,51 @@ fn painted_lazy_menu_from_modal_preserves_native_menu_path() {
         1
     );
 }
+
+#[test]
+fn surface_json_lists_every_open_painted_popover_and_narrows_to_active_modal() {
+    let mut p = boot_windowed(
+        r##"component App
+  view
+    column
+      button popovertarget="man" testId="open-man"
+        text "Manual"
+      button popovertarget="auto" testId="open-auto"
+        text "Auto"
+      button commandfor="dlg" command="show-modal" testId="open-dlg"
+        text "Dialog"
+      column id="man" popover="manual" background-color="#f0f0f0"
+        button testId="man-btn"
+          text "Manual action"
+      column id="auto" popover="auto" background-color="#ffffff"
+        button testId="auto-btn"
+          text "Auto action"
+      dialog id="dlg" background-color="#ffffff"
+        button commandfor="dlg" command="close" testId="dlg-close"
+          text "Close"
+"##,
+    );
+    let open_nodes = |v: &serde_json::Value| -> Vec<ViewId> {
+        v["open"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["node"].as_u64().unwrap() as ViewId)
+            .collect()
+    };
+    tap(&mut p, "open-man");
+    tap(&mut p, "open-auto");
+    let (man, auto) = (named(&p, "man"), named(&p, "auto"));
+    let both = p.surface_json();
+    assert_eq!(both["node"], auto);
+    assert_eq!(both["modal"], false);
+    assert_eq!(open_nodes(&both), vec![man, auto]);
+
+    // A modal dialog is all `access_tree` walks, so `open` narrows to it.
+    tap(&mut p, "open-dlg");
+    let dlg = named(&p, "dlg");
+    let modal = p.surface_json();
+    assert_eq!(modal["node"], dlg);
+    assert_eq!(modal["modal"], true);
+    assert_eq!(open_nodes(&modal), vec![dlg]);
+}

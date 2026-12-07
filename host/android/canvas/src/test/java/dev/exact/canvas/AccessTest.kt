@@ -24,8 +24,8 @@ class AccessTest {
     )
 
     /** A statement of the page telling [nodes], whole or with [changes] (four words a change), as the reader is given it. */
-    private fun statement(nodes: List<Said>, changes: List<Int>? = null): IntArray {
-        val w = mutableListOf(1, 0, if (changes == null) 1 else 0, 0)
+    private fun statement(nodes: List<Said>, changes: List<Int>? = null, surface: Int = 0): IntArray {
+        val w = mutableListOf(1, surface, if (changes == null) 1 else 0, 0)
         fun string(s: String) {
             val bytes = s.toByteArray(Charsets.UTF_8)
             w.add(bytes.size)
@@ -652,6 +652,210 @@ class AccessTest {
         } finally {
             popup.dismiss()
         }
+    }
+
+    /** `tree --ax` holds a control to a name, not a container: a labelled dialog's unnamed scroller is no control,
+     * while a range that steps by the same scroll actions is one. */
+    @Test fun aScrollerIsNoControlButASteppingRangeIs() {
+        val access = told(listOf(
+            Said(1, 0, Access.GROUP, "Settings"),
+            Said(2, 1, Access.SCROLLER, flags = Access.FORWARD or Access.BACKWARD),
+            Said(3, 2, Access.SLIDER, flags = Access.RANGE or Access.FORWARD or Access.BACKWARD, range = listOf(0f, 10f, 5f)),
+            Said(4, 2, Access.PROGRESS, "Upload", flags = Access.RANGE, range = listOf(0f, 1f, 0.5f)),
+        ))
+        val elements = axReply(access, 500, surface = false).getJSONArray("elements")
+        val interactive = (0 until elements.length()).associate { k ->
+            elements.getJSONObject(k).let { it.getInt("id") to it.getBoolean("interactive") }
+        }
+        assertEquals(mapOf(1 to false, 2 to false, 3 to true, 4 to false), interactive)
+    }
+
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun axReplyReportsOnlyVisibleOmittedHostedViews() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val module = object : NativeModule {
+            override fun create(context: android.content.Context, props: org.json.JSONObject): android.view.View =
+                android.view.View(context).apply { contentDescription = "Map" }
+            override fun update(view: android.view.View, props: org.json.JSONObject) {}
+        }
+        val host = FrameLayout(ctx)
+        val natives = Natives(ctx, { java.io.File(".") }, mapOf("map-view" to module)).apply { lazy = true }
+        host.addView(natives)
+        natives.hatched = { id, c ->
+            when (id) {
+                41 -> android.widget.Button(c).apply { text = "Go"; isClickable = true; visibility = android.view.View.INVISIBLE }
+                42 -> android.widget.Button(c).apply { text = "Go"; isClickable = true; importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
+                // Plain AUTO noninteractive leaf/container, NO leaf without provider, and NO container with only hidden/unimportant leaves expose nothing.
+                44 -> android.view.View(c).apply { importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+                45 -> FrameLayout(c).apply {
+                    importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    addView(android.widget.Button(c).apply { text = "Go"; isClickable = true; visibility = android.view.View.GONE })
+                    addView(android.view.View(c))
+                }
+                47 -> android.view.View(c)
+                48 -> FrameLayout(c).apply { addView(android.view.View(c)) }
+                // Container with NO holding an accessible child, and a NO leaf exposing virtual nodes via a provider, are still omitted.
+                43 -> FrameLayout(c).apply {
+                    importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    addView(android.widget.Button(c).apply { text = "Go"; isClickable = true })
+                }
+                46 -> object : android.view.View(c) {
+                    init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+                    private val virt = object : android.view.accessibility.AccessibilityNodeProvider() {}
+                    override fun getAccessibilityNodeProvider() = virt
+                }
+                else -> android.widget.Button(c).apply { text = "Go"; isClickable = true }
+            }
+        }
+        // Video (0), hidden/parked NativeView, invisible/NO_HIDE_DESCENDANTS Hatch, and non-exposing AUTO/NO Hatches are never omitted.
+        natives.ensure(10, 0, 100, 100, """{"src":"a.mp4"}""", 0)
+        natives.ensure(20, 2, 100, 100, """{"module":"map-view"}""", 0, hidden = true)
+        natives.ensure(21, 2, 100, 100, """{"module":"map-view"}""", 5)
+        natives.ensure(41, 5, 100, 100, """{"gen":1}""", 0)
+        natives.ensure(42, 5, 100, 100, """{"gen":1}""", 0)
+        natives.ensure(44, 5, 100, 100, """{"gen":1}""", 0)
+        natives.ensure(45, 5, 100, 100, """{"gen":1}""", 0)
+        natives.ensure(47, 5, 100, 100, """{"gen":1}""", 0)
+        natives.ensure(48, 5, 100, 100, """{"gen":1}""", 0)
+        val access = Access(FrameLayout(ctx))
+        access.told(Access.Told(statement(listOf(Said(1, 0, Access.BUTTON, "OK", flags = Access.CLICK)))))
+        val clean = axReply(access, 500, surface = false, hosted = natives.hostedForAx())
+        assertTrue(clean.getJSONObject("coverage").getBoolean("complete"))
+        assertFalse(clean.getJSONObject("coverage").has("excluded"))
+        assertFalse(clean.has("truncated"))
+
+        // Huge container traversal is incremental and charges every getChildAt lookup against the 1,024 budget.
+        val plainLeaf = android.view.View(ctx)
+        var lookups = 0
+        val huge = object : FrameLayout(ctx) {
+            override fun getChildCount(): Int = 50_000
+            override fun getChildAt(index: Int): android.view.View { lookups++; return plainLeaf }
+        }
+        assertTrue(viewExposedForAx(huge))
+        assertEquals(1024, lookups)
+        val exposedLeaf = android.widget.Button(ctx).apply { text = "Go"; isClickable = true }
+        var hitLookups = 0
+        val firstHit = object : FrameLayout(ctx) {
+            override fun getChildCount(): Int = 50_000
+            override fun getChildAt(index: Int): android.view.View { hitLookups++; return if (index == 0) exposedLeaf else plainLeaf }
+        }
+        assertTrue(viewExposedForAx(firstHit))
+        assertEquals(1, hitLookups)
+
+        // Visible NativeView (2), exposed Hatches (40, NO container with child 43, NO provider leaf 46), and WebView (1) mark coverage incomplete.
+        natives.ensure(20, 2, 100, 100, """{"module":"map-view"}""", 0, hidden = false)
+        natives.ensure(40, 5, 100, 100, """{"gen":1}""", 0)
+        natives.ensure(43, 5, 100, 100, """{"gen":1}""", 0)
+        natives.ensure(46, 5, 100, 100, """{"gen":1}""", 0)
+        val mixed = natives.hostedForAx() + listOf(
+            HostedAx(30, 1, """{"src":"https://embed.test/a"}""", null),
+            HostedAx(31, 1, """{"src":"   "}""", null),
+            HostedAx(50, 3, "{}", null),
+        )
+        val withHosted = axReply(access, 500, surface = false, hosted = mixed, hatchWord = { if (it == 40) "avatar" else null })
+        val cov = withHosted.getJSONObject("coverage")
+        assertFalse(cov.getBoolean("complete"))
+        val excluded = cov.getJSONArray("excluded")
+        assertEquals(6, excluded.length())
+        assertEquals("native-view:map-view", excluded.getJSONObject(0).getString("root"))
+        assertEquals(20, excluded.getJSONObject(0).getInt("id"))
+        assertEquals("hosted native view is not read by tree --ax", excluded.getJSONObject(0).getString("reason"))
+        assertEquals("hatch:avatar", excluded.getJSONObject(1).getString("root"))
+        assertEquals(40, excluded.getJSONObject(1).getInt("id"))
+        assertEquals("hosted hatch view is not read by tree --ax", excluded.getJSONObject(1).getString("reason"))
+        assertEquals("hatch#43", excluded.getJSONObject(2).getString("root"))
+        assertEquals(43, excluded.getJSONObject(2).getInt("id"))
+        assertEquals("hatch#46", excluded.getJSONObject(3).getString("root"))
+        assertEquals(46, excluded.getJSONObject(3).getInt("id"))
+        assertEquals("https://embed.test/a", excluded.getJSONObject(4).getString("frame"))
+        assertEquals(30, excluded.getJSONObject(4).getInt("id"))
+        assertEquals("hosted WebView is not read by tree --ax", excluded.getJSONObject(4).getString("reason"))
+        assertEquals("iframe#31", excluded.getJSONObject(5).getString("frame"))
+        assertEquals(31, excluded.getJSONObject(5).getInt("id"))
+
+        // An ancestor hiding descendants from accessibility excludes hosted views underneath too.
+        host.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        assertEquals(emptyList<HostedAx>(), natives.hostedForAx())
+        host.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+
+        // Cap at 8 entries (`root` before `frame`), count `excludedMore`, and cut URLs > 200 chars in `truncated.fields`.
+        val longUrl = "https://embed.test/" + "x".repeat(250)
+        val many = (1..10).map { k -> HostedAx(100 + k, 1, """{"src":"$longUrl"}""", null) } + HostedAx(200, 2, "{}", "map-view")
+        val capped = axReply(access, 500, surface = false, hosted = many)
+        val capCov = capped.getJSONObject("coverage")
+        assertFalse(capCov.getBoolean("complete"))
+        assertEquals(8, capCov.getJSONArray("excluded").length())
+        assertEquals(3, capCov.getInt("excludedMore"))
+        assertEquals("native-view:map-view", capCov.getJSONArray("excluded").getJSONObject(0).getString("root"))
+        assertEquals(200, capCov.getJSONArray("excluded").getJSONObject(0).getInt("id"))
+        for (k in 1 until 8) {
+            val frame = capCov.getJSONArray("excluded").getJSONObject(k).getString("frame")
+            assertEquals(200, frame.length)
+            assertTrue(frame.endsWith("\u2026"))
+        }
+        assertEquals(0, capped.getJSONObject("truncated").getInt("elements"))
+        assertEquals(7, capped.getJSONObject("truncated").getInt("fields"))
+
+        // Target scoping filters unrelated siblings before applying the 8-entry cap, keeping self/ancestor/descendant gaps.
+        val treeNodes = org.json.JSONArray()
+            .put(org.json.JSONObject().put("id", 1).put("parent", org.json.JSONObject.NULL))
+            .put(org.json.JSONObject().put("id", 2).put("parent", 1))
+            .put(org.json.JSONObject().put("id", 3).put("parent", 2))
+        val nineSiblings = (100..108).map { sid ->
+            treeNodes.put(org.json.JSONObject().put("id", sid).put("parent", 1))
+            HostedAx(sid, 2, "{}", "map-view")
+        }
+        val scope = axTargetScope(org.json.JSONObject().put("nodes", treeNodes), 2)!!
+        val scopedClean = axReply(access, 500, surface = false, hosted = nineSiblings, scope = scope)
+        assertTrue(scopedClean.getJSONObject("coverage").getBoolean("complete"))
+        assertFalse(scopedClean.getJSONObject("coverage").has("excluded"))
+        assertFalse(scopedClean.getJSONObject("coverage").has("excludedMore"))
+        val scopedDesc = axReply(access, 500, surface = false, hosted = nineSiblings + HostedAx(3, 2, "{}", "child-map"), scope = scope)
+        assertFalse(scopedDesc.getJSONObject("coverage").getBoolean("complete"))
+        assertEquals(1, scopedDesc.getJSONObject("coverage").getJSONArray("excluded").length())
+        assertEquals(3, scopedDesc.getJSONObject("coverage").getJSONArray("excluded").getJSONObject(0).getInt("id"))
+        assertFalse(scopedDesc.getJSONObject("coverage").has("excludedMore"))
+        assertNull(axTargetScope(org.json.JSONObject().put("nodes", treeNodes), 999))
+        val brokenNodes = org.json.JSONArray().put(org.json.JSONObject().put("id", 2).put("parent", 888))
+        val brokenScope = axTargetScope(org.json.JSONObject().put("nodes", brokenNodes), 2)!!
+        assertFalse(axReply(access, 500, surface = false, hosted = nineSiblings, scope = brokenScope).getJSONObject("coverage").getBoolean("complete"))
+
+        // A front surface window omits the page window's hosted views.
+        val surfAccess = Access(FrameLayout(ctx))
+        surfAccess.told(Access.Told(statement(listOf(Said(1, 0, Access.BUTTON, "OK", flags = Access.CLICK)), surface = 4)))
+        val surfaceReply = axReply(surfAccess, 500, surface = true, hosted = mixed)
+        assertTrue(surfaceReply.getJSONObject("coverage").getBoolean("complete"))
+        assertFalse(surfaceReply.getJSONObject("coverage").has("excluded"))
+        assertEquals("surface window", surfaceReply.getJSONObject("coverage").getJSONArray("roots").getString(0))
+        assertTrue(surfaceReply.getJSONObject("modal").getBoolean("present"))
+        natives.destroyAll()
+    }
+
+    /** A hosted view clipped out of the page shows nowhere, and [NativeBounds] makes each of its nodes not visible to
+     * the user: no service reaches it, so `tree --ax` leaves nothing of the screen unread for it. */
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun aHostedViewClippedOutOfThePageLeavesNothingUnread() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val module = object : NativeModule {
+            override fun create(context: android.content.Context, props: org.json.JSONObject): android.view.View =
+                android.widget.Button(context).apply { text = "Go" }
+            override fun update(view: android.view.View, props: org.json.JSONObject) {}
+        }
+        val natives = Natives(ctx, { java.io.File(".") }, mapOf("map" to module))
+        val graph = PaintedOrigins()
+        natives.origins = graph
+        natives.ensure(2, 2, 200, 100, """{"module":"map","props":"{}"}""", 0)
+        natives.accessible(true)
+        val page = android.graphics.RenderNode("page").apply { setPosition(0, 0, 1080, 2400) }
+        graph.record(null, listOf(PaintedOrigins.Placement(page, 0f, 0f)))
+        graph.record(page, listOf(PaintedOrigins.Placement(natives.node(2)!!, 0f, 0f)))
+        natives.placeFrames()
+        assertEquals(listOf(2), natives.hostedForAx().map { it.id })
+        // A scroller's clip that leaves the view's box out: drawn nowhere.
+        graph.record(page, listOf(PaintedOrigins.Placement(natives.node(2)!!, 0f, 0f, clip = android.graphics.Rect(0, 500, 1080, 900))))
+        natives.placeFrames()
+        assertEquals(emptyList<Int>(), natives.hostedForAx().map { it.id })
+        natives.destroyAll()
     }
 
     /** exact2's side of an act: each node and act asked, all taken. */

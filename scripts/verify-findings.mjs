@@ -6,8 +6,12 @@ import { decodePng } from './png.mjs';
 import { parseColour, schemeColours } from './scheme-colours.mjs';
 
 export const FIRST = 'first screen', RELAUNCH = 'relaunch';
-/** The hosts whose accessibility tree verify reads (verify-ax.mjs): the web (Chrome's) and iOS (UIKit's). */
-export const AX_HOSTS = new Set(['web', 'ios']);
+/** The hosts whose accessibility tree verify reads (verify-ax.mjs): the web (Chrome's), iOS (UIKit's) and Android (the reader's AccessibilityNodeInfo tree). */
+export const AX_HOSTS = new Set(['web', 'ios', 'android']);
+/** Whether a launch verify reads the accessibility tree of asks the host to load its accessibility runtime: UIKit's
+ * loads only for an assistive technology, and a simulator has none, so every screen's tree would come back unread
+ * (`open`'s `ax`, as a drive that asks `tree --ax` passes it; LLP 1156.006.000 D15). */
+export const readsAx = (host) => host === 'ios' && 'try'; // if the simulator allows: `withAccessibilityRuntime`
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 
 /** The screens a group covers, as its head names them: `first screen, 2 test ends, relaunch`. */

@@ -167,14 +167,50 @@ class AgentDrive(name: String, private val waitSeed: Boolean = false) : Drive {
      */
     private fun ax(line: String): String {
         val activity = Exact.reader?.get() ?: return Exact.agent(line)
-        val limit = try { org.json.JSONObject(line).optInt("limit", 500) } catch (e: org.json.JSONException) { 500 }
+        val req = runCatching { JSONObject(line) }.getOrNull()
+        val limit = req?.optInt("limit", 500) ?: 500
+        val target = req?.opt("target")?.takeIf { it != JSONObject.NULL }
         main { activity.axAsk() }
         // A turn of exact2's thread: it publishes the tree, which the main thread takes before the read below.
-        val tags = org.json.JSONObject(Exact.agent("{\"op\":\"tags\"}"))
-        val ax = main { activity.ax(limit) }
-        return JSONObject().put("generation", tags.opt("generation"))
+        val tags: JSONObject
+        val scope: AxTargetScope?
+        if (target != null) {
+            var hit: JSONObject? = null
+            val targetId = when (target) {
+                is Number -> {
+                    val d = target.toDouble()
+                    if (!d.isFinite() || d != kotlin.math.floor(d) || d < Int.MIN_VALUE || d > Int.MAX_VALUE) {
+                        return tagged(problem("no view matches $target"))
+                    }
+                    d.toInt()
+                }
+                is String -> {
+                    val resolved = JSONObject(Exact.agent(JSONObject().put("op", "tree").put("target", target).put("shallow", true).toString()))
+                    if (resolved.has("error")) return resolved.toString()
+                    val roots = resolved.optJSONArray("roots")
+                    if (roots == null || roots.length() == 0) return tagged(problem("no view matches $target"))
+                    hit = resolved
+                    roots.getInt(0)
+                }
+                else -> return tagged(problem("no view matches $target"))
+            }
+            tags = JSONObject(Exact.agent("{\"op\":\"tree\"}"))
+            if (tags.has("error")) return tags.toString()
+            val drifted = hit != null && (hit.opt("generation") != tags.opt("generation")
+                || hit.opt("epoch") != tags.opt("epoch") || hit.opt("incarnation") != tags.opt("incarnation"))
+            scope = if (drifted) AxTargetScope(emptySet(), emptySet())
+                else axTargetScope(tags, targetId) ?: return tagged(problem("no view matches $target"))
+        } else {
+            tags = JSONObject(Exact.agent("{\"op\":\"tags\"}"))
+            scope = null
+        }
+        val (ax, behind) = main { activity.ax(limit, scope) to activity.axBehind() }
+        val reply = JSONObject().put("generation", tags.opt("generation"))
             .put("epoch", tags.opt("epoch")).put("incarnation", tags.opt("incarnation"))
-            .put("clock", tags.opt("clock")).put("ax", ax).toString()
+            .put("clock", tags.opt("clock")).put("ax", ax)
+        // A tree older than the stamp it would carry (LLP 1035.002 D3): the driver reads again.
+        if (behind) reply.put("spanned", true)
+        return reply.toString()
     }
 
     private fun tagged(reply: JSONObject): String {

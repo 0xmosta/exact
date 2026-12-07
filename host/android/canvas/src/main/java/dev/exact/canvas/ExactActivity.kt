@@ -305,20 +305,15 @@ open class ExactActivity : Activity() {
     /** A driver's `tree --ax`, once exact2 has answered: what Android has for the window that is in front, the open
      * surface's or the page's, as the driver's reply (LLP 1080.002; `scripts/agent-ax.mjs` has the form). Read from
      * each node's own [android.view.accessibility.AccessibilityNodeInfo] ([Access.ax]). */
-    internal fun ax(limit: Int): org.json.JSONObject {
+    internal fun ax(limit: Int, scope: AxTargetScope? = null): org.json.JSONObject {
         val surface = requests.surfaces?.answers
-        val elements = org.json.JSONArray()
-        val more = access.ax(elements, limit)
-        val ax = org.json.JSONObject().put("source", "android")
-            .put("platform", "Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})").put("order", "tree")
-            .put("observes", org.json.JSONArray(listOf("checked", "disabled", "expanded")))
-            .put("coverage", org.json.JSONObject().put("roots", org.json.JSONArray(listOf(if (surface != null) "surface window" else "window")))
-                .put("complete", more == 0).put("visited", elements.length() + more))
-            .put("modal", org.json.JSONObject().put("present", surface != null).also { if (surface != null) it.put("by", "window") })
-            .put("elements", elements)
-        if (more > 0) ax.put("truncated", org.json.JSONObject().put("elements", more).put("fields", 0))
-        return ax
+        val hosted = if (surface != null) emptyList() else natives?.hostedForAx().orEmpty()
+        return axReply(surface ?: root.access, limit, surface != null, hosted, { id -> hatchReader?.word(id) }, scope = scope)
     }
+
+    /** Whether the tree [ax] reads is older than what exact2 last published: a stream the reader holds back for a
+     * native view's copy ([Natives.prepare]) holds the statements of the tree and its fields that came with it. */
+    internal fun axBehind(): Boolean = view.owner?.queue?.any { it.access != null || it.fields != null } == true
 
     /** The accessibility tree in front: the open surface's, or the page's. */
     internal val access: Access get() = requests.surfaces?.answers ?: root.access

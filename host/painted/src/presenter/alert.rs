@@ -1173,7 +1173,8 @@ impl<D: DataSource> Presenter<D> {
         let Some(open) = self.active_alert() else {
             return serde_json::Value::Null;
         };
-        let Some(id) = self.host.kernel().node_by_key(open.key).map(|n| n.id) else {
+        let k = self.host.kernel();
+        let Some(id) = k.node_by_key(open.key).map(|n| n.id) else {
             return serde_json::Value::Null;
         };
         let title = open
@@ -1186,7 +1187,23 @@ impl<D: DataSource> Presenter<D> {
             .filter(|b| self.open_holds_key(open.key, b.id))
             .map(|b| serde_json::json!({"id":b.id,"rect":b.rect}))
             .collect();
-        serde_json::json!({"kind":open.kind.name(), "modal":open.modal, "node":id, "title":title, "rows":rows})
+        // Every painted surface open, as `access_tree` walks them: a modal one alone, else each in order.
+        let entry = |kind: &str, node: ViewId, serial: u32, modal: bool| serde_json::json!({"kind": kind, "modal": modal, "node": node, "serial": serial});
+        let open_surfaces: Vec<_> = if open.modal {
+            vec![entry(open.kind.name(), id, open.serial, true)]
+        } else {
+            (self.alerts.iter())
+                .filter_map(|a| {
+                    Some(entry(
+                        a.kind.name(),
+                        k.node_by_key(a.key)?.id,
+                        a.serial,
+                        a.modal,
+                    ))
+                })
+                .collect()
+        };
+        serde_json::json!({"kind":open.kind.name(), "modal":open.modal, "node":id, "title":title, "rows":rows, "open":open_surfaces})
     }
 }
 

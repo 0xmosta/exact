@@ -835,3 +835,47 @@ fn a_dragged_sheet_starts_its_exit_under_the_scrim_it_had() {
     assert!(dragged < fade[3] && fade[3] < 255, "{dragged} {fade:?}");
     assert_eq!(fade[5], 255);
 }
+
+#[test]
+fn bars_json_keeps_a_retained_sheet_on_an_unmatched_navigation_key() {
+    let source = r##"component App
+  state key = "home"
+  action openSheet
+    key = "sheet"
+  action setMissing
+    key = "missing"
+  action goHome
+    key = "home"
+  view
+    main navigationKey=key navigationBack="goHome" viewport-fit="cover" width="100%" height="100%"
+      column navigationKey="home" testId="route-home" position="absolute" inset=0 background-color="#ffffff"
+        header
+          text "Home" role="heading"
+        button press=openSheet testId="open-sheet" height=40
+          text "Open sheet"
+      column navigationKey="sheet" navigationPresentation="modal" testId="route-sheet" position="absolute" inset=0
+        button press=setMissing testId="set-missing" height=40
+          text "Break key"
+        button press=goHome testId="close-sheet" height=40
+          text "Close"
+"##;
+    let mut p = phone_source(source);
+    assert!(p.bars_json()["sheet"].is_null());
+
+    tap(&mut p, "open-sheet");
+    after(&mut p, 1000.);
+    let sheet_id = id(&p, "route-sheet");
+    assert_eq!(p.top_sheet().map(|(id, _)| id), Some(sheet_id));
+    assert_eq!(p.bars_json()["sheet"], sheet_id);
+
+    // A `navigationKey` no route matches keeps the declared sheet open.
+    tap(&mut p, "set-missing");
+    after(&mut p, 1000.);
+    assert_eq!(p.top_sheet().map(|(id, _)| id), Some(sheet_id));
+    assert_eq!(p.bars_json()["sheet"], sheet_id);
+
+    tap(&mut p, "close-sheet");
+    after(&mut p, 1000.);
+    assert!(p.top_sheet().is_none());
+    assert!(p.bars_json()["sheet"].is_null());
+}

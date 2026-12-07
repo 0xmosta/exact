@@ -554,7 +554,11 @@ internal class Access(private val host: View) {
             .put("role", role).put("name", name)
         if (!value.isNullOrEmpty() && !info.isPassword) e.put("value", value)
         info.tooltipText?.let { e.put("description", it.toString()) }
-        return e.put("states", states).put("interactive", info.isClickable || info.isCheckable || field || AccessibilityNodeInfo.ACTION_SCROLL_FORWARD in actions || AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD in actions)
+        // A range steps by Android's scroll actions, as a SeekBar does. A scroller has the same actions and is a
+        // container, which needs no name, as on the web.
+        val steps = info.rangeInfo != null && (AccessibilityNodeInfo.ACTION_SCROLL_FORWARD in actions
+            || AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD in actions || android.R.id.accessibilityActionSetProgress in actions)
+        return e.put("states", states).put("interactive", info.isClickable || info.isCheckable || field || steps)
             .put("frame", org.json.JSONObject().put("x", points(box.left - at[0], density)).put("y", points(box.top - at[1], density))
                 .put("w", points(box.width(), density)).put("h", points(box.height(), density)).put("source", "accessibility"))
             .put("native", native)
@@ -894,4 +898,171 @@ internal class Root(context: Context) : FrameLayout(context) {
     override fun onDragEvent(event: android.view.DragEvent): Boolean = drags.heard(event)
 
     override fun dispatchHoverEvent(event: MotionEvent): Boolean = (accessible && access.hover(event)) || super.dispatchHoverEvent(event)
+}
+
+/** One visible view hosted in [Natives] (`kind`: 1 WebView, 2 NativeView, 5 Hatch) for `tree --ax` coverage. */
+internal data class HostedAx(val id: Int, val kind: Int, val wanted: String, val module: String?)
+
+/** Whether [view] or any visible descendant/virtual node can be exposed to accessibility services. */
+internal fun viewExposedForAx(view: View): Boolean {
+    var anc: View? = view
+    var hops = 0
+    while (anc != null && hops++ < 256) {
+        if (anc.visibility != View.VISIBLE
+            || anc.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        ) return false
+        anc = anc.parent as? View
+    }
+    if (anc != null) return true
+    fun exposedSelf(v: View): Boolean = v.isImportantForAccessibility
+        || v.accessibilityNodeProvider != null
+        || v is android.webkit.WebView
+    if (exposedSelf(view)) return true
+    val root = view as? android.view.ViewGroup ?: return false
+    val groups = ArrayDeque<android.view.ViewGroup>()
+    val indices = ArrayDeque<Int>()
+    groups.addLast(root)
+    indices.addLast(0)
+    var visited = 0
+    while (groups.isNotEmpty()) {
+        val group = groups.last()
+        val index = indices.removeLast()
+        if (index >= group.childCount) {
+            groups.removeLast()
+            continue
+        }
+        indices.addLast(index + 1)
+        if (++visited > 1024) return true
+        val cur = group.getChildAt(index) ?: continue
+        if (cur.visibility != View.VISIBLE
+            || cur.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        ) continue
+        if (exposedSelf(cur)) return true
+        if (cur is android.view.ViewGroup && cur.childCount > 0) {
+            if (groups.size >= 256) return true
+            groups.addLast(cur)
+            indices.addLast(0)
+        }
+    }
+    return false
+}
+
+/** Lineage of a selected target view for scoping hosted exclusions in [axReply] before the 8-entry cap. */
+internal data class AxTargetScope(val lineage: Set<Int>, val known: Set<Int>)
+
+/** Resolve [targetId]'s ancestors and descendants in `{"op":"tree"}`; null when absent, empty `known` to fail closed. */
+internal fun axTargetScope(tree: org.json.JSONObject, targetId: Int): AxTargetScope? {
+    val nodes = tree.optJSONArray("nodes") ?: return null
+    val count = nodes.length()
+    val parentById = HashMap<Int, Int?>(count * 2)
+    val childrenById = HashMap<Int, ArrayList<Int>>(count)
+    for (i in 0 until count) {
+        val n = nodes.optJSONObject(i) ?: continue
+        if (!n.has("id") || n.isNull("id")) continue
+        val id = n.optInt("id")
+        val parent = if (!n.has("parent") || n.isNull("parent")) null else n.optInt("parent")
+        parentById[id] = parent
+        if (parent != null) childrenById.getOrPut(parent) { ArrayList() }.add(id)
+    }
+    for (i in 0 until count) {
+        val n = nodes.optJSONObject(i) ?: continue
+        val kids = n.optJSONArray("children") ?: continue
+        val id = n.optInt("id")
+        val list = childrenById.getOrPut(id) { ArrayList(kids.length()) }
+        for (k in 0 until kids.length()) if (!kids.isNull(k)) list.add(kids.optInt(k))
+    }
+    if (targetId !in parentById) return null
+    val lineage = HashSet<Int>()
+    var cur: Int? = targetId
+    var hops = 0
+    while (cur != null) {
+        if (hops++ > count || !lineage.add(cur)) return AxTargetScope(emptySet(), emptySet())
+        if (cur !in parentById) return AxTargetScope(emptySet(), emptySet())
+        cur = parentById[cur]
+    }
+    val queue = ArrayDeque<Int>()
+    queue.addLast(targetId)
+    while (queue.isNotEmpty()) {
+        val id = queue.removeFirst()
+        val kids = childrenById[id] ?: continue
+        for (child in kids) {
+            if (lineage.add(child)) queue.addLast(child)
+        }
+    }
+    return AxTargetScope(lineage, parentById.keys)
+}
+
+private const val AX_FIELD = 200
+private const val AX_EXCLUDED = 8
+
+/** Build the reader's `tree --ax` reply, naming any visible hosted views omitted by [Access.ax] on the page window. */
+internal fun axReply(
+    access: Access,
+    limit: Int,
+    surface: Boolean,
+    hosted: List<HostedAx> = emptyList(),
+    hatchWord: (Int) -> String? = { null },
+    platform: String = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+    scope: AxTargetScope? = null,
+): org.json.JSONObject {
+    val elements = org.json.JSONArray()
+    val more = access.ax(elements, limit)
+    var fields = 0
+    fun cut(value: String): String {
+        if (value.length <= AX_FIELD) return value
+        fields++
+        return if (value.isBlank()) "" else value.substring(0, AX_FIELD - 1) + "\u2026"
+    }
+    val excluded = org.json.JSONArray()
+    var excludedMore = 0
+    if (!surface) {
+        // Scope to the selected target (when named) before applying the 8-entry cap, and list `root` before `frame`.
+        val omitted = hosted
+            .filter { it.kind == 1 || it.kind == 2 || it.kind == 5 }
+            .filter { scope == null || it.id in scope.lineage || it.id !in scope.known }
+            .sortedWith(compareBy({ if (it.kind == 1) 1 else 0 }, { it.id }))
+        for (h in omitted) {
+            if (excluded.length() >= AX_EXCLUDED) {
+                excludedMore++
+                continue
+            }
+            val entry = when (h.kind) {
+                1 -> {
+                    val src = try { org.json.JSONObject(h.wanted.ifEmpty { "{}" }).text("src").trim() } catch (_: Exception) { "" }
+                    org.json.JSONObject()
+                        .put("frame", cut(src.ifEmpty { "iframe#${h.id}" }))
+                        .put("reason", "hosted WebView is not read by tree --ax")
+                }
+                2 -> {
+                    val mod = h.module?.trim().orEmpty()
+                    org.json.JSONObject()
+                        .put("root", cut(if (mod.isNotEmpty()) "native-view:$mod" else "native-view#${h.id}"))
+                        .put("reason", "hosted native view is not read by tree --ax")
+                }
+                else -> {
+                    val word = hatchWord(h.id)?.trim().orEmpty()
+                    org.json.JSONObject()
+                        .put("root", cut(if (word.isNotEmpty()) "hatch:$word" else "hatch#${h.id}"))
+                        .put("reason", "hosted hatch view is not read by tree --ax")
+                }
+            }
+            excluded.put(entry.put("id", h.id))
+        }
+    }
+    val coverage = org.json.JSONObject()
+        .put("roots", org.json.JSONArray(listOf(if (surface) "surface window" else "window")))
+        .put("complete", more == 0 && excluded.length() == 0 && excludedMore == 0)
+        .put("visited", elements.length() + more)
+    if (excluded.length() > 0) coverage.put("excluded", excluded)
+    if (excludedMore > 0) coverage.put("excludedMore", excludedMore)
+    val ax = org.json.JSONObject().put("source", "android")
+        .put("platform", platform).put("order", "tree")
+        .put("observes", org.json.JSONArray(listOf("checked", "disabled", "expanded")))
+        .put("coverage", coverage)
+        .put("modal", org.json.JSONObject().put("present", surface).also { if (surface) it.put("by", "window") })
+        .put("elements", elements)
+    if (more > 0 || fields > 0) {
+        ax.put("truncated", org.json.JSONObject().put("elements", more).put("fields", fields))
+    }
+    return ax
 }
