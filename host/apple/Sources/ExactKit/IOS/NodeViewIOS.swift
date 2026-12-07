@@ -171,7 +171,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
                 presenter?.shownAgain(self); materializeAppearingGlass()
                 presenter?.session?.rasters?.affected(under: self)
                 presenter?.session?.rasters?.destinationsChanged(under: self)
-            }
+            } else { presenter?.session?.rasters?.leftScreen() }
         }
     }
     package var handlers: Set<String> = [] {
@@ -803,7 +803,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
                 presenter.collections.changed(id, user: false)
                 presenter.collections.flushIfNeeded()
             }
-        }
+        } else { presenter?.session?.rasters?.leftScreen() }
         if window == nil, textRaster != nil { DispatchQueue.main.async { [weak self] in self?.dropTextRasterOffWindow() } }
     }
     /// Glass content participates in UIKit's interactive effect. Other

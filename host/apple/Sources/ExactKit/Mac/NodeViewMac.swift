@@ -121,7 +121,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             if wasHidden && !hidden {
                 presenter?.session?.rasters?.affected(under: self)
                 presenter?.session?.rasters?.destinationsChanged(under: self)
-            }
+            } else if hidden && !wasHidden { presenter?.session?.rasters?.leftScreen() }
             if shadowStand != nil { followShadowStand() }
         }
     }
@@ -1280,7 +1280,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             if layerBoxEligible && hasBoxPaint { layerPaintCache = nil; needsDisplay = true }
             if web != nil { syncWebObscured() }
             if kind == "native", let terms = presenter?.ownerTerms.nativeTerms[id] { presenter?.session?.natives.syncSafeArea(self, terms: terms) }
-        }
+        } else { presenter?.session?.rasters?.leftScreen() }
         glassFollower?.follow() // its display link runs only in a window (`GlassGeometryMac.swift`)
         presenter?.transformGeometry.changed()
         presenter?.videoVisibility?.changed()

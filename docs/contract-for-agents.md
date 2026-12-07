@@ -3179,6 +3179,12 @@ Fixed content keeps its authored sibling layout and stays mounted even when the 
 `scrollIntoView(id)`. Authored padding stays before the lead and after the trail.
 A `for` inside a fixed element is eager and still receives
 the development `long-list` notice at 200 rows.
+Every row an eager `for` builds keeps its views and their decoded pictures, and
+a picture off screen gives up its share of the image budget only when one on
+screen needs it. So put a photo library (`@exact/photos`'s `photoAssets`) or any
+grid of hundreds of pictures in rows of N in a virtualized list, as the
+[long lists](recipes/long-lists.md) recipe does, and ask for the page after the
+answer's `cursor` at `reachend`.
 The list's `reachstart` and `reachend` fire when its content edges (the lead's
 start and the trail's end, when present) come within `reach-margin` of the port
 (one port by default),
