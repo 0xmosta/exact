@@ -887,7 +887,14 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         // Layout-generated offsets still coalesce after the batch completes.
         if presenter.applying == false && !dispatchingScrollEvent &&
             (scrollView.isTracking || scrollView.isDecelerating) {
-            sendScrollEvent()
+            if !SafeAreaSteps.isStepping { sendScrollEvent() }
+            else if incarnation != 0, handlers.contains("scroll") {
+                let token = incarnation
+                SafeAreaSteps.after(scrollView) { [weak self] in
+                    guard let self, self.incarnation == token, !self.dispatchingScrollEvent else { return }
+                    self.sendScrollEvent()
+                }
+            }
         } else { queueScrollEvent() }
     }
     func sendScrollEvent() {

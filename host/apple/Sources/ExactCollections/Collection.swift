@@ -338,6 +338,8 @@ final class CollectionHost: ListHosting {
     var nextPendingToken = 0
     #if os(iOS) || os(tvOS)
     var offsetDrivers: [UInt32: OffsetDriver] = [:]
+    /// Active `portMark` stack per list so nested reach and D14 inset writes telescope without dropping inner updates.
+    var portMarks: [UInt32: [(css: CGPoint, list: CGFloat)]] = [:]
     #endif
     /// The running animation's number, for each animating list only: a
     /// callback for one that has since been stopped, or replaced, is not
@@ -479,6 +481,7 @@ final class CollectionHost: ListHosting {
         resting.removeAll()
         #if os(iOS) || os(tvOS)
         offsetDrivers.values.forEach { $0.cancel() }; offsetDrivers.removeAll()
+        portMarks.removeAll()
         batchLeaving.removeAll(); rideOwed.removeAll(); riding.removeAll()
         focusFound = nil
         #else
@@ -617,7 +620,7 @@ final class CollectionHost: ListHosting {
             // together they put an opened transcript's end an inset short.
             // Where the port starts stays (CSS's scrollTop), before any
             // correction lands; a list resting at its end keeps its end.
-            if !keptEnd, let start = entry.batchStart, let insets = entry.batchInsets, let nowInsets = batchPortInsets(view), insets != nowInsets {
+            if !keptEnd, let insets = entry.batchInsets, let nowInsets = batchPortInsets(view), insets != nowInsets, let start = entry.batchStart {
                 correcting = true
                 keepStart(view, at: start)
                 correcting = false
@@ -842,6 +845,17 @@ final class CollectionHost: ListHosting {
         }
         #endif
         if user && !sequenceAdvanced { advanceScrollSequence(view) }
+        #if os(iOS) || os(tvOS)
+        if user && batchDepth == 0 && SafeAreaSteps.isStepping {
+            guard let scroll = presenter?.views[view]?.scroll else { dirty.insert(view); schedule(); return }
+            let captured = generation
+            SafeAreaSteps.after(scroll) { [weak self] in
+                guard let self, self.generation == captured else { return }
+                self.changed(view, user: true, sequenceAdvanced: true)
+            }
+            return
+        }
+        #endif
         if user && batchDepth == 0 {
             entry.travelled = true
             if let facts = geometry(view) {

@@ -101,25 +101,50 @@ extension CollectionHost {
     }
     func portMark(_ id: UInt32) -> ListPortMark? {
         guard entries[id] != nil, let node = presenter?.views[id], let scroll = node.scroll else { return nil }
-        return ListPortMark(css: CGPoint(x: node.scrollLeftInset(scroll), y: node.scrollTopInset(scroll)),
-                            list: unclampedOffset(id, node, scroll))
+        let css = CGPoint(x: node.scrollLeftInset(scroll), y: node.scrollTopInset(scroll))
+        let list = unclampedOffset(id, node, scroll)
+        portMarks[id, default: []].append((css: css, list: list))
+        return ListPortMark(css: css, list: list)
     }
-    /// A page band or reach that changed since `mark` (LLP 1130 D3, LLP 1123 D13) keeps CSS `scrollTop` and `scrollLeft`
-    /// (`NodeView.setPageBand`, `setReach`): a smooth correction's native targets, which are positions in CSS terms, move
-    /// by as much as that keeps them, whatever clamp or end the live offset took. Where the batch found the port moves with
-    /// the list's offset before `geometry`'s clamp (`batchOffset`) at the live port, which a row correction counts from.
-    func portMoved(_ id: UInt32, since mark: ListPortMark) {
-        guard let node = presenter?.views[id], let scroll = node.scroll else { return }
-        let moved = CGPoint(x: mark.css.x - node.scrollLeftInset(scroll), y: mark.css.y - node.scrollTopInset(scroll))
+    /// A page band, reach, or D14 inset write that changed since `mark` (LLP 1130 D3, LLP 1123 D13, D14) keeps CSS
+    /// `scrollTop` and `scrollLeft` (`NodeView.setReach`, `ScrollInsetsIOS.write`, `ScrollInsetsIOS.release`): a smooth
+    /// correction's native targets, which are positions in CSS terms, move by as much as that keeps them, whatever
+    /// clamp or end the live offset took. Where the batch found the port moves with the list's offset before
+    /// `geometry`'s clamp (`batchOffset`) at `offset` (when the writer supplies its unclamped target before writing
+    /// `contentOffset`) or at the live port, which a row correction counts from. Each popped mark applies its own delta
+    /// at once and advances any enclosing marks on the stack so nested writes telescope without double-counting or
+    /// dropping inner updates.
+    func portMoved(_ id: UInt32, since mark: ListPortMark, at offset: CGPoint?) {
+        guard var stack = portMarks[id], let base = stack.popLast() else { return }
+        guard let node = presenter?.views[id], let scroll = node.scroll else {
+            portMarks[id] = stack.isEmpty ? nil : stack
+            return
+        }
+        let nowCSS = CGPoint(x: node.scrollLeftInset(scroll), y: node.scrollTopInset(scroll))
+        let nowList = unclampedOffset(id, node, scroll, at: offset)
+        let cssDelta = CGPoint(x: nowCSS.x - base.css.x, y: nowCSS.y - base.css.y)
+        let listDelta = nowList - base.list
+        if !stack.isEmpty {
+            for i in stack.indices {
+                stack[i].css.x += cssDelta.x
+                stack[i].css.y += cssDelta.y
+                stack[i].list += listDelta
+            }
+            portMarks[id] = stack
+        } else {
+            portMarks[id] = nil
+        }
+        guard entries[id] != nil else { return }
+        let moved = CGPoint(x: -cssDelta.x, y: -cssDelta.y)
         animationTargets[id]?.x += moved.x; animationTargets[id]?.y += moved.y
         owedTargets[id]?.x += moved.x; owedTargets[id]?.y += moved.y
         offsetDrivers[id]?.moveOffsets(by: moved)
-        entries[id]?.batchStart? += Double(unclampedOffset(id, node, scroll) - mark.list)
+        entries[id]?.batchStart? += Double(listDelta)
     }
-    /// `batchOffset` for the port where it is now.
-    private func unclampedOffset(_ id: UInt32, _ node: NodeView, _ scroll: UIScrollView) -> CGFloat {
+    /// `batchOffset` for the port at `offset` (or where it is now).
+    private func unclampedOffset(_ id: UInt32, _ node: NodeView, _ scroll: UIScrollView, at offset: CGPoint? = nil) -> CGFloat {
         let horizontal = entries[id]?.snapshot.horizontal == true
-        return listOffset(node, at: scroll.contentOffset, insets: scroll.adjustedContentInset, through: drawnThrough(id, node, scroll),
+        return listOffset(node, at: offset ?? scroll.contentOffset, insets: scroll.adjustedContentInset, through: drawnThrough(id, node, scroll),
                           horizontal: horizontal, content: node.laidOutContentBox(), clamped: false)
     }
     /// A list's offset along its axis, from its first item: negative in the padding before it, down to that padding

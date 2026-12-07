@@ -1142,26 +1142,31 @@ extension NodeView {
     /// Applies `size` and reversed-axis `contentShift`, keeping the CSS scroll position across shift changes
     /// so initial mount opens at CSS 0 (bottom for `column-reverse`) and resizes/growth do not jump.
     func applyContentSize(_ sv: ScrollView, size: CGSize, shift newShift: CGPoint) {
-        let oldShift = sv.contentShift, before = sv.contentOffset
-        let moving = sv.scrollsItself
-        if !holdsSize(sv, for: size), sv.contentSize != size { sv.contentSize = size }
-        guard newShift != oldShift else { return }
-        sv.contentShift = newShift
-        let target: CGPoint
-        if !moving, presenter?.applying == true, let saved = beforeLayoutScroll {
-            target = CGPoint(x: saved.offset.x + saved.leftInset - scrollLeftInset(sv),
-                             y: saved.offset.y + saved.topInset - scrollTopInset(sv))
-        } else {
-            target = CGPoint(x: before.x + newShift.x - oldShift.x, y: before.y + newShift.y - oldShift.y)
+        let oldShift = sv.contentShift
+        let resize = !holdsSize(sv, for: size) && sv.contentSize != size
+        guard resize || newShift != oldShift else { return }
+        SafeAreaSteps.stepping {
+            let before = sv.contentOffset
+            let moving = sv.scrollsItself
+            if resize { sv.contentSize = size }
+            guard newShift != oldShift else { return }
+            sv.contentShift = newShift
+            let target: CGPoint
+            if !moving, presenter?.applying == true, let saved = beforeLayoutScroll {
+                target = CGPoint(x: saved.offset.x + saved.leftInset - scrollLeftInset(sv),
+                                 y: saved.offset.y + saved.topInset - scrollTopInset(sv))
+            } else {
+                target = CGPoint(x: before.x + newShift.x - oldShift.x, y: before.y + newShift.y - oldShift.y)
+            }
+            var next = moving ? target : PixelGrid.offset(target, in: sv)
+            // An axis the style hides has no rubber-band travel to keep, and the person's scroll would hold it out of range
+            if moving && (!sv.scrollsX || !sv.scrollsY) {
+                let clamped = PixelGrid.offset(target, in: sv)
+                if !sv.scrollsX { next.x = clamped.x }
+                if !sv.scrollsY { next.y = clamped.y }
+            }
+            if !PixelGrid.same(sv.contentOffset, next, in: sv) { ScrollView.writingOffset { sv.contentOffset = next } }
         }
-        var next = moving ? target : PixelGrid.offset(target, in: sv)
-        // An axis the style hides has no rubber-band travel to keep, and the person's scroll would hold it out of range
-        if moving && (!sv.scrollsX || !sv.scrollsY) {
-            let clamped = PixelGrid.offset(target, in: sv)
-            if !sv.scrollsX { next.x = clamped.x }
-            if !sv.scrollsY { next.y = clamped.y }
-        }
-        if !PixelGrid.same(sv.contentOffset, next, in: sv) { ScrollView.writingOffset { sv.contentOffset = next } }
     }
 
     /// The size held back (`holdsSize`) is set once nothing holds it, and at

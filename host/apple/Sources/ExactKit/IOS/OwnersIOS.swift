@@ -617,28 +617,28 @@ package final class OwnerBlocks {
         #if os(iOS) || os(tvOS)
         syncOwnerWrites()
         var passes = 0
-        while !termsCame.isEmpty {
-            guard passes < 8 else {
-                presenter.session?.log("scroll terms: \(termsCame) still asked for after 8 passes; they are written with the next batch")
-                syncCovers()
-                for id in termsCame { if let v = presenter.views[id], let sv = v.scrollView, sv.frame != v.scrollFrame { sv.frame = v.scrollFrame } }
-                return
-            }
-            passes += 1
-            swap(&termsCame, &draining)
-            termsQueued.removeAll(keepingCapacity: true)
-            let nodes = draining.enumerated().compactMap { i, id in presenter.views[id].map { (i, Self.depth(of: $0), $0) } }
-                .sorted { ($0.1, $0.0) < ($1.1, $1.0) }
-            draining.removeAll(keepingCapacity: true)
-            var prepared: [(node: NodeView, state: NodeView.PreparedTerms)] = []
-            prepared.reserveCapacity(nodes.count)
-            for (_, _, v) in nodes {
-                if let state = v.prepareTermsReach() {
-                    prepared.append((v, state))
-                    noteCoverDirty(v.id)
+        let exceeded = SafeAreaSteps.stepping { () -> Bool in
+            while !termsCame.isEmpty {
+                guard passes < 8 else {
+                    presenter.session?.log("scroll terms: \(termsCame) still asked for after 8 passes; they are written with the next batch")
+                    syncCovers()
+                    for id in termsCame { if let v = presenter.views[id], let sv = v.scrollView, sv.frame != v.scrollFrame { sv.frame = v.scrollFrame } }
+                    return true
                 }
-            }
-            SafeAreaSteps.stepping {
+                passes += 1
+                swap(&termsCame, &draining)
+                termsQueued.removeAll(keepingCapacity: true)
+                let nodes = draining.enumerated().compactMap { i, id in presenter.views[id].map { (i, Self.depth(of: $0), $0) } }
+                    .sorted { ($0.1, $0.0) < ($1.1, $1.0) }
+                draining.removeAll(keepingCapacity: true)
+                var prepared: [(node: NodeView, state: NodeView.PreparedTerms)] = []
+                prepared.reserveCapacity(nodes.count)
+                for (_, _, v) in nodes {
+                    if let state = v.prepareTermsReach() {
+                        prepared.append((v, state))
+                        noteCoverDirty(v.id)
+                    }
+                }
                 let movedFrames = syncCovers()
                 for (v, state) in prepared { v.placePreparedScroll(state) }
                 // Flush UIKit's safe-area propagation only when a covering view's own `frame`
@@ -653,14 +653,16 @@ package final class OwnerBlocks {
                 }
                 for (v, state) in prepared { v.finishTerms(state) }
             }
-        }
-        let movedFrames = syncCovers()
-        if !movedFrames.isEmpty, presenter.session?.natives != nil, !nativeTerms.isEmpty || !nativeTermsTouched.isEmpty {
-            for node in movedFrames where node.window != nil {
-                node.setNeedsLayout()
-                node.layoutIfNeeded()
+            let movedFrames = syncCovers()
+            if !movedFrames.isEmpty, presenter.session?.natives != nil, !nativeTerms.isEmpty || !nativeTermsTouched.isEmpty {
+                for node in movedFrames where node.window != nil {
+                    node.setNeedsLayout()
+                    node.layoutIfNeeded()
+                }
             }
+            return false
         }
+        if exceeded { return }
         syncEmbeddedSafeAreas()
         if !termsChanged.isEmpty {
             let changed = termsChanged
