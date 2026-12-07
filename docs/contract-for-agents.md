@@ -3730,11 +3730,11 @@ still needs the handler. On the web (both targets, with or without a navigation 
 stack: a link to the exact location shown adds no entry (an explicit fragment can still
 reveal its target), another fragment on the top visit updates that visit in place
 (adding a browser history entry that shares the visit), a link to another tab's top
-selects that tab, and any other link — including one to an earlier visit beneath on the
-selected stack — pushes a fresh visit and adds a history entry while `back(nav)` still
+selects that tab, and any other link (including one to an earlier visit beneath on the
+selected stack) pushes a fresh visit and adds a history entry while `back(nav)` still
 pops; native hosts keep `go`'s pop everywhere. On the web, a Back or Forward to a
-paired entry — one this document wrote, or an earlier same-document entry verified on
-reload by its Navigation API key, canonical location, and recorded tab — carries its
+paired entry (one this document wrote, or an earlier same-document entry verified on
+reload by its Navigation API key, canonical location, and recorded tab) carries its
 visit on both targets (with or without a navigation root), while an unpaired entry
 supplies its location. `go` to a paired entry's location in answer to it returns to
 that visit at the entry's whole location, not the nearest one at the URL, and makes a
@@ -9416,11 +9416,20 @@ picture under the bar:
   as UIKit's does, its indicator outside the iPhone Duo's side bar and its content clear of
   it. `-exact-safe-area-reach` sets the sides it reaches on: `auto`, the default, `none`, or
   edges such as `left`. Padding around the scroller, a border or rounded corners on it, or a box around it
-  that clips keeps it in its own box. To draw its content's background or picture under
-  the side bands, take them on the route (`-exact-safe-area-ignore="container left right"`)
-  and inset the rest of the content: `padding-left="var(--exact-safe-area-inset-left)"`,
-  and the same on the right. The sides are zero on an upright phone, so check such a
-  screen with a side inset: an unfolded iPhone Duo or a phone held sideways.
+  that clips keeps it in its own box. A vertical scroller that reaches the sides and
+  does not scroll sideways (no `overflow-x` of `auto` or `scroll`, content no wider
+  than it, no side `-exact-scroll-content-inset`, no transform, filter, clip-path or
+  mask, and no bar of its own on a side) passes the side bands to its content: a
+  horizontal scroller inside it reaches them too, a box with
+  `-exact-safe-area-extend="left right"` mirrors its picture into them, and a box with
+  `-exact-safe-area-reach="left right"` paints under them (a box with only a background
+  colour and reach left at `auto` keeps its box). On macOS a classic scrollbar's gutter
+  stops the pass on the right in LTR and on both sides in RTL. To lay the scroller's
+  content itself across the side bands instead, take them on the route
+  (`-exact-safe-area-ignore="container left right"`) and inset the rest of the content:
+  `padding-left="var(--exact-safe-area-inset-left)"`, and the same on the right. The
+  sides are zero on an upright phone, so check such a screen with a side inset: an
+  unfolded iPhone Duo or a phone held sideways.
 - Where the route's scroller starts at its top (a list under a large title), take the
   top on the scroller and pad its first box: `-exact-safe-area-ignore="container top"`
   on the scroller, and `padding-top="var(--exact-safe-area-inset-top)"` with
