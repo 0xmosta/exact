@@ -40,6 +40,8 @@ package protocol RouteSurface: UIViewController {
     /// Where the route draws: its boot surface while it has one, else its view.
     var surface: UIView { get }
     var bootSurface: UIView? { get }
+    /// Whether `viewSafeAreaInsetsDidChange` invalidated layout and `viewDidLayoutSubviews` has not run yet.
+    var safeAreaPending: Bool { get }
     var contentViewport: Viewport? { get }
     /// The scrollers the bar's collapse and the bottom edge follow: the ones the route registers
     /// on its top and bottom edges (`registerEdges`).

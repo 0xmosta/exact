@@ -375,8 +375,18 @@ extension Presenter {
             // inset it took away, past the range's end near the bottom; the
             // next batch's restore clamped it there a moment later. Settle
             // that transition and align once more, against the new port.
-            let settle = { [weak sv] in
-                guard let sv, sv.adjustedContentInset.top != topInset else { return }
+            let settle = { [weak self, weak sv] in
+                guard let self, let sv else { return }
+                // An outset scroller's top inset comes from D14's writer once its route lays out
+                // the bar's new safe area (LLP 1123 D13, D14): settle that pending layout now so
+                // `adjustedContentInset` reflects the collapsed bar before realigning.
+                if !self.applying, !self.navigation.revealTransitionOpen,
+                   let route = ViewPresentation.controller(for: sv, layout: true) as? any RouteSurface,
+                   route.safeAreaPending, route.viewIfLoaded?.window != nil,
+                   !sequence(first: route as UIViewController, next: \.parent).contains(where: { $0.isBeingPresented }) {
+                    route.view.layoutIfNeeded()
+                }
+                guard sv.adjustedContentInset.top != topInset else { return }
                 sv.layoutIfNeeded()
                 if let settled = realigned(), settled != sv.contentOffset {
                     ScrollView.writingOffset { sv.setContentOffset(PixelGrid.offset(settled, in: sv), animated: false) }

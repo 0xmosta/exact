@@ -489,6 +489,12 @@ final class NativeListNavigationIOSTests: XCTestCase {
         nav.view.layoutIfNeeded()
         collection.layoutIfNeeded()
         spin(0.3)
+        // If the initial scroll collapsed the large title during `spin`, the live kernel updated
+        // `route.node` and `original`; sync the injected list's box and terms with `original`.
+        if original.frame != node.frame || original.extras?.scrollTerms != node.extras?.scrollTerms {
+            try followKernelTerms(session, to: node)
+            collection.layoutIfNeeded()
+        }
         return (session, nav, route, node)
     }
 
@@ -768,6 +774,54 @@ final class NativeListNavigationIOSTests: XCTestCase {
         XCTAssertEqual(r.short, 0, accuracy: 0.5, "the reveal ends at the range's end, not past it")
         XCTAssertEqual(r.alignedAfter, r.aligned, accuracy: 0.5, "the next batch leaves the row where the reveal put it")
         XCTAssertEqual(r.shortAfter, 0, accuracy: 0.5)
+    }
+
+    /// A real compiled native list whose reveal collapses the large title settles its D14 top
+    /// inset immediately before realigning, keeping both top and bottom bands accurate through
+    /// the reveal and subsequent batches.
+    private func checkCompiledReveal(testId: String, reachesTop: Bool) throws {
+        ExactGroupedLists.install()
+        let session = try fixture("cold-native-reveal-\(testId)", planKey: "EXACT_NATIVE_SCROLL_PLAN")
+        let p = session.presenter
+        let nav = try XCTUnwrap(p.navigationHost.primaryNavigation)
+        let route = try XCTUnwrap(nav.topViewController as? RouteController)
+        let node = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "cold-native-list" })
+        let collection = try XCTUnwrap(node.scrollView)
+        let expandedTop = collection.adjustedContentInset.top
+        XCTAssertEqual(expandedTop, route.surface.safeAreaInsets.top, accuracy: 0.5)
+        let target = try XCTUnwrap(p.views.values.first { $0.props["testId"] == testId })
+        p.apply(wireBatch([["op": "props", "id": target.id, "set": ["id": "cold-reveal-target"]]]))
+        func measure() throws -> (aligned: CGFloat, short: CGFloat) {
+            let rect = try XCTUnwrap(p.groupedLists?.projectedRect(for: target, in: collection))
+            let i = collection.adjustedContentInset
+            return (rect.minY - collection.contentOffset.y - i.top, collection.contentSize.height + i.bottom - collection.bounds.height - collection.contentOffset.y)
+        }
+        p.scrollElementIntoView(["cold-reveal-target", "start", "nearest", "instant"])
+        collection.layoutIfNeeded()
+        XCTAssertLessThan(route.surface.safeAreaInsets.top, expandedTop - 10, "revealing \(testId) collapses the large title")
+        XCTAssertEqual(collection.adjustedContentInset.top, route.surface.safeAreaInsets.top, accuracy: 0.5, "D14's top inset settles to the collapsed bar immediately")
+        XCTAssertEqual(collection.adjustedContentInset.bottom, route.surface.safeAreaInsets.bottom, accuracy: 0.5, "bottom band stays intact")
+        let before = try measure()
+        if reachesTop {
+            XCTAssertEqual(before.aligned, 0, accuracy: 0.5, "\(testId) aligns directly under the collapsed bar")
+        } else {
+            XCTAssertGreaterThan(before.aligned, 0.5, "\(testId) cannot reach the port's top")
+            XCTAssertEqual(before.short, 0, accuracy: 0.5, "the reveal stops at the range's end")
+        }
+        let first = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "cold-One" })
+        p.apply(wireBatch([["op": "props", "id": first.id, "set": ["id": "cold-reveal-unrelated"]]]))
+        collection.layoutIfNeeded()
+        let after = try measure()
+        XCTAssertEqual(after.aligned, before.aligned, accuracy: 0.5, "the next batch leaves \(testId) where the reveal put it")
+        if !reachesTop { XCTAssertEqual(after.short, 0, accuracy: 0.5) }
+    }
+
+    func testRevealingAMiddleCompiledNativeRowFromTheExpandedTitleSettlesTheCollapsedInset() throws {
+        try checkCompiledReveal(testId: "cold-Five", reachesTop: true)
+    }
+
+    func testRevealingTheLastCompiledNativeRowFromTheExpandedTitleSettlesTheCollapsedInset() throws {
+        try checkCompiledReveal(testId: "cold-Twenty", reachesTop: false)
     }
 
     func testANativePaddedListsDefaultOffsetIsZeroWithoutAnAuthoredScrollTop() throws {
