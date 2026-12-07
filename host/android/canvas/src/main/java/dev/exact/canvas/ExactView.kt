@@ -39,7 +39,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     private var accessible = false
     private var accessAgain = false
     internal fun accessible(on: Boolean) {
-        if (on) { accessible = true; accessAgain = true; invalidate() } else if (accessible) { accessible = false; Native.accessOff() }
+        if (on) { accessible = true; accessAgain = true; refresh() } else if (accessible) { accessible = false; Native.accessOff() }
     }
     /** The row whose body [ingest] is in (0: none), and the elements the unrowed stream names. */
     private val flatAlpha = (context as Activity).intent.getStringExtra("flatalpha") != "0"
@@ -223,6 +223,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             HttpNetworkWatch.start(context.applicationContext)
             started = Native.start(window.first, window.second, Device.scale(context), dir, store, live)
         }
+        if (started) Device.tellCurrent(context)
         // Executor replies and decoded images wake the main looper; poll drains them. A wake with no turn to take
         // still owes the next timer (a dev loop's next poll among them). The GPU module's acquisitions wake it too.
         wakes = Wakes(Looper.getMainLooper().queue) { index ->
@@ -426,6 +427,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     internal fun tick() { ticker?.invalidate() }
     /** The view's own drawing is recorded again from the last stream (what it names changed). */
     internal fun again() { invalidate() }
+    internal fun refresh() { taken = false; invalidate() } // host changed after a taken stream: onDraw takes anew
 
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean =
         keys?.down(event)?.also { if (it) pump() } ?: super.onKeyDown(keyCode, event)

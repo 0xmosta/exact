@@ -65,24 +65,47 @@ impl Told {
     }
 }
 
-/// What the reader last said, for a host that boots after it said so.
+/// The device settings and secondary-pointer reading the reader last told,
+/// kept together so boot and adoption never observe a torn pair.
 #[cfg(target_os = "android")]
-static DEVICE: std::sync::Mutex<Option<Device>> = std::sync::Mutex::new(None);
+struct Configured {
+    device: Option<Device>,
+    fine_pointer: bool,
+}
+
+#[cfg(target_os = "android")]
+static CONFIGURED: std::sync::Mutex<Configured> = std::sync::Mutex::new(Configured {
+    device: None,
+    fine_pointer: false,
+});
 #[cfg(target_os = "android")]
 static WINDOW: std::sync::Mutex<Option<Told>> = std::sync::Mutex::new(None);
 
-/// Keep `device` for the host that boots next (the reader's `configure`,
-/// from any thread; a running host is told on its own, by
-/// [`CanvasHost::configure`]).
+/// Keep `device` and `fine_pointer` together for the host that boots or adopts
+/// next (the reader's `configure`, from any thread; a running host is told on
+/// its own by [`CanvasHost::configure`]).
 #[cfg(target_os = "android")]
-pub fn configure(device: &Device) {
-    *DEVICE.lock().unwrap_or_else(|e| e.into_inner()) = Some(device.clone());
+pub fn configure(device: &Device, fine_pointer: bool) {
+    let mut state = CONFIGURED.lock().unwrap_or_else(|e| e.into_inner());
+    state.device = Some(device.clone());
+    state.fine_pointer = fine_pointer;
 }
 
-/// What the reader last said of the device, if it has said anything.
+/// Keep the latest secondary fine-pointer reading for the host that boots or
+/// adopts next (`Native.finePointer`, from any thread).
 #[cfg(target_os = "android")]
-pub(super) fn configured() -> Option<Device> {
-    DEVICE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+pub fn set_fine_pointer(present: bool) {
+    CONFIGURED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .fine_pointer = present;
+}
+
+/// What the reader last said of the device and secondary pointer, atomically.
+#[cfg(target_os = "android")]
+pub(super) fn configured() -> (Option<Device>, bool) {
+    let state = CONFIGURED.lock().unwrap_or_else(|e| e.into_inner());
+    (state.device.clone(), state.fine_pointer)
 }
 
 /// Keep the window for the host that boots next (the reader's `window`,
@@ -114,16 +137,53 @@ pub(super) struct Shell {
 
 #[cfg(target_os = "android")]
 impl<D: DataSource + Default> CanvasHost<D> {
-    /// The device's settings changed, or are told for the first time: the
-    /// presenter takes them through its doors
-    /// ([`crate::presenter::Presenter::set_device`]) and the next frame is
-    /// a paint.
+    /// The device's settings and secondary-pointer reading changed, or are told
+    /// for the first time: the presenter applies both in one preferences update
+    /// ([`crate::presenter::Presenter::set_device_with_pointer`]). Discards an
+    /// undelivered primed first frame when the device changed or a reader
+    /// committed so the first draw paints with the current facts.
     #[cfg(target_os = "android")]
-    pub fn configure(&mut self, device: &Device) {
-        if let Some(e) = self.p.set_device(device) {
+    pub fn configure(&mut self, device: &Device, fine_pointer: bool) {
+        let (changed, error) = self.primed.configure(
+            &mut self.p,
+            &mut self.tracks,
+            &mut self.presents,
+            device,
+            fine_pointer,
+            || {
+                self.painted = None;
+                self.moved = 0;
+                self.painted_once = false;
+            },
+        );
+        if let Some(e) = error {
             eprintln!("exact: device: {e}");
         }
-        self.force = true;
+        if changed {
+            self.force = true;
+        }
+    }
+
+    /// Whether a mouse or touchpad is connected (LLP 1069.000 D1); whether a
+    /// reader committed ([`crate::presenter::Presenter::set_fine_pointer`]).
+    /// Discards an undelivered primed first frame if a reader committed.
+    pub fn set_fine_pointer(&mut self, present: bool) -> bool {
+        let (committed, error) = self.primed.set_fine_pointer(
+            &mut self.p,
+            &mut self.tracks,
+            &mut self.presents,
+            present,
+            || {
+                self.painted = None;
+                self.moved = 0;
+                self.painted_once = false;
+                self.force = true;
+            },
+        );
+        if let Some(e) = error {
+            eprintln!("exact: pointer: {e}");
+        }
+        committed
     }
 
     /// The window is `told`: its size, the display's density or an inset

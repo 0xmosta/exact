@@ -22,15 +22,26 @@ internal object Headless {
     fun session(context: Context, active: () -> Boolean = { true }, ready: (Boolean) -> Unit) {
         main.post {
             if (!active()) return@post ready(false)
-            if (!Exact.live) start(context.applicationContext)
+            val app = context.applicationContext
+            val wasLive = Exact.live
+            if (!wasLive) start(app)
             val owner = Exact.owner
             // owner=0: the host is an activity's, on the main thread.
             if (owner == null) ready(false)
             // Behind the boot, this one's or an activity's, and the data module's activation.
-            else owner.active { ok ->
-                val available = ok && active()
-                if (available) Extensions.firstFrame()
-                ready(available)
+            else {
+                if (wasLive) {
+                    val current = Exact.reader?.get()?.takeIf { it.nativeStarted } ?: app
+                    val device = Device.read(current)
+                    val pointer = Device.reportsFinePointer(current, device.tv)
+                    if (device != PointerWatch.lastDevice) owner.configure(device, pointer)
+                    else if (!agentCarried()) owner.finePointer(pointer)
+                }
+                owner.active { ok ->
+                    val available = ok && active()
+                    if (available) Extensions.firstFrame()
+                    ready(available)
+                }
             }
         }
     }
@@ -54,7 +65,9 @@ internal object Headless {
         HttpNetworkWatch.start(app)
         Extensions.bind(app)
         Setup.assets(app)
-        owner.configure(Device.read(app))
+        PointerWatch.start(app)
+        val device = Device.read(app)
+        owner.configure(device, Device.reportsFinePointer(app, device.tv))
         owner.colors(Palette.read(app))
         // The display's size stands for a window's: the activity that adopts the host tells its own.
         val metrics = app.resources.displayMetrics

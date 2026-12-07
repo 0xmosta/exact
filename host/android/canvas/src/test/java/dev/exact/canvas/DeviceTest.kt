@@ -1,8 +1,11 @@
 package dev.exact.canvas
 
+import android.content.Context
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
+import android.hardware.input.InputManager
 import android.provider.Settings
+import android.view.InputDevice
 import android.view.Surface
 import java.util.Locale
 import org.junit.Assert.assertEquals
@@ -12,12 +15,24 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowDisplayManager
+import org.robolectric.shadows.ShadowInputDevice
+import org.robolectric.util.ReflectionHelpers
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.annotation.RealObject
 
 /** `formatLocale` carries the hour cycle the person forces (LLP 1027.000.000), as Apple's does. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], manifest = Config.NONE)
+@Config(sdk = [34], manifest = Config.NONE, shadows = [DeviceTest.EnabledInputDevice::class])
 class DeviceTest {
+    /** Robolectric's null `IInputManager` proxy answers `false` for `isInputDeviceEnabled`; shadow `isEnabled` so tests control it. */
+    @Implements(InputDevice::class)
+    class EnabledInputDevice : ShadowInputDevice() {
+        @RealObject lateinit var real: InputDevice
+        @Implementation fun isEnabled(): Boolean = real.id !in disabled
+        companion object { val disabled = HashSet<Int>() }
+    }
     @Test fun orientationReadsTheContextsOwnDisplay() {
         val app = RuntimeEnvironment.getApplication()
         val id = ShadowDisplayManager.addDisplay("w800dp-h480dp-land-mdpi")
@@ -86,6 +101,81 @@ class DeviceTest {
             )
         } finally {
             config.uiMode = previous
+        }
+    }
+
+    @Test fun finePointerReadsPhysicalMouseAndTouchpad() {
+        val context = RuntimeEnvironment.getApplication()
+        val manager = context.getSystemService(Context.INPUT_SERVICE) as InputManager
+        val shadow = shadowOf(manager)
+        assertEquals(false, Device.finePointer(context))
+        fun makeDevice(id: Int, name: String, sources: Int, external: Boolean = false): InputDevice {
+            val d = ShadowInputDevice.makeInputDeviceNamed(name)
+            ReflectionHelpers.setField(d, "mId", id)
+            ReflectionHelpers.setField(d, "mSources", sources)
+            ReflectionHelpers.setField(d, "mIsExternal", external)
+            return d
+        }
+        EnabledInputDevice.disabled.clear()
+        // Virtual pointer (negative id) does not count as a physical fine pointer.
+        val virtualMouse = makeDevice(-2, "Virtual Mouse", InputDevice.SOURCE_MOUSE, external = true)
+        shadow.addInputDevice(virtualMouse)
+        try {
+            assertEquals(false, Device.finePointer(context))
+        } finally {
+            shadow.removeInputDevice(-2)
+        }
+        // An internal (non-external) mouse-only node does not report fine/hover on a touch-only phone,
+        // even alongside a removable external mouse that comes and goes.
+        val internalMouse = makeDevice(19, "Internal Mouse Node", InputDevice.SOURCE_MOUSE, external = false)
+        val internalRel = makeDevice(18, "Internal Relative Mouse", InputDevice.SOURCE_MOUSE_RELATIVE, external = false)
+        shadow.addInputDevice(internalMouse)
+        shadow.addInputDevice(internalRel)
+        try {
+            assertEquals("internal mouse nodes alone", false, Device.finePointer(context))
+            val usbMouse = makeDevice(20, "Removable USB Mouse", InputDevice.SOURCE_MOUSE, external = true)
+            shadow.addInputDevice(usbMouse)
+            try {
+                assertEquals("internal node alongside external mouse", true, Device.finePointer(context))
+                // Television UI mode reports no secondary pointer even with an external mouse attached.
+                val config = context.resources.configuration
+                val prevUiMode = config.uiMode
+                try {
+                    config.uiMode = (prevUiMode and Configuration.UI_MODE_TYPE_MASK.inv()) or Configuration.UI_MODE_TYPE_TELEVISION
+                    assertEquals("TV suppresses reportsFinePointer", false, Device.reportsFinePointer(context))
+                } finally {
+                    config.uiMode = prevUiMode
+                }
+            } finally {
+                shadow.removeInputDevice(20)
+            }
+            assertEquals("internal node after removing external mouse", false, Device.finePointer(context))
+        } finally {
+            shadow.removeInputDevice(19)
+            shadow.removeInputDevice(18)
+        }
+        // Internal built-in touchpad still counts; external mice and touchpads count while enabled.
+        for ((id, name, src, external) in listOf(
+            listOf(21, "USB Mouse", InputDevice.SOURCE_MOUSE, true),
+            listOf(22, "Built-in Trackpad", InputDevice.SOURCE_TOUCHPAD, false),
+            listOf(24, "Built-in Trackpad + Mouse", InputDevice.SOURCE_TOUCHPAD or InputDevice.SOURCE_MOUSE, false),
+            listOf(23, "Relative Mouse", InputDevice.SOURCE_MOUSE_RELATIVE, true),
+        )) {
+            val deviceId = id as Int
+            val label = name as String
+            shadow.addInputDevice(makeDevice(deviceId, label, src as Int, external = external as Boolean))
+            try {
+                assertEquals(label, true, Device.finePointer(context))
+                // Disabling the sole fine pointer while it remains listed clears the reading.
+                EnabledInputDevice.disabled.add(deviceId)
+                assertEquals("$label disabled", false, Device.finePointer(context))
+                EnabledInputDevice.disabled.remove(deviceId)
+                assertEquals("$label re-enabled", true, Device.finePointer(context))
+            } finally {
+                EnabledInputDevice.disabled.remove(deviceId)
+                shadow.removeInputDevice(deviceId)
+            }
+            assertEquals(false, Device.finePointer(context))
         }
     }
 }

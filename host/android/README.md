@@ -1485,10 +1485,14 @@ The cut was the smallest one. Left in the reader:
     viewport the keyboard left: the boxes a reveal goes by are the last paint's). The keyboard's own slide is not followed
     frame by frame (`WindowInsetsAnimation`).
   - *The device's settings* (D3.1, `Device.kt`, `Native.configure`): night mode, the font scale (the root font size
-    is 16 times it; Material's type ramp is a later stage), the locale, "remove animations", high contrast, and that
-    the screen is a finger's. The 12 or 24-hour clock is `exactTime().formatLocale`'s hour cycle: where it differs
-    from the locale's own, the locale with `-u-hc-h12` or `-u-hc-h23`, as Apple tells it. The layout direction and
-    bold text cross too and change nothing yet: exact2 has no door for them.
+    is 16 times it and scales ≥ 1.3 set `accessibilityTextSize`; Material's type ramp is a later stage), the locale,
+    "remove animations", bold text (Android 12's font weight adjustment, weighting the system font), high contrast,
+    whether the screen is a finger's or the device is a television, the touch slop, touch exploration as a screen
+    reader proxy, the display orientation, and whether an enabled physical touchpad or external mouse is connected
+    (which `PointerWatch` also updates live through `Native.finePointer` outside drives and televisions). The 12 or
+    24-hour clock shapes date formatting and `exactTime().formatLocale`'s hour cycle: where it differs from the
+    locale's own, the locale carries `-u-hc-h12` or `-u-hc-h23`, as Apple tells it. The layout direction crosses too
+    and changes nothing yet: exact2 has no door for it.
   - *Back, in order* (D6, `Native.back`): the keyboard closes first. A hosted handler and Exact’s dismissible
     layers take Back in their dispatcher’s registration order (see “Compose module views”). The selected route
     presses its named Back control, calls the root’s `navigate`, or uses the runner’s `back`. On Android TV, a

@@ -43,10 +43,14 @@ internal data class Device(
     /** The device's locale with the forced hour cycle as its `hc` keyword, computed lazily alongside [dates]. */
     val formatLocale: String get() = cachedLocaleInfo(javaLocale, hour24).second
 
+    /** Primary input class matching `Device::primary_input`: 2 TV, 1 touch, 0 fine. */
+    internal val inputClass: Int get() = inputClass(tv, touch)
+
     /** Tell exact2: on the thread that holds the host, or on any before it boots. */
-    fun tell() {
+    fun tell(finePointer: Boolean) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) PointerWatch.noteDevice(this)
         val (d, fl) = cachedLocaleInfo(javaLocale, hour24)
-        Native.configure(night, fontScale, locale, rtl, hour24, noAnimations, boldText, highContrast, touch, tv, touchSlop, d, fl, screenReader, orientation)
+        Native.configure(night, fontScale, locale, rtl, hour24, noAnimations, boldText, highContrast, touch, tv, touchSlop, d, fl, screenReader, orientation, finePointer)
     }
 
     companion object {
@@ -60,13 +64,13 @@ internal data class Device(
             return computed
         }
 
-        fun read(context: Context): Device {
-            val config = context.resources.configuration
+        fun read(context: Context, config: Configuration = context.resources.configuration): Device {
             var contrast = false
             if (Build.VERSION.SDK_INT >= 34) contrast = (context.getSystemService(UiModeManager::class.java)?.contrast ?: 0f) > 0f
             if (Build.VERSION.SDK_INT >= 36) contrast = contrast || context.getSystemService(AccessibilityManager::class.java)?.isHighContrastTextEnabled == true
             val hour24 = android.text.format.DateFormat.is24HourFormat(context)
-            val primaryLocale = config.locales[0]
+            val primaryLocale = config.locales.takeUnless { it.isEmpty }?.get(0) ?: context.resources.configuration.locales[0]
+            val tv = tv(config)
             return Device(
                 night = config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES,
                 fontScale = config.fontScale,
@@ -78,8 +82,8 @@ internal data class Device(
                 boldText = Build.VERSION.SDK_INT >= 31 && config.fontWeightAdjustment.let { it != Configuration.FONT_WEIGHT_ADJUSTMENT_UNDEFINED && it > 0 },
                 highContrast = contrast,
                 touch = config.touchscreen == Configuration.TOUCHSCREEN_FINGER,
-                tv = tv(context),
-                touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop / scale(context),
+                tv = tv,
+                touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop / scale(context, config),
                 orientation = orientation(context),
                 screenReader = context.getSystemService(AccessibilityManager::class.java)?.let { if (it.isTouchExplorationEnabled) 2 else 1 } ?: 0,
                 javaLocale = primaryLocale,
@@ -104,17 +108,53 @@ internal data class Device(
             return 16 or (turns shl 2) or kind
         }
 
+        /** Whether an enabled physical touchpad or external mouse is attached (`InputManager`, LLP 1069.000 D1). */
+        fun finePointer(context: Context): Boolean {
+            val manager = context.getSystemService(android.hardware.input.InputManager::class.java) ?: return false
+            return manager.inputDeviceIds.any { id ->
+                val d = manager.getInputDevice(id)
+                d != null && !d.isVirtual && d.isEnabled && (
+                    d.supportsSource(android.view.InputDevice.SOURCE_TOUCHPAD) ||
+                    (d.isExternal && (
+                        d.supportsSource(android.view.InputDevice.SOURCE_MOUSE) ||
+                        d.supportsSource(android.view.InputDevice.SOURCE_MOUSE_RELATIVE)
+                    ))
+                )
+            }
+        }
+
+        /** What the host reports beside the primary input (LLP 1069.000 D1): whether an enabled touchpad or external
+         * mouse is connected. A drive reads nothing from the machine (LLP 1069.007 D2), and a television reports no
+         * secondary pointer (LLP 1115.001.003 D2). */
+        fun reportsFinePointer(context: Context, tv: Boolean = tv(context)) =
+            !agentCarried() && !tv && finePointer(context)
+
+        /** Tell the current device and fine-pointer readings together in one update on the calling thread. */
+        fun tellCurrent(context: Context) {
+            val device = read(context)
+            device.tell(reportsFinePointer(context, device.tv))
+        }
+
+        /** Primary input class matching `Device::primary_input`: 2 TV, 1 touch, 0 fine. */
+        internal fun inputClass(tv: Boolean, touch: Boolean) = if (tv) 2 else if (touch) 1 else 0
+        internal fun inputClass(context: Context) = inputClass(
+            tv(context),
+            context.resources.configuration.touchscreen == Configuration.TOUCHSCREEN_FINGER,
+        )
+
         /** The device is a television: its UI mode's type, which a TV's launcher sets (LLP 1115.001.003 D2). */
-        fun tv(context: Context) =
-            context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
+        fun tv(context: Context) = tv(context.resources.configuration)
+        private fun tv(config: Configuration) =
+            config.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
 
         /**
          * How many pixels a CSS pixel is: the display's density, except on a TV (LLP 1115.001.003 D6), where the page is
          * [TV_HEIGHT] CSS pixels tall, as Apple TV's is that many points, so an app's TV layout is the same on both.
          */
-        fun scale(context: Context): Float {
+        fun scale(context: Context): Float = scale(context, context.resources.configuration)
+        private fun scale(context: Context, config: Configuration): Float {
             val metrics = context.resources.displayMetrics
-            if (!tv(context)) return metrics.density
+            if (!tv(config)) return metrics.density
             return minOf(metrics.widthPixels, metrics.heightPixels) / TV_HEIGHT
         }
 
@@ -163,5 +203,92 @@ internal data class Device(
                 week(symbols.getWeekdays(format, short)) + week(symbols.getWeekdays(format, full)) + symbols.eras.take(2)
             return lines.joinToString("\n")
         }
+    }
+}
+
+/** Process-wide `InputManager` and application configuration subscriptions kept with the running host
+ * (LLP 1069.000 D1) so foreground, stopped and headless wakes read current pointing devices and device classes. */
+internal object PointerWatch : android.hardware.input.InputManager.InputDeviceListener {
+    private var app: Context? = null
+    private var manager: android.hardware.input.InputManager? = null
+    private var configApp: Context? = null
+    /** The last [Device] snapshot submitted to the host on the main thread, shared by activities, headless wakes
+     * and [PointerWatch] so no caller compares against a stale per-activity cache. */
+    @Volatile internal var lastDevice: Device? = null
+        private set
+
+    private val configWatch = object : android.content.ComponentCallbacks {
+        override fun onConfigurationChanged(newConfig: Configuration) = configurationChanged(newConfig)
+        @Deprecated("Deprecated in Android")
+        override fun onLowMemory() {}
+    }
+
+    fun start(context: Context) {
+        val application = context.applicationContext ?: context
+        app = application
+        if (agentCarried()) return
+        if (configApp !== application) {
+            configApp?.let { try { it.unregisterComponentCallbacks(configWatch) } catch (_: Exception) {} }
+            application.registerComponentCallbacks(configWatch)
+            configApp = application
+        }
+        val input = application.getSystemService(android.hardware.input.InputManager::class.java) ?: return
+        if (manager === input) return
+        manager?.let { try { it.unregisterInputDeviceListener(this) } catch (_: Exception) {} }
+        input.registerInputDeviceListener(this, android.os.Handler(android.os.Looper.getMainLooper()))
+        manager = input
+    }
+
+    internal fun noteDevice(device: Device) {
+        lastDevice = device
+    }
+
+    override fun onInputDeviceAdded(id: Int) = report()
+    override fun onInputDeviceRemoved(id: Int) = report()
+    override fun onInputDeviceChanged(id: Int) = report()
+
+    private fun configurationChanged(newConfig: Configuration) {
+        if (!Exact.live || agentCarried()) return
+        // While an activity is running, ExactActivity.onConfigurationChanged owns device, palette and window updates.
+        if (Exact.reader?.get()?.nativeStarted == true) return
+        val current = app ?: return
+        val device = Device.read(current, newConfig)
+        if (device == lastDevice) return
+        val pointer = Device.reportsFinePointer(current, device.tv)
+        val owner = Exact.owner
+        if (owner != null) owner.configure(device, pointer)
+        else { device.tell(pointer); Exact.mainThreadTurned() }
+    }
+
+    private fun report() {
+        if (!Exact.live || agentCarried()) return
+        val reader = Exact.reader?.get()
+        val runningReader = reader?.takeIf { it.nativeStarted }
+        val current = runningReader ?: app ?: return
+        val owner = Exact.owner
+        val last = lastDevice
+        if (last != null && Device.inputClass(current) != last.inputClass) {
+            val device = Device.read(current)
+            val pointer = Device.reportsFinePointer(current, device.tv)
+            if (owner != null) owner.configure(device, pointer)
+            else {
+                device.tell(pointer)
+                if (runningReader != null) { runningReader.refreshView(); BackgroundAudio.reconcileOnMain() }
+                else Exact.mainThreadTurned()
+            }
+            return
+        }
+        val on = Device.reportsFinePointer(current)
+        if (owner != null) owner.finePointer(on)
+        else if (Native.finePointer(on)) Exact.mainThreadTurned()
+    }
+
+    internal fun resetForTests() {
+        manager?.let { try { it.unregisterInputDeviceListener(this) } catch (_: Exception) {} }
+        manager = null
+        configApp?.let { try { it.unregisterComponentCallbacks(configWatch) } catch (_: Exception) {} }
+        configApp = null
+        app = null
+        lastDevice = null
     }
 }

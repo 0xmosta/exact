@@ -1177,11 +1177,7 @@ impl<D: DataSource> Host<D> {
 
     /// The display preferences (LLP 1061 D5): re-answer `exactViewport()` in one commit.
     pub fn set_preferences(&mut self, preferences: exact_runner::Preferences) -> Option<String> {
-        let was = self.runner.viewport().preferences.reduced_motion;
-        let answer = self.runner.set_preferences(preferences);
-        let error = self.told(answer, "preferences");
-        self.flights_restyled(error.is_none() && was != preferences.reduced_motion);
-        error
+        self.set_preferences_with_scheme(preferences, None, None)
     }
 
     /// The page's visibility, connectivity and share sheet (LLP 1069.000

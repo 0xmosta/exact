@@ -395,6 +395,8 @@ pub struct Presenter<D: DataSource> {
     pub(crate) scheme: (Option<bool>, bool),
     /// The device's settings as its shell last told them (LLP 1115.001 D3.1).
     device: Option<Device>,
+    #[cfg(any(target_os = "android", test))]
+    fine_pointer: device::FinePointer,
     text_scale: f32,
     /// Pointer kind and drag slop: mouse and shared slop until a shell says (D7.4).
     pointer_kind: PointerKind,
@@ -764,6 +766,8 @@ impl<D: DataSource> Presenter<D> {
             timer_observations: cfg!(target_os = "android").then_some((false, false, true)),
             scheme: (None, false),
             device: None,
+            #[cfg(any(target_os = "android", test))]
+            fine_pointer: Default::default(),
             text_scale: 1.0,
             pointer_kind: PointerKind::Mouse,
             slop: exact_motion::gesture::SLOP,
@@ -824,11 +828,10 @@ impl<D: DataSource> Presenter<D> {
             frames: Default::default(),
         };
         p.read_ranges();
-        p.set_system_scheme(false);
         // The scheme the app chose at an earlier launch, in the first frame
         // whenever the host runs the boot's commands.
         let kept = preferences::app_dark(p.host.runner().asked().scheme.as_ref());
-        p.app_scheme(kept);
+        p.init_scheme(kept, p.host.runner().viewport().preferences.dark);
         p.prepare_boot_modules(services.shell);
         let e = p.after_commit();
         p.booting = false;
@@ -1457,17 +1460,6 @@ impl<D: DataSource> Presenter<D> {
         self.host.runner_mut().admit_live(Some(&self.compat));
         self.host.runner_mut().place_controls(&self.compat);
         self.link_activities();
-    }
-
-    /// The binary's delivery facts (LLP 1030 D7), from its `compat.json`:
-    /// a `delivery` resource is answered again, and the picture follows.
-    pub fn set_delivery_from_compat(&mut self, json: &str) -> Option<String> {
-        crate::executor::configure_user_agent_from_compat(json);
-        self.compat = json.to_string();
-        self.measure();
-        let e = self.host.set_delivery_from_compat(json);
-        let after = self.after_commit();
-        e.or(after)
     }
 
     /// The box of a node, if painted.

@@ -309,6 +309,9 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// work needs a frame. [`Self::shift`] takes the move as a frame would,
     /// leaving no stream to send.
     pub fn moved(&mut self) -> bool {
+        if self.primed.is_queued() {
+            return false;
+        }
         let now = self.now();
         let quiet = self.scroll_hold.can_skip(self.lead)
             && !self.responding

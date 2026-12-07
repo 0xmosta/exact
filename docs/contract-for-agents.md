@@ -7672,8 +7672,10 @@ update as those queries change; server rendering uses the desktop or phone
 device class, and snapshots refuse both fields. On iPadOS, `anyPointer` keeps
 `"coarse"` beside `"fine"` while a trackpad or mouse is attached (`["coarse",
 "fine"]` and `"hover"`); a Mac running an iPad app and Mac Catalyst answer
-`["fine"]` and `"hover"`. Other native hosts answer their primary input alone
-for now. Use
+`["fine"]` and `"hover"`. Android reports a mouse or touchpad that is
+connected, on phones and tablets; a television answers `[]`, `none` whatever is
+attached, and a drive answers the device class alone. Linux and Windows answer
+their primary input alone for now. Use
 `anyPointer.includes("coarse")` to keep a custom control finger-sized while an
 iPad's trackpad comes and goes, as the web's neutral look does with
 `any-pointer: coarse`; use `pointer == "coarse"` for primary-input controls such

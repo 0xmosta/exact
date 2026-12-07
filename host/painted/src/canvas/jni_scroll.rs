@@ -27,9 +27,6 @@ macro_rules! canvas_jni_scroll {
             _env: *mut $crate::canvas::jni_sys::JNIEnv,
             _class: $crate::canvas::jni_sys::jclass,
         ) -> $crate::canvas::jni_sys::jboolean {
-            if PRIMED.with(|p| p.borrow().is_some()) {
-                return $crate::canvas::jni_sys::JNI_FALSE;
-            }
             let moved = with(|h| h.moved()).unwrap_or(false);
             if moved {
                 // As after a move's stream: the next paint is drawn,

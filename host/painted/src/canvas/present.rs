@@ -38,6 +38,13 @@ impl Pictures {
             || (ready && previous.is_some_and(|(_, _, was_ready)| !was_ready));
     }
 
+    /// Drop an unacknowledged painted picture when its primed stream is discarded.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn discard_painted(&mut self) {
+        self.painted = None;
+        self.wants_repeat = false;
+    }
+
     fn stream<'a>(&mut self, dedup: &'a mut StreamDedup, ops: Vec<u32>) -> Option<&'a mut [u32]> {
         let stream = dedup.emit(ops, self.painted.is_some() && self.wants_repeat);
         if stream.is_none() {
@@ -80,6 +87,85 @@ impl Pictures {
         launch.record_done();
         Some(carried)
     }
+}
+
+/// The first frame painted on the async boot thread before `adopt` hands the
+/// host to the main thread (`jni_start.rs`). When a pointer or device update
+/// changes state before the reader consumes it, the queued frame is discarded
+/// and the recording backend is reset so the next frame paints a self-contained
+/// first stream with the updated facts and every face, picture and row definition.
+#[derive(Default)]
+pub(crate) struct Primed(Option<Vec<u32>>);
+
+impl Primed {
+    pub(crate) fn set(&mut self, frame: Option<Vec<u32>>) {
+        self.0 = frame;
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn clear(&mut self) {
+        self.0 = None;
+    }
+
+    pub(crate) fn is_queued(&self) -> bool {
+        self.0.is_some()
+    }
+
+    pub(crate) fn take(&mut self) -> Option<Vec<u32>> {
+        self.0.take()
+    }
+
+    /// Apply a pointer reading and, if a reader committed while a primed first
+    /// frame is still queued, discard it and reset the recording backend so
+    /// the next frame emits fresh definitions for the new facts.
+    pub(crate) fn set_fine_pointer<D: exact_runner::DataSource>(
+        &mut self,
+        p: &mut crate::presenter::Presenter<D>,
+        tracks: &mut super::tracks::Tracks,
+        presents: &mut Pictures,
+        present: bool,
+        on_discard: impl FnOnce(),
+    ) -> (bool, Option<String>) {
+        let (committed, error) = p.set_fine_pointer(present);
+        if committed && self.0.take().is_some() {
+            reset_primed_recording(p, tracks, presents);
+            on_discard();
+        }
+        (committed, error)
+    }
+
+    /// Apply a device and pointer snapshot in one preferences update and, if
+    /// the device changed or a reader committed while a primed first frame is
+    /// still queued, discard it and reset the recording backend so the next
+    /// frame emits fresh definitions for the new facts.
+    pub(crate) fn configure<D: exact_runner::DataSource>(
+        &mut self,
+        p: &mut crate::presenter::Presenter<D>,
+        tracks: &mut super::tracks::Tracks,
+        presents: &mut Pictures,
+        device: &crate::presenter::Device,
+        fine_pointer: bool,
+        on_discard: impl FnOnce(),
+    ) -> (bool, Option<String>) {
+        let (changed, error) = p.set_device_with_pointer(device, fine_pointer);
+        if changed && self.0.take().is_some() {
+            reset_primed_recording(p, tracks, presents);
+            on_discard();
+        }
+        (changed, error)
+    }
+}
+
+fn reset_primed_recording<D: exact_runner::DataSource>(
+    p: &mut crate::presenter::Presenter<D>,
+    tracks: &mut super::tracks::Tracks,
+    presents: &mut Pictures,
+) {
+    p.reset_drawing(Box::new(super::Recorder::new()));
+    super::stream::reader_replaced();
+    super::layer::ALIVE.with(|a| a.borrow_mut().clear());
+    *tracks = Default::default();
+    presents.discard_painted();
 }
 
 /// Deduplicates Android JNI op streams against what the reader already shows.
@@ -195,6 +281,16 @@ pub(crate) fn await_present() {
 
 #[cfg(target_os = "android")]
 impl<D: exact_runner::DataSource + Default> super::CanvasHost<D> {
+    /// Queue the first frame painted on the async boot thread (`jni_start.rs`).
+    pub fn set_primed(&mut self, frame: Option<Vec<u32>>) {
+        self.primed.set(frame);
+    }
+
+    /// Take the queued primed first frame, if still valid (`Native_frame`).
+    pub fn take_primed(&mut self) -> Option<Vec<u32>> {
+        self.primed.take()
+    }
+
     /// The stream to hand to the reader with its picture token.
     pub fn reader_stream<'a>(
         &mut self,
@@ -266,6 +362,13 @@ mod tests {
         pictures.painted(p.picture_carried(), false, None, false, false);
         assert_eq!(pictures.take(&mut launch), 0, "no present wanted");
         let carried = p.picture_carried();
+        pictures.painted(carried, true, None, false, false);
+        pictures.discard_painted();
+        assert_eq!(
+            pictures.take(&mut launch),
+            0,
+            "discarded primed picture yields no token"
+        );
         pictures.painted(carried, true, None, false, false);
         let first = pictures.take(&mut launch);
         assert_eq!(pictures.take(&mut launch), 0, "taken once");
@@ -572,5 +675,192 @@ mod tests {
             Some(draw.as_slice())
         );
         assert_eq!(dedup.emit(draw.clone(), false), None);
+    }
+
+    #[test]
+    fn primed_first_frame_is_discarded_and_rebuilt_with_definitions_on_pointer_or_device_change() {
+        let source = r#"shape Media
+  pointer: string
+  anyPointer: string[]
+  anyHover: string
+component App
+  resource media = exactViewport() as shape Media
+  view
+    text `${media.pointer} ${media.anyPointer.includes("fine")} ${media.anyHover}` testId="facts"
+"#;
+        let phone = crate::presenter::Device {
+            night: false,
+            font_scale: 1.0,
+            orientation: None,
+            screen_reader: exact_runner::ScreenReader::Unknown,
+            locale: "en-US".into(),
+            rtl: false,
+            hour24: false,
+            reduced_motion: false,
+            bold_text: false,
+            high_contrast: false,
+            touch: true,
+            tv: false,
+            touch_slop: 8.0,
+            dates: String::new(),
+            format_locale: String::new(),
+        };
+        let tv = crate::presenter::Device {
+            tv: true,
+            touch: false,
+            ..phone.clone()
+        };
+        let facts = |p: &Presenter<()>| {
+            let k = p.host().kernel();
+            k.node_by_key(k.find_by_test_id("facts")[0])
+                .unwrap()
+                .props
+                .str(exact_kernel::PropId::Text)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let paint = |p: &mut Presenter<()>| -> Vec<u32> {
+            let frame = p.display_frame().expect("frame");
+            p.display_complete(&frame);
+            crate::canvas::FINISHED
+                .with(|f| f.borrow_mut().take())
+                .expect("canvas op stream")
+        };
+
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(source),
+            (),
+            (400., 500.),
+            1.,
+            std::path::PathBuf::new(),
+            crate::presenter::PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.agent = false;
+        p.reset_drawing(Box::new(crate::canvas::Recorder::new()));
+        assert!(p.set_device(&phone).is_none());
+        assert_eq!(facts(&p), "coarse false none");
+
+        let mut primed = super::Primed::default();
+        let mut tracks = crate::canvas::tracks::Tracks::default();
+        let mut pictures = Pictures::default();
+        let mut launch = crate::launch_marks::LaunchMarks::new();
+        let mut dedup = super::StreamDedup::new();
+        let mut discards = 0u32;
+
+        // Prime frame #1 before adoption (phone, no mouse): defines its font face.
+        let stale = paint(&mut p);
+        assert!(crate::canvas::drawing(&stale).expect("valid stream").1);
+        pictures.painted(p.picture_carried(), true, None, false, false);
+        primed.set(Some(stale.clone()));
+        assert!(primed.is_queued());
+
+        // Unchanged pointer and device readings preserve the queued primed frame.
+        assert_eq!(
+            primed.set_fine_pointer(&mut p, &mut tracks, &mut pictures, false, || discards += 1),
+            (false, None)
+        );
+        assert_eq!(
+            primed.configure(&mut p, &mut tracks, &mut pictures, &phone, false, || {
+                discards += 1
+            }),
+            (false, None)
+        );
+        assert_eq!(discards, 0);
+        assert!(primed.is_queued());
+
+        // Mouse attaches while primed frame is queued: production Primed discards it and resets drawing.
+        assert_eq!(
+            primed.set_fine_pointer(&mut p, &mut tracks, &mut pictures, true, || discards += 1),
+            (true, None)
+        );
+        assert_eq!(discards, 1);
+        assert!(!primed.is_queued(), "stale primed frame must be discarded");
+        assert_eq!(
+            pictures.take(&mut launch),
+            0,
+            "discarded primed frame yields no present token"
+        );
+        assert_eq!(facts(&p), "coarse true hover");
+
+        // Next frame paints fresh ops (not the stale primed stream) and re-emits its own definitions.
+        let replacement = primed.take().unwrap_or_else(|| paint(&mut p));
+        assert_ne!(replacement, stale);
+        assert!(
+            crate::canvas::drawing(&replacement)
+                .expect("valid stream")
+                .1,
+            "replacement first frame must emit its own font/row definitions"
+        );
+        assert!(dedup.emit(replacement.clone(), false).is_some());
+
+        // Subsequent frame after delivery reuses already-defined faces (incremental stream).
+        assert_eq!(
+            primed.set_fine_pointer(&mut p, &mut tracks, &mut pictures, false, || discards += 1),
+            (true, None)
+        );
+        assert_eq!(discards, 1, "no queued primed frame to discard");
+        let incremental = primed.take().unwrap_or_else(|| paint(&mut p));
+        assert!(
+            !crate::canvas::drawing(&incremental)
+                .expect("valid stream")
+                .1,
+            "incremental frame reuses font definitions from the delivered first frame"
+        );
+
+        // Device change to TV with a mouse while a primed frame is queued discards it in one
+        // atomic preferences update (never committing hover) and re-emits definitions.
+        assert_eq!(
+            primed.set_fine_pointer(&mut p, &mut tracks, &mut pictures, false, || discards += 1),
+            (false, None)
+        );
+        p.reset_drawing(Box::new(crate::canvas::Recorder::new()));
+        let phone_primed = paint(&mut p);
+        pictures.painted(p.picture_carried(), true, None, false, false);
+        primed.set(Some(phone_primed.clone()));
+        assert_eq!(
+            primed.configure(&mut p, &mut tracks, &mut pictures, &tv, true, || {
+                discards += 1
+            }),
+            (true, None)
+        );
+        assert_eq!(discards, 2);
+        assert!(!primed.is_queued());
+        assert_eq!(pictures.take(&mut launch), 0);
+        assert_eq!(facts(&p), "none false none");
+        let tv_frame = primed.take().unwrap_or_else(|| paint(&mut p));
+        assert_ne!(tv_frame, phone_primed);
+        assert!(
+            crate::canvas::drawing(&tv_frame).expect("valid stream").1,
+            "TV replacement frame must emit its own definitions"
+        );
+
+        // A plan reading neither anyPointer nor anyHover keeps its primed frame when a mouse attaches.
+        let (mut plain, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan("component App\n  view\n    text \"plain\"\n"),
+            (),
+            (400., 500.),
+            1.,
+            std::path::PathBuf::new(),
+            crate::presenter::PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        plain.agent = false;
+        plain.reset_drawing(Box::new(crate::canvas::Recorder::new()));
+        assert!(plain.set_device(&phone).is_none());
+        let plain_primed = paint(&mut plain);
+        let mut plain_slot = super::Primed::default();
+        plain_slot.set(Some(plain_primed.clone()));
+        let mut plain_discards = 0u32;
+        assert_eq!(
+            plain_slot.set_fine_pointer(&mut plain, &mut tracks, &mut pictures, true, || {
+                plain_discards += 1
+            }),
+            (false, None)
+        );
+        assert_eq!(plain_discards, 0);
+        assert_eq!(plain_slot.take(), Some(plain_primed));
     }
 }

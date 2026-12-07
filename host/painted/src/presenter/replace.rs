@@ -159,6 +159,8 @@ impl<D: DataSource> Presenter<D> {
             pointer_buttons: _,
             scheme: _,
             device: _,
+            #[cfg(any(target_os = "android", test))]
+                fine_pointer: _,
             text_scale: _,
             pointer_kind: _,
             slop: _,
@@ -276,5 +278,18 @@ impl<D: DataSource> Presenter<D> {
         self.hosts += 1;
         self.host.runner_mut().set_console(console_line);
         self.measure();
+    }
+}
+
+impl<D: DataSource> Presenter<D> {
+    /// The binary's delivery facts (LLP 1030 D7), from its `compat.json`:
+    /// a `delivery` resource is answered again, and the picture follows.
+    pub fn set_delivery_from_compat(&mut self, json: &str) -> Option<String> {
+        crate::executor::configure_user_agent_from_compat(json);
+        self.compat = json.to_string();
+        self.measure();
+        let e = self.host.set_delivery_from_compat(json);
+        let after = self.after_commit();
+        e.or(after)
     }
 }

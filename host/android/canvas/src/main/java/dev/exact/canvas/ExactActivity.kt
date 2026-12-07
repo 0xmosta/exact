@@ -86,7 +86,8 @@ open class ExactActivity : Activity() {
     final override fun onRetainNonConfigurationInstance(): Any? = moduleOwners?.viewModelStore ?: retainedModules
 
     private var nativeState: Bundle? = null
-    private var nativeStarted = false
+    internal var nativeStarted = false
+        private set
     internal var nativeResumed = false
         private set
     /** The app's text fields, each the platform's own ([Fields], LLP 1115.001 D8). */
@@ -363,7 +364,7 @@ open class ExactActivity : Activity() {
     private fun commitBack(kind: Int, id: Int): Int {
         if (kind == 5 && requests.surfaces?.dismissBack(id) == true) return 1
         return Exact.back(kind, id).also {
-            if (it == 1) view.invalidate() else if (it == 0) finish()
+            if (it == 1) view.refresh() else if (it == 0) finish()
         }
     }
     private fun back() { commitBack(0, 0) }
@@ -372,7 +373,7 @@ open class ExactActivity : Activity() {
     /** Predictive Back's gesture as it goes ([Native.backProgress]): exact2 previews the pop or the sheet's close. */
     private fun backProgress(kind: Int, id: Int, phase: Int, progress: Float, edge: Int) {
         Exact.backProgress(kind, id, phase, progress, edge)
-        view.invalidate()
+        view.refresh()
     }
 
     /** Before Android 13 Back arrives here, and the app's routes take it while they have somewhere to go. */
@@ -527,7 +528,9 @@ open class ExactActivity : Activity() {
         // The device's settings, told before the host boots: its first frame is laid out and painted with them. Its
         // colours too (D4): read again by each reader, since a wallpaper changed while the last one was stopped is
         // another palette.
-        val device = Device.read(this).also { told = it }
+        PointerWatch.start(this)
+        val device = Device.read(this)
+        val finePointer = Device.reportsFinePointer(this, device.tv)
         val colors = Palette.read(this).also { toldColors = it }
         // The window as it is now, with the system's raw insets (D3.3): told before the host boots too, so the page is
         // laid out where it will be shown. The view's own size is never told: the presenter places the page.
@@ -536,9 +539,9 @@ open class ExactActivity : Activity() {
         val density = Device.scale(this)
         val edges = geometry(root.rootWindowInsets, placement)
         toldWindow = Triple(size, density, edges.toList())
-        // asyncboot=0: boot when the view is laid out, on the main thread, to compare. Otherwise now, on a thread that
-        // also loads the library: exact2 loads, boots and paints its first frame while Android sets the activity up,
-        // and the view takes it when it is laid out.
+        // asyncboot=0: boot when the view is laid out, on the main thread, to compare. Otherwise now, on a thread of
+        // its own: exact2 boots and paints its first frame while Android sets the activity up, and the view takes it
+        // when it is laid out.
         var booting = false
         lateinit var reader: ExactView
         val live = intent.getStringExtra("live").let { it == "1" || it == "true" }
@@ -548,18 +551,22 @@ open class ExactActivity : Activity() {
             owner.rates = { r -> natives?.frameRates(r) }
             owner.displays(this)
             frameIdentity(owner)
-            owner.configure(device)
+            owner.configure(device, finePointer)
             owner.colors(colors)
             owner.window(size.first, size.second, density, edges)
             booting = owner.boot(size.first, size.second, density, storage.absolutePath, noBackupFilesDir.absolutePath, live) { ok -> reader.ownerStarted(ok) }
-        } else if (intent.getStringExtra("asyncboot") != "0") {
-            try { Native.hardwarePictures(intent.getStringExtra("hwbuf") != "0") } catch (e: UnsatisfiedLinkError) { }
-            Thread({
-                device.tell(); Native.colors(colors); Native.window(size.first, size.second, density, edges)
-                Native.startAsync(size.first, size.second, density, storage.absolutePath, noBackupFilesDir.absolutePath, live)
-            }, "exact-load").apply { priority = Thread.MAX_PRIORITY }.start()
-            booting = true
-        } else { device.tell(); Native.colors(colors); Native.window(size.first, size.second, density, edges) }
+        } else {
+            // Publish the initial snapshot before starting `exact-load`, so a later `PointerWatch` callback on the
+            // main looper cannot be overwritten by it.
+            device.tell(finePointer); Native.colors(colors); Native.window(size.first, size.second, density, edges)
+            if (intent.getStringExtra("asyncboot") != "0") {
+                try { Native.hardwarePictures(intent.getStringExtra("hwbuf") != "0") } catch (e: UnsatisfiedLinkError) { }
+                Thread({
+                    Native.startAsync(size.first, size.second, density, storage.absolutePath, noBackupFilesDir.absolutePath, live)
+                }, "exact-load").apply { priority = Thread.MAX_PRIORITY }.start()
+                booting = true
+            }
+        }
         if (!driven) { driven = true; driver = drive { dy -> view.scrollBy(dy) } }
         val start = stops
         reader = ExactView(this, live) {
@@ -585,7 +592,7 @@ open class ExactActivity : Activity() {
         view.owner = owner
         requests.view = view
         Exact.answered = { view.onPublished() }
-        Exact.turned = { view.turned() }
+        Exact.turned = { pumpReader() }
         if (input) view.keys = Keys(view)
         natives = elements
         nativeState?.let { elements.lifecycle.restore(it) }
@@ -797,7 +804,7 @@ open class ExactActivity : Activity() {
             view.deviceScale = density
             val owner = view.owner
             if (owner != null) owner.window(size.first, size.second, density, edges)
-            else { Native.window(size.first, size.second, density, edges); view.invalidate() }
+            else { Native.window(size.first, size.second, density, edges); view.refresh() }
         }
         keyboardGeometry?.onWindowInsetsApplied(imeBottom)
     }
@@ -832,16 +839,16 @@ open class ExactActivity : Activity() {
     internal var bars: BarAppearance? = null
         private set
 
-    /** The device's settings as the host was last told them. */
-    private var told: Device? = null
     private val displayChanges = object : android.hardware.display.DisplayManager.DisplayListener {
         override fun onDisplayAdded(id: Int) {}
         override fun onDisplayRemoved(id: Int) {}
         override fun onDisplayChanged(id: Int) {
             @Suppress("DEPRECATION")
-            if (id == windowManager.defaultDisplay.displayId && Device.orientation(this@ExactActivity) != told?.orientation) configure()
+            if (id == windowManager.defaultDisplay.displayId && Device.orientation(this@ExactActivity) != PointerWatch.lastDevice?.orientation) configure()
         }
     }
+    private fun pumpReader() { if (::view.isInitialized && view.started) view.pump() }
+    internal fun refreshView() { if (::view.isInitialized) view.refresh() }
     private var stopContrastUpdates: (() -> Unit)? = null
     private val screenReaderChanged = android.view.accessibility.AccessibilityManager.TouchExplorationStateChangeListener { configure() }
 
@@ -854,14 +861,15 @@ open class ExactActivity : Activity() {
         if (!reads()) return
         val owner = view.owner
         val now = Device.read(this)
-        if (now != told) {
-            told = now
-            if (owner != null) owner.configure(now) else { now.tell(); view.invalidate() }
+        if (now != PointerWatch.lastDevice) {
+            val pointer = Device.reportsFinePointer(this, now.tv)
+            if (owner != null) owner.configure(now, pointer)
+            else { now.tell(pointer); if (stopped) Exact.mainThreadTurned() else view.refresh() }
         }
         val colors = Palette.read(this)
         if (!colors.contentEquals(toldColors)) {
             toldColors = colors
-            if (owner != null) owner.colors(colors) else { Native.colors(colors); view.invalidate() }
+            if (owner != null) owner.colors(colors) else { Native.colors(colors); view.refresh() }
         }
     }
 

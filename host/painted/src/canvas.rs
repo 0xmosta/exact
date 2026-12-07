@@ -223,13 +223,16 @@ pub mod time;
 #[path = "canvas/timers.rs"]
 mod timers;
 #[cfg(target_os = "android")]
-pub use device::{configure, window, Told};
+pub use device::{configure, set_fine_pointer, window, Told};
 #[cfg(target_os = "android")]
 #[path = "canvas/http_engine.rs"]
 pub(crate) mod http_engine;
 #[cfg(target_os = "android")]
 #[path = "canvas/jni.rs"]
 pub mod jni;
+#[cfg(target_os = "android")]
+#[path = "canvas/jni_pointer.rs"]
+mod jni_pointer;
 #[cfg(target_os = "android")]
 #[path = "canvas/journal.rs"]
 mod journal;
@@ -1175,6 +1178,7 @@ pub struct CanvasHost<D: DataSource> {
     shell: device::Shell,
     /// Pictures the reader will report presented (LLP 1003.001 D9), by token.
     presents: present::Pictures,
+    primed: present::Primed,
     launch: crate::launch_marks::LaunchMarks,
 }
 

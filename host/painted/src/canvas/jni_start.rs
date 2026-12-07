@@ -132,10 +132,6 @@ macro_rules! canvas_jni_start {
         static BOOTED: std::sync::Mutex<Option<Result<Booted, String>>> =
             std::sync::Mutex::new(None);
         static READY: std::sync::Condvar = std::sync::Condvar::new();
-        thread_local! {
-            /// The first frame a booting thread painted, returned by the next `frame`.
-            static PRIMED: RefCell<Option<Vec<u32>>> = const { RefCell::new(None) };
-        }
 
         /// `start`, on a thread of its own: the host boots and paints its first
         /// frame while the reader sets up; `adopt` takes it.
@@ -209,9 +205,9 @@ macro_rules! canvas_jni_start {
                 Ok(Booted(mut h, first)) => {
                     h.set_borrowed(false);
                     h.roles_here(true);
+                    h.set_primed(first);
                     HOST.with(|s| *s.borrow_mut() = Some(h));
                     RUNNING.store(true, std::sync::atomic::Ordering::Release);
-                    PRIMED.with(|p| *p.borrow_mut() = first);
                     $crate::android::release_library_pages_after(RELEASE_AFTER);
                     JNI_TRUE
                 }

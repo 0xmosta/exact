@@ -41,6 +41,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// and layer again, in the window the new reader told; the app's
     /// state, its routes and its scroll offsets are as they were.
     pub fn adopt(&mut self, size: (u32, u32), scale: f32) {
+        self.primed.clear();
         self.p.reader_replaced(Box::new(Recorder::new()));
         stream::reader_replaced();
         layer::ALIVE.with(|a| a.borrow_mut().clear());
@@ -57,8 +58,15 @@ impl<D: DataSource + Default> CanvasHost<D> {
         self.forget_chrome();
         // A keyboard animation the last reader told of is not this one's
         self.p.set_keyboard_progress(None);
-        // The device's colours as the new reader read them: a wallpaper
-        // changed while the last one was stopped is a new palette (D4).
+        // The pointer, device settings and colours as the new reader read them:
+        // apply pointer and device together in one preferences update.
+        let (configured, fine_pointer) = device::configured();
+        match configured {
+            Some(d) => self.configure(&d, fine_pointer),
+            None => {
+                self.set_fine_pointer(fine_pointer);
+            }
+        }
         if let Some(palette) = colors::palette() {
             self.p.set_reader_palette(&palette);
         }

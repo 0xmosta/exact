@@ -8,18 +8,31 @@
 use super::layer::{CLOCK, LAYER_BASE, LAYER_FREE, LAYER_REF, LAYER_SET, TRACKS};
 use super::*;
 use std::collections::VecDeque;
-use std::sync::{Mutex, MutexGuard};
 
 /// Earlier frames kept by a driver, or by a stream the definition walker cannot split.
-static STREAMS: Mutex<VecDeque<Vec<u32>>> = Mutex::new(VecDeque::new());
+#[cfg(not(test))]
+static STREAMS: std::sync::Mutex<VecDeque<Vec<u32>>> = std::sync::Mutex::new(VecDeque::new());
 
-fn streams() -> MutexGuard<'static, VecDeque<Vec<u32>>> {
-    STREAMS.lock().unwrap_or_else(|e| e.into_inner())
+#[cfg(test)]
+thread_local! {
+    // Each test thread has its own reader stream queue, matching `PENDING`.
+    static STREAMS: RefCell<VecDeque<Vec<u32>>> = const { RefCell::new(VecDeque::new()) };
+}
+
+fn with_streams<T>(f: impl FnOnce(&mut VecDeque<Vec<u32>>) -> T) -> T {
+    #[cfg(not(test))]
+    {
+        f(&mut STREAMS.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+    #[cfg(test)]
+    {
+        STREAMS.with(|s| f(&mut s.borrow_mut()))
+    }
 }
 
 pub(super) fn keep(ops: Option<Vec<u32>>) {
     if let Some(ops) = ops {
-        streams().push_back(ops);
+        with_streams(|s| s.push_back(ops));
     }
 }
 
@@ -27,26 +40,27 @@ pub(super) fn keep(ops: Option<Vec<u32>>) {
 #[cfg(any(target_os = "android", test))]
 pub(super) fn reader_replaced() {
     FINISHED.with(|f| *f.borrow_mut() = None);
-    streams().clear();
+    with_streams(|s| s.clear());
     with_pending(|p| p.clear());
 }
 
 pub(super) fn next_stream() -> Option<Vec<u32>> {
-    streams().pop_front()
+    with_streams(|s| s.pop_front())
 }
 
 pub(super) fn waiting() -> bool {
-    !streams().is_empty()
+    with_streams(|s| !s.is_empty())
 }
 
 /// A turn can itself have queued older frames; its result follows them.
 pub(super) fn after_turn(latest: Option<Vec<u32>>) -> Option<Vec<u32>> {
-    let mut pending = streams();
-    if pending.is_empty() {
-        return latest;
-    }
-    pending.extend(latest);
-    pending.pop_front()
+    with_streams(|pending| {
+        if pending.is_empty() {
+            return latest;
+        }
+        pending.extend(latest);
+        pending.pop_front()
+    })
 }
 
 /// Where the op at `i` ends, or `None` for a malformed stream.
@@ -1113,7 +1127,7 @@ component App
     #[test]
     fn overwritten_recordings_keep_definitions_and_order_unsplittable_frames() {
         FINISHED.with(|f| *f.borrow_mut() = None);
-        streams().clear();
+        with_streams(|s| s.clear());
         let mut recorder = Recorder::new();
         let face = vec![FONT, 1, 0, 400, 0];
         let matrix = [MATRIX, 1, 0, 0, 1, 0, 0];
@@ -1210,6 +1224,17 @@ component App
         assert_eq!(after_turn(newest), Some(vec![IMAGE_DEF, 1, 2, 1]));
         assert_eq!(with_pending(|p| p.remove(&1)).unwrap().key(), new.key());
         assert!(next_stream().is_none());
+    }
+
+    #[test]
+    fn reader_replaced_only_clears_the_calling_tests_stream_queue() {
+        keep(Some(vec![99]));
+        std::thread::spawn(reader_replaced).join().unwrap();
+        assert_eq!(
+            next_stream(),
+            Some(vec![99]),
+            "another test thread's reader_replaced must not clear this thread's queued streams"
+        );
     }
 }
 #[cfg(test)]

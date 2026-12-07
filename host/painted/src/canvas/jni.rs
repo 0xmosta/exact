@@ -151,7 +151,6 @@ macro_rules! canvas_jni {
                     return false;
                 }
                 STREAM.with(|s| s.borrow_mut().clear());
-                PRIMED.with(|p| *p.borrow_mut() = None);
                 true
             }
 
@@ -180,6 +179,7 @@ macro_rules! canvas_jni {
                 format_locale: jstring,
                 screen_reader: jint,
                 orientation: jint,
+                fine_pointer: jboolean,
             ) {
                 let device = $crate::presenter::Device {
                     night: night == JNI_TRUE,
@@ -198,10 +198,11 @@ macro_rules! canvas_jni {
                     dates: string(env, dates),
                     format_locale: string(env, format_locale),
                 };
-                $crate::canvas::configure(&device);
+                let fine = fine_pointer == JNI_TRUE;
+                $crate::canvas::configure(&device, fine);
                 // What a hosted field measured was under the old settings.
                 $crate::canvas::field::forget();
-                with(|h| h.configure(&device));
+                with(|h| h.configure(&device, fine));
             }
 
             /// The window (LLP 1115.001 D3.3): its size in pixels, the
@@ -345,7 +346,7 @@ macro_rules! canvas_jni {
                 // The first frame the booting thread painted; then what a driver's
                 // request painted and the reader has not taken (`canvas/agent.rs`);
                 // then the host's own turn.
-                let primed = PRIMED.with(|p| p.borrow_mut().take());
+                let primed = with(|h| h.take_primed()).flatten();
                 let waiting = if ADMIT_AGENT { primed.or_else($crate::canvas::agent::next_stream) } else { primed };
                 // The host's own turn is the frame a scrub frame's trace waits
                 // for (EXACT_SCRUB_TRACE), its stream or none (a view of the

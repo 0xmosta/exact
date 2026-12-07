@@ -101,17 +101,56 @@ impl<D: DataSource> Host<D> {
     /// Report the session's appearance: first quietly, then transitioning
     /// `light-dark()` targets under their rows (LLP 1062 D4).
     pub fn set_scheme(&mut self, dark: bool) {
-        let _roles = self.runner.bind_roles(); // Its own (LLP 1121 stage 5).
-        if let Some(retired) = self.paint.set_scheme(
-            self.runner.kernel(),
-            &mut self.engine,
-            dark,
-            self.now_ms / 1000.0,
-        ) {
-            self.flow_damage.repaint();
-            self.retire_paint(retired);
-            self.present();
+        if let Some(first) = self.begin_scheme(dark) {
+            self.finish_scheme(first);
         }
+    }
+
+    fn begin_scheme(&mut self, dark: bool) -> Option<bool> {
+        self.paint.set_scheme_target(&mut self.engine, dark)
+    }
+
+    fn finish_scheme(&mut self, first: bool) {
+        let _roles = self.runner.bind_roles(); // Its own (LLP 1121 stage 5).
+        let now = (self.now_ms / 1000.0).max(self.engine.now());
+        let retired = self
+            .paint
+            .resync_scheme(self.runner.kernel(), &mut self.engine, now, first);
+        self.flow_damage.repaint();
+        self.retire_paint(retired);
+        self.present();
+    }
+
+    /// The display preferences (LLP 1061 D5), updating the session appearance
+    /// to `scheme` after the runner accepts them and before the commit starts
+    /// animations or adopts paint targets. When `at_ms` carries a live-clock
+    /// timestamp, a committed change or appearance switch advances the host
+    /// clock before motion starts so transitions begin at the report's time
+    /// rather than an idle earlier frame's.
+    pub(crate) fn set_preferences_with_scheme(
+        &mut self,
+        preferences: exact_runner::Preferences,
+        scheme: Option<bool>,
+        at_ms: Option<f64>,
+    ) -> Option<String> {
+        let was = self.runner.viewport().preferences.reduced_motion;
+        let answer = self.runner.set_preferences(preferences);
+        let first = match (&answer, scheme) {
+            (Ok(_), Some(dark)) => self.begin_scheme(dark),
+            _ => None,
+        };
+        if let Some(at_ms) = at_ms.filter(|t| t.is_finite()) {
+            if matches!(answer, Ok(Some(_))) || first.is_some() {
+                self.now_ms = at_ms.max(self.now_ms);
+            }
+        }
+        debug_assert!(self.now_ms.is_finite() && self.now_ms >= 0.0);
+        let error = self.told(answer, "preferences");
+        if let Some(first) = first {
+            self.finish_scheme(first);
+        }
+        self.flights_restyled(error.is_none() && was != preferences.reduced_motion);
+        error
     }
 
     /// The platform's colours resolve differently (the device's shell

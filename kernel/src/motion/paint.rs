@@ -251,12 +251,36 @@ impl PaintMotion {
         dark: bool,
         now: f64,
     ) -> Option<Vec<(u64, Property)>> {
+        let first = self.set_scheme_target(engine, dark)?;
+        Some(self.resync_scheme(kernel, engine, now, first))
+    }
+
+    /// Record the session's appearance in paint and motion before syncing a
+    /// commit made under it, so newly mounted animations and paint targets
+    /// start in the accepted appearance. Returns `Some(first)` when the
+    /// appearance changed, to pass to [`Self::resync_scheme`] after the commit.
+    pub fn set_scheme_target(&mut self, engine: &mut Engine, dark: bool) -> Option<bool> {
         if self.dark == Some(dark) {
             return None;
         }
         let first = self.dark.is_none();
         self.dark = Some(dark);
         engine.set_dark(dark, first);
+        Some(first)
+    }
+
+    /// Re-resolve every paint owner under the session's appearance recorded by
+    /// [`Self::set_scheme_target`].
+    pub fn resync_scheme(
+        &mut self,
+        kernel: &Kernel,
+        engine: &mut Engine,
+        now: f64,
+        first: bool,
+    ) -> Vec<(u64, Property)> {
+        let Some(dark) = self.dark else {
+            return Vec::new();
+        };
         let seek = engine.advance(now);
         debug_assert!(seek.is_ok(), "the clock never runs backwards here");
         let views = &self.views;
@@ -267,7 +291,7 @@ impl PaintMotion {
         } else {
             Snap::Still(STILL.with(std::cell::Cell::get))
         };
-        Some(self.apply(kernel, sync, engine, snap))
+        self.apply(kernel, sync, engine, snap)
     }
 
     /// The platform's colours resolve differently (a host reported new
