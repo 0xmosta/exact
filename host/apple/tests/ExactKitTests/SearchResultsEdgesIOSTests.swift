@@ -747,6 +747,54 @@ extension SearchLevelsIOSTests {
             XCTAssertEqual(deviations, [], "rows changed width while closing search (query='\(query)'): " + deviations.prefix(10).joined(separator: "; "))
         }
     }
+
+    /// Opening search in an expanded split hides the sidebar's navigation bar and slides the sidebar's first row up
+    /// smoothly across intermediate frames rather than jumping in one frame (#3726, LLP 1123 D13, D14).
+    func testSidebarListSlidesSmoothlyWhenSearchHidesTheNavigationBar() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true)
+        try fixture.navigate("/keys-over-sidebar")
+        let window = try XCTUnwrap(window)
+        // Warm UIKit's search and keyboard daemon once before measuring the open transition
+        let warmUp = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+        XCTAssertTrue(fixture.search.bindEditor().becomeFirstResponder())
+        wait(for: [warmUp], timeout: 15)
+        fixture.settle("search warmed up")
+        let warmDown = expectation(forNotification: UIResponder.keyboardDidHideNotification, object: nil)
+        fixture.search.controller.isActive = false
+        wait(for: [warmDown], timeout: 15)
+        fixture.settle("search closed before measuring")
+
+        let collection = try XCTUnwrap(try fixture.node("books").scrollView as? UICollectionView, "the sidebar list is a grouped list")
+        func firstRowY() -> CGFloat? {
+            guard let cell = collection.cellForItem(at: IndexPath(item: 0, section: 0)) else { return nil }
+            if let p = cell.layer.presentation(), let w = window.layer.presentation() {
+                return p.convert(p.bounds, to: w).minY
+            }
+            return cell.convert(cell.bounds, to: window).minY
+        }
+        let startY = try XCTUnwrap(firstRowY(), "first sidebar cell is visible before search")
+        var ys: [CGFloat] = [startY], moved = false, still = 0, keysUp = false
+        let up = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { _ in keysUp = true }
+        defer { NotificationCenter.default.removeObserver(up) }
+        let sampler = EachFrame {
+            if let y = firstRowY() {
+                if abs(y - startY) > 1 { moved = true }
+                let same = ys.last.map { abs($0 - y) <= 0.1 } ?? false
+                still = moved && keysUp && fixture.search.controller.isActive && !fixture.agent.nativeInFlight() && same ? still + 1 : 0
+                ys.append(y)
+            }
+        }
+        defer { sampler.stop() }
+        XCTAssertTrue(fixture.search.bindEditor().becomeFirstResponder())
+        waitFor("search opens and sidebar rows rest for ten frames", cap: 10, facts: { fixture.searchFacts }) { still >= 10 }
+        sampler.stop()
+
+        let endY = try XCTUnwrap(ys.last)
+        XCTAssertLessThan(endY, startY - 10, "sidebar rows moved up when the navigation bar hid (start=\(startY), end=\(endY))")
+        let intermediates = Set(ys.filter { $0 < startY - 1 && $0 > endY + 1 }.map { ($0 * 2).rounded() / 2 })
+        XCTAssertGreaterThanOrEqual(intermediates.count, 2, "sidebar rows slide across intermediate frames (start=\(startY), end=\(endY), samples=\(ys.prefix(30)))")
+    }
 }
 
 /// Runs `body` on each display frame until `stop`, which ends the display link's hold on it.

@@ -446,6 +446,100 @@ final class ReachIOSTests: XCTestCase {
         XCTAssertEqual(newScroll.frame, CGRect(x: 0, y: 0, width: 240, height: 120), "writeTerms places sv when reach is unchanged and not yet given")
         XCTAssertEqual(newItem.convert(newItem.bounds, to: window).minX, 80, accuracy: 0.5)
     }
+
+    /// A plain `ScrollView` reached under a navigation bar keeps its top natively through UIKit's automatic inset
+    /// adjustment and slides smoothly when the bar hides and returns animated.
+    func testPlainScrollerKeepsTopAndSlidesSmoothlyWhenNavigationBarHidesAndReturns() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "a navigation bar transition requires a scene window") }
+        let localWindow = UIWindow(windowScene: scene)
+        localWindow.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
+        localWindow.traitOverrides.horizontalSizeClass = .regular
+        let vc = UIViewController()
+        vc.title = "List"
+        let nav = UINavigationController(rootViewController: vc)
+        let split = UISplitViewController(style: .doubleColumn)
+        split.preferredDisplayMode = .oneBesideSecondary
+        split.setViewController(nav, for: .primary)
+        split.setViewController(UINavigationController(rootViewController: UIViewController()), for: .secondary)
+        localWindow.rootViewController = split
+        localWindow.makeKeyAndVisible()
+        self.window = localWindow
+        let p = Presenter()
+        defer { p.reset() }
+        waitFor("navigation bar lays out its top inset", cap: 5, facts: {
+            "bounds=\(vc.view.bounds) winSafe=\(localWindow.safeAreaInsets) vcSafe=\(vc.view.safeAreaInsets) bar=\(nav.navigationBar.frame)"
+        }) {
+            localWindow.layoutIfNeeded()
+            return vc.view.bounds.width > 100 && vc.view.safeAreaInsets.top > localWindow.safeAreaInsets.top + 10
+        }
+
+        p.viewport.frame = vc.view.bounds
+        p.viewport.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        vc.view.addSubview(p.viewport)
+        let w = vc.view.bounds.width, h = vc.view.bounds.height, barTop = vc.view.safeAreaInsets.top
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 2, "kind": "view", "style": ["background_color": "#007aff"]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": Double(barTop), "w": Double(w), "h": Double(h - barTop)],
+            ["op": "frame", "id": 2, "x": 16.0, "y": 12.0, "w": Double(w - 32), "h": 44.0],
+            ["op": "content", "id": 1, "w": Double(w), "h": 2000.0],
+            ["op": "scrollTerms", "id": 1, "scrollTerms": [
+                "reach": [Double(barTop), 0, 0, 0],
+                "reserved": [NSNull(), NSNull(), NSNull(), NSNull()],
+                "keyboard": [0, 0, 0, 0],
+                "bandReaches": [true, true, true, true],
+                "container": [true, true, true, true],
+            ]],
+        ]))
+        nav.view.layoutIfNeeded()
+        let node = try XCTUnwrap(p.views[1]), child = try XCTUnwrap(p.views[2]), sv = try XCTUnwrap(node.scroll)
+        vc.setContentScrollView(sv, for: .top)
+        node.writeTerms()
+        nav.view.layoutIfNeeded()
+        XCTAssertEqual(sv.contentInset.top, 0, accuracy: 0.5)
+        XCTAssertEqual(sv.safeAreaInsets.top, barTop, accuracy: 0.5)
+        XCTAssertEqual(sv.contentOffset.y, -sv.adjustedContentInset.top, accuracy: 0.5)
+
+        func childY() -> CGFloat {
+            if let pres = child.layer.presentation(), let wPres = localWindow.layer.presentation() {
+                return pres.convert(pres.bounds, to: wPres).minY
+            }
+            return child.convert(child.bounds, to: localWindow).minY
+        }
+
+        // Wait until the initial frame has presented the scroller (`Presenter.showed`) so UIKit's bar animation runs.
+        waitFor("initial frame shows scroller", cap: 2) { p.showed(node) }
+
+        for hidden in [true, false] {
+            let beforeY = childY()
+            var ys: [CGFloat] = [beforeY], moved = false, still = 0
+            let sampler = ReachEachFrame {
+                let y = childY()
+                if abs(y - beforeY) > 1 { moved = true }
+                let same = ys.last.map { abs($0 - y) <= 0.1 } ?? false
+                still = moved && same ? still + 1 : 0
+                ys.append(y)
+            }
+            defer { sampler.stop() }
+            nav.setNavigationBarHidden(hidden, animated: true)
+            waitFor("navigation bar \(hidden ? "hide" : "show") settles", cap: 5, facts: {
+                "vcSafe=\(vc.view.safeAreaInsets.top) svSafe=\(sv.safeAreaInsets.top) adj=\(sv.adjustedContentInset.top) off=\(sv.contentOffset.y) moved=\(moved) still=\(still) last=\(String(describing: ys.last))"
+            }) { still >= 8 }
+            sampler.stop()
+            let afterY = try XCTUnwrap(ys.last)
+            if hidden {
+                XCTAssertLessThan(afterY, beforeY - 10, "child moved up when bar hid (before=\(beforeY), after=\(afterY))")
+            } else {
+                XCTAssertGreaterThan(afterY, beforeY + 10, "child moved back down when bar returned (before=\(beforeY), after=\(afterY))")
+            }
+            XCTAssertEqual(sv.contentOffset.y, -sv.adjustedContentInset.top, accuracy: 0.5, "UIKit natively keeps scroll top when bar \(hidden ? "hides" : "returns")")
+            let low = min(beforeY, afterY) + 1, high = max(beforeY, afterY) - 1
+            let intermediates = Set(ys.filter { $0 > low && $0 < high }.map { ($0 * 2).rounded() / 2 })
+            XCTAssertGreaterThanOrEqual(intermediates.count, 2, "plain scroller slides smoothly when bar \(hidden ? "hides" : "returns") (before=\(beforeY), after=\(afterY), samples=\(ys.prefix(30)))")
+        }
+    }
     private func isScroll(_ hit: UIView?, _ scroll: UIScrollView) -> Bool {
         hit.map { $0 === scroll || $0.isDescendant(of: scroll) } ?? false
     }
@@ -496,5 +590,20 @@ final class ReachIOSTests: XCTestCase {
         XCTAssertEqual(node.convert(CGPoint.zero, to: root.view).y, y, accuracy: 0.5, "the box is where layout put it")
         return (node, scroll, root.view)
     }
+}
+
+/// Runs `body` on each display frame until `stop`, which ends the display link's hold on it.
+private final class ReachEachFrame: NSObject {
+    private let body: () -> Void
+    private var link: CADisplayLink?
+    init(_ body: @escaping () -> Void) {
+        self.body = body
+        super.init()
+        link = CADisplayLink(target: self, selector: #selector(tick))
+        link?.add(to: .main, forMode: .common)
+    }
+    @objc private func tick() { body() }
+    func stop() { link?.invalidate(); link = nil }
+    deinit { link?.invalidate() }
 }
 #endif
