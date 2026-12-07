@@ -767,7 +767,7 @@ pub(super) fn check_command(
     if name == "preventDefault" && !args.is_empty() {
         return err(
             "type-prevent-default",
-            "`preventDefault()` takes no arguments: it prevents the default action of the event that ran this action (a key's, a wheel's scroll, a `contextmenu`'s browser menu, a `beforeunload`'s close)",
+            "`preventDefault()` takes no arguments: it prevents the default action of the event that ran this action (a key's, a wheel's scroll, a `contextmenu`'s browser menu, a `beforeunload`'s close, or a dialog's `cancel` on the web's JS target)",
             span,
         );
     }

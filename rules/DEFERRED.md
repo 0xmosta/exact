@@ -537,6 +537,13 @@ below, 2026-11-21), a prompt with several fields.
 lowers the same constrained `BadgeFace` header button (a single filled box
 holding a picture, initial text or symbol) already shipped on Apple, keeping
 arbitrary bar subtrees and Android readouts out.
+
+**Admitted (Charlie, 2026-12-05, #2782 item 4, LLP 1021):** a dialog's `cancel`
+action may call `preventDefault()` synchronously to refuse a user close request;
+on the web it cancels the browser's `cancel` event, subject to HTML's
+close-watcher limit (Escape is cancelable once per user activation; a backdrop
+press under `closedby="any"` is always cancelable). `close(id)` and
+`command="close"` fire no `cancel`. An asynchronous veto stays deferred.
 **Expanded (James, 2026-10-17: "Exact should allow the developer to
 configure this on platforms that support it"):** a sheet route's
 `navigationInitialDetent` names the `navigationDetent` word it opens at

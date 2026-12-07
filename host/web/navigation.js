@@ -13,7 +13,7 @@ export { deferredFulfill, refusal } from "./navigation/requests.js";
 export { isInputClick, pressPointerType, pressSample, dispatchPressCopy, clickFromInput, focusController, runFocusCommands } from "./navigation/focus.js";
 export { modalLayers, openLayers, inertAncestor, stampOpenings } from "./navigation/layers.js";
 export { environment, resolveShortcuts, shortcutKeyboard, formatShortcut, launchPlatform, keyboardInset, preferKeyboardHeight, onKeyboard, fitVisualViewport, onVisualViewport, fold, foldEnv, foldBits, onFold, evenSegments, checkFold, preferFold, FOLD_EVENT, checkDisplayMode, preferDisplayMode, rootFullscreen, preferences, screenOrientation, orientationCode, displayMode, UPDATES, updateCode, anyInputCode, handheld, onPreferences, checkPage, preferSteps, preparePrefer, pageReporter, placeReporter, timeReporter, launchLocation, launchVisits, reportTime, reportPlace } from "./navigation/environment.js";
-export { contextAt, modalCommand, popoverCommand, popoverSource, placePopovers } from "./navigation/popover.js";
+export { contextAt, modalCommand, popoverCommand, popoverSource, placePopovers, moveDialogExitLast } from "./navigation/popover.js";
 export { containsFixed, drawnBox, knowsPopoverOpen, openPopover, topLayer, withOpenPopovers } from "./navigation/facts.js";
 export { appRootFontSize, fitText, noteFit, refitTexts, installFits } from "./navigation/type.js";
 export { noteSymbolEffect, playSymbolEffects, installSymbolEffects } from "./navigation/symbol.js";

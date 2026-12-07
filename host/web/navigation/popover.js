@@ -46,8 +46,68 @@ export function contextAt(e, find) {
     addEventListener(type, end, true);
   }
 }
+// The dialogs `requestDialogExit` hears, each from its first opening; how many times each has opened, counted as its
+// `open` attribute is added (by `showModal()`, `show()`, or a script setting the attribute, which fires no
+// `beforetoggle`); that count for each `cancel` event as its dispatch began; and the tree roots (`document`, or a
+// `ShadowRoot` a watched dialog moved into) whose capture `cancel` listener records it.
+const dialogExitListeners = new WeakSet();
+const dialogOpenings = new WeakMap();
+const cancelOpenings = new WeakMap();
+const cancelRoots = new WeakSet();
+let openingWatch = null;
+const isTreeRoot = (node) => node != null && (node === globalThis.document || node.nodeType === 9 || (node.nodeType === 11 && "host" in node));
+function recordRootCancel(event) {
+  if (dialogExitListeners.has(event.target)) cancelOpenings.set(event, openings(event.target));
+}
+function watchCancelRoot(root) {
+  if (!isTreeRoot(root) || typeof root.addEventListener !== "function" || cancelRoots.has(root)) return;
+  cancelRoots.add(root);
+  root.addEventListener("cancel", recordRootCancel, true);
+}
+function countOpenings(records) {
+  for (const r of records) {
+    if (r.oldValue === null) {
+      dialogOpenings.set(r.target, (dialogOpenings.get(r.target) ?? 0) + 1);
+      watchCancelRoot(r.target.getRootNode());
+    }
+  }
+}
+function openings(dialog) {
+  countOpenings(openingWatch.takeRecords());
+  return dialogOpenings.get(dialog) ?? 0;
+}
+function watchDialogRoot(event) {
+  watchCancelRoot(event.currentTarget.getRootNode());
+}
+function dispatchRoot(event) {
+  for (const n of event.composedPath()) if (isTreeRoot(n)) return n;
+  return null;
+}
+// When no watched root recorded this `cancel` (for instance, the dialog moved into a shadow root and `cancel` fired
+// before its opening record or `beforetoggle` watched that root, a capture listener watched the root mid-dispatch, or
+// the dialog is detached), record the opening on the dialog's capture path so `requestDialogExit` still matches it.
+function recordDialogCancel(event) {
+  const dialog = event.currentTarget;
+  if (event.target !== dialog || cancelOpenings.has(event)) return;
+  cancelOpenings.set(event, openings(dialog));
+  watchCancelRoot(dispatchRoot(event));
+}
 function requestDialogExit(event) {
-  if (event.cancelable && !event.defaultPrevented && leaveDialog(event.currentTarget)) event.preventDefault();
+  const dialog = event.currentTarget;
+  // A descendant's `cancel` (a file input's) asks nothing of the dialog. A listener before this one that closed the
+  // dialog ended the opening the request was for, with its close watcher (HTML "close the dialog"), and the browser
+  // leaves a reopened dialog open.
+  if (event.target !== dialog || cancelOpenings.get(event) !== openings(dialog)) return;
+  if (event.cancelable && !event.defaultPrevented && leaveDialog(dialog)) event.preventDefault();
+}
+/** Moves the authored exit's `cancel` listener behind the listeners `dialog` has, once a `cancel` action that can refuse
+ * is bound. A dialog opened before that (a rendered page's, before adoption) hears the exit's listener first; moved, the
+ * exit comes after the action, which keeps its own place among the page's listeners, so a refusal comes before the exit
+ * starts, as on a dialog whose action was bound before it opened. */
+export function moveDialogExitLast(dialog) {
+  if (!dialogExitListeners.has(dialog)) return;
+  dialog.removeEventListener("cancel", requestDialogExit);
+  dialog.addEventListener("cancel", requestDialogExit);
 }
 
 function dialogCommand(event) {
@@ -228,8 +288,14 @@ export function placePopovers() {
     if (e.target.localName === "dialog") {
       if (e.newState === "open") {
         watchAuthoredAlertDialog(e.target);
-        e.target.addEventListener("cancel", requestDialogExit);
-        e.target.addEventListener("command", dialogCommand);
+        if (!dialogExitListeners.has(e.target)) {
+          e.target.addEventListener("beforetoggle", watchDialogRoot, true);
+          e.target.addEventListener("cancel", recordDialogCancel, true);
+          e.target.addEventListener("cancel", requestDialogExit);
+          dialogExitListeners.add(e.target);
+          (openingWatch ??= new MutationObserver(countOpenings)).observe(e.target, { attributeFilter: ["open"], attributeOldValue: true });
+          e.target.addEventListener("command", dialogCommand);
+        }
       } else {
         unwatchAuthoredAlertDialog(e.target);
         if (closingDialogs.has(e.target)) clearDialogExit(e.target);
@@ -248,6 +314,7 @@ export function placePopovers() {
     }
     // a chooser (LLP 1021) its invoker opened, the invoker still shown: neutral.css draws it there, as a menu
   }, true);
+  watchCancelRoot(globalThis.document);
 }
 function popoverObservation(root) {
   const modal = [...root.querySelectorAll("dialog:modal")].sort((a, b) => (a.exactOpened ?? 0) - (b.exactOpened ?? 0)).at(-1);

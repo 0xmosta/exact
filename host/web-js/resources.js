@@ -2,6 +2,7 @@
 // a mutation's slot and its newest-winning, queued or parallel tickets; each request's reply lands in its own commit.
 import { notifySettle } from './held.js';
 import { sendRequest } from './request-send.js';
+import { rt as Link } from './rt-link.js';
 import { takeSourceFault, takeSourceAnswer } from '../web/faults.js';
 import {
   conforms,
@@ -45,9 +46,8 @@ import {
   unasked,
   stood,
   Sched,
-  Origin,
-  Invocation,
 } from './rt.js';
+import { clock } from './clock.js';
 import { booting, checkpoint, READER, keptAnswer } from './mount.js';
 /** Resource instances, including list members; list aggregates have no entry. */
 export const Resources = [];
@@ -1252,3 +1252,167 @@ export function mut(name, slot, refreshes, type, mode) {
 export function M(m, source, args, own) {
   Sends.push([m, source, args, own]);
 }
+// Provenance on the JS target (LLP 1133.002 D12, LLP 1133.023 D7a, LLP 1133.035 D16; runner/src/runner/provenance.rs):
+// a single immutable cause value carrying folded origin, invocation/owner, full cause bitset, D4a call flag,
+// background-action flag, data-code flag and user-input flag, restored by one helper (`Origin.as`).
+const ORIGIN_RANK = { device: 0, wake: 1, tool: 2, action: 3, app: 4 };
+const ORIGIN_BIT = { device: 1, wake: 2, tool: 4, action: 8, app: 16 };
+const mkCause = (origin, id = 0, call = false, extra = null) =>
+  Object.freeze({
+    origin,
+    id,
+    owner: id,
+    causes: ORIGIN_BIT[origin] ?? 1,
+    call,
+    backgroundAction: false,
+    data: false,
+    input: false,
+    none: false,
+    ...extra,
+  });
+const PERSON = mkCause('app', 0, false);
+const PERSON_INPUT = mkCause('app', 0, false, { input: true });
+const DEVICE = mkCause('device', 0, false);
+const NO_CAUSE = mkCause('device', 0, false, { none: true });
+const MODEL_TOOL = mkCause('tool', 0, false);
+const defaultNow = () => (Origin.current ?? PERSON).origin;
+const isLive = id => !!id && (!!Origin.callLive?.(id) || !!Origin.wakeLive?.(id));
+export const Origin = {
+  least: (a, b) => ((ORIGIN_RANK[b] ?? 0) < (ORIGIN_RANK[a] ?? 0) ? b : a),
+  current: null,
+  input: false,
+  toolCauses: new Set(),
+  now: defaultNow,
+  person: (input = false) => (input ? PERSON_INPUT : PERSON),
+  boot: () => PERSON,
+  device: () => DEVICE,
+  none: () => NO_CAUSE,
+  wakeCause: id => mkCause('wake', id, false),
+  backgroundAction: id => mkCause('action', id, false, { backgroundAction: true }),
+  callCause: (id, press = false, foreground = true) =>
+    mkCause(press ? 'action' : 'tool', id, true, press && !foreground ? { backgroundAction: true } : null),
+  modelTool: () => MODEL_TOOL,
+  ofOrigin(origin, id = 0, input = false) {
+    if (origin === 'app') return id ? mkCause('app', id, false, { input }) : input ? PERSON_INPUT : PERSON;
+    if (origin === 'action') return mkCause('action', id, false, { backgroundAction: true });
+    if (origin === 'tool') return mkCause('tool', id, true);
+    if (origin === 'wake') return mkCause('wake', id, false);
+    return mkCause('device', id, false);
+  },
+  from: x => (x && typeof x === 'object' && 'causes' in x ? x : Origin.ofOrigin(x ?? 'device')),
+  has: (c, word) => ((c?.causes ?? 0) & (ORIGIN_BIT[word] ?? 0)) !== 0,
+  only: (c, word) => c?.causes === (ORIGIN_BIT[word] ?? 0),
+  unowned: c => (c.owner ? Object.freeze({ ...c, owner: 0 }) : c),
+  ownedBy: (c, owner) => (c.owner === owner ? c : Object.freeze({ ...c, owner })),
+  withoutInvocation: c => (c.id || c.owner ? Object.freeze({ ...c, id: 0, owner: 0 }) : c),
+  noInput: c => (c.input ? Object.freeze({ ...c, input: false }) : c),
+  withInput: (c, on) =>
+    on && Origin.only(c, 'app') ? (c.input ? c : Object.freeze({ ...c, input: true })) : Origin.noInput(c),
+  inputStarted: c => !!c?.input && Origin.only(c, 'app'),
+  persons: c => c.origin === 'app' || (c.origin === 'action' && isLive(c.id)),
+  join(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    if (a === b) return a;
+    const grants = c => c.origin === 'app' || c.origin === 'action';
+    const ra = ORIGIN_RANK[a.origin] ?? 0, rb = ORIGIN_RANK[b.origin] ?? 0;
+    const pa = !grants(a) || Origin.persons(a), pb = !grants(b) || Origin.persons(b);
+    const least = rb < ra || (rb === ra && !pb && pa) ? b : a;
+    return Object.freeze({
+      origin: least.origin,
+      id: least.id,
+      owner: a.owner === b.owner ? a.owner : 0,
+      causes: a.causes | b.causes,
+      call: a.call || b.call,
+      backgroundAction: a.backgroundAction || b.backgroundAction,
+      data: a.data || b.data,
+      input: a.input && b.input,
+      none: false,
+    });
+  },
+  pageShown: () =>
+    (clock.agent
+      ? (globalThis.exact?.page?.read?.()['visibility-state'] ?? globalThis.document?.visibilityState)
+      : globalThis.document?.visibilityState) !== 'hidden',
+  cause() {
+    if (Origin.now !== defaultNow) return Origin.ofOrigin(Origin.now(), Invocation.id, Origin.input);
+    if (Origin.current) return Origin.current;
+    return Origin.input ? PERSON_INPUT : PERSON;
+  },
+  as(cause, f) {
+    const c = cause ? Origin.from(cause) : null;
+    const prev = Origin.current, prevId = Invocation.id, prevInput = Origin.input;
+    Origin.current = c;
+    Invocation.id = c?.owner ?? 0;
+    Origin.input = !!c?.input;
+    try {
+      return f();
+    } finally {
+      Origin.current = prev;
+      Invocation.id = prevId;
+      Origin.input = prevInput;
+    }
+  },
+  asShown: (shown, f) => Origin.as(shown ? PERSON : (Origin.current ?? NO_CAUSE), f),
+  asNone: f => Origin.as(NO_CAUSE, f),
+  run(origin, f, input = false) {
+    const base = Origin.from(origin);
+    return Origin.as(input ? Origin.withInput(base, true) : base, f);
+  },
+  // Data code's cause (runner `data_cause`): folds the running commit (if any), every still-held pending ticket
+  // (including open streams and parallel mutations), and every awaiting module tool handler; none -> device.
+  dataCause(extra = null) {
+    let folded = null;
+    const fold = c => {
+      if (c) folded = folded ? Origin.join(folded, c) : c;
+    };
+    if (Origin.now !== defaultNow) fold(Origin.ofOrigin(Origin.now(), Invocation.id, Origin.input));
+    else if (Origin.current && !Origin.current.none) fold(Origin.current);
+    if (extra) fold(Origin.from(extra));
+    for (const r of Resources) {
+      const t = !r.gone && r.ticket;
+      if (t?.cause && (!t.held || t.held())) fold(t.cause);
+    }
+    for (const m of Mutations) {
+      if (m.gone) continue;
+      const list = m.parallel ? m.tickets : m.ticket ? [m.ticket] : [];
+      for (const t of list) if (t?.cause && (!t.held || t.held())) fold(t.cause);
+    }
+    for (const entry of Origin.toolCauses) if (entry.cause) fold(entry.cause);
+    const base = folded ?? NO_CAUSE;
+    return Object.freeze({ ...base, owner: 0, data: true, none: false });
+  },
+  refused(name, from, args) {
+    const c = Origin.from(from);
+    if (c.call && Origin.callRefuses?.(name, c)) return true;
+    if ((Origin.has(c, 'wake') || Origin.has(c, 'action')) && Origin.wakeRefuses?.(name, c, args)) return true;
+    return false;
+  },
+};
+/** A call's id follows its requests, replies, queued sends and `then`s (LLP 1133.023 D7); a person's commit has 0.
+ * `letGo` is calls.js's once the app has tools: until then every commit is a person's. `pending` is what a
+ * call waits for besides its requests, each with the call's `id`: a supersession a replacing commit has not published,
+ * and a tree update of its own that a view transition defers (shared.js). */
+export const Invocation = {
+  id: 0,
+  pending: new Set(),
+  run(id, f) {
+    const prev = Origin.current, prevId = Invocation.id, nextId = id ?? 0;
+    Invocation.id = nextId;
+    if (Origin.current && Origin.current.owner !== nextId) {
+      Origin.current =
+        nextId && Origin.current.id === 0 && Origin.current.origin === 'tool'
+          ? Origin.callCause(nextId)
+          : Origin.ownedBy(Origin.current, nextId);
+    }
+    try {
+      return f();
+    } finally {
+      Origin.current = prev;
+      Invocation.id = prevId;
+    }
+  },
+  letGo() {},
+};
+// Put on the link here, once both exist: rt.js runs before this module when a page imports this module first.
+Object.assign(Link, { Origin, Invocation });

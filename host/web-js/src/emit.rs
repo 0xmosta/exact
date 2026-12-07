@@ -1429,7 +1429,7 @@ impl Em<'_> {
                 continue;
             }
             // The event family's binder (rt.js), imported only where a plan binds it.
-            let bind = crate::events::binder(h.event).map(|b| format!(",{}", self.uses.rt(b)));
+            let bind = crate::events::binder_for(plan, h).map(|b| format!(",{}", self.uses.rt(b)));
             let handler = if filtered.contains(&h.event) && plan.action(h.action).writes.len != 0 {
                 format!("{}({e},{handler}{control})", self.uses.rt("filterInput"))
             } else {

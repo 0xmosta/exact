@@ -7136,6 +7136,28 @@ and `close("<id>")` fire `close` alone, as a `command="close"` button does in a
 browser. iOS reports a hardware Escape at its alert as the Cancel's tap, so
 there it fires `close` alone.
 
+On the web's JS target, `cancel` runs before dismissal and a `cancel` action (or
+an action it calls) can call `preventDefault()` synchronously to cancel the
+browser's `cancel` event and keep the dialog open — for instance, to ask before
+discarding unsaved edits, then call `close("<id>")` on confirmation. HTML's
+[close-watcher rules](https://html.spec.whatwg.org/multipage/interaction.html#close-watcher-infrastructure)
+make Escape cancelable only while the window has history-action activation: a
+refusal consumes it and Escape grants none, so a second Escape with no click or
+key between still closes the dialog, whereas a backdrop click under `closedby="any"`
+is always cancelable. `close("<id>")` and `command="close"` fire no `cancel`.
+Whenever the browser closes the dialog all the same, `close` still fires, so reset
+in `close` any confirmation state that `cancel` set. A close request made while
+another commit is evaluating and settling its writes (for instance, a script
+reached during settlement calling `requestClose()`) cannot be refused: the `cancel`
+action joins that commit and the dialog closes. Host commands such as
+`focus("<id>")` run after that phase, so a close request from a DOM `focus`
+listener runs in its own commit and can still be refused. Support on other hosts
+is stated as each is finished: Linux and Windows
+already keep an authored modal open when no earlier work is due, whereas macOS,
+iOS, tvOS, Android, Terminal and the web's wasm target do not keep the dialog open
+(UIKit alerts and action sheets on iOS and tvOS already dismiss before queuing
+`cancel`).
+
 An alert that only tells ("Couldn't save the note." and OK) is a `text` and its
 one closing button, with no action: iOS's alert with that one button, macOS's
 `NSAlert` with it as the default (Return presses it and Escape does nothing, as

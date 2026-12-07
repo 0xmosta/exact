@@ -1,9 +1,9 @@
-// The `contextmenu` event a handler runs for on the JS target (events.js `KeyEvent`, `withoutContextmenu`): only the
-// commit of the action that handler runs reaches its `preventDefault()` and `stopPropagation()` (#2778). The work due
-// by the event's arrival, which runs before that action, and a commit made while its tree update runs (a handler the
-// update fires without a binder of its own, as the markdown editor's `select` for a new value) leave a `contextmenu`
-// alone while keeping other events' scoping unchanged, and a dev reload holds that commit no longer than the event's
-// arrival. Over the runtime's own modules (js-runtime-harness.mjs) and the dev page's boundary in Bun.
+// The running event a handler runs for on the JS target (events.js `KeyEvent`, `withEvent`): only the commit of the
+// action that handler runs reaches its `preventDefault()` and `stopPropagation()` (#2778, #2782, LLP 1021 §4/§5.1).
+// Work due by an event's arrival, which runs before that action, and a commit made while its tree update runs (a
+// handler the update fires without a binder of its own, as the markdown editor's `select` for a new value) run under no
+// event and cancel nothing, and a dev reload holds a `contextmenu` commit no longer than the event's arrival. Over the
+// runtime's own modules (js-runtime-harness.mjs) and the dev page's boundary in Bun.
 import { expect, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -49,7 +49,7 @@ test('a commit made while the action\'s tree update runs reaches nothing of its 
   expect([rt.click(), heard]).toEqual([[false, false], ['menu', 'nested']]);
 });
 
-test('non-contextmenu events keep main\'s key and commit-tail event scoping unchanged', async () => {
+test('due timers and commit-tail commits also leave a keydown event untouched', async () => {
   const fireKey = async (tag, setup) => {
     const rt = await freshRuntime(tag);
     const { preventDefault, stopPropagation } = await import(resolve(root, `web-js-${tag}`, 'commands.js'));
@@ -64,18 +64,18 @@ test('non-contextmenu events keep main\'s key and commit-tail event scoping unch
     return { prevented: ev.defaultPrevented, heard };
   };
 
-  // Due timer calling preventDefault() before a listening keydown still matches origin/main.
+  // Work due when any event arrives runs under no event and cancels nothing (LLP 1021 §4).
   const fromTimer = await fireKey('key-timer', (rt, heard) => {
     rt.every(0, rt.act(() => { heard.push('timer'); rt.C('preventDefault', []); }), true, 'due');
   });
-  expect(fromTimer).toEqual({ prevented: true, heard: ['timer', 'key'] });
+  expect(fromTimer).toEqual({ prevented: false, heard: ['timer', 'key'] });
 
-  // Commit-tail nested action calling preventDefault() during a listening keydown still matches origin/main.
+  // A commit made during a tree update runs under no event and cancels nothing.
   const fromTail = await fireKey('key-tail', (rt, heard) => {
     const nested = rt.act(() => { heard.push('nested'); rt.C('preventDefault', []); });
     rt.Before.push(() => { if (heard.at(-1) === 'key') nested(); });
   });
-  expect(fromTail).toEqual({ prevented: true, heard: ['key', 'nested'] });
+  expect(fromTail).toEqual({ prevented: false, heard: ['key', 'nested'] });
 });
 
 test('a contextmenu on a node removed or disposed before its action runs dispatches nothing', async () => {
