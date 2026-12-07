@@ -608,6 +608,8 @@ pub struct Runner<D: DataSource> {
     presence: seams::PresenceState,
     /// The host's target, once it said ([`Runner::set_module_target`]).
     module_target: Option<String>,
+    /// Effective page hostname on `"web"` for omitted `"omitted": "page"` grants.
+    page_host: Option<String>,
     /// The optional parts this runner links, for its plan.
     seams: ModuleLinks<D>,
     poisoned: bool,
@@ -1028,6 +1030,7 @@ impl<D: DataSource> Runner<D> {
             calls: Default::default(),
             presence: seams::PresenceState(seams.presence.state()),
             module_target: crate::time::launch_module_target(),
+            page_host: crate::time::launch_page_host(),
             seams,
             delivery,
             viewport,
