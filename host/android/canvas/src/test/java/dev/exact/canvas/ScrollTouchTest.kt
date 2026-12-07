@@ -70,11 +70,13 @@ class ScrollTouchTest {
         /** What exact2 was told of the touch itself: down, then lifted. */
         val touching = ArrayList<Boolean>()
         @Implementation fun touching(on: Boolean) { touching.add(on) }
-        @Implementation fun scrolled(id: Int, dx: Float, dy: Float, rev: Int, seq: Int) {
+        /** Each move in a step of its own, as a thread that keeps up takes them. */
+        @Implementation fun scrolled(id: Int, dx: Float, dy: Float, rev: Int, seq: Int): Int {
             moved[id] = (moved[id] ?: 0f) + dx + dy
             logicalY = (logicalY + dy / scale).coerceIn(0f, 500f)
             moveSeq = seq
             Host.told.add("move $id")
+            return seq
         }
         @Implementation fun answer(waitMs: Long, f: () -> Unit): Boolean { waits++; return false }
         @Implementation fun call(f: () -> Unit) = f()
@@ -187,7 +189,7 @@ class ScrollTouchTest {
         try {
             view.layout(0, 0, 400, 800)
             view.natives = natives
-            field("feed").setInt(view, 7)
+            PendingScrolls::class.java.getDeclaredField("feed").apply { isAccessible = true }.setInt(view.pendingScrolls, 7)
             field("feedCount").setInt(view, 1)
             (field("feedIds").get(view) as IntArray)[0] = 21
             (field("feedTops").get(view) as FloatArray)[0] = 1220f
@@ -221,7 +223,7 @@ class ScrollTouchTest {
         Owner::class.java.getDeclaredField("queue").apply { isAccessible = true }.set(view.owner, queue)
         val statement = intArrayOf(1f.toBits(), 7, 6, 0, 0, 400f.toBits(), 0, 400f.toBits(), 0, 500f.toBits(), 0, 0)
         fun publish(seq: Int) {
-            queue.add(Owner.Pub((seq + 1).toLong(), null, true, seq, 0, statement, null, null, null))
+            queue.add(Owner.Pub((seq + 1).toLong(), null, true, seq, 0, 1f, statement, null, null, null))
             assertTrue(view.publish())
         }
         scrolling.told(statement)
@@ -346,17 +348,18 @@ class ScrollTouchTest {
     ) {
         val touchSlop = slop
         activity.resources.displayMetrics.density = scale
+        view.deviceScale = scale
         thread.logicalY = start
         thread.scale = scale
         val logicalMax = 500f
         val group = RenderNode("group")
         ReflectionHelpers.getField<HashMap<Int, RenderNode>>(view, "groups")[1] = group
         val scrolling = view.scrolling()
-        fun told(now: Float, drawn: Float) {
-            scrolling.told(intArrayOf(
-                scale.toBits(), 1, 6, 0, 0, now.toBits(), 0, drawn.toBits(), 0, logicalMax.toBits(), 0, 0,
-            ))
-        }
+        val queue = java.util.concurrent.ConcurrentLinkedQueue<Owner.Pub>()
+        Owner::class.java.getDeclaredField("queue").apply { isAccessible = true }.set(view.owner, queue)
+        fun statement(now: Float, drawn: Float) =
+            intArrayOf(scale.toBits(), 1, 6, 0, 0, now.toBits(), 0, drawn.toBits(), 0, logicalMax.toBits(), 0, 0)
+        fun told(now: Float, drawn: Float) = scrolling.told(statement(now, drawn))
         told(start, recorded)
         down(400f)
         answer(reply(scroller(1, start * scale, logicalMax * scale).also { it[1] = 6 }))
@@ -366,8 +369,9 @@ class ScrollTouchTest {
         assertEquals("pending placement", shift, group.translationY, 0f)
         assertEquals("pending culling", shift, scrolling.shift(1)!!, 0f)
 
-        scrolling.acked(Int.MAX_VALUE)
-        told(thread.logicalY, recorded)
+        // A statement without paint takes the drag: the rows stay where the last paint drew them.
+        queue.add(Owner.Pub(1L, null, true, thread.moveSeq, 1, scale, statement(thread.logicalY, recorded), null, null, null))
+        assertTrue(view.publish())
         scrolling.place()
         assertEquals("acknowledged placement", shift, group.translationY, 0f)
 

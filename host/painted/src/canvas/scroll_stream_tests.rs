@@ -93,6 +93,252 @@ fn scroll_groups_establish_their_own_matrix_and_leave_the_outer_drawing_independ
 }
 
 #[test]
+fn a_paint_says_where_it_drew_each_scroller_s_rows() {
+    let decode = |groups: &[(ViewId, (f32, f32))]| -> Vec<(i32, f32, f32)> {
+        super::super::scroll::encode_groups(groups)
+            .unwrap_or_default()
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|c| {
+                (
+                    c[0],
+                    f32::from_bits(c[1] as u32),
+                    f32::from_bits(c[2] as u32),
+                )
+            })
+            .collect()
+    };
+    reader_replaced();
+    let mut r = Recorder::new();
+    // Recording 1 paints group 7 at (0, 0) with an unsplittable op so a second recording queues it.
+    r.begin(400., 600., 2.);
+    r.group_begin(7, (0., 0.));
+    r.group_end();
+    r.ops.push(99);
+    r.finish_stream().unwrap();
+
+    // Recording 2 paints group 7 at (0, 100) and group 9 at (40.5, 0) before recording 1 is taken.
+    r.begin(400., 600., 2.);
+    r.group_begin(7, (0., 100.));
+    r.group_end();
+    r.group_begin(9, (40.5, 0.));
+    r.group_end();
+    r.finish_stream().unwrap();
+
+    // The first delivered stream carries its own captured offsets (0), not the newer paint's (100).
+    let first = after_turn(take_finished()).expect("queued first paint");
+    assert_eq!(decode(&first.groups), vec![(7, 0., 0.)]);
+    let second = next_stream().expect("second paint");
+    assert_eq!(decode(&second.groups), vec![(7, 0., 100.), (9, 40.5, 0.)]);
+    assert!(next_stream().is_none());
+
+    // A paint with no groups delivers no group offsets.
+    r.begin(400., 600., 2.);
+    r.finish_stream().unwrap();
+    let empty = take_finished().expect("empty paint");
+    assert_eq!(super::super::scroll::encode_groups(&empty.groups), None);
+
+    // A Presenter paint of a claimed scroller keeps displaced GROUPS for drawn pixels while
+    // storing the exact logical offset on the finished Stream (no claim round-trip error).
+    use crate::presenter::{PainterChoice, Presenter};
+    let source = r##"component App
+  view
+    scroll testId="list" width=300 height=200
+      column
+        column height=120 background-color="#112233"
+          text "A"
+        column height=400 background-color="#223344"
+          text "B"
+"##;
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(source),
+        (),
+        (300., 200.),
+        1.,
+        std::path::PathBuf::new(),
+        PainterChoice::Canvas,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    let list_key = p.host().kernel().find_by_test_id("list")[0];
+    let list = p.host().kernel().node_by_key(list_key).unwrap().id;
+    assert!(p.set_scroll_claim(list, Some(([20., 0., 0., 0.], [50., 0., 0., 0.]))));
+    p.frame();
+    let finished = take_finished().expect("claimed paint");
+    let drawn = super::super::GROUPS.with(|g| g.borrow().clone());
+    assert_eq!(drawn, vec![(list, (0., -30.))]);
+    assert_eq!(finished.groups, vec![(list, (0., 0.))]);
+}
+
+#[test]
+fn reader_only_shift_refuses_sub_pixel_move_of_unplaced_group() {
+    use std::collections::BTreeMap;
+    let before = BTreeMap::from([(7u32, (0., 100.))]);
+    let now = BTreeMap::from([(7u32, (0., 100.125))]);
+    let groups = [(7u32, (0., 100.))];
+    // At 2x both 100.0 and 100.125 map to pixel 200 (0 px shift), yet an unplaced group cannot be skipped.
+    assert!(
+        super::super::scroll::shift_groups(&before, &before, &now, &groups, 2., |_| false)
+            .is_none()
+    );
+    // When the reader places the group, the sub-pixel move can stay reader-only.
+    assert!(
+        super::super::scroll::shift_groups(&before, &before, &now, &groups, 2., |_| true).is_some()
+    );
+}
+
+#[test]
+fn reader_only_shift_checks_last_delivered_offset_not_last_paint() {
+    use crate::presenter::{PainterChoice, Presenter};
+
+    let source = r##"component App
+  view
+    column width=200 height=200
+      scroll testId="a" width=200 height=100
+        box width=200 height=600 background-color="#112233"
+      scroll testId="b" width=200 height=100 scrollTop=100
+        box width=200 height=600 background-color="#223344"
+"##;
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(source),
+        (),
+        (200., 200.),
+        2.,
+        std::path::PathBuf::new(),
+        PainterChoice::Canvas,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    let frame = p.display_frame().unwrap();
+    assert!(p.display_complete(&frame));
+    FINISHED.with(|f| f.borrow_mut().take());
+    let key_id = |name: &str| {
+        let k = p.host().kernel();
+        k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
+    };
+    let (a, b) = (key_id("a"), key_id("b"));
+    let mut painted = scroll::Painted::capture(&p).expect("painted snapshot");
+    // Reader tracks only A, not B.
+    p.reader_under(20., 20., 2.);
+    p.reader_scrollers(&painted.groups, 2.).unwrap();
+    assert!(p.reader_places_group(a, 2.));
+    assert!(!p.reader_places_group(b, 2.));
+
+    // Deliver a SHIFT moving unowned B sub-pixel from 100 to 100.125 at 2x (0 px delta).
+    p.scroll_to(b, (0., 100.125)).unwrap();
+    assert!(painted.shift(&mut p, None, 2., false).is_some());
+
+    // While B stays at 100.125, a reader scroll of A can still skip (B already stands at 100.125).
+    assert_eq!(p.reader_scrolled(a, (0., 10.), 0), Some((0., 10.)));
+    assert!(painted.shift(&mut p, None, 2., true).is_some());
+
+    // Returning B back to its painted offset 100 during a reader scroll of A must NOT skip,
+    // because the reader last received B at 100.125.
+    p.scroll_to(b, (0., 100.)).unwrap();
+    assert_eq!(p.reader_scrolled(a, (0., 10.), 0), Some((0., 10.)));
+    assert!(
+        painted.shift(&mut p, None, 2., true).is_none(),
+        "returning unowned B from shifted 100.125 to painted 100 must not skip publication"
+    );
+}
+
+#[test]
+fn queued_recordings_pair_painted_pixel_basis_and_scale_with_scroller_statements() {
+    use crate::presenter::{PainterChoice, Presenter};
+    reader_replaced();
+
+    let source = r##"component App
+  view
+    scroll testId="list" width=300 height=200
+      column
+        column height=120 background-color="#112233"
+          text "A"
+        column height=600 background-color="#223344"
+          text "B"
+"##;
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(source),
+        (),
+        (300., 200.),
+        1.,
+        std::path::PathBuf::new(),
+        PainterChoice::Canvas,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    let list_key = p.host().kernel().find_by_test_id("list")[0];
+    let list = p.host().kernel().node_by_key(list_key).unwrap().id;
+    let f = |w: i32| f32::from_bits(w as u32);
+
+    // Queue Paint 1 at offset 0 (1x), then scroll to 100 and queue Paint 2 at offset 100 (1x).
+    p.frame();
+    let first = take_finished().expect("first paint");
+    keep(Some(first));
+    assert!(p.scroll_by(list, 100.));
+    p.frame();
+    let second = take_finished().expect("second paint");
+    keep(Some(second));
+
+    // Deliver Paint 1: Native.painted() reports 0, and Native.driven() pairs at=100 with Paint 1's painted=0.
+    let mut delivered = super::super::present::Delivered::default();
+    let s1 = next_stream().expect("queued first");
+    delivered.accept(s1.groups, s1.painted_basis);
+    assert_eq!(delivered.groups, vec![(list, (0., 0.))]);
+    assert_eq!(delivered.drawn, vec![(list, (0., 0.))]);
+    assert_eq!(delivered.scale, Some(1.));
+    let d1 = p
+        .reader_driven(list, &delivered.drawn, delivered.scale.unwrap())
+        .expect("driven 1");
+    assert_eq!((f(d1[1]), f(d1[2])), (100., 0.));
+
+    // Deliver Paint 2: painted pixel advances to 100, matching at=100.
+    let s2 = next_stream().expect("queued second");
+    delivered.accept(s2.groups, s2.painted_basis);
+    assert_eq!(delivered.groups, vec![(list, (0., 100.))]);
+    assert_eq!(delivered.drawn, vec![(list, (0., 100.))]);
+    let d2 = p
+        .reader_driven(list, &delivered.drawn, delivered.scale.unwrap())
+        .expect("driven 2");
+    assert_eq!((f(d2[1]), f(d2[2])), (100., 100.));
+    assert!(next_stream().is_none());
+
+    // Queue a 2x paint at offset 10, then rescale to 3x and paint at offset 100.
+    assert!(p.resize_scaled(300., 200., 2.).is_none());
+    p.scroll_to(list, (0., 10.)).unwrap();
+    p.frame();
+    keep(take_finished());
+    assert!(p.resize_scaled(300., 200., 3.).is_none());
+    p.scroll_to(list, (0., 100.)).unwrap();
+    p.frame();
+    keep(take_finished());
+
+    // Delivering the queued 2x paint keeps its 2x basis (20 px) and 2x scale until the 3x paint is delivered.
+    let s3 = next_stream().expect("queued 2x paint");
+    delivered.accept(s3.groups, s3.painted_basis);
+    assert_eq!(delivered.scale, Some(2.));
+    let d3 = p
+        .reader_driven(list, &delivered.drawn, delivered.scale.unwrap())
+        .expect("driven 2x");
+    assert_eq!((f(d3[1]), f(d3[2])), (100., 20.));
+
+    // A SHIFT stream (painted_basis = None) updates logical groups while preserving the last delivered paint's basis.
+    delivered.accept(vec![(list, (0., 10.25))], None);
+    assert_eq!(delivered.groups, vec![(list, (0., 10.25))]);
+    assert_eq!(delivered.drawn, vec![(list, (0., 10.))]);
+    assert_eq!(delivered.scale, Some(2.));
+
+    // Delivering the queued 3x paint advances the basis to 3x (300 px).
+    let s4 = next_stream().expect("queued 3x paint");
+    delivered.accept(s4.groups, s4.painted_basis);
+    assert_eq!(delivered.scale, Some(3.));
+    let d4 = p
+        .reader_driven(list, &delivered.drawn, delivered.scale.unwrap())
+        .expect("driven 3x");
+    assert_eq!((f(d4[1]), f(d4[2])), (100., 300.));
+}
+
+#[test]
 fn a_nested_scroller_opens_its_own_group_inside_its_outer_scroller() {
     use crate::presenter::{PainterChoice, Presenter};
 
@@ -199,7 +445,7 @@ fn a_nested_scroller_opens_its_own_group_inside_its_outer_scroller() {
     );
 
     // Scrolling the inner list can move via SHIFT without repainting the outer scroller.
-    let painted = scroll::Painted::capture(&p).expect("painted snapshot");
+    let mut painted = scroll::Painted::capture(&p).expect("painted snapshot");
     assert!(p.scroll_by(inner, 40.));
     let shift = painted
         .shift(&mut p, None, 2., false)

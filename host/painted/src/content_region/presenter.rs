@@ -435,6 +435,16 @@ impl<D: DataSource> Presenter<D> {
                 }
             }
         }
+        #[cfg(any(target_os = "android", test))]
+        if self.last_frame_succeeded
+            && !reveal_probe
+            && target != FrameTarget::Geometry
+            && self.brush.backend() == "canvas"
+        {
+            crate::canvas::stream::set_finished_logical_groups(
+                model_scroll.as_ref().unwrap_or(&self.scroll),
+            );
+        }
         if !deferred
             && !feedback_before
             && self.last_frame_succeeded

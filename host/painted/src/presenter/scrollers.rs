@@ -671,6 +671,45 @@ impl<D: DataSource> Presenter<D> {
         self.reader.tracked.contains_key(&id)
     }
 
+    /// Scroller `id`, which a driver scrolls ([`Presenter::scroll_by`]) and the reader is not told of
+    /// ([`Presenter::reader_forgets`]), for the reader to place its rows and the layers that follow it where it is
+    /// and to clamp the driver's next scrolls as it will be clamped: its id, then as float bits its offset down in
+    /// points, where `drawn` (the last delivered paint's groups, recorded at `scale`) has its rows down in pixels,
+    /// the least and greatest offset down it scrolls to in points, and the vertical claim displacement the
+    /// acknowledged picture painted it with in points (0 when unclaimed). `None` for the page, a scroller the reader
+    /// is told of, and one that is gone.
+    #[cfg(any(target_os = "android", test))]
+    pub fn reader_driven(
+        &mut self,
+        id: ViewId,
+        drawn: &[(ViewId, (f32, f32))],
+        scale: f32,
+    ) -> Option<[i32; 6]> {
+        if id == PAGE || self.reader_knows(id) {
+            return None;
+        }
+        let (min, max) = self.travel_down(id)?;
+        let at = self.scroll.get(&id).map_or(0.0, |offset| offset.1);
+        let claim_y = self
+            .box_of(id)
+            .and_then(|b| b.claim.as_deref().copied())
+            .map_or(0.0, |c| c.displacement((0.0, 0.0)).1);
+        let painted = drawn
+            .iter()
+            .find(|(group, _)| *group == id)
+            .map_or((at + claim_y) * scale, |(_, painted)| {
+                crate::paint::grid::device_pixel(painted.1, scale) as f32
+            });
+        Some([
+            id as i32,
+            bits(at),
+            bits(painted),
+            bits(min),
+            bits(max),
+            bits(claim_y),
+        ])
+    }
+
     /// Whether each scroller the reader knows is where its own moves left
     /// it, each landed as sent: no revision would move on, so a statement
     /// would tell it only those moves.

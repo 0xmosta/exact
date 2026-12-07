@@ -161,6 +161,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
             scale,
             viewport,
             painted: None,
+            delivered: Default::default(),
             moved: 0,
             moved_at: 0.0,
             scrolled_at: 0.0,

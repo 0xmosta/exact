@@ -74,7 +74,11 @@ class HeadlessLaunchTest {
                 intArrayOf(2, color, 8f.toBits(), top.toBits(), 16f.toBits(), 8f.toBits()) + IntArray(8)
 
             @JvmStatic @Implementation fun __staticInitializer__() {}
+            /** The scale exact2 was last told, which it records at. */
+            var recordingScale = 1f
+            @JvmStatic @Implementation fun streamScale() = recordingScale
             @JvmStatic @Implementation fun start(width: Int, height: Int, scale: Float, dir: String, store: String, live: Boolean): Boolean {
+                recordingScale = scale
                 told += "start"
                 turns += "start"
                 pointerEvents += "start"
@@ -96,6 +100,7 @@ class HeadlessLaunchTest {
             @JvmStatic @Implementation fun open(href: String) { told += "open $href" }
             @JvmStatic @Implementation fun share(request: String) { told += "share $request" }
             @JvmStatic @Implementation fun window(width: Int, height: Int, scale: Float, insets: IntArray) {
+                recordingScale = scale
                 windowFolds += insets.drop(16)
                 windowGeometry = listOf(width, height, insets[0])
                 renderOrder += "window"

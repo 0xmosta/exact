@@ -524,4 +524,15 @@ object Native {
     /** The feed: the scroller a finger last moved up or down, or a driver's [scroll] found (its group's id in the
      * stream); 0 before either. */
     @JvmStatic external fun feed(): Int
+    /** The feed while a driver's [scroll] moves it, which [scrollers] does not tell: its id, then as float bits its
+     * offset down in points, where the last delivered paint drew its rows down in pixels ([streamScale]), the least
+     * and greatest offset down it scrolls to in points, and the vertical claim displacement the acknowledged picture
+     * painted it with in points (0 when unclaimed); null while there is none, or it is the page. */
+    @JvmStatic external fun driven(): IntArray?
+    /** Each scroll group's logical offset across and down in points for the stream [frame] last delivered (paint or
+     * move): per group, its id then x and y as float bits; null for none. */
+    @JvmStatic external fun painted(): IntArray?
+    /** The scale (device pixels a point) the stream [frame] last delivered was recorded at, which its translations
+     * and the pixels of [scrollers] and [driven] are in: a move's is its paint's. */
+    @JvmStatic external fun streamScale(): Float
 }

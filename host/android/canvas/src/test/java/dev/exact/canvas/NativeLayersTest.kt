@@ -47,11 +47,11 @@ class NativeLayersTest {
         }
         val natives = Natives(activity, { File(".") }, mapOf("test-view" to module))
         val reader = ExactView(activity, false) {}.also { it.natives = natives }
-        private val apply = ExactView::class.java.getDeclaredMethod("applyStream", IntBuffer::class.java).apply { isAccessible = true }
+        private val apply = ExactView::class.java.getDeclaredMethod("applyStream", IntBuffer::class.java, IntArray::class.java).apply { isAccessible = true }
         private val player = ExactView::class.java.getDeclaredField("main").apply { isAccessible = true }.get(reader) as Player
         val layers = ExactView::class.java.getDeclaredField("layers").apply { isAccessible = true }.get(reader) as Layers
         init { player.width = 64; player.height = 64 }
-        fun ingest(ops: IntArray) { apply.invoke(reader, IntBuffer.wrap(ops)) }
+        fun ingest(ops: IntArray) { apply.invoke(reader, IntBuffer.wrap(ops), null) }
         fun pixel(ops: IntArray, x: Int = 16, y: Int = 16): Int {
             ingest(ops)
             val page = RenderNode("page").apply { setPosition(0, 0, 64, 64) }

@@ -30,6 +30,7 @@ class ExactViewReadinessTest {
             var barStatement: IntArray? = null
             @JvmStatic @Implementation fun __staticInitializer__() {}
             @JvmStatic @Implementation fun frame(vsync: Boolean): IntArray? = page.also { page = null }
+            @JvmStatic @Implementation fun streamScale() = 1f
             @JvmStatic @Implementation fun bars(): IntArray? = barStatement.also { barStatement = null }
             @JvmStatic @Implementation fun fields(): IntArray? = null
             @JvmStatic @Implementation fun chrome(): IntArray? = null

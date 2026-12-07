@@ -359,12 +359,12 @@ macro_rules! canvas_jni {
                 if own {
                     $crate::presenter::preferences::scrub_frame_drawn();
                 }
-                let Some(ops) = ops else {
+                let Some(stream) = ops else {
                     return std::ptr::null_mut();
                 };
                 STREAM.with(|s| {
                     let mut s = s.borrow_mut();
-                    match with(|h| h.reader_stream(&mut s, ops)).flatten() {
+                    match with(|h| h.reader_stream(&mut s, stream)).flatten() {
                         Some(buf) => {
                             let words = std::slice::from_raw_parts(
                                 buf.as_ptr().cast::<i32>(),

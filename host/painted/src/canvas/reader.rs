@@ -50,6 +50,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
         // The last paint is the last reader's: nothing moves it, and the
         // next frame is a paint.
         self.painted = None;
+        self.delivered = Default::default();
         self.moved = 0;
         self.end_scroll();
         self.quiet = None;

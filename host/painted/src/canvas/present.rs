@@ -45,8 +45,16 @@ impl Pictures {
         self.wants_repeat = false;
     }
 
-    fn stream<'a>(&mut self, dedup: &'a mut StreamDedup, ops: Vec<u32>) -> Option<&'a mut [u32]> {
-        let stream = dedup.emit(ops, self.painted.is_some() && self.wants_repeat);
+    /// `ops` unless they repeat what the reader shows; `rebased`: the reader is to read them on a new basis.
+    fn stream<'a>(
+        &mut self,
+        dedup: &'a mut StreamDedup,
+        ops: Vec<u32>,
+        groups: &[(exact_kernel::ViewId, (f32, f32))],
+        rebased: bool,
+    ) -> Option<&'a mut [u32]> {
+        let keep = rebased || (self.painted.is_some() && self.wants_repeat);
+        let stream = dedup.emit(ops, groups, keep);
         if stream.is_none() {
             self.painted = None;
         }
@@ -95,10 +103,10 @@ impl Pictures {
 /// and the recording backend is reset so the next frame paints a self-contained
 /// first stream with the updated facts and every face, picture and row definition.
 #[derive(Default)]
-pub(crate) struct Primed(Option<Vec<u32>>);
+pub(crate) struct Primed(Option<super::stream::Stream>);
 
 impl Primed {
-    pub(crate) fn set(&mut self, frame: Option<Vec<u32>>) {
+    pub(crate) fn set(&mut self, frame: Option<super::stream::Stream>) {
         self.0 = frame;
     }
 
@@ -111,7 +119,7 @@ impl Primed {
         self.0.is_some()
     }
 
-    pub(crate) fn take(&mut self) -> Option<Vec<u32>> {
+    pub(crate) fn take(&mut self) -> Option<super::stream::Stream> {
         self.0.take()
     }
 
@@ -176,9 +184,22 @@ pub struct StreamDedup {
     last: Option<Vec<u32>>,
     moved: Vec<u32>,
     drawn: Option<Vec<u32>>,
+    /// Logical scroll offsets `(id, (x, y))` paired with `last`, compared bit-exact so a sub-pixel
+    /// scroll whose pixels did not move still delivers its updated logical offset.
+    last_groups: Vec<(exact_kernel::ViewId, (f32, f32))>,
     /// True when `last` itself is the pure drawing (contains no defining ops),
     /// so `drawn` need not duplicate `last`'s bytes on animated frames.
     last_pure: bool,
+}
+
+fn same_groups(
+    a: &[(exact_kernel::ViewId, (f32, f32))],
+    b: &[(exact_kernel::ViewId, (f32, f32))],
+) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|((id1, p1), (id2, p2))| {
+            id1 == id2 && p1.0.to_bits() == p2.0.to_bits() && p1.1.to_bits() == p2.1.to_bits()
+        })
 }
 
 impl StreamDedup {
@@ -188,6 +209,7 @@ impl StreamDedup {
             last: None,
             moved: Vec::new(),
             drawn: None,
+            last_groups: Vec::new(),
             last_pure: false,
         }
     }
@@ -197,6 +219,7 @@ impl StreamDedup {
         self.last = None;
         self.moved.clear();
         self.drawn = None;
+        self.last_groups.clear();
         self.last_pure = false;
     }
 
@@ -204,6 +227,7 @@ impl StreamDedup {
     pub fn reset_moved(&mut self) {
         self.last = None;
         self.drawn = None;
+        self.last_groups.clear();
         self.last_pure = false;
     }
 
@@ -213,14 +237,20 @@ impl StreamDedup {
     /// shows: its token comes with the stream, and a dropped stream drops it. A
     /// spring a release starts from where the drag left its node paints that same
     /// picture first, and waited for a present that never came.
-    pub fn emit(&mut self, ops: Vec<u32>, keep: bool) -> Option<&mut [u32]> {
+    pub fn emit(
+        &mut self,
+        ops: Vec<u32>,
+        groups: &[(exact_kernel::ViewId, (f32, f32))],
+        keep: bool,
+    ) -> Option<&mut [u32]> {
         if ops.first() == Some(&22) {
             self.reset_moved();
             self.moved = ops;
             return Some(&mut self.moved);
         }
-        // The same stream draws the same pixels: no new frame for Android.
-        if !keep && self.last.as_ref() == Some(&ops) {
+        let same_g = same_groups(&self.last_groups, groups);
+        // The same stream draws the same pixels at the same logical group offsets: no new frame for Android.
+        if !keep && same_g && self.last.as_ref() == Some(&ops) {
             return None;
         }
         // Fast path: scan op headers without allocating a duplicate stream.
@@ -233,11 +263,13 @@ impl StreamDedup {
                 } else {
                     self.drawn.as_deref() == Some(ops.as_slice())
                 };
-                if same && !keep {
+                if same && same_g && !keep {
                     return None;
                 }
                 self.drawn = None;
                 self.last_pure = true;
+                self.last_groups.clear();
+                self.last_groups.extend_from_slice(groups);
                 return Some(self.last.insert(ops));
             }
         }
@@ -246,6 +278,8 @@ impl StreamDedup {
         // pixels is deduplicated without re-scanning.
         self.drawn = super::drawing(&ops).map(|(n, _)| n);
         self.last_pure = false;
+        self.last_groups.clear();
+        self.last_groups.extend_from_slice(groups);
         Some(self.last.insert(ops))
     }
 }
@@ -279,15 +313,69 @@ pub(crate) fn await_present() {
     exact_runner::page::set_awaits_present(std::env::var("EXACT_AGENT").as_deref() != Ok("1"));
 }
 
+/// Scroll group offsets and painted pixel basis paired with the last stream
+/// delivered to the reader (`Native.painted()`, `Native.scrollers()`, `Native.driven()`).
+#[cfg(any(target_os = "android", test))]
+#[derive(Default)]
+pub(super) struct Delivered {
+    /// Each scroll group's logical `(x, y)` offset in points for the last delivered stream.
+    pub(super) groups: super::stream::GroupOffsets,
+    /// Each scroll group's displaced paint `(x, y)` offset in points for the last delivered paint.
+    pub(super) drawn: super::stream::GroupOffsets,
+    /// The scale the last delivered paint was recorded at, which a `SHIFT` after it is in too, as a new scale paints
+    /// before any `SHIFT` ([`super::CanvasHost::shift`]); `None` before the first since boot or adoption.
+    pub(super) scale: Option<f32>,
+}
+
+#[cfg(any(target_os = "android", test))]
+impl Delivered {
+    /// Record a delivered stream's logical group offsets and, for paint recordings, its painted pixel basis and scale.
+    pub(super) fn accept(
+        &mut self,
+        groups: super::stream::GroupOffsets,
+        painted_basis: Option<super::stream::PaintedBasis>,
+    ) {
+        self.groups = groups;
+        if let Some((drawn, scale)) = painted_basis {
+            debug_assert!(scale.is_finite() && scale > 0.0);
+            self.drawn = drawn;
+            self.scale = Some(scale);
+        }
+    }
+}
+
+/// What the reader is handed of `stream`, which [`Delivered`] then pairs with it: its ops, unless they repeat what
+/// the reader shows at the same logical group offsets and, for a paint, on the same basis (its groups' pixels and
+/// scale), which the reader reads every later move and statement on.
+#[cfg(any(target_os = "android", test))]
+pub(super) fn deliver<'a>(
+    pictures: &mut Pictures,
+    delivered: &mut Delivered,
+    dedup: &'a mut StreamDedup,
+    stream: super::stream::Stream,
+) -> Option<&'a mut [u32]> {
+    let super::stream::Stream {
+        ops,
+        groups,
+        painted_basis,
+    } = stream;
+    let rebased = painted_basis
+        .as_ref()
+        .is_some_and(|(drawn, scale)| delivered.scale != Some(*scale) || delivered.drawn != *drawn);
+    let out = pictures.stream(dedup, ops, &groups, rebased)?;
+    delivered.accept(groups, painted_basis);
+    Some(out)
+}
+
 #[cfg(target_os = "android")]
 impl<D: exact_runner::DataSource + Default> super::CanvasHost<D> {
     /// Queue the first frame painted on the async boot thread (`jni_start.rs`).
-    pub fn set_primed(&mut self, frame: Option<Vec<u32>>) {
+    pub fn set_primed(&mut self, frame: Option<super::stream::Stream>) {
         self.primed.set(frame);
     }
 
     /// Take the queued primed first frame, if still valid (`Native_frame`).
-    pub fn take_primed(&mut self) -> Option<Vec<u32>> {
+    pub fn take_primed(&mut self) -> Option<super::stream::Stream> {
         self.primed.take()
     }
 
@@ -295,9 +383,9 @@ impl<D: exact_runner::DataSource + Default> super::CanvasHost<D> {
     pub fn reader_stream<'a>(
         &mut self,
         dedup: &'a mut StreamDedup,
-        ops: Vec<u32>,
+        stream: super::stream::Stream,
     ) -> Option<&'a mut [u32]> {
-        self.presents.stream(dedup, ops)
+        deliver(&mut self.presents, &mut self.delivered, dedup, stream)
     }
 
     /// The token of the picture the last turn painted, for the reader to
@@ -539,7 +627,9 @@ mod tests {
         let pixels = vec![1, 0, 0, 0, 0, 0, 0, 0, 0xff00_0000];
         let mut submit = |pictures: &mut Pictures, launch: &mut _, wanted, held, ready| {
             pictures.painted(carried, wanted, held, true, ready);
-            let delivered = pictures.stream(&mut streams, pixels.clone()).is_some();
+            let delivered = pictures
+                .stream(&mut streams, pixels.clone(), &[], false)
+                .is_some();
             let token = pictures.take(launch);
             assert_eq!(delivered, token != 0);
             token
@@ -581,34 +671,37 @@ mod tests {
         let shift = vec![22, 1, 0, (-100f32).to_bits()];
 
         let mut dedup = super::StreamDedup::new();
-        assert!(dedup.emit(vec![], false).is_some(), "first empty picture");
-        assert!(dedup.emit(vec![], false).is_none(), "empty repeat");
+        assert!(
+            dedup.emit(vec![], &[], false).is_some(),
+            "first empty picture"
+        );
+        assert!(dedup.emit(vec![], &[], false).is_none(), "empty repeat");
         assert_eq!(
-            dedup.emit(full.clone(), false).as_deref(),
+            dedup.emit(full.clone(), &[], false).as_deref(),
             Some(full.as_slice())
         );
         assert_eq!(
-            dedup.emit(full.clone(), false),
+            dedup.emit(full.clone(), &[], false),
             None,
             "identical full frame is deduped"
         );
 
         // After a SHIFT frame, returning to the same full stream must emit.
         assert_eq!(
-            dedup.emit(shift.clone(), false).as_deref(),
+            dedup.emit(shift.clone(), &[], false).as_deref(),
             Some(shift.as_slice())
         );
         assert_eq!(
-            dedup.emit(full.clone(), false).as_deref(),
+            dedup.emit(full.clone(), &[], false).as_deref(),
             Some(full.as_slice()),
             "full paint after SHIFT must not be suppressed by stale LAST"
         );
-        assert_eq!(dedup.emit(full.clone(), false), None);
+        assert_eq!(dedup.emit(full.clone(), &[], false), None);
 
         // After Native_moved, returning to the same full stream must emit.
         dedup.reset_moved();
         assert_eq!(
-            dedup.emit(full.clone(), false).as_deref(),
+            dedup.emit(full.clone(), &[], false).as_deref(),
             Some(full.as_slice()),
             "full paint after Native_moved must not be suppressed by stale LAST"
         );
@@ -616,7 +709,7 @@ mod tests {
         // Adoption clears all cached streams.
         dedup.clear();
         assert_eq!(
-            dedup.emit(full.clone(), false).as_deref(),
+            dedup.emit(full.clone(), &[], false).as_deref(),
             Some(full.as_slice())
         );
     }
@@ -647,34 +740,85 @@ mod tests {
         let mut dedup = super::StreamDedup::new();
         // Pure -> same pure is deduplicated.
         assert_eq!(
-            dedup.emit(draw.clone(), false).as_deref(),
+            dedup.emit(draw.clone(), &[], false).as_deref(),
             Some(draw.as_slice())
         );
-        assert_eq!(dedup.emit(draw.clone(), false), None);
+        assert_eq!(dedup.emit(draw.clone(), &[], false), None);
 
         // keep = true always delivers even when identical.
         assert_eq!(
-            dedup.emit(draw.clone(), true).as_deref(),
+            dedup.emit(draw.clone(), &[], true).as_deref(),
             Some(draw.as_slice())
         );
-        assert_eq!(dedup.emit(draw.clone(), false), None);
+        assert_eq!(dedup.emit(draw.clone(), &[], false), None);
 
         // Defining + drawing always delivers, then the same pure drawing is deduplicated.
         assert_eq!(
-            dedup.emit(with_def.clone(), false).as_deref(),
+            dedup.emit(with_def.clone(), &[], false).as_deref(),
             Some(with_def.as_slice())
         );
         assert_eq!(
-            dedup.emit(draw.clone(), false),
+            dedup.emit(draw.clone(), &[], false),
             None,
             "pure drawing matching prior defining stream's drawn ops is suppressed"
         );
         // keep = true after a defining stream delivers and transitions to last_pure.
         assert_eq!(
-            dedup.emit(draw.clone(), true).as_deref(),
+            dedup.emit(draw.clone(), &[], true).as_deref(),
             Some(draw.as_slice())
         );
-        assert_eq!(dedup.emit(draw.clone(), false), None);
+        assert_eq!(dedup.emit(draw.clone(), &[], false), None);
+        // Sub-pixel logical group offset change is never suppressed even with identical drawing ops.
+        assert_eq!(
+            dedup
+                .emit(draw.clone(), &[(1, (0., 100.))], false)
+                .as_deref(),
+            Some(draw.as_slice())
+        );
+        assert_eq!(dedup.emit(draw.clone(), &[(1, (0., 100.))], false), None);
+        assert_eq!(
+            dedup
+                .emit(draw.clone(), &[(1, (0., 100.125))], false)
+                .as_deref(),
+            Some(draw.as_slice())
+        );
+    }
+
+    #[test]
+    fn a_paint_on_another_basis_is_delivered_though_it_repeats_the_reader_s_ops() {
+        use super::super::stream::Stream;
+        let draw = vec![
+            1,
+            0,
+            0,
+            100f32.to_bits(),
+            100f32.to_bits(),
+            0,
+            0,
+            0,
+            0xff00_0000,
+        ];
+        let groups = vec![(1, (0., 50.))];
+        let paint = |drawn: f32, scale: f32| Stream {
+            ops: draw.clone(),
+            groups: groups.clone(),
+            painted_basis: Some((vec![(1, (0., drawn))], scale)),
+        };
+        let mut pictures = super::Pictures::default();
+        let mut delivered = super::Delivered::default();
+        let mut dedup = super::StreamDedup::new();
+        let mut deliver =
+            |stream| super::deliver(&mut pictures, &mut delivered, &mut dedup, stream).is_some();
+        assert!(deliver(paint(50., 2.)));
+        assert!(!deliver(paint(50., 2.)), "a repeat");
+        assert!(deliver(paint(50., 3.)), "the same ops at another scale");
+        assert!(
+            deliver(paint(20., 3.)),
+            "the same ops with the groups drawn elsewhere"
+        );
+        assert!(!deliver(paint(20., 3.)), "a repeat");
+        assert_eq!(delivered.scale, Some(3.));
+        assert_eq!(delivered.drawn, vec![(1, (0., 20.))]);
     }
 
     #[test]
@@ -719,12 +863,10 @@ component App
                 .unwrap_or_default()
                 .to_owned()
         };
-        let paint = |p: &mut Presenter<()>| -> Vec<u32> {
+        let paint = |p: &mut Presenter<()>| -> super::super::stream::Stream {
             let frame = p.display_frame().expect("frame");
             p.display_complete(&frame);
-            crate::canvas::FINISHED
-                .with(|f| f.borrow_mut().take())
-                .expect("canvas op stream")
+            crate::canvas::stream::take_finished().expect("canvas op stream")
         };
 
         let (mut p, error) = Presenter::boot_with_fixture_fonts(
@@ -751,7 +893,7 @@ component App
 
         // Prime frame #1 before adoption (phone, no mouse): defines its font face.
         let stale = paint(&mut p);
-        assert!(crate::canvas::drawing(&stale).expect("valid stream").1);
+        assert!(crate::canvas::drawing(&stale.ops).expect("valid stream").1);
         pictures.painted(p.picture_carried(), true, None, false, false);
         primed.set(Some(stale.clone()));
         assert!(primed.is_queued());
@@ -786,14 +928,16 @@ component App
 
         // Next frame paints fresh ops (not the stale primed stream) and re-emits its own definitions.
         let replacement = primed.take().unwrap_or_else(|| paint(&mut p));
-        assert_ne!(replacement, stale);
+        assert_ne!(replacement.ops, stale.ops);
         assert!(
-            crate::canvas::drawing(&replacement)
+            crate::canvas::drawing(&replacement.ops)
                 .expect("valid stream")
                 .1,
             "replacement first frame must emit its own font/row definitions"
         );
-        assert!(dedup.emit(replacement.clone(), false).is_some());
+        assert!(dedup
+            .emit(replacement.ops.clone(), &replacement.groups, false)
+            .is_some());
 
         // Subsequent frame after delivery reuses already-defined faces (incremental stream).
         assert_eq!(
@@ -803,7 +947,7 @@ component App
         assert_eq!(discards, 1, "no queued primed frame to discard");
         let incremental = primed.take().unwrap_or_else(|| paint(&mut p));
         assert!(
-            !crate::canvas::drawing(&incremental)
+            !crate::canvas::drawing(&incremental.ops)
                 .expect("valid stream")
                 .1,
             "incremental frame reuses font definitions from the delivered first frame"
@@ -830,9 +974,11 @@ component App
         assert_eq!(pictures.take(&mut launch), 0);
         assert_eq!(facts(&p), "none false none");
         let tv_frame = primed.take().unwrap_or_else(|| paint(&mut p));
-        assert_ne!(tv_frame, phone_primed);
+        assert_ne!(tv_frame.ops, phone_primed.ops);
         assert!(
-            crate::canvas::drawing(&tv_frame).expect("valid stream").1,
+            crate::canvas::drawing(&tv_frame.ops)
+                .expect("valid stream")
+                .1,
             "TV replacement frame must emit its own definitions"
         );
 

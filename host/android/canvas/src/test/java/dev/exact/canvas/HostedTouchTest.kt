@@ -85,6 +85,7 @@ class HostedTouchTest {
             @Implementation @JvmStatic fun scrolled(id: Int, x: Float, y: Float, rev: Int) {
                 scrolls.add(y); deltas.add(Triple(id, x, y))
             }
+            @Implementation @JvmStatic fun streamScale() = Device.scale(org.robolectric.RuntimeEnvironment.getApplication())
             @Implementation @JvmStatic fun scrollers(): IntArray? {
                 if (deltas.isEmpty()) return null
                 val scale = Device.scale(org.robolectric.RuntimeEnvironment.getApplication())

@@ -380,6 +380,73 @@ fn a_move_fully_clamped_at_the_end_repeats_the_statement() {
 }
 
 #[test]
+fn a_scroller_a_driver_moves_is_stated_where_its_scroll_stopped_and_how_far_it_goes() {
+    let mut p = boot(PAGE_OF_SCROLLERS);
+    let inner = id(&p, "inner");
+    let stated = |words: [i32; 6]| {
+        (
+            words[0],
+            words.map(|w| f32::from_bits(w as u32))[1..].to_vec(),
+        )
+    };
+    // At its top, its rows in no group the last paint drew: where it is, at 2 pixels a point.
+    assert_eq!(
+        p.reader_driven(inner, &[], 2.).map(stated),
+        Some((inner as i32, vec![0., 0., 0., 300., 0.]))
+    );
+    // Where a scroll left it; one past its end stops there, and the next moves nothing.
+    assert!(p.scroll_by(inner, 250.25));
+    assert_eq!(
+        p.reader_driven(inner, &[], 2.).map(stated),
+        Some((inner as i32, vec![250.25, 500.5, 0., 300., 0.]))
+    );
+    assert!(p.scroll_by(inner, 100.));
+    assert!(!p.scroll_by(inner, 10.));
+    // Its rows where the last paint drew its group, on the painter's pixel.
+    assert_eq!(
+        p.reader_driven(inner, &[(inner, (0., 299.9))], 2.)
+            .map(stated),
+        Some((inner as i32, vec![300., 600., 0., 300., 0.]))
+    );
+    // With a safe-area claim (20 top reach, 50 top inset -> -30 displacement), the logical offset stays 0 while the
+    // painted pixel and claim displacement carry -30 so the reader computes 0 translation and samples at logical 0.
+    assert!(p.scroll_by(inner, -300.));
+    assert!(p.set_scroll_claim(inner, Some(([20., 0., 0., 0.], [50., 0., 0., 0.]))));
+    p.frame();
+    assert_eq!(
+        p.reader_driven(inner, &[(inner, (0., -30.))], 1.)
+            .map(stated),
+        Some((inner as i32, vec![0., -30., 0., 330., -30.]))
+    );
+    assert_eq!(
+        p.reader_driven(inner, &[], 1.).map(stated),
+        Some((inner as i32, vec![0., -30., 0., 330., -30.]))
+    );
+    // Neither the page nor a scroller the reader is told of.
+    assert_eq!(p.reader_driven(PAGE, &[], 2.), None);
+    p.reader_under(200., 240., 1.);
+    assert!(p.reader_knows(inner));
+    assert_eq!(p.reader_driven(inner, &[], 2.), None);
+}
+
+#[test]
+fn claimed_scroll_displacement_matches_reader_addition_order_at_3x() {
+    let claim = crate::safe_area::ScrollClaim {
+        reach: [20., 0., 0., 0.],
+        insets: [50., 0., 0., 0.],
+    };
+    let offset = 1004.164_f32;
+    let scale = 3.0_f32;
+    let claim_y = claim.displacement((0., 0.)).1;
+    let painted_px = crate::paint::grid::device_pixel(claim.displacement((0., offset)).1, scale);
+    let reader_px = crate::paint::grid::device_pixel(offset + claim_y, scale);
+    assert_eq!(
+        painted_px, reader_px,
+        "painter and reader must evaluate the same floating-point claim displacement"
+    );
+}
+
+#[test]
 fn a_scroll_the_app_makes_moves_the_revision_on_and_drops_a_stale_move() {
     let mut p = boot(PAGE_OF_SCROLLERS);
     let page = id(&p, "page");

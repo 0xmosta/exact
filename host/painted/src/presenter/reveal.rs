@@ -122,23 +122,11 @@ impl<D: DataSource> Presenter<D> {
     /// tap's clear of a sticky box).
     pub(crate) fn scroll_by(&mut self, id: ViewId, dy: f32) -> bool {
         self.restore_scroll_anchors();
-        let kernel = self.host.kernel();
-        let Some(node) = kernel.node(id) else {
+        let Some((min, max)) = self.travel_down(id) else {
             return false;
         };
-        let bounds = self.display.bounds(kernel, id).unwrap_or_else(|| {
-            let limits = self.collection_scroll_limits();
-            self.brush.scroll_bounds(
-                kernel,
-                self.host.content_region(),
-                &node,
-                limits.get(&id).copied(),
-                &|id| self.host.presented(id),
-                self.host.scaled_presented(),
-            )
-        });
         let off = self.scroll.get(&id).copied().unwrap_or((0.0, 0.0));
-        let ny = (off.1 + dy).clamp(bounds.min.1.min(0.0), bounds.max.1.max(0.0));
+        let ny = (off.1 + dy).clamp(min, max);
         let moved = self.anchor_input(id, off, dy, (off.0, ny));
         if ny == off.1 && moved.is_none_or(|dy| dy == 0.) {
             return false;
@@ -152,6 +140,25 @@ impl<D: DataSource> Presenter<D> {
             self.host.log(error);
         }
         true
+    }
+
+    /// The least and greatest offset down `id` scrolls to, in points, as [`Self::scroll_by`] clamps it; `None` for a
+    /// node that is gone.
+    pub(crate) fn travel_down(&self, id: ViewId) -> Option<(f32, f32)> {
+        let kernel = self.host.kernel();
+        let node = kernel.node(id)?;
+        let bounds = self.display.bounds(kernel, id).unwrap_or_else(|| {
+            let limits = self.collection_scroll_limits();
+            self.brush.scroll_bounds(
+                kernel,
+                self.host.content_region(),
+                &node,
+                limits.get(&id).copied(),
+                &|id| self.host.presented(id),
+                self.host.scaled_presented(),
+            )
+        });
+        Some((bounds.min.1.min(0.0), bounds.max.1.max(0.0)))
     }
 
     /// A target whose middle (`at`) a sticky box of its own scroller covers, as the tap's own hit test finds it (the

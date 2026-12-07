@@ -294,6 +294,8 @@ pub(crate) use picture::SURFACE_IMAGE_BASE;
 #[cfg(target_os = "android")]
 use reader::{monotonic_ns, Section};
 pub use stream::drawing;
+#[cfg(target_os = "android")]
+pub use stream::Stream;
 
 thread_local! {
     /// The last finished recording and the pictures it introduced.
@@ -1103,6 +1105,8 @@ pub struct CanvasHost<D: DataSource> {
     /// The last paint: what it showed besides scroll offsets, the offsets,
     /// and its scrollers with the offsets their rows were drawn at.
     painted: Option<scroll::Painted>,
+    /// Scroll group logical offsets, displaced paint offsets, and scale paired with the last delivered stream.
+    delivered: present::Delivered,
     /// Frames since the last paint that moved it instead, and when the
     /// last of them was (ms).
     moved: u32,
@@ -1199,8 +1203,8 @@ impl<D: DataSource + Default> CanvasHost<D> {
     }
 
     /// One turn: the presenter's work, then a recording when anything
-    /// changed. `Some` is the new op stream (valid until the next call).
-    pub fn frame(&mut self, vsync: bool) -> Option<Vec<u32>> {
+    /// changed. `Some` is the new op stream with its scroll groups' logical offsets.
+    pub fn frame(&mut self, vsync: bool) -> Option<stream::Stream> {
         self.p.timer_visibility(false);
         // After the first frame: the windows' lead, realized off the frame.
         if self.painted_once && !self.lead && !self.responding {
@@ -1220,7 +1224,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
         frame
     }
 
-    fn frame_held(&mut self, now: f64, vsync: bool) -> Option<Vec<u32>> {
+    fn frame_held(&mut self, now: f64, vsync: bool) -> Option<stream::Stream> {
         // A frame a scroll step asks for: replies and pictures arrive through
         // [`CanvasHost::poll`] when their fds wake, so this one skips them.
         let quick = self.scroll_hold.quick();
@@ -1291,7 +1295,12 @@ impl<D: DataSource + Default> CanvasHost<D> {
             if self.move_tracks && self.p.host().lowered_epoch() != self.tracks.epoch {
                 self.tracks.send(&self.p, self.origin_ns, &mut shift);
             }
-            return Some(shift);
+            let groups = self.shifted_groups();
+            return Some(stream::Stream {
+                ops: shift,
+                groups,
+                painted_basis: None,
+            });
         }
         if !self.p.dirty() && !self.owed_at(now) {
             return None;
@@ -1323,9 +1332,9 @@ impl<D: DataSource + Default> CanvasHost<D> {
         self.paint_by = None;
         self.force = false;
         self.quiet = None;
-        let mut ops = FINISHED.with(|f| f.borrow_mut().take())?;
-        self.tracks.send(&self.p, self.origin_ns, &mut ops);
-        Some(ops)
+        let mut stream = stream::take_finished()?;
+        self.tracks.send(&self.p, self.origin_ns, &mut stream.ops);
+        Some(stream)
     }
 
     /// Drain the wakes (executor replies, decoded images, the update store's
@@ -1395,7 +1404,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
         }
         let ops = self
             .painted
-            .as_ref()?
+            .as_mut()?
             .shift(&mut self.p, self.quiet, self.scale, reader_only)?;
         self.moved += 1;
         self.moved_at = at;

@@ -223,6 +223,7 @@ class ScrollingTest {
         val s = f.scroller()
         s.own = true
         s.pendX = 3f
+        f.view.deviceScale = 2f
         // The second landscape page moves to 411 points when the new range ends at 822.
         f.scrolling.told(intArrayOf(2f.toBits(), 1, 1, 1, 411f.toBits(), 0, 822f.toBits(), 0, 822f.toBits(), 0, 0, 0))
         assertEquals(822f, s.at(true), 0f)

@@ -26,7 +26,7 @@ fn a_reader_scroll_that_moves_a_scroll_timeline_consumer_repaints() {
     let mut p = boot(&crate::test_plan(BAR));
     paint(&mut p);
     let (list, other, bar) = (named(&p, "list"), named(&p, "other"), named(&p, "bar"));
-    let painted = Painted::capture(&p).unwrap();
+    let mut painted = Painted::capture(&p).unwrap();
     p.reader_under(30., 50., 1.);
     p.reader_under(30., 150., 1.);
     p.reader_scrollers(&painted.groups, 1.).unwrap();
@@ -63,7 +63,7 @@ component App
     paint(&mut p);
     let (list, card) = (named(&p, "list"), named(&p, "card"));
     let opacity = p.host().presented(card).opacity;
-    let painted = Painted::capture(&p).unwrap();
+    let mut painted = Painted::capture(&p).unwrap();
     p.reader_under(30., 50., 1.);
     assert_eq!(p.reader_scrolled(list, (0., 40.), 0), Some((0., 40.)));
     assert!((p.host().presented(card).opacity - opacity).abs() > 0.05);
@@ -104,7 +104,7 @@ component App
     assert!((p.host().presented(card).opacity - opacity).abs() > 0.05);
     assert!(p.display_complete(&frame));
     super::super::FINISHED.with(|f| f.borrow_mut().take());
-    let painted = Painted::capture(&p).unwrap();
+    let mut painted = Painted::capture(&p).unwrap();
     p.reader_under(30., 150., 1.);
     assert_eq!(p.reader_scrolled(other, (0., 50.), 0), Some((0., 50.)));
     assert!(painted.shift(&mut p, None, 1., false).is_none());

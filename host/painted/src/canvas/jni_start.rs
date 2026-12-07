@@ -141,7 +141,7 @@ macro_rules! canvas_jni_start {
         /// host and its first frame. The
         /// host's `Rc`s move with it whole; nothing on the booting thread
         /// keeps one (its image and executor threads hold only `Send` state).
-        struct Booted(Host, Option<Vec<u32>>);
+        struct Booted(Host, Option<$crate::canvas::Stream>);
         // SAFETY: see above: the booting thread lets go of all of it.
         unsafe impl Send for Booted {}
         static BOOTED: std::sync::Mutex<Option<Result<Booted, String>>> =
