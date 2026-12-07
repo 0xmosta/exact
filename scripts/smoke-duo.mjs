@@ -23,8 +23,8 @@
 // exits 0, the convention for a missing carrier. The device is turned by the
 // same helper (CoreDevice's orientation commands do not turn the Duo, LLP 1008
 // §9): the suite starts it upright, and the rotate, resize and web legs turn it.
-// `--only insets,keyboard-bar,lab,arrangement,reading,navigation,more-editor,navigation-gestures,host-navigation,host,rotate,resize,web` runs the named legs; the keyboard checks
-// run only when a probe shows a software keyboard on this simulator.
+// `--only insets,keyboard-bar,lab,arrangement,reading,navigation,more-editor,navigation-gestures,host-navigation,host,rotate,resize,web,safe-areas`
+// runs the named legs; the keyboard checks run only when a probe shows a software keyboard on this simulator.
 import { runTests } from './agent-test.mjs';
 import { hasSimulatorHinge, hingeHelper, simulatorTurns } from './duo/hinge.mjs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -943,9 +943,9 @@ async function suite({ open: openSession, check: record }, reset) {
       });
     } catch (e) { check(false, `duo-lab: ${e.message}`); } finally { await s.close(); }
   }
-
   if (leg('search')) await (await import('./duo/search.mjs')).searchDuo({ root: ROOT, out, compile, plans, open, pose, settle, check });
   if (leg('search-background')) await (await import('./duo/search.mjs')).searchBackgroundDuo({ root: ROOT, compile, plans, open, pose, settle, check });
+  if (leg('safe-areas')) { where = 'safe-areas'; await (await import('./duo/safe-areas.mjs')).safeAreasDuo({ root: ROOT, open, pose, settle, check, record, hinge, scrollFrame }); }
   if (leg('more-editor')) { where = 'more-editor'; await (await import('./duo/more-editor.mjs')).moreEditorDuo({ root: ROOT, compile, plans, open, pose, settle, check, editing, held, keyboard, rose, nativeTabBar, upright: async (s) => s.rotate(TURNED[onCover(await s.layout()) ? 'cover' : 'inner'].portrait[0]) }); }
   // UIKit's Back, located by XCTest rather than the authored placeholder.
   if (leg('navigation') && plans['pushed-title']) {
