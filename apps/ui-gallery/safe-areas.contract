@@ -51,10 +51,10 @@ component InsetReadout
       text label font-size=13 font-weight=600
       text `Safe area: top ${top} · right ${right} · bottom ${bottom} · left ${left}` class=SafeNumbers testId=`inset-${id}`
       column position="absolute" top=0 left=0 width=0 height=0 overflow="hidden" visibility="hidden" aria-hidden=true
-        column position="absolute" width=1 height="var(--exact-safe-area-inset-top)" resize=sized("top") testId=`probe-${id}-top`
-        column position="absolute" width=1 height="var(--exact-safe-area-inset-bottom)" resize=sized("bottom") testId=`probe-${id}-bottom`
-        column position="absolute" height=1 width="var(--exact-safe-area-inset-left)" resize=sized("left") testId=`probe-${id}-left`
-        column position="absolute" height=1 width="var(--exact-safe-area-inset-right)" resize=sized("right") testId=`probe-${id}-right`
+        column position="absolute" width=1 height="var(--exact-owner-safe-area-inset-top, var(--exact-safe-area-inset-top))" resize=sized("top") testId=`probe-${id}-top`
+        column position="absolute" width=1 height="var(--exact-owner-safe-area-inset-bottom, var(--exact-safe-area-inset-bottom))" resize=sized("bottom") testId=`probe-${id}-bottom`
+        column position="absolute" height=1 width="var(--exact-owner-safe-area-inset-left, var(--exact-safe-area-inset-left))" resize=sized("left") testId=`probe-${id}-left`
+        column position="absolute" height=1 width="var(--exact-owner-safe-area-inset-right, var(--exact-safe-area-inset-right))" resize=sized("right") testId=`probe-${id}-right`
 
 component HostNote
   props
@@ -80,7 +80,7 @@ component SafeAreasIndex
       text "How the screen's container sets its safe area." font="-exact-subheadline" color="-exact-secondary-label" padding-bottom=8 testId="intro-safe-areas"
       InsetReadout(label="This page", id="index")
       text "Beside a sidebar that floats over the page, as on an iPad or an open iPhone Duo, the page's leading inset is the sidebar's width." class=SafeNote
-      text "On iOS a screen's safe area is its container's, as UIKit gives each view controller its own: the bars above and below it, and the sheet, popover or cover it is presented in. A box reads it as var(--exact-safe-area-inset-top) and the other edges, while env(safe-area-inset-top) is the window's. Most scenarios show their numbers, and a presented one that clears none of them itself also marks them as orange strips." class=SafeNote padding-top=4
+      text "On iOS a screen's safe area is its container's, as UIKit gives each view controller its own: the bars above and below it, and the sheet, popover or cover it is presented in. Each screen starts inside its content root, so a box inside it reads 0 for var(--exact-safe-area-inset-top) unless the screen ignores that edge with -exact-safe-area-ignore; var(--exact-owner-safe-area-inset-top) reads the container's own inset, while env(safe-area-inset-top) is the window's. Most scenarios show their container's numbers, and a presented one that ignores its container also marks them as orange strips." class=SafeNote padding-top=4
 
       text "Bars" role="heading" aria-level=2 class=SafeHeading
       text "A pushed screen's top inset is the status bar and the navigation bar; a toolbar, or a search field UIKit carries to the bottom, adds to its bottom inset." class=SafeNote
@@ -132,8 +132,8 @@ component SafeAreasIndex
         button press=open("panes") testId="safe-open-panes"
           text "Arranged panes"
 
-      text "Not shown yet" role="heading" aria-level=2 class=SafeHeading
-      text "A box's own safe area where a bar covers only part of it, and the safe-area padding, extra insets and bars an app declares, come with Exact's next layout and are not on this page yet." class=SafeNote testId="safe-not-yet"
+      text "More in Duo Lab" role="heading" aria-level=2 class=SafeHeading
+      text "A box's own safe area where a bar covers only part of it, safe-area padding, extra insets, authored bars and moving edges are exercised in Duo Lab." class=SafeNote testId="safe-more"
 
 component SafeAreaScenario
   props
@@ -257,8 +257,8 @@ component SafeAreaScenario
           button press=write("")
             text "Clear"
       if scenario == "cover"
-        scroll id=`safe-scroll-${scenario}` flex=1 min-height=0 padding-top="var(--exact-safe-area-inset-top)" padding-bottom="var(--exact-safe-area-inset-bottom)" padding-left="calc(var(--exact-safe-area-inset-left) + 16px)" padding-right="calc(var(--exact-safe-area-inset-right) + 16px)" testId="safe-scroll"
-          column row-gap=12 padding-top=12
+        scroll id=`safe-scroll-${scenario}` flex=1 min-height=0 -exact-safe-area-ignore="container left right" box-sizing="border-box" padding-left="calc(var(--exact-safe-area-inset-left) + 16px)" padding-right="calc(var(--exact-safe-area-inset-right) + 16px)" testId="safe-scroll"
+          column row-gap=12 padding-top="calc(var(--exact-safe-area-inset-top) + 12px)" padding-bottom="var(--exact-safe-area-inset-bottom)"
             text "Full-screen cover" role="heading" aria-level=1 font-size=28 font-weight=700
             text (host == "ios" ? "It covers the window, so its safe area is the window's: the status bar, the camera's housing and the home indicator. Its background reaches the glass, and what it holds pads by the inset." : (host == "android" ? "It covers the page, which Android fits inside the system bars, so its numbers read 0." : (host == "macos" ? "On the Mac it covers the window's content, the sidebar beside the page too, so its safe area is the window's: the title bar at its top. What it holds pads by the inset." : "It covers the window, so its safe area is the window's, as the host reports it; what it holds pads by the inset."))) class=SafeNote
             HostNote(host=host)
@@ -270,10 +270,10 @@ component SafeAreaScenario
               button press=back autofocus=true testId="safe-done"
                 text "Done"
       if sheet
-        // A browser's sheet clears its foot with a bottom border; a browser's popover and the native hosts pad it, the
-        // popover zeroing that border so it clears the foot once should it fall back to a narrow sheet
-        scroll id=`safe-scroll-${scenario}` flex=1 min-height=0 padding-top=(authoredHeader or inFlowTop ? none : "var(--exact-safe-area-inset-top)") padding-left=(authoredHeader ? none : "var(--exact-safe-area-inset-left)") padding-right=(authoredHeader ? none : "var(--exact-safe-area-inset-right)") padding-bottom=(authoredHeader or host == "web" and not popover ? none : "var(--exact-safe-area-inset-bottom)") border-bottom=(host == "web" and popover ? "0px solid transparent" : none) testId="safe-scroll"
-          column padding=16 row-gap=12
+        // A browser's sheet clears its foot with a bottom border; a browser's popover and the native hosts inset or pad it,
+        // the popover zeroing that border so it clears the foot once should it fall back to a narrow sheet
+        scroll id=`safe-scroll-${scenario}` flex=1 min-height=0 -exact-safe-area-ignore=(authoredHeader ? none : "container left right") box-sizing="border-box" padding-left=(authoredHeader ? none : "var(--exact-safe-area-inset-left)") padding-right=(authoredHeader ? none : "var(--exact-safe-area-inset-right)") border-bottom=(host == "web" and popover ? "0px solid transparent" : none) testId="safe-scroll"
+          column padding-left=16 padding-right=16 padding-top=(authoredHeader or inFlowTop ? "16px" : "calc(var(--exact-safe-area-inset-top) + 16px)") padding-bottom=(authoredHeader or host == "web" and not popover ? "16px" : "calc(var(--exact-safe-area-inset-bottom) + 16px)") row-gap=12
             HostNote(host=host)
             InsetReadout(label="Its safe area", id=scenario)
             text presentationNote(host, scenario) class=SafeNote
