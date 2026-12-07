@@ -229,10 +229,10 @@ impl Lowerer<'_> {
         file: &File,
         root: &Component,
         bindable: bool,
-        asset_root: Option<&std::path::Path>,
+        dirs: crate::Roots<'_>,
         params: Vec<crate::params::ParamToken>,
     ) -> exact_kernel::style::theme::ThemeScope {
-        crate::icons::clear(asset_root);
+        crate::icons::clear(dirs.manifest);
         ROLES.with(|r| r.borrow_mut().clear());
         crate::control_roles::note_accent(None);
         AXES.with(|axes| axes.borrow_mut().clear());
@@ -323,7 +323,7 @@ impl Lowerer<'_> {
         let typing = rows::Typing::new(scope.clone(), self.types.shapes.clone());
         let declared = std::sync::Arc::new(
             rows::Declared::new(self.declared_fonts.clone(), self.font_files.clone()).with_assets(
-                asset_root.map(std::path::Path::to_path_buf),
+                dirs.assets.map(std::path::Path::to_path_buf),
                 file.package_designs.clone(),
             ),
         );
@@ -413,7 +413,7 @@ impl Lowerer<'_> {
         };
         // Each SVG under the assets of the root whose file writes it (stage 13).
         let home = |icon: &forma::Icon| {
-            crate::icons::Home::of(icon, asset_root, &file.package_designs, &kinded)
+            crate::icons::Home::of(icon, dirs.assets, &file.package_designs, &kinded)
         };
         let refused = crate::icons::declare(
             &folding.icons,

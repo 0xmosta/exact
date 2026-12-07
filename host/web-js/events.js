@@ -27,8 +27,8 @@ import {
 import { Owner, onEnd, onMount, Origin, Media, inflight, Sounds, Flushing, FocusQueue, commit, Writes, Finishes, deferForReplacement, Poisoned, withTraversal } from './rt.js';
 import { clock, advanceBeforeInput } from './clock.js';
 import { Mutations } from './resources.js';
-import { start, adoptDropTarget } from './mount.js';
-import { Ids } from './tree.js';
+import { start, adoptDropTarget, adopting } from './mount.js';
+import { Ids, Hooks } from './tree.js';
 import { input } from './pieces.js';
 import { guardFileDrops } from '../web/drag-input.js';
 // `Propagating`: the pointer's down or up a handler is running for, which its `stopPropagation()` reaches, and a down
@@ -290,9 +290,59 @@ export const onComposition = (e, kind, f) => {
   });
 };
 // A finger has no hover, as on iOS (LLP 1008): its tap sends an enter and a leave around itself.
+// Ignore events targeting an SVG `<use>` shadow copy of `e`: a `use` instance hovers as its `use` (LLP 1055.000 D17).
+// Adopting a rendered document reconciles the current mouse or pen `:hover` path in registration (outermost-first)
+// order once adoption stands, so a pointer already resting on a slice before activation delivers its initial enter once.
+let adoptedHover = null,
+  hoverPointer = null,
+  watchingHoverPointer = false;
+const canReconcileHover = () => {
+  const pt = hoverPointer ?? globalThis.exact?.pt ?? null;
+  if (pt) return pt === 'mouse' || pt === 'pen';
+  return (
+    globalThis.document?.documentElement?.dataset?.exactInput !== 'touch' &&
+    (typeof matchMedia !== 'function' || matchMedia('(any-hover: hover)').matches)
+  );
+};
+const flushAdoptedHover = ok => {
+  if (!adoptedHover?.length) return;
+  if (!ok) {
+    adoptedHover = adoptedHover.filter(([e, own]) => e.isConnected && !own?.gone);
+    if (!adoptedHover.length) adoptedHover = null;
+    return;
+  }
+  const pending = adoptedHover;
+  adoptedHover = null;
+  const run = () => {
+    if (!canReconcileHover()) return;
+    for (const [e, own, set] of pending) if (e.isConnected && !own?.gone && e.matches?.(':hover')) set(true);
+  };
+  if (Flushing) FocusQueue.push(run);
+  else run();
+};
 export const onHover = (e, kind, f, l) => {
-  l('pointerenter', ev => ev.pointerType === 'touch' || f(true));
-  return l('pointerleave', ev => ev.pointerType === 'touch' || f(false));
+  // Unknown until an observed or reconciled edge so a first `pointerleave` under a resting pointer still fires.
+  let inside;
+  const set = over => {
+    if (inside === over) return;
+    inside = over;
+    f(over);
+  };
+  if (!watchingHoverPointer && typeof addEventListener === 'function') {
+    watchingHoverPointer = true;
+    const track = ev => {
+      if (ev.pointerType) hoverPointer = ev.pointerType;
+    };
+    for (const t of ['pointerover', 'pointerdown', 'pointermove'])
+      addEventListener(t, track, { capture: true, passive: true });
+  }
+  l('pointerenter', ev => ev.pointerType === 'touch' || ev.target !== e || set(true));
+  const out = l('pointerleave', ev => ev.pointerType === 'touch' || ev.target !== e || set(false));
+  if (adopting()) {
+    Hooks.adopted = flushAdoptedHover;
+    (adoptedHover ??= []).push([e, Owner, set]);
+  }
+  return out;
 };
 export const onFocusWithin = (e, kind, f, l) =>
   l(kind, ev => {

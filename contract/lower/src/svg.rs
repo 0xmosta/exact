@@ -7,7 +7,7 @@
 //! `keyframes Name` lowers to one plan row of CSS text; `animation` and its
 //! longhands lower to one `animation` row per node, composed here; an SVG
 //! element may sit only in an `svg` or `g`, takes only what applies to it,
-//! and handles no events (its `svg` is the one hit and accessibility box).
+//! and handles `press` and `hover` on rendering elements (LLP 1055.000 D17).
 
 use crate::{err, tags, values, LowerError, Lowerer};
 use contract_syntax::{Attr, BinOp, Expr, File, Span, TemplatePart};
@@ -218,7 +218,7 @@ pub(crate) fn svg_only_prop(attr: &str) -> bool {
 }
 
 /// The elements an SVG-specific attribute belongs to.
-fn owners(attr: &str) -> Option<&'static [&'static str]> {
+pub(crate) fn owners(attr: &str) -> Option<&'static [&'static str]> {
     Some(match attr {
         "viewBox" | "preserveAspectRatio" => &["svg", "symbol", "marker", "pattern"],
         "markerWidth" | "markerHeight" | "refX" | "refY" | "orient" | "markerUnits" => &["marker"],
@@ -277,8 +277,8 @@ fn owners(attr: &str) -> Option<&'static [&'static str]> {
 }
 
 /// What an SVG element takes besides its own geometry: paint, opacity,
-/// motion, identity.
-fn shared(attr: &str) -> bool {
+/// cursor, motion, identity.
+pub(crate) fn shared(attr: &str) -> bool {
     matches!(
         attr,
         "fill"
@@ -321,6 +321,7 @@ fn shared(attr: &str) -> bool {
             | "text-anchor"
             | "dominant-baseline"
             | "pointer-events"
+            | "cursor"
             | "marker"
             | "marker-start"
             | "marker-mid"
@@ -826,7 +827,7 @@ fn check_svg_attrs_with(
         // A module tag's own prop named like an SVG attribute (`fx`)
         // is the module's (LLP 1024 D1), and a swipe's selector or retired
         // name the swipe rules judge (LLP 1057.001 §8); `swipe` itself is
-        // refused below, as every handler but `press` is.
+        // refused below, as every handler outside `press` and `hover` is.
         if crate::native::leftover(tag, a)
             || matches!(a.name.as_str(), "swipe-flick" | "swipe-follow")
             || crate::handlers::swipe::retired(&a.name).is_some()
@@ -910,52 +911,8 @@ fn check_svg_attrs_with(
                     a.span,
                 );
             }
-        } else if element
-            && !shared(&a.name)
-            // @ref LLP 1055.000 D17 — an element that renders handles
-            // events: the host hits it by `pointer-events`.
-            && !(matches!(tags::attr(&a.name), Some(tags::AttrTarget::Handler("press")))
-                && !matches!(
-                    tag,
-                    "defs"
-                        | "linearGradient"
-                        | "radialGradient"
-                        | "stop"
-                        | "symbol"
-                        | "clipPath"
-                        | "marker"
-                        | "mask"
-                        | "pattern"
-                        | "filter"
-                        | "tspan"
-                ) && !FE.contains(&tag))
-            && !((matches!(tag, "rect" | "svg" | "use" | "mask" | "pattern" | "foreignObject" | "filter")
-                || (FE.contains(&tag) && !tag.starts_with("feFunc") && !tag.ends_with("Light") && tag != "feMergeNode"))
-                && matches!(a.name.as_str(), "width" | "height"))
-            && !(matches!(tag, "use" | "linearGradient" | "radialGradient" | "pattern")
-                && a.name == "href")
-            && !(tag == "svg"
-                && matches!(a.name.as_str(), "overflow" | "overflow-x" | "overflow-y"))
-            && !(FE.contains(&tag) && (is_length_prop(&a.name) || a.name == "type"))
-        {
-            let why = if matches!(
-                tags::attr(&a.name),
-                Some(tags::AttrTarget::Handler("press"))
-            ) {
-                "a definition handles no events: it renders only where it is referenced (LLP 1055.000 D17)"
-            } else if matches!(
-                tags::attr_valued(&a.name, &a.value),
-                Some(tags::AttrTarget::Handler(_))
-            ) {
-                "an SVG element takes `press` so far; its other handlers are a later stage (LLP 1055.000 D17)"
-            } else {
-                "it does not apply to an SVG element"
-            };
-            return err(
-                "lower-svg-attr",
-                format!("`{}` on `{tag}`: {why}", a.name),
-                a.span,
-            );
+        } else if element {
+            crate::svg_attrs::check(tag, a)?;
         }
         let length = match a.name.as_str() {
             "textX" => Some("x"),

@@ -430,13 +430,14 @@ impl<D: DataSource> Presenter<D> {
         if let Some(cursor) = self.web_cursor_at(x, y) {
             return cursor;
         }
-        self.hit(x, y)
-            .and_then(|id| self.host.kernel().node(id))
-            .map(|node| {
-                node.computed_style(exact_kernel::StyleMask::INHERITED)
-                    .cursor
-            })
-            .unwrap_or_default()
+        match self.hit_cursor(x, y, PaintHit::Published) {
+            Some((_, Some(c))) => c,
+            Some((id, None)) => match self.host.kernel().node(id) {
+                Some(n) => n.computed_style(exact_kernel::StyleMask::INHERITED).cursor,
+                None => exact_kernel::Cursor::Auto,
+            },
+            None => exact_kernel::Cursor::Auto,
+        }
     }
 
     /// `blur()` drops the focus; `blur(id)` only when that node holds it.

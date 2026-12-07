@@ -61,6 +61,7 @@ mod reads;
 mod sized;
 mod style;
 mod svg_lengths;
+mod svg_use;
 mod symbols;
 mod timelines;
 

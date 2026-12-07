@@ -7346,7 +7346,20 @@ Marker `refX` also accepts `left`/`center`/`right`, and `refY` accepts
 `foreignObject` renders directly on the web, but draws nothing through SVG `use`.
 The compiler warns at a `use` whose unambiguous, unconditional literal target contains
 one (`lower-svg-use-foreign-object`). Native hosts refuse `foreignObject` at run
-time; for content on every host, position an ordinary box over the `svg`. Canvas 2D calls
+time; for content on every host, position an ordinary box over the `svg`.
+An SVG element that renders (all except definitions, filter primitives and
+`tspan`) takes `press` and `hover` on the painted shape by `pointer-events`, and
+any SVG element may set inherited `cursor` (LLP 1055.000 D17). Shape `hover` and
+`cursor` work on the web, Linux and Windows, except Linux and Windows do not hit
+SVG `text` yet; apps shipping Android, macOS or iOS refuse inner `hover`
+(`lower-svg-pointer-host`), and macOS also refuses inner `cursor`. On the outer
+`svg`, both compile everywhere (`hover` runs on web, macOS, iOS, Linux and
+Windows, while Android forwards no mouse hover yet; `cursor` applies on web,
+macOS, Linux and Windows). `focus`, `blur`, `tabindex`, `role`, `aria-*`, other
+handlers and state blocks (`:hover`, `:active`, `:focus-visible`) are refused on
+SVG elements: put other `svg`-accepted handlers or a label on `svg`, use a
+companion box (such as a legend row) for focus and accessibility, and drive
+hover paint from state set by `hover=`. Canvas 2D calls
 live in a data module, and GPU/game surfaces in their optional module. A
 hyphenated native tag must be declared by a dependency's `exact.json` `views` or
 listed in `app.json`'s `modules`. A string or `{"tag":"map-view"}` declares every host.
@@ -9658,8 +9671,10 @@ The diagnostic names this engine limit; `-exact-layout-transition` animates a
 change in the laid-out box using the existing measured projection.
 
 `cursor` takes CSS cursor keywords (`pointer`, `grab`, `grabbing`, etc.) and
-inherits. Web emits CSS; macOS maps to NSCursor with system artwork stand-ins
-where needed; iOS/tvOS/Linux ignore the hint (LLP 1001). URLs are refused.
+inherits, including onto SVG elements. Web emits CSS; macOS maps to `NSCursor`
+with system artwork stand-ins where needed; the Linux and Windows windows set the
+system cursor of that name (with `none` falling back to the default arrow); iOS,
+tvOS, Android and the Linux console ignore the hint (LLP 1001). URLs are refused.
 
 Omit `font-family` for the platform's font. `font-family` accepts literal CSS fallback lists and choices of them, including
 `"Inter, system-ui, sans-serif"` and quoted names. A family declared with

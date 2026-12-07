@@ -248,6 +248,8 @@ pub struct Shape {
     /// `pointer-events`, with what it reads: whether the shape is visible
     /// and which of its paints are set (LLP 1055.000 D17).
     pub pointer_events: crate::generated::PointerEvents,
+    /// Computed `cursor` in this instance (LLP 1055.000 D17).
+    pub cursor: crate::generated::Cursor,
     /// `visibility: visible`.
     pub visible: bool,
     /// Whether `fill` and `stroke` are other than `none`.
@@ -988,6 +990,7 @@ impl<'k> Resolver<'k, '_> {
             non_scaling: style.vector_effect == VectorEffect::NonScalingStroke,
             order: style.paint_order.0,
             pointer_events: style.pointer_events,
+            cursor: style.cursor,
             visible: !hidden,
             painted: (
                 !matches!(style.fill, Paint::None),

@@ -340,7 +340,7 @@ fn probe_view_pass_on_a_small_stack() {
                     contract_lower::lower_all(
                         &checked,
                         &analysis,
-                        None,
+                        contract_lower::Roots::default(),
                         false,
                         contract_lower::Profile::Web,
                         None,
@@ -353,7 +353,7 @@ fn probe_view_pass_on_a_small_stack() {
                 let plan = contract_lower::lower_all(
                     &checked,
                     &analysis,
-                    None,
+                    contract_lower::Roots::default(),
                     false,
                     contract_lower::Profile::Web,
                     None,

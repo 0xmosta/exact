@@ -390,7 +390,7 @@ pub fn compile_warned(src: &str) -> (Result<Plan, CompileError>, Vec<CompileErro
                 .map_err(first)?;
             compile_file_warned(
                 &file,
-                None,
+                contract_lower::Roots::default(),
                 None,
                 false,
                 Profile::Web,
@@ -963,7 +963,10 @@ fn compile_loaded(
     }
     let compiled = compile_file_warned(
         &file,
-        Some(app_root),
+        contract_lower::Roots {
+            assets: Some(app_root),
+            manifest: Some(&manifest.dir),
+        },
         strings,
         mapped,
         profile,
@@ -1021,7 +1024,15 @@ fn compile_file_output(
     mapped: impl Into<SourceOutput>,
     profile: Profile,
 ) -> Result<(Plan, Option<contract_lower::Sites>), Vec<CompileError>> {
-    compile_file_warned(file, asset_root, strings, mapped, profile, None, None)
+    compile_file_warned(
+        file,
+        contract_lower::Roots::same(asset_root),
+        strings,
+        mapped,
+        profile,
+        None,
+        None,
+    )
 }
 
 /// [`compile_file_output`], adding to `warned`, when given, the warnings of
@@ -1031,7 +1042,7 @@ fn compile_file_output(
 /// reads warnings from does not look for them.
 fn compile_file_warned(
     file: &File,
-    asset_root: Option<&Path>,
+    roots: contract_lower::Roots<'_>,
     strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
     mapped: impl Into<SourceOutput>,
     profile: Profile,
@@ -1097,7 +1108,7 @@ fn compile_file_warned(
         Ok(analysis) => contract_lower::lower_all(
             &checked,
             &analysis,
-            asset_root,
+            roots,
             output,
             profile,
             warned
@@ -1117,7 +1128,7 @@ fn compile_file_warned(
             if !refused.is_empty() {
                 return Err(each(refused, |e| e));
             }
-            if let Some(app) = asset_root {
+            if let Some(app) = roots.assets {
                 package_gpu::check(app, &checked.expanded.root.view)?;
             }
             Ok(built)

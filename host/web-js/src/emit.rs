@@ -195,6 +195,7 @@ struct Em<'a> {
     /// Whether a dynamic row can reference an element (`url(#…)`): nodes
     /// with an `id` then name it (`data-exact-id`, rt.js `Sr`).
     refs: bool,
+    use_targets: crate::svg_use::UseTargets,
     /// A development build's `data-site`, each element's plan node (LLP 1012.001.000 D6).
     site_attrs: bool,
     /// The JS dev loop's state checkpoint. Ordinary builds emit none of it.
@@ -278,11 +279,11 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     // scroller: a `scroll document`, or a root, whose projection offers a
     // route's scroller (LLP 1047.002 D1).
     let document_scroll = roots || commands::has_prop(plan, PropId::ScrollDocument);
-    let shared = motion::SharedPlan::new(plan, &sites, &parts);
     let mut em = Em {
         plan,
         sites: &sites,
         answers: answers::Answers::new(plan, &sites),
+        shared: motion::SharedPlan::new(plan, &sites, &parts),
         parts,
         uses: Uses::default(),
         out: String::new(),
@@ -319,12 +320,12 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         drag_timelines: crate::timelines::drag_timelines(plan),
         press_keyframes: rows::press_keyframes(plan),
         refs: rows::can_refer(plan),
+        use_targets: crate::svg_use::UseTargets::new(plan),
         site_attrs,
         dev_reload,
         panels: exact_runner::instance::tabs::panel_sites(plan),
         routes: navigation::deferred_route_sites(plan),
         path_arms: sites::instance_paths(plan),
-        shared,
         set_positions: said::plan_set_positions(plan),
     };
     em.heights = em.drag_targets(PropId::HeightDragFor);
@@ -777,11 +778,14 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     css.push_str(&(exact_kernel::style::roles::theme_css() + &crate::base_scale::css(plan)));
     css.push_str("#exact-root#exact-root{");
     for (i, c) in em.classes.iter().enumerate() {
-        let _ = write!(css, ".c{}{{{c}}}", i + 1);
+        if !em.use_targets.is_inline_class(i) {
+            let _ = write!(css, ".c{}{{{c}}}", i + 1);
+        }
     }
     css.push('}');
+    em.use_targets.write_classes(&mut css, &em.classes);
     css.push_str(&root_canvas);
-    css.push_str(&em.media_rules.css());
+    css.push_str(&em.media_rules.css(&em.use_targets));
     for (i, looks) in em.looks.iter().enumerate() {
         let at = format!("[data-exact-looks=\"{}\"]", i + 1);
         css.push_str(&exact_web::host::template::look_rules(&at, looks));
@@ -954,10 +958,10 @@ impl Em<'_> {
             };
             attrs.push(("data-exact-looks".into(), (at + 1).to_string()));
         }
-        if let Some(id) = self
+        let media_id = self
             .media_rules
-            .intern(i, &parts.media, i == self.sites.root)
-        {
+            .intern(i, &parts.media, i == self.sites.root);
+        if let Some(id) = media_id {
             attrs.push(("data-exact-media".into(), id.to_string()));
         }
         if let Some(id) = self.exact_id(i) {
@@ -986,25 +990,10 @@ impl Em<'_> {
         } else if default_tab_stop && !attrs.iter().any(|(k, _)| k == "tabindex") {
             attrs.push(("tabindex".into(), "0".into()));
         }
-        // A `symbol`'s content is drawn as `use`'s clones, which Chrome styles from their own attributes, not the page's
-        // class rules: its static rows go inline too (the live host writes every row inline).
-        if !css.is_empty() && self.in_symbol(i) {
-            attrs.push(("style".into(), format!("{css}{presence}")));
-        } else if !presence.is_empty() {
-            attrs.push(("style".into(), presence.clone()));
-        }
+        let class = self.static_style(i, &css, &presence, media_id, &mut attrs);
         if parts.tag == "canvas" {
             attrs.extend(style::canvas_bitmap(plan, row)?);
         }
-        let class = if css.is_empty() {
-            "0".to_string()
-        } else {
-            let at = self.class(&css);
-            if i == self.sites.root {
-                self.root_class = Some(at);
-            }
-            format!("{}", at + 1)
-        };
         self.nodes.record(i, &class, &attrs);
         let attrs_js = self.attrs_js(i, &attrs, scope);
         let text = content

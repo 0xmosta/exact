@@ -53,6 +53,7 @@ export let Adopt = false,
   // The parents whose rows a keyed list adopted: one holding rows past the list's (a page built ahead, opened at a
   // query it was not built at) is no projection of this plan either (`mount`).
   AdoptedLists = new Set();
+let Replaying = false;
 /** Build fresh inside an adopted page (a virtualized list's rows). */
 export function unadopted(f) {
   const a = Adopt;
@@ -74,19 +75,23 @@ export function adoptRow(w, f) {
   const a = Adopt;
   Adopt = true;
   const endStage = !globalThis.__exactProduction ? stageConsole?.() : null;
-  let mismatch = false;
+  let mismatch = false,
+    adopted = false;
   try {
-    return f();
+    const out = f();
+    adopted = true;
+    return out;
   } catch (e) {
     if (!(e instanceof Mismatch)) throw e;
     if (!globalThis.__exactProduction) mismatch = true;
     say(`list: a row built afresh: ${e.message}`);
+    w.textContent = '';
+    w.$n = undefined;
   } finally {
     if (!globalThis.__exactProduction) endStage?.(!mismatch);
     Adopt = a;
+    if (!a && !Replaying) Hooks.adopted?.(adopted);
   }
-  w.textContent = '';
-  w.$n = undefined;
   return unadopted(f);
 }
 /** A `head` (LLP 1048.003 D1): its node, which the kernel keeps in the tree, and its fields, the page's while it is
@@ -517,7 +522,7 @@ function lazy(x) {
 /** Adopt a waiting row in place, or build it afresh where it is not the plan's projection. The focus the row holds
  * and `nodes`, elements of it that an act is on, are found again in a row built afresh (page-checkpoint.js `keep`):
  * the answer is then each one's element there, or null. */
-function adoptLazy(x, nodes = []) {
+function adoptLazy(x, nodes = [], defer = false) {
   const [p, r, row, own, waiting] = x,
     old = r.start;
   LazyRows.delete(old);
@@ -533,9 +538,11 @@ function adoptLazy(x, nodes = []) {
   p.$n = old;
   Adopt = true;
   const endStage = !globalThis.__exactProduction ? stageConsole?.() : null;
-  let mismatch = false;
+  let mismatch = false,
+    adopted = false;
   try {
     r.s = scope(() => row(p, r.item, r.index, r.k), own);
+    adopted = true;
   } catch (e) {
     if (!(e instanceof Mismatch)) throw e;
     if (!globalThis.__exactProduction) {
@@ -560,6 +567,10 @@ function adoptLazy(x, nodes = []) {
     markRow(r);
     Adopt = a;
     p.$n = save;
+    if (!a && !Replaying) {
+      if (defer && adopted) queueMicrotask(() => Hooks.adopted?.(true));
+      else Hooks.adopted?.(adopted);
+    }
   }
 }
 // A language change adopts every waiting row, whose text is the render's (language-assets.js; a build with languages
@@ -588,8 +599,8 @@ const Waiting = {
       if (x) return x;
     }
   },
-  adopt(x, nodes) {
-    const now = adoptLazy(x, nodes);
+  adopt(x, nodes, defer) {
+    const now = adoptLazy(x, nodes, defer);
     Paint?.flush();
     return now;
   },
@@ -602,7 +613,7 @@ export function adoptDropTarget(path) {
   for (const node of path) {
     const row = node.nodeType === 1 && LazyRows.get(node);
     if (!row) continue;
-    const afresh = Waiting.adopt(row);
+    const afresh = Waiting.adopt(row, undefined, true);
     Waiting.done();
     return afresh !== undefined;
   }
@@ -714,6 +725,7 @@ export function mount(f) {
     LazyRows.clear();
   }
   Adopted = adopting && built && booted !== false;
+  if (!Adopted) Hooks.adopted?.(false);
   if (!globalThis.__exactProduction) endStage?.(Adopted);
   if (!built && adopting) {
     // The document isn't this plan's projection: build afresh (and say so).
@@ -747,7 +759,17 @@ export function mount(f) {
     LazyTask = post(slice);
   }
   root.dataset.bootMs = String(Math.round(performance.now()));
-  replay?.();
+  // Replay pre-activation input before reconciling resting hover, including lazy rows adopted during replay,
+  // so a later pointer move cannot run a hover handler that removes an earlier click's target.
+  let replayed = false;
+  Replaying = true;
+  try {
+    replay?.();
+    replayed = true;
+  } finally {
+    Replaying = false;
+    if (Adopted) Hooks.adopted?.(replayed);
+  }
 }
 /** The page's checkpoint (LLP 1048.000 D6; page-checkpoint.js `read`), read once: none on a page whose plan renders no
  * document, which links no reader. */

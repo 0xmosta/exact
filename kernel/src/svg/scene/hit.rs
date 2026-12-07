@@ -9,7 +9,7 @@
 //! `use`, as its shadow tree retargets events.
 
 use super::{Item, Kind, Scene, Shape};
-use crate::generated::{FillRule, PointerEvents};
+use crate::generated::{Cursor, FillRule, PointerEvents};
 use crate::id::ViewId;
 use crate::svg::transform::{self as tf};
 use crate::svg::{Path, Seg};
@@ -18,11 +18,16 @@ impl Scene {
     /// The element under `point`, in the `svg`'s content box's space; `None`
     /// when the point hits no element (it may still hit the `svg` itself).
     pub fn hit(&self, point: (f32, f32)) -> Option<ViewId> {
+        self.hit_cursor(point).map(|(id, _)| id)
+    }
+
+    /// Like [`Self::hit`], returning the hit shape's computed `cursor`.
+    pub fn hit_cursor(&self, point: (f32, f32)) -> Option<(ViewId, Cursor)> {
         hit_items(&self.items, point, None)
     }
 }
 
-fn hit_items(items: &[Item], point: (f32, f32), owner: Option<ViewId>) -> Option<ViewId> {
+fn hit_items(items: &[Item], point: (f32, f32), owner: Option<ViewId>) -> Option<(ViewId, Cursor)> {
     for item in items.iter().rev() {
         let Some(local) = tf::invert(item.ctm).map(|m| tf::apply(m, point)) else {
             continue;
@@ -64,7 +69,7 @@ fn hit_items(items: &[Item], point: (f32, f32), owner: Option<ViewId>) -> Option
             }
             Kind::Shape(shape) => {
                 if shape_hit(shape, local, item.ctm, point) {
-                    return Some(id);
+                    return Some((id, shape.cursor));
                 }
             }
             // Text hits by its runs' boxes once hosts report advances: owed.

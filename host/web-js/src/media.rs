@@ -65,18 +65,27 @@ impl Table {
     }
 
     /// Emit all `@media` blocks in source cascade order.
-    pub(crate) fn css(&self) -> String {
+    pub(crate) fn css(&self, use_targets: &crate::svg_use::UseTargets) -> String {
         let mut out = String::new();
         for (i, (entries, is_root)) in self.sets.iter().enumerate() {
             let id = i + 1;
+            let in_use = use_targets.has_media(id);
             for (cond, decls) in entries {
                 if decls.is_empty() {
                     continue;
                 }
-                let _ = write!(
-                    out,
-                    "@media {cond}{{#exact-root#exact-root [data-exact-media=\"{id}\"]{{{decls}}}}}"
-                );
+                if in_use {
+                    let use_sel = crate::svg_use::SELECTOR;
+                    let _ = write!(
+                        out,
+                        "@media {cond}{{#exact-root#exact-root [data-exact-media=\"{id}\"],{use_sel}[data-exact-media=\"{id}\"]{{{decls}}}}}"
+                    );
+                } else {
+                    let _ = write!(
+                        out,
+                        "@media {cond}{{#exact-root#exact-root [data-exact-media=\"{id}\"]{{{decls}}}}}"
+                    );
+                }
                 if *is_root {
                     let canvas = crate::canvas::rule(decls);
                     if !canvas.is_empty() {

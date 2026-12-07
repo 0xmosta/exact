@@ -99,6 +99,7 @@ mod style_hosts;
 pub mod style_names;
 mod surface;
 mod svg;
+mod svg_attrs;
 mod swipe_rows;
 mod symbols;
 mod tables;
@@ -123,6 +124,7 @@ pub use dataset::{data_words, hatch_words};
 pub(crate) use error::{err, err_one};
 pub use error::{DistinctSet, LowerError};
 pub use fields::Profile;
+pub use icons::Roots;
 pub use identity::compiler_identity;
 pub use lint::{lint, lint_unused};
 use lint::{unknown_attr, unknown_tag};
@@ -356,7 +358,8 @@ pub fn lower(
     _analysis: &Analysis,
     asset_root: Option<&Path>,
 ) -> Result<Plan, LowerError> {
-    lower_all(checked, _analysis, asset_root, false, Profile::Web, None)
+    let roots = Roots::same(asset_root);
+    lower_all(checked, _analysis, roots, false, Profile::Web, None)
         .map(|(plan, _)| plan)
         .map_err(|mut all| all.swap_remove(0))
 }
@@ -367,7 +370,7 @@ pub fn lower(
 pub fn lower_all(
     checked: &Checked<'_>,
     _analysis: &Analysis,
-    asset_root: Option<&Path>,
+    roots: Roots<'_>,
     output: impl Into<SourceOutput>,
     profile: Profile,
     warned: Option<(&WarningSelection, &mut Vec<LowerError>)>,
@@ -387,7 +390,8 @@ pub fn lower_all(
     let pruned = prune::prune_checked(checked);
     let lifted = panels::lift_checked(checked, pruned);
     let checked = lifted.as_ref().unwrap_or(checked);
-    let (mut asset_errors, mut notes) = asset_root
+    let (mut asset_errors, mut notes) = roots
+        .assets
         .filter(|_| !theme::retained::stops_at_retention())
         .map(|root| {
             let checking = contract_checking::Checking::new(checked);
@@ -400,7 +404,7 @@ pub fn lower_all(
         lower_with_sites(
             checked,
             &var_tokens,
-            asset_root,
+            roots,
             output,
             profile,
             warned.as_ref().map(|_| text_styles),
@@ -453,7 +457,7 @@ type Lowered = (Plan, Option<Sites>);
 fn lower_with_sites(
     checked: &Checked<'_>,
     var_tokens: &var_tokens::FileTokens<'_>,
-    asset_root: Option<&Path>,
+    roots: Roots<'_>,
     output: SourceOutput,
     profile: Profile,
     text_styles: Option<&mut warnings::TextStyles>,
@@ -564,7 +568,7 @@ fn lower_with_sites(
     };
     // A refusal that stops lowering is said after those collected before it
     // (a refused token, then a statement no plan can hold), never in their place.
-    match lower_body(&mut l, checked, asset_root) {
+    match lower_body(&mut l, checked, roots) {
         Ok(()) if l.used_event_fields != *event_fields => {
             *event_fields = l.used_event_fields;
             Ok(None)
@@ -595,7 +599,7 @@ fn lower_with_sites(
 fn lower_body(
     l: &mut Lowerer<'_>,
     checked: &Checked<'_>,
-    asset_root: Option<&Path>,
+    roots: Roots<'_>,
 ) -> Result<(), Vec<LowerError>> {
     let Checked {
         file,
@@ -606,8 +610,8 @@ fn lower_body(
     let root_types = &types.components[0];
     let params = params::tokens(file);
     theme::set_shown(params.clone());
-    l.declare_fonts(file, asset_root)?;
-    l.declare_sounds(file, asset_root)?;
+    l.declare_fonts(file, roots.assets)?;
+    l.declare_sounds(file, roots.assets)?;
     // Bound before any style is parsed, the profiles first: an entry may be
     // a profile's colour.
     let _profiles = l.declare_color_profiles(file);
@@ -615,7 +619,7 @@ fn lower_body(
         file,
         root,
         names_tokens_outside_views(file, root_types),
-        asset_root,
+        roots,
         params,
     );
     // The design server's build: what it reads is known (`retention_only`).

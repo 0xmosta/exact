@@ -214,7 +214,7 @@ function hear(root, rows) {
 function reach(ev) {
   const x = Rows.at(ev.target);
   if (!x) return;
-  const afresh = Rows.adopt(x);
+  const afresh = Rows.adopt(x, undefined, true);
   Rows.done();
   if (!afresh) return;
   // The focus moved with its row (`keep`), whose control heard its own arrive.

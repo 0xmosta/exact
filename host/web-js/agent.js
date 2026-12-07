@@ -297,14 +297,15 @@ export function install(exact, { passive = false } = {}) {
   const SPELLED = { position: 'position_type', '--exact-tint': 'tint_color', '--exact-press': 'press_scale' };
   const rowOf = prop => Object.keys(INHERITED).find(k => INHERITED[k] === prop) ?? SPELLED[prop]
     ?? prop.replace(/^border-(top|right|bottom|left)-(color|style|width)$/, 'border-$2-$1').replace(/^border-(top|bottom)-(left|right)-radius$/, 'border-radius-$1-$2').replace(/^-+/, '').replace(/-/g, '_');
-  // A class's rule may be nested: the build wraps them all in
-  // `#exact-root#exact-root { & .cN { … } }` for specificity (emit.rs).
+  // A class's rule may be nested: the build wraps them in
+  // `#exact-root#exact-root { & .cN { … } }` for specificity (emit.rs), and
+  // shadow-copied SVG classes in `:where([data-exact-use]):not(#_#a) { &.cN { … } }` (svg_use.rs).
   // A lowered node's arm class (lower.js, its rule in `#exact-arms`, last) stands where its rows were inline: a later
   // rule's declaration wins over an earlier one's, and the inline style over both.
   const declared = el => {
     const out = new Map([...el.style].map(p => [p, el.style.getPropertyValue(p)])), classes = new Set([...el.classList].map(c => '.' + c)), ruled = new Map();
     const walk = rules => { for (const r of rules) {
-      if (r.style && classes.has(r.selectorText?.replace(/^&\s+/, ''))) for (const p of r.style) ruled.set(p, r.style.getPropertyValue(p));
+      if (r.style && classes.has(r.selectorText?.replace(/^&\s*/, ''))) for (const p of r.style) ruled.set(p, r.style.getPropertyValue(p));
       if (r.cssRules) walk(r.cssRules);
     } };
     for (const sheet of document.styleSheets) { let rules; try { rules = sheet.cssRules; } catch { continue; } walk(rules); }

@@ -89,7 +89,7 @@ pub fn sharing_context(src: &str, path: Option<&Path>) -> Result<SharingContext,
     let (plan, sites) = contract_lower::lower_all(
         &checked,
         &analysis,
-        asset_root.as_deref(),
+        contract_lower::Roots::same(asset_root.as_deref()),
         true,
         contract_lower::Profile::Web,
         None,

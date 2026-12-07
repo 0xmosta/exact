@@ -16,6 +16,27 @@ use exact_forma as forma;
 use std::cell::RefCell;
 use std::path::Path;
 
+/// Directories consulted during lowering: `assets` holds files beside the
+/// compiled entry, and `manifest` holds the owning app's `app.json` and
+/// target crates (the same directory unless `--app` names a parent app).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Roots<'a> {
+    /// Entry directory for relative fonts, sounds, bundled files and icon SVGs.
+    pub assets: Option<&'a Path>,
+    /// Owning app directory whose manifest declares the shipped targets.
+    pub manifest: Option<&'a Path>,
+}
+
+impl<'a> Roots<'a> {
+    /// Use `root` as both the entry directory and the owning manifest directory.
+    pub fn same(root: Option<&'a Path>) -> Self {
+        Self {
+            assets: root,
+            manifest: root,
+        }
+    }
+}
+
 /// An icon as the build resolved it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Resolved {

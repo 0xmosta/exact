@@ -15,15 +15,15 @@ const REFUSAL = {
   chain: 'the text, or a box between it and the wrapping context, is absolutely positioned, flex or grid, a button, sets align-content, or has a percentage top or bottom; keep ordinary in-flow blocks between them, or give the text a height',
 };
 
-/** `el`'s class rule's `height`, by its class attribute in `rules` (the build nests every class rule,
- * `#exact-root#exact-root { & .cN { … } }`, emit.rs). A lowered node's class is its static class and its arm's
- * (lower.js); an arm never sets a height (lower.rs R4), so the static class's stands. */
+/** `el`'s class rule's `height`, by its class attribute in `rules` (the build nests class rules under
+ * `#exact-root#exact-root { & .cN { … } }` or `:where([data-exact-use]):not(#_#a) { &.cN { … } }`, emit.rs / svg_use.rs).
+ * A lowered node's class is its static class and its arm's (lower.js); an arm never sets a height (lower.rs R4), so the static class's stands. */
 export function classHeightOf(el, rules) {
   const c = el.getAttribute('class');
   if (!c) return '';
   if (!rules.has(c)) {
     let h = '';
-    const own = new Set(c.split(/\s+/).map(n => '.' + n)), walk = list => { for (const r of list ?? []) { if (r.style && own.has(r.selectorText?.replace(/^&\s+/, ''))) h = r.style.height || h; walk(r.cssRules); } };
+    const own = new Set(c.split(/\s+/).map(n => '.' + n)), walk = list => { for (const r of list ?? []) { if (r.style && own.has(r.selectorText?.replace(/^&\s*/, ''))) h = r.style.height || h; walk(r.cssRules); } };
     for (const sheet of document.styleSheets) walk(sheet.cssRules);
     rules.set(c, h);
   }

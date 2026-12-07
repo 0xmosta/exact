@@ -372,7 +372,7 @@ test('the capture script wakes the page for every key the shortcut rule acts on'
     [null, { key: 'ArrowLeft', code: 'ArrowLeft', altKey: true }, true, true],
     ['field', { key: 'Backspace', code: 'Backspace', ctrlKey: true }, false, false],
     ['row', { key: 'Enter', code: 'Enter', metaKey: true }, true, true],
-    ['row-child', 'Enter', true, false, { count: 0, rowCount: 1 }],
+    ['row-child', 'Enter', true, false, { clicked: 'enter' }],
     ['row', { key: 'Enter', code: 'Enter', repeat: true }, false, false, { wake: 'maybe' }],
     ['enter', 'Enter', true, false],
     ['space', 'Space', true, false],
@@ -421,7 +421,7 @@ test('the capture script wakes the page for every key the shortcut rule acts on'
       await live.goto(server.url.href);
       await live.getByTestId('open').click();
       await shortcutInputReady(live);
-      for (const [focus, init, expected, coldPrevented, { wake, count, rowCount = 0 } = {}] of rows) {
+      for (const [focus, init, expected, coldPrevented, { wake, count, rowCount = 0, clicked = focus } = {}] of rows) {
         await cold.goto(server.url.href);
         const realKey = typeof init === 'string';
         const send = realKey ? press : dispatch;
@@ -438,7 +438,7 @@ test('the capture script wakes the page for every key the shortcut rule acts on'
         if (woke) await shortcutInputReady(cold);
         expect(await cold.getByTestId('open').textContent(), row).toBe(`Count ${count ?? Number(ruleTookKey || realKey)}`);
         expect(await cold.getByTestId('row-count').textContent(), row).toBe(`Row presses ${rowCount}`);
-        if (realKey) expect(await cold.evaluate(() => [...new Set(self.clickedButtons)]), row).toEqual(rowCount ? [] : [focus]);
+        if (realKey) expect(await cold.evaluate(() => [...new Set(self.clickedButtons)]), row).toEqual(rowCount ? [] : [clicked]);
       }
     } finally { await browser.close(); server.stop(true); }
   });

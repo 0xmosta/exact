@@ -515,6 +515,8 @@ fn console_line(method: exact_runner::Console, line: &str) {
         eprintln!("console: {line}");
     }
 }
+pub(super) type Hit = (ViewId, Option<exact_kernel::Cursor>);
+
 impl<D: DataSource> Presenter<D> {
     /// Boot from entry zero or one selected generation. The selected asset
     /// roster is complete: absent names cannot fall through to `root`.
@@ -1356,17 +1358,15 @@ impl<D: DataSource> Presenter<D> {
     }
 
     fn hit_with_visibility(&mut self, x: f32, y: f32, mode: PaintHit) -> Option<ViewId> {
-        // Under an open surface of the top layer the page is inert.
-        if !self.display.contains(x, y) || self.shape_surface_open() {
-            return None;
-        }
-        self.boxes();
-        self.painted_hit(&self.boxes, x, y, mode)
-            .map(|id| self.inline_hit(id, x, y).unwrap_or(id))
+        self.hit_cursor(x, y, mode).map(|(id, _)| id)
     }
 
     /// Hit-test a slice of the latest paint, in front-to-back order.
     fn painted_hit(&self, boxes: &[PaintedBox], x: f32, y: f32, mode: PaintHit) -> Option<ViewId> {
+        self.box_hit(boxes, x, y, mode).map(|(id, _)| id)
+    }
+
+    fn box_hit(&self, boxes: &[PaintedBox], x: f32, y: f32, mode: PaintHit) -> Option<Hit> {
         boxes
             .iter()
             .rev()

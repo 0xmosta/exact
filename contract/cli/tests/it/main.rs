@@ -333,6 +333,7 @@ mod styles_rows;
 mod surface;
 mod svg;
 mod svg_basic_clips;
+mod svg_pointer;
 mod svg_use_foreign_object;
 mod swipe;
 mod swipe_fold;

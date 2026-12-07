@@ -1035,18 +1035,44 @@ impl Em<'_> {
         Ok(())
     }
 
-    /// Whether node `i` is a `symbol` or inside one (through regions' arms).
-    pub(super) fn in_symbol(&self, i: u32) -> bool {
-        let plan = self.plan;
-        let mut at = Some(i);
-        while let Some(n) = at {
-            let row = &plan.node(NodesId(n));
-            if NodeType::from_wire(row.node_type) == Some(NodeType::SvgSymbol) {
-                return true;
-            }
-            at = self.parent_of(n);
+    /// Attach static `style`, class, and `<use>` shadow-tree marks for node `i`,
+    /// returning the JS class operand (`"0"` for none, or 1-based class index).
+    pub(super) fn static_style(
+        &mut self,
+        i: u32,
+        css: &str,
+        presence: &str,
+        media_id: Option<usize>,
+        attrs: &mut Vec<(String, String)>,
+    ) -> String {
+        let scope = self.use_scope(i);
+        let inline_symbol =
+            !css.is_empty() && scope == crate::svg_use::Scope::Symbol && media_id.is_none();
+        if inline_symbol {
+            attrs.push(("style".into(), format!("{css}{presence}")));
+        } else if !presence.is_empty() {
+            attrs.push(("style".into(), presence.to_string()));
         }
-        false
+        let class_at = (!css.is_empty()).then(|| {
+            if inline_symbol {
+                self.use_targets.inline_class(css, &mut self.classes)
+            } else {
+                self.class(css)
+            }
+        });
+        if let Some(at) = class_at.filter(|_| i == self.sites.root) {
+            self.root_class = Some(at);
+        }
+        if scope != crate::svg_use::Scope::None {
+            self.use_targets.mark(class_at, media_id, attrs);
+        }
+        class_at.map_or_else(|| "0".to_string(), |at| format!("{}", at + 1))
+    }
+
+    /// Whether node `i` is inside a `symbol` or an SVG element a `use` can
+    /// clone (through regions' arms). `Symbol` takes precedence over `Target`.
+    pub(super) fn use_scope(&self, i: u32) -> crate::svg_use::Scope {
+        self.use_targets.scope(self.plan, i, |n| self.parent_of(n))
     }
 
     /// Node `i`'s parent node, through regions' arms.

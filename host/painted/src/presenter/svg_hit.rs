@@ -3,6 +3,16 @@
 use super::*;
 
 impl<D: DataSource> Presenter<D> {
+    pub(super) fn hit_cursor(&mut self, x: f32, y: f32, mode: PaintHit) -> Option<Hit> {
+        // Under an open surface of the top layer the page is inert.
+        if !self.display.contains(x, y) || self.shape_surface_open() {
+            return None;
+        }
+        self.boxes();
+        self.box_hit(&self.boxes, x, y, mode)
+            .map(|(id, c)| (self.inline_hit(id, x, y).unwrap_or(id), c))
+    }
+
     /// Whether `node` is an element drawn inside the `svg` `drawing`: the
     /// agent's tap on an `svg` presses the element at its centre, as a
     /// finger there would.
@@ -25,11 +35,11 @@ impl<D: DataSource> Presenter<D> {
         false
     }
 
-    /// What a point in box `b` hits: inside an `svg`, the element under it
-    /// by `pointer-events`; else the box itself.
-    pub(super) fn svg_hit(&self, b: &crate::paint::PaintedBox, x: f32, y: f32) -> Option<ViewId> {
+    /// What a point in box `b` hits: inside an `svg`, the element and computed
+    /// `cursor` under it by `pointer-events`; else the box itself.
+    pub(super) fn svg_hit(&self, b: &crate::paint::PaintedBox, x: f32, y: f32) -> Option<Hit> {
         let kernel = self.host.kernel();
-        let box_hit = || b.pointer_hit.then_some(b.id);
+        let box_hit = || b.pointer_hit.then_some((b.id, None));
         let Some(node) = kernel.node(b.id).filter(|n| n.node_type == NodeType::Svg) else {
             return box_hit();
         };
@@ -46,7 +56,8 @@ impl<D: DataSource> Presenter<D> {
         );
         let (lx, ly) = b.local_point(x, y)?;
         scene
-            .hit((lx - content.0, ly - content.1))
+            .hit_cursor((lx - content.0, ly - content.1))
+            .map(|(id, c)| (id, Some(c)))
             // A root-none can still contain an explicitly auto child. The
             // resolved scene also owns use-instance styles; do not refilter a
             // shape's hit using the referenced node's uninstanced style.
@@ -139,5 +150,71 @@ mod tests {
         );
         assert_eq!(p.hit(130., 150.), Some(id(&p, "left")));
         assert_eq!(p.hit(170., 150.), Some(id(&p, "right")));
+    }
+
+    #[test]
+    fn svg_shape_hover_cursor_pointer_events_and_touch() {
+        use exact_kernel::Cursor;
+        use exact_runner::Value;
+
+        let mut p = boot(
+            r##"component App
+  state log = ""
+  state picked = ""
+  action note(tag: string, over: bool)
+    log = log == "" ? `${tag}${over ? "+" : "-"}` : `${log} ${tag}${over ? "+" : "-"}`
+  action pick(s: string)
+    picked = s
+  view
+    main width=400 height=400
+      svg width=260 height=100 viewBox="0 0 260 100" hover=note("s") cursor="crosshair"
+        defs cursor="wait"
+          path id="plain" d="M0 0 L40 0 L40 40 L0 40 Z" fill="#6366f1" hover=note("plain")
+          path id="piece" d="M0 0 L40 0 L40 40 L0 40 Z" fill="#ec4899" hover=note("piece") cursor="grab"
+        g hover=note("g")
+          path d="M10 10 L90 10 L90 90 Z" fill="#2563eb" hover=note("a")
+          path d="M10 10 L10 90 L90 90 Z" fill="#16a34a" press=pick("b") hover=note("b") cursor="pointer"
+        rect x=50 y=10 width=40 height=40 fill="#f59e0b" pointer-events="none" hover=note("cover") cursor="grab"
+        use href="#plain" x=110 y=10 hover=note("u") cursor="pointer"
+        use href="#piece" x=160 y=10 hover=note("p") cursor="pointer"
+        use href="#src" x=210 y=10 hover=note("v") cursor="pointer"
+      svg id="src" width=40 height=40 viewBox="0 0 40 40" cursor="grab"
+        rect width=40 height=40 fill="#0ea5e9" hover=note("src")
+"##,
+        );
+        let slot = |p: &Presenter<()>, k| {
+            p.host
+                .runner()
+                .slot(k)
+                .and_then(Value::as_str)
+                .unwrap()
+                .to_owned()
+        };
+        let mut want = String::new();
+        for (x, y, t, delta, cursor) in [
+            (70., 30., 10., "s+ g+ a+", Cursor::Crosshair),
+            (72., 32., 20., "", Cursor::Crosshair),
+            (30., 70., 30., "a- b+", Cursor::Pointer),
+            (5., 5., 40., "b- g-", Cursor::Crosshair),
+            (130., 30., 45., "u+", Cursor::Pointer),
+            (180., 30., 47., "u- p+", Cursor::Grab),
+            (230., 30., 49., "p- v+", Cursor::Grab),
+            (300., 200., 50., "v- s-", Cursor::Auto),
+        ] {
+            if !delta.is_empty() {
+                if !want.is_empty() {
+                    want.push(' ');
+                }
+                want.push_str(delta);
+            }
+            p.pointer_move(x, y, t).unwrap();
+            assert_eq!(slot(&p, "log"), want);
+            assert_eq!(p.cursor_at(x, y), cursor);
+        }
+        p.set_pointer_kind(PointerKind::Touch);
+        p.pointer_down(30., 70., 60.).unwrap();
+        p.pointer_up(30., 70., 70.).unwrap();
+        assert_eq!(slot(&p, "picked"), "b");
+        assert_eq!(slot(&p, "log"), want);
     }
 }
