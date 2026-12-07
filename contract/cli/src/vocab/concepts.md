@@ -2126,7 +2126,8 @@ component App
 - `bun exact.mjs forma import css tokens.css` writes a stylesheet's `:root` custom properties
   into `app.forma`, a `prefers-color-scheme: dark` redeclaration as `light-dark()`, between
   `// forma:import tokens.css` and `// forma:end`; after an edit, import again. A `.dark` or
-  `[data-theme]` scope, or a value built around a `var()`, is refused by name. For `:root`
+  `[data-theme]` scope, or a value built around a `var()`, is refused by name and writes
+  nothing. For `:root`
   with `.dark` (the dark side of a colour pair) or a named theme (`.theme-blue`,
   `[data-theme=blue]`), use `forma import shadcn`; for Tailwind v4 `@theme` themes, use
   `forma import tailwind`. Both propose renamed tokens (`shadcn.*` and `tw.*` by default:

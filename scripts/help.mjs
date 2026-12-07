@@ -525,8 +525,8 @@ Token<Color> constant a token (SURFACE_CARD), which session.forma().get resolves
 forma.swift, ExactFormaToken.surfaceCard; kotlin, FormaTokens.kt for Android native views.
 op uses the server's token. subscribe prints changes. A transaction can unset conditions and remove-axis.
 import css writes :root custom properties into the design, between markers a later
-import of it rewrites, naming each it refuses (LLP 1153 D6). import <kind> holds another
-system's theme on the server as proposals: the tokens as one, each role override apart.
+import rewrites, or writes nothing and names each refusal (LLP 1153 D6). import <kind>
+holds another system's theme on the server as proposals: the tokens as one, each role apart.
 tool is the design tool (LLP 1122), built if stale, served by the design server at
 http://127.0.0.1:7740/__forma/tool/ and opened. docs/recipes/forma.md.
 Ports    serve: a loopback port (printed), until ctrl-c; tool: 127.0.0.1:7740, the one its

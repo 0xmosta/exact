@@ -10507,13 +10507,14 @@ avoid `forma-two-sources`.
 
 `bun exact.mjs forma import css <file>` reads custom properties on `:root` or
 `html` and dark overrides in `@media (prefers-color-scheme: dark)`. It refuses
-`.dark` blocks. For shadcn's `:root` and `.dark` blocks or Tailwind v4's
-`@theme` blocks, use the commands below. If the app has neither a design file
-nor an inline theme, create the design file with the single line `forma app`
-first. `forma serve` and `forma tool` need the file at startup. The JavaScript
-web loop picks up the new file at the same URL. If you add the file while the
-Wasm web loop is running, as for a game, restart the loop or use
-`bun exact.mjs forma serve .` for the import.
+`.dark` blocks and writes nothing when any declaration is refused. For shadcn's
+`:root` and `.dark` blocks or Tailwind v4's `@theme` blocks, use the commands
+below. If the app has neither a design file nor an inline theme, create the
+design file with the single line `forma app` first. `forma serve` and
+`forma tool` need the file at startup. The JavaScript web loop picks up the new
+file at the same URL. If you add the file while the Wasm web loop is running,
+as for a game, restart the loop or use `bun exact.mjs forma serve .` for the
+import.
 
 Pass the loopback URL printed by the server that owns the design. This can be
 `bun exact.mjs web`, `bun exact.mjs forma serve .`, or an already-running
