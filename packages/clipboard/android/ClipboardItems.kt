@@ -9,7 +9,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.View
-import android.view.ViewTreeObserver
 import dev.exact.canvas.ExtensionContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -36,32 +35,27 @@ private val extraTextOpens = providerPool(3)
 private val imageOpens = providerPool()
 private val imageReader = AtomicReference<Contents?>()
 
-internal class ItemRead(context: ExtensionContext, private val view: View, clip: ClipData, private val reply: (JSONObject) -> Unit) :
-    ViewTreeObserver.OnWindowFocusChangeListener, View.OnAttachStateChangeListener {
+internal class ItemRead(context: ExtensionContext, private val view: View, clip: ClipData, private val reply: (JSONObject) -> Unit) {
     private val deadline = SystemClock.uptimeMillis() + PROVIDER_TIMEOUT_MS
     private val contents = Contents(context.application, context.temporary, clip, deadline, WeakReference(this))
     private val timeout = Runnable { settle() }
+    private var unwatch: (() -> Unit)? = null
     private var done = false
 
     fun start() {
-        view.viewTreeObserver.addOnWindowFocusChangeListener(this)
-        view.addOnAttachStateChangeListener(this)
+        unwatch = view.watchFocus { end(true, lostFocus = true) }
         ui.postAtTime(timeout, deadline)
         if (!contents.start()) settle()
     }
 
     fun settle() = end(true)
     fun cancel() = end(false)
-    override fun onWindowFocusChanged(focus: Boolean) { if (!focus) end(true, lostFocus = true) }
-    override fun onViewDetachedFromWindow(view: View) = end(true, lostFocus = true)
-    override fun onViewAttachedToWindow(view: View) {}
 
     private fun end(answer: Boolean, lostFocus: Boolean = false) {
         if (done) return
         done = true
         ui.removeCallbacks(timeout)
-        if (view.viewTreeObserver.isAlive) view.viewTreeObserver.removeOnWindowFocusChangeListener(this)
-        view.removeOnAttachStateChangeListener(this)
+        unwatch?.invoke()
         val allowed = answer && !lostFocus && view.hasWindowFocus()
         val result = contents.finish(allowed)
         if (answer) reply(if (allowed) result else denied())
@@ -76,7 +70,7 @@ private class Contents(
     private val imageTypes = types.filter { it.startsWith("image/") && it != "image/*" }
     private val imagesOnly = types.all { it.startsWith("image/") }
     private val textAdvertised = offersText(clip.description)
-    private val advertised = clip.description.hasMimeType("image/*")
+    private val advertised = offersImage(clip.description)
     private val rows = List(clip.itemCount) { i ->
         val item = clip.getItemAt(i)
         // addItem(Item) leaves the initial description alone. In a mixed clip each item supplies its own text.

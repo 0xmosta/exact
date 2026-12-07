@@ -172,23 +172,29 @@ fn probes_use_their_own_foreground_grant_without_input() {
         r.set_module_target(target);
         for probe in [&has, &count] {
             let answer = data_call(&mut r, probe.clone());
-            if matches!(target, "macos" | "ios") {
+            if matches!(target, "macos" | "ios" | "android" | "windows") {
                 assert!(answer["error"].is_null(), "{target}: {answer}");
             } else {
                 assert_eq!(answer["error"], "NotSupportedError", "{target}: {answer}");
             }
         }
     }
-    r.set_module_target("macos");
     r.set_page(exact_runner::Page {
         hidden: true,
         ..Default::default()
     })
     .unwrap();
-    assert_eq!(data_call(&mut r, has.clone())["error"], "NotAllowedError");
+    for target in ["macos", "android", "windows"] {
+        r.set_module_target(target);
+        assert_eq!(
+            data_call(&mut r, has.clone())["error"],
+            "NotAllowedError",
+            "{target}"
+        );
+    }
     assert_eq!(
         calls.lock().unwrap().len(),
-        4,
+        8,
         "only the supported, foreground probes reach the host"
     );
 
@@ -196,4 +202,201 @@ fn probes_use_their_own_foreground_grant_without_input() {
     assert_eq!(data_call(&mut r, read)["message"], "person-required");
     assert_eq!(data_call(&mut r, has)["error"], "NotAllowedError");
     assert!(calls.lock().unwrap().is_empty());
+}
+
+struct OnVisible;
+impl exact_runner::DataSource for OnVisible {
+    fn query(
+        &mut self,
+        source: &str,
+        _: &[exact_runner::Value],
+    ) -> Result<exact_runner::Value, exact_runner::DataError> {
+        Err(exact_runner::DataError::UnknownSource(source.into()))
+    }
+    fn answer(
+        &mut self,
+        _: &mut exact_runner::Store,
+        source: &str,
+        args: &[exact_runner::Value],
+    ) -> Result<exact_runner::Answer, exact_runner::DataError> {
+        if source != "probeOnVisible" {
+            return Err(exact_runner::DataError::UnknownSource(source.into()));
+        }
+        if args.first().and_then(|v| v.as_str()) == Some("visible") {
+            let body = json!({
+                "extension": "clipboard",
+                "send": "has",
+                "args": { "type": "image/png" }
+            })
+            .to_string()
+            .into_bytes();
+            return Ok(exact_runner::Answer::Later(exact_runner::Request::native(
+                body,
+            )));
+        }
+        Ok(exact_runner::Answer::Now(exact_runner::Value::Bool(false)))
+    }
+    fn grants(&self) -> &str {
+        "clipboard.probe"
+    }
+}
+
+fn boot_visibility_app(name: &str, source: &str) -> (App, Runner<Source>, Calls) {
+    let app = App::new(name);
+    std::fs::write(app.0.join("app.contract"), source).unwrap();
+    let (plan, _) = contract::compile_path_all(&app.0.join("app.contract"), false)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let mut r = Runner::boot(
+        plan,
+        boxed(OnVisible),
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    r.set_module_target("android");
+    let seen: Calls = Arc::default();
+    let log = seen.clone();
+    r.native_slot()
+        .host(Some(Arc::new(move |body: Vec<u8>, reply: Reply| {
+            let v: Json = serde_json::from_slice(&body).unwrap();
+            log.lock().unwrap().push(v);
+            reply.send(Outcome::Response(Response {
+                status: 200,
+                headers: Vec::new(),
+                body: b"{\"exact:answer\":true}".to_vec(),
+            }));
+        })));
+    r.bind_extensions(&[], &["clipboard"]);
+    (app, r, seen)
+}
+
+#[test]
+fn a_probe_queued_on_returning_to_the_foreground_runs_after_extensions_hear_it() {
+    let (_app, mut r, seen) = boot_visibility_app(
+        "fg-order",
+        r#"use ClipboardItem from "@exact/clipboard"
+
+shape Page
+  visibilityState: string
+
+component App
+  resource page = exactPage() as shape Page
+  resource seen = probeOnVisible(page.visibilityState) as shape bool
+  view
+    text seen ? "yes" : "no"
+"#,
+    );
+    let _ = r.take_requests();
+
+    // Leave foreground, clear log, then return to foreground.
+    r.set_page(exact_runner::Page {
+        hidden: true,
+        ..r.page()
+    })
+    .unwrap();
+    let _ = r.take_requests();
+    seen.lock().unwrap().clear();
+
+    r.set_page(exact_runner::Page {
+        hidden: false,
+        ..r.page()
+    })
+    .unwrap();
+    // The host dispatches what the commit queued after `set_page` returns, so after
+    // the runner told the extension the app is in the foreground.
+    let pending = r.take_requests();
+    assert_eq!(pending.len(), 1, "recommit must queue the visibility probe");
+    for out in pending {
+        let Dispatch::Run(work) = r.native_work(&out.request) else {
+            panic!("queued clipboard probe must dispatch");
+        };
+        let outcome = match work {
+            Work::HttpResponse(_) => panic!("unexpected HTTP work"),
+            Work::Now(work) => work(),
+            Work::Later(work) => {
+                let (tx, rx) = std::sync::mpsc::channel();
+                work(Reply::new(move |o| tx.send(o).unwrap()));
+                rx.recv().unwrap()
+            }
+        };
+        let Outcome::Response(Response { body, .. }) = outcome else {
+            panic!("expected module response");
+        };
+        let answer: Json = serde_json::from_slice(&body).unwrap();
+        assert_eq!(answer["exact:answer"], true, "{answer}");
+    }
+    let events = seen.lock().unwrap().clone();
+    let fg_pos = events
+        .iter()
+        .position(|v| v["extension"] == "clipboard" && v["foreground"] == true)
+        .unwrap_or_else(|| panic!("expected foreground:true event in {events:?}"));
+    let has_pos = events
+        .iter()
+        .position(|v| v["extension"] == "clipboard" && v["send"] == "has")
+        .unwrap_or_else(|| panic!("expected has probe in {events:?}"));
+    assert!(
+        fg_pos < has_pos,
+        "foreground:true must precede the probe: {events:?}"
+    );
+}
+
+#[test]
+fn rejected_foreground_transition_delivers_no_extension_lifecycle_callbacks() {
+    let (_app, mut r, seen) = boot_visibility_app(
+        "fg-rejected",
+        r#"use ClipboardItem from "@exact/clipboard"
+
+shape Page
+  visibilityState: string
+
+component App
+  state armed = false
+  resource page = exactPage() as shape Page
+  resource seen = probeOnVisible(page.visibilityState) as shape bool
+  action arm
+    armed = true
+  action noop
+    armed = armed
+  task broken when armed and page.visibilityState == "visible" key=0 / 0
+    after(1000, noop)
+  view
+    column
+      button "Arm" press=arm testId="arm"
+      text seen ? "yes" : "no"
+"#,
+    );
+    let _ = r.take_requests();
+
+    // Hide first, then arm the invalid visibility-dependent task while hidden so the
+    // return-to-foreground commit is rejected during update().
+    r.set_page(exact_runner::Page {
+        hidden: true,
+        ..r.page()
+    })
+    .unwrap();
+    let key = r.kernel().find_by_test_id("arm")[0];
+    let id = r.kernel().node_by_key(key).unwrap().id;
+    r.dispatch(id, exact_runner::Event::Press).unwrap();
+    let _ = r.take_requests();
+    seen.lock().unwrap().clear();
+
+    r.set_page(exact_runner::Page {
+        hidden: false,
+        ..r.page()
+    })
+    .expect_err("invalid visibility-dependent task key must reject the foreground transition");
+    assert!(
+        r.page().hidden,
+        "rejected transition must leave page hidden"
+    );
+    assert!(
+        r.take_requests().is_empty(),
+        "rejected transition must roll back queued probe requests"
+    );
+    let events = seen.lock().unwrap().clone();
+    assert!(
+        events.is_empty(),
+        "rejected foreground transition must deliver no extension lifecycle callbacks: {events:?}"
+    );
 }

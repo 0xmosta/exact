@@ -69,6 +69,9 @@ impl<D: DataSource + Default + 'static> App<D> {
         if self.ended {
             return;
         }
+        if let crate::accessibility::Event::RevealSettled(generation) = event {
+            crate::clipboard::settle_reveal_generation(generation);
+        }
         if !matches!(event, crate::accessibility::Event::ModalWake) {
             self.flush_wheel_and_sync();
         }

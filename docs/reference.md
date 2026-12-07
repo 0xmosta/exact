@@ -7698,20 +7698,33 @@ returns clipboard items. Inspect `item.types` and call
 the 64 MiB and 64-million-pixel bounds. File access uses the app's ordinary
 file grants.
 
-On macOS and iOS, foreground data code can declare `clipboard.probe` to
-use `await has(type)` and `await changeCount()` without a press or a
-system paste alert. `has("text/plain")` checks for a representation that
-conforms to plain text. `has("image/png")` checks for PNG, TIFF or any
-other image type that ImageIO can decode for `read()`. Both checks use
-the formats advertised by individual pasteboard items.
-Other MIME types return false on Apple, including HTML and a URL with no
-plain-text representation.
+On macOS, iOS, Android and Windows, foreground data code can declare
+`clipboard.probe` to use `await has(type)` and `await changeCount()` without a
+press or a system paste alert. `has("text/plain")` checks for a plain-text
+format the host accepts. `has("image/png")` checks for a pasteable image format
+(on Apple, PNG, TIFF or any image type ImageIO decodes; on Android, an
+`image/*` clip description; on Windows, registered `PNG` or `CF_BITMAP`).
+Other MIME types return false, including HTML and a URL with no plain-text
+representation. On Android, the app must be in the foreground with a resumed
+activity, input focus, an unlocked device and clipboard access (probes issued
+while entering the foreground or resuming before window focus wait for resume
+and window focus, rejecting if the activity pauses, stops, detaches or never
+gains focus; a null description rejects with `NotAllowedError` on Android 13
+while a non-default display is present and on Android 14+ for a virtual-device
+activity or while any virtual device is active), and on Windows a live host
+window must be active in the foreground with window-station clipboard access
+(probes issued while a resident window is reopening wait until window
+activation settles), or the probe rejects with `NotAllowedError`.
 A later read can still fail if the pasteboard changes, access is refused,
 or the data cannot be decoded or exceeds the read limits.
 `changeCount()` returns an opaque string. Compare two values from the
-same session for equality only. Under the agent both methods use the
-session pasteboard by default. On other targets both reject
-`NotSupportedError`.
+same session for equality only. Android has no clipboard sequence number,
+and a clipboard change listener counts as clipboard access, so there the
+token changes when a probe finds a clip description (timestamp, MIME types,
+label, extras) unlike the last one probed. An empty clipboard copied to and
+cleared again between two probes keeps the earlier token.
+Under the agent both methods use the session pasteboard by default. On
+other targets both reject `NotSupportedError`.
 
 On macOS, iOS and the web, a clipboard item can carry formatted text.
 Supply the plain-text alternative explicitly when writing for both rich and

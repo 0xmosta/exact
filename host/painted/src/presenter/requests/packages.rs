@@ -91,6 +91,7 @@ struct Admitting {
 pub(in crate::presenter) struct Packages {
     table: Vec<Entry>,
     development: bool,
+    pub(in crate::presenter) window_inactive: Rc<Cell<bool>>,
     made: Vec<(&'static str, Box<dyn Package>, Context)>,
     /// Extensions told they run under the agent (`--bind` names the others).
     agent: Vec<&'static str>,
@@ -533,7 +534,7 @@ impl Packages {
         #[cfg(windows)]
         crate::com::ensure_sta();
         let (pictures, wake) = (self.pictures.clone(), wake.clone());
-        let context = Context::new(
+        let mut context = Context::new(
             entry.extension,
             self.agent.contains(&entry.extension),
             self.development,
@@ -549,6 +550,7 @@ impl Packages {
                 wake();
             }),
         );
+        Rc::get_mut(&mut context.0).unwrap().window_inactive = self.window_inactive.clone();
         context.0.notifier.borrow_mut().publisher = self.publisher.clone();
         let package = entry.make(context.clone());
         self.made.push((entry.extension, package, context));

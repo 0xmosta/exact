@@ -136,7 +136,7 @@ On the web, an `exact-map` with `position="static"` places its surface against t
 | `@exact/contacts` | The person's contacts, from the system's picker or the address book. |
 | `@exact/calendar` | The person's calendars: add an event in the system's editor, or read and write events. On Android, `saveEvent` and `removeEvent` refuse a recurring series (one with a rule or a list of dates) and an occurrence of one with `NotSupportedError`, and write nothing. |
 | `@exact/compose` | The system's mail and message composers, filled in for the person to send. |
-| `@exact/clipboard` | Read and write clipboard text and images. On macOS and iOS, check for pasteable types and clipboard changes without reading the contents. |
+| `@exact/clipboard` | Read and write clipboard text and images. On macOS, iOS, Android and Windows, check for pasteable types and clipboard changes without reading the contents. |
 
 ## The Home Screen and system search
 

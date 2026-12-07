@@ -15,6 +15,8 @@ pub(super) enum Event {
     /// True on `WM_DISPLAYCHANGE`, false on style, visibility, DPI or monitor notices.
     DisplayChanged(bool),
     Wake,
+    /// A pending window reveal finished its activation turn; matches `clipboard::RevealHold`.
+    RevealSettled(u64),
     Close,
     /// The app's bare `focus()`.
     Focus,

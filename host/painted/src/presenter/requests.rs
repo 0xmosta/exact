@@ -338,7 +338,7 @@ pub(super) struct State {
     tells: std::collections::BTreeSet<u32>,
     /// The packages this binary composes, which answer their extensions'
     /// calls on the loop's thread.
-    packages: packages::Packages,
+    pub(super) packages: packages::Packages,
     /// Whether the native slot's handler is installed.
     handling: bool,
     #[cfg(target_os = "android")]

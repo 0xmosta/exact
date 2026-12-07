@@ -3627,7 +3627,7 @@ Declare `clipboard.read` in the data source's grants. A mount, tool, wake or
 headless session rejects with `NotAllowedError` and `person-required`.
 iOS decides whether to show its system paste prompt before reading another app's copy. The agent reads its session pasteboard.
 
-Foreground data code on macOS and iOS can use `has(type)` and
+Foreground data code on macOS, iOS, Android and Windows can use `has(type)` and
 `changeCount()` with the `clipboard.probe` grant. These calls work on mount
 and use pasteboard metadata. See [clipboard probes and formats](reference.md#clipboard-images).
 

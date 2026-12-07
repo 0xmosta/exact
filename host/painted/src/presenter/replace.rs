@@ -140,7 +140,6 @@ impl<D: DataSource> Presenter<D> {
             reader_drew_after_paint: _,
             viewport: _,
             compat: _,
-            window_active: _,
             clipboard: _,
             url_opener: _,
             file_viewer: _,

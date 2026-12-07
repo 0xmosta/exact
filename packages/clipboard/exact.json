@@ -38,7 +38,7 @@
       "foreground": true,
       "grants": ["clipboard.probe"],
       "substitute": {
-        "unsupported": ["android", "linux", "terminal", "tvos", "web", "windows"]
+        "unsupported": ["linux", "terminal", "tvos", "web"]
       }
     },
     {
@@ -51,7 +51,7 @@
       "foreground": true,
       "grants": ["clipboard.probe"],
       "substitute": {
-        "unsupported": ["android", "linux", "terminal", "tvos", "web", "windows"]
+        "unsupported": ["linux", "terminal", "tvos", "web"]
       }
     },
     {

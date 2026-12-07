@@ -127,6 +127,10 @@ struct App<D: DataSource> {
 
 impl<D: DataSource> Drop for App<D> {
     fn drop(&mut self) {
+        if let Some(pending) = self.pending_show.take() {
+            pending.cancel();
+        }
+        crate::clipboard::end_reveal();
         crate::probe::save();
         if std::env::var("EXACT_AGENT_WINDOW_PROBE").as_deref() == Ok("on") {
             eprintln!("exact-windows: successful frames {}", self.frames);
@@ -670,7 +674,22 @@ impl<D: DataSource + Default + 'static> App<D> {
             {
                 self.reveal_awaited = Some(p.host().runner().canvas_images_pending());
             }
-            pending.reveal()?;
+            if let Err(error) = pending.reveal() {
+                crate::clipboard::end_reveal();
+                return Err(error);
+            }
+            if self.focused {
+                crate::clipboard::end_reveal();
+            } else {
+                let generation = crate::clipboard::settling_reveal();
+                if self
+                    .proxy
+                    .send_event(crate::accessibility::Event::RevealSettled(generation))
+                    .is_err()
+                {
+                    crate::clipboard::settle_reveal_generation(generation);
+                }
+            }
         }
         if painting {
             if !self.config.agent {
@@ -862,7 +881,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         let modal_served = self.modal.active();
         if modal_served {
             debug_assert!(!self.wheel.waiting());
-            self.about_to_wait::<DEVELOPMENT>(events);
+            self.serve_if_ready::<DEVELOPMENT>(events, true);
         }
         Ok(modal_served)
     }
@@ -1226,6 +1245,9 @@ impl<D: DataSource + Default + 'static> App<D> {
                     crate::keyboard::sync(p, None);
                 }
                 self.focused = focused;
+                if focused {
+                    crate::clipboard::settle_reveal();
+                }
                 p.surface_lifecycle(self.minimized || self.occluded || self.hidden, !focused);
                 if !focused {
                     // The contact ends, its release perhaps going to another
@@ -1243,6 +1265,7 @@ impl<D: DataSource + Default + 'static> App<D> {
             WindowEvent::Occluded(occluded) => {
                 if occluded {
                     self.caret.clear();
+                    crate::clipboard::end_reveal();
                 }
                 self.occluded = occluded;
                 p.surface_lifecycle(self.minimized || occluded || self.hidden, !self.focused);

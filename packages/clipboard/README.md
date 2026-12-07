@@ -1,12 +1,27 @@
 # @exact/clipboard
 
-On macOS and iOS, foreground data code with the `clipboard.probe` grant can
-call `await has("image/png")` to decide whether to offer Paste Image. It
-checks which formats the clipboard advertises without fetching data or
-showing a paste alert. `await changeCount()` returns a string token. Compare
-tokens from the same session for equality only. The agent probes its session
-pasteboard by default. Other targets reject both calls with
-`NotSupportedError`.
+On macOS, iOS, Android and Windows, foreground data code with the
+`clipboard.probe` grant can call `await has("image/png")` to decide whether to
+offer Paste Image. It checks which formats the clipboard advertises without
+fetching data or showing a paste alert. On Android, the app must be in the
+foreground with a resumed activity, window focus, an unlocked device and
+clipboard access (probes issued while entering the foreground or resuming
+before window focus wait for resume and window focus, rejecting if the
+activity pauses, stops, detaches or never gains focus; a null description
+rejects with `NotAllowedError` on Android 13 while a non-default display is
+present and on Android 14+ for a virtual-device activity or while any virtual
+device is active), and on Windows a live host window must be active in the
+foreground with window-station clipboard access (probes issued while a resident
+window is reopening wait until window activation settles), or the probe rejects
+with `NotAllowedError`.
+`await changeCount()` returns a string token. Compare tokens from the same
+session for equality only. Android has no clipboard sequence number, and a
+clipboard change listener counts as clipboard access, so there the token
+changes when a probe finds a clip description (timestamp, MIME types, label,
+extras) unlike the last one probed. An empty clipboard copied to and cleared
+again between two probes keeps the earlier token. The agent probes its
+session pasteboard by default. Other targets reject both calls
+with `NotSupportedError`.
 
 A Paste button sends a mutation whose data source declares `clipboard.read`.
 Call `await readText()` for the first plain-text item or `await read()` for the

@@ -14,10 +14,9 @@ impl<D: DataSource> Presenter<D> {
     /// A desktop window's activation preserves the focused allocation for
     /// its return. Explicit focus changes while inactive take precedence.
     pub fn set_window_active(&mut self, active: bool) {
-        if self.window_active == active {
+        if self.requests.packages.window_inactive.replace(!active) == !active {
             return;
         }
-        self.window_active = active;
         if !active {
             self.dirty |= self.host.cancel_presses();
             self.brush.trim(self.host.runner().page().hidden);

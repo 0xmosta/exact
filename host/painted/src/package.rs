@@ -198,6 +198,7 @@ pub(crate) struct Shared {
     pub(crate) registration: Cell<Option<u64>>,
     pub(crate) registrations: RefCell<std::collections::BTreeSet<u64>>,
     pub(crate) foreground: Cell<bool>,
+    pub(crate) window_inactive: Rc<Cell<bool>>,
     pub(crate) now: Rc<Cell<f64>>,
     pub(crate) lines: Rc<RefCell<Vec<String>>>,
     pub(crate) notifier: RefCell<Notifier>,
@@ -231,6 +232,7 @@ impl Context {
             registration: Cell::new(None),
             registrations: RefCell::new(Default::default()),
             foreground: Cell::new(true),
+            window_inactive: Default::default(),
             now,
             lines,
             notifier: RefCell::new(notifier),
@@ -307,6 +309,10 @@ impl Context {
     /// reads it.
     pub fn foreground(&self) -> bool {
         self.0.foreground.get()
+    }
+    /// Whether the session's window is active (focused in front of the person).
+    pub fn window_active(&self) -> bool {
+        !self.0.window_inactive.get()
     }
 
     /// The session's clock as of the loop's last turn, ms: the agent's

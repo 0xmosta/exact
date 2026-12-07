@@ -936,12 +936,12 @@ open class ExactActivity : Activity() {
         if (fresh && !foldsOn) root.post { if (nativeStarted) { foldsOn = true; folds.start(); configure(); window() } }
         else { foldsOn = true; folds.start(); configure() }
         natives?.lifecycle?.event(ViewLifecycle.START)
+        Extensions.started()
         // Retire stale HTTP pools and unhide before `view.running(true)` pumps the first resumed frame.
         Exact.hidden(false)
         view.running(true)
         requests.foreground(true)
         if (measured) Exact.owner?.windowFrames?.attach(window)
-        Extensions.started()
     }
 
     /** A driver's launch: the window's frames are measured for `perf frames` while it shows (LLP 1079.000 §6.2). */
@@ -961,6 +961,7 @@ open class ExactActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (reads()) Extensions.windowFocusChanged(hasFocus)
         if (!hasFocus && reads()) pads.background()
         if (hasFocus) {
             Activities.resumed()

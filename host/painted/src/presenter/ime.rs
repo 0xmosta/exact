@@ -25,7 +25,7 @@ impl<D: DataSource> Presenter<D> {
     /// The focused painted editor that can accept platform composition.
     pub fn ime_target(&self) -> Option<Target> {
         let node = self.host.kernel().node(self.focus?)?;
-        (self.window_active
+        (!self.requests.packages.window_inactive.get()
             && !self.shape_surface_open()
             && self.input_live(node.key)
             && node.node_type == NodeType::TextInput
