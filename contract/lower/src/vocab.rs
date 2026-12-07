@@ -14,9 +14,92 @@ pub use crate::handlers::swipe::{
 use crate::tags::{self, AttrTarget, Tag};
 use contract_syntax::{Attr, Expr, Span};
 use exact_kernel::{PropId, StyleCodec, StyleId};
+use std::borrow::Cow;
+
+/// A prop's authored type for `contract vocab`, reading `admits_option_bool`
+/// so optional boolean ARIA attributes advertise `option<bool>` too.
+pub fn prop_type_name(prop: PropId) -> &'static str {
+    if prop.admits_option_bool() {
+        return match tags::prop_ty(prop) {
+            tags::PropTy::Bool => "bool | option<bool>",
+            tags::PropTy::Str => "str | bool | option<bool>",
+            other => unreachable!("admits_option_bool prop has unexpected type {other:?}"),
+        };
+    }
+    match tags::prop_ty(prop) {
+        tags::PropTy::Str => "str",
+        tags::PropTy::Bool => "bool",
+        tags::PropTy::Int => "int",
+        tags::PropTy::Float => "float",
+    }
+}
+
+/// The type phrase a `lower-attr-type` diagnostic names for `prop`.
+pub(crate) fn prop_expected_type(prop: PropId) -> &'static str {
+    if prop.admits_option_bool() {
+        return match tags::prop_ty(prop) {
+            tags::PropTy::Bool => "a bool or `option<bool>` (`none` leaves the attribute out)",
+            tags::PropTy::Str => {
+                "a string, a bool or `option<bool>` (`none` leaves the attribute out)"
+            }
+            other => unreachable!("admits_option_bool prop has unexpected type {other:?}"),
+        };
+    }
+    match tags::prop_ty(prop) {
+        tags::PropTy::Str => "a string",
+        tags::PropTy::Bool => "a bool",
+        tags::PropTy::Int => "a whole number",
+        tags::PropTy::Float => "a number",
+    }
+}
+
+/// The `lower-attr-value` refusal for a word-valued ARIA attribute.
+pub(crate) fn aria_word_refusal(
+    attr: &str,
+    prop: PropId,
+    words: &[&str],
+    takes_bool: bool,
+) -> String {
+    let (last, rest) = words.split_last().unwrap();
+    let rest: Vec<String> = rest.iter().map(|w| format!("\"{w}\"")).collect();
+    let bool = if takes_bool { "a bool or " } else { "" };
+    let opt = if prop.admits_option_bool() {
+        " (or `option<bool>`, where `none` leaves the attribute out)"
+    } else {
+        ""
+    };
+    format!(
+        "`{attr}` takes {bool}{} or \"{last}\"{opt}",
+        rest.join(", ")
+    )
+}
 
 /// A prop's literal value grammar, shared by its refusal and `contract vocab`.
-pub fn accepts(prop: PropId) -> Option<&'static str> {
+pub fn accepts(prop: PropId) -> Option<Cow<'static, str>> {
+    if prop.admits_option_bool() {
+        if let Some((_, words)) = crate::values::aria_words(prop) {
+            let listed = words
+                .iter()
+                .map(|w| format!("\"{w}\""))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Some(Cow::Owned(
+                if prop.omits_empty(exact_kernel::NodeType::View) {
+                    format!(
+                    "a bool, {listed}, \"\", or `option<bool>` (`none` or `\"\"` leaves the attribute out, `some(b)` writes \"true\" or \"false\")"
+                )
+                } else {
+                    format!(
+                    "a bool, {listed}, or `option<bool>` (`none` leaves the attribute out, `some(b)` writes \"true\" or \"false\")"
+                )
+                },
+            ));
+        }
+        debug_assert_eq!(tags::prop_ty(prop), tags::PropTy::Bool);
+        return Some(Cow::Borrowed(
+            "a bool, \"true\"/\"false\", or `option<bool>` (`none` leaves the attribute out, `some(b)` writes `b`)",
+        ));
+    }
     match prop {
         PropId::AccessibilityPosInSet => Some("a one-based whole number through 2147483647 on an element with literal `role=\"option\"` outside a `list virtualized=true`; web only (native, terminal and watchOS builds refuse it by name)"),
         PropId::AccessibilitySetSize => Some("a whole number from 0 through 2147483647, or -1 for an unknown size, on an element with literal `role=\"option\"` outside a `list virtualized=true`; web only (native, terminal and watchOS builds refuse it by name)"),
@@ -34,6 +117,7 @@ pub fn accepts(prop: PropId) -> Option<&'static str> {
         PropId::Springload => Some("bool on `link`, `button`, or `tab` (`role=\"tab\"`) enabling native UIKit/AppKit spring loading under a hovering drag (LLP 1094.002 D5)"),
         _ => None,
     }
+    .map(Cow::Borrowed)
 }
 
 /// Whether `word` is one of a `navigationDetent`'s heights: `large`,

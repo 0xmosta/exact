@@ -160,7 +160,7 @@ pub fn static_tree(
         for b in node.bindings.iter() {
             let row = plan.binding(b);
             match (row.kind, binding_literal(plan, &row)) {
-                (BindingKind::Prop, Some(v)) => match bridge::prop_value(row.id, &v) {
+                (BindingKind::Prop, Some(v)) => match bridge::prop_value(node_type, row.id, &v) {
                     Ok((prop, value)) => ops.push(Op::SetProp {
                         id: view(i),
                         prop,

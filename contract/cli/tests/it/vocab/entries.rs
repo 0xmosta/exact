@@ -312,3 +312,83 @@ fn backdrop_and_motion_vocab_state_their_working_forms_and_host_limits() {
         assert!(motion.contains(needle), "missing {needle}:\n{motion}");
     }
 }
+
+#[test]
+fn optional_bool_aria_props_advertise_option_bool_and_absence_in_vocab() {
+    let listing = stdout(&vocab(&["--all"]));
+    for attr in [
+        "aria-checked",
+        "aria-selected",
+        "aria-expanded",
+        "aria-disabled",
+        "aria-busy",
+        "aria-hidden",
+        "aria-modal",
+        "aria-required",
+        "aria-atomic",
+    ] {
+        let doc: Value = serde_json::from_str(&stdout(&vocab(&["--json", attr]))).unwrap();
+        assert_eq!(
+            doc["attribute"]["type"], "bool | option<bool>",
+            "{attr}: {doc}"
+        );
+        let accepts = doc["attribute"]["accepts"].as_str().unwrap_or_default();
+        assert!(
+            accepts.contains("option<bool>") && accepts.contains("`none` leaves the attribute out"),
+            "{attr}: {accepts}"
+        );
+        let text = stdout(&vocab(&[attr]));
+        assert!(
+            text.contains("bool | option<bool>")
+                && text.contains("`none` leaves the attribute out"),
+            "{attr}: {text}"
+        );
+        assert!(
+            listing.contains(&format!("  {attr:<28} bool | option<bool>")),
+            "{attr} missing from listing"
+        );
+    }
+    for (attr, word, omits_empty) in [
+        ("aria-pressed", "\"mixed\"", true),
+        ("aria-invalid", "\"spelling\"", false),
+        ("aria-haspopup", "\"menu\"", true),
+        ("aria-current", "\"page\"", true),
+    ] {
+        let doc: Value = serde_json::from_str(&stdout(&vocab(&["--json", attr]))).unwrap();
+        assert_eq!(
+            doc["attribute"]["type"], "str | bool | option<bool>",
+            "{attr}: {doc}"
+        );
+        let accepts = doc["attribute"]["accepts"].as_str().unwrap_or_default();
+        assert!(
+            accepts.contains("option<bool>")
+                && accepts.contains(word)
+                && accepts.contains("leaves the attribute out"),
+            "{attr}: {accepts}"
+        );
+        assert_eq!(
+            accepts.contains("`none` or `\"\"`"),
+            omits_empty,
+            "{attr}: {accepts}"
+        );
+        let text = stdout(&vocab(&[attr]));
+        assert!(
+            text.contains("str | bool | option<bool>") && text.contains("leaves the attribute out"),
+            "{attr}: {text}"
+        );
+        assert!(
+            listing.contains(&format!("  {attr:<28} str | bool | option<bool>")),
+            "{attr} missing from listing"
+        );
+    }
+    for (attr, want_type) in [
+        ("aria-sort", "str"),
+        ("aria-live", "str"),
+        ("aria-label", "str"),
+        ("disabled", "bool"),
+    ] {
+        let doc: Value = serde_json::from_str(&stdout(&vocab(&["--json", attr]))).unwrap();
+        assert_eq!(doc["attribute"]["type"], want_type, "{attr}: {doc}");
+        assert!(doc["attribute"].get("accepts").is_none(), "{attr}: {doc}");
+    }
+}

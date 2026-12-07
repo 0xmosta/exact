@@ -590,36 +590,51 @@ impl<'a> Lowerer<'a> {
         let span = first.span;
         let disabled = written("disabled");
         let mut checked: Option<Expr> = None;
-        for name in ["checked", "aria-checked", "aria-selected", "aria-pressed"] {
-            let Some(v) = written(name) else { continue };
-            let v = match tags::attr(name) {
-                Some(tags::AttrTarget::Prop(prop)) => {
-                    values::aria_bool_literal(name, prop, &v).unwrap_or(v)
-                }
-                _ => v,
-            };
-            let v = match (name, &v) {
-                ("aria-pressed", Expr::Str(s, sp)) => Expr::Bool(s == "true", *sp),
-                ("aria-pressed", Expr::Bool(..)) => v,
-                ("aria-pressed", _) => {
-                    let mut asm = Asm::new();
-                    let mut locals = locals;
-                    match expr::compile(self, &mut asm, &v, scope, &mut locals)? {
-                        Ty::Bool => v,
-                        _ => Expr::Binary(
-                            BinOp::Eq,
-                            v.clone().into(),
-                            Expr::Str("true".into(), v.span()).into(),
-                            v.span(),
-                        ),
+        if parts.iter().any(|(s, ..)| *s == "checked") {
+            for name in ["checked", "aria-checked", "aria-selected", "aria-pressed"] {
+                let Some(v) = written(name) else { continue };
+                let v = match tags::attr(name) {
+                    Some(tags::AttrTarget::Prop(prop)) => {
+                        values::aria_bool_literal(name, prop, &v).unwrap_or(v)
                     }
-                }
-                _ => v,
-            };
-            checked = Some(match checked {
-                Some(c) => Expr::Binary(BinOp::Or, c.into(), v.into(), span),
-                None => v,
-            });
+                    _ => v,
+                };
+                let v = match (name, crate::controls::without_ascriptions(&v)) {
+                    ("aria-pressed", Expr::Str(s, sp)) => Expr::Bool(s == "true", *sp),
+                    (_, Expr::Bool(..)) => v,
+                    ("aria-checked" | "aria-selected" | "aria-pressed", Expr::None(sp)) => {
+                        Expr::Bool(false, *sp)
+                    }
+                    ("aria-checked" | "aria-selected" | "aria-pressed", _) => {
+                        let mut asm = Asm::new();
+                        let mut locals = locals;
+                        match expr::compile(self, &mut asm, &v, scope, &mut locals)? {
+                            Ty::Bool => v,
+                            Ty::Option(inner) if matches!(*inner, Ty::Bool | Ty::Unknown) => {
+                                let sp = v.span();
+                                Expr::Binary(
+                                    BinOp::Eq,
+                                    v.into(),
+                                    Expr::Some(Expr::Bool(true, sp).into(), sp).into(),
+                                    sp,
+                                )
+                            }
+                            _ if name == "aria-pressed" => Expr::Binary(
+                                BinOp::Eq,
+                                v.clone().into(),
+                                Expr::Str("true".into(), v.span()).into(),
+                                v.span(),
+                            ),
+                            _ => v,
+                        }
+                    }
+                    _ => v,
+                };
+                checked = Some(match checked {
+                    Some(c) => Expr::Binary(BinOp::Or, c.into(), v.into(), span),
+                    None => v,
+                });
+            }
         }
         // Each folded longhand: its value, where, written, whether its class
         // wrote every state row in it, its sources, and whether its base may

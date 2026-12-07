@@ -331,8 +331,8 @@ impl NodeArena {
                     && self.props(*child).str(PropId::AccessibilityRole) == Some("tab")
                     && self
                         .props(*child)
-                        .get(PropId::AccessibilityControls)
-                        .is_some()
+                        .str(PropId::AccessibilityControls)
+                        .is_some_and(|s| !s.is_empty())
             })
     }
 
@@ -342,8 +342,8 @@ impl NodeArena {
             && self.props(slot).str(PropId::AccessibilityRole) == Some("tab")
             && self
                 .props(slot)
-                .get(PropId::AccessibilityControls)
-                .is_some()
+                .str(PropId::AccessibilityControls)
+                .is_some_and(|s| !s.is_empty())
             && self.parent(slot).is_some_and(|parent| {
                 self.props(parent).str(PropId::AccessibilityRole) == Some("tablist")
             })

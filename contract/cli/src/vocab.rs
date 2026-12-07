@@ -901,7 +901,7 @@ fn prop_type(p: PropId) -> String {
     if p == PropId::Decorations {
         return "TextDecorations(value, spans): the text the spans were computed for, and TextDecorationSpan(name, start, end) in UTF-16 offsets".into();
     }
-    format!("{:?}", tags::prop_ty(p)).to_lowercase()
+    vocab::prop_type_name(p).into()
 }
 
 /// What a long press (a right click) opens: the menu `contextPopover` names.
@@ -1049,7 +1049,7 @@ fn attr_json(name: &str, a: &AttrTarget) -> Value {
             doc["prop"] = p.name().into();
             doc["type"] = prop_type(*p).into();
             if let Some(accepts) = vocab::accepts(*p) {
-                doc["accepts"] = accepts.into();
+                doc["accepts"] = accepts.into_owned().into();
             }
         }
         AttrTarget::Handler(event) => {

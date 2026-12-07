@@ -206,6 +206,7 @@ impl Index {
             match c {
                 Child::Node(n) => {
                     let row = plan.node(n.node);
+                    let node_type = NodeType::from_wire(row.node_type).unwrap_or(NodeType::View);
                     let mut props = PropList::new();
                     for (i, b) in row.bindings.iter().enumerate() {
                         let b = plan.binding(b);
@@ -214,13 +215,12 @@ impl Index {
                             let Some(v) = n.emitted(plan, sites, i) else {
                                 continue;
                             };
-                            if let Ok((prop, value)) = bridge::prop_value(b.id, &v) {
+                            if let Ok((prop, value)) = bridge::prop_value(node_type, b.id, &v) {
                                 props.set(prop, bridge::icon_source(plan, prop, value));
                             }
                         }
                     }
                     let kids = roots_of(&n.children);
-                    let node_type = NodeType::from_wire(row.node_type).unwrap_or(NodeType::View);
                     self.nodes.insert(n.view, (node_type, props, kids));
                     if let Some(p) = parent {
                         self.parent.insert(n.view, p);
@@ -468,6 +468,7 @@ fn to_open(index: &Index, waiting: &[ViewId]) -> Vec<ViewId> {
         .values()
         .filter(|(_, p, _)| p.get(PropId::AccessibilitySelected) == Some(&PropValue::Bool(true)))
         .filter_map(|(_, p, _)| p.str(PropId::AccessibilityControls))
+        .filter(|name| !name.is_empty())
         .collect();
     let (mut open, mut roots) = (Vec::new(), Vec::new());
     for &w in waiting {

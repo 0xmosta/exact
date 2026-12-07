@@ -72,7 +72,18 @@ final class NativeButtonCellMac: NSButtonCell {
     override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
         selector == #selector(accessibilityPerformShowMenu) ? owner?.isAccessibilitySelectorAllowed(selector) == true : super.isAccessibilitySelectorAllowed(selector)
     }
+    private var expandedAttribute: Bool? { owner?.props["accessibilityExpanded"].map { $0 == "true" } }
+    override func accessibilityAttributeNames() -> [NSAccessibility.Attribute] {
+        var names = super.accessibilityAttributeNames()
+        if expandedAttribute != nil {
+            if !names.contains(.expanded) { names.append(.expanded) }
+        } else {
+            names.removeAll { $0 == .expanded }
+        }
+        return names
+    }
     override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
+        if attribute == .expanded { return expandedAttribute }
         if attribute.rawValue == "AXEnabled", owner?.ariaUnavailable == true { return false }
         return super.accessibilityAttributeValue(attribute)
     }
@@ -97,7 +108,24 @@ final class NativeButtonMac: NSButton {
         guard let cell = cell as? NativeButtonCellMac, cell.borderlessImage else { return uncovered(super.focusRingMaskBounds) }
         return uncovered(cell.focusRingMaskBounds(forFrame: bounds, in: self))
     }
+    private var expandedAttribute: Bool? { owner?.props["accessibilityExpanded"].map { $0 == "true" } }
+    /// AppKit ignores the button and exposes its cell, so accessibility
+    /// notifications target the cell when present.
+    var exposedAccessibilityElement: NSObject {
+        if let cell { return cell }
+        return self
+    }
+    override func accessibilityAttributeNames() -> [NSAccessibility.Attribute] {
+        var names = super.accessibilityAttributeNames()
+        if expandedAttribute != nil {
+            if !names.contains(.expanded) { names.append(.expanded) }
+        } else {
+            names.removeAll { $0 == .expanded }
+        }
+        return names
+    }
     override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
+        if attribute == .expanded { return expandedAttribute }
         if attribute.rawValue == "AXEnabled", owner?.ariaUnavailable == true { return false }
         return super.accessibilityAttributeValue(attribute)
     }
@@ -140,7 +168,7 @@ final class NativeButtonMac: NSButton {
         var label: String?
         var testId: String?
         var selected: Bool
-        var expanded: String?
+        var expanded: Bool?
         var pressed: String?
         var role: NSAccessibility.Role
         var appearance: String
@@ -483,18 +511,19 @@ extension ControlHost {
             face: face, active: NativeButtonState(owner), accent: accent, destructive: destructive, red: red, disabled: owner.props["disabled"],
             label: owner.authoredLabel ?? face.title, testId: owner.props["testId"],
             selected: owner.props["accessibilitySelected"] == "true" || owner.checkedRole.map { $0.role == "radio" && $0.checked } == true,
-            expanded: owner.props["accessibilityExpanded"],
+            expanded: owner.props["accessibilityExpanded"].map { $0 == "true" },
             pressed: owner.pressedState, role: owner.isMenuItem ? .menuItem : .button, appearance: owner.effectiveAppearance.name.rawValue,
             interactive: owner.style["pointer_events"]?.string != "none",
             // HTML's `title`, else an icon-only button's label: AppKit's help
             // tag, as a toolbar item's label is (LLP 1115 wave 1).
             toolTip: owner.props["title"] ?? (face.title == nil ? owner.authoredLabel : nil))
         guard button.written != written else { return }
-        if !face.known, button.written?.face.style != face.style {
+        let previous = button.written
+        if !face.known, previous?.face.style != face.style {
             presenter.session?.log("buttonStyle `\(face.style ?? "")` is not a button style; drawing bordered")
         }
-        let redraw = button.written.map { !$0.draws(as: written) } ?? true
-        let disables = button.written?.disabled != written.disabled
+        let redraw = previous.map { !$0.draws(as: written) } ?? true
+        let disables = previous?.disabled != written.disabled
         button.written = written
         if redraw {
             let (look, glass) = button.configureBase {
@@ -512,11 +541,13 @@ extension ControlHost {
         button.setAccessibilityIdentifier(written.testId)
         if button.toolTip != written.toolTip { button.toolTip = written.toolTip }
         button.setAccessibilitySelected(written.selected)
-        if let expanded = written.expanded { button.setAccessibilityExpanded(expanded == "true") }
         // A menu's row is AppKit's menu item, as a custom button's is (`NodeView.buttonRole`).
         button.setAccessibilityToggle(written.pressed, else: written.role)
         // A `radio` is AXRadioButton, its value whether it is checked (a radio group's segment kept as authored).
         if let checked = owner.checkedRole, checked.role == "radio" { button.setAccessibilityChecked(checked.role, checked.checked) }
+        if let previous, previous.expanded != written.expanded {
+            NodeView.postAccessibility(button.exposedAccessibilityElement, .valueChanged)
+        }
     }
 
     /// What the agent's `layout` says of a native button (D10).

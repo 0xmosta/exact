@@ -1065,8 +1065,10 @@ impl NodeInst {
             // Properties §3.1): the row is unset and a journal line says so (a `BridgeError::Unset`
             // unsets it silently). Not CSSOM's `setProperty`, which keeps the earlier value: the
             // view would then depend on history, not state. Unknown rows are plan defects.
+            let node_type = exact_kernel::NodeType::from_wire(row.node_type)
+                .unwrap_or(exact_kernel::NodeType::View);
             match binding.kind {
-                BindingKind::Prop => match bridge::prop_value(binding.id, &value) {
+                BindingKind::Prop => match bridge::prop_value(node_type, binding.id, &value) {
                     Ok((prop, pv)) => {
                         let id = self.view;
                         let pv = bridge::icon_source(plan, prop, pv);

@@ -28,6 +28,7 @@ export function h(p, tag, cls, attrs, text, ns) {
     owner = listOwner(p);
   e.$exactTree = true;
   e.authoredInert = attrs?.inert !== undefined;
+  if (attrs?.['aria-labelledby'] !== undefined) e.exactAuthoredLabelledBy = attrs['aria-labelledby'];
   // `bits`, below: the paint facts the compiler wrote, kept as paint.js `facts` reads them rather than read back from
   // the attribute names; a bound fact's `Pf` clears them (LLP 1071.001 A6)
   if (cls !== 0) e.setAttribute('class', 'c' + cls);
@@ -98,6 +99,7 @@ function adopt(p, tag, cls, attrs) {
   p.$n = shell.nextSibling;
   e.$exactTree = true;
   e.authoredInert = attrs?.inert !== undefined;
+  if (attrs?.['aria-labelledby'] !== undefined) e.exactAuthoredLabelledBy = attrs['aria-labelledby'];
   // The served paint summary (`data-exact-paint`) stays: only a waiting row's is read (paint.js `paintWait`), and
   // taking it off every element restyled each one.
   e.$paintWaiting = false;
@@ -292,6 +294,11 @@ export function P(e, name, f, fallback) {
       e.exactAuthoredTabIndex = v;
       if (v == null && fallback != null) v = fallback;
     }
+    let prevLabel;
+    if (name === 'aria-labelledby') {
+      prevLabel = e.exactAuthoredLabelledBy;
+      e.exactAuthoredLabelledBy = v;
+    }
     if (name === 'decoding' && e.localName === 'img') {
       v = v === 'sync' || v === 'auto' ? v : 'async';
       if (fallback === 'lazy') {
@@ -354,7 +361,7 @@ export function P(e, name, f, fallback) {
       if (name === 'checked') e.checked = e.$checked = v === 'true';
       if (name === 'muted') e.muted = v === 'true';
     } else if (v == null) {
-      if (e.hasAttribute(name) || suppressedInvocation(e, name)) {
+      if ((e.hasAttribute(name) || suppressedInvocation(e, name)) && !(name === 'aria-labelledby' && prevLabel == null && e.getAttribute('data-exact-dialog') === 'named')) {
         e.removeAttribute(name);
         if (name.startsWith('data-exact-')) Paint?.facts(e);
       }

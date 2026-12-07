@@ -1461,7 +1461,7 @@ impl<'a> Lowerer<'a> {
                     prop, value, a.span, scope, locals, &mut asm, &mut depth, &mut ty,
                 )?;
                 values::check_prop_value(&a.name, value, a.span, prop, &ty)?;
-                // ARIA's word-valued states; a bool is written as `true`/`false`.
+                // ARIA's word-valued states; a bool is written as `true`/`false` (options stay typed for the bridge).
                 if values::aria_words(prop).is_some_and(|(_, w)| values::aria_takes_bool(w))
                     && ty == Ty::Bool
                 {

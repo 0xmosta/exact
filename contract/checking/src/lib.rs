@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 mod values;
-pub use values::value_leaves;
+pub use values::{always_blank_text, always_empty_text, optional_value_leaves, value_leaves};
 #[cfg(test)]
 mod census;
 #[cfg(test)]

@@ -242,6 +242,7 @@ impl NodeArena {
             label: self
                 .props(slot)
                 .str(PropId::AccessibilityLabel)
+                .filter(|s| !s.is_empty())
                 .map(str::to_owned),
             fits: true,
             ..PressFace::default()
@@ -346,8 +347,8 @@ impl NodeArena {
         let panel_tab = self.props(slot).str(PropId::AccessibilityRole) == Some("tab")
             && self
                 .props(slot)
-                .get(PropId::AccessibilityControls)
-                .is_some();
+                .str(PropId::AccessibilityControls)
+                .is_some_and(|s| !s.is_empty());
         (panel_tab || self.inside_bar(slot))
             && self.node_type(child) == NodeType::View
             && (self.children(child).is_empty()

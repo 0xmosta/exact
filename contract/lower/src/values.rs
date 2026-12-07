@@ -1069,6 +1069,11 @@ pub(crate) fn check_prop_value(
     {
         return Ok(());
     }
+    if prop.admits_option_bool()
+        && matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::Bool | Ty::Unknown))
+    {
+        return Ok(());
+    }
     // @ref LLP 1030.004 D1 — HTML's keywords, in any case, or a window's
     // name. `window-<n>` is the agent's label for an unnamed window.
     if let (PropId::Target, Expr::Str(s, _)) = (prop, value) {
@@ -1265,12 +1270,9 @@ pub(crate) fn check_prop_value(
         let takes_bool = aria_takes_bool(words);
         let omitted = |s: &str| s.is_empty() && prop != PropId::AccessibilityInvalid;
         if matches!(value, Expr::Str(s, _) if !omitted(s) && !words.contains(&s.as_str())) {
-            let (last, rest) = words.split_last().unwrap();
-            let rest: Vec<String> = rest.iter().map(|w| format!("\"{w}\"")).collect();
-            let bool = if takes_bool { "a bool or " } else { "" };
             return err(
                 "lower-attr-value",
-                format!("`{attr}` takes {bool}{} or \"{last}\"", rest.join(", ")),
+                vocab::aria_word_refusal(attr, prop, words, takes_bool),
                 span,
             );
         }
@@ -1301,15 +1303,13 @@ pub(crate) fn check_prop_value(
             format!(
                 "`{}` takes {}; this expression is `{}`{}",
                 name,
-                match want {
-                    tags::PropTy::Str => "a string",
-                    tags::PropTy::Bool => "a bool",
-                    tags::PropTy::Int => "a whole number",
-                    tags::PropTy::Float => "a number",
-                },
+                vocab::prop_expected_type(prop),
                 ty,
                 // A number or bool shown as text is interpolated.
-                if want == tags::PropTy::Str && matches!(ty, Ty::Number | Ty::Bool) {
+                if want == tags::PropTy::Str
+                    && !prop.admits_option_bool()
+                    && matches!(ty, Ty::Number | Ty::Bool)
+                {
                     ": interpolate it in a template, `${…}`, or write `x.toString()`"
                 } else {
                     ""

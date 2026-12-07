@@ -1142,7 +1142,7 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
                 continue;
             }
         };
-        if attr_value(id, name, &text).is_some() {
+        if attr_value(id, node.node_type, &text).is_some() {
             out.insert(name.to_string(), text);
         }
     }

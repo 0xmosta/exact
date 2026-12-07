@@ -93,7 +93,7 @@ pub(crate) fn check_search_results_placement(
             placement.span,
         );
     }
-    if !attrs.iter().any(|a| a.name == "aria-controls") {
+    if !has_nonempty_attr(attrs, "aria-controls") {
         return err(
             "lower-attr-tag",
             "`searchResultsPlacement` requires `aria-controls` to name the results root",
@@ -122,7 +122,7 @@ fn search_tab_words(tag: &str, attrs: &[contract_syntax::Attr]) -> Result<(), Lo
             Expr::Str(s, _) => Some(s.as_str()),
             _ => None,
         });
-    if role == Some("search") && attrs.iter().any(|a| a.name == "aria-controls") {
+    if role == Some("search") && has_nonempty_attr(attrs, "aria-controls") {
         let a = attrs
             .iter()
             .find(|a| a.name == "role")
@@ -730,6 +730,16 @@ pub(crate) fn without_ascriptions(mut e: &Expr) -> &Expr {
     e
 }
 
+/// Whether `attrs` carries `name` and its last occurrence may evaluate to a
+/// non-empty string (not every possible result is `""`).
+pub(crate) fn has_nonempty_attr(attrs: &[contract_syntax::Attr], name: &str) -> bool {
+    attrs
+        .iter()
+        .rev()
+        .find(|a| a.name == name)
+        .is_some_and(|a| !contract_checking::always_empty_text(&a.value))
+}
+
 /// The operands a view `if` requires to differ from `""`. In `"" != ""`,
 /// either side may be the inlined argument, so keep both.
 pub(crate) fn ruled_out(cond: &Expr) -> Vec<&Expr> {
@@ -1063,7 +1073,7 @@ pub(crate) fn check_native_button(
         .any(|a| a.name == "aria-label" && (!may_be_empty(&a.value) || (ctx.is_guarded)(&a.value)));
     // A tab that names its panel, or a button in a navigation bar/toolbar,
     // may hold one badge beside its face (LLP 1075.003 §9.9, #2489).
-    let panel_tab = attrs.iter().any(|a| a.name == "aria-controls")
+    let panel_tab = has_nonempty_attr(attrs, "aria-controls")
         && attrs
             .iter()
             .rev()

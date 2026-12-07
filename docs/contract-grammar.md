@@ -217,7 +217,7 @@ A state part is a block of one state's rows (LLP 1121 D8): `:active`, `:hover`,
 beneath it, in a `style` (literal) or under a node before its children (where a
 value may compute). One state a block, once at a place, never nested and never
 combined (`syntax-state`). `:disabled` and `:checked` (when `checked`,
-`aria-checked`, `aria-selected` or `aria-pressed` is true) take
+`aria-checked`, `aria-selected` or `aria-pressed` is true or `some(true)`) take
 `background-color`, `color`, `border-color` (each side), `opacity`, `box-shadow`
 and `-exact-tint-color`, and fold into the node's own rows, `:checked` under
 `:disabled`.
@@ -2265,6 +2265,8 @@ A literal `role` must name a concrete ARIA role, or it is refused.
 | ARIA attribute | Value | Meaning |
 | --- | --- | --- |
 | `aria-actions` | Space-separated element ids | Offers each target's press under its accessible name. A literal reference must name another element with a literal id in the expanded view and a press handler or link destination. Computed references resolve against mounted elements. |
+| `aria-checked`, `aria-selected`, `aria-expanded`, `aria-disabled`, `aria-busy`, `aria-hidden`, `aria-modal`, `aria-required`, `aria-atomic` | `bool` or `option<bool>` | Boolean ARIA state. `none` omits or clears the attribute on every host; `some(b)` writes `b`. |
+| `aria-pressed`, `aria-invalid`, `aria-haspopup`, `aria-current` | ARIA word, `bool`, or `option<bool>` | Word-valued ARIA state that also accepts a bool. `none` omits or clears the attribute on every host; `some(b)` writes `"true"` or `"false"`. |
 | `aria-posinset` | Whole number `1..=2147483647` | One-based position of an option in a hand-windowed set. A computed value outside the range is unset and journaled. |
 | `aria-setsize` | Whole number `0..=2147483647`, or `-1` (size unknown) | Total count of items in a hand-windowed set (WAI-ARIA 1.2). A computed value outside the range is unset and journaled. |
 

@@ -623,7 +623,7 @@ export function mde(e) {
               const v = e.getAttribute(m.attributeName);
               v == null ? n.removeAttribute(m.attributeName) : n.setAttribute(m.attributeName, v);
             }
-            n.exactMarkup?.sync();
+            n.exactMarkup?.sync(ms.some(m => m.attributeName === 'aria-disabled'));
           });
           obs.observe(e, { attributes: true });
         },

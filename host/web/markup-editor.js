@@ -299,7 +299,7 @@ function installMarkupEditor(textarea, host) {
   let words = [], wordsSaid = null, placeWords = true, drawnTexts = [], drawnWords = [], heldWords = '';
   // Each line's direction under `auto` and what it was decided for (`mde_auto`).
   let autoFor = null, autoDirs = [];
-  let tabIndex = el.getAttribute('tabindex');
+  let tabIndex = el.getAttribute('tabindex'), ariaDisabled = el.getAttribute('aria-disabled'), disabledOverride = false;
   const writable = () => !el.hasAttribute('disabled') && !el.hasAttribute('readonly') && !inertAncestor(el);
   const now = () => performance.now();
   const sel = () => [wasm.mde_sel(h, 0), wasm.mde_sel(h, 1)];
@@ -762,16 +762,30 @@ function installMarkupEditor(textarea, host) {
   function configure() {
     const disabled = el.hasAttribute('disabled'), readonly = el.hasAttribute('readonly');
     if (el.hasAttribute('tabindex') && !disabled) tabIndex = el.getAttribute('tabindex');
+    const currentAriaDisabled = el.getAttribute('aria-disabled');
+    if (!disabledOverride || currentAriaDisabled !== 'true') ariaDisabled = currentAriaDisabled;
     el.contentEditable = disabled || readonly ? 'false' : 'true';
     if (disabled) el.removeAttribute('tabindex');
     else if (tabIndex !== null || readonly) el.setAttribute('tabindex', tabIndex ?? '0');
     el.setAttribute('role', 'textbox'); el.setAttribute('aria-multiline', 'true');
-    el.setAttribute('aria-readonly', String(readonly)); el.setAttribute('aria-disabled', String(disabled));
+    el.setAttribute('aria-readonly', String(readonly));
+    if (disabled) {
+      el.setAttribute('aria-disabled', 'true');
+      disabledOverride = ariaDisabled !== 'true';
+    } else if (disabledOverride) {
+      disabledOverride = false;
+      if (ariaDisabled !== null) el.setAttribute('aria-disabled', ariaDisabled);
+      else el.removeAttribute('aria-disabled');
+    }
     if (el.hasAttribute('placeholder')) el.setAttribute('aria-placeholder', el.getAttribute('placeholder')); else el.removeAttribute('aria-placeholder');
     if (disabled && document.activeElement === el) el.blur();
   }
-  function sync() {
+  function sync(ariaDisabledAuthored = false) {
     if (destroyed) return;
+    if (ariaDisabledAuthored) {
+      ariaDisabled = el.getAttribute('aria-disabled');
+      disabledOverride = false;
+    }
     if (composing || notifying) { pendingSync = true; return; }
     if (el.getAttribute('markup') === 'markdown') {
       configure(); showPlaceholder(); if (directions()) queueMicrotask(placeNewWords);
@@ -786,6 +800,7 @@ function installMarkupEditor(textarea, host) {
     const native = document.createElement('textarea'), [from, to] = sel(), focused = document.activeElement === el;
     for (const attr of el.attributes) if (!ours.includes(attr.name)) native.setAttribute(attr.name, attr.value);
     if (tabIndex !== null) native.setAttribute('tabindex', tabIndex);
+    if (ariaDisabled !== null) native.setAttribute('aria-disabled', ariaDisabled);
     native.classList.remove('exact-markdown-editor', 'md-empty');
     if (!native.classList.length) native.removeAttribute('class');
     native.value = source; native.exactSourceValue = source;

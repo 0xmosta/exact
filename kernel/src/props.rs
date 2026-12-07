@@ -6,12 +6,74 @@
 //! hashing on the read path.
 
 use crate::generated::{PropId, PropKind};
+use crate::NodeType;
 use smol_str::SmolStr;
 
 /// Refusal detail shared by every non-web target for authored set positions.
 pub const ARIA_SET_NATIVE_REFUSAL: &str = "native reporting of a written position is not built yet (expo/exact#2779); until then, put the position in the label text";
 
 impl PropId {
+    /// Whether this ARIA prop admits `option<bool>`: `none` clears or omits the
+    /// prop, and `some(b)` sets the bool (or `"true"`/`"false"` on the four
+    /// word-valued ARIA props that also take a bool).
+    pub const fn admits_option_bool(self) -> bool {
+        matches!(
+            self,
+            PropId::AccessibilityChecked
+                | PropId::AccessibilitySelected
+                | PropId::AccessibilityExpanded
+                | PropId::AccessibilityDisabled
+                | PropId::AccessibilityBusy
+                | PropId::AccessibilityElementsHidden
+                | PropId::AccessibilityModal
+                | PropId::AccessibilityRequired
+                | PropId::AccessibilityAtomic
+                | PropId::AccessibilityPressed
+                | PropId::AccessibilityInvalid
+                | PropId::AccessibilityHasPopup
+                | PropId::AccessibilityCurrent
+        )
+    }
+
+    /// Whether `""` on this prop on `node_type` is no value: the prop is left
+    /// out on mount and cleared on update, on every host. A browser reads an
+    /// empty attribute as a value (Chromium exposes `aria-valuenow=""` as 0;
+    /// HTML turns `spellcheck=""` and `autocorrect=""` on; empty ARIA
+    /// references and labels confuse host and CSS selectors).
+    ///
+    /// Kept as written: `aria-invalid` (`option<bool>`'s `none` leaves it out),
+    /// `role`, `writingsuggestions` (whose `""` overrides an ancestor's
+    /// `false`), and a decorative image's `alt=""` (`AccessibilityLabel` on
+    /// `NodeType::Image`, HTML §4.8.4.4.4).
+    pub const fn omits_empty(self, node_type: NodeType) -> bool {
+        match self {
+            PropId::AccessibilityLabel => !matches!(node_type, NodeType::Image),
+            PropId::AccessibilityActiveDescendant
+            | PropId::AccessibilityControls
+            | PropId::AccessibilityLabelledBy
+            | PropId::AccessibilityOrientation
+            | PropId::AccessibilityCurrent
+            | PropId::AccessibilityKeyShortcuts
+            | PropId::AccessibilityValueNow
+            | PropId::AccessibilityValueMin
+            | PropId::AccessibilityValueMax
+            | PropId::AccessibilityValueText
+            | PropId::AccessibilityHint
+            | PropId::AccessibilityDescribedBy
+            | PropId::AccessibilityLive
+            | PropId::AccessibilityPressed
+            | PropId::AccessibilityHasPopup
+            | PropId::AccessibilitySort
+            | PropId::AccessibilityActions
+            | PropId::Spellcheck
+            | PropId::Autocapitalize
+            | PropId::Autocorrect
+            | PropId::EnterKeyHint
+            | PropId::InputMode => true,
+            _ => false,
+        }
+    }
+
     /// The author-facing name and minimum for a set position attribute.
     pub fn aria_set_number(self) -> Option<(&'static str, i32)> {
         match self {
@@ -474,5 +536,71 @@ mod tests {
         assert_eq!(PropId::Disabled.kind(), PropKind::Bool);
         assert_eq!(PropId::TabIndex.kind(), PropKind::Int);
         assert_eq!(PropId::Volume.kind(), PropKind::Float);
+    }
+
+    #[test]
+    fn admits_option_bool_matches_every_bool_and_bool_word_aria_prop() {
+        let bool_words = [
+            PropId::AccessibilityPressed,
+            PropId::AccessibilityInvalid,
+            PropId::AccessibilityHasPopup,
+            PropId::AccessibilityCurrent,
+        ];
+        let mut admitted = 0;
+        for prop in PropId::ALL {
+            let expected = (prop.name().starts_with("accessibility")
+                && prop.kind() == PropKind::Bool)
+                || bool_words.contains(&prop);
+            assert_eq!(
+                prop.admits_option_bool(),
+                expected,
+                "{prop:?} ({}, {:?})",
+                prop.name(),
+                prop.kind()
+            );
+            admitted += usize::from(expected);
+        }
+        assert_eq!(admitted, 13);
+    }
+
+    #[test]
+    fn omits_empty_matches_omitted_str_aria_and_field_hints() {
+        let excluded_aria = [PropId::AccessibilityRole, PropId::AccessibilityInvalid];
+        let hints = [
+            PropId::Spellcheck,
+            PropId::Autocapitalize,
+            PropId::Autocorrect,
+            PropId::EnterKeyHint,
+            PropId::InputMode,
+        ];
+        for (node_type, expected_count) in [
+            (NodeType::View, 23),
+            (NodeType::TextInput, 23),
+            (NodeType::Pressable, 23),
+            (NodeType::Image, 22),
+        ] {
+            let mut count = 0;
+            for prop in PropId::ALL {
+                let decorative_alt =
+                    prop == PropId::AccessibilityLabel && node_type == NodeType::Image;
+                let expected = (prop.name().starts_with("accessibility")
+                    && prop.kind() == PropKind::Str
+                    && !excluded_aria.contains(&prop)
+                    && !decorative_alt)
+                    || hints.contains(&prop);
+                assert_eq!(
+                    prop.omits_empty(node_type),
+                    expected,
+                    "{node_type:?} {prop:?} ({}, {:?})",
+                    prop.name(),
+                    prop.kind()
+                );
+                if expected {
+                    assert_eq!(prop.kind(), PropKind::Str, "{prop:?}");
+                    count += 1;
+                }
+            }
+            assert_eq!(count, expected_count, "{node_type:?}");
+        }
     }
 }

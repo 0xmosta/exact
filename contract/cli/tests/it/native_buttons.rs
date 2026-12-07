@@ -836,6 +836,38 @@ fn every_refused_face_row_names_the_custom_button() {
     let e = contract::compile(&src).unwrap_err();
     assert_eq!(e.id, "lower-button-style-attr", "{e}");
     assert!(e.message.contains("custom `button`"), "{e}");
+
+    // Issue #2780: `aria-controls=""` is omitted at runtime, so a `role="tab"`
+    // outside a bar is not a panel tab and refuses a badge box just like omitting
+    // `aria-controls` does.
+    for controls in ["", " aria-controls=\"\"", " aria-controls=``"] {
+        let body = format!(
+            "row role=\"tablist\"\n  button appearance=\"auto\" role=\"tab\"{controls}\n    text \"Home\"\n    row background-color=\"-exact-system-red\"\n      text \"3\""
+        );
+        let (id, message) = refused(&body);
+        assert_eq!(id, "lower-button-style-attr", "{controls}: {message}");
+    }
+    let forwarded = r#"component App
+  state open = false
+  view
+    column
+      row role="tablist"
+        Tab(controls="", open=open)
+
+component Tab
+  props
+    controls: string
+    open: bool
+  view
+    button appearance="auto" role="tab" aria-controls=(open ? controls : "")
+      text "Home"
+      row background-color="-exact-system-red"
+        text "3"
+"#;
+    let err = contract::compile(forwarded).unwrap_err();
+    assert_eq!(err.id, "lower-button-style-attr", "{err}");
+    let real_tab = "row role=\"tablist\"\n  button appearance=\"auto\" role=\"tab\" aria-controls=\"panel-home\"\n    text \"Home\"\n    row background-color=\"-exact-system-red\"\n      text \"3\"";
+    contract::compile(&app(real_tab)).unwrap_or_else(|e| panic!("{e}"));
 }
 
 #[test]

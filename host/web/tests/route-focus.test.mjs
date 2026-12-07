@@ -397,6 +397,8 @@ check('a modal route is a dialog to assistive technology: the focus moves in, an
   // What the author wrote wins: a role of their own, or a label, is left as written; a sheet with no heading has no name.
   expect(await evaluate(`push('own', '/own', { sheet: true, role: 'region' }); ${sheet('own')}`)).toEqual(['region', null, null, null]);
   expect(await evaluate(`pop(); push('said', '/said', { sheet: true }); document.getElementById('route-said').setAttribute('aria-label', 'Said'); show(); ${sheet('said')}`)).toEqual(['dialog', 'true', null, '']);
+  expect(await evaluate(`(() => { pop(); push('same', '/same', { sheet: true }); const r = document.getElementById('route-same'); r.exactAuthoredLabelledBy = 'title-same'; r.setAttribute('aria-label', 'Fallback'); show(); return ${sheet('same')}; })()`)).toEqual(['dialog', 'true', 'title-same', '']);
+  expect(await evaluate(`(() => { const r = document.getElementById('route-same'); r.exactAuthoredLabelledBy = null; r.removeAttribute('aria-labelledby'); r.removeAttribute('aria-label'); show(); return ${sheet('same')}; })()`)).toEqual(['dialog', 'true', 'title-same', 'named']);
   expect(await evaluate(`pop(); push('bare', '/bare', { sheet: true, heading: '' }); ${sheet('bare')}`)).toEqual(['dialog', 'true', null, '']);
   // A route that is no longer modal is no longer a dialog, and a pushed route never was.
   expect(await evaluate(`document.getElementById('route-bare').removeAttribute('navigationPresentation'); show(); ${sheet('bare')}`)).toEqual([null, null, null, null]);

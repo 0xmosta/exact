@@ -1137,12 +1137,15 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
   // `aria-modal` (none on a popover route the browser presents, which is nonmodal), named by its header's heading, and the focus moves into it and returns on close as it does for any
   // route (`arrive`). The host's marks (`data-exact-dialog`: "named" when the name is its own too) are not the app's:
   // a role or a label the author wrote is left as written, and the agent's tree leaves the marks out (agent.js).
+  const ownLabel = new WeakMap();
   const dialog = route => {
     const mark = route.getAttribute("data-exact-dialog"), modal = /^(modal|fullscreen|popover)$/.test(route.getAttribute("navigationPresentation") ?? "") && (mark != null || !route.hasAttribute("role"));
-    if (!modal) { if (mark != null) for (const name of ["data-exact-dialog", "role", "aria-modal", ...(mark ? ["aria-labelledby"] : [])]) route.removeAttribute(name); return; }
-    const title = titleOf(route), names = !!title && !route.hasAttribute("aria-label") && (!!mark || !route.hasAttribute("aria-labelledby"));
-    if (names) { title.id ||= `exact-title-${route.getAttribute("navigationKey")}`; if (route.getAttribute("aria-labelledby") !== title.id) route.setAttribute("aria-labelledby", title.id); }
-    else if (mark) route.removeAttribute("aria-labelledby");
+    const authored = route.exactAuthoredLabelledBy != null;
+    const own = ownLabel.get(route), hasOwn = !authored && !!mark && own !== undefined && route.getAttribute("aria-labelledby") === own;
+    if (!modal) { if (mark != null) { for (const name of ["data-exact-dialog", "role", "aria-modal", ...(hasOwn ? ["aria-labelledby"] : [])]) route.removeAttribute(name); ownLabel.delete(route); } return; }
+    const title = titleOf(route), names = !!title && !route.hasAttribute("aria-label") && !authored && (hasOwn || !route.hasAttribute("aria-labelledby"));
+    if (names) { title.id ||= `exact-title-${route.getAttribute("navigationKey")}`; if (route.getAttribute("aria-labelledby") !== title.id) route.setAttribute("aria-labelledby", title.id); ownLabel.set(route, title.id); }
+    else { if (hasOwn) route.removeAttribute("aria-labelledby"); ownLabel.delete(route); }
     if (mark !== (names ? "named" : "")) { route.setAttribute("data-exact-dialog", names ? "named" : ""); route.setAttribute("role", "dialog"); }
     // A popover route the browser presents is nonmodal (LLP 1123 D7, route-popovers.js): the page under it stays live
     const nonmodal = route.hasAttribute("data-exact-route-popover");

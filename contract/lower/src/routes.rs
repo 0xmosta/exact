@@ -1148,7 +1148,8 @@ fn linked_tabs(children: &[Node]) -> (Vec<Expr>, bool) {
                     && list.unconditional
                     && control.unconditional
                     && panel.unconditional
-                    && matches!((control.value, panel.value), (Expr::Str(..), Expr::Str(..)));
+                    && constant_text(control.value).is_some()
+                    && constant_text(panel.value).is_some();
             }
         }
         // A later list can own the stack only while an earlier one's links are uncertain.
@@ -1185,7 +1186,13 @@ fn names_panels(attrs: &[Attr], children: &[Node]) -> Option<bool> {
         _ => false,
     };
     Node::walk(children)
-        .any(|n| matches!(n, Node::Element { attrs, .. } if attrs.iter().any(|a| a.name == "aria-controls")))
+        .any(|n| {
+            matches!(
+                n,
+                Node::Element { attrs, .. }
+                    if crate::controls::has_nonempty_attr(attrs, "aria-controls")
+            )
+        })
         .then_some(literal)
 }
 
@@ -1233,8 +1240,12 @@ fn conditional_tablist(nodes: &[Node], conditional: bool) -> Option<Span> {
 }
 
 fn may_name(control: &Expr, panel: &Expr) -> bool {
-    match (control, panel) {
-        (Expr::Str(a, _), Expr::Str(b, _)) => a == b,
+    if contract_checking::always_empty_text(control) || contract_checking::always_empty_text(panel)
+    {
+        return false;
+    }
+    match (constant_text(control), constant_text(panel)) {
+        (Some(a), Some(b)) => a == b,
         _ => true,
     }
 }

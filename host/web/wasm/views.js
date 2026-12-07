@@ -294,9 +294,9 @@ export function writeValue(el, value, filtered = host.inputField === el) {
   heldValues.delete(el);
   replaceFieldText(el, value, filtered);
 }
-export function syncMarkup(el) {
+export function syncMarkup(el, ariaDisabledAuthored = false) {
   if (el.exactMarkup) {
-    el.exactMarkup.sync();
+    el.exactMarkup.sync(ariaDisabledAuthored);
     return;
   }
   if (el.exactDecorations) {
@@ -458,6 +458,7 @@ export function applyProps(el, set, clear, adopting = false) {
       continue;
     }
     if (name === "tabindex") el.exactAuthoredTabIndex = null;
+    if (name === "aria-labelledby") el.exactAuthoredLabelledBy = null;
     if (el instanceof HTMLIFrameElement && name === "src") {
       appFrameSource(el, null);
       iframeLoading.set(el, true);
@@ -526,6 +527,7 @@ export function applyProps(el, set, clear, adopting = false) {
       continue;
     }
     if (name === "tabindex") el.exactAuthoredTabIndex = value;
+    if (name === "aria-labelledby") el.exactAuthoredLabelledBy = value;
     if (el instanceof HTMLIFrameElement && name === "sandbox" && el.getAttribute("sandbox") !== value) {
       sandboxChanged = true;
     }
@@ -669,7 +671,7 @@ export function applyProps(el, set, clear, adopting = false) {
   if (set && "value" in set || clear?.includes("value")) {
     settleValue(el);
   }
-  syncMarkup(el);
+  syncMarkup(el, Boolean(set && "aria-disabled" in set || clear?.includes("aria-disabled")));
   // a valued control shows its committed value when it changes, not another prop (LLP 1069.001 D4, amended)
   if (set && ("viewportFit" in set || "interactiveWidget" in set) || clear?.some((n) => n === "viewportFit" || n === "interactiveWidget")) {
     syncViewportFit();

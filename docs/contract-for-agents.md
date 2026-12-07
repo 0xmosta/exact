@@ -3055,13 +3055,21 @@ A literal `role` must name a concrete ARIA role, or it is refused.
 `aria-activedescendant` names the active option while a field keeps focus
 ([combobox recipe](recipes/combobox.md)); the web exposes it, and other hosts carry it
 without using it.
-On the web, an empty string (`""`) — literal or bound — on a string-valued `aria-*`
-attribute (such as `aria-activedescendant`, `aria-current`, `aria-keyshortcuts`, or
+An empty string (`""`) — literal or bound — on a string-valued `aria-*`
+attribute (including `aria-controls`, `aria-labelledby`, `aria-label`,
+`aria-orientation`, `aria-activedescendant`, `aria-current`, `aria-keyshortcuts`, and
 `aria-valuenow`) or on a field hint (`spellcheck`, `autocapitalize`, `autocorrect`,
-`enterkeyhint`, `inputmode`) omits or removes the DOM attribute rather than writing it
-empty; `aria-labelledby`, `aria-controls`, `aria-label`, `aria-orientation`, `aria-invalid`,
-and boolean or integer `aria-*` attributes (`aria-expanded`, `aria-level`, `aria-posinset`,
-`aria-setsize`) keep their values as written.
+`enterkeyhint`, `inputmode`) omits or clears the property on every host rather than writing it
+empty. Kept as written: an explicitly decorative image's `alt=""` (and `aria-label=""` on
+`image`), string-bound `aria-invalid`, and integer `aria-*` attributes (`aria-level`,
+`aria-posinset`, `aria-setsize`). The nine boolean ARIA attributes (`aria-checked`, `aria-selected`,
+`aria-expanded`, `aria-disabled`, `aria-busy`, `aria-hidden`, `aria-modal`, `aria-required`,
+`aria-atomic`) and the four word-valued ARIA attributes that accept a bool (`aria-pressed`,
+`aria-invalid`, `aria-haspopup`, `aria-current`) also accept `option<bool>`: `none` omits or
+removes the attribute on every host (e.g. `aria-expanded=(hasChildren ? some(open) : none)`
+on a tree leaf), and `some(true)` / `some(false)` writes the state. A checkbox
+`input`'s state is its `checked` on every host, whatever its `aria-checked` says, as a
+browser exposes it.
 
 Content pages can use `p`, `strong`, `em`, `blockquote`, `ul`, `ol` and `li`.
 The web emits the corresponding HTML elements in the built page and when the
@@ -3495,7 +3503,7 @@ reply lists the windows it drew in `attached`. Both presentations support
 
 `popover` takes HTML's four values — `""` (same as `"auto"`), `"auto"`, `"hint"`, or `"manual"`. The compiler refuses (`lower-attr-value`) another word, compared by exact spelling (so `"Hint"` is refused), written as a string literal (including a template whose interpolations fold to a constant before this check runs, such as `` `bogus` `` or `` `bo${tail()}` `` when `tail()` returns a constant), as a string literal among the attribute expression's result leaves (arms of `?:` or `match`, an ascription, a read `let`, or the result leaves of a `some(…)` leaf), or as a member when the expression's inferred type is an `enum` or `option<enum>`. A `popover` word the compiler reaches only through a name (a `derive`, a `fn` call, a binding, a runtime-interpolated template, or an enum a conditional widens to `string`), or in a component nothing uses, is not checked at build; at run time on the web, the browser matches HTML's four keywords ASCII case-insensitively (so a runtime string `"Hint"` acts as `"hint"`) and falls back to `"manual"` (HTML's invalid value default) only for words that match none of the four. On the web, showing a `"hint"` hides open hints that are not its ancestors (those that hold it or its source) along with any `"auto"` popovers opened from inside a dismissed hint, leaving independent `"auto"` popovers (such as an open menu) open; showing an `"auto"` popover hides open hints that are not its ancestors (when opened from inside a hint, it keeps its ancestor hints open and stacks with them) and leaves `"manual"` popovers open. Both `"auto"` and `"hint"` light dismiss on a press outside and close on Escape (a browser without `"hint"` shows it as `"manual"`), while native hosts still read `"hint"` and any runtime word other than exact `"manual"` as `"auto"`.
 
-`popover` alone also accepts an optional string. For example,
+`popover` also accepts an optional string. For example,
 `popover=(expanded ? some("manual") : none)` keeps the same mounted box:
 `some("manual")` adds the property, and `none` removes it. An empty string
 still declares a popover; it does not restore inline layout. After setting
@@ -9874,7 +9882,7 @@ component App
 ```
 
 `:disabled` and `:checked` (`checked`, or `aria-checked`, `aria-selected` or
-`aria-pressed` true) are the runner's: they take `background-color`, `color`,
+`aria-pressed` true or `some(true)`) are the runner's: they take `background-color`, `color`,
 `border-color`, `opacity`, `box-shadow` and `-exact-tint-color`, `:checked`
 under `:disabled`, and `:disabled` is your own disabled look (no default dim).
 `:active` is the host's own press of the innermost node with a `press` or a link's
@@ -10381,11 +10389,11 @@ role or a base name, or compute over one (`color-mix`, `light-dark`,
 `calc`), never a literal (`0`/`0px` and CSS keywords such as `auto` and
 `transparent` excepted; `lower-library-literal`); a control's role is the native control's (`input`,
 `textarea`, `select`, `progress`, a native `button`) with what its platform
-needs (`checked` and `aria-label` or `aria-labelledby`, a range's
-`min`/`max`, …;
+needs (`checked` and a non-blank `aria-label` or `aria-labelledby`, a
+range's `min`/`max`, …;
 `lower-library-control`); each of its buttons (a `button`, or a node of
-`role="button"`) is named, by `aria-label`, `aria-labelledby` or a text of
-its own, and one whose look reads a state prop (a bool named `selected`,
+`role="button"`) is named, by a non-blank `aria-label` or `aria-labelledby`
+or a text of its own, and one whose look reads a state prop (a bool named `selected`,
 `current`, `pressed`, `checked`, `on`, `active` or `expanded`, in a `?:`,
 `match` or class) says it aloud through `aria-selected`, `aria-pressed`,
 `aria-current`, `aria-checked` or `aria-expanded`, or a label that reads it

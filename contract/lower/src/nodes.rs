@@ -236,7 +236,7 @@ impl Lowerer<'_> {
         let attrs = authored.as_ref();
         let button_context = grouped::button_context(attrs);
         let row_flags = grouped::row_flags(attrs);
-        let acting = grouped::actions::said(attrs);
+        let raw_attrs = attrs;
         let shadow_part = grouped::shadow::part(attrs);
         let (mut sheet, unmarked) = grouped::split(attrs);
         sheet.retain(|a| grouped::shadow::part(std::slice::from_ref(a)).is_none());
@@ -265,6 +265,7 @@ impl Lowerer<'_> {
         let refused = crate::logical_sides::refuse(attrs, &styles, &folded, &self.errors);
         self.errors.extend(folded_errors);
         self.errors.extend(refused);
+        let acting = grouped::actions::resolve(self, raw_attrs, attrs, &mut sheet, scope, locals);
         if let (Some(rows), Some(card)) = (&mut expanded, shadow_part) {
             grouped::shadow::class_rows(rows, card);
         }

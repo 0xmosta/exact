@@ -209,6 +209,32 @@ fn a_controls_role_is_the_native_controls() {
         ),
         ("textarea", "      textarea aria-label=\"T\"\n", "`value`"),
         ("progress", "      progress\n", "`aria-label`"),
+        // An empty name is left out, and a blank one names nothing
+        (
+            "empty-label",
+            "      input type=\"checkbox\" checked=on aria-label=\"\"\n",
+            "`aria-label` or `aria-labelledby`",
+        ),
+        (
+            "blank-choice-label",
+            "      input type=\"checkbox\" checked=on aria-label=(on ? \"\" : \" \")\n",
+            "`aria-label` or `aria-labelledby`",
+        ),
+        (
+            "empty-labelledby",
+            "      textarea value=v aria-labelledby=`${\"\"}`\n",
+            "`aria-label`, `aria-labelledby` or `placeholder`",
+        ),
+        (
+            "match-some-empty-label",
+            "      input type=\"checkbox\" checked=on aria-label=(match some(\"\") { case some(x) => x, case none => \"\" })\n",
+            "`aria-label` or `aria-labelledby`",
+        ),
+        (
+            "match-some-blank-template",
+            "      input type=\"checkbox\" checked=on aria-label=(match some(\" \") { case some(x) => `${x}`, case none => \"\" })\n",
+            "`aria-label` or `aria-labelledby`",
+        ),
     ] {
         let all = build(&format!("ctl-{name}"), &card(body), APP, PLAIN);
         assert!(
@@ -221,7 +247,7 @@ fn a_controls_role_is_the_native_controls() {
     // whole build passes.
     let all = build(
         "ctl-ok",
-        &card("      text \"On\" id=\"on-label\"\n      input type=\"CHECKBOX\" checked=on aria-labelledby=\"on-label\"\n      input type=\"file\" aria-label=\"Upload\"\n"),
+        &card("      text \"On\" id=\"on-label\"\n      input type=\"CHECKBOX\" checked=on aria-labelledby=\"on-label\"\n      input type=\"checkbox\" checked=on aria-label=v\n      input type=\"checkbox\" checked=on aria-label=(on ? \"On\" : \"\")\n      input type=\"checkbox\" checked=on aria-label=(match some(\"On\") { case some(x) => x, case none => \"\" })\n      input type=\"file\" aria-label=\"Upload\"\n"),
         APP,
         PLAIN,
     );
@@ -705,8 +731,38 @@ fn a_library_button_is_named_and_says_the_state_its_look_shows() {
             "without a name",
         ),
         (
+            "empty-labelledby",
+            "      button press=go aria-labelledby=\"\"\n        box width=4 height=4\n",
+            "without a name",
+        ),
+        (
+            "blank-choice-label",
+            "      button press=go aria-label=(selected ? \"\" : \" \")\n        box width=4 height=4\n",
+            "without a name",
+        ),
+        (
+            "empty-labelledby-unsaid",
+            "      button press=go aria-labelledby=`${\"\"}` opacity=(selected ? 1 : 0.5)\n        text \"Home\"\n",
+            "doesn't say aloud",
+        ),
+        (
+            "match-some-empty-button-label",
+            "      button press=go aria-label=(match some(\"\") { case some(x) => x, case none => \"\" })\n        box width=4 height=4\n",
+            "without a name",
+        ),
+        (
+            "match-some-empty-labelledby-unsaid",
+            "      button press=go aria-labelledby=(match some(\"\") { case some(x) => x, case none => \"\" }) opacity=(selected ? 1 : 0.5)\n        text \"Home\"\n",
+            "doesn't say aloud",
+        ),
+        (
             "hidden-text",
             "      button press=go\n        text \"Go\" aria-hidden=true\n",
+            "without a name",
+        ),
+        (
+            "hidden-text-some-true",
+            "      button press=go\n        text \"Go\" aria-hidden=some(true)\n",
             "without a name",
         ),
         (
@@ -742,6 +798,11 @@ fn a_library_button_is_named_and_says_the_state_its_look_shows() {
         (
             "hidden-text-says",
             "      button press=go opacity=(selected ? 1 : 0.5)\n        text \"Home\"\n        text (selected ? \"On\" : \"Off\") aria-hidden=true\n",
+            "doesn't say aloud",
+        ),
+        (
+            "hidden-text-says-some-true",
+            "      button press=go opacity=(selected ? 1 : 0.5)\n        text \"Home\"\n        text (selected ? \"On\" : \"Off\") aria-hidden=some(true)\n",
             "doesn't say aloud",
         ),
         (

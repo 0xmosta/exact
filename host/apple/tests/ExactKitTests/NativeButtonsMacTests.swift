@@ -787,5 +787,101 @@ final class NativeButtonsMacTests: XCTestCase {
         XCTAssertEqual(pressed, [1])
     }
 
+    func testAccessibilityExpandedIsExportedOnlyWhilePropIsPresent() throws {
+        var posted: [(element: NSObject?, notification: NSAccessibility.Notification, exported: Bool, value: Bool?)] = []
+        let originalPost = NodeView.postAccessibility
+        NodeView.postAccessibility = { element, notification in
+            let object = element as? NSObject
+            posted.append((object, notification,
+                           object?.accessibilityAttributeNames().contains(.expanded) == true,
+                           object?.accessibilityAttributeValue(.expanded) as? Bool))
+        }
+        defer { NodeView.postAccessibility = originalPost }
+
+        let p = presenter(
+            box(1) + native(2) + native(3, ["accessibilityExpanded": "false"], x: 140)
+                + [["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]]],
+            faces: [2: face("Section"), 3: face("Details")]
+        )
+        let button = try XCTUnwrap(p.controls.controls[2] as? NativeButtonMac)
+        let cell = try XCTUnwrap(button.cell as? NativeButtonCellMac)
+        let mounted = try XCTUnwrap(p.controls.controls[3] as? NativeButtonMac)
+        let mountedCell = try XCTUnwrap(mounted.cell as? NativeButtonCellMac)
+        func check(_ button: NativeButtonMac, _ cell: NativeButtonCellMac, _ want: Bool?, _ why: String) {
+            XCTAssertEqual(button.written?.expanded, want, why)
+            for element in [button as NSObject, cell as NSObject] {
+                XCTAssertEqual(element.accessibilityAttributeNames().contains(.expanded), want != nil, why)
+                XCTAssertEqual(element.accessibilityAttributeValue(.expanded) as? Bool, want, why)
+            }
+        }
+        func checkPosted(_ target: NativeButtonCellMac, _ want: Bool?, _ why: String) {
+            XCTAssertEqual(posted.count, 1, why)
+            if let note = posted.first {
+                XCTAssertTrue(note.element === target, why)
+                XCTAssertEqual(note.notification, .valueChanged, why)
+                XCTAssertEqual(note.exported, want != nil, why)
+                XCTAssertEqual(note.value, want, why)
+            }
+            posted.removeAll()
+        }
+
+        check(button, cell, nil, "absent initially")
+        check(mounted, mountedCell, false, "mounted with some(false)")
+        XCTAssertTrue(posted.isEmpty, "initial mount posts no expanded change")
+
+        // Each transition below changes only `accessibilityExpanded`.
+        p.apply(wireBatch([["op": "props", "id": 3, "set": ["accessibilityExpanded": "true"]]]))
+        check(mounted, mountedCell, true, "mounted some(false) -> some(true)")
+        checkPosted(mountedCell, true, "mounted some(false) -> some(true) notifies the exposed cell")
+
+        p.apply(wireBatch([["op": "props", "id": 3, "clear": ["accessibilityExpanded"]]]))
+        check(mounted, mountedCell, nil, "mounted some(true) -> none removes AXExpanded")
+        checkPosted(mountedCell, nil, "mounted some(true) -> none notifies the exposed cell")
+
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["accessibilityExpanded": "false"]]]))
+        check(button, cell, false, "none -> some(false)")
+        checkPosted(cell, false, "none -> some(false) notifies the exposed cell")
+
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["accessibilityExpanded": "false"]]]))
+        XCTAssertTrue(posted.isEmpty, "repeating the same expanded value posts nothing")
+
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["accessibilityExpanded": "true"]]]))
+        check(button, cell, true, "some(false) -> some(true)")
+        checkPosted(cell, true, "some(false) -> some(true) notifies the exposed cell")
+
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["testId": "section-toggle"]]]))
+        XCTAssertTrue(posted.isEmpty, "an unrelated prop change posts no expanded change")
+
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["accessibilityExpanded": "false"]]]))
+        check(button, cell, false, "some(true) -> some(false)")
+        checkPosted(cell, false, "some(true) -> some(false) notifies the exposed cell")
+
+        p.apply(wireBatch([["op": "props", "id": 2, "clear": ["accessibilityExpanded"]]]))
+        check(button, cell, nil, "some(false) -> none removes AXExpanded")
+        checkPosted(cell, nil, "some(false) -> none notifies the exposed cell")
+
+        p.apply(wireBatch([["op": "props", "id": 2, "clear": ["accessibilityExpanded"]]]))
+        XCTAssertTrue(posted.isEmpty, "clearing an already absent expanded value posts nothing")
+
+        p.apply(wireBatch([["op": "props", "id": 2, "set": ["accessibilityExpanded": "true"]]]))
+        check(button, cell, true, "none -> some(true)")
+        checkPosted(cell, true, "none -> some(true) notifies the exposed cell")
+
+        p.apply(wireBatch([["op": "props", "id": 2, "clear": ["accessibilityExpanded"]]]))
+        check(button, cell, nil, "some(true) -> none removes AXExpanded")
+        checkPosted(cell, nil, "some(true) -> none notifies the exposed cell")
+
+        XCTAssertEqual(
+            class_getMethodImplementation(NativeButtonMac.self, #selector(NSView.isAccessibilityExpanded)),
+            class_getMethodImplementation(NSButton.self, #selector(NSView.isAccessibilityExpanded)),
+            "NativeButtonMac must not override isAccessibilityExpanded"
+        )
+        XCTAssertEqual(
+            class_getMethodImplementation(NativeButtonCellMac.self, #selector(NSView.isAccessibilityExpanded)),
+            class_getMethodImplementation(NSButtonCell.self, #selector(NSView.isAccessibilityExpanded)),
+            "NativeButtonCellMac must not override isAccessibilityExpanded"
+        )
+    }
+
 }
 #endif

@@ -1255,7 +1255,7 @@ impl Em<'_> {
                 .flatten()
                 .filter(|v| v.as_str() == Some(""))
                 .and_then(|_| style::prop_name(node_type, prop).ok())
-                .filter(|name| exact_web::host::template::omits_empty(prop, name));
+                .filter(|_| exact_web::host::template::omits_empty(prop, node_type));
             if let Some(slot) = omitted.iter_mut().find(|(p, _)| *p == prop) {
                 slot.1 = entry;
             } else if entry.is_some() {

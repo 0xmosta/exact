@@ -515,8 +515,10 @@ impl Build<'_> {
                 continue;
             };
             let value = &value;
+            let node_type = exact_kernel::NodeType::from_wire(row.node_type)
+                .unwrap_or(exact_kernel::NodeType::View);
             match binding.kind {
-                BindingKind::Prop => match bridge::prop_value(binding.id, value) {
+                BindingKind::Prop => match bridge::prop_value(node_type, binding.id, value) {
                     Ok((prop, value)) => {
                         let value = bridge::icon_source(plan, prop, value);
                         let value = match prop {

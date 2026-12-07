@@ -862,7 +862,7 @@ fn an_active_descendant_is_carried_on_any_element_and_follows_state() {
     assert_eq!(prop(&r, "box", id).as_deref(), Some("option-b"));
     let clear = view_of(&r, "clear");
     r.dispatch(clear, Event::Press).unwrap();
-    assert_eq!(prop(&r, "field", id).as_deref(), Some(""));
+    assert_eq!(prop(&r, "field", id).as_deref(), None);
 }
 
 #[test]
@@ -1438,7 +1438,7 @@ fn custom_action_targets_resolve_on_the_owners_conditional_arm() {
 
 /// Issue #2780 (landing 1): literal `""` is accepted for string-valued ARIA
 /// token attributes that omit empty on the web, while non-empty invalid words
-/// and deferred `aria-invalid=""` remain refused with `lower-attr-value`.
+/// and `aria-invalid=""` (which uses `option<bool>` `none`) remain refused with `lower-attr-value`.
 #[test]
 fn empty_literal_is_accepted_on_omitted_aria_token_attributes() {
     let r = boot(
@@ -1452,25 +1452,15 @@ fn empty_literal_is_accepted_on_omitted_aria_token_attributes() {
       text "Col" role="columnheader" aria-sort="" testId="sort"
 "#,
     );
-    assert_eq!(
-        prop(&r, "link", PropId::AccessibilityCurrent).as_deref(),
-        Some("")
-    );
-    assert_eq!(
-        prop(&r, "btn", PropId::AccessibilityPressed).as_deref(),
-        Some("")
-    );
-    assert_eq!(
-        prop(&r, "btn", PropId::AccessibilityHasPopup).as_deref(),
-        Some("")
-    );
-    assert_eq!(
-        prop(&r, "live", PropId::AccessibilityLive).as_deref(),
-        Some("")
-    );
-    assert_eq!(
-        prop(&r, "sort", PropId::AccessibilitySort).as_deref(),
-        Some("")
+    assert_eq!(prop(&r, "link", PropId::AccessibilityCurrent), None);
+    assert_eq!(prop(&r, "btn", PropId::AccessibilityPressed), None);
+    assert_eq!(prop(&r, "btn", PropId::AccessibilityHasPopup), None);
+    assert_eq!(prop(&r, "live", PropId::AccessibilityLive), None);
+    assert_eq!(prop(&r, "sort", PropId::AccessibilitySort), None);
+    assert!(
+        r.journal().all(|line| line.contains(" boot: ")),
+        "{:?}",
+        r.journal().collect::<Vec<_>>()
     );
 
     for (attr, value) in [
@@ -1488,5 +1478,11 @@ fn empty_literal_is_accepted_on_omitted_aria_token_attributes() {
         .unwrap_err()
         .to_string();
         assert!(e.contains("lower-attr-value"), "{attr}={value}: {e}");
+        if attr == "aria-invalid" {
+            assert!(
+                e.contains("option<bool>") && e.contains("`none` leaves the attribute out"),
+                "{attr}={value}: {e}"
+            );
+        }
     }
 }

@@ -1156,7 +1156,7 @@ impl Em<'_> {
                         && b.id == PropId::AccessibilityKeyShortcuts as u16
                         && v.as_str().is_some_and(exact_plan::shortcut::portable))
                     && (b.kind != BindingKind::Prop
-                        || !exact_runner::bridge::prop_value(b.id, &v)
+                        || !exact_runner::bridge::prop_value(node_type, b.id, &v)
                             .is_err_and(|e| said::deferred_prop_refusal(&e)))
                 {
                     continue;
@@ -1220,7 +1220,7 @@ impl Em<'_> {
                         ",\"lazy\""
                     } else if prop == PropId::Href && commands::link_role(plan, row, &parts) {
                         ",\"link\""
-                    } else if omits_empty(prop, &name) {
+                    } else if omits_empty(prop, node_type) {
                         ",1"
                     } else {
                         ""
