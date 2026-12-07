@@ -5740,6 +5740,20 @@ tracks, an `auto-fill` or `auto-fit` repeat, or `grid-auto-flow="column"` (or
 `navigationSplit="split"` or a column width on its route.
 Use `navigationSplit="none"` to keep a stack at every width. [Navigation stack](recipes/navigation-stack.md)
 
+While nothing is selected, a split's detail pane shows the platform's empty state.
+To show your own, write `navigationSplit="placeholder"` on a plain box (`box`,
+`view`, `column` or `row`) that is the root route's own child, not repeated by a
+`for` inside the route, not a popover and with no `portal`. It shows only in that
+empty detail pane and is laid out nowhere else. It also asks for the split as
+`"split"` does, except in an iOS tab, which splits only by `"split"` or a width on
+its first route. On a route the value is refused.
+
+```contract
+column navigationSplit="placeholder" align-items="center" justify-content="center" gap=8 padding=32
+  text "No Book Selected" role="heading" aria-level=2
+  text "Add or choose a book" color="-exact-secondary-label"
+```
+
 On the web, across two viewport segments side by side, a stack that splits shows its list
 in the segment at the route's inline start and its detail in the other, whatever the
 window's width or a `navigationSplit` width. The band between the segments holds neither
