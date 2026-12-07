@@ -70,6 +70,9 @@ mod window;
 #[cfg(all(test, not(windows)))]
 #[path = "window/agent.rs"]
 mod window_agent;
+#[cfg(all(test, not(windows)))]
+#[path = "window/wake.rs"]
+mod window_wake;
 
 #[cfg(windows)]
 fn shell_path(path: &std::path::Path) -> windows::core::Result<windows::core::HSTRING> {

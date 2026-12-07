@@ -17,8 +17,8 @@ use std::{
 use winit::{
     dpi::LogicalSize,
     event::{ElementState, MouseButton, StartCause, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
-    platform::windows::{EventLoopBuilderExtWindows, WindowAttributesExtWindows},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy},
+    platform::windows::WindowAttributesExtWindows,
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
     window::{CursorIcon, Fullscreen, Theme, Window, WindowId},
 };
@@ -36,12 +36,14 @@ mod theme;
 #[allow(unsafe_code)]
 mod titlebar;
 mod tray;
+pub(crate) mod wake;
 use frames::{next_frame_deadline, presentation_resumes, FrameSchedule};
 use theme::system_theme;
 
 struct App<D: DataSource> {
     service_causes: u8,
     proxy: EventLoopProxy<crate::accessibility::Event>,
+    wakes: wake::Wakes,
     accessibility: Option<crate::accessibility::Access>,
     name: String,
     title: WindowTitle,
@@ -289,9 +291,6 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
     if std::env::var_os("EXACT_SIZE").is_none() {
         config.size = (opening.width, opening.height);
     }
-    let mut builder = EventLoop::<crate::accessibility::Event>::with_user_event();
-    // `crate::on_desktop_stack`'s thread, not the process's first.
-    builder.with_any_thread(true);
     let desktop = crate::desktop::Desktop::install(name);
     let desktop_message = desktop.clone();
     let field_input = Rc::new(std::cell::Cell::new(false));
@@ -300,7 +299,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
     let ime = crate::ime::InputMethod::new(field_message.clone());
     let ime_message = ime.message_hook();
     // Winit keeps one hook; replacing it would lose composition completion on clicks.
-    builder.with_msg_hook(move |message| {
+    let event_loop = match wake::event_loop(move |message| {
         if field_message(message) {
             return true;
         }
@@ -308,8 +307,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
         desktop_message.message(message);
         crate::keyboard::note_message(message);
         false
-    });
-    let event_loop = match builder.build() {
+    }) {
         Ok(value) => value,
         Err(e) => {
             eprintln!("exact-windows: {e}");
@@ -318,6 +316,13 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
     };
     boot_phase("event-loop-ready");
     let proxy = event_loop.create_proxy();
+    let wakes = match wake::Wakes::new(proxy.clone()) {
+        Ok(value) => value,
+        Err(e) => {
+            eprintln!("exact-windows: {e}");
+            return 1;
+        }
+    };
     let wake = proxy.clone();
     desktop.set_wake(move || {
         let _ = wake.send_event(crate::accessibility::Event::Wake);
@@ -326,10 +331,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
         let wake = proxy.clone();
         instance.set_wake(move || drop(wake.send_event(crate::accessibility::Event::Wake)));
     }
-    let wake = proxy.clone();
-    exact_painted::set_event_waker(Some(Arc::new(move || {
-        let _ = wake.send_event(crate::accessibility::Event::Wake);
-    })));
+    exact_painted::set_event_waker(Some(Arc::new(wakes.sender().closure())));
     let timer_proxy = proxy.clone();
     let timers = crate::timers::Timers::new(move |fired| {
         let _ = timer_proxy.send_event(crate::accessibility::Event::Timer(fired));
@@ -337,6 +339,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
     let state = App::<D> {
         service_causes: 0,
         proxy,
+        wakes,
         accessibility: None,
         name: name.to_owned(),
         title: WindowTitle::default(),
@@ -1139,7 +1142,9 @@ impl<D: DataSource + Default + 'static> App<D> {
             };
         }
         if let WindowEvent::MouseWheel { delta, phase, .. } = event {
-            self.queue_wheel(delta, phase);
+            if !self.serve_overdue::<DEVELOPMENT>(events) {
+                self.queue_wheel(delta, phase);
+            }
             return;
         }
         if matches!(event, WindowEvent::RedrawRequested) {
@@ -1190,6 +1195,9 @@ impl<D: DataSource + Default + 'static> App<D> {
         }
         if matches!(event, WindowEvent::Resized(_)) {
             self.resized();
+            return;
+        }
+        if self.serve_overdue::<DEVELOPMENT>(events) {
             return;
         }
         let button_position = match &event {

@@ -37,6 +37,13 @@ pub(super) fn editor_input_with<D: DataSource + 'static>(
         }
         let consumed = editor(message);
         handled.set(handled.get() || consumed);
+        if consumed {
+            if let Some(app) = owner.get().and_then(Weak::upgrade) {
+                if let Ok(app) = app.try_borrow() {
+                    app.ask_for_overdue_results();
+                }
+            }
+        }
         consumed
     })
 }
@@ -132,9 +139,19 @@ impl<D: DataSource + Default + 'static> App<D> {
             self.serve_if_ready::<DEVELOPMENT>(events, self.modal.active());
             return;
         }
-        if matches!(event, crate::accessibility::Event::ModalWake) {
+        // A native modal loop's frame comes from its timer, whose `WM_TIMER`
+        // Windows retrieves after every posted message. A run of worker
+        // wakes forwarded to winit (`wake.rs`) would hold it off, so a wake
+        // past the timer's deadline does what the timer would.
+        let modal_due =
+            matches!(event, crate::accessibility::Event::Wake) && self.modal.due(Instant::now());
+        if modal_due || matches!(event, crate::accessibility::Event::ModalWake) {
             if counters::enabled() {
-                self.service_causes |= counters::TIMER;
+                self.service_causes |= if modal_due {
+                    counters::WORKER
+                } else {
+                    counters::TIMER
+                };
             }
             if self.wheel.waiting() && self.reconcile_wheel_wait(events, None) {
                 self.serve::<DEVELOPMENT>(events, false);
@@ -159,7 +176,8 @@ impl<D: DataSource + Default + 'static> App<D> {
             self.serve_if_ready::<DEVELOPMENT>(events, self.modal.active() && !modal_served);
             return;
         }
-        // Service executor, image, tray, appearance and hatch wakes before the next input.
+        // Service a wake before the next input. A worker's result comes here
+        // only from a native modal loop, which sends no `AboutToWait`.
         if matches!(event, crate::accessibility::Event::Wake) && counters::enabled() {
             self.service_causes |= counters::WORKER;
         }
@@ -511,6 +529,22 @@ impl<D: DataSource + Default + 'static> App<D> {
     ) {
         self.serve_turn::<DEVELOPMENT>(events, before_sleep);
         self.reconcile_web();
+        self.wakes.served(Instant::now());
+    }
+
+    /// Worker results wait for the turn before the loop waits (`wake.rs`).
+    /// Input that arrives faster than it is handled holds that turn off, so
+    /// input serves them once no turn has ended for a frame period. A wheel
+    /// run waiting for its frame is delivered by that turn, at most once a
+    /// frame period. Returns whether the app ended.
+    pub(super) fn serve_overdue<const DEVELOPMENT: bool>(
+        &mut self,
+        events: &ActiveEventLoop,
+    ) -> bool {
+        if self.wakes.overdue(Instant::now()) {
+            self.serve::<DEVELOPMENT>(events, false);
+        }
+        self.ended
     }
 
     /// The iframes' web views follow what the presenter commits, which it
@@ -548,6 +582,10 @@ impl<D: DataSource + Default + 'static> App<D> {
     ) {
         if self.ended {
             return;
+        }
+        // A result published from here on posts another wake.
+        if self.wakes.drain() && counters::enabled() {
+            self.service_causes |= counters::WORKER;
         }
         self.flush_wheel_and_sync();
         self.drain_cancels();
@@ -752,6 +790,20 @@ impl<D: DataSource> App<D> {
     pub(super) fn flush_wheel_and_sync(&mut self) {
         self.flush_wheel();
         self.sync_wheel_input();
+    }
+
+    /// Input the windowless editor takes never reaches `window_event`, which
+    /// serves overdue results (`serve_overdue`). So the editor's hook asks
+    /// for that turn as a winit user event, which Windows retrieves ahead of
+    /// input. A request counts as a turn for `Wakes::overdue`, so a refused
+    /// post is asked again a frame period later, not at every message.
+    fn ask_for_overdue_results(&self) {
+        let now = Instant::now();
+        if self.wakes.overdue(now) {
+            self.wakes.served(now);
+            // Only a closed loop refuses, and it has no turn to ask for.
+            let _ = self.proxy.send_event(Event::Wake);
+        }
     }
 
     fn deliver_wheel(&mut self, run: Run) {
