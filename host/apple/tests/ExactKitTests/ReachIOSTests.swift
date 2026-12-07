@@ -31,16 +31,17 @@ final class ReachIOSTests: XCTestCase {
             reached += 1
             XCTAssertTrue(node.clipsToBounds, "\(edge): the box clips its other axis")
             node.setReach(edge.reach(band))
-            XCTAssertEqual(edge == .top ? scroll.frame.minY : scroll.frame.maxY, edge == .top ? -band : node.laidOutBox.height + band, "\(edge)")
+            XCTAssertEqual(edge == .top ? scroll.frame.minY - node.laidOutBox.minY : scroll.frame.maxY - node.laidOutBox.maxY,
+                           edge == .top ? -band : band, "\(edge)")
             XCTAssertFalse(node.clipsToBounds, "\(edge): the box's own clip would cut the reached strip off")
             ScrollInsetsIOS.write(scroll, in: owner, terms: .init(reach: edge.edges(band)), rows: .init())
             owner.layoutIfNeeded()
             XCTAssertEqual(edge == .top ? scroll.safeAreaInsets.top : scroll.safeAreaInsets.bottom, band, accuracy: 0.5, "\(edge): UIKit propagates real safeAreaInsets")
             if edge == .top {
-                XCTAssertEqual(scroll.convert(CGPoint.zero, to: node).y, 0, accuracy: 0.5, "the content's top is the box's")
+                XCTAssertEqual(scroll.convert(CGPoint.zero, to: node).y, node.laidOutBox.minY, accuracy: 0.5, "the content's top is the box's")
             } else {
                 scroll.contentOffset.y = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
-                XCTAssertEqual(scroll.convert(CGPoint(x: 0, y: scroll.contentSize.height), to: node).y, node.laidOutBox.height, accuracy: 0.5,
+                XCTAssertEqual(scroll.convert(CGPoint(x: 0, y: scroll.contentSize.height), to: node).y, node.laidOutBox.maxY, accuracy: 0.5,
                                "the content's end is the box's")
             }
             node.setReach(.zero)
@@ -108,10 +109,10 @@ final class ReachIOSTests: XCTestCase {
             let band = edge.band(owner)
             guard band >= 10 else { continue }
             reached += 1
-            let point = CGPoint(x: 20, y: edge == .top ? -band / 2 : node.bounds.height + band / 2)
-            XCTAssertFalse(isScroll(node.hitTest(point, with: nil), scroll), "\(edge): no reach, no touch past the box")
+            let point = { CGPoint(x: 20, y: edge == .top ? node.laidOutBox.minY - band / 2 : node.laidOutBox.maxY + band / 2) }
+            XCTAssertFalse(isScroll(node.hitTest(point(), with: nil), scroll), "\(edge): no reach, no touch past the box")
             node.setReach(edge.reach(band))
-            XCTAssertTrue(isScroll(node.hitTest(point, with: nil), scroll), "\(edge)")
+            XCTAssertTrue(isScroll(node.hitTest(point(), with: nil), scroll), "\(edge)")
         }
         XCTAssertGreaterThan(reached, 0, "the device has a band to reach into")
     }

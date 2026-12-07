@@ -387,6 +387,57 @@ final class CollectionPageBandIOSTests: XCTestCase {
         XCTAssertEqual(list.contentOffset.y, -list.adjustedContentInset.top, accuracy: 0.5, "it stays at its start under the grown bar")
     }
 
+    /// Fixed-region coverage in a top-reached windowed list reads `laidOutContentBox().minY` so lead and trail
+    /// spans stay in zero-origin scroll coordinates (LLP 1123 D13, D14).
+    func testFixedSpansUseScrollContentCoordinatesUnderTopReach() throws {
+        let p = Presenter()
+        p.viewport.frame = CGRect(x: 0, y: 0, width: 300, height: 400)
+        defer { p.reset() }
+        p.apply(wireBatch([
+            ["op": "collections", "items": [["view": 1, "revision": 1, "scrollSequence": 0, "count": 10,
+                "totalExtent": 1000, "rows": [],
+                "fixed": [["view": 10, "roots": [2], "epoch": 1, "size": 300.0],
+                          ["view": 11, "roots": [], "epoch": 1, "size": 0.0]],
+                "correction": NSNull()]]],
+            ["op": "create", "id": 1, "kind": "list", "style": ["overflow_y": "scroll", "padding_top": 20]],
+            ["op": "create", "id": 2, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 60.0, "w": 300.0, "h": 200.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 20.0, "w": 300.0, "h": 300.0],
+            contentOp(1, 300, 200, padding: [20, 0, 0, 0]),
+            ["op": "content", "id": 1, "w": 300.0, "h": 1020.0],
+        ]))
+        let node = try XCTUnwrap(p.views[1]), scroll = try XCTUnwrap(node.scroll)
+        reachBand(node, UIEdgeInsets(top: 60, left: 0, bottom: 0, right: 0))
+        XCTAssertEqual(node.laidOutOrigin.y, 60, accuracy: 0.5, "top reach shifts laidOutOrigin.y by 60")
+        // Re-commit snapshot with `laidOutOrigin.y == 60` so `CollectionRecords` builds fixed spans from
+        // `laidOutContentBox().minY` (20), giving lead span 20...320.
+        p.apply(wireBatch([
+            ["op": "collections", "items": [["view": 1, "revision": 2, "scrollSequence": 0, "count": 10,
+                "totalExtent": 1000, "rows": [],
+                "fixed": [["view": 10, "roots": [2], "epoch": 1, "size": 300.0],
+                          ["view": 11, "roots": [], "epoch": 1, "size": 0.0]],
+                "correction": NSNull()]]],
+        ]))
+        scroll.contentOffset.y = 60 // port = 60...320, covered by 20...320
+        XCTAssertTrue(p.listHost.covers(1), "lead fixed span covers port 60...320")
+        scroll.contentOffset.y = 80 // port = 80...340, past lead end 320 (would wrongly read covered if shifted to 80...380)
+        XCTAssertFalse(p.listHost.covers(1), "lead fixed span ends at 320 rather than being shifted by laidOutOrigin.y")
+
+        // Trail fixed span of 300 in 1000 extent spans (20 + 700)...(20 + 1000) = 720...1020.
+        p.apply(wireBatch([
+            ["op": "collections", "items": [["view": 1, "revision": 3, "scrollSequence": 0, "count": 10,
+                "totalExtent": 1000, "rows": [],
+                "fixed": [["view": 10, "roots": [], "epoch": 1, "size": 0.0],
+                          ["view": 11, "roots": [2], "epoch": 1, "size": 300.0]],
+                "correction": NSNull()]]],
+        ]))
+        scroll.contentOffset.y = 720 // port = 720...980, covered by 720...1020 (would miss 720...780 if shifted to 780...1080)
+        XCTAssertTrue(p.listHost.covers(1), "trail fixed span covers port 720...980 without laidOutOrigin.y shift")
+        scroll.contentOffset.y = 700 // port = 700...960, starts before trail 720
+        XCTAssertFalse(p.listHost.covers(1), "trail fixed span begins at 720")
+    }
+
     /// `node`'s reach into a band `reach` deep, with the inset D14's writer gives it for that band (LLP 1123 D13, D14):
     /// the scroll view's frame grows into the band. Outside a batch its CSS `scrollTop` is kept, as the writer keeps it;
     /// inside one (`inBatch`) the list's batch keeps its place as it ends (`keepStart`).
