@@ -432,33 +432,29 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
 
     /// The route's room for the keys, and its page viewport's frame, extent and inset.
     func fitContentViewport(in block: CGRect? = nil) {
+        guard let scroll = contentViewport, let host else { return }
+        let presenter = host.presenter
         let view = surface
         var fitsPairedSearch = false
         var pairedFallbackOverlap: CGFloat = 0
         #if os(iOS)
         // The keys as the route's safe area under a search in the bar, read once the ledger's writes
         // settle, since a write's layout would read a prefix of them
-        if let host {
-            let presenter = host.presenter
-            let occupancy = host.searchOccupancy(in: view)
-            let paired = occupancy != nil && navigationController.map { host.split?.holds($0) == true } == true
-            fitsPairedSearch = paired
-            if paired, let occupancy, let split = host.split, view.window != nil,
-               presenter.keyboardPolicy != "overlays-content", !SearchClearance.ignoresKeyboard(node),
+        if let (_, search, occupancy) = host.pairedSearchOccupancy(for: self, in: view) {
+            fitsPairedSearch = true
+            // The list clears the keys while the results hide, and under `resizes-visual` while results beside it leave
+            // it in view; under `resizes-content` the kernel shortens it once the results show
+            let fallbackLive = search.results?.visible != true
+                || (presenter.keyboardPolicy == "resizes-visual" && search.results?.coversList != true)
+            if fallbackLive, presenter.keyboardPolicy != "overlays-content", !SearchClearance.ignoresKeyboard(node),
                !presenter.hasKeyboardScroller(in: node) {
-                let live = navigationController === split.list
-                    ? host.splitPrimaryExposed && split.pairedSearch?.results?.coversList != true
-                    : !host.isInactiveRoute(containing: node)
-                if live {
-                    let safeAllocation = (block ?? presenter.owners.block(in: view)).intersection(view.bounds.inset(by: view.ordinaryBand ?? view.safeAreaInsets))
-                    var residual = occupancy
-                    if node.props["keyboardAvoidance"] == "none" { residual.bar = .null }
-                    pairedFallbackOverlap = min(safeAllocation.height, max(0, residual.bottomDepth(in: safeAllocation)))
-                }
+                let safeAllocation = (block ?? presenter.owners.block(in: view)).intersection(view.bounds.inset(by: view.ordinaryBand ?? view.safeAreaInsets))
+                var residual = occupancy
+                if node.props["keyboardAvoidance"] == "none" { residual.bar = .null }
+                pairedFallbackOverlap = min(safeAllocation.height, max(0, residual.bottomDepth(in: safeAllocation)))
             }
         }
         #endif
-        guard let scroll = contentViewport, let presenter = host?.presenter else { return }
         let oldSize = scroll.bounds.size, oldContent = scroll.contentSize, oldInset = scroll.contentInset
         let allocation = block ?? presenter.owners.block(in: view)
         let frame = ExactEnv.authoredChrome ? allocation : view.bounds

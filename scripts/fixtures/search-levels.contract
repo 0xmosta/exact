@@ -158,6 +158,8 @@ component App
                       text `Book ${id}`
                   link href=path("chapter", "c") testId="row-c"
                     text "Chapter c"
+              if longDetail
+                view position="absolute" right=16 bottom=16 width=32 height=32 pointer-events="none" testId="sidebar-footer"
               if !["missing", "nested", "ineligible"].includes(mode)
                 column id="found" display=(resultsShown ? "flex" : "none") flex-direction="column" flex=1 min-height=0 testId="results" keyboardAvoidance=(noAvoidance ? "none" : "auto")
                   if mode == "clearance"
@@ -207,7 +209,11 @@ component App
                     text `Line ${i}` min-height=52 testId=`line-${i}`
                 box tabindex=0 testId="contact-starts-route" min-height=52 pointerdown=startContact pointerup=liftContact press=pressContact
                   text "Open a book"
+              if longDetail
+                view position="absolute" right=16 bottom=16 width=32 height=32 pointer-events="none" testId="detail-footer"
         if e.name == "inspector" or e.name == "sheet" or e.name == "tip"
           column navigationKey=`${e.id}` navigationPresentation=(e.name == "tip" ? "push" : "modal") navigationInspector=(e.name == "inspector") position="absolute" inset=0 testId=e.name
             header
               text e.name role="heading" aria-level=2
+            if e.name == "inspector"
+              view position="absolute" right=16 bottom=16 width=32 height=32 pointer-events="none" testId="inspector-footer"

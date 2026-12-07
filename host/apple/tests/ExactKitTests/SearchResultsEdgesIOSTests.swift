@@ -141,6 +141,246 @@ extension SearchLevelsIOSTests {
         }
     }
 
+    /// Under the default `resizes-content` policy, a paired search in the sidebar leaves the detail column on its own
+    /// D7 rule while the results hide (LLP 1123 D3, D7, "Paired search"): a bottom-anchored child in the detail rises
+    /// above the keys during UIKit's keyboard animation and returns on hide, the detail scroller keeps drawing to the
+    /// route's foot with its inset clearing the keys, and a bottom-anchored child in the sidebar stays at its resting
+    /// place because the sidebar keeps the paired-search rule.
+    func testDetailContentRootShortensAndAnimatesWithTheKeysUnderPairedSidebarSearch() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
+        guard unfolded(scene) else { throw missing("hinge", "the scene must be the unfolded display's") }
+        let fixture = try boot(regular: true, fullScreen: true, detailSearch: true)
+        try fixture.navigate("/long-detail")
+        try fixture.navigate("/book/a")
+        let window = try XCTUnwrap(window)
+        let detail = try XCTUnwrap(fixture.split.detail.topViewController as? RouteController)
+        let footer = try fixture.node("detail-footer")
+        let sidebarFooter = try fixture.node("sidebar-footer")
+        let detailScroll = try XCTUnwrap(try fixture.node("detail-scroll").scrollView)
+        let sidebar = fixture.list
+        func screen(_ v: UIView) -> CGRect { v.convert(v.bounds, to: window) }
+        func presented(_ view: UIView) -> CGRect {
+            guard let p = view.layer.presentation(), let w = window.layer.presentation() else { return screen(view) }
+            return p.convert(p.bounds, to: w)
+        }
+        XCTAssertEqual(fixture.session.presenter.keyboardPolicy, "resizes-content")
+        let restingFooterBottom = screen(footer).maxY
+        let restingSidebarFooterBottom = screen(sidebarFooter).maxY
+        XCTAssertEqual(restingFooterBottom, screen(detail.view).maxY - detail.view.safeAreaInsets.bottom - 16, accuracy: 1,
+                       "at rest the detail footer sits 16pt above the route's safe foot")
+        XCTAssertEqual(restingSidebarFooterBottom, screen(sidebar.view).maxY - sidebar.view.safeAreaInsets.bottom - 16, accuracy: 1,
+                       "at rest the sidebar footer sits 16pt above the sidebar's safe foot")
+
+        var riseBeforeDidShow: [CGFloat] = [], keysUp = false
+        let up = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { _ in keysUp = true }
+        defer { NotificationCenter.default.removeObserver(up) }
+        let riseSampler = EachFrame {
+            if !keysUp { riseBeforeDidShow.append(presented(footer).maxY) }
+        }
+        defer { riseSampler.stop() }
+        fixture.search.controller.isActive = true
+        XCTAssertTrue(fixture.search.bindEditor().becomeFirstResponder())
+        waitFor("the keys rise", cap: 15) { keysUp && !fixture.agent.nativeInFlight() }
+        riseSampler.stop()
+        fixture.settle("the keys are up with no query")
+        XCTAssertNotEqual(fixture.search.results?.visible, true, "no query shows no results. \(fixture.searchFacts)")
+        let top = try XCTUnwrap(fixture.session.presenter.keyboardTop)
+        let targetFooterBottom = top - 16
+        let riseFacts = "rest \(restingFooterBottom), keys top \(top), footer \(screen(footer)), sidebarFooter \(screen(sidebarFooter)), "
+            + "detail \(screen(detail.view)), beforeDidShow \(riseBeforeDidShow.map { Int($0.rounded()) })"
+        XCTAssertLessThan(top, restingFooterBottom - 80, "the keyboard covers the detail column. \(riseFacts)")
+        XCTAssertEqual(screen(footer).maxY, targetFooterBottom, accuracy: 1, "the detail footer rises above the keyboard. \(riseFacts)")
+        XCTAssertTrue(riseBeforeDidShow.contains { $0 > targetFooterBottom + 10 && $0 < restingFooterBottom - 10 },
+                      "the detail footer animates upward during UIKit's keyboard show instead of jumping after it rests. \(riseFacts)")
+        let sidebarOrdinaryBottom = screen(fixture.split.list.view).maxY - fixture.split.list.view.safeAreaInsets.bottom
+        XCTAssertEqual(screen(sidebarFooter).maxY, sidebarOrdinaryBottom - 16, accuracy: 1,
+                       "the sidebar footer stays at the sidebar's ordinary safe foot under the paired-search rule. \(riseFacts)")
+        XCTAssertGreaterThan(screen(sidebarFooter).maxY, top + 100,
+                             "the sidebar footer does not shorten above the keyboard under the paired-search rule. \(riseFacts)")
+        XCTAssertEqual(screen(detailScroll).maxY, screen(detail.view).maxY, accuracy: 0.5,
+                       "the detail scroller still reaches to the route's foot under the keys. \(riseFacts)")
+        let maxOffset = max(-detailScroll.adjustedContentInset.top, detailScroll.contentSize.height + detailScroll.adjustedContentInset.bottom - detailScroll.bounds.height)
+        detailScroll.setContentOffset(CGPoint(x: detailScroll.contentOffset.x, y: maxOffset), animated: false)
+        detailScroll.layoutIfNeeded()
+        let lastLine = try fixture.node("line-39")
+        XCTAssertLessThanOrEqual(screen(lastLine).maxY, top + 1, "the last detail line scrolls clear above the keys. \(riseFacts)")
+
+        var hideBeforeDidHide: [CGFloat] = [], keysDown = false
+        let down = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main) { _ in keysDown = true }
+        defer { NotificationCenter.default.removeObserver(down) }
+        let hideSampler = EachFrame {
+            if !keysDown { hideBeforeDidHide.append(presented(footer).maxY) }
+        }
+        defer { hideSampler.stop() }
+        fixture.search.controller.isActive = false
+        waitFor("the keys hide", cap: 15) { keysDown && !fixture.agent.nativeInFlight() }
+        hideSampler.stop()
+        fixture.settle("search closes and the detail restores")
+        let hideFacts = "rest \(restingFooterBottom), keys top \(top), footer \(screen(footer)), "
+            + "beforeDidHide \(hideBeforeDidHide.map { Int($0.rounded()) })"
+        XCTAssertEqual(screen(footer).maxY, restingFooterBottom, accuracy: 1, "the detail footer returns to its resting place. \(hideFacts)")
+        XCTAssertTrue(hideBeforeDidHide.contains { $0 > targetFooterBottom + 10 && $0 < restingFooterBottom - 10 },
+                      "the detail footer animates downward during UIKit's keyboard hide instead of jumping after it rests. \(hideFacts)")
+    }
+
+    /// Under `resizes-content`, an inspector column beside the detail also takes D7's keyboard clearance when the
+    /// overlaid sidebar's paired search raises the keyboard with results hidden (LLP 1123 D3, D7).
+    func testInspectorContentRootShortensToTheKeysUnderPairedSidebarSearch() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
+        guard unfolded(scene) else { throw missing("hinge", "the scene must be the unfolded display's") }
+        guard #available(iOS 26.0, *) else { throw XCTSkip("the inspector's column is iOS 26's") }
+        let fixture = try boot(regular: true, fullScreen: true, detailSearch: true)
+        try fixture.navigate("/book/a")
+        try fixture.navigate("/inspect")
+        let window = try XCTUnwrap(window)
+        fixture.split.controller.show(.primary)
+        waitFor("the overlaid sidebar exposes search beside the inspector", facts: { fixture.searchFacts }) {
+            fixture.split.showsList && fixture.split.controller.transitionCoordinator == nil
+        }
+        fixture.settle("the overlaid sidebar settles")
+        let inspectorRoute = try XCTUnwrap(fixture.split.inspector?.topViewController as? RouteController)
+        let inspectorFooter = try fixture.node("inspector-footer")
+        func screen(_ v: UIView) -> CGRect { v.convert(v.bounds, to: window) }
+        let restingFooterBottom = screen(inspectorFooter).maxY
+        XCTAssertEqual(restingFooterBottom, screen(inspectorRoute.view).maxY - inspectorRoute.view.safeAreaInsets.bottom - 16, accuracy: 1,
+                       "at rest the inspector footer sits 16pt above the inspector's safe foot")
+        let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+        try fixture.openQuery("")
+        wait(for: [shown], timeout: 15)
+        fixture.settle("the keys are up beside the inspector")
+        let top = try XCTUnwrap(fixture.session.presenter.keyboardTop)
+        XCTAssertLessThan(top, restingFooterBottom - 80, "the keyboard covers the inspector column")
+        XCTAssertEqual(screen(inspectorFooter).maxY, top - 16, accuracy: 1,
+                       "the inspector footer rises above the keyboard: footer \(screen(inspectorFooter)), keys \(top)")
+    }
+
+    /// Paired-search fallback applies only to the split's visible search owner at the top of `split.list` while
+    /// results hide, in both `pairedFallback(in:)` and `RouteController.fitContentViewport(in:)`, and never to the
+    /// detail column, an inspector, a modal sheet, a compact detail, or a covered search owner.
+    func testPairedFallbackAppliesOnlyToTheVisibleSearchOwnerAndItsPageViewport() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "UIKit presents search and its keyboard in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true)
+        try fixture.navigate("/tip")
+        let window = try XCTUnwrap(window)
+        let owner = fixture.list
+        let detail = try XCTUnwrap(fixture.split.detail.topViewController as? RouteController)
+        let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+        try fixture.openQuery("")
+        wait(for: [shown], timeout: 15)
+        fixture.settle("the keys are up with no query")
+        XCTAssertNotEqual(fixture.search.results?.visible, true, fixture.searchFacts)
+
+        // Expanded split: search owner takes paired fallback; detail does not, and its page viewport gets no
+        // double clearance under resizes-content or phantom sidebar bar clearance under resizes-visual.
+        XCTAssertNotNil(fixture.host.pairedFallback(in: owner.surface), "visible search owner takes paired fallback")
+        XCTAssertNil(fixture.host.pairedFallback(in: detail.surface), "detail column never takes paired fallback")
+
+        detail.usesPageViewport = true
+        detail.mount()
+        detail.fitContentViewport()
+        XCTAssertEqual(try XCTUnwrap(detail.contentViewport).contentInset.bottom, 0, accuracy: 0.5,
+                       "resizes-content detail page viewport gets no paired-fallback double clearance")
+
+        try fixture.navigate("/visual")
+        fixture.settle("switched to resizes-visual")
+        owner.fitContentViewport()
+        XCTAssertEqual(try XCTUnwrap(owner.contentViewport).contentInset.bottom, 0, accuracy: 0.5,
+                       "search owner's page viewport skips visual inset while paired fallback defers to its list")
+        // Results beside the sidebar leave it the paired search's owner: its page viewport takes no keyboard inset of
+        // its own over the one its list takes
+        try fixture.openQuery("Fuji")
+        XCTAssertTrue(fixture.search.results?.visible == true && fixture.search.results?.coversList != true, fixture.searchFacts)
+        owner.fitContentViewport()
+        XCTAssertEqual(try XCTUnwrap(owner.contentViewport).contentInset.bottom, 0, accuracy: 0.5,
+                       "search owner's page viewport takes no second keyboard inset while results show beside it")
+        try fixture.openQuery("")
+        detail.fitContentViewport()
+        XCTAssertEqual(try XCTUnwrap(detail.contentViewport).contentInset.bottom, 0, accuracy: 0.5,
+                       "resizes-visual detail page viewport gets no sidebar search-bar inset")
+
+        // When a field inside detail itself owns the keyboard under resizes-visual, detail still takes its normal
+        // resizes-visual page-viewport inset even while the sidebar search stays active.
+        let field = UITextField(frame: CGRect(x: 16, y: 16, width: 120, height: 32))
+        detail.surface.addSubview(field)
+        defer { field.removeFromSuperview() }
+        XCTAssertTrue(field.becomeFirstResponder())
+        if !fixture.search.controller.isActive { fixture.search.controller.isActive = true }
+        fixture.settle("detail field owns keyboard")
+        XCTAssertTrue(fixture.session.presenter.ownsKeyboard(in: detail.surface))
+        detail.fitContentViewport()
+        let top = try XCTUnwrap(fixture.session.presenter.keyboardTop)
+        let allocation = fixture.session.presenter.owners.block(in: detail.surface)
+        let keys = detail.surface.convert(CGPoint(x: 0, y: top), from: window).y
+        XCTAssertEqual(try XCTUnwrap(detail.contentViewport).contentInset.bottom, min(allocation.height, max(0, allocation.maxY - keys)), accuracy: 1,
+                       "detail's own editor keeps the keys' resizes-visual clearance, without the sidebar's search field, while sidebar search is active")
+        field.resignFirstResponder()
+        field.removeFromSuperview()
+        try fixture.navigate("/layout")
+        fixture.search.controller.isActive = true
+        XCTAssertTrue(fixture.search.bindEditor().becomeFirstResponder())
+        fixture.settle("restored resizes-content with sidebar search active")
+
+        // Inspector beside detail with overlaid sidebar: never takes paired fallback or page-viewport overlap.
+        if #available(iOS 26.0, *) {
+            try fixture.navigate("/inspect")
+            fixture.split.controller.show(.primary)
+            waitFor("overlaid sidebar exposes search beside inspector", facts: { fixture.searchFacts }) {
+                fixture.split.showsList && fixture.split.controller.transitionCoordinator == nil
+            }
+            if !fixture.search.controller.isActive { fixture.search.controller.isActive = true }
+            XCTAssertTrue(fixture.search.bindEditor().becomeFirstResponder())
+            waitFor("the keys are up beside the inspector", facts: { fixture.searchFacts }) { fixture.session.presenter.keyboardTop != nil }
+            fixture.settle("overlaid sidebar active beside inspector")
+            let inspector = try XCTUnwrap(fixture.split.inspector?.topViewController as? RouteController)
+            XCTAssertNotNil(fixture.host.pairedFallback(in: owner.surface), "precondition: sidebar search owner still takes paired fallback")
+            XCTAssertNil(fixture.host.pairedFallback(in: inspector.surface), "inspector never takes paired fallback")
+            inspector.usesPageViewport = true
+            inspector.mount()
+            inspector.fitContentViewport()
+            XCTAssertEqual(try XCTUnwrap(inspector.contentViewport).contentInset.bottom, 0, accuracy: 0.5,
+                           "inspector page viewport gets no paired-fallback overlap")
+            try fixture.navigate("/tip")
+            if !fixture.search.controller.isActive { fixture.search.controller.isActive = true }
+            fixture.settle("returned to detail after inspector")
+        }
+
+        // Modal sheet over the split: neither the sheet nor the covered search owner takes paired fallback.
+        try fixture.navigate("/sheet")
+        let sheet = try XCTUnwrap(fixture.host.modalNavigation?.topViewController as? RouteController)
+        XCTAssertNil(fixture.host.pairedFallback(in: sheet.surface), "modal sheet never takes paired fallback")
+        XCTAssertNil(fixture.host.pairedFallback(in: owner.surface), "modal sheet suspends the sidebar's paired fallback")
+        try fixture.navigate("/tip")
+        if !fixture.search.controller.isActive { fixture.search.controller.isActive = true }
+        fixture.settle("dismissed sheet")
+
+        // Compact split: nested detail and covered search owner take none; visible compact list takes paired fallback.
+        resize(regular: false)
+        waitFor("compact split shows detail", facts: { fixture.splitFacts }) {
+            fixture.split.controller.isCollapsed && fixture.split.nested
+        }
+        if !fixture.search.controller.isActive { fixture.search.controller.isActive = true }
+        fixture.settle("compact detail settled")
+        let compactDetail = try XCTUnwrap(fixture.split.detail.topViewController as? RouteController)
+        XCTAssertNil(fixture.host.pairedFallback(in: compactDetail.surface), "compact detail never takes paired fallback")
+        XCTAssertNil(fixture.host.pairedFallback(in: owner.surface), "covered compact search owner takes no paired fallback")
+
+        try fixture.navigate("/")
+        waitFor("compact split shows list", facts: { fixture.splitFacts }) {
+            fixture.split.controller.isCollapsed && !fixture.split.nested
+        }
+        if !fixture.search.controller.isActive { fixture.search.controller.isActive = true }
+        fixture.settle("compact list settled")
+        XCTAssertNotNil(fixture.host.pairedFallback(in: owner.surface), "compact visible search owner takes paired fallback")
+
+        // Route pushed onto split.list over searchOwner: ends paired fallback immediately even while searchOwner is still in the window.
+        let pushed = UIViewController()
+        fixture.split.list.pushViewController(pushed, animated: true)
+        XCTAssertTrue(fixture.split.list.topViewController === pushed)
+        XCTAssertTrue(owner.surface.window === window, "mid-push the departing search owner is still in the window")
+        XCTAssertNil(fixture.host.pairedFallback(in: owner.surface), "pushing over search owner ends paired fallback immediately")
+        fixture.split.list.popToRootViewController(animated: false)
+    }
+
     /// Focusing a search field that kept its query brings its results back as they were, without animating their rows,
     /// as UIKit fades a search's results in (LLP 1127.000 D2): at each display frame until the keys are up and the list
     /// rests, each row and each view UIKit lays out in it (its background, its content) is drawn where it is laid out,

@@ -54,6 +54,24 @@ extension NavigationHost {
         return occupancy
     }
 
+    /// The paired search's list stack, search and occupancy when `route` is its owner on top of the sidebar's stack
+    /// while the search is active and the sidebar shows. Detail, inspector, pushed sidebar routes and presented sheets
+    /// return `nil`, so they keep their own D7 policy (LLP 1123 D3, D7, "Paired search"; LLP 1127.000 D2).
+    func pairedSearchOccupancy(for route: RouteController, in view: UIView) -> (stack: UIView, search: HeaderSearch, occupancy: SearchClearance.Occupancy)? {
+        guard let split, let search = split.pairedSearch,
+              route === split.searchOwner, route.surface === view,
+              let nav = route.navigationController, nav === split.list, nav.topViewController === route,
+              let occupancy = searchOccupancy(in: view),
+              let stack = nav.viewIfLoaded, stack.window === view.window else { return nil }
+        return (stack, search, occupancy)
+    }
+
+    /// The search owner as the visible fallback list, which takes the paired search's rule while the results hide.
+    func pairedFallbackOccupancy(for route: RouteController, in view: UIView) -> (stack: UIView, occupancy: SearchClearance.Occupancy)? {
+        guard let (stack, search, occupancy) = pairedSearchOccupancy(for: route, in: view), search.results?.visible != true else { return nil }
+        return (stack, occupancy)
+    }
+
     /// The field UIKit carries above the docked keys as a bar's search opens there (iOS 26): a capsule of its own over
     /// the whole window, which the safe area of no view takes, so what lies under it clears it as it clears the keys. The
     /// capsule is the nearest view around the field taller than it that still lies above the keys, else the field.
