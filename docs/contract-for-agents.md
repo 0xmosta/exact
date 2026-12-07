@@ -3481,6 +3481,15 @@ ordinary Return behaviour.
 On macOS, iOS and the web, an action can call `showModal(id)` or `close(id)`
 for a `dialog`. macOS and the web follow the invoker's modal focus path. On
 iOS a confirmation opens as an alert. Bare `close()` closes the window.
+A `dialog`'s `id` names one mounted dialog, as HTML `id`s are unique (LLP 1021):
+the compiler refuses (`lower-duplicate-id`) a `dialog` `id` it knows at build (a
+literal, or a template it folds to one) that can be mounted twice at once after
+component expansion — two `dialog` elements not on exclusive arms of one `if` or
+`match`, or one `dialog` under a `for` (such as a tab's stack). Give each dialog
+its own `id` (a component takes it as a prop; under a `for`, build it from the
+row's key like ``id=`edit-${e.id}` `` and pass the same string to `showModal`),
+or move the `dialog` out of the repetition. An `id` computed at run time is
+never refused.
 
 On the Mac a `dialog` that is not a confirmation is a sheet on its window, as
 iOS's is a sheet (LLP 1115.002 D7.2): AppKit centres it, dims the window under

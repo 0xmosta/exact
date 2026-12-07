@@ -994,8 +994,9 @@ pub enum Node {
         /// root's own elements are 0, a used component's are its use's;
         /// 0 as parsed. The development map and refusal diagnostics read it.
         instance: u32,
-        /// The local source step in the expansion, absent on a generated element.
-        place: Option<u32>,
+        /// The local source step, absent on a generated element, and the innermost
+        /// `children` mount it was expanded under ([`Expanded::slots`](crate::Expanded::slots)).
+        place: Option<(u32, Option<u32>)>,
         /// Lowering's (LLP 1075.003 §9.14): the tag of the arm a tab panel's
         /// children are lowered in, taken from the `if true` the inliner
         /// wrapped them in; `None` as parsed and as expanded.

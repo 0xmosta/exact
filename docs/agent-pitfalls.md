@@ -989,6 +989,10 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
   platform's Material surface, or use `light-dark(...)` / system color roles so light and
   dark modes both look right. Non-uniform or elliptical `border-radius` falls back to
   Material's 4 dp and logs once. (LLP 1115.001 D10, #1956.)
+- **A `dialog` with a literal `id` in a shared component or under a `for` fails the build (`lower-duplicate-id`).**
+  Cause: tab stacks stay mounted, and a `dialog`'s `id` names one mounted dialog, as HTML `id`s are unique (LLP 1021).
+  After component expansion, two `dialog` elements with the same literal `id` not on exclusive arms of one `if` or `match`, or a single literal-`id` `dialog` under a `for` (including a tab's stack `for e in t.stack`), can be mounted twice at once and are refused.
+  Fix: give each dialog its own `id` — pass `id: string` as a prop to a shared component, or under a `for` build it from the row's key such as ``id=`edit-${e.id}` `` and pass that string to `showModal`, `close` and `commandfor` — or move an app-wide `dialog` out of the repetition. Computed `id`s are never refused. (LLP 1021, #3364.)
 
 ## Porting a React Native app
 

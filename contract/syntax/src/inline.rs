@@ -150,6 +150,9 @@ pub struct Expanded {
     pub steps: Vec<SourceStep>,
     /// The source step of each keyed region, indexed by its expansion tag.
     pub each_steps: BTreeMap<u32, u32>,
+    /// Each `children` mount: the mount around it, the instance of the slot component
+    /// whose view holds the `children`, and its span. Refusal diagnostics read it.
+    pub slots: Vec<(Option<u32>, u32, crate::Span)>,
 }
 
 /// One instance expression. Source expansion keeps substitution; lowering
@@ -553,6 +556,8 @@ fn expand_with_sites(
         first: true,
         provides: Vec::new(),
         fill: None,
+        slot: None,
+        slots: Vec::new(),
         arms: Vec::new(),
         tabs: false,
         next_tag: 1,
@@ -665,6 +670,7 @@ fn expand_with_sites(
         lazy_panels: ctx.lazy_panels,
         steps: ctx.steps.into_rows(),
         each_steps: ctx.each_steps,
+        slots: ctx.slots,
         state_instances,
         action_owners,
         action_instances,
@@ -717,6 +723,9 @@ struct Ctx<'a> {
     /// What fills `children` here: `Some` inside a slot view that can render
     /// the supplied nodes, `None` elsewhere.
     fill: Option<Rc<Fill>>,
+    /// The innermost `children` mount being expanded, an index into `slots`.
+    slot: Option<u32>,
+    slots: Vec<(Option<u32>, u32, crate::Span)>,
     /// The region arms enclosing the current site, outermost first.
     arms: Vec<Owner>,
     /// Whether the nearest keyed ancestor is a navigation root. A root
@@ -871,6 +880,8 @@ fn inline_nodes(
                 Some(fill) => {
                     // The use site's scope, providers, fill and instance;
                     // the region arms (and depth) are this node's.
+                    let outer_slot = ctx.slot.replace(ctx.slots.len() as u32);
+                    ctx.slots.push((outer_slot, ctx.instance, *span));
                     let provides = std::mem::replace(&mut ctx.provides, fill.provides.clone());
                     let outer_fill = std::mem::replace(&mut ctx.fill, fill.outer.clone());
                     let outer_instance = std::mem::replace(&mut ctx.instance, fill.instance);
@@ -879,6 +890,7 @@ fn inline_nodes(
                     let mut site =
                         Subst::new(&fill.subst, ctx.records).with_value_only(&fill.value_only);
                     let nodes = inline_nodes(&fill.nodes, &mut site, ctx, None);
+                    ctx.slot = outer_slot;
                     ctx.provides = provides;
                     ctx.fill = outer_fill;
                     ctx.instance = outer_instance;
@@ -977,7 +989,7 @@ fn inline_nodes(
                     children: children?,
                     span: *span,
                     instance: ctx.instance,
-                    place,
+                    place: place.map(|step| (step, ctx.slot)),
                     panel: None,
                 })
             }

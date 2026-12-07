@@ -399,6 +399,7 @@ pub fn lower_all(
         })
         .unwrap_or_default();
     asset_errors.extend(tags::id_refusals(checked));
+    asset_errors.extend(menus::duplicate_dialog_ids(checked));
     let mut text_styles = warnings::TextStyles::new();
     let lower = |text_styles: &mut warnings::TextStyles, fields: &mut EventRecordFields| {
         lower_with_sites(

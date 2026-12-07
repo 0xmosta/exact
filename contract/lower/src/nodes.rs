@@ -1374,7 +1374,7 @@ impl Lowerer<'_> {
             &handler_refs,
             surface,
         );
-        if let Some(step) = place.filter(|_| self.source_places.is_some()) {
+        if let Some((step, _)) = place.filter(|_| self.source_places.is_some()) {
             self.b.set_node_place(id, exact_plan::PlaceStepsId(step));
         }
         if !look_rows.is_empty() {

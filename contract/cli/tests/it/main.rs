@@ -88,6 +88,7 @@ mod drag_in_steps;
 mod drag_names;
 mod drag_out;
 mod duo_lab;
+mod duplicate_dialog_id;
 mod entropy;
 mod enum_prop_literals;
 mod fetch_faults;
