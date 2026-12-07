@@ -149,7 +149,7 @@ Each line is a verdict (`ok`, `tell` — someone who knows iOS would notice — 
 | edge bounce settle | from momentum crossing the top to resting there | 0.25–1.0 s |
 | rubber band | overscroll ÷ finger travel past the top; and the time from the lift to resting | 0.3–0.65; 0.25–1.0 s |
 | status-bar scroll to top | from the tap to the top | ≤ 1.0 s |
-| tap while decelerating | content travel after the touch lands; `activated` if the list left the screen | < 5 pt |
+| tap while decelerating | content travel after the touch lands; `activated` if the list left the screen; n/a when it lands past an end, where UIKit takes the touch as a tap (a `UICollectionView` selects the row) and bounces back after the lift | < 5 pt |
 | blank samples | the share of sampled moving frames with a band blank where the same frame at rest has rows (the blank check) | 0 |
 | scrub: hitch ratio, longest frame | the same two over the frames of the timed scrub, kept out of the list's own | as above |
 | scrub: blank samples | the blank check over the sampled scrub's frames, the holds at each end included | 0 |
