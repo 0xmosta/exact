@@ -142,16 +142,22 @@ extension Presenter {
         let laid = v.frameInScrollDocument(rect)
         if let cell = v.superview as? DataTableCell { cell.place() }
         else if !dialogs.frame(v, laid) && !menus.frame(v, laid) && !tables.frame(v, laid) {
-            // A box is drawn past its frame by its reach and ancestor cover, its children where layout put them (LLP 1123 D13)
-            let reached = v.reached(place)
-            let wantOrigin = reached?.origin ?? .zero
-            v.frame = reached.map { v.frameInScrollDocument($0.frame) } ?? frame
-            if v.bounds.origin != wantOrigin {
-                v.setBoundsOrigin(wantOrigin)
-                if v.hasBoxPaint || v.clipsToBounds || v.clipBox != nil || v.scroll != nil || v.boxExtension != nil { v.applyClipRadius() }
-            }
-            if v.hasFrameOutset || v.parentNode.map({ !NSEdgeInsetsEqual($0.cover, NSEdgeInsetsZero) }) == true {
-                v.syncAncestorsCover()
+            let deferCover = isApplying && v.surface == nil && v.field == nil && v.textArea == nil
+                && (v.hasFrameOutset || (v.scroll != nil && ownerTerms.terms[v.id] != nil))
+            if deferCover {
+                ownerTerms.noteCoverDirty(v.id)
+            } else {
+                // A box is drawn past its frame by its reach and ancestor cover, its children where layout put them (LLP 1123 D13)
+                let reached = v.reached(place)
+                let wantOrigin = reached?.origin ?? .zero
+                v.frame = reached.map { v.frameInScrollDocument($0.frame) } ?? frame
+                if v.bounds.origin != wantOrigin {
+                    v.setBoundsOrigin(wantOrigin)
+                    if v.hasBoxPaint || v.clipsToBounds || v.clipBox != nil || v.scroll != nil || v.boxExtension != nil { v.applyClipRadius() }
+                }
+                if v.hasFrameOutset || v.parentNode.map({ !NSEdgeInsetsEqual($0.cover, NSEdgeInsetsZero) }) == true {
+                    if isApplying { ownerTerms.noteCoverDirty(v.id) } else { v.syncAncestorsCover() }
+                }
             }
         }
         v.arrangeShift = .zero

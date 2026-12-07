@@ -700,8 +700,9 @@ package final class Presenter {
             // What overflows a root that does not clip is the document's (`content`).
             let v = r as? NodeView, extent = v.flatMap { $0.scroll == nil && !$0.overflowClips && !$0.isHidden ? $0.content : nil }
             let reach = extent.flatMap { _ in v?.documentOverflow(in: root) } ?? .zero
-            size.width = max(size.width, r.frame.maxX, reach.maxX)
-            size.height = max(size.height, r.frame.maxY, reach.maxY)
+            let placed = v?.placedFrame ?? r.frame
+            size.width = max(size.width, placed.maxX, reach.maxX)
+            size.height = max(size.height, placed.maxY, reach.maxY)
         }
         if root.frame.size != size { root.frame = NSRect(origin: .zero, size: size) }
         // The document just changed size; whether the page can scroll — and

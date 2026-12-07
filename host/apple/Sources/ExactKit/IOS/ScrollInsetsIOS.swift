@@ -140,7 +140,7 @@ package struct ScrollInsetsIOS: Equatable {
             let now = scroll.adjustedContentInset
             if behaviorChanged || insetChanged || !near(before, now, half) || atEnd != nil {
                 let target = free
-                    ? PixelGrid.offset(beforeOffset, in: scroll, clamped: false)
+                    ? beforeOffset
                     : PixelGrid.offset(CGPoint(x: left - now.left, y: atEnd?.heldEnd(under: now) ?? top - now.top), in: scroll, clamped: true)
                 if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { ScrollView.writingOffset { scroll.contentOffset = target } }
             }
@@ -183,7 +183,7 @@ package struct ScrollInsetsIOS: Equatable {
             (scroll as? BandConsumer)?.allow(left: 0, right: 0)
             let now = scroll.adjustedContentInset
             let target = free
-                ? PixelGrid.offset(beforeOffset, in: scroll, clamped: false)
+                ? beforeOffset
                 : PixelGrid.offset(CGPoint(x: left - now.left, y: top - now.top), in: scroll, clamped: true)
             if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { ScrollView.writingOffset { scroll.contentOffset = target } }
             (scroll as? ScrollView)?.kept(under: now)
@@ -469,18 +469,14 @@ extension NodeView {
                              beforeOffset: CGPoint, beforeScreenOrigin: CGPoint?, free: Bool) {
         let target: CGPoint
         if free {
-            if let before = beforeScreenOrigin, let after = Self.scrollScreenOrigin(sv) {
-                let dx = after.x - before.x, dy = after.y - before.y
-                target = PixelGrid.offset(CGPoint(x: beforeOffset.x + dx, y: beforeOffset.y + dy), in: sv, clamped: false)
-            } else {
-                target = PixelGrid.offset(beforeOffset, in: sv, clamped: false)
-            }
+            let shift = beforeScreenOrigin.flatMap { before in
+                Self.scrollScreenOrigin(sv).map { CGPoint(x: $0.x - before.x, y: $0.y - before.y) }
+            } ?? .zero
+            target = CGPoint(x: beforeOffset.x + shift.x, y: beforeOffset.y + shift.y)
         } else {
             target = PixelGrid.offset(CGPoint(x: left - scrollLeftInset(sv), y: top - scrollTopInset(sv)), in: sv, clamped: false)
         }
-        if !PixelGrid.same(sv.contentOffset, target, in: sv) {
-            ScrollView.writingOffset { sv.contentOffset = target }
-        }
+        if !PixelGrid.same(sv.contentOffset, target, in: sv) { ScrollView.writingOffset { sv.contentOffset = target } }
     }
 
     /// Phase 1 of batched terms settlement: records pre-move state and updates `reach` and

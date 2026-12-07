@@ -1199,7 +1199,7 @@ package final class Presenter {
         geometryApplied = []
         for id in touchedAndAbove(pressChanged) { views[id]?.endPressCrossFade() }
         let reshaped = touchedAndAbove(reshapedIDs); swipeActions.sync(changed: changed, reshaped: reshaped); rowCells.sync(changed: changed)
-        groupedLists?.sync(changed: changed)
+        groupedLists?.sync(changed: changed, reshaped: reshaped)
         // Frame, fit, and inset scrollers before registering them on route edges so UIKit receives
         // each new scroller at its native start (LLP 1123, the insets model's rule 4).
         owners.writeScrollers(); flushScrollFits(); flats.flush()

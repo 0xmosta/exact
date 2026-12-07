@@ -483,9 +483,9 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
             presenter.pinnedRoom.clearImplicit(scroll)
         }
         ScrollInsetsIOS.writeImplicitKeyboard(scroll, in: view, amount: overlap)
-        if oldSize != scroll.bounds.size || oldContent != size || oldInset != scroll.contentInset {
+        if !scroll.scrollsItself, oldSize != scroll.bounds.size || oldContent != size || oldInset != scroll.contentInset {
             let offset = PixelGrid.offset(scroll.contentOffset, in: scroll)
-            if offset != scroll.contentOffset { ScrollView.writingOffset { scroll.contentOffset = offset } }
+            if !PixelGrid.same(offset, scroll.contentOffset, in: scroll) { ScrollView.writingOffset { scroll.contentOffset = offset } }
         }
     }
 

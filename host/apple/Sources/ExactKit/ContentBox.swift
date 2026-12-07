@@ -41,6 +41,12 @@ extension NodeView {
         contentBox(in: layoutBounds)
     }
 
+    /// The CSS content box in laid-out border-box coordinates (origin `(0, 0)`), independent of any
+    /// iOS `laidOutOrigin` reach/cover shift. Used by scroll-content coordinate spaces (`CollectionIOS`).
+    package func laidOutContentBox() -> CGRect {
+        contentBox(in: CGRect(origin: .zero, size: grid?.layout.size ?? bounds.size))
+    }
+
     /// The content box as drawn: each edge on the device pixel its absolute
     /// position rounds to, as the box's own edges are (Chromium paints an
     /// image into its content box snapped so). A picture placed at layout's

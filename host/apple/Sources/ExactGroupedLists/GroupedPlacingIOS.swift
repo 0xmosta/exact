@@ -95,6 +95,7 @@ extension GroupedListView {
             default: return restore()
             }
         }
+        if !alone.isEmpty { restoredInPrepare = true }
         for row in alone where carried[row.id] != nil { sendHome(row) }
     }
 

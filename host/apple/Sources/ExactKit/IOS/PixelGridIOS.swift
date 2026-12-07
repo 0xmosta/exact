@@ -193,11 +193,9 @@ extension Presenter {
         let place = PixelGrid.place(rect, in: origin, scale: gridScale(under: origin))
         let moved = place.origin != v.grid?.origin
         v.grid = place
-        // Defer native frame/origin updates for views currently holding ancestor cover or managed
-        // scroller terms during a batch so a moved container and its updated reach land together once
-        // in `owners.writeScrollers()` without transient intermediate positions (LLP 1123 D13).
+        // Defer frame updates for views holding outsets or managed scroller terms so reach and cover settle once in `owners.writeScrollers()` (LLP 1123 D13)
         let deferCover = applying && v.field == nil && v.textArea == nil && v.surface == nil && v.kind != "native"
-            && (v.cover != .zero || (v.scrollView != nil && v.extras?.scrollTerms != nil))
+            && (v.hasFrameOutset || (v.scrollView != nil && v.extras?.scrollTerms != nil))
         var reached: (frame: CGRect, origin: CGPoint)?
         if deferCover {
             owners.noteCoverDirty(v.id)
@@ -342,10 +340,11 @@ extension Presenter {
         for id in scrollers {
             guard let v = views[id], let sv = v.scrollView, !flying(v) else { continue }
             v.fitScroll()
+            guard !sv.scrollsItself else { continue }
             let i = sv.adjustedContentInset
             let offset = CGPoint(x: PixelGrid.clamp(sv.contentOffset.x, -i.left, sv.contentSize.width + i.right - sv.bounds.width, scale: s),
                                  y: PixelGrid.clamp(sv.contentOffset.y, -i.top, sv.contentSize.height + i.bottom - sv.bounds.height, scale: s))
-            if sv.contentOffset != offset { ScrollView.writingOffset { sv.contentOffset = offset } }
+            if !PixelGrid.same(sv.contentOffset, offset, in: sv) { ScrollView.writingOffset { sv.contentOffset = offset } }
         }
         flats.flush()
         // Carry the rows into their cells again in the same work, as a

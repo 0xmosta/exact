@@ -68,17 +68,12 @@ extension NodeView {
     /// A box that does not scroll drawn past its laid-out frame by `reach` (`setReach`).
     func reachBox(_ reach: UIEdgeInsets) {
         guard reach != self.reach || !reachGiven else { return }
-        let hadReach = self.reach != .zero
         more.reachGiven = true
         more.reach = reach
-        guard let place = grid else { return }
+        guard grid != nil else { return }
         if presenter?.applying == true {
-            moveOrPlace {
-                let r = reached(place)
-                guard r != nil || hadReach || laidOutOrigin != .zero else { return }
-                applyReachFrame(r, at: place)
-            }
-            if let parent = parentNode { presenter?.owners.noteCoverDirty(parent.id) }
+            // Defer frame settlement until `OwnersIOS.writeScrollers()` settles reaches and covers together
+            presenter?.owners.noteCoverDirty(id)
         } else {
             let chain = collectCoverChain(from: self)
             applyCoverChainTopDown(chain)

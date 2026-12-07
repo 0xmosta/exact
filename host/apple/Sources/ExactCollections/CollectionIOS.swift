@@ -62,7 +62,7 @@ extension CollectionHost {
             facts.offset = Double(listOffset(node, at: at, insets: insets, through: through, horizontal: horizontal, content: records!.content))
             return facts
         }
-        let content = node.contentBox()
+        let content = node.laidOutContentBox()
         func keep(_ facts: CollectionFacts) -> CollectionFacts {
             records?.port = key; records?.facts = facts; records?.content = content
             return facts
@@ -120,7 +120,7 @@ extension CollectionHost {
     private func unclampedOffset(_ id: UInt32, _ node: NodeView, _ scroll: UIScrollView) -> CGFloat {
         let horizontal = entries[id]?.snapshot.horizontal == true
         return listOffset(node, at: scroll.contentOffset, insets: scroll.adjustedContentInset, through: drawnThrough(id, node, scroll),
-                          horizontal: horizontal, content: node.contentBox(), clamped: false)
+                          horizontal: horizontal, content: node.laidOutContentBox(), clamped: false)
     }
     /// A list's offset along its axis, from its first item: negative in the padding before it, down to that padding
     /// (LLP 1010 §6.9), which counts what the list draws through, unless not `clamped`.
@@ -162,7 +162,7 @@ extension CollectionHost {
     /// `layoutBelowIfNeeded()` when the list's layer needs no layout.
     func batchPortInsets(_ id: UInt32) -> [Double]? {
         guard let node = presenter?.views[id], let scroll = node.scroll,
-              !animating.contains(id), !scroll.isTracking, !scroll.isDragging, !scroll.isDecelerating else { return nil }
+              !animating.contains(id), !scroll.scrollsItself else { return nil }
         if node.layer.needsLayout() { node.layoutIfNeeded() }
         let through = drawnThrough(id, node, scroll), i = scroll.adjustedContentInset
         return [Double(i.top - through.top), Double(i.left - through.left)]
@@ -184,14 +184,14 @@ extension CollectionHost {
     /// what it can reach, unless the reader or a smooth correction is moving it.
     func keepStart(_ id: UInt32, at top: Double) {
         guard let node = presenter?.views[id], let scroll = node.scroll, !animating.contains(id),
-              !scroll.isTracking, !scroll.isDragging, !scroll.isDecelerating else { return }
-        let content = node.contentBox(), i = scroll.adjustedContentInset
+              !scroll.scrollsItself else { return }
+        let content = node.laidOutContentBox(), i = scroll.adjustedContentInset
         var target = scroll.contentOffset
         let through = drawnThrough(id, node, scroll)
         if entries[id]?.snapshot.horizontal ?? false { target.x = CGFloat(top) + content.minX - i.left + through.left }
         else { target.y = CGFloat(top) + content.minY - i.top + through.top }
         target = Self.reachable(target, in: scroll)
-        if scroll.contentOffset != target { scroll.setContentOffset(target, animated: false) }
+        if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { scroll.setContentOffset(target, animated: false) }
     }
     /// An anchor's correction (`CollectionCursor.takeShift`): the offset
     /// moves by `delta` from `start` (where the batch began) in the layout
@@ -219,11 +219,12 @@ extension CollectionHost {
         if let start {
             // From where the batch began (`batchOffset`): UIKit has
             // already pulled the offset in to content that shrank under it.
-            let content = node.contentBox(), through = drawnThrough(id, node, scroll)
+            let content = node.laidOutContentBox(), through = drawnThrough(id, node, scroll)
             if horizontal { target.x = CGFloat(start) - insets.left + through.left + content.minX } else { target.y = CGFloat(start) - insets.top + through.top + content.minY }
         }
         if horizontal { target.x += CGFloat(delta) } else { target.y += CGFloat(delta) }
-        if scroll.isTracking || scroll.isDragging || scroll.isDecelerating {
+        let moving = scroll.scrollsItself
+        if moving {
             // Past the end under a finger or a fling, a correction back toward
             // the end that stays past it is UIKit's rubber band coming back on
             // its own.
@@ -243,9 +244,9 @@ extension CollectionHost {
                 let maximum = max(-insets.top, scroll.contentSize.height + insets.bottom - scroll.bounds.height)
                 target.y = min(maximum, max(-insets.top, target.y))
             }
+            target = PixelGrid.offset(target, in: scroll)
         }
-        target = PixelGrid.offset(target, in: scroll, clamped: !(scroll.isTracking || scroll.isDragging || scroll.isDecelerating))
-        guard scroll.contentOffset != target else { return }
+        guard !PixelGrid.same(scroll.contentOffset, target, in: scroll) else { return }
         let moved = horizontal ? target.x - scroll.contentOffset.x : target.y - scroll.contentOffset.y
         scroll.contentOffset = target
         // Not the reader's travel: the fill's velocity reads on from here.
@@ -253,7 +254,7 @@ extension CollectionHost {
     }
     /// The content size the list's extent needs.
     private func fit(_ node: NodeView, _ scroll: UIScrollView, extent: Double) {
-        let content = node.contentBox(), origin = node.contentGridOrigin
+        let content = node.laidOutContentBox(), origin = node.contentGridOrigin
         if entries[node.id]?.snapshot.horizontal ?? false {
             let right = node.layoutBounds.width - content.maxX
             let width = max(node.scrollFloorWidth(scroll), PixelGrid.length(max(CGFloat(extent) + content.minX + right, node.content.width), from: origin, vertical: false, scale: presenter?.gridScale ?? 1))
@@ -269,7 +270,7 @@ extension CollectionHost {
     /// A smooth correction's target that arrived while one was animating.
     func landAnimation(_ id: UInt32) {
         guard let target = owedTargets.removeValue(forKey: id), let scroll = presenter?.views[id]?.scroll,
-              !scroll.isTracking, !scroll.isDragging, !scroll.isDecelerating else { return }
+              !scroll.scrollsItself else { return }
         let gap = abs(target.y - scroll.contentOffset.y) + abs(target.x - scroll.contentOffset.x)
         guard gap > 0.5 else { return }
         if ExactEnv.agentFreezes {
@@ -358,7 +359,7 @@ extension CollectionHost {
     static let smoothDuration: TimeInterval = 0.3
     func correct(_ id: UInt32, top: Double, extent: Double, smooth: Bool = false, authored: Bool = false, toEnd: Bool = false) {
         guard let node = presenter?.views[id], let scroll = node.scroll else { return }
-        let content = node.contentBox(), insets = scroll.adjustedContentInset
+        let content = node.laidOutContentBox(), insets = scroll.adjustedContentInset
         let horizontal = entries[id]?.snapshot.horizontal ?? false
         fit(node, scroll, extent: extent)
         // UIKit owns dragging/deceleration. An authored position is not
@@ -369,7 +370,7 @@ extension CollectionHost {
         // `scrollToItem` is (LLP 1070.000 §2.6): `setContentOffset(_:animated:
         // false)` ends a deceleration and lands, and a finger down drags on
         // from there.
-        let moving = scroll.isTracking || scroll.isDragging || scroll.isDecelerating
+        let moving = scroll.scrollsItself
         guard authored || !moving else { return }
         // Under Reduce Motion a smooth correction lands at once, as an
         // element's reveal does (LLP 1070.000 §14)

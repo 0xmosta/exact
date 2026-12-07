@@ -34,6 +34,7 @@ extension NodeView {
         defer { followedScroll = nil; scrollAnchor = nil }
         guard let sv = scroll, let doc = sv.documentView else { return }
         let r = sv.scrollRange
+        let live = sv.liveScrolling || sv.zoom?.magnifying == true
         var y: CGFloat
         if props["scrollFollowEnd"] == "true", followedScroll?.end ?? true {
             // The app's scroll owns the offset until it settles: one the batch
@@ -41,8 +42,8 @@ extension NodeView {
             // end is not followed meanwhile, `scrollFollowEnd` turning true
             // included, and after only where it rests at the end (LLP 1070.000 §15).
             if authored || scrollEnd?.elementAnimation != nil { return }
-            // Past the end, the rubber band settles there itself (`CollectionHost.leavesRubberBand`).
-            if sv.contentView.bounds.minY > r.maxY + 0.5 { return }
+            // Leave offset to AppKit during a live trackpad scroll or rubber band
+            if live || sv.contentView.bounds.minY > r.maxY + 0.5 { return }
             y = r.maxY
         } else {
             let top = followedScroll?.top ?? beforeLayoutScroll.map { $0.y + sv.contentShift.y + r.minY } ?? sv.contentView.bounds.minY
@@ -50,12 +51,18 @@ extension NodeView {
                 ScrollAnchoring.shift(of: anchor, in: self, space: doc, changes: presenter?.anchorChanges ?? .init(),
                                       live: { [weak self] in self?.presenter?.views[$0.id] === $0 })
             }
-            // A plain scroller is written only when its anchor moved: never in
-            // the middle of a rubber band or a smooth scroll it has no reason
-            // to touch. Without an anchor it keeps its numeric offset, as
-            // AppKit left it; a followed one is put back where it was.
-            guard (shift ?? 0) != 0 || followedScroll != nil else { return }
-            y = ScrollAnchoring.adjusted(top: top, before: 0, after: shift ?? 0, minimum: r.minY, maximum: r.maxY)
+            if live {
+                // Shift directly without clamping during a live scroll or rubber band only when an anchor moved
+                guard let shift, shift != 0 else { return }
+                y = sv.contentView.bounds.minY + shift
+            } else {
+                // A plain scroller is written only when its anchor moved: never in
+                // the middle of a rubber band or a smooth scroll it has no reason
+                // to touch. Without an anchor it keeps its numeric offset, as
+                // AppKit left it; a followed one is put back where it was.
+                guard (shift ?? 0) != 0 || followedScroll != nil else { return }
+                y = ScrollAnchoring.adjusted(top: top, before: 0, after: shift ?? 0, minimum: r.minY, maximum: r.maxY)
+            }
         }
         if sv.contentView.bounds.minY != y {
             sv.contentView.scroll(to: NSPoint(x: sv.contentView.bounds.minX, y: y))

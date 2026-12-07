@@ -181,5 +181,61 @@ final class BoxReachMacTests: XCTestCase {
         let reachPt = root.convert(NSPoint(x: 225, y: safeTop / 2), to: nil)
         XCTAssertTrue(window.contentView?.hitTest(reachPt)?.isDescendant(of: sv) == true, "reached strip hits scroll view")
     }
+
+    /// When a non-scrolling parent box and its reached child scroller both move and update reach in
+    /// the same batch, the parent settles once to its final frame without ever passing through a
+    /// stale-cover intermediate frame.
+    func testParentBoxReachAndChildScrollerReachSettleTogetherWithoutTransientFrameJump() throws {
+        _ = NSApplication.shared
+        let p = Presenter()
+        let container = FlippedView(frame: NSRect(x: 0, y: 0, width: 320, height: 600))
+        let window = NSWindow(contentRect: container.frame,
+                              styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = container
+        self.window = window
+        window.orderFront(nil)
+
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 2, "kind": "view"],
+            ["op": "create", "id": 3, "kind": "view", "style": ["overflow_y": "scroll"]],
+            ["op": "children", "id": 2, "ids": [3]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 320.0, "h": 600.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 82.0, "w": 320.0, "h": 518.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 320.0, "h": 518.0],
+            ["op": "content", "id": 3, "w": 320.0, "h": 2000.0],
+            ["op": "reach", "id": 2, "reach": [82.0, 0.0, 0.0, 0.0]],
+            ["op": "scrollTerms", "id": 3, "reach": [82.0, 0.0, 0.0, 0.0],
+             "reserved": [82.0, NSNull(), NSNull(), NSNull()], "keyboard": [0.0, 0.0, 0.0, 0.0],
+             "bandReaches": [true, false, false, false], "container": [true, true, true, true]],
+        ]))
+        let root = try XCTUnwrap(p.views[1])
+        let wrapper = try XCTUnwrap(p.views[2])
+        container.addSubview(root)
+        container.layoutSubtreeIfNeeded()
+        XCTAssertEqual(wrapper.frame, NSRect(x: 0, y: 0, width: 320, height: 600))
+
+        // Record every frame change on `wrapper` during the simultaneous bar-collapse batch
+        wrapper.postsFrameChangedNotifications = true
+        var observedFrames: [NSRect] = []
+        let token = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: wrapper, queue: nil) { _ in
+            observedFrames.append(wrapper.frame)
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        p.apply(wireBatch([
+            ["op": "frame", "id": 2, "x": 0.0, "y": 24.0, "w": 320.0, "h": 576.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 320.0, "h": 576.0],
+            ["op": "reach", "id": 2, "reach": [24.0, 0.0, 0.0, 0.0]],
+            ["op": "scrollTerms", "id": 3, "reach": [24.0, 0.0, 0.0, 0.0],
+             "reserved": [24.0, NSNull(), NSNull(), NSNull()], "keyboard": [0.0, 0.0, 0.0, 0.0],
+             "bandReaches": [true, false, false, false], "container": [true, true, true, true]],
+        ]))
+        XCTAssertEqual(wrapper.frame, NSRect(x: 0, y: 0, width: 320, height: 600), "parent remains flush at top")
+        XCTAssertTrue(observedFrames.isEmpty, "parent box must not jump through stale-cover intermediate frames, saw \(observedFrames)")
+    }
 }
 #endif

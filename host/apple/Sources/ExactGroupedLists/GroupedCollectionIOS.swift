@@ -125,7 +125,7 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
             heldOffset = nil
             if (collectionViewLayout as? GroupedLayout)?.giveHeights() == true {
                 layOut()
-                let kept = PixelGrid.offset(held, in: self)
+                let kept = scrollsItself ? held : PixelGrid.offset(held, in: self)
                 if !PixelGrid.same(kept, contentOffset, in: self) { UIView.performWithoutAnimation { contentOffset = kept } }
             }
         }
@@ -292,7 +292,7 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
             collectionViewLayout.invalidateLayout()
             layoutIfNeeded()
         }
-        paintCardShadows()
+        if hasCardShadowStyle || !insets.isEmpty { paintCardShadows() }
     }
 
     /// A section's card, its shadows and its box: the frames its first and

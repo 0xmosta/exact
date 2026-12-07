@@ -120,11 +120,12 @@ extension NodeView {
         if document.bounds.origin != docOrigin { document.setBoundsOrigin(docOrigin) }
         if newShift != oldShift {
             scroll.contentShift = newShift
-            let maxX = max(0, document.frame.width - port.width), maxY = max(0, document.frame.height - port.height)
-            let desired = presenter?.isApplying == true && beforeLayoutScroll != nil
-                ? NSPoint(x: beforeLayoutScroll!.x + newShift.x, y: beforeLayoutScroll!.y + newShift.y)
+            let r = scroll.scrollRange
+            let live = scroll.liveScrolling || scroll.zoom?.magnifying == true
+            let desired = !live && presenter?.isApplying == true && beforeLayoutScroll != nil
+                ? NSPoint(x: beforeLayoutScroll!.x + newShift.x + r.minX, y: beforeLayoutScroll!.y + newShift.y + r.minY)
                 : NSPoint(x: before.x + newShift.x - oldShift.x, y: before.y + newShift.y - oldShift.y)
-            let target = NSPoint(x: min(max(desired.x, 0), maxX), y: min(max(desired.y, 0), maxY))
+            let target = live ? desired : NSPoint(x: min(max(desired.x, r.minX), r.maxX), y: min(max(desired.y, r.minY), r.maxY))
             if scroll.contentView.bounds.origin != target {
                 scroll.contentView.scroll(to: target)
                 scroll.reflectScrolledClipView(scroll.contentView)

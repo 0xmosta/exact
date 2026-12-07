@@ -31,7 +31,7 @@ extension NodeView {
     /// Its laid-out border box in its own coordinates: where reach or ancestor cover draws it past its frame on the
     /// pixel grid, the box at its origin, as the grid drew it; else its bounds.
     package var laidOutBox: CGRect {
-        guard hasFrameOutset || bounds.origin != .zero, let place = grid else { return bounds }
+        guard hasFrameOutset || bounds.origin != .zero || presenter?.ownerTerms.isCoverDirty(id) == true, let place = grid else { return bounds }
         return CGRect(origin: .zero, size: place.drawn.size)
     }
 
@@ -55,17 +55,30 @@ extension NodeView {
         return frameInScrollDocument(place.drawn)
     }
 
-    /// Draws the box past its laid-out frame by `reach`, top right bottom left (`Kernel::box_reach`,
-    /// `Kernel::scroll_terms` for a scroller), or at it again at zero; a scroller's scroll view reaches instead.
-    package func setReach(_ reach: NSEdgeInsets) {
+    /// Stores `reach` without mutating frames yet, returning whether it changed.
+    @discardableResult
+    func storeReach(_ reach: NSEdgeInsets) -> Bool {
         let state = BoxReach.reaches.object(forKey: self)
-        guard state.map({ !NSEdgeInsetsEqual($0.edges, reach) }) ?? !NSEdgeInsetsEqual(reach, NSEdgeInsetsZero) else { return }
+        guard state.map({ !NSEdgeInsetsEqual($0.edges, reach) }) ?? !NSEdgeInsetsEqual(reach, NSEdgeInsetsZero) else { return false }
         let box = state ?? BoxReach()
         box.edges = reach
         storeBoxReach(box)
+        return true
+    }
+
+    /// Draws the box past its laid-out frame by `reach`, top right bottom left (`Kernel::box_reach`,
+    /// `Kernel::scroll_terms` for a scroller), or at it again at zero; a scroller's scroll view reaches instead.
+    package func setReach(_ reach: NSEdgeInsets) {
+        guard storeReach(reach) else { return }
         if scroll != nil { return reachScroll() }
-        if let layout = grid?.layout { presenter?.applyFrame(self, layout) }
-        syncAncestorsCover()
+        guard grid != nil else { return }
+        if presenter?.isApplying == true {
+            // Defer frame settlement until `OwnerTermsMac.writeScrollers()` settles reaches and covers together
+            presenter?.ownerTerms.noteCoverDirty(id)
+        } else {
+            if let layout = grid?.layout { presenter?.applyFrame(self, layout) }
+            syncAncestorsCover()
+        }
     }
 
     /// The scroll view's frame: the box's laid-out box outset by its reach, so a scroller draws past its box into
@@ -75,13 +88,9 @@ extension NodeView {
         return CGRect(x: b.minX - r.left, y: b.minY - r.top, width: b.width + r.left + r.right, height: b.height + r.top + r.bottom)
     }
 
-    /// A scroller's scroll view moved to its reach (`scrollFrame`), covering it on this node and native ancestors so
-    /// AppKit propagates `safeAreaInsets` natively while keeping CSS `scrollTop` and `scrollLeft` (`ScrollInsetsMac.moving`).
-    func reachScroll() {
+    /// Moves `scroll` to `scrollFrame` while keeping CSS `scrollTop`/`scrollLeft` (`ScrollInsetsMac.moving`).
+    func placePreparedScroll() {
         guard let sv = scroll else { return }
-        if surface?.clippedSelf != true, clipsToBounds != clipsItself { clipsToBounds = clipsItself }
-        setCover(reach, forceFrame: true)
-        syncAncestorsCover()
         ScrollInsetsMac.moving(sv) {
             let next = scrollFrame
             if sv.frame != next { sv.frame = next }
@@ -89,6 +98,16 @@ extension NodeView {
         }
         ScrollportBars.raise(in: self)
         syncScrollCorner()
+    }
+
+    /// A scroller's scroll view moved to its reach (`scrollFrame`), covering it on this node and native ancestors so
+    /// AppKit propagates `safeAreaInsets` natively while keeping CSS `scrollTop` and `scrollLeft` (`ScrollInsetsMac.moving`).
+    func reachScroll() {
+        guard scroll != nil else { return }
+        if surface?.clippedSelf != true, clipsToBounds != clipsItself { clipsToBounds = clipsItself }
+        setCover(reach, forceFrame: true)
+        syncAncestorsCover()
+        placePreparedScroll()
     }
 
     /// A click at `point`, in the superview's coordinates, in a scroller's reached strip outside its box when an
@@ -100,25 +119,27 @@ extension NodeView {
     }
 
     /// The outsets past `laidOutBox` this view must cover so AppKit propagates `safeAreaInsets` natively through it
-    /// to its reached scroll view or reached descendants (LLP 1123 D13).
+    /// to its reached scroll view or reached descendants (LLP 1123 D13). Computed in pure layout coordinates so
+    /// bottom-up cover settlement is independent of prior frames.
     func requiredCover(excluding dropped: NodeView? = nil) -> NSEdgeInsets {
         let transformed = layer.map { !CATransform3DIsIdentity($0.transform) } ?? false
-        guard surface == nil, grid != nil, !transformed else { return NSEdgeInsetsZero }
+        guard surface == nil, let place = grid, !transformed else { return NSEdgeInsetsZero }
         if scroll != nil { return reach }
         // A view that clips, masks, filters, paints material, or transforms stops reach (D13).
         guard !clipsToBounds, !overflowClips, clipBox == nil, clipPath == nil,
               style["mask_image"] == nil, boxFilter == nil, materialView == nil,
               style["perspective"] == nil
         else { return NSEdgeInsetsZero }
-        let laid = laidOutBox
+        let size = place.drawn.size
         var top: CGFloat = 0, left: CGFloat = 0, bottom: CGFloat = 0, right: CGFloat = 0
         for case let child as NodeView in subviews where child !== dropped && !child.isHidden && child.hasFrameOutset {
             if let l = child.layer, !CATransform3DIsIdentity(l.transform) { continue }
-            let f = child.frame
-            top = max(top, laid.minY - f.minY)
-            left = max(left, laid.minX - f.minX)
-            bottom = max(bottom, f.maxY - laid.maxY)
-            right = max(right, f.maxX - laid.maxX)
+            guard let cPlace = child.grid else { continue }
+            let f = child.reached(cPlace)?.frame ?? cPlace.drawn
+            top = max(top, -f.minY)
+            left = max(left, -f.minX)
+            bottom = max(bottom, f.maxY - size.height)
+            right = max(right, f.maxX - size.width)
         }
         return NSEdgeInsets(top: top, left: left, bottom: bottom, right: right)
     }
@@ -143,17 +164,23 @@ extension NodeView {
             let r = reached(place)
             let framed = r.map { frameInScrollDocument($0.frame) } ?? frameInScrollDocument(place.drawn)
             let origin = r?.origin ?? .zero
-            moved = frame != framed || bounds.origin != origin
+            let originChanged = bounds.origin != origin
+            moved = frame != framed || originChanged
             if frame != framed { frame = framed }
-            if bounds.origin != origin { setBoundsOrigin(origin) }
+            if originChanged {
+                setBoundsOrigin(origin)
+                if hasBoxPaint || clipsToBounds || clipBox != nil || scroll != nil || boxExtension != nil { applyClipRadius() }
+            }
             if moved {
                 ScrollportBars.raise(in: self)
+                presenter?.fixedOverlay.raise(in: self)
                 if let m = metal, m.frame != laidOutBox { m.frame = laidOutBox }
                 if let o = overlay, o.frame != laidOutBox { o.frame = laidOutBox }
                 placeExtension()
                 placeWeb()
                 applyShadow()
                 applyTransform()
+                presenter?.stickies.regridded(id)
             }
         }
         let isCoveredPastOwn = hasCoverPastOwn
@@ -178,6 +205,10 @@ extension NodeView {
 
     /// Recomputes `cover` for this view and its ancestors when a stopper or reach changes.
     func syncCoverAfterReachChange() {
+        if presenter?.isApplying == true {
+            presenter?.ownerTerms.noteCoverDirty(id)
+            return
+        }
         let next = requiredCover()
         setCover(next, forceFrame: true)
         syncAncestorsCover()
@@ -187,20 +218,32 @@ extension NodeView {
     func coverHiddenChanged() {
         guard let parent = parentNode,
               hasFrameOutset || !NSEdgeInsetsEqual(parent.cover, NSEdgeInsetsZero) else { return }
-        syncAncestorsCover()
+        if presenter?.isApplying == true {
+            presenter?.ownerTerms.noteCoverDirty(parent.id)
+        } else {
+            syncAncestorsCover()
+        }
     }
 
     /// Keeps the departing parent's cover in sync before this child leaves it.
     func coverWillMove(to newSuperview: NSView?) {
         guard let old = parentNode, old !== newSuperview,
               hasFrameOutset || !NSEdgeInsetsEqual(old.cover, NSEdgeInsetsZero) else { return }
-        syncAncestorsCover(excluding: self)
+        if presenter?.isApplying == true {
+            presenter?.ownerTerms.noteCoverDirty(old.id)
+        } else {
+            syncAncestorsCover(excluding: self)
+        }
     }
 
     /// Keeps the arriving parent's cover in sync after this child joins it.
     func coverDidMoveToSuperview() {
-        guard hasFrameOutset, parentNode != nil else { return }
-        syncAncestorsCover()
+        guard hasFrameOutset, let parent = parentNode else { return }
+        if presenter?.isApplying == true {
+            presenter?.ownerTerms.noteCoverDirty(parent.id)
+        } else {
+            syncAncestorsCover()
+        }
     }
 
     /// Recomputes cover when a D13 stopper style property changes on a node with cover or children.

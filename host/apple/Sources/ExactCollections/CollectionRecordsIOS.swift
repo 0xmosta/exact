@@ -191,7 +191,7 @@ final class CollectionRecords {
                 return (row.index == 0, row.index == snapshot.count - 1, span)
             }
             if !snapshot.fixed.isEmpty {
-                let origin = presenter.views[snapshot.view]?.contentBox().minY ?? 0
+                let origin = presenter.views[snapshot.view]?.laidOutContentBox().minY ?? 0
                 frames += presenter.collections.fixedSpans(snapshot.view).map {
                     (first: $0.first, last: $0.last, range: (origin + CGFloat($0.start))...(origin + CGFloat($0.end)))
                 }

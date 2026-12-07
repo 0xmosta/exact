@@ -645,7 +645,13 @@ package final class OwnerBlocks {
                 for (v, state) in prepared { v.finishTerms(state) }
             }
         }
-        syncCovers()
+        let movedFrames = syncCovers()
+        if !movedFrames.isEmpty, presenter.session?.natives != nil, !nativeTerms.isEmpty || !nativeTermsTouched.isEmpty {
+            for node in movedFrames where node.window != nil {
+                node.setNeedsLayout()
+                node.layoutIfNeeded()
+            }
+        }
         syncEmbeddedSafeAreas()
         if !termsChanged.isEmpty {
             let changed = termsChanged
@@ -671,10 +677,7 @@ package final class OwnerBlocks {
             return node
         }
         guard !matching.isEmpty else { return }
-        guard !matching.contains(where: { node in
-            guard let sv = node.scrollView else { return false }
-            return sv.isTracking || sv.isDragging || sv.isDecelerating
-        }) else { return }
+        guard !matching.contains(where: { $0.scrollView?.scrollsItself == true }) else { return }
         if presenter.interactiveKeyboardDrag { presenter.holdReveal() } else { presenter.revealSettledEditor() }
     }
     #endif

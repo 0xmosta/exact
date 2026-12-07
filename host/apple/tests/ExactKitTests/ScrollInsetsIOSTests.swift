@@ -918,6 +918,53 @@ final class ScrollInsetsIOSTests: XCTestCase {
         XCTAssertEqual(dragged.contentOffset.y, 142, accuracy: 0.5, "shifted screen origin compensates by exact delta")
     }
 
+    /// While UIKit drives a scroll (`isTracking` or `isDecelerating`), `ScrollInsetsIOS.write`,
+    /// `ScrollInsetsIOS.release`, and `restoreScrollOffset` keep the physical scroll position
+    /// (never shifting by inset deltas or clamping rubber-band overscroll) and do not quantize
+    /// or rewrite fractional deceleration offsets when insets and scrollport origin are unchanged.
+    func testFreeScrollWriteAndRestorePreserveFractionalOffsetWithoutQuantizing() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "insets write requires a window") }
+        let scroll = RecordingDeceleratingScroll()
+        let (_, owner) = try scrollView(in: scene, scroll)
+        let scale = max(1, scroll.traitCollection.displayScale)
+        let aligned = PixelGrid.round(142.4, scale: scale)
+        scroll.contentOffset = CGPoint(x: 0, y: aligned)
+
+        let terms = ScrollInsetsIOS.Terms()
+        var rows = ScrollInsetsIOS.Rows()
+        rows.authored = [12, 0, 0, 0]
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows))
+        XCTAssertEqual(scroll.contentOffset.y, aligned, accuracy: 0.001, "write keeps physical deceleration offset across inset change")
+
+        // Preserve exact fractional offset when insets are unchanged
+        let fractional: CGFloat = 142.41
+        scroll.bounds.origin = CGPoint(x: 0, y: fractional)
+        scroll.offsetWrites = 0
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows))
+        XCTAssertEqual(scroll.contentOffset.y, fractional, accuracy: 0.001, "steady-state write preserves fractional deceleration offset")
+        XCTAssertEqual(scroll.offsetWrites, 0, "steady-state write does not rewrite deceleration offset")
+
+        let beforeOrigin = NodeView.scrollScreenOrigin(scroll)
+        let p = Presenter()
+        presenter = p
+        let node = NodeView(id: 1, kind: "view", presenter: p)
+        scroll.offsetWrites = 0
+        node.restoreScrollOffset(scroll, top: fractional, left: 0,
+                                 beforeOffset: CGPoint(x: 0, y: fractional), beforeScreenOrigin: beforeOrigin, free: true)
+        XCTAssertEqual(scroll.contentOffset.y, fractional, accuracy: 0.001, "restoreScrollOffset preserves fractional offset")
+        XCTAssertEqual(scroll.offsetWrites, 0, "restoreScrollOffset skips write when screen origin is unchanged")
+
+        // Preserve negative rubber-band overscroll across inset changes without clamping
+        scroll.contentOffset = CGPoint(x: 0, y: -35)
+        rows.authored = [24, 0, 0, 0]
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows))
+        XCTAssertEqual(scroll.contentOffset.y, -35, accuracy: 0.001, "write preserves rubber-band overscroll")
+
+        scroll.contentOffset = CGPoint(x: 0, y: aligned)
+        ScrollInsetsIOS.release(scroll)
+        XCTAssertEqual(scroll.contentOffset.y, aligned, accuracy: 0.001, "release keeps physical deceleration offset")
+    }
+
     /// An Exact list following its end, filling the root view of a window of `scene`, 3000 tall,
     /// and the root view, the owner's view here.
     private func follower(in scene: UIWindowScene) throws -> (ScrollView, UIView) {
@@ -968,6 +1015,16 @@ private final class Reacting: UIScrollView {
 private final class Dragged: UIScrollView {
     override var isTracking: Bool { true }
     override var isDragging: Bool { true }
+}
+
+/// A decelerating scroll view that counts direct `contentOffset` writes.
+private final class RecordingDeceleratingScroll: ScrollView {
+    var offsetWrites = 0
+    override var isDecelerating: Bool { true }
+    override var contentOffset: CGPoint {
+        get { super.contentOffset }
+        set { offsetWrites += 1; super.contentOffset = newValue }
+    }
 }
 
 /// A scroll view that models UIKit's async `UIRefreshControl` collapse animation, where

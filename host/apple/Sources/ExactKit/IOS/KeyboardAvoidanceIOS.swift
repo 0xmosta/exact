@@ -587,8 +587,9 @@ package final class PinnedRoom {
             guard let sv = room.scroll, !sv.writerHolds else { continue }
             sv.contentInset.bottom -= room.added
             let high = max(-sv.adjustedContentInset.top, sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height)
-            if sv.contentOffset.y > high {
-                ScrollView.writingOffset { sv.contentOffset = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: high), in: sv) }
+            if !sv.scrollsItself, sv.contentOffset.y > high {
+                let target = PixelGrid.offset(CGPoint(x: sv.contentOffset.x, y: high), in: sv)
+                if !PixelGrid.same(sv.contentOffset, target, in: sv) { ScrollView.writingOffset { sv.contentOffset = target } }
             }
         }
         grown = kept
