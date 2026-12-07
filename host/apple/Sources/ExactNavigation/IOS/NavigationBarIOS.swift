@@ -1051,8 +1051,6 @@ extension NavigationHost {
     /// replacement, register it before its first native layout, preserving Back.
     /// A route whose registered scroller changed its backend hands UIKit the new one.
     func scrollBackendChanged(_ node: NodeView) {
-        presenter.pageGeometryOwed = true
-        presenter.listRowDependencies = nil
         if node === container {
             fitOwner()
             return

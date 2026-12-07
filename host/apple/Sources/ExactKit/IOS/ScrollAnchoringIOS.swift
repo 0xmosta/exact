@@ -23,10 +23,15 @@ extension ScrollAnchoring.Changes {
 }
 
 extension NodeView {
-    func captureScrollAnchor(_ sv: UIScrollView, focused: NodeView?) {
-        // No anchor at the scroll origin (spec §2.2): content inserted there shows.
+    /// Whether `sv` sits away from its block-axis scroll origin. The spec takes no anchor at the origin (§2.2):
+    /// content inserted there shows.
+    func awayFromScrollOrigin(_ sv: UIScrollView) -> Bool {
         let shiftY = (sv as? ScrollView)?.contentShift.y ?? 0
-        guard hasLayoutBox, shiftY > 0 ? sv.contentOffset.y + scrollTopInset(sv) < -0.5 : sv.contentOffset.y > -sv.adjustedContentInset.top else { return }
+        return shiftY > 0 ? sv.contentOffset.y + scrollTopInset(sv) < -0.5 : sv.contentOffset.y > -sv.adjustedContentInset.top
+    }
+
+    func captureScrollAnchor(_ sv: UIScrollView, focused: NodeView?) {
+        guard hasLayoutBox, awayFromScrollOrigin(sv) else { return }
         // The scrollport: what a bar or the safe area covers is not in view.
         // The children are in its content view, whose coordinates are the scroll view's content's (`ScrollContent`)
         let i = sv.adjustedContentInset, space = (sv as? ScrollView)?.content ?? sv

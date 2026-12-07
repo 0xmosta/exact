@@ -9,6 +9,10 @@ extension NodeView {
     /// A list whose rows are cells: Contract's mark (RowCellsIOS.swift).
     package var hasRowCells: Bool { kind == "list" && props["listRows"] == "true" }
     var holdsRows: Bool { kind == "list" || kind == "scroll" }
+    /// A swipe row (`swipeContent`) whose `overflow-y` is `hidden` or `clip`: a row's body that a
+    /// reader scrolls only sideways, which the status bar never takes (`scrollsToTopTarget`).
+    var sidewaysSwipeRow: Bool { Self.sidewaysSwipeRow(swipe: swipeOwner, overflowY: style["overflow_y"]?.string) }
+    static func sidewaysSwipeRow(swipe: Bool, overflowY: String?) -> Bool { swipe && (overflowY == "hidden" || overflowY == "clip") }
 }
 
 extension Batch {
@@ -240,9 +244,10 @@ package final class ListRowDependencies {
         }
         self.readWatch = RowWatch(read, presenter: presenter)
         self.menuWatch = RowWatch(menuNodes, presenter: presenter)
-        scrollers = presenter.scrollers
+        let pageScrollers = presenter.pageScrollers
+        scrollers = pageScrollers
         // Read in the authored tree, where rows are found: a fixed-position scroller is held outside its row.
-        nestedScrollers = presenter.scrollers.contains { id in
+        nestedScrollers = pageScrollers.contains { id in
             views[id].map { presenter.anyAuthoredAncestor(from: $0) { presenter.collections.owns($0.id) } } == true
         }
     }
@@ -281,6 +286,37 @@ package final class ListRowDependencies {
 }
 
 extension Presenter {
+    /// Bound for climbing nested row owners (`rowLoc` and `inListRows`).
+    private static let maxRowOwnerDepth = 64
+
+    /// The scrollers the page passes read (`isPageScroller`).
+    var pageScrollers: Set<UInt32> { scrollers.filter { views[$0].map(isPageScroller) ?? true } }
+
+    /// Whether the page passes read scroller `node`: every one but a visible sideways swipe row
+    /// (`sidewaysSwipeRow`) at its block-axis origin with no saved hidden position and not following
+    /// its end (`captureScrollPosition`, `applyPendingScroll`). A script's `scrollTop` can move one
+    /// away from its origin, and hiding or restoring its layout box saves or consumes `hiddenScroll`.
+    func isPageScroller(_ node: NodeView) -> Bool {
+        guard node.sidewaysSwipeRow else { return true }
+        return node.props["scrollFollowEnd"] == "true"
+            || node.hiddenScroll != nil
+            || !node.hasLayoutBox
+            || node.scrollView.map(node.awayFromScrollOrigin) == true
+    }
+
+    /// `node`'s scroll backend changed: a scroll view made, replaced or given up. The next batch runs the page passes
+    /// and builds the rows cache again, unless the passes leave the scroller (`isPageScroller`) and no edge
+    /// registration names it (`registersEdge`, or `registeredEdge` read before the outgoing backend was cleared):
+    /// a swipe row's scroll view, made by a touch or a fill, changes neither.
+    func scrollBackendChanged(_ node: NodeView, registeredEdge: Bool = false) {
+        if registeredEdge || isPageScroller(node) || registersEdge(node) {
+            pageGeometryOwed = true
+            listRowDependencies = nil
+        }
+        navigation.scrollBackendChanged(node)
+        if registeredEdge, !applying { reachPageEdges() }
+    }
+
     /// Walks authored `NodeView` ancestors from `start`, stopping when `visit`
     /// returns `false`. Returns `false` if `RowWatch.walkLimit` is reached.
     fileprivate func walkAuthoredAncestors(from start: NodeView, includeSelf: Bool = false,
@@ -322,6 +358,16 @@ extension Presenter {
             if match($0) { hit = true; return false }
             return true
         } || hit
+    }
+
+    /// True if `start` sits inside a bar-hosted readout container (`HoldsBarReadout`).
+    private func insideBarReadout(_ start: NodeView) -> Bool {
+        var up = start.superview, steps = 0
+        while let u = up, steps < RowWatch.walkLimit {
+            if u is HoldsBarReadout { return true }
+            up = u.superview; steps += 1
+        }
+        return up != nil
     }
 
     /// Whether `view` is a live direct authored child of `parent`, including lifted views.
@@ -381,13 +427,25 @@ extension Presenter {
     }
 
     /// Unlike the navigation shortcut, page passes need an unchanged list
-    /// port and no scroller inside its rows. A row's overflow ends at that port.
+    /// port and no page scroller inside its rows. A row's overflow ends at that port.
     func onlyRowFill(_ batch: Batch) -> Bool {
         guard !applying, !pageGeometryOwed, pendingScrolls.isEmpty, !navigation.syncOwed, let dependencies = listRowDependencies,
-              dependencies.scrollers == scrollers, !dependencies.nestedScrollers else { return false }
-        func ownsScroll(_ id: UInt32) -> Bool { collections.owns(id) && views[id]?.scroll != nil }
+              dependencies.scrollers == pageScrollers, !dependencies.nestedScrollers else { return false }
+        /// Whether `id` is in the rows of a virtualized list with a scroll view: its rows' owner, or, past any
+        /// consecutive sideways swipe rows, which hold a row's body and no rows of their own, that list
+        /// (`classifyListRows` caches each owner link).
+        func inListRows(_ id: UInt32) -> Bool {
+            guard var owner = dependencies.locs[id]?.owner else { return false }
+            var depth = 0
+            while !collections.owns(owner), views[owner]?.sidewaysSwipeRow == true {
+                guard depth < Self.maxRowOwnerDepth, let next = dependencies.locs[owner]?.owner, next != owner else { return false }
+                owner = next
+                depth += 1
+            }
+            return collections.owns(owner) && views[owner]?.scroll != nil
+        }
         if batch.controls || batch.controlReads?.isEmpty == false {
-            guard let reads = batch.controlReads, reads.keys.allSatisfy({ dependencies.locs[$0]?.owner.map(ownsScroll) == true }) else { return false }
+            guard let reads = batch.controlReads, reads.keys.allSatisfy(inListRows) else { return false }
         }
         for i in batch.ops.indices {
             let kind = batch.ops[i].op
@@ -402,8 +460,25 @@ extension Presenter {
                 continue
             }
             if kind != .create, case .viewless? = dependencies.locs[id] { continue }
-            guard let owner = dependencies.locs[id]?.owner, ownsScroll(owner) else { return false }
-            if batch.ops[i].makesScroller(restyled: views[id]) { return false }
+            guard inListRows(id) else { return false }
+            // A batch restores scroll positions only if it began as no row fill (`finishScrollPositions`), and a
+            // `scrollFollowEnd` written here makes a swipe row a page scroller that the restore brings to its end
+            if kind == .create || kind == .props, batch.ops[i].props["scrollFollowEnd"] != nil || batch.ops[i].clear.contains("scrollFollowEnd") {
+                return false
+            }
+            if kind == .create || kind == .style {
+                let made = batch.ops[i].kind
+                let oy = batch.ops[i].style["overflow_y"]?.string
+                let swipe = kind == .create ? batch.ops[i].props["swipeContent"] != nil : views[id]?.swipeOwner == true
+                if made == "list" || (batch.ops[i].makesScroller(restyled: views[id]) && !NodeView.sidewaysSwipeRow(swipe: swipe, overflowY: oy)) {
+                    return false
+                }
+                // Hiding a live sideways swipe row (or an ancestor of it) must capture its position before its box goes.
+                if kind == .style, batch.ops[i].style["display"]?.string == "none", let target = views[id],
+                   scrollers.contains(where: { views[$0].map { $0.sidewaysSwipeRow && $0.isDescendant(of: target) } == true }) {
+                    return false
+                }
+            }
         }
         return true
     }
@@ -451,11 +526,13 @@ extension Presenter {
                 if projected(batch.ops[i].props) { createdProjected.insert(id) } else { createdProjected.remove(id) }
             }
         }
-        /// Not a route or the routes' owner, and not inside what the projection reads whole.
+        /// Not a route or the routes' owner, and not inside what the projection reads whole
+        /// or a bar-hosted readout (`HoldsBarReadout`).
         func rowsList(_ list: NodeView) -> Bool {
             guard isRowPort(list) else { return false }
             if let known = dependencies.lists[ObjectIdentifier(list)] { return known }
             let ok = !projected(list.props, includingID: false) && navigation.container !== list
+                && !insideBarReadout(list)
                 && !anyAuthoredAncestor(from: list, readsInside)
             dependencies.lists[ObjectIdentifier(list)] = ok
             return ok
@@ -485,7 +562,7 @@ extension Presenter {
                     return true
                 }
                 if !ok { loc = .outside; visited.removeAll() }
-            } else if depth < 64, let parent = placed[id] ?? flats.parent(of: id) {
+            } else if depth < Self.maxRowOwnerDepth, let parent = placed[id] ?? flats.parent(of: id) {
                 let selfProj = createdProjected.contains(id)
                 if let list = views[parent], list.holdsRows {
                     loc = .inList(owner: parent, row: id, projected: selfProj)
@@ -501,6 +578,8 @@ extension Presenter {
                     above = above || selfProj
                     dependencies.locs[mid] = .inList(owner: o, row: r, projected: above)
                 }
+                // A sideways swipe row's own owner, which a row fill reads past it (`onlyRowFill`).
+                if depth < Self.maxRowOwnerDepth, views[o]?.sidewaysSwipeRow == true { _ = rowLoc(o, depth + 1) }
             } else { for (mid, _) in visited { dependencies.locs[mid] = .outside } }
             dependencies.locs[id] = loc
             return loc
@@ -560,6 +639,8 @@ extension Presenter {
             case .collections: break
             case .children, .content, .frame, .rank, .fieldContent:
                 if let list = views[id], list.holdsRows {
+                    // A sideways swipe row is also in its list's rows; record its owner for `onlyRowFill`.
+                    if list.sidewaysSwipeRow { _ = rowLoc(list.id) }
                     if nav {
                         nav = (op.op == .children || op.op == .content || !projected(list.props)) && rowsList(list)
                             && readWatch.acceptsListOp(list, op, presenter: self,
@@ -584,7 +665,13 @@ extension Presenter {
                 }
                 if menu { menu = plain(id, menu: true, rejectPrefix: prefixMove) && !ListRowDependencies.setsMenuProps(op.props, invoked: allInvoked) }
             case .present:
-                if nav { nav = views[id].map { !anyAuthoredAncestor(from: $0, includeSelf: true, readsInside) } ?? plain(id) }
+                // A fade inside a bar-hosted readout is handled directly by `barHosted.faded` (`NavigationTitleIOS.swift`).
+                if nav {
+                    nav = views[id].map { v in
+                        (op.property == "opacity" && insideBarReadout(v))
+                            || !anyAuthoredAncestor(from: v, includeSelf: true, readsInside)
+                    } ?? plain(id)
+                }
                 if menu, flats.isFlat(id), op.property != "opacity" { menu = plain(id, menu: true) }
             case .layoutPromote:
                 if nav { nav = plain(id) && (op.layoutChildren?.allSatisfy { acceptsReadChild($0.id, into: id) } ?? true) }
@@ -604,10 +691,17 @@ extension Presenter {
                 let rejectPrefix = op.op == .destroy
                 if nav { nav = plain(id, rejectPrefix: rejectPrefix) }
                 if menu { menu = plain(id, menu: true, rejectPrefix: rejectPrefix) }
+            case .unknown:
+                // Of the owner ops (`OwnerBlocks.applied`), only a scroller's terms can be the rows' own: the kernel
+                // sends them for each scroller it builds, and the projection reads only its own scrollers', which no
+                // rows hold. Every batch writes them with its other scrollers (`writeScrollers`).
+                let scrollTerms = op.payload["op"] as? String == "scrollTerms"
+                if nav { nav = scrollTerms && plain(id) }
+                if menu { menu = scrollTerms && plain(id, menu: true) }
             // Each op kind is named so a new one does not compile until placed.
             case .roots, .renew, .roles, .surface, .surfaceWork, .command, .hold, .region, .router, .title, .language,
                  .activity, .auth, .presence, .shareAck, .canvas2d, .heightDrag, .transformDrag, .retireMotion,
-                 .reorder, .exit, .flight, .land, .sticky, .fragments, .table, .sound, .midi, .unknown:
+                 .reorder, .exit, .flight, .land, .sticky, .fragments, .table, .sound, .midi:
                 nav = false; menu = false
             }
             return (nav, menu)

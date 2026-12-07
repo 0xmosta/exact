@@ -826,6 +826,7 @@ extension NodeView {
             more.nativeScrollContentInsets = view == nil ? .zero : contentInsets
         }
         guard extras?.nativeScrollView !== view else { return }
+        let ownedEdge = presenter?.registersEdge(self) == true
         presenter?.pinnedRoom.forget(scrollView, node: self)
         resetScrollSnap()
         if reach != .zero || reachGiven {
@@ -845,7 +846,7 @@ extension NodeView {
         syncScroll()
         updateRefresh()
         applyAffordances()
-        presenter?.navigation.scrollBackendChanged(self)
+        presenter?.scrollBackendChanged(self, registeredEdge: ownedEdge)
         #if os(iOS)
         writeKeptTerms() // the backend set up, native or the plain one the node falls back to
         #endif
@@ -1074,6 +1075,47 @@ extension NodeView {
         let held = size != sv.contentSize && (toTopBegan != nil || heldSize != nil) && sv.contentOffset.y < -sv.adjustedContentInset.top - 0.5 && !sv.isTracking
         heldSize = held ? size : nil
         return held
+    }
+
+    /// The scroll container's content size: the kernel's extent on both axes,
+    /// never less than the box or, down an axis that scrolls, the port UIKit's
+    /// insets leave (`scrollFloor`). An axis the style hides keeps its extent
+    /// for a script to scroll (CSS `overflow: hidden`); a person's scroll
+    /// leaves it (`ScrollView.admitsPan`).
+    package func fitScroll() {
+        presenter?.scrollFitOwed.remove(id)
+        guard let sv = scroll else { return }
+        // Ending where its last edge is drawn, from this box's place on the
+        // pixel grid, so the furthest offset is a whole pixel and reaches it (`PixelGridIOS.swift`).
+        let s = presenter?.gridScale ?? 1, o = grid?.origin ?? .zero, content = zoomExtent ?? self.content
+        // The box: the scroll view less what it is drawn past the box
+        let outset = scrollOutset, box = CGSize(width: scrollFloorWidth(sv), height: max(0, sv.bounds.height - outset.top - outset.bottom))
+        let shift = CGPoint(
+            x: contentOrigin.x < 0 ? max(0, -PixelGrid.length(contentOrigin.x, from: o, vertical: false, scale: s)) : 0,
+            y: contentOrigin.y < 0 ? max(0, -PixelGrid.length(contentOrigin.y, from: o, vertical: true, scale: s)) : 0)
+        let size = CGSize(width: max(PixelGrid.length(content.width, from: o, vertical: false, scale: s), box.width + shift.x),
+                          height: max(PixelGrid.length(content.height, from: o, vertical: true, scale: s), (sv.scrollsY ? scrollFloor(sv) : box.height) + shift.y))
+        applyContentSize(sv, size: size, shift: shift)
+        // Forced bounce on a carousel's computed y traps Mac wheel input; one travels a quarter of its width or lays a
+        // row (itself, or a child wider than the port), and a page a few points too wide keeps its bounce.
+        let travel = sv.scrollsX ? size.width - box.width : 0
+        let row = { (v: NodeView) in v.style["display"]?.string == "flex" || v.style["flex_direction"] != nil ? !(v.style["flex_direction"]?.string ?? "row").hasPrefix("column") : false }
+        let carousel = travel > 0.5 && (travel > box.width / 4 || row(self) || container.subviews.contains { ($0 as? NodeView).map { $0.frame.width > box.width + 0.5 && row($0) } ?? false })
+        // One that fits inside an author's scroller that scrolls down leaves
+        // the drag to it, as a nested UIScrollView does (an `EmptyState` in a
+        // page's `scroll`). The presenter's viewport is no author's.
+        let fits = size.height <= sv.bounds.height + 0.5
+        // Pull to refresh needs its own drag.
+        var nested = false, up = fits && !handlers.contains("refresh") ? sv.superview : nil
+        while let v = up, !nested {
+            if let outer = v as? ScrollView, !(outer is Viewport) { nested = outer.scrollsY }
+            up = v.superview
+        }
+        sv.alwaysBounceVertical = sv.scrollsY && !nested && (!fits || !carousel)
+        // A row that scrolls only sideways bounces sideways whatever its content's width, as SwiftUI's horizontal scroll
+        // view does: a short shelf of cards still gives under a swipe
+        if !sv.scrollsX { sv.alwaysBounceHorizontal = false }
+        else if !sv.scrollsY { sv.alwaysBounceHorizontal = true }
     }
 
     /// Applies `size` and reversed-axis `contentShift`, keeping the CSS scroll position across shift changes

@@ -71,13 +71,15 @@ package enum ControlBars {
         #endif
     }
 
-    /// Runs the reach pass again once `view`, a scroller, a bar holding an interaction or one an authored
-    /// registration names, moved into or out of a window, so that none holds an interaction across windows
-    /// and each comes back with its bar or scroller.
+    /// Runs the reach pass again once `view` moved into or out of a window: a bar holding an interaction, a
+    /// bar an authored registration names, or a scroller an edge registration names (`registersEdge`). So
+    /// none holds an interaction or an edge across windows, and each comes back with its bar or scroller.
+    /// Another scroller's move, as a list's row leaves with its swipe row's scroll view, changes no registration.
     static func moved(_ view: NodeView) {
         #if os(iOS)
         guard #available(iOS 26.0, *), let presenter = view.presenter, let viewport = presenter.viewport as? Viewport,
-              !viewport.edgesOwed, view.scrollView != nil || view.edgeInteraction != nil || viewport.authoredBars[view.id] != nil
+              !viewport.edgesOwed, view.edgeInteraction != nil || viewport.authoredBars[view.id] != nil
+                || (view.scrollView != nil && presenter.registersEdge(view))
         else { return }
         viewport.edgesOwed = true
         let pass = { [weak presenter] in
@@ -104,5 +106,22 @@ package enum ControlBars {
 
     /// A bar, held weakly: a view the pool keeps is cleaned when it is no bar.
     final class Weak { weak var value: NodeView?; init(_ value: NodeView) { self.value = value } }
+}
+
+extension Presenter {
+    /// Whether an edge registration names scroller `node`, so the edge pass (`reachPageEdges`) reads its scroll
+    /// view: an authored bar's, a content owner's as the kernel gives it (`edgeScrollers`), or a route's as its last
+    /// edge pass took it or as UIKit holds it. An app's own selection (`setContentScrollView`) stays UIKit's while its
+    /// scroller is out of the window, where the route lets it go, and the route takes it back as it returns.
+    func registersEdge(_ node: NodeView) -> Bool {
+        let id = node.id
+        if (viewport as? Viewport)?.authoredBars.values.contains(where: { $0.scroller == id }) == true { return true }
+        if owners.edgeScrollers.values.contains(where: { $0.top == id || $0.bottom == id }) { return true }
+        let shown = node.scrollView
+        return navigation.routeSurfaces.values.contains { route in
+            route.collapseScroll === node || route.edgeScroll === node
+                || (shown != nil && (route.contentScrollView(for: .top) === shown || route.contentScrollView(for: .bottom) === shown))
+        }
+    }
 }
 #endif

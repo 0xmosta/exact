@@ -96,7 +96,8 @@ package final class Presenter {
     #if DEBUG
     var listRowDependencyBuilds = 0
     #endif
-    /// A physical scroll backend changed since the last batch's page pass.
+    /// A scroller the page passes read, or one an edge registration names, changed its scroll backend since the last
+    /// batch's page pass (`scrollBackendChanged`).
     package var pageGeometryOwed = false
     func propsChanged(_ view: NodeView) {
         chrome.note(view.id, props: view.props)
@@ -849,6 +850,8 @@ package final class Presenter {
         collections.beginBatch(batch)
         let (rowsOnly, skipsMenus) = classifyListRows(batch)
         var rowFill = rowsOnly && onlyRowFill(batch)
+        // The page scrollers the fill began with, kept apart from the rows cache, which a menu pass drops (below)
+        let fillScrollers = rowFill ? listRowDependencies?.scrollers : nil
         let skipRowsPasses = rowsOnly && batch.changesNodes
         // An empty batch skips only when no sync is owed (LLP 1075.003 §3.5, LLP 1021 D3).
         var menusNeedSync = !emptyForMenus && (!skipsMenus || menus.needsBatchSync)
@@ -899,12 +902,16 @@ package final class Presenter {
             // before deferred callbacks can replace the captured positions.
             finishScrollPositions(restoring: capturedScrolls)
             noteSnapTypeChanges(snapKinds)
-            if moved { for id in scrollers where !rowFill || collections.owns(id) { views[id]?.resnap() } }
+            // A fill's ops reach only its lists and the swipe rows in their rows
+            if moved { for id in scrollers where !rowFill || collections.owns(id) || views[id]?.sidewaysSwipeRow == true { views[id]?.resnap() } }
             settleOwedSnaps(outermost)
             pool.end()
             PaintOrder.end()
             if outermost {
                 owners.noteBatch(batch)
+                // The places a batch takes (`captureScrollPosition`) are its own: a later one that takes none, as a row
+                // fill does, keeps each scroller's place as it finds it
+                for id in scrollers { views[id]?.beforeLayoutScroll = nil }
                 applying = false
                 settleKeyboardWindow() // once the batch's scrollers and scroll positions stand, nested batches included
                 for id in changedText {
@@ -1114,7 +1121,7 @@ package final class Presenter {
                 case "layout": v.layoutOffset = CGPoint(x: x, y: CGFloat(op.y)); v.layoutResize = CGSize(width: CGFloat(op.w), height: CGFloat(op.h)); v.applyTransform(); v.applySurface()
                 case "scale": v.scale = CGPoint(x: x, y: CGFloat(op.y)); v.applyTransform()
                 case "rotate": v.rotate = x; v.rotationAxis = [op.y, op.w, op.h]; v.applyTransform()
-                case "opacity": v.presentOpacity(x); navigation.presentOpacity(id, x)
+                case "opacity": let alpha = v.alpha; v.presentOpacity(x); navigation.presentOpacity(v, alphaBefore: alpha)
                 case "flight": flightHost.present(id, x)
                 default: break
                 }
@@ -1169,7 +1176,7 @@ package final class Presenter {
         // A view the flush promoted and mounted may have moved its children.
         while !gridMoved.isEmpty { regridMoved(); flats.flush() }
         navigation.lifted?.place()
-        if rowFill, pageGeometryOwed || listRowDependencies?.scrollers != scrollers { rowFill = false }
+        if rowFill, pageGeometryOwed || fillScrollers != pageScrollers { rowFill = false }
         if !rowFill {
             pageGeometryOwed = false
             fitDocument()
@@ -1196,7 +1203,7 @@ package final class Presenter {
         // Frame, fit, and inset scrollers before registering them on route edges so UIKit receives
         // each new scroller at its native start (LLP 1123, the insets model's rule 4).
         owners.writeScrollers(); flushScrollFits()
-        if rowFill, pageGeometryOwed || listRowDependencies?.scrollers != scrollers { rowFill = false }
+        if rowFill, pageGeometryOwed || fillScrollers != pageScrollers { rowFill = false }
         if !rowFill { pageGeometryOwed = false; reachPageEdges() }
         if !flightHost.isEmpty { flightHost.batchApplied() }
         #if os(tvOS)

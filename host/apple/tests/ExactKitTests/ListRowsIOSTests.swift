@@ -12,14 +12,14 @@ import XCTest
 /// fling's fills, many a second) skips the route projection; anything the
 /// projection reads, or anything outside such rows, runs it.
 final class ListRowsIOSTests: XCTestCase {
-    private func snapshot(_ view: Int, revision: Int) -> [String: Any] {
+    func snapshot(_ view: Int, revision: Int) -> [String: Any] {
         ["view": view, "revision": revision, "scrollSequence": 0, "count": 50, "totalExtent": 2000,
          "rows": [["view": view * 10, "root": view * 10, "epoch": 1]]]
     }
     /// 30 holds a header 50, which holds a virtualized list 4 (row 40 > 42),
     /// a virtualized list 1 (row 10 > 11), a tab 70 whose face is 71, and a
     /// virtualized list 5 whose row 80 holds a tablist 81.
-    private func presenter() -> Presenter {
+    func presenter() -> Presenter {
         let p = Presenter()
         p.apply(wireBatch([
             ["op": "collections", "items": [snapshot(1, revision: 1), snapshot(4, revision: 1), snapshot(5, revision: 1)]],

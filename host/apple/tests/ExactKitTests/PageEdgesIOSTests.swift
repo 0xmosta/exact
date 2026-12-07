@@ -260,6 +260,35 @@ final class PageEdgesIOSTests: XCTestCase {
         XCTAssertTrue(route.collapseScroll?.scrollView === long, "the title collapses with the long list")
     }
 
+    /// A scroller an app selects for a route's edge (`setContentScrollView`) is the route's registration there, which
+    /// the edge pass lets go once the scroller leaves the window and takes back once it returns, as it does one the
+    /// kernel registers.
+    func testARouteLetsGoOfAScrollerAnAppSelectedWhileItIsOutOfTheWindow() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("the edge pass follows a scroller's window from iOS 26") }
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "a route's bars are a scene window's") }
+        let (session, _) = try fixture("OWNER_EDGE_SCROLLERS")
+        let p = session.presenter, routeNode = try node(session, "route")
+        let route = try XCTUnwrap(p.navigationHost.controllers[routeNode.id])
+        let short = try node(session, "short"), long = try node(session, "list")
+        p.press(try node(session, "name").id)
+        until("both edges follow the long list the route names") { route.collapseScroll === long && route.edgeScroll === long }
+        route.setContentScrollView(try XCTUnwrap(short.scrollView), for: .bottom)
+        XCTAssertTrue(p.navigationHost.runOwedScrollEdges(of: route), "the edge pass the selection owes")
+        XCTAssertTrue(route.edgeScroll === short, "the app's selection is the bottom edge's registration")
+        waitForMainQueue()
+        XCTAssertFalse(route.scrollEdgesOwed)
+        XCTAssertEqual((p.viewport as? Viewport)?.edgesOwed, false, "no edge pass waits to run")
+        let parent = try XCTUnwrap(short.superview), index = try XCTUnwrap(parent.subviews.firstIndex(of: short))
+        short.removeFromSuperview()
+        XCTAssertEqual((p.viewport as? Viewport)?.edgesOwed, true, "leaving the window queued an edge pass")
+        waitForMainQueue()
+        XCTAssertNil(route.edgeScroll, "the bottom edge let the scroller go")
+        parent.insertSubview(short, at: index)
+        XCTAssertEqual((p.viewport as? Viewport)?.edgesOwed, true, "coming back queued an edge pass")
+        waitForMainQueue()
+        XCTAssertTrue(route.edgeScroll === short, "the bottom edge took the app's selection back")
+    }
+
     /// The route's content root clears the bar's band, so a control bar above a large title's list
     /// is laid out below the bar and no ride moves it; the list's top lies below the band, so the route registers no
     /// scroller on its top edge for the title to collapse with (LLP 1123 D3, the insets model's rule 4).

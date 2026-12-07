@@ -647,14 +647,23 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
     private func syncBackground(_ layer: Presentation) {
         let modal = !layer.controller.restsUndimmed, view = layer.background.view!
         let interaction = !modal && layer.backgroundInteraction, hidden = modal || layer.backgroundAccessibility
+        let changed = view.isUserInteractionEnabled != interaction || view.accessibilityElementsHidden != hidden
         if view.isUserInteractionEnabled != interaction { view.isUserInteractionEnabled = interaction }
         if view.accessibilityElementsHidden != hidden { view.accessibilityElementsHidden = hidden }
+        #if os(iOS)
+        if changed, layers.contains(where: { $0 === layer }) { presenter.navigationHost.barHosted.refreshInert() }
+        #endif
     }
 
     private func releaseBackground(_ layer: Presentation) {
         let background = layer.background
+        let changed = background.view.isUserInteractionEnabled != layer.backgroundInteraction
+            || background.view.accessibilityElementsHidden != layer.backgroundAccessibility
         background.view.isUserInteractionEnabled = layer.backgroundInteraction
         background.view.accessibilityElementsHidden = layer.backgroundAccessibility
+        #if os(iOS)
+        if changed { presenter.navigationHost.barHosted.refreshInert() }
+        #endif
     }
 
     func updatePermissions() {
@@ -941,6 +950,7 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
         }
         #if os(iOS)
         controller.settleInitialFit()
+        presenter.navigationHost.barHosted.refreshInert()
         #endif
         fit()
         return true

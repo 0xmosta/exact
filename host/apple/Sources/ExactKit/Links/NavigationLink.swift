@@ -395,7 +395,8 @@ package protocol NavigationHosting: AnyObject {
     func unmounted()
     func replayHatches()
     func presentationCleared()
-    func presentOpacity(_ id: UInt32, _ value: CGFloat)
+    /// `node` took a presented opacity; `alphaBefore` is its alpha before it.
+    func presentOpacity(_ node: NodeView, alphaBefore: CGFloat)
 
     // Routes and containment.
     var container: NodeView? { get }
@@ -820,7 +821,7 @@ package final class NoNavigation: NavigationHosting {
     package func appearanceChanged() {}
     package func replayHatches() {}
     package func presentationCleared() {}
-    package func presentOpacity(_ id: UInt32, _ value: CGFloat) {}
+    package func presentOpacity(_ node: NodeView, alphaBefore: CGFloat) {}
 
     package var container: NodeView? { nil }
     package var routeSurfaces: [UInt32: any RouteSurface] { [:] }
@@ -906,10 +907,7 @@ package final class NoNavigation: NavigationHosting {
     package func resignSearch() -> Bool { false }
 
     package func shownScroll(_ node: NodeView?) -> UIScrollView? { node?.scrollView }
-    package func scrollBackendChanged(_ node: NodeView) {
-        presenter.pageGeometryOwed = true
-        presenter.listRowDependencies = nil
-    }
+    package func scrollBackendChanged(_ node: NodeView) {}
     package func contentScrollView(of route: any RouteSurface) -> UIScrollView? { nil }
     package func automaticContentScroller(of route: any RouteSurface) -> NodeView? { nil }
     package func routeShowsBar(_ route: any RouteSurface, in nav: UINavigationController) -> Bool { false }

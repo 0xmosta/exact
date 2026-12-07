@@ -839,8 +839,11 @@ extension NavigationHost {
         }
     }
 
-    func presentOpacity(_ id: UInt32, _ value: CGFloat) {
-        titleOpacity.presentOpacity(id)
+    func presentOpacity(_ node: NodeView, alphaBefore: CGFloat) {
+        titleOpacity.presentOpacity(node.id)
+        #if os(iOS)
+        barHosted.faded(node, alphaBefore: alphaBefore)
+        #endif
     }
 
     /// A route pushed while the root's authored tablist is hidden hides the
