@@ -7,6 +7,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
 import { basename, dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyBakeFiles } from '../../scripts/app.mjs';
+import { stringifyExactJson } from '../../scripts/deploy-signing.mjs';
 import { embedLibrary, placeLibrary } from '../../scripts/package-libraries.mjs';
 import { listAssets } from '../web/serve.mjs';
 import { packageActivityArm } from './activities.mjs';
@@ -414,7 +415,7 @@ export function writeEmbedBundle({
     entitlements: entitlementPair,
   };
 
-  writeFileSync(resolve(embed, 'compat.json'), JSON.stringify(bakedCompat, null, 2) + '\n');
+  writeFileSync(resolve(embed, 'compat.json'), stringifyExactJson(bakedCompat, 2) + '\n');
   writeFileSync(resolve(embed, 'capabilities.json'), JSON.stringify({
     products,
     install: swiftCapabilities.map(product => `${product}.install()`),

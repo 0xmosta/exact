@@ -222,7 +222,7 @@ test('the Swappable executor rename moves the cohort and refuses the old executo
       graph: { version: 1, artifacts: [{ name: 'app.plan', sha256: bundle.plan.sha256, bytes: bundle.plan.bytes.length }] },
       binary: { sha256: '0'.repeat(64) } };
     previous.compat.inputs = { app: app.id, platform: 'linux', store: { L: 'A', acceptedKinds: ['plan', 'assets', 'wasm'] },
-      executors: ['native', 'wasmtime'], keys: { test: key } };
+      executors: ['native', 'wasmtime'], trust: 'production', keys: { test: key } };
     previous.graph.sources = { count: { params: [], result: 'Int' } };
     previous.graph.artifacts[0].requires = { sources: previous.graph.sources, executors: previous.compat.inputs.executors };
     const compatibilityId = inputs => createHash('sha256').update('exact2 compatibility id v1\n')

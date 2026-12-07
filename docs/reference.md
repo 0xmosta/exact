@@ -2880,11 +2880,21 @@ it stays in its ordinary window.
 The [recipe](recipes/over-the-air-updates.md) goes from a signing key to an
 update banner. This section is what it leaves out (LLP 1030).
 
-`keygen` writes the private key to `~/.config/exact/keys/<id>.pem`, or to the
-directory `EXACT_SIGNING_KEY_DIR` names; keep it out of the repository. A
-binary takes only updates signed by a key its `app.json` named when it was
-built. The web has no update store: there `exactDelivery().staged` stays
-false.
+`keygen <id> [--algorithm MLDSA65-Ed25519-SHA512|ed25519]` writes the private key
+to `~/.config/exact/keys/<id>.pem`, or to the directory `EXACT_SIGNING_KEY_DIR`
+(or `--keys`) names; keep it out of the repository. Without `--algorithm`,
+`keygen` writes a composite `MLDSA65-Ed25519-SHA512` key (two PKCS#8 PEM blocks:
+ML-DSA-65 seed form then Ed25519) and prints
+`MLDSA65-Ed25519-SHA512:<base64 of 1,984 bytes>`. Pass `--algorithm ed25519` for
+a single-block Ed25519 key (required for `"appdrop"`). The publisher signs each
+cohort with a key of its kind and verifies the outgoing head bytes through
+`exact-bake verify-head` under the cohort's keys and production trust before
+writing any blob, release record or head. A binary takes only updates signed by
+a key its `app.json` named when it was built. The publisher judges a stream's
+head and release records by those keys, not by the current `app.json`: it repairs a
+head signed by a key the binary does not carry, and a release signed by a key
+since removed still raises the stream's sequence. The web has no update store: there
+`exactDelivery().staged` stays false.
 
 Beside those keys, `deploy` and `push` keep a per-stream sequence mark at
 `<keys dir>/floors/<app id>/<channel>/<compatibility id>` (LLP 1030.000 D3
@@ -2921,19 +2931,42 @@ Every key in `deploy.signing.keys` — and in a binary's baked
 `MLDSA65-Ed25519-SHA512` keys in one table is refused at bake and when a binary
 loads its compatibility metadata; a release that trusts both kinds is not built.
 
-Moving an app between key kinds is a new binary. Because `deploy.signing.keys`
-is a compatibility input, replacing the table with keys of the other kind moves
-the compatibility id: the next release binary is a new cohort with its own
-stream, while already-installed binaries stay on their old stream and continue
-verifying heads signed with their own keys, a sunset card included. Composite
-binaries verify composite-signed updates, while composite signing is not yet
-available in `deploy keygen`, `deploy` or `push`.
+Moving an app from Ed25519 to composite keys is a new binary, because
+`deploy.signing.keys` is a compatibility input:
 
-After an Ed25519 key rotation in `deploy.signing.keys`, `push` leaves an
-earlier-key stream as frozen (`keys`) once `exact-bake verify-head --retired`
-verifies its head under the key table in its own cohort receipt, and publishes
-to the remaining streams; any other unauthenticated head still refuses the whole
-push.
+1. Generate a composite key: `bun <exact2>/scripts/deploy.mjs keygen <new-id>`.
+2. Replace `deploy.signing.key` and `deploy.signing.keys` in `app.json` with
+   `<new-id>` and the `MLDSA65-Ed25519-SHA512:...` entry `keygen` printed. Keep
+   no Ed25519 key beside it. Replace every `"appdrop"` declaration (or explicit
+   AppDrop URL) in `app.origin` and all `deploy.channels` — including unselected
+   channels — with an HTTPS URL serving a writable origin directory, because
+   AppDrop takes Ed25519 keys only. If an existing Ed25519 stream on that
+   channel has a cohort receipt whose `compat.inputs` no longer hashes to its
+   stream id (for example, an older receipt that normalized a float-spelled
+   integer such as `1.0` to `1`, or a head with no cohort receipt),
+   `verify-head --retired` cannot prove retirement and blocks a shared-channel
+   `push`; bake a separate channel or origin directory into the new release
+   before building.
+3. Build and ship the new release binary with `EXACT_UPDATE_GENESIS=1`. Its
+   compatibility id differs from the Ed25519 cohort's, so it starts its own
+   update stream.
+4. Run `bun exact.mjs push --origin <dir>` (or `bun exact.mjs deploy --origin
+   <dir> --yes`) to start the composite stream in the directory that HTTPS URL
+   serves. On a shared origin directory, `push` leaves an earlier-key stream
+   frozen (`keys`) once `exact-bake verify-head --retired` verifies its head
+   and cohort receipt under the key table in that receipt, and publishes to the
+   remaining streams; any other unauthenticated head (including an older stream
+   whose stored cohort receipt cannot prove its compatibility id) still refuses
+   the whole push.
+5. Already-installed Ed25519 binaries stay on their old stream and continue
+   checking the origin baked into them, verifying heads signed with their own
+   keys. To publish an update or a sunset card (`deploy.sunset.<compatId>`) to
+   that old cohort without republishing the old checkout's web root, check out
+   a commit whose `app.json` still names its Ed25519 key and original channel
+   origin, keep the old `<id>.pem` in the keys directory, and run
+   `bun exact.mjs deploy --only bundle --origin <dir> --yes` for a self-hosted
+   HTTPS channel, or `bun exact.mjs deploy --only bundle --yes` (omitting
+   `--origin`) if the old cohort used `"appdrop"`.
 
 ### The origin a binary checks
 

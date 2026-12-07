@@ -12,7 +12,7 @@ mod verify_head;
 const USAGE: &str = "usage:
   exact-bake compat <app-dir> --platform <ios|macos|linux|android|web> [--target <triple>] [--host <crate>] [--host-features <csv>] [--build-host <triple>] [--whole-lock] [--target-cfg <json>] [--links-overrides <json>] [--grants <text>] [--rust-grants <text>] [--settings <json>] [--json]
   exact-bake graph <app.plan> <compat.json> <target> <app-dir> [--entry <name>]
-  exact-bake verify-head <request-json>  (framed heads on stdin, one JSON reply per head)
+  exact-bake verify-head  (framed request JSON then framed heads on stdin, one JSON reply per head)
   exact-bake verify-head --retired  (framed request, head and receipt blob on stdin; proves retirement)
   exact-bake appdrop-origin [--check]  (length-framed deploy.signing JSON on stdin; resolves or checks AppDrop trust)";
 
@@ -34,17 +34,19 @@ fn main() -> ExitCode {
         Some("graph") if args.len() == 7 && args[5] == "--entry" => {
             graph(&args[1], &args[2], &args[3], &args[4], Some(&args[6]))
         }
-        Some("verify-head") if args.len() == 2 => match if args[1] == "--retired" {
-            verify_head::run_retired()
-        } else {
-            verify_head::run(&args[1])
-        } {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("exact-bake verify-head: {error}");
-                ExitCode::from(1)
+        Some("verify-head") if args.len() == 1 || (args.len() == 2 && args[1] == "--retired") => {
+            match if args.len() == 2 {
+                verify_head::run_retired()
+            } else {
+                verify_head::run()
+            } {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("exact-bake verify-head: {error}");
+                    ExitCode::from(1)
+                }
             }
-        },
+        }
         Some("appdrop-origin") if args.len() == 1 || (args.len() == 2 && args[1] == "--check") => {
             match appdrop_origin(args.len() == 2) {
                 Ok(Some(url)) => {

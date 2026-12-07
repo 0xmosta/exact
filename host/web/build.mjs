@@ -36,7 +36,7 @@ import { within } from '../../scripts/paths.mjs';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { sourceDateEpoch, sourceProvenance, writeInstallPages } from '../../scripts/install-page.mjs';
-import { sealEnvelope } from '../../scripts/deploy-signing.mjs';
+import { parseJson, sealEnvelope, stringifyExactJson } from '../../scripts/deploy-signing.mjs';
 import { compilerWarnings, oneScheme, webInputDigests, webInputPresent } from '../../scripts/agent-launch.mjs';
 import { webBuildFailure } from '../../scripts/app-cli.mjs';
 import { webPackageBinding, webPackageEntries } from '../../js/bake/src/package-config.mjs';
@@ -750,7 +750,7 @@ if (!bakeOnly) {
   if (typeof exports.exact_compat !== 'function') throw new Error('the web wasm exposes no baked receipt');
   const compatLen = exports.exact_compat();
   const embeddedCompat = Buffer.from(new Uint8Array(exports.memory.buffer, exports.exact_out(), compatLen)).toString('utf8');
-  if (JSON.stringify(JSON.parse(embeddedCompat)) !== JSON.stringify(bakedReceipt)) throw new Error('the emitted receipt differs from the wasm receipt');
+  if (stringifyExactJson(parseJson(embeddedCompat)) !== stringifyExactJson(bakedReceipt)) throw new Error('the emitted receipt differs from the wasm receipt');
 }
 // Storage is an app capability, including apps whose only logic is Rust.
 if (pairedModule || /^\s*(?:fs\.|sqlite\.)/m.test(bakedReceipt.inputs.grantCeiling ?? '')) {
@@ -771,7 +771,7 @@ if (rustPackage(app) && rustPolicy(app.manifest, 'web', buildEnv.EXACT_UPDATE_TR
   pairedRust = rustCards(files);
   copyHostFiles('rust');
 }
-writeFileSync(resolve(stage, 'bake.json'), JSON.stringify(buildReceipt) + '\n');
+writeFileSync(resolve(stage, 'bake.json'), stringifyExactJson(buildReceipt) + '\n');
 const sealed = sealEnvelope({ ...webEnvelope(app, planBytes, copiedAssets), ...(pairedModule ? { module: pairedModule } : {}), ...(pairedRust ? { rust: pairedRust } : {}) });
 if (sealed.index) writeFileSync(resolve(stage, 'assets.json'), sealed.index);
 writeFileSync(resolve(stage, 'exact.json'), sealed.bytes);
