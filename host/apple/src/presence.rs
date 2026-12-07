@@ -53,6 +53,11 @@ pub(crate) struct Presence {
     held: IdSet<ViewId>,
     /// Nodes whose `Layout` the engine holds.
     layout: LayoutMotion,
+    /// The boot batch is presented: a restated `translate` moves from here on.
+    pub(super) boot_presented: bool,
+    /// Views whose restated `:active translate` re-sent their base style, for
+    /// `present` to show their own paint over it again (`restate.rs`).
+    pub(super) press_paint: Vec<ViewId>,
     /// A resize lays out next: positions are taken, not animated.
     pub(super) snap: bool,
     /// The layout under way follows a runner commit (`Host::commit_tree`),
@@ -408,6 +413,11 @@ impl<D: DataSource> Host<D> {
         }
     }
 
+    pub(super) fn before_first_frame(&self) -> bool {
+        !self.presence.boot_presented
+            || (self.engine.starts_on_frame() && !self.runner.presented().seen)
+    }
+
     /// Every presentation value the engine changed, as `present` ops, and the
     /// exits that ended. At boot, and for a view the batch creates, only
     /// values that are not the property's identity: the presenter starts
@@ -415,12 +425,15 @@ impl<D: DataSource> Host<D> {
     /// motion rows are never in the style dictionary. A list row's views were
     /// four identity ops each, about half of what a fill batch carried.
     pub(super) fn present(&mut self, batch: &mut Batch, boot: bool) {
+        debug_assert!(self.runner.kernel().restated_is_empty());
+        debug_assert_eq!(boot, !self.presence.boot_presented);
+        self.presence.boot_presented = true;
         self.start_frame();
         if let Some(motion) = self.turn.motion {
             (motion.end_exits)(self, batch);
         }
         self.holds.retain(|_, token| self.engine.has_hold(*token));
-        let mut colored: Vec<(ViewId, bool)> = Vec::new();
+        let mut colored: Vec<(u64, ViewId, bool)> = Vec::new();
         // Before sampling: a transition handed over presents its target.
         // Under the agent's clock (no first-frame rule) motion is sampled:
         // nothing new is handed over, and what was comes back.
@@ -452,10 +465,10 @@ impl<D: DataSource> Host<D> {
                 // 1003.003 D7).
                 if !self.svg.touch(self.runner.kernel(), view) {
                     let inherits = p.property == Property::Color;
-                    if let Some((_, changed)) = colored.iter_mut().find(|(id, _)| *id == view) {
-                        *changed |= inherits;
+                    if let Some(e) = colored.iter_mut().find(|e| e.1 == view) {
+                        e.2 |= inherits;
                     } else {
-                        colored.push((view, inherits));
+                        colored.push((p.node, view, inherits));
                     }
                 }
                 continue;
@@ -472,7 +485,8 @@ impl<D: DataSource> Host<D> {
             }
             self.present_value(view, p.property, p.node, p.value, boot, batch);
         }
-        for (view, inherits) in colored {
+        self.merge_press_paint(&mut colored, batch);
+        for (_, view, inherits) in colored {
             self.present_colors(view, batch, inherits);
         }
         if !self.dirty_paragraphs.is_empty() {

@@ -245,9 +245,11 @@ impl<D: DataSource> Host<D> {
         // that due time; a late receipt cannot rewind an already presented
         // frame/hold. Match Web's floor at the engine's current presentation
         // time, not this batch's final time. No timer work enters pointer moves.
-        for t in receipts {
+        for (i, t) in receipts.iter().enumerate() {
             let seek = self.engine.advance(self.engine_time(t.at_ms));
             debug_assert!(seek.is_ok(), "the clock never runs backwards here");
+            let (first, kernel) = (self.before_first_frame(), self.runner.kernel_mut());
+            kernel.coalesce_restated(&t.receipt, &mut self.engine, first);
             let mut sync = self.runner.kernel().motion_sync(&t.receipt);
             self.presence.looks.apply(self.runner.kernel(), &mut sync);
             self.spare_exits(&mut sync);
@@ -273,7 +275,12 @@ impl<D: DataSource> Host<D> {
                 }
             }
             // Latest target/declaration must reach the held slot before an
-            // invalidated header cancels it (negative delays sample at once).
+            // invalidated header or transform drag cancels it (negative delays
+            // sample at once). A view change's restated `translate` belongs to
+            // its own receipt, the last.
+            if i + 1 == receipts.len() {
+                self.restate_translation(&mut batch);
+            }
             if let Some(drag) = self.turn.drag {
                 (drag.cancel_invalid_height)(self);
                 (drag.reconcile_transforms)(self, &mut batch);

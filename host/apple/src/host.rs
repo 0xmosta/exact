@@ -140,6 +140,8 @@ use layout::{published_content_box, scroll_overflow::content_extent};
 mod reach;
 #[path = "resize.rs"]
 mod resize;
+#[path = "restate.rs"]
+mod restate;
 #[path = "scale.rs"]
 mod scale;
 #[path = "share_in.rs"]

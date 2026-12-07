@@ -89,6 +89,14 @@ pub fn node_key(node: u64) -> NodeKey {
     }
 }
 
+/// Forget `property` so its next observation is a first one, unless a hold
+/// owns it: the hold stays, and that observation becomes its release target.
+fn forget_unheld(engine: &mut Engine, node: u64, property: Property) {
+    if !engine.is_held(node, property) {
+        engine.remove_property(node, property);
+    }
+}
+
 /// Everything the motion engine must hear about one commit, in the order it
 /// must hear it: forgotten nodes, retired properties, then per node its
 /// `transition` row and targets.
@@ -153,7 +161,8 @@ impl MotionSync {
     /// animations, or other properties. Before the first presented frame
     /// (`first_frame = true`), each restated property is cleared first so the
     /// resolved target is recorded as a first observation with no transition
-    /// or spring (LLP 1001 §1).
+    /// or spring (LLP 1001 §1); a held one keeps its hold, and the target
+    /// takes effect on release.
     pub fn apply_restated(
         &self,
         engine: &mut Engine,
@@ -163,7 +172,7 @@ impl MotionSync {
             debug_assert_eq!(change.property, Property::Translate);
             let mut change = *change;
             if first_frame {
-                engine.remove_property(change.node, change.property);
+                forget_unheld(engine, change.node, change.property);
                 change.velocity = None;
             } else if engine.target(change.node, change.property) == Some(change.value) {
                 change.velocity = None;
@@ -1079,7 +1088,8 @@ impl Kernel {
     ///
     /// Call before applying [`Kernel::motion_sync`]. Before the first frame,
     /// forget any overlapping translate observation so the receipt can seed
-    /// its final target once, without a transition or a spring release.
+    /// its final target once, without a transition or a spring release; a
+    /// held one keeps its hold, and the target takes effect on release.
     pub fn coalesce_restated(
         &mut self,
         receipt: &CommitReceipt,
@@ -1095,7 +1105,7 @@ impl Kernel {
         let mut prepare = |key, mask: crate::StyleMask| {
             debug_assert!(mask.minus(allowed).is_empty(), "unexpected restated row");
             if first_frame && mask.has(StyleId::Translate) {
-                engine.remove_property(motion_node(key), Property::Translate);
+                forget_unheld(engine, motion_node(key), Property::Translate);
             }
         };
         for key in &receipt.destroyed {

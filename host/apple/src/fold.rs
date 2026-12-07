@@ -68,7 +68,25 @@ impl<D: DataSource> Host<D> {
     /// against everywhere, root and every sheet, never a sheet's viewport,
     /// so no length follows a sheet's height. `None`: the layout viewport.
     pub fn set_screen(&mut self, screen: Option<(f32, f32)>) -> String {
-        self.set_view(Some(screen), None, None, None, None, None, &[], &[])
+        self.set_screen_at(screen, None)
+    }
+
+    /// [`Host::set_screen`] at the presenter's sampled time, as [`Host::set_view_at`].
+    pub(crate) fn set_screen_at(&mut self, screen: Option<(f32, f32)>, now: Option<f64>) -> String {
+        let owners = crate::host::OwnerReports::default();
+        self.set_view_at(
+            Some(screen),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            &[],
+            &[],
+            owners,
+            now,
+        )
     }
 
     /// What the runner answers `exactViewport()` and media queries from: the
@@ -85,7 +103,7 @@ impl<D: DataSource> Host<D> {
     pub(super) fn set_environment(&mut self, env: Env) -> String {
         let previous = self.runner.kernel().env();
         let mut batch = Batch::new();
-        let changed = self.environment_into(env, None, &mut batch);
+        let changed = self.environment_into(env, None, &[], &mut batch);
         let mut error = changed.as_ref().err().cloned();
         if error.is_none() {
             match self.runner.refresh_geometry() {
@@ -127,6 +145,8 @@ impl<D: DataSource> Host<D> {
             let kernel = self.runner.kernel_mut();
             let _ = kernel.set_env(env.clone());
             let _ = kernel.set_segments(env.cols, env.rows, env.segments);
+            let _ = kernel.set_viewport_basis(self.viewport.0, self.viewport.1);
+            let _ = kernel.take_restated();
         }
         // Rebuild dictionaries after the runner restores a refused environment.
         for id in self.preorder() {
@@ -137,6 +157,31 @@ impl<D: DataSource> Host<D> {
             error.push_str(&format!("; restored layout: {layout}"));
         }
         self.finish(batch, Some(error))
+    }
+
+    fn set_basis(&mut self, (w, h): (f32, f32)) {
+        let owed = self.runner.kernel_mut().set_viewport_basis(w, h).unwrap();
+        debug_assert!(!owed);
+    }
+
+    /// `f`, the runner's view change, with retained viewport translates
+    /// resolved against `(w, h)`, so a node it mounts starts at its new
+    /// offset; a refusal restores the basis and drops what it restated.
+    pub(super) fn commit_viewport_basis<R, E>(
+        &mut self,
+        (w, h): (f32, f32),
+        f: impl FnOnce(&mut exact_runner::Runner<D>) -> Result<R, E>,
+    ) -> Result<R, E> {
+        let k = self.runner.kernel();
+        let (before, had) = (k.viewport_basis(), !k.restated_is_empty());
+        let set = w.is_finite() && h.is_finite() && w > 0. && h > 0. && before != (w, h);
+        let _ = set.then(|| self.set_basis((w, h)));
+        let out = f(&mut self.runner);
+        if out.is_err() && set {
+            self.set_basis(before);
+            let _ = (!had).then(|| self.runner.kernel_mut().take_restated());
+        }
+        out
     }
 
     /// The viewport's change into `batch`, after what it holds (`set_view`),
@@ -153,7 +198,8 @@ impl<D: DataSource> Host<D> {
         let _roles = self.runner.bind_roles(); // Its own (LLP 1121 stage 5).
                                                // @ref LLP 1039 D2 — merge re-answer and relayout, once.
         let size = Some(self.read_size((width, height)));
-        let receipt = match self.runner.set_view(size, keyboard, None, None, None) {
+        let set = |r: &mut exact_runner::Runner<D>| r.set_view(size, keyboard, None, None, None);
+        let receipt = match self.commit_viewport_basis((width, height), set) {
             Ok(receipt) => receipt,
             Err(e) => {
                 return self.geometry_refused(
@@ -170,6 +216,10 @@ impl<D: DataSource> Host<D> {
             let at_ms = self.now_ms;
             return self.commit_into(&[Timed { at_ms, receipt }], error, batch);
         }
+        // A restated translate is finished as a commit of its own (LLP 1008 §1)
+        if !self.runner.kernel().restated_is_empty() {
+            return self.commit_into(&[], error, batch);
+        }
         let laid_out = self.layout(&mut batch).err();
         if let Some(canvas) = self.turn.canvas {
             (canvas.turn)(self, &mut batch);
@@ -184,6 +234,7 @@ impl<D: DataSource> Host<D> {
         &mut self,
         env: Env,
         segments: Option<Vec<exact_kernel::Rect>>,
+        held_press: &[(exact_kernel::ViewId, exact_kernel::Vec2)],
         batch: &mut Batch,
     ) -> Result<bool, String> {
         let _roles = self.runner.bind_roles(); // Its own (LLP 1121 stage 5).
@@ -201,8 +252,13 @@ impl<D: DataSource> Host<D> {
         if changed {
             self.presence.unauthored = true;
             self.height_targets_dirty = true;
+            let held: super::IdMap<_, _> = held_press.iter().copied().collect();
             for id in self.preorder() {
-                self.update(id, batch);
+                if let Some(&prev) = held.get(&id) {
+                    self.update_holding_press(id, prev, batch);
+                } else {
+                    self.update(id, batch);
+                }
             }
             self.emit_paragraphs(batch);
         }
@@ -263,6 +319,8 @@ impl<D: DataSource> Host<D> {
         owners: crate::host::OwnerReports,
         now_ms: Option<f64>,
     ) -> String {
+        // Its own, through every timer, commit and presentation below (LLP 1121 stage 5)
+        let _roles = self.runner.bind_roles();
         let keyboard = keyboard.map(f64::from);
         self.route_overflow.dirty |=
             keyboard.is_some_and(|height| height != self.runner.viewport().keyboard_height);
@@ -317,11 +375,14 @@ impl<D: DataSource> Host<D> {
             _ => false,
         };
         // A window that widens beside a page that keeps its width is a resize to
-        // what reads the width: due timers see the old one, and motion snaps
+        // what reads the width: due timers see the old one, and motion snaps. A
+        // new screen that moves a retained viewport-relative translate's basis
+        // restates it from the call's sample (LLP 1008 §1): due timers run before it too
         let told = screen.map(|s| f64::from(s.map_or(self.viewport.0, |(w, _)| w)));
         let widens = size.is_none() && told.is_some_and(|w| w != self.runner.viewport().width);
+        let restates = self.runner.kernel().restates_viewport_translate(&env);
         self.presence.snap |= widens;
-        let (mut batch, error) = if size.is_some() || widens {
+        let (mut batch, error) = if size.is_some() || widens || restates {
             if let Some(now) = now_ms {
                 self.now_ms = now.max(self.now_ms);
             }
@@ -334,7 +395,19 @@ impl<D: DataSource> Host<D> {
         // each checked above for what it can refuse alone
         let (blocked, owed) = self.blocks_into(blocks, placements, owners);
         let error = error.or(blocked);
-        let changed = self.environment_into(env, segments, &mut batch);
+        // With the screen cleared, viewport lengths read the pane: give them its
+        // new size now, so none is restated through the old one. The runner can
+        // still refuse that size, so the environment's re-send keeps each
+        // `:active translate` at its current offset; an accepted size restates it
+        let held_press = match (previous.screen, env.screen, size) {
+            (Some(_), None, Some(s)) => {
+                let held = self.runner.kernel().viewport_press_translates();
+                self.set_basis(s);
+                held
+            }
+            _ => Vec::new(),
+        };
+        let changed = self.environment_into(env, segments, &held_press, &mut batch);
         if let Err(env_error) = changed {
             return self.geometry_refused(batch, join_error(error, env_error), Some(previous));
         }
@@ -346,6 +419,13 @@ impl<D: DataSource> Host<D> {
                 // A window that widened beside a page that did not: the width read follows it
                 let read = screen.is_some().then(|| self.read_size(self.viewport));
                 match self.runner.set_view(read, keyboard, None, None, None) {
+                    // A restated viewport translate moves from the call's sample
+                    Ok(receipt) if !self.runner.kernel().restated_is_empty() => {
+                        debug_assert!(restates || widens, "the timers due before it ran first");
+                        let at_ms = self.now_ms;
+                        let timed = receipt.map(|receipt| Timed { at_ms, receipt });
+                        return self.commit_into(timed.as_slice(), error, batch);
+                    }
                     Ok(Some(receipt)) => {
                         return self.commit_into(
                             &[Timed {

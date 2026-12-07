@@ -81,10 +81,11 @@ impl<D: DataSource> Bridge<D> {
     /// everywhere; a nonpositive size clears it (LLP 1075.003 §9.11).
     pub fn screen(&mut self, width: f32, height: f32) -> u32 {
         let screen = (width > 0.0 && height > 0.0).then_some((width, height));
+        let observed = self.live_clock.map(|clock| clock());
         let out = self
             .host
             .as_mut()
-            .map_or_else(not_booted, |h| h.set_screen(screen));
+            .map_or_else(not_booted, |h| h.set_screen_at(screen, observed));
         self.emit(out)
     }
     /// What changed of the view at once (`exact_view`), from the input
@@ -191,9 +192,10 @@ impl<D: DataSource> Bridge<D> {
         let segments = given(16)
             .then(|| super::segments::segment_rects(&bytes[(11 + count) * 4..last], rects as u32));
         let keyboard = given(32).then(|| float(last / 4));
-        let observed = size
-            .or(screen.flatten())
-            .and(self.live_clock)
+        // A size, or a screen told or cleared, changes the view at the presenter's time
+        let observed = self
+            .live_clock
+            .filter(|_| size.is_some() || screen.is_some())
             .map(|clock| clock());
         let out = self.host.as_mut().map_or_else(not_booted, |h| {
             h.set_view_at(

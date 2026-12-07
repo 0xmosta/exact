@@ -7,6 +7,8 @@ use exact_kernel::MonospaceMeasurer;
 use exact_motion::Property;
 use exact_plan::Value;
 use exact_runner::{DataError, Event};
+#[path = "viewport_translate_tests.rs"]
+mod viewport_translate_tests;
 
 #[derive(Clone, Default)]
 struct NoData;

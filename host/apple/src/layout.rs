@@ -229,7 +229,9 @@ impl<D: DataSource> Host<D> {
         let _roles = self.runner.bind_roles();
         // Before the pass, which emits the frames of what the re-send queues
         self.send_bar_text(batch);
+        self.restate_translation(batch);
         let laid = self.layout_pass(batch);
+        self.restate_translation(batch);
         self.layout_owed = laid.is_err();
         laid
     }
@@ -326,6 +328,7 @@ impl<D: DataSource> Host<D> {
             }
             self.emit_paragraphs(batch);
         }
+        self.restate_translation(batch);
         self.sync_inline_image_paragraphs(batch);
         self.height_projection.clear();
         self.height_projection

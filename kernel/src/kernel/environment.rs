@@ -174,6 +174,39 @@ impl Kernel {
         self.arena.translate_viewport_basis()
     }
 
+    /// Whether `env` in place of the environment moves the basis a retained
+    /// viewport-relative `translate` or `:active translate` reads, so that
+    /// setting it restates one.
+    pub fn restates_viewport_translate(&self, env: &Env) -> bool {
+        if self.arena.relative.translates.is_empty() {
+            return false;
+        }
+        let (now, next) = (
+            self.arena.translate_env(),
+            NodeArena::env_with_translate_basis(env, self.arena.translate_viewport),
+        );
+        let mut reading = self.translates_reading_change(&now, &next);
+        reading.next().is_some()
+    }
+
+    /// The resolved `PressTranslate` of each node whose `:active translate`
+    /// is viewport-relative, by view.
+    pub fn viewport_press_translates(&self) -> Vec<(ViewId, crate::Vec2)> {
+        self.arena
+            .relative
+            .translates
+            .iter()
+            .filter_map(|slot| {
+                let style = self.arena.style(slot);
+                style
+                    .relative
+                    .get_spec(StyleId::PressTranslate)
+                    .is_some()
+                    .then(|| (self.arena.local_id(slot), style.press_translate))
+            })
+            .collect()
+    }
+
     /// Update the layout viewport basis (`viewport_width`, `viewport_height`)
     /// for retained `Translate` and `PressTranslate` rows before a resize commit,
     /// leaving `env` and all layout-affecting viewport lengths to the next layout
@@ -186,7 +219,7 @@ impl Kernel {
         if self.arena.translate_viewport_basis() == (width, height) {
             return Ok(false);
         }
-        if self.arena.env().screen.is_some() || self.arena.relative.all.is_empty() {
+        if self.arena.env().screen.is_some() || self.arena.relative.translates.is_empty() {
             self.arena.set_translate_viewport(Some((width, height)));
             return Ok(false);
         }
@@ -305,6 +338,7 @@ impl Kernel {
                         .iter_specs()
                         .any(|(_, spec)| match spec {
                             crate::style::relative::LengthSpec::Translate(_) => {
+                                debug_assert!(self.arena.relative.translates.contains(slot));
                                 spec.reads_viewport_change(&old_tr, &new_tr)
                             }
                             _ => spec.reads_viewport_change(self.arena.env(), &env),
@@ -436,26 +470,32 @@ impl Kernel {
         Ok(!users.is_empty() || controls_dirty || resolved)
     }
 
+    /// The slots whose retained viewport translate reads a basis that differs
+    /// between `old` and `new`.
+    fn translates_reading_change<'a>(
+        &'a self,
+        old: &'a Env,
+        new: &'a Env,
+    ) -> impl Iterator<Item = u32> + 'a {
+        self.arena.relative.translates.iter().filter(move |&slot| {
+            #[cfg(test)]
+            RESTATE_SCANNED.with(|c| c.set(c.get() + 1));
+            self.arena
+                .style(slot)
+                .relative
+                .iter_specs()
+                .any(|(_, spec)| {
+                    matches!(spec, crate::style::relative::LengthSpec::Translate(_))
+                        && spec.reads_viewport_change(old, new)
+                })
+        })
+    }
+
     fn restate_viewport_translates(&mut self, old_env: &Env, new_env: &Env) {
-        if self.arena.relative.all.is_empty() {
+        if self.arena.relative.translates.is_empty() {
             return;
         }
-        let slots: Vec<u32> = self
-            .arena
-            .relative
-            .all
-            .iter()
-            .filter(|&slot| {
-                self.arena
-                    .style(slot)
-                    .relative
-                    .iter_specs()
-                    .any(|(_, spec)| {
-                        matches!(spec, crate::style::relative::LengthSpec::Translate(_))
-                            && spec.reads_viewport_change(old_env, new_env)
-                    })
-            })
-            .collect();
+        let slots: Vec<u32> = self.translates_reading_change(old_env, new_env).collect();
         for slot in slots {
             let mut next = StyleProps::clone(self.arena.style(slot));
             let mut changed = StyleMask::EMPTY;
@@ -481,20 +521,93 @@ impl Kernel {
 
     #[cfg(debug_assertions)]
     fn assert_viewport_translates_synced(&self, env: &Env) {
-        for slot in self.arena.relative.all.iter() {
-            if self.arena.is_live(slot) {
-                let s = self.arena.style(slot);
-                for (id, spec) in s.relative.iter_specs() {
-                    if let Some(expected) = spec.vec2(env) {
-                        let actual = match id {
-                            StyleId::Translate => s.translate,
-                            StyleId::PressTranslate => s.press_translate,
-                            _ => unreachable!(),
-                        };
-                        debug_assert_eq!(actual, expected, "viewport translate row out of sync");
-                    }
+        for slot in self.arena.relative.translates.iter() {
+            debug_assert!(self.arena.is_live(slot), "dead slot in relative.translates");
+            let s = self.arena.style(slot);
+            debug_assert!(
+                crate::txn::relative::retains_viewport_translate(&s.relative),
+                "slot in relative.translates lacks a viewport translate"
+            );
+            for (id, spec) in s.relative.iter_specs() {
+                if let Some(expected) = spec.vec2(env) {
+                    let actual = match id {
+                        StyleId::Translate => s.translate,
+                        StyleId::PressTranslate => s.press_translate,
+                        _ => unreachable!(),
+                    };
+                    debug_assert_eq!(actual, expected, "viewport translate row out of sync");
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static RESTATE_SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+mod viewport_basis_scan_tests {
+    use super::*;
+    use crate::style::relative::TranslateLength::{self, Points, Viewport};
+    use crate::{StyleValue, ViewportUnit::Vh};
+
+    fn translate(y: TranslateLength) -> Box<StyleProps> {
+        let mut s = StyleProps::default();
+        s.set_viewport_translate(StyleId::Translate, [Points(0.0), y])
+            .unwrap();
+        Box::new(s)
+    }
+
+    /// The nodes `set_viewport_basis` looked at to move the viewport to `height`.
+    fn scanned(k: &mut Kernel, height: f32) -> usize {
+        RESTATE_SCANNED.with(|c| c.set(0));
+        assert!(!k.set_viewport_basis(400.0, height).unwrap());
+        RESTATE_SCANNED.with(|c| c.get())
+    }
+
+    #[test]
+    fn set_viewport_basis_scans_only_viewport_translates() {
+        let mut k = Kernel::with_monospace();
+        let children: Vec<ViewId> = (2..2002).collect();
+        let (id, node_type) = (1, NodeType::View);
+        let mut ops = vec![Op::CreateView { id, node_type }];
+        for &id in &children {
+            let mut rem = StyleProps::default();
+            let size = StyleValue::Text("1rem".into());
+            rem.set_dynamic(StyleId::FontSize, &size).unwrap();
+            let (node_type, patch) = (NodeType::Text, Box::new(rem));
+            ops.extend([Op::CreateView { id, node_type }, Op::SetStyle { id, patch }]);
+        }
+        ops.extend([Op::SetChildren { id, children }, Op::AttachRoot { id }]);
+        k.apply(0, 1, &ops).unwrap();
+        k.compute_layout(1, Offer::definite(400.0, 200.0)).unwrap();
+        // 2,000 `1rem` nodes and no viewport translate: none is looked at
+        assert_eq!(scanned(&mut k, 600.0), 0);
+        assert!(k.restated_is_empty());
+        let vh = |id| Op::SetStyle {
+            id,
+            patch: translate(Viewport(Vh, 50.0)),
+        };
+        k.apply(1, 2, &[vh(2)]).unwrap();
+        assert_eq!(k.node(2).unwrap().style.translate.y, 300.0);
+        assert_eq!(scanned(&mut k, 800.0), 1);
+        assert_eq!(k.node(2).unwrap().style.translate.y, 400.0);
+        let _ = k.take_restated();
+        // A px translate in its place leaves none again, and a node mounted after
+        // reads the basis that was set
+        let patch = translate(Points(12.0));
+        k.apply(2, 3, &[Op::SetStyle { id: 2, patch }]).unwrap();
+        assert_eq!(scanned(&mut k, 1000.0), 0);
+        assert!(k.restated_is_empty());
+        let (id, node_type, children) = (2002, NodeType::View, (2..2003).collect());
+        let mount = [
+            Op::CreateView { id, node_type },
+            vh(id),
+            Op::SetChildren { id: 1, children },
+        ];
+        k.apply(3, 4, &mount).unwrap();
+        assert_eq!(k.node(id).unwrap().style.translate.y, 500.0);
     }
 }

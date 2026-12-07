@@ -1100,7 +1100,7 @@ pub fn style_json_presented(
     env: &Env,
     shown: &Shown,
 ) -> (String, Vec<Skipped>) {
-    style_json_shown(node, env, shown, true)
+    style_json_shown(node, env, shown, true, None)
 }
 
 /// [`style_json_presented`] with `shown` an ancestor's moving `color`,
@@ -1110,7 +1110,17 @@ pub fn style_json_inherited(
     env: &Env,
     shown: &Shown,
 ) -> (String, Vec<Skipped>) {
-    style_json_shown(node, env, shown, false)
+    style_json_shown(node, env, shown, false, None)
+}
+
+/// [`style_json_for`] with `press_translate` for the node's resolved `:active
+/// translate`.
+pub(crate) fn style_json_holding_press(
+    node: &NodeRef<'_>,
+    env: &Env,
+    press_translate: exact_kernel::Vec2,
+) -> (String, Vec<Skipped>) {
+    style_json_shown(node, env, &Shown::default(), true, Some(press_translate))
 }
 
 fn style_json_shown(
@@ -1118,6 +1128,7 @@ fn style_json_shown(
     env: &Env,
     shown: &Shown,
     own: bool,
+    hold_press: Option<exact_kernel::Vec2>,
 ) -> (String, Vec<Skipped>) {
     let rows = if matches!(
         node.node_type,
@@ -1206,6 +1217,10 @@ fn style_json_shown(
         computed.mask.clear(StyleId::ColorScheme);
     }
     paint_over(&mut computed, shown);
+    if let Some(pt) = hold_press {
+        debug_assert!(computed.mask.has(StyleId::PressTranslate));
+        computed.press_translate = pt;
+    }
     if own && shown.get(Property::Color).is_some() && says_moving_color(node) {
         computed.written.set(StyleId::TextColor);
     }

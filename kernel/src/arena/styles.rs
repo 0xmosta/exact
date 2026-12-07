@@ -101,7 +101,10 @@ impl NodeArena {
     /// that already carries their mask bits and `LengthSpec::Translate` entries.
     pub(crate) fn set_resolved_translate(&mut self, slot: u32, style: StyleProps) {
         debug_assert!(self.style(slot).mask == style.mask);
-        debug_assert!(!style.relative.is_empty());
+        debug_assert!(crate::txn::relative::retains_viewport_translate(
+            &style.relative
+        ));
+        debug_assert!(self.relative.translates.contains(slot));
         self.shared.unshared.remove(slot);
         self.styles[slot as usize] = self.shared.intern(style);
     }
@@ -154,7 +157,7 @@ impl NodeArena {
         if Rc::ptr_eq(&self.styles[slot as usize], &style) && !self.ignoring.contains(slot) {
             return;
         }
-        self.relative.update(slot, !style.relative.is_empty());
+        self.relative.update(slot, &style.relative);
         if style.scale.x != 1. || style.scale.y != 1. {
             self.scaled.insert(slot);
         } else {

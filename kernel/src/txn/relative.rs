@@ -14,7 +14,7 @@
 use super::*;
 use crate::generated::StyleProps;
 use crate::style::env::root_font_readers;
-use crate::style::relative::{LengthSpec, MEDIUM};
+use crate::style::relative::{LengthSpec, Relative, MEDIUM};
 use crate::StyleId;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -22,6 +22,8 @@ use std::collections::BinaryHeap;
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Slots {
     pub(crate) all: crate::sorted::SlotSet,
+    /// Live slots whose style retains a viewport-relative `Translate` or `PressTranslate`.
+    pub(crate) translates: crate::sorted::SlotSet,
     pending: IdSet<u32>,
     // A sparse queue avoids scanning arena-sized bitsets for a small edit.
     queue: Vec<u32>,
@@ -30,18 +32,28 @@ pub(crate) struct Slots {
     pub(crate) restated: IdMap<NodeKey, StyleMask>,
 }
 
+/// Whether `relative` retains a viewport-relative `Translate` or `PressTranslate`.
+pub(crate) fn retains_viewport_translate(relative: &Relative) -> bool {
+    (relative.iter_specs()).any(|(_, spec)| matches!(spec, LengthSpec::Translate(_)))
+}
+
 impl Slots {
-    pub(crate) fn update(&mut self, slot: u32, relative: bool) {
-        if relative {
-            self.all.insert(slot);
-            self.invalidate(slot);
+    pub(crate) fn update(&mut self, slot: u32, relative: &Relative) {
+        if relative.is_empty() {
+            return self.forget(slot, None);
+        }
+        self.all.insert(slot);
+        self.invalidate(slot);
+        if retains_viewport_translate(relative) {
+            self.translates.insert(slot);
         } else {
-            self.forget(slot, None);
+            self.translates.remove(slot);
         }
     }
 
     pub(crate) fn forget(&mut self, slot: u32, key: Option<NodeKey>) {
         self.all.remove(slot);
+        self.translates.remove(slot);
         self.pending.remove(&slot);
         if let Some(key) = key {
             self.restated.remove(&key);
