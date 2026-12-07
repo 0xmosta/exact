@@ -8,36 +8,31 @@ import CommonCrypto
 public enum WidgetContainer {
     public static var appID: String? { Bundle.main.infoDictionary?["ExactAppIdentifier"] as? String }
     public static var root: URL? {
-        if let appID, getenv("EXACT_APP_GROUP_APP").map({ String(cString: $0) }) == appID,
-           let path = getenv("EXACT_APP_GROUP_ROOT") { return URL(fileURLWithPath: String(cString: path)) }
-        guard let group = Bundle.main.infoDictionary?["ExactAppGroup"] as? String else { return nil }
-        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
+        root(
+            appID: appID,
+            envApp: getenv("EXACT_APP_GROUP_APP").map { String(cString: $0) },
+            envRoot: getenv("EXACT_APP_GROUP_ROOT").map { String(cString: $0) },
+            bundleGroup: Bundle.main.infoDictionary?["ExactAppGroup"] as? String
+        )
     }
-    /// Called before any session or launch preload thread. Only widget-enabled
-    /// binaries carry these keys. Skips `setenv` when each variable already
-    /// holds the target value, so a later call after background threads start
-    /// never mutates `environ`.
-    public static func configure() {
-        guard let root, let appID else { return }
-        configure(root: root, appID: appID, writer: Bundle.main.infoDictionary?["ExactWidgetKinds"] != nil)
-    }
-    package static func configure(
-        root: URL,
-        appID: String,
-        writer: Bool,
-        get: (String) -> String? = { getenv($0).map { String(cString: $0) } },
-        set: (String, String) -> Void = { setenv($0, $1, 1) }
-    ) {
-        func setIfChanged(_ name: String, _ value: String) {
-            if get(name) == value { return }
-            set(name, value)
+    package static func root(
+        appID: String?,
+        envApp: String?,
+        envRoot: String?,
+        bundleGroup: String?,
+        containerURL: (String) -> URL? = { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) }
+    ) -> URL? {
+        // Match Rust's `Path::is_absolute()` so empty or relative env paths
+        // never resolve against the current working directory.
+        if let appID, envApp == appID, let envRoot, envRoot.hasPrefix("/") {
+            return URL(fileURLWithPath: envRoot)
         }
-        setIfChanged("EXACT_APP_GROUP_ROOT", root.path)
-        setIfChanged("EXACT_APP_GROUP_APP", appID)
-        if writer {
-            setIfChanged("EXACT_WIDGET_WRITER", appID)
-        }
+        guard let bundleGroup else { return nil }
+        return containerURL(bundleGroup)
     }
+    /// Both Swift and Rust read the App Group directly from the main bundle
+    /// without mutating `environ`; kept as a no-op for existing callers.
+    public static func configure() {}
     /// The updater holds lifetime file locks; only published generations belong in the App Group.
     public static var updateBase: URL? { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first }
     /// The baked compatibility id (LLP 1030 D3a): the cohort a generation belongs to.

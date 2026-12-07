@@ -5,7 +5,6 @@
 // Time to first render assumes the render server shows a commit at the next vsync.
 import CExact
 import CExactLaunch
-import ExactCore
 import Foundation
 import QuartzCore
 #if os(macOS)
@@ -86,16 +85,21 @@ public final class ExactLaunch: NSObject {
 
     // MARK: Host hooks (the adapter's app delegate)
 
-    /// Finish startup environment mutations (`ExactEnv.environment` stripping and
-    /// `WidgetContainer.configure()`) on the main thread before any preload
-    /// thread spawns and reads `environ`.
-    package static func prepareEnvironment(
-        sanitize: () -> Void = { _ = ExactEnv.environment },
-        configureGroup: () -> Void = { WidgetContainer.configure() },
-        then start: () -> Void
-    ) {
-        sanitize()
-        configureGroup()
+    /// Injectable seam for the C preload entry points and startup env
+    /// sanitization so tests verify the real `ExactLaunch` entry points.
+    package struct PreloadEntry {
+        package var sanitize: () -> Void = { _ = ExactEnv.environment }
+        package var begin: (UInt32) -> Void = { exact_preloads_begin($0) }
+        package var launched: (UInt32) -> Void = { exact_preloads_launched($0) }
+        package var opened: () -> Void = { exact_preloads_opened() }
+        package init() {}
+    }
+    package static var preloadEntry = PreloadEntry()
+
+    /// Finish production environment sanitization (`ExactEnv.environment`) on
+    /// the calling thread before any preload thread spawns and reads `environ`.
+    private static func prepareEnvironment(then start: () -> Void) {
+        preloadEntry.sanitize()
         start()
     }
 
@@ -106,7 +110,7 @@ public final class ExactLaunch: NSObject {
         // The app's preloads leave now, before UIKit. iOS prewarming runs this
         // long before a person opens the app, and then they wait (LLP 1162.000 D4).
         Self.prepareEnvironment {
-            exact_preloads_begin(facts.prewarm != 0 ? 1 : 0)
+            Self.preloadEntry.begin(facts.prewarm != 0 ? 1 : 0)
         }
     }
 
@@ -115,10 +119,10 @@ public final class ExactLaunch: NSObject {
     public func delegateInit() {
         let first = marks[.delegateInit] == nil
         if first { marks[.delegateInit] = CACurrentMediaTime() }
-        // The first code of a prewarmed process's real launch: what `main` deferred leaves here. `main()` above
-        // configured the app group and the adapter's composition installed the presence hook before UIKit ran,
-        // so the store is read for the first boot while UIKit launches, unless the device is locked: that boot reads
-        // for itself. Without `main()`, nothing is read.
+        // The first code of a prewarmed process's real launch: what `main` deferred leaves here. The adapter's
+        // composition installed the presence hook before UIKit ran and Rust reads the App Group directly from the
+        // main bundle, so the store is read for the first boot while UIKit launches, unless the device is locked:
+        // that boot reads for itself. Without `main()`, nothing is read.
         #if os(iOS)
         let readStore = first && UIApplication.shared.isProtectedDataAvailable
         if readStore {
@@ -138,7 +142,7 @@ public final class ExactLaunch: NSObject {
         let readStore = false
         #endif
         Self.prepareEnvironment {
-            exact_preloads_launched(readStore ? 1 : 0)
+            Self.preloadEntry.launched(readStore ? 1 : 0)
         }
     }
 
@@ -147,12 +151,12 @@ public final class ExactLaunch: NSObject {
     /// entering the foreground: a background start can connect a scene that is
     /// never drawn.
     public func opened() {
-        Self.prepareEnvironment { exact_preloads_opened() }
+        Self.prepareEnvironment { Self.preloadEntry.opened() }
     }
 
     /// macOS has no prewarming: its `main` begins the preloads.
     public static func beginPreloads() {
-        prepareEnvironment { exact_preloads_begin(0) }
+        prepareEnvironment { preloadEntry.begin(0) }
     }
 
     /// Called as `didFinishLaunching` returns, after the session is made.

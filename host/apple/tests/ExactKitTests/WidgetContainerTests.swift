@@ -314,40 +314,40 @@ final class WidgetContainerTests: XCTestCase {
         XCTAssertFalse(try publish())
     }
 
-    func testConfigureSkipsSetenvWhenValuesAlreadyMatch() {
-        let root = URL(fileURLWithPath: "/tmp/exact-group-idempotent")
-        var env: [String: String] = [:]
-        var writes: [(String, String)] = []
-        let configure: (Bool) -> Void = { writer in
-            WidgetContainer.configure(
-                root: root,
-                appID: "com.example.widgets",
-                writer: writer,
-                get: { env[$0] },
-                set: { name, value in
-                    writes.append((name, value))
-                    env[name] = value
-                }
-            )
+    func testRootRejectsEmptyAndRelativeEnvPathsAndConfigureDoesNotMutateEnviron() {
+        let fallback = URL(fileURLWithPath: "/Library/Group/fallback")
+        var containerCalls = 0
+        let resolve: (String?, String?, String?, String?) -> URL? = { appID, envApp, envRoot, group in
+            WidgetContainer.root(appID: appID, envApp: envApp, envRoot: envRoot, bundleGroup: group) { _ in
+                containerCalls += 1
+                return fallback
+            }
         }
-        configure(true)
-        XCTAssertEqual(writes.map(\.0), ["EXACT_APP_GROUP_ROOT", "EXACT_APP_GROUP_APP", "EXACT_WIDGET_WRITER"])
-        XCTAssertEqual(env["EXACT_APP_GROUP_ROOT"], root.path)
-        XCTAssertEqual(env["EXACT_APP_GROUP_APP"], "com.example.widgets")
-        XCTAssertEqual(env["EXACT_WIDGET_WRITER"], "com.example.widgets")
+        // Valid absolute path (with or without trailing slash) uses the override without calling containerURL.
+        XCTAssertEqual(resolve("com.example.app", "com.example.app", "/tmp/exact-group", "group.example")?.path, "/tmp/exact-group")
+        XCTAssertEqual(resolve("com.example.app", "com.example.app", "/tmp/exact-group/", "group.example")?.path, "/tmp/exact-group")
+        XCTAssertEqual(containerCalls, 0)
 
-        writes.removeAll()
-        configure(true)
-        XCTAssertTrue(writes.isEmpty, "a repeat call with matching values must not mutate environ")
+        // Empty or relative paths must be rejected rather than resolved against the working directory.
+        XCTAssertEqual(resolve("com.example.app", "com.example.app", "", "group.example"), fallback)
+        XCTAssertEqual(resolve("com.example.app", "com.example.app", "relative/group", "group.example"), fallback)
+        XCTAssertNil(resolve("com.example.app", "com.example.app", "relative/group", nil))
+        XCTAssertEqual(resolve("com.example.app", "com.other.app", "/tmp/exact-group", "group.example"), fallback)
+        XCTAssertEqual(containerCalls, 3)
 
-        writes.removeAll()
-        configure(false)
-        XCTAssertTrue(writes.isEmpty, "a non-writer call skips unchanged group variables")
-
-        env["EXACT_APP_GROUP_ROOT"] = "/tmp/other"
-        configure(true)
-        XCTAssertEqual(writes.map(\.0), ["EXACT_APP_GROUP_ROOT"])
-        XCTAssertEqual(env["EXACT_APP_GROUP_ROOT"], root.path)
+        // `WidgetContainer.configure()` must never mutate process `environ`.
+        let keys = ["EXACT_APP_GROUP_ROOT", "EXACT_APP_GROUP_APP", "EXACT_WIDGET_WRITER"]
+        let saved = keys.map { key in (key, getenv(key).map { String(cString: $0) }) }
+        defer {
+            for (key, value) in saved {
+                if let value { setenv(key, value, 1) } else { unsetenv(key) }
+            }
+        }
+        for key in keys { unsetenv(key) }
+        WidgetContainer.configure()
+        for key in keys {
+            XCTAssertNil(getenv(key), "configure() must not set \(key) in environ")
+        }
     }
 }
 #endif
