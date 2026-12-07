@@ -8632,8 +8632,10 @@ On iOS a bar button item made for a button of a route header, a bottom toolbar o
 dialog header is joined to that button's node (the bar's own Back button is UIKit's);
 `coverage.excluded` names `bar-items` when UIKit shows such an item's control and the
 walk finds no element to join to its node.
-`verify` reads it once at each screen it checks and counts its findings as `check`'s:
-a control with no name, an element exposed while hidden, one reachable outside an open modal.
+`verify` on the web, iOS and Android reads `tree --ax` once at the first screen,
+where each test ends and after the relaunch, and counts its findings as
+`check`'s: a control with no name, an element exposed while hidden, one
+reachable outside an open modal.
 Use `tree` to find targets, `state` for data and delivery, `layout` for
 geometry, `perf` for the work a drive cost (`perf <target> during "<op>" …`: per
 plan site, evaluations, unchanged results, instances created and retired), and
