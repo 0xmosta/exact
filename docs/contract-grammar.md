@@ -3932,7 +3932,8 @@ the binding changes. A checkbox, a switch and a radio show their bound
 While an input method composes in a text field or a textarea (Japanese kana
 before its kanji, pinyin, a Korean syllable), `input` fires at every change
 with the composing text in the value, as the DOM's does, on every host that
-composes (the web, macOS, iOS, Android): "に", "にほ", "にほん", then "日本".
+composes (the web, macOS, iOS, Linux, Windows, Android): "に", "にほ",
+"にほん", then "日本".
 An input action can inspect `InputEvent.isComposing` to distinguish composition
 edits from other edits; the value includes the current composing text.
 `compositionstart=` and `compositionend=` on a plain text `input` (`type`

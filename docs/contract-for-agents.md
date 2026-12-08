@@ -3076,7 +3076,8 @@ attribute (including `aria-controls`, `aria-labelledby`, `aria-label`,
 `enterkeyhint`, `inputmode`) omits or clears the property on every host rather than writing it
 empty. Kept as written: an explicitly decorative image's `alt=""` (and `aria-label=""` on
 `image`), string-bound `aria-invalid`, and integer `aria-*` attributes (`aria-level`,
-`aria-posinset`, `aria-setsize`). The nine boolean ARIA attributes (`aria-checked`, `aria-selected`,
+`aria-posinset`, `aria-setsize`, `aria-rowcount`, `aria-rowindex`). The nine boolean
+ARIA attributes (`aria-checked`, `aria-selected`,
 `aria-expanded`, `aria-disabled`, `aria-busy`, `aria-hidden`, `aria-modal`, `aria-required`,
 `aria-atomic`) and the four word-valued ARIA attributes that accept a bool (`aria-pressed`,
 `aria-invalid`, `aria-haspopup`, `aria-current`) also accept `option<bool>`: `none` omits or
