@@ -394,7 +394,10 @@ export function installBrowserRunner({ mdBuiltData, realmDocuments, stateField }
           const picked = pool[scenario.earlyAct.targetIndex % pool.length];
           const { kind } = scenario.earlyAct;
           const edit = kind === 'input' ? focusInput(adopt, picked.el, scenario.earlyAct.text, 1, 4) : null;
-          const tap = { type: kind, target: picked.el, site: picked.el.getAttribute(REPLAY_SITE) };
+          const snap = kind === 'input'
+            ? [picked.el.value, picked.el.checked, picked.el.selectionStart, picked.el.selectionEnd, picked.el.selectionDirection]
+            : undefined;
+          const tap = { type: kind, target: picked.el, site: picked.el.getAttribute(REPLAY_SITE), ...(snap ? { s: snap } : {}) };
           adopt.win.exact = { taps: () => [tap] };
           const target = keepsPage && picked.inClient
             ? replaced.has(picked.el) ? 'rebuilt' : picked.el : null;

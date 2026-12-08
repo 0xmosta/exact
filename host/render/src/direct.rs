@@ -348,7 +348,18 @@ const SHELL_HIDDEN: &str = "<style>#exact-root[data-boot]{display:none}</style>"
 /// The inline script that removes a boot document before the runtime adopts
 /// the settled page: each press or edit the capture script queued on a boot
 /// control moves to the same control in the settled page (an edit with the
-/// control's value), and focus follows. Its `data-to` ([`Boot::to`]) names,
+/// control's value), and so does the focus, with its queued arrival, which
+/// keeps its place and the element it came from. A focus on the body moves
+/// only where [`SHELL_HIDDEN`] took it from that boot control (held in
+/// `exact.h` by the capture script, released on swap) and no newer focus
+/// transition has superseded it; focus lost earlier when a control became
+/// disabled, hidden or inert is not restored. An arrival the capture script
+/// marked `auto`, the browser's autofocus of the boot document, keeps the
+/// mark, so the runtime makes the settled page's autofocus instead
+/// (`host/web-js/page-checkpoint.js`). The script's own move of the focus is
+/// not the reader's, and no listener hears it (the capture script's `quiet`);
+/// the queue is the settled page's before the boot root goes, so an act a
+/// listener makes as it goes is kept. Its `data-to` ([`Boot::to`]) names,
 /// for the n-th `[data-exact-on]` element of the boot root, the place of the
 /// same view among the settled root's; one whose view is gone, or which
 /// hears other events now, takes its queued events with it. An element
@@ -364,10 +375,12 @@ pub fn boot_swap_js() -> &'static str {
         "if(!t||t.dataset.exactOn!=c.dataset.exactOn)return null;",
         "for(;e!=c;e=e.parentElement)p.unshift([...e.parentNode.children].indexOf(e));",
         "for(let n of p)t=t?.children[n];return t},",
-        "f=m(d.activeElement),q=self.exact?.q??[],k=[];",
+        "x=self.exact??{},q=x.q??[],h=x.h,a=d.activeElement==d.body?h instanceof Node&&b.contains(h)&&q.some(i=>i.type==\"focus\"&&i.target==h)?h:null:d.activeElement,f=m(a),k=[];",
+        "x.h=null;",
         "for(let i of q){if(!b.contains(i.target)){k.push(i);continue}let t=m(i.target);",
-        "if(t){if(i.type!=\"click\"){t.value=i.target.value;t.checked=i.target.checked}i.target=t;k.push(i)}}",
-        "q.splice(0,q.length,...k);b.remove();f?.focus()})()"
+        "if(t&&(i.type!=\"focus\"||i.target==a)){if(i.type==\"focus\")b.contains(i.related)&&(i.related=m(i.related));",
+        "else if(i.type!=\"click\"){t.value=i.target.value;t.checked=i.target.checked}i.target=t;k.push(i)}}",
+        "q.splice(0,q.length,...k);x.quiet=1;try{b.remove();f?.focus()}finally{x.quiet=0}})()"
     )
 }
 

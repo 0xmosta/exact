@@ -4,6 +4,7 @@
 import { checkpointFaults } from '../web/faults.js';
 import { authoredHref, clickFromInput } from './navigation.js';
 import { documents, REPLAY_SITE } from './mount.js';
+import { focusable, markOffered } from './focus.js';
 import { say } from './rt.js';
 import { canonical, documentPath } from './route-pattern.js';
 import { clock, agentMode } from './clock.js';
@@ -89,9 +90,11 @@ function replayClick(t, to) {
   clickFromInput(to, capturedPress(t), sample);
 }
 
-// Whether the app has a page module, which may have heard an act before its copy: false where the build finds none
-// (build.mjs), and such a plan links no `replay`.
+// Written false by build.mjs where the plan lacks a page module, any autofocus binding, or any focus/focusin handler
+// (with no external writer that could add one), so the bundler drops the unused bookkeeping.
 const PAGE_MODULE = true;
+const BOOT_AUTOFOCUS = true;
+const EARLY_FOCUS = true;
 /** The copy of the early act `t` on `to`, as `early` dispatches any, for an act the page module heard: its
  * `replayed()` (capture.js) is true while this one is dispatched. The capture script's listener, added as that script
  * starts and so ahead of any the module adds, as it loads or in `connect`, puts the copy's event in place of `true` as
@@ -99,14 +102,40 @@ const PAGE_MODULE = true;
 function replay(t, to) {
   globalThis.exact.nativeReplay = true;
   try {
-    if (t.type === 'click') replayClick(t, to);
-    else to.dispatchEvent(new Event(t.type, { bubbles: true }));
+    copy(t, to);
   } finally { globalThis.exact.nativeReplay = false; }
+}
+/** The copy of the early act `t` on `to`: a press as a click, a focus event as a `FocusEvent` with the element the
+ * focus came from, `focusin` bubbling (UI Events, "Focus Event Types"), an edit as its event. */
+function copy(t, to) {
+  if (t.type === 'click') replayClick(t, to);
+  else if (EARLY_FOCUS && (t.type === 'focus' || t.type === 'focusin')) to.dispatchEvent(new FocusEvent(t.type, { bubbles: t.type === 'focusin', composed: true, relatedTarget: t.related }));
+  else to.dispatchEvent(new Event(t.type, { bubbles: true }));
+}
+/** Whether the live connected page module already heard early act `t` (false if `connect` threw and cleared `nativeTopics`). */
+const heardByModule = t => !!(t.native && (t.native === true || t.native === globalThis.exact?.nativeTopics));
+/** The focus's arrival at `to` that the capture script kept (`t`): `focus`, then `focusin`, each while the focus is
+ * still there, as the browser sends no `focusin` to a field whose `focus` handler moved the focus on. Only a field the
+ * focus is still on has had its autofocus offer. */
+function arrive(t, to) {
+  for (const type of ['focus', 'focusin']) {
+    if (document.activeElement !== to) return;
+    if (BOOT_AUTOFOCUS && type === 'focus') markOffered(to);
+    if (PAGE_MODULE && heardByModule(t)) replay({ ...t, type }, to);
+    else copy({ ...t, type }, to);
+  }
+}
+
+/** Run `f` with focus events unheard (capture.js `quiet`): the runtime's own move of the focus is no act. */
+function quietly(f) {
+  globalThis.exact.quiet = true;
+  try { f(); } finally { globalThis.exact.quiet = false; }
 }
 
 let ServedControls, EarlyControls, UnprovenFocus;
 function readControlSites(root) {
   const byElement = new WeakMap();
+  if (!root?.querySelectorAll) return byElement;
   const found = new Map();
   for (const el of root.querySelectorAll(`[${REPLAY_SITE}]`)) {
     const id = el.getAttribute(REPLAY_SITE);
@@ -119,24 +148,53 @@ function readControlSites(root) {
   }
   return byElement;
 }
-/** Snapshot early edits before boot writes the state's values. Replay once the boot stands. */
+/** What the reader did before the runtime ran (the capture script) and what each edited control showed then, taken
+ * before the boot's commit writes the state's values over them; the returned replay runs once the boot stands, with
+ * the boot's autofocus `offer`. `rows` is the mount's waiting rows (mount.js `Waiting`). */
 function early(rows, root) {
   const served = ServedControls = readControlSites(root);
-  const taps = globalThis.exact?.taps?.() ?? [];
-  const shown = taps.filter(t => t.type !== 'click').map(t => {
+  const taps = globalThis.exact?.taps?.(EARLY_FOCUS) ?? [];
+  let arrival, heard, stay, resting, moved = false, move, offerFn, wasAdopted;
+  if (EARLY_FOCUS) {
+    arrival = taps.find(t => t.type === 'focus');
+    const active = document.activeElement;
+    // The browser focuses the first `autofocus` element that can take the focus, from nothing, where the document has
+    // no target element (HTML, "flush autofocus candidates"); the capture script marks that arrival `auto` as it comes.
+    // Where it is the only act kept (no key, edit or pointer press on the field since) and the focus is still there,
+    // the autofocus is the document's: undo it unheard before handlers bind, and the boot's offer makes it again at the
+    // reader's viewport once earlier rows apply their bindings (focus.js). Where the offer lands on the same field and
+    // a page module heard the browser's focus there, the module hears the offer's as its copy (`replayed(event)` true).
+    const parserAuto = BOOT_AUTOFOCUS && taps.length === 1 && arrival?.auto && !arrival.moved && arrival.target === active;
+    if (parserAuto) quietly(() => active.blur());
+    heard = BOOT_AUTOFOCUS && PAGE_MODULE && parserAuto && heardByModule(arrival);
+    // The reader left the focus on the page, which the capture script keeps as an arrival at the body: when the
+    // document that recorded the leave is adopted, the offer leaves it there.
+    stay = BOOT_AUTOFOCUS && arrival?.target === document.body;
+    resting = document.activeElement;
+    move = ev => { if (ev.isTrusted && ev.target?.nodeType === 1) moved = true; };
+    addEventListener('focus', move, true);
+  }
+  const edits = new Map();
+  for (const t of taps) {
+    if (t.type === 'click' || t.type === 'focus') continue;
     const e = t.target;
-    return [t, { type: e.type, value: e.value, checked: e.checked, files: e.type === 'file' ? e.files : null,
-      selectionStart: e.selectionStart, selectionEnd: e.selectionEnd, selectionDirection: e.selectionDirection }];
-  });
+    edits.set(t, {
+      type: e.type,
+      files: e.type === 'file' ? e.files : null,
+      fallback: [e.value, e.checked, e.selectionStart, e.selectionEnd, e.selectionDirection],
+    });
+  }
   const targets = new Map(), byAncestor = new WeakMap(), unprovenFocus = UnprovenFocus = new WeakSet();
   for (const { target, site } of taps) {
     if ((site ?? null) !== (served.get(target) ?? null)) unprovenFocus.add(target);
     if (targets.has(target)) continue;
     targets.set(target, target);
     // A rebuild can replace nested waiting rows too.
-    for (let e = target; e && e !== root; e = e.parentElement) {
-      if (!byAncestor.has(e)) byAncestor.set(e, []);
-      byAncestor.get(e).push(target);
+    if (root?.contains(target)) {
+      for (let e = target; e && e !== root; e = e.parentElement) {
+        if (!byAncestor.has(e)) byAncestor.set(e, []);
+        byAncestor.get(e).push(target);
+      }
     }
   }
   EarlyControls = { targets, byAncestor };
@@ -145,7 +203,7 @@ function early(rows, root) {
     const to = targets.get(t.target);
     return to === t.target || (typeof t.site === 'string' && t.site === served.get(t.target)) ? to : null;
   };
-  return () => {
+  const run = () => {
     const waiting = new Set();
     for (const { target } of taps) {
       const x = rows.at(target);
@@ -153,28 +211,46 @@ function early(rows, root) {
     }
     for (const x of waiting) rows.adopt(x);
     EarlyControls = null;
-    const changedType = new Set();
-    for (const [t, left] of shown) {
-      const to = targetFor(t);
-      if (!to?.isConnected) continue;
-      if (left.type !== to.type) {
-        changedType.add(t);
-        continue;
-      }
-      carry(left, to);
-      // Setting a value moves the caret to its end.
-      if (document.activeElement === to) select(left, to);
+    // `moved` becomes true before `offer` when a mount hook or a rebuilt waiting row (`keep`) focused a control,
+    // whose `focus` handler may have blurred to `body`; a disabled replacement leaves `moved` false.
+    if (BOOT_AUTOFOCUS) {
+      offerFn?.((wasAdopted !== false && stay) || moved, heard ? el => {
+        if (el !== arrival.target) return false;
+        quietly(() => el.focus({ preventScroll: true }));
+        arrive(arrival, el);
+        return true;
+      } : null);
     }
     for (const t of taps) {
-      const target = targetFor(t);
-      if (!target) say(`document: an early ${t.type} was dropped (its control could not be matched)`);
-      else if (!target.isConnected) say(`document: an early ${t.type} was dropped (its element is gone)`);
-      else if (changedType.has(t)) say(`document: an early ${t.type} was dropped (its control type changed)`);
+      if (EARLY_FOCUS && t.type === 'focus') {
+        const to = targetFor(t);
+        if (!moved && to === resting && to !== document.body && focusable(to)) arrive(t, to);
+        continue;
+      }
+      const to = targetFor(t), edit = edits.get(t);
+      if (!to) {
+        say(`document: an early ${t.type} was dropped (its control could not be matched)`);
+        continue;
+      }
+      if (!to.isConnected) {
+        say(`document: an early ${t.type} was dropped (its element is gone)`);
+        continue;
+      }
+      if (edit && edit.type !== to.type) {
+        say(`document: an early ${t.type} was dropped (its control type changed)`);
+        continue;
+      }
+      const s = t.s === undefined ? edit?.fallback : t.s;
+      if (s) {
+        if (!t.k) carry(s, to, edit?.files);
+        // Setting a value moves the caret to its end.
+        if (document.activeElement === to && (!t.k || to.value === s[0])) select(s, to);
+      }
       // The page module heard an act kept after it connected (`native`) whose event has the copy's type. A key kept
       // as a press was no click to it, so that copy is the first it hears.
-      else if (PAGE_MODULE && t.native && (t.event ?? t).type === t.type) replay(t, target);
-      else if (t.type === 'click') replayClick(t, target);
-      else target.dispatchEvent(new Event(t.type, { bubbles: true }));
+      if (PAGE_MODULE && heardByModule(t) && (t.event ?? t).type === t.type) replay(t, to);
+      else if (t.type === 'click') replayClick(t, to);
+      else to.dispatchEvent(new Event(t.type, { bubbles: true }));
     }
     // The focus and the pointer may rest on a waiting row, with no sign of either to come.
     const over = document.querySelectorAll(':hover');
@@ -184,16 +260,32 @@ function early(rows, root) {
     }
     rows.done();
   };
+  return EARLY_FOCUS
+    ? (offer, adopted) => {
+        offerFn = offer;
+        wasAdopted = adopted;
+        try {
+          if (offer !== null) run();
+          else EarlyControls = null;
+        } finally { removeEventListener('focus', move, true); }
+      }
+    : run;
 }
-/** What the reader left in the control `from`, shown by `to`. */
-function carry(from, to) {
-  if (from.type === 'checkbox' || from.type === 'radio') to.checked = from.checked;
-  else if (from.type !== 'file') to.value = from.value;
-  else if (to.type === 'file' && from.files && to.files !== from.files) to.files = from.files;
+/** What the reader left in the control (`s` = `[value, checked, selectionStart, selectionEnd, selectionDirection]`),
+ * shown by `to`. */
+function carry(s, to, files) {
+  if (to.type === 'checkbox' || to.type === 'radio') {
+    if (to.checked !== s[1]) to.checked = s[1];
+  } else if (to.type !== 'file') {
+    if (to.value !== s[0]) to.value = s[0];
+  } else if (files && to.files !== files) {
+    to.files = files;
+  }
 }
-function select(from, to) {
-  if (typeof from.selectionStart === 'number' && typeof to.selectionStart === 'number')
-    to.setSelectionRange(from.selectionStart, from.selectionEnd, from.selectionDirection);
+function select(s, to) {
+  try {
+    if (typeof s[2] === 'number' && typeof to.selectionStart === 'number') to.setSelectionRange(s[2], s[3], s[4]);
+  } catch {}
 }
 const FOCUS_ATTRS = ['id', 'data-testid', 'name', 'aria-label', 'aria-labelledby', 'data-exact-on', 'role'];
 function focusName(e) {
@@ -209,8 +301,7 @@ function keep(old) {
   if (!focused && !targets) return;
   const focusId = focused ? ServedControls?.get(active) : undefined;
   const fallback = focused && focusId === undefined ? focusAt(old, active) : null;
-  const selection = focused ? { selectionStart: active.selectionStart, selectionEnd: active.selectionEnd,
-    selectionDirection: active.selectionDirection } : null;
+  const selection = focused ? [,, active.selectionStart, active.selectionEnd, active.selectionDirection] : null;
   return (frag, sites) => {
     const replacement = id => {
       const to = sites.get(id);
@@ -239,30 +330,51 @@ function focusAt(old, active) {
   };
 }
 // The reader's pointer or focus reaching a row that waits for its adoption slice adopts it (mount.js, "Adoption in
-// slices"), so that the press, key or edit that follows is the browser's own on the plan's row. That matters where the
-// row is no longer the plan's projection and adopting builds it afresh: Chromium and WebKit send a mouse press no click
-// once its target has left the document, and a key or an edit goes only to the element that held the focus when it
+// slices"), so that the press, key or edit that follows is the browser's own on the plan's row, and a field the focus
+// reaches hears both its `focus` and its `focusin`: the first of the two adopts the row. That matters where the row is
+// no longer the plan's projection and adopting builds it afresh: Chromium and WebKit send a mouse press no click once
+// its target has left the document, and a key or an edit goes only to the element that held the focus when it
 // began. A finger's touch is its own first sign, and its click goes to the element under it as it lifts. The acts
 // adopt too, for one that no sign came before (a script's, an assistive tool's, a press with no pointer move before
 // it): on a row built afresh that act is lost, as its target has left the document. The journal says so, nothing
 // above the row hears it, and the browser does nothing more with it: it would follow a link that has left the document.
 const SIGNS = ['pointerover', 'focusin', 'pointerdown', 'mousedown', 'touchstart', 'click', 'keydown', 'beforeinput', 'input', 'change'],
   LOST = new Set(['click', 'keydown', 'beforeinput', 'input', 'change']);
-let Rows = null;
+if (EARLY_FOCUS) SIGNS.unshift('focus');
+let Rows = null, droppedFocus = null;
 /** Adopt the waiting `rows` under `root` as the reader reaches them; with no rows, stop. */
 function hear(root, rows) {
   Rows = rows;
+  if (EARLY_FOCUS && !rows) droppedFocus = null;
   // A waiting row must never make the page's touches wait for script: only an act that may be lost is cancelable here.
   for (const t of SIGNS) root?.[rows ? 'addEventListener' : 'removeEventListener'](t, reach, { capture: true, passive: !LOST.has(t) });
 }
 function reach(ev) {
+  if (EARLY_FOCUS) {
+    if (ev.type === 'focusin' && ev.target === droppedFocus) {
+      droppedFocus = null;
+      ev.stopImmediatePropagation();
+      return;
+    }
+    droppedFocus = null;
+  }
   const rows = Rows, x = rows.at(ev.target);
-  if (!x) return;
-  const rebuilt = rows.adopt(x, true);
-  rows.done();
+  if (!BOOT_AUTOFOCUS && !x) return;
+  const focus = EARLY_FOCUS ? ev.type === 'focus' || ev.type === 'focusin' : ev.type === 'focusin';
+  const rebuilt = BOOT_AUTOFOCUS ? x && rows.adopt(x, true) : rows.adopt(x, true);
+  if (!BOOT_AUTOFOCUS || x) rows.done();
+  if (EARLY_FOCUS && focus && x && !rebuilt && (document.activeElement !== ev.target || !focusable(ev.target))) {
+    // Adopting the row took the focus from the field, or left it where it cannot be (its binding disables, hides or
+    // inerts it): the field does not hear a focus it does not keep, nor does an ancestor hear `focusin`.
+    if (ev.type === 'focus') droppedFocus = ev.target;
+    ev.stopImmediatePropagation();
+    if (document.activeElement === ev.target && globalThis.exact) quietly(() => ev.target.blur());
+    return;
+  }
+  // The focus came to the field before the boot's offer, which no longer moves it (focus.js).
+  if (BOOT_AUTOFOCUS && focus && document.activeElement === ev.target && focusable(ev.target)) markOffered(ev.target);
   if (!rebuilt) return;
   // The focus moved with its row (`keep`), whose control heard its own arrive.
-  const focus = ev.type === 'focusin';
   if (!focus && !LOST.has(ev.type)) return;
   ev.stopImmediatePropagation();
   if (!focus) ev.preventDefault();

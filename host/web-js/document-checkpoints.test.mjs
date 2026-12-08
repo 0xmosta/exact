@@ -259,7 +259,8 @@ test('checkpoint replay credits each captured press once', async () => {
   const modules = {
     '/page-checkpoint.js': checkpoint,
     '/web/faults.js': 'export const checkpointFaults = () => [];',
-    '/mount.js': 'export const REPLAY_SITE = "data-exact-replay", documents = d => { globalThis.replay = () => d.early({ at: () => {}, done: () => {} }, document.body)(); };',
+    '/mount.js': 'export const REPLAY_SITE = "data-exact-replay", documents = d => { globalThis.replay = () => d.early({ at: () => {}, done: () => {} }, document.body)(() => {}); };',
+    '/focus.js': 'export const focusable = () => true, markOffered = () => {};',
     '/navigation.js': 'export const clickFromInput = (target, input) => credits.push(input), authoredHref = el => el.getAttribute("href");',
     '/clock.js': 'export const clock = {}, agentMode = () => false;',
     '/route-pattern.js': 'export const canonical = s => s, documentPath = s => s;',

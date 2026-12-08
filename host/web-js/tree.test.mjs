@@ -138,6 +138,9 @@ test.each([false, true])('deferred adoption preserves autofocus suppression (car
     const { prepareDev } = await import('/host/web-js/checkpoint.js');
     const root = document.getElementById('exact-root');
     root.innerHTML = '<div></div>'.repeat(9999) + '<div><input autofocus style="display:none"></div>';
+    // Let the browser flush the served document's own autofocus candidate while the field is hidden, as happens before
+    // the runtime loads on a rendered page.
+    await new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok)));
     const field = root.lastElementChild.firstChild;
     if (carried) {
       const cp = document.createElement('script');
@@ -163,45 +166,139 @@ test.each([false, true])('deferred adoption preserves autofocus suppression (car
     const deferred = adopted;
     field.style.display = '';
     rt.commit(() => {});
-    return { initial, deferred, identity: root.lastElementChild.firstChild === field, focused: document.activeElement === field };
+    // Earlier rows still wait for their adoption slice, so the offer waits until they apply their bindings.
+    const beforeSlices = document.activeElement === field;
+    while (rt.inflight.n) await new Promise(r => setTimeout(r, 0));
+    return { initial, deferred, beforeSlices, identity: root.lastElementChild.firstChild === field, focused: document.activeElement === field };
   }, carried);
-  expect(result).toEqual({ initial: 1, deferred: 2, identity: true, focused: !carried });
+  expect(result).toEqual({ initial: 1, deferred: 2, beforeSlices: false, identity: true, focused: !carried });
 }));
 
-// A row waiting for its adoption slice has run no `h()`: its rendered field is a candidate from the mount's offer on.
-test.each(['earlier', 'parsed'])('a rendered field awaiting adoption is a candidate at mount (%s)', mode => fixture(async page => {
+// A candidate at or after a row still waiting for its adoption slice waits until earlier rows have adopted and applied
+// their live bindings, so a later field cannot steal autofocus ahead of an earlier waiting row.
+test.each(['earlier', 'parsed'])('autofocus waits for earlier pending rows before offering (%s)', mode => fixture(async page => {
   const result = await page.evaluate(async mode => {
     await import('/host/web-js/page-checkpoint.js'); // hears the reader's acts on waiting rows
     const rt = await import('/host/web-js/rt.js');
     const root = document.getElementById('exact-root');
     root.innerHTML = '<div>' + '<div></div>'.repeat(5) + '<div><input autofocus></div>' + '<div></div>'.repeat(4) + '</div><input autofocus>';
     const waiting = root.firstChild.children[5].firstChild, after = root.lastChild;
-    // As the browser's own autofocus does while it parses the page.
-    if (mode === 'parsed') waiting.focus();
+    // The browser's own autofocus focuses the first field, as while it parses a served page, and makes no other later.
+    // On a page that was focused so, the capture script keeps its arrival, marked as the browser's autofocus; on one
+    // where it was not, nothing holds the focus at the boot.
+    await new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok)));
+    if (document.activeElement !== waiting) throw new Error('the browser made no autofocus');
+    if (mode === 'parsed') globalThis.exact = { taps: () => [{ type: 'focus', target: waiting, related: null, auto: true }] };
+    else waiting.blur();
     rt.checkpoint().kept = new Map();
     const now = performance.now.bind(performance);
     let elapsed = now();
     performance.now = () => elapsed += 100;
+    let fieldFocused = 0, listFocusin = 0;
     try {
       rt.mount(() => {
         const list = rt.h(root, 'div', 0, 0, 0);
+        rt.on(list, 'focusin', () => { listFocusin++; }, rt.onFocusWithin);
         rt.each(list, () => Array.from({ length: 10 }, (_, i) => i), item => item(), (p, item) => {
           const row = rt.h(p, 'div', 0, 0, 0);
-          if (item() === 5) rt.h(row, 'input', 0, { autofocus: 'true' }, 0);
+          if (item() === 5) rt.on(rt.h(row, 'input', 0, { autofocus: 'true' }, 0), 'focus', () => { fieldFocused++; }, rt.onFocus);
         }, 1);
         rt.h(root, 'input', 0, { autofocus: 'true' }, 0);
       });
     } finally { performance.now = now; }
-    const atMount = document.activeElement === waiting ? 'waiting' : document.activeElement === after ? 'after' : 'other';
+    const atMount = document.activeElement === waiting ? 'waiting' : document.activeElement === after ? 'after' : 'body';
+    while (rt.inflight.n) await new Promise(r => setTimeout(r, 0));
+    const afterSlices = document.activeElement === waiting ? 'waiting' : document.activeElement === after ? 'after' : 'other';
+    const mountHeard = [fieldFocused, listFocusin];
     if (mode === 'parsed') waiting.blur();
-    // The slice adopts the row, then a commit runs.
-    waiting.dispatchEvent(new Event('input', { bubbles: true }));
     rt.commit(() => {});
     const afterCommit = document.activeElement === waiting ? 'waiting' : document.activeElement === after ? 'after' : 'body';
-    return { atMount, afterCommit, identity: root.firstChild.children[5].firstChild === waiting };
+    return { atMount, afterSlices, afterCommit, identity: root.firstChild.children[5].firstChild === waiting, mountHeard };
   }, mode);
-  // Offered at mount, the waiting field takes the focus (or keeps the parser's); the field after it waits its turn.
-  expect(result).toEqual({ atMount: 'waiting', afterCommit: mode === 'parsed' ? 'after' : 'waiting', identity: true });
+  // While earlier rows wait, the field after the list does not steal focus; once slices adopt through row 5, the
+  // waiting field takes focus once and its `focus` and list's `focusin` hear it once; the field after waits its turn.
+  expect(result).toEqual({ atMount: 'body', afterSlices: 'waiting', afterCommit: mode === 'parsed' ? 'after' : 'waiting', identity: true, mountHeard: [1, 1] });
+}));
+
+// A mount hook that moves focus away from the served field and returns to it during the mount commit runs the field's
+// `focus` handler once; `early()` tracks focus from handoff through mount commit so the stale arrival is not replayed.
+test('a mount hook bouncing focus back to the served field does not replay the stale arrival', () => fixture(async page => {
+  const result = await page.evaluate(async () => {
+    await import('/host/web-js/page-checkpoint.js');
+    const rt = await import('/host/web-js/rt.js');
+    const root = document.getElementById('exact-root');
+    root.innerHTML = '<div><input id="first" autofocus data-exact-on="focus"><input id="second" data-exact-on="focus"></div>';
+    const first = document.getElementById('first');
+    first.focus();
+    // Simulate a reader pressing End in the served autofocus field before boot (`moved: 1`, so `parserAuto` is false).
+    globalThis.exact = { taps: () => [{ type: 'focus', target: first, related: null, auto: true, moved: 1 }] };
+    rt.checkpoint().kept = new Map();
+    const heard = [];
+    rt.mount(() => {
+      const box = rt.h(root, 'div', 0, 0, 0);
+      const f1 = rt.h(box, 'input', 0, { id: 'first', autofocus: 'true', 'data-exact-on': 'focus' }, 0);
+      rt.on(f1, 'focus', () => heard.push('first'), rt.onFocus);
+      const f2 = rt.h(box, 'input', 0, { id: 'second', 'data-exact-on': 'focus' }, 0);
+      rt.on(f2, 'focus', () => heard.push('second'), rt.onFocus);
+      rt.onMount(() => {
+        f2.focus();
+        f1.focus();
+      });
+    });
+    return { heard, active: document.activeElement.id };
+  });
+  expect(result).toEqual({ heard: ['second', 'first'], active: 'first' });
+}));
+
+// A synthetic `FocusEvent` dispatched during mount does not move focus, so it must not suppress replaying the served
+// field's arrival.
+test('a synthetic focus event during mount does not suppress replaying the active field arrival', () => fixture(async page => {
+  const result = await page.evaluate(async () => {
+    await import('/host/web-js/page-checkpoint.js');
+    const rt = await import('/host/web-js/rt.js');
+    const root = document.getElementById('exact-root');
+    root.innerHTML = '<div><input id="first" autofocus data-exact-on="focus"></div>';
+    const first = document.getElementById('first');
+    first.focus();
+    globalThis.exact = { taps: () => [{ type: 'focus', target: first, related: null, auto: true, moved: 1 }] };
+    rt.checkpoint().kept = new Map();
+    const heard = [];
+    rt.mount(() => {
+      const box = rt.h(root, 'div', 0, 0, 0);
+      const f1 = rt.h(box, 'input', 0, { id: 'first', autofocus: 'true', 'data-exact-on': 'focus' }, 0);
+      rt.on(f1, 'focus', () => heard.push('first'), rt.onFocus);
+      rt.onMount(() => {
+        box.dispatchEvent(new FocusEvent('focus'));
+      });
+    });
+    return { heard, active: document.activeElement.id };
+  });
+  expect(result).toEqual({ heard: ['first'], active: 'first' });
+}));
+
+// On a non-adopted boot (`Adopted === false`) of a rendered plan, a mount hook focusing a control whose `focus`
+// handler blurs back to `body` still suppresses the boot autofocus offer for `f1`.
+test('a mount hook focusing and blurring on a non-adopted boot suppresses boot autofocus', () => fixture(async page => {
+  const result = await page.evaluate(async () => {
+    await import('/host/web-js/page-checkpoint.js');
+    const rt = await import('/host/web-js/rt.js');
+    const root = document.getElementById('exact-root');
+    globalThis.exact = { taps: () => [] };
+    rt.checkpoint().kept = null;
+    const heard = [];
+    rt.mount(() => {
+      const box = rt.h(root, 'div', 0, 0, 0);
+      const f1 = rt.h(box, 'input', 0, { id: 'f1', autofocus: 'true', 'data-exact-on': 'focus' }, 0);
+      rt.on(f1, 'focus', () => heard.push('f1'), rt.onFocus);
+      const f2 = rt.h(box, 'input', 0, { id: 'f2', 'data-exact-on': 'focus' }, 0);
+      rt.on(f2, 'focus', () => { heard.push('f2'); f2.blur(); }, rt.onFocus);
+      rt.onMount(() => {
+        f2.focus();
+      });
+    });
+    return { heard, active: document.activeElement.id || document.activeElement.localName };
+  });
+  expect(result).toEqual({ heard: ['f2'], active: 'body' });
 }));
 
 // Rows wait under two lists and under a list inside the first list's rows, with every slice held.
@@ -744,7 +841,11 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`waiting rows pr
     const rt = await import('/host/web-js/rt.js');
     const root = document.getElementById('exact-root'), at = name => root.querySelector(`[data-testid=${name}]`);
     // What capture.js kept of the reader's acts before the runtime ran.
-    globalThis.exact = { taps: () => early.map(([type, name]) => ({ type, target: at(name) })) };
+    globalThis.exact = { taps: () => early.map(([type, name]) => {
+      const target = at(name);
+      return type === 'click' ? { type, target }
+        : { type, target, s: [target.value, target.checked, target.selectionStart, target.selectionEnd, target.selectionDirection] };
+    }) };
     rt.checkpoint().kept = new Map();
     at('pick-15').setAttribute('data-exact-replay', '0 n:15');
     const heard = [];
@@ -867,10 +968,10 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`waiting rows pr
   await changed.evaluate(mount, []);
   await changed.getByTestId('archive-2').evaluate(e => e.focus());
   expect(await state(changed)).toMatchObject({ heard: [], afresh: [2], focus: null,
-    dropped: ['document: a focusin was dropped (its row was built afresh)'] });
+    dropped: ['document: a focus was dropped (its row was built afresh)'] });
   await changed.getByTestId('link-13').evaluate(e => e.focus());
   expect(await state(changed)).toMatchObject({ heard: [], afresh: [2, 13], focus: 'link-13',
-    dropped: ['document: a focusin was dropped (its row was built afresh)'] });
+    dropped: ['document: a focus was dropped (its row was built afresh)'] });
   // A finger's tap is the new button's.
   const touch = await browser.newPage({ hasTouch: true });
   await touch.goto(page.url());

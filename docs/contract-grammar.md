@@ -4012,7 +4012,14 @@ descendant of the same wrapper; compare `relatedTarget` to decide whether
 focus left the subtree. `stopPropagation()` ends Exact's dispatch of that event
 to further ancestor handlers without stopping the DOM event on the web
 ([Events](#events)). Autofocus also delivers focus transitions;
-IDs reflect their value when focus moves.
+IDs reflect their value when focus moves. On a web page drawn before its runtime
+starts (`render=build`), the runtime makes the autofocus again as it starts, on
+the field it names at the reader's viewport, as on a page it draws. Where the
+reader, a script or the address's fragment moved the focus, or the reader acted
+first, the field the focus rests in hears its arrival instead, with the element
+the focus came from, in its place among the reader's other early acts. It does
+not where the field can no longer take the focus or something has since moved
+the focus. A reader who left the focus on the page keeps it there.
 Web, AppKit, UIKit and Linux dispatch these transitions. An edited field sends
 `change`, `blur`, `focusout`, then the next field's `focus`, `focusin`. If `blur`
 removes a wrapper, its `focusout` still runs inside the detached subtree;
