@@ -81,18 +81,19 @@ pub fn encode_optional(
         }
         // A listener's connections are handles a worker's turn cannot hold,
         // as a socket's are (LLP 1133.005); the envelope carries no listener.
+        // A keepalive one crosses as its stand-in, which the rule refuses first.
         Ok(Some(Answer::Later(request)))
             if std::iter::once(&request)
                 .chain(&more)
-                .any(|r| r.listen.is_some()) =>
+                .any(|r| r.listen.is_some() && !r.keepalive) =>
         {
             body["error"] = error_json(&unavailable(
                 "exactListen is unavailable in a worker-placed source; place it on main",
             ));
         }
         Ok(Some(Answer::Later(request))) => {
-            body["request"] = request_json(&request);
-            body["more"] = Json::Array(more.iter().map(request_json).collect());
+            body["request"] = crossing_json(&request);
+            body["more"] = Json::Array(more.iter().map(crossing_json).collect());
         }
         Ok(None) => body["waiting"] = Json::Bool(true),
         Err(error) => body["error"] = error_json(&error),
@@ -265,6 +266,19 @@ fn error_from(error: &Json) -> DataError {
     }
 }
 
+/// A request as it crosses. The envelope carries no surface or listener, and
+/// what it would cross as passes the keepalive rule: a keepalive surface
+/// request or listener crosses as its stand-in (`Request::refused_stand_in`).
+fn crossing_json(request: &Request) -> Json {
+    if !(request.keepalive && (request.surface.is_some() || request.listen.is_some())) {
+        return request_json(request);
+    }
+    let (_, stand_in) = request
+        .refused_stand_in()
+        .expect("a surface or a listener is refused keepalive");
+    request_json(&stand_in)
+}
+
 fn request_json(request: &Request) -> Json {
     json!({
         "continuation": request.continuation,
@@ -295,6 +309,7 @@ fn request_json(request: &Request) -> Json {
         "cache": (request.cache != CacheMode::Unspecified).then(|| request.cache.name()),
         "preload": request.preload,
         "prefetch": request.prefetch,
+        "keepalive": request.keepalive.then_some(true),
         "held": request.held.then_some(true),
         "due_ms": request.due_ms,
         "wake_ms": request.wake_ms,
@@ -441,6 +456,11 @@ fn request_from(json: &Json) -> Result<Request, DataError> {
             Json::Null => false,
             Json::Bool(value) => *value,
             _ => return Err(unavailable("exactPrefetch is true or false")),
+        },
+        keepalive: match &json["keepalive"] {
+            Json::Null => false,
+            Json::Bool(value) => *value,
+            _ => return Err(unavailable("keepalive is true or false")),
         },
         held: json["held"].as_bool().unwrap_or(false),
         due_ms: json["due_ms"].as_u64(),
@@ -740,6 +760,70 @@ mod tests {
         match apply(outcome, &mut Store::default(), &mut Vec::new()).unwrap() {
             Answer::Later(r) => assert!(r.stream && !r.socket && !r.bytes, "{r:?}"),
             _ => panic!("a yield"),
+        }
+    }
+
+    #[test]
+    fn each_keepalive_request_crosses_refused_in_its_own_words_on_its_own_lane() {
+        let refusal = |r: &Request| r.timeout_refusal().or(r.keepalive_refusal());
+        let fetched = |fetch, request: Request| Request {
+            fetch: Some(fetch),
+            ..request
+        };
+        let asked = [
+            fetched(1, Request::capture_surface("ink").keepalive()),
+            fetched(
+                2,
+                Request::capture_surface("ink").timeout(5_000).keepalive(),
+            ),
+            Request {
+                stream: true,
+                bytes: true,
+                ..Request::get("https://x.test/feed")
+                    .independent_http(4096)
+                    .keepalive()
+            },
+            Request::socket("wss://x.test/ws").keepalive(),
+            fetched(
+                3,
+                Request {
+                    stream: true,
+                    ..Request::listen("unix:/tmp/a.sock", Default::default())
+                }
+                .keepalive(),
+            ),
+            Request {
+                stream: true,
+                idle_timeout_ms: Some(0),
+                ..Request::listen("unix:/tmp/a.sock", Default::default())
+            }
+            .keepalive(),
+            // Work a member hands on crosses as itself; the rule refuses it before it runs.
+            Request::continuation::<TestWork>(1)
+                .independent(4096)
+                .keepalive(),
+            Request::get("https://x.test/a"),
+        ];
+        for first in &asked {
+            let outcome = encode_optional(
+                Ok(Some(Answer::Later(first.clone()))),
+                asked.to_vec(),
+                &mut Store::default(),
+                vec![],
+            );
+            let mut more = Vec::new();
+            let Some(Answer::Later(request)) =
+                apply_optional(outcome, &mut Store::default(), &mut Vec::new(), &mut more).unwrap()
+            else {
+                panic!("a yield");
+            };
+            let sent = std::iter::once(first).chain(&asked);
+            assert_eq!(more.len(), asked.len());
+            for (sent, crossed) in sent.zip(std::iter::once(&request).chain(&more)) {
+                assert_eq!(refusal(crossed), refusal(sent), "{sent:?}");
+                assert_eq!(crossed.is_ordered(), sent.is_ordered(), "{sent:?}");
+                assert_eq!(crossed.fetch, sent.fetch, "{sent:?}");
+            }
         }
     }
 

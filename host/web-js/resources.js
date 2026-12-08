@@ -164,6 +164,7 @@ const sameReq = (a, b) =>
   a.http === b.http &&
   a.timeoutMs === b.timeoutMs &&
   a.idleTimeoutMs === b.idleTimeoutMs &&
+  !!a.keepalive === !!b.keepalive &&
   a.cache === b.cache &&
   JSON.stringify(a.longPoll) === JSON.stringify(b.longPoll);
 const send = (t, land) => {

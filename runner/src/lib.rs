@@ -155,7 +155,7 @@ pub use request::{
     LongPoll, Message, Outcome, Placement, Redirect, Reply, Request, RequestClass, RequestOut,
     Response, RetryReader, Retrying, SocketOp, SocketOrigin, SocketSend, SurfaceOutcome,
     SurfaceRequest, Work, BODY_TO_HELD_BYTES, BODY_WRITTEN, LONG_POLL_REPLY, MAX_BODY_FROM_PATH,
-    MAX_BODY_TO_BYTES, MAX_HOST_WORK_BYTES, MAX_TIMEOUT_MS, NATIVE_URL,
+    MAX_BODY_TO_BYTES, MAX_HOST_WORK_BYTES, MAX_KEEPALIVE_BYTES, MAX_TIMEOUT_MS, NATIVE_URL,
 };
 pub use runner::{
     canvas_engine, launch_matches, press_writes_router, routing, virtual_frame, Advanced, Announce,

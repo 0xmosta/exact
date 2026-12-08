@@ -38,6 +38,10 @@ const requestCredentials = (input, init) => {
   const given = init?.credentials;
   return String(given === undefined ? input instanceof Request ? input.credentials : 'same-origin' : given);
 };
+const requestKeepalive = (input, init) => {
+  const given = init?.keepalive;
+  return given === undefined ? input instanceof Request && input.keepalive === true : Boolean(given);
+};
 // Promise reactions and async functions run outside the host's callback wrapper. Their promise's realm owns the
 // rejection; an Error's realm also identifies a callback chained from a host promise, such as a response body read.
 const rejectionOwners = new WeakMap();
@@ -373,11 +377,13 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
         const credentials = requestCredentials(input, superInit);
         if (!['omit', 'same-origin', 'include'].includes(credentials)) throw new TypeError('credentials must be omit, same-origin or include');
         Object.defineProperty(this, 'credentials', { value: credentials });
+        // Nor does it keep `keepalive`, which a fetch of this Request checks (admission.js `keepaliveOf`).
+        Object.defineProperty(this, 'keepalive', { value: requestKeepalive(input, init) });
       }
       clone() {
         const raw = super.clone();
         Object.defineProperty(raw, BODY_KIND, { value: this[BODY_KIND] });
-        return new PageRequest(raw, { credentials: this.credentials });
+        return new PageRequest(raw, { credentials: this.credentials, keepalive: this.keepalive });
       }
     }
     const fetchOwned = async (input, init, admits) => {

@@ -81,7 +81,7 @@ pub enum HttpScheduling {
 }
 
 pub use crate::upload::StreamHead;
-pub use http::{CacheMode, CallId, Redirect};
+pub use http::{CacheMode, CallId, Redirect, MAX_KEEPALIVE_BYTES};
 #[path = "request_preload.rs"]
 mod preload;
 pub use preload::{
@@ -193,6 +193,11 @@ pub struct Request {
     /// Start a preload alongside the caller's ordinary read on Apple, Linux,
     /// Windows and Android hosts (LLP 1162.000 D5).
     pub prefetch: bool,
+    /// Ask the browser's `fetch` to outlive page teardown (`fetch`'s
+    /// `keepalive: true`; LLP 1016 D4, LLP 1162). Honoured on the web for
+    /// plain HTTP requests whose body is at most [`MAX_KEEPALIVE_BYTES`];
+    /// accepted as a validated no-op on native hosts.
+    pub keepalive: bool,
     /// The server may hold the reply until something changes (a long poll;
     /// LLP 1016.000 D9): pending as any request, but no clock waits on it,
     /// neither a jump nor `clock settle` nor `clock data`, and each reply
@@ -344,6 +349,7 @@ impl Request {
             cache: CacheMode::Unspecified,
             preload: None,
             prefetch: false,
+            keepalive: false,
             held: false,
             reach: Default::default(),
             mutation_ticket: None,
@@ -496,6 +502,7 @@ impl Request {
             cache: CacheMode::Unspecified,
             preload: None,
             prefetch: false,
+            keepalive: false,
             held: false,
             reach: Default::default(),
             mutation_ticket: None,
@@ -549,6 +556,7 @@ impl Request {
             cache: CacheMode::Unspecified,
             preload: None,
             prefetch: false,
+            keepalive: false,
             held: false,
             reach: Default::default(),
             mutation_ticket: None,
@@ -854,62 +862,6 @@ impl Request {
                 Some(_) => "exactBodyTo: the response limit must be 1 byte to 1 GiB",
                 None => "independent HTTP response limit must be 1..=64 MiB",
             })
-        } else {
-            None
-        }
-    }
-
-    /// Why this request's idle timeout is refused, if it is: zero, over
-    /// [`MAX_TIMEOUT_MS`], or on anything but a WebSocket, event or byte
-    /// stream, which an upload, a long poll and a listener are not (LLP
-    /// 1016.000 D11). A URL that names no scheme is the web's same-origin
-    /// HTTP, as an upload's is. Every host asks it with
-    /// [`Request::timeout_refusal`].
-    pub fn idle_timeout_refusal(&self) -> Option<&'static str> {
-        let ms = self.idle_timeout_ms?;
-        let scheme = (self.url.split_once(':').map(|(scheme, _)| scheme)).filter(|s| {
-            s.starts_with(|c: char| c.is_ascii_alphabetic())
-                && s.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-        });
-        let taken = self.stream
-            && self.listen.is_none()
-            && self.long_poll.is_none()
-            && !self.upload_progress
-            && scheme.is_none_or(|scheme| {
-                ["ws", "wss", "http", "https"]
-                    .iter()
-                    .any(|known| scheme.eq_ignore_ascii_case(known))
-            });
-        if ms == 0 || ms > MAX_TIMEOUT_MS {
-            Some("an idle timeout must be 1 to 3600000 ms")
-        } else if !taken {
-            Some("only a WebSocket, event or byte stream takes an idle timeout")
-        } else {
-            None
-        }
-    }
-
-    /// Why this request's deadline is refused, if it is: zero, over
-    /// [`MAX_TIMEOUT_MS`], on a stream that is not an upload, or on work
-    /// that is not HTTP.
-    pub fn timeout_refusal(&self) -> Option<&'static str> {
-        if let Some(why) = self.idle_timeout_refusal() {
-            return Some(why);
-        }
-        let ms = self.timeout_ms?;
-        if ms == 0 || ms > MAX_TIMEOUT_MS {
-            Some("a request timeout must be 1 to 3600000 ms")
-        } else if self.stream && !self.upload_progress {
-            Some("a stream has no timeout")
-        } else if self.storage.is_some()
-            || self.continuation.is_some()
-            || self.surface.is_some()
-            || self.is_native()
-            || self.is_auth()
-            || self.is_share_ack()
-        {
-            Some("only HTTP takes a timeout")
         } else {
             None
         }

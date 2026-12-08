@@ -1281,7 +1281,7 @@ fn execute(
         Ok(fetch) => fetch,
         Err(unbound) => return failed(FailureKind::Refused, unbound),
     };
-    if let Some(why) = request.timeout_refusal().or(request.long_poll_refusal()) {
+    if let Some(why) = outcome::http_option_refusal(&request) {
         return failed(FailureKind::Refused, why);
     }
     let limit = body_to::limit(&request);

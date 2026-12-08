@@ -3,7 +3,7 @@ import { rustGrantSet } from './admission-data.js';
 import { boundedHttpBody, longPollRefusal, streamed } from './http-body.js';
 import { rt } from './rt-link.js'; // (rt.js's own, as a lazy chunk takes them)
 import { heldReply } from './held.js';
-// A Rust data module on the JS runtime (LLP 1029.000's seam, ABI 15,
+// A Rust data module on the JS runtime (LLP 1029.000's seam, ABI 16,
 // `logic/abi/src/lib.rs`): the app's module wasm (importing at most the closed
 // deterministic host table, which rust-host.js supplies where the module
 // imports from it; LLP 1069.005 D5) and its plan's source
@@ -11,7 +11,14 @@ import { heldReply } from './held.js';
 // activated, every answer is a synchronous call, as the runner's
 // `DataSource::answer` is. Until then the runtime shows its compiled value or
 // placeholder and asks again at `ready`.
-const ABI = 15, MAX_MESSAGE = 16 << 20, utf8 = new TextEncoder(), text = new TextDecoder(), CALL = Symbol('call'), TARGET = Symbol('target'), CALL_ID = Symbol.for('exact.call-id');
+const ABI = 16, MAX_MESSAGE = 16 << 20, utf8 = new TextEncoder(), text = new TextDecoder(), CALL = Symbol('call'), TARGET = Symbol('target'), CALL_ID = Symbol.for('exact.call-id');
+// `Request::refused_stand_in_at`'s stand-ins, by index: each refused in one rule's words (`timeoutRefusal`, then
+// `keepaliveRefusal`), as the runner's are.
+const REFUSED = 'https://refused.invalid/', REFUSED_STAND_INS = [
+  { url: REFUSED, idleTimeoutMs: 0 }, { url: REFUSED, idleTimeoutMs: 1 }, { url: REFUSED, timeoutMs: 0 },
+  { url: REFUSED, stream: true, timeoutMs: 1 }, { url: 'exact-native:', timeoutMs: 1 }, { url: 'exact-native:' },
+  { url: REFUSED, stream: true }, { url: REFUSED, method: 'POST', bodyFrom: 'app:/refused' }, { url: REFUSED, bodyTo: 'app:/refused' },
+];
 // The page's call ids (LLP 1029.000 §3), outside every module instance, so a replacement never sees one twice.
 let lastCall = 0n;
 const newCall = () => {
@@ -163,11 +170,17 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
     // bad terms cross to host admission so `parse` sees FailureKind::Refused, as for a linked source.
     if (tag === 19) {
       timeoutMs = r.u32(); tag = r.u8();
-      if (![1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20].includes(tag)) throw new Error('invalid timed result');
+      if (![1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20, 21].includes(tag)) throw new Error('invalid timed result');
     }
     if (tag === 20) {
       idleTimeoutMs = r.u32(); tag = r.u8();
-      if (![1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17].includes(tag)) throw new Error('invalid idle-timed result');
+      if (![1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 21].includes(tag)) throw new Error('invalid idle-timed result');
+    }
+    // Keepalive wraps HTTP and its markers alone: other work crosses as its stand-in (22).
+    const keepalive = tag === 21;
+    if (keepalive) {
+      tag = r.u8();
+      if (![1, 6, 9, 10, 11, 12, 13, 14, 15, 22].includes(tag)) throw new Error('invalid keepalive result');
     }
     // A held mark (tag 15, LLP 1016.000 D9) wraps the HTTP result and its other markers.
     const held = tag === 15;
@@ -195,7 +208,14 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
       if (!FAILURE_CLASSES.includes(failure)) throw new Error('invalid failure code');
       throw Object.assign(new Error(message), { [FAILURE_CLASS]: failure, reason, coded: true });
     }
-    const deadlines = { ...(timeoutMs !== undefined ? { timeoutMs } : {}), ...(idleTimeoutMs !== undefined ? { idleTimeoutMs } : {}) };
+    const deadlines = { ...(timeoutMs !== undefined ? { timeoutMs } : {}), ...(idleTimeoutMs !== undefined ? { idleTimeoutMs } : {}), ...(keepalive ? { keepalive: true } : {}) };
+    if (tag === 22 && keepalive) {
+      // A keepalive request the seam could not carry, as its stand-in, then whether it is ordered: this runtime
+      // refuses it on no lane. The stand-in's deadlines are its own.
+      const stand = REFUSED_STAND_INS[r.u8()], lane = r.u8();
+      if (!stand || (lane !== 0 && lane !== 1) || timeoutMs !== undefined || idleTimeoutMs !== undefined) throw new Error('invalid keepalive refusal');
+      return { req: { ...stand, keepalive: true } };
+    }
     // A stream (9), a long poll (10, LLP 1016.000 D8), a two-way socket (11, LLP 1016.003).
     if (tag === 1 || tag === 6 || (tag >= 9 && tag <= 11)) {
       if (prefetch && tag !== 1) throw new Error('exactPrefetch requires a plain HTTP read');

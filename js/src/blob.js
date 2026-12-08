@@ -11,6 +11,11 @@
       HeadersCtor = global.Headers,
       AbortControllerCtor = global.AbortController,
       ReadableStreamCtor = global.ReadableStream,
+      streamLockedDesc =
+        ReadableStreamCtor && ReadableStreamCtor.prototype
+          ? Object.getOwnPropertyDescriptor(ReadableStreamCtor.prototype, "locked")
+          : null,
+      streamLocked = streamLockedDesc && streamLockedDesc.get,
       URLSearchParamsCtor = global.URLSearchParams,
       formText = URLSearchParamsCtor && URLSearchParamsCtor.prototype.toString,
       boundaryCounter = 0;
@@ -401,8 +406,27 @@
       });
       return out;
     }
-    function extractRequestBody(raw) {
+    function isReadableStream(v) {
+      if (v == null || typeof v !== "object") return false;
+      if (streamLocked) {
+        try {
+          Reflect.apply(streamLocked, v, []);
+          return true;
+        } catch (e) {
+          return false;
+        }
+      }
+      return ReadableStreamCtor ? v instanceof ReadableStreamCtor : false;
+    }
+    function extractRequestBody(raw, keepalive) {
       if (raw == null) return { bytes: null, type: null };
+      if (isReadableStream(raw)) {
+        throw new TypeError(
+          keepalive
+            ? "keepalive: ReadableStream request bodies cannot use keepalive"
+            : "Request: ReadableStream request bodies are unavailable; collect the bytes with new Response(body).arrayBuffer() first"
+        );
+      }
       var bf = extractBody(raw);
       if (bf) return bf;
       if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw))
@@ -424,6 +448,7 @@
         redirect = "follow",
         cache = "default",
         signal = null,
+        keepalive = false,
         bodyBytes = null,
         bodyType = null,
         hasNewBody = opts.body != null;
@@ -434,6 +459,7 @@
         redirect = src.redirect;
         cache = src.cache;
         signal = src.signal;
+        keepalive = src.keepalive;
       } else {
         url = domString(input);
         headers = new HeadersCtor();
@@ -450,6 +476,8 @@
         if (["default", "no-store", "reload", "no-cache", "force-cache", "only-if-cached"].indexOf(cache) < 0)
           throw new TypeError("Request: invalid cache mode " + cache);
       }
+      var keepaliveGiven = opts.keepalive;
+      if (keepaliveGiven !== undefined) keepalive = Boolean(keepaliveGiven);
       if (opts.signal !== undefined) signal = opts.signal;
       if (signal === null) signal = new AbortControllerCtor().signal;
       // Fetch's Request constructor: a null init body is none, so the input's body is taken, and only once every
@@ -458,7 +486,7 @@
       if ((hasNewBody || inputBody !== null) && (method === "GET" || method === "HEAD"))
         throw new TypeError("Request with GET/HEAD method cannot have body");
       if (hasNewBody) {
-        var extracted = extractRequestBody(opts.body);
+        var extracted = extractRequestBody(opts.body, keepalive);
         bodyBytes = extracted.bytes;
         bodyType = extracted.type;
       } else if (inputBody !== null) {
@@ -474,11 +502,12 @@
         redirect: redirect,
         cache: cache,
         signal: signal,
+        keepalive: keepalive,
         body: bodyBytes,
         used: false,
       });
     }
-    ["url", "method", "headers", "redirect", "cache", "signal"].forEach(function (prop) {
+    ["url", "method", "headers", "redirect", "cache", "signal", "keepalive"].forEach(function (prop) {
       Object.defineProperty(Request.prototype, prop, {
         get: function () {
           return requireSlot(requests, this, "Request")[prop];
@@ -501,7 +530,6 @@
       destination: { get: function () { requireSlot(requests, this, "Request"); return ""; }, enumerable: true, configurable: true },
       referrer: { get: function () { requireSlot(requests, this, "Request"); return "about:client"; }, enumerable: true, configurable: true },
       integrity: { get: function () { requireSlot(requests, this, "Request"); return ""; }, enumerable: true, configurable: true },
-      keepalive: { get: function () { requireSlot(requests, this, "Request"); return false; }, enumerable: true, configurable: true },
     });
     function consumeReq(req, read) {
       try {
@@ -559,6 +587,7 @@
         redirect: s.redirect,
         cache: s.cache,
         signal: s.signal,
+        keepalive: s.keepalive,
         body: s.body === null ? null : sliceBytes(s.body, 0, s.body.byteLength),
         used: false,
       });
@@ -678,7 +707,8 @@
       var given = init || {},
         options = Object.create(given);
       var hasBody = given.body != null,
-        taking = !hasBody && s.body !== null;
+        taking = !hasBody && s.body !== null,
+        keepalive = given.keepalive;
       if (taking && s.used) throw new TypeError("fetch(): the Request's body was already read");
       Object.defineProperties(options, {
         method: { value: given.method === undefined ? s.method : given.method, enumerable: true },
@@ -687,6 +717,7 @@
         signal: { value: given.signal === undefined ? s.signal : given.signal, enumerable: true },
         cache: { value: given.cache === undefined ? s.cache : given.cache, enumerable: true },
         redirect: { value: given.redirect === undefined ? s.redirect : given.redirect, enumerable: true },
+        keepalive: { value: keepalive === undefined ? s.keepalive : keepalive, enumerable: true },
       });
       // `take` uses the body, which fetch() calls once its checks have passed
       return {

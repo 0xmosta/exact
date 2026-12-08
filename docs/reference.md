@@ -3972,7 +3972,7 @@ The globals beyond the language are the browser's on the web and these on Hermes
 | `TextEncoder`, `TextDecoder`, `TextEncoderStream`, `TextDecoderStream` | `TextEncoder` and `TextEncoderStream` emit UTF-8 (pairing split UTF-16 surrogates across stream chunks and emitting U+FFFD for trailing unpaired surrogates on flush). Hermes 0.4's built-in WHATWG decoder keeps the browser-style encoding labels, including UTF-8 and UTF-16LE/BE, plus `fatal`, streaming and `ignoreBOM` behavior (`typescriptRuntime` 23 for `TextEncoderStream` and `TextDecoderStream`) |
 | `Symbol.dispose`, `Symbol.asyncDispose` | Defined as non-writable well-known symbols before hardening freezes `Symbol` (`typescriptRuntime` 23), so libraries using compiled `using` / `await using` helpers work identically across web and native hosts |
 | `URL`, `URLSearchParams`, `atob`, `btoa` | |
-| `Blob`, `File`, `FormData`, `Request`, `Event`, `EventTarget`, `CustomEvent` | Available on every executor (LLP 1195.000 D5 P0a, `typescriptRuntime` 19). `File.lastModified` reads the virtualized clock. `Blob`, `File`, and `FormData` (RFC 7578 multipart) are accepted as `fetch` and `Response` bodies, and `Response` provides `blob()` and `bytes()`. `Request` wraps URL, method, headers, body, redirect, cache, and signal for `fetch()` |
+| `Blob`, `File`, `FormData`, `Request`, `Event`, `EventTarget`, `CustomEvent` | Available on every executor (LLP 1195.000 D5 P0a, `typescriptRuntime` 19). `File.lastModified` reads the virtualized clock. `Blob`, `File`, and `FormData` (RFC 7578 multipart) are accepted as `fetch` and `Response` bodies, and `Response` provides `blob()` and `bytes()`. In the wasm target's browser realms, whose `Blob` gives up its bytes only after the `fetch` call returns, the page reads a `Blob` or `File` body before the request goes, and one it cannot read (a chosen file since removed) fails the `fetch` as a network error; a `FormData` body, whose size is unknown until it is encoded, is a `TypeError` before sending: send a string, `URLSearchParams`, bytes or a `Blob`. `Request` wraps URL, method, headers, body, redirect, cache, signal, and `keepalive` for `fetch()` |
 | `process` | Minimal frozen shim `{ env: { NODE_ENV }, versions: {}, release: {} }` for isomorphic packages (LLP 1195.000 D1.3) |
 | `crypto.getRandomValues`, `crypto.randomUUID`, `crypto.subtle` | `getRandomValues` and `randomUUID` run inside an answer. Under the driver every host draws a repeatable stream from the launch seed (`agent --seed <n>`, 1 unless given), so every launch at one seed draws the same bytes, and `logs` says so at the first draw; a native drive of the real device (`EXACT_DEVICE=real`) draws the system's. `subtle` supports SHA-256/384/512 `digest`, ECDSA P-256 (`generateKey`, `sign`, `verify`, `importKey`/`exportKey` JWK, kept keys), `HMAC` (SHA-256/384/512), `AES-GCM` (128/256, 12-byte IV, 128-bit tag), `PBKDF2`, `HKDF`, `RSASSA-PKCS1-v1_5` (`verify`, SPKI/JWK), and `Ed25519` (`raw`/`spki`/`pkcs8`/`jwk`) (LLP 1069.005, LLP 1195.000 D5 P0b, `typescriptRuntime` 19), and refuses the rest by name |
 | `AbortController`, `AbortSignal` | `AbortSignal.timeout(ms)` is an answer's timer (below) |
@@ -4710,6 +4710,34 @@ turn or after an `await`, it can). The count covers the data-source API (fetch,
 globals (no boundary there, LLP 1027 D5), is not counted, so an answer awaiting
 it beside a held fetch may count as held. Hermes reaches no such globals.
 
+A small plain HTTP request sent as a web page is hidden or closing can set Fetch's
+`keepalive` flag (`fetch(url, { method: 'POST', body, keepalive: true })` in
+TypeScript, `Request::keepalive()` in Rust; [Fetch
+§5.4](https://fetch.spec.whatwg.org/#requestinit)). On the web (both the JS and
+wasm targets), the host passes `keepalive: true` to `fetch` so the browser can
+finish sending the request after the tab closes; if the page tears down before
+the reply arrives, `parse` (or the `fetch` continuation) is not guaranteed to
+run. Every host enforces the same limits before sending: `keepalive` applies only
+to plain HTTP requests with a single body of at most 64 KiB (65,536 bytes), may
+combine with `exactTimeout` / `Request::timeout(ms)`, and is refused on streams
+(`exactStream`, `exactStreamOpen`, WebSockets, SSE, uploads, long polls),
+`exactBodyFrom`, `exactBodyTo`, `ReadableStream` bodies, non-HTTP work, and
+bodies over 64 KiB (`FailureKind::Refused` in Rust; a `TypeError` in TypeScript
+when `fetch` is called, before a fixture or the network sees the request). The
+size is that of the bytes sent. On the web JS target a `FormData` body of a
+keepalive `fetch` or of a source's `Request` goes as Exact's own multipart
+encoding, and a `Request`'s own body is measured when the source's `Request`
+makes it, so a keepalive `Request` made otherwise (through
+`Request.prototype.clone.call`, say) is refused, as is a body whose size is
+not known when `fetch` is called: a buffer that can resize, or one the realm
+cannot read (in a server render, a `Blob` its host's `Response` made). Concurrent
+keepalive requests whose combined in-flight bytes exceed the browser's page-wide
+64 KiB budget fail through browser Fetch as `Network`. On native hosts, `keepalive` is a validated no-op: in-flight
+effectful requests already outlive ordinary teardown (`Runner::must_finish`), and
+large or long-lived background transfers use `@exact/background-transfer`. Using
+`keepalive` in TypeScript moves `typescriptRuntime` to 27 (`Request.keepalive`
+preserves the flag in Hermes as in browsers).
+
 An answer that keeps coming (LLP 1016.000) is a `fetch` with `exactStream`,
 returned as the answer: `return fetch(url, { exactStream: (event) => value })`. A native app can hold 16 network streams at once. Long polls, event feeds, WebSockets, listeners and running uploads each use one slot. Desktop apps have 16 additional slots for streaming children.
 The promise never settles; each message, and the end, is mapped and commits
@@ -4956,7 +4984,7 @@ every host take it, and Rust sources with `Request::long_poll(cursor, from)` on
 a stream's request. An older prelude would ignore it and open an event stream,
 so it moves `typescriptRuntime` to 3: a native app with a TypeScript data module
 needs a new binary once more. A Rust source's long poll is a new kind on the
-module seam. The Rust module ABI is 15: call ids (LLP 1029.000 §3), request and stream idle deadlines (LLP 1016 D4, LLP 1016.000 D11), socket `notifyWhenLow` (LLP 1016.003 D3), call targets, topic watches, durable writes, held marks (LLP 1016.000 D9), prefetches (LLP 1162.000 D5), preload names (LLP 1162.000 D1), long polls,
+module seam. The Rust module ABI is 16: keepalive (LLP 1016 D4, LLP 1162), call ids (LLP 1029.000 §3), request and stream idle deadlines (LLP 1016 D4, LLP 1016.000 D11), socket `notifyWhenLow` (LLP 1016.003 D3), call targets, topic watches, durable writes, held marks (LLP 1016.000 D9), prefetches (LLP 1162.000 D5), preload names (LLP 1162.000 D1), long polls,
 two-way sockets (LLP 1016.003), cache modes (LLP 1162 D4) and admitted secret names
 (LLP 1048.000 D9) require a matching binary.
 

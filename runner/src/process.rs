@@ -111,6 +111,7 @@ impl Request {
             cache: Default::default(),
             preload: None,
             prefetch: false,
+            keepalive: false,
             held: false,
             listen: None,
             mutation_ticket: None,

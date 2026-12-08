@@ -479,6 +479,23 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                     );
                     Dispatch::Run(Work::Now(Box::new(move || outcome)))
                 }
+                // Keepalive on a member's own work: refused by rule, so its stand-in crosses to `parse`.
+                Ok(Answer::Later(request))
+                    if request.continuation.is_some() && request.keepalive =>
+                {
+                    let child = request.continuation.expect("checked");
+                    if rust {
+                        self.rust.discard(child);
+                    } else {
+                        self.javascript.discard(child);
+                    }
+                    let (_, stand_in) = request
+                        .refused_stand_in()
+                        .expect("work is refused keepalive");
+                    let outcome =
+                        envelope::encode(Ok(Answer::Later(stand_in)), &mut scratch, Vec::new());
+                    Dispatch::Run(Work::Now(Box::new(move || outcome)))
+                }
                 Ok(Answer::Later(request)) if request.continuation.is_some() => {
                     let child = request.continuation.expect("checked");
                     if let Some(Running::Turn { child: c, .. }) = self.sets[set].running.as_mut() {

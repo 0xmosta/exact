@@ -715,6 +715,7 @@ impl<D: DataSource> Runner<D> {
             })
             .or_else(|| request.ceiling_refusal())
             .or_else(|| request.timeout_refusal())
+            .or_else(|| request.keepalive_refusal())
             .or_else(|| request.stream_open_refusal())
         {
             let message = why.to_string();

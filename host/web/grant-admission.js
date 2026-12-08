@@ -303,7 +303,7 @@ export function admitsFetchHop(set, url, self, render, initial) {
   return admittingGrant(set, url, 'fetch', render, false) !== null;
 }
 export const sameOriginRequest = request => new Request(request, {
-  mode: 'same-origin', referrer: request.referrer, referrerPolicy: request.referrerPolicy
+  mode: 'same-origin', referrer: request.referrer, referrerPolicy: request.referrerPolicy, keepalive: request.keepalive
 });
 const isCspHost = host => {
   const body = host.endsWith('.') ? host.slice(0, -1) : host;
@@ -398,5 +398,22 @@ export function timeoutRefusal(req, url = req.url ?? '') {
     if (req.storage != null || req.canvas || req.surface || ['exact-native:', 'exact-auth:', 'exact-share-ack:'].includes(url))
       return 'only HTTP takes a timeout';
   }
+  return null;
+}
+
+// Request keepalive terms (`Request::keepalive_refusal`, LLP 1016 D4, LLP 1162).
+export function keepaliveRefusal(req, url = req.url ?? '') {
+  if (!req.keepalive) return null;
+  if (req.storage != null || req.canvas || req.surface || req.listen || ['exact-native:', 'exact-auth:', 'exact-share-ack:', 'exact-process:'].includes(url))
+    return 'keepalive: only HTTP takes keepalive';
+  if (req.stream || req.socket || req.bytes || req.streamOpen || req.upload || req.longPoll)
+    return 'keepalive: a stream cannot use keepalive';
+  if (/^[a-z][a-z0-9+.-]*:/i.test(url) && !/^https?:/i.test(url))
+    return 'keepalive: only HTTP takes keepalive';
+  if (req.bodyFrom != null) return 'keepalive: cannot be combined with exactBodyFrom';
+  if (req.bodyTo != null) return 'keepalive: cannot be combined with exactBodyTo';
+  const bodyBytes = req.raw?.byteLength ?? req.bodyBytes?.byteLength
+    ?? (typeof req.body === 'string' && req.body ? (req.body.length > 65536 ? req.body.length : new TextEncoder().encode(req.body).byteLength) : 0);
+  if (bodyBytes > 65536) return 'keepalive: request body exceeds 64 KiB';
   return null;
 }

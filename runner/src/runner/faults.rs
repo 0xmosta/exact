@@ -1279,6 +1279,7 @@ impl<D: DataSource> Runner<D> {
         if request.body_from_refusal().is_some()
             || request.body_to_refusal().is_some()
             || request.long_poll_refusal().is_some()
+            || request.keepalive_refusal().is_some()
         {
             return false;
         }
@@ -1352,6 +1353,7 @@ impl<D: DataSource> Runner<D> {
             || request.is_auth()
             || request.is_share_ack()
             || request.surface.is_some()
+            || request.keepalive_refusal().is_some()
         {
             return None;
         }
@@ -1479,3 +1481,7 @@ impl<D: DataSource> Runner<D> {
 #[cfg(test)]
 #[path = "faults_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "fault_prefix_tests.rs"]
+mod prefix_tests;

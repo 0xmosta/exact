@@ -9152,7 +9152,16 @@ a byte stream) takes `exactIdleTimeout: ms` beside `exactStream`: the host
 ends it, as one
 `error` event of kind `"Timeout"`, when nothing has arrived for that long,
 and the app refreshes the resource to open it again (the reference's
-"exactIdleTimeout"); `fail fetch` does not produce it.
+"exactIdleTimeout"); `fail fetch` does not produce it. For small teardown
+requests on the web (analytics or flush beacons sent as a tab hides or closes),
+pass `keepalive: true` on `fetch` in TypeScript or call `Request::keepalive()`
+in Rust: the web host forwards Fetch's `keepalive: true` for plain HTTP requests
+with bodies up to 64 KiB (combinable with `exactTimeout` / `Request::timeout`),
+with no guarantee that `parse` runs after page teardown. Bodies over 64 KiB,
+streams, `exactBodyFrom`, `exactBodyTo`, `ReadableStream` bodies and non-HTTP
+work are refused on every host. On native hosts `keepalive` is a validated
+no-op: in-flight effectful requests are guarded by `must_finish`, and background
+uploads or downloads use `@exact/background-transfer`.
 
 A test whose text depends on the date names its `epoch`; without one it runs at
 the driver's 2026-01-01 UTC. A drive or test whose app talks to a live backend

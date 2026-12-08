@@ -470,6 +470,19 @@ fn turn<D: DataSource>(
                 }
                 return Err(unavailable(request.long_poll_refusal().unwrap_or_default()));
             }
+            // Keepalive on the worker's own work, or on a socket it would refuse to place: the rule refuses it
+            // first, as every host does, so its stand-in crosses to `parse` (`Request::refused_stand_in`).
+            Ok(Some(Answer::Later(request)))
+                if (request.continuation.is_some() || request.socket) && request.keepalive =>
+            {
+                if let Some(token) = request.continuation {
+                    source.discard(token);
+                }
+                let (_, stand_in) = request
+                    .refused_stand_in()
+                    .expect("work or a socket is refused keepalive");
+                return Ok(Some(Answer::Later(stand_in)));
+            }
             // A Rust source's two-way socket (`Request::socket`, LLP 1016.003): its turns
             // are the main thread's, so it is refused rather than opened to only listen.
             // A TypeScript module's socket, whose request names its fetch, listens as

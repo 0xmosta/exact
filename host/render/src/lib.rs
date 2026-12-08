@@ -52,11 +52,10 @@ pub use source::Anonymous;
 pub(crate) use activation::{activation, inference};
 use exact_kernel::Kernel;
 use exact_plan::{Plan, RenderPolicy};
-use exact_runner::{DataSource, Dispatch, FailureKind, Interrupt, Outcome, RequestOut, Runner};
+use exact_runner::{DataSource, Interrupt, Runner};
 use exact_web::document::{
     build_locations, checkpoint, digest, project_at, read_checkpoint, route_at, Document, Site,
 };
-use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -962,54 +961,6 @@ fn activate<D: DataSource>(runner: &mut Runner<D>, until: Instant) -> Result<(),
     Ok(())
 }
 
-/// What the last commit asked for goes to the executor (LLP 1016 D2); a
-/// continuation is dispatched on this thread, after that commit (LLP
-/// 1027.002 D3), and one its source holds waits for a later release.
-/// A render's requests that aren't simply in flight.
-#[derive(Default)]
-struct Held {
-    /// Held by their source until a later commit releases them.
-    parked: BTreeMap<u64, RequestOut>,
-    /// Refused by the environment: the resource keeps its placeholder.
-    refused: BTreeSet<u64>,
-    /// Turned away at the executor's limits: the render is busy.
-    busy: BTreeSet<u64>,
-}
-
-/// The runner holds no refusals in a render, so the ordered fence lifts once
-/// the work admitted before it has drained, as a refusal settles on a host:
-/// what it held is admitted, or the render is busy. A refusal with nothing
-/// in flight lifts again, until something runs or none is held.
-fn lift(executor: &Executor, held: &mut Held) {
-    while executor.ordered_idle() {
-        let refused = executor.resume_ordered();
-        if refused.is_empty() {
-            return;
-        }
-        held.busy
-            .extend(refused.into_iter().map(|(ticket, _)| ticket));
-    }
-}
-
-fn run(executor: &Executor, held: &mut Held, r: RequestOut, dispatch: Dispatch) {
-    let ticket = r.ticket;
-    let admitted = match dispatch {
-        Dispatch::Run(work) => executor.run(r, Some(work)),
-        Dispatch::Held => {
-            if let Some(token) = r.request.continuation {
-                held.parked.insert(token, r);
-            }
-            Ok(())
-        }
-        // A re-ask: settled in its ordered place, no work (LLP 1041 §8.4).
-        Dispatch::Again => executor.again(&r),
-        Dispatch::Host(_) | Dispatch::Missing => executor.run(r, None),
-    };
-    if admitted.is_err() {
-        held.busy.insert(ticket);
-    }
-}
-
 // Losing the log reader must not interrupt a response or SIGTERM's drain.
 fn log(line: std::fmt::Arguments<'_>) {
     use std::io::Write;
@@ -1206,7 +1157,7 @@ mod realm_tests {
 mod fence_tests {
     use super::*;
     use exact_plan::Value;
-    use exact_runner::{Answer, DataError, Outcome, Request, Store};
+    use exact_runner::{Answer, DataError, Dispatch, Outcome, Request, Store};
     use std::sync::atomic::AtomicUsize;
     /// The host work these tests hand out (LLP 1047.001 D12).
     struct TestWork;

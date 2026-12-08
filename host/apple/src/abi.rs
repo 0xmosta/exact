@@ -322,6 +322,7 @@ impl<D: DataSource> Bridge<D> {
                 // request (LLP 1016.000 D8): the executor refuses it, fencing ordered work.
                 if r.request
                     .timeout_refusal()
+                    .or(r.request.keepalive_refusal())
                     .or(r.request.long_poll_refusal())
                     .is_some()
                 {

@@ -9,7 +9,7 @@ use exact_runner::failure::FailureCode;
 use exact_runner::{
     Answer, CacheMode, DataError, DataSource, FailureKind, HttpScheduling, LongPoll, Outcome,
     Overlaid, Redirect, Request, Response, Socket, SocketCall, SocketOp, Store, SurfaceOutcome,
-    SurfaceRequest, Target, Write,
+    SurfaceRequest, Target, Write, MAX_KEEPALIVE_BYTES,
 };
 
 pub mod draw;
@@ -18,7 +18,7 @@ mod random;
 pub mod sources;
 
 /// Seam version, independent of the plan format version.
-pub const ABI: u32 = 15;
+pub const ABI: u32 = 16;
 /// Maximum request or response bytes, enforced on both sides.
 pub const MAX_MESSAGE: usize = exact_runner::MAX_HOST_WORK_BYTES;
 
@@ -568,6 +568,33 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
                 )),
             )
         }
+        // A keepalive request the seam cannot carry, or would carry only by
+        // copying a payload the rule refuses at any size (storage, a surface),
+        // crosses as its stand-in (tag 21, tag 22, the stand-in's index,
+        // whether it is ordered), so `parse` sees the refusal a linked
+        // source's would, on its own lane.
+        Ok(Answer::Later(r))
+            if r.keepalive
+                && (r.storage.is_some()
+                    || r.surface.is_some()
+                    || r.upload_progress
+                    || r.body_from.is_some()
+                    || r.body_to.is_some()
+                    || r.listen.is_some()
+                    || r.stream_open
+                    || r.bytes
+                    || r.continuation.is_some()
+                    || (r.socket && (!r.stream || r.is_process()))
+                    || (r.stream && r.http == HttpScheduling::Ordered)) =>
+        {
+            let (index, _) = r
+                .refused_stand_in()
+                .expect("a keepalive request the seam cannot carry is refused before its body");
+            w.u8(21);
+            w.u8(22);
+            w.u8(index);
+            w.u8(u8::from(r.is_ordered()));
+        }
         // Nor an upload's progress: refused, never sent as a plain stream.
         Ok(Answer::Later(r)) if r.upload_progress => encode_result(
             w,
@@ -736,7 +763,10 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
             w.string(&r.method);
             w.string(&r.url);
             pairs(w, &r.headers);
-            bytes(w, &r.body);
+            // Every host refuses a keepalive body over 64 KiB (`Request::keepalive_refusal`), so the seam
+            // carries one byte past the limit, which keeps the refusal and no reply over `MAX_MESSAGE`.
+            let sent = if r.keepalive { r.body.len().min(MAX_KEEPALIVE_BYTES + 1) } else { r.body.len() };
+            bytes(w, &r.body[..sent]);
             if r.stream {
                 w.u32(r.protocols.len() as u32);
                 for name in &r.protocols {
@@ -797,13 +827,16 @@ fn write_deadlines(w: &mut Writer, r: &Request) {
         w.u8(20);
         w.u32(ms);
     }
+    if r.keepalive {
+        w.u8(21);
+    }
 }
 fn read_result(r: &mut Reader<'_>) -> Result<Result<Answer, DataError>, String> {
     let mut tag = r.u8().map_err(error)?;
     let timeout_ms = if tag == 19 {
         let ms = r.u32().map_err(error)?;
         tag = r.u8().map_err(error)?;
-        if !matches!(tag, 1 | 5..=17 | 20) {
+        if !matches!(tag, 1 | 5..=17 | 20 | 21) {
             return Err("invalid timed result tag".into());
         }
         Some(ms)
@@ -813,13 +846,21 @@ fn read_result(r: &mut Reader<'_>) -> Result<Result<Answer, DataError>, String> 
     let idle_timeout_ms = if tag == 20 {
         let ms = r.u32().map_err(error)?;
         tag = r.u8().map_err(error)?;
-        if !matches!(tag, 1 | 5..=17) {
+        if !matches!(tag, 1 | 5..=17 | 21) {
             return Err("invalid idle-timed result tag".into());
         }
         Some(ms)
     } else {
         None
     };
+    // Keepalive wraps HTTP and its markers alone: other work crosses as its stand-in (22).
+    let keepalive = tag == 21;
+    if keepalive {
+        tag = r.u8().map_err(error)?;
+        if !matches!(tag, 1 | 6 | 9..=15 | 22) {
+            return Err("invalid keepalive result tag".into());
+        }
+    }
     let held = tag == 15;
     if held {
         tag = r.u8().map_err(error)?;
@@ -916,6 +957,19 @@ fn read_result(r: &mut Reader<'_>) -> Result<Result<Answer, DataError>, String> 
             let message = r.string().map_err(error)?;
             Err(DataError::Failed(code, message, r.string().map_err(error)?))
         }
+        // A stand-in's deadlines are its own: wrapped in another's, it would be refused in other words.
+        22 if keepalive && timeout_ms.is_none() && idle_timeout_ms.is_none() => {
+            let index = r.u8().map_err(error)?;
+            let ordered = match r.u8().map_err(error)? {
+                0 => false,
+                1 => true,
+                _ => return Err("invalid keepalive refusal lane".into()),
+            };
+            Ok(Answer::Later(
+                Request::refused_stand_in_at(index, ordered)
+                    .ok_or("invalid keepalive refusal stand-in")?,
+            ))
+        }
         _ => return Err("invalid result tag".into()),
     };
     if let (Some(name), Ok(Answer::Later(request))) = (preload, &mut answer) {
@@ -943,6 +997,12 @@ fn read_result(r: &mut Reader<'_>) -> Result<Result<Answer, DataError>, String> 
         request.timeout_ms = timeout_ms;
         request.idle_timeout_ms = idle_timeout_ms;
     }
+    if keepalive {
+        let Ok(Answer::Later(request)) = &mut answer else {
+            return Err("invalid keepalive result".into());
+        };
+        request.keepalive = true;
+    }
     Ok(answer)
 }
 
@@ -966,6 +1026,7 @@ fn read_http(r: &mut Reader<'_>, tag: u8) -> Result<Request, String> {
         cache: Default::default(),
         preload: None,
         prefetch: false,
+        keepalive: false,
         held: false,
         mutation_ticket: None,
         call: Default::default(),
