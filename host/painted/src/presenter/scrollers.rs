@@ -1126,12 +1126,29 @@ impl<D: DataSource> Presenter<D> {
             .as_ref()
             .filter(|_| s.id != PAGE)
             .is_some_and(|n| crate::paint::zoom::range(n).is_some());
+        let dismiss_pad = node
+            .as_ref()
+            .filter(|_| s.id != PAGE && dismiss == DISMISS_INTERACTIVE)
+            .map_or(0, |n| {
+                let pts = n
+                    .style
+                    .rare
+                    .keyboard_dismiss_padding
+                    .at_basis(&self.host.kernel().env_of(n.id), 0.0)
+                    .max(0.0);
+                if pts.is_finite() {
+                    ((pts * 4.0).round().clamp(0.0, 32767.0) as i32) << 16
+                } else {
+                    0
+                }
+            });
         (if s.axes.0 { X } else { 0 })
             | (if s.axes.1 { Y } else { 0 })
             | (if s.node { NODE } else { 0 })
             | (if zoom { ZOOM } else { 0 })
             | (if barless { BARLESS } else { 0 })
             | dismiss
+            | dismiss_pad
             | refresh
     }
 }

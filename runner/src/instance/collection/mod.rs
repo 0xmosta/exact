@@ -264,6 +264,7 @@ pub(crate) struct Collection {
     into_view_status: Option<(Rc<str>, IntoViewStatus)>,
     /// What the platform covers of the port at its start and end, where a row is not aligned.
     covered: [f64; 2],
+    last_covered: [f64; 2],
     /// Where the window starts before the host reports: 0, a restored
     /// position, or the end.
     start_offset: f64,

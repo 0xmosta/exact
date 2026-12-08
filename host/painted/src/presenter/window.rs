@@ -117,8 +117,8 @@ enum Keyboard {
 #[derive(Default)]
 pub(super) struct State {
     pub(super) status_bar: status_bar::State,
-    window: Option<Window>,
-    feature: Option<folding::Feature>,
+    pub(super) window: Option<Window>,
+    pub(super) feature: Option<folding::Feature>,
     pub(super) has_hinge: bool,
     /// The page's frame in the window as last fitted.
     frame: Option<[f32; 4]>,
@@ -174,11 +174,12 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// Update display scale before [`Presenter::set_window`] lays out the page at the new window size.
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", test))]
     pub(crate) fn set_scale(&mut self, scale: f32) -> Option<String> {
         if !scale.is_finite() || scale <= 0.0 {
             return Some("display scale must be finite and positive".into());
         }
+        #[cfg(target_os = "android")]
         if self.text.borrow_mut().set_advance_density(scale) {
             self.host.runner_mut().kernel_mut().remeasure_text();
         }
@@ -339,7 +340,9 @@ impl<D: DataSource> Presenter<D> {
         let session_band = window_safe;
         let rose = keyboard > self.window.keyboard;
         let moved = self.window.keyboard != keyboard;
-        self.dirty |= self.window.frame != Some(frame) || moved || self.brush.bands != bands;
+        let bands_moved = self.brush.bands != bands;
+        let synced = self.window.owner_syncs;
+        self.dirty |= self.window.frame != Some(frame) || moved || bands_moved;
         self.brush.bands = bands;
         self.window.frame = Some(frame);
         // The size, the insets and the keyboard's overlap in one commit (LLP
@@ -371,6 +374,9 @@ impl<D: DataSource> Presenter<D> {
         if error.is_none() {
             self.window.keyboard = keyboard;
             self.did_accept_keyboard_overlap(keyboard);
+            if bands_moved && self.window.owner_syncs == synced {
+                self.sync_owners();
+            }
         }
         // The shell's bars take their room of the page as it is now placed.
         error = error.or(self.fit_bars());

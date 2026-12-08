@@ -67,7 +67,8 @@ impl<D: DataSource> Presenter<D> {
                 .handlers_of(view)
                 .contains(&EventKind::Scroll)
             {
-                self.collection.scroll_event(view, node.key);
+                self.collection
+                    .scroll_event(view, node.key, self.host.in_act());
                 self.executor.notify();
             }
         }

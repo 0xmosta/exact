@@ -358,6 +358,7 @@ impl Collection {
             request: 0,
             into_view_status: None,
             covered: [0.0; 2],
+            last_covered: [0.0; 2],
             start_offset: 0.0,
             reach,
             keep,

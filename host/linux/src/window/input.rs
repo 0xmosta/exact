@@ -305,6 +305,7 @@ impl Input {
     ) -> Result<(), String> {
         match event {
             WindowEvent::Focused(focused) => {
+                let activated = !self.focused && focused;
                 self.focused = focused;
                 self.previous_click = None;
                 if !focused {
@@ -315,8 +316,16 @@ impl Input {
                     self.preedit = Preedit::Idle;
                     presenter.forget_pads();
                 }
-                presenter.set_window_active(focused);
-                presenter.surface_lifecycle(self.occluded, !focused);
+                if activated {
+                    let occluded = self.occluded;
+                    presenter.person_changed(now_ms, |p| {
+                        p.set_window_active(true);
+                        p.surface_lifecycle(occluded, false);
+                    });
+                } else {
+                    presenter.set_window_active(focused);
+                    presenter.surface_lifecycle(self.occluded, !focused);
+                }
             }
             WindowEvent::Occluded(occluded) => {
                 self.occluded = occluded;

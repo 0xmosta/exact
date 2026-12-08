@@ -222,8 +222,8 @@ impl Collection {
         let port = self.geometry.as_ref().map_or(0.0, |g| g.port_main);
         let [padding_start, padding_end] = self.scroll_padding(u);
         let (inset_start, inset_end) = (
-            padding_start + self.covered[0],
-            padding_end + self.covered[1],
+            padding_start + self.covered[0].max(0.0),
+            padding_end + self.covered[1].max(0.0),
         );
         // The snapport, as offsets from the port's start.
         let (low, high) = (inset_start, (port - inset_end).max(inset_start));
@@ -823,7 +823,7 @@ impl Tree {
         let Some((list, _)) = by_view(&mut self.children, view, &[]) else {
             return false;
         };
-        list.covered = covered.map(|n| if n.is_finite() { n.max(0.0) } else { 0.0 });
+        list.covered = covered.map(|n| if n.is_finite() { n } else { 0.0 });
         true
     }
 

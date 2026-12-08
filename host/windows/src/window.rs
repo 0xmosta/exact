@@ -1243,20 +1243,30 @@ impl<D: DataSource + Default + 'static> App<D> {
                 crate::keyboard::sync(p, Some(modifiers.state()))
             }
             WindowEvent::Focused(focused) => {
+                let activated = !self.focused && focused;
                 self.clicks.clear();
                 if !focused {
                     self.caret.clear();
                 }
-                if focused {
-                    p.refresh_scrollbar_preferences();
-                    p.set_window_active(true);
-                    crate::keyboard::sync(p, None);
-                }
                 self.focused = focused;
-                if focused {
+                let concealed = self.minimized || self.occluded || self.hidden;
+                if activated {
                     crate::clipboard::settle_reveal();
+                    p.person_changed(now, |p| {
+                        p.refresh_scrollbar_preferences();
+                        p.set_window_active(true);
+                        crate::keyboard::sync(p, None);
+                        p.surface_lifecycle(concealed, false);
+                    });
+                } else {
+                    if focused {
+                        p.refresh_scrollbar_preferences();
+                        p.set_window_active(true);
+                        crate::keyboard::sync(p, None);
+                        crate::clipboard::settle_reveal();
+                    }
+                    p.surface_lifecycle(concealed, !focused);
                 }
-                p.surface_lifecycle(self.minimized || self.occluded || self.hidden, !focused);
                 if !focused {
                     // The contact ends, its release perhaps going to another
                     // window; each button and finger down holds a replacement

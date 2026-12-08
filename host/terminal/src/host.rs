@@ -643,19 +643,6 @@ impl<D: DataSource> Host<D> {
         }
     }
 
-    /// Deliver the geometry facts the last layout changed: whether a commit answered them.
-    pub(crate) fn refreshed_geometry(&mut self) -> bool {
-        match self.runner.refresh_geometry() {
-            Ok(receipt) => receipt.is_some(),
-            Err(error) => {
-                crate::term::diagnostic(format_args!(
-                    "terminal geometry: the commit that answered the geometry facts again failed, so they keep their last answers: {error:?}"
-                ));
-                false
-            }
-        }
-    }
-
     pub(crate) fn changed(&mut self) {
         self.painted = None;
         self.generation += 1;

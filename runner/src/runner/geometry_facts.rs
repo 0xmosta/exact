@@ -295,6 +295,14 @@ impl<D: DataSource> Runner<D> {
         self.geometry.owed = !self.owed_deliveries().is_empty();
     }
 
+    /// An external viewport or fold change starts a new unmarked geometry chain at the next layout
+    /// even when no resource reads `exactViewport` to open a commit of its own.
+    pub(super) fn clear_unmarked_committed(&mut self) {
+        if !self.geometry.marked {
+            self.geometry.committed = false;
+        }
+    }
+
     /// Adjust the unmarked geometry chain before a page-layout refresh (Wasm web host, LLP 1123 D17):
     /// `1` continues the current chain across a correction's own resize report, `2` resets the chain
     /// for a fresh external cause, and `3` resets unless the chain is already held at [`BOUND`].

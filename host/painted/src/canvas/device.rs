@@ -201,23 +201,16 @@ impl<D: DataSource + Default> CanvasHost<D> {
             self.scale = told.scale;
             self.force = true;
             crate::fields::rescale(told.scale);
-            if let Some(e) = self.p.set_scale(told.scale) {
-                eprintln!("exact: scale: {e}");
-            }
         }
         let [.., state, axis, start, end] = told.geometry;
-        self.p
-            .folding_feature(state, axis, [start, end].map(|px| px as f32 / told.scale));
-        let epoch = self.p.host().kernel().epoch();
-        if let Some(e) = self.p.set_window(told.window()) {
+        let now = self.now();
+        if let Some(e) = self.p.person_window(
+            now,
+            scale_changed.then_some(told.scale),
+            (state, axis, [start, end].map(|px| px as f32 / told.scale)),
+            told.window(),
+        ) {
             eprintln!("exact: window: {e}");
-        }
-        // Re-layout when scale changed while point dimensions and insets happened to match
-        if scale_changed && self.p.host().kernel().epoch() == epoch {
-            let (w, h) = self.viewport;
-            if let Some(e) = self.p.resize(w, h) {
-                eprintln!("exact: scale: {e}");
-            }
         }
         self.fitted();
     }

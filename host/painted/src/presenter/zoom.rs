@@ -180,6 +180,7 @@ struct Animation {
     to: f32,
     focal: (f32, f32),
     start: f64,
+    act: bool,
 }
 
 struct HandlerTap {
@@ -194,6 +195,7 @@ struct HeldTap {
     at: (f32, f32),
     due: f64,
     contact: Contact,
+    act: bool,
 }
 
 /// Who moves the zoom: what the scroll event and the scroll's end follow.
@@ -382,7 +384,7 @@ impl<D: DataSource> Presenter<D> {
         match mover {
             Mover::Input | Mover::Frame => self.collection_scrolled(id),
             Mover::App => {
-                self.collection.scroll_event(id, key);
+                self.collection.scroll_event(id, key, self.host.in_act());
                 self.executor.notify();
             }
         }
@@ -595,12 +597,14 @@ impl<D: DataSource> Presenter<D> {
     fn animate_zoom(&mut self, id: ViewId, to: f32, focal: (f32, f32)) {
         let from = self.zoom_now(id);
         let start = self.host.now();
+        let act = self.host.in_act();
         if let Some(zoom) = self.zooms.by.get_mut(&id) {
             zoom.animation = Some(Animation {
                 from,
                 to,
                 focal,
                 start,
+                act,
             });
         }
         self.dirty = true;
@@ -638,7 +642,8 @@ impl<D: DataSource> Presenter<D> {
                     zoom.animation = None;
                 }
             }
-            self.move_zoom(id, if t >= 1. { a.to } else { z }, a.focal, Mover::Frame);
+            let to = if t >= 1. { a.to } else { z };
+            self.with_lineage(a.act, |p| p.move_zoom(id, to, a.focal, Mover::Frame));
         }
     }
 
@@ -738,6 +743,7 @@ impl<D: DataSource> Presenter<D> {
             at,
             due: now + DOUBLE_TAP_MS,
             contact,
+            act: self.host.in_act(),
         });
     }
 
@@ -755,8 +761,10 @@ impl<D: DataSource> Presenter<D> {
         }
         let held = self.zooms.held.take()?;
         let now = self.host.now();
-        self.defer_role_recovery(|p| p.press_lifted(held.contact, held.at.0, held.at.1, now))
-            .err()
+        self.with_lineage(held.act, |p| {
+            p.defer_role_recovery(|p| p.press_lifted(held.contact, held.at.0, held.at.1, now))
+        })
+        .err()
     }
 
     fn double_tap_listener(&mut self, at: (f32, f32)) -> Option<NodeKey> {

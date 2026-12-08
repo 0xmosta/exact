@@ -52,7 +52,12 @@ impl<D: DataSource> Presenter<D> {
             || self.bars_ripple_moving()
             || self.surface_ripple_moving()
             || self.stage_moving();
+        let pass_before = self.host.kernel().layout_stamp().2;
+        let height_before = self.host.height_owner();
         let (layout, paint) = self.host.tick_effects(now_ms);
+        if layout {
+            self.note_motion_layout(pass_before, self.host.height_owner().or(height_before));
+        }
         self.release_overdue();
         if layout {
             self.hatches.stale = true;

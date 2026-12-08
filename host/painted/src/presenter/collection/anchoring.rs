@@ -140,12 +140,21 @@ impl<D: DataSource> Presenter<D> {
             return;
         };
         let queued = self.has_pending_scroll(view);
-        self.collection.scroll_events.retain(|(id, _)| *id != view);
+        let queued_act = self
+            .collection
+            .scroll_events
+            .iter()
+            .any(|(id, _, act)| *id == view && *act);
+        let act = self.host.in_act() || queued_act;
+        self.collection
+            .scroll_events
+            .retain(|(id, _, _)| *id != view);
         let owed = self
             .collection
             .owed_scrolls
             .entry(view)
-            .or_insert((key, Some(from)));
+            .or_insert((key, Some(from), act));
+        owed.2 |= act;
         if queued {
             owed.1 = None;
         }
@@ -166,9 +175,9 @@ impl<D: DataSource> Presenter<D> {
             .filter(|view| !self.anchor_scroll_pending(*view))
             .collect();
         for view in released {
-            let (key, from) = self.collection.owed_scrolls.remove(&view).unwrap();
+            let (key, from, act) = self.collection.owed_scrolls.remove(&view).unwrap();
             if from != Some(self.scroll_of(view)) {
-                self.collection.scroll_event(view, key);
+                self.collection.scroll_event(view, key, act);
                 self.executor.notify();
             }
         }
@@ -266,7 +275,7 @@ impl<D: DataSource> Presenter<D> {
             if *offset != was {
                 self.publish_scroll_offset(view);
                 if view != PAGE {
-                    self.collection.scroll_event(view, key);
+                    self.collection.scroll_event(view, key, false);
                     self.executor.notify();
                 }
             }

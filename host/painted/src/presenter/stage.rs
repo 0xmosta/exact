@@ -808,6 +808,48 @@ impl<D: DataSource> Presenter<D> {
         self.stage_presents() && self.front_sheets().next().is_some()
     }
 
+    /// The sheet `modal`'s current predictive-Back scale (`1.0` at rest).
+    pub(in crate::presenter) fn sheet_scale(&self, modal: NodeKey) -> f32 {
+        self.stage
+            .preview
+            .as_ref()
+            .map_or(1.0, |p| p.sheet_scale(modal))
+    }
+
+    /// Skip advancing the fitted-sheet invalidation pass when a motion layout ran only for an
+    /// animated height outside every open fitted sheet (`QUEUE.md`, LLP 1123 D7).
+    pub(super) fn note_motion_layout(&mut self, pass_before: u64, owner: Option<NodeKey>) {
+        if pass_before == self.stage.passes.0
+            && owner.is_some_and(|key| !self.height_owner_affects_fitted_sheet(key))
+        {
+            self.stage_laid_out();
+        }
+    }
+
+    /// Whether a layout pass driven by height animation `owner` can affect any open fitted sheet.
+    fn height_owner_affects_fitted_sheet(&self, owner: NodeKey) -> bool {
+        let fitted: Vec<NodeKey> = self
+            .stage
+            .sheets
+            .iter()
+            .filter(|s| s.measured.is_some())
+            .map(|s| s.modal)
+            .collect();
+        if fitted.is_empty() {
+            return false;
+        }
+        let kernel = self.host.kernel();
+        let Some(owner_id) = kernel.node_by_key(owner).map(|n| n.id) else {
+            return true;
+        };
+        fitted.into_iter().any(|modal| {
+            let Some(modal_id) = kernel.node_by_key(modal).map(|n| n.id) else {
+                return true;
+            };
+            self.is_inside(owner_id, modal_id) || self.is_inside(modal_id, owner_id)
+        })
+    }
+
     fn sheet_visible(&self, kernel: &Kernel, shows: &[ViewId], sheet: &Sheet) -> bool {
         !sheet.covered
             || kernel

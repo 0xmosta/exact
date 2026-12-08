@@ -30,7 +30,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
     pub fn key(&mut self, ch: Option<char>, backspace: bool) {
         self.end_scroll();
         let now = self.now();
-        self.p.key(ch, backspace, now);
+        self.p.person(now, |p| p.key(ch, backspace, now));
         self.force = true;
     }
 
@@ -64,10 +64,13 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// (`Presenter::reader_field_action`).
     pub fn named_key(&mut self, code: &str, key: &str, down: bool, repeat: bool, shift: bool) {
         self.end_scroll();
-        let held = self.p.held & 1;
-        self.p.hold_modifier("ShiftLeft", shift);
-        self.p.hardware_key(code, key, down, repeat);
-        self.p.hold_modifier("ShiftLeft", held != 0);
+        let now = self.now();
+        self.p.person(now, |p| {
+            let held = p.held & 1;
+            p.hold_modifier("ShiftLeft", shift);
+            p.hardware_key(code, key, down, repeat);
+            p.hold_modifier("ShiftLeft", held != 0);
+        });
         self.force = true;
     }
 
@@ -82,11 +85,13 @@ impl<D: DataSource + Default> CanvasHost<D> {
     pub fn back(&mut self, kind: i32, id: u32) -> i32 {
         self.end_scroll();
         let now = self.now();
-        let taken = if kind == 0 {
-            i32::from(self.p.system_back(now))
-        } else {
-            self.p.dispatched_back(kind, id, now)
-        };
+        let taken = self.p.person(now, |p| {
+            if kind == 0 {
+                i32::from(p.system_back(now))
+            } else {
+                p.dispatched_back(kind, id, now)
+            }
+        });
         self.force |= taken == 1;
         taken
     }
@@ -103,12 +108,13 @@ impl<D: DataSource + Default> CanvasHost<D> {
         edge: i32,
     ) -> bool {
         let now = self.now();
-        let previews = if kind == 0 {
-            self.p.back_progress(phase, progress, edge, now)
-        } else {
-            self.p
-                .dispatched_progress(kind, id, phase, progress, edge, now)
-        };
+        let previews = self.p.person(now, |p| {
+            if kind == 0 {
+                p.back_progress(phase, progress, edge, now)
+            } else {
+                p.dispatched_progress(kind, id, phase, progress, edge, now)
+            }
+        });
         self.force = true;
         previews
     }

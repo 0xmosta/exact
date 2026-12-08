@@ -115,6 +115,7 @@ internal class Scrolling(private val view: ExactView) {
         var seen = false
         /** Its `keyboardDismissMode`: 0 nothing, [Dismissal.ON_DRAG] or [Dismissal.INTERACTIVE]. */
         val dismiss get() = (flags shr 6) and 3
+        val dismissPadding get() = ((flags ushr 16) and 0x7FFF) * 0.25f
         fun at(sideways: Boolean) = if (sideways) nowX + pendX else nowY + pendY
         fun start(sideways: Boolean) = if (sideways) minX else minY
         fun end(sideways: Boolean) = if (sideways) maxX else maxY
@@ -822,7 +823,7 @@ internal class Scrolling(private val view: ExactView) {
             if (s != null) {
                 keyed = true
                 // The keyboard follows only a drag up and down.
-                dismissal.began(if (sideways && s.dismiss == Dismissal.INTERACTIVE) 0 else s.dismiss)
+                dismissal.began(if (sideways && s.dismiss == Dismissal.INTERACTIVE) 0 else s.dismiss, s.dismissPadding * view.deviceScale)
             }
         }
         if (rest < 0f && refresh(rest)) return
@@ -1465,7 +1466,7 @@ internal class Scrolling(private val view: ExactView) {
         const val ZOOM_FLAG = 256
         const val DOUBLE_TAP_FLAG = 512
         /** The bits of a scroller's flags its statement is the authority on, and a hit answer only before one. */
-        const val SAID = 4 or 8 or 16 or 32 or 192
+        const val SAID = 4 or 8 or 16 or 32 or 192 or (0x7FFF shl 16)
 
         /** How long after a pull sent `refresh` an app that set no `refreshing` keeps the indicator turning: the iOS
          * host's wait for UIKit's control (`ScrollViewIOS.swift`). */

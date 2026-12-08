@@ -28,6 +28,7 @@ pub(super) struct Glide {
     /// Where the last step put the port: a port found elsewhere was moved
     /// by something else, which ends the glide.
     last: (f32, f32),
+    act: bool,
 }
 
 #[derive(Default)]
@@ -47,7 +48,14 @@ impl Glides {
     }
     /// `id` glides from `from` to `to`, starting at `now`, replacing (and
     /// so retargeting from where it is) a glide it had.
-    pub(super) fn begin(&mut self, id: ViewId, from: (f32, f32), to: (f32, f32), now: f64) {
+    pub(super) fn begin(
+        &mut self,
+        id: ViewId,
+        from: (f32, f32),
+        to: (f32, f32),
+        now: f64,
+        act: bool,
+    ) {
         let last = from;
         self.running.insert(
             id,
@@ -57,6 +65,7 @@ impl Glides {
                 start: now,
                 coast: None,
                 last,
+                act,
             },
         );
     }
@@ -111,7 +120,7 @@ impl<D: DataSource> Presenter<D> {
     pub(super) fn begin_glide(&mut self, id: ViewId, from: (f32, f32), to: (f32, f32)) {
         let now = self.host.now();
         self.snap_requested(id, from, to);
-        self.glides.begin(id, from, to, now);
+        self.glides.begin(id, from, to, now, self.host.in_act());
     }
 
     /// A shared list released on a shell without a native scroll reader.
@@ -142,6 +151,7 @@ impl<D: DataSource> Presenter<D> {
                     start: self.host.now(),
                     last: from,
                     coast: Some(velocity),
+                    act: self.host.in_act(),
                 },
             );
             self.dirty = true;
@@ -225,12 +235,14 @@ impl<D: DataSource> Presenter<D> {
             } else if list {
                 self.scroll.insert(id, next);
                 self.publish_scroll_offset(id);
-                self.collection_glided(id);
+                self.with_lineage(g.act, |p| p.collection_glided(id));
             } else {
                 self.scroll.insert(id, next);
                 self.publish_scroll_offset(id);
-                self.scroll_end_moved(id, scroll_end::Completion::Glide);
-                self.collection_scrolled_or_deferred(id, at);
+                self.with_lineage(g.act, |p| {
+                    p.scroll_end_moved(id, scroll_end::Completion::Glide);
+                    p.collection_scrolled_or_deferred(id, at);
+                });
             }
             if finished && id != PAGE {
                 self.snap_motion_landed(id);

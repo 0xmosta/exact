@@ -30,6 +30,8 @@ struct Identity {
 #[derive(Debug)]
 pub(super) struct Witness {
     epoch: u64,
+    /// `Kernel::layouts()` when this picture was painted (catches safe-area/insets layouts at unchanged epoch).
+    layouts: u64,
     /// `Host::presented_generation` when this picture was painted.
     presented: u64,
     /// The presenter's `boxes_serial` this picture was rendered at.
@@ -285,6 +287,7 @@ impl State {
     pub(super) fn is_current(
         &self,
         epoch: u64,
+        layouts: u64,
         presented: u64,
         viewport: (f32, f32),
         scale: f32,
@@ -295,6 +298,7 @@ impl State {
         }
         self.witness().is_some_and(|w| {
             let current = w.epoch == epoch
+                && w.layouts == layouts
                 && w.presented == presented
                 && w.viewport.0.to_bits() == viewport.0.to_bits()
                 && w.viewport.1.to_bits() == viewport.1.to_bits();
@@ -540,6 +544,7 @@ impl<D: DataSource> Presenter<D> {
         let kernel = self.host.kernel();
         let mut witness = Witness {
             epoch: kernel.epoch(),
+            layouts: kernel.layouts(),
             presented: self.host.presented_generation,
             serial: self.boxes_serial,
             origin: self.display.origin.clone(),

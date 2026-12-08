@@ -741,7 +741,9 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                     if let Some(session) = self.session.as_mut() {
                         warn(session.presenter.advance(now));
                         let host_now = session.presenter.host().now();
-                        session.presenter.status_press(node, host_now);
+                        session
+                            .presenter
+                            .person(host_now, |p| p.status_press(node, host_now));
                     }
                 }
                 return;
@@ -750,7 +752,9 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                 if let Some(session) = self.session.as_mut() {
                     warn(session.presenter.advance(now));
                     let host_now = session.presenter.host().now();
-                    session.presenter.status_menu_invoke(node, action, host_now);
+                    session
+                        .presenter
+                        .person(host_now, |p| p.status_menu_invoke(node, action, host_now));
                 }
                 self.handle_status_exit(events, now);
                 return;
@@ -784,6 +788,7 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
                         &view.window,
                         session.title.caption(&self.app_name),
                         event.window_event,
+                        now,
                     );
                 }
                 return;

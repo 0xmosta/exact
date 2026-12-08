@@ -56,6 +56,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
             colors.roles.tell();
         }
         let mut config = crate::app::Config::from_env_static(plan, compat);
+        config.mark_the_persons_acts();
         let (configured, fine_pointer) = device::configured();
         config.preferences = configured.map(|d| d.launch_preferences(fine_pointer, config.agent));
         if exact_runner::Delivery::default().with_compat(compat).store != '0' {

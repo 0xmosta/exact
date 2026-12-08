@@ -54,10 +54,10 @@ pub(super) struct State {
     queue: VecDeque<ViewId>,
     interaction: Option<ViewId>,
     authored_scroll: Option<bool>,
-    scroll_events: VecDeque<(ViewId, NodeKey)>,
+    scroll_events: VecDeque<(ViewId, NodeKey, bool)>,
     /// Scrollers whose input moved an anchor-corrected model ([`Presenter::owe_scroll`]): the
     /// offset the reader last saw reported, `None` when an earlier move's event was still queued.
-    owed_scrolls: BTreeMap<ViewId, (NodeKey, Option<(f32, f32)>)>,
+    owed_scrolls: BTreeMap<ViewId, (NodeKey, Option<(f32, f32)>, bool)>,
     /// The list's own positions a reader's move carries onto its next input sequence.
     carried: BTreeMap<ViewId, ModelScroll>,
     /// The host runs a scroll's collection pass itself, after the frame it
@@ -238,10 +238,16 @@ impl Cursor {
     }
 }
 impl State {
-    pub(super) fn scroll_event(&mut self, view: ViewId, key: NodeKey) {
-        if !self.scroll_events.contains(&(view, key)) {
-            self.scroll_events.retain(|(id, _)| *id != view);
-            self.scroll_events.push_back((view, key));
+    pub(super) fn scroll_event(&mut self, view: ViewId, key: NodeKey, act: bool) {
+        if let Some(e) = self
+            .scroll_events
+            .iter_mut()
+            .find(|(id, k, _)| (*id, *k) == (view, key))
+        {
+            e.2 |= act;
+        } else {
+            self.scroll_events.retain(|(id, _, _)| *id != view);
+            self.scroll_events.push_back((view, key, act));
         }
     }
     pub(super) fn pending(&self) -> bool {
@@ -706,7 +712,8 @@ impl<D: DataSource> Presenter<D> {
                 // page hears none, its input opening after them (rt.js
                 // `Booting`; Messages' rows opened at scrollLeft 70).
                 if *offset != before && !self.booting {
-                    self.collection.scroll_event(view, node.key);
+                    self.collection
+                        .scroll_event(view, node.key, self.host.in_act());
                     self.executor.notify();
                 }
                 self.dirty = true;
@@ -722,49 +729,6 @@ impl<D: DataSource> Presenter<D> {
                 || live.contains(view)
                 || (cursor.anchored && (*view == PAGE || self.host.kernel().node(*view).is_some()))
         });
-    }
-
-    pub(super) fn has_pending_scroll(&self, view: ViewId) -> bool {
-        self.collection
-            .scroll_events
-            .iter()
-            .any(|(id, _)| *id == view)
-    }
-
-    // Browser scroll events are coalesced per event-loop turn. Report the
-    // current acknowledged position, never an unpresented model target.
-    pub(super) fn dispatch_authored_scroll(&mut self) -> Option<String> {
-        self.release_owed_scrolls();
-        let events = std::mem::take(&mut self.collection.scroll_events);
-        let mut error = None;
-        for (view, key) in events {
-            // The offset the event would report is not yet shown.
-            if self.scroll_owed(view) {
-                self.collection.scroll_event(view, key);
-                continue;
-            }
-            if self.host.kernel().node(view).is_none_or(|n| n.key != key)
-                || self.host.route_visibility(view).0
-                || (self.host.route_visibility(view).1 && !self.tracks_scroll_end(view))
-                || !self
-                    .host
-                    .runner()
-                    .handlers_of(view)
-                    .contains(&EventKind::Scroll)
-            {
-                continue;
-            }
-            // An earlier handler may have changed this pending target. Fold
-            // that change into this event, at its original queue position.
-            self.collection.scroll_events.retain(|(id, _)| *id != view);
-            self.publish_scroll_offset(view);
-            self.sync_scroll_state();
-            let event = self.scroll_event(view);
-            let result = self.host.dispatch_at(view, event, self.host.now());
-            let after = self.after_commit();
-            error = error.or(result).or(after);
-        }
-        error
     }
 
     pub(super) fn anchor_scroll_pending(&self, view: ViewId) -> bool {
@@ -953,7 +917,9 @@ impl<D: DataSource> Presenter<D> {
         // folded into this move's own below.
         self.release_owed_scrolls();
         if moved {
-            self.collection.scroll_events.retain(|(id, _)| *id != view);
+            self.collection
+                .scroll_events
+                .retain(|(id, _, _)| *id != view);
         }
         if let Some(cursor) = self.collection.cursors.get_mut(&view) {
             cursor.reader_moved |= moved;
@@ -1128,7 +1094,7 @@ impl<D: DataSource> Presenter<D> {
     /// `scrollend` once the glide lands. Not the reader's travel: no report.
     pub(super) fn collection_glided(&mut self, view: ViewId) {
         if let Some(key) = self.host.kernel().node(view).map(|n| n.key) {
-            self.collection.scroll_event(view, key);
+            self.collection.scroll_event(view, key, self.host.in_act());
         }
         self.scroll_end_moved(view, Completion::Glide);
         self.executor.notify();
@@ -1287,7 +1253,7 @@ impl<D: DataSource> Presenter<D> {
                         ListAxis::Horizontal => dest.0 = to,
                     }
                     if dest != was || self.glides.has(view) {
-                        self.glides.begin(view, was, dest, now);
+                        self.glides.begin(view, was, dest, now, self.host.in_act());
                     }
                 } else {
                     // An ordinary correction stops a glide where it is, and lands.
@@ -1478,7 +1444,7 @@ impl<D: DataSource> Presenter<D> {
         }
         for &(view, key) in &moved {
             self.publish_scroll_offset(view);
-            self.collection.scroll_event(view, key);
+            self.collection.scroll_event(view, key, self.host.in_act());
         }
         self.sync_collections();
         self.finish_collection_scroll_ends();

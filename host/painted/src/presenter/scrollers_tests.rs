@@ -1404,5 +1404,38 @@ fn a_local_transform_and_the_reader_claim_the_same_physical_direction() {
     }
 }
 
+#[test]
+fn interactive_keyboard_dismiss_padding_encodes_quarter_points_in_reader_flags() {
+    for (mode, padding, expected_qpt) in [
+        ("interactive", "44.25px", 177),
+        ("interactive-with-accessory", "20px", 80),
+        ("on-drag", "44px", 0),
+        ("none", "44px", 0),
+    ] {
+        let source = format!(
+            r#"component App
+  view
+    scroll testId="sc" width=300 height=200 keyboardDismissMode="{mode}" -exact-keyboard-dismiss-padding="{padding}"
+      box width=300 height=600
+"#
+        );
+        let mut p = boot(&source);
+        let sc = id(&p, "sc");
+        let under = p.reader_under(150., 100., 1.);
+        assert_eq!(under[3], sc as i32);
+        assert_eq!(
+            (under[4] >> 16) & 0x7FFF,
+            expected_qpt,
+            "reader_under {mode}"
+        );
+        let all = p.reader_scrollers(&[], 1.).unwrap();
+        assert_eq!(
+            (told(&all, sc).0 >> 16) & 0x7FFF,
+            expected_qpt,
+            "reader_scrollers {mode}"
+        );
+    }
+}
+
 #[path = "scrollers_direction_tests.rs"]
 mod scrollers_direction_tests;

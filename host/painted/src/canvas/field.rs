@@ -37,7 +37,9 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// The reader's field `id` took the focus, or lost it.
     pub fn field_focused(&mut self, id: u32, generation: u32, focused: bool) {
         let now = self.now();
-        self.p.reader_field_focused(id, generation, focused, now);
+        self.p.person(now, |p| {
+            p.reader_field_focused(id, generation, focused, now)
+        });
         self.force = true;
     }
 
@@ -51,15 +53,19 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// selection at `start` to `end`.
     pub fn field_edited(&mut self, id: u32, edit: (u32, u32), value: &str, selection: (u32, u32)) {
         let now = self.now();
-        self.p.reader_field_edited(id, edit, value, selection, now);
+        self.p.person(now, |p| {
+            p.reader_field_edited(id, edit, value, selection, now)
+        });
         self.force = true;
     }
 
     /// The reader's field `id` began to compose, holding `value`, or its
     /// composition ended.
     pub fn field_composing(&mut self, id: u32, generation: u32, composing: bool, value: &str) {
-        self.p
-            .reader_field_composing(id, generation, composing, value);
+        let now = self.now();
+        self.p.person(now, |p| {
+            p.reader_field_composing(id, generation, composing, value)
+        });
         self.force = true;
     }
 
@@ -78,14 +84,17 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// The reader's field `id` moved its selection.
     pub fn field_selected(&mut self, id: u32, generation: u32, selection: (u32, u32)) {
         let now = self.now();
-        self.p.reader_field_selected(id, generation, selection, now);
+        self.p.person(now, |p| {
+            p.reader_field_selected(id, generation, selection, now)
+        });
     }
 
     /// The reader's field `id` had its action key, Enter or Tab pressed
     /// ([`crate::presenter::field_action`]).
     pub fn field_action(&mut self, id: u32, generation: u32, action: i32) {
         let now = self.now();
-        self.p.reader_field_action(id, generation, action, now);
+        self.p
+            .person(now, |p| p.reader_field_action(id, generation, action, now));
         self.force = true;
     }
 }

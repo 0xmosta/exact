@@ -280,6 +280,7 @@ pub(super) struct StagedSheet {
     span: (u32, u32),
     height: u32,
     top: u32,
+    scale: u32,
     sample: u64,
     policy: Option<exact_kernel::KeyboardPolicy>,
 }
@@ -871,6 +872,7 @@ impl<D: DataSource> Presenter<D> {
                     span,
                     height: self.sheet_allocation_height(s).to_bits(),
                     top: self.sheet_top_at(s, now).to_bits(),
+                    scale: self.sheet_scale(modal).to_bits(),
                     sample: self.sheet_sample(route, modal).key(),
                     policy,
                 })

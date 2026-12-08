@@ -75,9 +75,10 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// geometry, or the selected text for a clipboard or share action.
     #[cfg(target_os = "android")]
     pub fn reader_selection(&mut self, action: i32, x: f32, y: f32) -> Option<String> {
-        let reply = self
-            .p
-            .reader_select(action, x / self.scale, y / self.scale, self.scale)?;
+        let (now, scale) = (self.now(), self.scale);
+        let reply = self.p.person(now, |p| {
+            p.reader_select(action, x / scale, y / scale, scale)
+        })?;
         Some(match reply {
             serde_json::Value::String(text) => text,
             geometry => geometry.to_string(),
@@ -123,15 +124,10 @@ impl<D: DataSource + Default> CanvasHost<D> {
         }
         let now = self.now();
         let at = self.input_clock.android(action == 0, at_ns, now);
-        let ((x, y), r) = deliver_touch(
-            &mut self.p,
-            self.scale,
-            action,
-            (x, y),
-            tool,
-            (now, at),
-            Some(crossing),
-        );
+        let scale = self.scale;
+        let ((x, y), r) = self.p.person_if(now, action != 3, |p| {
+            deliver_touch(p, scale, action, (x, y), tool, (now, at), Some(crossing))
+        });
         self.touched(action, x, y, now, r);
         if waited {
             self.p.note_pair(self.scale);
@@ -179,24 +175,25 @@ impl<D: DataSource + Default> CanvasHost<D> {
         // The reader waits on what a second finger makes of the touch.
         let waited = action == 0 || self.p.waits_on_pair();
         let now = self.now();
-        let taken = self
-            .p
-            .canvas_finger(id, action, x / self.scale, y / self.scale, now);
-        if !taken {
-            let pos = (x / self.scale, y / self.scale);
-            let event = self.input_clock.android(false, at_ns, now);
+        let scale = self.scale;
+        let event = self.input_clock.android(false, at_ns, now);
+        let (took_force, cancel_primary) = self.p.person_if(now, action != 3, |p| {
+            let taken = p.canvas_finger(id, action, x / scale, y / scale, now);
+            if taken {
+                return (false, false);
+            }
+            let pos = (x / scale, y / scale);
             let id = id as u64;
             let own = u64::try_from(peer).unwrap_or(u64::MAX);
-            let first = (own, (primary.0 / self.scale, primary.1 / self.scale));
+            let first = (own, (primary.0 / scale, primary.1 / scale));
             let peer = primary.0.is_finite().then_some(first);
             let result = if action == 0 && tool != 1 {
-                Ok(self.p.tracking_transform_pinch())
+                Ok(p.tracking_transform_pinch())
             } else {
-                self.p
-                    .transform_finger((id, pos), peer, action, now, event)
+                p.transform_finger((id, pos), peer, action, now, event)
                     .and_then(|took| {
                         if !took && action == 0 && peer.is_some_and(|p| p.0 == u64::MAX) {
-                            self.p.begin_transform_pinch(first, id, pos, event)
+                            p.begin_transform_pinch(first, id, pos, event)
                         } else {
                             Ok(took)
                         }
@@ -210,23 +207,27 @@ impl<D: DataSource + Default> CanvasHost<D> {
             match result {
                 Ok(false) => {
                     let took = crate::presenter::pointer::finger(
-                        &mut self.p,
-                        id as i32,
-                        action,
-                        pos.0,
-                        pos.1,
-                        tool_kind,
-                        now,
+                        p, id as i32, action, pos.0, pos.1, tool_kind, now,
                     );
                     if took {
-                        self.force |= action != 2;
-                    } else if action == 0 && !crate::presenter::pointer::has_primary(&self.p) {
-                        self.touch(3, x, y, 0, -1, 0);
+                        (action != 2, false)
+                    } else {
+                        (
+                            false,
+                            action == 0 && !crate::presenter::pointer::has_primary(p),
+                        )
                     }
                 }
-                Err(e) => self.p.host_mut().log(e),
-                _ => {}
+                Err(e) => {
+                    p.host_mut().log(e);
+                    (false, false)
+                }
+                _ => (false, false),
             }
+        });
+        self.force |= took_force;
+        if cancel_primary {
+            self.touch(3, x, y, 0, -1, 0);
         }
         if waited {
             self.p.note_pair(self.scale);

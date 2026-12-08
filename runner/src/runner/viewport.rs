@@ -162,6 +162,7 @@ impl<D: DataSource> Runner<D> {
             .media_matches_differ(self.viewport.width, viewport.width);
         let pixel_lengths_changed = self.viewport.device_pixel_ratio != viewport.device_pixel_ratio
             && self.kernel.has_display_lengths();
+        let viewport_changed = self.viewport != viewport || changed;
         let previous = std::mem::replace(&mut self.viewport_geometry, geometry);
         let result = self.replace_viewport_fact(viewport, changed, |r, _, mut readers| {
             if media_changed {
@@ -185,6 +186,8 @@ impl<D: DataSource> Runner<D> {
             self.ids.media_changed = false;
             previous.restore(&mut self.kernel);
             self.viewport_geometry = previous;
+        } else if viewport_changed {
+            self.clear_unmarked_committed();
         }
         result
     }
