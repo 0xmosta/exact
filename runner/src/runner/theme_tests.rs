@@ -595,7 +595,7 @@ fn display_mode_and_fullscreen_changes_leave_themed_surface_without_spurious_com
             Some((1280.0, 720.0)),
             None,
             None,
-            Some((crate::viewport::DisplayMode::Fullscreen, 1.0)),
+            Some((crate::viewport::DisplayMode::Fullscreen, Some(1.0))),
             Some(true),
         )
         .unwrap()

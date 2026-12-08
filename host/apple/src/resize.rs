@@ -239,11 +239,12 @@ impl<D: DataSource> Host<D> {
             ..self.runner.viewport()
         };
         if let Err(e) = candidate.validate() {
-            return self.finish(Batch::new(), Some(format!("viewport: {e:?}")));
+            return self.refuse_call(format!("viewport: {e:?}"));
         }
         self.now_ms = now_ms.max(self.now_ms);
         let (batch, error) = self.settle_resize_clock(Batch::new(), None);
-        self.resize_inner(width, height, None, batch, error, None)
+        self.resize_inner((width, height), None, None, true, batch, error, None)
+            .0
     }
 
     pub(super) fn settle_resize_clock(

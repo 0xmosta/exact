@@ -1,4 +1,4 @@
-//! A candidate may commit only while its carried state and launch geometry are current.
+//! A candidate may commit only while its carried state, launch geometry and preferences are current.
 use super::*;
 impl<D: DataSource> Bridge<D> {
     /// Whether the live runner holds a module replacement back
@@ -41,7 +41,9 @@ impl<D: DataSource> Bridge<D> {
             let faults = candidate.host.runner().faults();
             faults.same_holds(live.runner().faults())
         });
-        if !matches || candidate.geometry != self.launch_layout.geometry {
+        let (width, height) = candidate.host.viewport();
+        let geometry = self.replacement_layout(width, height).geometry;
+        if !matches || candidate.geometry != geometry || candidate.preferences != self.preferences {
             self.discard_plan();
             return Some(self.emit("{\"ops\":[],\"pending\":true}".into()));
         }

@@ -1277,7 +1277,8 @@ package final class Presenter {
             if !batch.ops.isEmpty || batch.rootTabs != nil || batch.routeInspectors != nil || batch.controls || batch.layoutProvisional || stage != nil {
                 textViewportIndex = nil
             }
-            fitDocument()
+            // Not to a layout the window no longer shows: the window's owner holds its extent (`ExactView.fit`)
+            if session?.view?.transitionHeld != true { fitDocument() }
         } else if batch.ops.contains(where: { $0.property != "opacity" && selection.mayMoveParagraph($0.id) }) {
             textViewportIndex = nil
         }

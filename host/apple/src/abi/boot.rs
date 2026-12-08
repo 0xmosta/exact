@@ -23,6 +23,7 @@ pub(super) struct PreparedHost<D: DataSource> {
     pub(super) carried_from: Option<exact_runner::Carried>,
     pub(super) booted_faults: Option<exact_runner::FaultSnapshot>,
     pub(super) geometry: crate::host::LaunchGeometry,
+    pub(super) preferences: exact_runner::Preferences,
 }
 
 impl<D: DataSource> Bridge<D> {

@@ -187,9 +187,14 @@ extension TitleBarAreaMac {
 
 extension ExactSession {
     /// The title-bar area (`TitleBarAreaMac`): x, y, width, height, or none.
-    public func titlebarArea(_ rect: [CGFloat]?) {
-        guard booted, state != .destroyed else { return }
-        apply(runtime.titlebarArea(rect))
+    public func titlebarArea(_ rect: [CGFloat]?) { _ = reportTitlebarArea(rect) }
+
+    @discardableResult
+    package func reportTitlebarArea(_ rect: [CGFloat]?) -> Bool {
+        guard booted, state != .destroyed else { return false }
+        let batch = runtime.titlebarArea(rect)
+        apply(batch)
+        return !batch.refused && !batch.held && !batch.busy
     }
 }
 #endif

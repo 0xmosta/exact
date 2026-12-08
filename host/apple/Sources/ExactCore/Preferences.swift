@@ -23,6 +23,7 @@ public struct Preferences: OptionSet, Sendable {
     public static let screenReaderOff = Self(rawValue: 1 << 17)
     public static let screenReaderOn = Self(rawValue: 2 << 17)
     public static let extraCoarsePointer = Self(rawValue: 1 << 25)
+    public static let fullscreen = Self(rawValue: 1 << 28)
 
     public enum DisplayMode: UInt32, Sendable {
         case standalone, browser, fullscreen, minimalUI, windowControlsOverlay, pictureInPicture, tabbed
@@ -53,7 +54,7 @@ public struct Preferences: OptionSet, Sendable {
     public init(reducedMotion: Bool, reducedTransparency: Bool, contrast: String,
                 dark: Bool, input: Self = .platformInput, gamut: String,
                 highDynamicRange: Bool, displayMode: DisplayMode = .standalone, boldText: Bool,
-                screenReader: String = "unknown") {
+                screenReader: String = "unknown", fullscreen: Bool = false) {
         self = input.union(Self.displayMode(displayMode))
         if reducedMotion { insert(.reducedMotion) }
         if reducedTransparency { insert(.reducedTransparency) }
@@ -66,6 +67,7 @@ public struct Preferences: OptionSet, Sendable {
         if boldText { insert(.boldText) }
         if screenReader == "off" { insert(.screenReaderOff) }
         if screenReader == "on" { insert(.screenReaderOn) }
+        if fullscreen { insert(.fullscreen) }
     }
 }
 

@@ -80,7 +80,7 @@ fn boot_vp(p: &[u8], h: f32, mode: u8, ps: &[Patch<'_>]) -> (Host<NoData>, Strin
 }
 fn view_at(h: &mut Host<NoData>, s: Option<(f32, f32)>, (ins, sz): ViewOpt, at: f64) -> String {
     let (sc, o, at) = (Some(s), Default::default(), Some(at));
-    h.set_view_at(sc, ins, None, sz, None, None, None, &[], &[], o, at)
+    h.set_view_at(sc, ins, None, sz, None, None, None, None, &[], &[], o, at)
 }
 fn ops(b: &str) -> Vec<Json> {
     parse(b)["ops"].as_array().unwrap().clone()

@@ -333,7 +333,7 @@ impl<D: DataSource> Host<D> {
                 Some((f64::from(width), f64::from(height))),
                 None,
                 None,
-                Some((mode, scale)),
+                Some((mode, Some(scale))),
                 None,
             )
         });

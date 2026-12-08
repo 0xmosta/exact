@@ -811,12 +811,13 @@ impl<D: DataSource> Bridge<D> {
         let wall = self.live_clock;
         let ctx = hooks.ctx;
         let launch = self.launch();
+        let layout = self.replacement_layout(width, height);
         match exact_runner::time::launching_with(launch, || {
             Host::boot_stored_after_decode_mode(
                 PlanBytes::input(&plan, entry),
                 data,
                 measurer,
-                self.launch_layout.clone(),
+                layout.clone(),
                 self.boot_viewport(width, height),
                 carried.as_ref(),
                 snapshot,
@@ -859,6 +860,8 @@ impl<D: DataSource> Bridge<D> {
                     .then(crate::batch::take_binary_wire)
                     .flatten();
                 self.output = binary.clone().unwrap_or_else(|| batch.as_bytes().to_vec());
+                debug_assert_eq!(host.viewport(), (width, height));
+                debug_assert_eq!(host.runner().viewport().preferences, self.preferences);
                 self.prepared = Some(PreparedHost {
                     host,
                     batch,
@@ -870,7 +873,8 @@ impl<D: DataSource> Bridge<D> {
                     let_go: false,
                     carried_from: self.host.as_ref().map(Host::carry),
                     booted_faults,
-                    geometry: self.launch_layout.geometry.clone(),
+                    geometry: layout.geometry,
+                    preferences: self.preferences,
                 });
                 self.output.len() as u32
             }

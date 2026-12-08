@@ -1063,12 +1063,17 @@ uint32_t exact_screen(ExactRuntime rt, float width, float height);
  * exact_segments set, then, with 32, the software keyboard's overlap with the
  * viewport (exactViewport().keyboardHeight), then, with 128, the window's
  * aspect-fit guide for the first root (LLP 1123 D16), its x, y, width and
- * height in the view's points, a zero size clearing it, then, with 64, block,
+ * height in the view's points, a zero size clearing it, then, with 256 (never
+ * with 64 or 128), a preferences word whose display mode and full screen
+ * commit with the size, without a resize where no size is given or it is the
+ * viewport's, or, "refused", not at all (LLP 1039 D7), then, with 64, block,
  * placement and owner update records as exact_host_covers kinds 4, 5, 6,
  * 7, 13 and 21, each update checked and applied as exact_host_covers does.
  * The call is exact_screen, exact_insets, exact_regions, exact_resize and a
- * keyboard's segment extents in one batch under one layout. Rects off the grid, or not finite, are refused and change
- * nothing. */
+ * keyboard's segment extents in one batch under one layout. A call the runtime
+ * refuses, such as one with rects off the grid or not finite, is "refused" and
+ * changes nothing, except that the blocks (64) or the aspect-fit guide (128)
+ * it had applied stay. */
 uint32_t exact_view(ExactRuntime rt, size_t len);
 /* @ref LLP 1078 D4: the device's posture (0 continuous, 1 folded) and the
  * viewport segments a fold makes — cols × rows rects, row-major, each

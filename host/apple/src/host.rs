@@ -619,6 +619,7 @@ impl<D: DataSource> Host<D> {
             data.configure_secrets(shared)
                 .map_err(|error| HostError::Layout(format!("shared secrets: {error:?}")))?;
         }
+        let runner_viewport = layout.runner_viewport(viewport)?;
         // A display presents its pictures: `presented` waits for the first's.
         let was = exact_runner::page::set_awaits_present(start_on_frame);
         let platform = if cfg!(target_os = "macos") {
@@ -647,7 +648,7 @@ impl<D: DataSource> Host<D> {
                 carried,
                 snapshot,
                 facts,
-                viewport,
+                runner_viewport,
                 launch,
             )
         });

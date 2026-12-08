@@ -1207,10 +1207,12 @@ package final class Runtime {
         package var keyboard: CGFloat? = nil
         /// The window's aspect-fit guide for the first root in the document's space (LLP 1123 D16); `nil` inside to give it back.
         package var aspectFit: CGRect?? = nil
+        /// The window's display mode and full screen, a preferences word (LLP 1039 D7), committed with `size` when given.
+        package var windowMode: UInt32? = nil
         /// Native block and placement records, as `exact_host_covers` takes them.
         package var blocks = Data()
         package var isEmpty: Bool {
-            screen == nil && insets == nil && regions == nil && size == nil && segments == nil && keyboard == nil && aspectFit == nil && blocks.isEmpty
+            screen == nil && insets == nil && regions == nil && size == nil && segments == nil && keyboard == nil && aspectFit == nil && windowMode == nil && blocks.isEmpty
         }
         package init(screen: CGSize?? = nil, insets: (top: CGFloat, right: CGFloat, bottom: CGFloat, left: CGFloat)? = nil,
                      regions: [CGFloat]?? = nil, size: CGSize? = nil) {
@@ -1228,6 +1230,7 @@ package final class Runtime {
         if change.keyboard != nil { mask |= 32 }
         if !change.blocks.isEmpty { mask |= 64 }
         if change.aspectFit != nil { mask |= 128 }
+        if change.windowMode != nil { mask |= 256 }
         let screen = (change.screen ?? nil) ?? .zero, insets = change.insets ?? (0, 0, 0, 0), size = change.size ?? .zero
         let floats = [screen.width, screen.height, insets.top, insets.right, insets.bottom, insets.left, size.width, size.height]
         let rects = change.segments.map { rects in [UInt32(rects.count)] + rects.flatMap { [$0.minX, $0.minY, $0.width, $0.height].map { Float($0).bitPattern } } } ?? []
@@ -1242,7 +1245,7 @@ package final class Runtime {
         words += floats.map { Float($0).bitPattern }
         words.append(UInt32(regions.count))
         words += regions.map { Float($0).bitPattern }
-        words += rects + keyboard + fit
+        words += rects + keyboard + fit + (change.windowMode.map { [$0] } ?? [])
         var bytes = Data(capacity: words.count * 4)
         for word in words {
             withUnsafeBytes(of: word.littleEndian) { bytes.append(contentsOf: $0) }

@@ -347,6 +347,8 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/scroll-timelines.contract'), '-o', env[`${prefix}_SCROLL_TIMELINES_PLAN`] = resolve(dir, 'scroll-timelines.plan')]);
   // AgentStickyReveal{Mac,IOS}Tests': rows under a sticky header and dock.
   contract([resolve(root, 'host/apple/tests/fixtures/sticky-tap.contract'), '-o', env[`${prefix}_STICKY_TAP_PLAN`] = resolve(dir, 'sticky-tap.plan')]);
+  // DisplayIOSTests': `exactViewport().fullscreen` and `.displayMode` reader (LLP 1039 D7).
+  contract([resolve(root, 'host/apple/tests/fixtures/viewport-fullscreen.contract'), '-o', env[`${prefix}_VIEWPORT_FULLSCREEN_PLAN`] = resolve(dir, 'viewport-fullscreen.plan')]);
   // AgentCheckAppearanceIOSTests': dynamic text colours with CSS transitions under dark `check`.
   contract([resolve(root, 'host/apple/tests/fixtures/check-dark-transition.contract'), '-o', env[`${prefix}_CHECK_DARK_TRANSITION_PLAN`] = resolve(dir, 'check-dark-transition.plan')]);
   // GroupedCustomHeadersIOSTests': section headers of an avatar beside a name.

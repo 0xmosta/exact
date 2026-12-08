@@ -851,7 +851,9 @@ public final class ExactSession {
     @discardableResult
     func boot(size: CGSize?, fallbackSize: (() -> CGSize)?) -> Batch {
         if booted, let plan = app.lastPlan { return reloadSelectedPlan(plan, size: size) }
-        var size = size ?? presenter.viewportSize
+        if let held = restartAfterTransition(size: size) { return held }
+        app.replacements.supersedeSessionBoot(for: self)
+        var size = targetViewportSize(size)
         if !booted, let plan = launchPlan {
             launchPlan = nil
             return boot(plan: plan, size: size)
@@ -884,13 +886,16 @@ public final class ExactSession {
         if booted { text.clearAllEditorReveals() }
         runtime.setProfileResolver(app.resolver)
         let batch = runtime.boot(width: size.width, height: size.height)
-        if batch.error != nil { text.restore(cp) }
+        if batch.error == nil { committedViewportSize = size } else { text.restore(cp) }
         return finishBoot(batch, started: t)
     }
 
     /// Boot from plan bytes as the first boot (a fixture, `EXACT_PLAN`).
     @discardableResult
     public func boot(plan bytes: Data, size: CGSize) -> Batch {
+        if let held = restartAfterTransition(plan: bytes, size: size) { return held }
+        app.replacements.supersedeSessionBoot(for: self)
+        let size = targetViewportSize(size)
         bootedPlan = bytes
         let t = CACurrentMediaTime()
         ApplyProfile.begin(); ExactLaunch.shared.bootEntered(self)
@@ -901,7 +906,7 @@ public final class ExactSession {
         if booted { text.clearAllEditorReveals() }
         runtime.setProfileResolver(app.resolver)
         let batch = runtime.bootPlan(bytes, width: size.width, height: size.height)
-        if batch.error == nil { updateToken = 0; app.invalidateDevGeneration() }
+        if batch.error == nil { committedViewportSize = size; updateToken = 0; app.invalidateDevGeneration() }
         if batch.error != nil { text.restore(cp) }
         return finishBoot(batch, started: t)
     }
@@ -958,7 +963,7 @@ public final class ExactSession {
         let candidate = TextEngine.pair(resolve: { resolver.url($0) }, read: { resolver.bytes($0) }, bundled: { resolver.bundledURL($0) })
         core.measure(with: candidate)
         installControlText(on: candidate)
-        let viewport = size ?? presenter.viewportSize
+        let viewport = targetViewportSize(size)
         primeTime()
         let batch: Batch
         if let module { batch = runtime.prepareModule(bytes, module: module, token: token, width: viewport.width, height: viewport.height, letGo: letGo) }
@@ -973,7 +978,7 @@ public final class ExactSession {
             return nil
         }
         foundFocus = booted && presenter.focusedNode != nil; keptFocus = foundFocus && !batch.replacesTree ? presenter.focusPlace(tree: runtime.ask(exact_tree, "{}")) : nil
-        return Prepared(text: candidate, resolver: resolver, token: token, assetChanges: assets, displacedCompositions: displacedCompositions(batch))
+        return Prepared(text: candidate, resolver: resolver, token: token, viewportSize: viewport, assetChanges: assets, displacedCompositions: displacedCompositions(batch))
     }
 
     func commit(_ candidate: Prepared) -> Batch? {
@@ -1004,6 +1009,7 @@ public final class ExactSession {
         precondition(batch.error == nil, "an accepted session candidate must remain commit-ready")
         text = candidate.text
         text.commitFonts()
+        committedViewportSize = candidate.viewportSize
         updateToken = candidate.token
         notificationHost.replaceBackgroundActions(self)
         return batch
@@ -1042,20 +1048,6 @@ public final class ExactSession {
         finishReplacementActivation(restart: restart, replacesTree: batch.replacesTree)
         if wasBootInFlight { app.sessionBootSettled() }
         if restart { fputs("reloaded \(label)\n", stderr) } // a launch generation's first boot is no reload
-    }
-
-    /// A host may replace one session's plan transactionally; app delivery
-    /// uses prepare/commit across every attached session instead. It refuses
-    /// while an interaction is under way, where `ExactApp.apply` holds.
-    @discardableResult
-    public func apply(_ bytes: Data, label: String = "plan") -> Bool {
-        guard app.replacements.interactionHold(checkMarked: { $0.presenter?.session === self }) == nil,
-              let candidate = prepare(bytes, resolver: app.resolver) else { return false }
-        guard candidate.displacedCompositions.isEmpty else { runtime.discardPlan(); return false }
-        guard let batch = commit(candidate) else { return false }
-        app.invalidateDevGeneration()
-        presentCommitted(batch, label: label)
-        return true
     }
 
     /// A batch into the presenter; frames and the clock follow it; its
@@ -1396,8 +1388,7 @@ public final class ExactSession {
         _ = runtime.setPreferences(preferenceBits())
     }
     var displayModeOverride: UInt32?
-    public func resize(_ size: CGSize) { guard booted, state != .destroyed else { return }; apply(runtime.resize(width: size.width, height: size.height)) }
-    public func insets(top: CGFloat, right: CGFloat, bottom: CGFloat, left: CGFloat) { guard booted, state != .destroyed else { return }; apply(runtime.insets(top: top, right: right, bottom: bottom, left: left)) }
+    public func insets(top: CGFloat, right: CGFloat, bottom: CGFloat, left: CGFloat) { _ = reportInsets(top: top, right: right, bottom: bottom, left: left) }
     func primeView(_ geometry: Runtime.ViewChange, fold: ViewportFold, displayScale: Double) -> Bool {
         guard !booted, state != .destroyed else { return false }
         let view = runtime.view(geometry)
@@ -1407,7 +1398,9 @@ public final class ExactSession {
         if view.error == nil, let screen = geometry.screen { screenSize = screen }
         return view.error == nil && segments.error == nil
     }
-    var screenSize: CGSize? // the screen last told, for the agent's synthetic segments
+    /// The screen and the viewport the runtime last accepted: the agent's synthetic segments divide the screen,
+    /// and a Mac view tells a size again until the runtime accepts it.
+    var screenSize: CGSize?, committedViewportSize: CGSize?
     /// The appearance last reported for the session, and each node view found painting motion in another (a sheet's override, say), by id.
     var schemeDark: Bool?
     var viewDark: [UInt32: Bool] = [:]

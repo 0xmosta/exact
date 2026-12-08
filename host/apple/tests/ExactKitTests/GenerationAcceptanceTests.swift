@@ -238,7 +238,7 @@ final class GenerationAcceptanceTests: XCTestCase {
                 text.install(TextEngine.FontCatalog(catalog))
             }
         } }
-        session.configureCommit(ExactSession.Prepared(text: text, resolver: app.resolver, token: 0))
+        session.configureCommit(ExactSession.Prepared(text: text, resolver: app.resolver, token: 0, viewportSize: CGSize(width: 1, height: 1)))
         session.cancelCommit()
         XCTAssertFalse(available(), "a refused generation must leave process font registration unchanged")
         text.commitFonts()

@@ -389,10 +389,13 @@ final class DocumentWindow: NSObject, NSWindowDelegate, NSWindowRestoration {
     /// (`compose`), which takes none while the window has another.
     private var toolbarAttached = false
     private var enteringFullScreen = false
-    func windowWillEnterFullScreen(_ notification: Notification) { enteringFullScreen = true; coverChrome() }
-    func windowDidEnterFullScreen(_ notification: Notification) { enteringFullScreen = false }
-    func windowDidFailToEnterFullScreen(_ window: NSWindow) { enteringFullScreen = false; coverChrome() }
-    func windowDidExitFullScreen(_ notification: Notification) { coverChrome() }
+    // The view holds its extent through the transition, to tell it with the display mode it ends in
+    func windowWillEnterFullScreen(_ notification: Notification) { view.holdFullScreenTransition(true); enteringFullScreen = true; coverChrome() }
+    func windowDidEnterFullScreen(_ notification: Notification) { enteringFullScreen = false; view.holdFullScreenTransition(false) }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { enteringFullScreen = false; coverChrome(); view.holdFullScreenTransition(false) }
+    func windowWillExitFullScreen(_ notification: Notification) { view.holdFullScreenTransition(true) }
+    func windowDidExitFullScreen(_ notification: Notification) { coverChrome(); view.holdFullScreenTransition(false) }
+    func windowDidFailToExitFullScreen(_ window: NSWindow) { view.holdFullScreenTransition(false) }
     /// Off while the session's toolbar is attached, which takes the window
     /// only while it has no toolbar.
     private func attachToolbar() {
@@ -428,41 +431,49 @@ final class DocumentWindow: NSObject, NSWindowDelegate, NSWindowRestoration {
         if !wanted, sidebar == nil {
             // Neither, before or now: the view is the window's content.
             guard window.contentView !== view else { return }
-            window.contentView = view
-            attachToolbar()
-            coverChrome()
+            view.holdWindowReport {
+                window.contentView = view
+                attachToolbar()
+                coverChrome()
+            }
             return
         }
         // The same columns as before: nothing to compose.
         if let sidebar, wanted, sidebar.hasSidebar == rail { return }
         let was = window.frame, under = window.contentLayoutRect.height
-        if let old = sidebar {
-            old.dismantle()
-            sidebar = nil
-            window.contentViewController = nil
-        }
-        if wanted {
-            // Out of the window's content before the split view takes it.
-            if window.contentView === view || window.contentView == nil { window.contentView = NSView() }
-            // `pageMinimumWidth` bounds the unsplit page; `window.contentMinSize.width` bounds the window, and
-            // `listMinimum`/`detailMinimum` bound a split's columns independently. The navigation family composes it.
-            guard let split = NavigationLink.makeWindowSplit?(view, WindowSplitOptions(autosaveName: sidebarName, minimumPageWidth: pageMinimumWidth, sidebar: rail)) else {
-                window.contentView = view
-                coverChrome()
-                attachToolbar()
-                return
+        // Hold window reports across the temporary detach while installing or removing a sidebar
+        // so a fullscreen window never emits a transient `fullscreen = false` commit.
+        var installed = true
+        view.holdWindowReport {
+            if let old = sidebar {
+                old.dismantle()
+                sidebar = nil
+                window.contentViewController = nil
             }
-            sidebar = split
-            // Full-size content, then the split view: the order AppKit
-            // places a source list's first row by.
-            split.install(in: window)
-        } else {
-            window.contentView = view
+            if wanted {
+                // Out of the window's content before the split view takes it.
+                if window.contentView === view || window.contentView == nil { window.contentView = NSView() }
+                // `pageMinimumWidth` bounds the unsplit page; `window.contentMinSize.width` bounds the window, and
+                // `listMinimum`/`detailMinimum` bound a split's columns independently. The navigation family composes it.
+                guard let split = NavigationLink.makeWindowSplit?(view, WindowSplitOptions(autosaveName: sidebarName, minimumPageWidth: pageMinimumWidth, sidebar: rail)) else {
+                    window.contentView = view
+                    coverChrome()
+                    attachToolbar()
+                    installed = false
+                    return
+                }
+                sidebar = split
+                // Full-size content, then the split view: the order AppKit
+                // places a source list's first row by.
+                split.install(in: window)
+            } else {
+                window.contentView = view
+            }
+            coverChrome()
+            attachToolbar()
+            coverChrome()
         }
-        coverChrome()
-        attachToolbar()
-        coverChrome()
-        guard !window.styleMask.contains(.fullScreen) else { return }
+        guard installed, !window.styleMask.contains(.fullScreen) else { return }
         let height = window.frame.height + under - window.contentLayoutRect.height
         window.setFrame(NSRect(x: was.minX, y: was.maxY - height, width: was.width, height: height), display: false)
     }
