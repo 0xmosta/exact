@@ -432,8 +432,10 @@ extension NavigationHost {
         }
         prepareBar(nav)
         if hatches {
-            stack.showsBar = hatching(nav) { presenter.session?.natives.navigationHatch(nav, built: true, showsBar: stack.showsBar, label: stack.label) } ?? stack.showsBar
             stack.hatched = true
+            let nextShows = hatching(nav) { presenter.session?.natives.navigationHatch(nav, built: true, showsBar: stack.showsBar, label: stack.label) } ?? stack.showsBar
+            guard stacks[ObjectIdentifier(nav)] === stack else { return nav }
+            stack.showsBar = nextShows
         }
         // Hidden for a first route that shows none, before UIKit shows it;
         // `showBar` follows every route from `willShow` on.
@@ -459,12 +461,87 @@ extension NavigationHost {
         return stack
     }
 
+    /// Remove `nav`'s Exact stack record, pop watchers, and delegate without firing the
+    /// retirement hatch yet, returning the stack when its retirement hatch still needs to run.
+    func retireStackRecord(_ nav: UINavigationController) -> NavigationStack? {
+        let id = ObjectIdentifier(nav)
+        stackWrites.removeValue(forKey: id)
+        stackWriteRefusals.removeValue(forKey: id)
+        exhaustedStackWrites.removeValue(forKey: id)
+        unwatchPops(nav)
+        guard let stack = stacks.removeValue(forKey: id) else { return nil }
+        stack.retire()
+        return stack.hatched ? stack : nil
+    }
+
+    /// Empty `nav`'s routes and synchronously flush its navigation bar layout so the outgoing bar
+    /// cannot retain references to `UINavigationItem`s that move to a successor stack.
+    func emptyNavigationController(_ nav: UINavigationController, preservingFront: Bool = false) {
+        let kept = preservingFront ? nav.stackFront.filter { !($0 is PlainTab || $0 is PendingTab) } : []
+        nav.setViewControllers(kept, animated: false)
+        if nav.isViewLoaded {
+            UIView.performWithoutAnimation {
+                nav.navigationBar.setNeedsLayout()
+                nav.navigationBar.layoutIfNeeded()
+            }
+        }
+    }
+
+    /// Detach `nav` from Exact and empty its routes (flushing its navigation bar) before any
+    /// retirement hatch callback can install a successor stack adopting those routes.
+    func detachReleasedStack(_ nav: UINavigationController) -> NavigationStack? {
+        let hatched = retireStackRecord(nav)
+        emptyNavigationController(nav, preservingFront: true)
+        return hatched
+    }
+
+    /// Detach every stack owned by a retiring tab set without firing app callbacks yet,
+    /// returning hatched navigation controllers whose retirement hatches run after teardown.
+    func detachRetiringStacks(splits: [SplitIOS], stacks retiringStacks: [UIViewController],
+                              replacedPinned: [ReplacedPinnedStack],
+                              more retiringMore: UINavigationController?) -> [(UINavigationController, NavigationStack)] {
+        var hatched: [(UINavigationController, NavigationStack)] = []
+        for columns in splits {
+            #if os(iOS)
+            FrameClock.shared.drop(columns.searchState)
+            columns.searchState.showInstalledDetail()
+            columns.searchOwner?.detachSearch()
+            #endif
+            columns.empty.releasePlaceholder()
+            for nav in [columns.list, columns.detail] + [columns.inspector].compactMap({ $0 }) {
+                if let s = detachReleasedStack(nav) { hatched.append((nav, s)) }
+            }
+        }
+        for owner in retiringStacks {
+            let stack = (owner as? PendingTab)?.children.first ?? owner
+            if let nav = stack as? UINavigationController {
+                if let s = detachReleasedStack(nav) { hatched.append((nav, s)) }
+            } else {
+                (stack as? PlainTab)?.show(nil)
+            }
+        }
+        for entry in replacedPinned {
+            if let origNav = entry.original as? UINavigationController, let s = retireStackRecord(origNav) {
+                hatched.append((origNav, s))
+            } else if let origSplit = entry.originalSplit {
+                origSplit.empty.releasePlaceholder()
+                for nav in [origSplit.list, origSplit.detail] + [origSplit.inspector].compactMap({ $0 }) {
+                    if let s = retireStackRecord(nav) { hatched.append((nav, s)) }
+                }
+            }
+        }
+        if let retiringMore, let s = detachReleasedStack(retiringMore) {
+            hatched.append((retiringMore, s))
+        }
+        return hatched
+    }
+
     /// `nav` leaves Exact: its record and its delegate go, and its routes and
     /// a plain tab leave it, as they may go into the next containers (a
     /// remount, new tabs); More keeps its list.
     func release(_ nav: UINavigationController) {
-        retireStack(nav)
-        nav.setViewControllers(nav.stackFront.filter { !($0 is PlainTab) }, animated: false)
+        guard let stack = detachReleasedStack(nav) else { return }
+        _ = presenter.session?.natives.navigationHatch(nav, built: false, showsBar: stack.showsBar, label: stack.label)
     }
 
     /// The `navigation` hatch for a stack built before the module connected
@@ -475,8 +552,10 @@ extension NavigationHost {
               let stack = stacks[ObjectIdentifier(nav)], !stack.hatched else { return }
         prepareBar(nav)
         let before = barShows(nav)
-        stack.showsBar = hatching(nav) { natives.navigationHatch(nav, built: true, showsBar: stack.showsBar, label: stack.label) }
         stack.hatched = true
+        let nextShows = hatching(nav) { natives.navigationHatch(nav, built: true, showsBar: stack.showsBar, label: stack.label) }
+        guard stacks[ObjectIdentifier(nav)] === stack else { return }
+        stack.showsBar = nextShows
         guard barShows(nav) != before else { return }
         showBar(nav, animated: false)
         for case let c as RouteController in nav.viewControllers { c.projectedSource = nil; c.projectedFaces = nil }
@@ -992,6 +1071,9 @@ extension NavigationHost {
     #endif
 
     func hatchRoute(_ c: RouteController, in stack: UIViewController, source: BarSource, scroll: UIScrollView?, afterHatch: () -> Void = {}) {
+        // Temporary stack migration during `unpinSingleStack` / decline restoration defers `routeHatch`
+        // until the surviving stack runs `replayHatches` or `prepareUnpinnedNav`.
+        guard !tabHandoff.deferRouteHatches else { return }
         let dataset = c.node.props["dataset"]
         let nav = stack as? UINavigationController
         let signature = HatchSource(bar: source, navigation: ObjectIdentifier(stack), dataset: dataset ?? "",

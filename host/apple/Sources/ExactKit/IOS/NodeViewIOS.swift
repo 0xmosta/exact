@@ -487,7 +487,14 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// A tap focuses only a node that asked for focus: UIKit's buttons never become first responder from a
     /// touch, though Tab and `focus(id)` reach them
     var focusesOnPress: Bool { canBecomeFirstResponder && asksForFocus }
-    package override var canBecomeFirstResponder: Bool { !formDisabled && !inert && !cssVisibilityHidden && !isHidden && field == nil && textArea == nil && (kind == "button" || isNativeButton || isRadio || asksForFocus) }
+    /// Temporary hook observed during a declined legacy `tabContainer` offer so explicit
+    /// `resignFirstResponder()` under a focusable `NodeView` ancestor is still distinguished
+    /// from involuntary view detachment.
+    package static var onFirstResponderRebaseQuery: ((NodeView) -> Void)?
+    package override var canBecomeFirstResponder: Bool {
+        NodeView.onFirstResponderRebaseQuery?(self)
+        return !formDisabled && !inert && !cssVisibilityHidden && !isHidden && field == nil && textArea == nil && (kind == "button" || isNativeButton || isRadio || asksForFocus)
+    }
     package override func becomeFirstResponder() -> Bool {
         guard !formDisabled, !inert, !cssVisibilityHidden, !keepsFocus(from: self) else { return false }
         let ok = super.becomeFirstResponder()

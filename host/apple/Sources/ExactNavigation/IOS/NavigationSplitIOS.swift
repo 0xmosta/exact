@@ -135,11 +135,14 @@ extension NavigationHost {
         return split
     }
 
-    func startSplit(_ split: SplitIOS, first: [RouteController]) {
+    func startSplit(_ split: SplitIOS, first: [RouteController], forTab: Bool = false) {
+        let gen = tabHandoff.generation
         let list = split.list, detail = split.detail
         let firstDetail = first.dropFirst().first
         prepareRoutes(Array(first.prefix(1)), in: list, splitDetail: .incoming(firstDetail))
+        if forTab, tabHandoff.generation != gen { return }
         prepareRoutes(Array(first.dropFirst()), in: detail)
+        if forTab, tabHandoff.generation != gen { return }
         // The detail's column keeps its bar, the empty detail's too (LLP 1127 D7)
         let hidden = !barShows(detail)
         detail.setNavigationBarHidden(hidden, animated: false)

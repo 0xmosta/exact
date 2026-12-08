@@ -399,7 +399,7 @@ private final class SearchHatchStub: NativeModuleHosting {
     func scopesChanged() {}
     func flushScopes() {}
     func windowLeaving(_ window: FocusWindow?) {}
-    var hasTabHatches: Bool { hatchesConnected }
+    var hasTabContainerHatch: Bool { hatchesConnected }
     func tabsHatch(_ controller: AnyObject?, event: UInt32, index: Int) { onTabs?(controller, event) }
     func tabContainerHatch(names: [String], nodes: [UInt32], selected: Int, controllers: [AnyObject]) -> AnyObject? { nil }
     func tabNodesChanged(_ nodes: [UInt32]) {}

@@ -114,7 +114,12 @@ extension NodeView {
 /// Bound focus search to a native route or modal presentation, as the
 /// document viewport does (LLP 1123 D2).
 package final class PresentationMount: UIView {
+    package var willLeaveWindow: (() -> Void)?
     package var didLeaveWindow: (() -> Void)?
+    package override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil, window != nil { willLeaveWindow?() }
+    }
     package override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil { didLeaveWindow?() }

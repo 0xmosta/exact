@@ -101,6 +101,8 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// it leaves the tabs, even if the same container takes them again.
     private(set) var tabOwnerTerm = 0
     var tabsHatched = false, tabContainerAsked = false, routerTab = -1
+    /// Transient cold-launch `tabContainer` handoff, re-entrancy, and retirement state (`TabsIOS.swift`).
+    var tabHandoff = TabHandoffState()
     /// The router's tab's root route when a tap reselects it at that root,
     /// kept from `shouldSelect` to `didSelect` to scroll it to its top.
     weak var reselected: RouteController?
@@ -661,7 +663,26 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         if let tabs = p.tabs {
             for (index, panel) in tabs.panels.enumerated() {
                 if let tab = tabStacks[panel.id] as? PendingTab, tab.children.isEmpty, !p.wanted[index].isEmpty {
-                    tab.install(makeTabStack(panel.id, base(p.wanted[index]), navigation: tab.navigation))
+                    let gen = tabHandoff.generation
+                    let made = makeTabStack(panel.id, base(p.wanted[index]), navigation: tab.navigation)
+                    guard tabHandoff.generation == gen, tabStacks[panel.id] === tab else {
+                        if let nav = made as? UINavigationController {
+                            release(nav)
+                        } else if let columns = tabSplits[panel.id], columns.controller === made {
+                            tabSplits.removeValue(forKey: panel.id)
+                            if split === columns { split = nil }
+                            if primaryNavigation === columns.list || primaryNavigation === columns.detail
+                                || (columns.inspector != nil && primaryNavigation === columns.inspector) {
+                                primaryNavigation = nil
+                            }
+                            releaseSplitColumns(columns)
+                        } else {
+                            (made as? PlainTab)?.show(nil)
+                        }
+                        syncNextTurn()
+                        return
+                    }
+                    tab.install(made)
                 }
             }
             let nextSplit = tabSplits[tabs.panels[p.at].id]
@@ -1399,14 +1420,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// A stack Exact retired: its delegate slot leaves Exact, and its handle
     /// goes.
     func retireStack(_ nav: UINavigationController) {
-        let id = ObjectIdentifier(nav)
-        stackWrites.removeValue(forKey: id)
-        stackWriteRefusals.removeValue(forKey: id)
-        exhaustedStackWrites.removeValue(forKey: id)
-        unwatchPops(nav)
-        guard let stack = stacks.removeValue(forKey: id) else { return }
-        stack.retire()
-        guard stack.hatched else { return }
+        guard let stack = retireStackRecord(nav) else { return }
         _ = presenter.session?.natives.navigationHatch(nav, built: false, showsBar: stack.showsBar, label: stack.label)
     }
 
