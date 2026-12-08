@@ -736,6 +736,8 @@ impl<D: DataSource> Runner<D> {
                 a.needs_apply = self.focus_yield(mark);
                 a.receipts
                     .extend(woke.into_iter().map(|receipt| Timed { at_ms, receipt }));
+                // The wakes and calls read a live clock again: report where they left it.
+                a.now_ms = self.now_ms;
                 a.error = error;
             }
             return a;
@@ -749,6 +751,7 @@ impl<D: DataSource> Runner<D> {
         let (expired, error) = self.expire_wake();
         a.receipts
             .extend(expired.into_iter().map(|receipt| Timed { at_ms, receipt }));
+        a.now_ms = self.now_ms;
         if error.is_some() {
             a.error = error;
             return a;
