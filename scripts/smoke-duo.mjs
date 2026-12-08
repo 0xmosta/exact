@@ -399,23 +399,23 @@ async function suite({ open: openSession, check: record }, reset) {
     check(text('fact-h') === String(h) && text('fact-v') === String(v), `${tag}: the screen prints ${text('fact-h')}×${text('fact-v')}, layout.env ${h}×${v}`);
     check(text('fact-size') === `${l.viewport.w}×${l.viewport.h}`, `${tag}: fact-size ${text('fact-size')} vs layout ${l.viewport.w}×${l.viewport.h}`);
     check(l.env['device-posture'] === (two ? 'folded' : 'continuous'), `${tag}: layout.env reports posture ${l.env['device-posture']}`);
-    // The panes meet in the middle of the band between the two rects, cut where the routes end (`routesEnd`), whichever
-    // axis the device splits (across: each pane the routes' height; down: each the viewport's width, the lower one ending
-    // with the routes). The detail's scroller reaches the viewport's right edge, under the Duo's side bar.
-    const list = box(l, 'pane-list'), detail = box(l, 'pane-detail'), scroller = box(l, 'detail-scroll'), end = await routesEnd(s, l, tag);
+    // Folded, each pane takes its own segment around the band with the hairline at `mid`; flat, they meet at 50%.
+    // The detail scroller reaches the right edge and ignores container insets (no horizontal inset under the side bar).
+    const list = box(l, 'pane-list'), detail = box(l, 'pane-detail'), line = box(l, 'pane-line'), scroller = box(l, 'detail-scroll'), end = await routesEnd(s, l, tag);
     const panes = `list ${JSON.stringify(list)} detail ${JSON.stringify(detail)}`;
     if (segs?.length === 2 && (h === 2 || v === 2)) {
       const [a, b] = segs, down = v === 2, mid = down ? (a[1] + a[3] + b[1]) / 2 : (a[0] + a[2] + b[0]) / 2;
-      check(list && detail && (down
-        ? near(list.w, l.viewport.w) && near(detail.w, l.viewport.w) && onGrid(list.y, a[1]) && onGrid(list.y + list.h, mid) && onGrid(detail.y, mid) && onGrid(detail.y + detail.h, Math.min(b[1] + b[3], end))
-        : onGrid(list.x, a[0]) && onGrid(list.x + list.w, mid) && onGrid(detail.x, mid) && onGrid(detail.x + detail.w, b[0] + b[2]) && near(list.y, a[1]) && near(detail.y, b[1]) && near(list.h, end - a[1]) && near(detail.h, end - b[1])),
-      `${tag}: the panes meet at ${mid}, in the band between the segments ${JSON.stringify(segs)} (${h}×${v}), above ${end}: ${panes}`);
+      check(list && detail && line && (down
+        ? near(list.w, l.viewport.w) && near(detail.w, l.viewport.w) && onGrid(list.y, a[1]) && onGrid(list.y + list.h, a[1] + a[3]) && onGrid(detail.y, b[1]) && onGrid(detail.y + detail.h, Math.min(b[1] + b[3], end)) && onGrid(line.y + line.h, mid)
+        : onGrid(list.x, a[0]) && onGrid(list.x + list.w, a[0] + a[2]) && onGrid(detail.x, b[0]) && onGrid(detail.x + detail.w, b[0] + b[2]) && near(list.y, a[1]) && near(detail.y, b[1]) && near(list.h, end - a[1]) && near(detail.h, end - b[1]) && onGrid(line.x + line.w, mid)),
+      `${tag}: the panes take their segments ${JSON.stringify(segs)} (${h}×${v}) with the line at ${mid}, above ${end}: ${panes}`);
     }
     // One segment: side by side where the window is at least 700 points wide, meeting in its middle, else the list above
     // the detail, meeting halfway down
     else if (l.viewport.w >= 700) check(list && detail && near(list.x, 0) && onGrid(list.w, l.viewport.w / 2) && onGrid(detail.x, l.viewport.w / 2) && onGrid(detail.x + detail.w, l.viewport.w) && near(detail.y, list.y) && onGrid(detail.y + detail.h, end), `${tag}: the list beside the detail, meeting in the middle, ending with the routes at ${end}: ${panes}`);
     else check(list && detail && near(list.w, l.viewport.w) && near(detail.w, l.viewport.w) && onGrid(detail.y, list.y + list.h) && onGrid(detail.y + detail.h, end), `${tag}: the list above the detail, meeting, ending with the routes at ${end}: ${panes}`);
     check(scroller && onGrid(scroller.x + scroller.w, l.viewport.w), `${tag}: the detail's scroller reaches the viewport's right edge ${l.viewport.w}: ${JSON.stringify(scroller)}`);
+    check(scroller && (!scroller.port || near(scroller.port[2], scroller.w)), `${tag}: the detail's scroller keeps its full port width (no horizontal container inset): ${JSON.stringify(scroller)}`);
     // Stacked, the list's scroller reaches it too, under the Duo's side bar on the closed Duo
     const listScroller = box(l, 'item-list');
     if (v === 2 || (segs?.length !== 2 && l.viewport.w < 700)) check(listScroller && onGrid(listScroller.x + listScroller.w, l.viewport.w), `${tag}: the list's scroller reaches the viewport's right edge ${l.viewport.w}: ${JSON.stringify(listScroller)}`);

@@ -235,7 +235,7 @@ component Pane
   action clear
     draft = ""
   view
-    scroll id=`${prefix}-pane` testId=`${prefix}-pane` flex-grow=(paneBasis == "auto" ? 0 : 1) flex-shrink=1 flex-basis=paneBasis min-width=0 min-height=0 position=(anchored or lower ? "absolute" : "relative") top=paneTop left=paneLeft right=paneRight align-self=(anchored and across ? (leading ? "flex-start" : "flex-end") : "auto") bottom=paneBottom width=paneWidth height=paneHeight -exact-layout-transition=spring background-color="Canvas"
+    scroll id=`${prefix}-pane` testId=`${prefix}-pane` overflow-x="hidden" -exact-safe-area-ignore=(anchored ? "container" : sidesOff ? "container left right" : none) flex-grow=(paneBasis == "auto" ? 0 : 1) flex-shrink=1 flex-basis=paneBasis min-width=0 min-height=0 position=(anchored or lower ? "absolute" : "relative") top=paneTop left=paneLeft right=paneRight align-self=(anchored and across ? (leading ? "flex-start" : "flex-end") : "auto") bottom=paneBottom width=paneWidth height=paneHeight -exact-layout-transition=spring background-color="Canvas"
       column padding-top=paddingTop padding-bottom=paddingBottom padding-left=paddingLeft padding-right=paddingRight gap=12
         children
         text name role="heading" aria-level=2 testId=`${prefix}-heading`
