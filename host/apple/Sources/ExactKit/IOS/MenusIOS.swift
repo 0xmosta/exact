@@ -110,7 +110,7 @@ package final class MenuHost {
     var choosing: Bool { confirmation?.finishing == true }
     var nativeConfirmation: NodeView? { confirmation?.finishing == false ? confirmation?.popover : pendingConfirmations.first?.popover }
     /// How many popovers the agent has opened: each one's place in the stack.
-    private var opened = 0
+    var opened = 0
     package final class Lifted {
         var placement = PositionArea.History()
         /// The region its option sized it in, as the kernel was told it (`PositionArea.place`).
@@ -124,6 +124,9 @@ package final class MenuHost {
         weak var parent: UIView?
         var index: Int
         let center: CGPoint
+        /// Computed HTML popover state and the dismissible stack it joined (`nil` for `manual`).
+        let kind: PopoverKind
+        let stack: PopoverStack?
         /// Its place in HTML's popover stack: when it opened, and the open
         /// popover it is nested in (its opener or its parent inside that
         /// one), which hiding hides it with (LLP 1021 §5, "Submenus").
@@ -139,8 +142,13 @@ package final class MenuHost {
         #if os(iOS)
         var relay: MountRelay?
         #endif
-        init(source: UInt32?, popover: NodeView, name: String, order: Int, ancestor: UInt32?, context: Bool, substitutesMenu: Bool, presenter: Presenter) {
-            self.source = source; self.popover = popover; self.name = name; self.order = order; self.ancestor = ancestor; self.context = context
+        init(source: UInt32?, popover: NodeView, name: String, kind: PopoverKind? = nil, stack: PopoverStack? = nil, order: Int, ancestor: UInt32?, context: Bool, substitutesMenu: Bool, presenter: Presenter) {
+            let resolvedKind = kind ?? popover.popoverKind ?? .manual
+            let resolvedStack: PopoverStack? = stack ?? (resolvedKind == .manual ? nil : (resolvedKind == .hint ? .hint : .auto))
+            assert(resolvedKind == .manual ? resolvedStack == nil : resolvedStack != nil, "an auto or hint popover joins a stack, a manual one joins none")
+            assert(resolvedKind != .hint || resolvedStack == .hint, "a hint always joins the hint stack")
+            self.source = source; self.popover = popover; self.name = name; self.kind = resolvedKind; self.stack = resolvedStack
+            self.order = order; self.ancestor = ancestor; self.context = context
             self.substitutesMenu = substitutesMenu
             layer = PopoverLayer(presenter: presenter, order: order, popover: popover)
             parent = popover.superview
@@ -164,7 +172,7 @@ package final class MenuHost {
     /// Whether `id` is a `dialog` or popover, whose cover only the menus tell: the kernel opens one told `nil` (`layOut`)
     func ownsCover(_ id: UInt32) -> Bool { presenter?.views[id].map { $0.props["popover"] != nil || isDialog($0) } == true }
     package func isConfirmation(_ node: NodeView) -> Bool {
-        isDialog(node) || node.props["accessibilityRole"] == "alertdialog"
+        isDialog(node) || (node.props["accessibilityRole"] == "alertdialog" && (node.props["popover"] == nil || node.platformMayDismiss))
     }
     /// The `id` of what `source` invokes, as HTML resolves it (`Invocation`).
     private func target(of source: NodeView) -> String? { presenter?.invocation(of: source)?.target.props["id"] }
@@ -200,7 +208,7 @@ package final class MenuHost {
         var popovers: [String: NodeView] = [:]
         for (id, entry) in agentOpen {
             guard let pop = entry.popover, presenter.views[pop.id] === pop,
-                  pop.props["id"] == entry.name, pop.props["popover"] != nil else { drop(id); continue }
+                  pop.props["id"] == entry.name, pop.popoverKind == entry.kind else { drop(id); continue }
         }
         var lifting: [Lifted] = []
         for v in presenter.carrying("popover") + presenter.carrying("tag:dialog").filter({ $0.props["popover"] == nil }) {
@@ -231,7 +239,7 @@ package final class MenuHost {
             else { continue }
             if v.isNativeButton {
                 #if os(iOS)
-                if pop.props["accessibilityRole"] == "menu", !isConfirmation(pop), let native = presenter.controls.controls[v.id] as? NativeButtonIOS {
+                if pop.platformMayDismiss, pop.props["accessibilityRole"] == "menu", !isConfirmation(pop), let native = presenter.controls.controls[v.id] as? NativeButtonIOS {
                     let heading = pop.props["accessibilityLabel"] ?? ""
                     nativeMenu(native, of: v, popover: pop, shape: "\(target)|\(heading)", heading: heading)
                     nativeMenus[v.id] = native; liveNative.insert(v.id)
@@ -244,7 +252,7 @@ package final class MenuHost {
             // is the platform's pull-down); its tap invokes after its press
             // (`activating`, `invoke`). tvOS's remote has no such path: the overlay stays.
             #if os(iOS)
-            let keepMenu = !isConfirmation(pop)
+            let keepMenu = pop.platformMayDismiss && !isConfirmation(pop)
                 && ((overlays[v.id] as? MenuButton)?.isPresentingMenu == true
                     || (pop.props["accessibilityRole"] == "menu" && pop.menuRows.isEmpty))
             if !pullsDown(pop) && !keepMenu { continue }
@@ -858,9 +866,15 @@ package final class MenuHost {
         if pop.bounds.size != at.size { pop.bounds.size = at.size }
         if pop.center != center { pop.center = center }
     }
-    /// Out of the top layer, hidden, back where it was; the popovers nested
-    /// in it first, as hiding a popover hides those above it in the stack.
+    /// Out of the top layer, hidden, back where it was; stack dependents and
+    /// nested popovers first, as hiding a popover hides those above it in its stack.
     func drop(_ id: UInt32) {
+        guard agentOpen[id] != nil else { return }
+        dropDependents(of: id)
+        dropEntry(id)
+    }
+
+    func dropEntry(_ id: UInt32) {
         guard let entry = agentOpen.removeValue(forKey: id) else { return }
         kept.syncOwed = true
         for (nested, child) in agentOpen where child.ancestor == id { drop(nested) }
@@ -925,36 +939,31 @@ package final class MenuHost {
         guard agentOpen[pop.id] == nil else { return }
         layOut(pop)
         guard let presenter, popRef.wrappedValue === pop, live(pop),
-              pop.props["id"] == name, pop.props["popover"] != nil, agentOpen[pop.id] == nil else { return }
+              pop.props["id"] == name, let kind = pop.popoverKind, agentOpen[pop.id] == nil else { return }
         // A row of an open menu opens a popover that is no menu as the menu's own invoker would (LLP 1021's menu rule).
+        // For `source=` (`!invoked`), the rule stops at hints so a hint shown from a menu row keeps that menu as ancestor.
+        let besideMenu = pop.props["accessibilityRole"] != "menu" && (invoked || kind != .hint)
         let holder = { (id: UInt32?) in self.agentOpen.values.first { m in
             guard m.substitutesMenu, let menu = m.popover else { return false }
             return id.flatMap { presenter.views[$0] }.map { $0.isDescendant(of: menu) } == true } }
         var source = row, seen = Set<ObjectIdentifier>() // past any submenu, to what opened the outermost menu
-        while pop.props["accessibilityRole"] != "menu", let m = holder(source), seen.insert(ObjectIdentifier(m)).inserted { source = m.source }
+        while besideMenu, let m = holder(source), seen.insert(ObjectIdentifier(m)).inserted { source = m.source }
         // Nested in the latest open popover holding its opener or itself.
         let opener = source.flatMap { presenter.views[$0] }
         #if os(iOS)
-        let substitutesMenu = context ? pop.props["accessibilityRole"] == "menu" || pop.menuShaped
+        let substitutesMenu = context ? pop.platformMayDismiss && (pop.props["accessibilityRole"] == "menu" || pop.menuShaped)
             : invoked && opener.map { platformMenu(pop, from: $0) } == true
         #else
-        let substitutesMenu = pop.props["accessibilityRole"] == "menu"
+        let substitutesMenu = pop.platformMayDismiss && pop.props["accessibilityRole"] == "menu"
         #endif
-        let ancestor = agentOpen.filter { _, open in
+        let enclosing = agentOpen.filter { _, open in
             guard let outer = open.popover, outer !== pop else { return false }
             return opener.map { $0.isDescendant(of: outer) } == true || pop.isDescendant(of: outer)
         }.max { $0.value.order < $1.value.order }?.key
-        if pop.props["popover"] != "manual" {
-            var keep = Set<UInt32>(), current = ancestor
-            while let id = current, keep.insert(id).inserted { current = agentOpen[id]?.ancestor }
-            for (other, entry) in agentOpen where entry.popover?.props["popover"] != "manual" && !keep.contains(other) { drop(other) }
-            barMenuClosed(dismissing: true)
-        }
-        guard popRef.wrappedValue === pop, live(pop),
-              pop.props["id"] == name, pop.props["popover"] != nil, agentOpen[pop.id] == nil else { return }
-        let liveAncestor = ancestor.flatMap { agentOpen[$0] != nil ? $0 : nil }
+        guard let settled = prepareShow(pop, kind: kind, source: opener, name: name) else { return }
+        let liveAncestor = (settled.ancestor ?? enclosing).flatMap { agentOpen[$0] != nil ? $0 : nil }
         opened += 1
-        let entry = Lifted(source: source, popover: pop, name: name, order: opened, ancestor: liveAncestor, context: context, substitutesMenu: substitutesMenu, presenter: presenter)
+        let entry = Lifted(source: source, popover: pop, name: name, kind: kind, stack: settled.stack, order: opened, ancestor: liveAncestor, context: context, substitutesMenu: substitutesMenu, presenter: presenter)
         entry.layer.rehost = { [weak self] in self?.rehostPopovers() }
         agentOpen[pop.id] = entry
         presenter.popoverEvents.changed(pop, open: true)
@@ -1199,10 +1208,6 @@ package final class MenuHost {
     /// The agent's `back` (LLP 1116.006 D4): the open confirmation's cancel,
     /// as a keyboard's Escape or a tap outside it chooses it. nil with none
     /// open; false while it is still moving.
-    func dismissPopover() -> Bool {
-        guard let (id, _) = agentOpen.filter({ $0.value.popover?.props["popover"] != "manual" }).max(by: { $0.value.order < $1.value.order }) else { return false }
-        drop(id); return true
-    }
     func agentCancel() -> Bool? {
         if dismissPopover() { return true }
         guard let owner = confirmation else { return nil }
@@ -1351,6 +1356,9 @@ package final class MenuHost {
         // A disabled choice shows dimmed; a prompt without a cancel still needs one enabled action.
         guard (prompts(pop) && !cancels.isEmpty) || Self.choosable(actions, { eligible($0, inertBoundary: boundary) }) else { return refuse("every action is disabled") }
         guard let controller = controller(for: source ?? pop), !busy(controller) else { return false }
+        if !modal, let kind = pop.popoverKind, kind != .manual {
+            guard prepareShow(pop, kind: kind, source: source, name: pop.props["id"]) != nil else { return false }
+        }
         let presented = actions.map { Confirmation.Presented($0, title: title(of: $0), enabled: eligible($0, inertBoundary: boundary)) }
         let texts = children.filter { $0.kind == "text" }.map(title(of:)).filter { !$0.isEmpty }
         let fields = children.filter(\.isPromptField)

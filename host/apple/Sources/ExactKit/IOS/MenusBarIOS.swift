@@ -6,18 +6,18 @@ import UIKit
 
 extension MenuHost {
     /// Whether a bar item opening `target` is its pull-down (LLP 1021 D3):
-    /// a menu-shaped popover, or a confirmation (which its rows present).
-    package func pullsDown(_ target: NodeView) -> Bool { target.menuShaped || isConfirmation(target) }
+    /// a menu-shaped popover that may be the platform's menu, or a confirmation.
+    package func pullsDown(_ target: NodeView) -> Bool { (target.platformMayDismiss && target.menuShaped) || isConfirmation(target) }
     /// Whether a bar item opening `target` opens a menu of rows, which UIKit opens only from a touch on the item,
     /// rather than a confirmation that its rows present
-    package func opensMenu(_ target: NodeView) -> Bool { target.menuShaped && !isConfirmation(target) }
+    package func opensMenu(_ target: NodeView) -> Bool { target.platformMayDismiss && target.menuShaped && !isConfirmation(target) }
     #if os(iOS)
     /// Whether `source` opens `pop` as UIKit's menu when the agent does not
     /// paint it (`sync`): a native button in the page its `role="menu"`
     /// popover, and any other invoker, a bar item included, its menu-shaped
     /// one, as its pull-down. A bar item is one whichever chrome draws it.
     func platformMenu(_ pop: NodeView, from source: NodeView) -> Bool {
-        guard let presenter, !isConfirmation(pop), presenter.invocation(of: source)?.target === pop else { return false }
+        guard pop.platformMayDismiss, let presenter, !isConfirmation(pop), presenter.invocation(of: source)?.target === pop else { return false }
         return source.isNativeButton && !presenter.navigation.standsForBarItem(source) ? pop.props["accessibilityRole"] == "menu" : pop.menuShaped
     }
     /// Whether `node`'s agent tap stands in for UIKit's `UIMenu` (a row inside a
@@ -43,7 +43,10 @@ extension MenuHost {
     /// `afterClose`: a close was reported in this turn, which the open
     /// follows on the next, so the two are not coalesced into one event.
     func barMenuOpened(_ pop: NodeView, from invoker: NodeView, in bar: @escaping () -> UIView?, afterClose: Bool) {
-        let menu = BarMenu(popover: pop, invoker: invoker, bar: bar)
+        let kind = pop.popoverKind ?? .auto
+        let stack: PopoverStack? = kind == .manual ? nil : prepareShow(pop, kind: kind, source: invoker, name: pop.props["id"])?.stack ?? (kind == .hint ? .hint : .auto)
+        opened += 1
+        let menu = BarMenu(popover: pop, invoker: invoker, bar: bar, order: opened, stack: stack)
         barMenu = menu
         guard afterClose else { presenter?.popoverEvents.changed(pop, open: true); return }
         DispatchQueue.main.async { [weak self, weak menu] in
@@ -55,9 +58,17 @@ extension MenuHost {
     /// shown, its button gone), so UIKit's menu is dismissed here, through
     /// the interactions of the views its item may be in (`dismissMenus`).
     /// False when no pull-down was open.
-    @discardableResult func barMenuClosed(dismissing: Bool = false) -> Bool {
+    @discardableResult func barMenuClosed(dismissing: Bool = false, closeDependents: Bool = true) -> Bool {
         guard let menu = barMenu else { return false }
+        let deps: [UInt32]
+        if closeDependents, menu.stack != nil, let pop = menu.popover {
+            let open = stacked()
+            deps = PopoverStacks.closeDependents(of: pop.id, in: stackItems(open), nestedIn: { self.isNested($0, in: $1, open: open) })
+        } else {
+            deps = []
+        }
         barMenu = nil
+        if !deps.isEmpty { closeByIDs(deps) }
         if recordsGiven { presentedMenu = [:] }
         if dismissing, let bar = menu.bar() { Self.dismissMenus(of: bar) }
         if let pop = menu.popover, live(pop) { presenter?.popoverEvents.changed(pop, open: false) }
@@ -147,8 +158,10 @@ final class BarMenu {
     @NodeRef var popover: NodeView? = nil
     @NodeRef var invoker: NodeView? = nil
     let bar: () -> UIView?
-    init(popover: NodeView, invoker: NodeView, bar: @escaping () -> UIView?) {
-        self.popover = popover; self.invoker = invoker; self.bar = bar
+    let order: Int
+    let stack: PopoverStack?
+    init(popover: NodeView, invoker: NodeView, bar: @escaping () -> UIView?, order: Int, stack: PopoverStack?) {
+        self.popover = popover; self.invoker = invoker; self.bar = bar; self.order = order; self.stack = stack
     }
 }
 #endif

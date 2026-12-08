@@ -7,7 +7,7 @@ extension MenuHost {
     func relift(_ entry: Lifted) { if lifts(entry) { lift(entry) } }
     func lifts(_ entry: Lifted) -> Bool {
         guard let presenter, let pop = entry.popover, presenter.views[pop.id] === pop, pop.incarnation == entry.incarnation,
-              pop.props["popover"] != nil, !isConfirmation(pop), pop.props["id"] == entry.name else { return false }
+              pop.popoverKind == entry.kind, !isConfirmation(pop), pop.props["id"] == entry.name else { return false }
         return agentOpen[pop.id] === entry
     }
 
@@ -24,12 +24,6 @@ extension MenuHost {
 
     /// Production and agent touches share HTML's light-dismiss exclusions.
     func lightDismiss(_ touched: UIView) {
-        barMenuClosed() // (UIKit's menu is outside the app's views, and a touch outside it dismisses it)
-        var kept = Set<UInt32>()
-        var inside = agentOpen.first { _, entry in
-            entry.popover.map { touched === $0 || touched.isDescendant(of: $0) } ?? false
-        }?.key
-        while let id = inside, kept.insert(id).inserted { inside = agentOpen[id]?.ancestor }
         let inBar = sequence(first: touched, next: { $0.superview }).contains { $0 is UINavigationBar }
         // Its DOM ancestors: out of a dialog's sheet or a lifted popover to the authored parent.
         var touchedNodes: [NodeView] = [], at: UIView? = touched
@@ -37,17 +31,7 @@ extension MenuHost {
             if let node = view as? NodeView { touchedNodes.append(node) }
             at = presenter?.listenerParent(of: view) ?? view.superview
         }
-        for (id, entry) in agentOpen.sorted(by: { $0.value.order > $1.value.order }) {
-            guard agentOpen[id] != nil, entry.popover?.props["popover"] != "manual", !kept.contains(id) else { continue }
-            // A touch on an eligible button that invokes it now is not outside
-            // it (HTML's light dismiss); the button that opened it may since
-            // name something else.
-            if let pop = entry.popover, touchedNodes.contains(where: { (eligible($0) || eligible($0, inBar: true)) && presenter?.invocation(of: $0)?.target === pop }) { continue }
-            // A touch on the bar item that opened it is not outside it: the item's own tap toggles it (`openFromBar`).
-            if inBar, let source = entry.source.flatMap({ presenter?.views[$0] }), case .success(let (bar, item))? = presenter?.navigation.barItem(source),
-               item.contains(touched.convert(CGPoint(x: touched.bounds.midX, y: touched.bounds.midY), to: bar)) { continue }
-            drop(id)
-        }
+        lightDismissStacked(touched, touchedNodes: touchedNodes, inBar: inBar)
     }
 }
 

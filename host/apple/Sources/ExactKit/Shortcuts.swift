@@ -110,9 +110,13 @@ extension Presenter {
         #else
         var floor = 0
         for entry in menus.agentOpen.values {
-            guard let popover = entry.popover, popover.props["popover"] != "manual" else { continue }
+            guard let popover = entry.popover, entry.stack != nil else { continue }
             if let modal, !shortcutWithin(popover, modal) { continue }
             floor = max(floor, entry.order + 1)
+        }
+        if let menu = menus.barMenu, menu.stack != nil, let popover = menu.popover,
+           modal.map({ shortcutWithin(popover, $0) }) ?? true {
+            floor = max(floor, menu.order + 1)
         }
         return floor
         #endif

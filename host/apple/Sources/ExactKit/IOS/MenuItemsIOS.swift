@@ -155,7 +155,7 @@ extension MenuHost {
     private func submenu(of row: NodeView, path: [NodeView], opener: NodeView?, keeping: Bool) -> [UIMenuElement]? {
         guard let invocation = presenter?.invocation(of: row), invocation.action == .show || invocation.action == .toggle else { return nil }
         let sub = invocation.target
-        guard !isConfirmation(sub), sub.props["accessibilityRole"] == "menu", !path.contains(where: { $0 === sub }) else { return nil }
+        guard !isConfirmation(sub), sub.platformMayDismiss, sub.props["accessibilityRole"] == "menu", !path.contains(where: { $0 === sub }) else { return nil }
         let children = items(of: sub, path: path, opener: opener, keeping: keeping)
         return children.isEmpty ? nil : children
     }

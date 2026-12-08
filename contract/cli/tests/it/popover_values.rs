@@ -21,8 +21,8 @@ fn assert_refused_value(source: &str, bad: &str) {
         "\"hint\"",
         "\"manual\"",
         "tooltip",
-        "on the web, macOS and painted hosts (Linux, Windows, Android)",
-        "iOS currently reads \"hint\" as \"auto\"",
+        "independent auto popovers",
+        "browser without \"hint\"",
     ] {
         assert!(
             err.message.contains(expected),
@@ -355,9 +355,7 @@ fn vocab_popover_lists_the_four_values() {
             "dismissed hint",
             "independent auto popovers",
             "leaving manual popovers open",
-            "on the web, macOS and painted hosts (Linux, Windows, Android)",
             "browser without \"hint\"",
-            "iOS currently reads \"hint\" as \"auto\"",
         ] {
             assert!(
                 surface.contains(expected),
@@ -365,8 +363,9 @@ fn vocab_popover_lists_the_four_values() {
             );
         }
         assert!(
-            !surface.contains("hides other open popovers"),
-            "unexpected overbroad claim in: {surface}"
+            !surface.contains("hides other open popovers")
+                && !surface.contains("iOS currently reads"),
+            "unexpected stale claim in: {surface}"
         );
     }
 }
