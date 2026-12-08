@@ -230,6 +230,28 @@ impl Paragraph {
         (lo, hi)
     }
 
+    /// Byte range and x position of the preserved hard line break ending `line`,
+    /// if any: at the line's logical end, or at `line.line_x` on an empty line.
+    fn hard_break_fragment(
+        ownership: &Ownership,
+        line: &LayoutRun<'_>,
+        logical_end: usize,
+    ) -> Option<(Range<usize>, f32)> {
+        let ended = ownership.hard[line.line_i].end;
+        let next = ownership.hard.get(line.line_i + 1);
+        let broken = ended..next.map_or(ownership.text.len(), |h| h.start);
+        if broken.is_empty() {
+            return None;
+        }
+        let x = (line.glyphs.iter())
+            .find(|g| g.end as usize == logical_end)
+            .map_or(
+                line.line_x,
+                |g| if g.level % 2 == 1 { g.x } else { g.x + g.w },
+            );
+        Some((broken, x))
+    }
+
     /// Each contiguous fragment of the addressed inline's border box: its
     /// own ascent and descent and `reach.above` and `reach.below` down, its
     /// glyphs across, and `reach.sides` past its first and last characters
@@ -350,17 +372,11 @@ impl Paragraph {
                 .peek()
                 .is_none_or(|(_, next)| next.line_i != line.line_i);
             if spans.is_empty() && start < end && !flowed && ends_hard_line {
-                let ended = ownership.hard[line.line_i].end;
-                let next = ownership.hard.get(line.line_i + 1);
-                let broken = ended..next.map_or(ownership.text.len(), |h| h.start);
-                if broken.start < end && start < broken.end {
-                    let x = (line.glyphs.iter())
-                        .find(|g| g.end as usize == logical_end)
-                        .map_or(
-                            line.line_x,
-                            |g| if g.level % 2 == 1 { g.x } else { g.x + g.w },
-                        );
-                    spans.push((x, x));
+                if let Some((broken, x)) = Self::hard_break_fragment(ownership, &line, logical_end)
+                {
+                    if broken.start < end && start < broken.end {
+                        spans.push((x, x));
+                    }
                 }
             }
             spans.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -443,7 +459,9 @@ impl Paragraph {
         let mut line_y = Vec::new();
         let mut run_pieces = vec![Vec::new(); n_runs];
         let mut run_rooms = vec![Vec::new(); n_runs];
-        for (i, line) in self.layout_runs().enumerate() {
+        let mut hard_breaks: Vec<(Range<usize>, usize, f32)> = Vec::new();
+        let mut lines = self.layout_runs().enumerate().peekable();
+        while let Some((i, line)) = lines.next() {
             line_y.push(line.line_y);
             let base = ownership.base(self, &line);
             let logical_end = line
@@ -499,10 +517,22 @@ impl Paragraph {
                     bucket.push((i, *room));
                 }
             }
+            let ends_hard_line = lines
+                .peek()
+                .is_none_or(|(_, next)| next.line_i != line.line_i);
+            if !flowed && ends_hard_line {
+                if let Some((broken, x)) = Self::hard_break_fragment(&ownership, &line, logical_end)
+                {
+                    debug_assert!(hard_breaks
+                        .last()
+                        .is_none_or(|(prev, ..)| prev.end <= broken.start));
+                    hard_breaks.push((broken, i, x));
+                }
+            }
             if track_empty && line.glyphs.is_empty() {
                 if let Ok(idx) = empty_starts.binary_search(&base) {
                     if insertion[idx].is_none() {
-                        insertion[idx] = Some((i, 0.0));
+                        insertion[idx] = Some((i, line.line_x));
                     }
                 }
             }
@@ -602,6 +632,24 @@ impl Paragraph {
                     }
                 }
                 spans.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+                if !hard_breaks.is_empty() {
+                    let existing = spans.len();
+                    let first = hard_breaks.partition_point(|(broken, ..)| broken.end <= start);
+                    for (broken, line, x) in &hard_breaks[first..] {
+                        if broken.start >= end {
+                            break;
+                        }
+                        if spans[..existing]
+                            .binary_search_by_key(line, |&(l, ..)| l)
+                            .is_err()
+                        {
+                            spans.push((*line, *x, *x));
+                        }
+                    }
+                    if spans.len() > existing {
+                        spans.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+                    }
+                }
                 let mut merged: Vec<(usize, f32, f32)> = Vec::new();
                 for &(line, lo, hi) in &spans {
                     match merged.last_mut() {
@@ -675,6 +723,10 @@ mod tests {
         let pre = StyleProps::default().with_rows(|rows| {
             rows.white_space = WhiteSpace::Pre;
         });
+        let pre_center = StyleProps::default().with_rows(|rows| {
+            rows.white_space = WhiteSpace::Pre;
+            rows.text_align = exact_kernel::TextAlign::Center;
+        });
         let rtl = StyleProps::default().with_rows(|rows| {
             rows.direction = exact_kernel::Direction::Rtl;
         });
@@ -702,6 +754,18 @@ mod tests {
                     ("\n", 0., 0.),
                     ("", 0., 0.),
                     ("b", 0., 0.),
+                ],
+            ),
+            (
+                "centered_empty_and_breaks_pre",
+                &pre_center,
+                &[
+                    ("a\r", 0., 0.),
+                    ("\n", 0., 0.),
+                    ("", 0., 0.),
+                    ("\n", 0., 0.),
+                    ("b", 0., 0.),
+                    ("\n", 0., 0.),
                 ],
             ),
             (
