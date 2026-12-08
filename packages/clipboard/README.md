@@ -45,8 +45,8 @@ open stalls, queued items get a share of the remaining time. A second image
 read during the first rejects with `NotReadableError`. Provider-backed
 `readText()` has four workers of its own. Inline text needs no worker.
 
-`write` and `writeText` take one `ClipboardItem` of `text/plain`,
-`text/html` and `image/png`. On Android the item's strings (with the app's
+`writeText` takes a string; `write` takes an array of `ClipboardItem`s of
+`text/plain`, `text/html` and `image/png`. On Android the item's strings (with the app's
 name as the clip's label) must fit 256 KiB, counted as the larger of UTF-8
 bytes and two bytes per UTF-16 unit, or the write rejects with `DataError`.
 Android sanitizes HTML with a strict tokenizer that rejects, with
