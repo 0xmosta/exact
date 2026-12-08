@@ -46,6 +46,8 @@ extension NodeView {
               shift != 0 else { return }
         // An element reveal heads for where its target now is instead (`IntoView.swift`).
         if presenter?.elementScrolls.revealing(sv) != nil { presenter?.elementScrolls.retarget(sv); return }
+        // A smooth `scrollTop` write runs on to its target without anchoring shifting it away.
+        if authoredScrollAnimating { return }
         // Shift directly without quantizing or clamping while a finger, fling, or UIKit scroll animation moves the port
         if sv.scrollsItself {
             let target = CGPoint(x: sv.contentOffset.x, y: sv.contentOffset.y + shift)

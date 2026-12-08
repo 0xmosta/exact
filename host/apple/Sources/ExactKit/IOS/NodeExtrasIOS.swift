@@ -667,6 +667,8 @@ extension NodeView {
             guard newValue != nil || extras != nil else { return }
             more.afterScrollAnimation = newValue
             more.afterScrollToken &+= 1
+            // Workaround (`SmoothScrollRetargetIOS.swift`): drop retarget tracking whenever `afterScrollAnimation` is replaced or cleared.
+            if let sv = scrollView { SmoothScrollRetarget.end(sv) }
         }
     }
     /// When the app last asked its scroller to move, on the presenter's count (`scrollAskCount`): a `scrollTop` or

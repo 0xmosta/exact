@@ -105,6 +105,7 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     var written: ScrollInsetsIOS.Baseline?
     private var rewriteOwed = false
     func clearPendingRewrite() { rewriteOwed = false }
+    var hasPendingRewrite: Bool { rewriteOwed && rewrite != nil && window != nil }
     #if EXACT_INSPECT
     override var automaticallyAdjustsScrollIndicatorInsets: Bool {
         didSet { ScrollInsetsIOS.claimed(self, of: owner, "automaticallyAdjustsScrollIndicatorInsets", oldValue != automaticallyAdjustsScrollIndicatorInsets) }

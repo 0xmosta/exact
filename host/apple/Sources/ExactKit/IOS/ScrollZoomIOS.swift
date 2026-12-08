@@ -118,6 +118,7 @@ extension NodeView {
             sv.contentOffset = CGPoint(x: PixelGrid.clamp(x, -i.left, max(-i.left, sv.contentSize.width + i.right - sv.bounds.width), scale: s),
                                        y: PixelGrid.clamp(y, -i.top, max(-i.top, sv.contentSize.height + i.bottom - sv.bounds.height), scale: s))
         }
+        afterScrollAnimation = nil
         guard animated else { return apply() }
         authoredScrollAnimating = true
         UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction], animations: apply) { [weak self, token = incarnation] _ in

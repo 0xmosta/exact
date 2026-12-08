@@ -64,6 +64,8 @@ package protocol SafeIndicators: UIScrollView {
     var written: ScrollInsetsIOS.Baseline? { get set }
     /// Clears a queued layout-pass rewrite after a fresh `ScrollInsetsIOS.write` has just run.
     func clearPendingRewrite()
+    /// Whether a layout-pass D14 rewrite is queued (`safeAreaInsetsDidChange` fired and layout has not rewritten yet).
+    var hasPendingRewrite: Bool { get }
 }
 
 /// The view a node's scroller holds the node's children in (`NodeView.container`): UIKit lays a scroll view out in each
@@ -278,6 +280,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
         if window != nil { setNeedsLayout() }
     }
     package func clearPendingRewrite() { rewriteOwed = false }
+    package var hasPendingRewrite: Bool { rewriteOwed && rewrite != nil && window != nil }
     private var rewriteOwed = false
     #if os(iOS)
     package override func didMoveToWindow() {
@@ -835,10 +838,14 @@ extension NodeView {
     /// A capability supplies the only physical scroller for this node;
     /// its delegate still owns cells and forwards the shared callbacks.
     package func mountNativeScrollView(_ view: UIScrollView?, contentInsets: UIEdgeInsets = .zero) {
-        if extras?.nativeScrollView !== view, let previous = extras?.nativeScrollView {
-            retainScrollPosition(from: previous)
-            KeyboardDrag.bind(previous, to: nil) // the replaced backend is no longer the node's
-            ScrollInsetsIOS.release(previous) // its insets and policies back as the writer found them (LLP 1123 D14)
+        if extras?.nativeScrollView !== view {
+            afterScrollAnimation = nil
+            authoredScrollAnimating = false
+            if let previous = extras?.nativeScrollView {
+                retainScrollPosition(from: previous)
+                KeyboardDrag.bind(previous, to: nil) // the replaced backend is no longer the node's
+                ScrollInsetsIOS.release(previous) // its insets and policies back as the writer found them (LLP 1123 D14)
+            }
         }
         if view != nil || extras?.nativeScrollView != nil {
             more.nativeScrollContentInsets = view == nil ? .zero : contentInsets
@@ -878,6 +885,8 @@ extension NodeView {
         #if os(iOS)
         if #available(iOS 27.1, *), scrollView === sv { presenter?.arrangements.scrollInsetMoved(id) }
         #endif
+        // Workaround (`SmoothScrollRetargetIOS.swift`): shift a running smooth `scrollTop`/`scrollLeft` animation when insets change.
+        SmoothScrollRetarget.insetsChanged(on: sv)
     }
 
     /// Whether a scroll newer than a position Exact carries is under way on `sv`: one the scroll view makes itself
@@ -999,6 +1008,8 @@ extension NodeView {
                     // An element reveal heads for where its target now is instead (`IntoView.swift`).
                     if presenter?.elementScrolls.revealing(sv) != nil {
                         presenter?.elementScrolls.retarget(sv)
+                    } else if authoredScrollAnimating {
+                        // A smooth `scrollTop` write runs on to its target without anchoring shifting it away.
                     } else if sv.scrollsItself {
                         // Shift directly only when content above the reading anchor moved so UIKit momentum or animation is not cancelled by `setContentOffset(_:animated:false)`
                         if abs(shift) > 0.001 {
@@ -1236,7 +1247,8 @@ extension NodeView {
         // `scroll-behavior: smooth` (CSS) animates a prop write, never a
         // reader's own scroll. Under the agent's frozen clock it lands at once
         // (as a modal presents, LLP 1035.003 D5), so `layout` reads the target.
-        let smooth = !instant && extras?.pendingScrollTransfer != true && style["scroll_behavior"]?.string == "smooth" && !ExactEnv.agentFreezes
+        let smooth = !instant && extras?.pendingScrollTransfer != true && style["scroll_behavior"]?.string == "smooth"
+            && !ExactEnv.agentFreezes && !DisplayPreferences.reducedMotion
         // An authored offset is not snapped: along an axis it moves, the scroller rests on no snap area (`ScrollSnap.resnap`).
         // An offset Exact carries to a scroll view is where the reader was, and keeps it.
         let to = scrollTarget(in: sv, left: pendingScrollLeft, top: pendingScrollTop), authored = extras?.pendingScrollTransfer != true
@@ -1244,6 +1256,10 @@ extension NodeView {
         if authored, abs(to.y - sv.contentOffset.y) > 0.5 { scrollSnap?.rested[1] = .init() }
         writeScrollPosition(in: sv, left: pendingScrollLeft, top: pendingScrollTop, animated: smooth)
     }
+
+    /// Scroller whose UIKit scroll animation is being replaced or stopped by `writeScrollPosition`,
+    /// so UIKit's synchronous `scrollViewDidEndScrollingAnimation(_:)` does not drop authored state or fire `scrollend` early.
+    nonisolated(unsafe) static weak var cuttingScrollAnimation: UIScrollView?
 
     /// Convert a logical write only after native layout, clamped to the
     /// range UIKit has. The write can change that range: it can collapse a
@@ -1254,23 +1270,51 @@ extension NodeView {
     /// where the content does under the bar as it is then.
     private func writeScrollPosition(in sv: UIScrollView, left: Double?, top: Double?, animated wantsAnimation: Bool) {
         let initial = scrollTarget(in: sv, left: left, top: top)
-        guard !PixelGrid.same(sv.contentOffset, initial, in: sv) else { return }
-        let inset = sv.adjustedContentInset.top
-        let animated = wantsAnimation && (sv as? ScrollView)?.wouldHoldAnimation(to: initial) != true
-        authoredScrollAnimating = animated
-        afterScrollAnimation = nil
-        ScrollView.writingOffset { sv.setContentOffset(initial, animated: animated) }
-        if animated {
-            // The bar can change in flight, and the insets that follow it move the offset, which UIKit's animation
-            // carries to its end (iOS 27.1): it goes on to the position asked for in the range as the bar has it then,
-            // wherever it landed, unless the scroll view is now moving itself
-            afterScrollAnimation = { [weak self, weak sv] in
-                // Inside `scrollViewDidEndScrollingAnimation`, `isScrollAnimating` is still true for the finishing animation; check user/zoom motion here (`ScrollEndIOS` checks `scrollsItself` on the next turn)
-                guard let self, let sv, !sv.isTracking, !sv.isDragging, !sv.isDecelerating,
-                      !sv.isZooming, !sv.isZoomBouncing else { return nil }
-                let next = self.scrollTarget(in: sv, left: left, top: top)
-                return PixelGrid.same(next, sv.contentOffset, in: sv) ? nil : next
+        let wasAnimating = authoredScrollAnimating || afterScrollAnimation != nil || followingEndAnimated
+            || { if #available(iOS 17.4, tvOS 17.4, *) { return sv.isScrollAnimating } else { return false } }()
+        guard !PixelGrid.same(sv.contentOffset, initial, in: sv) else {
+            if wasAnimating {
+                authoredScrollAnimating = false
+                followingEndAnimated = false
+                afterScrollAnimation = nil
+                do {
+                    let previous = Self.cuttingScrollAnimation
+                    Self.cuttingScrollAnimation = sv
+                    defer { Self.cuttingScrollAnimation = previous }
+                    ScrollView.writingOffset { sv.setContentOffset(sv.contentOffset, animated: false) }
+                }
+                endScrollToTop()
+                scrollMayHaveEnded(sv)
             }
+            return
+        }
+        let inset = sv.adjustedContentInset.top
+        let userHolding = (sv.isTracking && sv.isDragging) || sv.isZooming || sv.isZoomBouncing
+        let animated = wantsAnimation && sv.window != nil && !userHolding
+            && (sv as? ScrollView)?.wouldHoldAnimation(to: initial) != true
+        authoredScrollAnimating = animated
+        followingEndAnimated = false
+        afterScrollAnimation = nil
+        do {
+            let previous = Self.cuttingScrollAnimation
+            Self.cuttingScrollAnimation = sv
+            defer { Self.cuttingScrollAnimation = previous }
+            ScrollView.writingOffset {
+                if animated && sv.isDecelerating {
+                    if #available(iOS 17.4, tvOS 17.4, *) {
+                        sv.stopScrollingAndZooming()
+                    } else {
+                        sv.setContentOffset(sv.contentOffset, animated: false)
+                    }
+                }
+                sv.setContentOffset(initial, animated: animated)
+            }
+        }
+        if animated {
+            // Workaround (`SmoothScrollRetargetIOS.swift`): track in-flight inset changes for UIKit's fixed-destination animation.
+            if SmoothScrollRetarget.begin(for: self, in: sv, left: left, top: top, initial: initial) { return }
+            authoredScrollAnimating = false
+            if wasAnimating { endScrollToTop(); scrollMayHaveEnded(sv) }
             return
         }
         // A partial large-title collapse shrinks `adjustedContentInset.top` by the first step's
@@ -1287,11 +1331,12 @@ extension NodeView {
             if PixelGrid.same(sv.contentOffset, settled, in: sv) { break }
             ScrollView.writingOffset { sv.setContentOffset(settled, animated: false) }
         }
+        if wasAnimating { endScrollToTop(); scrollMayHaveEnded(sv) }
     }
 
     /// The offset a logical write of `left` and `top` asks of `sv`, each clamped to its range. An axis the write does
     /// not name keeps its native coordinate as it is, past its range too: a pull under a finger stays pulled.
-    private func scrollTarget(in sv: UIScrollView, left: Double?, top: Double?) -> CGPoint {
+    func scrollTarget(in sv: UIScrollView, left: Double?, top: Double?) -> CGPoint {
         let i = sv.adjustedContentInset, inset = scrollTopInset(sv)
         let y = top.map { CGFloat($0) - inset == sv.contentOffset.y ? sv.contentOffset.y : min(max(CGFloat($0) - inset, -i.top), max(-i.top, sv.contentSize.height + i.bottom - sv.bounds.height)) } ?? sv.contentOffset.y
         let leftInset = scrollLeftInset(sv)

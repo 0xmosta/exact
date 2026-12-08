@@ -50,15 +50,18 @@ package struct ScrollInsetsIOS: Equatable {
     @discardableResult
     package static func write(_ scroll: UIScrollView, in owner: UIView, terms: Terms, rows: Rows,
                               held: [CGFloat] = [0, 0, 0, 0], consumed lent: [CGFloat]? = nil, title: CGFloat? = nil,
-                              ownerNow: (() -> UIView?)? = nil) -> Bool {
+                              ownerNow: (() -> UIView?)? = nil, fromLayout: Bool = false) -> Bool {
         guard let window = scroll.window, scroll.isDescendant(of: owner) else { return false }
-        let apply: () -> Bool = { [weak scroll, weak owner] in
+        let apply: (Bool) -> Bool = { [weak scroll, weak owner] fromLayout in
             guard let scroll, let owner = ownerNow.map({ $0() }) ?? owner else { return false }
-            return write(scroll, in: owner, terms: terms, rows: rows, held: held, consumed: lent, title: title, ownerNow: ownerNow)
+            return write(scroll, in: owner, terms: terms, rows: rows, held: held, consumed: lent, title: title,
+                         ownerNow: ownerNow, fromLayout: fromLayout)
         }
-        (scroll as? any SafeIndicators)?.rewrite = { _ = apply() }
+        (scroll as? any SafeIndicators)?.rewrite = { _ = apply(true) }
         (scroll as? any SafeIndicators)?.clearPendingRewrite()
-        (scroll as? ScrollView)?.rewriteApplied = apply
+        (scroll as? ScrollView)?.rewriteApplied = { apply(false) }
+        // Workaround (`SmoothScrollRetargetIOS.swift`): mark layout-pass rewrites so shifts defer to the next run-loop turn.
+        SmoothScrollRetarget.withLayoutRewrite(fromLayout) {
         SafeAreaSteps.stepping {
             writing += 1; defer { writing -= 1 }
             let collectionNode = (scroll as? ScrollView)?.scrollingNode
@@ -153,6 +156,9 @@ package struct ScrollInsetsIOS: Equatable {
                 if refreshContent > 0 { saved.content.top -= refreshContent }
                 own.written = saved
             }
+            // Workaround (`SmoothScrollRetargetIOS.swift`): resume a retarget shift deferred while a D14 rewrite was pending.
+            SmoothScrollRetarget.rewriteSettled(on: scroll)
+        }
         }
         return true
     }
@@ -502,7 +508,12 @@ extension NodeView {
             target = PixelGrid.offset(CGPoint(x: left - scrollLeftInset(sv), y: top - scrollTopInset(sv)), in: sv, clamped: false)
         }
         beforeWrite(target)
-        if !PixelGrid.same(sv.contentOffset, target, in: sv) { ScrollView.writingOffset { sv.contentOffset = target } }
+        if !PixelGrid.same(sv.contentOffset, target, in: sv) {
+            let previous = sv.contentOffset
+            ScrollView.writingOffset { sv.contentOffset = target }
+            // Workaround (`SmoothScrollRetargetIOS.swift`): keep the running animation's destination aligned with a screen-origin shift.
+            if free { SmoothScrollRetarget.offsetShifted(by: CGPoint(x: target.x - previous.x, y: target.y - previous.y), on: sv) }
+        }
     }
 
     /// Phase 1 of batched terms settlement: records pre-move state and updates `reach` and

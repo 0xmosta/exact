@@ -742,6 +742,8 @@ extension NodeView {
     /// list's scroll, with its delegate detached while it resets.
     func recycleScroll() {
         guard let sv = scroll else { return }
+        afterScrollAnimation = nil
+        authoredScrollAnimating = false
         presenter?.pinnedRoom.forget(sv, node: self)
         resetScrollSnap()
         dropZoom()
@@ -762,7 +764,7 @@ extension NodeView {
             e.anchoredScrollTop = nil; e.retainedScrollTop = nil; e.lastScrollEvent = []
             e.readingAnchors.removeAll(); e.activeReadingAnchor = nil; e.scrollAnchor = nil
             e.pendingScrollTop = nil; e.pendingScrollLeft = nil
-            e.afterScrollAnimation = nil; e.afterScrollToken &+= 1; e.lastScrollAsk = 0
+            e.lastScrollAsk = 0
             e.scrollTerms = nil; e.keyboardInset = 0; e.scrollOrigin = 0
         }
     }
@@ -775,7 +777,9 @@ extension NodeView {
         id = newID
         incarnation = NodePool.issue()
         scrollEnd?.reset()
-        if let e = extras { e.afterScrollAnimation = nil; e.afterScrollToken &+= 1; e.lastScrollAsk = 0 }
+        afterScrollAnimation = nil
+        authoredScrollAnimating = false
+        if let e = extras { e.lastScrollAsk = 0 }
         #if os(iOS)
         extras?.reportingPinch?.resetForRecycle()
         extras?.reportingIndirectPinch?.resetForRecycle()

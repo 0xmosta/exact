@@ -550,6 +550,9 @@ extension CollectionHost {
 /// where it is headed, the offset set each display frame. A retarget once a
 /// frame has shown begins a fresh ease from where the port is; one before
 /// is still the motion's one target (`retarget`).
+/// Workaround: animates `contentOffset` frame-by-frame only because UIKit's
+/// `setContentOffset(_:animated: true)` cannot change its destination mid-flight
+/// as row measurements arrive; relying on UIKit's animated scroll is the goal.
 final class OffsetDriver: NSObject {
     weak var scroll: UIScrollView?
     private var from: CGPoint

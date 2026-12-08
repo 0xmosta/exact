@@ -23,14 +23,16 @@ extension NodeView {
         if scrollView === self.scrollView, !followEndIfOwed() { scrollDelegateEnded(scrollView) }
     }
     package func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
-        guard scrollView === self.scrollView, presenter?.elementScrolls.cutting !== scrollView else { return }
+        guard scrollView === self.scrollView, presenter?.elementScrolls.cutting !== scrollView,
+              Self.cuttingScrollAnimation !== scrollView else { return }
         let authored = authoredScrollAnimating
         followingEndAnimated = false; authoredScrollAnimating = false
         if let after = afterScrollAnimation {
             let token = incarnation
             afterScrollAnimation = nil
-            let gen = extras?.afterScrollToken ?? 0
             if let next = after() {
+                // Capture after `after()` so bounded fallback re-arming stays valid while any external clear invalidates `gen`.
+                let gen = extras?.afterScrollToken ?? 0
                 // UIKit starts no new animation from inside the callback that ends one (`CollectionHost.animationEnded`):
                 // the scroll goes on next turn, and this end is that one's. A reader who took the list meanwhile ends it.
                 authoredScrollAnimating = authored
@@ -38,17 +40,20 @@ extension NodeView {
                     guard let self, self.incarnation == token, self.extras?.afterScrollToken == gen,
                           let scrollView, scrollView === self.scrollView else { return }
                     guard !scrollView.scrollsItself else {
+                        self.afterScrollAnimation = nil
                         self.authoredScrollAnimating = false
                         self.endScrollToTop()
                         self.scrollDelegateEnded(scrollView)
                         return
                     }
                     if scrollView.window == nil || PixelGrid.same(scrollView.contentOffset, next, in: scrollView) {
+                        self.afterScrollAnimation = nil
                         self.scrollViewDidEndScrollingAnimation(scrollView)
                         return
                     }
                     ScrollView.writingOffset { scrollView.setContentOffset(next, animated: true) }
                     if #available(iOS 17.4, tvOS 17.4, *), !scrollView.isScrollAnimating {
+                        self.afterScrollAnimation = nil
                         self.scrollViewDidEndScrollingAnimation(scrollView)
                     }
                 }

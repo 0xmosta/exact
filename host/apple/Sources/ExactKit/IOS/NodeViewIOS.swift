@@ -670,6 +670,8 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
 
     /// The view is gone: no load in flight may report for it.
     package func forget() {
+        afterScrollAnimation = nil
+        authoredScrollAnimating = false
         resetScrollSnap()
         layoutHits = nil
         if let outer = pageScroller { KeyboardDrag.bind(outer, to: nil) } // the scroller that scrolled for it is no longer its
@@ -1289,6 +1291,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             presenter?.scrollBackendChanged(self)
         }
         if !scrolls || groupedOwner, let sv = scroll {
+            if scrollView === sv { afterScrollAnimation = nil; authoredScrollAnimating = false }
             // Read before `scroll = nil` drops `scrollView`, which `registersEdge` matches against UIKit's
             // `contentScrollView(for:)`.
             let ownedEdge = presenter?.registersEdge(self) == true
