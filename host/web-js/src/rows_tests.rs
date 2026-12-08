@@ -879,3 +879,35 @@ fn rem_translate_and_active_translate_emit_in_web_js() {
         "{combined}"
     );
 }
+
+#[test]
+fn viewport_translate_and_active_translate_emit_in_web_js() {
+    let plan = contract::compile(
+        r#"component App
+  state open = false
+  action toggle
+    open = not open
+  view
+    main
+      view press=toggle testId="dyn" translate=(open ? "0 calc(50svh - 25%)" : "0 50vh")
+        :active
+          translate = (open ? "5vw 10dvh" : "0 10vh")
+      view press=toggle testId="static" translate="1rem calc(50svh - 25%)"
+        :active
+          translate = "5vw calc(10dvh + 25%)"
+"#,
+    )
+    .unwrap();
+    let out = crate::emit::emit(&plan, false, false).unwrap();
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    assert!(out.js.contains("pressTranslateParts"), "{}", out.js);
+    assert!(out.js.contains("translateValue"), "{}", out.js);
+    assert!(out.js.contains("0 calc(50svh - 25%)"), "{}", out.js);
+    let combined = format!("{}\n{}", out.css, out.js);
+    assert!(combined.contains("1rem calc(50svh + -25%)"), "{combined}");
+    assert!(
+        combined.contains("--exact-press-x:5vw")
+            && combined.contains("--exact-press-y:calc(10dvh + 25%)"),
+        "{combined}"
+    );
+}

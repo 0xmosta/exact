@@ -112,7 +112,7 @@ impl<D: DataSource> Host<D> {
     ) -> Result<(Host<D>, String), HostError> {
         let plan = decode_plan(plan_bytes).map_err(HostError::Plan)?;
         crate::link::admit(&plan)?;
-        let kernel = browser_kernel();
+        let kernel = browser_kernel_for(viewport);
         // @ref LLP 1039 D3 — both host facts precede the first settlement.
         let delivery = compat.map_or_else(Default::default, |json| {
             exact_runner::Delivery::default().with_compat(json)

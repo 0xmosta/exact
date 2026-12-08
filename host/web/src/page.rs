@@ -832,7 +832,7 @@ impl<D: DataSource> crate::Host<D> {
                     exact_runner::ModuleLinks::ALL,
                     plan,
                     data,
-                    crate::host::browser_kernel(),
+                    crate::host::browser_kernel_for(viewport),
                     &checkpoint,
                     sequence,
                     snapshot,

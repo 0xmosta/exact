@@ -533,6 +533,8 @@ function cssSupports(prop, text) {
 const CSS_WIDE_OR_NONE = /^(?:none|unset|initial|inherit|revert|revert-layer)$/i;
 const stripCssComments = s => s.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ').trim();
 const TR_PX_SCALE = { px: 1, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, pt: 96 / 72, pc: 16, ch: 8, lh: 16 };
+const TR_VP_UNITS = ['vmin', 'vmax', 'svw', 'svh', 'lvw', 'lvh', 'dvw', 'dvh', 'vw', 'vh'];
+const TR_VP = new Set(TR_VP_UNITS);
 const TR_CONST = { e: Math.E, pi: Math.PI, infinity: Infinity, '-infinity': -Infinity, nan: NaN };
 const TR_NUM = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i;
 const TR_ZERO = /^[+-]?(?:0+(?:\.0+)?|\.0+)(?:e[+-]?\d+)?$/i;
@@ -541,13 +543,16 @@ const clampCalcNum = v => Math.max(-Number.MAX_VALUE, Math.min(Number.MAX_VALUE,
 const pickNum = (a, b, max) => Number.isNaN(a) || Number.isNaN(b) ? NaN
   : a === b ? (Object.is(a, -0) !== max ? a : b) : ((a < b) !== max ? a : b);
 const comparableTerm = x => x.t === 'n' ? ['n', x.v]
-  : x.hp && !x.hr && !x.hc ? ['px', x.px]
-  : x.hr && !x.hp && !x.hc ? ['rem', x.rem] : null;
+  : x.hp && !x.hr && !x.hc && !x.vu ? ['px', x.px]
+  : x.hr && !x.hp && !x.hc && !x.vu ? ['rem', x.rem]
+  : x.vu && !x.vm && !x.hp && !x.hr && !x.hc ? [x.vu, x.vp] : null;
 const fromComparableTerm = (u, v) => u === 'n' ? { t: 'n', v }
-  : u === 'px' ? { t: 'l', px: v, rem: 0, pct: 0, hp: true, hr: false, hc: false }
-  : { t: 'l', px: 0, rem: v, pct: 0, hp: false, hr: true, hc: false };
-function formatTranslateAxis(px, rem, pct) {
+  : u === 'px' ? { t: 'l', px: v, rem: 0, vp: 0, vu: null, vm: false, pct: 0, hp: true, hr: false, hc: false }
+  : u === 'rem' ? { t: 'l', px: 0, rem: v, vp: 0, vu: null, vm: false, pct: 0, hp: false, hr: true, hc: false }
+  : { t: 'l', px: 0, rem: 0, vp: v, vu: u, vm: false, pct: 0, hp: false, hr: false, hc: false };
+function formatTranslateAxis(px, rem, pct, vu = null, vp = 0) {
   const parts = [];
+  if (vu && vp) parts.push(`${vp}${vu}`);
   if (rem) parts.push(`${rem}rem`);
   if (px) parts.push(`${px}px`);
   if (pct) parts.push(`${pct}%`);
@@ -561,6 +566,8 @@ function parseTranslateMath(raw, allowPct, preserveClampNone) {
     t: 'l',
     px: x.hp ? (div ? x.px / k : x.px * k) : 0,
     rem: x.hr ? (div ? x.rem / k : x.rem * k) : 0,
+    vp: x.vu ? (div ? x.vp / k : x.vp * k) : 0,
+    vu: x.vu, vm: x.vm,
     pct: x.hc ? (div ? x.pct / k : x.pct * k) : 0,
     hp: x.hp, hr: x.hr, hc: x.hc,
   });
@@ -574,9 +581,13 @@ function parseTranslateMath(raw, allowPct, preserveClampNone) {
       const right = prod(d);
       if (!right || right.t !== left.t) return null;
       const s = op.k === '-' ? -1 : 1;
-      left = left.t === 'n'
-        ? { t: 'n', v: left.v + s * right.v }
-        : { t: 'l', px: left.px + s * right.px, rem: left.rem + s * right.rem, pct: left.pct + s * right.pct, hp: left.hp || right.hp, hr: left.hr || right.hr, hc: left.hc || right.hc };
+      if (left.t === 'n') left = { t: 'n', v: left.v + s * right.v };
+      else {
+        const vu = left.vu ?? right.vu;
+        const vm = left.vm || right.vm || (left.vu != null && right.vu != null && left.vu !== right.vu);
+        const vp = vm ? NaN : (left.vu ? left.vp : 0) + (right.vu ? s * right.vp : 0);
+        left = { t: 'l', px: left.px + s * right.px, rem: left.rem + s * right.rem, vp, vu, vm, pct: left.pct + s * right.pct, hp: left.hp || right.hp, hr: left.hr || right.hr, hc: left.hc || right.hc };
+      }
     }
     return left;
   };
@@ -601,11 +612,12 @@ function parseTranslateMath(raw, allowPct, preserveClampNone) {
     if (t.k === 'd') {
       if (++values > 32) return null;
       const v = clampCalcNum(Number(t.v));
-      if (t.u === '%') return { t: 'l', px: 0, rem: 0, pct: v, hp: false, hr: false, hc: true };
-      if (t.u === 'rem') return { t: 'l', px: 0, rem: v, pct: 0, hp: false, hr: true, hc: false };
+      if (t.u === '%') return { t: 'l', px: 0, rem: 0, vp: 0, vu: null, vm: false, pct: v, hp: false, hr: false, hc: true };
+      if (t.u === 'rem') return { t: 'l', px: 0, rem: v, vp: 0, vu: null, vm: false, pct: 0, hp: false, hr: true, hc: false };
+      if (TR_VP.has(t.u)) return allowPct ? { t: 'l', px: 0, rem: 0, vp: v, vu: t.u, vm: false, pct: 0, hp: false, hr: false, hc: false } : null;
       if (!Object.hasOwn(TR_PX_SCALE, t.u)) return null;
       if (t.u === 'ch' || t.u === 'lh') rewrite = true;
-      return { t: 'l', px: v * TR_PX_SCALE[t.u], rem: 0, pct: 0, hp: true, hr: false, hc: false };
+      return { t: 'l', px: v * TR_PX_SCALE[t.u], rem: 0, vp: 0, vu: null, vm: false, pct: 0, hp: true, hr: false, hc: false };
     }
     if (t.k === '(') {
       if (d >= 32) return null;
@@ -664,11 +676,19 @@ function parseTranslateMath(raw, allowPct, preserveClampNone) {
   };
   const res = atom(0);
   if (!res || res.t !== 'l' || i < toks.length) return null;
-  if (res.hp && !res.hr && !res.hc) {
+  if (res.hp && !res.hr && !res.hc && !res.vu) {
     const px = Number.isNaN(res.px) ? 0 : Math.fround(Math.max(-LARGEST_CALC_PX, Math.min(LARGEST_CALC_PX, res.px))) + 0;
     if (!Number.isFinite(res.px) || Math.abs(res.px) > LARGEST_CALC_PX) rewrite = true;
     return !rewrite && (typeof CSS === 'undefined' || !CSS.supports || CSS.supports('translate', raw))
       ? raw : `${px}px`;
+  }
+  if (res.vu) {
+    if (!allowPct || res.vm || res.hp || res.hr) return null;
+    if (!Number.isFinite(res.vp) || !Number.isFinite(res.pct)) return null;
+    const vp32 = Math.fround(res.vp) + 0, pct32 = Math.fround(res.pct) + 0;
+    if (!Number.isFinite(vp32) || !Number.isFinite(pct32)) return null;
+    return !rewrite && (typeof CSS === 'undefined' || !CSS.supports || CSS.supports('translate', raw))
+      ? raw : formatTranslateAxis(0, 0, res.pct + 0, vp32 ? res.vu : null, vp32);
   }
   if (!allowPct && res.hc) return null;
   if (!Number.isFinite(res.px) || !Number.isFinite(res.rem) || !Number.isFinite(res.pct)) return null;
@@ -692,6 +712,14 @@ function parseTranslateAxis(tok, allowPct, preserveClampNone) {
   if (lower.endsWith('rem')) {
     const s = tok.slice(0, -3);
     return TR_NUM.test(s) && Number.isFinite(Math.fround(Number(s) * 16)) ? tok : null;
+  }
+  if (allowPct) {
+    for (const u of TR_VP_UNITS) {
+      if (lower.endsWith(u)) {
+        const s = tok.slice(0, -u.length);
+        if (TR_NUM.test(s)) return Number.isFinite(Math.fround(Number(s))) ? tok : null;
+      }
+    }
   }
   return null;
 }

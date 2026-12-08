@@ -709,3 +709,33 @@ fn rem_translate_and_press_translate_follow_root_font_size() {
         json!([20, 12])
     );
 }
+
+#[test]
+fn authored_viewport_translate_and_press_follow_resize() {
+    let plan = compile(
+        r#"component App
+  action go
+    let x = 1
+  view
+    column width="100%" height="100%"
+      view press=go testId="card" width=40 height=40 translate="1rem 50vh"
+        :active
+          translate = "5vw 10dvh"
+"#,
+    );
+    let (mut h, boot) = boot_vp(&plan, 200., 0, &[]);
+    let card = id(&h, "card");
+    assert_eq!(presents(&boot, card), vec![(16., 100.)]);
+    assert_eq!(
+        style_of(&boot, card).unwrap()["press_translate"],
+        json!([20, 20])
+    );
+    let taller = view_at(&mut h, Some((800., 600.)), (None, None), 100.);
+    assert_eq!(presents(&taller, card), vec![(16., 300.)]);
+    assert_eq!(
+        style_of(&taller, card).unwrap()["press_translate"],
+        json!([40, 60])
+    );
+    let scaled = h.set_root_font_size(24.);
+    assert_eq!(presents(&scaled, card), vec![(24., 300.)]);
+}

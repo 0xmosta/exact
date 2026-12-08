@@ -34,6 +34,7 @@ pub use outcome::outcome_from;
 mod scale;
 pub(crate) use fonts::{decode_plan, plan_font_catalog};
 use fonts::{font_catalog, font_faces, font_names_for_runner};
+pub(crate) use scale::browser_kernel_for;
 pub use scale::PageGeometry;
 #[path = "document.rs"]
 pub mod document;
@@ -401,6 +402,7 @@ impl<D: DataSource> Host<D> {
             host.emit_children(*id, &mut batch);
         }
         host.emit_hold(&mut batch);
+        host.sync_viewport_basis_at_open();
         host.springs.adopt(host.runner.kernel(), &order);
         // A boot's consumers are sought as a commit's are (LLP 1057.003 D4).
         if host.runner.kernel().has_timelines() {
@@ -655,6 +657,7 @@ impl<D: DataSource> Host<D> {
             None => None,
         };
         let viewport_error = |e| format!("viewport: {e:?}");
+        let before_basis = self.begin_viewport_basis(viewport.width, viewport.height);
         let answers = [
             match checked {
                 Some((env, keyboard)) => self.put_view(env, size, keyboard),
@@ -667,6 +670,9 @@ impl<D: DataSource> Host<D> {
             // the fold rides the same report (LLP 1078 D6)
             (self.runner.set_fold(viewport.fold)).map_err(viewport_error),
         ];
+        if answers[0].is_err() {
+            self.rollback_viewport_basis(before_basis);
+        }
         for answer in answers {
             match answer {
                 Ok(Some(receipt)) => receipts.push(Timed {
@@ -900,6 +906,7 @@ impl<D: DataSource> Host<D> {
         let _roles = self.runner.bind_roles(); // Its own, crossing (LLP 1121 stage 5).
         self.sync_runtime_font_names();
         self.emit_receipts(receipts, &mut batch);
+        self.emit_restated(&mut batch);
         self.complete(batch, error.map(str::to_string))
     }
 

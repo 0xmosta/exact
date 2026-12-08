@@ -1203,3 +1203,50 @@ fn deferred_held_tap_carries_act_lineage_and_person_window_ignores_keyboard_only
         .is_none());
     assert_eq!(hero(&p), spent + 8., "window resize renews budget");
 }
+
+#[test]
+fn authored_viewport_translate_and_press_follow_resize() {
+    let src = r#"component App
+  action go
+    let x = 1
+  view
+    column width="100%" height="100%"
+      view press=go testId="card" width=40 height=40 translate="1rem 50vh"
+        :active
+          translate = "5vw 10dvh"
+"#;
+    let (mut p, err) = Presenter::boot_with(
+        &crate::test_plan(src),
+        (),
+        (400., 200.),
+        1.,
+        std::path::PathBuf::new(),
+        crate::presenter::PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(err.is_none(), "{err:?}");
+    let card = view(&p, "card");
+    assert_eq!(p.host.presented(card).translate, (16., 100.));
+    assert_eq!(
+        p.host
+            .runner()
+            .kernel()
+            .node(card)
+            .unwrap()
+            .style
+            .press_translate,
+        exact_kernel::Vec2 { x: 20., y: 20. }
+    );
+    assert_eq!(p.resize(800., 600.), None);
+    assert_eq!(p.host.presented(card).translate, (16., 300.));
+    assert_eq!(
+        p.host
+            .runner()
+            .kernel()
+            .node(card)
+            .unwrap()
+            .style
+            .press_translate,
+        exact_kernel::Vec2 { x: 40., y: 60. }
+    );
+}

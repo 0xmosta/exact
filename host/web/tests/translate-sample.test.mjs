@@ -504,6 +504,12 @@ component App
       view testId="tiny-sub-track" press=flipTinySub width=200 height=40
         view testId="tiny-sub-thumb" width=20 height=20 translate=(tinySubOn ? "calc(1048576rem - 16777216px) 0px" : "0px 0px") transition="translate -exact-spring(400, 40, 1)"
       view testId="vel-thumb" width=20 height=20 translate="1rem 0px" -exact-translate-velocity="0 400" transition="translate -exact-spring(400, 40, 1)"
+      view testId="vp-track" width=200 height=40
+        view testId="vp-thumb" width=20 height=20 translate="0 50vh" transition="translate -exact-spring(400, 40, 1)"
+      view testId="vp-rem-track" width=200 height=40
+        view testId="vp-rem-thumb" width=20 height=20 translate="1rem 50vh" transition="translate -exact-spring(400, 40, 1)"
+      view testId="vp-pct-track" width=200 height=40
+        view testId="vp-pct-thumb" width=100 height=20 translate="calc(50svh - 25%) 0px" transition="translate -exact-spring(400, 40, 1)"
       view testId="press-wrap" width=200 height=100
         view testId="press-target" press=noop width=200 height=100 line-height="40px"
           :active
@@ -518,9 +524,14 @@ component App
       button "p-lh" testId="p-lh" press=setPress("calc(1rem + 1lh) 0px")
       button "p-comment-axis" testId="p-comment-axis" press=setPress("calc(1rem - 4px)/*x 10px")
       button "p-comment-tail" testId="p-comment-tail" press=setPress("calc(1rem - 4px)/*unclosed")
+      button "p-vp" testId="p-vp" press=setPress("10vw calc(10dvh + 25%)")
+      button "p-vp-esc" testId="p-vp-esc" press=setPress("calc(10v\\\\77) calc(10d\\\\76h + 25%")
       button "p-3d" testId="p-3d" press=setPress("1rem 0px 1rem")
       button "p-em" testId="p-em" press=setPress("2em 0px")
-      button "p-vw" testId="p-vw" press=setPress("10vw 0px")
+      button "p-cqw" testId="p-cqw" press=setPress("10cqw 0px")
+      button "p-vp-px" testId="p-vp-px" press=setPress("calc(50vh - 12px) 0px")
+      button "p-vp-mix" testId="p-vp-mix" press=setPress("calc(10vw + 10vh) 0px")
+      button "p-vp-z" testId="p-vp-z" press=setPress("0 0 10vh")
       button "p-inherit" testId="p-inherit" press=setPress("inherit")
       button "p-comment" testId="p-comment" press=setPress("/* a */ none")
       button "p-mixed" testId="p-mixed" press=setPress("min(1rem, 20px) 0px")
@@ -592,7 +603,7 @@ component App
         return Object.values(el.$pf ?? {}).reduce((a, b) => a | b, 0) & 4;
       });
       expect(await pressPolicy()).toBe(4);
-      for (const btn of ['p-3d', 'p-em', 'p-vw', 'p-inherit', 'p-comment', 'p-mixed']) {
+      for (const btn of ['p-3d', 'p-em', 'p-cqw', 'p-vp-px', 'p-vp-mix', 'p-vp-z', 'p-inherit', 'p-comment', 'p-mixed']) {
         await page.locator(`[data-testid="${btn}"]`).click();
         expect([btn, await pressDelta(), await pressPolicy()]).toEqual([btn, { hasProp: false, xy: [0, 0] }, 0]);
       }
@@ -783,9 +794,95 @@ component App
       expect(errors).toEqual([]);
     } finally { await page.context().close(); }
 
-    // 2. Agent virtual clock (?agent=1): `prefer root-font-size` and `setRootFontSize` pause
-    //    newly lowered WAAPI springs at `exact.clock.now` and sync drag-timeline consumers.
-    const agentPage = await browser.newPage();
+    // 1b. Viewport-relative `translate` and `:active translate` across resizes (and combined `1rem 50vh`).
+    const vpPage = await browser.newPage({ viewport: { width: 400, height: 200 } });
+    const vpErrors = [];
+    vpPage.on('pageerror', error => vpErrors.push(error.message));
+    try {
+      await vpPage.goto(appServer.url.href);
+      await vpPage.waitForSelector('[data-testid="vp-thumb"]');
+      await vpPage.waitForFunction(() => typeof globalThis.exact?.settleAt === 'function' && typeof globalThis.exact?.repaintPress === 'function');
+      const vpOffsetOf = (parentId, childId) => vpPage.evaluate(([p, c]) => {
+        const pr = document.querySelector(`[data-testid="${p}"]`).getBoundingClientRect();
+        const cr = document.querySelector(`[data-testid="${c}"]`).getBoundingClientRect();
+        return [Math.round((cr.left - pr.left) * 100) / 100, Math.round((cr.top - pr.top) * 100) / 100];
+      }, [parentId, childId]);
+      const vpWaitSettled = id => vpPage.evaluate(async tid => {
+        const el = document.querySelector(`[data-testid="${tid}"]`);
+        await Promise.all(el.getAnimations().map(a => a.finished.catch(() => {})));
+      }, id);
+      const vpPressDelta = () => vpPage.evaluate(async () => {
+        const wrap = document.querySelector('[data-testid="press-wrap"]').getBoundingClientRect();
+        const el = document.querySelector('[data-testid="press-target"]');
+        const r = el.getBoundingClientRect();
+        const fire = (type, buttons) => el.dispatchEvent(new PointerEvent(type, {
+          bubbles: true, button: 0, buttons, pointerId: 1, isPrimary: true, pointerType: 'mouse',
+          clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+        }));
+        fire('pointerdown', 1);
+        for (const a of el.getAnimations()) a.finish();
+        const pressed = el.getBoundingClientRect();
+        const hasProp = el.style.getPropertyValue('--exact-press-translate').trim() !== '';
+        await new Promise(requestAnimationFrame);
+        fire('pointerup', 0);
+        for (const a of el.getAnimations()) a.finish();
+        return {
+          hasProp,
+          xy: [Math.round((pressed.left - wrap.left) * 100) / 100, Math.round((pressed.top - wrap.top) * 100) / 100],
+        };
+      });
+
+      // Boot at 400x200: settled immediately with no boot animation.
+      expect(await vpOffsetOf('vp-track', 'vp-thumb')).toEqual([0, 100]);
+      expect(await vpOffsetOf('vp-rem-track', 'vp-rem-thumb')).toEqual([16, 100]);
+      expect(await vpOffsetOf('vp-pct-track', 'vp-pct-thumb')).toEqual([75, 0]);
+      await vpPage.locator('[data-testid="p-vp"]').click();
+      expect(await vpPressDelta()).toEqual({ hasProp: true, xy: [40, 45] });
+      await vpPage.locator('[data-testid="p-vp-esc"]').click();
+      expect(await vpPressDelta()).toEqual({ hasProp: true, xy: [40, 45] });
+
+      // Resize 400x200 -> 400x600: WAAPI springs lower 100px -> 300px, and dynamic :active tracks 10dvh.
+      const resizeTo = async (p, width, height) => {
+        await p.evaluate(() => {
+          globalThis.__vpResized = new Promise(done => addEventListener('resize', () => done(), { once: true }));
+        });
+        await p.setViewportSize({ width, height });
+        await p.evaluate(() => globalThis.__vpResized);
+      };
+      await resizeTo(vpPage, 400, 600);
+      const resizedEnds = await vpPage.evaluate(() => {
+        const end = tid => {
+          const anims = document.querySelector(`[data-testid="${tid}"]`).getAnimations();
+          return anims.length ? anims[0].effect.getKeyframes().at(-1)?.translate : null;
+        };
+        return { vp: end('vp-thumb'), vpRem: end('vp-rem-thumb') };
+      });
+      expect(resizedEnds.vp).toBe('0px 300px');
+      expect(resizedEnds.vpRem).toBe('16px 300px');
+      await vpWaitSettled('vp-thumb');
+      await vpWaitSettled('vp-rem-thumb');
+      await vpWaitSettled('vp-pct-thumb');
+      expect(await vpOffsetOf('vp-track', 'vp-thumb')).toEqual([0, 300]);
+      expect(await vpOffsetOf('vp-rem-track', 'vp-rem-thumb')).toEqual([16, 300]);
+      expect(await vpOffsetOf('vp-pct-track', 'vp-pct-thumb')).toEqual([275, 0]);
+      expect(await vpPressDelta()).toEqual({ hasProp: true, xy: [40, 85] });
+
+      // `1rem 50vh` also responds to `setRootFontSize(24)` without losing its viewport y offset.
+      await vpPage.locator('[data-testid="grow"]').click();
+      await vpWaitSettled('vp-rem-thumb');
+      expect(await vpOffsetOf('vp-rem-track', 'vp-rem-thumb')).toEqual([24, 300]);
+
+      // Resize width only (400x600 -> 800x600): `0 50vh` keeps its target without starting a spring,
+      // while `:active` `10vw` grows from 40px to 80px.
+      await resizeTo(vpPage, 800, 600);
+      expect(await vpPage.evaluate(() => document.querySelector('[data-testid="vp-thumb"]').getAnimations().length)).toBe(0);
+      expect(await vpPressDelta()).toEqual({ hasProp: true, xy: [80, 85] });
+      expect(vpErrors).toEqual([]);
+    } finally { await vpPage.context().close(); }
+
+    // 2. Agent virtual clock (?agent=1): `prefer root-font-size`, `setRootFontSize`, and viewport
+    //    resize pause newly lowered WAAPI springs at `exact.clock.now` and sync drag-timeline consumers.
+    const agentPage = await browser.newPage({ viewport: { width: 400, height: 200 } });
     const agentErrors = [];
     agentPage.on('pageerror', error => agentErrors.push(error.message));
     try {
@@ -827,6 +924,23 @@ component App
       expect(await animState('thumb')).toEqual({ playState: 'paused', currentTime: 0 });
       await ask({ op: 'clock', settle: true });
       expect(await thumbX()).toBe(12);
+
+      // Viewport resize on virtual clock: newly lowered viewport spring pauses at currentTime 0 until `clock settle`.
+      await agentPage.evaluate(() => {
+        globalThis.__vpResized = new Promise(done => addEventListener('resize', () => done(), { once: true }));
+      });
+      await agentPage.setViewportSize({ width: 400, height: 600 });
+      await agentPage.evaluate(() => globalThis.__vpResized);
+      expect(await animState('vp-thumb')).toEqual({ playState: 'paused', currentTime: 0 });
+      await twoFrames();
+      expect(await animState('vp-thumb')).toEqual({ playState: 'paused', currentTime: 0 });
+      await ask({ op: 'clock', settle: true });
+      const vpY = await agentPage.evaluate(() => {
+        const pr = document.querySelector('[data-testid="vp-track"]').getBoundingClientRect();
+        const cr = document.querySelector('[data-testid="vp-thumb"]').getBoundingClientRect();
+        return Math.round((cr.top - pr.top) * 100) / 100;
+      });
+      expect(vpY).toBe(300);
       expect(agentErrors).toEqual([]);
     } finally { await agentPage.context().close(); }
   } finally {
