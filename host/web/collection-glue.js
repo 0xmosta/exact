@@ -894,6 +894,17 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
         if (s.snapshot.fixed?.length || number(css[A.padStart]) !== f.padding[0] || number(css[A.padEnd]) !== f.padding[1]) enqueue(s, true);
       }
     },
+    // Lists that kept the extent their update gave up through the tree update (the JS target's list.js `hold`), which
+    // let it go (`release`) before anything else reads layout: each port is read with it, where a move is the
+    // reader's as at every read, and without it, where a move back to the end is the browser's clamp to the shorter
+    // list. Recorded as one (`scrollChanged`'s `s.clamp`), a correction lands from where the port was though a later
+    // write in the commit lengthens the list again, and an absolute one keeps its sequence.
+    releasing(views, release) {
+      const held = views.map(view => states.get(view)).filter(s => s?.el.isConnected);
+      for (const s of held) readScroll(s);
+      release();
+      for (const s of held) readScroll(s);
+    },
     // An authored offset on a collection (glue.js): on the list's own axis
     // (`scrollTop` for y, `scrollLeft` for x) its rows are built at the
     // target, then the port moves, in this task (LLP 1050.000 §6); the other

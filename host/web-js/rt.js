@@ -906,6 +906,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
         if (!Poisoned) Tabs.open?.();
         if (!Poisoned) Sched?.made();
       } catch (e) {
+        Hooks.treeInPlace?.(true);
         poison(e);
         finish(false);
         return false;
@@ -916,6 +917,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
       // A nested commit inside a mount hook or tab open may have poisoned the runner
       // and caught its own error; abort before finishing or running outer commands.
       if (Poisoned) {
+        Hooks.treeInPlace?.(true);
         finish(false);
         return false;
       }
@@ -1057,6 +1059,8 @@ export const Scrolls = new Map(),
 /** What a commit does once its tree is in place: authored scrolls, then the
  * loaded pieces' publications (also after a list's report, list.js). */
 export function settled(inCommit) {
+  // First, before any read here: what a list kept through its update goes (list.js `hold`)
+  Hooks.treeInPlace?.();
   Portals?.place();
   drain();
   Hooks.documentScroll?.mark();
