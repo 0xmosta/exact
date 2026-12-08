@@ -19,7 +19,7 @@
   },
   "counts": {
     "nodeViewCasts": {
-      "ceiling": 564,
+      "ceiling": 561,
       "sites": [
         "host/apple/Sources/ExactAnimations/CssAnimationPlay.swift: (layer.delegate as? NodeView",
         "host/apple/Sources/ExactCollections/Collection.swift: current as? NodeView",
@@ -406,10 +406,10 @@
         "host/apple/Sources/ExactKit/Mac/InspectMac.swift: picked.view as? NodeView",
         "host/apple/Sources/ExactKit/Mac/InspectMac.swift: v as? NodeView",
         "host/apple/Sources/ExactKit/Mac/MenusMac.swift: !((previous as? NodeView",
-        "host/apple/Sources/ExactKit/Mac/MenusMac.swift: ($0 as? NodeView",
         "host/apple/Sources/ExactKit/Mac/MenusMac.swift: (view as? NodeView",
-        "host/apple/Sources/ExactKit/Mac/MenusMac.swift: $0 as? NodeView",
+        "host/apple/Sources/ExactKit/Mac/MenusMac.swift: ancestor as? NodeView",
         "host/apple/Sources/ExactKit/Mac/MenusMac.swift: self.authoredParent(of: at) ?? (at as? NodeView",
+        "host/apple/Sources/ExactKit/Mac/MenusMac.swift: view as? NodeView",
         "host/apple/Sources/ExactKit/Mac/MouseChainMac.swift: (current as? NodeView",
         "host/apple/Sources/ExactKit/Mac/MouseChainMac.swift: current as? NodeView",
         "host/apple/Sources/ExactKit/Mac/MouseChainMac.swift: current as? NodeView",
@@ -571,11 +571,8 @@
         "host/apple/Sources/ExactNavigation/Mac/SplitMac.swift: view as? NodeView",
         "host/apple/Sources/ExactSurfaces/Canvas2DImage.swift: parent.delegate as? NodeView",
         "host/apple/Sources/ExactSurfaces/CanvasSeams.swift: $0 as? NodeView",
-        "host/apple/Sources/ExactSurfaces/GpuIOS.swift: (superview as? NodeView",
-        "host/apple/Sources/ExactSurfaces/GpuIOS.swift: (superview as? NodeView",
         "host/apple/Sources/ExactSurfaces/GpuIOS.swift: $0 as? NodeView",
         "host/apple/Sources/ExactSurfaces/GpuIOS.swift: $0 as? NodeView",
-        "host/apple/Sources/ExactSurfaces/GpuMac.swift: (superview as? NodeView",
         "host/apple/Sources/ExactSurfaces/GpuMac.swift: $0 as? NodeView",
         "host/apple/Sources/ExactSurfaces/GpuMac.swift: $0 as? NodeView",
         "host/apple/Sources/ExactSvg/SvgScene.swift: (layer.delegate as? NodeView",
@@ -588,7 +585,7 @@
       ]
     },
     "treeWalks": {
-      "ceiling": 547,
+      "ceiling": 544,
       "sites": [
         "host/apple/Sources/ExactCollections/Collection.swift: guard let parent = (node as? PlatformView)?.superview else { return nil }",
         "host/apple/Sources/ExactCollections/Collection.swift: parent = current.superview",
@@ -690,7 +687,7 @@
         "host/apple/Sources/ExactKit/CanvasAncestry.swift: if current.superview?.canvasOverlayOwner != nil { return nil }",
         "host/apple/Sources/ExactKit/CanvasAncestry.swift: if let box = superview, let node = box.superview as? NodeView,",
         "host/apple/Sources/ExactKit/CanvasAncestry.swift: if let box = superview, let node = box.superview as? NodeView,",
-        "host/apple/Sources/ExactKit/CanvasAncestry.swift: if let node = superview as? NodeView, node.overlay === self { return node }",
+        "host/apple/Sources/ExactKit/CanvasAncestry.swift: if let node = superview as? NodeView, matches(node) { return node }",
         "host/apple/Sources/ExactKit/CanvasAncestry.swift: view = current.superview",
         "host/apple/Sources/ExactKit/Clipboard.swift: let chain = presenter?.logicalAncestry(of: self) ?? sequence(first: self as UIView, next: \\.superview)",
         "host/apple/Sources/ExactKit/Clipboard.swift: let chain = sequence(first: self as NSView, next: \\.superview)",
@@ -858,7 +855,7 @@
         "host/apple/Sources/ExactKit/IOS/NativeFieldsIOS.swift: for sub in view.subviews where found.count < 2 && !sub.isHidden {",
         "host/apple/Sources/ExactKit/IOS/NodeExtrasIOS.swift: view = current.superview",
         "host/apple/Sources/ExactKit/IOS/NodePoolIOS.swift: for case let card as NodeView in inner.scroll?.content?.subviews ?? []",
-        "host/apple/Sources/ExactKit/IOS/NodePoolIOS.swift: for sub in container.subviews where !(container === view && own(sub)) {",
+        "host/apple/Sources/ExactKit/IOS/NodePoolIOS.swift: for sub in container.subviews where !(container === view && own(sub)) && !(container === view.clipBox && (sub === view.textView || (view.isParagraph && sub === view.vibrancyView))) {",
         "host/apple/Sources/ExactKit/IOS/NodePoolIOS.swift: guard !inside.subviews.contains(where: { $0 is NodeView }) else { return false }",
         "host/apple/Sources/ExactKit/IOS/NodePoolIOS.swift: guard let scroll = (root.superview as? ScrollContent)?.scroll, let list = scroll.superview as? NodeView,",
         "host/apple/Sources/ExactKit/IOS/NodePoolIOS.swift: guard let scroll = (root.superview as? ScrollContent)?.scroll, let list = scroll.superview as? NodeView,",
@@ -1131,10 +1128,7 @@
         "host/apple/Sources/ExactNavigation/Mac/SidebarMac.swift: view.subviews.forEach(watch)",
         "host/apple/Sources/ExactNavigation/Mac/SplitMac.swift: parent = view.superview",
         "host/apple/Sources/ExactNavigation/Mac/SplitMac.swift: view.flatMap { sequence(first: $0, next: \\.superview).dropFirst().first { $0 is NodeView } as? NodeView }",
-        "host/apple/Sources/ExactSurfaces/GpuIOS.swift: (superview as? NodeView)?.canvases?.session?.frames.requestCanvas()",
-        "host/apple/Sources/ExactSurfaces/GpuIOS.swift: if resized { (superview as? NodeView)?.canvases?.session?.frames.requestCanvas() }",
         "host/apple/Sources/ExactSurfaces/GpuMac.swift: for (i, child) in overlay.subviews.compactMap({ $0 as? NodeView }).enumerated() {",
-        "host/apple/Sources/ExactSurfaces/GpuMac.swift: private func resized() { (superview as? NodeView)?.canvases?.session?.frames.requestCanvas() }",
         "host/apple/Sources/ExactTextSelection/TextSelectionDocumentIOS.swift: for child in view.subviews where !(child is SelectionSurface) { walk(child) }",
         "host/apple/Sources/ExactTextSelection/TextSelectionDocumentIOS.swift: for view in ancestors(from: node.superview) {"
       ]

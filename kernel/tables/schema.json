@@ -3576,9 +3576,10 @@
       "default": "baseline"
     },
     "OutlineStyle": {
-      "_comment": "@ref LLP 1104 D6: CSS `outline-style`, bounded to `none`, CSS's initial value, which an author writes to take the focus ring off an element that takes the focus. The other line styles are refused by name.",
+      "_comment": "@ref LLP 1104 D6: CSS `outline-style`: `none` suppresses the platform focus ring on any focusable element; `solid` draws an authored ring in `:focus-visible` (bare-node `solid` is refused by the compiler). Other line styles are refused by name.",
       "values": [
-        "none"
+        "none",
+        "solid"
       ],
       "default": "none"
     }
@@ -4080,6 +4081,7 @@
       "watch": "admit",
       "terminal": "quantize",
       "codec": "current-color",
+      "look": "all",
       "default": 0,
       "appleInline": {
         "read": "color",
@@ -4092,6 +4094,7 @@
       "snapshot": "admit",
       "watch": "admit",
       "codec": "f32",
+      "look": "all",
       "default": 1
     },
     {
@@ -4153,6 +4156,7 @@
       "watch": "admit",
       "terminal": "quantize",
       "codec": "current-color",
+      "look": "all",
       "default": "currentcolor",
       "cold": true,
       "appleInline": {
@@ -4167,6 +4171,7 @@
       "watch": "admit",
       "terminal": "quantize",
       "codec": "current-color",
+      "look": "all",
       "default": "currentcolor",
       "cold": true,
       "appleInline": {
@@ -4181,6 +4186,7 @@
       "watch": "admit",
       "terminal": "quantize",
       "codec": "current-color",
+      "look": "all",
       "default": "currentcolor",
       "cold": true,
       "appleInline": {
@@ -4195,6 +4201,7 @@
       "watch": "admit",
       "terminal": "quantize",
       "codec": "current-color",
+      "look": "all",
       "default": "currentcolor",
       "cold": true,
       "appleInline": {
@@ -4207,6 +4214,7 @@
       "field": "box_shadow",
       "capability": "shadows",
       "codec": "box-shadow",
+      "look": "all",
       "_comment": "@ref LLP 1077 D4: CSS `box-shadow`, `none` or a list (at most 8) of shadows, each `inset? <length>{2,4} <color>` in any order, painted as CSS paints outer and inset shadows; it replaced LLP 1064's four shadow rows. A missing colour is refused (LLP 1064 D1).",
       "cold": true
     },
@@ -4241,6 +4249,7 @@
       "bit": 61,
       "field": "scale",
       "codec": "vec2",
+      "look": "all",
       "default": [1, 1],
       "cold": true
     },
@@ -4369,6 +4378,7 @@
       "watch": "admit",
       "terminal": "admit",
       "codec": "enum:TextDecorationLine",
+      "look": "all",
       "appleInline": {
         "read": "string",
         "member": "run.decoration"
@@ -4418,6 +4428,7 @@
       "watch": "admit",
       "terminal": "quantize",
       "codec": "color",
+      "look": "all",
       "inherited": true,
       "default": "CanvasText",
       "_comment": "@ref LLP 1095 stage 2: CSS `color`, initially CSS's `CanvasText` (a browser's own initial): `labelColor` on iOS, `textColor` on macOS, resolved by the platform for appearance and contrast; its fallback pair everywhere else.",
@@ -5430,7 +5441,8 @@
       "field": "outline_style",
       "terminal": "admit",
       "codec": "enum:OutlineStyle",
-      "_comment": "@ref LLP 1104 D6: CSS `outline-style` on any element that takes the focus (amended 2026-11-05: a field, a button, a link, a pressable or `tabindex` box, a native control). An unset mask is the platform's focus ring, as the UA sheet's `:focus-visible` outline is the browser's: the ring the OS draws for a native control, the one Exact draws for a bare one. `none` takes it off on every host but tvOS, whose focus effect is how a remote moves, and Tab order and accessibility stay. A terminal draws no ring. Not inherited, as in CSS.",
+      "look": "focus-visible",
+      "_comment": "@ref LLP 1104 D6, LLP 1121 D8: CSS `outline-style` on any element that takes focus. An unset mask is the platform's focus ring. `none` takes it off on every host but tvOS, whose focus effect is how a remote moves; Tab order and accessibility stay. `solid` is admitted in `:focus-visible` to restyle the ring with `outline_width`, `outline_color` and `outline_offset`. A terminal draws no ring. Not inherited, as in CSS.",
       "appleInline": {
         "read": "keyword",
         "member": "outlineNone",
@@ -5654,24 +5666,27 @@
       "field": "outline_width",
       "rare": true,
       "codec": "f32",
+      "look": "focus-visible",
       "default": 0,
-      "_comment": "@ref LLP 1045.000 D4: CSS `outline-width` in px, admitted only on an inline atom's paint (`atomStyles`), where the compiler writes it from `outline`: 0 draws no ring. Paint only: an outline takes no room."
+      "_comment": "@ref LLP 1045.000 D4, LLP 1104 D6, LLP 1121 D8: CSS `outline-width` in px, written from `outline` in `:focus-visible` or on an inline atom's paint (`atomStyles`): 0 draws no ring. Paint only: an outline takes no room."
     },
     {
       "bit": 225,
       "field": "outline_color",
       "rare": true,
       "codec": "current-color",
+      "look": "focus-visible",
       "default": "currentcolor",
-      "_comment": "@ref LLP 1045.000 D4: CSS `outline-color`, admitted only on an inline atom's paint (`atomStyles`); unset is the atom's ink, as `currentcolor` is."
+      "_comment": "@ref LLP 1045.000 D4, LLP 1104 D6, LLP 1121 D8: CSS `outline-color`, written from `outline` in `:focus-visible` or on an inline atom's paint (`atomStyles`); unset is the node's ink, as `currentcolor` is."
     },
     {
       "bit": 226,
       "field": "outline_offset",
       "rare": true,
       "codec": "f32",
+      "look": "focus-visible",
       "default": 0,
-      "_comment": "@ref LLP 1045.000 D4: CSS `outline-offset` in px, admitted only on an inline atom's paint (`atomStyles`): the ring's gap outside the pill's edge, negative inside it."
+      "_comment": "@ref LLP 1045.000 D4, LLP 1104 D6, LLP 1121 D8: CSS `outline-offset` in px, admitted in `:focus-visible` and on an inline atom's paint (`atomStyles`): the ring's gap outside the edge, negative inside it."
     },
     {
       "bit": 227,
@@ -6457,6 +6472,7 @@
       "snapshot": "admit",
       "watch": "admit",
       "codec": "enum:TextDecorationStyle",
+      "look": "all",
       "rare": true,
       "appleRunPaint": "decorationStyle",
       "_comment": "@ref LLP 1001 (#2903): CSS Text Decoration 3 `text-decoration-style` (`solid | double | dotted | dashed | wavy`). Not inherited; propagates from the decorating box."
@@ -6467,6 +6483,7 @@
       "snapshot": "admit",
       "watch": "admit",
       "codec": "current-color",
+      "look": "all",
       "rare": true,
       "default": "currentcolor",
       "appleRunPaint": "decorationColor",
@@ -6478,6 +6495,7 @@
       "snapshot": "admit",
       "watch": "admit",
       "codec": "text-decoration-thickness",
+      "look": "all",
       "rare": true,
       "appleRunPaint": "decorationThickness",
       "_comment": "@ref LLP 1001 (#2903): CSS Text Decoration 4 `text-decoration-thickness` (`auto | from-font | <length> | <percentage>`). Not inherited; propagates from the decorating box."

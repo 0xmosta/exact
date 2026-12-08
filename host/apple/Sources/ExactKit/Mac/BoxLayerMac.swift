@@ -87,7 +87,7 @@ extension NodeView {
     private var boxPlan: BoxPlan {
         var p = BoxPlan()
         // Most nodes paint nothing and clip nothing: nothing to read.
-        guard hasBoxPaint || clipsToBounds || clipBox != nil || scroll != nil else { return p }
+        guard hasBoxPaint || clipsToBounds || clipBox != nil || materialClipsContent || scroll != nil else { return p }
         // CGColors straight from the rows: an NSColor's `cgColor` is made
         // anew on each call, and this runs for every repaint.
         // In a sheet, the window's background is the sheet's own ground, which AppKit draws (SheetsMac.swift).
@@ -143,7 +143,7 @@ extension NodeView {
         // A border under the children unless none can reach it (clipped,
         // scrolled, or painted through a surface): then the layer's own,
         // which Core Animation paints over the sublayers.
-        p.own = clipsToBounds || clipBox != nil || scroll != nil || overlay != nil
+        p.own = clipsToBounds || clipBox != nil || materialClipsContent || scroll != nil || overlay != nil
         // Square sides in one colour that differ only in width (a row's
         // `border-bottom` separator) are rectangles of one shape layer.
         let drawn = p.widths.indices.filter { p.widths[$0] > 0 }
@@ -208,7 +208,7 @@ extension NodeView {
         let border = (materialContent != nil && !p.own) || !onLayer || away || cssVisibilityHidden ? nil : p.edges ? p.sideColor : p.widths[0] > 0 ? p.colors[0] : nil
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        if let box = clipBox?.layer {
+        if let box = clipBox?.layer ?? (materialClipsContent ? materialContent?.layer : nil) {
             let clipRadius = p.oneRadius && !p.shaped && !p.partialCorners && !clipsOneAxis ? p.radius : 0
             if box.cornerRadius != clipRadius { box.cornerRadius = clipRadius }
             if clipRadius > 0, box.maskedCorners != p.corners { box.maskedCorners = p.corners }
@@ -351,7 +351,8 @@ extension NodeView {
     /// A paragraph, canvas or web view paints its box in `draw(_:)`; its
     /// layer carries only the clip's radius, reduced as CSS reduces it.
     private func applyClipOnly() {
-        guard let l = clipBox?.layer ?? layer else { return }
+        let clipLayer = clipBox?.layer ?? (materialClipsContent ? materialContent?.layer : nil)
+        guard let l = clipLayer ?? layer else { return }
         let box = ownBox
         let radii = cornerSizes(in: box)
         // A frame's holder clips the page it moves, in the node's place (`FrameScaleMac.swift`).
@@ -359,7 +360,7 @@ extension NodeView {
         // overflow clipping sits on `clipView.layer` so `holder.layer` stays unclipped for outer shadows.
         let holder = frameHolder
         let holderClip = holder?.clipView?.layer ?? holder?.layer
-        let clips = (clipsToBounds || clipBox != nil || (holder != nil && overflowClips)) && !clipsOneAxis
+        let clips = (clipsToBounds || clipLayer != nil || (holder != nil && overflowClips)) && !clipsOneAxis
         let first = radii[0]
         let circular = radii.allSatisfy { abs($0.width - $0.height) < 0.01 && abs($0.width - first.width) < 0.01 }
             && first.width <= min(box.width, box.height) / 2 + 0.01
@@ -372,16 +373,17 @@ extension NodeView {
         let nodeCurve: CALayerCornerCurve = holder == nil ? curve : .circular
         if l.cornerRadius != nodeRadius { l.cornerRadius = nodeRadius }
         if l.cornerCurve != nodeCurve { l.cornerCurve = nodeCurve }
+        if clipLayer != nil, let host = layer, host.cornerRadius != 0 { host.cornerRadius = 0 }
         if let holder {
             if holder.clipView != nil, let hl = holder.layer {
                 if hl.cornerRadius != 0 { hl.cornerRadius = 0 }
                 if hl.cornerCurve != .circular { hl.cornerCurve = .circular }
                 if hl.masksToBounds { hl.masksToBounds = false }
             }
-            if let clipLayer = holderClip {
-                if clipLayer.cornerRadius != radius { clipLayer.cornerRadius = radius }
-                if clipLayer.cornerCurve != curve { clipLayer.cornerCurve = curve }
-                if clipLayer.masksToBounds != clips { clipLayer.masksToBounds = clips }
+            if let holderClipLayer = holderClip {
+                if holderClipLayer.cornerRadius != radius { holderClipLayer.cornerRadius = radius }
+                if holderClipLayer.cornerCurve != curve { holderClipLayer.cornerCurve = curve }
+                if holderClipLayer.masksToBounds != clips { holderClipLayer.masksToBounds = clips }
             }
         }
         if let stand = backdropStand {

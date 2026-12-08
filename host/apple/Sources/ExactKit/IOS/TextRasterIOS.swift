@@ -860,7 +860,7 @@ extension NodeView {
         let recycledBox = view == nil && ink is InkLayer && textBoxLayer != nil && specs?.rasterView != nil
         guard view != nil || recycledBox else { return dropTextRaster() }
         let boxNeedsMount = specs?.rasterView != nil
-            && specs?.rasterView?.superview !== self
+            && specs?.rasterView?.superview !== (clipBox ?? self)
             && specs?.rasterView?.superview !== vibrancyView?.contentView
         let hadShadow = ink.shadowOpacity != 0 || ink.shadowPath != nil
         let hadCast = ink.textCast != nil
@@ -907,9 +907,10 @@ extension NodeView {
         let made = textBoxLayer == nil
         if made, let view = ink.delegate as? CoverageImageView, (style["content_transition"]?.string ?? "none") == "none" {
             textRasterLayer = ink
-            if view.superview !== self {
-                insertSubview(view, at: 0)
-                insertBoxSublayer(view.layer)
+            let host: UIView = clipBox ?? self
+            if view.superview !== host {
+                host.insertSubview(view, at: 0)
+                if host === self { insertBoxSublayer(view.layer) }
                 // A vibrancy view takes the pixels in a box (`promoteTextToBox`), placed below
                 syncVibrancy()
             }
@@ -941,9 +942,10 @@ extension NodeView {
 
     /// The text's box above the box's border (`applyBoxLayer`), under everything else.
     func mountTextBox() {
+        let host: UIView = clipBox ?? self
         if let view = specs?.rasterView {
-            if view.superview !== self { insertSubview(view, at: 0) }
-            insertBoxSublayer(view.layer)
+            if view.superview !== host { host.insertSubview(view, at: 0) }
+            if host === self { insertBoxSublayer(view.layer) }
         }
     }
 
@@ -951,7 +953,7 @@ extension NodeView {
     /// place and size they were last placed for. UIKit can animate the box's
     /// position and size, and a vibrancy view can hold it.
     func promoteTextToBox() {
-        guard textBoxLayer == nil, let specs, let ink = textRasterLayer, let view = ink.delegate as? CoverageImageView, view.superview === self else { return }
+        guard textBoxLayer == nil, let specs, let ink = textRasterLayer, let view = ink.delegate as? CoverageImageView, view.superview === (clipBox ?? self) else { return }
         UIView.performWithoutAnimation {
             CATransaction.begin()
             CATransaction.setDisableActions(true)

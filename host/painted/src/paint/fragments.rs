@@ -19,9 +19,9 @@ pub(super) struct TextPlacement {
 
 impl Painter {
     /// A `Text` node: its runs' backgrounds, decorations and glyphs, once,
-    /// or once in each of its fragments.
-    /// `own`: the box's overflow clip, in its coordinates; `ancestors`: the
-    /// clip its ancestors put on it, in the walk's.
+    /// or once in each of its fragments, inside `own`, its overflow clip, in
+    /// its coordinates; `ancestors`: the clip its ancestors put on it, in the
+    /// walk's. Its own focus outline is outside that clip.
     pub(super) fn text_node(
         &mut self,
         walk: &mut Walk<'_, '_>,
@@ -122,18 +122,50 @@ impl Painter {
         let groups = inline_opacity::Groups::capture(kernel, node.id, &palette, |id| {
             (walk.scene.presented)(id).opacity
         });
-        let focus = walk
-            .scene
-            .focus
-            .filter(|id| self.ringless != Some(*id) && !look::material())
-            .and_then(|id| kernel.node(id))
-            .filter(|n| {
-                n.node_type == NodeType::Text
-                    && (n.is_inline_run() || n.props.str(PropId::Href).is_some())
-                    && n.props.bool(PropId::Disabled) != Some(true)
-                    && !control::ringless(n)
-            });
-        let focus = focus.map(|focused| (focused.id, control::ring(&focused, self.dark)));
+        // The keyboard's focus where it is in this paragraph, and each node
+        // here a `:focus-visible` hold shows, each once: a focus or a hold
+        // elsewhere hides neither.
+        let presented = walk.scene.presented;
+        let focused = walk.scene.focus.filter(|id| self.ringless != Some(*id));
+        let mut targets: Vec<ViewId> = Vec::new();
+        let mut consider = |id: ViewId| {
+            if !targets.contains(&id) && (focused == Some(id) || presented(id).looks[1]) {
+                targets.push(id);
+            }
+        };
+        consider(node.id);
+        for run in &palette {
+            // Up from the run to the paragraph: bounded by the tree's depth.
+            let below = |id: Option<ViewId>| id.filter(|id| *id != node.id);
+            let mut at = below(Some(run.source));
+            while let Some(id) = at {
+                consider(id);
+                at = below(kernel.node(id).and_then(|n| n.parent));
+            }
+        }
+        let rings: Vec<_> = (targets.into_iter())
+            .filter_map(|id| {
+                let ringed = kernel.node(id).filter(|n| {
+                    n.node_type == NodeType::Text
+                        && (n.is_inline_run() || n.props.str(PropId::Href).is_some())
+                        && n.props.bool(PropId::Disabled) != Some(true)
+                })?;
+                let choice = control::focus_ring_for(
+                    kernel,
+                    &ringed,
+                    &presented(id),
+                    Some(presented),
+                    self.dark,
+                );
+                match choice {
+                    control::FocusRing::Authored(_) => Some((id, choice)),
+                    control::FocusRing::Platform { .. } if !look::material() => Some((id, choice)),
+                    _ => None,
+                }
+            })
+            .collect();
+        // The paragraph's own outline, painted after its own clip goes.
+        let mut own_rings = Vec::new();
         let can_overflow = frags.is_empty() && (ox == Overflow::Visible || oy == Overflow::Visible);
         let mut baseline = None;
         let mut at = |painter: &mut Self, shown: &Paragraph, origin: (f32, f32)| {
@@ -189,16 +221,23 @@ impl Painter {
                     walk.reveal,
                     roll.as_ref(),
                     range,
+                    Some(walk.scene.presented),
+                    walk.frame_dark,
                 ),
                 inline_opacity::Paint::End(index, opacity) => {
-                    if let Some((focused, accent)) = &focus {
-                        if groups.owner(kernel, *focused) == index {
-                            for mut shape in
-                                inline::focus_fragments(kernel, shown, &palette, *focused)
-                            {
-                                shape.rect.0 += origin.0;
-                                shape.rect.1 += origin.1;
-                                painter.field_ring(&shape, *accent, ts);
+                    for &(ringed, choice) in &rings {
+                        let Some(ringed_node) = kernel.node(ringed) else {
+                            continue;
+                        };
+                        if groups.owner(kernel, ringed) != index {
+                            continue;
+                        }
+                        for mut shape in inline::focus_fragments(kernel, shown, &palette, ringed) {
+                            shape.rect.0 += origin.0;
+                            shape.rect.1 += origin.1;
+                            match ringed == node.id {
+                                true => own_rings.push((shape, choice)),
+                                false => painter.paint_focus_ring(&ringed_node, choice, &shape, ts),
                             }
                         }
                     }
@@ -208,6 +247,9 @@ impl Painter {
                 }
             });
         };
+        if let Some(clip) = own {
+            self.backend.push_clip(clip, ts);
+        }
         if frags.is_empty() {
             // The kernel places the anonymous text item.
             at(
@@ -262,6 +304,14 @@ impl Painter {
             self.highlight_reader(&inline);
             self.row_inline(node.id, &inline);
             walk.inline.insert(node.id, inline);
+        }
+        if own.is_some() {
+            self.backend.pop_clip();
+        }
+        // An outline is outside the border box, where the box's own
+        // `overflow` clips nothing (CSS UI 4 §3.4, CSS Overflow 3 §3).
+        for (shape, choice) in own_rings {
+            self.paint_focus_ring(node, choice, &shape, ts);
         }
         baseline
     }

@@ -909,16 +909,20 @@ stream is drawn). A count, then for each live field, in tree order:
   negative clip width: none), where the last paint put them;
 - the count of the reader's edits that reached exact2, and the value the app shows as of it (a string as the op
   stream writes one);
-- its look, eighteen words: what it is (bit 0 a `textarea`, 1 a password, 2 disabled, 3 read-only, 4 no
-  autocorrect, 5 no suggestions, 6 italic, 7 Enter submits, 8 another field follows it, 9 right-to-left); its keyboard (0 text, 1
+- its look, twenty-three words: what it is (bit 0 a `textarea`, 1 a password, 2 disabled, 3 read-only, 4 no
+  autocorrect, 5 no suggestions, 6 italic, 7 Enter submits, 8 another field follows it, 9 right-to-left, 10 `inputmode`
+  is a keyboard hint only, 11 underline, 12 line-through, 13 to 15 the underline's style, 16 the underline is
+  `currentcolor`, 17 Material paints the placeholder as its floating label, 18 to 20 the line-through's style, 21 the
+  line-through is `currentcolor`, 22 the underline has an offset); its keyboard (0 text, 1
   email, 2 URL, 3 telephone, 4 digits, 5 a decimal number, 6 search, 7 none), from `inputmode`, else `type`; its
   capitalization (0 none, 1 sentences, 2 words, 3 characters); its enter key (0 unsaid, 1 enter, 2 done, 3 go, 4
   next, 5 previous, 6 search, 7 send); its `maxlength` (-1 none); its physical alignment (0 left, 1 centre, 2 right); the colours of its text, its
   placeholder, its caret, its handles and its selection (ARGB, as the roles resolve in its scheme: `FieldText`,
   `-exact-placeholder`, the accent for the caret, the handles and, thinned, the selection, with an authored `color`,
   `caret-color` or `accent-color` winning); its font's size in pixels, weight, tracking and line height (the
-  computed font, whose own starting size is 16 by the device's font scale); and the revision, start and end of
-  the selection a command last set (`setSelectionRange`, `select()`);
+  computed font, whose own starting size is 16 by the device's font scale); the revision, start and end of
+  the selection a command last set (`setSelectionRange`, `select()`); the underline's and the line-through's colour
+  (ARGB) and thickness in pixels (0: the font's); and the underline's `text-underline-offset` in pixels;
 - five strings: its placeholder, its `autocomplete`, its font's file, its axes (`'wght' 650, 'wdth' 75`;
   empty for none), and its effective OpenType features (`'tnum' 1`). The features combine
   `font-variant-numeric` and `font-variant-ligatures` with `font-feature-settings`, whose values win for tags

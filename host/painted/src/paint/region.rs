@@ -571,9 +571,18 @@ impl Picture {
                                     ),
                                 ));
                             }
-                            inline_opacity::Paint::Text(range) => commands.push(TextCommand::Ink(
-                                painter.capture_text_ink(scene.kernel, p, &palette, None, range),
-                            )),
+                            inline_opacity::Paint::Text(range) => {
+                                commands.push(TextCommand::Ink(painter.capture_text_ink(
+                                    scene.kernel,
+                                    p,
+                                    &palette,
+                                    None,
+                                    range,
+                                    Some(scene.presented),
+                                    // A region is painted in the frame's scheme.
+                                    painter.dark,
+                                )))
+                            }
                             inline_opacity::Paint::End(_, alpha) => {
                                 commands.push(TextCommand::End(alpha))
                             }

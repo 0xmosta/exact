@@ -2936,11 +2936,13 @@ once, then reports it again only after its valid bindings disappear and return. 
   so manual `top`/`left` coordinates on the menu box are overridden or drift. Anchor
   the menu via `popovertarget` on its trigger button instead of explicit offsets.
 
-- **A `:hover` rule can override `:checked` or active button styling.** When a `:hover`
-  background or color shares specificity with (or follows) a selected/checked state, it
-  paints over the active state while the pointer stays on the control. Narrow hover
-  selectors with `:not(:checked)` or `:not([aria-pressed="true"])`, or omit custom
-  hover paint on platform controls.
+- **A `:hover` look paints over `:checked` while the pointer stays on the control.**
+  Because `:hover` composes over the base (which `:checked` folds into) and Contract
+  refuses compound or negated state parts such as `:hover:not(:checked)` (LLP 1121 D8),
+  express "hover unless selected" by choosing between two elements or a face child with
+  `if`/`else` (a conditional `class=` refuses arms whose `:hover` or `:focus-visible`
+  looks differ, `lower-state-class`, while working for base, `:checked`, `:disabled`,
+  or `:active` rows); omit custom hover paint on platform controls.
 
 - **Same-origin absolute `href` links open outside the router unless `target="_self"` is set.**
   A `link` with an `http(s)://` URL opens externally by default even on the same origin.

@@ -5,6 +5,9 @@ use contract_syntax::Span;
 use exact_kernel::StyleId;
 
 pub(super) fn parse(text: &str, span: Span) -> Result<[String; 4], LowerError> {
+    if let Some(rows) = super::unset::<4>(text) {
+        return Ok(rows);
+    }
     let tokens = words(text);
     if tokens.is_empty() {
         return err(
@@ -87,8 +90,11 @@ pub(super) fn parse(text: &str, span: Span) -> Result<[String; 4], LowerError> {
                 }
             }
             _ => {
-                use exact_kernel::style::{relative, TextDecorationThickness};
+                use exact_kernel::style::{relative, scale, theme, TextDecorationThickness};
+                let length = scale::is_base(word)
+                    || crate::theme::measure_named(word) == Some(exact_forma::Kind::Length);
                 let is_thickness = word == "0"
+                    || length
                     || ((lower.ends_with('%') || lower.ends_with("px"))
                         && TextDecorationThickness::parse(word).is_some())
                     || relative::parse(word).is_some_and(|(u, n)| {
@@ -136,14 +142,7 @@ pub(super) fn parse(text: &str, span: Span) -> Result<[String; 4], LowerError> {
                         span,
                     );
                 }
-                use exact_kernel::style::{scale, theme};
-                let length = scale::is_base(word)
-                    || crate::theme::measure_named(word) == Some(exact_forma::Kind::Length);
-                if crate::theme::scan::dotted_name(word)
-                    && theme::bound()
-                    && !theme::names(word)
-                    && !length
-                {
+                if crate::theme::scan::dotted_name(word) && theme::bound() && !theme::names(word) {
                     return err(
                         "forma-unknown-token",
                         format!("`text-decoration=\"{text}\"`: `{word}` is no token of this app's design and no role"),

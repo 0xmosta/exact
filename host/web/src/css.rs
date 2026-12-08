@@ -1087,6 +1087,12 @@ fn declared(out: &mut String, id: StyleId, value: &RowValue<'_>) {
         // `var(--exact-<role>, <fallback>)`, a `-exact-platform-color()` as its web colour.
         RowValue::ColorValue(c) => exact_kernel::gradient::color_css(out, *c),
         RowValue::LineHeight(v) => out.push_str(&v.css()),
+        // On empty fields (`:placeholder-shown` / `.md-empty`), `--exact-decoration-current`
+        // resolves `currentcolor` to the placeholder's foreground (`neutral.css`, `markup-editor.js`);
+        // everywhere else it falls back to `currentcolor`.
+        RowValue::Enum("currentcolor") if id == StyleId::TextDecorationColor => {
+            out.push_str("var(--exact-decoration-current,currentcolor)")
+        }
         RowValue::Enum(e) => out.push_str(e),
         RowValue::ClipPath(p) => out.push_str(&p.css()),
         RowValue::ShapeOutside(p) => out.push_str(&p.css()),

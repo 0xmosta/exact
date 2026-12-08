@@ -522,7 +522,7 @@ extension NodeView {
            style["border_radius_bottom_right"] == nil, style["border_radius_bottom_left"] == nil,
            style["corner_shape"] == nil,
            shadowCaster == nil, !hasOwnBoxShadow, insetCaster == nil, groupedShadowCard == nil, defaultSurfaceShadow == nil,
-           boxBorder == nil, boxFill == nil, clipBox == nil, boxExtension == nil, extras?.lentFill == nil,
+           boxBorder == nil, boxFill == nil, clipBox == nil, !materialClipsContent, boxExtension == nil, extras?.lentFill == nil,
            vibrancyView == nil, flightLook == nil,
            layer.backgroundColor == nil, layer.borderWidth == 0, layer.cornerRadius == 0 {
             boxDrawn = false
@@ -592,7 +592,7 @@ extension NodeView {
         // unless none can reach it: they are clipped, scrolled, or painted
         // through a surface. Then it is the layer's own, which Core Animation
         // paints over the sublayers (never on `layer` while ancestor cover expands `bounds`).
-        let own = !coveredPastOwn && (clipsToBounds || clipBox != nil || scrollView != nil || groupedOwner || overlay != nil)
+        let own = !coveredPastOwn && (clipsToBounds || clipBox != nil || materialClipsContent || scrollView != nil || groupedOwner || overlay != nil)
         // Sides in one colour that differ only in width, square-cornered and
         // under the children (a row's `border-bottom` separator): each side
         // a rectangle of one shape layer. Where two sides meet, the web's
@@ -641,10 +641,10 @@ extension NodeView {
                     direct: !coveredPastOwn && cover != nil && ground == nil && !shapedRadii && vibrancyView == nil && boxExtension == nil)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        if let box = clipBox {
-            box.layer.cornerRadius = clipsOneAxis ? 0 : cornerRadius
-            box.layer.maskedCorners = corners
-            box.layer.cornerCurve = curve
+        if let box = clipBox?.layer ?? (materialClipsContent ? materialView?.contentView.layer : nil) {
+            box.cornerRadius = clipsOneAxis ? 0 : cornerRadius
+            box.maskedCorners = corners
+            box.cornerCurve = curve
         }
         if layer.cornerCurve != curve { layer.cornerCurve = curve }
         syncScrollCorner()

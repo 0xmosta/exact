@@ -330,6 +330,7 @@ mod stack_depth;
 mod stack_split;
 mod state_looks;
 mod state_parts;
+mod state_parts_outline;
 mod status_bar;
 mod store_update;
 mod strings;

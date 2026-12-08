@@ -40,6 +40,9 @@ extension NodeView {
     }
     /// The end of a field's editing: its `change` commits and it blurs.
     private func editingEnded() {
+        if let editor = field?.currentEditor() as? NSTextView, !(editor is FieldEditor) {
+            editor.showEditorLines(of: nil)
+        }
         presenter?.collections.pinsChanged()
         // Its editor still holds it here; a turn later it is the field's alone.
         RunLoop.main.perform(inModes: [.common]) { [weak self] in self?.syncFieldSide() }
@@ -72,9 +75,13 @@ extension NodeView {
     /// in the node's current field ends as any does.
     func keepingEditing(_ f: NSTextField, _ change: () -> Void) {
         guard f.currentEditor() != nil, Self.restartingEditing == nil else { return change() }
+        let previousEditor = f.currentEditor() as? NSTextView
         Self.restartingEditing = self
         change()
         Self.restartingEditing = nil
+        if let previousEditor, !(previousEditor is FieldEditor), field?.currentEditor() !== previousEditor {
+            previousEditor.showEditorLines(of: nil)
+        }
         if field?.currentEditor() == nil { editingEnded() }
     }
     nonisolated(unsafe) private static weak var restartingEditing: NodeView?
@@ -91,6 +98,7 @@ extension NodeView {
         if let editor = field?.currentEditor() as? NSTextView {
             applyHeldValue(to: editor)
             applyBaseDirection(to: editor) // an undo brings back the attributes of the text it restores
+            applyFieldEditorDecoration(to: editor)
         }
         if stepper != nil { updateNumberStepper() } // the stepper shows what the field holds (LLP 1116.007 D4)
     }
@@ -141,7 +149,7 @@ extension NodeView {
         // And a `direction` that came while it was marked (LLP 1001 §1).
         // The app heard its text first, and may have moved the focus: the editor is styled for its field now.
         if !editor.hasMarkedText() {
-            if editor === textArea { applyBaseDirection(to: editor) }
+            if editor === textArea { applyBaseDirection(to: editor); applyTextAreaDecoration() }
             else if let now = (editor as? FieldEditor)?.owner ?? (field?.currentEditor() === editor ? self : nil) { now.styleFieldEditor(editor) }
         }
     }
@@ -164,23 +172,32 @@ extension NodeView {
     /// AppKit's would be, in AppKit's colour at its own strength; where the
     /// node clips its box, inside the border.
     func showFieldFocus(_ on: Bool) {
-        let show = on && !disabled && !outlineNone && (!isNativeTextControl || textArea != nil || fieldGround != nil)
+        lookState(focus: on && !disabled)
+        let suppress = outlineNone || authoredFocusOutline
+        let show = on && !disabled && !suppress && (!isNativeTextControl || textArea != nil || fieldGround != nil)
         let bordered = bordersItself
+        let offset = CGFloat(style["outline_offset"]?.number ?? 0)
         // A textarea's scroll view covers the node's own border, so its ring
         // is a layer above the node's subviews instead.
-        guard textArea != nil else { fieldFocused = show && !bordered; return }
+        guard textArea != nil else { fieldFocused = show && !bordered && offset == 0; updateAuthoredFocusRing(); return }
         fieldFocused = false
         let ring = layer?.sublayers?.first { $0.name == "exact.fieldFocus" }
-        guard show, let layer else { ring?.removeFromSuperlayer(); return }
-        let r = ring ?? CALayer()
-        r.name = "exact.fieldFocus"
+        guard show, let layer else { ring?.removeFromSuperlayer(); updateAuthoredFocusRing(); return }
         let radius = max(layer.cornerRadius, boxBorder?.cornerRadius ?? 0, boxFill?.cornerRadius ?? 0, isNativeTextControl ? 5 : 0)
         let width: CGFloat = bordered ? Self.exteriorRing : 2
-        // Outside the box by the ring's width, or inside the author's border by its own.
-        let outset = !bordered ? 0 : layer.masksToBounds ? -authoredBorderWidth : width
-        r.frame = layer.bounds.insetBy(dx: -outset, dy: -outset)
+        // Outside the box by the ring's width, or inside the author's border by its own,
+        // shifted by any `:focus-visible outline-offset`.
+        let outset = (!bordered ? 0 : layer.masksToBounds ? -authoredBorderWidth : width) + offset
+        guard layer.bounds.width > 0, layer.bounds.height > 0 else { ring?.removeFromSuperlayer(); updateAuthoredFocusRing(); return }
+        // Shrink each axis on its own (CSS UI 4 §3.4), keeping both strokes visible when one collapses.
+        let w = max(2 * width, layer.bounds.width + 2 * outset)
+        let h = max(2 * width, layer.bounds.height + 2 * outset)
+        let frame = CGRect(x: layer.bounds.midX - w / 2, y: layer.bounds.midY - h / 2, width: w, height: h)
+        let r = ring ?? CALayer()
+        r.name = "exact.fieldFocus"
+        r.frame = frame
         r.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-        r.cornerRadius = max(0, radius + outset)
+        r.cornerRadius = min(max(0, radius + outset), min(w, h) / 2)
         r.borderWidth = width
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let color = NSColor.keyboardFocusIndicatorColor
@@ -188,6 +205,7 @@ extension NodeView {
         }
         r.zPosition = 1
         if ring == nil { layer.addSublayer(r) }
+        updateAuthoredFocusRing()
     }
     /// The width AppKit's exterior focus ring is drawn at.
     static let exteriorRing: CGFloat = 3
@@ -211,6 +229,59 @@ extension NodeView {
     /// author draws the focus another way. Tab still reaches it, and its
     /// accessibility is unchanged.
     var outlineNone: Bool { style["outline_style"]?.string == "none" }
+    /// Authored `:focus-visible outline` (`outline-style: solid`, LLP 1104 D6, LLP 1121 D8):
+    /// drawn with Exact's own `CAShapeLayer` instead of AppKit's uncolourable focus ring mask,
+    /// leaving unsaid nodes on AppKit's native ring. Public API only.
+    var authoredFocusOutline: Bool { style["outline_style"]?.string == "solid" }
+    /// Held `:focus-visible` on an unfocused node with an authored `outline-offset` (or
+    /// `outline="unset"`): AppKit's focus ring mask draws only for the first responder, so draw
+    /// the platform focus ring at the authored offset while the hold stands, preserving base
+    /// `outline="none"`.
+    private var heldPlatformFocusRing: Bool {
+        let clearedOutline: Bool
+        if case .null? = pressPaint.lookBase.flatMap({ Self.look("focus_visible", in: $0) })?["outline_style"] {
+            clearedOutline = true
+        } else {
+            clearedOutline = false
+        }
+        return !authoredFocusOutline && !outlineNone && !isNativeButton && !disabled
+            && holds("focus-visible") && !focusVisible && !bareFieldFocused && !pressPaint.focusShown
+            && (style["outline_offset"] != nil || clearedOutline)
+    }
+    var showsFocusRingLayer: Bool { authoredFocusOutline || heldPlatformFocusRing }
+    func updateAuthoredFocusRing() {
+        let active = (focusVisible || bareFieldFocused || pressPaint.focusShown || holds("focus-visible")) && !disabled
+        let existing = layer?.sublayers?.first { $0.name == "exact.authoredFocus" } as? CAShapeLayer
+        let authored = active && authoredFocusOutline && !isNativeButton
+        let heldPlatform = heldPlatformFocusRing
+        guard authored || heldPlatform else {
+            existing?.removeFromSuperlayer()
+            return
+        }
+        wantsLayer = true
+        guard let layer else {
+            existing?.removeFromSuperlayer()
+            return
+        }
+        let width: CGFloat = authored ? CGFloat(style["outline_width"]?.number ?? 3) : Self.exteriorRing
+        let offset = CGFloat(style["outline_offset"]?.number ?? 0)
+        guard width > 0, let path = BorderPaint.outlinePath(style: style, in: bounds, outset: offset + width / 2, minSide: width) else {
+            existing?.removeFromSuperlayer()
+            return
+        }
+        let ring = existing ?? CAShapeLayer()
+        ring.name = "exact.authoredFocus"
+        ring.fillColor = nil
+        ring.path = path
+        ring.lineWidth = width
+        ring.zPosition = 1
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            ring.strokeColor = authored
+                ? (cgColor("outline_color") ?? cgColor("text_color") ?? SystemColor.canvasText.cgColor)
+                : NSColor.keyboardFocusIndicatorColor.cgColor
+        }
+        if existing == nil { layer.addSublayer(ring) }
+    }
     /// Exact's ring again as the style changes, for a focused editor
     /// whose `outline` may have.
     func restyleFieldFocus() {

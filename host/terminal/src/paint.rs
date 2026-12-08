@@ -610,26 +610,63 @@ fn border(
     }
 }
 
-/// The decoration a node draws with: its own, or the nearest ancestor's
-/// (CSS propagates `text-decoration` to descendants' text).
-fn decoration(kernel: &Kernel, id: ViewId) -> (bool, bool) {
-    let mut at = Some(id);
+/// Effective `text-decoration-line` for `node`, applying its `:focus-visible` look while focused.
+fn decoration_line(scene: &Scene<'_>, node: &NodeRef<'_>) -> TextDecorationLine {
+    if scene.focus == Some(node.id) && node.props.bool(PropId::Disabled) != Some(true) {
+        if let Some((_, look)) = node
+            .looks()
+            .iter()
+            .find(|(state, _)| *state == exact_kernel::LOOK_FOCUS_VISIBLE)
+        {
+            if look.mask.has(exact_kernel::StyleId::TextDecorationLine) {
+                return look.text_decoration_line;
+            }
+            if look.written.has(exact_kernel::StyleId::TextDecorationLine) {
+                return TextDecorationLine::None;
+            }
+        }
+    }
+    node.style.text_decoration_line
+}
+
+/// The decoration a node draws with: its own, or an in-flow non-atomic
+/// ancestor's (CSS Text Decoration 3 §2.1: out-of-flow boxes and atomic
+/// controls stop propagation from ancestors above them).
+fn decoration(scene: &Scene<'_>, id: ViewId) -> (bool, bool) {
+    let Some(start) = scene.kernel.node(id) else {
+        return (false, false);
+    };
+    let mut in_paragraph = start.node_type == NodeType::Text;
+    let mut at = Some(start);
     let (mut under, mut strike) = (false, false);
-    while let Some(id) = at {
-        let Some(node) = kernel.node(id) else { break };
-        match node.style.text_decoration_line {
+    while let Some(node) = at {
+        match decoration_line(scene, &node) {
             TextDecorationLine::Underline => under = true,
             TextDecorationLine::LineThrough => strike = true,
             TextDecorationLine::UnderlineLineThrough => (under, strike) = (true, true),
             TextDecorationLine::None => {}
         }
-        at = node.parent;
+        let parent = node.parent.and_then(|p| scene.kernel.node(p));
+        let leaving_paragraph = in_paragraph
+            && parent
+                .as_ref()
+                .is_none_or(|p| p.node_type != NodeType::Text);
+        let out_of_flow = node.layout_position().is_out_of_flow();
+        let atomic =
+            !in_paragraph && matches!(node.node_type, NodeType::Pressable | NodeType::Control);
+        if (leaving_paragraph || !in_paragraph) && (out_of_flow || atomic) {
+            break;
+        }
+        if leaving_paragraph {
+            in_paragraph = false;
+        }
+        at = parent;
     }
     (under, strike)
 }
 
 fn base_style(scene: &Scene<'_>, n: &NodeRef<'_>, current: ColorValue) -> Style {
-    let (underline, strike) = decoration(scene.kernel, n.id);
+    let (underline, strike) = decoration(scene, n.id);
     Style {
         fg: rgb(current.resolve(scene.dark)),
         underline,
@@ -717,7 +754,7 @@ fn run_paints(
             {
                 next.bg = Some(bg);
             }
-            match child.style.text_decoration_line {
+            match decoration_line(scene, &child) {
                 TextDecorationLine::Underline => next.underline = true,
                 TextDecorationLine::LineThrough => next.strike = true,
                 TextDecorationLine::UnderlineLineThrough => {

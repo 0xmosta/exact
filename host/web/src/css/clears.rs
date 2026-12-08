@@ -30,10 +30,18 @@ pub(super) fn push(out: &mut String, style: &StyleProps, id: StyleId, press: boo
         // A clear is unsaid, as `auto` is (selection.rs): no declaration, so the
         // page's sheet decides.
         UserSelect => {}
+        // Bare-node `outline="unset"` leaves the platform focus ring intact: `outline-style`
+        // is non-inherited, so `outline-style:unset` computes to `none` and hides the UA
+        // `:focus-visible` ring. `:focus-visible` looks emit their own clear in `looks::declarations`.
+        OutlineStyle => {}
         // Which names a pair's sides take writes nothing (css.rs), so neither does a clear.
         PaddingInlineSides | MarginInlineSides => {}
         // The absent part uses the shell's platform placeholder fallback.
         PlaceholderColor => out.push_str("--exact-placeholder-color:initial;"),
+        // Clearing `text-decoration-color` returns to `currentcolor` (the placeholder's foreground on empty fields).
+        TextDecorationColor => {
+            out.push_str("text-decoration-color:var(--exact-decoration-current,currentcolor);")
+        }
         // And the platform's dim beneath a dialog.
         BackdropColor => out.push_str("--exact-backdrop-color:initial;"),
         // Cleared control size returns to unsaid inheritance/UA font and platform touch floor.
@@ -125,5 +133,14 @@ mod tests {
             css.contains("-webkit-box-decoration-break:unset;box-decoration-break:unset;"),
             "{css}"
         );
+    }
+
+    #[test]
+    fn a_cleared_outline_style_omits_unset_on_a_bare_node() {
+        let mut style = StyleProps::default();
+        style.written.set(StyleId::OutlineStyle);
+        let (css, skipped) = super::super::css_text(&style, &[]);
+        assert!(!css.contains("outline-style"), "{css}");
+        assert!(skipped.is_empty(), "{skipped:?}");
     }
 }

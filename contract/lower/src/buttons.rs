@@ -9,7 +9,9 @@ use exact_kernel::StyleId;
 /// unmapped `:active` rows stay for their own passes.
 fn rows(a: &Attr) -> Vec<StyleId> {
     let n = a.name.as_str();
-    if crate::states::row_name(n) != n {
+    if contract_syntax::state::state_of(n).is_some_and(|(s, _)| s != "active")
+        || crate::states::row_name(n) != n
+    {
         return Vec::new();
     }
     crate::tags::rows(a)

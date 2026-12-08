@@ -106,6 +106,26 @@ pub(crate) fn accent_scope(node: &NodeRef<'_>) -> exact_kernel::style::roles::Ac
     exact_kernel::style::roles::authored_accent(accent_of(node))
 }
 
+/// [`accent_scope`] read from the tree, for painting `node` outside the walk's
+/// scope for it. The walk enters one at each box from the root down, where
+/// `accent-color: AccentColor` keeps the accent authored above it
+/// ([`roles::authored_accent`]): read from below, that is the first other
+/// value up the tree.
+///
+/// [`roles::authored_accent`]: exact_kernel::style::roles::authored_accent
+pub(crate) fn tree_accent_scope(
+    kernel: &Kernel,
+    node: &NodeRef<'_>,
+) -> exact_kernel::style::roles::AccentScope {
+    use exact_kernel::style::roles;
+    let kept = |accent: &Option<ColorValue>| matches!(accent, Some(ColorValue::Role(id)) if *id == roles::accent());
+    let authored = std::iter::successors(Some(*node), |node| kernel.node(node.parent?))
+        .map(|node| accent_of(&node))
+        .find(|accent| !kept(accent))
+        .flatten();
+    roles::authored_accent(authored)
+}
+
 /// The nearest `accent-color` `node` or an ancestor authored.
 pub(crate) fn accent_of(node: &NodeRef<'_>) -> Option<exact_kernel::ColorValue> {
     node.computed_row(StyleId::AccentColor, |s| s.accent_color)

@@ -927,14 +927,15 @@ extension NodeView {
     /// its author wrote it on this node, a platform colour and one equal to
     /// its parent's included. Nil leaves the control the platform's (D4).
     package func ownColor(_ key: String) -> BatchValue? { wrote(key) ? style[key] : nil }
-    /// A field's text: its own `color`, else the design's `FieldText`, else
-    /// the platform's; an inherited colour never tints a field (LLP 1115 D4,
-    /// LLP 1121 D9).
+    /// A field's text: its own `color`, or the colour around it where a
+    /// look writes `color="unset"`, else the design's `FieldText`, else the
+    /// platform's; an inherited colour does not otherwise tint a field
+    /// (LLP 1115 D4, LLP 1121 D9).
     /// A field of the author's own (`appearance="none"`) is their box, and
     /// inherits as text does.
     package var fieldInk: UIColor {
         guard isNativeTextControl else { return color("text_color", SystemColor.canvasText) }
-        return showsOwnTextColor ? uiColor("text_color") ?? SystemColor.canvasText : ThemeRoles.color("FieldText", in: self, or: SystemColor.canvasText)
+        return usesTextColor ? uiColor("text_color") ?? SystemColor.canvasText : ThemeRoles.color("FieldText", in: self, or: SystemColor.canvasText)
     }
 }
 extension NodeView {

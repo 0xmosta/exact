@@ -368,6 +368,7 @@ package final class TextArea: UITextView {
         super.unmarkText()
         owner?.restyleDecorations()
         owner?.applyBaseDirection(to: self)
+        owner?.applyTextAreaDecoration()
     }
     package override func insertText(_ text: String) {
         owner?.presenter?.supersedePress() // typed text, as a key (PressHandoffIOS)
@@ -548,6 +549,15 @@ package final class TextArea: UITextView {
             if focusing { focusingPress = false }
         } else if !wasFirst, let owner {
             owner.presenter?.focus(owner.id)
+            #if os(tvOS)
+            owner.lookState(focus: true)
+            owner.updateFocusRing()
+            #else
+            if !isEditable {
+                owner.lookState(focus: true)
+                owner.updateFocusRing()
+            }
+            #endif
         }
         if focused, !wasFirst, markup?.pressing == false { owner?.restyleMarkup() }
         return focused
@@ -914,10 +924,16 @@ package final class TextArea: UITextView {
         // tvOS text views do not edit, so every session is read-only.
         if resigned, wasFirst, let owner {
             owner.presenter?.blur(owner.id)
+            owner.lookState(focus: false)
+            owner.updateFocusRing()
         }
         #else
-        if resigned, wasFirst, !isEditable, let owner {
-            owner.presenter?.blur(owner.id)
+        if resigned, wasFirst, let owner {
+            if !isEditable { owner.presenter?.blur(owner.id) }
+            if !isEditable || owner.pressPaint.focusShown {
+                owner.lookState(focus: false)
+                owner.updateFocusRing()
+            }
         }
         #endif
         return resigned
@@ -1034,7 +1050,7 @@ package final class TextArea: UITextView {
         super.layoutSubviews()
         guard bounds.size != lastLayoutSize else { return }
         lastLayoutSize = bounds.size
-        if decorations?.drawsLines == true || (!placeholder.isEmpty && !hasText) { setNeedsDisplay() }
+        if decorations?.drawsLines == true || owner?.drawsFieldLines == true || (!placeholder.isEmpty && !hasText) { setNeedsDisplay() }
     }
     /// The authored `::placeholder` colour (LLP 1104 D3); nil, UIKit's.
     package var placeholderColor: UIColor?
@@ -1043,7 +1059,7 @@ package final class TextArea: UITextView {
     package override var contentOffset: CGPoint {
         didSet {
             if contentOffset != oldValue,
-               decorations?.drawsLines == true || (text.isEmpty && !placeholder.isEmpty) {
+               decorations?.drawsLines == true || owner?.drawsFieldLines == true || (text.isEmpty && !placeholder.isEmpty) {
                 setNeedsDisplay()
             }
         }
@@ -1056,6 +1072,9 @@ package final class TextArea: UITextView {
     package override func draw(_ rect: CGRect) {
         super.draw(rect)
         decorations?.drawLines(in: self)
+        if !text.isEmpty, let owner, let lines = owner.fieldDrawnLines(currentColor: owner.fieldInk, force: markup != nil) {
+            drawFieldLines(lines)
+        }
         if text.isEmpty, !placeholder.isEmpty {
             // Where the first line of text sits, however short the content
             // box: what overflows the view is clipped, as the web clips a
@@ -1065,10 +1084,14 @@ package final class TextArea: UITextView {
             // rect is one line taller than what the view shows.
             let box = CGRect(origin: .zero, size: bounds.size).inset(by: textContainerInset)
             let font = font ?? UIFont.systemFont(ofSize: 16)
+            let placeholderInk = placeholderColor ?? ThemeRoles.color("placeholder", in: self, or: UIColor.placeholderText)
             var attributes: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: placeholderColor ?? ThemeRoles.color("placeholder", in: self, or: UIColor.placeholderText),
+                .foregroundColor: placeholderInk,
             ]
+            if let owner {
+                attributes.merge(owner.fieldDecorationAttributes(currentColor: placeholderInk)) { _, next in next }
+            }
             attributes[.paragraphStyle] = typingAttributes[.paragraphStyle]
             // A Markdown editor's placeholder sits at its first line's start
             // (LLP 1045 D11): string drawing aligns natural text by the app's
@@ -1083,8 +1106,12 @@ package final class TextArea: UITextView {
             let paragraph = attributes[.paragraphStyle] as? NSParagraphStyle
             let lineHeight = max(font.lineHeight, paragraph?.minimumLineHeight ?? 0) + (paragraph?.lineSpacing ?? 0)
             let height = max(0, bounds.height - textContainerInset.top) + lineHeight
-            (placeholder as NSString).draw(with: CGRect(x: box.minX, y: box.minY, width: max(0, box.width), height: height),
-                                           options: .usesLineFragmentOrigin, attributes: attributes, context: nil)
+            let drawn = CGRect(x: box.minX, y: box.minY, width: max(0, box.width), height: height)
+            (placeholder as NSString).draw(with: drawn, options: .usesLineFragmentOrigin, attributes: attributes, context: nil)
+            if let lines = owner?.fieldDrawnLines(currentColor: placeholderInk), let context = UIGraphicsGetCurrentContext() {
+                let shown = NSAttributedString(string: placeholder, attributes: attributes)
+                lines.stroke(FieldLines.segments(of: shown, in: drawn, wraps: true), font: font, in: context)
+            }
         }
     }
 }
@@ -1179,6 +1206,7 @@ extension NodeView {
         if props["markup"] == "markdown" {
             if f.markup == nil {
                 f.markup = MarkdownLink.installed?.editor()
+                applyTextAreaDecoration()
                 claimEditorReveal()
             }
         } else if let editor = f.markup, f.markedTextRange == nil {
@@ -1191,6 +1219,7 @@ extension NodeView {
             f.markup = nil
             clearEditorReveal()
             (f as? TextArea)?.applyLineHeight(usedLineHeight, direction: fieldBaseDirection) // the field's own base, which the editor's plain look does not say
+            applyTextAreaDecoration()
             f.atomsChanged()
         }
     }
@@ -1243,9 +1272,43 @@ extension NodeView {
         (f as? TextArea)?.placeholderColor = placeholderColor
         (f as? TextArea)?.configureNativeChrome(isNativeTextControl, cell: isCellField)
         (f as? TextArea)?.applyLineHeight(usedLineHeight, direction: fieldBaseDirection)
+        applyTextAreaDecoration()
         restyleMarkup()
         f.setNeedsDisplay()
         layoutTextArea()
+    }
+    /// Apply or clear composed `text-decoration-*` on a `textarea`: plain fields update
+    /// storage and typing attributes (preserving selection and skipping marked IME text),
+    /// while Markdown editors keep their storage attributes intact and redraw in `draw(_:)`.
+    package func applyTextAreaDecoration() {
+        guard let f = textArea, f.markedTextRange == nil else { return }
+        if (f as? TextArea)?.markup != nil {
+            f.setNeedsDisplay()
+            return
+        }
+        // Its text is drawn in subviews; a line it draws itself is drawn in its own `draw(_:)`.
+        if drawsFieldLines { f.setNeedsDisplay() }
+        let wanted = fieldDecorationAttributes(currentColor: fieldInk)
+        let length = f.textStorage.length
+        let typingMatches = Self.sameFieldDecoration(f.typingAttributes, wanted)
+        let storageMatches = Self.attributedMatchesFieldDecoration(f.textStorage, wanted)
+        guard !typingMatches || !storageMatches else { return }
+        let update = {
+            let savedSelection = f.selectedTextRange
+            if length > 0 {
+                let full = NSRange(location: 0, length: length)
+                f.textStorage.beginEditing()
+                for key in Self.fieldDecorationKeys { f.textStorage.removeAttribute(key, range: full) }
+                if !wanted.isEmpty { f.textStorage.addAttributes(wanted, range: full) }
+                f.textStorage.endEditing()
+            }
+            for key in Self.fieldDecorationKeys { f.typingAttributes.removeValue(forKey: key) }
+            if !wanted.isEmpty { f.typingAttributes.merge(wanted) { _, next in next } }
+            if let savedSelection, f.selectedTextRange != savedSelection {
+                f.selectedTextRange = savedSelection
+            }
+        }
+        if let selections = presenter?.fieldSelections { selections.quietly(update) } else { update() }
     }
     func layoutTextArea() {
         guard let area = textArea else { return }
@@ -1306,6 +1369,7 @@ extension NodeView {
         }
         (f as? TextArea)?.markup?.bookmark = f.selectedRange
         restyleMarkup()
+        applyTextAreaDecoration()
     }
     package func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
         if let f = textView as? TextArea, f.takesEdits, let editor = f.markup, !editor.applying, f.markedTextRange == nil, !f.markingText,
@@ -1402,86 +1466,9 @@ extension NodeView {
         configureMarkup()
         restyleMarkup()
         applyBaseDirection(to: textView) // an undo brings back the attributes of the text it restores
+        applyTextAreaDecoration()
         publishMarkupSelection()
         presenter?.revealCaret(of: self)
-    }
-    /// The node's `direction` as the base of every paragraph of a plain
-    /// field's text and what is typed next, at its side (LLP 1001 §1), again
-    /// after what can bring back another's: an undo, a composition's end. A
-    /// Markdown editor says its own lines' (LLP 1045 D11). Attributes only.
-    func applyBaseDirection(to tv: UITextView) {
-        guard (tv as? TextArea)?.markup == nil, tv.markedTextRange == nil else { return }
-        let direction = fieldBaseDirection, alignment = tv.textAlignment, storage = tv.textStorage
-        let directed = { (style: NSParagraphStyle?) -> NSParagraphStyle? in
-            guard style?.baseWritingDirection != direction || style?.alignment != alignment else { return nil }
-            let next = style?.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
-            next.baseWritingDirection = direction
-            next.alignment = alignment
-            return next
-        }
-        storage.beginEditing()
-        storage.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
-            if let next = directed(value as? NSParagraphStyle) { storage.addAttribute(.paragraphStyle, value: next, range: range) }
-        }
-        storage.endEditing()
-        if let next = directed(tv.typingAttributes[.paragraphStyle] as? NSParagraphStyle) { tv.typingAttributes[.paragraphStyle] = next }
-    }
-    package func textViewDidChangeSelection(_ textView: UITextView) {
-        // A person's selection beside a hidden link destination (LLP 1045 D5).
-        if let f = textView as? TextArea, let editor = f.markup {
-            guard !editor.applying, !editor.styling, f.markedTextRange == nil else { return }
-            let live = f.selectedRange
-            let edited = f.changingText || f.placingCaret || f.markupLength != f.textStorage.length
-            let keyDriven = !f.handlingTouchEvent && f.hasActiveKeyPress
-            let pointerPress = editor.pressing && !f.settingScriptSelection && !keyDriven
-            if !edited, editor.pressing {
-                if keyDriven {
-                    f.keyMovedDuringPress = true
-                    f.scriptedDuringPress = nil
-                } else if pointerPress {
-                    f.keyMovedDuringPress = false
-                    let keepScripted = f.focusingPress && live.length == 0 && !f.hasActivePressGesture
-                        && (f.becomingFirstResponder || !f.focusingTapPlacedCaret)
-                    if keepScripted {
-                        if !f.becomingFirstResponder { f.focusingTapPlacedCaret = true }
-                    } else {
-                        f.scriptedDuringPress = nil
-                    }
-                }
-            }
-            let placed = edited ? live : editor.place(live, from: f.markupSelection, in: f.textStorage, press: pointerPress)
-            f.markupSelection = placed
-            f.markupLength = f.textStorage.length
-            if placed != live {
-                f.placingCaret = true
-                f.selectedRange = placed
-                f.placingCaret = false
-            }
-            presenter?.fieldSelections.changed(self)
-            if f.isFirstResponder { editor.bookmark = f.selectedRange }
-            if !editor.pressing { restyleMarkup(selectionMoved: true) }
-            publishMarkupSelection()
-            return
-        }
-        presenter?.fieldSelections.changed(self) // a plain textarea's `select` (x2apps codeedit #2)
-    }
-    package func textViewDidBeginEditing(_ textView: UITextView) {
-        presenter?.collections.pinsChanged()
-        presenter?.editing = self
-        presenter?.fieldSelections.focused(self)
-        presenter?.focus(id)
-        if let p = presenter, !p.preventingFocusScroll { p.reveal(self) }
-        publishMarkupSelection(force: true)
-    }
-    package func textViewDidEndEditing(_ textView: UITextView) { presenter?.collections.pinsChanged();
-        if presenter?.editing === self { presenter?.editing = nil }
-        presenter?.commitEdit(id, textView.text ?? "", change: handlers.contains("change"), endingEditing: true)
-        presenter?.blur(id)
-        if let p = presenter {
-            DispatchQueue.main.async { [weak p] in
-                p?.reconcileWriterHeldPinnedRoom()
-            }
-        }
     }
 }
 #endif

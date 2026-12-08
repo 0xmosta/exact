@@ -107,6 +107,22 @@ fn expression(e: &Expr, file: &File, depth: usize, errors: &mut Vec<CompileError
 fn attrs(tag: &str, attrs: &[Attr], errors: &mut Vec<CompileError>) {
     for a in attrs {
         let fail = |id, edit: &str| refusal(id, format!("`{}` on `{tag}`: {edit}", a.name), a.span);
+        // A state part's row (LLP 1121 D8), as the watch's admission takes it:
+        // the runner's states fold into ordinary rows, checked as they are; a
+        // host state (`:active`, `:hover`, `:focus-visible`) is paint a
+        // snapshot never shows.
+        if let Some((state, row)) = contract_syntax::state::state_of(&a.name) {
+            if matches!(state, "disabled" | "checked") {
+                let plain = Attr {
+                    name: row.to_owned(),
+                    ..a.clone()
+                };
+                self::attrs(tag, std::slice::from_ref(&plain), errors);
+            } else {
+                errors.push(fail("snapshot-state", "a snapshot draws no pressed, hovered or focus paint; remove this state from the entry"));
+            }
+            continue;
+        }
         if a.name == "hatch" {
             errors.push(fail("snapshot-interactive", "a snapshot has no live interaction or native hatch; remove this attribute and use a link to open the app"));
             continue;

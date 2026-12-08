@@ -667,30 +667,100 @@ extension NodeView {
             : rect.maxY > edge.minY && rect.minY < edge.maxY
     }
 
-    /// Keep overflow clipped on the children while an outer shadow reaches past the card.
+    /// Whether this node declares or currently presents an authored `:focus-visible`
+    /// outline or `outline-offset` that may extend outside its border box.
+    package var hasFocusOutline: Bool {
+        #if os(tvOS)
+        false
+        #else
+        if authoredFocusOutline || style["outline_offset"] != nil { return true }
+        guard let look = Self.look("focus_visible", in: style) else { return false }
+        #if os(macOS)
+        if case .null? = look["outline_style"] { return true }
+        #endif
+        return look["outline_style"]?.string == "solid" || look["outline_offset"] != nil
+        #endif
+    }
+
+    #if os(macOS)
+    /// Whether `materialContent` holds the node's overflow clip in place of `self`,
+    /// so an outward focus outline on the node's own layer stays unclipped while
+    /// children keep native material hosting (`OverflowClipTests`).
+    package var materialClipsContent: Bool {
+        materialContent != nil && overflowClips && !clipsOneAxis && clipBox == nil
+            && scroll == nil && overlay == nil && hasFocusOutline
+            && (scrollHoldsContent || kind == "button")
+    }
+    #else
+    /// Whether `materialView.contentView` holds the node's overflow clip in place of `self`,
+    /// so an outward shadow or focus outline on the node's own layer stays unclipped while
+    /// children keep native material hosting (`GlassGroup.swift`, `VibrancyIOS.swift`).
+    package var materialClipsContent: Bool {
+        materialView != nil && (Materials.glass(materialKind) || blurHostsChildren)
+            && overflowClips && !clipsOneAxis && clipBox == nil
+            && scrollView == nil && overlay == nil && (shadowColor != nil || hasFocusOutline)
+            && (scrollHoldsContent || kind == "button")
+    }
+    #endif
+
+    /// Keep overflow clipped on the children while an outer shadow or focus outline reaches past the card.
     func syncShadowClip() {
         #if os(macOS)
         if frameHolder != nil { syncFrameClip() }
-        let canHoldChildren = materialContent == nil
+        let canHoldChildren = materialContent == nil && frameHolder == nil
         #else
-        let canHoldChildren = materialKind != "glass"
+        let canHoldChildren = !(materialView != nil && (Materials.glass(materialKind) || blurHostsChildren))
         #endif
-        syncClipBox(overflowClips && kind != "text" && scroll == nil
-                    && (clipsOneAxis || shadowColor != nil && overlay == nil && canHoldChildren))
+        let clipText = kind == "text" && hasFocusOutline && !clipsOneAxis
+        syncClipBox(overflowClips && (kind != "text" || clipText) && scroll == nil
+                    && (clipsOneAxis || (shadowColor != nil || hasFocusOutline) && canHoldChildren))
+        let wasClip = clipsToBounds
         if clipsToBounds != clipsItself { clipsToBounds = clipsItself }
-        #if os(iOS) || os(tvOS)
-        if clipsToBounds, hasOwnBoxShadow { applyBoxLayer() }
+        #if os(macOS)
+        var materialClipChanged = false
+        if let content = materialContent {
+            let clip = materialClipsContent
+            if clip && !content.wantsLayer { content.wantsLayer = true }
+            if content.clipsToBounds != clip { content.clipsToBounds = clip; materialClipChanged = true }
+            if !clip, let contentLayer = content.layer {
+                if contentLayer.cornerRadius != 0 { contentLayer.cornerRadius = 0 }
+                if contentLayer.mask != nil { contentLayer.mask = nil }
+            }
+        }
+        if clipsToBounds != wasClip || materialClipChanged {
+            applyBoxLayer(); applyBoxMask()
+            if materialClipChanged { materialContent?.needsDisplay = true }
+        }
+        #else
+        var materialClipChanged = false
+        if let content = materialView?.contentView {
+            let clip = materialClipsContent
+            if content.clipsToBounds != clip { content.clipsToBounds = clip; materialClipChanged = true }
+            if !clip {
+                if content.layer.cornerRadius != 0 { content.layer.cornerRadius = 0 }
+                if content.layer.mask != nil { content.layer.mask = nil }
+            }
+        }
+        if clipsToBounds != wasClip || materialClipChanged || (clipsToBounds && hasOwnBoxShadow) {
+            applyBoxLayer()
+            if clipsToBounds != wasClip || materialClipChanged { applyBoxMask() }
+        }
         #endif
     }
 
     /// Whether the node's own bounds clip its children: its overflow clips and
-    /// no clip box holds them. A scroller drawn past its box by reach (`setReach`)
-    /// leaves the clip to its scroll view where that holds all it draws
-    /// (`scrollHoldsContent`); the node's own clip would cut off the reached strip.
+    /// no clip box holds them. A scroller drawn past its box by reach (`setReach`),
+    /// or with an outward focus outline, leaves the clip to its scroll view where
+    /// that holds all it draws (`scrollHoldsContent`, or a scrollable pressable);
+    /// the node's own clip would cut off the reached strip or focus ring.
     package var clipsItself: Bool {
         #if os(iOS) || os(tvOS)
+        if scrollView != nil, (scrollHoldsContent || kind == "button"), hasFocusOutline { return false }
+        if materialClipsContent { return false }
         if reach != .zero, scrollHoldsContent { return false }
         #else
+        if scroll != nil, (scrollHoldsContent || kind == "button"), hasFocusOutline { return false }
+        if materialClipsContent { return false }
         if !NSEdgeInsetsEqual(reach, NSEdgeInsetsZero), scrollHoldsContent { return false }
         // A frame's holder clips the page it moves (`FrameScaleMac.swift`).
         if frameHolder != nil { return false }
@@ -714,18 +784,27 @@ extension NodeView {
         #endif
         if scrolls { surface?.madeClipBox = false }
         let wanted = wanted || surface?.madeClipBox == true
-        #if os(iOS) || os(tvOS)
         let previous = clipBox
-        #endif
         defer {
             if let p = presenter {
                 if clipBox != nil && clipsOneAxis { p.oneAxisClips.insert(ObjectIdentifier(self)) }
                 else if !p.oneAxisClips.isEmpty { p.oneAxisClips.remove(ObjectIdentifier(self)) }
             }
             placeClipBox()
-            #if os(iOS) || os(tvOS)
-            if previous !== clipBox { presenter?.flats.containerChanged(id) }
-            #endif
+            if previous !== clipBox {
+                applyBoxMask()
+                #if os(iOS) || os(tvOS)
+                if clipBox == nil, let tv = textView, tv.superview === self { insertBoxSublayer(tv.layer) }
+                applyBoxLayer()
+                presenter?.flats.containerChanged(id)
+                #else
+                if isParagraph {
+                    if textRaster != nil { presentTextRaster() }
+                    if let reader = readerParagraph, reader.hasPixels { reader.present(in: self) }
+                }
+                applyBoxLayer()
+                #endif
+            }
         }
         if wanted, clipBox == nil {
             let box = ClipBox(frame: bounds)
@@ -748,11 +827,11 @@ extension NodeView {
                 #endif
                 let children = holders.flatMap(\.subviews).filter {
                     #if os(iOS)
-                    $0 is NodeView || $0 === overlay || $0 === glassGroupView || $0 === textArea || $0 === symbolView || $0 === field || $0 === searchChrome || $0 === stepper
+                    $0 is NodeView || $0 === metal || $0 === overlay || $0 === web || $0 === video?.platformView || $0 === glassGroupView || $0 === textArea || $0 === symbolView || $0 === field || $0 === searchChrome || $0 === stepper || $0 === textView || (isParagraph && $0 === vibrancyView)
                     #elseif os(tvOS)
-                    $0 is NodeView || $0 === overlay || $0 === glassGroupView || $0 === textArea || $0 === symbolView || $0 === field
+                    $0 is NodeView || $0 === metal || $0 === overlay || $0 === web || $0 === video?.platformView || $0 === glassGroupView || $0 === textArea || $0 === symbolView || $0 === field || $0 === textView
                     #else
-                    $0 is NodeView || $0 === overlay || $0 === glassGroupView || $0 === textAreaScroll || $0 === symbolClip || $0 === field || $0 === stepper
+                    $0 is NodeView || $0 === metal || $0 === overlay || $0 === web || $0 === video?.platformView || $0 === glassGroupView || $0 === textAreaScroll || $0 === symbolClip || $0 === field || $0 === stepper
                     #endif
                 }
                 addSubview(box)
@@ -767,12 +846,28 @@ extension NodeView {
                 let target = overlay ?? (Materials.glass(materialKind) || blurHostsChildren ? materialView?.contentView : nil) ?? self
                 #endif
                 for child in box.subviews {
-                    if child === overlay { addSubview(child) } else { target.addSubview(child) }
+                    #if os(macOS)
+                    let own = child === metal || child === overlay || child === web || child === video?.platformView
+                    #else
+                    let own = child === metal || child === overlay || child === web || child === video?.platformView
+                    #endif
+                    if own { addSubview(child) } else { target.addSubview(child) }
                 }
                 box.removeFromSuperview()
             }
             clipBox = nil
         }
+    }
+
+    /// Clips `ctx` as `clipBox` clips what it holds, where the node has one: a
+    /// one-axis clip square at the box's frame, else the border box's shaped
+    /// outline. A picture the node draws of a view the box holds (a canvas's
+    /// readback, a web view's capture) stays inside the clip with that view.
+    func clipToClipBox(_ ctx: CGContext) {
+        guard let box = clipBox else { return }
+        ctx.addPath(clipsOneAxis ? CGPath(rect: box.frame, transform: nil)
+            : BorderPaint.roundedRect(bounds, cornerSizes(in: bounds), shape: CornerShape(style["corner_shape"])))
+        ctx.clip()
     }
 
     /// Descendant geometry can extend the visible axis without changing this
@@ -792,6 +887,7 @@ extension NodeView {
     private func placeClipBox() {
         guard let box = clipBox else { return }
         box.autoresizesSubviews = !clipsOneAxis
+        if let metal, metal.superview === box, metal.frame != bounds { metal.frame = bounds }
         if let overlay, overlay.superview === box, overlay.frame != bounds { overlay.frame = bounds }
         var reach = bounds
         if clipsOneAxis {

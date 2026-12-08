@@ -90,12 +90,12 @@ fn validate(arena: &NodeArena, ops: &[Op]) -> Result<capacity::Batch, ApplyError
             }
             Op::SetLooks { id, looks } => {
                 staged.require(op_index, *id)?;
-                let rows = crate::look_rows();
                 let mut last = None;
                 for (state, patch) in looks {
-                    // Each state once, ascending; only the look rows, set
-                    // or cleared.
-                    if !(crate::LOOK_HOVER..=crate::LOOK_FOCUS_VISIBLE).contains(state)
+                    // Each state once, ascending; only the rows `schema.json` admits for
+                    // that state, set or cleared.
+                    let rows = crate::look_rows_for(*state);
+                    if rows.is_empty()
                         || last.is_some_and(|l| l >= *state)
                         || !patch.mask.union(patch.written).minus(rows).is_empty()
                         || patch.validate_domain().is_err()
@@ -110,6 +110,15 @@ fn validate(arena: &NodeArena, ops: &[Op]) -> Result<capacity::Batch, ApplyError
             }
             Op::SetStyle { id, patch } => {
                 staged.require(op_index, *id)?;
+                // `outline-style: solid` is admitted in `:focus-visible` looks alone (LLP 1104 D6).
+                if patch.mask.has(crate::StyleId::OutlineStyle)
+                    && patch.outline_style == crate::OutlineStyle::Solid
+                {
+                    return Err(ApplyError::KeywordNotAdmitted {
+                        op_index,
+                        style: crate::StyleId::OutlineStyle,
+                    });
+                }
                 if let Err(error) = patch.validate_domain() {
                     return Err(match error {
                         StyleDomainError::InvalidLineHeight => {

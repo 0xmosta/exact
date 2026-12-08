@@ -113,6 +113,9 @@ extension NodeView {
     /// `n` in `f`'s place, which `install` puts it in, keeping the editing
     /// and its selection.
     func replaceField(_ f: NSTextField, with n: NSTextField, install: () -> Void) {
+        if let editor = f.currentEditor() as? NSTextView, !(editor is FieldEditor) {
+            editor.showEditorLines(of: nil)
+        }
         let selection = editingEditor.map { presenter?.fieldSelections.current(self) ?? FieldSelection($0.selectedRange()) }
         keepingEditing(f) {
             install()
@@ -137,11 +140,18 @@ extension NodeView {
         field.drawsBackground = bezel && standard.drawsBackground
         field.backgroundColor = bezel ? standard.backgroundColor : .clear
         field.applyExactControlSize(native ? style["control_size"]?.string : nil)
-        field.focusRingType = outlineNone || (native && fieldInCell) || themed ? .none : native ? .default : .exterior
+        let offsetRing = (style["outline_offset"]?.number ?? 0) != 0
+        let ringType: NSFocusRingType = outlineNone || authoredFocusOutline || (native && fieldInCell) || (themed && !offsetRing) ? .none : native && !themed ? .default : .exterior
+        if field.focusRingType != ringType {
+            field.focusRingType = ringType
+            field.noteFocusRingMaskChanged()
+        }
         restyleFieldFocus()
         syncFieldSide()
-        if native, editingEditor == nil {
+        let decorated = !fieldDecorationAttributes(currentColor: fieldInk).isEmpty
+        if editingEditor == nil, native || decorated || fieldHadDecoration {
             field.attributedStringValue = NSAttributedString(string: field.stringValue, attributes: fieldTextAttributes)
+            fieldHadDecoration = decorated
         }
         if let editor = field.currentEditor() as? NSTextView { styleFieldEditor(editor) }
         applyPlaceholder(field)
@@ -157,6 +167,14 @@ extension NodeView {
         guard let field, field.currentEditor() == nil else { return }
         if field.alignment != fieldAlignment { field.alignment = fieldAlignment }
         if field.baseWritingDirection != fieldBaseDirection { field.baseWritingDirection = fieldBaseDirection }
+        let wanted = fieldDecorationAttributes(currentColor: fieldInk)
+        let decorated = !wanted.isEmpty
+        if pageField == nil, decorated || fieldHadDecoration {
+            if !Self.attributedMatchesFieldDecoration(field.attributedStringValue, wanted) {
+                field.attributedStringValue = NSAttributedString(string: field.stringValue, attributes: fieldTextAttributes)
+            }
+            fieldHadDecoration = decorated
+        }
     }
     /// Applies authored `-exact-control-size` to a field lent to the window's
     /// toolbar or an alert, capturing its pristine size and font on first
@@ -212,20 +230,69 @@ extension NodeView {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = fieldAlignment
         paragraph.baseWritingDirection = fieldBaseDirection
-        return [.font: field?.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize(for: .regular)),
-                .foregroundColor: field?.textColor ?? NSColor.controlTextColor,
-                .kern: number("letter_spacing"), .paragraphStyle: paragraph]
+        let ink = field?.textColor ?? NSColor.controlTextColor
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: field?.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize(for: .regular)),
+            .foregroundColor: ink,
+            .kern: number("letter_spacing"),
+            .paragraphStyle: paragraph,
+        ]
+        attrs.merge(fieldDecorationAttributes(currentColor: ink)) { _, next in next }
+        return attrs
+    }
+    /// Apply or clear composed `text-decoration-*` on an `input`'s active field editor,
+    /// preserving selection and skipping while IME text is marked (`unmarkText`,
+    /// `controlTextDidChange`, and undo/redo catch up).
+    func applyFieldEditorDecoration(to editor: NSTextView) {
+        guard !editor.hasMarkedText() else { return }
+        if drawsFieldLines { editor.needsDisplay = true }
+        let wanted = fieldDecorationAttributes(currentColor: fieldInk)
+        fieldHadDecoration = !wanted.isEmpty
+        let typingMatches = Self.sameFieldDecoration(editor.typingAttributes, wanted)
+        let storageMatches = editor.textStorage.map { Self.attributedMatchesFieldDecoration($0, wanted) } ?? true
+        guard !typingMatches || !storageMatches else { return }
+        let selected = editor.selectedRange()
+        let full = NSRange(location: 0, length: editor.string.utf16.count)
+        if let storage = editor.textStorage, full.length > 0 {
+            storage.beginEditing()
+            for key in Self.fieldDecorationKeys { storage.removeAttribute(key, range: full) }
+            if !wanted.isEmpty { storage.addAttributes(wanted, range: full) }
+            storage.endEditing()
+        }
+        for key in Self.fieldDecorationKeys { editor.typingAttributes.removeValue(forKey: key) }
+        if !wanted.isEmpty { editor.typingAttributes.merge(wanted) { _, next in next } }
+        if editor.selectedRange() != selected, NSMaxRange(selected) <= full.length {
+            editor.setSelectedRange(selected)
+        }
+        editor.needsDisplay = true
     }
     func styleFieldEditor(_ editor: NSTextView) {
         editor.insertionPointColor = caretColor
         editor.drawAntialiased(drawsAntialiased)
-        if isNativeTextControl, !editor.hasMarkedText() {
-            let attributes = fieldTextAttributes
-            editor.textStorage?.addAttributes(attributes, range: NSRange(location: 0, length: editor.string.utf16.count))
-            editor.typingAttributes.merge(attributes) { _, next in next }
-            editor.alignment = fieldAlignment
-        }
+        editor.needsDisplay = true // it draws a line of the field's own (`fieldDrawnLines`) in `draw(_:)`
+        // AppKit's secure editor draws none: a view over its text does (`EditorLinesView`).
+        if !(editor is FieldEditor) { editor.showEditorLines(of: drawsFieldLines && editingEditor === editor ? self : nil) }
         if !editor.hasMarkedText() {
+            if isNativeTextControl {
+                let selected = editor.selectedRange()
+                let full = NSRange(location: 0, length: editor.string.utf16.count)
+                let attributes = fieldTextAttributes
+                if let storage = editor.textStorage, full.length > 0 {
+                    storage.beginEditing()
+                    for key in Self.fieldDecorationKeys { storage.removeAttribute(key, range: full) }
+                    storage.addAttributes(attributes, range: full)
+                    storage.endEditing()
+                }
+                for key in Self.fieldDecorationKeys { editor.typingAttributes.removeValue(forKey: key) }
+                editor.typingAttributes.merge(attributes) { _, next in next }
+                fieldHadDecoration = !fieldDecorationAttributes(currentColor: fieldInk).isEmpty
+                if editor.selectedRange() != selected, NSMaxRange(selected) <= full.length {
+                    editor.setSelectedRange(selected)
+                }
+                editor.alignment = fieldAlignment
+            } else {
+                applyFieldEditorDecoration(to: editor)
+            }
             applyBaseDirection(to: editor)
             if editor.alignment != fieldAlignment { editor.alignment = fieldAlignment } // its cell's, set while it edits
         }
@@ -248,10 +315,17 @@ extension NodeView {
 final class TextAreaScroll: NSScrollView {
     weak var owner: NodeView?
     override var focusRingMaskBounds: NSRect {
-        uncovered(owner?.isNativeTextControl == true && window?.firstResponder === documentView ? bounds : .zero)
+        guard let owner, owner.isNativeTextControl, !owner.outlineNone, !owner.authoredFocusOutline,
+              window?.firstResponder === documentView else { return .zero }
+        return uncovered(owner.focusRingOffsetBox(in: bounds))
     }
     override func drawFocusRingMask() {
-        if !focusRingMaskBounds.isEmpty { NSBezierPath(rect: bounds).fill() }
+        guard !focusRingMaskBounds.isEmpty, let owner else { return }
+        if owner.style["outline_offset"]?.number ?? 0 != 0, let path = owner.focusRingOffsetPath(in: bounds) {
+            path.fill()
+        } else {
+            NSBezierPath(rect: bounds).fill()
+        }
     }
     /// With a `resize` grip the vertical scroller ends above the grip's
     /// corner, as Chrome's scrollbar ends above its scroll corner.
@@ -302,6 +376,7 @@ final class SearchFieldCell: NSSearchFieldCell {
     }
     override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
         drawingAntialiased(node?.drawsAntialiased == true) { super.drawInterior(withFrame: cellFrame, in: controlView) }
+        drawFieldLines(withFrame: cellFrame, in: controlView)
     }
     private var node: NodeView? { (controlView as? NSTextField)?.delegate as? NodeView }
     override func accessibilityAttributeNames() -> [NSAccessibility.Attribute] {
@@ -394,5 +469,54 @@ extension NodeView {
         guard let field, isNativeTextControl else { return nil }
         return field.controlSize.exactName
     }
+}
+
+extension NodeView {
+    /// The field for an input: `NSSecureTextField` for `type="password"`
+    /// (the web's masking), `NSSearchField` for a native `type="search"`, a
+    /// plain one otherwise; the same delegate, borderless, the node paints
+    /// its own box.
+    func makeField(_ kind: FieldClass) -> NSTextField {
+        let f: NSTextField = switch kind {
+        case .secure: SecureField(frame: .zero)
+        case .search: SearchField(frame: .zero)
+        case .plain: Field(frame: .zero)
+        }
+        f.isBordered = false
+        f.isBezeled = false
+        f.drawsBackground = false
+        f.backgroundColor = .clear
+        (f.cell as? NSTextFieldCell)?.drawsBackground = false
+        f.focusRingType = .none
+        f.isEditable = true
+        f.isSelectable = true
+        f.delegate = self
+        f.formatter = TextInputFormatter(self)
+        f.cell?.isScrollable = true
+        f.cell?.wraps = false
+        f.cell?.usesSingleLineMode = true
+        return f
+    }
+
+    package func applyPlaceholder(_ f: NSTextField) {
+        if pageField != nil { return syncBarField() }
+        let text = props["placeholder"] ?? ""
+        let font = f.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        if text.isEmpty {
+            keepingEditing(f) { f.placeholderAttributedString = nil; f.placeholderString = nil }
+            return
+        }
+        // Not `placeholderTextColor`: that tracks the window's appearance, so
+        // a white field in a dark app (the night) paints a light placeholder
+        // and it vanishes. Mute this field's text color — the web's
+        // `input::placeholder` (`#3c3c434c` on black type).
+        // An authored `::placeholder` colour wins, its alpha its own (LLP 1104 D3).
+        let ink = placeholderColor ?? (isNativeTextControl ? ThemeRoles.color("placeholder", in: self, or: NSColor.placeholderTextColor) : (f.textColor ?? SystemColor.canvasText).withAlphaComponent(0.30))
+        var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
+        attrs.merge(fieldDecorationAttributes(currentColor: ink)) { _, next in next }
+        let words = NSAttributedString(string: text, attributes: attrs)
+        if f.placeholderAttributedString != words { keepingEditing(f) { f.placeholderAttributedString = words } }
+    }
+
 }
 #endif

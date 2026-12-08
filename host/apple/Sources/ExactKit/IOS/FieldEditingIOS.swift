@@ -75,6 +75,7 @@ extension NodeView {
         if stepper != nil { updateNumberStepper() } // the stepper shows what the field holds (LLP 1116.007 D4)
         if let f = field, f.markedTextRange == nil, let held = pendingValue { writeValue(held, into: f, heldFilter: pendingFiltered) }
         applyFieldDirection() // a `direction` that came while it composed
+        applyFieldDecoration()
         // The edit's `input` ran: the field and what follows it are shown
         // again, as a browser scrolls a field into view as it is typed into,
         // so a hint the edit put under the field is not left under the keys
@@ -97,15 +98,24 @@ extension NodeView {
             }
         }
         presenter?.focus(id)
+        lookState(focus: true)
+        updateFocusRing()
+        (textField as? TextField)?.showFieldLines() // under the editor's text now
     }
     /// The selection moved: a person's non-collapsed one is a `select`
     /// (x2apps codeedit #2, `FieldSelections`).
-    @objc package func textFieldDidChangeSelection(_ textField: UITextField) { presenter?.fieldSelections.changed(self) }
+    @objc package func textFieldDidChangeSelection(_ textField: UITextField) {
+        presenter?.fieldSelections.changed(self)
+        (textField as? TextField)?.showFieldLines() // the editor may have scrolled its text
+    }
     @objc package func textFieldDidEndEditing(_ textField: UITextField) {
         presenter?.collections.pinsChanged()
         if presenter?.editing === self { presenter?.editing = nil }
         presenter?.commitEdit(id, textField.text ?? "", change: handlers.contains("change"), endingEditing: true)
         presenter?.blur(id)
+        lookState(focus: false)
+        updateFocusRing()
+        (textField as? TextField)?.showFieldLines() // under the field's own text again
         if let p = presenter {
             DispatchQueue.main.async { [weak p] in
                 p?.reconcileWriterHeldPinnedRoom()

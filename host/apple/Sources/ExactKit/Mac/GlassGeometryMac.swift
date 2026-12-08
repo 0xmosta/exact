@@ -279,7 +279,7 @@ extension NodeView {
               subviews.count == 1, subviews[0] === glass,
               !isSurfaceControl, kind != "text", textRaster == nil, readerParagraph == nil, image == nil,
               web == nil, video == nil, layer?.contents == nil,
-              !clipsToBounds, clipPath == nil, style["mask_image"] == nil, boxFilter == nil,
+              !clipsToBounds, !materialClipsContent, clipPath == nil, style["mask_image"] == nil, boxFilter == nil,
               surface == nil || (!hasBoxPaint && shadowColor == nil),
               rotate == 0, scale.x >= 0, scale.y >= 0, !standsInSpace, flightLook == nil, shadowCaster == nil, insetCaster == nil,
               listMatrix.map({ let u = Self.upright($0); return u.b == 0 && u.c == 0 && u.a >= 0 && u.d >= 0 }) ?? true,

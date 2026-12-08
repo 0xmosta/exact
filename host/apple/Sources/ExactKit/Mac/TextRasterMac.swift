@@ -442,7 +442,8 @@ extension NodeView {
         let shadow = textRasterKey.flatMap { $0.spec.hdrShadow == nil ? $0.spec.shadow : nil }
         // HDR ink too needs its own layer, for its range (LLP 1100 D8).
         let headroom = TextRasterJob.headroom(of: surface)
-        if textRasterFrame == CGRect(origin: .zero, size: bounds.size), shadow == nil, headroom <= 1, textRasterCast == nil {
+        let host = clipBox?.layer ?? layer
+        if clipBox == nil, textRasterFrame == CGRect(origin: .zero, size: bounds.size), shadow == nil, headroom <= 1, textRasterCast == nil {
             textRasterOverflowLayer?.dropTextCast(); textRasterOverflowLayer?.removeFromSuperlayer()
             textRasterOverflowLayer = nil
             layer.contentsScale = textRasterScale
@@ -453,7 +454,7 @@ extension NodeView {
             layer.contents = nil
             layer.applyTextRange(headroom: 0, limit: style["dynamic_range_limit"]?.string)
             let ink = textRasterOverflowLayer ?? CALayer()
-            if ink.superlayer == nil { layer.addSublayer(ink) }
+            if ink.superlayer !== host { host.addSublayer(ink) }
             textRasterOverflowLayer = ink
             ink.frame = textRasterFrame
             ink.contentsScale = textRasterScale

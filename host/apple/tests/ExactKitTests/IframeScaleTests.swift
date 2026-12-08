@@ -94,6 +94,30 @@ final class IframeScaleTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(node.web).frame.size, CGSize(width: 200, height: 100))
     }
 
+    /// A rounded frame that clips its page and has an outward focus ring clips in a box of its
+    /// own while unscaled, and hands that rounded clip to its `FrameScaleHolder` once scaled,
+    /// keeping the node's own layer unclipped so the focus ring shows outside the rounded corners.
+    func testAClippedFrameWithAFocusRingKeepsItsPageInsideTheClip() throws {
+        let node = try frame(scale: 1)
+        node.applyStyle(node.presented([
+            "overflow_x": "hidden", "overflow_y": "hidden", "border_radius": 20,
+            "looks": ["focus_visible": ["outline_style": "solid", "outline_width": 2, "outline_color": [255, 0, 0, 255]]],
+        ]))
+        let box = try XCTUnwrap(node.clipBox, "the ring leaves the clip to a box")
+        XCTAssertFalse(node.clipsToBounds)
+        XCTAssertTrue(box.clipsToBounds)
+        let web = try XCTUnwrap(node.web)
+        XCTAssertTrue(web.isDescendant(of: box), "the page is clipped")
+        node.scale = CGPoint(x: 0.5, y: 0.5)
+        node.applyTransform()
+        let holder = try XCTUnwrap(node.frameHolder)
+        XCTAssertTrue(web.isDescendant(of: holder))
+        XCTAssertEqual(holder.layer?.masksToBounds, true, "the holder clips the scaled page")
+        XCTAssertEqual(holder.layer?.cornerRadius ?? 0, 20, accuracy: 0.01, "keeping its rounded corners")
+        XCTAssertNil(node.clipBox, "the holder owns the clip so transforms are never cropped by node bounds")
+        XCTAssertFalse(node.clipsToBounds, "the node stays unclipped for its focus ring")
+    }
+
     /// A list that turns the box under an unequal `scale` keeps the web view's
     /// `transform-origin` where it is: view geometry drops the shear the two
     /// make, and only from the linear part.

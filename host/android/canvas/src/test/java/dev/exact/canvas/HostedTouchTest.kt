@@ -259,7 +259,7 @@ class HostedTouchTest {
         val value = (if (multiline) (1..40).joinToString("\n") { "line $it" } else "").toByteArray()
         val words = IntArray((value.size + 3) / 4)
         value.forEachIndexed { i, b -> words[i / 4] = words[i / 4] or ((b.toInt() and 255) shl (8 * (i % 4))) }
-        val look = IntArray(18).also { it[0] = if (multiline) 1 else 0; it[4] = -1; it[11] = 16f.toBits() }
+        val look = IntArray(Fields.LOOK).also { it[0] = if (multiline) 1 else 0; it[4] = -1; it[11] = 16f.toBits() }
         fields.told(intArrayOf(1, 8, 1, 1, 0, 220f.toBits(), 20f.toBits(), 200f.toBits(), 200f.toBits(),
             0, 0, (-1f).toBits(), 0, 0, value.size) + words + look + IntArray(5))
         Engine.reply[2] = 8
@@ -993,7 +993,7 @@ class HostedTouchTest {
         val fields = Fields(f.activity).also { it.adopted(f.view); f.view.fields = it; f.parent.addView(it) }
         // Field 8 occupies the neighbouring box. Empty value, default look, five empty strings.
         val row = intArrayOf(1, 8, 1, 1, 0, 220f.toBits(), 20f.toBits(), 200f.toBits(), 200f.toBits(),
-            0, 0, (-1f).toBits(), 0, 0, 0) + IntArray(18) + IntArray(5)
+            0, 0, (-1f).toBits(), 0, 0, 0) + IntArray(Fields.LOOK) + IntArray(5)
         fields.told(row)
         val heard = ArrayList<Int>()
         fields.text(8)!!.setOnTouchListener { _, e ->

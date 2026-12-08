@@ -121,7 +121,7 @@ extension NodeView {
         invalidateFlowDecorations()
     }
 
-    private func invalidateFlowDecorations() {
+    func invalidateFlowDecorations() {
         if isParagraph {
             invalidateText()
             #if os(macOS)
@@ -131,18 +131,26 @@ extension NodeView {
             #endif
             return
         }
-        Self.visitParagraphs(in: subviews) { node in
-            node.invalidateText()
-            #if os(macOS)
-            node.needsDisplay = true
-            #else
-            node.setNeedsDisplay()
-            #endif
+        if field != nil || textArea != nil {
+            refreshFieldDecorations()
+            return
+        }
+        Self.visitParagraphs(in: subviews, fields: true) { node in
+            if node.isParagraph {
+                node.invalidateText()
+                #if os(macOS)
+                node.needsDisplay = true
+                #else
+                node.setNeedsDisplay()
+                #endif
+            } else {
+                node.refreshFieldDecorations()
+            }
         }
     }
 
     /// After a style change: where this box's lines, their colour/style/thickness,
-    /// or whether it stands in flow changed, the paragraphs it holds draw again.
+    /// or whether it stands in flow changed, the paragraphs and fields it holds draw again.
     func decorationChanged(from old: NodeStyle) {
         let lines = style["text_decoration_line"], was = old["text_decoration_line"]
         let outOfFlow = ["absolute", "fixed"].contains(layoutPosition)
@@ -156,28 +164,39 @@ extension NodeView {
             || old["font_size"] != style["font_size"]
         )
         guard lines != was || paintChanged || positionFlipped else { return }
-        if positionFlipped, isParagraph {
-            invalidateText()
-            #if os(macOS)
-            needsDisplay = true
-            #else
-            setNeedsDisplay()
-            #endif
+        if positionFlipped {
+            if isParagraph {
+                invalidateText()
+                #if os(macOS)
+                needsDisplay = true
+                #else
+                setNeedsDisplay()
+                #endif
+            } else if field != nil || textArea != nil {
+                refreshFieldDecorations()
+            }
         }
-        Self.visitParagraphs(in: subviews) { node in
-            node.invalidateText()
-            #if os(macOS)
-            node.needsDisplay = true
-            #else
-            node.setNeedsDisplay()
-            #endif
+        Self.visitParagraphs(in: subviews, fields: true) { node in
+            if node.isParagraph {
+                node.invalidateText()
+                #if os(macOS)
+                node.needsDisplay = true
+                #else
+                node.setNeedsDisplay()
+                #endif
+            } else {
+                node.refreshFieldDecorations()
+            }
         }
     }
-    /// Paragraphs beneath native content holders as well as authored boxes.
-    static func visitParagraphs(in roots: [PlatformView], _ body: (NodeView) -> Void) {
+    /// Paragraphs (and optionally native fields) beneath native content holders as well as authored boxes.
+    static func visitParagraphs(in roots: [PlatformView], fields: Bool = false, _ body: (NodeView) -> Void) {
         var stack = roots
         while let view = stack.popLast() {
-            if let node = view as? NodeView, node.isParagraph { body(node) }
+            if let node = view as? NodeView,
+               node.isParagraph || (fields && (node.field != nil || node.textArea != nil)) {
+                body(node)
+            }
             stack.append(contentsOf: view.subviews)
         }
     }

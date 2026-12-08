@@ -1104,7 +1104,7 @@ fn judge(
 
 /// The tables [`bind`] and the params set, as they were before a check,
 /// put back when it ends: the design server's thread keeps no check's.
-struct Kept {
+pub(super) struct Kept {
     shown: super::ShownParams,
     params: Vec<crate::params::ParamToken>,
     measures: Vec<(String, forma::Kind, Vec<String>)>,
@@ -1116,7 +1116,7 @@ struct Kept {
 }
 
 impl Kept {
-    fn take() -> Kept {
+    pub(super) fn take() -> Kept {
         Kept {
             shown: super::take_shown(),
             params: super::PARAMS.with(|c| std::mem::take(&mut *c.borrow_mut())),

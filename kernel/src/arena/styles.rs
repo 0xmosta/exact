@@ -200,7 +200,8 @@ impl NodeArena {
         if Rc::ptr_eq(&self.styles[slot as usize], &style) && !self.ignoring.contains(slot) {
             return;
         }
-        self.relative.update(slot, &style.relative);
+        let looks_relative = self.looks_have_relative(slot);
+        self.relative.update(slot, &style.relative, looks_relative);
         track_translation_and_rotation(&mut self.translated_or_rotated, slot, &style);
         if tracks_transform(self.node_types[slot as usize], &style) {
             self.scaled.insert(slot);
@@ -223,8 +224,9 @@ impl NodeArena {
             self.frag.containers.remove(slot);
         }
         let read = self.readers.observed.get(&slot).copied();
+        let looks = self.looks.get(&slot).map_or(&[][..], |l| l);
         self.readers
-            .update(slot, &self.styles[slot as usize], &style);
+            .update(slot, &self.styles[slot as usize], &style, looks);
         // Measure a reader again when it reads a new component, whose input may be stale
         let reads = self.readers.observed.get(&slot).copied();
         if reads.unwrap_or(0) & !read.unwrap_or(0) != 0 {
@@ -277,6 +279,29 @@ impl NodeArena {
 }
 
 impl NodeArena {
+    /// Whether any state look on `slot` holds a relative length.
+    pub(crate) fn looks_have_relative(&self, slot: u32) -> bool {
+        self.looks(slot).iter().any(|(_, p)| !p.relative.is_empty())
+    }
+
+    /// Whether any live node's own style or state look holds a hairline row.
+    pub(crate) fn has_hairlines(&self) -> bool {
+        use crate::style::relative::Unit;
+        self.relative.all.iter().any(|slot| {
+            let has = |r: &crate::style::relative::Relative| {
+                r.iter().any(|(_, unit, _)| unit == Unit::Hairline)
+            };
+            has(&self.style(slot).relative)
+                || self.looks(slot).iter().any(|(_, p)| has(&p.relative))
+        })
+    }
+
+    /// Replace `slot`'s looks after resolving their relative lengths in place.
+    pub(crate) fn replace_resolved_looks(&mut self, slot: u32, looks: Vec<(u8, StyleProps)>) {
+        debug_assert!(!looks.is_empty());
+        self.looks.insert(slot, looks.into());
+    }
+
     /// Mark the colours its styles hold: the shared table's, the ones written
     /// in place, and the control, document and state look styles.
     pub(crate) fn wide_colors(&mut self, m: &mut crate::style::wide::WideMark) {

@@ -4,7 +4,7 @@ use super::rgba;
 use crate::text::backgrounds::{InlineBackground, InlineBorder, InlinePaint};
 use crate::text::markup::QUIET;
 use crate::text::{Paragraph, RunPaint};
-use exact_kernel::{Kernel, NodeRef, NodeType, PropId, StyleId};
+use exact_kernel::{Kernel, NodeRef, NodeType, PropId, StyleId, ViewId};
 
 pub(super) fn focus_fragments(
     kernel: &Kernel,
@@ -276,6 +276,25 @@ pub(super) fn own_presented_color(
     moving
 }
 
+fn moving_color_of(
+    node: &NodeRef<'_>,
+    presented: &dyn Fn(ViewId) -> super::presented::Presented,
+) -> Option<[u8; 4]> {
+    if let Some(c) = presented(node.id)
+        .colors
+        .color(exact_motion::Property::Color)
+    {
+        return Some(c);
+    }
+    let source = node.source_of(StyleId::TextColor)?;
+    if source == node.id {
+        return None;
+    }
+    presented(source)
+        .colors
+        .color(exact_motion::Property::Color)
+}
+
 fn moving_color(walk: &super::Walk<'_, '_>, node: &NodeRef<'_>) -> Option<[u8; 4]> {
     // The node's own animation first; else whoever it inherits `color` from.
     if node
@@ -288,26 +307,24 @@ fn moving_color(walk: &super::Walk<'_, '_>, node: &NodeRef<'_>) -> Option<[u8; 4
             .colors
             .color(exact_motion::Property::Color);
     }
-    let source = node.source_of(StyleId::TextColor)?;
-    (walk.scene.presented)(source)
-        .colors
-        .color(exact_motion::Property::Color)
+    moving_color_of(node, walk.scene.presented)
 }
 
 /// The press colour a text shows (LLP 1061 D7), and how far: the nearest
 /// node from it up to where its `color` comes from (that node included)
 /// whose `:active` sets `color`, as CSS's `color` reaches a
 /// subtree. A text with a colour of its own takes only its own press's.
-fn pressed_ink(
-    walk: &super::Walk<'_, '_>,
+fn pressed_ink_of(
+    kernel: &exact_kernel::Kernel,
     node: &NodeRef<'_>,
+    presented: &dyn Fn(ViewId) -> super::presented::Presented,
     dark: bool,
 ) -> Option<([u8; 4], f32)> {
     let source = node.source_of(StyleId::TextColor);
     let mut at = Some(node.id);
-    while let Some(n) = at.and_then(|id| walk.scene.kernel.node(id)) {
+    while let Some(n) = at.and_then(|id| kernel.node(id)) {
         if n.style.mask.has(StyleId::PressColor) {
-            let progress = (walk.scene.presented)(n.id).press_color;
+            let progress = presented(n.id).press_color;
             if progress != 0.0 {
                 return Some((rgba(n.style.press_color.resolve(dark)), progress));
             }
@@ -318,6 +335,14 @@ fn pressed_ink(
         at = n.parent;
     }
     None
+}
+
+fn pressed_ink(
+    walk: &super::Walk<'_, '_>,
+    node: &NodeRef<'_>,
+    dark: bool,
+) -> Option<([u8; 4], f32)> {
+    pressed_ink_of(walk.scene.kernel, node, walk.scene.presented, dark)
 }
 
 /// The paragraph's run colours with presented ones applied, run by run. A

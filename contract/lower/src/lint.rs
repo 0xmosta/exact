@@ -1232,6 +1232,10 @@ pub(crate) fn css_hint(name: &str) -> Option<String> {
             "; leave it off: {}",
             crate::edits::MARKER_POSITION
         )),
+        "outline-offset" => Some(
+            "; `outline-offset` belongs inside a `:focus-visible` block beside `outline` (LLP 1104 D6, LLP 1121 D8)"
+                .into(),
+        ),
         "-exact-safe-area" => Some(
             "; `-exact-safe-area` was retired in favour of `-exact-safe-area-ignore`: `none` is `-exact-safe-area-ignore=\"container\"`, edges are `-exact-safe-area-ignore=\"container <edges>\"`, and `auto` is the default, as `contract migrate` rewrites them. A bar is `-exact-safe-area-bar=\"<edge>\"`"
                 .into(),

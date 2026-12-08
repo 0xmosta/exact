@@ -887,6 +887,9 @@ fn check_native_button_attrs(
     let alternative = "write a custom `button` (without `appearance=\"auto\"`) there";
     for a in attrs {
         let name = a.name.as_str();
+        if contract_syntax::state::state_of(name).is_some_and(|(s, _)| s != "active") {
+            continue;
+        }
         let refuse = |id: &'static str, why: String| err(id, why, a.span);
         match name {
             // A menu's invoker is a custom button in this version (LLP 1069.011.000

@@ -496,6 +496,8 @@ pub fn admits_relative(id: StyleId) -> bool {
                 | ShapeMargin
                 | BorderSpacing
                 | TextDecorationThickness
+                | OutlineWidth
+                | OutlineOffset
         )
 }
 

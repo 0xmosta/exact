@@ -335,6 +335,7 @@ impl<D: DataSource> Host<D> {
             }
             self.emit_paragraphs(batch);
         }
+        self.send_restated_styles(batch);
         self.restate_translation(batch);
         self.sync_inline_image_paragraphs(batch);
         self.height_projection.clear();

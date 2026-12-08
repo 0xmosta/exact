@@ -63,6 +63,27 @@ package enum BorderPaint {
         return first.width == first.height && corners.allSatisfy({ $0 == first }) ? nil : roundedRect(rect, corners)
     }
 
+    /// Stroke centerline path for an authored `:focus-visible outline` at `outset`
+    /// (`outline-offset + outline-width / 2`) outside `bounds` (negative moves inward).
+    /// When `minSide > 0` (stroke centerline calls pass `width`), each axis clamps
+    /// independently so negative offsets never collapse the stroke (CSS UI 4 §3.4).
+    /// Square corners remain square; rounded corners expand/contract concentrically.
+    package static func outlinePath(style: NodeStyle, in bounds: CGRect, outset: CGFloat, minSide: CGFloat = 0) -> CGPath? {
+        let rw = max(minSide, bounds.width + 2 * outset)
+        let rh = max(minSide, bounds.height + 2 * outset)
+        guard rw > 0, rh > 0 else { return nil }
+        let rect = CGRect(x: bounds.midX - rw / 2, y: bounds.midY - rh / 2, width: rw, height: rh)
+        let gx = (rw - bounds.width) / 2
+        let gy = (rh - bounds.height) / 2
+        let base = reduced(radii(style, in: bounds), in: bounds)
+        let corners = reduced(base.map { r in
+            (r.width > 0 && r.height > 0)
+                ? CGSize(width: max(0, r.width + gx), height: max(0, r.height + gy))
+                : .zero
+        }, in: rect)
+        return roundedRect(rect, corners, shape: CornerShape(style["corner_shape"]))
+    }
+
     /// A replaced element's content edge: reduce at the border edge first,
     /// remove each adjacent border/padding inset from that corner, then
     /// reduce again in the content box, as `paint` reduces the padding

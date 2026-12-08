@@ -10083,8 +10083,10 @@ component App
 
 `:disabled` and `:checked` (`checked`, or `aria-checked`, `aria-selected` or
 `aria-pressed` true or `some(true)`) are the runner's: they take `background-color`, `color`,
-`border-color`, `opacity`, `box-shadow` and `-exact-tint-color`, `:checked`
-under `:disabled`, and `:disabled` is your own disabled look (no default dim).
+`border-color`, `opacity`, `box-shadow`, `-exact-tint-color`, and
+`text-decoration` (and its longhands `-line`, `-style`, `-color`, `-thickness`),
+`:checked` under `:disabled`, and `:disabled` is your own disabled look (no
+default dim).
 `:active` is the host's own press of the innermost node with a `press` or a link's
 `href` (`link href=` or `button href=`). It takes `background-color`, `color`,
 absolute `opacity`, `translate`, `-exact-press-scale` and the `transition`
@@ -10119,18 +10121,26 @@ Absolute active opacity and `-exact-press-opacity` are mutually exclusive
 (`lower-state-press-paint`), as are two declarations of the press scale. Border
 and shadow targets remain unsupported until their host paint is implemented.
 `:hover` and `:focus-visible` take `background-color`, `color`,
-`border-color`, `opacity` and `box-shadow`, shown at once while they hold (a
+`border-color`, `opacity`, `box-shadow`, and `text-decoration` (`-line`,
+`-style`, `-color`, `-thickness`), shown at once while they hold (a
 `:hover` replaces the platform's hover wash, as `:active` its press; on
 the web a `transition` of the node's own on one of those rows still times it), the
-focus's over the hover's, under the press. Each host applies them on its own
+focus's over the hover's, under the press. `:focus-visible` also takes
+`outline` (`<width> solid <color>` or `none`) and `outline-offset` to restyle
+or suppress the focus ring without losing native focus tracking (leaving them
+unset keeps the platform's focus ring; `outline` and `outline-offset` are
+refused in `:hover`, `:active`, `:checked` and `:disabled` — use `border-color`
+or `box-shadow` there). Each host applies them on its own
 tracking, over the node's rows (rows a part doesn't name show the base, also a
 base that changes while pressed); hover and focus rows are literals, tokens included. A
-disabled node takes none. The web (both targets) does this today; Apple, Linux
-and Android follow (LLP 1121 stage 8 B). A look's `color` reaches the node's text
-as its own `color` does (a descendant that writes its own keeps it), so
-`:hover color="ink"` on a link recolours its words, under a `color-scheme`
-boundary too; the web and Apple (a Mac's pointer, an iPad's) show it, and
-Linux's looks paint the box alone. They also take `scale`, which stands in for
+disabled node takes none. The web (both targets), Apple and painted hosts
+(Linux, Windows, Android) all honour these rows (LLP 1121 stage 8 B). A look's
+`color` and `text-decoration` reach the node's text (a descendant that writes
+its own `color` keeps it), so `:hover text-decoration="underline"` on a link or
+pressable underlines its words on every graphical host, and `:hover color="ink"`
+recolours them on the web and Apple (under a `color-scheme` boundary too;
+Linux's colour look paints the box alone, and the outlines and text lines below
+it that read `currentcolor`). They also take `scale`, which stands in for
 the node's own `scale` while the look holds: like it, it never lays out, and a
 `-exact-press-scale` multiplies onto it. It moves there and back on the node's
 own `transition` for `scale`, as a `:hover` rule's value moves in a browser, on
@@ -10230,8 +10240,11 @@ focused node is removed; use its `FocusEvent.relatedTarget` to identify a
 subtree exit. `stopPropagation()` ends Exact's dispatch of that focus event to
 further ancestor handlers (on the web, the browser goes on delivering the DOM
 event); autofocus delivers these events too, with IDs read when focus moves.
-An element with no visible focus fails WCAG 2.4.7. Tab still reaches it and its accessibility is unchanged. Only
-`none` is admitted.
+An element with no visible focus fails WCAG 2.4.7. Tab still reaches it and its
+accessibility is unchanged. On an element itself, only `none` is admitted; inside
+`:focus-visible`, `outline` also accepts `<width> solid <color>` beside optional
+`outline-offset` to restyle the focus ring (leaving them unset keeps the
+platform's ring; tvOS keeps its focus effect).
 
 `textarea rows=3` sets its preferred height in lines (default 2); explicit CSS
 height and `field-sizing="content"` override it. `maxlength=80` on text inputs

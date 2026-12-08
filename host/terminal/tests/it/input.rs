@@ -792,3 +792,106 @@ fn a_filtered_caret_uses_the_nearest_grapheme_stop() {
     host.key(Key::Char('b'));
     assert_eq!(host.frame().grid.cursor, first);
 }
+
+#[test]
+fn focused_bare_button_applies_focus_visible_text_decoration_and_clears_on_blur() {
+    use exact_terminal::host::{Host, Key, Mode};
+    let plan = contract::compile_terminal(
+        r#"component App
+  state count = 0
+  action go
+    count = count + 1
+  view
+    column
+      button appearance="none" press=go testId="btn"
+        :focus-visible
+          text-decoration = "underline"
+        text "Go"
+      button appearance="none" press=go text-decoration="underline" testId="clear"
+        :focus-visible
+          text-decoration = "none"
+        text "Clear"
+      text `count ${count}`
+"#,
+    )
+    .unwrap();
+    let mut host = Host::boot(plan, (), Mode::Fullscreen, 30, 8).unwrap();
+    host.arm = false;
+    let cell_of = |host: &mut Host<()>, needle: &str| {
+        let grid = &host.frame().grid;
+        let text = grid.text();
+        for (y, line) in text.lines().enumerate() {
+            if let Some(x) = line.find(needle) {
+                return grid.cell(x, y).style;
+            }
+        }
+        panic!("{needle:?} not found in:\n{text}");
+    };
+
+    assert!(!cell_of(&mut host, "Go").underline);
+    assert!(cell_of(&mut host, "Clear").underline);
+
+    host.key(Key::Named("Tab"));
+    let focused_go = cell_of(&mut host, "Go");
+    assert!(focused_go.reverse, "focused button keeps reverse indicator");
+    assert!(
+        focused_go.underline,
+        "focused button draws :focus-visible text-decoration=underline"
+    );
+    host.key(Key::Named("Enter"));
+    assert!(host.frame().grid.text().contains("count 1"));
+
+    host.key(Key::Named("Tab"));
+    assert!(
+        !cell_of(&mut host, "Go").underline,
+        "blur clears focus underline"
+    );
+    let focused_clear = cell_of(&mut host, "Clear");
+    assert!(focused_clear.reverse);
+    assert!(
+        !focused_clear.underline,
+        ":focus-visible text-decoration=none clears the base underline while focused"
+    );
+}
+
+#[test]
+fn focused_link_underline_stops_at_out_of_flow_descendants() {
+    use exact_terminal::host::{Host, Key, Mode};
+    let plan = contract::compile_terminal(
+        r#"component App
+  view
+    column width="30ch" height="6lh"
+      link href="/docs" text-decoration="none" position="relative" width="24ch" height="3lh"
+        :focus-visible
+          text-decoration = "underline"
+        text "InFlow"
+        text "OutOfFlow" position="absolute" top="1lh" left="0"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::boot(plan, (), Mode::Fullscreen, 30, 6).unwrap();
+    host.arm = false;
+    let cell_of = |host: &mut Host<()>, needle: &str| {
+        let grid = &host.frame().grid;
+        let text = grid.text();
+        for (y, line) in text.lines().enumerate() {
+            if let Some(x) = line.find(needle) {
+                return grid.cell(x, y).style;
+            }
+        }
+        panic!("{needle:?} not found in:\n{text}");
+    };
+
+    assert!(!cell_of(&mut host, "InFlow").underline);
+    assert!(!cell_of(&mut host, "OutOfFlow").underline);
+
+    host.key(Key::Named("Tab"));
+    assert!(
+        cell_of(&mut host, "InFlow").underline,
+        "in-flow label inherits the focused link's underline"
+    );
+    assert!(
+        !cell_of(&mut host, "OutOfFlow").underline,
+        "position=absolute label must not inherit an ancestor's focus underline"
+    );
+}

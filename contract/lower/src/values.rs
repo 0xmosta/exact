@@ -550,6 +550,7 @@ fn style_value(
             {
                 return refused_keyword(*row, &a.name, v.trim(), span);
             }
+            crate::states::refuse_bare_outline(a, rows, v, span)?;
             if rows.contains(&StyleId::PositionArea)
                 && exact_kernel::PositionArea::from_css(v).is_none()
             {

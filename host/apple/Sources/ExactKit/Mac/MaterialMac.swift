@@ -114,6 +114,7 @@ extension NodeView {
             for child in children where child.superview !== container { container.addSubview(child) }
             old?.removeFromSuperview()
             oldContent?.removeFromSuperview()
+            syncShadowClip()
             frameHolder?.markContentNeedsDisplay()
             if (old == nil) != (materialView == nil) { syncCoverAfterReachChange() }
         }

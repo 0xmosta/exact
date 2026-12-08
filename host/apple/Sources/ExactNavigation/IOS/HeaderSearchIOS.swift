@@ -69,7 +69,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         // Any `backgroundColor`, nil too, replaces UIKit's capsule (iOS 26, measured): written only where a design names a Field, cleared (unfilled) only where one was.
         if let ground = field.fieldGroundColor { text.backgroundColor = ground; grounded.add(text) }
         else { for painted in grounded.allObjects { painted.backgroundColor = nil }; grounded.removeAllObjects() }
-        if field.showsOwnTextColor || ThemeRoles.color("FieldText", in: field) != nil {
+        if field.usesTextColor || ThemeRoles.color("FieldText", in: field) != nil {
             text.textColor = field.fieldInk
             inked.add(text)
         } else {

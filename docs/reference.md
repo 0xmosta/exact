@@ -1766,7 +1766,10 @@ Images use a bundle-relative path, an `app:/` path written by the app, or a
 remote images. A live `time` (`relative`, `timer`, `countdown`) must own its
 text paragraph, so the widget can reserve its width; calendar formats may be
 inline. Links must be their own elements, not runs among other paragraph text.
-Snapshot handlers are refused; use a link to open the app.
+Snapshot handlers are refused; use a link to open the app. So is a `:hover`,
+`:focus-visible` or `:active` part (`snapshot-state`), as a snapshot draws no
+hover, focus or press; a `:checked` or `:disabled` part's rows are admitted as
+the element's own are.
 
 On Apple platforms a widget's first rendered root gives the widget its container
 background: the root's `background-color` and gradient layers paint edge to

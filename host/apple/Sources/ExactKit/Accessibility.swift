@@ -427,6 +427,7 @@ final class FieldCell: NSTextFieldCell {
     }
     override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
         drawingAntialiased(fieldNode?.drawsAntialiased == true) { super.drawInterior(withFrame: cellFrame, in: controlView) }
+        drawFieldLines(withFrame: cellFrame, in: controlView)
     }
     /// A borderless cell puts the field editor at the rect it is given (the
     /// field's bounds), not at its drawing rect: an author-drawn field's
@@ -478,6 +479,7 @@ final class SecureFieldCell: NSSecureTextFieldCell {
     }
     override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
         drawingAntialiased(fieldNode?.drawsAntialiased == true) { super.drawInterior(withFrame: cellFrame, in: controlView) }
+        drawFieldLines(withFrame: cellFrame, in: controlView)
     }
     /// As `FieldCell`'s.
     override func select(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, start selStart: Int, length selLength: Int) {

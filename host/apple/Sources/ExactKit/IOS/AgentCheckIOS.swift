@@ -430,7 +430,7 @@ extension Agent {
         /// it is in flow and untransformed. The web's `spill` (host/web-js/check.js) is the same rule.
         func spill(_ n: NodeView, _ b: CGRect, in p: NodeView) -> [String: Any]? {
             guard ["flex", "inline-flex", "grid", "inline-grid"].contains(p.style["display"]?.string ?? ""),
-                  !p.clipsToBounds, p.clipBox == nil, !(p.scroll?.scrollsX == true && p.style["written"]?.array?.contains(.string("overflow_x")) == true),
+                  !p.clipsToBounds, p.clipBox == nil, !p.materialClipsContent, !(p.scroll?.scrollsX == true && p.style["written"]?.array?.contains(.string("overflow_x")) == true),
                   !["absolute", "fixed"].contains(n.layoutPosition),
                   n.transform.isIdentity, CATransform3DIsIdentity(n.layer.transform), !pinned(n, upTo: scope) else { return nil }
             let pb = p.convert(p.bounds, to: nil), uniform = p.number("border_width")
@@ -805,7 +805,7 @@ extension Agent {
             var above = n.superview
             while let cur = above {
                 if cur is UIScrollView { break }
-                if let c = cur as? NodeView, c.scroll == nil, c.clipsToBounds || c.clipBox != nil {
+                if let c = cur as? NodeView, c.scroll == nil, c.clipsToBounds || c.clipBox != nil || c.materialClipsContent {
                     let clip = c.convert(c.bounds, to: nil)
                     if !clip.intersects(b) { break }
                     let dx = max(0, clip.minX - b.minX) + max(0, b.maxX - clip.maxX), dy = max(0, clip.minY - b.minY) + max(0, b.maxY - clip.maxY)

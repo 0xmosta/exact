@@ -529,7 +529,7 @@ final class RegionReaderParagraph {
     @discardableResult
     func present(in node: NodeView) -> Bool {
         guard hasPixels, !node.hidesAllParagraphText, !Capture.capturing, node.canvasAbove == nil,
-              let layer = node.layer, let surface = raster?.pixels.surface else {
+              let host = node.clipBox?.layer ?? node.layer, let surface = raster?.pixels.surface else {
             let wasAttached = ink.superlayer != nil
             if wasAttached || ink.contents != nil {
                 CATransaction.begin()
@@ -543,10 +543,10 @@ final class RegionReaderParagraph {
         }
         let box = node.paragraphBox()
         let frame = imageFrame.offsetBy(dx: box.minX, dy: box.minY)
-        guard ink.superlayer !== layer || ink.frame != frame || (ink.contents as AnyObject?) !== surface else { return true }
+        guard ink.superlayer !== host || ink.frame != frame || (ink.contents as AnyObject?) !== surface else { return true }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if ink.superlayer !== layer { layer.addSublayer(ink) }
+        if ink.superlayer !== host { host.addSublayer(ink) }
         ink.frame = frame
         ink.contentsScale = CGFloat(raster?.request.scale ?? 2)
         ink.contents = surface

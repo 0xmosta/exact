@@ -221,6 +221,32 @@ fn mapped_clears_and_invalid_values_keep_declarations_but_none_removes_them() {
             "{id:?}: {observed}"
         );
     }
+    // Bare `outline-style` clears (`""`, `"   "`, `"unset"`) and refusals (`"initial"`, `"solid"`)
+    // return `null` (and `clear_css` is empty) so the inline declaration is removed rather than
+    // setting `outline-style: unset` and hiding the UA `:focus-visible` ring.
+    assert!(clear_css(StyleId::OutlineStyle, false, false).is_empty());
+    let writes = style_writes(StyleId::OutlineStyle as u16, false, true).unwrap();
+    let map = writes[0].map.unwrap();
+    let script = format!("globalThis.exact={{journal:[],now:()=>0}};const m={map};console.log(JSON.stringify({{values:[null,'','   ','none','unset','initial','solid'].map(m),journal:exact.journal}}))");
+    let out = std::process::Command::new(std::env::var("BUN").unwrap_or_else(|_| "bun".into()))
+        .args(["-e", &script])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let observed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        observed["values"],
+        serde_json::json!([null, null, null, "none", null, null, null]),
+    );
+    assert_eq!(
+        observed["journal"].as_array().unwrap().len(),
+        2,
+        "{observed}"
+    );
 }
 
 #[test]
@@ -403,6 +429,39 @@ fn a_bound_tint_clear_restores_the_symbol_role() {
             "var(--exact-symbol, var(--exact-accent, AccentColor))",
             "#123456"
         ])
+    );
+}
+
+#[test]
+fn a_bound_text_decoration_color_maps_currentcolor_and_unset_to_decoration_current() {
+    let writes = style_writes(StyleId::TextDecorationColor as u16, false, true).unwrap();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].name, "text-decoration-color");
+    let map = writes[0].map.unwrap();
+    assert_eq!(
+        run(
+            &format!("v=>({map})(JSON.parse(v))"),
+            &[
+                "null",
+                "\"currentcolor\"",
+                "\"currentColor\"",
+                "\"unset\"",
+                "\"\"",
+                "\"#0000ff\""
+            ]
+        ),
+        serde_json::json!([
+            null,
+            "var(--exact-decoration-current,currentcolor)",
+            "var(--exact-decoration-current,currentcolor)",
+            "var(--exact-decoration-current,currentcolor)",
+            "var(--exact-decoration-current,currentcolor)",
+            "#0000ff"
+        ])
+    );
+    assert_eq!(
+        clear_css(StyleId::TextDecorationColor, false, false),
+        "text-decoration-color:var(--exact-decoration-current,currentcolor);"
     );
 }
 

@@ -38,9 +38,9 @@ extension NodeView {
     var ellipticalClip: CGPath? {
         #if os(macOS)
         let backdrop = (backdropStand ?? layer)?.backgroundFilters?.isEmpty == false
-        let clips = clipsToBounds || clipBox != nil || backdrop || (frameHolder != nil && overflowClips)
+        let clips = clipsToBounds || clipBox != nil || materialClipsContent || backdrop || (frameHolder != nil && overflowClips)
         #else
-        let clips = clipsToBounds || clipBox != nil
+        let clips = clipsToBounds || clipBox != nil || materialClipsContent
         #endif
         return ellipticalClipPath(clips: clips)
     }
@@ -61,9 +61,9 @@ extension NodeView {
     /// a filtered box's picture.
     func resolvedClipMask() -> CALayer? {
         #if os(macOS)
-        let outline = clipBox == nil && frameHolder?.clipView == nil ? overflowShapedOutline() : nil
+        let outline = clipBox == nil && !materialClipsContent && frameHolder?.clipView == nil ? overflowShapedOutline() : nil
         #else
-        let outline = clipBox == nil ? shapedOutline() : nil
+        let outline = clipBox == nil && !materialClipsContent ? shapedOutline() : nil
         #endif
         let image = style["mask_image"]
         #if os(macOS)

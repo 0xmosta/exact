@@ -27,25 +27,26 @@ extension NodeView {
         // A layout transition's surface clips with a mask of its own
         // (`Surface.swift`) until it ends.
         guard surface == nil else { return }
+        let clipLayer = clipBox?.layer ?? (materialClipsContent ? materialView?.contentView.layer : nil)
         let outline = shapedOutline(), effect = materialView, image = style["mask_image"]
         // Most boxes are masked by nothing and never were: they keep no state
         // (an associated object, about 0.5 KB a view) to learn so.
-        if outline == nil, effect == nil, image == nil, clipPath == nil, clipBox == nil, !hasBoxFilter,
+        if outline == nil, effect == nil, image == nil, clipPath == nil, clipLayer == nil, !hasBoxFilter,
            ownMask == nil, BoxMaskState.existing(self) == nil { return }
         // A material's mask view replaces the elliptical outline its radius
         // put on (`BorderPaint.clip`), so it carries that outline too.
         let effectOutline = effect == nil || image == nil ? nil : BorderPaint.uncircular(in: bounds, radii: cornerSizes(in: bounds))
         let key = BoxMaskState.Key(image: image, clip: style["clip_path"], outline: outline, size: bounds.size, dark: drawsDark,
                                    scale: traitCollection.displayScale, tint: gradientTintKey(for: image),
-                                   clipBox: clipBox != nil, filter: hasBoxFilter, material: effect != nil, materialOutline: effectOutline)
+                                   clipBox: clipLayer != nil, filter: hasBoxFilter, material: effect != nil, materialOutline: effectOutline)
         let state = BoxMaskState.of(self)
-        if state.key == key, clipBox?.layer.mask === state.boxMask, hasBoxFilter || ownMask === state.layerMask,
+        if state.key == key, clipLayer?.mask === state.boxMask, hasBoxFilter || ownMask === state.layerMask,
            image == nil || effect?.layer.mask === (state.effectMask as? UIView)?.layer { return }
         state.key = key
         clipPath = ClipPath.path(style["clip_path"], size: bounds.size)
         let shaped = ClipPath.mask(outline)
-        if let box = clipBox?.layer { box.mask = shaped }
-        state.boxMask = clipBox?.layer.mask
+        if let box = clipLayer { box.mask = shaped }
+        state.boxMask = clipLayer?.mask
         guard !hasBoxFilter else { return noteClipLayer(nil) }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -70,14 +71,14 @@ extension NodeView {
                 applyMaterialRadius()
             }
             state.effectMask = effect.mask
-            layer.mask = clipMask(shaped: clipBox == nil ? shaped : nil)
+            layer.mask = clipMask(shaped: clipLayer == nil ? shaped : nil)
             state.layerMask = ownMask
-            return noteClipLayer(clipBox == nil && shaped != nil ? nil : layer.mask)
+            return noteClipLayer(clipLayer == nil && shaped != nil ? nil : layer.mask)
         }
         state.effectMask = nil
-        layer.mask = composedMask(shaped: clipBox == nil ? shaped : nil)
+        layer.mask = composedMask(shaped: clipLayer == nil ? shaped : nil)
         state.layerMask = ownMask
-        noteClipLayer(image != nil || clipBox == nil && shaped != nil ? nil : layer.mask)
+        noteClipLayer(image != nil || clipLayer == nil && shaped != nil ? nil : layer.mask)
     }
 
     /// `mask-image` over `clip-path` over the shaped corners, as one mask
@@ -115,9 +116,10 @@ extension NodeView {
     func shapedOutline() -> CGPath? {
         // A one-axis clip is square (CSS Overflow 3 §3.1).
         if clipsOneAxis { return nil }
-        guard clipsToBounds || clipBox != nil else { return nil }
+        let clipLayer = clipBox?.layer ?? (materialClipsContent ? materialView?.contentView.layer : nil)
+        guard clipsToBounds || clipLayer != nil else { return nil }
         if let shape = CornerShape(style["corner_shape"]),
-           !(shape.isAppleContinuous && (clipBox?.layer.cornerRadius ?? layer.cornerRadius) > 0) {
+           !(shape.isAppleContinuous && (clipLayer?.cornerRadius ?? layer.cornerRadius) > 0) {
             return roundedPath(in: bounds).cgPath
         }
         return ellipticalClip

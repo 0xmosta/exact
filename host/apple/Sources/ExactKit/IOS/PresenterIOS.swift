@@ -1330,7 +1330,7 @@ package final class Presenter {
         let text = parent.textView
         if let text, text.superview === container, container.subviews.first !== text {
             container.sendSubviewToBack(text)
-            parent.insertBoxSublayer(text.layer)
+            if container === parent { parent.insertBoxSublayer(text.layer) }
         }
         current = container.subviews
         let offset = current.firstIndex(where: { $0 === text }).map { $0 + 1 } ?? 0

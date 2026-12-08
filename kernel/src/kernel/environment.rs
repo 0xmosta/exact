@@ -353,6 +353,26 @@ impl Kernel {
         self.replace_env_inner(env, false)
     }
 
+    /// Live views whose non-translate style or look rows resolved to new px
+    /// outside a commit (for example on a viewport or container resize), in
+    /// deterministic order.
+    pub fn take_restated_styles(&mut self) -> Vec<crate::ViewId> {
+        if self.arena.relative.restated_styles.is_empty() {
+            return Vec::new();
+        }
+        let restated = std::mem::take(&mut self.arena.relative.restated_styles);
+        let mut out: Vec<crate::ViewId> = restated
+            .into_iter()
+            .filter_map(|key| {
+                let slot = self.arena.resolve(key);
+                debug_assert!(slot.is_some(), "dead key leaked in restated_styles");
+                slot.map(|s| self.arena.local_id(s))
+            })
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
     fn replace_env_inner(&mut self, env: Env, adopt_viewport: bool) -> Result<bool, KernelError> {
         if *self.arena.env() == env {
             return Ok(false);
@@ -375,21 +395,29 @@ impl Kernel {
                 .all
                 .iter()
                 .filter(|&slot| {
+                    let reads = |in_style: bool, (_, spec): (StyleId, &crate::style::relative::LengthSpec)| match spec {
+                        crate::style::relative::LengthSpec::Translate(axes) => {
+                            if axes.iter().any(|a| a.reads_viewport()) {
+                                debug_assert!(
+                                    !in_style || self.arena.relative.translates.contains(slot)
+                                );
+                                spec.reads_viewport_change(&old_tr, &new_tr)
+                            } else {
+                                false
+                            }
+                        }
+                        _ => spec.reads_viewport_change(self.arena.env(), &env),
+                    };
                     self.arena
                         .style(slot)
                         .relative
                         .iter_specs()
-                        .any(|(_, spec)| match spec {
-                            crate::style::relative::LengthSpec::Translate(axes) => {
-                                if axes.iter().any(|a| a.reads_viewport()) {
-                                    debug_assert!(self.arena.relative.translates.contains(slot));
-                                    spec.reads_viewport_change(&old_tr, &new_tr)
-                                } else {
-                                    false
-                                }
-                            }
-                            _ => spec.reads_viewport_change(self.arena.env(), &env),
-                        })
+                        .any(|pair| reads(true, pair))
+                        || self
+                            .arena
+                            .looks(slot)
+                            .iter()
+                            .any(|(_, p)| p.relative.iter_specs().any(|pair| reads(false, pair)))
                 })
                 .collect()
         };

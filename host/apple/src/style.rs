@@ -37,6 +37,19 @@ mod kept;
 mod negative_rows;
 use kept::kept_geometry;
 
+/// `thickness` with a percentage resolved to points against `font_size`, the
+/// decorating box's own (CSS Text Decoration 4 §2.4); any other unchanged.
+pub(crate) fn thickness_of_font(
+    thickness: exact_kernel::style::TextDecorationThickness,
+    font_size: f32,
+) -> exact_kernel::style::TextDecorationThickness {
+    use exact_kernel::style::TextDecorationThickness::{Length, Percent};
+    match thickness {
+        Percent(p) => Length(font_size * p / 100.0),
+        other => other,
+    }
+}
+
 /// A row this host does not lower (and why).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skipped {
@@ -1218,13 +1231,16 @@ fn style_json_shown(
     }
     // PlaceholderColor's and BackdropColor's initial payloads are unread
     // sentinels; absence selects the platform's placeholder colour or dim,
-    // including after a clear. So for the pressed paint: a cleared row is no
+    // including after a clear. So for OutlineStyle's initial `none`: absence
+    // keeps the platform's focus ring, and only an authored `none` takes it
+    // off (LLP 1104 D6). So for the pressed paint: a cleared row is no
     // pressed look (LLP 1061 D7). And for ControlSize and the edge effect's
     // style and hidden edges: unset rows stay absent so only authored values
     // cross (LLP 1069.011.001 D8, LLP 1123 D14).
     static UNWRITTEN_SENTINELS: std::sync::LazyLock<StyleMask> = std::sync::LazyLock::new(|| {
         StyleMask::of(StyleId::PlaceholderColor)
             .union(StyleMask::of(StyleId::BackdropColor))
+            .union(StyleMask::of(StyleId::OutlineStyle))
             .union(StyleMask::of(StyleId::ControlSize))
             .union(StyleMask::of(StyleId::ScrollEdgeEffectSoft))
             .union(StyleMask::of(StyleId::ScrollEdgeEffectHard))
@@ -1288,6 +1304,10 @@ fn style_json_shown(
             computed.mask.set(id);
         }
     }
+    // A box sends no `font_size`: its percentage thickness crosses resolved.
+    let font_size = node.computed_row(StyleId::FontSize, |s| s.font_size);
+    computed.rare.text_decoration_thickness =
+        thickness_of_font(computed.rare.text_decoration_thickness, font_size);
     // `currentcolor` (feed F1) is the presented `color`, as a side's is.
     let current = computed.text_color;
     computed.background_color = Some(computed.background_color.unwrap_or(current));

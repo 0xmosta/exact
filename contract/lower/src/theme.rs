@@ -874,6 +874,15 @@ pub(crate) fn lint_scope(file: &File) -> exact_kernel::style::theme::ThemeScope 
     ))
 }
 
+/// Run `f` with `file`'s theme, design, package-design and rewritten param
+/// tokens bound in this thread's style tables, restoring the previous tables
+/// when `f` returns.
+pub fn with_lint_scope<T>(file: &File, f: impl FnOnce() -> T) -> T {
+    let _kept = rows::Kept::take();
+    let _scope = lint_scope(file);
+    f()
+}
+
 pub(crate) fn theme_decl(file: &File) -> Option<contract_syntax::ThemeDecl> {
     if let Some(theme) = &file.theme {
         return Some(theme.clone());

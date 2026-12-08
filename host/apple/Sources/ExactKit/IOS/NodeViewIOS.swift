@@ -40,6 +40,8 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// origin (recipes F19). Reading says whether it is hidden, for either reason.
     var hostHidden = false
     var groupedOwner = false
+    /// It left a parent whose lines reached its fields (`refreshMovedFieldDecorations`).
+    var leftDecoratedAncestor = false
     package var pressed = false { didSet { if pressed != oldValue { pressChanged() } } }
     /// A surface control's focus from its touch (SurfaceInput), which the
     /// author did not ask for: it does not keep a later autofocus off
@@ -131,7 +133,12 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     package var style: NodeStyle = [:] {
         didSet {
             textStyleEpoch &+= 1
-            if oldValue["text_decoration_line"] != style["text_decoration_line"] { Self.textTemplateEpoch &+= 1 }
+            if oldValue["text_decoration_line"] != style["text_decoration_line"]
+                || oldValue["text_decoration_style"] != style["text_decoration_style"]
+                || oldValue["text_decoration_color"] != style["text_decoration_color"]
+                || oldValue["text_decoration_thickness"] != style["text_decoration_thickness"] {
+                Self.textTemplateEpoch &+= 1
+            }
             if oldValue["display"] != style["display"] { Self.scrollLayoutEpoch &+= 1 }
             if style.isEmpty { overflowFlags = 0; return }
             let ox = style["overflow_x"]?.string ?? "visible", oy = style["overflow_y"]?.string ?? "visible"
@@ -521,30 +528,11 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     func keyboardFocused() { if isFirstResponder { showFocusRing(true) } }
     /// The ring a keyboard-focused control shows, as the web's `:focus-visible`
     /// and AppKit's focus ring do: drawn when Tab moved the focus here, never
-    /// for a touch, and inside the box so no clip hides it; none under `outlineNone`.
-    /// While the focus stays (`focusVisible`), a restyle that sets `outline: none`
-    /// takes the ring off and one that unsets it puts the ring back (`applyStyle`).
+    /// for a touch; feeds `:focus-visible` looks and `updateFocusRing()` (`NativeFieldsIOS.swift`).
     func showFocusRing(_ shown: Bool) {
         focusVisible = shown
-        guard shown, !isNativeTextControl, !outlineNone else { focusRing?.removeFromSuperlayer(); focusRing = nil; return }
-        let ring = focusRing ?? CAShapeLayer()
-        #if os(tvOS)
-        // Across a room the ring stands clear of the content: outside the box, padded and rounded.
-        ring.path = UIBezierPath(roundedRect: clipsToBounds ? ownBox.insetBy(dx: 2, dy: 2) : ownBox.insetBy(dx: -10, dy: -5), cornerRadius: 12).cgPath
-        #else
-        ring.path = roundedPath(in: ownBox.insetBy(dx: 1.5, dy: 1.5), inset: 1.5).cgPath
-        #endif
-        ring.fillColor = nil
-        #if os(tvOS)
-        // tvOS tints white; the ring must read across a room.
-        ring.strokeColor = UIColor.systemBlue.cgColor
-        ring.lineWidth = 4
-        #else
-        ring.strokeColor = tintColor.cgColor
-        ring.lineWidth = 3
-        #endif
-        if ring.superlayer !== layer { layer.addSublayer(ring) }
-        focusRing = ring
+        lookState(focus: shown)
+        updateFocusRing()
     }
     package override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         #if os(tvOS)
@@ -756,7 +744,8 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         }
         paragraphOwner.invalidateText()
         paragraphOwner.setNeedsDisplay()
-        applyStyle(style); refreshGroupedSeparator()
+        applyStyle(style); refreshGroupedSeparator(); recolorFieldDecorations()
+        if focusRing != nil { updateFocusRing() }
         presenter?.flats.appearanceChanged(id)
         // Its paint motion resolves in its own appearance (LLP 1062 D4),
         // a `color-scheme` above it included (LLP 1034 §8).
@@ -1112,10 +1101,9 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         // colour mutes that ink.
         // An authored `::placeholder` colour wins, its alpha its own (LLP 1104 D3).
         let ink = placeholderColor ?? (isNativeTextControl || ownColor("text_color") == nil ? ThemeRoles.color("placeholder", in: self, or: UIColor.placeholderText) : (f.textColor ?? SystemColor.canvasText).withAlphaComponent(0.30))
-        f.attributedPlaceholder = NSAttributedString(string: text, attributes: [
-            .font: font,
-            .foregroundColor: ink,
-        ])
+        var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
+        attrs.merge(fieldDecorationAttributes(currentColor: ink)) { _, next in next }
+        f.attributedPlaceholder = NSAttributedString(string: text, attributes: attrs)
     }
 
     /// `hasLayoutBox`'s cache (LayoutBox.swift).
@@ -1187,7 +1175,11 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// A native container comes or goes under the same authored parent
     /// (`GlassGroups.moving`, boot navigation): no authored reparenting.
     package static var containerMoves = 0
-    package override func willMove(toSuperview newSuperview: UIView?) { coverWillMove(to: newSuperview); super.willMove(toSuperview: newSuperview) }
+    package override func willMove(toSuperview newSuperview: UIView?) {
+        coverWillMove(to: newSuperview)
+        super.willMove(toSuperview: newSuperview)
+        if superview != nil, hasDecoratedInFlowAncestor { leftDecoratedAncestor = true }
+    }
     package override func didMoveToSuperview() {
         Self.scrollLayoutEpoch &+= 1; textStyleEpoch &+= 1; presenter?.menus.kept.syncOwed = true
         presenter?.session?.rasters?.destinationsChanged(under: self)
@@ -1203,7 +1195,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         paintOrderMoved()
         if superview == nil { boxFilter?.remove() } else if boxFilter != nil { redrawFilter() }
         // A box styled before it joined its parent learns its material now.
-        if superview != nil { syncVibrancy() }
+        if superview != nil { syncVibrancy(); refreshMovedFieldDecorations() }
         if superview != nil, style["color_scheme"] != nil || overrideUserInterfaceStyle != .unspecified { settleColorScheme() }
     }
     func applyStyle(_ s: NodeStyle) {
@@ -1241,7 +1233,10 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         applyAffordances()
         if textArea != nil { styleTextArea() }
         if field != nil { applyFieldStyle() }
-        if focusVisible, old["outline_style"] != s["outline_style"] { showFocusRing(true) } // LLP 1104 D6
+        if focusRing != nil || focusVisible || pressPaint.focusShown || holds("focus-visible"),
+           old["appearance"] != s["appearance"] || old["outline_style"] != s["outline_style"] || old["outline_width"] != s["outline_width"] || old["outline_color"] != s["outline_color"] || old["outline_offset"] != s["outline_offset"] || old["text_color"] != s["text_color"] {
+            updateFocusRing() // LLP 1104 D6, LLP 1121 D8
+        }
         if s["transform_origin"] != origin || s["transform_box"] != old["transform_box"] || s["transform"] != old["transform"] { applyTransform() }
         applySpace(changedFrom: old)
         decorationChanged(from: old)
@@ -1364,13 +1359,13 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     }
     private func layOutParts() {
         refreshPressTranslation()
-        if focusRing != nil { showFocusRing(true) }
+        if focusRing != nil || authoredFocusOutline { updateFocusRing() }
         if let s = presenter?.session, s.firstLayoutMs == nil { s.firstLayoutMs = ExactEnv.wall() }
         super.layoutSubviews()
         if materialView != nil { applyMaterialRadius(); syncScrollCorner() } // its corners, at its size
         if style["mask_image"] != nil || clipPath != nil || materialView != nil || hasBoxFilter || ownMask != nil || BoxMaskState.existing(self) != nil
             || style["corner_shape"] != nil
-            || ((clipsToBounds || clipBox != nil) && (style["border_radius"] != nil || style["border_radius_top_left"] != nil || style["border_radius_top_right"] != nil || style["border_radius_bottom_right"] != nil || style["border_radius_bottom_left"] != nil)) {
+            || ((clipsToBounds || clipBox != nil || materialClipsContent) && (style["border_radius"] != nil || style["border_radius_top_left"] != nil || style["border_radius_top_right"] != nil || style["border_radius_bottom_right"] != nil || style["border_radius_bottom_left"] != nil)) {
             syncEllipticalClip()
         }
         if style["perspective"] != nil { applyPerspective() }
@@ -1405,7 +1400,10 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             // A canvas nested under a canvas painted through its surface: its
             // picture into the ancestor's capture (LLP 1014); its own Metal
             // layer is not seen there.
+            ctx.saveGState()
+            clipToClipBox(ctx)
             UIImage(cgImage: picture).draw(in: laidOutBox)
+            ctx.restoreGState()
         }
         // The first pixel is on its way: the GPU module may load now (LLP
         // 1009 D4), on the next turn (LLP 1014's readback fixture found a
@@ -1448,7 +1446,9 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             ctx.restoreGState()
         }
         if isParagraph, rollsNumerals {
+            if overflowClips && clipBox != nil { ctx.saveGState(); path.addClip() }
             showNumerals(ctx)
+            if overflowClips && clipBox != nil { ctx.restoreGState() }
         } else if isParagraph {
             NumeralLink.installed?.hide(self)
             if canRasterText {
@@ -1467,16 +1467,21 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
                 let spec = paragraphSpec()
                 if let paragraph = paragraphLayout() {
                     drewFallbackText = true
+                    if overflowClips && clipBox != nil { ctx.saveGState(); path.addClip() }
                     eachFragment(ctx) { box, at, lines in
                         drawParagraph(ctx, paragraph: paragraph, spec: spec, in: box, dirty: rect.offsetBy(dx: -at.x, dy: -at.y), lines: lines)
                     }
+                    if overflowClips && clipBox != nil { ctx.restoreGState() }
                 }
             }
         }
         if !cssVisibilityHidden, Capture.capturing, let picture = Capture.web[id] {
             // A capture that populated an arm snapshot draws that one WebKit
             // source at the node's hierarchy position (@ref LLP 1020 D4).
+            ctx.saveGState()
+            clipToClipBox(ctx)
             picture.draw(in: ownBox)
+            ctx.restoreGState()
         }
     }
 

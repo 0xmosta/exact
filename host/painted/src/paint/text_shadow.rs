@@ -96,6 +96,8 @@ impl Painter {
         reveal: Option<ViewId>,
         roll: Option<&(Roll, f64)>,
         range: std::ops::Range<usize>,
+        presented: Option<&dyn Fn(ViewId) -> super::presented::Presented>,
+        frame_dark: bool,
     ) {
         let ink = if !palette.is_empty()
             && range.start == 0
@@ -112,6 +114,9 @@ impl Painter {
                 range.clone(),
                 None,
                 None,
+                false,
+                presented,
+                frame_dark,
             );
             if decorations.is_empty() {
                 self.glyph_pass(paragraph, roll, palette, origin, ts, |p, text, ink, at| {
@@ -128,7 +133,15 @@ impl Painter {
                 decorations,
             }
         } else {
-            self.capture_text_ink(kernel, paragraph, palette, reveal, range.clone())
+            self.capture_text_ink(
+                kernel,
+                paragraph,
+                palette,
+                reveal,
+                range.clone(),
+                presented,
+                frame_dark,
+            )
         };
         let selected = range;
         // The box's background, clipped to the glyphs, is under all of its
@@ -156,6 +169,7 @@ impl Painter {
         self.paint_text_ink(paragraph, &ink, origin, ts, roll, None);
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn capture_text_ink(
         &mut self,
         kernel: &Kernel,
@@ -163,6 +177,8 @@ impl Painter {
         palette: &[RunPaint],
         reveal: Option<ViewId>,
         range: std::ops::Range<usize>,
+        presented: Option<&dyn Fn(ViewId) -> super::presented::Presented>,
+        frame_dark: bool,
     ) -> TextInk {
         let selected = range;
         let palette: Vec<_> = palette
@@ -192,6 +208,9 @@ impl Painter {
             selected.clone(),
             None,
             None,
+            false,
+            presented,
+            frame_dark,
         );
         TextInk {
             palette,
@@ -200,6 +219,7 @@ impl Painter {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn capture_field_ink(
         &mut self,
         kernel: &Kernel,
@@ -207,7 +227,10 @@ impl Painter {
         palette: &[RunPaint],
         shadows: &[exact_kernel::style::TextShadow],
         field_decorations: &[crate::text::decorations::FieldDecorationStyle],
+        placeholder: bool,
         reveal: Option<ViewId>,
+        presented: Option<&dyn Fn(ViewId) -> super::presented::Presented>,
+        frame_dark: bool,
     ) -> TextInk {
         let shadows: Vec<_> = shadows
             .iter()
@@ -231,6 +254,9 @@ impl Painter {
             0..palette.len(),
             Some(&shadows),
             Some(field_decorations),
+            placeholder,
+            presented,
+            frame_dark,
         );
         TextInk {
             palette: palette.to_vec(),

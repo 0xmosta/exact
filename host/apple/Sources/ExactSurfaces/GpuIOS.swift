@@ -46,7 +46,7 @@ final class MetalCanvasView: UIView {
         let resized = metalLayer.frame.size != .zero && metalLayer.frame.size != bounds.size
         metalLayer.frame = bounds
         // A canvas at rest draws again at its new size; after a layout nothing else asks for a frame.
-        if resized { (superview as? NodeView)?.canvases?.session?.frames.requestCanvas() }
+        if resized { canvasMetalOwner?.canvases?.session?.frames.requestCanvas() }
     }
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -54,7 +54,7 @@ final class MetalCanvasView: UIView {
         guard metalLayer.contentsScale != scale else { return }
         metalLayer.contentsScale = scale
         // A resting canvas draws again at its new scale.
-        (superview as? NodeView)?.canvases?.session?.frames.requestCanvas()
+        canvasMetalOwner?.canvases?.session?.frames.requestCanvas()
     }
     /// The canvas's first frame is with the compositor: the layer shows it.
     func reveal() {

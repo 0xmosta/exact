@@ -350,6 +350,10 @@ extension NodeView {
         presenter?.controls.tintChanged(self)
         // An `svg`'s paints are resolved into its scene's layers.
         if kind == "svg" { presenter?.svg?.reappear(id, dark: drawsDark, clock: presenter?.session?.clock, tint: viewTint) }
+        // An inherited `AccentColor` may be a line's or a focus ring's colour, though this node
+        // names no tint; a ring with no colour of its own is the tint.
+        recolorFieldDecorations()
+        if focusRing != nil { updateFocusRing() }
         guard style.values.contains(where: \.namesTint) || inlineText.contains(where: \.namesTint) else { return }
         paragraphOwner.invalidateText(); paragraphOwner.setNeedsDisplay()
         applyStyle(style)

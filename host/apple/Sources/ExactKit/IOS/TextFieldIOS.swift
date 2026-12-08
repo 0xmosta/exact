@@ -25,6 +25,7 @@ final class TextField: UITextField {
     override func unmarkText() {
         super.unmarkText()
         owner?.applyFieldDirection()
+        owner?.applyFieldDecoration()
     }
     override func resignFirstResponder() -> Bool {
         let wasFirst = isFirstResponder
@@ -76,6 +77,10 @@ final class TextField: UITextField {
     override func textRect(forBounds bounds: CGRect) -> CGRect { owner?.nativeEditorRect(in: bounds) ?? super.textRect(forBounds: bounds) }
     override func editingRect(forBounds bounds: CGRect) -> CGRect { owner?.nativeEditorRect(in: bounds) ?? super.editingRect(forBounds: bounds) }
     override func placeholderRect(forBounds bounds: CGRect) -> CGRect { owner?.nativeEditorRect(in: bounds) ?? super.placeholderRect(forBounds: bounds) }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        showFieldLines()
+    }
     #if !os(tvOS)
     /// A search field's clear button sits where `UISearchTextField`'s does.
     override func clearButtonRect(forBounds bounds: CGRect) -> CGRect { owner?.searchChrome?.clearButtonRect(forBounds: bounds) ?? super.clearButtonRect(forBounds: bounds) }
@@ -189,5 +194,90 @@ final class TextField: UITextField {
         }
     }
     #endif
+}
+
+extension NodeView {
+    /// The node's `direction` as the base of every paragraph of a plain
+    /// field's text and what is typed next, at its side (LLP 1001 §1), again
+    /// after what can bring back another's: an undo, a composition's end. A
+    /// Markdown editor says its own lines' (LLP 1045 D11). Attributes only.
+    func applyBaseDirection(to tv: UITextView) {
+        guard (tv as? TextArea)?.markup == nil, tv.markedTextRange == nil else { return }
+        let direction = fieldBaseDirection, alignment = tv.textAlignment, storage = tv.textStorage
+        let directed = { (style: NSParagraphStyle?) -> NSParagraphStyle? in
+            guard style?.baseWritingDirection != direction || style?.alignment != alignment else { return nil }
+            let next = style?.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+            next.baseWritingDirection = direction
+            next.alignment = alignment
+            return next
+        }
+        storage.beginEditing()
+        storage.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            if let next = directed(value as? NSParagraphStyle) { storage.addAttribute(.paragraphStyle, value: next, range: range) }
+        }
+        storage.endEditing()
+        if let next = directed(tv.typingAttributes[.paragraphStyle] as? NSParagraphStyle) { tv.typingAttributes[.paragraphStyle] = next }
+    }
+    package func textViewDidChangeSelection(_ textView: UITextView) {
+        // A person's selection beside a hidden link destination (LLP 1045 D5).
+        if let f = textView as? TextArea, let editor = f.markup {
+            guard !editor.applying, !editor.styling, f.markedTextRange == nil else { return }
+            let live = f.selectedRange
+            let edited = f.changingText || f.placingCaret || f.markupLength != f.textStorage.length
+            let keyDriven = !f.handlingTouchEvent && f.hasActiveKeyPress
+            let pointerPress = editor.pressing && !f.settingScriptSelection && !keyDriven
+            if !edited, editor.pressing {
+                if keyDriven {
+                    f.keyMovedDuringPress = true
+                    f.scriptedDuringPress = nil
+                } else if pointerPress {
+                    f.keyMovedDuringPress = false
+                    let keepScripted = f.focusingPress && live.length == 0 && !f.hasActivePressGesture
+                        && (f.becomingFirstResponder || !f.focusingTapPlacedCaret)
+                    if keepScripted {
+                        if !f.becomingFirstResponder { f.focusingTapPlacedCaret = true }
+                    } else {
+                        f.scriptedDuringPress = nil
+                    }
+                }
+            }
+            let placed = edited ? live : editor.place(live, from: f.markupSelection, in: f.textStorage, press: pointerPress)
+            f.markupSelection = placed
+            f.markupLength = f.textStorage.length
+            if placed != live {
+                f.placingCaret = true
+                f.selectedRange = placed
+                f.placingCaret = false
+            }
+            presenter?.fieldSelections.changed(self)
+            if f.isFirstResponder { editor.bookmark = f.selectedRange }
+            if !editor.pressing { restyleMarkup(selectionMoved: true) }
+            publishMarkupSelection()
+            return
+        }
+        presenter?.fieldSelections.changed(self) // a plain textarea's `select` (x2apps codeedit #2)
+    }
+    package func textViewDidBeginEditing(_ textView: UITextView) {
+        presenter?.collections.pinsChanged()
+        presenter?.editing = self
+        presenter?.fieldSelections.focused(self)
+        presenter?.focus(id)
+        lookState(focus: true)
+        updateFocusRing()
+        if let p = presenter, !p.preventingFocusScroll { p.reveal(self) }
+        publishMarkupSelection(force: true)
+    }
+    package func textViewDidEndEditing(_ textView: UITextView) { presenter?.collections.pinsChanged();
+        if presenter?.editing === self { presenter?.editing = nil }
+        presenter?.commitEdit(id, textView.text ?? "", change: handlers.contains("change"), endingEditing: true)
+        presenter?.blur(id)
+        lookState(focus: false)
+        updateFocusRing()
+        if let p = presenter {
+            DispatchQueue.main.async { [weak p] in
+                p?.reconcileWriterHeldPinnedRoom()
+            }
+        }
+    }
 }
 #endif

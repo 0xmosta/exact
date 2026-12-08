@@ -389,7 +389,7 @@ pub fn prop_ty(prop: PropId) -> PropTy {
 /// Whether an attribute sets style rows.
 pub fn style(name: &str) -> bool {
     // A state part's row (`:disabled opacity`, LLP 1121 D8) or `@media` row is the row it is.
-    let name = contract_syntax::media::base_attr(name);
+    let name = crate::states::row_name(name);
     matches!(
         attr(name),
         Some(AttrTarget::Styles(_) | AttrTarget::Flex | AttrTarget::Shorthand)
@@ -419,8 +419,8 @@ pub fn rows(a: &contract_syntax::Attr) -> Vec<StyleId> {
 
 /// Look up an attribute.
 pub fn attr(name: &str) -> Option<AttrTarget> {
-    if let Some(("active", row)) = contract_syntax::state::state_of(name) {
-        return crate::states::active_target(row);
+    if let Some(target) = crate::states::state_target(name) {
+        return Some(target);
     }
     if let Some(target) = crate::style_names::lookup(name) {
         return Some(target);

@@ -242,7 +242,7 @@ pub fn static_tree(
                     }
                     continue;
                 }
-                bridge::set_binding_style(&mut patch, &row, &v, plan)
+                bridge::set_look_style(&mut patch, look.state, row.id, row.written, &v, plan)
                     .map_err(|e| style_binding_error(i, e))?;
             }
             looks.push((look.state, patch));
@@ -864,26 +864,7 @@ pub fn corner_list(id: StyleId) -> String {
     )
 }
 
-// A rejected computed declaration uses CSS unset, while null removes it.
-fn invalid_unset(row: &str) -> String {
-    format!("(()=>{{const e=globalThis.exact;e?.journal?.push(`t=${{e.now?.()??0}} invalid {row} value ${{JSON.stringify(v)}}; unset`);return \"unset\"}})()")
-}
-
-static Z_INDEX_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    format!(
-        "v=>{{const z=({})(v);return Number.isNaN(z)?{}:z}}",
-        crate::paint::Z_INDEX,
-        invalid_unset("z-index")
-    )
-});
-
-// The bounded cursor vocabulary is the schema's, including dynamic bindings.
-static CURSOR_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    format!(
-        "v=>{{if(v==null)return null;if(typeof v===\"string\"){{v=v.trim().toLowerCase();if({:?}.includes(v)||v===\"inherit\"||v===\"unset\")return v}}return {}}}",
-        StyleId::Cursor.enum_names(), invalid_unset("cursor")
-    )
-});
+use bound::{invalid_unset, CORNER_MAP, CURSOR_MAP, OUTLINE_STYLE_MAP, SCHEME_MAP, Z_INDEX_MAP};
 // Match the kernel's basic-shape subset for computed values too: the browser
 // also accepts relative units and calculations that the native parser refuses.
 const BASIC_CLIP: &str = r#"v=>{
@@ -906,18 +887,6 @@ static CLIP_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!(
         r#"v=>v==null||/^\s*(unset\s*$|none\s*$|path\(|url\()/i.test(v)||({BASIC_CLIP})(v)?v:{}"#,
         invalid_unset("clip-path")
-    )
-});
-static SCHEME_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    format!(
-        r#"v=>v==null?v:v==="light"||v==="dark"?v:/^\s*(normal|inherit|unset)\s*$/i.test(v)?"unset":{}"#,
-        invalid_unset("color-scheme")
-    )
-});
-static CORNER_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    format!(
-        r#"v=>v==null?v:typeof v!=="string"||/-apple-continuous/i.test(v)?{}:v.replace(/-exact-continuous/gi,"superellipse(1.6)")"#,
-        invalid_unset("corner-shape")
     )
 });
 
@@ -1073,6 +1042,11 @@ pub fn style_writes(id: u16, timeline: bool, written: bool) -> Result<Vec<Write>
         }
         StyleId::TextAlign => vec![with("text-align", "v=>v"), with("--exact-button-align", "v=>v==null?v:({left:'start',start:'start',right:'end',end:'end'})[v]??'center'")],
         StyleId::Cursor => vec![with("cursor", &CURSOR_MAP)],
+        StyleId::OutlineStyle => vec![with("outline-style", &OUTLINE_STYLE_MAP)],
+        StyleId::TextDecorationColor => vec![with(
+            "text-decoration-color",
+            r#"v=>v==null?v:/^\s*(?:currentcolor|unset)?\s*$/i.test(String(v))?"var(--exact-decoration-current,currentcolor)":v"#,
+        )],
         StyleId::ZIndex => vec![with("z-index", &Z_INDEX_MAP)],
         // @ref LLP 1055 D5/D7 — the browser runs it; its `@keyframes` are in
         // the stylesheet (emit.rs), under the author's names.

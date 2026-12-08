@@ -199,6 +199,15 @@ function arrayReaders(arrays) {
   return lines.join('\n');
 }
 
+function lookRowsList(rows) {
+  // Opacity is applied as a layer animation and scale rides lookMotion, so neither stands in NodeStyle.
+  const keys = rows.filter(r => r.look && r.field !== 'opacity' && r.field !== 'scale').map(r => quoted(r.field));
+  return ['/// Style keys a state look overlays into `NodeStyle`, declared in `kernel/tables/schema.json` (LLP 1121 D8).',
+    'package enum SchemaLookRows {',
+    `    package static let styleKeys: [String] = [${keys.join(', ')}]`,
+    '}', ''].join('\n');
+}
+
 export function appleBatchReader(schema) {
   const records = schema.appleBatch.records;
   const arrays = schema.appleBatch.arrays ?? [];
@@ -270,7 +279,7 @@ export function appleBatchReader(schema) {
   }
   lines.push('        default: op.payload = fields.mapValues(\\.any)',
     '        }', '        return op', '    }', '}', '');
-  return lines.join('\n') + '\n' + arrayReaders(arrays) + '\n' + envelopeReader(schema.appleBatch.envelope) + '\n' + nativeTimerReader(schema.appleBatch.nativeTimer) + '\n' + inlineReaders(schema.appleBatch.inline, schema.styles) + '\n' + inlineStyleDispatch(schema.styles) + '\n' + runPaintDispatch(schema.styles);
+  return lines.join('\n') + '\n' + arrayReaders(arrays) + '\n' + envelopeReader(schema.appleBatch.envelope) + '\n' + nativeTimerReader(schema.appleBatch.nativeTimer) + '\n' + inlineReaders(schema.appleBatch.inline, schema.styles) + '\n' + inlineStyleDispatch(schema.styles) + '\n' + runPaintDispatch(schema.styles) + '\n' + lookRowsList(schema.styles);
 }
 
 export function writeAppleBatchReader() {

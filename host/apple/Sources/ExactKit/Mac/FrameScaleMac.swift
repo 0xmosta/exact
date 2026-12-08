@@ -231,7 +231,7 @@ extension NodeView {
             let made = FrameScaleHolder(frame: box)
             made.owner = self
             made.wantsLayer = true
-            addSubview(made, positioned: .below, relativeTo: web)
+            addSubview(made, positioned: .below, relativeTo: web.superview === self ? web : clipBox)
             made.addSubview(web)
             holder = made
             adopted = true

@@ -559,6 +559,11 @@ impl NodeArena {
         } else {
             self.looks.insert(slot, looks.into());
         }
+        let looks_relative = looks.iter().any(|(_, p)| !p.relative.is_empty());
+        self.relative
+            .update(slot, &self.styles[slot as usize].relative, looks_relative);
+        self.readers
+            .update_looks(slot, &self.styles[slot as usize], looks);
         true
     }
 

@@ -368,6 +368,7 @@ impl super::Painter {
     /// while `empty` and not `focused`, else floated. Whether it has one.
     pub(super) fn field_label(
         &mut self,
+        walk: &super::Walk<'_, '_>,
         node: &NodeRef<'_>,
         rect: Rect4,
         focused: bool,
@@ -413,27 +414,59 @@ impl super::Painter {
         };
         let painted = FieldText::painted(&paragraph, (ox, oy), ts);
         self.row_field_text(node.id, Part::Label, painted);
-        self.backend
-            .push_clip(&Shape::rect((x + pad, y, (w - 2.0 * pad).max(0.0), h)), ts);
-        self.backend.text(
-            &mut self.text.borrow_mut(),
-            &paragraph,
-            &[crate::text::RunPaint {
-                color: ink,
-                source: node.id,
-            }],
-            (ox, oy),
-            ts,
-        );
-        self.backend.pop_clip();
+        let clip = (x + pad, y, (w - 2.0 * pad).max(0.0), h);
+        let palette = [crate::text::RunPaint {
+            color: ink,
+            source: node.id,
+        }];
+        if empty
+            && super::text_decoration::has_propagated_decoration(
+                walk.scene.kernel,
+                node,
+                Some(walk.scene.presented),
+            )
+        {
+            let shadows = [exact_kernel::style::TextShadow::default()];
+            let text_ink = self.capture_field_ink(
+                walk.scene.kernel,
+                &paragraph,
+                &palette,
+                &shadows,
+                &[],
+                true,
+                walk.reveal,
+                Some(walk.scene.presented),
+                walk.frame_dark,
+            );
+            self.paint_text_ink(
+                &paragraph,
+                &text_ink,
+                (ox, oy),
+                ts,
+                None,
+                Some((clip, clip)),
+            );
+        } else {
+            self.backend.push_clip(&Shape::rect(clip), ts);
+            self.backend.text(
+                &mut self.text.borrow_mut(),
+                &paragraph,
+                &palette,
+                (ox, oy),
+                ts,
+            );
+            self.backend.pop_clip();
+        }
         true
     }
 
     /// A field that shows `text` and opens something when pressed: its
     /// container, its label, the text on its middle line (or under the
     /// label) and its trailing `icon`.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn filled_value(
         &mut self,
+        walk: &super::Walk<'_, '_>,
         node: &NodeRef<'_>,
         rect: Rect4,
         focused: bool,
@@ -477,7 +510,7 @@ impl super::Painter {
             true => (x + size + icon_inset, y, w - size - icon_inset, h),
             false => (x, y, w - size - icon_inset, h),
         };
-        let labelled = self.field_label(node, beside, focused, text.is_empty(), ts);
+        let labelled = self.field_label(walk, node, beside, focused, text.is_empty(), ts);
         let paragraph = self
             .text
             .borrow_mut()

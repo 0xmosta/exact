@@ -37,6 +37,13 @@ impl Parser {
             ..colon
         };
         let state = format!(":{name}");
+        if name == "not" {
+            return Err(SyntaxError {
+                id: "syntax-state",
+                message: "`:not(...)` is not a state part: Contract has no negated or compound states (LLP 1121 D8); choose between two elements or a face child with `if`/`else` when `:hover` or `:focus-visible` varies by state, or use a conditional `class=` for base, `:checked`, `:disabled`, or `:active` styles".to_string(),
+                span,
+            });
+        }
         if !STATES.contains(&name.as_str()) {
             return Err(SyntaxError {
                 id: "syntax-state",
@@ -50,7 +57,7 @@ impl Parser {
         if matches!(self.peek_kind(), TokenKind::Punct(":")) {
             return Err(SyntaxError {
                 id: "syntax-state",
-                message: format!("`{state}` stands alone: a state part names one state, never a combination (LLP 1121 D8)"),
+                message: format!("`{state}` stands alone: a state part names one state, never a combination (LLP 1121 D8); choose between two elements or a face child with `if`/`else` when `:hover` or `:focus-visible` varies by state, or use a conditional `class=` for base, `:checked`, `:disabled`, or `:active` styles"),
                 span,
             });
         }

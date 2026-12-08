@@ -816,3 +816,38 @@ fn anchor_insets_are_recorded_as_skipped_on_apple_until_wired() {
     assert_eq!(rows, [StyleId::AnchorTop, StyleId::AnchorBottom]);
     assert!(skipped.iter().all(|s| !s.reason.is_empty()));
 }
+
+/// A cleared `outline` is no `outline_style`: the platform's focus ring stays,
+/// as it does where the author wrote none (LLP 1104 D6). Only an authored
+/// `none` takes it off.
+#[test]
+fn a_cleared_outline_keeps_the_platform_ring_and_an_authored_none_takes_it_off() {
+    let source = r#"component App
+  view
+    column
+      view testId="cleared" tabindex=0 outline="unset" width=40 height=40
+        :focus-visible
+          outline-offset = "4px"
+      view testId="none" tabindex=0 outline="none" width=40 height=40
+      view testId="unsaid" tabindex=0 width=40 height=40
+"#;
+    let plan = contract::bake(contract::compile(source).unwrap(), NoData).unwrap();
+    let r = Runner::boot(
+        plan,
+        NoData,
+        exact_kernel::Kernel::new(Box::new(exact_kernel::MonospaceMeasurer::default())),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let outline = |t: &str| -> serde_json::Value {
+        let k = r.kernel();
+        let node = k.node_by_key(k.find_by_test_id(t)[0]).unwrap();
+        let json: serde_json::Value =
+            serde_json::from_str(&style_json_for(&node, &Env::default()).0).unwrap();
+        json.get("outline_style").cloned().unwrap_or_default()
+    };
+    assert_eq!(outline("cleared"), serde_json::Value::Null);
+    assert_eq!(outline("none"), serde_json::json!("none"));
+    assert_eq!(outline("unsaid"), serde_json::Value::Null);
+}

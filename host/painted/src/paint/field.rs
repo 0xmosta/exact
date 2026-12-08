@@ -702,9 +702,25 @@ impl Painter {
         let edge = field_shape.as_ref().unwrap_or(outer);
         // Material's field shows its focus by its indicator, not a ring, and
         // an `appearance: none` one by its caret alone, as Compose's
-        // `BasicTextField`, however the focus came.
-        let ringed =
-            focused && !self.unringed(node) && !look::material() && (!native || look::neutral());
+        // `BasicTextField`, unless the author wrote `:focus-visible outline`.
+        let presented_node = (walk.scene.presented)(node.id);
+        let ring_choice = control::focus_ring_for(
+            walk.scene.kernel,
+            node,
+            &presented_node,
+            Some(walk.scene.presented),
+            self.dark,
+        );
+        let focus_visible = (focused && self.ringless != Some(node.id)) || presented_node.looks[1];
+        let ringed = focus_visible
+            && !disabled
+            && match ring_choice {
+                control::FocusRing::Authored(_) => true,
+                control::FocusRing::None => false,
+                control::FocusRing::Platform { .. } => {
+                    !look::material() && (!native || look::neutral())
+                }
+            };
         // Typed text its bound value has not replaced (LLP 1069.001 D4).
         let composition = self.composition.clone().filter(|c| c.key == node.key);
         let value = composition
@@ -717,7 +733,7 @@ impl Painter {
         // Material's field floats its placeholder as its label (`material.rs`).
         let labelled = native
             && !look::neutral()
-            && self.field_label(node, surface, focused, value.is_empty(), ts);
+            && self.field_label(walk, node, surface, focused, value.is_empty(), ts);
         if hosted {
             let within = [editing.0 - rect.0, editing.1 - rect.1, editing.2, editing.3];
             self.field_content.insert(node.id, within);
@@ -727,7 +743,7 @@ impl Painter {
                     .native(node.id, field, &Shape::rect(editing), ts, "", false);
             }
             if ringed {
-                self.look_ring(node, edge, ts);
+                self.paint_focus_ring(node, ring_choice, edge, ts);
             }
             return;
         }
@@ -864,9 +880,17 @@ impl Painter {
         self.backend.push_clip(&padding, ts);
         let selection = walk.scene.selection.filter(|_| focused);
 
+        let has_decoration = !shown.is_empty()
+            && super::text_decoration::has_propagated_decoration(
+                walk.scene.kernel,
+                node,
+                Some(walk.scene.presented),
+            );
+
         #[cfg(windows)]
         if exact_ink::device::d3d11::fields::enabled()
             && field.decorations.is_none()
+            && !has_decoration
             && node.props.str(PropId::Markup) != Some("markdown")
             && matches!(
                 node.props.str(PropId::Type),
@@ -931,7 +955,7 @@ impl Painter {
             if drawn {
                 self.backend.pop_clip();
                 if ringed {
-                    self.look_ring(node, edge, ts);
+                    self.paint_focus_ring(node, ring_choice, edge, ts);
                 }
                 field.windows_hosted = true;
                 walk.fields.insert(node.id, Rc::new(field));
@@ -976,14 +1000,20 @@ impl Painter {
             let painted = material::FieldText::painted(&paragraph, (ox, oy), ts);
             self.row_field_text(node.id, material::Part::Value, painted);
         }
-        if let Some(shadows) = &shadows {
+        let default_shadows = (shadows.is_none() && has_decoration)
+            .then(|| vec![exact_kernel::style::TextShadow::default(); palette.len()]);
+        let field_shadows = shadows.as_deref().or(default_shadows.as_deref());
+        if let Some(field_shadows) = field_shadows {
             let ink = self.capture_field_ink(
                 walk.scene.kernel,
                 &paragraph,
                 &palette,
-                shadows,
+                field_shadows,
                 field_decos.as_deref().unwrap_or(&[]),
+                placeholder,
                 walk.reveal,
+                Some(walk.scene.presented),
+                walk.frame_dark,
             );
             self.paint_text_ink(
                 &paragraph,
@@ -995,7 +1025,7 @@ impl Painter {
             );
         }
         self.backend.push_clip(&Shape::rect(text_clip), ts);
-        if shadows.is_none() {
+        if field_shadows.is_none() {
             let mut engine = self.text.borrow_mut();
             self.backend
                 .text(&mut engine, &paragraph, &palette, (ox, oy), ts);
@@ -1075,7 +1105,7 @@ impl Painter {
         }
         self.backend.pop_clip();
         if ringed {
-            self.look_ring(node, edge, ts);
+            self.paint_focus_ring(node, ring_choice, edge, ts);
         }
         walk.fields.insert(node.id, Rc::new(field));
     }

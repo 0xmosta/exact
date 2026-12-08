@@ -198,12 +198,33 @@ extension NodeView {
     var bareFieldFocused: Bool {
         !isNativeTextControl && (field?.currentEditor() != nil || (textArea != nil && window?.firstResponder === textArea))
     }
+    /// The box AppKit's exterior focus ring wraps: `rect` outset by any
+    /// `:focus-visible outline-offset`. A negative one shrinks each axis on
+    /// its own (CSS UI 4 §3.4), and an axis it collapses keeps a point:
+    /// AppKit rings the mask's filled area, so an empty one has no ring.
+    func focusRingOffsetBox(in rect: NSRect) -> NSRect {
+        guard let offset = style["outline_offset"]?.number, offset != 0 else { return rect }
+        let width = max(Self.collapsedRingSide, rect.width + 2 * CGFloat(offset))
+        let height = max(Self.collapsedRingSide, rect.height + 2 * CGFloat(offset))
+        return NSRect(x: rect.midX - width / 2, y: rect.midY - height / 2, width: width, height: height)
+    }
+    /// The mask `focusRingOffsetBox` bounds, its corners moved concentrically
+    /// (square corners stay square).
+    func focusRingOffsetPath(in rect: NSRect) -> NSBezierPath? {
+        guard let offset = style["outline_offset"]?.number, offset != 0 else { return roundedPath(in: rect) }
+        return BorderPaint.outlinePath(style: style, in: rect, outset: CGFloat(offset), minSide: Self.collapsedRingSide)
+            .map { NSBezierPath(cgPath: $0) }
+    }
+    private static let collapsedRingSide: CGFloat = 1
     package override var focusRingMaskBounds: NSRect {
-        uncovered(!outlineNone && (bareFieldFocused || (field == nil && ringsFocus && focusVisible)) ? bounds : .zero)
+        let show = !outlineNone && !authoredFocusOutline
+            && (bareFieldFocused || (field == nil && (ringsFocus || style["outline_offset"] != nil) && !isNativeButton && focusVisible))
+        return uncovered(show ? focusRingOffsetBox(in: bounds) : .zero)
     }
     package override func drawFocusRingMask() {
-        guard !outlineNone, bareFieldFocused || (field == nil && ringsFocus) else { return }
-        roundedPath(in: bounds).fill()
+        guard !outlineNone, !authoredFocusOutline,
+              bareFieldFocused || (field == nil && (ringsFocus || style["outline_offset"] != nil) && !isNativeButton) else { return }
+        focusRingOffsetPath(in: bounds)?.fill()
     }
 }
 

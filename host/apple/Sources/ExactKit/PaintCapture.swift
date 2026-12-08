@@ -45,6 +45,8 @@ extension Capture {
                 }
             }
         }
+        // Each clip box copied so far, by the node it clips.
+        var clipped: [ObjectIdentifier: NodeView] = [:]
         func picture(_ image: CGImage, in bounds: CGRect) -> CALayer {
             let layer = CALayer()
             layer.frame = bounds
@@ -174,9 +176,19 @@ extension Capture {
                 layer.addSublayer(copy(sub, inheritedFlip: flipped, inheritedScale: scale))
             }
             #if os(macOS)
-            if let node = owner as? NodeView {
-                // Metal and remote WebKit layers do not render into a CPU
-                // context. Keep their existing readback/snapshot providers.
+            // Metal and remote WebKit layers do not render into a CPU context.
+            // Keep their existing readback/snapshot providers, in the layer
+            // that holds those views: the node's clip box, where it has one,
+            // so that its clip applies to them as it does on screen. A node
+            // is copied before its clip box, a child view of it.
+            var pictured = owner as? NodeView
+            if let node = pictured, let box = node.clipBox {
+                clipped[ObjectIdentifier(box)] = node
+                pictured = nil
+            } else if pictured == nil, let owner {
+                pictured = clipped[ObjectIdentifier(owner)]
+            }
+            if let node = pictured {
                 if node.kind == "canvas", let image = node.canvases?.readback(view: node)?.cgImage {
                     layer.addSublayer(picture(image, in: node.bounds))
                 }

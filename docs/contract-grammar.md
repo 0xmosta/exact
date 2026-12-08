@@ -216,10 +216,14 @@ A state part is a block of one state's rows (LLP 1121 D8): `:active`, `:hover`,
 `:focus-visible`, `:disabled` or `:checked` alone on its line, then rows indented
 beneath it, in a `style` (literal) or under a node before its children (where a
 value may compute). One state a block, once at a place, never nested and never
-combined (`syntax-state`). `:disabled` and `:checked` (when `checked`,
+combined (`syntax-state`; choose between two elements or a face child with
+`if`/`else` when `:hover` or `:focus-visible` must vary by state, or use a
+conditional `class=` for base, `:checked`, `:disabled`, or `:active` styles).
+`:disabled` and `:checked` (when `checked`,
 `aria-checked`, `aria-selected` or `aria-pressed` is true or `some(true)`) take
-`background-color`, `color`, `border-color` (each side), `opacity`, `box-shadow`
-and `-exact-tint-color`, and fold into the node's own rows, `:checked` under
+`background-color`, `color`, `border-color` (each side), `opacity`, `box-shadow`,
+`-exact-tint-color`, and `text-decoration` (`-line`, `-style`, `-color`,
+`-thickness`), and fold into the node's own rows, `:checked` under
 `:disabled`.
 
 `:active` takes `background-color`, `color`, `opacity`, `translate`,
@@ -243,8 +247,13 @@ style Press
 ```
 
 `:hover` and `:focus-visible`
-take `background-color`, `color`, `border-color`, `opacity`, `box-shadow` and `scale` (which stands in for the
-node's and moves on its `transition`). Active targets may compute or clear
+take `background-color`, `color`, `border-color`, `opacity`, `box-shadow`,
+`text-decoration` (`-line`, `-style`, `-color`, `-thickness`), and `scale`
+(which stands in for the node's and moves on its `transition`).
+`:focus-visible` additionally takes `outline` (`<width> solid <color>` or
+`none`) and `outline-offset` (LLP 1104 D6, LLP 1121 D8); writing `outline` or
+`outline-offset` in any other state is refused (`lower-state-row`). Active
+targets may compute or clear
 with `none`; hover and focus targets are literals (`lower-state-literal`; a
 token's name is one), and a hover or focus row that differs across the arms of
 a conditional `class=` is refused (`lower-state-class`: give every arm the same

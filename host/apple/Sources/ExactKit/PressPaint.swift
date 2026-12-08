@@ -58,9 +58,11 @@ struct PressPaint {
     /// The opacity the looks that hold show, if one names it.
     var lookOpacity: Float?
     var lookMotionStates: UInt8 = 0
-    /// The text colour the looks that hold show, if one names it, and the
-    /// one the views below were last given (`inkLooks`).
+    /// The text colour an active look explicitly writes (`lookInk`), whether the
+    /// winning active look cleared `color` to `unset` (`lookColorUnset`, inheriting
+    /// live ancestor colour updates), and the last colour lent below (`lookInkLent`).
     var lookInk: BatchValue?
+    var lookColorUnset = false
     var lookInkLent: BatchValue?
     /// Whether the press `pressed` tracks has left the box (`pressFollows`).
     var outside = false
@@ -68,7 +70,7 @@ struct PressPaint {
     var atRest: Bool {
         !down && at == 0 && !releaseHeld && ease.rests(at: 0) && depth == 0 && inked.isEmpty && rest.isEmpty
             && overlay.isEmpty && inkedBy.view == nil && lookBase == nil && !hovered && !focusShown && lookOpacity == nil
-            && lookInk == nil && lookInkLent == nil && !outside
+            && lookInk == nil && !lookColorUnset && lookInkLent == nil && !outside
     }
 }
 
@@ -79,11 +81,16 @@ struct WeakNodeView { weak var view: NodeView? }
 extension NodeView {
     /// Whether the text colour it shows is its own: written (a moving one
     /// included, `style.rs`), its own press's (LLP 1061 D7) or a look's that
-    /// holds (LLP 1121 D8), not one an ancestor lends it. A platform field
-    /// takes no other (LLP 1115 D4).
+    /// holds (LLP 1121 D8), not one an ancestor lends it. An active look with
+    /// `color="unset"` (`lookColorUnset`) clears its own written colour so
+    /// ancestor colour updates reach it. A platform field takes no other (LLP 1115 D4).
     package var showsOwnTextColor: Bool {
-        wrote("text_color") || (pressPaint.down && style["press_color"] != nil) || pressPaint.lookInk != nil
+        (!pressPaint.lookColorUnset && wrote("text_color")) || (pressPaint.down && style["press_color"] != nil) || pressPaint.lookInk != nil
     }
+    /// Whether its text shows the colour its style holds: its own (`showsOwnTextColor`), or the one
+    /// around it, which an active look's `color="unset"` asks for (CSS `unset` inherits `color`).
+    /// A platform field shows its own `FieldText` otherwise (LLP 1115 D4).
+    package var usesTextColor: Bool { showsOwnTextColor || pressPaint.lookColorUnset }
     package var pressIsDown: Bool { holds("active") || pressed && !pressPaint.outside }
     /// The rows of the pressed paint (LLP 1061 D7).
     static let pressPaintRows = ["press_translate", "press_translate_percent", "press_opacity", "press_opacity_to", "press_background_color", "press_color"]
@@ -119,12 +126,20 @@ extension NodeView {
     func relook() {
         HeldState.propsChanged() // a node disabled, or under a disabled one, holds no state
         refreshLookMotion()
+        defer {
+            #if os(macOS)
+            updateAuthoredFocusRing()
+            #else
+            updateFocusRing()
+            #endif
+        }
         guard let base = pressPaint.lookBase else { return }
         #if os(iOS)
         if dropsNativeSelectLooks() { lookHover(false) }
         #endif
         restyleForPress(pressPainted(looked(base)))
         inkLooks()
+        if pressPaint.lookColorUnset { liveLender()?.inkAgain() }
         refreshPressOpacity()
         #if os(iOS) || os(tvOS)
         if groupedShadowCard != nil { presenter?.requestProjectionSync() }
@@ -249,10 +264,12 @@ extension NodeView {
             // A mode boundary (`-exact-mode`, LLP 1121 D7) writes the colour around it again in its own tuple, a
             // value of its own: it takes the colour too, and the views below it that take that value. A control's
             // colour is the platform's, never one it inherits.
-            let boundary = node.wrote("mode") && node.kind != "control"
+            let boundary = (node.wrote("mode") && node.kind != "control") || node.pressPaint.lookColorUnset
             guard !node.showsOwnTextColor, boundary || node.pressPaint.inkedBy.view === self || node.style["text_color"] == inherited
                 || (node.pressPaint.inkedBy.view != nil && node.pressPaint.rest["text_color"] ?? nil == inherited) else { continue }
-            let base = node.pressPaint.overlay["text_color"] == nil ? node.style["text_color"] : node.pressPaint.rest["text_color"] ?? nil
+            let base = node.pressPaint.lookColorUnset
+                ? node.pressPaint.lookBase?["text_color"]
+                : (node.pressPaint.overlay["text_color"] == nil ? node.style["text_color"] : node.pressPaint.rest["text_color"] ?? nil)
             if !pressPaint.inked.contains(where: { $0.view === node }) { pressPaint.inked.append(WeakNodeView(view: node)) }
             node.pressPaint.inkedBy = WeakNodeView(view: self)
             node.standInForPress(["text_color": ink])
@@ -295,19 +312,52 @@ extension NodeView {
         if !pressPaint.down { endPressStandIn() }
         else if Self.pressOverlay(style)["text_color"] == nil { endPressStandIn(only: ["text_color"]) }
         else { pressPaint.inkedBy = WeakNodeView() } // its own press colours it: nothing of `pressing`'s on it
+        if pressPaint.lookColorUnset, pressInk == nil, lent != nil { inkAgain() }
     }
 
     /// The nearest node above that would colour this view now (`lent`), no
-    /// colour written between.
+    /// colour written between. An active press/look colour above takes priority
+    /// over an intermediate `lookColorUnset` node lending its parent's base colour.
     private func liveLender() -> NodeView? {
+        var unsetLender: NodeView?
         var view = superview
         while let current = view {
             if let node = current as? NodeView {
                 // (A press colour shows over the node's own written one; the written one stops what is above.)
-                if node.lent != nil { return node }
-                if node.wrote("text_color") { return nil }
+                if node.pressInk != nil || node.pressPaint.lookInk != nil { return node }
+                if !node.pressPaint.lookColorUnset {
+                    if node.lent != nil { return node }
+                    if node.wrote("text_color") { return unsetLender }
+                } else if unsetLender == nil, node.lent != nil {
+                    unsetLender = node
+                }
             }
             view = current.superview
+        }
+        return unsetLender
+    }
+
+    /// The base colour this node inherits from above, beneath any active press/look
+    /// overlay currently lent by an ancestor (`liveLender()` reapplies that overlay on top).
+    private var inheritedBaseTextColor: BatchValue? {
+        var at = nodeSuperview
+        while let parent = at {
+            if let rest = parent.pressPaint.rest["text_color"] { return rest }
+            if !parent.pressPaint.lookColorUnset {
+                if let base = parent.pressPaint.lookBase?["text_color"] { return base }
+                if let color = parent.style["text_color"] { return color }
+            }
+            at = parent.nodeSuperview
+        }
+        return nil
+    }
+
+    /// The look colour this node lends below: an explicit look `color`, or while
+    /// `color="unset"` clears a written base colour, the inherited colour around it.
+    private var lookInkToLend: BatchValue? {
+        if let ink = pressPaint.lookInk { return ink }
+        if pressPaint.lookColorUnset, let around = inheritedBaseTextColor, around != pressPaint.lookBase?["text_color"] {
+            return around
         }
         return nil
     }
@@ -317,7 +367,7 @@ extension NodeView {
     /// release waiting), else that of a look that holds.
     private var lent: (ink: BatchValue, inherited: BatchValue?)? {
         if let ink = pressInk { return (ink, pressPaint.rest["text_color"] ?? nil) }
-        return pressPaint.lookInk.map { ($0, pressPaint.lookBase?["text_color"]) }
+        return lookInkToLend.map { ($0, pressPaint.lookBase?["text_color"]) }
     }
 
     /// Its press's colour while that is down (or its release waiting).
@@ -337,7 +387,7 @@ extension NodeView {
                 by.endInk(below: view, by: by)
             }
         }
-        for view in views where !view.wrote("text_color") {
+        for view in views where !view.showsOwnTextColor {
             guard let lender = view.liveLender(), lenders.insert(ObjectIdentifier(lender)).inserted else { continue }
             lender.inkAgain()
         }
@@ -350,6 +400,7 @@ extension NodeView {
     func refreshPressInheritance() {
         if pressed || holds("active") { showPress(pressIsDown) }
         inkLooks()
+        if pressPaint.lookColorUnset { liveLender()?.inkAgain() }
         guard pressPaint.down, !showsOwnTextColor else { return }
         liveLender()?.inkAgain()
     }
@@ -365,7 +416,7 @@ extension NodeView {
     /// ancestor's that shows, `liveLender`). Under its own press's colour that
     /// one shows; the release lends the look's (`inkPress`).
     private func inkLooks() {
-        let ink = pressPaint.lookInk
+        let ink = lookInkToLend
         guard ink != pressPaint.lookInkLent, pressInk == nil else { return }
         pressPaint.lookInkLent = ink
         if ink != nil { inkAgain(); return }
@@ -438,9 +489,10 @@ extension NodeView {
         return own
     }
 
-    /// The style keys a state look stands in (its opacity is a layer's,
-    /// `applyLookOpacity`; its text colour also its subtree's, `inkLooks`).
-    static let lookRows = ["background_color", "text_color", "border_color_top", "border_color_right", "border_color_bottom", "border_color_left", "box_shadow"]
+    /// The style keys a state look stands in, generated from `kernel/tables/schema.json`
+    /// (`opacity` is a layer animation, `applyLookOpacity`; `scale` rides `lookMotion`;
+    /// `text_color` also reaches the subtree, `inkLooks`).
+    static let lookRows = SchemaLookRows.styleKeys
 
     /// An engine style as this view shows it: its `:hover` then its
     /// `:focus-visible` look over it while they hold (none on a disabled
@@ -475,6 +527,7 @@ extension NodeView {
     private func looked(_ s: NodeStyle) -> NodeStyle {
         pressPaint.lookOpacity = nil
         pressPaint.lookInk = nil
+        pressPaint.lookColorUnset = false
         guard !disabled, !dropsNativeSelectLooks(s) else { return s }
         var s = s
         // The real state's, or one held beside it (HeldState.swift).
@@ -484,11 +537,18 @@ extension NodeView {
                 // A row the look clears is null: CSS's `unset`, for `color` the colour around (inherited), for the
                 // rest their initial value, none (no shadow).
                 if case .null? = look[key] {
-                    if key == "text_color", let around = nodeSuperview?.style["text_color"] { s[key] = around } else { s.removeValue(forKey: key) }
+                    if key == "text_color", let around = inheritedBaseTextColor { s[key] = around } else { s.removeValue(forKey: key) }
                 } else if let value = look[key] { s[key] = value }
             }
-            if let o = look["opacity"]?.number { pressPaint.lookOpacity = Float(min(1, max(0, o))) }
-            if look["text_color"] != nil, let ink = s["text_color"] { pressPaint.lookInk = ink }
+            if case .null? = look["opacity"] { pressPaint.lookOpacity = nil }
+            else if let o = look["opacity"]?.number { pressPaint.lookOpacity = Float(min(1, max(0, o))) }
+            if case .null? = look["text_color"] {
+                pressPaint.lookColorUnset = true
+                pressPaint.lookInk = nil
+            } else if let value = look["text_color"] {
+                pressPaint.lookColorUnset = false
+                pressPaint.lookInk = value
+            }
         }
         return s
     }
@@ -535,7 +595,7 @@ extension NodeView {
             // A colour a press above lends it, where its own press writes none, stays; a colour of its own now
             // ends that lender's colour below it too.
             if overlay["text_color"] == nil, let lent, let lender = pressPaint.inkedBy.view {
-                if !Self.writes(s, "text_color"), pressPaint.lookInk == nil { overlay["text_color"] = lent }
+                if !(Self.writes(s, "text_color") && !pressPaint.lookColorUnset), pressPaint.lookInk == nil { overlay["text_color"] = lent }
                 else { endInk(below: self, by: lender); pressPaint.inkedBy = WeakNodeView() }
             }
             refreshPressOpacity(s)
@@ -548,7 +608,7 @@ extension NodeView {
                 let kept = Set(pressPaint.inked.compactMap { $0.view.map(ObjectIdentifier.init) })
                 endInked(before.filter { !kept.contains(ObjectIdentifier($0)) })
             }
-        } else if Self.writes(s, "text_color") || pressPaint.lookInk != nil, overlay["text_color"] != nil {
+        } else if (Self.writes(s, "text_color") && !pressPaint.lookColorUnset) || pressPaint.lookInk != nil, overlay["text_color"] != nil {
             // Its own colour now (a look's included), and what is below it takes that one.
             overlay["text_color"] = nil
             if let pressing = pressPaint.inkedBy.view { endInk(below: self, by: pressing); pressPaint.inkedBy = WeakNodeView() }
@@ -590,6 +650,12 @@ extension NodeView {
         paintLayer?.removeAnimation(forKey: "lookOpacity")
         paintLayer?.removeAnimation(forKey: "nativeActiveOpacity")
         paintLayer?.removeAnimation(forKey: "nativeActiveScale")
+        #if os(macOS)
+        layer?.sublayers?.first { $0.name == "exact.authoredFocus" }?.removeFromSuperlayer()
+        #else
+        focusRing?.removeFromSuperlayer()
+        focusRing = nil
+        #endif
         pressPaint = PressPaint()
     }
 }

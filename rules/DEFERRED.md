@@ -309,6 +309,18 @@ takes a string expression for the virtualized list's `id`, evaluated once when
 the command runs. This lets a combobox reveal rows in a list named by its caller.
 A miss is journaled and leaves every scroller in place (LLP 1070.000 §1–3).
 
+**State-part `text-decoration` and `:focus-visible` `outline` (Charlie, 2026-12-06, waiver, #3615):**
+`text-decoration` and its longhands (`-line`, `-color`, `-style`, `-thickness`)
+are admitted in `:checked`, `:disabled`, `:hover` and `:focus-visible` (`:active`
+stays on press paint), and `outline` (`<width> solid <color>`, `none` or `unset`)
+beside optional `outline-offset` is admitted in `:focus-visible` only (amending
+LLP 1121 D8 and LLP 1104 D6; panel 5–0 `text-decoration`, 3–2 `outline` +
+`outline-offset`; take waived). Bare-node `outline` stays `none`-only, `outline`
+and `outline-offset` stay refused in other states, and compound or negated states
+(`:hover:not(:checked)`) remain out (use `if`/`else` when `:hover` or
+`:focus-visible` varies by state, and conditional `class=` for base, `:checked`,
+`:disabled` or `:active` styles).
+
 **Expanded (Charlie, 2026-09-17: one impressive demo on iPhone, macOS and web):**
 Exact Live combines crew chat, photos, a runbook and background jobs in one
 authored workspace, using existing hosts and data seams. Unblocks showing the

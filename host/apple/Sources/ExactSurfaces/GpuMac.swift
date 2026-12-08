@@ -42,7 +42,7 @@ final class MetalCanvasView: NSView {
         if changed { resized() }
     }
     /// A canvas at rest draws again at its new size or scale; after a layout nothing else asks for a frame.
-    private func resized() { (superview as? NodeView)?.canvases?.session?.frames.requestCanvas() }
+    private func resized() { canvasMetalOwner?.canvases?.session?.frames.requestCanvas() }
 }
 
 /// Every canvas on one session's page and its surface in the module — the

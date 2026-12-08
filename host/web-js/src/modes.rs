@@ -291,6 +291,15 @@ impl Modes {
                     self.type_rows_in(plan, m.bindings.iter(), decls);
                     self.math_rows_in(plan, m.bindings.iter(), decls, &mut uses)?;
                 }
+                let at = plan.looks.partition_point(|l| (l.node.0 as usize) < i);
+                for l in plan.looks[at..]
+                    .iter()
+                    .take_while(|l| l.node.0 as usize == i)
+                {
+                    if let Some((_, decls)) = p.looks.iter_mut().find(|(s, _)| *s == l.state) {
+                        self.math_rows_in(plan, l.bindings.iter(), decls, &mut uses)?;
+                    }
+                }
                 // A form with no browser counterpart whose value reads a token warns whatever a mode resolves it to
                 warnings.extend(
                     (uses.drain(..)).filter_map(|id| crate::style::owner_rows::warning(i, id)),

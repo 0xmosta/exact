@@ -160,7 +160,7 @@ impl Painter {
         let dark = shown.dark.unwrap_or(self.dark);
         let color = BoxPaint::capture(node, walk.scene.kernel, dark)
             .presented(&shown.colors)
-            .states(node, shown, dark)
+            .states_in(walk, node, shown, dark)
             .background;
         if color[3] == 0 {
             return;

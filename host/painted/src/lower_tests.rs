@@ -554,6 +554,52 @@ fn a_looks_color_leaves_the_colour_track_to_the_reader() {
     ));
 }
 
+/// A look's outline or text decoration in `currentcolor` reads the node's
+/// colour as it moves, so the engine samples that track: the reader would
+/// recolour the glyphs and leave the line at the target colour.
+#[test]
+fn a_looks_currentcolor_line_keeps_the_colour_track_on_the_engine() {
+    let paints_over = |look: &str| {
+        let source = format!(
+            r##"component App
+  view
+    text "Docs" href="/docs" testId="t" color="#0000cc" transition="color 1s linear"
+      {look}
+"##
+        );
+        let (h, error) = Host::boot(
+            &contract::compile(&source).unwrap().encode(),
+            (),
+            Box::new(MonospaceMeasurer::default()),
+            400.,
+            500.,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        let node = h
+            .kernel()
+            .node_by_key(h.kernel().find_by_test_id("t")[0])
+            .unwrap();
+        crate::host::press::paints_over(&node, Property::Color)
+    };
+    let outline = ":focus-visible\n        outline = \"2px solid currentcolor\"";
+    assert!(paints_over(outline));
+    assert!(paints_over(
+        ":hover\n        text-decoration = \"underline\""
+    ));
+    assert!(paints_over(
+        ":hover\n        text-decoration-color = \"currentcolor\""
+    ));
+    // A line in a colour of its own reads none.
+    assert!(!paints_over(
+        ":focus-visible\n        outline = \"2px solid #ff0000\""
+    ));
+    assert!(!paints_over(
+        ":hover\n        text-decoration = \"underline #ff0000\""
+    ));
+    assert!(!paints_over(":focus-visible\n        outline = \"none\""));
+}
+
 /// A blended SVG element is drawn alone into an island and blended onto
 /// what is below it (LLP 1055.000 D19): a layer the reader moves holds no
 /// backdrop to blend with, so the engine samples its animation. The same

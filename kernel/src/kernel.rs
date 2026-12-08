@@ -960,14 +960,9 @@ impl Kernel {
         Ok(true)
     }
 
-    /// Whether any live node has a hairline row.
+    /// Whether any live node has a hairline row (on its own style or a state look).
     pub fn has_hairlines(&self) -> bool {
-        use crate::style::relative::Unit;
-        let arena = &self.arena;
-        (arena.relative.all.iter()).any(|slot| {
-            let rows = &arena.style(slot).relative;
-            rows.iter().any(|(_, unit, _)| unit == Unit::Hairline)
-        })
+        self.arena.has_hairlines()
     }
 
     /// The display's scale, as last set (LLP 1115.000 D10.3).

@@ -252,6 +252,7 @@ impl<D: DataSource> Host<D> {
         if changed {
             self.presence.unauthored = true;
             self.height_targets_dirty = true;
+            let _ = self.runner.kernel_mut().take_restated_styles();
             let held: super::IdMap<_, _> = held_press.iter().copied().collect();
             for id in self.preorder() {
                 if let Some(&prev) = held.get(&id) {
@@ -261,8 +262,24 @@ impl<D: DataSource> Host<D> {
                 }
             }
             self.emit_paragraphs(batch);
+        } else {
+            self.send_restated_styles(batch);
         }
         Ok(changed)
+    }
+
+    /// Re-send views whose style or look rows resolved to new px outside a commit
+    /// (viewport, container, or bar-type change) so the presenter draws the
+    /// updated lengths.
+    pub(super) fn send_restated_styles(&mut self, batch: &mut Batch) {
+        let ids = self.runner.kernel_mut().take_restated_styles();
+        if ids.is_empty() {
+            return;
+        }
+        for id in ids {
+            self.update(id, batch);
+        }
+        self.emit_paragraphs(batch);
     }
 
     /// What changed of the view at once, each part only when given: the

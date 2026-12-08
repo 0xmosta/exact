@@ -94,7 +94,8 @@ package final class TextArea: NSTextView {
         guard let owner else { return super.focusRingMaskBounds }
         if !owner.isNativeTextControl { return convert(owner.focusRingMaskBounds, from: owner) }
         guard let scroll = owner.textAreaScroll else { return uncovered(super.focusRingMaskBounds) }
-        return uncovered(convert(scroll.bounds, from: scroll))
+        let mask = scroll.focusRingMaskBounds
+        return mask.isEmpty ? .zero : convert(mask, from: scroll)
     }
     package override func drawFocusRingMask() {
         guard let owner else { super.drawFocusRingMask(); return }
@@ -650,9 +651,10 @@ package final class TextArea: NSTextView {
         guard let owner else { super.unmarkText(); return }
         owner.settlingComposition(self) { super.unmarkText() }
         // A commit that changes no text posts no change: paint held back
-        // while it was marked catches up here, and a `direction` that came meanwhile.
+        // while it was marked catches up here, along with a `direction` or decoration that came meanwhile.
         owner.restyleDecorations()
         owner.applyBaseDirection(to: self)
+        owner.applyTextAreaDecoration()
     }
 
     /// Tab and Shift-Tab move the focus, the Markdown editor's too, as the
@@ -755,13 +757,20 @@ package final class TextArea: NSTextView {
     package override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         decorations?.drawLines(in: self)
+        if !string.isEmpty, let owner, let lines = owner.fieldDrawnLines(currentColor: owner.fieldInk, force: markup != nil) {
+            drawFieldLines(lines)
+        }
         if string.isEmpty, !placeholder.isEmpty {
             let origin = textContainerOrigin
             let rect = NSRect(x: origin.x, y: origin.y, width: textContainer?.containerSize.width ?? bounds.width, height: bounds.height - origin.y)
+            let placeholderInk = placeholderColor ?? (owner?.isNativeTextControl == true ? ThemeRoles.color("placeholder", in: self, or: NSColor.placeholderTextColor) : (textColor ?? SystemColor.canvasText).withAlphaComponent(0.3))
             var attributes: [NSAttributedString.Key: Any] = [
                 .font: font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize),
-                .foregroundColor: placeholderColor ?? (owner?.isNativeTextControl == true ? ThemeRoles.color("placeholder", in: self, or: NSColor.placeholderTextColor) : (textColor ?? SystemColor.canvasText).withAlphaComponent(0.3)),
+                .foregroundColor: placeholderInk,
             ]
+            if let owner {
+                attributes.merge(owner.fieldDecorationAttributes(currentColor: placeholderInk)) { _, next in next }
+            }
             // Its lines are typed text's lines, by the line height typing takes.
             let style = (typingAttributes[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
             // A Markdown editor's placeholder sits at its first line's start
@@ -779,6 +788,11 @@ package final class TextArea: NSTextView {
             }
             attributes[.paragraphStyle] = style
             drawingAntialiased(owner?.drawsAntialiased == true) { (placeholder as NSString).draw(in: rect, withAttributes: attributes) }
+            if let lines = owner?.fieldDrawnLines(currentColor: placeholderInk), let context = NSGraphicsContext.current?.cgContext,
+               let font = attributes[.font] as? NSFont {
+                let shown = NSAttributedString(string: placeholder, attributes: attributes)
+                lines.stroke(FieldLines.segments(of: shown, in: rect, wraps: true), font: font, in: context)
+            }
         }
     }
 }
@@ -928,12 +942,14 @@ extension NodeView {
         (f as? TextArea)?.clearClicked()
         (f as? TextArea)?.markup?.bookmark = f.selectedRange()
         restyleMarkup()
+        if f === textArea { applyTextAreaDecoration() }
     }
     func configureMarkup() {
         guard let f = textArea as? TextArea else { return }
         if props["markup"] == "markdown" {
             if f.markup == nil {
                 f.markup = MarkdownLink.installed?.editor()
+                applyTextAreaDecoration()
                 claimEditorReveal()
             }
         } else if let editor = f.markup, !f.hasMarkedText() {
@@ -944,6 +960,7 @@ extension NodeView {
             f.markup = nil
             clearEditorReveal()
             applyBaseDirection(to: f) // the field's own, which the editor's plain look does not say
+            applyTextAreaDecoration()
             f.atomsChanged()
         }
     }
@@ -973,12 +990,12 @@ extension NodeView {
         f.drawAntialiased(drawsAntialiased)
         let native = isNativeTextControl && !fieldInCell
         textAreaScroll?.borderType = native ? .bezelBorder : .noBorder
-        textAreaScroll?.focusRingType = native && !outlineNone ? .default : .none
+        textAreaScroll?.focusRingType = native && !outlineNone && !authoredFocusOutline ? .default : .none
         textAreaScroll?.drawsBackground = native
         textAreaScroll?.backgroundColor = ThemeRoles.color("Field", in: self, or: .controlBackgroundColor)
         f.drawsBackground = native
         f.backgroundColor = ThemeRoles.color("Field", in: self, or: .textBackgroundColor)
-        f.focusRingType = outlineNone ? .none : native ? .default : .exterior
+        f.focusRingType = outlineNone || authoredFocusOutline ? .none : native ? .default : .exterior
         restyleFieldFocus()
         f.textContainerInset = native ? FieldChromeCache.textareaInset(for: effectiveAppearance, scale: pixelScale ?? 1) : .zero
         let paragraph = NSMutableParagraphStyle()
@@ -992,8 +1009,39 @@ extension NodeView {
         if isNativeTextControl { attributes[.kern] = number("letter_spacing") }
         f.textStorage?.addAttributes(attributes, range: NSRange(location: 0, length: (f.string as NSString).length))
         f.typingAttributes.merge(attributes) { _, authored in authored }
+        applyTextAreaDecoration()
         restyleMarkup()
+        f.needsDisplay = true
         layoutTextArea()
+    }
+    /// Apply or clear composed `text-decoration-*` on a `textarea`: plain fields update
+    /// storage and typing attributes (preserving selection and skipping marked IME text),
+    /// while Markdown editors keep their storage attributes intact and redraw in `draw(_:)`.
+    func applyTextAreaDecoration() {
+        guard let f = textArea, !f.hasMarkedText() else { return }
+        if (f as? TextArea)?.markup != nil {
+            f.needsDisplay = true
+            return
+        }
+        if drawsFieldLines { f.needsDisplay = true }
+        let wanted = fieldDecorationAttributes(currentColor: fieldInk)
+        let full = NSRange(location: 0, length: (f.string as NSString).length)
+        let typingMatches = Self.sameFieldDecoration(f.typingAttributes, wanted)
+        let storageMatches = f.textStorage.map { Self.attributedMatchesFieldDecoration($0, wanted) } ?? true
+        guard !typingMatches || !storageMatches else { return }
+        let selected = f.selectedRange()
+        if let storage = f.textStorage, full.length > 0 {
+            storage.beginEditing()
+            for key in Self.fieldDecorationKeys { storage.removeAttribute(key, range: full) }
+            if !wanted.isEmpty { storage.addAttributes(wanted, range: full) }
+            storage.endEditing()
+        }
+        for key in Self.fieldDecorationKeys { f.typingAttributes.removeValue(forKey: key) }
+        if !wanted.isEmpty { f.typingAttributes.merge(wanted) { _, next in next } }
+        if f.selectedRange() != selected, NSMaxRange(selected) <= full.length {
+            f.setSelectedRange(selected)
+        }
+        f.needsDisplay = true
     }
     func layoutTextArea() {
         guard let f = textArea, let scroller = textAreaScroll else { return }
@@ -1035,6 +1083,7 @@ extension NodeView {
         configureMarkup()
         restyleMarkup()
         applyBaseDirection(to: f) // an undo brings back the attributes of the text it restores
+        applyTextAreaDecoration()
         publishMarkupSelection()
     }
     package func textDidBeginEditing(_ notification: Notification) {
@@ -1212,6 +1261,7 @@ final class FieldEditor: NSTextView {
                 MainActor.assumeIsolated {
                     guard let editor, let manager = note.object as? UndoManager, manager === editor.undoManager, let owner = editor.owner else { return }
                     owner.applyBaseDirection(to: editor)
+                    owner.applyFieldEditorDecoration(to: editor)
                 }
             })
         }
@@ -1220,6 +1270,10 @@ final class FieldEditor: NSTextView {
     private var undoObservers: [NSObjectProtocol] = []
     deinit { undoObservers.forEach(NotificationCenter.default.removeObserver) }
     var owner: NodeView? { (delegate as? NSTextField)?.delegate as? NodeView }
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if !string.isEmpty, let owner, let lines = owner.fieldDrawnLines(currentColor: owner.fieldInk) { drawFieldLines(lines) }
+    }
     override func readSelection(from pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         guard owner?.props["type"]?.lowercased() == "number" else {
             return super.readSelection(from: pasteboard, type: type)
@@ -1305,18 +1359,31 @@ final class SearchField: NSSearchField {
     }
     override class var cellClass: AnyClass? { get { SearchFieldCell.self } set {} }
     override func becomeFirstResponder() -> Bool { focused(delegate) { super.becomeFirstResponder() } }
+    override var focusRingMaskBounds: NSRect { uncovered(bareFieldMask(self) ?? super.focusRingMaskBounds) }
+    override func drawFocusRingMask() { if !drawBareFieldMask(self) { super.drawFocusRingMask() } }
 }
 private func bareFieldMask(_ field: NSTextField) -> NSRect? {
-    guard let owner = field.delegate as? NodeView, !owner.isNativeTextControl else { return nil }
-    return field.convert(owner.bounds, from: owner)
+    guard let owner = field.delegate as? NodeView else { return nil }
+    if !owner.isNativeTextControl || owner.fieldGround != nil {
+        let box = owner.focusRingOffsetBox(in: owner.bounds)
+        return box.isEmpty ? .zero : field.convert(box, from: owner)
+    }
+    guard let offset = owner.style["outline_offset"]?.number, offset != 0 else { return nil }
+    return owner.focusRingOffsetBox(in: field.bounds)
 }
 private func drawBareFieldMask(_ field: NSTextField) -> Bool {
-    guard let owner = field.delegate as? NodeView, !owner.isNativeTextControl else { return false }
-    let origin = field.convert(NSPoint.zero, from: owner)
-    NSGraphicsContext.saveGraphicsState()
-    (AffineTransform(translationByX: origin.x, byY: origin.y) as NSAffineTransform).concat()
-    owner.roundedPath(in: owner.bounds).fill()
-    NSGraphicsContext.restoreGraphicsState()
+    guard let owner = field.delegate as? NodeView else { return false }
+    if !owner.isNativeTextControl || owner.fieldGround != nil {
+        guard let path = owner.focusRingOffsetPath(in: owner.bounds) else { return true }
+        let origin = field.convert(NSPoint.zero, from: owner)
+        NSGraphicsContext.saveGraphicsState()
+        (AffineTransform(translationByX: origin.x, byY: origin.y) as NSAffineTransform).concat()
+        path.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        return true
+    }
+    guard let offset = owner.style["outline_offset"]?.number, offset != 0 else { return false }
+    if let path = owner.focusRingOffsetPath(in: field.bounds) { path.fill() }
     return true
 }
 /// An input's press, from its field or its editor (`tracksPointer`).

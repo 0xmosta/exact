@@ -269,7 +269,7 @@ final class NodePool {
         }
         views.append(view)
         out.append(view.kind); out.append("(")
-        for sub in container.subviews where !(container === view && own(sub)) {
+        for sub in container.subviews where !(container === view && own(sub)) && !(container === view.clipBox && (sub === view.textView || (view.isParagraph && sub === view.vibrancyView))) {
             guard let child = sub as? NodeView, appendShape(child, into: &out, &views, &leaves, &lists, &menuOverlays) else { return false }
         }
         if menuOverlay != nil { menuOverlays.append(view) }

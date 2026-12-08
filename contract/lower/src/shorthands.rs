@@ -31,6 +31,7 @@ pub(crate) fn rows(name: &str) -> &'static [StyleId] {
             TextDecorationColor,
             TextDecorationThickness,
         ],
+        ":focus-visible outline" => &[OutlineWidth, OutlineStyle, OutlineColor],
         // @ref LLP 1093 §1
         "columns" => &[ColumnWidth, ColumnCount],
         "column-rule" => &[ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor],
@@ -121,6 +122,8 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
         Expr::Str(text, span) => {
             if name == "text-decoration" {
                 out = Expr::Str(decoration(text, *span)?[index].clone(), *span);
+            } else if name == ":focus-visible outline" {
+                out = Expr::Str(outline::parse(text, *span)?[index].clone(), *span);
             } else {
                 let part = border(name, text, *span)?[index % 3].clone();
                 // A named width (`-exact-hairline`) stays its name: the kernel resolves it.
@@ -561,7 +564,9 @@ fn edge_set(words: &[&str]) -> bool {
 
 /// `unset` for each of a shorthand's `rows`, where the value is that alone.
 fn unset<const N: usize>(text: &str) -> Option<[String; N]> {
-    (text.trim() == "unset").then(|| std::array::from_fn(|_| "unset".to_string()))
+    text.trim()
+        .eq_ignore_ascii_case("unset")
+        .then(|| std::array::from_fn(|_| "unset".to_string()))
 }
 
 /// `-exact-scroll-edge-effect-style: [<edges> [automatic | soft | hard]]#` as its
@@ -642,7 +647,7 @@ fn safe_area_reach(text: &str, span: Span) -> Result<[String; 2], LowerError> {
 /// once. The host places the extension by hand at the box, so no placement
 /// word is taken.
 fn safe_area_extend(text: &str, span: Span) -> Result<String, LowerError> {
-    if text.trim() == "unset" {
+    if text.trim().eq_ignore_ascii_case("unset") {
         return Ok("unset".into());
     }
     let words: Vec<&str> = text.split_ascii_whitespace().collect();
@@ -735,6 +740,7 @@ fn text_box(name: &str, text: &str, span: Span) -> Result<[String; 2], LowerErro
 }
 
 mod decoration;
+mod outline;
 
 fn decoration(text: &str, span: Span) -> Result<[String; 4], LowerError> {
     decoration::parse(text, span)

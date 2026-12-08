@@ -22,7 +22,10 @@ const STYLES = [[1, 'md-b'], [2, 'md-i'], [4, 'md-c'], [8, 'md-s'], [16, 'md-a']
 const CSS = `
 .exact-markdown-editor { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; outline: none; caret-color: currentColor; cursor: text; }
 .exact-markdown-editor, .exact-markdown-editor * { position: relative; }
-.exact-markdown-editor.md-empty > .md-line:first-child::before { content: attr(data-placeholder); position: absolute; pointer-events: none; color: var(--exact-placeholder-color, light-dark(#3c3c4380, #ebebf580)); }
+.exact-markdown-editor.md-empty { --exact-decoration-current: var(--exact-placeholder-color, light-dark(#3c3c4380, #ebebf580)); }
+#exact-root .exact-markdown-editor.md-empty { text-decoration-color: var(--exact-decoration-current); }
+.exact-markdown-editor.md-empty > .md-line:first-child { text-decoration-line: inherit; text-decoration-style: inherit; text-decoration-color: inherit; text-decoration-thickness: inherit; }
+.exact-markdown-editor.md-empty > .md-line:first-child::before { content: attr(data-placeholder); position: absolute; pointer-events: none; color: var(--exact-placeholder-color, light-dark(#3c3c4380, #ebebf580)); text-decoration-line: inherit; text-decoration-style: inherit; text-decoration-color: inherit; text-decoration-thickness: inherit; }
 .md-hide, .md-collapsed { display: none; }
 .md-b { font-weight: 700; } .md-i { font-style: italic; } .md-s { text-decoration: line-through; }
 .md-c { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .88em; background: light-dark(#0000000f, #ffffff14); border-radius: 4px; padding: 1px 3px; }

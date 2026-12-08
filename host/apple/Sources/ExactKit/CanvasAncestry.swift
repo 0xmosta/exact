@@ -1,20 +1,24 @@
 #if os(iOS) || os(tvOS)
 import UIKit
-private typealias CanvasView = UIView
 #else
 import AppKit
-private typealias CanvasView = NSView
 #endif
 
-extension CanvasView {
-    /// A canvas keeps its overlay's children directly in the overlay, even
-    /// when a one-axis overflow clip wraps it.
-    var canvasOverlayOwner: NodeView? {
-        if let node = superview as? NodeView, node.overlay === self { return node }
+extension PlatformView {
+    /// The canvas directly owning this view, even when an overflow clip box wraps it.
+    private func canvasDirectOwner(_ matches: (NodeView) -> Bool) -> NodeView? {
+        if let node = superview as? NodeView, matches(node) { return node }
         if let box = superview, let node = box.superview as? NodeView,
-           node.clipBox === box, node.overlay === self { return node }
+           node.clipBox === box, matches(node) { return node }
         return nil
     }
+
+    /// A canvas keeps its overlay's children directly in the overlay, even
+    /// when a one-axis overflow clip wraps it.
+    var canvasOverlayOwner: NodeView? { canvasDirectOwner { $0.overlay === self } }
+
+    /// The canvas owning this Metal view, even when an overflow clip box wraps it.
+    package var canvasMetalOwner: NodeView? { canvasDirectOwner { $0.metal === self } }
 }
 
 #if os(macOS)
@@ -40,7 +44,7 @@ extension NodeView {
     /// The node whose surface placement maps this subtree.
     package var placedAncestor: NodeView? {
         guard Self.placedViews.count > 0 else { return nil }
-        var view: CanvasView? = self
+        var view: PlatformView? = self
         while let current = view {
             if let node = current as? NodeView, node.placement != nil || node.placementHidden { return node }
             if current.superview?.canvasOverlayOwner != nil { return nil }

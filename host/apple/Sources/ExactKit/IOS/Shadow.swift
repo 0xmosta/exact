@@ -281,17 +281,34 @@ package final class Shadow {
         var children: [CALayer] = []
         if let node = view as? NodeView, node.kind == "canvas" {
             // The canvas's own picture, read back from the module — the last
-            // one while nothing on it changed.
-            let picture = node.canvases?.picture(of: node)
+            // one while nothing on it changed — on one layer. When `clipBox`
+            // clips overflow separately from `node.layer`, `node.metal`'s mirror
+            // inside `clipBox` carries it, so it obeys `clipBox`'s clip while
+            // `node.focusRing` on `node.layer` paints unclipped; the node's
+            // shadow then shows none, not even the readback a CPU capture drew
+            // into `node.layer` (`draw(_:)`), which would composite it twice.
+            let picture = node.clipBox != nil && node.metal != nil ? nil : node.canvases?.picture(of: node)
             if (shadow.contents as AnyObject?) !== picture { shadow.contents = picture }
-            if shadow.contentsGravity != .resize { shadow.contentsGravity = .resize }
-            for sub in sublayers {
-                guard let subView = sub.delegate as? UIView, subView !== node.metal else { continue }
-                if subView === node.overlay, subView.alpha == 0 { continue }
+            if picture != nil, shadow.contentsGravity != .resize { shadow.contentsGravity = .resize }
+            for sub in sublayers where !(sub is CAMetalLayer) {
+                if let subView = sub.delegate as? UIView {
+                    if subView === node.metal, node.clipBox == nil { continue }
+                    if subView === node.overlay, subView.alpha == 0 { continue }
+                }
                 children.append(mirror(sub))
             }
+        } else if let owner = view?.canvasMetalOwner, owner.clipBox != nil {
+            let picture = owner.canvases?.picture(of: owner)
+            if (shadow.contents as AnyObject?) !== picture { shadow.contents = picture }
+            if shadow.contentsGravity != .resize { shadow.contentsGravity = .resize }
         } else {
-            for sub in sublayers where !(sub is CAMetalLayer) { children.append(mirror(sub)) }
+            for sub in sublayers where !(sub is CAMetalLayer) {
+                if let subView = sub.delegate as? UIView {
+                    if subView.canvasMetalOwner != nil, subView.canvasMetalOwner?.clipBox == nil { continue }
+                    if subView.canvasOverlayOwner != nil, subView.alpha == 0 { continue }
+                }
+                children.append(mirror(sub))
+            }
         }
         // The sublayers, re-attached only when the list changed: during a
         // scroll nothing here does.

@@ -436,7 +436,8 @@ pub(crate) fn paints(style: &exact_kernel::StyleProps) -> bool {
 
 /// Whether the host may paint `property` over `node`'s own: a press's
 /// paint, or a `:hover` or `:focus-visible` look naming it. A look's `color`
-/// is not one: this host's looks paint the box alone (`BoxPaint::looked`).
+/// is not one: this host's looks paint the box alone (`BoxPaint::looked`),
+/// but a look that paints in `currentcolor` reads the node's colour.
 pub(crate) fn paints_over(node: &exact_kernel::NodeRef<'_>, property: Property) -> bool {
     use exact_kernel::StyleId::*;
     let (rows, row): (&[exact_kernel::StyleId], _) = match property {
@@ -451,18 +452,32 @@ pub(crate) fn paints_over(node: &exact_kernel::NodeRef<'_>, property: Property) 
         _ => return false,
     };
     // A look's `currentcolor` (a colour row set with no value, or a side it
-    // clears) reads the node's colour as that moves too.
+    // clears; a solid outline or a decoration it draws in no colour of its
+    // own) reads the node's colour as that moves too.
     let current = |l: &exact_kernel::StyleProps| {
+        let names = |id| l.mask.union(l.written).has(id);
         let sides = [
             (BorderColorTop, l.border_color_top),
             (BorderColorRight, l.border_color_right),
             (BorderColorBottom, l.border_color_bottom),
             (BorderColorLeft, l.border_color_left),
         ];
+        let decoration = [
+            TextDecorationLine,
+            TextDecorationStyle,
+            TextDecorationColor,
+            TextDecorationThickness,
+        ];
+        let decoration_color = match names(TextDecorationColor) {
+            true => l.rare.text_decoration_color,
+            false => node.style.rare.text_decoration_color,
+        };
         (l.mask.has(BackgroundColor) && l.background_color.is_none())
-            || sides
-                .iter()
-                .any(|(id, c)| l.mask.union(l.written).has(*id) && c.is_none())
+            || sides.iter().any(|(id, c)| names(*id) && c.is_none())
+            || (l.mask.has(OutlineStyle)
+                && l.outline_style == exact_kernel::OutlineStyle::Solid
+                && l.rare.outline_color.is_none())
+            || (decoration.into_iter().any(names) && decoration_color.is_none())
     };
     rows.iter().any(|r| node.style.mask.has(*r))
         || row

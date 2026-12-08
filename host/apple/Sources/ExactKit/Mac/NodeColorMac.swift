@@ -35,6 +35,8 @@ extension NodeView {
     func systemColorsChanged() {
         presenter?.navigation.stackSplit.recolor(self)
         reapplyColors(repaintNode: hasSchemeColor || hasSymbolLeaf || inlineText.contains(where: { $0.hasSchemeColor }))
+        recolorFieldDecorations()
+        if showsFocusRingLayer { updateAuthoredFocusRing() }
     }
 
     func reapplyColors(repaintNode: Bool = true) {
@@ -105,8 +107,10 @@ extension NodeView {
     /// This node's `accent-color` changed: everything beneath it that names
     /// the tint resolves again. UIKit says so itself (`tintColorDidChange`);
     /// AppKit has no tint, so the subtree is walked. The node's own rows are
-    /// applied by the style change that brought this.
+    /// applied by the style change that brought this; its lines and its focus
+    /// ring, which keep resolved colours, are not.
     func accentChanged() {
+        recolorTintedPaint()
         for child in subviews { NodeView.retint(under: child, changed: true) }
     }
     /// Mounted or moved in a live window: what is above it may be another
@@ -116,15 +120,25 @@ extension NodeView {
         (view as? NodeView)?.retint(changed: changed)
         for child in view.subviews { retint(under: child, changed: changed) }
     }
-    /// What names the tint here, applied again by the accent now above it:
-    /// its rows, its inline runs, its symbol and an `svg`'s paints. Nothing
-    /// to do where it names none, or where the accent above is the node's
-    /// it last resolved by and that node's accent did not change.
+    /// What takes the tint here, applied again by the accent now above it:
+    /// its lines and focus ring (`recolorTintedPaint`), then its rows, its
+    /// inline runs, its symbol and an `svg`'s paints, unless it names none or
+    /// the accent above is the node's it last resolved by and that node's
+    /// accent did not change.
     func retint(changed: Bool = false) {
+        recolorTintedPaint()
         guard kind == "svg" || hasSymbolLeaf || style.values.contains(where: \.namesTint) || inlineText.contains(where: \.namesTint) else { return }
         guard changed || accentNode.map(ObjectIdentifier.init) != tintSource else { return }
         if kind == "svg" { presenter?.svg?.reappear(id, dark: drawsDark, clock: presenter?.session?.clock, tint: viewTint) }
         reapplyColors()
+    }
+    /// The colours this node keeps resolved that may take an accent, though
+    /// it names no tint itself (an `AccentColor` it inherits): its lines,
+    /// through what they reach, and its focus ring. `tintSource` records no
+    /// accent for them, so they resolve again on every move and accent change.
+    private func recolorTintedPaint() {
+        recolorFieldDecorations()
+        if showsFocusRingLayer { updateAuthoredFocusRing() }
     }
 }
 #endif

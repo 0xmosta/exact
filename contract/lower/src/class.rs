@@ -59,10 +59,24 @@ impl Lowerer<'_> {
                     attrs.push(a.clone());
                     continue;
                 }
+                // `outline-offset` belongs to `:focus-visible` only: refuse it with
+                // `lower-state-row` in other states even in an unused `style`.
+                if let Some((state, row)) = state_of(&a.name) {
+                    if row == "outline-offset" && state != "focus-visible" {
+                        let written = Attr {
+                            name: row.to_string(),
+                            ..a.clone()
+                        };
+                        if let Some(e) = crate::states::refusal(state, &written, false) {
+                            self.errors.push(e);
+                            continue;
+                        }
+                    }
+                }
                 attrs.push(a.clone());
                 // A state part's row is checked as the row it is; which rows a
                 // state takes is the fold's (`states`, LLP 1121 D8).
-                let name = state_of(&a.name).map_or(a.name.as_str(), |(_, row)| row);
+                let name = crate::states::row_name(&a.name);
                 // Lowering's own row for `:active`'s opacity (LLP 1121 D8).
                 let name = if name == crate::states::PRESS_OPACITY_TO {
                     ""

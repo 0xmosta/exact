@@ -74,17 +74,20 @@ impl Table {
                 if decls.is_empty() {
                     continue;
                 }
+                let selector = format!("#exact-root#exact-root [data-exact-media=\"{id}\"]");
                 if in_use {
                     let use_sel = crate::svg_use::SELECTOR;
                     let _ = write!(
                         out,
-                        "@media {cond}{{#exact-root#exact-root [data-exact-media=\"{id}\"],{use_sel}[data-exact-media=\"{id}\"]{{{decls}}}}}"
+                        "@media {cond}{{{selector},{use_sel}[data-exact-media=\"{id}\"]{{{decls}}}}}"
                     );
                 } else {
-                    let _ = write!(
-                        out,
-                        "@media {cond}{{#exact-root#exact-root [data-exact-media=\"{id}\"]{{{decls}}}}}"
-                    );
+                    let _ = write!(out, "@media {cond}{{{selector}{{{decls}}}}}");
+                }
+                if decls.contains("outline-style:revert;") {
+                    out.push_str(&exact_web::host::template::media_outline_revert_rules(
+                        cond, &selector,
+                    ));
                 }
                 if *is_root {
                     let canvas = crate::canvas::rule(decls);
@@ -205,7 +208,16 @@ pub(crate) fn populate(
                 _ => {
                     let property = exact_web::css::inline_side(&patch, style)
                         .map_or_else(|| crate::style::css_property(style), String::from);
-                    let _ = write!(css, "{property}:{kw};");
+                    let value = match style {
+                        // `outline-style: unset` computes to `none` and hides the UA `:focus-visible`
+                        // ring; `revert` restores the browser's ring over a base `outline="none"`.
+                        StyleId::OutlineStyle => "revert",
+                        StyleId::TextDecorationColor => {
+                            "var(--exact-decoration-current,currentcolor)"
+                        }
+                        _ => kw.as_str(),
+                    };
+                    let _ = write!(css, "{property}:{value};");
                 }
             }
         }
@@ -666,6 +678,38 @@ component App
                 .contains("@media (min-width:600px){#exact-root#exact-root [data-exact-media=\"2\"]{transform:none;}}"),
             "missing @media none: {}",
             out.css
+        );
+    }
+
+    #[test]
+    fn media_outline_unset_emits_revert_and_decoration_color_unset_uses_decoration_current() {
+        let plan = contract::compile(
+            r##"component App
+  action go
+    let x = 0
+  view
+    column
+      button "Go" appearance="none" outline="none" text-decoration-color="#0000ff" press=go
+        @media (min-width: 600px)
+          outline="unset"
+          text-decoration-color="unset"
+"##,
+        )
+        .unwrap();
+        let css = crate::emit::emit(&plan, false, false).unwrap().css;
+        let media = &css[css.find("@media (min-width:600px)").expect(&css)..];
+        assert!(media.contains("outline-style:revert;"), "{media}");
+        assert!(
+            media.contains(
+                "[data-exact-media=\"1\"]:where([data-exact-held~=focus-visible]:not(:focus-visible)"
+            ),
+            "held focus-visible companion rule missing: {media}"
+        );
+        assert!(media.contains("outline-style:auto;"), "{media}");
+        assert!(!media.contains("outline-style:unset"), "{media}");
+        assert!(
+            media.contains("text-decoration-color:var(--exact-decoration-current,currentcolor);"),
+            "{media}"
         );
     }
 

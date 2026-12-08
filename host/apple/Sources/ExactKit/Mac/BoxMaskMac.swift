@@ -23,14 +23,15 @@ extension NodeView {
         let holderClip = frameHolder?.clipView?.layer
         let stand = backdropStand
         let target = holder ?? layer
-        let boxClip = holderClip ?? clipBox?.layer
+        let clipLayer = clipBox?.layer ?? (materialClipsContent ? materialContent?.layer : nil)
+        let boxClip = holderClip ?? clipLayer
         let caster = holder != nil && !hasBoxFilter ? shadowCaster : nil
         let outline = overflowShapedOutline()
         let standOutline = stand != nil ? backdropShapedOutline() : nil
         let effect = materialView as? NSVisualEffectView, image = style["mask_image"]
         let key = BoxMaskState.Key(image: image, clip: style["clip_path"], outline: outline, size: bounds.size, dark: drawsDark,
                                    scale: pixelScale ?? 2, tint: gradientTintKey(for: image),
-                                   clipBox: clipBox != nil, filter: hasBoxFilter, material: effect != nil, materialOutline: nil,
+                                   clipBox: clipLayer != nil, filter: hasBoxFilter, material: effect != nil, materialOutline: nil,
                                    holder: holder != nil, holderClip: holderClip != nil, stand: stand != nil,
                                    standOutline: standOutline, caster: caster != nil)
         let state = BoxMaskState.of(self)
@@ -123,8 +124,9 @@ extension NodeView {
         // A one-axis clip is square (CSS Overflow 3 §3.1).
         if clipsOneAxis { return nil }
         let holder = frameHolder
-        let clips = holder != nil ? overflowClips : (clipsToBounds || clipBox != nil)
-        let clipLayer = holder?.clipView?.layer ?? holder?.layer ?? clipBox?.layer ?? layer
+        let ownClipLayer = clipBox?.layer ?? (materialClipsContent ? materialContent?.layer : nil)
+        let clips = holder != nil ? overflowClips : (clipsToBounds || ownClipLayer != nil)
+        let clipLayer = holder?.clipView?.layer ?? holder?.layer ?? ownClipLayer ?? layer
         if clips, let shape = CornerShape(style["corner_shape"]),
            !(shape.isAppleContinuous && (clipLayer?.cornerRadius ?? 0) > 0) {
             return roundedPath(in: bounds).cgPath
