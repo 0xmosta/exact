@@ -443,6 +443,35 @@ final class GroupedPressIOSTests: GroupedListFixture {
         native.isHighlighted = false
     }
 
+    /// A class change that changes only `:active`'s `transition` configures
+    /// the row again, so its next press goes in on the new timing.
+    func testAChangedPressTimingReachesAMountedStandardRow() throws {
+        let p = presenter { self.model() }
+        let native = try XCTUnwrap(try cell(p, 10) as? GroupedCell)
+        func timed(_ seconds: Double) -> [String: Any] {
+            let item: [Any] = [seconds, 0, 0, 0, 0, 0.58, 1]
+            return ["press_translate": [0, 5], "press_timing": [[0, 0, 0, item, 0], [0, 0, 0, item, 0]]]
+        }
+        func press(_ down: Bool) {
+            native.isHighlighted = down
+            native.setNeedsUpdateConfiguration()
+        }
+        let going = { (native.layer.animation(forKey: "pressTranslation") as? CABasicAnimation)?.duration }
+        p.apply(wireBatch([["op": "style", "id": 10, "style": timed(0.06)]]))
+        waitForMainQueue()
+        press(true)
+        waitFor("the first press", late: 1, cap: 2) { going() == 0.06 }
+        press(false)
+        // Settled, so the next press starts afresh rather than reversing it.
+        waitFor("its release", late: 1, cap: 2) { !native.activeMotion.down && native.activeMotion.translate.settled(at: CACurrentMediaTime()) }
+        p.apply(wireBatch([["op": "style", "id": 10, "style": timed(0.5)]]))
+        waitForMainQueue()
+        press(true)
+        waitFor("the second press", late: 1, cap: 2) { going() != nil && going() != 0.06 }
+        XCTAssertEqual(try XCTUnwrap(going()), 0.5, accuracy: 1e-9)
+        press(false)
+    }
+
     func testAHeldStateUsesTheStandardCellsHighlight() throws {
         let p = presenter { self.model() }
         let row = try XCTUnwrap(p.views[10]), native = try cell(p, 10)

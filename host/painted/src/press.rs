@@ -9,14 +9,8 @@ use super::*;
 use exact_kernel::StyleId;
 use exact_motion::{Easing, SpringConfig, TimingFunction, Transition, TransitionProgress, Value};
 
-/// What a press moves, each on its own timing (D7 "Timing").
-const PROPERTIES: [Property; 5] = [
-    Property::BackgroundColor,
-    Property::Color,
-    Property::Opacity,
-    Property::Translate,
-    Property::Scale,
-];
+// What a press moves, each on its own timing (D7 "Timing").
+use exact_kernel::motion::PRESS_PROPERTIES as PROPERTIES;
 
 /// How far each of [`PROPERTIES`] is toward its pressed value: 0 at rest, 1
 /// pressed, and past either while a spring overshoots.
@@ -179,13 +173,6 @@ enum Timing {
     Platform(Transition),
 }
 
-fn writes_press_transition(style: &exact_kernel::StyleProps) -> bool {
-    style
-        .mask
-        .union(style.written)
-        .has(StyleId::PressTransition)
-}
-
 /// How a press moves `property` of `node` at an edge, or `None` when it
 /// lands at once.
 fn timing(
@@ -194,45 +181,17 @@ fn timing(
     down: bool,
     platform: Platform,
 ) -> Option<Timing> {
+    use exact_kernel::motion::{press_timing, presses, writes_press_transition, PressTiming};
     let style = node.style;
-    let authored = match property {
-        Property::BackgroundColor => style.mask.has(StyleId::PressBackgroundColor),
-        Property::Color => style.mask.has(StyleId::PressColor),
-        Property::Opacity => {
-            style.mask.has(StyleId::PressOpacity) || style.mask.has(StyleId::PressOpacityTo)
-        }
-        Property::Translate => {
-            style.mask.has(StyleId::PressTranslate)
-                || style.mask.has(StyleId::PressTranslatePercent)
-        }
-        Property::Scale => style.press_scale != 1.,
-        _ => unreachable!(),
-    };
     let platform = || Timing::Platform(platform.timing(property, down));
-    let written = style.mask.union(style.written);
-    let press_written = writes_press_transition(style);
-    let edge = if down && press_written {
-        Some((StyleId::PressTransition, &style.press_transition))
-    } else if written.has(StyleId::Transition) {
-        Some((StyleId::Transition, &style.transition))
-    } else {
-        None
-    };
-    let covered = |(row, list): (StyleId, &exact_motion::Transitions)| {
-        if !style.mask.has(row) {
-            return None;
-        }
-        list.matching(property)
-            .map(|t| Timing::Authored(t.governing(property)))
-    };
+    let timed = || press_timing(style, property, down);
     if !native_button(node) {
         // Items 1 and 2: the entering state's written `transition` governs, a
         // property it does not cover landing at once; else the platform's.
-        return match (authored, edge) {
-            (false, _) => None,
-            (true, Some(list)) => covered(list),
-            (true, None) => Some(platform()),
-        };
+        return timed().map(|t| match t {
+            PressTiming::Authored(t) => Timing::Authored(t.governing(property)),
+            PressTiming::Platform => platform(),
+        });
     }
     // Item 6: the button's own pressed look moves on the platform's row
     // whatever the node writes; authored colours land at once, and authored
@@ -240,13 +199,12 @@ fn timing(
     // (`lower-button-style-attr`).
     match property {
         Property::BackgroundColor | Property::Color => {
-            (!authored && crate::paint::look::neutral()).then(platform)
+            (!presses(style, property) && crate::paint::look::neutral()).then(platform)
         }
-        _ if authored => match edge {
-            Some(list) => covered(list),
-            None => press_written.then(platform),
-        },
-        _ => None,
+        _ => timed().and_then(|t| match t {
+            PressTiming::Authored(t) => Some(Timing::Authored(t.governing(property))),
+            PressTiming::Platform => writes_press_transition(style).then(platform),
+        }),
     }
 }
 

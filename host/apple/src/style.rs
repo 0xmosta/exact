@@ -1332,6 +1332,7 @@ fn style_json_shown(
         first = false;
     }
     crate::looks::push_looks(&mut json, &mut first, node, env, current);
+    crate::press::push_timing(&mut json, &mut first, node);
     let (x, y) = effective_overflow(node);
     if x != Overflow::Visible || y != Overflow::Visible {
         let name = |o: Overflow| match o {

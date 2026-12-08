@@ -10101,19 +10101,17 @@ shorthand (LLP 1061 D7). On a custom node the authored paint replaces the host's
 default press and moves under Reduce Motion too. Native buttons keep their own
 feedback beneath the authored paint.
 
-On the web, Linux, Windows and Android, the `:active` list times the press going
-in, falling back to the node's list when `:active` leaves it unwritten. The
-node's list times the release. A property left out of the selected list lands at
-once. If only `:active` writes a list, the release uses the host's platform
-timing: 120 ms on the web, GTK's button timing on Linux, WinUI's on Windows and
-Compose's default spring on Android. Write `transition="none"` on the node for an
-immediate release. Native buttons' authored colours land at once in both
-directions. With neither list written, custom nodes use that platform timing and
+On every host, the `:active` list times the press going in, falling back to
+the node's list when `:active` leaves it unwritten. The node's list times the
+release, and a release partway in reverses from what shows, shortened as CSS
+shortens a reversed transition. A property left out of the selected list lands
+at once. If only `:active` writes a list, the release uses the host's platform
+timing: 120 ms on the web, iOS and macOS, GTK's button timing on Linux, WinUI's
+on Windows and Compose's default spring on Android. Write `transition="none"` on
+the node for an immediate release. Native buttons' authored colours land at once
+in both directions, as do those of an iOS list row whose press is its cell's
+highlight. With neither list written, custom nodes use that platform timing and
 native buttons' authored overrides land at once.
-
-Apple hosts ease authored press paint over 120 ms both ways. A build warning
-(`active-transition-host`) names shipped Apple targets when a style writes
-`transition` in `:active`.
 
 The `translate` of `:active`
 is an offset added to the node’s own translation: `translate="4px 4px"` moves a button onto an offset shadow

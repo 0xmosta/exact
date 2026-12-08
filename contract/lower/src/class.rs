@@ -168,31 +168,6 @@ pub(crate) fn rows<'s>(
     Ok(expand_rows(attrs, style, false)?.map(|(label, rows, _)| (label, rows)))
 }
 
-/// The declarations that can supply one state row after class folding and
-/// node precedence. Each remaining class arm can supply its own declaration.
-pub(crate) fn state_row_sources<'a>(
-    attrs: &'a [Attr],
-    name: &str,
-    style: &impl Fn(&str) -> Option<&'a [Attr]>,
-) -> Vec<&'a Attr> {
-    let winner = |attrs: &'a [Attr]| attrs.iter().rfind(|a| a.name == name);
-    if let Some(own) = winner(attrs) {
-        return vec![own];
-    }
-    let Some(c) = attrs.iter().find(|a| a.name == "class") else {
-        return Vec::new();
-    };
-    let folded = syntax_class::fold_expr(&c.value);
-    syntax_class::leaves(&folded)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|leaf| match leaf {
-            ClassLeaf::Style(name, _) => style(name).and_then(winner),
-            ClassLeaf::None(_) => None,
-        })
-        .collect()
-}
-
 /// [`rows`], plus the `(name, span)` of every choice row where one style
 /// omitted the attribute so an earlier compiler-implied row stays underneath.
 pub(crate) fn rows_with_fallbacks<'s>(

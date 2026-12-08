@@ -245,7 +245,7 @@ fn cargo_bake_prints_the_compilers_warnings() {
     );
     app.write(
         "app.contract",
-        "style Press\n  transition = \"translate 280ms ease\"\n  :active\n    translate = \"0px 5px\"\n    transition = \"translate 60ms ease-out\"\n\ncomponent App\n  state n = 0\n  action hit\n    n = n + 1\n  view\n    button class=Press press=hit\n      text \"Press me\"\n",
+        "component App\n  view\n    column\n      image \"symbol:sf/flag.2.crossed\"\n",
     );
     for swift in ["0", "1"] {
         let output = Command::new(env!("CARGO"))
@@ -265,22 +265,18 @@ fn cargo_bake_prints_the_compilers_warnings() {
         let warned: Vec<&str> = said
             .lines()
             .filter_map(|line| line.strip_prefix("[warning-fixture 0.0.0] cargo:warning="))
-            .filter(|line| line.contains(" warning [active-transition-host] "))
+            .filter(|line| line.contains(" warning [lower-symbol-platform] "))
             .collect();
         assert_eq!(warned.len(), 1, "EXACT_FORMA_SWIFT={swift}: {said}");
         let (location, detail) = warned[0]
-            .split_once(" warning [active-transition-host] ")
+            .split_once(" warning [lower-symbol-platform] ")
             .unwrap_or_else(|| panic!("missing warning header: {}", warned[0]));
         assert!(
-            location.starts_with(&format!("{}:5:", app.0.join("app.contract").display())),
+            location.starts_with(&format!("{}:4:", app.0.join("app.contract").display())),
             "{}",
             warned[0]
         );
-        assert!(
-            detail.contains("on ios (") && !detail.contains("linux"),
-            "{}",
-            warned[0]
-        );
+        assert!(detail.contains("ships linux ("), "{}", warned[0]);
     }
 }
 

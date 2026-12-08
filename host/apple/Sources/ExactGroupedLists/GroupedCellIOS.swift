@@ -37,6 +37,8 @@ final class GroupedCell: UICollectionViewListCell {
         (superview as? GroupedCollectionView)?.marginsChanged()
     }
     var forcedPressed = false { didSet { if forcedPressed != oldValue { setNeedsUpdateConfiguration() } } }
+    /// Its authored active properties in motion (`activePaint`).
+    var activeMotion = ActiveMotion()
     /// The spring-loading cue (`GroupedSpringLoadEffect`), apart from UIKit's own highlight so that neither clears the
     /// other
     var springHighlighted = false { didSet { if springHighlighted != oldValue { setNeedsUpdateConfiguration() } } }

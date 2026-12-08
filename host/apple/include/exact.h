@@ -269,6 +269,28 @@ void *exact_calc_create(const uint8_t *text, size_t len, const double *values, s
 double exact_calc_resolve(const void *context, double basis);
 void exact_calc_destroy(void *context);
 
+/* A press edge's track for one property (LLP 1061 D7 "Timing" item 1), independent of runtime: pure calls
+ * the presenter makes at a touch, which never wait on the runtime's owner. `property` indexes background-color,
+ * color, opacity, translate, scale; `transition` is the item the node's `press_timing` carries for it (`count`
+ * numbers). The track moves toward progress `to` (1 pressed, 0 at rest) from `now` seconds on the host's clock:
+ * from where `previous`, the track it interrupts, is then (reversed as CSS Transitions 1 §3.1 says, a spring
+ * keeping its velocity), else from `shown`. `distance` is how far one unit of progress moves the property, which
+ * a spring settles against. Returns the track, which the next edge passes as `previous`, or NULL when nothing
+ * moves and it lands at once at `to`; exact_press_track_free consumes it once (NULL is allowed). */
+typedef struct ExactPressTrack {
+    double delay;       /* seconds from `now` until it starts moving (negative: partway) */
+    double duration;    /* seconds from there to its end */
+    double from, to;    /* its progress where its cubic begins (what shows through a delay), and at its end */
+    double bezier[4];   /* its curve from `from` to `to` (x1, y1, x2, y2) when `keyframes` is 0 */
+    uint32_t keyframes; /* else how many keyframes exact_press_track_keyframes writes: seconds from `now`,
+                         * ascending from 0 to the end, and the progress there, played straight between; two
+                         * at one time are a jump to the later */
+} ExactPressTrack;
+void *exact_press_track(uint32_t property, const double *transition, size_t count, const void *previous,
+                        double shown, double to, double now, double distance, ExactPressTrack *out);
+void exact_press_track_keyframes(const void *track, double *times, double *values, size_t count);
+void exact_press_track_free(void *track);
+
 /* LLP 1043.000 D5-D7. Same-thread TextShape lifetime, independent of runtime.
  * Non-null buffers must be aligned and valid for their stated counts. */
 typedef struct ExactFlowPair { float x, y; } ExactFlowPair;

@@ -7,6 +7,7 @@ extension GroupedCell {
 
     func restorePressPresentation() {
         ActivePresentation.restore(layer)
+        activeMotion = ActiveMotion()
     }
 
     /// Resolve the native state first, then replace only the authored properties.
@@ -43,7 +44,12 @@ extension GroupedCell {
             if let insets = (cell as? GroupedCell)?.listInsets.background { ground.backgroundInsets = insets }
             cell.backgroundConfiguration = ground
             cell.contentConfiguration = shown
-            ActivePresentation.apply(style, to: cell.layer, down: down, origin: NodeView.resolveTransformOrigin(style, in: cell.bounds))
+            if let cell = cell as? GroupedCell {
+                ActivePresentation.apply(style, timing: style["press_timing"], to: cell.layer, down: down, motion: &cell.activeMotion,
+                                         origin: NodeView.resolveTransformOrigin(style, in: cell.bounds)) { [weak cell] _ in
+                    cell?.setNeedsUpdateConfiguration()
+                }
+            }
         }
         setNeedsUpdateConfiguration()
     }
@@ -132,7 +138,8 @@ extension GroupedListView {
     func activeSignature(_ id: UInt32) -> BatchValue {
         let style = host.presenter.views[id]?.style ?? [:]
         let owns = pressInkBoundaries(id)
-        return .array((GroupedCell.activeRows + ["transform_origin"]).map { style[$0] ?? .null } + [owns.title, owns.secondary, owns.image].map(BatchValue.bool))
+        return .array((GroupedCell.activeRows + ["transform_origin", "press_timing"]).map { style[$0] ?? .null }
+            + [owns.title, owns.secondary, owns.image].map(BatchValue.bool))
     }
 
     func activePaint(_ cell: GroupedCell, _ id: UInt32, content: UIListContentConfiguration) {

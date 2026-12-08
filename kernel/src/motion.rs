@@ -25,8 +25,10 @@ mod layout;
 mod looks;
 pub use looks::LookMotion;
 mod paint;
+mod press;
 pub use layout::{layout_presented, LayoutMotion};
 pub use paint::{still, PaintMotion};
+pub use press::{press_timing, presses, writes_press_transition, PressTiming, PRESS_PROPERTIES};
 
 use crate::generated::{
     BoxSizing, Display, InterpolateSize, NodeType, PropId, StyleId, StyleProps,

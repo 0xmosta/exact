@@ -186,6 +186,8 @@ final class NativeButtonMac: NSButton {
         }
     }
     var written: Written?
+    /// Its authored active properties in motion (NativeButtonState.swift).
+    var activeMotion = ActiveMotion()
     private struct Saved<Value> { var value: Value }
     private var activeBezel: Saved<NSColor?>?
     private var activeTint: Saved<NSColor?>?
@@ -254,7 +256,7 @@ final class NativeButtonMac: NSButton {
                 }
             }
         }
-        written.active.present(on: owner, down: down)
+        written.active.present(on: owner, down: down, motion: &activeMotion)
     }
     override func highlight(_ flag: Bool) {
         super.highlight(flag)
@@ -529,7 +531,7 @@ extension ControlHost {
     /// author's `disabled` changes, so a hatch's `isEnabled` holds through a
     /// redraw; a new button has none and is enabled.
     func configureNative(_ button: NativeButtonMac, _ owner: NodeView, accent: NSColor?) {
-        defer { button.written?.active.present(on: owner, down: button.isEnabled && button.cell?.isHighlighted == true) }
+        defer { button.written?.active.present(on: owner, down: button.isEnabled && button.cell?.isHighlighted == true, motion: &button.activeMotion) }
         let face = self.face(owner.id)
         // A destructive button is the destructive role AppKit draws (`hasDestructiveAction`), in the platform's red as
         // a hand-built pane's is: the accent it only inherits leaves it red, as on iOS, and an accent written on the

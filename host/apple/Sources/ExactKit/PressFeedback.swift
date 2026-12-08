@@ -1,6 +1,8 @@
 // Press feedback (LLP 1061 D2): while a finger (a mouse button on macOS)
 // holds a pressable node down inside its box, the node shows its
-// `-exact-press-scale`, eased in over 120 ms and eased back on release or cancel.
+// `-exact-press-scale`, eased in and eased back on release or cancel, each
+// edge on its timing (D7 "Timing", PressTiming.swift): 120 ms unless a
+// written `transition` says otherwise.
 // The host owns it end to end — touch-down to the first scaled frame never
 // waits for the runner — and it composes with the motion engine by folding
 // into the one transform every writer goes through (`applyTransform`): an
@@ -17,9 +19,13 @@ import UIKit
 /// One node's press factor, eased from `from` to `to` since `start`.
 package struct PressFeedback {
     var from: CGFloat = 1, to: CGFloat = 1, start: CFTimeInterval = 0
-    /// A release that came before the press was ever on screen, held until
-    /// the press has eased all the way in (D2): UIKit's delayed touches hand
-    /// a quick tap in a scroll view its down and its up in one turn.
+    /// An authored timing's curve (PressTiming.swift); nil for the
+    /// platform's, `duration` on `timing`.
+    var curve: PressCurve?
+    /// A release that came before the press was ever on screen, held one
+    /// frame with the press landed at its pressed value (D7 "Timing" item
+    /// 3): UIKit's delayed touches hand a quick tap in a scroll view its down
+    /// and its up in one turn.
     var releaseHeld = false
     #if os(iOS) || os(tvOS)
     /// The origin's offset from the centre the render server's ease was
@@ -41,7 +47,7 @@ package struct PressFeedback {
     /// Shorter than one 60 Hz frame: a press this young was never presented.
     static let unseen: CFTimeInterval = 1.0 / 60
 
-    var idle: Bool { from == 1 && to == 1 }
+    var idle: Bool { from == 1 && to == 1 && curve?.moves != true }
     /// As a node that was never pressed holds it.
     var atRest: Bool { rests(at: 1) }
     /// Held at `value` since time 0, with nothing pending.
@@ -52,21 +58,23 @@ package struct PressFeedback {
         return from == value && to == value && start == 0 && !releaseHeld
     }
     func factor(at t: CFTimeInterval) -> CGFloat {
-        let p = min(1, max(0, (t - start) / Self.duration))
-        return from + (to - from) * CGFloat(Self.ease(p))
+        guard let curve else { return from + (to - from) * CGFloat(Self.ease(min(1, max(0, (t - start) / Self.duration)))) }
+        return curve.moves && t - start < curve.end ? curve.value(curve.progress(t - start)) : to
     }
-    func settled(at t: CFTimeInterval) -> Bool { t - start >= Self.duration }
-    /// Re-aim from wherever the factor is now: a release mid-ease never jumps.
+    /// Whether it has ended by `t`; a press that landed has, whenever asked.
+    func settled(at t: CFTimeInterval) -> Bool { curve?.moves == false || t >= settles }
+    /// Re-aim from wherever the factor is now, on the platform's ease: a
+    /// release mid-ease never jumps.
     mutating func aim(_ target: CGFloat, at t: CFTimeInterval) {
         guard target != to else { return }
-        from = factor(at: t); to = target; start = t
+        from = factor(at: t); to = target; start = t; curve = nil
     }
-    /// CSS `cubic-bezier(.16, 1, .3, 1)` at `x`: Newton's method on the
-    /// curve's x, bisection when the slope is too flat to trust.
-    static func ease(_ x: Double) -> Double {
+    /// CSS `cubic-bezier(x1, y1, x2, y2)` at `x`, the platform's by default:
+    /// Newton's method on the curve's x, bisection when the slope is too flat
+    /// to trust.
+    static func ease(_ x: Double, _ x1: Double = 0.16, _ y1: Double = 1, _ x2: Double = 0.3, _ y2: Double = 1) -> Double {
         if x <= 0 { return 0 }
         if x >= 1 { return 1 }
-        let (x1, y1, x2, y2) = (0.16, 1.0, 0.3, 1.0)
         let cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx
         let cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by
         func curveX(_ t: Double) -> Double { ((ax * t + bx) * t + cx) * t }
@@ -117,20 +125,20 @@ extension NodeView {
         if pressed { pressHaptic() }
         showPress(pressed)
     }
-    /// The press shown (`down`), or taken off: the scale and the paint, or
-    /// the platform's own. A held press (HeldState.swift) shows it as a
-    /// real press does, with no haptic.
-    func showPress(_ down: Bool) {
+    /// The press shown (`down`), or taken off, at `now` on the host's
+    /// clock: the scale and the paint, or the platform's own. A held press
+    /// (HeldState.swift) shows it as a real press does, with no haptic.
+    func showPress(_ down: Bool, at now: CFTimeInterval = CACurrentMediaTime()) {
         #if os(iOS)
         if presenter?.groupedLists?.press(self, down: down) == true {
-            paintPress(false, instantly: true); aimPress(false, release: true); dimPress(false, instantly: true)
+            paintPress(false, instantly: true, at: now); aimPress(false, release: true, at: now); dimPress(false, instantly: true)
             return
         }
         #endif
         if isNativeButton { heldHighlight(); return }
         // What a press shows goes at its release whatever the style says now:
         // an authored look the style dropped while held included.
-        if !down || !authorsPress { paintPress(false, instantly: down); aimPress(false, release: true) }
+        if !down || !authorsPress { paintPress(false, instantly: down, at: now); aimPress(false, release: true, at: now) }
         #if os(iOS)
         // A list's row is its cell: the cell's ground, not the dim (LLP 1115.000 D16).
         if presenter?.rowCells.press(self, down) == true { return }
@@ -141,8 +149,8 @@ extension NodeView {
         tintPress(false)
         #endif
         guard down else { return }
-        paintPress(true)
-        aimPress(true)
+        paintPress(true, at: now)
+        aimPress(true, at: now)
     }
     /// The pointer moved while pressed: the feedback follows whether it is
     /// still inside, as the tap's own acceptance does on release (a press
@@ -164,36 +172,57 @@ extension NodeView {
         aimPress(true)
     }
 
-    private func aimPress(_ down: Bool, release: Bool = false) {
+    private func aimPress(_ down: Bool, release: Bool = false, at now: CFTimeInterval = CACurrentMediaTime()) {
         let target = down ? number("press_scale", 1) : 1
-        let now = CACurrentMediaTime()
         guard target > 0 else { return }
         // Under the agent's clock (LLP 1012) nothing moves between two
         // operations: the press lands, as UIKit's animations are skipped.
         if ExactEnv.agentFreezes {
-            if target != press.to { press = target == 1 ? PressFeedback() : PressFeedback(from: target, to: target, start: now); applyTransform() }
+            if target != press.to { press = target == 1 ? PressFeedback() : PressFeedback(from: target, to: target, start: now, curve: .still); applyTransform() }
             return
         }
         if down { press.releaseHeld = false }
         if release, press.to != 1, now - press.start < PressFeedback.unseen {
-            press.releaseHeld = true
-            #if os(iOS) || os(tvOS)
+            // Released before the press was presented (D7 "Timing" item 3):
+            // it lands pressed at once and is let go a frame later.
+            (press.from, press.start, press.curve, press.releaseHeld) = (press.to, now, .still, true)
+            showScale()
             releaseWhenSeen()
-            #else
-            PressClock.shared.run(self)
-            #endif
             return
         }
         guard target != press.to else { return }
+        aimScale(down, at: now)
+        showScale()
+    }
+
+    /// A held release goes a frame after the press landed.
+    private func releaseWhenSeen() {
+        let start = press.start
+        DispatchQueue.main.asyncAfter(deadline: .now() + PressFeedback.unseen) { [weak self] in
+            guard let self, press.releaseHeld, press.start == start else { return }
+            press.releaseHeld = false
+            aimScale(false, at: max(CACurrentMediaTime(), start + PressFeedback.unseen))
+            showScale()
+        }
+    }
+
+    /// The scale as aimed, on screen: Core Animation's on iOS, `PressClock`'s
+    /// frames on macOS.
+    private func showScale() {
         #if os(iOS) || os(tvOS)
-        let shown = pressFactor
-        press.aim(target, at: now)
-        easePress(from: shown)
+        easePress()
         #else
-        press.aim(target, at: now)
         applyTransform()
         PressClock.shared.run(self)
         #endif
+    }
+
+    /// The scale toward the press (`down`) or back, on that edge's timing (D7
+    /// "Timing"): an edge the scale is already on keeps its timing.
+    private func aimScale(_ down: Bool, at now: CFTimeInterval) {
+        let pressed = number("press_scale", 1)
+        press.aim(down ? pressed : 1, at: now, timing: PressEdgeTiming.of(style, .scale, down: down), property: .scale,
+                  rest: 1, pressed: pressed, distance: Double(abs(pressed - 1)))
     }
 
     /// The used `translate`: its lengths, and its percentages of the reference
@@ -211,9 +240,9 @@ extension NodeView {
     /// from what shows to nothing on the render server. An engine write
     /// mid-ease changes the model under it, so neither overwrites the
     /// other; a re-aim replaces it from what shows.
-    private func easePress(from shown: CGFloat) {
+    private func easePress() {
         applyTransform()
-        guard press.to > 0, shown != press.to else { stopPressEase(); return }
+        guard press.to > 0, press.moves else { stopPressEase(); return }
         addPressEase()
         idleWhenSettled()
     }
@@ -226,14 +255,11 @@ extension NodeView {
         // Composed before the model, the scale about the origin is inside a
         // box's rotation too, out of the screen's plane or not: it commutes
         // with the model's own scale there.
-        let o = transformOriginPoint
-        let ease = CABasicAnimation(keyPath: "transform")
+        let o = transformOriginPoint, to = press.to
+        let ease = press.animation("transform", on: layer) { CATransform3DMakeAffineTransform(self.pressScale($0 / to)) }
         ease.isAdditive = true
-        ease.fromValue = CATransform3DMakeAffineTransform(pressScale(press.from / press.to))
-        ease.toValue = CATransform3DIdentity
-        ease.beginTime = layer.convertTime(press.start, from: nil)
-        ease.duration = PressFeedback.duration
-        ease.timingFunction = PressFeedback.timing
+        // Through a delay, where it starts.
+        ease.fillMode = .backwards
         layer.add(ease, forKey: "press")
         press.easedAbout = CGPoint(x: o.x - bounds.midX, y: o.y - bounds.midY)
         // A one-axis clip above fits the ease's extent, not the model's.
@@ -262,22 +288,10 @@ extension NodeView {
         let o = transformOriginPoint, d = CGPoint(x: o.x - bounds.midX, y: o.y - bounds.midY)
         return Self.pressScale(k, about: d, through: transformMatrix)
     }
-    /// A held release goes once the press has eased all the way in.
-    private func releaseWhenSeen() {
-        let wait = max(0, press.start + PressFeedback.duration - CACurrentMediaTime())
-        let start = press.start
-        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
-            guard let self, press.releaseHeld, press.start == start else { return }
-            press.releaseHeld = false
-            let shown = pressFactor
-            press.aim(1, at: CACurrentMediaTime())
-            easePress(from: shown)
-        }
-    }
     /// A settled release is idle again, its transform exactly the engine's.
     private func idleWhenSettled() {
         let start = press.start
-        DispatchQueue.main.asyncAfter(deadline: .now() + PressFeedback.duration) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, press.settles - CACurrentMediaTime())) { [weak self] in
             guard let self, press.start == start, press.to == 1, !press.releaseHeld else { return }
             press = PressFeedback()
         }
@@ -400,7 +414,7 @@ extension NodeView {
            scale == CGPoint(x: 1, y: 1), pressModelFactor == 1, press.easedAbout == nil,
            layoutOffset == .zero, stickyOffset == .zero, keyboardLift == 0,
            contextTransform.isIdentity, zoomFactor == 1, zoomShift == .zero, style["transform"] == nil,
-           !standsInSpace, !isNativeButton, pressPaint.ease.from == 0, pressPaint.ease.to == 0,
+           !standsInSpace, !isNativeButton, pressPaint.shift.from == 0, pressPaint.shift.to == 0, !pressPaint.shift.moves,
            presenter?.boxAnimations.tracks(id) != true,
            presenter?.oneAxisClips.isEmpty != false,
            CATransform3DIsIdentity(layer.transform) {
@@ -863,8 +877,8 @@ enum PlatformChange {
 #if os(macOS)
 /// Frames for presses in flight (macOS; iOS eases on the render server,
 /// `easePress`): one display link for every session, alive only while some
-/// press is still easing, at the panel's full rate so the 120 ms reads as
-/// motion on ProMotion (LLP 1061 D4).
+/// press is still easing, at the panel's full rate so a press as short as
+/// D2's 120 ms reads as motion on ProMotion (LLP 1061 D4).
 final class PressClock {
     static let shared = PressClock()
     private let windows = NSMapTable<NSWindow, WindowPressClock>.weakToStrongObjects()
@@ -912,11 +926,7 @@ private final class WindowPressClock: NSObject {
         let now = CACurrentMediaTime()
         for view in views.allObjects {
             if view.window !== window { views.remove(view); view.press = PressFeedback(); view.applyTransform(); continue }
-            if view.press.releaseHeld, view.press.settled(at: now) {
-                view.press.releaseHeld = false
-                view.press.aim(1, at: now)
-            }
-            if view.press.settled(at: now), !view.press.releaseHeld {
+            if view.press.settled(at: now) {
                 views.remove(view)
                 if view.press.to == 1 { view.press = PressFeedback() }
             }

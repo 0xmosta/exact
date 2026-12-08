@@ -160,7 +160,7 @@ mod storage_tests;
 #[path = "svg.rs"]
 pub(crate) mod svg;
 #[path = "svg_lower.rs"]
-mod svg_lower;
+pub(crate) mod svg_lower;
 #[cfg(test)]
 #[path = "svg_tests.rs"]
 mod svg_tests;
