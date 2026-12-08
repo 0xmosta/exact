@@ -1070,9 +1070,12 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
 
     /// A sheet the person swipes down: what is beneath shows from the
     /// dismissal's first frame, not when the app hears of it after (Observe's
-    /// render mark); a swipe let go cancels it.
+    /// render mark); a swipe let go cancels it. Editing ends when the swipe
+    /// starts, so the keyboard leaves with the sheet and stays down if the
+    /// swipe is let go.
     func presentationControllerWillDismiss(_ presentationController: UIPresentationController) {
         guard livePresenter != nil, let layer = layers.last, layer.controller === presentationController.presentedViewController else { return }
+        layer.controller.view.endEditing(true)
         NavigationMarks.shared.platformBeganShowing()
         presentationController.presentedViewController.transitionCoordinator?.animate(alongsideTransition: nil) { context in
             if context.isCancelled { NavigationMarks.shared.platformCancelled() }

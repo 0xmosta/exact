@@ -1028,6 +1028,11 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         guard let entry = entries.first(where: { $0.presented === presentationController.presentedViewController }) else { return }
         presenter?.session?.log("dialog \(entry.dialog.props["id"] ?? "?"): dismissal refused, closedby is none")
     }
+    /// End editing when the swipe starts so the keyboard leaves with the
+    /// sheet, as `ModalHost` does. Letting go mid-swipe keeps it down.
+    func presentationControllerWillDismiss(_ presentationController: UIPresentationController) {
+        entries.first(where: { $0.presented === presentationController.presentedViewController })?.dialog.endEditing(true)
+    }
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
         guard let entry = entries.first(where: { $0.presented === presentationController.presentedViewController }),
               !entry.closing || entry.retiring else { return }
