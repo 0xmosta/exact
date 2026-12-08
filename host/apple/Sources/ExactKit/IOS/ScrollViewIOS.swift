@@ -97,7 +97,7 @@ package final class ScrollContent: UIView {
     }
     package override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { true }
     package override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard !isHidden, isUserInteractionEnabled, alpha >= 0.01 else { return nil }
+        guard isHitTestVisible, isUserInteractionEnabled else { return nil }
         return NodeView.hitChildren(in: self, at: point, with: event)
     }
     /// The navigation's lifted routes beside the node's children when the node is the navigation's root
@@ -530,7 +530,7 @@ package class ScrollView: UIScrollView, SafeIndicators {
         // UIView's own checks, without its walk of the subviews: the walk
         // below visits each of them, and walking twice at every nested
         // scroller made a touch on a list walk its rows four times.
-        guard !isHidden, isUserInteractionEnabled, alpha >= 0.01, self.point(inside: point, with: event) else { return nil }
+        guard isHitTestVisible, isUserInteractionEnabled, self.point(inside: point, with: event) else { return nil }
         let inEdge = (layer.mask as? CAShapeLayer).flatMap { mask in
             mask.path.map { $0.contains(CGPoint(x: point.x - mask.frame.minX, y: point.y - mask.frame.minY)) }
         } ?? true

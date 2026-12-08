@@ -74,8 +74,8 @@ extension CollectionHost {
         let offset = (horizontal ? scroll.contentOffset.x : scroll.contentOffset.y) - portOrigin(of: scroll, horizontal: horizontal)
         let visible = scroll.bounds
         let contentView = (scroll as? ScrollView)?.content
-        let scrollVisible = scroll.window != nil && sequence(first: scroll as UIView, next: \.superview).allSatisfy { !$0.isHidden && $0.alpha > 0.01 }
-        let contentVisible = scrollVisible && contentView.map { !$0.isHidden && $0.alpha > 0.01 } ?? false
+        let scrollVisible = scroll.window != nil && scroll.isHitTestVisibleInAncestry()
+        let contentVisible = scrollVisible && contentView.map(\.isHitTestVisible) ?? false
         var starts: [UInt32: CGFloat] = [:], shown = Set<UInt32>(), parent: UIView?
         starts.reserveCapacity(entry.snapshot.rows.count)
         func take(_ row: UInt32, _ view: UIView) {
@@ -92,8 +92,8 @@ extension CollectionHost {
             guard overlaps, (horizontal ? frame.width : frame.height) > 0 else { return }
             // Shown only in a window, it and every view above it unhidden and not clear, as the port's own check reads
             let drawn = direct
-                ? (contentVisible && !view.isHidden && view.alpha > 0.01)
-                : (view.window != nil && sequence(first: view, next: \.superview).allSatisfy { !$0.isHidden && $0.alpha > 0.01 })
+                ? (contentVisible && view.isHitTestVisible)
+                : (view.window != nil && view.isHitTestVisibleInAncestry())
             if drawn { shown.insert(row) }
         }
         for row in entry.snapshot.rows {

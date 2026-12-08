@@ -717,8 +717,7 @@ extension NavigationHost: NavigationHosting {
     }
 
     private func hitCenter(of view: UIView) -> UIView? {
-        guard let window = view.window, !view.bounds.isEmpty,
-              sequence(first: view, next: \.superview).allSatisfy({ !$0.isHidden && $0.alpha > 0.01 }) else { return nil }
+        guard let window = view.window, !view.bounds.isEmpty, view.isHitTestVisibleInAncestry() else { return nil }
         let point = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: window)
         guard let hit = window.hitTest(point, with: nil), hit.isDescendant(of: view) else { return nil }
         return hit
@@ -834,7 +833,7 @@ extension NavigationHost: NavigationHosting {
         func find(_ object: NSObject) {
             guard visited.insert(ObjectIdentifier(object)).inserted else { return }
             if let view = object as? UIView, view !== window,
-               view.window !== window || view.isHidden || view.alpha < 0.01 || view.isDescendant(of: content) { return }
+               view.window !== window || !view.isHitTestVisible || view.isDescendant(of: content) { return }
             let id = (object as? UIAccessibilityIdentification)?.accessibilityIdentifier
             let matchesIdentifier = identifier != nil && id == identifier
             let namedButton = (id?.isEmpty ?? true) && object.accessibilityTraits.contains(.button)

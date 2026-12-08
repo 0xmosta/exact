@@ -592,7 +592,7 @@
       ]
     },
     "treeWalks": {
-      "ceiling": 548,
+      "ceiling": 547,
       "sites": [
         "host/apple/Sources/ExactCollections/Collection.swift: guard let parent = (node as? PlatformView)?.superview else { return nil }",
         "host/apple/Sources/ExactCollections/Collection.swift: parent = current.superview",
@@ -680,7 +680,6 @@
         "host/apple/Sources/ExactKit/Accessibility.swift: if parent.subviews.contains(where: { sibling in",
         "host/apple/Sources/ExactKit/Accessibility.swift: next = presenter?.menus.parent(of: view) ?? view.superview",
         "host/apple/Sources/ExactKit/Accessibility.swift: var next = presenter?.menus.parent(of: self) ?? superview",
-        "host/apple/Sources/ExactKit/AgentAccessibility.swift: sequence(first: start, next: \\.superview).allSatisfy { view in",
         "host/apple/Sources/ExactKit/AgentAccessibility.swift: v = s.superview",
         "host/apple/Sources/ExactKit/AgentAccessibility.swift: v = s.superview",
         "host/apple/Sources/ExactKit/AgentAccessibility.swift: var v = element?.superview",

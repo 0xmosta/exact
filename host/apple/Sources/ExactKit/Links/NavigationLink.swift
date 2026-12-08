@@ -16,6 +16,22 @@
 #if os(iOS) || os(tvOS)
 import UIKit
 
+extension UIView {
+    /// UIKit's documented `hitTest(_:with:)` alpha floor: views hidden or with `alpha < 0.01` ignore touches.
+    package static let hitTestAlphaFloor: CGFloat = 0.01
+
+    /// Whether UIKit's `hitTest(_:with:)` considers this view itself visible (`!isHidden && alpha >= 0.01`).
+    package var isHitTestVisible: Bool { !isHidden && alpha >= Self.hitTestAlphaFloor }
+
+    /// Whether UIKit's `hitTest(_:with:)` considers `self` and every ancestor visible (no view hidden, below
+    /// `0.01` alpha, or stopped by `stops`).
+    package func isHitTestVisibleInAncestry(unless stops: (UIView) -> Bool = { _ in false }) -> Bool {
+        sequence(first: self, next: \.superview).allSatisfy { view in
+            view.isHitTestVisible && !stops(view)
+        }
+    }
+}
+
 #if os(iOS)
 /// A bar's search, as its field's node reaches it (`HeaderSearch`).
 package protocol BarSearch: AnyObject {
@@ -126,14 +142,9 @@ package enum RouteGeometry {
         v.kind != "head" && laidOut(v) && isInFlowPosition(v.layoutPosition)
     }
 
-    /// A bar visible in its window, including every ancestor's visibility.
+    /// A bar visible in its window, including every ancestor's UIKit hit-test visibility.
     package static func shownBar(_ bar: UIView?) -> UIView? {
-        guard let bar, let window = bar.window else { return nil }
-        var at: UIView? = bar
-        while let view = at {
-            if view.isHidden || view.alpha < 0.01 { return nil }
-            at = view.superview
-        }
+        guard let bar, let window = bar.window, bar.isHitTestVisibleInAncestry() else { return nil }
         let frame = bar.convert(bar.bounds, to: window)
         return frame.width > 1 && frame.height > 1 && frame.intersects(window.bounds) ? bar : nil
     }
@@ -263,7 +274,7 @@ extension UITabBarController {
     private func draws(_ cell: UICollectionViewCell, _ item: UITabBarItem) -> Bool {
         var pending: [UIView] = [cell]
         while let view = pending.popLast() {
-            guard !view.isHidden, view.alpha > 0.01, !(view is NodeView) else { continue }
+            guard view.isHitTestVisible, !(view is NodeView) else { continue }
             if let title = item.title, !title.isEmpty {
                 if (view as? UILabel)?.text == title { return true }
             } else if let image = (view as? UIImageView)?.image, image == item.image || image == item.selectedImage { return true }
@@ -309,7 +320,7 @@ extension UITabBarController {
         var found: [UICollectionView] = [], pending = root.subviews
         while let view = pending.popLast() {
             guard view !== selected, !(view is NodeView), !(view.next is UITabBarController),
-                  hidden || (!view.isHidden && view.alpha > 0.01) else { continue }
+                  hidden || view.isHitTestVisible else { continue }
             if let list = view as? UICollectionView { found.append(list) } else { pending += view.subviews }
         }
         return found

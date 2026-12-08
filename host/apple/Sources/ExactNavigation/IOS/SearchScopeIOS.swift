@@ -293,7 +293,7 @@ final class SubtitleSegments: NSObject {
 
     /// The one the bar shows now: the bar's item, or under the large title while it is out.
     var shown: UISegmentedControl? {
-        let visible = { (v: UIView) in v.window != nil && v.bounds.height > 1 && sequence(first: v, next: \.superview).allSatisfy { !$0.isHidden && $0.alpha > 0.01 } }
+        let visible = { (v: UIView) in v.window != nil && v.bounds.height > 1 && v.isHitTestVisibleInAncestry() }
         return visible(large) ? large : visible(inline) ? inline : nil
     }
 

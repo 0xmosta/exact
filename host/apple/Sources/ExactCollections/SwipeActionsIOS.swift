@@ -922,7 +922,7 @@ final class SwipeActionsHost: SwipeActionsHosting {
                 // body or its hidden actions, so a native body button labelled
                 // like an action is not taken for it (LLP 1069.011.000 D6).
                 if view is NodeView { return }
-                if visibleOnly && (view.isHidden || view.alpha <= 0.01) { return }
+                if visibleOnly && !view.isHitTestVisible { return }
                 if let button = view as? UIButton,
                    (!visibleOnly || table.bounds.intersects(button.convert(button.bounds, to: table))),
                    span.map({ $0.contains(CGPoint(x: $0.midX, y: button.convert(button.bounds, to: table).midY)) }) ?? true,

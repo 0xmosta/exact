@@ -68,18 +68,18 @@ final class RouteNavigationBar: UINavigationBar {
         guard appearance.backgroundEffect == nil, appearance.backgroundImage == nil,
               (appearance.backgroundColor?.resolvedColor(with: traitCollection).cgColor.alpha ?? 0) == 0 else { return hit }
         if let title = item.titleView, !title.isHidden,
-           ((title as? HeaderTitleView)?.visibleOpacity ?? title.alpha) >= 0.01,
+           ((title as? HeaderTitleView)?.visibleOpacity ?? title.alpha) >= UIView.hitTestAlphaFloor,
            title.bounds.contains(title.convert(point, from: self)) { return hit }
         if ((item.leftBarButtonItems ?? []) + (item.rightBarButtonItems ?? [])).contains(where: { item in
             guard let view = item.customView, view.window != nil, view.window === self.window,
-                  !view.isHidden, view.alpha >= 0.01 else { return false }
+                  view.isHitTestVisible else { return false }
             return view.bounds.contains(view.convert(point, from: self))
         }) { return hit }
         // UIKit's plain title is a noninteractive label, so it is not the
         // view returned by hitTest. Use its visible bounds, without naming
         // the private views UIKit wraps it in.
         func hasLabel(_ view: UIView) -> Bool {
-            guard !view.isHidden, view.alpha >= 0.01 else { return false }
+            guard view.isHitTestVisible else { return false }
             if let label = view as? UILabel, label.text?.isEmpty == false,
                label.bounds.contains(label.convert(point, from: self)) { return true }
             return view.subviews.contains(where: hasLabel)
@@ -100,7 +100,7 @@ final class RouteNavigationBar: UINavigationBar {
         guard let route = shownRoute, let ids = route.projectedSource?.authored, let views = route.host?.presenter.views else { return nil }
         return ids.lazy.compactMap { views[$0] }.first { node in
             node.window != nil && node.window === self.window && node.bounds.contains(node.convert(point, from: self))
-                && !sequence(first: node as UIView, next: \.superview).contains { $0.isHidden || $0.alpha < 0.01 }
+                && node.isHitTestVisibleInAncestry()
         }
     }
 }

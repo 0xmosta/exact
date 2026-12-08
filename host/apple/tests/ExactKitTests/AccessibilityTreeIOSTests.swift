@@ -556,6 +556,9 @@ final class AccessibilityTreeIOSTests: XCTestCase {
         box.alpha = 0
         XCTAssertNil(element(p.axElements(roots: [p.viewport]), "inside"))
         XCTAssertEqual(element(p.axElements(roots: [p.viewport], excluded: true), "inside")?["excluded"] as? [String], ["transparent"])
+        box.alpha = -0.01
+        XCTAssertNil(element(p.axElements(roots: [p.viewport]), "inside"))
+        XCTAssertEqual(element(p.axElements(roots: [p.viewport], excluded: true), "inside")?["excluded"] as? [String], ["transparent"])
         box.alpha = 0.001
         XCTAssertNotNil(element(p.axElements(roots: [p.viewport]), "inside"), "UIKit exposes even this faint subtree")
     }

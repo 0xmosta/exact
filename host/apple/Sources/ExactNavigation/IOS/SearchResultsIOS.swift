@@ -62,7 +62,7 @@ final class HeaderSearchResults: UIViewController {
             guard host.splitPrimaryExposed, !search.placesResultsInDetail || host.presenter.dialogs.top == nil,
                   search.controller.isActive, search.controller.showsSearchResultsController else { return false }
         }
-        return sequence(first: view, next: \.superview).allSatisfy { !$0.isHidden && $0.alpha > 0.01 }
+        return view.isHitTestVisibleInAncestry()
     }
 
     private func visibilityChanged() {

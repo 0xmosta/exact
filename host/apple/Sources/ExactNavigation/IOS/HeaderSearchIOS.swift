@@ -498,7 +498,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         }
         guard host.presenter.viewport.window?.isKeyWindow == true else { return }
         guard editor.window != nil, !editor.bounds.isEmpty,
-              sequence(first: editor as UIView, next: \.superview).allSatisfy({ !$0.isHidden && $0.alpha > 0.01 }) else {
+              editor.isHitTestVisibleInAncestry() else {
             host.scheduleSplitProjection()
             return
         }
