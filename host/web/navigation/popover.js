@@ -221,7 +221,7 @@ function warnAnchorInsets() {
 }
 /** LLP 1021 D2: a popover whose author wrote `left` or `top`, and no `position-area` (which CSS lets win, the insets then offsetting it in its cell), opens at that point, not at its invoker. Its insets are left on it as `--exact-inset-x`, `-y` while it is open (`auto` for an axis with none), marked `data-exact-inset-point` for the sheet to find, and again as they change; written away while it is open, or overruled by a `position-area`, `right` or `bottom`, they go, and its invoker places it again. They are for the page's sheet to place it by and to flip it the other way from the point where it does not fit, as a context menu at the pointer (neutral.css). Only where that sheet's `inset: auto` holds its other sides is a `left` or `top` the author's: the user agent's `inset: 0` writes all four, as does an author's `right` or `bottom`. */
 function insetAt(p, open) {
-  if (p.hasAttribute("data-exact-anchor-inset")) {
+  if (Element.prototype.hasAttribute.call(p, "data-exact-anchor-inset")) {
     warnAnchorInsets();
     return;
   }
@@ -230,7 +230,7 @@ function insetAt(p, open) {
     if (p.style.getPropertyValue(`--exact-inset-${axis}`) !== v) {
       v ? p.style.setProperty(`--exact-inset-${axis}`, v) : p.style.removeProperty(`--exact-inset-${axis}`);
     }
-    if (axis === "x") p.toggleAttribute("data-exact-inset-point", !!v);
+    if (axis === "x") Element.prototype.toggleAttribute.call(p, "data-exact-inset-point", !!v);
   }, has = (v) => !!v && v !== "auto", area = p.style.getPropertyValue("position-area"), hasArea = !!area && area !== "none";
   /* open, an anchored box's computed insets are where it was placed, so its author's are read from its own style; closed, the computed ones are what was written, the sheet's `inset: auto` among them, unless its sheet lays it out before it opens: CSSOM resolves a positioned box's insets to used values (https://drafts.csswg.org/cssom/#resolved-values), so there a side counts when its own style writes it or `data-exact-inset` names it, which the build writes for the sides Contract gave an inset (a class holds them on the JS target) */
   if (open) {
@@ -242,11 +242,11 @@ function insetAt(p, open) {
     const on = !edge && !hasArea && (has(left) || has(top));
     set("x", on ? left || "auto" : "");
     set("y", on ? top || "auto" : "");
-    p.toggleAttribute("data-exact-inset-author", edge);
+    Element.prototype.toggleAttribute.call(p, "data-exact-inset-author", edge);
     return;
   }
-  const computed = getComputedStyle(p), said = p.getAttribute("data-exact-inset")?.split(" ") ?? [], written = (side) => p.style[side] || (said.includes(side) ? computed[side] : "auto");
-  const { left, top, right, bottom } = computed.position !== "static" && p.checkVisibility()
+  const computed = getComputedStyle(p), said = Element.prototype.getAttribute.call(p, "data-exact-inset")?.split(" ") ?? [], written = (side) => p.style[side] || (said.includes(side) ? computed[side] : "auto");
+  const { left, top, right, bottom } = computed.position !== "static" && Element.prototype.checkVisibility.call(p)
     ? { left: written("left"), top: written("top"), right: written("right"), bottom: written("bottom") } : computed;
   const uaZero = left === "0px" && top === "0px" && right === "0px" && bottom === "0px"
     && !has(p.style.left) && !has(p.style.top) && !has(p.style.right) && !has(p.style.bottom);
@@ -255,15 +255,15 @@ function insetAt(p, open) {
   p.exactInsetOn = !uaZero && !p.exactInsetAuthor && !(left === "auto" && top === "auto") && !hasArea;
   set("x", p.exactInsetOn ? left : "");
   set("y", p.exactInsetOn ? top : "");
-  p.toggleAttribute("data-exact-inset-author", p.exactInsetAuthor);
-  p.exactInset ??= (p.addEventListener("toggle", (t) => {
+  Element.prototype.toggleAttribute.call(p, "data-exact-inset-author", p.exactInsetAuthor);
+  p.exactInset ??= (EventTarget.prototype.addEventListener.call(p, "toggle", (t) => {
     if (t.newState === "closed") {
       p.exactInsetOn = false;
       p.exactInsetAuthor = false;
       p.exactInsetInline = false;
       set("x", "");
       set("y", "");
-      p.removeAttribute("data-exact-inset-author");
+      Element.prototype.removeAttribute.call(p, "data-exact-inset-author");
     }
   }), new MutationObserver(() => {
     if (openPopover(p)) {
@@ -301,16 +301,16 @@ export function placePopovers() {
         if (closingDialogs.has(e.target)) clearDialogExit(e.target);
       }
     }
-    if (e.target.hasAttribute("popover") && e.newState === "open") {
+    if (Element.prototype.hasAttribute.call(e.target, "popover") && e.newState === "open") {
       popoverSources.set(e.target, e.source ?? null);
-      e.target.toggleAttribute("data-exact-chooser", !!e.source?.checkVisibility() && e.target.getAttribute("role") === "alertdialog" && !e.target.querySelector(":scope > [data-exact-text], input"));
+      Element.prototype.toggleAttribute.call(e.target, "data-exact-chooser", !!(e.source && Element.prototype.checkVisibility.call(e.source)) && Element.prototype.getAttribute.call(e.target, "role") === "alertdialog" && !Element.prototype.querySelector.call(e.target, ":scope > [data-exact-text], input"));
       if (!e.target.style.getPropertyValue("--exact-context-x")) {
-        const anchorY = e.source?.getBoundingClientRect?.().bottom ?? 0;
-        e.target.toggleAttribute("data-exact-popover-lower", anchorY > innerHeight / 2);
+        const anchorY = e.source ? Element.prototype.getBoundingClientRect.call(e.source).bottom : 0;
+        Element.prototype.toggleAttribute.call(e.target, "data-exact-popover-lower", anchorY > innerHeight / 2);
       }
       insetAt(e.target);
-    } else if (e.target.hasAttribute("popover") && e.newState === "closed") {
-      e.target.removeAttribute("data-exact-popover-lower");
+    } else if (Element.prototype.hasAttribute.call(e.target, "popover") && e.newState === "closed") {
+      Element.prototype.removeAttribute.call(e.target, "data-exact-popover-lower");
     }
     // a chooser (LLP 1021) its invoker opened, the invoker still shown: neutral.css draws it there, as a menu
   }, true);

@@ -160,12 +160,14 @@ package final class TextSelection {
     /// detail pane, a sheet, a popover), then the dialogs and popovers
     /// presented. A walk of the root alone misses a pane's text, which the
     /// pump then never paints again: a rasterized heading there kept the
-    /// ink of the appearance it was first painted in.
+    /// ink of the appearance it was first painted in. A popover drawn
+    /// nowhere, its layer hidden (`MenuHost.rendersNothing`), has no text
+    /// to select or paint.
     private var tops: [NSView] {
         guard let presenter else { return [] }
         let presented = presenter.dialogs.presented + presenter.menus.presented
         let moved = presenter.blocks.shown.filter { node in !presented.contains { $0 === node } }
-        return [presenter.root] + moved + presented
+        return [presenter.root] + moved + presented.filter { ($0.superview as? PopoverLayer)?.isHidden != true }
     }
 
     var paragraphs: [NodeView] {

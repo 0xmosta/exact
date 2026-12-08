@@ -302,7 +302,7 @@ extension Presenter {
         layers += dialogs.entries.map { ($0.order, $0.dialog) }
         let alert = alerts.presented?.node
         if let alert, let presented = alerts.presented {
-            layers.append((presented.popover ? Int.max : presented.order, alert))
+            layers.append((presented.order, alert))
         }
         func windowed(_ node: NodeView) -> Bool { node === alert || node.window !== viewport.window }
         layers.sort {
@@ -319,8 +319,12 @@ extension Presenter {
             let size = blocks.used[view.id] ?? container.bounds.size
             return clip.convertNativePresentation(CGRect(origin: .zero, size: size), from: container)
         }
+        // A popover drawn nowhere (`MenuHost.rendersNothing`) stays open, and is neither hit nor seen: its box and
+        // clip are empty, as a browser lays out none for it.
+        let unrendered = Set(menus.entries.filter { $0.menu == nil && $0.native == nil && menus.rendersNothing($0.popover, in: $0.stack) }.map(\.popover.id))
         let frames: [TopLayerFrame] = layers.map {
             if $0.node === alert { return ($0.node.id, .zero, nil) }
+            if unrendered.contains($0.node.id) { return ($0.node.id, .zero, .zero) }
             let rect = shown($0.node)
             return ($0.node.id, CGRect(x: rect.minX - clip.bounds.minX,
                                   y: rect.minY - clip.bounds.minY,
