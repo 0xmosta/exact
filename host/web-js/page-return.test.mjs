@@ -574,6 +574,152 @@ for (const kind of ['kept', 'shared']) chromeTest(`a page left in the task that 
   });
 }, 120000);
 
+// A page with no navigation root is the route of the visit on top, as a website's page is (LLP 1153 D5). A link to
+// another page opens it at its top; Back and Forward put back each entry's place, also between two fragments of one
+// visit; a replace that changes only the query keeps the place, and one at another path starts over; a fragment's
+// target comes to the top, also at launch; a commit that shows no other visit leaves the page where it is; and a push
+// that lets go of a lock (an `inert` page) starts the next page at its top, not at the place the lock kept.
+chromeTest('a page with no navigation root opens each visit at its top or fragment and puts back each entry\'s place', async () => {
+  const source = `routes nav
+  home "/" render=build activate=idle
+  about "/about" render=build activate=idle
+
+component App
+  state count = 0
+  state locked = false
+  action requery
+    nav = replace(nav, "/about?q=1")
+  action renew
+    nav = replace(nav, "/")
+  action bump
+    count = count + 1
+  action lock
+    locked = true
+  action leave
+    locked = false
+    nav = push(nav, "/")
+  view
+    column height="100%"
+      column inert=locked flex=1 min-height=0
+        scroll document flex=1 min-height=0
+          text top(nav).name testId="page"
+          column height=1250
+          text "Part" id="part"
+          column height=1750
+      link href="/about" position="fixed" top=0 left=0 testId="to-about"
+        text "About"
+      link href="/about#part" position="fixed" top=0 left=80 testId="to-part"
+        text "Part"
+      link href="#part" position="fixed" top=0 left=160 testId="to-here"
+        text "Here"
+      button "Requery" press=requery position="fixed" top=0 right=0 testId="requery"
+      button "Renew" press=renew position="fixed" top=0 right=100 testId="renew"
+      button \`Bump \${count}\` press=bump position="fixed" top=0 right=200 testId="bump"
+      button "Lock" press=lock position="fixed" top=0 right=300 testId="lock"
+      button "Leave" press=leave position="fixed" top=0 right=400 testId="leave"
+`;
+  // Where the page is, or where the part is in the window
+  const place = () => [location.pathname + location.search + location.hash, scrollY];
+  const part = () => [location.pathname + location.hash, Math.round(document.getElementById('part').getBoundingClientRect().top)];
+  await drive(source, { restorations: RESTORATIONS, width: 800 }, async ({ page, engine, restoration, settled, scrolled, press }) => {
+    // Does `act`, waits for the app at `address`, and reads where the page settles
+    const after = async (act, address, read = place) => {
+      await act();
+      const shown = address => globalThis.exact?.ready === true && location.pathname + location.search + location.hash === address;
+      await page.waitForFunction(shown, address, { timeout: 10000 });
+      return settled(read);
+    };
+    const seen = [];
+    await scrolled(2000);
+    seen.push(await after(() => press('to-about'), '/about'));
+    await scrolled(500);
+    seen.push(await after(() => page.goBack(), '/'));
+    seen.push(await after(() => page.goForward(), '/about'));
+    seen.push(await after(() => press('requery'), '/about?q=1'));
+    seen.push(await after(() => press('renew'), '/'));
+    await scrolled(800);
+    seen.push(await after(() => press('to-here'), '/#part', part));
+    seen.push(await after(() => page.goBack(), '/'));
+    seen.push(await after(() => page.goForward(), '/#part', part));
+    seen.push(await after(() => press('to-part'), '/about#part', part));
+    // A load of another document at the fragment
+    const launch = new URL('/about#part', page.url()).href;
+    await page.goto('about:blank');
+    seen.push(await after(() => page.goto(launch), '/about#part', part));
+    await scrolled(300);
+    await press('bump');
+    await page.getByText('Bump 1').waitFor();
+    seen.push(await settled(place));
+    await press('lock');
+    await page.waitForFunction(() => document.documentElement.hasAttribute('data-exact-scroll-locked'));
+    seen.push(await after(() => press('leave'), '/'));
+    seen.push(await after(() => page.goBack(), '/about#part'));
+    expect([engine, restoration, ...seen]).toEqual([engine, restoration,
+      ['/about', 0], ['/', 2000], ['/about', 500], ['/about?q=1', 500], ['/', 0],
+      ['/#part', 0], ['/', 800], ['/#part', 0], ['/about#part', 0], ['/about#part', 0], ['/about#part', 300],
+      ['/', 0], ['/about#part', 300],
+    ]);
+  });
+}, 120000);
+
+// A page with no navigation root whose pages each keep their own scroller mounted, the one not shown hidden: the
+// launched page stays where the reader left it when a second scroller goes, which shows no other visit; a scroller
+// shown again for a new visit starts over, and Back puts back the place of the entry, not of the scroller's later
+// visit; a page swapped in by `replace` starts at its own `scrollTop`, not at a hidden page's.
+chromeTest('a page with no navigation root gives a scroller shown for another visit that visit\'s place', async () => {
+  const source = `routes nav
+  home "/" render=build activate=idle
+  about "/about" render=build activate=idle
+
+component App
+  state extra = true
+  action trim
+    extra = false
+  action swap
+    nav = replace(nav, "/about")
+  view
+    column height="100%"
+      column display=(top(nav).name == "home" ? "flex" : "none")
+        scroll document min-height=0
+          column height=3000
+      column display=(top(nav).name == "about" ? "flex" : "none")
+        scroll document min-height=0 scrollTop=125
+          column height=3300
+      if extra
+        scroll document height=100 testId="extra"
+          column height=300
+      link href="/about" position="fixed" top=0 left=0 testId="to-about"
+        text "About"
+      link href="/" position="fixed" top=0 left=80 testId="to-home"
+        text "Home"
+      button "Trim" press=trim position="fixed" top=0 right=0 testId="trim"
+      button "Swap" press=swap position="fixed" top=0 right=100 testId="swap"
+`;
+  await drive(source, { restorations: RESTORATIONS, width: 800 }, async ({ page, engine, restoration, settled, scrolled, press }) => {
+    // Does `act`, waits for the app at `path`, and reads where the page settles
+    const after = async (act, path) => {
+      await act();
+      await page.waitForFunction(path => globalThis.exact?.ready === true && location.pathname === path, path, { timeout: 10000 });
+      return settled();
+    };
+    const seen = [];
+    await scrolled(700);
+    await press('trim');
+    await page.locator('[data-testid="extra"]').waitFor({ state: 'detached' });
+    seen.push(await settled());
+    seen.push(await after(() => press('to-about'), '/about'));
+    await scrolled(400);
+    seen.push(await after(() => press('to-home'), '/'));
+    await scrolled(200);
+    seen.push(await after(() => page.goBack(), '/about'));
+    seen.push(await after(() => page.goBack(), '/'));
+    seen.push(await after(() => press('swap'), '/about'));
+    expect([engine, restoration, ...seen]).toEqual([engine, restoration,
+      ['/', 700], ['/about', 125], ['/', 0], ['/about', 400], ['/', 700], ['/about', 125],
+    ]);
+  });
+}, 120000);
+
 // After a reload, a Forward whose tree update a view transition holds is placed by the browser's own restoration, which
 // nothing then moves: the entry is no visit the app opened. And a Back the app answers by putting another page in the
 // entry (`replace` in its `navigate`) gives that page's later departure its own place, not the Back's sample.

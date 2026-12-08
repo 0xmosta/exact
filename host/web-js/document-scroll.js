@@ -43,14 +43,25 @@ const Kept = new Map();
  * - `Fresh`: a visit whose entry holds a new page not yet displayed (`{ id, at }`), consumed once on its projection so
  *   a retained scroller starts at its authored position instead of the replaced page's scroll.
  * - `Projected`: the visit on top and its location as the last tree update showed them (router.js).
+ * - `Top`: the visit on top as the tree update under way shows it, else as the last one showed it (`sampleBefore`).
  * - `Moved`: the visit on top that the tree update under way shows at another path, outside a Back or Forward: one
  *   `replace` gave a new page, which keeps the visit's id and so its route's key (`sampleBefore`): `{ id, url, placed }`,
  *   `placed` the scroller started over for it. It lasts until the projection after the tree update has run
  *   (`moveDone`), which may offer the route's scroller only then.
  * - `Arrived`: whether the route's data has arrived (router.js). */
-let Sampled = null, Return = null, Own = null, Hold = null, Replaced = null, Fresh = null, Projected = null, Moved = null, Arrived = () => true;
+let Sampled = null, Return = null, Own = null, Hold = null, Replaced = null, Fresh = null, Projected = null, Top = null, Moved = null, Arrived = () => true;
 export const waitFor = arrived => { Arrived = arrived; };
-export const projected = (id, url) => { Projected = { id: String(id), url }; };
+/** The visit on top and its location, which a tree update has shown (router.js): the launched router's, then each
+ * commit's. The first tree, marked before then, shows the launched visit, which is the route of a page with no
+ * navigation root (`routeOf`), and so the route the document loaded at. */
+export const projected = (id, url) => {
+  const launch = Top === null;
+  Projected = { id: String(id), url };
+  Top = Projected.id;
+  if (!launch) return;
+  if (Launched === null && !navigationRoot()) Launched = Top;
+  if (Page) WasPage.set(Page, PageRoute = routeOf(Page));
+};
 /** A fragment's scroll (router.js) has placed the page: hold it across any traversal echo still settling, else clear. */
 export const fragmentPlaced = () => {
   Hold = Navigation?.settling && Marked && Page?.isConnected
@@ -65,10 +76,12 @@ const showing = () => {
   const shown = Navigation?.entry;
   return shown != null && shows(shown.id, shown.url) && PageRoute === Projected.id;
 };
-/** The scrollers that have been the page's: one shown again was kept beneath the route shown, with a place of its own.
- * `Shown`: the document has shown a page scroller, or the app has put a new page in history. `Launched`: the visit the
- * document loaded at, which its navigation root names at the first tree this module sees (undefined until then). */
-const WasPage = new WeakSet();
+/** The scrollers that have been the page's, each with the route it last showed: one shown again for that route was kept
+ * beneath the route shown, with a place of its own; one shown for another, as a page with no navigation root shows each
+ * visit, takes that visit's place. `Shown`: the document has shown a page scroller, or the app has put a new page in
+ * history. `Launched`: the visit the document loaded at, the route its navigation root names, or with none the visit
+ * on top, at the first tree this module sees (undefined until then). */
+const WasPage = new WeakMap();
 let Shown = false, Launched;
 /** The page's place now, or the one it still waits to go back to unless the person has scrolled since; none where the
  * document scrolls no page, or shows another entry's. An ordinary commit, which shows the same page scroller, reads no
@@ -93,6 +106,7 @@ export function sampleBefore(top, url) {
   top = String(top);
   if (was !== null && top !== was && top !== PageRoute && !Navigation?.traversing) Sampled = sample();
   Moved = top === Projected?.id && pathOf(url) !== pathOf(Projected.url) && !Navigation?.traversing ? { id: top, url, placed: null } : null;
+  Top = top;
 }
 /** The tree update and the projection after it have run (router.js `afterCommit`). */
 export const moveDone = () => { Moved = null; };
@@ -159,8 +173,12 @@ const Places = {
 /** Whether a scroller says `scroll-restoration="manual"`, which both web targets write as `data-scrollrestoration`, as
  * they write a prop with no DOM name (contract/lower/src/dataset.rs). */
 const manual = e => e.dataset?.scrollrestoration === "manual";
-/** The `navigationKey` of the route that holds `e`, or null outside every route. */
-const routeOf = e => e.closest?.("[navigationKey]")?.getAttribute("navigationKey") ?? null;
+/** The page's navigation root, or null where it has none. */
+const navigationRoot = () => (NAV_ROOTS ? document.querySelector?.("#exact-root [navigationBack]") ?? null : null);
+/** The `navigationKey` of the route that holds `e`. A page with no navigation root is the route of the visit on top,
+ * as a website's page is the route of its location (LLP 1153 D5), and so takes the places a route does; null outside
+ * every route of a page that has a root. */
+const routeOf = e => e.closest?.("[navigationKey]")?.getAttribute("navigationKey") ?? (navigationRoot() ? null : Top);
 const Scrolling = new Set();
 const hidden = e => {
   for (let a = e; a; a = a.parentElement) {
@@ -195,7 +213,7 @@ const dispatchDocScroll = (prop, ending) => ev => {
 // window's (its scroll handlers hear the page's scrolls, `dispatchDocScroll`)
 const ownsScroll = e => "$scrollTop" in e || "$scrollLeft" in e || "$followEnd" in e || !!e.$list || e.$zoom != null;
 export function markDocument() {
-  if (Launched === undefined) Launched = NAV_ROOTS ? document.querySelector?.("#exact-root [navigationBack]")?.getAttribute("navigationKey") ?? null : null;
+  if (Launched === undefined) { const root = navigationRoot(); Launched = root ? root.getAttribute("navigationKey") : Top; }
   // `<html>` is served marked where the page rendered ahead scrolls the document. Once no row of that page waits to
   // be adopted, the mark is this view's to keep or take away: a page built in place of the one served, or a row built
   // afresh in it (mount.js), may have no such scroller. The first marks come before a box of that page is built, so
@@ -248,8 +266,8 @@ export function markDocument() {
   const stack = offered ? viewParent(offer.route) : null;
   if (stack !== Stack) { Stack?.removeAttribute("data-exact-page-stack"); stack?.setAttribute("data-exact-page-stack", ""); Stack = stack; }
   holdPage(offered ? offer : null);
-  // A lock keeps the place of the page it locked, so it is let go before the page's scroller changes and taken again
-  // once the new one has its place
+  // A lock keeps the place of the page it locked, so it is let go before the page's scroller changes or shows another
+  // route, and taken again once the page has its place
   const moveTo = (target, x, y) => {
     const curX = target === globalThis ? (globalThis.scrollX || 0) : target.scrollLeft;
     const curY = target === globalThis ? (globalThis.scrollY || 0) : target.scrollTop;
@@ -262,7 +280,7 @@ export function markDocument() {
   const brought = Navigation?.returning || Return != null && Return.at === entry() && route === String(Navigation.entry?.id);
   let fresh = Fresh != null && route === Fresh.id;
   let moved = Moved !== null && route === Moved.id && page !== Moved.placed && !(brought && (Navigation?.returning || pathOf(Navigation.entry?.url ?? "") === pathOf(Moved.url)));
-  if (offered !== Offered || page && Page !== page || fresh || moved) syncDocumentScrollLock([], { restore: false });
+  if (offered !== Offered || page && (Page !== page || route !== PageRoute) || fresh || moved) syncDocumentScrollLock([], { restore: false });
   if (offered !== Offered) {
     if (carried?.left?.isConnected) { moveTo(carried.left, carried.from[0], carried.from[1]); keepPlace(carried.left, carried.from); }
     if ((fresh || moved) && offered) {
@@ -294,7 +312,7 @@ export function markDocument() {
     if (fresh) Fresh = null;
     if (renew) Scrolled.delete(page);
     const back = !renew && brought;
-    const kept = !renew && Page !== page && Scrolled.has(page);
+    const kept = !renew && Page !== page && Scrolled.has(page) && WasPage.get(page) === route;
     if (scrolls && !manual(page)) {
       if (kept) { const to = Scrolled.get(page); moveTo(globalThis, to[0], to[1]); }
       else if (!back && (Shown || route !== Launched)) moveTo(globalThis, page.$scrollLeft ?? 0, page.$scrollTop ?? 0);
@@ -304,7 +322,7 @@ export function markDocument() {
     PageRoute = route;
   }
   else if (!page && Page && (!Page.isConnected || !Docs.has(Page))) Page = PageRoute = null;
-  if (Page) WasPage.add(Page), Shown = true;
+  if (Page) WasPage.set(Page, PageRoute), Shown = true;
   if (moved && page) Moved.placed = page;
   Sampled = null;
   const padded = Marked && Page?.isConnected ? Page : null;

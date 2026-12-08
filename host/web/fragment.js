@@ -26,12 +26,14 @@ addEventListener("scroll", e => {
   kept.get(at).set(reference(el), [el.scrollTop, el.scrollLeft]);
 }, { capture: true, passive: true });
 
-/** The route of `visit`: the element keyed by it that is not a navigation root, whose key is its top's. */
+/** The route of `visit`: the element keyed by it that is not a navigation root, whose key is its top's. A page with no
+ * navigation root is the route of the visit on top, the only one its runtime asks for, as a website's page is the
+ * route of its location. */
 function route(root, visit) {
   for (const el of root?.querySelectorAll("[navigationKey]") ?? []) {
     if (el.getAttribute("navigationKey") === String(visit) && !el.hasAttribute("navigationBack") && !el.hasAttribute("data-exiting")) return el;
   }
-  return null;
+  return root?.querySelector("[navigationBack]") ? null : root;
 }
 const scrolls = el => el && (el.scrollTop || el.scrollLeft || el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth);
 /** Every element in the route that scrolls or is scrolled. */
@@ -186,7 +188,8 @@ function arrive(r) {
       if (Math.abs(el.scrollTop - top) > 0.5 || Math.abs(el.scrollLeft - left) > 0.5) el.scrollTo({ top, left, behavior: "instant" });
     }
   }
-  const page = r.matches("[data-scrolldocument=\"true\"], [data-exact-page-scroller]") ? r : r.querySelector("[data-scrolldocument=\"true\"], [data-exact-page-scroller]");
+  const shown = "[data-scrolldocument=\"true\"]:not([data-exact-offpage]), [data-exact-page-scroller]";
+  const page = r.matches(shown) ? r : r.querySelector(shown);
   if (!page) r.scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" });
   else if (!manual(page)) {
     const doc = document.scrollingElement, top = page.$scrollTop ?? 0, left = page.$scrollLeft ?? 0;
