@@ -259,6 +259,17 @@ test('a precondition that names no askable source refuses the binding', () => {
   expect(() => moduleBinding('@exact/clipboard', broken, implementations, () => [], {}, 'android')).toThrow(/precondition "writeSuport"/);
 });
 
+test('the generator accepts a precondition only where the Contract check does: a sequence and one keyed option', () => {
+  const emptySequence = structuredClone(declaration);
+  emptySequence.names.find((n) => n.send === 'write').sequence = '';
+  const twoKeyed = structuredClone(declaration);
+  const write = twoKeyed.names.find((n) => n.send === 'write');
+  write.params = ['data', 'more'];
+  write.options = { data: 'ClipboardItem[]', more: 'ClipboardItem' };
+  for (const [why, broken] of [['an empty sequence', emptySequence], ['two keyed options', twoKeyed]])
+    expect(() => moduleBinding('@exact/clipboard', broken, implementations, () => [], {}, 'android'), why).toThrow(/precondition "writeSupport" needs/);
+});
+
 test("only the door's own refusal means a host without a synchronous call; another error that holds its words fails closed", async () => {
   const promised = async () => {
     const { write, ClipboardItem } = await load(null);

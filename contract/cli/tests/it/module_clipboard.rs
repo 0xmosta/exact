@@ -475,7 +475,7 @@ fn a_host_without_a_synchronous_call_has_none_to_ask() {
 /// declaration, so a misspelt one never silently refuses nothing.
 #[test]
 fn a_precondition_names_an_askable_source_on_a_sequence_send() {
-    let edits: [(&str, &str, &str); 5] = [
+    let edits: [(&str, &str, &str); 7] = [
         (
             "not a sequence send",
             r#""send": "has","#,
@@ -501,6 +501,25 @@ fn a_precondition_names_an_askable_source_on_a_sequence_send() {
       "contract": false,
       "params": ["x"],
       "options": { "x": "string" },"#,
+        ),
+        (
+            "an empty sequence",
+            r#""sequence": "write",
+      "precondition""#,
+            r#""sequence": "",
+      "precondition""#,
+        ),
+        (
+            "two keyed options",
+            r#""params": ["data"],
+      "options": {
+        "data": "ClipboardItem[]"
+      },"#,
+            r#""params": ["data", "more"],
+      "options": {
+        "data": "ClipboardItem[]",
+        "more": "ClipboardItem"
+      },"#,
         ),
         (
             "another answer",

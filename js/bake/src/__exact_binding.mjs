@@ -479,9 +479,12 @@ function keyedClass(shape, keys, returned, supported) {
 function precondition(entry, declaration, extension, imported, keyed, target) {
   const source=(declaration.names ?? []).find(e=>e.source===entry.precondition);
   const fields=source && declaration.shapes?.[String(source.answers)];
-  if (!entry.sequence || !source?.sync?.name || Object.keys(source.options ?? {}).length || fields?.types!=='string[]' || fields?.promised!=='bool')
-    throw new Error(`${entry.send ?? entry.source}'s precondition ${JSON.stringify(entry.precondition)} names no source of this interface with a synchronous form, no options and an answer of types and promised`);
-  const record=Object.values(entry.options ?? {}).map(t=>keyed(t && typeof t==='object' ? t.type : t)).find(Boolean) ?? {};
+  // What the Contract check accepts (contract/cli/src/declaration/precondition.rs): a non-empty `sequence`, one option
+  // of a keyed record shape, and a source with a synchronous form, no options and an answer of types and promised.
+  const records=Object.values(entry.options ?? {}).map(t=>keyed(t && typeof t==='object' ? t.type : t)).filter(Boolean);
+  if (typeof entry.sequence!=='string' || !entry.sequence || records.length!==1 || !source?.sync?.name || Object.keys(source.options ?? {}).length || fields?.types!=='string[]' || fields?.promised!=='bool')
+    throw new Error(`${entry.send ?? entry.source}'s precondition ${JSON.stringify(entry.precondition)} needs a sequence, one keyed option, and a source of this interface with a synchronous form, no options and an answer of types and promised`);
+  const record=records[0];
   // The answers of the targets that answer natively: where the host cannot be asked, it may be one of them.
   const natives=source.substitute?.implementationTargets;
   const answers=Array.isArray(natives) ? natives.map(t=>source.substitute?.targets?.[t] ?? source.substitute?.default ?? {})
