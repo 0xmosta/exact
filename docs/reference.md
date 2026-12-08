@@ -7893,7 +7893,9 @@ ask for any other reason (outside an answer, in background work) or the
 answer is an error, it refuses what Android refuses: promised data and
 `image/png`. On Windows a build for Windows refuses `text/html` by type,
 before its size is checked; a development build serving several hosts lets
-the binding check the size first, and the Windows host then refuses the type. A web page whose Trusted
+the binding check the size first, and the Windows host then refuses the type. On
+tvOS and Linux, where the package writes nothing, `write` rejects
+`NotSupportedError` whatever it holds, as before. A web page whose Trusted
 Types policy blocks HTML parsing needs a browser with `Document.parseHTML`
 to write HTML. Rust struct literals can omit unused clipboard item fields
 with `..Default::default()`.

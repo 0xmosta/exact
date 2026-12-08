@@ -286,3 +286,13 @@ test('a failed ask in a bake serving several hosts still admits resolved HTML: t
     expect(sent.map((s) => s.args.data)).toEqual([[{ 'text/html': '<b>now</b>', 'text/plain': 'now' }]]);
   });
 });
+
+test('a target whose write is unsupported gets no precondition: tvOS sends HTML and PNG writes on to the host as before', async () => {
+  await withSync(() => { throw new Error('asked'); }, async (asked) => {
+    const { write, ClipboardItem } = await load('tvos');
+    for (const item of [{ 'text/html': '<b>x</b>' }, { 'image/png': 'app:/x.png' }, { 'text/plain': Promise.resolve('later') }])
+      expect(await said(write([new ClipboardItem(item)]))).toBe('ok');
+    expect(sent.length).toBe(3);
+    expect(asked).toEqual([]);
+  });
+});
