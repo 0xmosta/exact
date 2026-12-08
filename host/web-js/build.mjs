@@ -137,7 +137,7 @@ let tsMounts;
 try { tsMounts = resolveTypeScriptMounts(appDir, manifest); }
 catch (e) { console.error(`error: ${e.message}`); process.exit(1); }
 // A checkout without the Snapback client has no driver for an app to mount.
-const snapbackDriver = existsSync(resolve(root, 'snapback4/ts')) ? realpathSync(resolve(root, 'snapback4/ts')) : null;
+const snapbackDriver = existsSync(resolve(root, 'snapback4/ts')) ? realpathSync.native(resolve(root, 'snapback4/ts')) : null;
 if (tsMounts.some(([, dir]) => dir === snapbackDriver) && !existsSync(resolve(appDir, 'assets/snapback4.wasm'))) {
   console.error(`warning: the app mounts Snapback's driver, and assets/snapback4.wasm, the device it loads by default, is missing (the page will fail with HTTP 404 for /assets/snapback4.wasm). From the app's directory: node ${resolve(root, 'snapback4/web/build.mjs')} assets/snapback4.wasm`);
 }
@@ -232,7 +232,7 @@ if (!checkOnly || prerequisitesOnly || mixed) {
 }
 // The checked capture of app.ts and what it imports (typecheck, below): the
 // page and its server render bundle it, never the app's own directory.
-const tsStage = resolve(realpathSync(gen), 'typescript'), pageAppTs = resolve(tsStage, fixture ? '__exact_frame.ts' : 'app.ts');
+const tsStage = resolve(realpathSync.native(gen), 'typescript'), pageAppTs = resolve(tsStage, fixture ? '__exact_frame.ts' : 'app.ts');
 // App generation may create files imported by app.ts: an authored web crate's build script runs first.
 try { if (ts) prepareWebSources(appDir, manifest, app); }
 catch (e) { console.error(e.message); process.exit(1); }
@@ -402,7 +402,7 @@ async function typecheck(checking) {
   const stage = resolve(gen, 'typescript');
   // This build's own output may sit inside the app (`--out <app>/web-out`):
   // it is no source, and the stage is inside it (review r4a 2).
-  const output = realpathSync(out);
+  const output = realpathSync.native(out);
   const real = stageTypeScript(appDir, stage, { manifest, mounts: tsMounts, output, fixture, declarations, target: checkOnly && !webTarget ? null : 'web', privateInputs: !!appTypes });
   // The bake's optional data exports (js/bake/src/lib.rs `OPTIONAL_ENTRY`).
   // The web host supplies its own Canvas 2D seam.
@@ -969,16 +969,16 @@ const how = opt('--render') ?? (renderAt && siteBase === '/' ? 'rust' : 'js');
 if (siteBase !== '/' && how === 'rust') throw new Error('host.web.base: the Rust renderer requires /; use --render js or --render none');
 // Inject only into the app's module graph (the capture, under gen), never the copied host runtime. Oxc resolves
 // lexical bindings, so an authored local `fetch` stays local.
-const generatedRoots = [...new Set([gen, realpathSync(gen)])];
+const generatedRoots = [...new Set([gen, realpathSync.native(gen)])];
 const inside = (path, root) => { const child = relative(root, path); return child === '' || !isAbsolute(child) && child !== '..' && !child.startsWith('..' + sep); };
 const ownGeneratedModule = id => typeof id === 'string' && isAbsolute(id) && generatedRoots.some(root => inside(id, root) && !inside(id, resolve(root, 'typescript')));
 // Both bundles lower `async` so an answer's context survives its awaits (`asyncContext`, LLP 1133.002 D14). Rolldown supplies
 // every helper the lowering emits. A native module's web implementation is the page's, as an app's own page module is.
-const implementationRoots = [...webImplementations(appDir, moduleFlag.extensions).values()].map(at => dirname(realpathSync(at)));
+const implementationRoots = [...webImplementations(appDir, moduleFlag.extensions).values()].map(at => dirname(realpathSync.native(at)));
 const scopedModule = (code, id) => {
   if (!ts || !isAbsolute(id) || !/\.[cm]?[jt]sx?$/.test(id)) return null;
   if (ownGeneratedModule(id)) return null;
-  if (implementationRoots.some(root => inside(id, root) || inside(realpathSync(id), root))) return null;
+  if (implementationRoots.some(root => inside(id, root) || inside(realpathSync.native(id), root))) return null;
   // And ts-fetch.js's bindings: the clock and Math.random refused by name (LLP 1027.000 D3), an answer's own timers
   // (D1) with every other timer refused, the scheduler's yield (LLP 1141.001 D10), the browser's own I/O refused,
   // as the wasm target's realm refuses it, and code from a string, which throws as on Hermes (`eval`, which no

@@ -5,7 +5,8 @@
 // writes this file beside typescript.mjs in its stage, under this name.
 
 import { readdirSync, readFileSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { join, resolve, sep } from 'node:path';
+import { canonicalPath, relativeWithin } from './__exact_env.mjs';
 import { bare, propertyName, walkRuntime } from './__exact_portable.mjs';
 
 const OWN_CODE=/\.[cm]?[jt]sx?$/;
@@ -24,11 +25,14 @@ function namesLanguageModel(dir) {
 /** Collect the app's own code in the bundler's runtime graph, whatever declarations the checker read for it;
  * erased imports introduce no tools. */
 export async function languageModelToolSources(stage, options) {
+  stage=canonicalPath(stage);
   if (!namesLanguageModel(stage)) return [];
   const { rolldown } = await import('rolldown');
   const own=id=>{
-    const at=relative(stage,id), path=at.split(sep);
-    return !isAbsolute(at) && path[0]!=='..' && !path.includes('node_modules') && !path.at(-1).startsWith('__exact_')
+    const at=relativeWithin(stage,canonicalPath(id));
+    if (!at) return false;
+    const path=at.split(sep);
+    return !path.includes('node_modules') && !path.at(-1).startsWith('__exact_')
       && OWN_CODE.test(id) && !/\.d\.[cm]?ts$/.test(id);
   };
   const sources=[];

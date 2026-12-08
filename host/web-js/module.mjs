@@ -184,7 +184,7 @@ export function frameFixture(app, frame) {
   if (!frame) return null;
   const path = frameFixturePath(frame), stat = lstatSync(path, { throwIfNoEntry: false });
   if (!stat) return null;
-  const root = realpathSync(app), physical = realpathSync(path);
+  const root = realpathSync.native(app), physical = realpathSync.native(path);
   if (!stat.isFile() || !within(root, physical)) throw new Error(`${path}: a frame fixture must be a regular file inside the app`);
   return slashRelative(root, physical);
 }
@@ -251,10 +251,10 @@ export function entrySizeReport(chunk, out) {
     add(owner, Buffer.byteLength(line.slice(start)));
     if (lines[i + 1]) add(null, Buffer.byteLength(lines[i + 1]));
   }
-  const gen = realpathSync(resolve(out, '.gen'));
+  const gen = realpathSync.native(resolve(out, '.gen'));
   const moduleName = source => {
     const path = resolve(out, source);
-    return relative(gen, existsSync(path) ? realpathSync(path) : path);
+    return relative(gen, existsSync(path) ? realpathSync.native(path) : path);
   };
   const bytes = Buffer.from(chunk.code), rows = [...counts].sort((a, b) => b[1] - a[1]);
   return [`Launch script ${chunk.fileName}, ${bytes.length} B (${gzipSync(bytes).length} B gzip)`, 'Minified bytes by source module',
@@ -618,13 +618,13 @@ export function resolveTypeScriptMounts(appDir, manifest) {
   const declared = manifest.typescript?.sources;
   if (declared === undefined) return [];
   if (!declared || typeof declared !== 'object' || Array.isArray(declared)) throw new Error('typescript.sources: an object of name → directory');
-  const app = realpathSync(appDir);
+  const app = realpathSync.native(appDir);
   const mounts = Object.entries(declared).map(([name, path]) => {
     if (!/^[a-z][a-z0-9_-]*$/.test(name) || MOUNT_RESERVED.has(name))
       throw new Error(`typescript.sources.${name}: a lowercase name that is not one of ${[...MOUNT_RESERVED].join(', ')}`);
     if (typeof path !== 'string' || isAbsolute(path)) throw new Error(`typescript.sources.${name}: a path relative to the app`);
     let dir;
-    try { dir = realpathSync(resolve(appDir, path)); } catch (e) {
+    try { dir = realpathSync.native(resolve(appDir, path)); } catch (e) {
       const driver = /(^|\/)snapback4\/ts\/?$/.test(path) ? `; this checkout's Snapback driver is "${relative(appDir, resolve(root, 'snapback4/ts'))}" from there` : '';
       throw new Error(`app.json typescript.sources.${name}: "${path}" is resolved from the app's directory, ${appDir}, to ${resolve(appDir, path)}, which ${e.code === 'ENOENT' ? 'does not exist' : `cannot be read (${e.code ?? e.message})`}${driver}`);
     }
@@ -641,14 +641,14 @@ export function resolveTypeScriptMounts(appDir, manifest) {
 /** Stage an app's TypeScript capture for `configure`, shared by `build.mjs` and `webGrants`. */
 export function stageTypeScript(appDir, stage, { manifest, mounts, output = null, fixture = null, declarations = '', target = 'web', privateInputs = false }) {
   mkdirSync(stage, { recursive: true });
-  const realStage = realpathSync(stage), realApp = realpathSync(appDir);
+  const realStage = realpathSync.native(stage), realApp = realpathSync.native(appDir);
   const captured = new Map(), files = appSourceFiles(appDir, { manifest, mounts, output });
   if (fixture) files.set(fixture, resolve(realApp, fixture));
   for (const [file, path] of files) {
     const dest = resolve(realStage, file);
     if (dest === realStage || !within(realStage, dest)) throw new Error(`staged source escapes stage directory: ${file}`);
     mkdirSync(dirname(dest), { recursive: true });
-    if (!within(realStage, realpathSync(dirname(dest)))) throw new Error(`staged source escapes stage directory: ${file}`);
+    if (!within(realStage, realpathSync.native(dirname(dest)))) throw new Error(`staged source escapes stage directory: ${file}`);
     copyBytes(path, dest);
     if ((file === fixture || /\.(ts|[cm]?js)$/.test(file)) && !file.endsWith('.d.ts')) captured.set(file, readFileSync(path, 'utf8'));
   }
@@ -672,7 +672,7 @@ const appManifest = dir => existsSync(resolve(dir, 'app.json')) ? JSON.parse(rea
 
 /** Resolve `./` and `../` imports across `appDir` and its `typescript.sources` mounts, shared by `build.mjs` and `hasWebPackageEntry`. */
 export function mountResolver(appDir, mounts) {
-  const appRoots = [...new Set([resolve(appDir), realpathSync(appDir)])];
+  const appRoots = [...new Set([resolve(appDir), realpathSync.native(appDir)])];
   const logical = path => {
     const mount = mounts.find(([, dir]) => within(dir, path));
     if (mount) return join(mount[0], relative(mount[1], path));

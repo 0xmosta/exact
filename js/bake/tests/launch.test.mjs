@@ -2,9 +2,9 @@
 // (`__exact_env.mjs` `inlineSettings`, `__exact_launch_setting.mjs`), what a launch's environment is to the check of a
 // build's freshness, and how js/src/launch.js names the setting in a grant refusal.
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, resolve, sep } from 'node:path';
+import { dirname, resolve, sep, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
@@ -1058,3 +1058,90 @@ test('setting freshness follows current imports, including added and removed mod
     expect(digest()[key]).toBeNull();
   } finally { rmSync(dir, {recursive:true,force:true}); }
 });
+
+test('Windows path normalization handles verbatim prefixes, separators, drive case and containment (#3846)', async () => {
+  const { canonicalPath, checkerOutput, normalizePath, relativeWithin, resolutionCandidates, withinPath } = await import('../src/__exact_env.mjs');
+  const opts = { path: win32 };
+  expect(normalizePath('\\\\?\\C:\\Users\\runner\\stage\\', opts)).toBe('C:\\Users\\runner\\stage');
+  expect(normalizePath('\\\\?\\c:/Users/runner/stage/app.ts', opts)).toBe('C:\\Users\\runner\\stage\\app.ts');
+  expect(normalizePath('\\\\?\\UNC\\server\\share\\dir\\', opts)).toBe('\\\\server\\share\\dir');
+  expect(normalizePath('c:/', opts)).toBe('C:\\');
+  expect(canonicalPath('\\\\?\\c:/tmp/stage/app.ts', opts)).toBe('C:\\tmp\\stage\\app.ts');
+  expect(relativeWithin('C:\\Tmp\\Stage', '\\\\?\\c:/tmp/stage/src/app.ts', opts)).toBe('src\\app.ts');
+  expect(relativeWithin('C:\\tmp\\stage', 'c:/tmp/stage/', opts)).toBe('');
+  expect(withinPath('C:\\tmp\\stage', 'C:\\tmp\\stage2\\app.ts', opts)).toBe(false);
+  expect(withinPath('C:\\tmp\\stage', 'D:\\tmp\\stage\\app.ts', opts)).toBe(false);
+  expect(resolutionCandidates('./helper', '\\\\?\\c:/tmp/stage/app.ts', 'c:/tmp/stage/helper.ts', undefined, opts))
+    .toContain('C:\\tmp\\stage\\helper.ts');
+  const out = checkerOutput([
+    'c:/Users/runner/stage/app.ts',
+    "File '\\\\?\\c:/Users/runner/stage/helper.ts' exist - use it as a name resolution result.",
+    "Resolving module './helper' from 'c:/Users/runner/stage/app.ts'.",
+  ].join('\r\n'), opts);
+  expect(out.files).toEqual(['C:\\Users\\runner\\stage\\app.ts']);
+  expect(out.resolution).toContain('C:\\Users\\runner\\stage\\helper.ts');
+  expect(out.resolution.every(p => !p.includes('/') && !p.startsWith('\\\\?\\'))).toBe(true);
+});
+
+test('configure, check and recordSourceInputs keep app.ts across aliased and Windows-spelled stage paths (#3846)', async () => {
+  const { check, configure, dataBundle } = await import('../src/typescript.mjs');
+  const { canonicalPath, recordSourceInputs, withinPath } = await import('../src/__exact_env.mjs');
+  const { parseSync } = await import('rolldown/utils');
+  const { rolldown } = await import('rolldown');
+  const libraries = resolve(dirname(fileURLToPath(import.meta.resolve(`@typescript/typescript-${process.platform}-${process.arch}/package.json`))), 'lib');
+  const tsc = resolve(libraries, process.platform === 'win32' ? 'tsc.exe' : 'tsc');
+  const root = mkdtempSync(resolve(tmpdir(), 'exact-issue-3846-'));
+  const app = resolve(root, 'app'), realStage = resolve(root, 'stage'), linkedStage = resolve(root, 'stage-link');
+  const put = (dir, file, text) => { const p = resolve(dir, file); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, text); };
+  const appTs = "import { tag } from '@/helper';\nconst origin = import.meta.env.API_BASE_URL ?? 'https://example.com';\nexport const grants = '';\nexport const url = origin + tag;\n";
+  const seed = (stageDir) => {
+    rmSync(stageDir, { recursive: true, force: true });
+    const appPath = process.platform === 'win32' ? '\\\\?\\' + realpathSync.native(app) : app;
+    put(stageDir, '__exact_paths.json', JSON.stringify({ app: appPath, mounts: [], privateInputs: true }));
+    put(stageDir, '__exact_entry.ts', "export * from './app';\n");
+    put(stageDir, 'tsconfig.json', JSON.stringify({ compilerOptions: { paths: { '@/*': ['./src/*'] } } }));
+    put(stageDir, 'app.ts', appTs);
+    put(stageDir, 'src/helper.ts', "export const tag = '/v1';\n");
+  };
+  try {
+    put(app, 'app.json', JSON.stringify({ env: ['API_BASE_URL'] }));
+    put(app, 'app.ts', appTs);
+    put(app, 'src/helper.ts', "export const tag = '/v1';\n");
+    mkdirSync(realStage, { recursive: true });
+    symlinkSync(realStage, linkedStage, process.platform === 'win32' ? 'junction' : 'dir');
+    const canonicalReal = realpathSync.native(realStage);
+    const variants = [linkedStage];
+    if (process.platform === 'win32') {
+      variants.push(
+        canonicalReal[0].toLowerCase() + canonicalReal.slice(1),
+        canonicalReal.replace(/\\/g, '/'),
+        '\\\\?\\' + canonicalReal,
+      );
+      if (realStage !== canonicalReal) variants.push(realStage);
+    }
+    for (const stagePath of variants) {
+      seed(realStage);
+      await configure(stagePath, false, parseSync, false, rolldown);
+      await check(stagePath, tsc, libraries);
+      const envRecord = JSON.parse(readFileSync(resolve(realStage, '__exact_env.json'), 'utf8'));
+      expect(envRecord.API_BASE_URL?.source).toBe('default');
+      const inputs = JSON.parse(readFileSync(resolve(realStage, '__exact_inputs.json'), 'utf8'));
+      const moduleNames = inputs.modules.map(([name]) => name);
+      expect(moduleNames).toContain('app.ts');
+      expect(moduleNames).toContain('src/helper.ts');
+      for (const entry of inputs.reads) {
+        expect(withinPath(canonicalReal, canonicalPath(entry.path))).toBe(false);
+      }
+      const bundle = await rolldown({ ...dataBundle(stagePath), cwd: canonicalReal, input: resolve(canonicalReal, '__exact_entry.ts'), tsconfig: resolve(canonicalReal, '__exact_tsconfig.json'), logLevel: 'silent' });
+      try {
+        const out = (await bundle.generate({ format: 'esm' })).output[0].code;
+        expect(out).toContain('https://example.com');
+      } finally { await bundle.close(); }
+    }
+    // Direct module recording through a non-canonical alias keeps app.ts and maps it back to app.
+    seed(realStage);
+    recordSourceInputs(canonicalReal, 'modules', [resolve(linkedStage, 'app.ts')]);
+    const direct = JSON.parse(readFileSync(resolve(realStage, '__exact_inputs.json'), 'utf8'));
+    expect(direct.modules.map(([name]) => name)).toContain('app.ts');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}, 30000);
