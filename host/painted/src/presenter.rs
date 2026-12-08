@@ -215,7 +215,7 @@ pub use requests::android::attach as attach_android_module;
 pub use requests::{AgentTurn, Handed, Haptic, Pick, Request};
 pub use scrollers::{PanSet, Scroller, Under, PAGE};
 pub use stage::SHEET_HANDLE;
-pub(crate) use stage::{sheet_full_size, sheet_handle, sheet_span};
+pub(crate) use stage::{sheet_detent, sheet_full_size, sheet_handle, sheet_span};
 pub use window::{Chrome, Window};
 
 use addressed_tap::PaintHit;

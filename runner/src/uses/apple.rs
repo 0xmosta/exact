@@ -203,6 +203,7 @@ pub fn apple_uses(plan: &Plan) -> Uses {
                 PropId::NavigationPresentation,
                 PropId::NavigationDetent,
                 PropId::NavigationInitialDetent,
+                PropId::NavigationSizing,
                 PropId::NavigationGrabber,
                 PropId::NavigationBar,
                 PropId::NavigationSplit,

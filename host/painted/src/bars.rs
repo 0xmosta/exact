@@ -375,9 +375,7 @@ impl<D: DataSource> Host<D> {
                             (safe[3] - sheet_margin).max(0.0),
                         ];
                         bands.insert(*route, cover);
-                        let fitted = modal
-                            .props
-                            .str(PropId::NavigationDetent)
+                        let fitted = crate::presenter::sheet_detent(&modal)
                             .is_some_and(|d| d.split_whitespace().any(|w| w == "fit-content"));
                         sheet_modals.insert(
                             *route,

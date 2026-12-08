@@ -565,9 +565,12 @@ before; tvOS presents the route over the full screen as every modal route,
 and a host whose sheets have one size ignores it. The review: the iOS 27.1
 SDK's `modalPresentationStyle`, a hosted XCTest on the iPhone 18 Pro, an iPad
 and the iPhone Duo, and Codex Sol and Astra's rulings (LLP 1123, "D7's
-automatic sizing"). Take: none offered. Still out: D7's `fitted`, which
-would use D7's fitted transaction (LLP 1123, stage 5) and needs a waiver of
-its own.
+automatic sizing"). Take: none offered.
+**Expanded (James, 2026-12-07: "Work on those items from most to least
+important"):** `navigationSizing` also takes `fitted`, sharing D7's fitted
+sheet transaction with `fit-content` detents across iOS, painted hosts, and the
+web while refusing explicit `navigationDetent` stops. Take: none offered;
+waived by James.
 **Expanded (James, 2026-11-21: "We ideally can support any view and any role
 each host platform supports to be uncompromising in UX and aligned with the
 host platforms"), then narrowed (James, 2026-11-22: "on iOS we need to have

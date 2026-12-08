@@ -51,11 +51,11 @@ mod touch;
 mod zoom;
 
 use authored::{keys_above, Authored, Pose, Top};
-pub(crate) use detents::sheet_full_size;
 pub use detents::SHEET_HANDLE;
 use detents::{
     fits, initial_rest, reconcile_index, resolve_sheet_stops, sheet_corners, Fitted, SHEET_CORNER,
 };
+pub(crate) use detents::{sheet_detent, sheet_full_size};
 pub(crate) use detents::{sheet_handle, sheet_span};
 use exact_kernel::StyleId;
 
@@ -463,7 +463,7 @@ impl<D: DataSource> Presenter<D> {
                 (
                     sheet_handle(&node),
                     sheet_full_size(&node),
-                    node.props.str(PropId::NavigationDetent).map(str::to_owned),
+                    sheet_detent(&node).map(str::to_owned),
                     node.props
                         .str(PropId::NavigationInitialDetent)
                         .map(str::to_owned),

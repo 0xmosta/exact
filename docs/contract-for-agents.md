@@ -6252,13 +6252,15 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   (UIKit's compact height) and on a touch screen while a text field in it has the
   focus, as UIKit raises one over the keyboard; a wider window draws the card. macOS
   and Linux ignore the detent (LLP 1075.003 §9.11, LLP 1115.000 D4.8).
-- A sheet's width on an iPad is its route's `navigationSizing`: `automatic`, the
+- A sheet's sizing is its route's `navigationSizing`: `automatic`, the
   default, the platform's own sheet (UIKit's `.automatic`, SwiftUI's
   `.presentationSizing(.automatic)`), a form sheet centred at a standard size on
   iPadOS 18 and later and a page sheet before; `page`, the window's full width, for
   content that needs the room (a camera, an editor); `form`, a form sheet on every
-  version. On an iPhone the three are the same full-width sheet; macOS, the web,
-  Android and Linux ignore it. It is read as the sheet is presented.
+  version; `fitted`, which fits the sheet's height to its content (sharing
+  `fit-content`'s transaction across iOS, painted hosts and narrow web windows and
+  refusing explicit `navigationDetent` stops). On an iPhone `automatic`, `page`
+  and `form` are the same full-width sheet. It is read as the sheet is presented.
 - A sheet route's `navigationUndimmedDetent` names the tallest of its
   `navigationDetent` words at which the sheet dims nothing. At or below it the
   screen under the sheet stays live (touches, accessibility, reads), as a map under

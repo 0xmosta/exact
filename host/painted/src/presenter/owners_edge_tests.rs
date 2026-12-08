@@ -766,3 +766,28 @@ fn reveal_witness_tracks_layouts_sibling_occlusion_and_pinned_bar_clearance() {
         q.scroll_of(sc)
     );
 }
+
+#[test]
+fn navigation_sizing_fitted_runs_fitted_sheet_transaction() {
+    let source = r##"component App
+  state open = true
+  action close
+    open = false
+  view
+    main navigationKey=(open ? "sheet" : "home") navigationBack="close" width="100%" height="100%" viewport-fit="cover"
+      column navigationKey="home" width="100%" height="100%"
+        text "Home"
+      column navigationKey="sheet" navigationPresentation="modal" navigationSizing="fitted" navigationGrabber="hidden" testId="sheet"
+        box height=180 background-color="#eeeeee"
+"##;
+    let mut p = crate::presenter::stage::tests::phone_source(source);
+    let rest = p.stage_settles_at().unwrap_or(0.0);
+    p.tick(rest);
+    let _ = p.frame();
+    let (_, (_, top, _, height)) = p.top_sheet().expect("fitted sheet is staged");
+    // Sheet height is content (180) + bottom foot (24), well short of the full screen (916 - 52)
+    assert!(
+        (height - 204.0).abs() < 2.0 && top > 650.0,
+        "expected fitted sheet height ~204, got top={top} height={height}"
+    );
+}

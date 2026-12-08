@@ -1394,7 +1394,7 @@ package final class Presenter {
             v.contentOrigin = CGPoint(x: op.x, y: op.y)
             v.fitContentHeight = op.fitHeight.map { CGFloat($0) }
             if applying { scrollFitOwed.insert(id) } else { v.fitScroll() }
-            if v.props["navigationDetent"] != nil { modals.contentChanged(v) }
+            if v.props["navigationDetent"] != nil || v.props["navigationSizing"] == "fitted" { modals.contentChanged(v) }
         case .fieldContent: applyContentGeometry(v, op)
         // A scene is laid out in its content box (its `viewBox` scaled to it)
         case .svg: v.hasSvgScene = true; svg?.scene(id, op.payload, layer: v.layer, dark: v.drawsDark, clock: session?.clock, limit: v.style["dynamic_range_limit"]?.string, tint: v.viewTint)

@@ -789,6 +789,31 @@ impl NavPlace {
                 );
             }
         }
+        // @ref LLP 1123 D7 — `navigationSizing="fitted"` fits the sheet to its content and refuses explicit detents
+        let sizing_attr = attrs.iter().rev().find(|a| a.name == "navigationSizing");
+        let sizing_fitted =
+            sizing_attr.is_some_and(|a| matches!(&a.value, Expr::Str(s, _) if s == "fitted"));
+        let sizing_may_fit = sizing_fitted
+            || sizing_attr.is_some_and(|a| {
+                contract_checking::value_leaves(&a.value)
+                    .into_iter()
+                    .any(|leaf| matches!(leaf, Expr::Str(s, _) if s == "fitted"))
+            });
+        if sizing_may_fit {
+            if let Some(detent) = attrs.iter().rev().find(|a| {
+                a.name == "navigationDetent"
+                    && match &a.value {
+                        Expr::Str(s, _) => !s.trim().is_empty(),
+                        _ => sizing_fitted,
+                    }
+            }) {
+                return err(
+                    "lower-attr-value",
+                    "`navigationSizing=\"fitted\"` sizes the sheet to its content and refuses explicit `navigationDetent` stops; remove `navigationDetent`, or use `navigationDetent=\"fit-content ...\"` beside another sizing",
+                    detent.span,
+                );
+            }
+        }
         // A sheet opens at, and a route may hold it at, one of its own heights, which its route
         // says; a list the compiler cannot read is given the benefit of the doubt (iOS journals
         // a miss).
@@ -834,7 +859,7 @@ impl NavPlace {
                 );
             }
             let detents = attrs.iter().rev().find(|a| a.name == "navigationDetent");
-            let default = if tag == "dialog" {
+            let default = if tag == "dialog" || sizing_fitted {
                 "fit-content"
             } else {
                 "large"
@@ -848,6 +873,9 @@ impl NavPlace {
                 if !word.is_empty() && !heights.split(' ').any(|w| w == word) {
                     let said = if written {
                         format!("`navigationDetent=\"{heights}\"`")
+                    } else if sizing_fitted {
+                        "`fit-content` alone, as the sheet says `navigationSizing=\"fitted\"`"
+                            .to_string()
                     } else {
                         format!("`{default}` alone, as the sheet says no `navigationDetent`")
                     };
