@@ -57,6 +57,8 @@ private val TABLE_ROWS = setOf("table", "tbody", "thead", "tfoot", "tr")
 private val LINES = setOf("blockquote", "caption", "dd", "div", "dl", "dt", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li", "ol",
     "p", "pre", "table", "tr", "ul") + CONTAINERS
 private const val MOST_DEPTH = 256
+/** ASCII HTML whitespace, including `\r` which character references (`&#13;`) decode after source normalization. */
+private const val HTML_SPACE = " \t\n\u000c\r"
 
 /** Character references with no `;` that HTML still decodes (its legacy names), and their characters. */
 private val LEGACY: Map<String, Int> = run {
@@ -86,7 +88,14 @@ private val LONGEST_LEGACY = LEGACY.keys.maxOf { it.length }
 internal fun sanitizeHtml(input: String, check: () -> Unit = {}): Sanitized =
     HtmlReader(input.replace("\r\n", "\n").replace('\r', '\n'), check).read()
 
-private class Open(val name: String, val emitted: Boolean, val dropping: Boolean) { var cells = 0 }
+private class Open(
+    val name: String,
+    val emitted: Boolean,
+    val dropping: Boolean,
+    val cellStart: Int = -1,
+    val priorLine: Boolean = false,
+    val priorCell: Open? = null,
+) { var cells = 0 }
 
 private class HtmlReader(private val s: String, private val check: () -> Unit) {
     private var at = 0
@@ -94,6 +103,8 @@ private class HtmlReader(private val s: String, private val check: () -> Unit) {
     private val html = StringBuilder()
     private val text = StringBuilder()
     private var space = false
+    /** The innermost open non-dropped `td`/`th`, so block breaks resolve inside each cell rather than around `\t`. */
+    private var cell: Open? = null
     /** Where the document is: 0 before anything, 1 in an explicit `head`, 2 after it, 3 in the body, 4 after the body. */
     private var phase = 0
     /** Whether `<html>` (explicit or implied by a head element) has opened. */
@@ -280,9 +291,16 @@ private class HtmlReader(private val s: String, private val check: () -> Unit) {
         if (stack.size >= MOST_DEPTH) refuse("more than $MOST_DEPTH elements deep")
         val dropped = dropping || "hidden" in tag.attributes || (name !in FORMATTING && name !in CONTAINERS)
         val emitted = !dropped && name in FORMATTING
+        var cellStart = -1
+        var priorLine = false
+        val priorCell = cell
         if (!dropped) {
             if (name in LINES) line()
-            if ((name == "td" || name == "th") && stack.last().cells++ > 0) { put('\t'); space = false }
+            if (name == "td" || name == "th") {
+                if (stack.last().cells++ > 0) { put('\t'); space = false }
+                cellStart = text.length
+                priorLine = line
+            }
             if (name == "br") { put('\n'); space = false }
         }
         if (emitted) {
@@ -291,13 +309,22 @@ private class HtmlReader(private val s: String, private val check: () -> Unit) {
                 ?.let { html.append(" href=\"").append(escape(it, attribute = true)).append('"') }
             html.append('>')
         }
-        stack.add(Open(name, emitted, dropped))
+        val opened = Open(name, emitted, dropped, cellStart, priorLine, priorCell)
+        if (!dropped && (name == "td" || name == "th")) cell = opened
+        stack.add(opened)
     }
 
     private fun pop() {
         val open = stack.removeAt(stack.lastIndex)
         if (open.emitted && open.name !in VOID) html.append("</").append(open.name).append('>')
-        if (!open.dropping && open.name in LINES) line()
+        if (!open.dropping) {
+            if (open.name == "td" || open.name == "th") {
+                // Keep a pre-cell row break only if this cell stayed empty; discard intra-cell block breaks.
+                line = if (text.length == open.cellStart) open.priorLine else false
+                space = false
+                cell = open.priorCell
+            } else if (open.name in LINES) line()
+        }
     }
 
     private fun endTag() {
@@ -340,12 +367,12 @@ private class HtmlReader(private val s: String, private val check: () -> Unit) {
         var chars = value
         if (skipNewline) { skipNewline = false; if (chars.startsWith("\n")) chars = chars.substring(1) }
         if (chars.isEmpty()) return
-        val blank = chars.all { it in " \t\n\u000c" }
+        val blank = chars.all { it in HTML_SPACE }
         if (!blank) {
             if (phase == 4) refuse("text after the body")
             // Before `html` or in an implied `head` a browser ignores white space, and after `</head>` puts it outside the
             // body; written here, it would read back as the first; the body starts at the first other character.
-            if (phase == 0 || phase == 2) chars = chars.trimStart(' ', '\t', '\n', '\u000c')
+            if (phase == 0 || phase == 2) chars = chars.trimStart { it in HTML_SPACE }
             body()
             if (current in TABLE_ROWS) refuse("text directly in <$current>")
         } else if (phase != 3 || dropping) return
@@ -357,7 +384,7 @@ private class HtmlReader(private val s: String, private val check: () -> Unit) {
         html.append(escape(clean, attribute = false))
         for (c in clean) {
             if (pre) { put(c); continue }
-            if (c in " \t\n\u000c") { space = true; continue }
+            if (c in HTML_SPACE) { space = true; continue }
             if (space && !line && text.isNotEmpty() && text.last() !in "\n\t") put(' ')
             space = false
             put(c)
@@ -373,9 +400,9 @@ private class HtmlReader(private val s: String, private val check: () -> Unit) {
         text.append(c)
     }
 
-    /** A line break in the derived text before what follows, unless one is already there. */
+    /** A line break in the derived text before what follows, unless one is already there or at the start of a cell. */
     private fun line() {
-        line = true
+        if (cell == null || text.length > cell!!.cellStart) line = true
         space = false
     }
 

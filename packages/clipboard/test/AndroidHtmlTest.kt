@@ -154,6 +154,29 @@ class AndroidHtmlTest {
         assertEquals(11, checks)
     }
 
+    @Test fun tableCellParagraphsAndDecodedCarriageReturnsDeriveCleanPlainText() {
+        assertEquals("a\tb", sanitizeHtml("<table><tr><td><p>a</p></td><td><p>b</p></td></tr></table>").text)
+        assertEquals("a\nb\tc\nd", sanitizeHtml("<table><tr><td><p>a</p><p>b</p></td><td><p>c</p><p>d</p></td></tr></table>").text)
+        assertEquals("a\tb\nc\td", sanitizeHtml("<table><tr><td><p>a</p></td><td><p>b</p></td></tr><tr><td><p>c</p></td><td><p>d</p></td></tr></table>").text)
+        assertEquals("a\tb\n\td", sanitizeHtml("<table><tr><td><p>a</p></td><td><p>b</p></td></tr><tr><td><p></p></td><td><p>d</p></td></tr></table>").text)
+        assertEquals("a\t\nb", sanitizeHtml("<table><tr><td>a</td><td><br>b</td></tr></table>").text)
+        assertEquals("a\t\nb", sanitizeHtml("<pre>a\t</pre><p>b</p>").text)
+
+        val cr = sanitizeHtml("a&#13;b")
+        assertEquals("a\rb", cr.html)
+        assertEquals("a b", cr.text)
+        assertEquals("a b", sanitizeHtml("a&#13;&#13;b").text)
+        assertEquals("<b>x</b>", sanitizeHtml("&#13;<b>x</b>").html)
+        assertEquals("x", sanitizeHtml("&#13;<b>x</b>").text)
+        assertEquals("a", sanitizeHtml("&#13;a").html)
+        assertEquals("a", sanitizeHtml("&#13;a").text)
+        assertEquals("x", sanitizeHtml("<body>x</body>&#13;").html)
+        assertEquals("<b>x</b>", sanitizeHtml("<head>&#13;</head><b>x</b>").html)
+        val preCr = sanitizeHtml("<pre>a&#13;b</pre>")
+        assertEquals("<pre>a\rb</pre>", preCr.html)
+        assertEquals("a\rb", preCr.text)
+    }
+
     @Test fun whatItWritesReadsBackUnchangedWithOnlyTheAllowlist() {
         for (i in 0 until vectors.length()) {
             val v = vectors.getJSONObject(i)
