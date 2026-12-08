@@ -1,17 +1,21 @@
 import { expect, test } from 'bun:test';
 import { pollUntil, suiteBrowser } from '../../../scripts/agent-launch.mjs';
 
+const classicScrollbars = { args: ['--disable-features=OverlayScrollbar'], ignoreDefaultArgs: ['--hide-scrollbars'] };
+
 export function registerScrollbarLayoutTests({ visit }) {
   test('the sidebar list ends its items where the tabs end while its scrollbar takes space', async () => {
-    const chrome = await suiteBrowser('chromium', { ignoreDefaultArgs: ['--hide-scrollbars'] });
+    const chrome = await suiteBrowser('chromium', classicScrollbars);
     try {
       const page = await chrome.newPage({ viewport: { width: 1440, height: 900 } });
       for (const path of ['/modules', '/recipes/website']) {
         await visit(page, path);
         await page.waitForFunction(() => {
           const list = document.querySelector('[data-testid="sidebar-list"]');
+          const current = list?.querySelector('[aria-current="page"]');
+          if (!current) return false;
           const middle = box => (box.top + box.bottom) / 2;
-          const offset = middle(list.querySelector('[aria-current="page"]').getBoundingClientRect()) - middle(list.getBoundingClientRect());
+          const offset = middle(current.getBoundingClientRect()) - middle(list.getBoundingClientRect());
           const revealed = Math.abs(offset) < 2;
           const clampedAtTop = offset < 0 && list.scrollTop === 0;
           const clampedAtBottom = offset > 0 && list.scrollTop >= list.scrollHeight - list.clientHeight - 1;
@@ -36,7 +40,7 @@ export function registerScrollbarLayoutTests({ visit }) {
   });
 
   test('a page keeps its frame and text in place whether it scrolls and while a dialog locks its scroll', async () => {
-    const chrome = await suiteBrowser('chromium', { ignoreDefaultArgs: ['--hide-scrollbars'] });
+    const chrome = await suiteBrowser('chromium', classicScrollbars);
     try {
       const page = await chrome.newPage({ viewport: { width: 1440, height: 900 } });
       const edges = () => page.evaluate(() => ({
@@ -63,7 +67,7 @@ export function registerScrollbarLayoutTests({ visit }) {
   });
 
   test('each breakpoint shows and enables the same chrome where a reserved gutter narrows 100vw', async () => {
-    const chrome = await suiteBrowser('chromium', { args: ['--disable-features=OverlayScrollbar'], ignoreDefaultArgs: ['--hide-scrollbars'] });
+    const chrome = await suiteBrowser('chromium', classicScrollbars);
     try {
       for (const width of [840, 1280]) {
         const context = await chrome.newContext({ viewport: { width, height: 900 } });

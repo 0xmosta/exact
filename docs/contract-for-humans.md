@@ -1181,8 +1181,9 @@ several, bytes that are not a font or do not decode, and a font without one of
 the tables a browser requires (`cmap`, `head`, `hhea`, `hmtx`, `maxp`, `name`,
 `OS/2`, `post`, and its glyphs). A native binary built before WOFF2 faces
 would draw a WOFF2 family in a fallback face, so the first WOFF2 face a native
-app declares moves its compatibility id and ships in a new binary, not as an
-update. The web's id does not move.
+app's `app.contract` declares moves its compatibility id and ships in a new
+binary, not as an update. A face only its watch entry declares leaves the id as
+it is, and the web's id does not move.
 A face is an `@font-face` rule: one weight, or for a variable file a range
 (`100 1000`), which draws every `font-weight` in it on the file's `wght` axis.
 The one-line form takes the file's own ranges, so a variable file declared

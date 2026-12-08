@@ -2066,7 +2066,8 @@ derive, another resource or a state that its initial value, an action, a task or
 a mutation sets from it or under a condition on it), or for a resource under an
 `if`, `match` or `for` it decides: each shows its placeholder until it answers on
 the device. On Linux, Windows and Android, a source whose package that host does
-not implement answers from its `substitute` at launch instead. A `send` an action
+not implement routes to its `substitute` at launch instead, which answers,
+refuses or waits as it declares. A `send` an action
 makes before the module loads (a
 document opened at launch) waits for it, `pending` meanwhile (`logs`: `send <name>:
 waits until the data source is ready`). Live requests run after that under host scheduling. Do not assume a secret store, disk database,
@@ -10164,11 +10165,14 @@ recolours them on the web and Apple (under a `color-scheme` boundary too;
 Linux's colour look paints the box alone, and the outlines and text lines below
 it that read `currentcolor`). A terminal entry applies a focused node's
 `:focus-visible` `text-decoration-line` (setting or clearing underline and
-strike-through on its words). It refuses (`terminal-refused`) a solid `outline`
-(`outline="none"` and `"unset"` compile), `outline-offset`, any
-`text-decoration-style`, `-color` or `-thickness`, and a `text-decoration`
-shorthand with a non-default style, colour or thickness, bare or in a state
-part. Looks also take `scale`, which stands in for the node's own `scale` while
+strike-through on its words). It refuses (`terminal-refused`) a solid
+`:focus-visible` `outline` (`outline="none"` and `"unset"` compile) and a
+`:focus-visible` `outline-offset`; anywhere else, the compiler refuses both on
+every target. It also refuses a `text-decoration-style`, `-color` or
+`-thickness`, and a `text-decoration` shorthand with a non-default style, colour
+or thickness, bare or in a state part, unless a later declaration overrides it
+or it sits in a class arm that can never apply.
+Looks also take `scale`, which stands in for the node's own `scale` while
 the look holds: like it, it never lays out, and a `-exact-press-scale`
 multiplies onto it. It moves there and back on the node's own `transition` for
 `scale`, as a `:hover` rule's value moves in a browser, on every host with a
