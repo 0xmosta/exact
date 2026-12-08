@@ -1420,6 +1420,21 @@ names no take; `:focus-within` remains out.
   that picks APNs's host from the subscription. Take: waived by the ruling.
   Simulator verified; development, Ad Hoc, enterprise, TestFlight and App Store
   device rows remain owed (`packages/push/test/checklist.md`).
+  **Expanded (Charlie, 2026-12-05, on expo/exact#3300; LLP 1133.004 §9 P5 and
+  LLP 1133.004.000 D7, amended):** top-level `"quiet_push_when_shown": true` in
+  `app.json` suppresses foreground presentation of a remote notification
+  message on iOS, iPadOS, macOS and Android when its tap would open, as it is,
+  the visit shown in the focused window (on Android, the activity in use): on
+  Apple that window holds the session the tap opens in, the route table admits
+  its `navigate` unchanged, the tap reaches that visit, and its path and query
+  are that visit's. A window holding two
+  sessions quiets nothing, and an embedder that keeps the notification
+  delegate decides presentation itself. No app code runs on arrival, no new
+  payload key is read, and local notifications and data-only pushes are
+  unchanged. Consumer: expo/exact#3300, a messaging app
+  avoiding duplicate banners over the open conversation. Take: waived by the
+  ruling. Real APNs and FCM device delivery checks remain owed
+  (`packages/push/test/checklist.md`).
 
 **Components** — roughly 15 built-in tags, not 40; roughly 12 Facet components, not 47.
 

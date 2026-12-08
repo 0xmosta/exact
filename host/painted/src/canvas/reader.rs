@@ -47,6 +47,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
         layer::ALIVE.with(|a| a.borrow_mut().clear());
         self.tracks = Default::default();
         self.told = None;
+        self.told_visit = None;
         // The last paint is the last reader's: nothing moves it, and the
         // next frame is a paint.
         self.painted = None;

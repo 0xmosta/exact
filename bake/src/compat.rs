@@ -832,6 +832,17 @@ fn compatibility_with_trust_host(
             inputs["capabilities"]["defaultMediaArtwork"] = cover.clone();
         }
     }
+    // @ref LLP 1133.004 §9 P5 — foreground push suppression is baked into
+    // Info.plist and AndroidManifest.xml; absent otherwise so no other app's id moves.
+    if matches!(module_platform, "ios" | "macos" | "android")
+        && manifest
+            .json
+            .get("quiet_push_when_shown")
+            .and_then(Value::as_bool)
+            == Some(true)
+    {
+        inputs["quietPushWhenShown"] = Value::Bool(true);
+    }
     let share_target = manifest.share_target_on(module_platform)?;
     let raw_share_target = manifest.json.get("share_target").filter(|t| !t.is_null());
     if platform == "android" {

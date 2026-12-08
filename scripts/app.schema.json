@@ -1524,6 +1524,10 @@
       "enum": ["ambient", "playback", "playback-mix"],
       "description": "The audio session the app's sounds, media and canvas audio share (LLP 1096 D8). On iOS and tvOS: ambient (default) mixes with other apps' audio and obeys the ring/silent switch; playback ignores the switch and interrupts other audio; playback-mix ignores the switch and mixes without ducking, for sound played over another app's audio, and is never Now Playing. On the web page initialization sets the Audio Session API's type where the browser has it: playback-mix as ambient, the other values as written, without requiring sound output. An omitted setting keeps the browser's auto. The Mac has no session."
     },
+    "quiet_push_when_shown": {
+      "type": "boolean",
+      "description": "When true, a remote push arriving while the app is in front is not presented (no banner, no sound, no Notification Centre or shade entry) if its navigate location has the same path and query as the route the focused window shows (LLP 1133.004 §9 P5). Honoured on iOS, iPadOS, macOS and Android; absent or false shows every push in front."
+    },
     "dev": {
       "type": "object",
       "properties": {

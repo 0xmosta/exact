@@ -486,8 +486,9 @@ impl Batch {
     }
 
     /// @ref LLP 1038 D7 — one coalesced router change beside commands; its
-    /// `url` carries the visit's fragment, and `scroll` asks for the scroll
-    /// to it (LLP 1153 D5).
+    /// `url` carries the visit's fragment, `scroll` asks for the scroll to it
+    /// (LLP 1153 D5), and `external` says the route table admits an
+    /// external entry there unchanged (LLP 1133.004 §9 P5).
     pub fn router(&mut self, revision: u64, change: Option<&exact_runner::RouterChange>) {
         let mut s = format!("{{\"op\":\"router\",\"revision\":\"{revision}\"");
         let Some(change) = change else {
@@ -497,6 +498,9 @@ impl Batch {
         };
         let _ = write!(s, ",\"top\":{},\"url\":", change.top);
         quote(&change.location(), &mut s);
+        if change.external {
+            s.push_str(",\"external\":true");
+        }
         s.push_str(",\"fragment\":");
         quote(&change.fragment, &mut s);
         s.push_str(if change.scroll {

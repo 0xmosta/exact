@@ -90,6 +90,10 @@ open class ExactActivity : Activity() {
         private set
     internal var nativeResumed = false
         private set
+    /** Whether this is Android's top resumed activity: another app's window, a permission prompt or the other side of
+     * a split screen takes that, and this activity's own dialogs, pickers and menus do not. Main thread. */
+    internal var topResumed = false
+        private set
     /** The app's text fields, each the platform's own ([Fields], LLP 1115.001 D8). */
     private var fields: Fields? = null
     /** The row pitch `start=N` scrolls by (0: the app's plan scrolls to it itself). */
@@ -965,6 +969,11 @@ open class ExactActivity : Activity() {
             .put("emulator", Build.FINGERPRINT.contains("generic") || Build.HARDWARE.contains("ranchu"))
             .put("displayMaximumHz", display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: 0f)
         owner.tell { try { Native.frameIdentity(identity.toString().toByteArray()) } catch (e: UnsatisfiedLinkError) {} }
+    }
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        topResumed = isTopResumedActivity
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

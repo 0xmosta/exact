@@ -85,6 +85,7 @@ fn cases() -> Vec<(&'static str, String)> {
                 b.router(&exact_runner::RouterChange {
                     top: 5,
                     url: "/tag/\"x\"?q=1".into(),
+                    external: false,
                     fragment: "moves".into(),
                     scroll: true,
                     activation: 3,
@@ -111,6 +112,7 @@ fn cases() -> Vec<(&'static str, String)> {
                 b.router(&exact_runner::RouterChange {
                     top: 18_446_744_073_709_551_615,
                     url: "/".into(),
+                    external: false,
                     fragment: String::new(),
                     scroll: false,
                     activation: 0,

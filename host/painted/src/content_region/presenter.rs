@@ -454,6 +454,7 @@ impl<D: DataSource> Presenter<D> {
             crate::canvas::stream::set_finished_logical_groups(
                 model_scroll.as_ref().unwrap_or(&self.scroll),
             );
+            crate::canvas::stream::label(self.host.router_op().map_or("", |op| op.url.as_str()));
         }
         if !deferred
             && !feedback_before

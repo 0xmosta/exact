@@ -922,6 +922,7 @@ impl<D: DataSource> Runner<D> {
             lists: links.lists.filter(|_| seams.lists.linked()),
             ..links
         };
+        let auth = crate::auth::Sessions::declared(data.grants());
         let mut runner = Runner {
             sites,
             strings,
@@ -1096,7 +1097,7 @@ impl<D: DataSource> Runner<D> {
                 .map_err(RunnerError::InvalidFaults)?,
             device_holds: Vec::new(),
             held_replies: Vec::new(),
-            auth: Default::default(),
+            auth,
             share_ack: Default::default(),
             device_links: DeviceLinks::CORE,
             input_source: None,

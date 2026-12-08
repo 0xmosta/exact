@@ -134,6 +134,8 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         val driven: IntArray? = null,
         /** Each scroll group's logical offset in points as of this stream, paint or move ([Native.painted]). */
         val painted: IntArray? = null,
+        /** The location of the visit this stream shows ([Native.visit]), null when it is the last stream's. */
+        val visit: String? = null,
     ) {
         init { require(scale.isFinite() && scale > 0f) { "publication $publication at scale $scale" } }
     }
@@ -880,6 +882,10 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
      * ([ExactForma]). */
     fun <T> ask(f: () -> T): T = sync(publish = false, f = f)
 
+    /** [ask] from a thread that must not wait long (Firebase's, for a push in front): [f]'s answer, or [none] when
+     * the exact thread has ended or has not run it within [waitMs] ([askOn]). */
+    fun <T> askWithin(waitMs: Long, none: T, f: () -> T): T = if (ended) none else askOn(handler, waitMs, waiters, none, f)
+
     /** exact2's next stream, if it has one: copied, queued, and the main thread told. Without one, what else changed
      * (the statements, the bars), or after a step that took a driver's scroll ([stepped]), that step, though nothing
      * did. */
@@ -930,8 +936,9 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
                 android.os.Trace.endSection()
             }
             val move = ints.limit() > 0 && ints.get(0) == 22
+            val visit = if (Setup.quietPush) Native.visit() else null
             queue.add(Pub(timerReports.publish(), ints, move, seq, Native.feed(), pubScale, told,
-                fields, bars, access, picture, driven, Native.painted()))
+                fields, bars, access, picture, driven, Native.painted(), visit))
             Native.timerObservation(readerScrolling, readerSampling, true, false)
             if (!notifying.getAndSet(true)) postMain { notifying.set(false); published() }
         }

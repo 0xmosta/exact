@@ -732,13 +732,7 @@ impl<D: DataSource> Presenter<D> {
         if !self.host.runner().route_accepts(&location) {
             return Some(format!("open {location}: no route matches it"));
         }
-        let root = self.navigation_root().filter(|root| {
-            self.host
-                .runner()
-                .handlers_of(*root)
-                .contains(&EventKind::Navigate)
-        });
-        let Some(root) = root else {
+        let Some(root) = self.incoming_root() else {
             return Some(format!(
                 "open {location}: no navigation root takes `navigate`"
             ));
@@ -749,6 +743,36 @@ impl<D: DataSource> Presenter<D> {
                 .dispatch_at(root, Event::Navigate(location), now_ms)
                 .or(p.after_commit())
         })
+    }
+
+    /// The navigation root, when it takes `navigate`: where a location from
+    /// outside goes.
+    fn incoming_root(&self) -> Option<ViewId> {
+        self.navigation_root().filter(|root| {
+            self.host
+                .runner()
+                .handlers_of(*root)
+                .contains(&EventKind::Navigate)
+        })
+    }
+
+    /// The location `href` opens, arriving from outside as the Android
+    /// reader opens it, when it opens one as it is: a push that arrives while
+    /// the app is in front is not presented over a frame of that visit (LLP
+    /// 1133.004 §9 P5). The reader gives a declared sign-in callback endpoint
+    /// to sign-in (`auth::receive_callback`), and anything else to
+    /// [`Self::open_location`]: the route table must admit it unchanged
+    /// (`Runner::admitted_external`), a route or `notfound` take it, and a
+    /// navigation root take `navigate`. Runs no app code; journals nothing.
+    pub fn incoming_visit(&self, href: &str) -> Option<String> {
+        let runner = self.host.runner();
+        if exact_runner::auth::is_callback(runner, href) || self.incoming_root().is_none() {
+            return None;
+        }
+        let location = crate::app::incoming_location_at(href, &self.host.incoming_links)?;
+        runner
+            .admitted_external(&location)
+            .filter(|target| runner.route_accepts(target))
     }
 
     /// The launch URL of the first window to show a host that booted with

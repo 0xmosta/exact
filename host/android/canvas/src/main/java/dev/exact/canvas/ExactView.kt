@@ -539,10 +539,12 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     private val warmer = Warm()
     /** wait=N: a release waits N ms for exact2's answer (Exact.WAIT_MS by default), to compare. */
     internal val releaseWait = (context as Activity).intent.getStringExtra("wait")?.toLongOrNull() ?: Exact.WAIT_MS
-    /** Each picture exact2 asked about, reported when it reaches the screen (LLP 1003.001 D9). */
-    private val presents = Presents(this, { owner?.queue?.isNotEmpty() ?: true }) { t, at ->
+    /** Pictures exact2 asked about (LLP 1003.001 D9) and the visit shown on screen ([Presents.visit]). */
+    internal val presents = Presents(this, { owner?.queue?.isNotEmpty() ?: true }) { t, at ->
         owner?.presented(t, at) ?: run { if (Native.picturePresented(t, at)) pump() }
     }
+    /** The location of the visit in the frame on screen ([Presents.visit]). Main thread. */
+    internal val shownVisit: String get() = presents.visit
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         if (owner?.awaitingColdDraw == true) viewTreeObserver.addOnPreDrawListener(bootDraw)
@@ -587,7 +589,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             val p = o.queue.poll() ?: break
             any = true
             publication = p.publication
-            presents.ingested(p.picture)
+            presents.ingested(p.picture, p.visit)
             // The fields first: the stream that came with them draws their nodes.
             p.fields?.let { fields?.told(it) }
             p.bars?.let { bars?.told(it) }
@@ -897,22 +899,17 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     }
 
     private enum class Change { NONE, MOVE, GROUP, ROOT }
-    private var pendingStream: Pair<IntBuffer, Long>? = null
+    /** A stream held for its platform views ([Natives.prepare]), with its picture's token and its visit. */
+    private var pendingStream: Triple<IntBuffer?, Long, String?>? = null
     /** A driver scrolled since [take] last asked where exact2 left the feed it moves ([Native.driven]). */
     private var drove = false
     private fun take(vsync: Boolean = false): Change {
         if (!running) return Change.NONE
-        var picture = pendingStream?.second ?: 0L
-        val stream = pendingStream?.first ?: run {
-            val fresh = traceSection("exact native frame") {
-                Native.frame(vsync).also { if (it != null) picture = Native.presentToken() }
-            }
-            fresh?.let(IntBuffer::wrap)
+        val (stream, picture, visit) = pendingStream ?: traceSection("exact native frame") {
+            val fresh = Native.frame(vsync)
+            Triple(fresh?.let(IntBuffer::wrap), if (fresh != null) Native.presentToken() else 0L, if (fresh != null && Setup.quietPush) Native.visit() else null)
         }
-        if (stream != null && natives?.prepare(stream, structure) { post { pump() } } == false) {
-            pendingStream = stream to picture
-            return Change.NONE
-        }
+        if (stream != null && natives?.prepare(stream, structure) { post { pump() } } == false) { pendingStream = Triple(stream, picture, visit); return Change.NONE }
         pendingStream = null
         // The fields first: the stream that came with them draws their nodes; a statement may come with none.
         Native.fields()?.let { fields?.told(it) }
@@ -934,7 +931,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             if (told != null || driven != null) { placeScrolled(); tick() }
             return Change.NONE
         }
-        presents.ingested(picture)
+        presents.ingested(picture, visit)
         val move = stream.limit() > 0 && stream.get(0) == 22
         val offsets = Native.painted()
         val change = if (move) {

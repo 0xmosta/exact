@@ -5566,6 +5566,26 @@ and [content-modification guide](https://developer.apple.com/documentation/usern
 The [recipe](recipes/notification-service-extension.md) gives the folder,
 privacy manifest and device-profile rules.
 
+With `"quiet_push_when_shown": true` at the top level of `app.json`, a push
+that arrives while the app is active is not presented (no banner, no sound,
+no Notification Centre entry) when its tap would open the visit the focused
+window shows, as it is: the focused window holds the session the tap opens
+in, the first live one; the route table's `external=` policy admits its
+`navigate` unchanged, neither refused nor sent to a fallback; the tap reaches
+that visit, through the navigation root's `navigate`, or with no root through
+a route other than `notfound`; and its path and query are that visit's,
+whatever its fragment. The screen that is open then shows the message itself.
+Any other push is presented; so is every push when the key is absent or
+`false`, when the focused window holds two sessions, or when the visit is
+hidden, drawn at zero opacity (`setWindowOpacity(0)`), clipped out of view,
+such as an embedded view scrolled out of its scroller, painted over entirely
+by a view an embedder lays above it, on the Mac covered entirely by other
+windows, or on iOS and iPadOS under a controller presented over it that holds
+none of the session's views, such as an alert, a share sheet or an
+embedder's own screen. A push is presented if the runtime has not read its
+`navigate` within a second of its arrival. Local notifications are
+unaffected, and no app code runs on arrival.
+
 `aps.category` names one of the categories the app declares with
 `@exact/notifications`' `actions=` (above), by its actions' names joined by
 commas (`"category": "approve,note"`); a name the app did not declare shows
@@ -5584,7 +5604,8 @@ not import the package has neither. An app that embeds Exact's sessions (LLP
 1031) and whose app delegate answers them keeps its own and forwards the
 answers with `ExactApp.registeredForRemoteNotifications(deviceToken:)` and
 `failedToRegisterForRemoteNotifications(error:)`. One that keeps the
-notification delegate itself shows notifications in front itself and forwards
+notification delegate itself shows notifications in front itself, without
+`quiet_push_when_shown`, and forwards
 the taps it wants routed with `openNotification(_:session:)`, naming the
 session; a tap for a session that is gone opens nothing. Each may be called on
 any thread.
@@ -5619,8 +5640,18 @@ The server sends an FCM v1 notification message to `android.token`, with
 It shows in the background (Firebase shows it) and in front (the package
 shows it), on its `channel_id` when the app declares that channel
 (`host.android.notificationChannels`), else on `default`, with the app's small
-icon. Leave out `icon` and `color`: Firebase honours them for a notification it
-shows. A `tag` replaces a shown notification with that tag, a local one
+icon. With `"quiet_push_when_shown": true` it is not posted in front when its
+tap would open, as it is, the visit in the frame on screen, as on Apple,
+while the app is the one in use: its activity is Android's top resumed
+activity, has drawn its screen since it last came to the front or applied a
+signed update, and has the focus in one of its windows, its own dialogs,
+pickers and menus included. A frame counts once it is handed to the
+compositor: one waiting for its platform views, or drawn and not yet handed
+over, is not on screen yet. With
+the notification shade pulled down over the app, another app in use beside it,
+or the focus in another of the app's windows, such as a service's overlay, the
+push is posted. Leave out `icon` and `color`: Firebase honours them for a
+notification it shows. A `tag` replaces a shown notification with that tag, a local one
 included, and `closeNotification(tag)` closes it. Its tap opens `navigate`,
 warm or at launch, as on Apple. The top-level `navigate` takes precedence.
 When it is absent and `data` carries Expo's `experienceId` or `scopeKey`,
@@ -5707,7 +5738,9 @@ the [push recipe](recipes/push.md) shows. Expo wraps that object as JSON in
 `envelope.body`; the handler reads it and posts the notification itself.
 Top-level `title` or `body` makes Expo send a notification message instead:
 Firebase shows it in the background and Exact shows it in front, without
-raising `push` ([FCM message types](https://firebase.google.com/docs/cloud-messaging/customize-messages/set-message-type)).
+raising `push` ([FCM message types](https://firebase.google.com/docs/cloud-messaging/customize-messages/set-message-type)),
+unless `quiet_push_when_shown` keeps it off the screen its tap would open
+(above).
 
 The Contract subscribes from a press and hears the Push API's `push` event
 on its root. A live subscription refreshes the token exchange after rotation.

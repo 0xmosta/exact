@@ -475,6 +475,14 @@ object Native {
     /** Whether the page places a canvas of surface [name], as of the host's last turn ([ExtensionSurfaces]). Any
      * thread. */
     @JvmStatic external fun surfaceHas(name: String): Boolean
+    /** The location a push's tap opens, opening [navigate] as [open] does, when it opens one as it is; "" when not
+     * (LLP 1133.004 §9 P5). The thread that holds the host (exact2's, or the main thread with owner=0): "" on any
+     * other. */
+    @JvmStatic external fun pushLocation(navigate: String): String
+    /** The location of the visit the stream [frame] just returned shows ("" with no router), or null when that is what
+     * the reader was last told: asked with each stream, so the reader knows the visit of each frame on screen
+     * ([Presents.visit]). A stream whose visit changed comes though it draws what the reader shows. */
+    @JvmStatic external fun visit(): String?
     /** A package's sample for surface [surface]'s canvas input (LLP 1133.013 D6), or with [ended] its end: kept until
      * the host's next display frame delivers it to the canvas. [values] x, y, z and w; [at] the session clock's ms.
      * Any thread; it waits for nothing. Whether none waited before it: the host is then woken for a frame. */

@@ -197,6 +197,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
             tracks: Default::default(),
             feed: None,
             told: None,
+            told_visit: None,
             presents: Default::default(),
             primed: Default::default(),
             launch,

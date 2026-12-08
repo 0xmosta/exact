@@ -1178,6 +1178,9 @@ pub struct CanvasHost<D: DataSource> {
     /// The kernel's layout stamp when the reader was last told where its
     /// scrollers are: `None` from a paint or a new reader until it is told.
     told: Option<(u64, u64, u64)>,
+    /// The visit's location the reader was last told: `None` from a new
+    /// reader until it is told ([`CanvasHost::visit`]).
+    told_visit: Option<Arc<str>>,
     /// The reader's window and what it was last told to draw around the page.
     shell: device::Shell,
     /// Pictures the reader will report presented (LLP 1003.001 D9), by token.
@@ -1296,10 +1299,12 @@ impl<D: DataSource + Default> CanvasHost<D> {
                 self.tracks.send(&self.p, self.origin_ns, &mut shift);
             }
             let groups = self.shifted_groups();
+            let visit = self.p.host().router_op().map_or("", |op| op.url.as_str());
             return Some(stream::Stream {
                 ops: shift,
                 groups,
                 painted_basis: None,
+                visit: Some(stream::label(visit)),
             });
         }
         if !self.p.dirty() && !self.owed_at(now) {
