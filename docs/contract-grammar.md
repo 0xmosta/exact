@@ -288,7 +288,8 @@ them when the viewport crosses a breakpoint.
 A length attribute's string is CSS's own text, read by the kernel: a px or
 other absolute length, a percentage, a viewport length, `auto`,
 `env(safe-area-inset-*)`, `env(viewport-segment-* x y)`,
-`env(titlebar-area-x|y|width|height)`, the safe area where the box is,
+`env(titlebar-area-x|y|width|height)`,
+`env(keyboard-inset-top|right|bottom|left|width|height)`, the safe area where the box is,
 `var(--exact-safe-area-inset-*)` (LLP 1123 D9), a raw native target such as
 `var(--exact-owner-safe-area-inset-*, <fallback>)` (Apple hosts, with the fallback used
 elsewhere, D9 and D17), a layout region where the box is,

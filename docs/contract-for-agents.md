@@ -9626,7 +9626,11 @@ On iOS and Android these follow the software keyboard. A dismissed or unreported
 gives `0px` on native hosts, including desktop. An unplaced top-layer box takes the fallback.
 On the web, `--exact-keyboard-inset-bottom` reads `env(keyboard-inset-height)` where the browser
 supplies it. The fallback covers browsers without that value, the other edges and all
-`--exact-keyboard-undocked-inset-*` readings.
+`--exact-keyboard-undocked-inset-*` readings. For the document's own keyboard rectangle in layout
+viewport coordinates, CSS VirtualKeyboard API's
+`env(keyboard-inset-top|right|bottom|left|width|height)` is also supported (resolving to `0px` on
+native hosts while the keyboard is dismissed or outside the layout viewport, and emitted verbatim
+on the web).
 
 On Android a bar of your own needs neither `cover` nor a negative margin: a box whose
 edge touches an edge of the page paints its background (colour and gradients, not border,

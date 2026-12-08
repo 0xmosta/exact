@@ -156,6 +156,19 @@ impl Kernel {
             .arena
             .env()
             .with_insets(env.top, env.right, env.bottom, env.left);
+        // Keep the live session keyboard rect once a host reports `SessionUpdate::keyboard`,
+        // so safe-area or title-bar `set_env` updates do not clear `env(keyboard-inset-*)`.
+        let keyboard_inset = if self
+            .arena
+            .observations
+            .keyboards
+            .session_keyboard_rect((0.0, 0.0))
+            .is_some()
+        {
+            next.keyboard_inset
+        } else {
+            env.keyboard_inset
+        };
         let next = Env {
             control_text_styles: env.control_text_styles,
             button_fonts: env.button_fonts,
@@ -164,8 +177,21 @@ impl Kernel {
             regions: env.regions,
             default_padding: env.default_padding,
             titlebar_area: env.titlebar_area,
+            keyboard_inset,
             ..next
         };
+        self.replace_env(next)
+    }
+
+    /// Set the document's virtual-keyboard intersection rectangle in the layout
+    /// viewport's points (W3C VirtualKeyboard API §4.3; LLP 1123 Q2, LLP 1008
+    /// §9). Refuses non-finite coordinates or a negative size. Re-derives and
+    /// dirties only the nodes whose style reads `env(keyboard-inset-*)`.
+    pub fn set_keyboard_inset(&mut self, rect: Rect) -> Result<bool, KernelError> {
+        let next = self.arena.env().with_keyboard_inset(rect);
+        if !next.is_finite() {
+            return Err(LayoutError::InvalidEnv.into());
+        }
         self.replace_env(next)
     }
 
@@ -295,7 +321,15 @@ impl Kernel {
         {
             return Ok(false);
         }
-        let next = self.arena.env().with_viewport(offer);
+        let mut next = self.arena.env().with_viewport(offer);
+        if let Some(rect) = self
+            .arena
+            .observations
+            .keyboards
+            .session_keyboard_rect((next.viewport_width, next.viewport_height))
+        {
+            next.keyboard_inset = rect;
+        }
         if *self.arena.env() == next {
             if self.arena.translate_viewport.is_some() {
                 let old_tr = self.arena.translate_env().into_owned();
@@ -316,6 +350,7 @@ impl Kernel {
         if *self.arena.env() == env {
             return Ok(false);
         }
+        let only_keyboard_inset = self.arena.env().with_keyboard_inset(env.keyboard_inset) == env;
         let control_changed = self.arena.env().control_text_styles != env.control_text_styles
             || self.arena.env().button_fonts != env.button_fonts
             || self.arena.env().bar_item_font != env.bar_item_font;
@@ -373,21 +408,30 @@ impl Kernel {
         };
         self.arena.set_env(env);
         self.arena.set_translate_viewport(next_tr_basis);
-        if let Some(r) = &mut self.region {
-            r.invalidate();
+        let users: Vec<u32> = if only_keyboard_inset {
+            self.arena
+                .iter_live()
+                .filter(|&s| slot_reads_keyboard_inset(&self.arena, s))
+                .collect()
+        } else {
+            self.arena
+                .iter_live()
+                // A covered box too: its top cover can hold an inset (cover.rs).
+                .filter(|s| {
+                    box_rules_changed
+                        || uses_env(self.arena.style(*s))
+                        || padding_changed
+                            && block::reservation::pads_by_default(self.arena.style(*s))
+                        || self.arena.cover(*s).is_some()
+                        || self.arena.neutral_alert(*s)
+                })
+                .collect()
+        };
+        if !only_keyboard_inset || !users.is_empty() {
+            if let Some(r) = &mut self.region {
+                r.invalidate();
+            }
         }
-        let users: Vec<u32> = self
-            .arena
-            .iter_live()
-            // A covered box too: its top cover can hold an inset (cover.rs).
-            .filter(|s| {
-                box_rules_changed
-                    || uses_env(self.arena.style(*s))
-                    || padding_changed && block::reservation::pads_by_default(self.arena.style(*s))
-                    || self.arena.cover(*s).is_some()
-                    || self.arena.neutral_alert(*s)
-            })
-            .collect();
         let mut touched = Vec::new();
         let mut receipt = CommitReceipt::default();
         for slot in &users {
@@ -518,7 +562,26 @@ impl Kernel {
         #[cfg(debug_assertions)]
         self.assert_viewport_translates_synced(new_env);
     }
+}
 
+/// Whether `slot` reads `env(keyboard-inset-*)` directly or through an inherited custom property.
+fn slot_reads_keyboard_inset(arena: &NodeArena, slot: u32) -> bool {
+    if crate::style::env::reads_keyboard_inset(arena.style(slot)) {
+        return true;
+    }
+    if arena.readers.properties.contains(slot) {
+        if let Some(props) = &arena.env_of(slot).properties {
+            return props
+                .0
+                .iter()
+                .filter_map(|(_, v, _)| v.as_ref())
+                .any(crate::style::calc::Node::reads_keyboard_inset);
+        }
+    }
+    false
+}
+
+impl Kernel {
     #[cfg(debug_assertions)]
     fn assert_viewport_translates_synced(&self, env: &Env) {
         for slot in self.arena.relative.translates.iter() {

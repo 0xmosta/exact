@@ -22,7 +22,7 @@ pub(crate) use parse::{
     substitutes, without_percent, Refused, ABSOLUTE,
 };
 
-use super::env::{self, Edge, Env, SegmentVar, Side, TitleBarVar};
+use super::env::{self, Edge, Env, KeyboardInsetVar, SegmentVar, Side, TitleBarVar};
 use super::intern::{Table, Value};
 use super::targets::Target;
 use super::{Dimension, StyleId, ViewportUnit};
@@ -104,6 +104,9 @@ pub enum EnvTerm {
     /// `env(titlebar-area-<var>)` (Window Controls Overlay). No compact
     /// [`Dimension`] holds it: a length that reads it is always a tree.
     TitleBar(TitleBarVar),
+    /// `env(keyboard-inset-<var>)` (VirtualKeyboard API). No compact
+    /// [`Dimension`] holds it: a length that reads it is always a tree.
+    KeyboardInset(KeyboardInsetVar),
 }
 
 impl EnvTerm {
@@ -114,6 +117,7 @@ impl EnvTerm {
             EnvTerm::Inset(edge) => Some(f64::from(env.inset(edge))),
             EnvTerm::Segment(var, x, y) => env::resolve_wide(var, x, y, env),
             EnvTerm::TitleBar(var) => env.titlebar(var).map(f64::from),
+            EnvTerm::KeyboardInset(var) => Some(env.keyboard_inset(var)),
         }
     }
 }
@@ -447,6 +451,11 @@ impl Node {
         f(self) || self.children().any(|c| c.any(f))
     }
 
+    /// Whether any leaf reads a document `env(keyboard-inset-*)` variable.
+    pub(crate) fn reads_keyboard_inset(&self) -> bool {
+        self.any(&|n| matches!(n, Node::Env(EnvTerm::KeyboardInset(_))))
+    }
+
     /// Each custom property it reads, fallbacks included.
     pub(crate) fn names(&self, out: &mut Vec<Arc<str>>) {
         if let Node::Var(v) = self {
@@ -614,7 +623,7 @@ fn env_dimension(term: EnvTerm, plus: f32) -> Option<Dimension> {
     Some(match term {
         EnvTerm::Inset(edge) => Dimension::Env(edge, plus),
         EnvTerm::Segment(var, x, y) => Dimension::Segment(var, x, y, plus),
-        EnvTerm::TitleBar(_) => return None,
+        EnvTerm::TitleBar(_) | EnvTerm::KeyboardInset(_) => return None,
     })
 }
 
@@ -1065,6 +1074,19 @@ impl Comparison {
             t.any(&|n| matches!(n, Node::Value(_, Unit::Viewport(u)) if !u.is_container()))
         })
         .unwrap_or(false)
+    }
+
+    /// Whether it reads a document `env(keyboard-inset-*)` variable, a text's
+    /// fallbacks included.
+    pub(crate) fn reads_keyboard_inset(&self) -> bool {
+        self.with(|e| match e {
+            Entry::Tree(t) => t.any(&|n| matches!(n, Node::Env(EnvTerm::KeyboardInset(_)))),
+            Entry::Text { text, .. } => {
+                text.to_ascii_lowercase()
+                    .contains(super::env::KeyboardInsetVar::PREFIX)
+                    || text.contains('\\')
+            }
+        })
     }
 
     /// Whether it reads an observation, its box's own or a native target's

@@ -136,3 +136,18 @@ fn autocomplete_is_the_fields_attribute() {
     }
     assert!(!batch.contains("data-autocomplete"), "{batch}");
 }
+
+#[test]
+fn keyboard_inset_env_emits_verbatim_css_on_web() {
+    let src = "component App\n  view\n    column padding-bottom=\"env(keyboard-inset-height, 0px)\" padding-top=\"calc(env(keyboard-inset-top) + 4px)\"\n      text \"Hi\"\n";
+    let plan = contract::compile(src).unwrap();
+    let (_, batch) = Host::boot(&plan.encode(), NoData, Default::default(), "/").unwrap();
+    assert!(
+        batch.contains("padding-bottom:env(keyboard-inset-height, 0px)"),
+        "{batch}"
+    );
+    assert!(
+        batch.contains("padding-top:calc(4px + env(keyboard-inset-top))"),
+        "{batch}"
+    );
+}
