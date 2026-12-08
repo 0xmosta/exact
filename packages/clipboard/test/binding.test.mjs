@@ -59,6 +59,14 @@ test('a call over the 4 MiB request bound refuses DataError before it is sent', 
   expect(sent).toEqual([]);
 });
 
+test('a lone surrogate weighs three UTF-8 bytes and leaves the next character intact', async () => {
+  const { writeText } = await load('web');
+  const fit = 'x'.repeat((1 << 20) - 3) + '\uD800';
+  expect(await outcome(writeText(fit))).toBe('ok');
+  expect(await outcome(writeText(fit.slice(1) + '\u00e9'))).toBe('DataError');
+  expect(sent.map((b) => b.args.data)).toEqual([fit]);
+});
+
 test('a call refused at once supersedes no pending call; a later call sent first does', async () => {
   const { write, ClipboardItem } = await load('web');
   let resolveA;
