@@ -44,6 +44,9 @@ use sizing::Sizing;
 pub(super) use state::{create_state, update_state};
 pub(super) use traversal::{collections_json, invalidate_typography};
 
+pub(crate) type IntoViewTargetLink =
+    fn(&mut Tree, &Update<'_>, &IntoView) -> Result<Result<ViewId, String>, InstanceError>;
+
 pub(super) struct DataUpdate<'a> {
     pub frames: &'a [Frame],
     pub follow: bool,

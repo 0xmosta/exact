@@ -57,11 +57,11 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-/// List engine entries (LLP 1047 D3; LLP 1047.000 §9), reached only through
-/// [`LISTS`]. `RunnerLinks::ALL` and the web collections capability name it;
-/// artifacts without virtualized lists carry no engine. Admission (D6)
+/// List engine entries (LLP 1047 D3; LLP 1047.000 §9).
+/// Artifacts without virtualized lists carry no engine. Admission (D6)
 /// refuses virtualized lists when this table is absent.
 pub struct ListLinks {
+    pub(crate) browser_into_view_target: Option<collection::IntoViewTargetLink>,
     create: CreateList,
     update: UpdateList,
     typography: ListTypography,
@@ -85,7 +85,6 @@ type IntoViewLink = fn(
     &collection::IntoView,
     &mut Option<collection::IntoView>,
 ) -> Result<collection::IntoViewStatus, InstanceError>;
-
 type ScrollAnchorLink = fn(&Tree, &Kernel, ViewId, f64, f64, f64, f64) -> Option<(Value, f64)>;
 type RevealIndexLink = fn(&mut Tree, &mut Update<'_>, ViewId, usize) -> Result<bool, InstanceError>;
 
@@ -105,6 +104,7 @@ type ListTypography = fn(&mut [Child], &mut Update<'_>, &[Frame]) -> Result<(), 
 
 /// The list engine.
 pub static LISTS: ListLinks = ListLinks {
+    browser_into_view_target: None,
     create: collection::create_state,
     update: collection::update_state,
     typography: collection::invalidate_typography,
@@ -115,6 +115,11 @@ pub static LISTS: ListLinks = ListLinks {
     scroll_anchor: Tree::collection_scroll_anchor,
     kept_json: Tree::kept_positions_json,
     covered: Tree::set_list_covered,
+};
+/// The browser applies relative scrolls before starting a later keyed reveal.
+pub static BROWSER_LISTS: ListLinks = ListLinks {
+    browser_into_view_target: Some(Tree::resolve_into_view_target),
+    ..LISTS
 };
 
 /// A list engine's state where the plan has no way to reach it: admission
@@ -1450,33 +1455,24 @@ impl NodeInst {
 impl RegionInst {
     fn site(&self, view: ViewId, path: &mut Vec<InstanceStep>) -> Option<(NodesId, u32)> {
         let walk = |roots: &[Child], path: &mut Vec<InstanceStep>| -> Option<(NodesId, u32)> {
-            for c in roots {
-                let found = match c {
-                    Child::Node(n) => n.site(view, path),
-                    Child::Region(r) => r.site(view, path),
-                };
-                if found.is_some() {
-                    return found;
-                }
-            }
-            None
+            roots.iter().find_map(|c| match c {
+                Child::Node(n) => n.site(view, path),
+                Child::Region(r) => r.site(view, path),
+            })
         };
+        let region = self.region;
         match &self.active {
             Active::Arm { roots, arm, .. } => {
-                path.push(InstanceStep::Arm {
-                    region: self.region,
-                    arm: *arm,
-                });
-                if let Some(found) = walk(roots, path) {
-                    return Some(found);
-                }
-                path.pop();
-                None
+                path.push(InstanceStep::Arm { region, arm: *arm });
+                walk(roots, path).or_else(|| {
+                    path.pop();
+                    None
+                })
             }
             Active::Rows { rows } => {
                 for r in rows {
                     path.push(InstanceStep::Row {
-                        region: self.region,
+                        region,
                         key: r.key.clone(),
                     });
                     if let Some(found) = walk(&r.roots, path) {
@@ -1492,7 +1488,6 @@ impl RegionInst {
 
 #[cfg(test)]
 mod order_tests;
-
 #[cfg(test)]
 mod site_tests;
 #[cfg(test)]

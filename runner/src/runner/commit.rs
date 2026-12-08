@@ -954,21 +954,7 @@ impl<D: DataSource> Runner<D> {
                 s
             })
             .collect();
-        // `scrollIntoView` of a list's row is the runner's own (LLP
-        // 1070.000): it runs in this commit, after the update, and never
-        // reaches a host. An element's (its id and three options, not the
-        // row form's seven arguments) is the host's, as `focus` is.
-        let stated: Vec<Command> = self.commands.drain(first_command..).collect();
-        for command in stated {
-            if command.name != "scrollIntoView" || command.args.len() != 7 {
-                self.commands.push(command);
-                continue;
-            }
-            match crate::list_api::IntoView::from_command(&command.args) {
-                Ok(request) => self.into_view.push(request),
-                Err(why) => self.log(format!("scrollIntoView refused: {why}")),
-            }
-        }
+        let deferred_reveals = self.collect_into_views(first_command);
         let mut result = self.update();
         if let (Ok(receipt), Some((key, old))) = (&mut result, rewrite) {
             if !receipt.renewed.contains(&key)
@@ -994,6 +980,7 @@ impl<D: DataSource> Runner<D> {
             for c in &mut self.commands[first_command..] {
                 c.batch = receipt.batch;
             }
+            self.bind_deferred_into_views(deferred_reveals);
             for line in commands {
                 self.log(line);
             }

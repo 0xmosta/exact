@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { webCompiler } from './module.mjs';
-import { hostFixtureFile, glueCase, glueNode, glueDeclarations } from '../web/tests/glue-fixture.mjs';
+import { hostFixtureFile, glueNode, glueDeclarations } from '../web/tests/glue-fixture.mjs';
 import { test, expect } from 'bun:test';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { builtFile } from './content-names.mjs';
@@ -296,7 +296,7 @@ test('the trace commands are refused in the journal', async () => {
 test.each([false, true])('a saved scheme waits beneath a grid copy pin (wasm: %s)', async wasm => {
   const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');
   const scheme = source('../web/scheme.js');
-  const command = glueCase(source('../web/wasm/commit.js'), 'command');
+  const command = glueDeclarations(source('../web/wasm/commit.js'), ['runCommand']);
   const boot = glueDeclarations(source('../web/wasm/boot.js'), ['restoreStore', 'bootNow', 'reportColors']);
   const client = glueNode(source('./dev.mjs'), n => n.type === 'VariableDeclarator' && n.id.name === 'client' && n.init);
   const boundary = glueNode(source('./dev.mjs'), n => n.type === 'FunctionDeclaration' && n.id.name === 'replacementBoundary' && n);
@@ -343,7 +343,7 @@ test.each([false, true])('a saved scheme waits beneath a grid copy pin (wasm: %s
           appRootFontSize: noop, startClock: noop, afterPaint: noop, loadGpuIfNeeded: noop,
         };
         services.host = services;
-        const dispatch = new Function('host', 'AGENT_ADMITTED', `return batch=>{for(const op of batch.ops){switch(op.op){${command}}}}`)(services, true);
+        const dispatch = new Function('host', 'AGENT_ADMITTED', `${command}\nreturn batch=>{for(const op of batch.ops) runCommand(op);}`)(services, true);
         services.applyBatch = dispatch;
         const bootNow = new Function(...Object.keys(services), `${boot}; return bootNow;`)(...Object.values(services));
         await bootNow(new Uint8Array([1]), null, () => true, null, true);
@@ -487,7 +487,7 @@ component App
 }, 600000);
 
 test.each([false, true])('named windows restore normally outside a development grid (wasm: %s)', async wasm => {
-  const command = glueCase(readFileSync(new URL('../web/wasm/commit.js', import.meta.url), 'utf8'), 'command');
+  const command = glueDeclarations(readFileSync(new URL('../web/wasm/commit.js', import.meta.url), 'utf8'), ['runCommand']);
   const scheme = readFileSync(new URL('../web/scheme.js', import.meta.url), 'utf8');
   const server = Bun.serve({ port: 0, fetch(request) {
     const url = new URL(request.url);
@@ -506,7 +506,7 @@ test.each([false, true])('named windows restore normally outside a development g
       globalThis.exact = {};
       document.documentElement.style.colorScheme = '';
       if (wasm) {
-        const choose = new Function('value', 'restoring = false', `const host={restoringScheme:restoring};const AGENT_ADMITTED=false;for(const op of [{op:'command',name:'setScheme',args:[value]}]){switch(op.op){${command}}}`);
+        const choose = new Function('value', 'restoring = false', `${command}\nconst host={restoringScheme:restoring};const AGENT_ADMITTED=false;runCommand({name:'setScheme',args:[value]});`);
         choose('dark', true);
         const restored = document.documentElement.style.colorScheme;
         choose('light');

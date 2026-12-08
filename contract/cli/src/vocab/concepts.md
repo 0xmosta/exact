@@ -101,12 +101,12 @@ component App
   The optional key is text; the offset is signed CSS pixels into the row on the list's axis.
 - `scrollBy(x, y)` scrolls the document viewport by CSS pixels (`Window.scrollBy`) and
   `scrollBy(id, x, y)` scrolls a named container (`Element.scrollBy`), both clamped to
-  the scroller's travel (zero travel moves zero). Web JS and painted hosts run both.
-  Terminal and watchOS refuse `scrollBy(x, y)` at compile time; iOS, macOS, tvOS and
-  watchOS refuse it in `exact-bake` and at boot; terminal and the wasm web host refuse
-  it at boot (the wasm web build accepts it). In a dev loop an Apple or wasm client
-  refuses a plan that adds it by name at boot, and `scrollBy(x, y)` neither follows nor
-  releases a `scroll document` with `scrollFollowEnd`.
+  the scroller's travel (zero travel moves zero). Both web targets (JS and wasm) and
+  painted hosts run both. Terminal and watchOS refuse `scrollBy(x, y)` at compile time.
+  iOS, macOS, tvOS and watchOS refuse it in `exact-bake` and at boot. The terminal
+  also refuses it at boot. In a dev loop an Apple client refuses a plan that adds it
+  by name at boot. `scrollBy(x, y)` neither follows nor releases a `scroll document`
+  with `scrollFollowEnd`.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
   nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`).
 

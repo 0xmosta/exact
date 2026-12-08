@@ -84,10 +84,14 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
   function activity(s) {
     let a = ports.get(s.port);
     if (!a) {
-      a = { port: s.port, lists: new Set(), moving: false, quiet: null, ownEnd: false };
+      a = { port: s.port, lists: new Set(), moving: false, quiet: null, ownEnd: false, relative: null };
       // An end that answers the glue's own write (one since the last end) is not the reader's. It also lands any of
       // the glue's own animations in the port.
-      a.ended = () => { if (a.ownEnd) a.ownEnd = false; else ended(a); for (const o of a.lists) animationEnded(o); };
+      a.ended = () => {
+        if (a.ownEnd) a.ownEnd = false;
+        else { clearRelative(a); ended(a); }
+        for (const o of a.lists) animationEnded(o);
+      };
       s.eventTarget.addEventListener('scrollend', a.ended, { passive: true });
       ports.set(s.port, a);
     }
@@ -100,7 +104,25 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
     if (a.lists.size) return;
     s.eventTarget.removeEventListener('scrollend', a.ended);
     clearTimer(a.quiet);
+    clearRelative(a);
     ports.delete(s.port);
+  }
+  function clearRelative(a) {
+    if (a.relative === null) return;
+    clearTimer(a.relative);
+    a.relative = null;
+  }
+  function noteRelative(a) {
+    clearRelative(a);
+    a.relative = setTimer(() => { a.relative = null; }, QUIET);
+  }
+  function stopRelative(a) {
+    if (a.relative === null) return;
+    clearRelative(a);
+    const port = a.port;
+    const scroller = port === doc.scrollingElement ? doc.defaultView : port;
+    scroller.scrollTo({ left: port.scrollLeft, top: port.scrollTop, behavior: 'instant' });
+    for (const s of a.lists) s.stoppedIn = frames;
   }
   const tell = a => { for (const s of a.lists) enqueue(s, true); };
   // The port's offset read: a move found there is the reader's motion, wherever it is first seen (the report, the
@@ -108,13 +130,15 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
   // (`hostMoves`). Whether it changed.
   function readScroll(s, live = false) {
     const changed = scrollChanged(s, live);
-    if (changed && !hostMoves(s)) moved(s.activity);
+    if (changed && s.activity.relative !== null) noteRelative(s.activity);
+    else if (changed && !hostMoves(s)) moved(s.activity);
     return changed;
   }
   // The port moves by the glue's own smooth correction, of any list in it: one running, or one stopped this frame,
   // whose last position the page reads a frame later (`stopAnimation`). One that landed did so at its `scrollend`,
   // which the browser fires after that frame's `scroll` events.
   const hostMoves = s => {
+    if (s.activity.relative !== null) return true;
     for (const o of s.activity.lists) if (o.animating != null || o.stoppedIn === frames) return true;
     return false;
   };
@@ -286,6 +310,7 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
   // creep (two corrections: 2 px). It holds only while the port still reads exactly that.
   function place(s, at, smooth) {
     const name = AXES[s.axis].offset, was = s.port[name];
+    clearRelative(s.activity);
     const A = AXES[s.axis], max = refreshMaxOffset(s);
     if (!smooth && Math.abs(at - was) <= 0.5) {
       s.exact = at >= 0 && at <= max && Math.abs(at - was) < 1 ? { at, read: was } : null;
@@ -494,6 +519,7 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
   }
   function move(s, at) {
     const name = AXES[s.axis].offset, was = s.port[name];
+    clearRelative(s.activity);
     s.port[name] = at; s.offset = s.port[name]; s.travel = null; s.exact = null;
     if (s.offset !== was) s.owesScroll = s.positionEventPending = s.activity.ownEnd = true;
     echo(s);
@@ -711,6 +737,7 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
         // on the next callback; revision/height-only refinements keep their cap.
         const epochs = new Map(s.rows.map(row => [row.view, row.epoch]));
         const freshRows = snapshot.rows.some(row => epochs.get(row.view) !== row.epoch);
+        const newRequest = snapshot.lastRequest !== s.snapshot.lastRequest;
         s.snapshot = snapshot;
         for (const [side, fixed] of (snapshot.fixed ?? []).entries()) for (const id of fixed.roots) {
           // The list's child that holds the root: its item shell, or the root itself.
@@ -729,6 +756,8 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
         for (const row of s.rows) rowOwners.set(row.el, s);
         el.style.overflowAnchor = 'none';
         readScroll(s); // catches new user scroll before its scroll event runs
+        // Even an already aligned reveal takes over the port from a smooth scrollBy.
+        if (newRequest) stopRelative(s.activity);
         // A gesture counts against the request it began after: a new one starts with none. A request that ends or is
         // replaced takes its animation with it, stopped where it is (LLP 1070.000 §2.5), as CSSOM View's next scroll
         // aborts a smooth one; a newer request is admitted from the report that follows.
@@ -865,6 +894,28 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
       const s = states.get(view);
       if (s && s.port === s.el && AXES[s.axis].offset === name) jumpTo(s, at);
       else { const el = views.get(view); if (el) el[name] = at; }
+    },
+    // The next action or reveal needs the port the authored scroll reached.
+    // The browser's scrollBy already superseded any smooth write to it.
+    reportRelativeScroll(port, x, y) {
+      const activity = ports.get(port);
+      if (!activity) return;
+      if ((x || y) && getComputedStyle(port === doc.scrollingElement ? doc.documentElement : port).scrollBehavior === 'smooth') noteRelative(activity);
+      else clearRelative(activity);
+      const changed = [];
+      for (const s of activity.lists) {
+        const at = scrollOffset(port, s.axis), moved = at !== s.offset;
+        if (!moved && !authored(s) && s.animating == null) continue;
+        if (moved) activity.ownEnd = true;
+        s.animating = s.owed = s.stoppedIn = s.travel = null;
+        s.exact = s.clamp = s.clampAt = null;
+        s.offset = at;
+        s.jumpedAt = ++s.sequence;
+        if (s.seeking) s.input = true;
+        enqueue(s, true);
+        changed.push(s);
+      }
+      if (!delivering) for (const s of changed) flush(true, s, true, true);
     },
     // The agent's `clock settle` (LLP 1070 G3): report every list until a
     // round sends nothing, reading layout now rather than waiting for the

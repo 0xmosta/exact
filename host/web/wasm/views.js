@@ -469,6 +469,7 @@ export function applyProps(el, set, clear, adopting = false) {
     if (name === "scrollFollowEnd") {
       followScroll(el, false);
     } else if (name === "scrollTop" || name === "scrollLeft") {
+      delete el["$" + name];
       const pending = pendingScrolls.get(el);
       if (pending) {
         delete pending[name];

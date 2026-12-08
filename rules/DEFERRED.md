@@ -2978,12 +2978,12 @@ in source.
 
 **Admitted (Charlie, 2026-12-05, #2785 item 6; LLP 1010 §6.5, LLP 1101.004 R3):**
 `scrollBy(x, y)` (two numeric arguments, no `id`) scrolls the current window's
-document viewport by CSS pixels, clamped to its travel, as `Window.scrollBy` does;
-zero travel accepts the command and moves zero. The web's JS target and painted
-hosts (Linux, Android, Windows) run it. The terminal (which has no page scroller)
-and watchOS refuse it by name in lowering; iOS, macOS, tvOS and watchOS refuse it
-in `exact-bake` and at boot; the terminal and the wasm web host refuse it at boot
-(the wasm web build accepts it, and a dev loop reaches Apple and wasm clients,
-which refuse the plan at boot). It neither follows nor releases a `scroll document`
-with `scrollFollowEnd`. Reserved document IDs, `scrollBy` on Apple and the wasm
-web host, `scrollTo` and document `scrollMetrics` remain deferred.
+document viewport by CSS pixels, clamped to its travel, as `Window.scrollBy` does.
+Zero travel accepts the command and moves zero. Both web targets (JS and wasm)
+and painted hosts (Linux, Android, Windows) run it. The terminal (which has no
+page scroller) and watchOS refuse it by name in lowering. iOS, macOS, tvOS and
+watchOS refuse it in `exact-bake` and at boot. The terminal also refuses it at
+boot. In a dev loop a save that adds it reaches an Apple client, which refuses the
+plan at boot. The command neither follows nor releases a `scroll document` with
+`scrollFollowEnd`. Reserved document IDs, `scrollBy` on Apple, `scrollTo` and
+document `scrollMetrics` remain deferred.

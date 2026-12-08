@@ -70,8 +70,6 @@ pub enum HostError {
     RuntimeIdExhausted,
     /// The plan uses these capabilities, which this artifact doesn't link (LLP 1047 D6).
     Unlinked(String),
-    /// The plan runs a command this host does not support (LLP 1010 §6.5).
-    Unsupported(&'static str),
 }
 
 impl std::fmt::Display for HostError {
@@ -848,7 +846,15 @@ impl<D: DataSource> Host<D> {
         block: &str,
         inline: &str,
     ) -> String {
-        match self.runner.scroll_into_view_at(view, key, block, inline) {
+        let receipt = self.runner.scroll_into_view_at(view, key, block, inline);
+        self.finish_into_view(receipt)
+    }
+
+    fn finish_into_view(
+        &mut self,
+        receipt: Result<exact_kernel::CommitReceipt, RunnerError>,
+    ) -> String {
+        match receipt {
             Ok(receipt) => {
                 let at_ms = self.runner.now_ms();
                 self.batch_for(&[Timed { at_ms, receipt }], None)
@@ -1475,14 +1481,11 @@ impl<D: DataSource> Host<D> {
         }
     }
 
-    /// The roots the page holds: every root but a head.
     fn page_roots(&self) -> Vec<ViewId> {
         let mut roots = self.runner.roots();
         roots.retain(|root| !self.heads.contains(root));
         roots
     }
-
-    /// Sends the runner's active `<head>` only when it changes (LLP 1048.003 D1).
     fn emit_head(&mut self, batch: &mut Batch) {
         if !std::mem::take(&mut self.head_dirty) {
             return;
