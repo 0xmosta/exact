@@ -355,6 +355,20 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
     }
     @objc private func escape() { host?.closeRequest(self) }
     override func accessibilityPerformEscape() -> Bool { host?.closeRequest(self) ?? false }
+    /// Sample UIKit's `OwnerUpdateIOS` for this dialog sheet, translating the controller-root
+    /// sample into `scroller`'s already-inset content rect (LLP 1123 D2, D7).
+    func sampleDialogOwnerUpdate() -> OwnerUpdateIOS? {
+        guard !topLayer, let presenter = host?.presenter, let view = viewIfLoaded, view.window != nil else { return nil }
+        var update = OwnerUpdateIOS.sample(controller: self, view: view, session: presenter.session?.view)
+        let inset = scroller.adjustedContentInset
+        let contentSize = CGSize(
+            width: max(0, scroller.bounds.width - inset.left - inset.right),
+            height: max(0, scroller.bounds.height - inset.top - inset.bottom)
+        )
+        update.insetContentSpace(by: inset, size: contentSize, insetsMarginsFromSafeArea: view.insetsLayoutMarginsFromSafeArea)
+        update.holdsEditor = presenter.ownsKeyboard(in: scroller)
+        return update
+    }
     /// The dialog this presents, once it is in the scroller.
     package var dialog: NodeView? { scroller.subviews.lazy.compactMap { $0 as? NodeView }.first }
     /// The author's `::backdrop` colour, nil where none is written.
@@ -659,12 +673,18 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
             let scroller = entry.controller.scroller
             guard scroller.window != nil, !scroller.bounds.isEmpty,
                   let height = entry.controller.availableHeight, height > 0 else { return nil }
-            // The top layer's block is the window, as HTML's is the viewport.
-            if entry.controller.topLayer { return (entry.dialog.id, HostBlock(width: .size(scroller.bounds.width), height: .fit(height))) }
+            // Top-layer dialogs keep the kernel's implied viewport block (`Holder::TopLayer`) so they
+            // project the session band into their geometry instead of acting as bandless owners (LLP 1123 D7)
+            if entry.controller.topLayer { return nil }
             let inset = scroller.adjustedContentInset
             let size = CGSize(width: max(0, scroller.bounds.width - inset.left - inset.right), height: height)
             return (entry.dialog.id, HostBlock(width: .size(size.width), height: .fit(size.height)))
         }
+    }
+    func ownerUpdate(for dialogID: UInt32) -> OwnerUpdateIOS? {
+        guard let entry = entries.first(where: { $0.dialog.id == dialogID && !$0.closing }),
+              !entry.controller.topLayer else { return nil }
+        return entry.controller.sampleDialogOwnerUpdate()
     }
     func containingBlockChanged() { presenter?.owners.publish(); contentMoved() }
     /// A popover over a sheet is in its presentation container, outside

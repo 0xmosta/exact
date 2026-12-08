@@ -62,5 +62,36 @@ final class RouteAllocationIOSTests: XCTestCase {
             XCTAssertEqual(shown.navigationItem.verticalBarCompressionBehavior, .automatic)
         }
     }
+
+    func testSwitchingExtendedLayoutToNoneMovesOpenRouteBelowNavigationBar() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "a route's controller is in a window") }
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        let presenter = Presenter()
+        let node = NodeView(id: 1, kind: "view", presenter: presenter)
+        node.props["navigationExtendedLayout"] = "all"
+        let route = RouteController(node)
+        route.title = "Extended"
+        let nav = UINavigationController(rootViewController: route)
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        self.window = window
+        route.followAllocation()
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.1))
+        let mask: UIView.AutoresizingMask = route.view.autoresizingMask
+        XCTAssertEqual(mask, [.flexibleWidth, .flexibleHeight])
+        let before = route.view.convert(route.view.bounds, to: window)
+        XCTAssertEqual(before.minY, 0, accuracy: 0.5)
+
+        node.props["navigationExtendedLayout"] = "none"
+        route.followAllocation()
+        until("the open route moves below the navigation bar") {
+            let after = route.view.convert(route.view.bounds, to: window)
+            return after.minY > 0 && after.height > 200
+        }
+        let after = route.view.convert(route.view.bounds, to: window)
+        XCTAssertGreaterThan(after.minY, 0)
+        XCTAssertGreaterThan(after.height, 200)
+    }
 }
 #endif

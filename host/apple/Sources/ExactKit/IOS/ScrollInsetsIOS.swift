@@ -273,8 +273,25 @@ package struct ScrollInsetsIOS: Equatable {
     /// overlap at the current offsets of the scroll views above, and it holds Exact's own writes to
     /// the owner's controller, which D11's writers are to take out.
     package static func band(of scroll: UIView, in owner: UIView, insets: UIEdgeInsets? = nil) -> [CGFloat] {
+        let resolved: UIEdgeInsets
+        if let insets {
+            resolved = insets
+        } else if let controller = ViewPresentation.controller(for: owner, layout: true),
+                  controller.viewIfLoaded === owner,
+                  let ledger = ContributionsIOS.existing(on: controller), !ledger.entries.isEmpty {
+            let raw = owner.safeAreaInsets
+            let effect = ledger.entries.map(\.effect).reduce(UIEdgeInsets.zero) {
+                UIEdgeInsets(top: $0.top + $1.top, left: $0.left + $1.left, bottom: $0.bottom + $1.bottom, right: $0.right + $1.right)
+            }
+            resolved = UIEdgeInsets(
+                top: max(0, raw.top - effect.top), left: max(0, raw.left - effect.left),
+                bottom: max(0, raw.bottom - effect.bottom), right: max(0, raw.right - effect.right)
+            )
+        } else {
+            resolved = owner.safeAreaInsets
+        }
         let whole = scroll.convert(owner.bounds, from: owner), frame = scroll.bounds
-        let safe = scroll.convert(owner.bounds.inset(by: insets ?? owner.safeAreaInsets), from: owner)
+        let safe = scroll.convert(owner.bounds.inset(by: resolved), from: owner)
         let depth = { (value: CGFloat, most: CGFloat) in min(max(0, value), max(0, most)) }
         return [depth(safe.minY - frame.minY, safe.minY - whole.minY), depth(frame.maxX - safe.maxX, whole.maxX - safe.maxX),
                 depth(frame.maxY - safe.maxY, whole.maxY - safe.maxY), depth(safe.minX - frame.minX, safe.minX - whole.minX)]

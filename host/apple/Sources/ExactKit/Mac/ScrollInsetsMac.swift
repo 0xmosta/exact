@@ -237,7 +237,22 @@ package struct ScrollInsetsMac: Equatable {
     /// area (`NSView.safeAreaRect`), at most that area's depth on each edge (D9), whether or not
     /// either is flipped.
     package static func band(of scroll: NSView, in owner: NSView) -> [CGFloat] {
-        let whole = scroll.convert(owner.bounds, from: owner), safe = scroll.convert(owner.safeAreaRect, from: owner)
+        let safeInOwner: NSRect
+        if let ledger = ContributionsMac.existing(on: owner), !ledger.entries.isEmpty {
+            let raw = owner.safeAreaInsets
+            let added = ledger.entries.reduce(NSEdgeInsetsZero) {
+                NSEdgeInsets(top: $0.top + $1.insets.top, left: $0.left + $1.insets.left,
+                             bottom: $0.bottom + $1.insets.bottom, right: $0.right + $1.insets.right)
+            }
+            let top = max(0, raw.top - added.top), bottom = max(0, raw.bottom - added.bottom)
+            let left = max(0, raw.left - added.left), right = max(0, raw.right - added.right)
+            let b = owner.bounds
+            let y = owner.isFlipped ? b.minY + top : b.minY + bottom
+            safeInOwner = NSRect(x: b.minX + left, y: y, width: max(0, b.width - left - right), height: max(0, b.height - top - bottom))
+        } else {
+            safeInOwner = owner.safeAreaRect
+        }
+        let whole = scroll.convert(owner.bounds, from: owner), safe = scroll.convert(safeInOwner, from: owner)
         let frame = scroll.bounds, flipped = scroll.isFlipped
         let depth = { (value: CGFloat, most: CGFloat) in min(max(0, value), max(0, most)) }
         let above = flipped ? depth(safe.minY - frame.minY, safe.minY - whole.minY) : depth(frame.maxY - safe.maxY, whole.maxY - safe.maxY)

@@ -21,10 +21,10 @@ package protocol DialogHosting: AnyObject {
     func framed(_ node: NodeView)
     func children(_ parent: UIView, _ wanted: [NodeView])
     func reset()
+    func ownerUpdate(for dialogID: UInt32) -> OwnerUpdateIOS?
     #if os(iOS)
     func refreshFittedSheets()
     func fittedPublication(for dialogID: UInt32, block: HostBlock) -> FittedPublication?
-    func ownerUpdate(for dialogID: UInt32) -> OwnerUpdateIOS?
     func rollbackFittedPublications()
     func commitFittedPublications()
     func takeClearedFitUnsettled() -> [UInt32]
@@ -84,10 +84,10 @@ package final class NoDialogs: DialogHosting {
     package func framed(_ node: NodeView) {}
     package func children(_ parent: UIView, _ wanted: [NodeView]) {}
     package func reset() {}
+    package func ownerUpdate(for dialogID: UInt32) -> OwnerUpdateIOS? { nil }
     #if os(iOS)
     package func refreshFittedSheets() {}
     package func fittedPublication(for dialogID: UInt32, block: HostBlock) -> FittedPublication? { nil }
-    package func ownerUpdate(for dialogID: UInt32) -> OwnerUpdateIOS? { nil }
     package func rollbackFittedPublications() {}
     package func commitFittedPublications() {}
     package func takeClearedFitUnsettled() -> [UInt32] { [] }

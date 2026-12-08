@@ -224,7 +224,16 @@ package final class BlockHost {
     /// Take an owner's update from its container where it changed since the last (`samplesOwners`).
     private func sample(_ node: NodeView, in container: NSView) {
         guard samplesOwners, entries[node.id]?.owner == true else { return }
-        let update = OwnerUpdateMac.sample(container, session: presenter?.session?.view)
+        var update = OwnerUpdateMac.sample(container, session: presenter?.session?.view)
+        if let presenter, container.window != nil {
+            var facts: [OwnerUpdateWire.ScrollFact] = []
+            for (id, child) in presenter.views {
+                guard let sv = child.scroll, sv.window === container.window, sv.isDescendant(of: node) else { continue }
+                facts.append(.init(view: id, geometry: OwnerUpdateMac.scrollGeometry(of: sv)))
+            }
+            facts.sort { $0.view < $1.view }
+            update.scrollFacts = facts
+        }
         guard toldUpdates[node.id] != update else { return }
         toldUpdates[node.id] = update
         pending[node.id] = update
@@ -308,6 +317,11 @@ package final class BlockHost {
         pending.removeAll()
         toldSession = nil
         turns = 0
+    }
+
+    /// Whether `view` lies inside any hosted content owner's subtree.
+    func isInsideOwner(_ view: NSView) -> Bool {
+        entries.values.contains { $0.owner && view.isDescendant(of: $0.node) }
     }
 
     /// Whether any block table currently tracks `id`.

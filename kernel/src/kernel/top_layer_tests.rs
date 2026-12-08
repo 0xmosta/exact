@@ -603,3 +603,58 @@ fn a_popovers_insets_place_it_by_the_css_rules() {
     let (x, _) = place(&rtl, &pulled, OFFER);
     assert_eq!(x, 720.0, "the right inset and margin, not a clamped width");
 }
+
+#[test]
+fn modal_dialog_centers_in_top_layer_and_observes_session_band_overlap() {
+    let mut k = Kernel::with_monospace();
+    let ops = vec![
+        Op::CreateView {
+            id: 1,
+            node_type: NodeType::View,
+        },
+        Op::CreateView {
+            id: 2,
+            node_type: NodeType::View,
+        },
+        Op::SetProp {
+            id: 2,
+            prop: PropId::SemanticTag,
+            value: "dialog".into(),
+        },
+        style(
+            1,
+            &[(StyleId::Width, n(390.0)), (StyleId::Height, n(844.0))],
+        ),
+        style(
+            2,
+            &[
+                (StyleId::Width, n(280.0)),
+                (StyleId::Height, n(180.0)),
+                (
+                    StyleId::PaddingLeft,
+                    t("var(--exact-safe-area-inset-top, 0px)"),
+                ),
+            ],
+        ),
+        Op::SetChildren {
+            id: 1,
+            children: vec![2],
+        },
+        Op::AttachRoot { id: 1 },
+    ];
+    k.apply(0, 1, &ops).unwrap();
+    k.set_viewport_basis(390.0, 844.0).unwrap();
+    k.measure_dialog(2, true);
+    k.set_session_band([47.0, 0.0, 34.0, 0.0]).unwrap();
+    k.compute_layout(1, Offer::definite(390.0, 844.0)).unwrap();
+    // Centred modal dialog clears both top and bottom session bands
+    let (x, y) = k.top_layer_origin(2, (390.0, 844.0)).unwrap();
+    assert_eq!((x, y), (55.0, 332.0));
+    assert_eq!(k.observation(2).unwrap(), [Some(0.0); 4]);
+    // Authored `top: 0` places the dialog against the top safe area
+    k.apply(0, 2, &[style(2, &[(StyleId::Top, n(0.0))])])
+        .unwrap();
+    k.compute_layout(1, Offer::definite(390.0, 844.0)).unwrap();
+    assert_eq!(k.top_layer_origin(2, (390.0, 844.0)).unwrap().1, 0.0);
+    assert_eq!(k.observation(2).unwrap()[0], Some(47.0));
+}

@@ -1162,9 +1162,12 @@ impl Kernel {
             .computed_source(root, crate::StyleId::Direction)
             .direction
             == crate::generated::Direction::Rtl;
+        let modal_dialog = node.props.str(crate::PropId::SemanticTag) == Some("dialog")
+            && node.props.str(crate::PropId::Popover).is_none();
         // CSS 2 §10.3.7 and §10.6.4: with both insets, an `auto` margin
         // takes the room left and two share it; across, a negative share
         // leaves the start margin zero (the end one in RTL), down it stays.
+        // Center modal dialogs without explicit insets like HTML `inset: 0; margin: auto`
         let axis = |inset: [crate::Dimension; 2],
                     margin: [crate::Dimension; 2],
                     at: f32,
@@ -1195,6 +1198,7 @@ impl Kernel {
                 }
                 (Some(start), None) => start + at,
                 (None, Some(end)) => from_end(end),
+                (None, None) if modal_dialog => ((room - size) / 2.0).max(0.0),
                 (None, None) => at,
             }
         };

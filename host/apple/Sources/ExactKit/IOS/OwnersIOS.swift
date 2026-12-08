@@ -409,6 +409,23 @@ package final class OwnerBlocks {
             presenter.navigation.filterOwnerUpdate(&update, for: route, view: view, commit: writeOrdinaryBand)
         }
         if writeOrdinaryBand { view.ordinaryBand = paired.flatMap { _ in update.band } }
+        var scrollFacts: [OwnerUpdateWire.ScrollFact] = []
+        var consumedBands: [OwnerUpdateWire.ConsumedBand] = []
+        for (id, node) in presenter.views {
+            guard let sv = node.scrollView, sv.window != nil, sv.isDescendant(of: view),
+                  ViewPresentation.controller(for: node, layout: true) === controller else { continue }
+            scrollFacts.append(.init(view: id, geometry: OwnerUpdateIOS.scrollGeometry(of: sv)))
+            if let consumer = sv as? BandConsumer {
+                let c = consumer.consumedBand
+                if c.contains(where: { $0 != 0 }) {
+                    consumedBands.append(.init(view: id, edges: .init(top: c[0], right: c[1], bottom: c[2], left: c[3])))
+                }
+            }
+        }
+        scrollFacts.sort { $0.view < $1.view }
+        consumedBands.sort { $0.view < $1.view }
+        update.scrollFacts = scrollFacts
+        update.consumedBands = consumedBands
         return update
     }
     /// The scrollers to write from their terms once the batch's frames stand (`writeScrollers`): those whose terms the
@@ -1019,10 +1036,10 @@ package final class OwnerBlocks {
                     continue
                 }
             }
+            #endif
             if samplesOwners, let update = presenter.dialogs.ownerUpdate(for: id) {
                 sampled[id] = update
             }
-            #endif
             now[id] = (block, nil)
         }
         for (route, view, block, shown, presented) in routes {

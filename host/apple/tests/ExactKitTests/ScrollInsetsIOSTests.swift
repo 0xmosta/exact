@@ -201,6 +201,23 @@ final class ScrollInsetsIOSTests: XCTestCase {
                 exact.removeFromSuperview(); uikit.removeFromSuperview()
             }
         }
+        // Check pure D14 indicator math across signed terms on bare-band edges, large-title inline
+        // collapse, and padding masks shallower and deeper than the obstruction (LLP 1123 D14)
+        var signedRows = ScrollInsetsIOS.Rows()
+        signedRows.verticalIndicator = [0, -10, -8, 0]
+        signedRows.horizontalIndicator = [0, -10, -8, 0]
+        let bareBand = ScrollInsetsIOS.insets(terms: .init(), rows: signedRows, band: [59, 0, 34, 0],
+                                              platform: [0, 0, 0, 0], device: [59, 0, 34, 0])
+        XCTAssertEqual(bareBand.verticalIndicator.bottom, -8, "negative authored term on bare band stays signed without adding device band")
+        let titleCollapsed = ScrollInsetsIOS.insets(terms: .init(), rows: .init(), band: [110, 0, 34, 0],
+                                                    platform: [0, 0, 0, 0], device: [59, 0, 34, 0], title: 54)
+        XCTAssertEqual(titleCollapsed.verticalIndicator.top, 0, "collapsed inline title within device band yields bare-band 0")
+        let shallowMask = ScrollInsetsIOS.insets(terms: .init(), rows: .init(), band: [96, 0, 34, 0],
+                                                 platform: [0, 0, 0, 0], device: [59, 0, 34, 0], mask: [20, 0, 0, 0])
+        XCTAssertEqual(shallowMask.verticalIndicator.top, 96, "mask shallower than obstruction keeps obstruction depth")
+        let deepMask = ScrollInsetsIOS.insets(terms: .init(), rows: .init(), band: [96, 0, 34, 0],
+                                              platform: [0, 0, 0, 0], device: [59, 0, 34, 0], mask: [120, 0, 0, 0])
+        XCTAssertEqual(deepMask.verticalIndicator.top, 120, "mask deeper than obstruction acts as floor")
     }
 
     func testTheTermsAndRowsAreReadAsTheKernelAndTheHostGiveThem() throws {

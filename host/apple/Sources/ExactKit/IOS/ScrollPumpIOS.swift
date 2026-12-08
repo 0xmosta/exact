@@ -263,6 +263,11 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
             p.owners.publish()
         }
         presenter?.stickies.scrolled(nil); scrolled(nil)
+        if let p = presenter, !p.applying, !SafeAreaSteps.isStepping, scrollView === p.viewport {
+            for node in p.views.values where node.extras?.scrollTerms != nil {
+                if let sv = node.scrollView, sv.isDescendant(of: scrollView) { node.writeTerms() }
+            }
+        }
         #if os(iOS)
         presenter?.textSelection.scrolled(scrollView)
         #endif

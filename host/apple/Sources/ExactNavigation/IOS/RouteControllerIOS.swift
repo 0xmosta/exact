@@ -174,9 +174,17 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         followMinimumMargins(of: node)
         let props = node.props
         let edges = Self.extendedEdges(props["navigationExtendedLayout"])
-        if edgesForExtendedLayout != edges { edgesForExtendedLayout = edges }
+        var layoutChanged = false
+        if edgesForExtendedLayout != edges { edgesForExtendedLayout = edges; layoutChanged = true }
         let opaque = props["navigationExtendsUnderOpaqueBars"] == "true"
-        if extendedLayoutIncludesOpaqueBars != opaque { extendedLayoutIncludesOpaqueBars = opaque }
+        if extendedLayoutIncludesOpaqueBars != opaque { extendedLayoutIncludesOpaqueBars = opaque; layoutChanged = true }
+        if layoutChanged, isViewLoaded {
+            // Re-run the navigation container's layout so UIKit repositions the route wrapper view
+            // between or under its bars when extended layout edges change on an open route (LLP 1123 D4)
+            navigationController?.view.setNeedsLayout()
+            view.superview?.setNeedsLayout()
+            view.setNeedsLayout()
+        }
         #if os(iOS)
         guard #available(iOS 27.1, *) else { return }
         let disabled = props["navigationVerticalBar"] == "disabled"
@@ -311,7 +319,9 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     }
 
     override func loadView() {
-        view = PresentationMount()
+        let mount = PresentationMount()
+        mount.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view = mount
         paintBackdrop()
         node.movingRoute(into: view) { view.addSubview(node) }
     }
