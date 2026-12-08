@@ -140,5 +140,157 @@ extension SearchLevelsIOSTests {
         XCTAssertEqual(fixture.count("cancelCount"), 2)
         XCTAssertEqual(fixture.count("emptyEdits"), 2)
     }
+
+    func testCancelButtonSupersedesUnattributedDismissalDuringOwnerMoveAndClearsResults() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true)
+        try fixture.navigate("/book/a")
+        let book = try XCTUnwrap(fixture.split.detail.topViewController as? RouteController)
+        let search = fixture.search, controller = search.controller, bar = controller.searchBar
+        let results = try XCTUnwrap(search.results)
+        try fixture.openQuery("Fuji")
+        XCTAssertTrue(fixture.split.detail.topViewController === results, fixture.searchFacts)
+
+        // UIKit reports a cover dismissal while an owner move is in flight (`mayCancelSearch == false`), then the
+        // person taps the big X.
+        fixture.split.searchState.beginOwnerMove()
+        search.willDismissSearchController(controller)
+        search.searchBarCancelButtonClicked(bar)
+        fixture.settle("the explicit big-X close clears results despite the owner move")
+
+        XCTAssertFalse(controller.isActive, fixture.searchFacts)
+        XCTAssertFalse(search.open, "explicit big-X close ends the detail search session: \(fixture.searchFacts)")
+        XCTAssertEqual(fixture.count("cancelCount"), 1)
+        XCTAssertEqual(bar.text, "Fuji")
+        XCTAssertFalse(results.visible, fixture.searchFacts)
+        XCTAssertTrue(fixture.split.detail.topViewController === book, fixture.searchFacts)
+
+        // Agent close (`closeFromAgent`) also supersedes a `.cover` dismissal during an owner move and clears results
+        try fixture.openQuery("Fuji")
+        XCTAssertTrue(fixture.split.detail.topViewController === results, fixture.searchFacts)
+        fixture.split.searchState.beginOwnerMove()
+        search.willDismissSearchController(controller)
+        search.closeFromAgent()
+        fixture.settle("agent close supersedes cover dismissal and clears results")
+        XCTAssertFalse(controller.isActive, fixture.searchFacts)
+        XCTAssertFalse(search.open, fixture.searchFacts)
+        XCTAssertEqual(fixture.count("cancelCount"), 2)
+        XCTAssertFalse(results.visible, fixture.searchFacts)
+        XCTAssertTrue(fixture.split.detail.topViewController === book, fixture.searchFacts)
+    }
+
+    func testCancelButtonSupersedesCoverDismissalOnListLocalPairedSearch() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: false)
+        let search = fixture.search, controller = search.controller, bar = controller.searchBar
+        try fixture.openQuery("Fuji")
+
+        // List-local paired search (`open == false`) keeps `isActive` across a `.cover` dismissal and lets an explicit
+        // cancel button supersede `.cover` and emit `cancel`.
+        fixture.split.searchState.beginOwnerMove()
+        search.willDismissSearchController(controller)
+        search.settlePairedClose()
+        XCTAssertTrue(controller.isActive, "a cover dismissal does not force-deactivate active list-local search")
+        XCTAssertEqual(fixture.count("cancelCount"), 0)
+
+        search.searchBarCancelButtonClicked(bar)
+        search.settlePairedClose()
+        XCTAssertEqual(fixture.count("cancelCount"), 0, "close waits until UIKit finishes dismissal before settling")
+        fixture.settle("explicit cancel button supersedes cover dismissal on list-local paired search")
+        XCTAssertFalse(controller.isActive, fixture.searchFacts)
+        XCTAssertEqual(fixture.count("cancelCount"), 1, fixture.searchFacts)
+        XCTAssertEqual(bar.text, "Fuji")
+    }
+
+    func testCancelButtonWhenSearchIsAlreadyClosedDispatchesNoCancel() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true)
+        try fixture.navigate("/take-query")
+        try fixture.openQuery("Fuji")
+        let search = fixture.search, bar = search.controller.searchBar
+        search.searchBarCancelButtonClicked(bar)
+        fixture.settle("the first close settles")
+        XCTAssertFalse(search.controller.isActive)
+        XCTAssertFalse(search.open)
+        XCTAssertEqual(fixture.count("cancelCount"), 1)
+        XCTAssertEqual(fixture.count("emptyEdits"), 1)
+
+        try fixture.navigate("/new-query")
+        XCTAssertEqual(bar.text, "newer")
+        XCTAssertEqual(try fixture.value(), "newer")
+
+        // A tap on a lingering close button while search is already closed must neither emit cancel nor clear text
+        search.searchBarCancelButtonClicked(bar)
+        fixture.settle("an inactive cancel tap does nothing")
+        XCTAssertEqual(fixture.count("cancelCount"), 1)
+        XCTAssertEqual(fixture.count("emptyEdits"), 1)
+        XCTAssertEqual(bar.text, "newer")
+        XCTAssertEqual(try fixture.value(), "newer")
+    }
+
+    func testInterruptedPresentationCloseSwapsResultsAndEmitsOneBlur() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true)
+        try fixture.navigate("/book/a")
+        let book = try XCTUnwrap(fixture.split.detail.topViewController as? RouteController)
+        let search = fixture.search, controller = search.controller, bar = controller.searchBar
+        let results = try XCTUnwrap(search.results)
+        try fixture.openQuery("Fuji")
+        search.searchBarCancelButtonClicked(bar)
+        fixture.settle("initial close keeps Fuji")
+        XCTAssertTrue(fixture.split.detail.topViewController === book, fixture.searchFacts)
+
+        try fixture.node("search").handlers.insert("blur")
+        var blurs = 0
+        let previousBlur = fixture.session.presenter.onBlur
+        fixture.session.presenter.onBlur = { id in
+            if id == search.field?.id { blurs += 1 }
+            previousBlur?(id)
+        }
+        defer { fixture.session.presenter.onBlur = previousBlur }
+
+        // Drive a real presentation and cancel it while presentation holds a live transition coordinator.
+        controller.isActive = true
+        XCTAssertTrue(search.presenting, fixture.searchFacts)
+        XCTAssertNotNil(controller.transitionCoordinator, fixture.searchFacts)
+        search.searchBarCancelButtonClicked(bar)
+        fixture.settle("the real mid-presentation cancel settles cleanly")
+        XCTAssertFalse(controller.isActive, fixture.searchFacts)
+        XCTAssertFalse(results.visible, fixture.searchFacts)
+        XCTAssertTrue(fixture.split.detail.topViewController === book, fixture.searchFacts)
+        XCTAssertEqual(bar.text, "Fuji")
+        XCTAssertEqual(fixture.count("cancelCount"), 2)
+
+        // Synthetic replay of the measured interrupted-presentation callback order verifying both `didPresent`'s swap
+        // once presentation releases its coordinator and end-to-end single-blur semantics across UIKit's phantom
+        // editing cycle during dismissal.
+        blurs = 0
+        search.searchBarTextDidBeginEditing(bar)
+        search.willPresentSearchController(controller)
+        XCTAssertTrue(search.presenting)
+        XCTAssertTrue(fixture.split.detail.topViewController === results, fixture.searchFacts)
+
+        search.searchBarCancelButtonClicked(bar)
+        bar.text = ""
+        search.searchBarTextDidEndEditing(bar)
+        XCTAssertEqual(blurs, 1)
+
+        // Simulate presentation skipping the initial swap (as when presentation's coordinator held N1)
+        fixture.split.detail.setViewControllers([results], animated: false)
+        search.didPresentSearchController(controller)
+        XCTAssertTrue(fixture.split.detail.topViewController === book,
+                      "didPresent swaps results out once presentation releases the coordinator: \(fixture.searchFacts)")
+
+        // UIKit refocuses and blurs the field during dismissal; focus deduplication keeps it one blur end-to-end
+        search.searchBarTextDidBeginEditing(bar)
+        search.searchBarTextDidEndEditing(bar)
+        XCTAssertEqual(blurs, 1, "phantom editing cycle during dismissal must not emit a duplicate blur")
+
+        search.didDismissSearchController(controller)
+        fixture.settle("the interrupted close settles")
+        XCTAssertFalse(results.visible, fixture.searchFacts)
+        XCTAssertTrue(fixture.split.detail.topViewController === book, fixture.searchFacts)
+        XCTAssertEqual(bar.text, "Fuji")
+    }
 }
 #endif

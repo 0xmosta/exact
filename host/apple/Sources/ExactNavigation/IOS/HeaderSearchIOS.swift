@@ -23,9 +23,9 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     /// The snapshot over N1's swap, until the search's move begins (`swapAlongTransition`)
     private var fading: UIView?
     /// Whether the results hold the detail column: from the search's presentation until the person's close begins, so
-    /// the detail they covered comes back as UIKit dismisses the search (LLP 1127.000 D2). The host's own close keeps
-    /// them there until it settles.
-    var resultsHoldDetail: Bool { open && pairedClose.map { $0.cause == .projection } ?? true }
+    /// the detail they covered comes back as UIKit dismisses the search (LLP 1127.000 D2). A cover or fold dismissal
+    /// keeps them there until it settles.
+    var resultsHoldDetail: Bool { open && pairedClose.map { $0.cause == .cover } ?? true }
     /// The bar's text through a cover or a fold, until the owner shows again: what the bar showed as the move began,
     /// then what the person typed or the app wrote. UIKit may empty the bar, end the field's editing or deactivate
     /// the controller meanwhile, and the host activates it again with this text (`restoreActivationAfterPosture`).
@@ -126,12 +126,12 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     /// widens that field on animations of its own that lay none of the session's views out, so what clears it reads it
     /// again without adding any view to UIKit's hierarchy.
     var editorBoundsObservation: NSKeyValueObservation?
-    enum CloseCause { case projection, agent, cancelButton, uikit }
+    enum CloseCause { case host, cover, agent, cancelButton, uikit }
     private struct Close {
         let presentation: Int
         let queryRevision: Int
         let boundValue: String
-        let cause: CloseCause
+        var cause: CloseCause
         let projection: UInt64
     }
     /// The close in flight, from its first report until the controller is inactive and settled (`settlePairedClose`).
@@ -379,7 +379,17 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     deinit { if let compositionObserver { CFRunLoopObserverInvalidate(compositionObserver) } }
 
     private func beginClose(_ cause: CloseCause) {
-        guard pairedClose == nil else { return } // The first report owns this presentation's close
+        if let existing = pairedClose {
+            // A direct close from the person or agent supersedes an unattributed cover/UIKit dismissal while leaving
+            // explicit `.host` closes and prior direct closes intact
+            guard cause == .cancelButton || cause == .agent,
+                  existing.cause == .cover || existing.cause == .uikit else { return }
+            let wasHolding = resultsHoldDetail
+            pairedClose?.cause = cause
+            host?.scheduleSplitProjection()
+            if wasHolding && !resultsHoldDetail { swapAlongTransition() }
+            return
+        }
         // During a cover or a fold UIKit may have emptied the bar before it reports the dismissal
         closingText = textThroughMove ?? heldText
         pairedClose = Close(presentation: presentation, queryRevision: queryRevision, boundValue: field?.props["value"] ?? "",
@@ -392,13 +402,24 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     }
 
     func closeFromAgent() {
-        guard controller.isActive || open else { return }
+        guard controller.isActive || open || pairedClose != nil else { return }
         beginClose(.agent)
         controller.isActive = false
     }
 
     func settlePairedClose(restoreBar: Bool = true) {
-        guard let close = pairedClose, !controller.isActive, controller.transitionCoordinator == nil else { return }
+        // Wait until UIKit finishes presenting or dismissing (`FrameClock` retries until settled)
+        guard let close = pairedClose, !controller.isBeingPresented, !controller.isBeingDismissed,
+              controller.transitionCoordinator == nil else { return }
+        if controller.isActive {
+            // Retry an explicit close UIKit ignored while busy once the controller rests, then return so UIKit runs
+            // dismissal before settlement (`FrameClock` retries until dismissal completes)
+            if close.cause == .cancelButton || close.cause == .agent || close.cause == .host {
+                controller.isActive = false
+                host?.scheduleSplitProjection()
+            }
+            return
+        }
         // Remove a snapshot no callback of the dismissal took
         fade(along: nil)
         pairedClose = nil
@@ -450,7 +471,15 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     }
 
     func searchBarCancelButtonClicked(_ searchBar: UISearchBar) {
+        #if os(iOS)
+        // UIKit 27.1 can leave a close button visible after an interrupted presentation once closed; tapping it while
+        // inactive and not closing has no active search session to dismiss
+        guard controller.isActive || open || pairedClose != nil else { return }
         if paired { beginClose(.cancelButton) }
+        #else
+        // An inactive bar has no open search session to dismiss
+        guard controller.isActive else { return }
+        #endif
         controller.isActive = false
     }
 
@@ -655,7 +684,15 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         #endif
         // Inside UIKit's completion of the move its refocus may still come: what the host held back goes after it
         let move = presentation
-        if search.transitionCoordinator == nil { presented(move) } else { DispatchQueue.main.async { [weak self] in self?.presented(move) } }
+        let finish = { [weak self] in
+            guard let self, move == presentation else { return }
+            #if os(iOS)
+            // Swap N1 once presentation releases its coordinator if a close began during presentation
+            if paired, dismissing, !resultsHoldDetail { swapAlongTransition() }
+            #endif
+            presented(move)
+        }
+        if search.transitionCoordinator == nil { finish() } else { DispatchQueue.main.async(execute: finish) }
     }
     /// UIKit is moving the bar into search: from `willPresentSearchController` until the turn after
     /// `didPresentSearchController`. The host starts nothing then that ends the field's editing or covers its route
@@ -702,7 +739,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         if paired {
             let closes = controller.isActive || open
             // The close takes the text kept through a cover or a fold before the session's end drops it
-            if closes { beginClose(.projection) }
+            if closes { beginClose(.host) }
             endDetailSession()
             if closes { controller.isActive = false }
             return
@@ -717,7 +754,7 @@ final class HeaderSearch: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         if paired {
             let exposed = host?.mayCancelSearch(self) == true
             if !exposed { prepareCoverMove() }
-            beginClose(exposed ? .uikit : .projection)
+            beginClose(exposed ? .uikit : .cover)
             swapAlongTransition()
             return
         }
