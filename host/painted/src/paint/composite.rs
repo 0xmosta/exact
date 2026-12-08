@@ -220,7 +220,7 @@ mod tests {
             roots: &kernel.roots(),
             hidden: &|_| false,
             presented: &|_| Presented::IDENTITY,
-            scaled_presented: &Default::default(),
+            transformed_presented: &Default::default(),
             paths: &|_| None,
             filters: &|_| None,
             clips: &|_| None,

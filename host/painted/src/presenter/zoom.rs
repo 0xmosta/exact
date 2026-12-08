@@ -359,6 +359,8 @@ impl<D: DataSource> Presenter<D> {
             return false;
         }
         self.scroll.insert(id, next);
+        self.publish_scroll_offset(id);
+        self.sync_scroll_state();
         self.dirty = true;
         if let Some(z) = self.zooms.by.get_mut(&id) {
             if z.reported.len() == 64 {
@@ -584,6 +586,7 @@ impl<D: DataSource> Presenter<D> {
             return;
         }
         self.scroll.insert(id, next);
+        self.publish_scroll_offset(id);
         self.dirty = true;
         self.scroll_end_moved(id, Completion::Reader);
         self.collection_scrolled(id);

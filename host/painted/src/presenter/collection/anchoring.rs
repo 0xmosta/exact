@@ -74,7 +74,7 @@ impl<D: DataSource> Presenter<D> {
                     &node,
                     None,
                     &|id| self.host.presented(id),
-                    self.host.scaled_presented(),
+                    self.host.transformed_presented(),
                 )
                 .max
                 .1
@@ -228,7 +228,7 @@ impl<D: DataSource> Presenter<D> {
                     &node,
                     None,
                     &|id| self.host.presented(id),
-                    self.host.scaled_presented(),
+                    self.host.transformed_presented(),
                 );
                 (node.key, bounds.max.1)
             };
@@ -263,12 +263,42 @@ impl<D: DataSource> Presenter<D> {
                 pending.rebase = rebase;
             }
             self.reader.rebased(view, was, *offset);
-            if *offset != was && view != PAGE {
-                self.collection.scroll_event(view, key);
-                self.executor.notify();
+            if *offset != was {
+                self.publish_scroll_offset(view);
+                if view != PAGE {
+                    self.collection.scroll_event(view, key);
+                    self.executor.notify();
+                }
             }
             self.scroll_end_retargeted(view, before_model);
             self.dirty = true;
+        }
+    }
+
+    /// Drop a renewed scroller's offset and immediately reset what the runner
+    /// sees so `frame()` and `scrollMetrics()` do not observe stale offsets.
+    pub(in crate::presenter) fn forget_scroll(&mut self, id: ViewId) -> bool {
+        let had = self.scroll.remove(&id).is_some();
+        if had {
+            self.publish_scroll_offset(id);
+        }
+        had
+    }
+
+    /// Publish one scroller's (or the page's) current offset to the runner,
+    /// displaced under any safe-area claim so `frame()` and `scrollMetrics()`
+    /// observe it immediately without waiting for `publish_scroll`.
+    pub(in crate::presenter) fn publish_scroll_offset(&mut self, id: ViewId) {
+        if id == PAGE {
+            let (x, y) = self.page;
+            self.host
+                .runner_mut()
+                .scrolled(None, f64::from(x), f64::from(y));
+        } else {
+            let (x, y) = self.shown_offset(id);
+            self.host
+                .runner_mut()
+                .scrolled(Some(id), f64::from(x), f64::from(y));
         }
     }
 
@@ -278,6 +308,7 @@ impl<D: DataSource> Presenter<D> {
     pub(crate) fn publish_scroll(&mut self) {
         self.restore_scroll_anchors();
         self.arm_scroll_anchors();
+        self.sync_scroll_state();
         // Where a claimed scroller's content is, its displacement (LLP 1123 D14); its scroll events keep its CSS offset
         let displaced = self.displaced_scroll(&self.scroll);
         let shown = displaced.as_ref().unwrap_or(&self.scroll);

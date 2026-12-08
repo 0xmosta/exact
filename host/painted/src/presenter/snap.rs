@@ -727,7 +727,7 @@ impl<D: DataSource> Presenter<D> {
                     &node,
                     limits.get(&id).copied(),
                     &|id| self.host.presented(id),
-                    self.host.scaled_presented(),
+                    self.host.transformed_presented(),
                 )
                 .max
         } else {

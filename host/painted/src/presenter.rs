@@ -1225,7 +1225,7 @@ impl<D: DataSource> Presenter<D> {
             }
             self.scroll_end.forget(*id);
             self.wheel_snap.remove(id);
-            self.dirty |= self.scroll.remove(id).is_some();
+            self.dirty |= self.forget_scroll(*id);
         }
         self.renew_scroll_anchors(&renewed);
         self.drag_renewed(&renewed);
@@ -1237,57 +1237,6 @@ impl<D: DataSource> Presenter<D> {
         }
         self.dirty = true;
         self.host.set_intrinsics(reports)
-    }
-
-    fn clamp_scroll(&mut self) -> bool {
-        self.restore_scroll_anchors();
-        let (collection_limits, held) = (self.collection_scroll_limits(), self.hidden_scrollers());
-        let kernel = self.host.kernel();
-        let region = self.host.content_region();
-        let mut gone = Vec::new();
-        let mut clamped = Vec::new();
-        let mut changed = false;
-        for (id, off) in self.scroll.iter_mut().filter(|(id, _)| !held.contains(*id)) {
-            match kernel.node(*id) {
-                Some(n) => {
-                    let next = self
-                        .display
-                        .bounds(kernel, *id)
-                        .unwrap_or_else(|| {
-                            self.brush.scroll_bounds(
-                                kernel,
-                                region,
-                                &n,
-                                collection_limits.get(id).copied(),
-                                &|id| self.host.presented(id),
-                                self.host.scaled_presented(),
-                            )
-                        })
-                        .clamp(*off);
-                    if *off != next {
-                        clamped.push((*id, *off, next));
-                        changed = true;
-                    }
-                    *off = next;
-                }
-                None => gone.push(*id),
-            }
-        }
-        for (id, before, after) in clamped {
-            self.rebase_clamped_anchor(id, before, after);
-        }
-        changed |= !gone.is_empty();
-        for id in gone {
-            self.scroll.remove(&id);
-        }
-        let doc = self.document();
-        let viewport = self.display.viewport().unwrap_or(self.viewport);
-        let page = self.page;
-        self.page.0 = self.page.0.clamp(0.0, (doc.0 - viewport.0).max(0.0));
-        self.page.1 = self.page.1.clamp(0.0, (doc.1 - viewport.1).max(0.0));
-        self.rebase_clamped_anchor(PAGE, page, self.page);
-        self.publish_scroll();
-        changed || self.page != page
     }
 
     /// Every node's painted box, in paint order (a fresh frame when stale).
@@ -1324,7 +1273,7 @@ impl<D: DataSource> Presenter<D> {
                 &node,
                 collection_limits.get(&id).copied(),
                 &|id| self.host.presented(id),
-                self.host.scaled_presented(),
+                self.host.transformed_presented(),
             )
         });
         let (min, max) = (bounds.min, bounds.max);

@@ -221,11 +221,14 @@ impl<D: DataSource> Presenter<D> {
             moved = true;
             if id == PAGE {
                 self.page = next;
+                self.publish_scroll_offset(PAGE);
             } else if list {
                 self.scroll.insert(id, next);
+                self.publish_scroll_offset(id);
                 self.collection_glided(id);
             } else {
                 self.scroll.insert(id, next);
+                self.publish_scroll_offset(id);
                 self.scroll_end_moved(id, scroll_end::Completion::Glide);
                 self.collection_scrolled_or_deferred(id, at);
             }

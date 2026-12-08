@@ -6,7 +6,7 @@ use crate::StyleId;
 
 /// Paint, transform, inset and size rows with plain values: they change no
 /// inheritance, reader or wide colour, so writing one changes none of the
-/// sets `set_shared_style` keeps but `scaled`. The caller lays out again.
+/// indexes other than the transform indexes. The caller lays out again.
 fn in_place_rows() -> crate::StyleMask {
     [
         StyleId::Left,
@@ -30,7 +30,7 @@ fn in_place_rows() -> crate::StyleMask {
 }
 
 /// Whether a node's style scales or applies a box `transform` list, so
-/// scroller overflow walks below it (`Kernel::has_transformed_descendant`, and
+/// scroller overflow walks below it (`Kernel::has_scroll_transform_descendant`, and
 /// `Kernel::has_scaled_descendant` for `scale` alone).
 fn tracks_transform(node_type: NodeType, style: &StyleProps) -> bool {
     style.scale.x != 1.
@@ -55,6 +55,18 @@ fn plain_dimensions(held: &StyleProps, patch: &StyleProps) -> bool {
     .all(|(id, a, b)| {
         !patch.mask.has(id) || matches!((a, b), (Points(_) | Percent(_), Points(_) | Percent(_)))
     })
+}
+
+fn track_translation_and_rotation(slots: &mut SlotSet, slot: u32, style: &StyleProps) {
+    if style.translate != crate::style::Vec2::default()
+        || style.translate_percent != crate::style::Vec2::default()
+        || style.rotate != 0.
+        || style.translate_z != 0.
+    {
+        slots.insert(slot);
+    } else {
+        slots.remove(slot);
+    }
 }
 
 impl NodeArena {
@@ -115,6 +127,7 @@ impl NodeArena {
         ));
         debug_assert!(self.relative.translates.contains(slot));
         self.shared.unshared.remove(slot);
+        track_translation_and_rotation(&mut self.translated_or_rotated, slot, &style);
         self.styles[slot as usize] = self.shared.intern(style);
     }
 
@@ -145,6 +158,7 @@ impl NodeArena {
             } else {
                 self.scaled.remove(slot);
             }
+            track_translation_and_rotation(&mut self.translated_or_rotated, slot, style);
             self.shared.unshared.insert(slot);
             return;
         }
@@ -167,6 +181,7 @@ impl NodeArena {
             return;
         }
         self.relative.update(slot, &style.relative);
+        track_translation_and_rotation(&mut self.translated_or_rotated, slot, &style);
         if tracks_transform(self.node_types[slot as usize], &style) {
             self.scaled.insert(slot);
         } else {

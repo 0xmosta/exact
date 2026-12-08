@@ -572,7 +572,6 @@ fn viewport_translate_refused_resize_preserves_inflight_content_region_measureme
     use crate::presenter::{PainterChoice, Presenter};
     use exact_runner::viewport::DisplayMode;
     use std::path::PathBuf;
-    use std::time::{Duration, Instant};
 
     let _service = test_service();
     let src = r#"shape Viewport
@@ -591,43 +590,7 @@ component App
         text "Preparing content" id="pending" position="absolute"
 "#;
 
-    #[cfg(windows)]
-    struct WakeWaiter(std::sync::Arc<(std::sync::Mutex<u64>, std::sync::Condvar)>);
-    #[cfg(windows)]
-    impl WakeWaiter {
-        fn install() -> Self {
-            let signal =
-                std::sync::Arc::new((std::sync::Mutex::new(0u64), std::sync::Condvar::new()));
-            let cloned = signal.clone();
-            crate::wake::install(Some(std::sync::Arc::new(move || {
-                let mut count = cloned.0.lock().unwrap();
-                *count = count.wrapping_add(1);
-                cloned.1.notify_all();
-            })));
-            Self(signal)
-        }
-        fn generation(&self) -> u64 {
-            *self.0 .0.lock().unwrap()
-        }
-        fn wait(&self, seen: u64, end: Instant, what: &str) {
-            let mut guard = self.0 .0.lock().unwrap();
-            while *guard == seen {
-                let left = end.saturating_duration_since(Instant::now());
-                assert!(!left.is_zero(), "{what}");
-                let (next, _) = self.0 .1.wait_timeout(guard, left).unwrap();
-                guard = next;
-            }
-        }
-    }
-    #[cfg(windows)]
-    impl Drop for WakeWaiter {
-        fn drop(&mut self) {
-            crate::wake::install(None);
-        }
-    }
-    #[cfg(windows)]
-    let waiter = WakeWaiter::install();
-
+    let completion = test_hooks::Completion::new();
     let gate = test_hooks::next_text();
     let (mut p, err) = Presenter::boot_region_with_fixture_fonts(
         &crate::test_plan(src),
@@ -645,43 +608,10 @@ component App
     )
     .unwrap();
     assert!(err.is_none(), "{err:?}");
-    #[cfg(unix)]
-    #[allow(unsafe_code)]
-    fn wait_completion(p: &Presenter<()>, end: Instant, what: &str) {
-        assert!(p.host.content_region().unwrap().refusal().is_none());
-        let left = end.saturating_duration_since(Instant::now());
-        assert!(!left.is_zero(), "{what}");
-        let fd = p.content_region_fd().expect("content region completion fd");
-        let mut pfd = libc::pollfd {
-            fd,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        let timeout_ms = left.as_millis().clamp(1, i32::MAX as u128) as i32;
-        let ready = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
-        assert!(
-            ready > 0
-                || (ready < 0
-                    && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted),
-            "{what}: poll returned {ready}"
-        );
-    }
     let _ = p.frame();
-    let end = Instant::now() + Duration::from_secs(30);
-    loop {
-        #[cfg(windows)]
-        let seen = waiter.generation();
-        if p.host.poll_content_region().unwrap() {
-            break;
-        }
-        #[cfg(unix)]
-        wait_completion(&p, end, "catalog initialization watchdog");
-        #[cfg(windows)]
-        {
-            assert!(p.host.content_region().unwrap().refusal().is_none());
-            waiter.wait(seen, end, "catalog initialization watchdog");
-        }
-    }
+    completion.until(&mut p, "catalog initialization watchdog", |p| {
+        p.host.poll_content_region().unwrap()
+    });
     gate.entered();
     let measure_id = {
         let k = p.host.kernel();
@@ -734,22 +664,10 @@ component App
 
     drop(gate);
     let mut polls_with_work = 0usize;
-    let end = Instant::now() + Duration::from_secs(30);
-    while !p.host.content_region().unwrap().receipt().unwrap().current {
-        #[cfg(windows)]
-        let seen = waiter.generation();
-        if p.host.poll_content_region().unwrap() {
-            polls_with_work += 1;
-        } else {
-            #[cfg(unix)]
-            wait_completion(&p, end, "content region completion watchdog");
-            #[cfg(windows)]
-            {
-                assert!(p.host.content_region().unwrap().refusal().is_none());
-                waiter.wait(seen, end, "content region completion watchdog");
-            }
-        }
-    }
+    completion.until(&mut p, "content region completion watchdog", |p| {
+        polls_with_work += usize::from(p.host.poll_content_region().unwrap());
+        p.host.content_region().unwrap().receipt().unwrap().current
+    });
     assert_eq!(
         polls_with_work, 1,
         "region must publish from the single in-flight answer without re-measuring"

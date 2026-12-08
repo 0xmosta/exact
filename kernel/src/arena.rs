@@ -47,6 +47,7 @@ pub struct NodeArena {
     // Equal styles are one allocation (`shared_style`).
     styles: Vec<Rc<StyleProps>>,
     pub(crate) scaled: SlotSet,
+    pub(crate) translated_or_rotated: SlotSet,
     shared: SharedStyles,
     props: Vec<PropList>,
     /// Live nodes per prop id and per node type: a host's scan for a few
@@ -230,6 +231,7 @@ impl Clone for NodeArena {
             layout_dirty: self.layout_dirty.clone(),
             styles: self.styles.clone(),
             scaled: self.scaled.clone(),
+            translated_or_rotated: self.translated_or_rotated.clone(),
             shared: self.shared.clone(),
             props: self.props.clone(),
             prop_counts: self.prop_counts.clone(),
@@ -357,6 +359,7 @@ impl NodeArena {
         self.looks.clear();
         self.fit_scales.clear();
         self.scaled.clear();
+        self.translated_or_rotated.clear();
         self.flow.clear();
         self.exclusion_slots.clear();
         self.reserving.clear();
@@ -907,6 +910,7 @@ impl NodeArena {
             self.fit_scales.remove(&slot);
         }
         self.scaled.remove(slot);
+        self.translated_or_rotated.remove(slot);
         self.sticky_slots.remove(slot);
         self.pinned_slots.remove(slot);
         self.reach_slots.0.remove(slot);

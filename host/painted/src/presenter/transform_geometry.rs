@@ -249,7 +249,9 @@ impl<D: DataSource> Presenter<D> {
                     continue;
                 }
                 let now = self.host.now();
+                self.use_live_scroll_layout(true);
                 let dispatched = self.host.dispatch_at(view, Event::Resize(rect), now);
+                self.use_live_scroll_layout(false);
                 let after = self.after_commit();
                 error = error.or(dispatched).or(after);
             }

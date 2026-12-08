@@ -819,6 +819,7 @@ impl<D: DataSource> Presenter<D> {
         self.mark_field(id, &next, selection, true);
         self.host.values.watch(id, Some(bound.clone()));
         self.chosen.insert(id, (next.clone(), bound.clone()));
+        self.sync_field_drafts();
         if self
             .host
             .runner()
@@ -997,6 +998,7 @@ impl<D: DataSource> Presenter<D> {
         // The input handler sees the edited field. An unchanged binding
         // must not reset its selection while that handler commits.
         self.chosen.insert(id, (next.clone(), bound.clone()));
+        self.sync_field_drafts();
         let error = if self
             .host
             .runner()

@@ -970,6 +970,9 @@ impl<D: DataSource> Presenter<D> {
         for id in &replaced {
             self.chosen.remove(id);
         }
+        if !replaced.is_empty() {
+            self.sync_field_drafts();
+        }
         replaced
     }
 
@@ -1012,6 +1015,7 @@ impl<D: DataSource> Presenter<D> {
             self.host.values.watch(id, None);
             self.chosen.remove(&id);
         }
+        self.sync_field_drafts();
     }
 }
 

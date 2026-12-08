@@ -146,43 +146,89 @@ impl ActionBudget {
     }
 }
 const COMMANDS: usize = exact_kernel::region::REGION_NODES * 12;
+fn clean_zero(number: f64) -> f64 {
+    if number == 0. {
+        0.
+    } else {
+        number
+    }
+}
 /// Numeric interaction geometry owned by the same picture as the pixels.
 /// Collection limits include the logical end, even when its row is unmounted.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct ScrollBounds {
     pub axes: (Overflow, Overflow),
     pub min: (f32, f32),
     pub max: (f32, f32),
+    pub client: (f32, f32),
 }
 impl ScrollBounds {
+    pub(crate) fn field(kernel: &Kernel, node: &NodeRef<'_>, (mx, my): (f32, f32)) -> Self {
+        Self {
+            axes: effective_overflow(node),
+            min: (0., 0.),
+            max: (mx.max(0.), my.max(0.)),
+            client: Self::client_size(kernel, node),
+        }
+    }
+
+    pub(crate) fn client_size(kernel: &Kernel, node: &NodeRef<'_>) -> (f32, f32) {
+        let port = kernel.laid_out_scrollport(node.key).unwrap_or(node.frame);
+        (port.width, port.height)
+    }
+
+    pub(crate) fn empty(axes: (Overflow, Overflow), client: (f32, f32)) -> Self {
+        Self {
+            axes,
+            min: (0., 0.),
+            max: (0., 0.),
+            client,
+        }
+    }
+
+    /// CSSOM exposes integral dimensions and subpixel offsets.
+    pub(crate) fn metrics(self, (x, y): (f64, f64)) -> [f64; 6] {
+        let min_x = f64::from(self.min.0);
+        let min_y = f64::from(self.min.1);
+        let max_x = f64::from(self.max.0);
+        let max_y = f64::from(self.max.1);
+        let (w, h) = (f64::from(self.client.0), f64::from(self.client.1));
+        debug_assert!(min_x <= 0. && 0. <= max_x && min_y <= 0. && 0. <= max_y);
+        let css_offset = |offset: f64, min, max| clean_zero(offset.clamp(min, max));
+        [
+            css_offset(x, min_x, max_x),
+            css_offset(y, min_y, max_y),
+            (w + max_x - min_x).round(),
+            (h + max_y - min_y).round(),
+            w.round(),
+            h.round(),
+        ]
+    }
     /// `collection_max` is a collection's range on its main axis: y for a
     /// block list, x for a flex (row) one, the runner's rule at creation
     /// (LLP 1070 H1).
-    fn capture_with(
+    pub(crate) fn capture_with(
         node: &NodeRef<'_>,
         kernel: &Kernel,
         collection_max: Option<f32>,
         presented: &dyn Fn(ViewId) -> Presented,
-        scaled_presented: &std::collections::BTreeSet<ViewId>,
+        transformed_presented: &std::collections::BTreeSet<ViewId>,
         box_transform: bool,
     ) -> Self {
         let axes = effective_overflow(node);
+        let client = Self::client_size(kernel, node);
         // Not a scroll container: nothing to measure; it never moves (CSS Overflow 3 §3).
         if matches!(axes.0, Overflow::Visible | Overflow::Clip)
             && matches!(axes.1, Overflow::Visible | Overflow::Clip)
             && collection_max.is_none()
         {
-            return Self {
-                axes,
-                min: (0., 0.),
-                max: (0., 0.),
-            };
+            return Self::empty(axes, client);
         }
         let (min_x, min_y, width, height) = super::space::content_extent_with(
             node,
             kernel,
             presented,
-            scaled_presented,
+            transformed_presented,
             box_transform,
         );
         // A claimed scroller's range is its content and its insets past its reached scrollport (LLP 1123 D14)
@@ -204,22 +250,29 @@ impl ScrollBounds {
         );
         let mut max = (
             if rev_x {
-                (width - node.frame.width).max(0.)
+                (width - client.0).max(0.)
             } else {
-                (width - node.frame.width + il + ir - l - r).max(0.)
+                (width - client.0 + il + ir - l - r).max(0.)
             },
             if rev_y {
-                (height - node.frame.height).max(0.)
+                (height - client.1).max(0.)
             } else {
-                (height - node.frame.height + it + ib - t - b).max(0.)
+                (height - client.1 + it + ib - t - b).max(0.)
             },
         );
         match collection_max {
-            Some(main) if node.style.display == exact_kernel::Display::Flex => max.0 = main,
-            Some(main) => max.1 = main,
+            Some(main) if node.style.display == exact_kernel::Display::Flex => {
+                max.0 = max.0.max(main)
+            }
+            Some(main) => max.1 = max.1.max(main),
             None => {}
         }
-        Self { axes, min, max }
+        Self {
+            axes,
+            min,
+            max,
+            client,
+        }
     }
     pub(crate) fn clamp(self, offset: (f32, f32)) -> (f32, f32) {
         (
@@ -285,7 +338,7 @@ pub(super) struct Picture {
     publication: Rc<RegionPublication>,
     commands: Vec<Command>,
     nodes: Vec<NodePaint>,
-    scroll: BTreeMap<NodeKey, ScrollBounds>,
+    scroll: Rc<BTreeMap<NodeKey, ScrollBounds>>,
     dark: bool,
     box_transform: bool,
     scale: u32,
@@ -367,7 +420,7 @@ impl Picture {
                         scene.kernel,
                         collection_limits.get(&node.id).copied(),
                         scene.presented,
-                        scene.scaled_presented,
+                        scene.transformed_presented,
                         box_transform,
                     ),
                 );
@@ -614,7 +667,7 @@ impl Picture {
             publication: publication.clone(),
             commands,
             nodes,
-            scroll,
+            scroll: Rc::new(scroll),
             dark: painter.dark,
             box_transform,
             scale: painter.scale.to_bits(),
@@ -657,12 +710,19 @@ impl Painter {
         region: &crate::content_region::ContentRegionState,
         key: NodeKey,
     ) -> Option<ScrollBounds> {
-        self.region_picture
-            .as_ref()
-            .filter(|p| p.belongs_to(region))?
-            .scroll
-            .get(&key)
-            .copied()
+        self.region_scroll_map(region)?.get(&key).copied()
+    }
+    pub(crate) fn region_scroll_map(
+        &self,
+        region: &crate::content_region::ContentRegionState,
+    ) -> Option<&Rc<BTreeMap<NodeKey, ScrollBounds>>> {
+        Some(
+            &self
+                .region_picture
+                .as_ref()
+                .filter(|p| p.belongs_to(region))?
+                .scroll,
+        )
     }
     pub(crate) fn scroll_bounds(
         &self,
@@ -671,7 +731,7 @@ impl Painter {
         node: &NodeRef<'_>,
         collection_max: Option<f32>,
         presented: &dyn Fn(ViewId) -> Presented,
-        scaled_presented: &std::collections::BTreeSet<ViewId>,
+        transformed_presented: &std::collections::BTreeSet<ViewId>,
     ) -> ScrollBounds {
         if let Some(region) = region {
             if let Some(bounds) = self.region_scroll_bounds(region, node.key) {
@@ -680,11 +740,10 @@ impl Painter {
             if region.contains(kernel, node.id) {
                 // No exact painted key: do not borrow a ready candidate's
                 // geometry, including a recycled slot or a new scroll owner.
-                return ScrollBounds {
-                    axes: (Overflow::Hidden, Overflow::Hidden),
-                    min: (0., 0.),
-                    max: (0., 0.),
-                };
+                return ScrollBounds::empty(
+                    (Overflow::Hidden, Overflow::Hidden),
+                    ScrollBounds::client_size(kernel, node),
+                );
             }
         }
         if let Some(mut bounds) = self.zoom_bounds(kernel, node) {
@@ -697,11 +756,7 @@ impl Painter {
         }
         if node.node_type == NodeType::TextInput {
             if let Some(field) = self.field_text.get(&node.id) {
-                return ScrollBounds {
-                    axes: effective_overflow(node),
-                    min: (0., 0.),
-                    max: field.scroll_max,
-                };
+                return ScrollBounds::field(kernel, node, field.scroll_max);
             }
         }
         ScrollBounds::capture_with(
@@ -709,7 +764,7 @@ impl Painter {
             kernel,
             collection_max,
             presented,
-            scaled_presented,
+            transformed_presented,
             self.box_transform_enabled(),
         )
     }

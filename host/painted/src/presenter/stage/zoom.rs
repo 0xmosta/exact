@@ -360,7 +360,7 @@ impl<D: DataSource> Presenter<D> {
             roots: &roots,
             hidden: &hidden,
             presented: &|id| host.presented(id),
-            scaled_presented: host.scaled_presented(),
+            transformed_presented: host.transformed_presented(),
             paths: &|id| host.presented_path(id),
             filters: &|id| host.presented_filter(id),
             clips: &|id| host.presented_clip(id),

@@ -62,6 +62,8 @@ impl<D: DataSource> Presenter<D> {
             if let Some(error) = self.refresh_transform_geometry() {
                 self.host.log(error);
             }
+        } else if paint {
+            self.sync_scroll_state();
         }
         self.tick_arrange(self.host.now());
         self.tick_drag_edge(self.host.now(), display);

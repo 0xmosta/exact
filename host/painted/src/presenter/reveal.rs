@@ -144,6 +144,7 @@ impl<D: DataSource> Presenter<D> {
             return false;
         }
         self.scroll.insert(id, (off.0, ny));
+        self.publish_scroll_offset(id);
         self.scroll_end_input(id, off, Completion::Instant);
         self.dirty = true;
         self.collection_scroll_input(id, off);
@@ -167,7 +168,7 @@ impl<D: DataSource> Presenter<D> {
                 &node,
                 limits.get(&id).copied(),
                 &|id| self.host.presented(id),
-                self.host.scaled_presented(),
+                self.host.transformed_presented(),
             )
         });
         Some((bounds.min.1.min(0.0), bounds.max.1.max(0.0)))
@@ -410,6 +411,7 @@ impl<D: DataSource> Presenter<D> {
             .collect();
         for (id, off) in scrolled {
             self.scroll.insert(id, (0.0, 0.0));
+            self.publish_scroll_offset(id);
             self.scroll_end_input(id, off, Completion::Instant);
             self.collection_scroll_input(id, off);
             self.dirty = true;
@@ -443,7 +445,7 @@ impl<D: DataSource> Presenter<D> {
                     &node,
                     limits.get(&id).copied(),
                     &|id| self.host.presented(id),
-                    self.host.scaled_presented(),
+                    self.host.transformed_presented(),
                 )
             });
             let (min_x, min_y, rx, ry) = (bounds.min.0, bounds.min.1, bounds.max.0, bounds.max.1);
@@ -470,6 +472,7 @@ impl<D: DataSource> Presenter<D> {
                 continue;
             }
             self.scroll.insert(id, at);
+            self.publish_scroll_offset(id);
             self.scroll_end_input(id, before, Completion::Instant);
             self.collection_scroll_input(id, before);
             self.dirty = true;
@@ -550,7 +553,7 @@ impl<D: DataSource> Presenter<D> {
                 &node,
                 collection_limits.get(&id).copied(),
                 &|id| self.host.presented(id),
-                self.host.scaled_presented(),
+                self.host.transformed_presented(),
             )
         });
         let scrolls = |o| matches!(o, Overflow::Scroll | Overflow::Auto);
@@ -580,10 +583,7 @@ impl<D: DataSource> Presenter<D> {
         );
         let moved = self.anchor_input(id, off, if scrolls(oy) { by(2) } else { 0. }, next);
         if next != off || moved.is_some_and(|dy| dy != 0.) {
-            self.scroll.insert(id, next);
-            self.scroll_end_input(id, off, Completion::Instant);
-            self.dirty = true;
-            self.collection_scroll_input(id, off);
+            self.set_scroll_offset(id, off, next, Completion::Instant);
         }
     }
 
@@ -688,7 +688,7 @@ impl<D: DataSource> Presenter<D> {
                         &node,
                         collection_limits.get(&a).copied(),
                         &|id| self.host.presented(id),
-                        self.host.scaled_presented(),
+                        self.host.transformed_presented(),
                     )
                 });
             // `auto` scrolls as `scroll` does (a `scroll`'s default, `wheel_at`).
@@ -788,6 +788,7 @@ impl<D: DataSource> Presenter<D> {
             if next != off || moved.is_some_and(|dy| dy != 0.) {
                 scrolled = true;
                 self.scroll.insert(a, next);
+                self.publish_scroll_offset(a);
                 if completion {
                     self.scroll_end_input(a, off, Completion::Instant);
                 }

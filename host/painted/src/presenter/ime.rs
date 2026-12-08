@@ -103,6 +103,7 @@ impl<D: DataSource> Presenter<D> {
             let composition = self.ime.as_mut().unwrap();
             value.clone_into(&mut Rc::make_mut(&mut composition.paint).value);
             composition.changed = true;
+            self.sync_field_drafts();
         }
     }
 
@@ -110,6 +111,7 @@ impl<D: DataSource> Presenter<D> {
         if self.ime.as_ref().is_some_and(|c| c.target.id == id) {
             self.ime = None;
             self.ime_epoch += 1;
+            self.sync_field_drafts();
         } else if self.focus == Some(id) {
             self.ime_epoch += 1;
         }
@@ -132,6 +134,7 @@ impl<D: DataSource> Presenter<D> {
             paint.cursor = false;
             let (value, selection) = (paint.value.clone(), composition.selection);
             self.mark_field(id, &value, selection, false);
+            self.sync_field_drafts();
             self.dirty = true;
             return;
         }
@@ -292,6 +295,7 @@ impl<D: DataSource> Presenter<D> {
         let Some(composition) = self.ime.take() else {
             return;
         };
+        self.sync_field_drafts();
         self.dirty = true;
         let Some(id) = id else { return };
         let value = self.field_text(id);

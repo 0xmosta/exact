@@ -175,7 +175,7 @@ impl<D: DataSource> Presenter<D> {
                     &node,
                     limits.get(&id).copied(),
                     &|id| self.host.presented(id),
-                    self.host.scaled_presented(),
+                    self.host.transformed_presented(),
                 )
             });
             let (ox, oy) = bounds.axes;
@@ -289,6 +289,7 @@ impl<D: DataSource> Presenter<D> {
         self.retire_for_wheel(id);
         let moved = self.anchor_input(id, off, if take_y { dy } else { 0. }, (nx, ny));
         self.scroll.insert(id, (nx, ny));
+        self.publish_scroll_offset(id);
         if (nx, ny) != off || moved.is_some_and(|dy| dy != 0.) {
             let completion = if wheel_pending {
                 Completion::Wheel

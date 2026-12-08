@@ -263,6 +263,7 @@ impl<D: DataSource> Presenter<D> {
                 .scrolled(Some(view), f64::from(x), f64::from(y));
         }
         // A list's port, padding and range reach the runner at once, before any input reports them
+        self.sync_scroll_state();
         self.queue_collections();
         true
     }
@@ -362,6 +363,7 @@ impl<D: DataSource> Presenter<D> {
         let mut area = std::mem::take(&mut self.host.safe_area);
         area.renewed(self.host.kernel(), renewed);
         self.host.safe_area = area;
+        self.sync_scroll_state();
     }
 }
 

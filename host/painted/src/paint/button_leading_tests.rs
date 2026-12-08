@@ -488,7 +488,7 @@ fn neutral_button_label_cap_ink_is_centered_across_fonts() {
                 roots: &k.roots(),
                 hidden: &|_| false,
                 presented: &|_| Presented::IDENTITY,
-                scaled_presented: &Default::default(),
+                transformed_presented: &Default::default(),
                 paths: &|_| None,
                 filters: &|_| None,
                 clips: &|_| None,

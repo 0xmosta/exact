@@ -117,7 +117,7 @@ pub struct Host<D: DataSource> {
     pub(crate) engine: Engine,
     keys: BTreeMap<NodeKey, ViewId>,
     presented: BTreeMap<ViewId, Presented>,
-    scaled_presented: std::collections::BTreeSet<ViewId>,
+    transformed_presented: std::collections::BTreeSet<ViewId>,
     /// Paint motion's owners and the appearance they resolve by (LLP 1062).
     paint: PaintMotion,
     viewport: (f32, f32),
@@ -395,7 +395,7 @@ impl<D: DataSource> Host<D> {
             engine: Engine::new(),
             keys: BTreeMap::new(),
             presented: BTreeMap::new(),
-            scaled_presented: Default::default(),
+            transformed_presented: Default::default(),
             paint: Default::default(),
             viewport: (width, height),
             now_ms: 0.0,
@@ -781,8 +781,12 @@ impl<D: DataSource> Host<D> {
         self.runner.roots()
     }
 
-    pub(crate) fn scaled_presented(&self) -> &std::collections::BTreeSet<ViewId> {
-        &self.scaled_presented
+    pub(crate) fn presented_map(&self) -> &BTreeMap<ViewId, Presented> {
+        &self.presented
+    }
+
+    pub(crate) fn transformed_presented(&self) -> &std::collections::BTreeSet<ViewId> {
+        &self.transformed_presented
     }
 
     /// Whether this host draws CSS `transform` lists on boxes (desktop painted hosts only;
@@ -1262,7 +1266,7 @@ impl<D: DataSource> Host<D> {
                 self.cancel_press(*key);
                 if let Some(id) = self.keys.get(key).copied() {
                     self.presented.remove(&id);
-                    self.scaled_presented.remove(&id);
+                    self.transformed_presented.remove(&id);
                     self.renewed.push(id);
                     self.scroll_anchors.renewed(id, *key);
                     self.values.committed(id, |_| false);

@@ -1454,10 +1454,7 @@ pub fn text_spec(s: &StyleProps, text: &str) -> Spec {
 
 pub use field::effective_overflow;
 
-/// A scroll container's content extent: the kernel's scrollable overflow,
-/// floored with its children's extent plus the end padding (Taffy's block
-/// containers do not always count it), never less than the box itself. A
-/// child in a block of its own (a popover's, the viewport) is elsewhere.
+/// A scroll container's content extent in padding-box coordinates.
 pub fn content_size(node: &NodeRef<'_>, kernel: &Kernel) -> (f32, f32) {
     space::content_size_for(node, kernel, !cfg!(target_os = "android"))
 }

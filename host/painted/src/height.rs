@@ -154,7 +154,7 @@ impl<D: DataSource> Host<D> {
             self.forget_transform_handle(*key);
             if let Some(id) = self.keys.remove(key) {
                 self.presented.remove(&id);
-                self.scaled_presented.remove(&id);
+                self.transformed_presented.remove(&id);
                 self.values.committed(id, |_| false);
             }
         }

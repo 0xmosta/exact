@@ -1357,8 +1357,7 @@ impl<D: DataSource> Presenter<D> {
     /// Native alerts, as on Apple, report no authored geometry, and a
     /// select's menu is no authored node's.
     pub(super) fn report_top_layer(&mut self) {
-        let mut frames = self.alert_popover_frames();
-        let mut modal = None;
+        let (mut frames, mut modal) = self.alert_top_layer_frames();
         if let Some(open) = self.top.open.as_ref().filter(|o| !self.is_select(o.node)) {
             let rect = match open.kind {
                 SurfaceKind::Alert => [0.0; 4],

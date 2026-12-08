@@ -70,9 +70,12 @@ impl<D: DataSource> Presenter<D> {
                 // What this acknowledgement applied is no longer the newer position's to apply.
                 self.advance_pending_base(view, (after.0 - before.0, after.1 - before.1));
             }
-            if moved && view != PAGE {
-                self.collection.scroll_event(view, accepted.key);
-                self.executor.notify();
+            if moved {
+                self.publish_scroll_offset(view);
+                if view != PAGE {
+                    self.collection.scroll_event(view, accepted.key);
+                    self.executor.notify();
+                }
             }
             if retire {
                 self.collection.cursors.remove(&view);
@@ -231,6 +234,7 @@ impl<D: DataSource> Presenter<D> {
         }
         if !self.display.attached() {
             self.scroll.insert(view, to);
+            self.publish_scroll_offset(view);
             self.rebase_clamped_anchor(view, input, to);
             return;
         }

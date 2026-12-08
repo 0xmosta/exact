@@ -618,14 +618,14 @@ impl<D: DataSource> Presenter<D> {
             images.fit(self.viewport, self.brush.scale);
             self.images = images;
             self.drain_image_journal();
+            self.text = text.clone();
+            self.brush.text = text;
             self.replaced();
             if self.display.new_session() {
                 self.painted = false;
             }
             self.activation_failed = None;
             self.module = module;
-            self.text = text.clone();
-            self.brush.text = text;
             self.restore_focus(kept);
             self.pointer = None;
             // The reader opens sounds, videos and pages by path: it resolves
