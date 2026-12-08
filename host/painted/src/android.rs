@@ -543,6 +543,8 @@ pub struct Launch {
     /// The window's safe-area insets (top, right, bottom, left), pixels:
     /// a surface under the status bar reports it so `env()` reserves it.
     pub insets: [f32; 4],
+    /// The bake-selected accent folder (`None` when the binary does not link `fold_accents`).
+    pub fold_accents: Option<exact_runner::AccentFold>,
 }
 
 struct Window(*mut c_void);
@@ -561,7 +563,7 @@ pub fn start<D: DataSource + Default + 'static>(launch: Launch) -> Handle {
     let (ff, fr) = (first_frame.clone(), frames.clone());
     let window = Window(launch.window);
     let (plan, compat, size, scale) = (launch.plan, launch.compat, launch.size, launch.scale);
-    let insets = launch.insets;
+    let (insets, fold_accents) = (launch.insets, launch.fold_accents);
     let thread = std::thread::Builder::new()
         .name("exact-render".into())
         .stack_size(crate::OWNER_STACK_BYTES)
@@ -579,7 +581,17 @@ pub fn start<D: DataSource + Default + 'static>(launch: Launch) -> Handle {
                 }
             }
             run::<D>(
-                plan, compat, window.0, size, scale, insets, rx, wake, ff, fr,
+                plan,
+                compat,
+                window.0,
+                size,
+                scale,
+                insets,
+                fold_accents,
+                rx,
+                wake,
+                ff,
+                fr,
             );
             // SAFETY: the painter (and its surface) dropped inside `run`.
             if !window.0.is_null() {
@@ -717,6 +729,7 @@ fn run<D: DataSource + Default>(
     (pw, ph): (u32, u32),
     scale: f32,
     insets: [f32; 4],
+    fold_accents: Option<exact_runner::AccentFold>,
     rx: Receiver<Command>,
     wake: c_int,
     first_frame: Arc<AtomicBool>,
@@ -732,7 +745,11 @@ fn run<D: DataSource + Default>(
     crate::gpu::set_window(window, pw, ph);
     let viewport = (pw as f32 / scale, ph as f32 / scale);
     std::env::set_var("EXACT_SCALE", scale.to_string());
-    let mut config = crate::app::Config::from_env_static(plan, compat);
+    let services = crate::app::Services {
+        fold_accents,
+        ..Default::default()
+    };
+    let mut config = crate::app::Config::from_env_static(plan, compat, services);
     config.scale = scale;
     config.clock_started = Some(started);
     // The page is presented at its first picture's present (LLP 1069.000 D2).

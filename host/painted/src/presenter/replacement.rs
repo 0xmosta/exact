@@ -539,6 +539,7 @@ impl<D: DataSource> Presenter<D> {
                     self.viewport.1,
                     Some(&carried),
                     Some(self.host.runner().delivery().clone()),
+                    self.fold_accents,
                 )
             },
         )?;

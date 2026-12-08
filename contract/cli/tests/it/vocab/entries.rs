@@ -255,6 +255,23 @@ fn cbrt_and_atan2_answer_in_vocab_and_on_the_card() {
 }
 
 #[test]
+fn fold_accents_answers_in_vocab_and_on_the_card() {
+    let text = stdout(&vocab(&["foldAccents"]));
+    for needle in [
+        "foldAccents: standard function",
+        "signature: foldAccents(string) -> string",
+        "NFD",
+        "Hangul syllables",
+        "fold_accents",
+        "`foldAccents(\"CALÉ\".toLowerCase())` is `\"cale\"`",
+    ] {
+        assert!(text.contains(needle), "missing {needle}:\n{text}");
+    }
+    let card = stdout(&vocab(&[]));
+    assert!(card.contains("foldAccents(text) -> string"), "{card}");
+}
+
+#[test]
 fn transform_vocab_names_the_box_refusal_and_individual_properties() {
     let text = stdout(&vocab(&["transform"]));
     let json: Value = serde_json::from_str(&stdout(&vocab(&["--json", "transform"]))).unwrap();

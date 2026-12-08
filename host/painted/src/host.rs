@@ -267,7 +267,7 @@ impl<D: DataSource> Host<D> {
         let plan = Plan::decode(plan_bytes).map_err(HostError::Plan)?;
         Self::boot_decoded(
             plan, data, measurer, width, height, carried, delivery, launch, region, None, None,
-            true, None,
+            true, None, None,
         )
     }
 
@@ -282,11 +282,12 @@ impl<D: DataSource> Host<D> {
         height: f32,
         carried: Option<&Carried>,
         delivery: Option<exact_runner::Delivery>,
+        fold: Option<exact_runner::AccentFold>,
     ) -> Result<(Host<D>, Option<String>), HostError> {
         let plan = Plan::decode(plan_bytes).map_err(HostError::Plan)?;
         Self::boot_decoded(
             plan, data, measurer, width, height, carried, delivery, "/", None, None, None, false,
-            None,
+            fold, None,
         )
     }
 
@@ -306,6 +307,7 @@ impl<D: DataSource> Host<D> {
         font_sync: Option<crate::text::Shared>,
         mut boot_images: Option<(&mut crate::image::Images, f32)>,
         commit_presence: bool,
+        fold_accents: Option<exact_runner::AccentFold>,
         boot_inbox: Option<
             std::sync::Arc<std::sync::Mutex<crate::presenter::requests::packages::ModuleInbox>>,
         >,
@@ -358,9 +360,12 @@ impl<D: DataSource> Host<D> {
         );
         data.configure_secrets(secret_session.shared.clone())
             .map_err(|error| HostError::Layout(format!("shared secrets: {error:?}")))?;
+        let links = crate::runner_links(&plan, fold_accents)?;
         let mut runner = crate::PLATFORM
             .boot(|| {
-                Runner::boot_with_delivery(
+                Runner::boot_with_delivery_linked(
+                    links,
+                    exact_runner::ModuleLinks::ALL,
                     plan,
                     data,
                     kernel,
@@ -372,6 +377,7 @@ impl<D: DataSource> Host<D> {
                 )
             })
             .map_err(HostError::Runner)?;
+        runner.set_device_links(exact_runner::DeviceLinks::ALL);
         runner.set_install_id(crate::package_install_id());
         #[cfg(target_os = "macos")]
         drop(boot_trace);

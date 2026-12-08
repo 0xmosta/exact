@@ -599,6 +599,11 @@ impl<D: DataSource> Links<D> {
                 } else {
                     None
                 },
+                fold_accents: if uses.has(Capability::FoldAccents) {
+                    all.fold_accents
+                } else {
+                    None
+                },
                 geometry: if uses.has(Capability::Geometry) {
                     all.geometry
                 } else {
@@ -846,6 +851,19 @@ mod tests {
         assert_eq!(missing(&grouped, without).as_deref(), Some("grouped_lists"));
         assert_eq!(missing(&grouped, ALL), None);
         assert_eq!(missing(&plain, Uses::NONE), None);
+        // `foldAccents` links by use; a binary without it refuses its plan by name.
+        let folded =
+            contract::compile("component A\n  view\n    text foldAccents(\"é\")\n").unwrap();
+        assert!(Links::<()>::of(Uses::NONE).runner.fold_accents.is_none());
+        assert!(Links::<()>::of(Uses::NONE.with(Capability::FoldAccents))
+            .runner
+            .fold_accents
+            .is_some());
+        assert_eq!(
+            missing(&folded, Uses::NONE).as_deref(),
+            Some("fold_accents")
+        );
+        assert_eq!(missing(&folded, ALL), None);
         // A grid and a table both lay out by the grid algorithm (D10).
         let without = Capability::ALL
             .into_iter()

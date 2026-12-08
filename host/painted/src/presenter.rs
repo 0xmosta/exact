@@ -431,6 +431,7 @@ pub struct Presenter<D: DataSource> {
     /// The executor for a request that leaves the process (LLP 1016 D2).
     executor: crate::executor::Executor,
     start_executor: crate::executor::Start,
+    fold_accents: Option<exact_runner::AccentFold>,
     /// Requests held at dispatch until a commit or source wake releases them (LLP 1027.002 D3).
     parked: BTreeMap<u64, exact_runner::RequestOut>,
     refusal_turn: bool,
@@ -549,7 +550,7 @@ impl<D: DataSource> Presenter<D> {
             Some(delivery),
             launch,
             region,
-            services,
+            services.for_compat(compat),
         )?;
         presenter.compat = compat.to_string();
         presenter.host.incoming_links = crate::app::IncomingLinks::from_compat(compat);
@@ -624,6 +625,7 @@ impl<D: DataSource> Presenter<D> {
             Some(text.clone()),
             (painted_boot && !assets.is_selected()).then_some((&mut images, scale)),
             false,
+            services.fold_accents,
             Some(requests.inbox.clone()),
         )?;
         // Mark before the first delivery, which the presenter makes: the budget runs from the boot
@@ -677,6 +679,7 @@ impl<D: DataSource> Presenter<D> {
             host,
             executor,
             start_executor,
+            fold_accents: services.fold_accents,
             parked: BTreeMap::new(),
             refusal_turn: false,
             collection: collection::State::default(),

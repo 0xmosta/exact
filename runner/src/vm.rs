@@ -183,6 +183,9 @@ pub struct Env<'a> {
     pub lists: Option<&'static crate::instance::ListLinks>,
     /// The `format` capability, when linked (LLP 1054.000.003 D8).
     pub format: crate::runner::FormatLink,
+    /// `foldAccents(text)`, when linked (LLP 1017.003 §Refused).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fold_accents: Option<crate::AccentFold>,
     /// Geometry reads: present only while an action's body runs
     /// (LLP 1051.000 D2).
     pub geometry: Option<&'a crate::geometry::GeometryEnv<'a>>,
@@ -1377,16 +1380,7 @@ impl Host<Value> for Run<'_, '_> {
         } else {
             call_args
         };
-        stdlib::call(
-            f,
-            call_args,
-            env.now_ms,
-            env.plan,
-            env.router.map(|router| (router, env.traversal)),
-            env.format,
-            env.geometry,
-        )
-        .map_err(|error| match error {
+        stdlib::call(f, call_args, env).map_err(|error| match error {
             stdlib::CallError::TypeMismatch
                 if f == Stdlib::EncodeRouteSegment
                     && call_args.first().is_some_and(Value::is_str) =>

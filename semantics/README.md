@@ -1387,10 +1387,11 @@ closed, held or failed, whose placeholder is no answer) is unsupported, and a
 step where a read no longer holds its boot answer carries `# outside: a
 module's answer moved`, from which a first difference is `OUTSIDE`, a poll
 the trace leaves out included. `sendMIDI` and
-`requestMIDIAccess` are in, as commands. `toLowerCase` and `toUpperCase`
-(LLP 1088 D2) are typed but left out: their mappings are Unicode's case
-tables, which the semantics does not carry, and the generator writes
-neither. The corpus checks them against the values Bun gives
+`requestMIDIAccess` are in, as commands. `toLowerCase`, `toUpperCase`
+(LLP 1088 D2) and `foldAccents` (LLP 1017.003 §Refused) are typed but left
+out: their mappings are Unicode's tables, which the semantics does not carry,
+and the generator writes none of them. The corpus checks `toLowerCase` and
+`toUpperCase` against the values Bun gives
 (`corpus/typescript/lowercase.contract`, `uppercase.contract`), the runner
 and the web runtime agreeing. Routes are in
 (`Contract/Route.lean`, the `exact_route` crate and the runner's plan

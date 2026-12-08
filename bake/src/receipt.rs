@@ -150,7 +150,7 @@ pub(crate) fn emit(
     apply_android_permissions(&mut graph, app, &plan, &compat.inputs, true)?;
     // What the binary links for its plan and, on Apple, its entries' plans,
     // as `link::name_into` decides it.
-    let entry_plans = entries.values().map(|entry| &entry.plan);
+    let entry_plans = crate::compat::entry_plans(platform, entries);
     let uses =
         crate::link::production_uses(app, &plan, entry_plans, &compat.inputs, compat.host_work);
     graph["uses"] = json!(uses.iter().map(|c| c.name()).collect::<Vec<_>>());
@@ -186,6 +186,14 @@ pub(crate) fn emit(
             if !value.is_null() {
                 card["requires"][key] = value.clone();
             }
+        }
+        if platform == "android"
+            && crate::compat::is_android_widget(entry)
+            && entry_graph["artifacts"][0]["requires"]["androidUses"]
+                .as_array()
+                .is_some_and(|uses| uses.iter().any(|u| u == "fold_accents"))
+        {
+            card["requires"]["androidUses"] = json!(["fold_accents"]);
         }
     }
     // Handwritten Rust and TypeScript builds reach the receipt without the generated host's scan.
@@ -1044,6 +1052,10 @@ fn artifact_graph(
             "androidExtensions".into(),
             json!(crate::compat::plan_extensions(plan)),
         );
+    } else if matches!(inputs["platform"].as_str(), Some("linux" | "windows"))
+        && exact_runner::uses(plan).has(exact_runner::Capability::FoldAccents)
+    {
+        requires.insert("linkedUses".into(), json!(["fold_accents"]));
     }
     // What a TypeScript module may ask of the binary's prelude (compat.rs
     // `TYPESCRIPT_RUNTIME`): an older cohort's prelude would ignore it

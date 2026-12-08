@@ -195,7 +195,7 @@ function typescriptBundle(bundle, build, baked, cohort) {
   return { bundle: { ...bundle, assets: [...bundle.assets.filter(other), ...assets] }, build: { ...build, graph: { ...build.graph, artifacts } } };
 }
 
-function planGraph(tool, app, plan, compat, env, entries, entryName) {
+export function planGraph(tool, app, plan, compat, env, entries, entryName) {
   const dir = mkdtempSync(resolve(app.target, 'push-graph-'));
   try {
     writeFileSync(resolve(dir, 'app.plan'), plan);
@@ -219,6 +219,10 @@ function planGraph(tool, app, plan, compat, env, entries, entryName) {
       const copied = {};
       for (const key of ['appleRasterIcons', 'appleUses', 'iconFillRules', 'atomFace', 'viewportFullscreen', 'eventRecordFields', 'dropAcceptEndings', 'listedInput', 'forgetState']) {
         if (req[key] !== undefined) copied[key] = req[key];
+      }
+      const androidWidget = app.manifest?.widgets?.some(w => w.kind === kind && w.families?.some(f => f.startsWith('system')));
+      if (androidWidget && req.androidUses?.includes('fold_accents')) {
+        copied.androidUses = ['fold_accents'];
       }
       graph.artifacts.push({ ...entry.artifacts[0], name, requires: copied });
     }

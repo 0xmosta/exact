@@ -136,6 +136,32 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn settle_env<'a>(
+        &'a self,
+        derives: &'a [Option<Value>],
+        resources: &'a [Option<Held>],
+        pending_res: &'a [bool],
+        current_res: &'a [bool],
+        derive_store_dependent: &'a [bool],
+        params: &'a [Value],
+    ) -> Env<'a> {
+        Env {
+            derives,
+            resources: resources.into(),
+            pending_resources: pending_res.into(),
+            current_resources: current_res.into(),
+            failed_resources: crate::vm::Column::rows(&self.resources, |row| &row.failed_args),
+            failed_why: crate::vm::Column::rows(&self.resources, |row| &row.failed_why),
+            store_dependent_derives: derive_store_dependent,
+            store_dependent_resources: crate::vm::Column::rows(&self.resources, |row| {
+                &row.store_reader
+            }),
+            ..self.env(params, &[])
+        }
+    }
+
     /// Settle derives and resources in plan order, retrying pending inputs until
     /// all settle or a cycle refuses the commit. At boot a resource can take a
     /// compiled answer whose arguments match (LLP 1038 D5).
@@ -315,36 +341,14 @@ impl<D: DataSource> Runner<D> {
                     let code = self.plan.derives[i].body;
                     self.derives_evaluated += 1;
                     let result = {
-                        let env = Env {
-                            plan: &self.plan,
-                            strings: &self.strings,
-                            router: self.router.as_deref(),
-                            traversal: None,
-                            lists: self.links.lists,
-                            format: self.links.format,
-                            geometry: None,
-                            slots: &self.slots,
-                            derives: &derives,
-                            resources: (&resources).into(),
-                            params: &[],
-                            frames: &[],
-                            now_ms: self.now_ms,
-                            pending_resources: (&pending_res).into(),
-                            current_resources: (&current_res).into(),
-                            failed_resources: crate::vm::Column::rows(&self.resources, |row| {
-                                &row.failed_args
-                            }),
-                            failed_why: crate::vm::Column::rows(&self.resources, |row| {
-                                &row.failed_why
-                            }),
-                            pending_mutations: &self.pending_mut,
-                            failed_mutations: &self.failed_mut,
-                            store_dependent_derives: &derive_store_dependent,
-                            store_dependent_resources: crate::vm::Column::rows(
-                                &self.resources,
-                                |row| &row.store_reader,
-                            ),
-                        };
+                        let env = self.settle_env(
+                            &derives,
+                            &resources,
+                            &pending_res,
+                            &current_res,
+                            &derive_store_dependent,
+                            &[],
+                        );
                         vm::eval_reusing(self.plan.code(code), &env, &[], &mut scratch)
                     };
                     match result {
@@ -481,36 +485,14 @@ impl<D: DataSource> Runner<D> {
                             continue;
                         }
                         let elements = {
-                            let env = Env {
-                                plan: &self.plan,
-                                strings: &self.strings,
-                                router: self.router.as_deref(),
-                                traversal: None,
-                                lists: self.links.lists,
-                                format: self.links.format,
-                                geometry: None,
-                                slots: &self.slots,
-                                derives: &derives,
-                                resources: (&resources).into(),
-                                params: &[],
-                                frames: &[],
-                                now_ms: self.now_ms,
-                                pending_resources: (&pending_res).into(),
-                                current_resources: (&current_res).into(),
-                                failed_resources: crate::vm::Column::rows(&self.resources, |row| {
-                                    &row.failed_args
-                                }),
-                                failed_why: crate::vm::Column::rows(&self.resources, |row| {
-                                    &row.failed_why
-                                }),
-                                pending_mutations: &self.pending_mut,
-                                failed_mutations: &self.failed_mut,
-                                store_dependent_derives: &derive_store_dependent,
-                                store_dependent_resources: crate::vm::Column::rows(
-                                    &self.resources,
-                                    |row| &row.store_reader,
-                                ),
-                            };
+                            let env = self.settle_env(
+                                &derives,
+                                &resources,
+                                &pending_res,
+                                &current_res,
+                                &derive_store_dependent,
+                                &[],
+                            );
                             match self.elements(i, &env) {
                                 Ok(elements) => elements,
                                 Err(RunnerError::Trap(Trap::Pending { .. })) => {
@@ -576,37 +558,14 @@ impl<D: DataSource> Runner<D> {
                         Some(gate) => {
                             let code = self.plan.arg(gate).expr;
                             let result = {
-                                let env = Env {
-                                    plan: &self.plan,
-                                    strings: &self.strings,
-                                    router: self.router.as_deref(),
-                                    traversal: None,
-                                    lists: self.links.lists,
-                                    format: self.links.format,
-                                    geometry: None,
-                                    slots: &self.slots,
-                                    derives: &derives,
-                                    resources: (&resources).into(),
-                                    params: &[],
-                                    frames: &[],
-                                    now_ms: self.now_ms,
-                                    pending_resources: (&pending_res).into(),
-                                    current_resources: (&current_res).into(),
-                                    failed_resources: crate::vm::Column::rows(
-                                        &self.resources,
-                                        |row| &row.failed_args,
-                                    ),
-                                    failed_why: crate::vm::Column::rows(&self.resources, |row| {
-                                        &row.failed_why
-                                    }),
-                                    pending_mutations: &self.pending_mut,
-                                    failed_mutations: &self.failed_mut,
-                                    store_dependent_derives: &derive_store_dependent,
-                                    store_dependent_resources: crate::vm::Column::rows(
-                                        &self.resources,
-                                        |row| &row.store_reader,
-                                    ),
-                                };
+                                let env = self.settle_env(
+                                    &derives,
+                                    &resources,
+                                    &pending_res,
+                                    &current_res,
+                                    &derive_store_dependent,
+                                    &[],
+                                );
                                 vm::eval_reusing(self.plan.code(code), &env, &[], &mut scratch)
                             };
                             match result {
@@ -726,36 +685,14 @@ impl<D: DataSource> Runner<D> {
                     for (k, a) in row.args.iter().filter(|_| evaluated).enumerate() {
                         let code = self.plan.arg(a).expr;
                         let result = {
-                            let env = Env {
-                                plan: &self.plan,
-                                strings: &self.strings,
-                                router: self.router.as_deref(),
-                                traversal: None,
-                                lists: self.links.lists,
-                                format: self.links.format,
-                                geometry: None,
-                                slots: &self.slots,
-                                derives: &derives,
-                                resources: (&resources).into(),
-                                params: self.member_params(i),
-                                frames: &[],
-                                now_ms: self.now_ms,
-                                pending_resources: (&pending_res).into(),
-                                current_resources: (&current_res).into(),
-                                failed_resources: crate::vm::Column::rows(&self.resources, |row| {
-                                    &row.failed_args
-                                }),
-                                failed_why: crate::vm::Column::rows(&self.resources, |row| {
-                                    &row.failed_why
-                                }),
-                                pending_mutations: &self.pending_mut,
-                                failed_mutations: &self.failed_mut,
-                                store_dependent_derives: &derive_store_dependent,
-                                store_dependent_resources: crate::vm::Column::rows(
-                                    &self.resources,
-                                    |row| &row.store_reader,
-                                ),
-                            };
+                            let env = self.settle_env(
+                                &derives,
+                                &resources,
+                                &pending_res,
+                                &current_res,
+                                &derive_store_dependent,
+                                self.member_params(i),
+                            );
                             vm::eval_reusing(self.plan.code(code), &env, &[], &mut scratch)
                         };
                         match result {

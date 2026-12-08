@@ -35,7 +35,9 @@ mod routes;
 mod runtime;
 #[path = "compat_widgets.rs"]
 mod widgets;
-pub(crate) use android::{android_linked, android_uses, plan_extensions};
+pub(crate) use android::{
+    android_linked, android_uses, entry_plans, is_android_widget, plan_extensions,
+};
 pub(crate) use runtime::TYPESCRIPT_RUNTIME;
 pub use runtime::{typescript_host_work, typescript_runtime_of};
 
@@ -326,8 +328,9 @@ pub(crate) fn compatibility_id_inner(
     // bake's marks the resources its module answers, which link the host's
     // I/O, and the `app.contract` plan alone does not.
     if let (true, Some(ships)) = (platform == "android", ships) {
+        let ceiling = compat.inputs["grantCeiling"].as_str();
         compat.inputs["androidLinked"] =
-            android_linked(app_dir, ships, compat.inputs["grantCeiling"].as_str())?;
+            android_linked(app_dir, ships, manifest, entries, ceiling)?;
         if std::env::var_os("OUT_DIR").is_some() {
             println!("cargo:rerun-if-env-changed=EXACT_ANDROID_MANIFEST_PERMISSIONS");
         }

@@ -271,11 +271,16 @@ pub enum Capability {
     /// [`Capability::Share`] so links and `share(…)` do not pull Quick Look's
     /// framework closure into launch. Native only ([`apple_uses`]).
     ShowFile,
+    /// `foldAccents` (LLP 1017.003 §Refused): its decomposition and mark
+    /// tables, for a plan whose code calls it. Native hosts select it from
+    /// their baked capability set; no wasm artifact links it yet, so one
+    /// refuses such a plan at boot (LLP 1047 D6).
+    FoldAccents,
 }
 
 impl Capability {
     /// Every capability, in bit order.
-    pub const ALL: [Capability; 65] = [
+    pub const ALL: [Capability; 66] = [
         Capability::Markdown,
         Capability::Motion,
         Capability::Collections,
@@ -341,77 +346,47 @@ impl Capability {
         Capability::DragIn,
         Capability::Calls,
         Capability::ShowFile,
+        Capability::FoldAccents,
     ];
+
+    /// Packed capability names in [`Self::ALL`] order, delimited by `\0`, so
+    /// wasm artifacts avoid a per-variant fat-pointer table.
+    const NAMES: &str = concat!(
+        "markdown\0motion\0collections\0drag\0surfaces\0router\0format\0materials\0backdrop\0",
+        "share\0documents\0picker\0timelines\0text_transform\0effects\0animations\0gradients\0",
+        "grid\0geometry\0segments\0dataset\0tabs\0grouped_lists\0io\0transitions\0media_picker\0",
+        "auth_session\0numerals\0dates\0sqlite\0tips\0shadows\0corners\0rotate\0text_stroke\0",
+        "symbol_palette\0presence\0modules\0tools\0svg\0images\0native_views\0content_regions\0",
+        "traces\0controls\0flights\0sticky\0notifications\0host_events\0activities\0wakes\0",
+        "wake_lock\0video\0web_views\0sound\0midi\0navigation\0text_selection\0widgets\0",
+        "content_index\0dialogs\0drag_out\0drag_in\0calls\0show_file\0fold_accents"
+    );
 
     /// The name an entry, a refusal and a report use.
     pub const fn name(self) -> &'static str {
-        match self {
-            Capability::Markdown => "markdown",
-            Capability::Motion => "motion",
-            Capability::Collections => "collections",
-            Capability::Drag => "drag",
-            Capability::Surfaces => "surfaces",
-            Capability::Router => "router",
-            Capability::Format => "format",
-            Capability::Materials => "materials",
-            Capability::Backdrop => "backdrop",
-            Capability::Share => "share",
-            Capability::Documents => "documents",
-            Capability::Picker => "picker",
-            Capability::Timelines => "timelines",
-            Capability::TextTransform => "text_transform",
-            Capability::Effects => "effects",
-            Capability::Animations => "animations",
-            Capability::Gradients => "gradients",
-            Capability::Grid => "grid",
-            Capability::Geometry => "geometry",
-            Capability::Segments => "segments",
-            Capability::Dataset => "dataset",
-            Capability::Tabs => "tabs",
-            Capability::GroupedLists => "grouped_lists",
-            Capability::Io => "io",
-            Capability::Transitions => "transitions",
-            Capability::MediaPicker => "media_picker",
-            Capability::AuthSession => "auth_session",
-            Capability::Numerals => "numerals",
-            Capability::Dates => "dates",
-            Capability::Sqlite => "sqlite",
-            Capability::Tips => "tips",
-            Capability::Shadows => "shadows",
-            Capability::Corners => "corners",
-            Capability::Rotate => "rotate",
-            Capability::TextStroke => "text_stroke",
-            Capability::SymbolPalette => "symbol_palette",
-            Capability::Presence => "presence",
-            Capability::Modules => "modules",
-            Capability::Tools => "tools",
-            Capability::Svg => "svg",
-            Capability::Images => "images",
-            Capability::NativeViews => "native_views",
-            Capability::ContentRegions => "content_regions",
-            Capability::Traces => "traces",
-            Capability::Controls => "controls",
-            Capability::Flights => "flights",
-            Capability::Sticky => "sticky",
-            Capability::Notifications => "notifications",
-            Capability::HostEvents => "host_events",
-            Capability::Activities => "activities",
-            Capability::Wakes => "wakes",
-            Capability::WakeLock => "wake_lock",
-            Capability::Video => "video",
-            Capability::WebViews => "web_views",
-            Capability::Sound => "sound",
-            Capability::Midi => "midi",
-            Capability::Navigation => "navigation",
-            Capability::TextSelection => "text_selection",
-            Capability::Widgets => "widgets",
-            Capability::ContentIndex => "content_index",
-            Capability::Dialogs => "dialogs",
-            Capability::DragOut => "drag_out",
-            Capability::DragIn => "drag_in",
-            Capability::Calls => "calls",
-            Capability::ShowFile => "show_file",
+        const {
+            let bytes = Capability::NAMES.as_bytes();
+            let (mut i, mut count) = (0, 1);
+            while i < bytes.len() {
+                count += (bytes[i] == 0) as usize;
+                i += 1;
+            }
+            assert!(count == Capability::ALL.len());
         }
+        let bytes = Self::NAMES.as_bytes();
+        let (mut n, mut start, mut i) = (self as usize, 0, 0);
+        while i < bytes.len() {
+            if bytes[i] == 0 {
+                if n == 0 {
+                    break;
+                }
+                n -= 1;
+                start = i + 1;
+            }
+            i += 1;
+        }
+        debug_assert!(n == 0);
+        Self::NAMES.split_at(i).0.split_at(start).1
     }
 
     /// The capability `name` names ([`Capability::name`]), as a manifest's
@@ -432,6 +407,9 @@ pub struct Uses(u128);
 impl Uses {
     /// The core alone.
     pub const NONE: Uses = Uses(0);
+
+    /// Every capability in [`Capability::ALL`].
+    pub const ALL: Uses = Uses((1 << Capability::ALL.len()) - 1);
 
     /// The native roster's entries (LLP 1047.001 D10), which only an Apple
     /// set names: [`apple_uses`] and the Apple bake select them, and no other
@@ -891,6 +869,7 @@ fn code_uses(plan: &Plan, mut command_capability: impl FnMut(&str) -> Option<Cap
                     Some(Stdlib::ToLowerCase | Stdlib::ToUpperCase) => {
                         uses = uses.with(Capability::TextTransform)
                     }
+                    Some(Stdlib::FoldAccents) => uses = uses.with(Capability::FoldAccents),
                     _ => {}
                 }
             } else if let Some(name) = command_name(plan, &i) {
@@ -1074,7 +1053,7 @@ pub fn forgets_state(plan: &Plan) -> bool {
     runs_command(plan, |name, _| name == "@forget")
 }
 
-fn runs_command(plan: &Plan, want: impl Fn(&str, u64) -> bool) -> bool {
+fn runs_command(plan: &Plan, want: fn(&str, u64) -> bool) -> bool {
     let mut runs = false;
     plan.each_code(&mut |code| {
         runs = runs
@@ -1336,6 +1315,27 @@ mod grant_tests {
         assert!(!Uses::NONE
             .with_grants("auth.callback app:/oauth")
             .has(Capability::AuthSession));
+    }
+
+    #[test]
+    fn capability_names_round_trip() {
+        const FIRST: &str = Capability::Markdown.name();
+        const FORMAT: &str = Capability::Format.name();
+        const LAST: &str = Capability::FoldAccents.name();
+        assert_eq!(FIRST, "markdown");
+        assert_eq!(FORMAT, "format");
+        assert_eq!(LAST, "fold_accents");
+        let mut seen = std::collections::HashSet::new();
+        for cap in Capability::ALL {
+            let name = cap.name();
+            assert!(!name.is_empty() && seen.insert(name), "{cap:?}: {name:?}");
+            assert_eq!(Capability::from_name(name), Some(cap));
+        }
+        assert_eq!(Capability::from_name("unknown_capability"), None);
+        assert_eq!(
+            Uses::ALL,
+            Capability::ALL.into_iter().fold(Uses::NONE, Uses::with)
+        );
     }
 }
 

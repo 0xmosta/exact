@@ -22,6 +22,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
         scale: f32,
         hatches: Option<crate::hatches::Install>,
         updates: Option<(Opener, &Path)>,
+        fold_accents: Option<exact_runner::AccentFold>,
     ) -> Result<CanvasHost<D>, String> {
         let started = std::time::Instant::now();
         let mut launch = crate::launch_marks::LaunchMarks::new();
@@ -55,7 +56,11 @@ impl<D: DataSource + Default> CanvasHost<D> {
         if let Some(colors) = &palette {
             colors.roles.tell();
         }
-        let mut config = crate::app::Config::from_env_static(plan, compat);
+        let services = crate::app::Services {
+            fold_accents,
+            ..Default::default()
+        };
+        let mut config = crate::app::Config::from_env_static(plan, compat, services);
         config.mark_the_persons_acts();
         let (configured, fine_pointer) = device::configured();
         config.preferences = configured.map(|d| d.launch_preferences(fine_pointer, config.agent));

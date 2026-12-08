@@ -123,6 +123,7 @@ impl<D: DataSource> Presenter<D> {
             pending_launch: _,
             make_text: _,
             start_executor: _,
+            fold_accents: _,
             live_clock: _,
             presents: _,
             native_timers: _,

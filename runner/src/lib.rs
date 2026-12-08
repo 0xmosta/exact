@@ -107,6 +107,8 @@ pub use runner::picker as picker_support;
 /// A received share's helpers a host shares (LLP 1133.024 D2, D3).
 pub use runner::picker::shared as share_in;
 pub mod canvas_performance;
+#[cfg(not(target_arch = "wasm32"))]
+mod fold;
 pub mod machine;
 pub mod midi;
 pub mod native_geometry;
@@ -136,6 +138,8 @@ pub mod wakelock;
 pub use delivery::Delivery;
 pub use exact_canvas;
 pub use exact_plan::{Items, Str, Value};
+#[cfg(not(target_arch = "wasm32"))]
+pub use fold::{fold_accents_bounded, AccentFold};
 pub use format::formatting;
 pub use head::Head;
 pub use instance::{

@@ -99,8 +99,8 @@ pub use exact_runner::DataSource;
 mod preload;
 mod rerun;
 pub use logic::{
-    apple_linked, linux_entry, native_storage_constructor, rust_entry, rust_entry_composed,
-    rust_entry_naming, web_linked, web_rust_mode,
+    apple_linked, fold_service, linked_uses, linux_entry, native_storage_constructor, rust_entry,
+    rust_entry_composed, rust_entry_naming, web_linked, web_rust_mode,
 };
 pub use manifest::{Activity, Choices, Configuration, Manifest, Parameter, RustData, Widget};
 pub use manifest::{Control, ControlAction};
