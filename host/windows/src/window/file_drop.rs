@@ -854,7 +854,7 @@ pub(super) mod tests {
   state names = ""
   action received(e: DragEvent)
     calls = calls + 1
-    names = e.files.join("|")
+    names = e.files.map(f => f.path).join("|")
   view
     column drop=received width=140 height=70
       textarea testId="editor" value="Original text" width=100 height=40
@@ -958,7 +958,7 @@ pub(super) mod tests {
     drops = drops + 1
     lastText = e.text
     lastUrl = e.url
-    lastFiles = e.files.join("|")
+    lastFiles = e.files.map(f => f.path).join("|")
   view
     column dragenter=entered dragleave=left drop=received width=180 height=90
       textarea testId="editor" value="Keep me" width=120 height=50

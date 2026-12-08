@@ -21,7 +21,6 @@ mod recipes;
 mod records;
 mod scroll;
 mod window;
-
 use concepts::Concept;
 use contract::functions::{self, Function};
 use contract_lower::tags::{self, AttrTarget, Tag};
@@ -203,6 +202,9 @@ const CONTROL_RECORDS: &[(&str, &str, &str)] = &[
     ("InputEvent", "selectionchange", "`selectionchange=act` on a text field or textarea hands its action the `InputEvent` as an optional last parameter"),
     ("MarkdownSelection", "select", "`select=act` on the Markdown editor calls `action act(selection: MarkdownSelection)`; its `atom` is the selected atom's source"),
     ("FrameNavigation", "navigate", "`navigate=act` on an `iframe` calls `action act`, or `action act(event: FrameNavigation)` for its `FrameNavigation` (LLP 1020.002 D2)"),
+    ("Picked", "change", "`change=act` on `input type=\"file\"` calls `action act(files: Picked[])` (LLP 1069.002)"),
+    ("Picked", "drop", "`drop=act` hands `DragEvent.files` as `Picked[]`: `path` is a `doc:` handle, `name` is its last segment, `size` is the bytes (0 and `type` `\"\"` for a folder), and `width`, `height` and `duration` are `none` (LLP 1094.001 D1)"),
+    ("Picked", "paste", "`paste=act` hands `ClipboardEvent.files` as `Picked[]`: `path` is a `doc:` handle and `width`, `height` and `duration` are `none` (LLP 1069.010)"),
 ];
 
 fn event(name: &str) -> Option<Event> {

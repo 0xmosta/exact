@@ -2,7 +2,7 @@ import { traversed, host, root, views, authoredDisabled, motion, focusAutofocus,
 import { guestMessageAuthorized, scrollDrag, pageScroller, scrollPort, scrollValues, sourceField, controlEvent, onSelection, inertAncestor, pressPointerType } from "../navigation.js";
 import { send, sendBatch, applyBatch } from "./commit.js";
 import { writeValue, syncMarkup, imageEvents } from "./views.js";
-import { loadOnce } from '../load-once.js';
+import { loadOnce, pasteFiles } from '../load-once.js';
 import { guardFileDrops } from '../drag-input.js';
 import { EARLY_STATE, earlyDragLine, earlyDeliverDrop, earlyStateOf, guardEarlyRefusal } from "./early-drag.js";
 
@@ -435,23 +435,27 @@ export function attach(el, id, handlers) {
         }
       });
     } else if (kind === "copy" || kind === "cut" || kind === "paste") {
-      // the clipboard's events at the focused node, the nearest handler's (spreadsheet F4); a field's own paste proceeds; a paste's files are minted `doc:` handles at once (57: their count, a line each, then the text; documents-glue.js `pasted`), the driver's standing in under the agent
+      // the clipboard's events at the focused node, the nearest handler's (spreadsheet F4); a field's own paste proceeds; a paste's files are `[path, name, type, size]` records minted at once (57: JSON `[files, text]`; `pasteFiles` via documents-glue.js or early synchronous minting), the driver's standing in under the agent
       if (kind === "paste") {
-        documentsGlue();
+        documentsGlue()?.catch?.(() => {});
       }
       atBody(kind, on(kind, (e) => {
         e.stopPropagation();
         const outer = host.keyEvent;
         host.keyEvent = e;
         try {
-          const text = e.clipboardData?.getData("text/plain") ?? "", driver = agentMode ? globalThis.exact.agentPaste : null;
+          // Well-formed, as `TextEncoder` makes a text-only paste: JSON keeps a lone surrogate that serde refuses
+          const raw = e.clipboardData?.getData("text/plain") ?? "", text = raw.toWellFormed?.() ?? raw, driver = agentMode ? globalThis.exact.agentPaste : null;
           globalThis.exact.agentPaste = null;
-          const files = kind === "paste" && (e.clipboardData?.files?.length || driver) ? globalThis.exact.documents?.pasted(e.clipboardData, driver) ?? [] : [];
+          const files = kind === "paste"
+            ? pasteFiles(e.clipboardData, driver, text, globalThis.exact?.documents, log, host.grantSet)
+            : [];
+          if (!files) return;
           send(host.wasm.exact_dispatch(id, files.length ? 57 : 32 + [
             "copy",
             "cut",
             "paste"
-          ].indexOf(kind), writeIn(files.length ? `${files.length}\n${files.join("\n")}\n${text}` : text), now()));
+          ].indexOf(kind), writeIn(files.length ? JSON.stringify([files, text]) : text), now()));
         } finally {
           host.keyEvent = outer;
         }

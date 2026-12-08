@@ -737,6 +737,8 @@ package final class Presenter {
     /// A `key` or `keyup` (`KeyPress.up`) at a node (KeyEvents.swift).
     var onKey: ((UInt32, KeyPress) -> Void)?
     var onClipboard: ((UInt32, UInt32, String) -> Void)?
+    /// A `drop` (kind 38) with its line at a node: whether the runner took it (`drop(_:_:settled:)`).
+    var onDrop: ((UInt32, String) -> Bool)?
     /// A `text`'s part of the selection changed: its text and source offsets.
     var onSelectionChange: ((UInt32, String, Int, Int, [CGRect]) -> Void)?
     var onContextmenu: ((UInt32) -> Void)?
@@ -971,7 +973,8 @@ package final class Presenter {
         pendingGeometry = update
         return true
     }
-    var waiting: [(UInt32, () -> Void)] = []
+    /// Each event waiting for the batch being applied, and what to do instead when its view does not survive it.
+    var waiting: [(UInt32, () -> Void, dropped: () -> Void)] = []
     var afterBatchWork: [() -> Void] = []
     /// The staged batch the next apply publishes, and the views its reveal took out (`StagedApply.swift`).
     var revealing: StagePlan?, preparing: StagePlan?
@@ -982,7 +985,7 @@ package final class Presenter {
     package func afterBatch(_ work: @escaping () -> Void) { if let preparing { preparing.afterReveal.append(work) } else if applying { afterBatchWork.append(work) } else { work() } }
     private func send(_ id: UInt32, _ f: @escaping () -> Void) {
         guard !resetting, textHost(id) != nil else { return }
-        if applying { waiting.append((id, f)) } else { f() }
+        if applying { waiting.append((id, f, {})) } else { f() }
     }
     /// Pointerenter/leave cover a node's subtree, including visible overflow.
     /// Only the hit's ancestors enter; overlapping tracking rectangles do not
@@ -1027,8 +1030,9 @@ package final class Presenter {
     func clipboard(_ id: UInt32, _ kind: UInt32, _ text: String) { send(id) { [self] in onClipboard?(id, kind, text) } }
     func selectionChange(_ id: UInt32, _ text: String, _ start: Int, _ end: Int, rects: [CGRect] = []) { send(id) { [self] in onSelectionChange?(id, text, start, end, rects) } }
     func contextmenu(_ id: UInt32) { send(id) { [self] in onContextmenu?(id) } }
-    /// A `contextmenu` with its point (10), a `wheel` (37) or a `drop` (38)
-    /// with its line (studio diary R22, R3, R19; MouseEventsMac.swift).
+    /// A `contextmenu` with its point (10), a `wheel` (37) or a drag's event
+    /// with its line (studio diary R22, R3, R19; MouseEventsMac.swift); a
+    /// `drop` is `drop(_:_:settled:)` (Clipboard.swift).
     package func mouseEvent(_ id: UInt32, _ kind: UInt32, _ line: String) { send(id) { [self] in onClipboard?(id, kind, line) } }
     func dblclick(_ id: UInt32) { send(id) { [self] in onDblclick?(id) } }
     func pointer(_ id: UInt32, _ kind: PointerKind, _ sample: PointerSample) { send(id) { [self] in onPointer?(id, kind, sample) } }
@@ -1134,7 +1138,7 @@ package final class Presenter {
                 let q = waiting
                 waiting = []
                 settleGeometry()
-                for (id, f) in q where textHost(id) != nil { f() }
+                for (id, f, dropped) in q { if textHost(id) != nil { f() } else { dropped() } }
                 let later = afterBatchWork
                 afterBatchWork = []
                 later.forEach { $0() }

@@ -1295,8 +1295,8 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
       },
       // Studio diary R22, R3, R19, R17: a `contextmenu` with its point (10),
       // `dblclick` (11), a `wheel` (37, its record; a prevented one does not
-      // scroll), what a drag drops (38: its files, each minted a `doc:` handle,
-      // documents-glue.js, its text and its link, drag-in.js), a drag's enter (55, documents-glue.js
+      // scroll), what a drag drops (38: its files as `[path, name, type, size]` tuples,
+      // each `path` a minted `doc:` handle, documents-glue.js, its text and its link, drag-in.js), a drag's enter (55, documents-glue.js
       // `hearDrags`) and the window's `beforeunload` (36), as the JS target's
       // rt.js and files.js hear them. `fire(kind, line)` dispatches.
       mouse(el, kind, e, fire) {

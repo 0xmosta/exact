@@ -7544,13 +7544,16 @@ component Reopen
 
 ### Files dropped or pasted
 
-A `drop` hands its action a `DragEvent` whose `files` are `doc:` handles of
+A `drop` hands its action a `DragEvent` whose `files` is `Picked[]`, each
+record carrying a `doc:` handle in `path`, `name`, `type` (`""` for a folder),
+`size` (0 for a folder) and `width`, `height`, `duration` as `none`, of
 any type, a folder's included, whose `text` is the drag's plain text and
 whose `url` is its link, each `""` when it has none, and whose `dropEffect`
 is `"copy"`; a `paste`'s
-`ClipboardEvent` has `files` too, image data with no file (a screenshot) as
-one `image.png`. Read files as any `doc:` path, under `fs.read doc:/`;
-`storage.fs.stat(path).isDirectory` tells a folder. A file drag over a
+`ClipboardEvent` has `files` (`Picked[]`) too, image data with no file (a screenshot) as
+one `image.png`. Read files by `f.path` as any `doc:` path, under `fs.read doc:/`;
+`storage.fs.stat(path).isDirectory` tells a folder (and reads the current size
+if a lent file changed after the drop). A file drag over a
 `textarea` or `input` whose node or an ancestor declares `drop` lands there,
 not as path text in the field; a drag of plain text over a field is the
 field's unless the field declares `drop`, and on Windows, where a field takes
@@ -7565,12 +7568,12 @@ file is lent, not given: an app copies an attachment it keeps into
 
 ```text
 action took(e: DragEvent)
-  paths = e.files
+  paths = e.files.map(f => f.path)
   if e.url != ""
     links = links.concat([e.url])
 action pasted(e: ClipboardEvent)
   if e.files.length > 0
-    paths = e.files
+    paths = e.files.map(f => f.path)
     preventDefault()
 column dragenter=entered dragleave=left drop=took
   textarea paste=pasted

@@ -2213,7 +2213,7 @@ naming both.
 `Router`, `Tab`, `Entry`, `Params` and `SharedFiles` are introduced by routes. The
 compiler also declares `Geometry` (geometry reads), `Failure` (`failure(x)`'s
 `{ code: string, message: string, reason: string }`), `MarkdownSelection` (the `select`
-payload), `Picked` (a file input's `change` payload) and others, such as `Selection`
+payload), `Picked` (a file input's `change` payload, and each file in `DragEvent.files` and `ClipboardEvent.files`: from a drop or a paste, `path` is a `doc:` handle and the media fields `width`, `height` and `duration` are `none`) and others, such as `Selection`
 and `MouseEvent`. None of these is constructible, and an app's `shape` cannot take the
 name of one: a name of routes is refused in an app that declares `routes`
 (`type-shape-reserved`), and each other name in every app (`type-duplicate-shape`).
@@ -2903,8 +2903,8 @@ its `href` without reaching an ancestor's `press` handler.
 | Zero or one `WheelEvent` (the action takes it or leaves it) | `wheel` |
 | Zero or one `HistorySwipeEvent` (the action takes it or leaves it) | `historyswipe`, on the navigation root |
 | Zero or one `ScrollDragEvent` (the action takes it or leaves it) | `scrolldragend`: the release velocity and where the scroll will stop (below) |
-| Zero or one `DragEvent` (the action takes it or leaves it) | `drop`, `dragenter`, `dragover`, `dragleave`, `dragstart`, `dragend` |
-| Zero or one `ClipboardEvent` (the action takes it or leaves it) | `copy`, `cut`, `paste` ([clipboard](#clipboard)) |
+| Zero or one `DragEvent` (the action takes it or leaves it) | `drop`, `dragenter`, `dragover`, `dragleave`, `dragstart`, `dragend`: `files` is `Picked[]` (empty outside `drop`, each `path` a `doc:` handle with `width`, `height`, `duration` as `none`) |
+| Zero or one `ClipboardEvent` (the action takes it or leaves it) | `copy`, `cut`, `paste`: `text` and `files` (`Picked[]`, each `path` a `doc:` handle with `width`, `height`, `duration` as `none`; empty outside `paste`) ([clipboard](#clipboard)) |
 | Zero or one `FocusEvent` (the action takes it or leaves it) | `focusin`, `focusout`: `target` is the focused element's `id` (or `""`); `relatedTarget` is `some(id)` for the other element or `none` |
 | Zero or one `Selection` (the action takes it or leaves it) | `selectionchange`, on a `text` ([text selection](#text-selection)) |
 | Zero or one `InputEvent` | `selectionchange` and `beforeinput`, on a plain text field |
@@ -3300,16 +3300,19 @@ scroll wheel=wheeled …
 a browser, another Exact app) onto the innermost node that declares it, when
 the drag carries files, plain text or a link and its source allows a copy
 (LLP 1094.001): its `DragEvent` is `offsetX`, `offsetY`, `files` (a
-`string[]` of `doc:` handles minted as a picker's are, LLP 1069.010 D1,
-readable under `fs.read doc:/`), `text`, `url`, `dropEffect` (`"copy"`, the
+`Picked[]`, each `path` a `doc:` handle minted as a picker's is, LLP 1069.010 D1,
+readable under `fs.read doc:/`, with `name` as the handle's last segment,
+`size` as the file's bytes, `type` as the browser's `File.type` where given
+and otherwise `Picked`'s name table, `type` `""` and `size` 0 for a folder,
+and `width`, `height` and `duration` always `none`), `text`, `url`, `dropEffect` (`"copy"`, the
 operation Exact takes), the modifiers, and `clientX` and `clientY` (the point from the viewport, `frame()`'s space). `text` is
 the drag's plain text, its items' joined by line breaks; `url` is its first
 link that is not a file (a `file:` URL is a file), of any scheme, so check
 it before following it. Each is `""` when the drag has none, so a link
 whose source gives no plain text has `text` `""`. Each file
-arrives as a `doc:` handle, whatever its type, on the hosts that take files (the reference's table), and a dropped folder, on a host that takes one, is a folder's handle (`fs.stat` says
+arrives as a `Picked` whose `path` is a `doc:` handle, whatever its type, on the hosts that take files (the reference's table), and a dropped folder, on a host that takes one, has `type` `""`, `size` 0 and a folder's handle (`fs.stat` says
 `isDirectory`, `fs.readdir` lists it); the app never learns an absolute
-path. A dropped file is lent, not given: its handle reads the source's file,
+path. A file whose name or size cannot be read at delivery is left out of `files` and logged. The size is a snapshot taken when the action runs; `storage.fs.stat` reads it later if the file changed. A dropped file is lent, not given: its handle reads the source's file,
 which may change or be deleted, or the session's copy, and a handle not kept
 ends with its window, so an app copies an attachment it keeps into
 `app:/data` ([recipe](recipes/drag-in.md)). A drag with files over an `input` or a `textarea` inside such a node
@@ -3454,7 +3457,7 @@ action left
   over = false
 action took(e: DragEvent)
   over = false
-  paths = e.files
+  paths = e.files.map(f => f.path)
 column dragenter=entered dragleave=left drop=took position="relative"
   textarea placeholder="Message"
   column position="absolute" inset=8 pointer-events="none" opacity=(over ? 1 : 0) border-width=2 border-style="dashed" align-items="center" justify-content="center"
@@ -3656,9 +3659,11 @@ paste carries them as `files` and inserts nothing. An action that takes one more
 `ClipboardEvent` whose `text` is the clipboard's plain text: what is pasted,
 and empty on `copy` and `cut`, as the DOM's is until a listener sets it — the
 action writes the clipboard with `copyText`. Its `files` is the paste's
-`clipboardData.files`, each a `doc:` handle as a dropped file's (a copied file
-or folder, any type); image data with no file behind it (a screenshot, an
-image copied from a page) arrives as one `image.png`. A paste of text alone
+`clipboardData.files`, a `Picked[]` shaped as a drop's `files`: each `path` is
+a `doc:` handle (a copied file or folder, any type), `name` is its last
+segment, `size` is the bytes (`type` `""` and `size` 0 for a folder), and
+`width`, `height` and `duration` are `none`; image data with no file behind it
+(a screenshot, an image copied from a page) arrives as one `image.png`. A paste of text alone
 has none, and `copy` and `cut` none. Web, macOS and iOS; on Windows `files`
 holds only image data, as one `image.png` (the clipboard's PNG, else its
 bitmap, at most 64 MiB), and only when a `paste` listener on the field, an

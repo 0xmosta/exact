@@ -753,7 +753,7 @@ export const onWheel = (e, kind, f, l) => {
     { passive: false },
   );
 };
-// Files dropped from outside, each a `doc:` handle, and a file drag's enter and leave (files.js, documents-glue.js;
+// Files dropped from outside, each a `Picked` record whose `path` is a `doc:` handle, and a file drag's enter and leave (files.js, documents-glue.js;
 // studio diary R19).
 export const onFileDrop = (e, kind, f, l) => {
   const root = e.ownerDocument?.getElementById?.('exact-root');
@@ -784,15 +784,16 @@ export const onFocus = (e, kind, f, l) => {
     run = () => (e.isConnected || !!e._exactEditor?.isConnected) && !own?.gone && withEvent(null, null, f);
   return l(kind, () => (Flushing || Publishing ? FocusQueue.push(run) : run()));
 };
-// the nearest handler hears the ClipboardEvent record, a paste's files minted `doc:` handles (files.js); the default (a
+// the nearest handler hears the ClipboardEvent record, a paste's files as Picked records (files.js); the default (a
 // field's own paste) proceeds unless it calls preventDefault() (#125)
 export const onClipboard = (e, kind, f, l) => {
   if (kind === 'paste') OnHooks.pasteWarm?.();
   const handler = atBody(e, kind, ev => {
     ev.stopPropagation();
-    withEvent(ev, null, () =>
-      f([ev.clipboardData?.getData('text/plain') ?? '', kind === 'paste' ? (OnHooks.pasted?.(ev) ?? []) : []]),
-    );
+    withEvent(ev, null, () => {
+      const text = ev.clipboardData?.getData('text/plain') ?? '', files = kind === 'paste' ? (OnHooks.pasted?.(ev, text) ?? []) : [];
+      if (files) f([text, files]);
+    });
   });
   ((e._exactClipboard ??= {})[kind] ??= []).push(handler);
   return l(kind, handler);

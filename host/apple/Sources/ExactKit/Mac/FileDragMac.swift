@@ -970,25 +970,26 @@ enum FileDrag {
         own?.loads()
         var landed: Bool?, delayed = false
         receive(info, rule: releaseRule, reject: releaseReject, for: target.presenter?.session) { files, text, url, items in
-            var delivered = false
-            defer { own?.landed(delivered: delivered) }
             own?.starting()
             let live = target.presenter?.views[id] === target && target.renewals == targetRenewals && target.handlers.contains("drop")
                 && !target.inert && !target.disabled
-            delivered = live && target.drop(files, text: text, url: url, types: releaseTypes, items: items, line: line)
-            if !delayed {
-                // The taker's `drop` ran at once: send the other nodes their leaves after it (LLP 1094.002 D3)
-                if !nonOwnerLeaves.isEmpty { leave(nonOwnerLeaves) }
+            let settled: (Bool) -> Void = { delivered in
+                defer { own?.landed(delivered: delivered) }
+                if !delayed {
+                    // The taker's `drop` ran at once: send the other nodes their leaves after it (LLP 1094.002 D3)
+                    if !nonOwnerLeaves.isEmpty { leave(nonOwnerLeaves) }
+                }
+                if !delivered, let takerLeave {
+                    leave([takerLeave])
+                }
+                if delayed { lands([takerShown]) }
+                landed = delivered
             }
-            if !delivered, let takerLeave {
-                leave([takerLeave])
-            }
-            if delayed { lands([takerShown]) }
-            landed = delivered
+            if live { target.drop(files, text: text, url: url, types: releaseTypes, items: items, line: line, settled: settled) } else { settled(false) }
         }
         guard let landed else {
-            // Promised files still coming, which `receive` has asked for: hold the taker in `waiting`,
-            // and send the other nodes their leaves on this turn (LLP 1094.002 D3)
+            // Promised files still coming, which `receive` has asked for, or a drop waiting for the batch
+            // being applied: hold the taker in `waiting`, and send the other nodes their leaves on this turn (LLP 1094.002 D3)
             delayed = true
             waits([takerShown])
             if !nonOwnerLeaves.isEmpty { leave(nonOwnerLeaves) }

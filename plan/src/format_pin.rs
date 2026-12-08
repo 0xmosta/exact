@@ -76,10 +76,13 @@ use crate::FORMAT_DIGEST;
 /// Computed `after` delays (`timers.computed_delay`, `timers.delay`; LLP
 /// 1092 D8/D9, expo/exact#3336) evaluate a gated or keyed one-shot task's
 /// delay on arming commits: every plan-reading host rebuilds for them.
+/// `DragEvent.files` and `ClipboardEvent.files` deliver `Picked[]` instead of
+/// `string[]` (LLP 1094.001 D1, LLP 1069.010, expo/exact#2790): every
+/// plan-reading host rebuilds for them.
 /// The digest covers all of `tables/format.json`, including comments.
 #[test]
 fn the_format_digest_is_pinned() {
-    const PINNED: u64 = 0xfe02_c288_c24b_8cd0;
+    const PINNED: u64 = 0x7e30_5bda_413e_a122;
     assert_eq!(
         FORMAT_DIGEST, PINNED,
         "the plan format digest moved from {PINNED:#018x} to {FORMAT_DIGEST:#018x}: \

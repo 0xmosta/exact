@@ -444,11 +444,12 @@ pub const HANDLERS: [&str; 97] = [
     // DOM's `wheel` (studio diary R3): a wheel's or a trackpad's scroll, and
     // a pinch as a Control-held wheel; it may hand its action a `WheelEvent`.
     "wheel",
-    // DOM's `drop` of files from outside (studio diary R19): each a `doc:`
-    // handle in the `DragEvent` its action may take. `dragenter` and
-    // `dragleave` bracket a file drag over the node, with the same record,
-    // `dragover` tells it where the drag is (LLP 1094.000 D18), and
-    // `dragstart` and `dragend` bracket a drag of the node itself (D16).
+    // DOM's `drop` of files from outside (studio diary R19): each a `Picked`
+    // whose `path` is a `doc:` handle, in the `DragEvent` its action may take
+    // (LLP 1094.001 D1). `dragenter` and `dragleave` bracket a file drag over
+    // the node, with the same record, `dragover` tells it where the drag is
+    // (LLP 1094.000 D18), and `dragstart` and `dragend` bracket a drag of the
+    // node itself (D16).
     "drop",
     "dragenter",
     "dragover",

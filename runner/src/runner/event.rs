@@ -193,7 +193,7 @@ pub enum Event {
     /// a pinch arrives as one with Control held, as on the web.
     Wheel(super::WheelEvent),
     /// Files dropped on the view from outside the app (DOM's `drop`), each
-    /// a `doc:` handle the host minted (LLP 1069.010 D1).
+    /// a `Picked` whose `path` is a `doc:` handle the host minted (LLP 1094.001 D1).
     Drop(super::DropEvent),
     /// A drag of files from outside the app came over the view's box from
     /// outside it (DOM's `dragenter` as a handler that ignores moves between
@@ -572,7 +572,7 @@ impl Event {
             Event::Scroll(s) => Some(s.value(None)),
             Event::Clipboard(_, text, files) => Some(Value::record(vec![
                 Value::str(text),
-                Value::list(files.iter().map(|f| Value::str(&f.path)).collect()),
+                Value::list(files.iter().map(super::Picked::value).collect()),
             ])),
             Event::SelectionChange {
                 text,
@@ -696,6 +696,22 @@ impl Event {
                 || ![vx, vy, vscale].into_iter().all(f64::is_finite) =>
             {
                 Some("transformrelease")
+            }
+            Self::Drop(ref d) if d.files.iter().any(|f| !f.valid_document()) => Some("drop"),
+            Self::Dragenter(ref d)
+            | Self::Dragover(ref d)
+            | Self::Dragleave(ref d)
+            | Self::Dragstart(ref d)
+            | Self::Dragend(ref d)
+                if !d.files.is_empty() =>
+            {
+                Some("drag")
+            }
+            Self::Clipboard(kind, _, ref files)
+                if (kind != EventKind::Paste && !files.is_empty())
+                    || files.iter().any(|f| !f.valid_document()) =>
+            {
+                Some("clipboard")
             }
             _ => None,
         }

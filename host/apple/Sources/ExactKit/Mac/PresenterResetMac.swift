@@ -110,6 +110,7 @@ extension Presenter {
             listTravel.removeAll()
             listFillCosts.removeAll()
             textPending = false; dirtyCursorRects.removeAll()
+            for (_, _, dropped) in waiting { dropped() }
             waiting.removeAll(); afterBatchWork.removeAll(); intrinsicSizes.removeAll()
         }
     }

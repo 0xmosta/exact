@@ -403,7 +403,7 @@ with no `accept` (or `accept="*/*"`) may pick any file, with no trade.
 **Extended (Daehyeon Mun, 2026-10-20; no trade):** for the same consumer,
 T3 Code's composer, whose drop, paste and Attach files are one path, `drop`
 takes files and folders of any type, and a paste carries its files
-(`ClipboardEvent.files`, pasted image data as a PNG), each a `doc:` handle
+(`ClipboardEvent.files`, pasted image data as a PNG), each a `Picked` whose `path` is a `doc:` handle (Charlie, 2026-12-05, expo/exact#2790: the record replaces the handle string, so a dropzone in a package reads a file's name, type and size)
 (LLP 1069.010, "Files dropped or pasted"); a drop's text and link are
 LLP 1094.001's (the gesture arena entry, below).
 Specific `accept` types remain bounded as above. `capture` stays refused

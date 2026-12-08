@@ -6772,8 +6772,9 @@ the browser's menu. The back
 and forward buttons go Back and Forward at their release, as a browser's do,
 unless a `pointerup` handler calls `preventDefault()`. `wheel` hands a `WheelEvent` (deltas,
 modifiers; a trackpad pinch is a Control-held wheel) and `preventDefault()` keeps
-the scroll from happening; `drop` hands a `DragEvent` whose `files` are `doc:`
-handles of any type, a folder's included, with the drag's `text` and `url`,
+the scroll from happening; `drop` hands a `DragEvent` whose `files` is `Picked[]`
+(each `path` a `doc:` handle of any type, a folder's included, with `name`, `type`,
+`size` and `width`/`height`/`duration` as `none`), with the drag's `text` and `url`,
 and takes a file drag over a field inside its node (a dropped file is lent:
 copy an attachment the app keeps, [taking a drop](recipes/drag-in.md)), and says with `dropAccept`
 which drags it takes, the platform showing copy or forbidden as a drag moves

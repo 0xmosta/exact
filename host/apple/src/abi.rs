@@ -911,7 +911,7 @@ impl<D: DataSource> Bridge<D> {
             });
             return self.emit(out);
         }
-        let mut event = match kind {
+        let event = match kind {
             // A press, with the modifiers held as a chord prefix (gallery F20).
             0 => {
                 let Some(event) = Event::press(&payload) else {
@@ -966,8 +966,20 @@ impl<D: DataSource> Bridge<D> {
             // pinch (67) and pinchrelease (68), a drag source's start (69)
             // and end (70), a drag's `dragover` (71), and `keyboardgeometrychange` (73) (`Event::of_host_kind`).
             6 | 10 | 13 | 19 | 20 | 21 | 28..=38 | 40..=44 | 46..=48 | 50..=63 | 65..=71 | 73 => {
-                match Event::of_host_kind(kind, &payload) {
-                    Ok(event) => event,
+                match crate::documents::decode_host_event(
+                    kind,
+                    &payload,
+                    self.document_owner,
+                    &mut self.host,
+                ) {
+                    Ok(Some(event)) => event,
+                    Ok(None) => {
+                        let out = self
+                            .host
+                            .as_ref()
+                            .map_or_else(not_booted, |h| h.refused(None));
+                        return self.emit(out);
+                    }
                     Err(error) => return self.refuse(error),
                 }
             }
@@ -1010,10 +1022,7 @@ impl<D: DataSource> Bridge<D> {
             _ => return self.refuse(&format!("unknown event kind {kind}")),
         };
         let out = match self.host.as_mut() {
-            Some(h) => {
-                crate::documents::size_event(&mut event, self.document_owner);
-                h.dispatch_at(view, event.acted(act), now_ms)
-            }
+            Some(h) => h.dispatch_at(view, event.acted(act), now_ms),
             None => not_booted(),
         };
         self.emit(out)
