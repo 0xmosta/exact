@@ -28,7 +28,7 @@ function read() {
   const driven = agentMode() && !globalThis.__exactRender;
   // A row, value or rule the runner's reader refuses makes the whole checkpoint unreadable there (`read_checkpoint`,
   // host/web/src/page.rs), and so here: all of it is read before anything is restored or any rule it carried spent.
-  let cp, answers, faultRows, open, readers, paths;
+  let cp, answers, faultRows, open, readers, effects, paths;
   try {
     cp = JSON.parse(el.textContent);
     if (!cp || typeof cp !== 'object' || Array.isArray(cp)) bad('invalid checkpoint');
@@ -45,6 +45,7 @@ function read() {
     answers = cp.answers.map(([name, source, args, value]) => [name, source, value_(args), value_(value)]);
     open = new Set(indexList(cp.open, answers.length));
     readers = new Set(indexList(cp.readers, answers.length));
+    effects = new Set(indexList(cp.effects, answers.length));
     paths = new Map([...indexedStrings(cp.instances, answers.length), ...indexedStrings(cp.memberKeys, answers.length)]);
     if (cp.faultRows !== undefined && !(Array.isArray(cp.faultRows) && cp.faultRows.every(faultRow)))
       bad('faultRows: invalid row');
@@ -88,7 +89,7 @@ function read() {
     entry.answers.push(row);
   };
   answers.forEach(([name, source, args, value], k) =>
-    add(name, source, [args, value, open.has(k), readers.has(k), paths.get(k)]));
+    add(name, source, [args, value, open.has(k), readers.has(k), paths.get(k), undefined, effects.has(k)]));
   for (const [name, source, row] of driven ? faultRows : []) {
     if ((kept.get(name)?.source ?? source) === source) add(name, source, row);
   }
@@ -97,7 +98,7 @@ function read() {
 // A fault row as the runner reads one (`read_fault_row`, host/web/src/page.rs) and holds it (`FaultRow::valid`,
 // runner/src/runner/checkpoint.rs): `again` is a bool or the arguments asked, `fail` null or arguments, code (one of
 // `FailureCode::ALL`, runner/src/failure.rs), message, reason and overrun flag.
-const FIELDS = new Set(['location', 'time', 'logic', 'answers', 'urls', 'pending', 'open', 'readers', 'instances', 'memberKeys', 'faults', 'faultRows', 'revalidate']),
+const FIELDS = new Set(['location', 'time', 'logic', 'answers', 'urls', 'pending', 'open', 'readers', 'effects', 'instances', 'memberKeys', 'faults', 'faultRows', 'revalidate']),
   CODES = ['offline', 'timeout', 'refused', 'shape', 'storage', 'error'],
   bool = x => typeof x === 'boolean',
   str = x => typeof x === 'string',

@@ -44,7 +44,7 @@ pub(super) struct OwnedRow {
     /// and names it in the agent's `state` and the journal.
     pub(super) path: String,
     /// The instance's storage: gone once the render destroys the instance.
-    storage: Weak<RefCell<vm::Owned>>,
+    pub(super) storage: Weak<RefCell<vm::Owned>>,
     /// The gate and arguments the instance's frames read at the last render.
     pub(super) want: Want,
     /// Its instance was destroyed: its request was let go, and it settles to

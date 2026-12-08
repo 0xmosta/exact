@@ -752,7 +752,10 @@ resource profile = loadProfile(id) as shape Profile else previewProfile()
 
 These are alternative declarations. `empty` supplies the type's zero, with named
 constant field overrides for a record. A source-call placeholder takes plain-value
-arguments, not state, and is answered once at build. See
+arguments, not state: a pure one is answered once at build, while one that draws
+entropy or reads a device fact is evaluated on the host. The view shows its type's
+zero while the source loads or its worker takes the turn. The source must answer
+in that turn. See
 [placeholder examples](../contract/corpus/placeholder.contract);
 [RealWorld](../apps/realworld/app.contract) uses `else empty(…)`.
 

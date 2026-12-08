@@ -60,6 +60,7 @@ pub fn encode_optional(
         "reads": local.reads(),
         "secret_reads": secret_reads,
         "draws": local.entropy_draws(),
+        "facts": local.fact_reads(),
         "clocks": local.clock_reads(),
         "native_calls": local.native_calls(),
         "topics": local.take_topics(),
@@ -157,14 +158,11 @@ pub fn apply_optional(
     for topic in &topics {
         store.observe_topic(topic);
     }
-    for topic in json["announced"].as_array().into_iter().flatten() {
-        if let Some(topic) = topic.as_str() {
-            store.announce_topic(topic);
-        }
-    }
     // Draws of randomness cross as draws (LLP 1069.005 D2), each a read too
     let draws = json["draws"].as_u64().unwrap_or(0);
     store.observe_entropy_draws(usize::try_from(draws).unwrap_or(usize::MAX));
+    let facts = json["facts"].as_u64().unwrap_or(0);
+    store.observe_fact_reads(usize::try_from(facts).unwrap_or(usize::MAX));
     let clocks = json["clocks"].as_u64().unwrap_or(0);
     store.observe_clock_reads(usize::try_from(clocks).unwrap_or(usize::MAX));
     // Synchronous native calls cross as native calls (LLP 1069.008.000 D7), each a read too.
@@ -184,10 +182,17 @@ pub fn apply_optional(
     };
     let counted = (topics.len() as u64)
         .saturating_add(draws)
+        .saturating_add(facts)
         .saturating_add(native_calls)
         .saturating_add(secret_counted);
     for _ in counted..json["reads"].as_u64().unwrap_or(0) {
         store.observe_external_read();
+    }
+    store.check_worker_reads()?;
+    for topic in json["announced"].as_array().into_iter().flatten() {
+        if let Some(topic) = topic.as_str() {
+            store.announce_topic(topic);
+        }
     }
     for write in json["writes"].as_array().into_iter().flatten() {
         let name = write[0]
@@ -228,17 +233,22 @@ pub fn apply_optional(
 }
 
 fn error_json(error: &DataError) -> Json {
+    use DataError::*;
     let (kind, message) = match error {
-        DataError::UnknownSource(m) => ("UnknownSource", m),
-        DataError::BadArguments(m) => ("BadArguments", m),
-        DataError::DeferredAtBake { message, warning } => {
-            return json!({"kind": "DeferredAtBake", "message": message, "warning": warning});
+        UnknownSource(m) => ("UnknownSource", m),
+        BadArguments(m) => ("BadArguments", m),
+        DeferredAtBake {
+            message: m,
+            warning: w,
+            fact: f,
+        } => {
+            return json!({"kind": "DeferredAtBake", "message": m, "warning": w, "fact": f});
         }
-        DataError::Unavailable(m) | DataError::Interface(m) => ("Unavailable", m),
+        Unavailable(m) | Interface(m) => ("Unavailable", m),
         // Transient: a peer that predates it reads it as `Unavailable` (`error_from`'s catch-all).
-        DataError::Overrun(m) => ("Overrun", m),
+        Overrun(m) => ("Overrun", m),
         // Its class travels with it (LLP 1109 D3).
-        DataError::Failed(code, m, reason) => {
+        Failed(code, m, reason) => {
             return json!({"kind": "Failed", "code": code.name(), "message": m, "reason": reason});
         }
     };
@@ -253,6 +263,7 @@ fn error_from(error: &Json) -> DataError {
         Some("DeferredAtBake") => DataError::DeferredAtBake {
             message,
             warning: error["warning"] == Json::Bool(true),
+            fact: error["fact"] == Json::Bool(true),
         },
         Some("Overrun") => DataError::Overrun(message),
         Some("Failed") => match error["code"].as_str().and_then(FailureCode::from_name) {
@@ -282,6 +293,7 @@ fn crossing_json(request: &Request) -> Json {
 fn request_json(request: &Request) -> Json {
     json!({
         "continuation": request.continuation,
+        "source_turn": request.source_turn.then_some(true),
         "independent_continuation": request.independent_continuation,
         "local": request.local.then_some(true),
         "max_response_bytes": match request.http {
@@ -347,6 +359,7 @@ fn request_from(json: &Json) -> Result<Request, DataError> {
         reach: Default::default(),
         listen: None,
         continuation: json["continuation"].as_u64(),
+        source_turn: json["source_turn"].as_bool().unwrap_or_default(),
         independent_continuation: match &json["independent_continuation"] {
             Json::Null => None,
             value => Some(
@@ -618,10 +631,11 @@ mod tests {
         assert_eq!((fresh.reads(), fresh.entropy_draws()), (2, 1));
         assert_eq!(logs, vec!["hi".to_string()]);
 
-        // Synchronous native calls cross as native calls without double-counting reads.
+        // Synchronous native calls and device-fact reads cross without double-counting reads.
         let mut native = Store::default();
         native.observe_external_read();
         native.observe_entropy();
+        native.observe_fact();
         native.observe_clock();
         native.observe_topic("health");
         native.observe_native_call();
@@ -629,7 +643,8 @@ mod tests {
         let outcome = encode(Ok(Answer::Now(value.clone())), &mut native, vec![]);
         let mut applied = Store::default();
         apply(outcome, &mut applied, &mut logs).unwrap();
-        assert_eq!(applied.observations(), (5, 1, 1, 2));
+        assert_eq!(applied.observations(), (6, 1, 1, 2));
+        assert_eq!(applied.fact_reads(), 1);
         assert_eq!(applied.native_calls(), 2);
         assert_eq!(applied.take_secret_reads(), StoreReadSet::None);
 
@@ -739,10 +754,11 @@ mod tests {
 
     #[test]
     fn a_bake_deferral_keeps_its_warning_class_across_the_envelope() {
-        for warning in [false, true] {
+        for (warning, fact) in [(false, false), (true, false), (false, true)] {
             let error = DataError::DeferredAtBake {
                 message: "deferred call".into(),
                 warning,
+                fact,
             };
             assert_eq!(error_from(&error_json(&error)), error);
         }

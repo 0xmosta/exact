@@ -64,8 +64,10 @@ impl<D: DataSource> Runner<D> {
         self.next_ticket += 1;
         self.restamp_kept(p.ticket, ticket);
         let label = format!("request {} ({})", p.ticket, self.target_name(p.target));
+        let replay_unsafe = p.is_replay_unsafe();
         let mut req = PendingReq::new(ticket, p.target, p.source, p.args, p.origin, p.launch);
         (req.inspection_generation, req.ask_again) = (p.inspection_generation, p.ask_again);
+        req.replay_unsafe = replay_unsafe;
         self.push_kept(&label, req, end);
         self.sync_pending_flags();
         ticket

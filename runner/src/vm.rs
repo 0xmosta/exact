@@ -81,6 +81,8 @@ pub type RowSlots = Rc<RefCell<Owned>>;
 pub struct Owned {
     /// Its state, by slot index.
     pub slots: BTreeMap<u32, Value>,
+    /// Render provenance of state until the initializer value is replaced.
+    pub(crate) initializer_facts: BTreeMap<u32, u8>,
     /// Its requests, one per resource its arm owns, in plan order.
     pub requests: Vec<OwnedRequest>,
     /// The runner's row for each mutation its arm owns that it has sent,
@@ -629,8 +631,9 @@ pub(crate) fn eval_observing(
 }
 
 /// Observe the loads executed by one binding, including an at-read derive.
-pub(crate) fn observe_reads(code: &[u8], env: &Env<'_>, observer: ReadObserver<'_>) {
-    let _ = eval_observing(code, env, &[], &mut Scratch::default(), observer);
+/// Returns false when a trap interrupted the reads.
+pub(crate) fn observe_reads(code: &[u8], env: &Env<'_>, observer: ReadObserver<'_>) -> bool {
+    eval_observing(code, env, &[], &mut Scratch::default(), observer).is_ok()
 }
 
 // The general interpreter remains the oracle for a projected row field.

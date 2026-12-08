@@ -17,6 +17,7 @@ mod facts;
 mod observations;
 mod presence;
 mod socket;
+mod worker;
 pub use facts::CallFacts;
 pub use observations::StoreReadSet;
 pub use socket::{Socket, SocketCall};
@@ -71,8 +72,11 @@ pub struct Store {
     reads: std::cell::Cell<usize>,
     /// Granted secret names read since the last `take_secret_reads()`.
     secret_reads: std::cell::RefCell<StoreReadSet>,
+    worker_changes: Vec<String>,
     /// Of those, draws of secure randomness (LLP 1069.005 D2).
     entropy: std::cell::Cell<usize>,
+    /// Device-fact reads (`exactHost()`, `exactProcess()`, `native.available`, `authCallback()`).
+    facts: std::cell::Cell<usize>,
     /// Ambient wall/monotonic clock reads (LLP 1195.000 D2.2): tracked
     /// separately from `reads` and `entropy` so a clock read never makes a
     /// resource a store-contents reader.
@@ -139,7 +143,7 @@ pub struct Store {
     call: std::cell::Cell<Option<u64>>,
     /// Each entry's value before its first write since the open checkpoint:
     /// what a refused transaction puts back. A checkpoint costs what the
-    /// transaction writes, not the store's size. Checkpoints do not nest.
+    /// transaction writes, not the store's size.
     undo: Vec<(String, Option<Vec<u8>>)>,
     /// Bytes copied into `undo` since the store was made.
     copied: usize,
@@ -255,6 +259,8 @@ pub(crate) struct StoreCheckpoint {
     pub(crate) revision: u64,
     /// How many writes stood at the checkpoint: the ones after it are new.
     pub(crate) writes: usize,
+    undo: usize,
+    undo_changed: usize,
 }
 
 /// What a host's store snapshot changed (LLP 1126.001 WP12): anything at all,
@@ -404,7 +410,9 @@ impl Store {
             undo_changed: Vec::new(),
             reads: std::cell::Cell::new(0),
             secret_reads: Default::default(),
+            worker_changes: Vec::new(),
             entropy: std::cell::Cell::new(0),
+            facts: std::cell::Cell::new(0),
             clock_reads: std::cell::Cell::new(0),
             native_calls: std::cell::Cell::new(0),
             read_keys: Default::default(),
@@ -963,6 +971,22 @@ impl Store {
         self.entropy.get()
     }
 
+    /// Record a device-fact read (LLP 1069.005 D2): counted in `reads`, not `secret_reads`.
+    pub fn observe_fact(&self) {
+        self.observe_fact_reads(1);
+    }
+
+    /// Record `count` device-fact reads at once (for example from a worker turn envelope).
+    pub fn observe_fact_reads(&self, count: usize) {
+        self.reads.set(self.reads.get().saturating_add(count));
+        self.facts.set(self.facts.get().saturating_add(count));
+    }
+
+    /// How many reads of a device fact so far.
+    pub fn fact_reads(&self) -> usize {
+        self.facts.get()
+    }
+
     /// Record an ambient clock read (LLP 1195.000 D2.2). Distinct from
     /// [`Self::observe_external_read`] and [`Self::observe_entropy`].
     pub fn observe_clock(&self) {
@@ -1147,48 +1171,6 @@ impl Store {
 
     pub(crate) fn revision(&self) -> u64 {
         self.revision
-    }
-
-    /// Open a checkpoint (the last one's undo entries are no longer needed).
-    pub(crate) fn checkpoint(&mut self) -> StoreCheckpoint {
-        self.undo.clear();
-        self.undo_changed.clear();
-        StoreCheckpoint {
-            revision: self.revision,
-            writes: self.writes.len(),
-        }
-    }
-
-    /// Put back every entry written since `c`, newest first.
-    pub(crate) fn restore(&mut self, c: StoreCheckpoint) {
-        while let Some((name, old)) = self.undo.pop() {
-            match old {
-                Some(value) => self.values.insert(name, value),
-                None => self.values.remove(&name),
-            };
-        }
-        while let Some((id, old_rev)) = self.undo_changed.pop() {
-            let cur = self.changed_at[id];
-            if cur > 0 {
-                let removed = self.changed_by_rev.remove(&(cur, id));
-                debug_assert!(removed);
-            }
-            self.changed_at[id] = old_rev;
-            if old_rev > 0 {
-                let inserted = self.changed_by_rev.insert((old_rev, id));
-                debug_assert!(inserted);
-            }
-        }
-        self.revision = c.revision;
-        self.writes.truncate(c.writes);
-        debug_assert!(self
-            .changed_by_rev
-            .last()
-            .is_none_or(|&(rev, _)| rev <= c.revision));
-        debug_assert_eq!(
-            self.changed_at.iter().filter(|&&rev| rev > 0).count(),
-            self.changed_by_rev.len()
-        );
     }
 
     /// Record `name`'s value before a write, for `restore`.

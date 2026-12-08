@@ -56,8 +56,8 @@ pub const GPU_MODULE_ABI: u32 = 1;
 /// stream idle deadline tags 19 and 20 (LLP 1016 D4, LLP 1016.000 D11), the
 /// host's call id on operations 3 and 4 (LLP 1029.000 §3, #3534), keepalive
 /// tags 21 and 22 (LLP 1016 D4, #3606), the app's moved web callback
-/// (`Store::web_callback`), and per-key secret read/write observations on call
-/// replies (#3608).
+/// (`Store::web_callback`), per-key secret read/write observations (#3608),
+/// and device-fact observations on call replies (LLP 1029.000 §3).
 pub(crate) const RUST_ABI: u32 = exact_logic_abi::ABI;
 /// The domain separator over the canonical inputs.
 const DOMAIN: &str = "exact2 compatibility id v1\n";
@@ -729,6 +729,7 @@ fn compatibility_with_trust_host(
         // @ref LLP 1114.001 D1 — an OTA plan with a changed fixed command
         // shape must not run in a binary that reads its old arguments.
         "commands": commands_digest(),
+        "unbakedSourceFallbacks": true,
         "abi": { "c": abi_version()?, "gpuModule": GPU_MODULE_ABI, "storeCodec": if binary_only { Value::Null } else { json!(exact_update::STORE_CODEC) } },
         "executors": executors,
         "rustMode": rust_mode,

@@ -533,9 +533,15 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
     }
 
     /// On the template, which an owner's instance is built from.
-    fn render_web(&mut self) {
+    fn rendering_document(&self) -> bool {
+        self.inner
+            .as_ref()
+            .is_some_and(DataSource::rendering_document)
+    }
+
+    fn render_web(&mut self, render: Option<std::sync::Arc<exact_runner::RenderWeb>>) {
         if let Some(inner) = &mut self.inner {
-            inner.render_web();
+            inner.render_web(render);
         }
     }
 
@@ -1334,7 +1340,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
         drop(owner);
         // It reads and writes the Store too: it takes its turn (`order.rs`).
         self.deliver_in_turn((token, continuation, child), outcome, reply, store);
-        Ok(Some(Request::continuation::<crate::host_work::WorkerTurn>(
+        Ok(Some(Request::source_turn::<crate::host_work::WorkerTurn>(
             continuation,
         )))
     }

@@ -1,9 +1,10 @@
 //! Per-pass working storage and committed dependency snapshots for settlement.
 
 use super::super::{
+    advance::kept::Kept,
     each::SettledFamily,
     resources::{Enqueue, ResourceRow},
-    DataSource, ResourceState, Runner, Target, UploadMark,
+    DataSource, ResourceState, Runner, RunnerError, Target, UploadMark,
 };
 use crate::held::Held;
 use crate::request::Request;
@@ -1392,5 +1393,44 @@ impl<D: DataSource> Runner<D> {
         self.refresh_next = force;
         debug_assert!(self.reconciling.is_empty(), "{:?}", self.reconciling);
         self.clear_dirty_members();
+    }
+
+    pub(super) fn keep_now(
+        &mut self,
+        i: usize,
+        args: &[Value],
+        value: Kept,
+        keep_order: &mut usize,
+    ) -> Result<RequestEffect, RunnerError> {
+        if self.is_placeholder_row(i) {
+            self.refuse_held_at_once(i)?;
+            unreachable!()
+        }
+        let order = *keep_order;
+        *keep_order += 1;
+        Ok(RequestEffect::Keep {
+            args: args.to_vec(),
+            value,
+            order,
+        })
+    }
+
+    pub(super) fn settle_failure(
+        &mut self,
+        i: usize,
+        args: &[Value],
+        failure: crate::failure::Failure,
+        hold: bool,
+        keep_order: &mut usize,
+    ) -> Result<(RequestEffect, bool), RunnerError> {
+        if hold {
+            self.source_fault_ask = None;
+            return Ok((
+                self.keep_now(i, args, Kept::Failure(failure), keep_order)?,
+                true,
+            ));
+        }
+        self.record_failure(i, args.to_vec(), failure);
+        Ok((RequestEffect::Answered, false))
     }
 }

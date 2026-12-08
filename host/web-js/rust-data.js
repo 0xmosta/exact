@@ -3,7 +3,7 @@ import { rustGrantSet } from './admission-data.js';
 import { boundedHttpBody, longPollRefusal, streamed } from './http-body.js';
 import { rt } from './rt-link.js'; // (rt.js's own, as a lazy chunk takes them)
 import { heldReply } from './held.js';
-// A Rust data module on the JS runtime (LLP 1029.000's seam, ABI 18,
+// A Rust data module on the JS runtime (LLP 1029.000's seam, ABI 19,
 // `logic/abi/src/lib.rs`): the app's module wasm (importing at most the closed
 // deterministic host table, which rust-host.js supplies where the module
 // imports from it; LLP 1069.005 D5) and its plan's source
@@ -11,7 +11,7 @@ import { heldReply } from './held.js';
 // activated, every answer is a synchronous call, as the runner's
 // `DataSource::answer` is. Until then the runtime shows its compiled value or
 // placeholder and asks again at `ready`.
-const ABI = 18, MAX_MESSAGE = 16 << 20, MAX_OBSERVED_KEYS = 4096, utf8 = new TextEncoder(), text = new TextDecoder(), CALL = Symbol('call'), TARGET = Symbol('target'), CALL_ID = Symbol.for('exact.call-id');
+const ABI = 19, MAX_MESSAGE = 16 << 20, MAX_OBSERVED_KEYS = 4096, utf8 = new TextEncoder(), text = new TextDecoder(), CALL = Symbol('call'), TARGET = Symbol('target'), CALL_ID = Symbol.for('exact.call-id');
 // `Request::refused_stand_in_at`'s stand-ins, by index: each refused in one rule's words (`timeoutRefusal`, then
 // `keepaliveRefusal`), as the runner's are.
 const REFUSED = 'https://refused.invalid/', REFUSED_STAND_INS = [
@@ -406,10 +406,13 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
       w.raw(after.done());
     });
     if (r.u8() !== 2) throw new Error('expected a call reply');
-    const observed = r.u8() === 1, topics = [];
+    const readFlag = r.u8(), topics = [];
+    if (readFlag !== 0 && readFlag !== 1) throw new Error('invalid read flag');
+    const observed = readFlag === 1;
     for (let n = r.u32(); n--;) topics.push(r.str());
     // Draws of randomness, which make a server render's page its reader's alone (render.mjs, LLP 1069.005 D2)
     if (r.u32() > 0) globalThis.__exactDrew?.();
+    const fact = r.u32() > 0;
     host?.tainted();
     const writes = [];
     // A write's tag: bit 0, a value follows; bit 1, written under a lease (the page's store keeps no lease).
@@ -442,6 +445,7 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
     }
     if (!globalThis.__exactRender) for (const [k, v] of writes) store.set(k, v);
     if (observed) out.store = true;
+    if (fact) out.fact = true;
     if (topics.length) out.watches = new Set(topics);
     if (invalid) { if (ops.length) { said(turn, invalid); failDiscarded(ops, invalid); } throw new Error(invalid); }
     if (!ops.length) return out;
@@ -488,15 +492,17 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
       carry(out.req, outcome[CALL]);
       return out;
     }
-    let out, read = false;
+    let out, read = false, fact = false;
     const effects = [];
     for (const m of outcome.streamed) {
       out = targeted(callWith(4, source, args, store, { streamed: m }, m.socket && { own: m.socket, verb: 'mapper', name: m.socket.name }, target, callId), target, callId);
       read ||= !!out.store;
+      fact ||= !!out.fact;
       effects.push(...(out.effects ?? []));
       if (out.req) break;
     }
     if (read) out.store = true;
+    if (fact) out.fact = true;
     if (effects.length) out.effects = effects;
     return out;
   };

@@ -957,7 +957,7 @@ fn open_panel(
             if !v.conforms(plan, s.ty) {
                 return Err(InstanceError::slot_type(plan, &v, s.ty, name));
             }
-            slots.borrow_mut().slots.insert(i as u32, v);
+            super::region::write_initializer(u, i as u32, v, &slots, &inner);
         }
         super::region::init_requests(u, contents, &slots);
     }

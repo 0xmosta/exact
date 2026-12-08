@@ -141,8 +141,12 @@ impl<T: DataSource + ?Sized> DataSourceWrapper for Box<T> {
     fn set_document_owner(&mut self, owner: u64) {
         (**self).set_document_owner(owner)
     }
-    fn render_web(&mut self) {
-        (**self).render_web()
+    fn rendering_document(&self) -> bool {
+        (**self).rendering_document()
+    }
+
+    fn render_web(&mut self, render: Option<std::sync::Arc<super::RenderWeb>>) {
+        (**self).render_web(render)
     }
     fn configure_storage(
         &mut self,

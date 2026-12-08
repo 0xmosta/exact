@@ -1184,7 +1184,7 @@ impl Collection {
                     plan.str(s.name),
                 ));
             }
-            slots.borrow_mut().slots.insert(i, value);
+            super::region::write_initializer(u, i, value, &slots, &inner);
         }
         let around = std::mem::replace(&mut u.theme, self.around.clone());
         let roots = realize(u, None, plan.region(self.region).arms.iter().next(), &inner);

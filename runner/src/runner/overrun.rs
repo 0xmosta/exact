@@ -175,7 +175,7 @@ impl<D: DataSource> Runner<D> {
         let Some(p) = self.pending.get(ticket).filter(|p| p.stream.is_none()) else {
             return false;
         };
-        if p.replay_unsafe || self.pending.target_count(target) > 1 {
+        if p.is_replay_unsafe() || self.pending.target_count(target) > 1 {
             return false;
         }
         let reasks = p.reasks;

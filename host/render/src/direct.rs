@@ -116,6 +116,7 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
             data,
             viewport,
             location,
+            crate::render_ctx(site.origin, location, Some(shell)),
             deadline,
             true,
             crate::render_time(),
@@ -135,7 +136,18 @@ pub(crate) fn render_js<D: DataSource + 'static, F: Fn() -> D>(
                 boot.controls.clear();
             }
             let rendered = crate::with_kernel(
-                plan, data, page, &why, viewport, location, site, deadline, delivery, None, tables,
+                plan,
+                data,
+                page,
+                &why,
+                viewport,
+                location,
+                site,
+                deadline,
+                delivery,
+                None,
+                tables,
+                Some(shell),
             )?;
             let late = late(rendered.activate);
             let body = crate::page::body_js(shell, js, &rendered, late, false, checkpoints);

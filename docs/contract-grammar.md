@@ -853,7 +853,10 @@ unless its overlay keeps it; leaving the list also retires it.
 
 A resource's `else` is a placeholder. `else empty()` is the resource type's zero,
 with `field=constant` overrides for a record. `else source(values…)` names a source
-whose arguments are plain values, not state; it is answered once at build.
+whose arguments are plain values, not state; a pure one is answered once at build,
+while one that draws entropy or reads a device fact is evaluated on the host.
+The view shows the type's zero while the source loads or its worker takes the
+turn. The source must answer in that turn.
 `transient`, last on the line, keeps the answer out of the device's storage: no
 launch shows it before the source answers, and an answer kept before is
 forgotten (LLP 1156.005 D4). A stream's answer is not kept either: once the

@@ -349,9 +349,8 @@ struct HostState {
     baking: bool,
     /// The settings a launch may give this module: its grants' `env.launch` names (LLP 1153.002).
     launch: Vec<String>,
-    /// This module renders the web's pages (`render_web`): a formatter given no locale formats in `language`,
-    /// or `en-US` with none, where another module's formats in the platform's.
-    render: bool,
+    /// Active `render_web()` context (page URL and same-origin credentialed fetches).
+    render: Option<std::sync::Arc<exact_runner::RenderWeb>>,
     /// The plan's base strings table (`bind`), which a render shows (LLP 1060 D4); empty with no table.
     language: String,
     /// A replacement candidate must answer successfully before it can be installed.
@@ -375,6 +374,12 @@ impl HostState {
     /// No device to answer storage: the bake's module, or a validation pass's.
     fn deferring(&self) -> bool {
         self.baking || self.validating
+    }
+
+    fn defer_code(&self) -> Option<&'static str> {
+        self.deferring()
+            .then_some("bake")
+            .or(self.render.as_ref().map(|_| "render"))
     }
 
     /// The heap ceiling in bytes, defaulting when constructed directly in unit tests.
@@ -649,7 +654,7 @@ impl Module {
         let native_slot = template.native_slot.clone();
         let secrets = template.host.secrets.clone();
         let launch = template.host.launch.clone();
-        let render = template.host.render;
+        let render = template.host.render.clone();
         Box::new(move || {
             let mut module = Module::new(bytecode, app_id, grants)
                 .with_agent_seed(agent_seed)
@@ -1189,13 +1194,8 @@ impl Module {
                     .map_err(|e| DataError::Unavailable(format!("`{source}` threw: {e}")))?;
                 reply = Module::decode_reply(sig, engine, source, &text)?;
             }
-            Ok(Module::step(
-                sig,
-                engine,
-                source,
-                reply,
-                self.host.deferring(),
-            ))
+            let defer = self.host.defer_code();
+            Ok(Module::step(sig, engine, source, reply, defer))
         })();
         self.host.store = None;
         self.host.turn = None;

@@ -125,11 +125,14 @@ fn a_page_keeps_the_apps_head_entries_after_the_sheet() {
 #[test]
 fn the_shells_places_are_outside_its_scripts() {
     let head = "<script>const r = '<div id=\"exact-root\"></div>';</script>\n";
+    let svg =
+        "<svg><script><![CDATA[const r = '<div id=\"exact-root\"></div>';]]></script></svg>\n";
     let after = "<script>const a = '<div id=\"exact-root\"';</script>\n";
     let external = "<script type=\"module\" data-entry src=\"./app.js\"></script>\n";
     let inline = "<script type=\"module\" data-entry=\"./app.js\">const b = '<div id=\"exact-root\"></div>', c = '<div id=\"exact-root\"';</script>\n";
     for (head, after, entry) in [
         (head, "", external),
+        (svg, "", external),
         ("", after, external),
         (head, after, external),
         ("", "", inline),

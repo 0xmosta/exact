@@ -76,6 +76,8 @@ pub struct Carried {
     /// external storage is not asked again by a secret change after reload
     /// (LLP 1069.005 D2, LLP 1146).
     pub read_contents: Vec<(String, String, crate::StoreReadSet)>,
+    /// Declared `(resource, source)` pairs that evaluated a device fact in this runner.
+    pub fact_readers: Vec<(String, String)>,
     /// (Resource name, source name) pairs whose answer read the ambient clock
     /// (LLP 1195.000 D2.2): excluded from carry across a launch whose epoch changed.
     pub clock_readers: Vec<(String, String)>,
@@ -132,9 +134,12 @@ impl Carried {
         self.resources = validated.resources;
         self.waiting = validated.waiting;
         self.streams = validated.streams;
+        self.streams
+            .extend(validated.fact_readers.into_iter().map(|(n, _)| n));
         self.store_readers = validated.store_readers;
         self.keepers = validated.keepers;
         self.read_contents = validated.read_contents;
+        self.fact_readers = Vec::new();
         self.clock_readers = validated.clock_readers;
         self.epoch_at_zero = validated.epoch_at_zero;
         self
@@ -318,6 +323,7 @@ impl<D: super::DataSource> super::Runner<D> {
                     )
                 })
                 .collect(),
+            fact_readers: self.declared_where(|i| self.resources[i].fact_reader),
             clock_readers: self.declared_where(|i| self.resource_ambient_taint(i).0),
             epoch_at_zero: self.time.epoch_at_zero,
             now_ms: self.now_ms,

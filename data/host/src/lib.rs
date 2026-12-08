@@ -234,8 +234,12 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
         self.source.set_document_owner(owner);
     }
 
-    fn render_web(&mut self) {
-        self.source.render_web();
+    fn rendering_document(&self) -> bool {
+        self.source.rendering_document()
+    }
+
+    fn render_web(&mut self, render: Option<std::sync::Arc<exact_runner::RenderWeb>>) {
+        self.source.render_web(render);
     }
 
     fn ambient_taint(&self, source: &str) -> (bool, bool) {

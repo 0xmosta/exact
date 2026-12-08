@@ -100,6 +100,7 @@ fn same_carried(a: &exact_runner::Carried, b: &exact_runner::Carried) -> bool {
         streams,
         watched,
         store_readers,
+        fact_readers,
         clock_readers,
         epoch_at_zero,
         keepers,
@@ -142,6 +143,7 @@ fn same_carried(a: &exact_runner::Carried, b: &exact_runner::Carried) -> bool {
         && streams == &b.streams
         && watched == &b.watched
         && store_readers == &b.store_readers
+        && fact_readers == &b.fact_readers
         && clock_readers == &b.clock_readers
         && epoch_at_zero.to_bits() == b.epoch_at_zero.to_bits()
         && keepers == &b.keepers

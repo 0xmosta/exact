@@ -395,6 +395,9 @@ impl<D: DataSource> Runner<D> {
             // A sent upload's failure stands at the arguments its resource asks (its
             // mark's); any other is recorded at those its source was asked at.
             Some(p) => {
+                if let Target::Resource(i) = target {
+                    self.resources[i].replay_unsafe |= p.replay_unsafe;
+                }
                 let args = if p.sent { &p.args } else { p.source_args() };
                 (Some(args.to_vec()), p.ask_again, p.write, p.upload, p.sent)
             }

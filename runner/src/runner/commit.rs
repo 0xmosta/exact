@@ -20,6 +20,7 @@ pub(super) struct Checkpoint {
     /// How many let-go requests with effects were collected before it.
     letting: usize,
     slots: Vec<Value>,
+    render_initializer_facts: std::collections::BTreeMap<usize, u8>,
     resources: super::resources::ResourceCheckpoint,
     module_readers: super::module_seam::Readers,
     uploads: super::uploads::Uploads,
@@ -103,6 +104,7 @@ impl<D: DataSource> Runner<D> {
             store,
             persist_rest: self.persist_rest.clone(),
             slots: self.slots.clone(),
+            render_initializer_facts: self.render_initializer_facts.clone(),
             resources,
             module_readers: self.readers_saved(),
             uploads: self.uploads.clone(),
@@ -202,11 +204,13 @@ impl<D: DataSource> Runner<D> {
                 let kept = self.restore_store_refused(c.store);
                 self.persist_rest = c.persist_rest;
                 self.slots = c.slots;
+                self.render_initializer_facts = c.render_initializer_facts;
                 self.resources.rollback_checkpoint(c.resources);
                 self.readers_restore(c.module_readers);
                 self.release_sampled();
                 // A spent reply's turn read the store: its failure stands, and so does the read,
-                // which a draw of randomness alone doesn't make a contents read (LLP 1069.005 D2).
+                // which a draw of randomness or a device fact alone doesn't make a secret read
+                // (LLP 1069.005 D2).
                 self.dirty_members = c.dirty_members;
                 let reply_reader = self.module_work.reply_reader.take().map(|(i, secrets)| {
                     self.resources[i].store_reader = true;
@@ -223,6 +227,7 @@ impl<D: DataSource> Runner<D> {
                     self.restore_render(render);
                 }
                 self.refresh_next = c.refresh_next;
+                self.deferred_reply = None;
                 if kept {
                     self.ask_failed_readers(None, store_rev);
                 }
@@ -756,10 +761,16 @@ impl<D: DataSource> Runner<D> {
             self.land_send(m, slot, value);
         }
         // Row writes land in their rows now, remembered for a rollback.
-        let mut row_undo: Vec<(RowSlots, u32, Option<Value>)> = Vec::new();
+        let mut row_undo = Vec::new();
         for (slot, value, rows) in outcome.row_writes {
-            let old = rows.borrow_mut().slots.insert(slot, value);
-            row_undo.push((rows, slot, old));
+            let (old, fact) = {
+                let mut row = rows.borrow_mut();
+                (
+                    row.slots.insert(slot, value),
+                    row.initializer_facts.remove(&slot),
+                )
+            };
+            row_undo.push((rows, slot, old, fact));
         }
         let first_command = self.commands.len();
         let written: Vec<u32> = outcome.writes.iter().map(|(s, _)| *s).collect();
@@ -775,7 +786,11 @@ impl<D: DataSource> Runner<D> {
             })
             .collect();
         for (slot, value) in outcome.writes {
-            self.slots[slot as usize] = value;
+            let slot = slot as usize;
+            self.slots[slot] = value;
+            if let Some(facts) = self.render_initializer_facts.get_mut(&slot) {
+                *facts = 0;
+            }
         }
         self.pending_forgets = outcome.forgets;
         for (name, args) in outcome.commands {
@@ -899,12 +914,7 @@ impl<D: DataSource> Runner<D> {
             })
         {
             self.discard_later(&later);
-            for (rows, slot, old) in row_undo.into_iter().rev() {
-                match old {
-                    Some(v) => rows.borrow_mut().slots.insert(slot, v),
-                    None => rows.borrow_mut().slots.remove(&slot),
-                };
-            }
+            super::owned_sends::restore_slots(row_undo);
             return Err(e);
         }
         for (ticket, m) in let_go {
@@ -914,7 +924,7 @@ impl<D: DataSource> Runner<D> {
                 &self.target_name(Target::Mutation(m)),
             ));
         }
-        for (rows, slot, _) in &row_undo {
+        for (rows, slot, _, _) in &row_undo {
             self.row_writes.record(frames, rows, *slot);
         }
         for &m in &written_rows {
@@ -1011,12 +1021,7 @@ impl<D: DataSource> Runner<D> {
             }
         }
         if result.is_err() && !self.poisoned {
-            for (rows, slot, old) in row_undo.into_iter().rev() {
-                match old {
-                    Some(v) => rows.borrow_mut().slots.insert(slot, v),
-                    None => rows.borrow_mut().slots.remove(&slot),
-                };
-            }
+            super::owned_sends::restore_slots(row_undo);
         }
         // Commands are journaled only once the update committed: a failure
         // there poisons the runner and clears them.
@@ -1293,6 +1298,8 @@ impl<D: DataSource> Runner<D> {
             },
             refusal: refusal.map(|why| (why.into(), false)),
             continuation: request.continuation,
+            source_turn: request.source_turn,
+            worker_revision: None,
             fetch: request.fetch,
             call: request.call.0,
             keepable: keepable.then(|| request.clone()),
@@ -1311,7 +1318,8 @@ impl<D: DataSource> Runner<D> {
                 .flatten()
                 .map(str::to_string),
             effects: request.has_effects(),
-            replay_unsafe: request.has_effects(),
+            held_http_write: request.is_held() && request.is_unsafe_http(),
+            replay_unsafe: false,
             write: match target {
                 Target::Mutation(_) | Target::Sent(..) => self.asked_write(target),
                 Target::Resource(_) => None,

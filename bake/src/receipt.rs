@@ -180,6 +180,7 @@ pub(crate) fn emit(
             "eventRecordFields",
             "compositionEvents",
             "dropAcceptEndings",
+            "unbakedSourceFallbacks",
             "listedInput",
             "forgetState",
             "fieldControlSize",
@@ -1033,6 +1034,13 @@ fn artifact_graph(
     }
     if crate::drop_accept_endings::required(plan, platform, target) {
         requires.insert("dropAcceptEndings".into(), json!(true));
+    }
+    // @ref LLP 1048.003 D6 — an older runner cannot boot an empty source fallback.
+    if plan.resources.iter().any(|r| {
+        r.placeholder
+            .is_some_and(|id| plan.resources[id.0 as usize].initial.len == 0)
+    }) {
+        requires.insert("unbakedSourceFallbacks".into(), json!(true));
     }
     if crate::compat::check_listed_input(platform, [(artifact_name(plan), plan)])? {
         requires.insert(

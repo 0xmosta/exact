@@ -386,6 +386,20 @@ impl<D: DataSource> Runner<D> {
         result.map(Some)
     }
 
+    pub(super) fn worker_dispatched(&mut self, token: u64, dispatch: &Dispatch) {
+        if matches!(dispatch, Dispatch::Run(_)) {
+            let ticket = self
+                .pending
+                .iter()
+                .find(|p| p.source_turn && p.continuation == Some(token))
+                .map(|p| p.ticket);
+            if let Some(p) = ticket.and_then(|t| self.pending.get_mut(t)) {
+                debug_assert!(p.worker_revision.is_none());
+                p.worker_revision = Some(self.store.revision());
+            }
+        }
+    }
+
     pub(super) fn fulfill_inner(
         &mut self,
         p: PendingReq,
@@ -421,6 +435,7 @@ impl<D: DataSource> Runner<D> {
         };
         self.sync_store_clock();
         let obs_before = self.store.observations();
+        let facts_before = self.store.fact_reads();
         let revision_before = self.store.revision();
         let (stale_before_parse, module_wait_active) = match p.target {
             Target::Resource(i) => (
@@ -431,6 +446,7 @@ impl<D: DataSource> Runner<D> {
             ),
             _ => (false, false),
         };
+        let worker = self.store.start_worker_reply(p.worker_revision);
         let parsed = if Self::activity_send(&p.source) {
             Self::activity_reply(&self.plan, ty, outcome).map(Some)
         } else if self.plan.module_named(&p.source).is_some() {
@@ -451,22 +467,7 @@ impl<D: DataSource> Runner<D> {
             });
             self.refuse_locked(parsed)
         };
-        // What the turn of a reply to a request with effects wrote stands,
-        // whatever the commit then does: it keeps what the server did, as a
-        // browser's continuation keeps it outside every commit (LLP 1146 D2).
-        if p.effects {
-            self.module_work.standing = Some(self.store.checkpoint());
-        }
-        if self.store.revision() != revision_before {
-            self.ask_failed_readers(Some(p.target), revision_before);
-        }
-        // Only a socket's mapper answering a frame stages for this commit
-        // (LLP 1016.000 D7); a turn of an answer sends whatever it answered
-        // (the amendment of 2026-10-18).
-        if !message {
-            self.store.take_sockets();
-        }
-        self.stage_answer(p.target);
+        let worker = self.store.finish_worker_reply(worker);
         self.take_data_logs();
         // What this reply's turn watched joins the resource's topics whatever
         // the reply says: a turn that yields another request (a long native
@@ -476,7 +477,7 @@ impl<D: DataSource> Runner<D> {
             // as one in the first does (LLP 1146 §2.3).
             if self.store.reads() > obs_before.0 || self.store.clock_reads() > obs_before.2 {
                 let store_read = self.store.reads() > obs_before.0;
-                let secrets = self.note_reads(i, obs_before);
+                let secrets = self.note_reads(i, obs_before, facts_before);
                 if store_read {
                     self.module_work.reply_reader = Some((i, secrets));
                 }
@@ -488,7 +489,58 @@ impl<D: DataSource> Runner<D> {
                 }
             }
         }
+        if let Err(error) = worker {
+            if let Ok(Some(Answer::Later(request))) = &parsed {
+                self.discard_request(request);
+                for request in self.data.more_for(p.target) {
+                    self.discard_request(&request);
+                }
+            }
+            if let Target::Resource(i) = p.target {
+                let effects = p.is_replay_unsafe()
+                    || self
+                        .pending
+                        .iter()
+                        .any(|q| q.target == p.target && q.is_replay_unsafe());
+                if !effects {
+                    self.forget(p.target);
+                    self.forgot = true;
+                    self.force_refresh(i);
+                    return self.settle_landed();
+                }
+            }
+            return Err(RunnerError::Data {
+                resource: name,
+                error,
+            });
+        }
+        // The reply to a request with effects keeps its writes even if the
+        // commit fails, as a browser's continuation does (LLP 1146 D2).
+        if p.effects {
+            self.module_work.standing = Some(self.store.checkpoint());
+        }
+        if self.store.revision() != revision_before {
+            self.ask_failed_readers(Some(p.target), revision_before);
+        }
+        // A socket mapper stages for this commit (LLP 1016.000 D7).
+        // An answer sends whatever its turn staged (2026-10-18 amendment).
+        if !message {
+            self.store.take_sockets();
+        }
+        self.stage_answer(p.target);
         self.overrun.replied = matches!(parsed, Err(DataError::Overrun(_)));
+        if let (Target::Resource(i), Err(DataError::DeferredAtBake { fact, .. }), false) =
+            (p.target, &parsed, p.is_replay_unsafe())
+        {
+            self.forget_ticket(p.target);
+            let r = &mut self.resources[i];
+            (r.state, r.failed_args, r.failed_why) = (None, None, None);
+            r.fact_reader = false;
+            self.refresh_next.retain(|&forced| forced != i);
+            self.deferred_reply = Some((i, p.args, *fact));
+            self.sync_pending_flags();
+            return self.settle_landed();
+        }
         let parsed = parsed.map_err(|error| RunnerError::Data {
             resource: name.clone(),
             error,
@@ -511,6 +563,15 @@ impl<D: DataSource> Runner<D> {
             self.continue_answer(&p);
             return self.finish_continuing_turn(&p, stale_before_parse, module_wait_active);
         };
+        if let (Target::Resource(i), Answer::Later(request)) = (p.target, &parsed) {
+            if self.is_placeholder_row(i) && !request.immediate_source_turn() {
+                self.discard_request(request);
+                for request in self.data.more_for(p.target) {
+                    self.discard_request(&request);
+                }
+                return Err(self.unanswerable(i));
+            }
+        }
         let value = match parsed {
             Answer::Now(value) => value,
             // A mapper that answered with a promise: its next turn (`mapper_turns.rs`).
@@ -668,6 +729,8 @@ impl<D: DataSource> Runner<D> {
                 self.revalidated(i, shown.as_ref(), &value);
                 self.resources[i].stale = false;
                 self.resources[i].failed_args = None;
+                self.resources[i].fact_reader = self.resources[i].ask_fact_reader;
+                self.resources[i].replay_unsafe = p.is_replay_unsafe();
                 let upload_end = p.upload && !message && !turn;
                 // A sent upload's end answers the arguments its resource asks, as its
                 // mark does (D10); anything else, those its source was asked at.
@@ -776,7 +839,7 @@ impl<D: DataSource> Runner<D> {
             next.write = previous.write;
             next.reasks = previous.reasks;
             next.effects |= next.continuation.is_some() && effects;
-            next.replay_unsafe |= previous.replay_unsafe;
+            next.replay_unsafe |= previous.is_replay_unsafe();
         });
     }
 }

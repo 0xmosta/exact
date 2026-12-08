@@ -70,6 +70,12 @@ pub(crate) struct ResourceRow {
     pub(super) store_reader: bool,
     /// Once randomness was drawn, even by a refused call, bake cannot keep an answer.
     pub(super) entropy_reader: bool,
+    /// Whether the standing answer observed a device fact (LLP 1069.005 D2).
+    pub(super) fact_reader: bool,
+    /// Whether any turn of the current ask observed a device fact.
+    pub(super) ask_fact_reader: bool,
+    /// Its current answer landed from an effectful HTTP request and cannot be replayed.
+    pub(super) replay_unsafe: bool,
     /// Once the ambient clock was read, bake/carry cannot freeze the answer and
     /// `set_time` re-asks it (LLP 1195.000 D2.2).
     pub(super) clock_reader: bool,
@@ -320,10 +326,8 @@ impl<D: DataSource> Runner<D> {
 
     /// The plan row declaring a resource, shared by its runtime members and instances.
     pub(super) fn resource_site(&self, i: usize) -> usize {
-        match self.owned_row(i) {
-            Some(owned) => owned.site,
-            None => self.member(i).map_or(i, |member| member.family),
-        }
+        let i = self.member(i).map_or(i, |m| m.family);
+        self.owned_row(i).map_or(i, |o| o.site)
     }
 
     /// Runtime rows include list members; declaration walks use the plan.
@@ -509,16 +513,20 @@ impl<D: DataSource> Runner<D> {
         &mut self,
         i: usize,
         before: (usize, usize, usize, usize),
+        facts_before: usize,
     ) -> crate::StoreReadSet {
         let (reads, draws, clocks, natives) = self.store.observations();
+        let facts = self.store.fact_reads() - facts_before;
         let secrets = self.store.take_secret_reads();
         let reads = reads - before.0;
         let draws = draws - before.1;
         let clocks = clocks - before.2;
+        debug_assert!(reads >= draws.saturating_add(facts));
         let first_clock = clocks > 0 && !self.resources[i].clock_reader;
         let row = &mut self.resources[i];
         row.store_reader |= reads > 0;
         row.entropy_reader |= draws > 0;
+        row.ask_fact_reader |= facts > 0;
         row.clock_reader |= clocks > 0;
         row.native_caller |= natives > before.3;
         row.secret_reads.merge(&secrets);
@@ -580,28 +588,38 @@ impl<D: DataSource> Runner<D> {
         &self.store
     }
 
+    fn resource_index(&self, name: &str) -> Option<usize> {
+        self.resource_rows()
+            .position(|r| self.plan.str(r.name) == name)
+    }
+
     /// Whether resource `name` observed device state (secrets, filesystem,
     /// or SQLite). Bake marks its compiled value as a placeholder, refreshed
     /// when the data source becomes ready (LLP 1018 D4 / LLP 1027 D4).
     pub fn resource_reads_store(&self, name: &str) -> bool {
-        self.resource_rows()
-            .position(|r| self.plan.str(r.name) == name)
+        self.resource_index(name)
             .is_some_and(|i| self.resources[i].store_reader)
     }
 
     /// Whether resource `name` drew randomness directly or via module-sticky
     /// `Math.random()` taint (LLP 1069.005 D2, LLP 1195.000 D2.5).
     pub fn resource_draws_entropy(&self, name: &str) -> bool {
-        self.resource_rows()
-            .position(|r| self.plan.str(r.name) == name)
+        self.resource_index(name)
             .is_some_and(|i| self.resource_ambient_taint(i).1)
+    }
+
+    /// Whether the standing answer or current ask read a device fact (LLP 1069.005 D2).
+    pub fn resource_reads_fact(&self, name: &str) -> bool {
+        self.resource_index(name).is_some_and(|i| {
+            let row = &self.resources[i];
+            row.fact_reader || row.ask_fact_reader
+        })
     }
 
     /// Whether resource `name` read the ambient clock directly or via
     /// module-sticky clock taint (LLP 1195.000 D2.2, D2.5).
     pub fn resource_reads_clock(&self, name: &str) -> bool {
-        self.resource_rows()
-            .position(|r| self.plan.str(r.name) == name)
+        self.resource_index(name)
             .is_some_and(|i| self.resource_ambient_taint(i).0)
     }
 }
@@ -748,9 +766,10 @@ impl<D: DataSource> Runner<D> {
             None if row.placeholder_value.len > 0 => {
                 Value::from_bytes(self.plan.bytes(row.placeholder_value)).ok()
             }
-            // A declared `else source()` row must answer now: no zero hides
-            // one that answers later (its owner is refused, by name).
-            None if self.is_placeholder_row(i) => None,
+            // A declared `else source()` row must answer now once ready: no zero hides one.
+            None if self.is_placeholder_row(i) && self.source_ready(self.plan.str(row.source)) => {
+                None
+            }
             None => zero(&self.plan, row.ty),
         }
     }
@@ -813,12 +832,13 @@ impl<D: DataSource> Runner<D> {
         compiled: bool,
     ) -> Option<StandIn> {
         if let Some(s) = state.filter(|_| keep_state) {
-            return Some((
-                s.value.clone(),
-                s.placeholder,
-                s.args.clone(),
-                s.answered_for.clone(),
-            ));
+            let value = if s.placeholder && self.resource_row(i).placeholder.is_some() {
+                self.placeholder(i, self.resource_row(i), resources)
+                    .map_or_else(|| s.value.clone(), Held::new)
+            } else {
+                s.value.clone()
+            };
+            return Some((value, s.placeholder, s.args.clone(), s.answered_for.clone()));
         }
         let row = self.resource_row(i);
         let b = |r| Value::from_bytes(self.plan.bytes(r)).ok();

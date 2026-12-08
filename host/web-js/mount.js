@@ -20,6 +20,7 @@ import {
   sig,
   effect,
   memo,
+  sampleInitializer,
   stood,
   commit,
   say,
@@ -194,13 +195,21 @@ function preparedView(view, own, parent) {
 export function sharedRegions() { Link.sharedRegions = true; }
 function armRegion(p, subject, a0, a1, matched, sh) {
   let [a, b] = range(p), own = Owner, arm = -1, s = null;
+  const guard = globalThis.__exactRender ? memo(subject) : null;
+  if (guard) subject = guard;
   const bound = matched ? sig(null) : null;
   const choose = () => {
     const v = subject(), want = (matched ? v != null : v) ? 0 : a1 ? 1 : -1;
     if (matched && v != null) write(bound.n, v);
     return want;
   };
-  const viewFor = want => presentArm(want < 0 ? null : want ? a1 : matched ? p2 => a0(p2, bound) : a0, subject, want, bound);
+  const viewFor = want => {
+    const view = presentArm(want < 0 ? null : want ? a1 : matched ? p2 => a0(p2, bound) : a0, subject, want, bound);
+    return guard && view ? parent => {
+      Owner.renderInputs = [guard.n];
+      view(parent);
+    } : view;
+  };
   const pending = new Map();
   const ready = PrepareTasks ? memo(() => {
     const want = choose();
@@ -278,6 +287,8 @@ export function replaceRowNode(from, to) {
  * item and position are signals its bindings read. */
 export function each(p, list, key, row, pure, _region, sh) {
   row = presentRows(row, list, key);
+  const guard = globalThis.__exactRender ? memo(list) : null;
+  if (guard) list = guard;
   let [a, b] = range(p),
     own = Owner;
   let rows = new Map(),
@@ -292,14 +303,15 @@ export function each(p, list, key, row, pure, _region, sh) {
       parent = b?.parentNode ?? p;
     // A key that reads more than its item and index (a slot) is read tracked, re-keying the rows as the runner's; a
     // pure one only where needed.
+    const keyInputs = guard && !pure ? [] : null;
     const keys = pure
         ? null
-        : items.map((item, i) =>
-            key(
-              () => item,
-              () => i,
-            ),
-          ),
+        : items.map((item, i) => {
+            if (!keyInputs) return key(() => item, () => i);
+            const [value, inputs] = sampleInitializer(() => key(() => item, () => i));
+            keyInputs.push(inputs);
+            return value;
+          }),
       keyAt = i =>
         keys
           ? keys[i]
@@ -334,10 +346,12 @@ export function each(p, list, key, row, pure, _region, sh) {
         seen = new Map();
       items.forEach((item, i) => {
         const k = rowKey(keyAt(i), next, seen);
+        const inputs = guard ? [guard.n, ...(keyInputs?.[i] ?? [])] : null;
         if (k.startsWith('d')) journal.push(`each: repeated key ${k}`);
         let r = rows.get(k) ?? pending.get(k);
         if (r?.s?.gone) r = null;
         if (r) {
+          if (inputs && r.s) r.s.renderInputs = inputs;
           gone.delete(k);
           r.old = r.at;
           if (!Object.is(r.item.n.v, item)) writeItem(r.item.n, item);
@@ -360,7 +374,7 @@ export function each(p, list, key, row, pure, _region, sh) {
               last = next ? next.previousSibling : p.lastChild;
             // A served row of anything but one element begins at its own anchor.
             const served = next?.nodeType === 8 ? mark(p) : null;
-            r.s = buildRow(p, r, row, own);
+            r.s = buildRow(p, r, row, own, false, inputs);
             // A row of one element is that element, as a fresh build keeps it
             // (a region at its top would have put its own anchors beside it).
             const first = last ? last.nextSibling : p.firstChild;
@@ -376,7 +390,7 @@ export function each(p, list, key, row, pure, _region, sh) {
         } else {
           r = { k, item: sig(item), index: sig(i) };
           const frag = fragment(parent);
-          r.s = buildRow(frag, r, row, own, !!PrepareTasks);
+          r.s = buildRow(frag, r, row, own, !!PrepareTasks, inputs);
           if (PrepareTasks) {
             pending.set(k, r);
             const made = r;
@@ -530,9 +544,10 @@ export function recordControlSites(sites, build) {
     RecordingControls = was;
   }
 }
-function buildRow(p, r, row, own, prepared) {
+function buildRow(p, r, row, own, prepared, inputs) {
   return scope(() => {
     if (Adopt || RecordingControls || globalThis.__exactRender) Owner.$eachKey = r.k;
+    if (inputs) Owner.renderInputs = inputs;
     row(p, r.item, r.index, r.k);
   }, own, prepared);
 }

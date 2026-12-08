@@ -1192,14 +1192,15 @@ pub fn bake_with_warnings<D: DataSource>(mut plan: Plan, data: D) -> Baked {
         // its placeholder there; that is not its answer, so a launch asks it.
         // @ref LLP 1054.000.002 D4 — nor is any placeholder, even one shown
         // without a ticket (a source not ready).
-        // @ref LLP 1069.005 D2 — nor is an answer that drew randomness: its
-        // value would be one draw every install shares.
+        // @ref LLP 1069.005 D2 — nor is an answer that drew randomness or read a
+        // device fact: its value would be the build host's shared by every install.
         // @ref LLP 1027.000.000 D2 — nor is an answer asked at the bake's
         // date, which is unknown (zero): a launch would show it as the
         // device's, as a fresh install's "edited 20743d ago".
         if pending.contains(&name)
             || runner.resource_is_placeholder(&name)
             || runner.resource_draws_entropy(&name)
+            || runner.resource_reads_fact(&name)
             || dated.get(i) == Some(&true)
         {
             continue;
@@ -1255,10 +1256,12 @@ pub(crate) fn boot_for_bake<D: DataSource>(
 /// `else source()` row) is not refused here: Rust-owned rows are checked at
 /// build by [`web_bake::bake`], and TypeScript-owned rows at page boot.
 pub fn check(plan: &Plan) -> Result<(), BakeError> {
-    struct Unanswered;
+    struct Unanswered {
+        placeholders: std::collections::BTreeSet<usize>,
+    }
     impl DataSource for Unanswered {
         fn ready(&self) -> bool {
-            false
+            true
         }
         fn query(
             &mut self,
@@ -1269,13 +1272,42 @@ pub fn check(plan: &Plan) -> Result<(), BakeError> {
                 "{source} answers in the page, not at build"
             )))
         }
+        fn answer_for(
+            &mut self,
+            target: exact_runner::Target,
+            store: &mut exact_runner::Store,
+            source: &str,
+            _: &[exact_plan::Value],
+        ) -> Result<exact_runner::Answer, exact_runner::DataError> {
+            let message = format!("{source} answers in the page, not at build");
+            let is_placeholder = match target {
+                exact_runner::Target::Resource(i) => self
+                    .placeholders
+                    .contains(&store.resource_site().unwrap_or(i)),
+                _ => false,
+            };
+            if is_placeholder {
+                Err(exact_runner::DataError::Unavailable(message))
+            } else {
+                Err(exact_runner::DataError::DeferredAtBake {
+                    message,
+                    warning: false,
+                    fact: false,
+                })
+            }
+        }
     }
+    let placeholders = plan
+        .resources
+        .iter()
+        .filter_map(|r| r.placeholder.map(|p| p.0 as usize))
+        .collect();
     // Only the unanswered source is excused: a trap, a shape, a derive's
     // type or anything else the boot refuses fails here as a bake fails
     // (review C2).
     match first_frame(
         plan,
-        Unanswered,
+        Unanswered { placeholders },
         false,
         "/",
         exact_runner::Delivery::default(),

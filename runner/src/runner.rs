@@ -96,8 +96,8 @@ mod tabs;
 pub use source::{
     names_app, Announce, BackgroundState, Changed, DataError, DataSource, DataSourceWrapper,
     GrantsData, InFlight, Interrupt, Native, NativeCall, NativeHandler, Overlaid, PreloadWake,
-    QueuedSendReplacer, Report, Reporter, ResourceChange, SnapshotModule, Target, Write,
-    BACKGROUND,
+    QueuedSendReplacer, RenderWeb, Report, Reporter, ResourceChange, SnapshotModule, Target, Write,
+    BACKGROUND, RENDER_CREDENTIALS_REFUSAL,
 };
 mod delivery;
 mod links;
@@ -199,7 +199,7 @@ use crate::request::{Answer, Dispatch, Outcome, Request, RequestClass, RequestOu
 use crate::store::{Store, StoreWrite};
 use crate::vm::{self, Frame, RowSlots};
 pub use carry::Carried;
-pub use checkpoint::{Checkpoint, FaultRow};
+pub use checkpoint::{Checkpoint, FaultRow, RenderHttpPolicy};
 use exact_kernel::{CommitReceipt, Kernel, ViewId};
 use exact_plan::{ActionsId, EventKind, MutationMode, MutationsId, NodesId, Plan, Value};
 pub use router::{launch_matches, routing, InputCommit, RouterChange, Routing};
@@ -291,6 +291,9 @@ struct PendingReq {
     asked_args: Option<Vec<Value>>, // its source's, once an upload's context moved `args` (D10)
     /// The source's continuation token, when the request is one.
     continuation: Option<u64>,
+    source_turn: bool,
+    /// Store revision supplied to a dispatched worker turn.
+    worker_revision: Option<u64>,
     /// The module's own ticket for the fetch this request is
     /// ([`crate::Request::fetch`]): what an app's abort names it by.
     fetch: Option<u64>,
@@ -317,6 +320,8 @@ struct PendingReq {
     module_again: Option<u64>,
     /// May change its server ([`crate::Request::has_effects`]): kept when let go (LLP 1146 D2).
     effects: bool,
+    /// A held HTTP write may reach its server after handoff even if let go.
+    held_http_write: bool,
     /// An earlier round may have changed its server; the answer cannot be replayed.
     replay_unsafe: bool,
     /// The sequence when its answer was first asked; its later rounds keep
@@ -362,31 +367,6 @@ pub struct StreamCount {
     pub socket: Option<SocketState>,
 }
 
-impl PendingReq {
-    /// In flight: every request, a stream until its first value commits, and an
-    /// upload until its reply. What `pending(…)` reads, held requests included.
-    fn in_flight(&self) -> bool {
-        self.upload || self.stream.is_none_or(|s| s.messages == 0)
-    }
-
-    fn unsent(&self) -> bool {
-        self.reask_at.is_some() || self.kept.is_some()
-    }
-
-    /// Waited on by a clock (a jump, `clock settle`, `clock data`): sent and in
-    /// flight, with a reply the clock still needs (D8, D9).
-    fn waited(&self) -> bool {
-        self.in_flight() && !self.quiet() && !self.replied && !self.fixture_opened && !self.unsent()
-    }
-
-    /// A sent request with effects that may reach its server: one let go is
-    /// offered to its source to keep, and the app stays open while it is out
-    /// (LLP 1146 D2).
-    fn admitted_effects(&self) -> bool {
-        self.effects && self.refusal.is_none() && !self.refused && !self.unsent()
-    }
-}
-
 type FocusPath = Vec<(ViewId, NodesId, Vec<Frame>)>;
 
 /// A send made before the data source was ready: its target, source,
@@ -423,6 +403,7 @@ pub struct Runner<D: DataSource> {
     /// What a waiting replacement waits for ([`Runner::set_replacement_pending`]).
     replacement_pending: Option<&'static str>,
     slots: Vec<Value>,
+    render_initializer_facts: std::collections::BTreeMap<usize, u8>,
     derives: Vec<Option<Value>>,
     resources: resources::ResourceTable,
     tree: Option<Tree>,
@@ -570,6 +551,8 @@ pub struct Runner<D: DataSource> {
     sent_log: queue::SentLog,
     /// Resources an action asked to re-request (LLP 1054.000.000 D2).
     refresh_next: Vec<usize>,
+    /// Async reply deferred by bake or render: reuse `settle_pass`'s placeholder path.
+    deferred_reply: Option<(usize, Vec<Value>, bool)>,
     /// Runtime member rows (`>= plan.resources.len()`) mutated since the last
     /// settlement, so sparse settlement activates only affected members.
     dirty_members: Vec<usize>,
@@ -974,6 +957,7 @@ impl<D: DataSource> Runner<D> {
             install_id: None,
             kernel,
             slots: Vec::new(),
+            render_initializer_facts: Default::default(),
             derives: Vec::new(),
             resources: resources::ResourceTable::new(
                 store_readers
@@ -1062,6 +1046,7 @@ impl<D: DataSource> Runner<D> {
             retry_reader: None,
             sent_log: Default::default(),
             refresh_next: Vec::new(),
+            deferred_reply: None,
             dirty_members: Vec::new(),
             late_ready: false,
             owned_launch: false,

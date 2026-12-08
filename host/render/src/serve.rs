@@ -1322,6 +1322,7 @@ fn document<D: DataSource + 'static>(
             &shared.delivery,
             faults.as_ref(),
             shared.js.then_some(&shared.tables),
+            Some(&shared.shell),
         )
         .and_then(|rendered| {
             let html = match &flush {

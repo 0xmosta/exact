@@ -324,3 +324,19 @@ fn changed_since_scales_with_changes_not_history_and_restores_on_rollback() {
     fresh.restore(cp0);
     assert!(fresh.changed_ids_since(0).next().is_none());
 }
+
+#[test]
+fn fact_reads_count_in_reads_beside_draws() {
+    let store = Store::new("secret.keep token\n", []);
+    store.observe_fact();
+    store.observe_fact();
+    assert_eq!(store.reads(), 2);
+    assert_eq!(store.fact_reads(), 2);
+    assert_eq!(store.observations(), (2, 0, 0, 0));
+    store.observe_entropy();
+    assert_eq!(
+        (store.reads(), store.fact_reads(), store.entropy_draws()),
+        (3, 2, 1)
+    );
+    assert_eq!(store.take_secret_reads(), StoreReadSet::None);
+}

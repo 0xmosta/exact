@@ -14,7 +14,7 @@ const root = resolve(import.meta.dir, '../..');
 
 // Request::keepalive across the Rust module seam on the web JS target
 // (LLP 1016 D4, LLP 1162, #3606): one built Rust app verifies both through the
-// compiled ABI-18 `app.module.wasm` + `rust-data.js`/`admission.js` against
+// compiled ABI-19 `app.module.wasm` + `rust-data.js`/`admission.js` against
 // loopback HTTP and through Chromium (`agent.mjs web --test` + `window.fetch`
 // spy) that Request::post_json(...).keepalive() delivers at 65,536 bytes and on
 // visibilityState == "hidden", passes keepalive: true to fetch (even with
@@ -249,7 +249,7 @@ afterAll(() => {
   if (fixture?.dir) rmSync(fixture.dir, { recursive: true, force: true });
 });
 
-test('a compiled ABI-18 Rust module executes keepalive across rust-data.js and admission.js', async () => {
+test('a compiled ABI-19 Rust module executes keepalive across rust-data.js and admission.js', async () => {
   const { dist, httpOrigin, received } = fixture;
   received.length = 0;
   const stage = mkdtempSync(resolve(root, 'target/rust-keepalive-stage-'));
@@ -292,7 +292,7 @@ test('a compiled ABI-18 Rust module executes keepalive across rust-data.js and a
     const sources = Object.fromEntries(['exact64k', 'beacon', 'over64k', 'overHeld', 'badStream', 'badStorage', 'badCapture', 'badBodyFrom',
       'timedStreamOpen', 'idleStreamOpen', 'idleUpload', 'timedWork', 'idleZero', 'timedZero', 'work', 'bodyTo'].map(s => [s, '|s']));
     await install(data, sources, loadAsset);
-    expect(data.logic.exports.exact_logic_abi()).toBe(18);
+    expect(data.logic.exports.exact_logic_abi()).toBe(19);
 
     const store = { map: new Map(), set() {} };
     const run = async (name) => {

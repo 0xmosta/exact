@@ -866,6 +866,39 @@ impl std::fmt::Debug for PendingTable {
 }
 
 impl PendingReq {
+    /// In flight: every request, a stream until its first value commits, and an
+    /// upload until its reply. What `pending(…)` reads, held requests included.
+    pub(super) fn in_flight(&self) -> bool {
+        self.upload || self.stream.is_none_or(|s| s.messages == 0)
+    }
+
+    pub(super) fn unsent(&self) -> bool {
+        self.reask_at.is_some() || self.kept.is_some()
+    }
+
+    /// Waited on by a clock (a jump, `clock settle`, `clock data`): sent and in
+    /// flight, with a reply the clock still needs (D8, D9).
+    pub(super) fn waited(&self) -> bool {
+        self.in_flight() && !self.quiet() && !self.replied && !self.fixture_opened && !self.unsent()
+    }
+
+    /// A sent request with effects that may reach its server: one let go is
+    /// offered to its source to keep, and the app stays open while it is out
+    /// (LLP 1146 D2).
+    pub(super) fn admitted_effects(&self) -> bool {
+        self.effects && self.refusal.is_none() && !self.refused && !self.unsent()
+    }
+
+    /// Whether this round or an earlier round of the answer had admitted effects.
+    pub(super) fn is_replay_unsafe(&self) -> bool {
+        self.replay_unsafe
+            || self.admitted_effects()
+            || (self.held_http_write
+                && self.completion.is_some()
+                && self.refusal.is_none()
+                && !self.refused)
+    }
+
     /// A pending request with all transport, stream and retry fields cleared.
     pub(super) fn new(
         ticket: u64,
@@ -887,6 +920,8 @@ impl PendingReq {
             args,
             asked_args: None,
             continuation: None,
+            source_turn: false,
+            worker_revision: None,
             fetch: None,
             call: None,
             keepable: None,
@@ -898,6 +933,7 @@ impl PendingReq {
             ask_again: Default::default(),
             module_again: None,
             effects: false,
+            held_http_write: false,
             replay_unsafe: false,
             origin,
             write: None,
@@ -953,6 +989,8 @@ impl PendingReq {
             args: self.args.clone(),
             asked_args: None,
             continuation: None,
+            source_turn: false,
+            worker_revision: None,
             fetch: None,
             call: None,
             keepable: None,
@@ -964,6 +1002,7 @@ impl PendingReq {
             ask_again: Default::default(),
             module_again: None,
             effects: false,
+            held_http_write: false,
             replay_unsafe: false,
             origin: self.origin,
             write: None,

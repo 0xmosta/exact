@@ -18,45 +18,6 @@ use crate::vm::{self, Trap};
 use exact_plan::Value;
 
 impl<D: DataSource> Runner<D> {
-    fn keep_now(
-        &mut self,
-        i: usize,
-        args: &[Value],
-        value: Kept,
-        keep_order: &mut usize,
-    ) -> Result<RequestEffect, RunnerError> {
-        if self.is_placeholder_row(i) {
-            self.refuse_held_at_once(i)?;
-            unreachable!()
-        }
-        let order = *keep_order;
-        *keep_order += 1;
-        Ok(RequestEffect::Keep {
-            args: args.to_vec(),
-            value,
-            order,
-        })
-    }
-
-    fn settle_failure(
-        &mut self,
-        i: usize,
-        args: &[Value],
-        failure: crate::failure::Failure,
-        hold: bool,
-        keep_order: &mut usize,
-    ) -> Result<(RequestEffect, bool), RunnerError> {
-        if hold {
-            self.source_fault_ask = None;
-            return Ok((
-                self.keep_now(i, args, Kept::Failure(failure), keep_order)?,
-                true,
-            ));
-        }
-        self.record_failure(i, args.to_vec(), failure);
-        Ok((RequestEffect::Answered, false))
-    }
-
     pub(super) fn check_shape(&self, i: usize, value: &Value) -> Result<(), RunnerError> {
         let row = self.resource_row(i);
         #[cfg(test)]
@@ -158,6 +119,7 @@ impl<D: DataSource> Runner<D> {
         dirty_runtime: &[usize],
         work: &mut Work,
     ) -> Result<(), RunnerError> {
+        let deferred_reply = self.deferred_reply.take();
         let declared = self.plan.resources.len();
         // Store provenance as the derives below will see it (declared rows only).
         let store_readers: Vec<bool> = self.resources[..declared]
@@ -297,6 +259,8 @@ impl<D: DataSource> Runner<D> {
                         if self.owned_row(i).is_some() || self.plan.resources[i].owner.is_some() {
                             work.states[slot] = None;
                             self.resources[i].store_reader = false;
+                            self.resources[i].fact_reader = false;
+                            self.resources[i].ask_fact_reader = false;
                             self.resources[i].secret_reads = crate::StoreReadSet::None;
                             self.resources[i].reads_known = false;
                         }
@@ -334,6 +298,8 @@ impl<D: DataSource> Runner<D> {
                             if gone {
                                 work.states[slot] = None;
                                 self.resources[i].store_reader = false;
+                                self.resources[i].fact_reader = false;
+                                self.resources[i].ask_fact_reader = false;
                                 self.resources[i].secret_reads = crate::StoreReadSet::None;
                                 self.resources[i].reads_known = false;
                             }
@@ -523,6 +489,18 @@ impl<D: DataSource> Runner<D> {
                     }
                     let rev_before = self.store.revision();
                     let row = self.resource_row(i).clone();
+                    // The placeholder can land while its resource still waits on the same ask.
+                    if row
+                        .placeholder
+                        .is_some_and(|p| !work.settled_res[p.0 as usize])
+                    {
+                        all = false;
+                        continue;
+                    }
+                    let updated_placeholder = row
+                        .placeholder
+                        .filter(|p| work.resource_changed[p.0 as usize])
+                        .and_then(|_| self.placeholder(i, &row, &work.resources[..declared]));
                     let ready = self.source_ready(self.plan.str(row.source));
                     // @ref LLP 1161.002 D2 — a closed gate asks nothing.
                     // An instance's request has the gate its frames read.
@@ -608,7 +586,12 @@ impl<D: DataSource> Runner<D> {
                             .or(paged)
                             .or_else(|| self.held_state(i));
                         let state = match kept {
-                            Some(s) => s.sleeping(),
+                            Some(mut s) => {
+                                if let Some(v) = updated_placeholder.filter(|_| s.placeholder) {
+                                    s.value = Held::new(v);
+                                }
+                                s.sleeping()
+                            }
                             None => {
                                 let Some(v) =
                                     self.placeholder(i, &row, &work.resources[..declared])
@@ -727,15 +710,6 @@ impl<D: DataSource> Runner<D> {
                         }
                     }
                     if pending {
-                        all = false;
-                        continue;
-                    }
-                    // @ref LLP 1048.003 D6 — a placeholder row settles first,
-                    // so a source that answers later has something to show.
-                    if row
-                        .placeholder
-                        .is_some_and(|p| !work.settled_res[p.0 as usize])
-                    {
                         all = false;
                         continue;
                     }
@@ -934,7 +908,9 @@ impl<D: DataSource> Runner<D> {
                     let value = match reuse {
                         Some(v) => {
                             self.reconciling.retain(|r| *r != i);
-                            v
+                            updated_placeholder
+                                .filter(|_| placeholder)
+                                .map_or(v, Held::new)
                         }
                         None if valid_args
                             && (launch || !ready && self.owned_row(i).is_none())
@@ -995,12 +971,16 @@ impl<D: DataSource> Runner<D> {
                         // 1027 D4): the placeholder shows, pending;
                         // `data_ready` asks.
                         None if valid_args
-                            && ((!ready && !self.answers_unready(self.plan.str(row.source)))
-                                || (self.projecting && work.awaiting[slot]))
-                            && (fault_page
-                                || self
-                                    .placeholder(i, &row, &work.resources[..declared])
-                                    .is_some()) =>
+                            && (deferred_reply
+                                .as_ref()
+                                .is_some_and(|(r, a, _)| *r == i && *a == args)
+                                || ((!ready
+                                    && !self.answers_unready(self.plan.str(row.source)))
+                                    || (self.projecting && work.awaiting[slot]))
+                                    && (fault_page
+                                        || self
+                                            .placeholder(i, &row, &work.resources[..declared])
+                                            .is_some())) =>
                         {
                             self.reconciling.retain(|r| *r != i);
                             let (kept, ph, va, af) = self
@@ -1012,7 +992,19 @@ impl<D: DataSource> Runner<D> {
                                     fault_page,
                                     false,
                                 )
-                                .expect("checked");
+                                .or_else(|| {
+                                    deferred_reply
+                                        .as_ref()
+                                        .filter(|(r, a, fact)| {
+                                            *r == i
+                                                && *a == args
+                                                && *fact
+                                                && self.is_placeholder_row(i)
+                                        })
+                                        .and_then(|_| super::zero(&self.plan, row.ty))
+                                        .map(|v| (Held::new(v), true, args.clone(), None))
+                                })
+                                .ok_or_else(|| self.unanswerable(i))?;
                             self.resources[i].stale = true;
                             self.note_deferred(i, &args);
                             work.pending_res[slot] = true;
@@ -1031,12 +1023,14 @@ impl<D: DataSource> Runner<D> {
                             // not the build's: bake gives it no compiled value
                             // (LLP 1018 D4).
                             let obs_before = self.store.observations();
+                            let facts_before = self.store.fact_reads();
                             // Asked again in a later pass: an earlier
                             // `Later` answer was never handed out.
                             self.replace_effect(&mut work.effects[slot], RequestEffect::None);
                             work.pending_res[slot] = self.resources[i].pending;
                             self.store.take_topics();
                             self.store.take_secret_reads();
+                            self.resources[i].ask_fact_reader = false;
                             let reconciling = self.reconciling.contains(&i);
                             self.reconciling.retain(|r| *r != i);
                             self.inspect_request(i);
@@ -1119,7 +1113,7 @@ impl<D: DataSource> Runner<D> {
                                     // A failed ask that read the store makes a store
                                     // reader too, so a reply's write asks it again
                                     // (LLP 1146 §2.3).
-                                    self.note_reads(i, obs_before);
+                                    self.note_reads(i, obs_before, facts_before);
                                     work.resources[slot] = Some(shown);
                                     work.settled_res[slot] = true;
                                     work.current_res[slot] = self.is_current(
@@ -1145,31 +1139,39 @@ impl<D: DataSource> Runner<D> {
                                 answer => answer,
                             };
                             force.retain(|forced| *forced != i);
-                            self.note_reads(i, obs_before);
+                            self.note_reads(i, obs_before, facts_before);
                             // What a fresh answer watches replaces what the
                             // last one did; its reply's parse may add more.
                             self.resources[i].watching = self.store.take_topics();
                             match answer {
                                 Err(RunnerError::Data {
                                     resource,
-                                    error: DataError::DeferredAtBake { message, warning },
+                                    error:
+                                        DataError::DeferredAtBake {
+                                            message: m,
+                                            warning: w,
+                                            fact,
+                                        },
                                 }) => {
-                                    if warning {
+                                    debug_assert!(!(w && fact));
+                                    if w {
                                         let warning = format!(
-                                            "warning [deferred-at-bake] resource `{resource}`: {message}; \
+                                            "warning [deferred-at-bake] resource `{resource}`: {m}; \
                                              keeping its placeholder until launch, where this option is refused"
                                         );
                                         if !self.bake_warnings.contains(&warning) {
                                             self.bake_warnings.push(warning);
                                         }
                                     }
-                                    // A bake has no request to dispatch: activation
-                                    // asks this source again, including refused options.
-                                    let Some(value) =
-                                        self.placeholder(i, &row, &work.resources[..declared])
-                                    else {
-                                        return Err(self.unanswerable(i));
-                                    };
+                                    // Activation asks again; a fact-deferred `else` row uses its zero.
+                                    let value = self
+                                        .placeholder(i, &row, &work.resources[..declared])
+                                        .or_else(|| {
+                                            (fact && self.is_placeholder_row(i))
+                                                .then(|| super::zero(&self.plan, row.ty))
+                                                .flatten()
+                                        })
+                                        .ok_or_else(|| self.unanswerable(i))?;
                                     self.resources[i].stale = true;
                                     self.note_deferred(i, &args);
                                     fault_page = false;
@@ -1283,12 +1285,23 @@ impl<D: DataSource> Runner<D> {
                                     }
                                     self.revalidated(i, work.states[slot].as_ref(), &v);
                                     self.resources[i].stale = false;
+                                    self.resources[i].fact_reader =
+                                        self.resources[i].ask_fact_reader;
+                                    self.resources[i].replay_unsafe = false;
                                     self.note_answered(i);
                                     self.keep_answer(i, &args, &v);
                                     origin = self.writes.tick();
                                     Held::new(v)
                                 }
                                 Ok(Answer::Later(request)) => {
+                                    let source_turn = request.immediate_source_turn();
+                                    if self.is_placeholder_row(i) && !source_turn {
+                                        self.discard_request(&request);
+                                        for request in self.data.more_for(Target::Resource(i)) {
+                                            self.discard_request(&request);
+                                        }
+                                        return Err(self.unanswerable(i));
+                                    }
                                     let requests = self
                                         .requests_for(Target::Resource(i), request)
                                         .map_err(|error| RunnerError::Data {
@@ -1304,6 +1317,12 @@ impl<D: DataSource> Runner<D> {
                                             true,
                                             true,
                                         )
+                                        .or_else(|| {
+                                            source_turn
+                                                .then(|| super::zero(&self.plan, row.ty))
+                                                .flatten()
+                                                .map(|v| (Held::new(v), true, args.clone(), None))
+                                        })
                                         .ok_or_else(|| self.unanswerable(i))?;
                                     (placeholder, value_args, answered_for) = (ph, va, af);
                                     let mode = if !refreshed {

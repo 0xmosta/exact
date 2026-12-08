@@ -250,6 +250,7 @@ impl<D: DataSource> Runner<D> {
         p.continuation = request.continuation;
         p.fetch = None;
         p.keepable = None;
+        p.replay_unsafe = p.is_replay_unsafe();
         p.effects = false;
         p.grant = None;
         let target = p.target;

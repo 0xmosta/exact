@@ -66,6 +66,18 @@ impl Interrupt {
     }
 }
 
+/// Refusal shared by render credential checks across JS and native transport hops.
+pub const RENDER_CREDENTIALS_REFUSAL: &str =
+    "fetch() with credentials is unavailable during render";
+/// Page base URL, canonical HTTP(S) origin, and same-origin fetches during `render_web()`.
+#[derive(Default)]
+#[allow(missing_docs)]
+pub struct RenderWeb {
+    pub url: Option<String>,
+    pub origin: Option<String>,
+    pub same_origin_fetches: std::sync::Mutex<std::collections::HashSet<u64>>,
+}
+
 /// A host's wake for a pending [`DataSource::preload`]. A source holds at
 /// most one at a time, so retries while an image loads add no waiters.
 #[derive(Default)]
@@ -673,7 +685,12 @@ data_source! {
     /// or while serving: what it renders must be what the browser's bundle
     /// reads, so a setting a launch may give reads the build's value (LLP
     /// 1153.002 D2). Called before activation; a wrapper passes it on.
-    fn render_web(&mut self) {}
+    fn render_web(&mut self, _render: Option<std::sync::Arc<RenderWeb>>) {}
+
+    /// Whether this runner projects an anonymous server render.
+    fn rendering_document(&self) -> bool {
+        false
+    }
 
     /// Whether the module serving `source` has latched ambient clock or
     /// `Math.random()` taint (`(clock, entropy)`; LLP 1195.000 D2.5).
@@ -1312,6 +1329,8 @@ pub enum DataError {
         message: String,
         /// An invalid option needs a build warning; ordinary deferral does not.
         warning: bool,
+        /// Caused by an unavailable device fact (`exactHost()`, `exactProcess()`, `authCallback()`).
+        fact: bool,
     },
     /// The seam to a loaded Rust module could not carry the call (an
     /// answer over its bound, a trap): the source is there but cannot

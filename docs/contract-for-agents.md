@@ -1488,7 +1488,7 @@ Choose the mechanism from its lifetime:
 | "Loading" for a new question, not for a refresh | `not current(resourceName)`: false while it shows its placeholder, an answer to other call arguments, or a value kept across `when`'s idleness; a refresh of the same arguments leaves it true |
 | Resource request failed without an answer | `failed(resourceOrMutationName)` |
 | Why it failed, to branch on or show | `failure(resourceOrMutationName)`: `none`, or `some({ code, message, reason })`, `code` a nonempty domain `reason` when supplied, otherwise one of `offline`, `timeout`, `refused`, `shape`, `storage`, `error`; `reason` the thrown error's string `reason` (such as an `OAuthError` or Snapback refusal code), else `""` |
-| Initial resource fallback | `else empty(field=constant)`, or `else source(values)` answered once at build |
+| Initial resource fallback | `else empty(field=constant)`, or `else source(values)`. A pure source answers once at build. A source that draws entropy or reads a device fact answers synchronously once ready. |
 
 A timer's step that reloads a resource runs the data module before the next frame, and
 the frame waits for it: a module that rebuilds every row each second drops a frame of a
@@ -1989,6 +1989,8 @@ When an Apple host cannot read a secret the session does not already hold (the i
 Keychain before the device's first unlock), `store.get` and `store.has` throw `NotReadableError` and do not answer `null`
 or `false`. They read the secret again after the device unlocks, and a `store.set` of
 the name replaces the unreadable state.
+
+A `store.set` or `store.forget` that changes a secret asks again only resources whose asks read that written secret name (`store.get`, `store.has`, `store.locked`) — never the writer's own answer, and never resources that only drew randomness or read files, SQLite, native calls, watched topics, or device facts (`exactHost()`, `exactProcess()`, `native.available`, `authCallback()`), though a separately linked Rust module across `logic/abi` or an unasked plan/page reader stays conservative until its read names are recorded. A synchronous write during an action leaves a failed reader's failure standing until its arguments change, `refresh`, or a reply writes that secret. On a native host, a write during an action or reply lets go those stale readers' requests in flight, whereas a write from a let-go request's kept continuation lets an ordinary in-flight request land before asking its reader again. For a plain secret, `store.set` of the value already kept asks nothing; writing a locked presence secret always advances the revision because the store does not hold its bytes. Keep in the store what answers share, such as a session token, write it only when it changes, and keep an answer's own cache in a file, a database, or its own `secret.keep` name.
 
 **Web refresh and session tokens belong in an HttpOnly, Secure cookie set by the
 app's server, which the page never reads.** Follow [web sign-in tokens and

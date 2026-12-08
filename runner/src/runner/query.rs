@@ -501,6 +501,7 @@ mod tests {
             Some(DataError::DeferredAtBake {
                 message: "at bake".into(),
                 warning: false,
+                fact: false,
             }),
             None,
         ] {
@@ -512,6 +513,7 @@ mod tests {
         let mut warned = boot(Some(DataError::DeferredAtBake {
             message: why.into(),
             warning: true,
+            fact: false,
         }))
         .unwrap();
         for _ in 0..2 {
@@ -524,6 +526,7 @@ mod tests {
         warned.data.0 = Some(DataError::DeferredAtBake {
             message: "exactIdleTimeout must be an integer".into(),
             warning: true,
+            fact: false,
         });
         warned.refresh_next.push(0);
         warned.settle(false).unwrap();
@@ -563,6 +566,7 @@ mod tests {
             Some(DataError::DeferredAtBake {
                 message: "at bake".into(),
                 warning: false,
+                fact: false,
             }),
         )
         .err();

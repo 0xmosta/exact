@@ -858,69 +858,15 @@ fn without_fonts(head: &str) -> String {
 /// escaped states that could pass over that end tag are never entered. As
 /// `render.mjs` `blanked`.
 fn blanked(html: &str) -> String {
-    const RAW_TEXT: [&str; 8] = [
-        "style", "title", "textarea", "xmp", "iframe", "noembed", "noframes", "noscript",
-    ];
-    let lower = html.to_ascii_lowercase();
-    let b = lower.as_bytes();
-    let ends_name = |at: usize| {
-        matches!(
-            b.get(at),
-            Some(b'\t' | b'\n' | 0x0c | b'\r' | b' ' | b'/' | b'>')
-        )
-    };
     let mut out = html.as_bytes().to_vec();
-    let mut at = 0;
-    while let Some(open) = lower[at..].find('<').map(|i| i + at) {
-        if lower[open..].starts_with("<!--") {
-            at = lower[open + 4..]
-                .find("-->")
-                .map_or(b.len(), |i| open + 4 + i + 3);
-            continue;
-        }
-        let name_end = (open + 1..b.len())
-            .find(|&i| ends_name(i))
-            .unwrap_or(b.len());
-        let name = &lower[open + 1..name_end];
-        if !name.as_bytes().first().is_some_and(u8::is_ascii_lowercase) {
-            at = open + 1;
-            continue;
-        }
-        // The start tag's `>`, past its quoted attribute values.
-        let mut end = name_end;
-        let mut quote = None;
-        while end < b.len() {
-            match (quote, b[end]) {
-                (None, b'>') => break,
-                (None, q @ (b'"' | b'\'')) => quote = Some(q),
-                (Some(q), c) if c == q => quote = None,
-                _ => {}
+    crate::stream::shell_tags(html, |tag| {
+        if tag.name.eq_ignore_ascii_case("script") {
+            if let Some(text) = tag.raw_text {
+                out[text].fill(b' ');
             }
-            end += 1;
         }
-        at = (end + 1).min(b.len());
-        if name != "script" && !RAW_TEXT.contains(&name) {
-            continue;
-        }
-        // Its text, to the first end tag of its name followed by
-        // whitespace, `/` or `>`.
-        let tag = format!("</{name}");
-        let mut from = at;
-        let close = loop {
-            match lower[from..].find(&tag).map(|i| i + from) {
-                Some(close) if ends_name(close + tag.len()) => break Some(close),
-                Some(close) => from = close + tag.len(),
-                None => break None,
-            }
-        };
-        let Some(close) = close else { break };
-        if name == "script" {
-            out[at..close].fill(b' ');
-        }
-        at = close;
-    }
-    // Whole characters were blanked: a script's text starts after an ASCII
-    // `>` and ends before an ASCII `<`.
+        true
+    });
     String::from_utf8(out).expect("blanking keeps UTF-8")
 }
 
@@ -1139,7 +1085,7 @@ fn escape_attr(value: &str) -> String {
 }
 
 /// An attribute value's text: the references the document writes, read.
-fn unescape(value: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn unescape(value: &str) -> std::borrow::Cow<'_, str> {
     if !value.contains('&') {
         return value.into();
     }
@@ -1215,7 +1161,7 @@ pub(crate) fn head_scripts(shell: &str) -> Vec<HeadScript> {
 }
 
 /// Where a start tag ends: its first `>` outside a quoted attribute value.
-fn tag_end(tag: &str) -> Option<usize> {
+pub(crate) fn tag_end(tag: &str) -> Option<usize> {
     let mut quote = None;
     tag.bytes().position(|b| match quote {
         Some(q) => {

@@ -842,7 +842,9 @@ impl<D: DataSource> Runner<D> {
         if let Some(dispatch) = self.module_dispatch(token).or(Self::held_dispatch(token)) {
             return dispatch;
         }
-        self.with_source_store(None, |r| r.data.dispatch(token, &r.store))
+        let dispatch = self.with_source_store(None, |r| r.data.dispatch(token, &r.store));
+        self.worker_dispatched(token, &dispatch);
+        dispatch
     }
 
     /// Where this app's long native calls go: the source's own slot, or,
@@ -888,6 +890,9 @@ impl<D: DataSource> Runner<D> {
     pub fn release_work(&mut self) -> Vec<(u64, Dispatch)> {
         self.hear_aborted();
         let mut out = self.data.release(&self.store);
+        for (token, dispatch) in &out {
+            self.worker_dispatched(*token, dispatch);
+        }
         out.extend(self.module_release());
         // A wait whose answer's timer came due (`data_timers.rs`).
         out.extend(self.take_woken());

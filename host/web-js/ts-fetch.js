@@ -713,8 +713,11 @@ function currentProcessId() {
 const guarded = {
   exactHost() { answerOnly('exactHost()'); return 'web'; },
   exactProcess() {
-    answerOnly('exactProcess()');
-    if (globalThis.__exactRender) throw Object.assign(new Error('exactProcess() is unavailable during render'), { code: 'bake', renderDeferred: true, unavailable: 'process identity' });
+    const call = answerOnly('exactProcess()');
+    if (globalThis.__exactRender) {
+      call.fact = true;
+      throw Object.assign(new Error('exactProcess() is unavailable during render'), { code: 'bake', renderDeferred: true, unavailable: 'process identity' });
+    }
     return Object.freeze({ id: currentProcessId() });
   },
   Date: GuardedDate, Math: GuardedMath, Function: NoFunction, eval: noEval, process: minimalProcess,
@@ -770,6 +773,7 @@ function answerOnly(api) {
   if (!call || call.settled || (letGo(call) && !call.kept))
     // ts-data.js sets `page` once the app's module has run, as Hermes's prelude ends `initializing` at its first call.
     throw new Error(`${api} is unavailable ${answering.page ? 'outside an answer' : 'during module initialization'}; call it inside an answer`);
+  return call;
 }
 // Under the driver, the launch seed's stream (LLP 1069.005 D2b), which the page's entry sets before the first
 // answer (`answering.entropy`); null outside it. The journal says so once, at the first draw of any bytes, as a

@@ -70,8 +70,8 @@ export function useLinks(l) {
   Links = l;
 }
 // The runtime's other parts, each its own file, which import what they share from here.
-import { clock, time, agentMode, every, advance, drive, unpark, fire, pauseTimers, Mut, mutationDue, runCommands } from './clock.js';
-import { Resources, Mutations, Origin, Invocation } from './resources.js';
+import { clock, time, agentMode, every, advance, drive, unpark, fire, pauseTimers, Mut, mutationDue, runCommands, Origin, Invocation } from './clock.js';
+import { Resources, Mutations, renderHttp } from './resources.js';
 import { Hooks, Views } from './tree.js';
 import { KeyEvent, Propagating, setEvents, withEvent, bindEvent, deliverEvents, drainPublishedFocus } from './events.js';
 import { Pres, Present, Sh, Input, pressFeedback } from './pieces.js';
@@ -103,7 +103,7 @@ export let Listener = null,
 const CLEAN = 0,
   CHECK = 1,
   DIRTY = 2;
-function node(fn, v, effect) {
+export function node(fn, v, effect) {
   const n = { fn, v, effect, s: fn ? DIRTY : CLEAN, src: [], obs: new Set(), kids: null, gone: 0 };
   if (Owner) {
     (Owner.kids ??= []).push(n);
@@ -325,42 +325,24 @@ export function fact() {
     },
   };
 }
-/** A slot: a getter, `.n` its node; `t` its declared type (writes conform); `name` a string slot's, which a write past
- * MAX_STRING names. An initial value outside `t`: the runner refuses the boot, or the row's creation poisons
- * (SlotType). */
-export function sig(v, t, name) {
-  if (t && !conforms(v, t)) throw new Error(`a slot's initial value does not conform to its type: ${v}`);
-  const n = node(null, v);
-  n.t = t;
-  n.name = name;
-  const g = () => read(n);
-  g.n = n;
-  return g;
-}
-// Each late slot's node and initializer, in the order the app's body made them
-const Late = [];
-/** A child's state used outside every region (LLP 1017 P4c): its signal now, for what is declared after it, and its
- * value from `init` when the boot's commit starts (`startLate`). */
-export function late(init, t, name) {
-  const n = node(null, undefined);
-  n.t = t;
-  n.name = name;
-  const g = () => read(n);
-  g.n = n;
-  Late.push([n, init]);
-  return g;
-}
-/** Each late slot's first value, in order, as the boot's commit starts (mount). The runner starts them after the boot's
- * settlement (`init_late_slots`); here the root's derives and resources settle as an initializer reads them, so it
- * reads what that settlement gives, and what it asks lands with the commit's asks. A boot that builds afresh in a
- * second commit starts them again, and a reader the first commit made sees the new value. */
-export function startLate() {
-  for (const [n, init] of Late) {
-    const v = init();
-    if (n.t && !conforms(v, n.t)) throw new Error(`a slot's initial value does not conform to its type: ${v}`);
-    write(n, v);
+/** Sample a state initializer's inputs without subscribing the state to later changes. */
+export function sampleInitializer(init) {
+  const listener = Listener, sample = { src: [], obs: [], s: DIRTY };
+  Listener = sample;
+  try {
+    return [init(), sample.src];
+  } finally {
+    Listener = listener;
+    for (const n of sample.src) {
+      n.obs.delete(sample);
+      if (listener && !n.obs.has(listener)) {
+        n.obs.add(listener);
+        listener.src.push(n);
+      }
+    }
   }
 }
+export { sig, state, late, startLate } from './resources.js';
 /** A string past MAX_STRING's UTF-8 bytes (runner `too_long`): one test, TextEncoder's U+FFFD for a lone surrogate
  * (LLP 1090 D6). */
 const long = s =>
@@ -765,7 +747,8 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
         if (n.t && !conforms(v, n.t))
           throw new Refusal(`a write does not conform to its slot's type: ${JSON.stringify(v)}`);
         if (n.name && long(v)) throw tooLong(n.name);
-        undo.push([n, n.v]);
+        undo.push([n, n.v, n.initializer]);
+        if (n.initializer) n.initializer = undefined;
         write(n, v);
         if (n.m && !n.landing) n.m.forget(undo);
       }
@@ -797,7 +780,10 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
     } catch (e) {
       if (globalThis.__exactCommitTraps !== false) Touched = null;
       ok = false;
-      for (const [n, v] of undo.reverse()) write(n, v);
+      for (const [n, v, initializer] of undo.reverse()) {
+        if (initializer) n.initializer = initializer;
+        write(n, v);
+      }
       // nor its time: the clock's readers read as they did
       if (Now.v !== was) {
         Now.v = was;
@@ -939,6 +925,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
         return false;
       }
       settled(true);
+      globalThis.__exactHttpChanged?.();
       if (Poisoned) return false;
       if (!ok) {
         for (const f of LetGo) f();
@@ -1247,6 +1234,7 @@ export function tick() {
 }
 // The runtime's objects for lazy chunks (rt-link.js).
 Object.assign(Link, {
+  renderHttp,
   clock,
   every,
   commit,

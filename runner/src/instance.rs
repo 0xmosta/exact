@@ -483,8 +483,13 @@ pub struct InstanceWork {
     pub rows_built: usize,
 }
 
+pub(crate) trait InitializerFacts {
+    fn provenance(&self, code: exact_plan::Code, frames: &[crate::vm::Frame]) -> u8;
+}
+
 /// Per-commit evaluation context and deterministic work counters.
 pub struct Update<'a> {
+    pub(crate) initializer_facts: Option<&'a dyn InitializerFacts>,
     pub(crate) list_seeds: Option<&'a CandidateLists>,
     /// The environment every expression sees.
     pub env: Env<'a>,
@@ -586,6 +591,7 @@ impl<'a> Update<'a> {
         };
         let media_changed = std::mem::take(&mut ids.media_changed);
         Update {
+            initializer_facts: None,
             env,
             fonts: None,
             roles: None,

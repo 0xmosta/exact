@@ -1119,6 +1119,7 @@ impl<D: DataSource> Runner<D> {
             true => carried.and_then(|c| self.carried_value(i, &c.persist_initial)),
             false => kept.take(),
         };
+        let evaluated = initial.is_none();
         let v = match initial {
             Some(v) => v,
             None => self
@@ -1127,6 +1128,10 @@ impl<D: DataSource> Runner<D> {
         };
         if !v.conforms(&self.plan, row.ty) {
             return Err(RunnerError::slot_type(&self.plan, &v, row.ty, name));
+        }
+        if row.late && evaluated && self.data.rendering_document() {
+            let facts = crate::instance::InitializerFacts::provenance(self, row.init, &[]);
+            self.render_initializer_facts.insert(i, facts);
         }
         // A persisted slot takes the store's value over its initial one
         // (LLP 1116 D5); a carried value is this session's and wins.
