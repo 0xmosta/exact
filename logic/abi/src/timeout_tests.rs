@@ -261,10 +261,10 @@ fn requests_without_deadlines_keep_origin_main_bytes() {
 #[test]
 fn keepalive_crosses_the_rust_module_seam_and_rejects_invalid_frames() {
     use exact_runner::MAX_KEEPALIVE_BYTES;
-    assert_eq!(ABI, 16);
-    let mut abi15 = header(0).into_vec();
-    abi15[..4].copy_from_slice(&15u32.to_le_bytes());
-    assert!(matches!(reader(&abi15), Err(e) if e == "logic ABI version differs"));
+    assert_eq!(ABI, 17);
+    let mut abi16 = header(0).into_vec();
+    abi16[..4].copy_from_slice(&16u32.to_le_bytes());
+    assert!(matches!(reader(&abi16), Err(e) if e == "logic ABI version differs"));
 
     let round_trip = |answer: Answer, expected_tag: u8| {
         let mut encoded = Writer::default();

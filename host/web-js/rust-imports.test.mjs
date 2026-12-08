@@ -18,7 +18,7 @@ import { rustCards } from '../../scripts/rust.mjs';
 import { webEnvelope } from '../web/serve.mjs';
 
 const ROOT = resolve(import.meta.dir, '../..');
-const ABI = 16;
+const ABI = 17;
 const chromeTest = need('chrome', chromium().unavailable);
 
 // Minimal Wasm binary encoder for focused import-table tests (no external wat binary required).

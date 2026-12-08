@@ -333,8 +333,8 @@ struct HostState {
     watch: Option<Arc<Watch>>,
     /// Kept files in-flight TypeScript `atomicWriteFile` calls are replacing.
     replacing: storage::Replacing,
-    /// `authCallback()`: this native build's, from the grants (LLP 1069.006).
-    auth_callback: Option<String>,
+    /// The grants `authCallback()` picks this native build's callback from (LLP 1069.006).
+    auth_grants: String,
     /// The engine has app storage: the host configured directories.
     storage: bool,
     /// Parsed I/O grants matching `storage::Session`, used for host-side admission.
@@ -494,8 +494,8 @@ impl Module {
         grants: impl Into<String>,
     ) -> Module {
         let grants = grants.into();
-        let auth_callback = exact_runner::auth::carrier_callback(&grants, None);
         let launch = (exact_runner::grants::launch_names(&grants).map(str::to_owned)).collect();
+        let auth_grants = grants.clone();
         let module = Module {
             revision: std::sync::OnceLock::new(),
             bytecode: bytecode.into(),
@@ -511,7 +511,7 @@ impl Module {
             storage: None,
             directories: None,
             host: wire::HostBox::new(HostState {
-                auth_callback,
+                auth_grants,
                 launch,
                 max_heap: DEFAULT_MAX_HEAP as usize,
                 ..HostState::default()

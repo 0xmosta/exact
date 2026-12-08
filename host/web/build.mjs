@@ -418,6 +418,9 @@ const app = resolveApp(process.argv.slice(2).find((a) => !a.startsWith('-')));
 if ((app.manifest.host?.web?.base ?? '/') !== '/' && (target === '--wasm' || bakeOnly || app.manifest.game)) {
   throw new Error('host.web.base: the wasm target and native update store require /; build a standalone JS site');
 }
+if (app.manifest.host?.web?.authCallback !== undefined && (target === '--wasm' || app.manifest.game)) {
+  throw new Error('host.web.authCallback: the wasm target returns to /.exact/auth/callback; remove the key or build the JS target');
+}
 const outRoot = explicitOut && outPath(explicitOut);
 const dist = outRoot ?? (outOption ? resolveOutputParent(outOption.path) : webDist(app));
 const output = { arg: outOption?.arg ?? dist, path: dist };

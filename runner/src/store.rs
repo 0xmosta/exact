@@ -13,8 +13,10 @@
 
 use crate::runner::DataError;
 
+mod facts;
 mod presence;
 mod socket;
+pub use facts::CallFacts;
 pub use socket::{Socket, SocketCall};
 
 /// Durable client state as the runner holds it (LLP 1018 D1): the host's
@@ -73,6 +75,8 @@ pub struct Store {
     /// Device topics the answer being made watches (`native.watch`, LLP
     /// 1016.002): taken by the runner after each answer.
     topics: std::cell::RefCell<Vec<String>>,
+    /// The delivery's `web_callback`, for `authCallback()` (`auth::carrier_callback`).
+    web_callback: Option<String>,
     /// Topics the app's durable writes announced (`sqlite:<path>`,
     /// `app:/<path>`, LLP 1030.004 D2): the host takes them and tells the
     /// app's other sessions, never this one.
@@ -425,6 +429,7 @@ impl Store {
             clock_reads: std::cell::Cell::new(0),
             native_calls: std::cell::Cell::new(0),
             topics: Default::default(),
+            web_callback: None,
             announced: Default::default(),
             sockets: Vec::new(),
             answer_sockets: Vec::new(),
@@ -904,6 +909,17 @@ impl Store {
             .partition(|write: &StoreWrite| self.is_granted(&write.name));
         self.writes = hidden;
         visible
+    }
+
+    /// The app's configured web callback page, which no native carrier takes.
+    pub fn web_callback(&self) -> Option<&str> {
+        self.web_callback.as_deref()
+    }
+
+    /// Take the delivery's `web_callback` (at boot, when the host sets
+    /// delivery, and in a logic module's mirror).
+    pub fn set_web_callback(&mut self, page: Option<String>) {
+        self.web_callback = page;
     }
 
     /// Observe app filesystem or database access without reading a secret.

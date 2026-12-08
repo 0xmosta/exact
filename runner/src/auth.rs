@@ -20,6 +20,9 @@
 //! summary or refusal here ever includes one.
 
 use crate::json::{field_bool, field_str, quote};
+use parts::{query_pairs, Url};
+
+mod parts;
 use crate::{DataSource, Outcome, RequestOut, Response, Runner};
 
 /// The reserved URL of an auth session request.
@@ -192,110 +195,10 @@ impl Session {
     }
 }
 
-/// The pieces of an absolute URL this module compares. Enough for
-/// `scheme:/path`, `https://host[:port]/path?query#fragment`; not a general
-/// parser.
-#[derive(Debug)]
-struct Url<'a> {
-    scheme: String,
-    authority: Option<&'a str>,
-    path: &'a str,
-    query: Option<&'a str>,
-    fragment: Option<&'a str>,
-}
-
-impl<'a> Url<'a> {
-    fn parse(text: &'a str) -> Option<Url<'a>> {
-        let colon = text.find(':')?;
-        let scheme = &text[..colon];
-        let mut chars = scheme.chars();
-        if !chars.next()?.is_ascii_alphabetic()
-            || !chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-            || text.chars().any(|c| c.is_whitespace() || c.is_control())
-        {
-            return None;
-        }
-        let rest = &text[colon + 1..];
-        let (rest, fragment) = match rest.split_once('#') {
-            Some((r, f)) => (r, Some(f)),
-            None => (rest, None),
-        };
-        let (rest, query) = match rest.split_once('?') {
-            Some((r, q)) => (r, Some(q)),
-            None => (rest, None),
-        };
-        let (authority, path) = match rest.strip_prefix("//") {
-            Some(after) => {
-                let end = after.find('/').unwrap_or(after.len());
-                (Some(&after[..end]), &after[end..])
-            }
-            None => (None, rest),
-        };
-        if authority.is_some_and(str::is_empty) {
-            return None;
-        }
-        if authority.is_none() && !(path.starts_with('/') && !path.starts_with("//")) {
-            return None;
-        }
-        Some(Url {
-            scheme: scheme.to_ascii_lowercase(),
-            authority,
-            path,
-            query,
-            fragment,
-        })
-    }
-
-    fn origin(&self) -> Option<String> {
-        Some(format!(
-            "{}://{}",
-            self.scheme,
-            self.authority?.rsplit('@').next()?.to_ascii_lowercase()
-        ))
-    }
-
-    fn web_callback(&self) -> bool {
-        self.scheme == "https" && decode(self.path).ends_with(WEB_CALLBACK_PATH)
-    }
-}
-
 /// A sign-in's answer, in the query or the fragment (RFC 6749 §4.1.2, §4.2.2; OpenID Connect
 /// Core 1.0 §3.2.2.5). A logout return carries none of these (LLP 1069.006 D3).
 fn sign_in_response(name: &str) -> bool {
     matches!(name, "code" | "error" | "id_token" | "access_token")
-}
-
-/// A query's `name=value` pairs, percent-decoded, `+` as a space.
-fn query_pairs(query: &str) -> impl Iterator<Item = (String, String)> + '_ {
-    query.split('&').filter(|p| !p.is_empty()).map(|pair| {
-        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-        (decode(name), decode(value))
-    })
-}
-
-/// `%` and two hex digits as a byte (a trailing one too), `+` a space,
-/// anything else as written: the loopback receiver's rule as well
-/// (`exact-listen`'s `loopback.rs`), so the two read one `state`.
-fn decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let escaped = (bytes[i] == b'%')
-            .then(|| Some(hex(*bytes.get(i + 1)?)? << 4 | hex(*bytes.get(i + 2)?)?))
-            .flatten();
-        match (bytes[i], escaped) {
-            (_, Some(b)) => {
-                out.push(b);
-                i += 2;
-            }
-            (b'+', _) => out.push(b' '),
-            (b, _) => out.push(b),
-        }
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Whether `a` and `b` are equal, in time that depends on their lengths only.
@@ -412,11 +315,21 @@ pub fn callbacks(grants: &str) -> Vec<String> {
         .collect()
 }
 
-/// This carrier's callback, known before PAR (D2): on the web
-/// `<origin>/.exact/auth/callback`; natively the first private-use scheme
-/// the app grants, else its first claimed https callback that is not the
-/// web's page. `None` when the grants name none.
-pub fn carrier_callback(grants: &str, web_origin: Option<&str>) -> Option<String> {
+/// Whether `callback` is a web popup's return, which stays in the browser.
+pub fn web_return(callback: &str, page: Option<&str>) -> bool {
+    Url::parse(callback).is_some_and(|u| u.web_callback(page))
+}
+
+/// This carrier's callback, known before PAR (D2): on the web (the wasm
+/// target, which refuses a configured page) `<origin>/.exact/auth/callback`;
+/// natively the first private-use scheme the app grants, else its first
+/// claimed https callback that is no web return (`page`: the app's
+/// configured one, `Store::web_callback`). `None` when there is none.
+pub fn carrier_callback(
+    grants: &str,
+    web_origin: Option<&str>,
+    page: Option<&str>,
+) -> Option<String> {
     if let Some(origin) = web_origin {
         return Some(format!(
             "{}{WEB_CALLBACK_PATH}",
@@ -429,7 +342,7 @@ pub fn carrier_callback(grants: &str, web_origin: Option<&str>) -> Option<String
         // A loopback grant names no port, so it is no callback by itself.
         .or_else(|| {
             all.iter()
-                .find(|c| Url::parse(c).is_some_and(|u| u.scheme != "http" && !u.web_callback()))
+                .find(|c| Url::parse(c).is_some_and(|u| u.scheme != "http") && !web_return(c, page))
         })
         .cloned()
 }
@@ -923,8 +836,10 @@ pub fn arm_with_fixture<D: DataSource>(
         );
         return Arm::Held;
     }
+    let page = runner.delivery().web_callback.clone();
     if browser == Browser::Android
-        && Url::parse(&session.callback).is_some_and(|u| u.scheme == "http" || u.web_callback())
+        && (Url::parse(&session.callback).is_some_and(|u| u.scheme == "http")
+            || web_return(&session.callback, page.as_deref()))
     {
         settle(runner, ticket, 501, "Android auth does not support loopback or web popup callbacks; use a claimed https or custom-scheme callback");
         return Arm::Settled;
@@ -1003,7 +918,12 @@ pub(crate) fn check_answer<D: DataSource>(
 }
 
 #[cfg(test)]
+#[path = "auth_web_return_tests.rs"]
+mod web_return_tests;
+
+#[cfg(test)]
 mod tests {
+    use super::parts::decode;
     use super::*;
 
     const LINKED: crate::grants::GrantsLink = Some(&crate::grants::LINKED);
@@ -1348,34 +1268,13 @@ mod tests {
         assert!(accept(&t, "http://127.0.0.1:1455/auth/callback?st%61te=s+%41").is_ok());
         assert_eq!(decode("%+4"), "% 4");
         assert_eq!(
-            carrier_callback("auth.callback http://127.0.0.1/cb", None),
+            carrier_callback("auth.callback http://127.0.0.1/cb", None, None),
             None
         );
     }
 
     #[test]
-    fn the_carrier_callback_and_the_summary() {
-        let grants = "auth.callback https://app.example/.exact/auth/callback\nauth.callback social.exact.bluesky:/oauth";
-        assert_eq!(
-            carrier_callback(grants, None).as_deref(),
-            Some("social.exact.bluesky:/oauth")
-        );
-        assert_eq!(
-            carrier_callback(grants, Some("http://127.0.0.1:9/")).as_deref(),
-            Some("http://127.0.0.1:9/.exact/auth/callback")
-        );
-        for path in [
-            "/.exact/auth/callback",
-            "/%2Eexact/auth/callback",
-            "/site/%2eexact/auth%2Fcallback",
-        ] {
-            assert_eq!(
-                carrier_callback(&format!("auth.callback https://app.example{path}"), None),
-                None,
-                "{path}"
-            );
-        }
-        assert_eq!(carrier_callback("net.fetch https://x", None), None);
+    fn the_summary() {
         let summary = session("social.exact.bluesky:/oauth").summary();
         assert!(summary.starts_with(r#"{"origin":"https://bsky.social","path":"/oauth/authorize","params":["client_id","request_uri","id_token_hint"],"client_id":"https://app.example/c.json","request_uri":"urn:x""#), "{summary}");
         assert!(

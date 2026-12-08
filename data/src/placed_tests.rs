@@ -721,9 +721,7 @@ fn coalesced_retirements_let_go_what_retiring_each_in_order_does() {
                         source: source.clone(),
                         args: args.clone(),
                         snapshot: Vec::new(),
-                        clock: 0.0,
-                        epoch: 0.0,
-                        call: None,
+                        facts: Default::default(),
                         guard: TurnGuard(Arc::new(TurnRecord::default())),
                         reply,
                     };

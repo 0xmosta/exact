@@ -18,7 +18,7 @@ mod random;
 pub mod sources;
 
 /// Seam version, independent of the plan format version.
-pub const ABI: u32 = 16;
+pub const ABI: u32 = 17;
 /// Maximum request or response bytes, enforced on both sides.
 pub const MAX_MESSAGE: usize = exact_runner::MAX_HOST_WORK_BYTES;
 
@@ -145,6 +145,10 @@ pub fn call_request(
     w.u8(u8::from(store.call().is_some()));
     if let Some(id) = store.call() {
         w.u64(id);
+    }
+    w.u8(u8::from(store.web_callback().is_some()));
+    if let Some(page) = store.web_callback() {
+        w.string(page);
     }
     w.u32(store.granted().len() as u32);
     for name in store.granted() {
@@ -1258,6 +1262,11 @@ impl<D: DataSource> Session<D> {
                     1 => Some(r.u64().map_err(error)?),
                     _ => return Err("invalid call id tag".into()),
                 };
+                let web_callback = match r.u8().map_err(error)? {
+                    0 => None,
+                    1 => Some(r.string().map_err(error)?),
+                    _ => return Err("invalid web callback tag".into()),
+                };
                 let count = r.count().map_err(error)?;
                 let scope = (0..count)
                     .map(|_| {
@@ -1269,6 +1278,7 @@ impl<D: DataSource> Session<D> {
                     .join("\n");
                 let mut store = Store::module_mirror(self.data.grants(), read_store_pairs(&mut r)?);
                 store.set_call(call);
+                store.set_web_callback(web_callback);
                 let outcome = if op == 4 {
                     Some(read_outcome(&mut r)?)
                 } else {

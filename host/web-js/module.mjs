@@ -595,7 +595,7 @@ function ownModule(app, out, dir, dev) {
 /** A logic module's `meta`, the seam's first call: the app id its data names and its grants, or null if it fails. */
 function moduleMeta(instance, path) {
   const e = instance.exports, abi = e.exact_logic_abi();
-  if (abi !== 16) throw new Error(`${path}: Rust module ABI ${abi} is not 16; rebuild it with this checkout`);
+  if (abi !== 17) throw new Error(`${path}: Rust module ABI ${abi} is not 17; rebuild it with this checkout`);
   const session = e.exact_logic_create(), request = new Uint8Array(5), p = e.exact_logic_alloc(request.length);
   if (!p) throw new Error(`${path}: Rust module refused to allocate ${request.length} bytes for meta`);
   new DataView(request.buffer).setUint32(0, abi, true);

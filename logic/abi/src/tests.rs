@@ -226,6 +226,10 @@ impl DataSource for Fixture {
                 vec![0, 128, 255],
             ))),
             "call-id" => Ok(Answer::Now(Value::str(&format!("{:?}", store.call())))),
+            "web-callback" => Ok(Answer::Now(Value::str(&format!(
+                "{:?}",
+                store.web_callback()
+            )))),
             _ => Ok(Answer::Now(Value::record(vec![
                 Value::str(&old),
                 Value::Number(self.0.into()),
@@ -922,8 +926,8 @@ if (process.argv[2] === 'true') {
   api.encode(w, value, '{s?s[s}'); w.u32(1); w.u64(7); w.str('save'); w.str('save');
   w.u8(6); w.u32(1); api.encode(w, 'a|b', 's'); w.u8(1); api.encode(w, value, '{s?s[s}'); w.u8(1);
 } else {
-  // No target, call id, secret names or store pairs; no socket call or open socket.
-  w.u8(0); w.u8(0); w.u32(0); w.u32(0); w.u8(0); w.u32(0);
+  // No target, call id, web callback, secret names or store pairs; no socket call or open socket.
+  w.u8(0); w.u8(0); w.u8(0); w.u32(0); w.u32(0); w.u8(0); w.u32(0);
 }
 process.stdout.write(w.done());
 "#;
@@ -1037,7 +1041,7 @@ fn a_locked_name_crosses_the_seam_as_occupancy_alone() {
 
 #[test]
 fn cache_modes_cross_the_rust_module_seam() {
-    assert_eq!(ABI, 16);
+    assert_eq!(ABI, 17);
     let mut old = header(0).into_vec();
     old[..4].copy_from_slice(&(ABI - 1).to_le_bytes());
     assert!(matches!(reader(&old), Err(e) if e == "logic ABI version differs"));
@@ -1147,6 +1151,12 @@ fn invalid_call_targets_are_refused_before_dispatch() {
         module.dispatch(&w.into_vec()).unwrap_err(),
         "invalid call id tag"
     );
+    let mut w = prefix();
+    w.bytes(&[0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(
+        module.dispatch(&w.into_vec()).unwrap_err(),
+        "invalid web callback tag"
+    );
     let (mut m, ok) = (Session::new(Fixture(0)), Outcome::Storage(vec![]));
     for (t, c) in [
         (None, None),
@@ -1162,6 +1172,20 @@ fn invalid_call_targets_are_refused_before_dispatch() {
             let got = call_reply(m.output(), &mut s).unwrap();
             assert_eq!(got, Answer::Now(Value::str(&format!("{c:?}"))));
         }
+    }
+}
+
+// The module's mirror had no web callback, so its `authCallback()` picked the app's moved web page natively.
+#[test]
+fn the_apps_web_callback_crosses_the_module_seam() {
+    let mut m = Session::new(Fixture(0));
+    for page in [None, Some("https://app.example/oauth/callback")] {
+        let mut s = Store::new("secret.keep token", []);
+        s.set_web_callback(page.map(str::to_owned));
+        m.dispatch(&call_request(None, &s, "web-callback", &[], None).unwrap())
+            .unwrap();
+        let got = call_reply(m.output(), &mut s).unwrap();
+        assert_eq!(got, Answer::Now(Value::str(&format!("{page:?}"))));
     }
 }
 

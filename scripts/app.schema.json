@@ -1226,6 +1226,11 @@
               "type": "string",
               "pattern": "^/(?:[A-Za-z0-9_~-]+(?:\\.[A-Za-z0-9_~-]+)*/)*$"
             },
+            "authCallback": {
+              "description": "The path of the web's sign-in callback page, where `openAuthSession` and `@exact/oauth` return on the web: `authCallback()` is the page's origin and this path, and the web build writes the callback page here (and its script beside it, at this path and .js). For a redirect URI a provider already has registered, such as /oauth/callback. Defaults to /.exact/auth/callback. Starts with /, without a trailing /, query, fragment, dot segments or an extension on its last segment (a server types and caches a file by it), and outside /assets, /deck, /.exact, /__dev and /__exact in any letter case, which are Exact's own (a case-insensitive volume writes /Assets into assets/); a path an app route matches or lies under, or one at or under a file the build writes, is refused. Natively it stays in the browser, as Exact's path does: no App Link, associated domain or association file claims it. Requires a root `base`.",
+              "type": "string",
+              "pattern": "^(?!/(?:[Aa][Ss][Ss][Ee][Tt][Ss]|[Dd][Ee][Cc][Kk]|\\.[Ee][Xx][Aa][Cc][Tt]|__[Dd][Ee][Vv]|__[Ee][Xx][Aa][Cc][Tt])(?:/|$))(?:/[A-Za-z0-9_~-]+(?:\\.[A-Za-z0-9_~-]+)*)*/[A-Za-z0-9_~-]+$"
+            },
             "launchImage": {
               "description": "A picture centred on `background_color` (or the shell's page background) on the web shell until the app paints its first frame (`html:has(#exact-root:empty)`), drawn `width` CSS px wide (the same shape as `host.ios.launchImage`). A PNG in the app's directory; the same picture in both appearances unless `color_scheme_dark.src` names another. Omitted on pre-rendered pages, which already ship rendered HTML.",
               "type": "object",

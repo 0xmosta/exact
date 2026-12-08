@@ -51,8 +51,9 @@ pub const GPU_MODULE_ABI: u32 = 1;
 /// sockets (LLP 1016.003), cache-mode tag 12 (LLP 1162 D4), stream
 /// protocol names (LLP 1016.000), preload-name tag 13 (LLP 1162.000 D1),
 /// prefetch tag 14 (D5), held-mark tag 15 (LLP 1016.000 D9), request and
-/// stream idle deadline tags 19 and 20 (LLP 1016 D4, LLP 1016.000 D11), and
-/// the host's call id on operations 3 and 4 (LLP 1029.000 §3, #3534).
+/// stream idle deadline tags 19 and 20 (LLP 1016 D4, LLP 1016.000 D11), the
+/// host's call id on operations 3 and 4 (LLP 1029.000 §3, #3534), and the
+/// app's moved web callback after it (`Store::web_callback`).
 pub(crate) const RUST_ABI: u32 = exact_logic_abi::ABI;
 /// The domain separator over the canonical inputs.
 const DOMAIN: &str = "exact2 compatibility id v1\n";
@@ -881,10 +882,18 @@ fn compatibility_with_trust_host(
             .pointer("/host/web/base")
             .and_then(Value::as_str)
             .unwrap_or("/");
-        if base != "/" {
-            if let Some(origin) = manifest.json.pointer("/app/origin").and_then(Value::as_str) {
-                inputs["webMount"] = serde_json::json!({"origin": origin, "base": base});
-            }
+        let origin = manifest.json.pointer("/app/origin").and_then(Value::as_str);
+        if let (true, Some(origin)) = (base != "/", origin) {
+            inputs["webMount"] = serde_json::json!({"origin": origin, "base": base});
+        }
+        // The web popup's moved return, which the runner keeps from every native carrier (`Delivery::web_callback`).
+        let page = manifest
+            .json
+            .pointer("/host/web/authCallback")
+            .and_then(Value::as_str);
+        if let (Some(origin), Some(page)) = (origin, page) {
+            inputs["webAuthCallback"] =
+                Value::String(format!("{}{page}", origin.trim_end_matches('/')));
         }
     }
     if let Some(links) = crate::links::claims(&manifest.json, platform) {

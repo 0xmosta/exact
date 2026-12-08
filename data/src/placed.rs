@@ -14,8 +14,8 @@ mod worker;
 use crate::envelope;
 use exact_plan::{Plan, Value};
 use exact_runner::{
-    Answer, DataError, DataSource, Dispatch, InFlight, Interrupt, Outcome, Placement, Reply,
-    Request, Store, Target, Work,
+    Answer, CallFacts, DataError, DataSource, Dispatch, InFlight, Interrupt, Outcome, Placement,
+    Reply, Request, Store, Target, Work,
 };
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,12 +41,8 @@ enum Job {
         source: String,
         args: Vec<Vec<u8>>,
         snapshot: Vec<(String, Vec<u8>)>,
-        /// The runner's clock at dispatch (`Store::clock_ms`).
-        clock: f64,
-        /// The launch wall-clock epoch at `clock == 0` (`Store::epoch_at_zero`).
-        epoch: f64,
-        /// The host's id for the call (`Store::call`).
-        call: Option<u64>,
+        /// The store's facts at dispatch, with the host's id for the call.
+        facts: CallFacts,
         guard: TurnGuard,
         reply: Reply,
     },
@@ -59,9 +55,7 @@ enum Job {
         args: Vec<Vec<u8>>,
         outcome: Outcome,
         snapshot: Vec<(String, Vec<u8>)>,
-        clock: f64,
-        epoch: f64,
-        call: Option<u64>,
+        facts: CallFacts,
         guard: TurnGuard,
         reply: Reply,
     },
@@ -77,8 +71,7 @@ enum Job {
         token: u64,
         outcome: Outcome,
         snapshot: Vec<(String, Vec<u8>)>,
-        clock: f64,
-        epoch: f64,
+        facts: CallFacts,
         guard: TurnGuard,
         reply: Reply,
     },
@@ -1073,8 +1066,10 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
                 Some((fetch, continuation, outcome)),
             ),
         };
-        let clock = store.clock_ms();
-        let epoch = store.epoch_at_zero();
+        let facts = CallFacts {
+            call,
+            ..store.facts()
+        };
         let key = target.map(|target| (target, source.clone(), args.clone()));
         owner.lock().unwrap().unqueued.insert(token, key);
         // An abandoned closure (the host drops it unrun) leaves no entry.
@@ -1091,9 +1086,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
                     source,
                     args,
                     snapshot,
-                    clock,
-                    epoch,
-                    call,
+                    facts,
                     guard: turn_guard,
                     reply,
                 },
@@ -1106,9 +1099,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
                     args,
                     outcome,
                     snapshot,
-                    clock,
-                    epoch,
-                    call,
+                    facts,
                     guard: turn_guard,
                     reply,
                 },
@@ -1412,3 +1403,7 @@ impl<D> Drop for Placed<D> {
 #[cfg(test)]
 #[path = "placed_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "placed/facts_tests.rs"]
+mod facts_tests;

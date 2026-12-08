@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 struct TestWork;
 impl exact_runner::HostWork for TestWork {}
 
+mod auth_callback;
 mod boot;
 mod build;
 mod checkpoints;

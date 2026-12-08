@@ -208,13 +208,13 @@ test("a Rust source's store read reaches rt.js whether its call answers or fails
   writeFileSync(resolve(dir, 'storage-request.js'), "export const createStorageRequests = () => ({ run: async () => { throw new Error('storage failed'); } });\n");
   const memory = new WebAssembly.Memory({ initial: 1 }), out = 32768;
   let capture = false, surfaceTag = null, surfaceScopeTag = 0;
-  let output = new Uint8Array(), read = false, draws = 0, fails = false, coded = null, unknown = false, socket = false, writes = false, cache, preload, prefetch = false, method = 'GET', abi = 16;
+  let output = new Uint8Array(), read = false, draws = 0, fails = false, coded = null, unknown = false, socket = false, writes = false, cache, preload, prefetch = false, method = 'GET', abi = 17;
   let held = false, heldTag, deadline, idleDeadline, keepalive = false, rawTag;
   const scopes = [], targets = [];
   const response = fill => {
     const bytes = [], u8 = value => bytes.push(value), u32 = value => bytes.push(value & 255, value >>> 8 & 255, value >>> 16 & 255, value >>> 24 & 255);
     const string = value => { const encoded = new TextEncoder().encode(value); u32(encoded.length); bytes.push(...encoded); };
-    u32(16); fill({ u8, u32, string }); output = Uint8Array.from(bytes); new Uint8Array(memory.buffer, out, output.length).set(output);
+    u32(17); fill({ u8, u32, string }); output = Uint8Array.from(bytes); new Uint8Array(memory.buffer, out, output.length).set(output);
   };
   const exports = {
     memory, exact_logic_abi: () => abi, exact_logic_create: () => 1, exact_logic_alloc: () => 16, exact_logic_dealloc() {},
@@ -234,6 +234,7 @@ test("a Rust source's store read reaches rt.js whether its call answers or fails
         const sent = kind === 3 ? view.getBigUint64(at, true) : null;
         if (kind === 3) at += 8;
         if (view.getUint8(at++)) at += 8;
+        if (view.getUint8(at++)) string(); // the app's web callback, which the page never sends
         targets.push([code, kind, row, sent]);
         const names = Array.from({ length: u32() }, string), pairs = Array.from({ length: u32() }, () => [string(), string()]);
         scopes.push({ names, pairs });
@@ -265,9 +266,9 @@ test("a Rust source's store read reaches rt.js whether its call answers or fails
   try {
     const module = await import(`${pathToFileURL(resolve(dir, 'rust-data.js')).href}?readers=${Date.now()}`);
     const kept = [], data = { q: [] }, store = { map: new Map(), set(...write) { kept.push(write); } }, failed = { failed: 3, message: 'refused' };
-    abi = 15;
-    await expect(module.install(data, { reader: '' }, loadEmpty)).rejects.toThrow('Rust module ABI 15 is not 16');
     abi = 16;
+    await expect(module.install(data, { reader: '' }, loadEmpty)).rejects.toThrow('Rust module ABI 16 is not 17');
+    abi = 17;
     await module.install(data, { reader: '' }, loadEmpty);
     for (const mode of ['default', 'no-store', 'reload', 'no-cache', 'force-cache', 'only-if-cached']) {
       cache = mode;
@@ -562,12 +563,12 @@ export function streamed(req, _grants, message) {
   const memory = new WebAssembly.Memory({ initial: 1 }), out = 32768;
   let output = new Uint8Array();
   const exports = {
-    memory, exact_logic_abi: () => 16, exact_logic_create: () => 1, exact_logic_alloc: () => 16, exact_logic_dealloc() {},
+    memory, exact_logic_abi: () => 17, exact_logic_create: () => 1, exact_logic_alloc: () => 16, exact_logic_dealloc() {},
     exact_logic_output: () => out, exact_logic_output_len: () => output.length,
     exact_logic_call(_session, pointer) {
       const code = new Uint8Array(memory.buffer)[pointer + 4], bytes = [];
       const u32 = v => bytes.push(v & 255, v >>> 8 & 255, v >>> 16 & 255, v >>> 24 & 255), string = v => { const e = new TextEncoder().encode(v); u32(e.length); bytes.push(...e); };
-      u32(16);
+      u32(17);
       if (code === 0) { bytes.push(0); string('test.rust'); string(''); } else bytes.push(0, 0, 3);
       output = Uint8Array.from(bytes); new Uint8Array(memory.buffer, out, output.length).set(output);
       return 0;
@@ -709,10 +710,10 @@ test('a Rust call after a refused or trapped one runs in a fresh instance', asyn
     const response = fill => {
       const bytes = [], u8 = value => bytes.push(value), u32 = value => bytes.push(value & 255, value >>> 8 & 255, value >>> 16 & 255, value >>> 24 & 255);
       const string = value => { const encoded = new TextEncoder().encode(value); u32(encoded.length); bytes.push(...encoded); };
-      u32(16); fill({ u8, u32, string }); output = Uint8Array.from(bytes); new Uint8Array(memory.buffer, out, output.length).set(output);
+      u32(17); fill({ u8, u32, string }); output = Uint8Array.from(bytes); new Uint8Array(memory.buffer, out, output.length).set(output);
     };
     return { exports: {
-      memory, exact_logic_abi: () => 16, exact_logic_create: () => 1, exact_logic_alloc: () => 16, exact_logic_dealloc() {},
+      memory, exact_logic_abi: () => 17, exact_logic_create: () => 1, exact_logic_alloc: () => 16, exact_logic_dealloc() {},
       exact_logic_output: () => out, exact_logic_output_len: () => output.length,
       exact_logic_call(_session, pointer) {
         const code = new Uint8Array(memory.buffer)[pointer + 4];
@@ -747,7 +748,7 @@ test('a Rust call after a refused or trapped one runs in a fresh instance', asyn
     expect(instances).toBe(3);
     expect(compiled).toBeInstanceOf(WebAssembly.Module);
     expect(later.map(module => module === compiled)).toEqual([true, true]);
-    expect(data.logic.exports.exact_logic_abi()).toBe(16);
+    expect(data.logic.exports.exact_logic_abi()).toBe(17);
   } finally {
     [WebAssembly.instantiate, WebAssembly.Instance] = [instantiate, Instance];
     rmSync(dir, { recursive: true, force: true });
@@ -767,14 +768,14 @@ test('a refused wasm allocation reports the byte count and operation before crea
   const memory = new WebAssembly.Memory({ initial: 1 }), out = 32768;
   let output = new Uint8Array();
   const exports = {
-    memory, exact_logic_abi: () => 16, exact_logic_create: () => 1,
+    memory, exact_logic_abi: () => 17, exact_logic_create: () => 1,
     exact_logic_alloc: len => len > 32 ? 0 : 16,
     exact_logic_dealloc() {},
     exact_logic_output: () => out, exact_logic_output_len: () => output.length,
     exact_logic_call(_session, pointer) {
       const code = new Uint8Array(memory.buffer)[pointer + 4], bytes = [];
       const u32 = v => bytes.push(v & 255, v >>> 8 & 255, v >>> 16 & 255, v >>> 24 & 255), string = v => { const e = new TextEncoder().encode(v); u32(e.length); bytes.push(...e); };
-      u32(16);
+      u32(17);
       if (code === 0) { bytes.push(0); string('test.rust'); string(''); } else bytes.push(0, 0, 3);
       output = Uint8Array.from(bytes); new Uint8Array(memory.buffer, out, output.length).set(output);
       return 0;

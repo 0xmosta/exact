@@ -277,17 +277,20 @@ export function markWorlds(html, names) {
   return names.length ? html.replace(/<html\b/, `<html data-exact-worlds="${value}"`) : html;
 }
 
+/** Whether `path` is a `host.web.authCallback` app.schema.json admits, for a server reading one from a build's routes.json. */
+export const authCallbackValid = (path) => typeof path === 'string' && new RegExp(schema().properties.host.properties.web.properties.authCallback.pattern).test(path);
+
 /** The AT Protocol client-metadata documents an app with auth sessions
  * serves beside its callback page (LLP 1069.006 D6; after review, item 3):
  * one per `application_type`, since a document names one type and a `web`
  * client's redirect URIs are https only. `client-metadata.native` lists the
  * private-use schemes and claimed https callbacks, `client-metadata.web` the
- * origin's `/.exact/auth/callback`; each `client_id` is its own URL on the
+ * origin's callback page (`authCallbackPath`); each `client_id` is its own URL on the
  * manifest's origin. Nothing without an origin, or for a type with no
  * callback. The scope is the manifest's `auth.scope` (default `atproto`). */
 export function authClientMetadata(app, callbacks) {
   if (!app.origin) return {};
-  const origin = new URL(app.origin).origin, page = `${origin}/.exact/auth/callback`;
+  const origin = new URL(app.origin).origin, page = `${origin}${authCallbackPath(app.manifest)}`;
   const base = (type) => ({
     client_id: `${origin}/.exact/auth/client-metadata.${type}.json`, client_name: app.displayName, client_uri: origin,
     application_type: type, grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'],
@@ -580,8 +583,8 @@ export { moduleDirectory } from './launch-modules.mjs';
 import { webManifestAtBase, webCspProblems, webHeadProblems } from './web-head.mjs';
 import { appIconProblems, launchImageProblems, missingMediaArtwork, mediaArtworkProblems, publishedIcons } from './app-icons.mjs';
 import { claimVariant, resolveVariant, selectedVariant, variantProblems } from './variants.mjs';
-import { REMOVED_DOMAINS, appleLinkDomains, androidLinkFilters, linkProblems, protocolHandlerProblems, isWebScheme, rawAppleDomains } from './links.mjs';
-export { DOCUMENT_UTIS, isWebScheme, ownDocumentType };
+import { REMOVED_DOMAINS, WEB_AUTH_CALLBACK, appleLinkDomains, callbackRoute, authCallbackPath, androidLinkFilters, linkProblems, protocolHandlerProblems, isWebScheme, rawAppleDomains } from './links.mjs';
+export { DOCUMENT_UTIS, WEB_AUTH_CALLBACK, callbackRoute, isWebScheme, ownDocumentType };
 
 /** The W3C keys of `app.json`, as the web builds write `manifest.json`
  * (LLP 1030 D2/D10; 1030.000 D7). A browser opens files only, so

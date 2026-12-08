@@ -188,7 +188,9 @@ pub mod forma {
     };
 }
 pub use secrets::{SecretLease, SecretWait, SharedSecrets};
-pub use store::{Socket, SocketCall, Store, StoreChange, StoreError, StoreReadSet, StoreWrite};
+pub use store::{
+    CallFacts, Socket, SocketCall, Store, StoreChange, StoreError, StoreReadSet, StoreWrite,
+};
 pub use uses::{svg_filters, svg_islands, uses, Capability, Uses};
 pub use viewport::{
     Contrast, Fold, Gamut, Hover, Pointer, Posture, Preferences, ScreenOrientation, ScreenReader,

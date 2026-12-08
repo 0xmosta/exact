@@ -243,6 +243,7 @@ impl<D: DataSource> Bridge<D> {
         };
         data.bind(&plan);
         let mut store = Store::new_linked(data.grants(), [], self.links.runner.grants);
+        store.set_web_callback(host.runner().delivery().web_callback.clone());
         let answer = exact_runner::time::launching_with(self.launch_facts.clone(), || {
             data.activate()?;
             data.answer(&mut store, plan.str(signature.name), &args)

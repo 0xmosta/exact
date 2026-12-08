@@ -844,6 +844,7 @@ impl<D: DataSource> Runner<D> {
             Some(_) => Vec::new(),
         };
         let mut store = Store::new_linked(data.grants(), snapshot, links.grants);
+        store.set_web_callback(delivery.web_callback.clone());
         for name in &obsolete_kept {
             store.forget_kept(name);
         }

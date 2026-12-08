@@ -292,7 +292,7 @@ test('a compiled ABI-16 Rust module executes keepalive across rust-data.js and a
     const sources = Object.fromEntries(['exact64k', 'beacon', 'over64k', 'overHeld', 'badStream', 'badStorage', 'badCapture', 'badBodyFrom',
       'timedStreamOpen', 'idleStreamOpen', 'idleUpload', 'timedWork', 'idleZero', 'timedZero', 'work', 'bodyTo'].map(s => [s, '|s']));
     await install(data, sources, loadAsset);
-    expect(data.logic.exports.exact_logic_abi()).toBe(16);
+    expect(data.logic.exports.exact_logic_abi()).toBe(17);
 
     const store = { map: new Map(), set() {} };
     const run = async (name) => {

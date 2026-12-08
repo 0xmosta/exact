@@ -30,8 +30,9 @@ fn digest(name: &str, data: &[u8]) -> Result<String, String> {
 pub(crate) fn auth_callback(state: &mut HostState, what: &str) -> Option<String> {
     let store = state.store.filter(|_| what == "callback")?;
     // SAFETY: the store the seam handed this call outlives the call.
-    unsafe { (*store).observe_external_read() };
-    state.auth_callback.clone()
+    let store = unsafe { &*store };
+    store.observe_external_read();
+    exact_runner::auth::carrier_callback(&state.auth_grants, None, store.web_callback())
 }
 
 pub(crate) fn hex(bytes: &[u8]) -> String {

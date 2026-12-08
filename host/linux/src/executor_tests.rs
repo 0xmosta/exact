@@ -293,11 +293,11 @@ uint32_t exact_logic_call(uintptr_t h, uintptr_t p, uint32_t len) {{
   }}
   if (op == 4) {{
     // Skip source, empty args list (u8 tag 6 + u32 0), target tag 0 (u8),
-    // call id tag 0 (u8), empty granted names (u32 0), empty store pairs (u32 0)
-    // to reach outcome tag.
+    // call id tag 0 (u8), web callback tag 0 (u8), empty granted names (u32 0),
+    // empty store pairs (u32 0) to reach outcome tag.
     uint32_t at = 5;
     at += 4 + rd32(b + at);
-    at += 1 + 4 + 1 + 1 + 4 + 4;
+    at += 1 + 4 + 1 + 1 + 1 + 4 + 4;
     if (at < len && b[at] == 9) {{ s->out = OK_TO; s->len = sizeof(OK_TO); }}
     else if (at < len && b[at] == 2) {{ s->out = OK_REF; s->len = sizeof(OK_REF); }}
     else {{ s->out = OTHER; s->len = sizeof(OTHER); }}
@@ -755,15 +755,15 @@ uint32_t exact_logic_output_len(uintptr_t h) {{ return ((Session*)h)->len; }}
         }
     }
 
-    // ABI-15 module is rejected before loading.
-    let old_so = build_so("keepalive15", 15);
+    // ABI-16 module is rejected before loading.
+    let old_so = build_so("keepalive16", 16);
     assert!(exact_logic::Swappable::native(Embedded(grants.clone()))
-        .replacement(&plan_bytes, &receipt_for(15, &old_so), old_so)
+        .replacement(&plan_bytes, &receipt_for(16, &old_so), old_so)
         .is_err());
 
-    // ABI-16 module loads and enforces keepalive through the Linux executor.
-    assert_eq!(exact_logic::ABI, 16);
-    let so_bytes = build_so("keepalive16", exact_logic::ABI);
+    // ABI-17 module loads and enforces keepalive through the Linux executor.
+    assert_eq!(exact_logic::ABI, 17);
+    let so_bytes = build_so("keepalive17", exact_logic::ABI);
     let mut module = exact_logic::Swappable::native(Embedded(grants.clone()))
         .replacement(
             &plan_bytes,
