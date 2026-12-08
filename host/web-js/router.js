@@ -3,7 +3,7 @@
 import { Refusal, effect, After, Before, journal, clock, commit, W, fact, Hosts, Resources, Assigned, refused, useRouterValidation, launchVisits, Origin, Answering, Delivered } from "./rt.js";
 import { Counting } from "./held.js";
 import { navigationRoots, History, Navigate, dispatchNavigation, useExternalNavigation } from "./document.js";
-import { sampleBefore, putBack, waitFor, projected, fragmentPlaced } from "./document-scroll.js";
+import { sampleBefore, putBack, waitFor, projected, fragmentPlaced, moveDone } from "./document-scroll.js";
 import { canonical, fragmentOf, cleanURL, dec, matchPattern, segmentOf } from "./route-pattern.js";
 import { loadOnce } from '../web/load-once.js';
 import { linkDestination } from "./navigation.js";
@@ -338,6 +338,7 @@ function project(r) {
  * published already, scrolls again (a Back or Forward to it restores its place, fragment.js). The check waits a
  * microtask, for the commit's requests to go out and its commands to run. */
 function afterCommit() {
+  moveDone();
   project(RouterSlot?.n?.v);
   const op = Again ?? again(); Again = null;
   if (op) wantScroll(op);
@@ -384,7 +385,7 @@ export function router(slot, history) {
   // The page's place as it shows another visit, taken before the tree changes (document-scroll.js `sampleBefore`), read only
   // when the router has a new value, which its commit has checked (rt.js `routerValid`)
   let seen;
-  Before.push(() => { const r = RouterSlot.n?.v; if (r === seen) return; seen = r; if (r) sampleBefore(top_(r)[0]); });
+  Before.push(() => { const r = RouterSlot.n?.v; if (r === seen) return; seen = r; if (r) sampleBefore(top_(r)[0], top_(r)[2]); });
   // An author's own `scrollIntoView` wins over a fragment's scroll not yet made, or held while pictures load; its
   // `scrollBy` over one held.
   const own = Hosts.scrollIntoView; Hosts.scrollIntoView = (...a) => { const d = Due ?? Scheduled; if (d) { say(`fragment #${d.fragment}: the app's own scrollIntoView took its place`); Due = Scheduled = null; } globalThis.exact?.fragment?.cancel(); return own(...a); };

@@ -118,12 +118,13 @@ export const answer: Answer = async (_s, [name]) => (await notes[String(name)]()
 }
 
 // Runs `test` with the files of an app whose answer fetches each route's note from a server of its own, which answers
-// with the route's name, and with that server's `hold()`, which holds home's answers until `release()`
+// with the route's name, and with that server's `hold(name)`, which holds that route's answers (home's by default)
+// until `release()`
 async function withHeldData(test) {
-  let gate = null, open = null;
+  let gate = null, open = null, held = 'home';
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
     const name = new URL(req.url).pathname.slice(1);
-    if (name === 'home' && gate) await gate;
+    if (name === held && gate) await gate;
     return new Response(name, { headers: { 'access-control-allow-origin': '*' } });
   } });
   const files = { 'app.ts': `import type { Answer } from './app.contract.d.ts';
@@ -132,7 +133,7 @@ export const answer: Answer = async (_s, [name]) => (await fetch('${server.url.o
 ` };
   try {
     await test(files, {
-      hold: () => { gate = new Promise(resolve => { open = resolve; }); },
+      hold: (name = 'home') => { held = name; gate = new Promise(resolve => { open = resolve; }); },
       release: () => { gate = null; open(); },
     });
   } finally {
@@ -931,6 +932,177 @@ for (const [kind, follow, expectUrl, check] of [
     }
   });
 }, 120000);
+
+// A `replace` at another path keeps the visit's id, so its route keeps its `navigationKey` and its scroller. The page
+// still starts over at its `scrollTop` (or its start) in the tree update that shows it, with its data still held: the
+// fragment module's start-over waits for the data. One that changes only the query keeps the page's place, as does
+// `scroll-restoration="manual"`.
+for (const [kind, restoration, to, want] of [
+  ['another path', '', 'path("after")', ['/after', 450]],
+  ['another path, back to its start', '', 'path("plain")', ['/plain', 0]],
+  ['the query only', '', '"/?q=2"', ['/', 900]],
+  ['manual restoration', ' scroll-restoration="manual"', 'path("after")', ['/after', 900]],
+]) chromeTest(`a replace places the page it shows, before its data arrives (${kind})`, () => withHeldData(async (files, data) => {
+  const source = app({
+    routes: under('after', 'plain'),
+    members: `resource note = note(top(nav).name) as shape string else empty()
+action renew
+  nav = replace(nav, ${to})`,
+    content: `scroll document${restoration} flex=1 min-height=0 scrollTop=(e.name == "after" ? 450 : 0)
+  text note testId="note"
+  column height=3000`,
+    fixed: 'button "Replace" press=renew position="fixed" top=0 right=0 testId="replace"',
+  });
+  await drive(source, { files, ready: () => globalThis.exact?.ready === true && document.querySelector('[data-testid="note"]')?.textContent === 'home' }, async ({ page, engine, settled, scrolled, press }) => {
+    await scrolled(900);
+    data.hold(want[0].slice(1) || 'home');
+    await press('replace');
+    await page.waitForFunction(want => location.pathname + location.search === want, want[0] + (kind === 'the query only' ? '?q=2' : ''), { timeout: 5000 });
+    const held = await settled();
+    data.release();
+    await page.waitForFunction(() => document.querySelector('[data-testid="note"]')?.textContent !== '', null, { timeout: 5000 });
+    expect([engine, held, await settled()]).toEqual([engine, want, want]);
+  });
+}), 120000);
+
+// A replace at another path that also lets go of what locked the page (an `inert` overlay closed in the same action)
+// starts the page over too: the lock's let-go does not put back the place the page had under it.
+chromeTest('a replace that closes an overlay locking the page starts the page over', () => withHeldData(async (files, data) => {
+  const source = app({
+    routes: under('after'),
+    members: `resource note = note(top(nav).name) as shape string else empty()
+state covered = false
+action cover
+  covered = true
+action renew
+  covered = false
+  nav = replace(nav, path("after"))`,
+    content: `column inert=covered flex=1 min-height=0 display="flex" flex-direction="column"
+  scroll document flex=1 min-height=0 scrollTop=(e.name == "after" ? 450 : 0)
+    text note testId="note"
+    column height=3000`,
+    fixed: `button "Cover" press=cover position="fixed" top=0 left=0 testId="cover"
+button "Replace" press=renew position="fixed" top=0 right=0 testId="replace"`,
+  });
+  await drive(source, { files, ready: () => globalThis.exact?.ready === true && document.querySelector('[data-testid="note"]')?.textContent === 'home' }, async ({ page, engine, settled, scrolled, press }) => {
+    await scrolled(900);
+    await press('cover');
+    await page.waitForFunction(() => document.documentElement.hasAttribute('data-exact-scroll-locked'), null, { timeout: 5000 });
+    // The new route's data held, so only the tree update that shows it places the page
+    data.hold('after');
+    await press('replace');
+    await page.waitForURL('**/after');
+    const held = await settled();
+    data.release();
+    expect([engine, held]).toEqual([engine, ['/after', 450]]);
+  });
+}), 120000);
+
+// A Back to an entry of the visit shown, which a replace has since moved to another path, goes back to that entry's
+// place, also where a view transition holds its tree update past the Back's dispatch: it is no replace.
+chromeTest('a held Back to an earlier entry of the visit shown goes back to its place', async () => {
+  const source = app({
+    routes: under('after'),
+    members: `action mark
+  nav = push(nav, "/#marker")
+action renew
+  nav = replace(nav, path("after"))`,
+    follow: 'nav = go(nav, url)\nstartViewTransition()',
+    content: `scroll document flex=1 min-height=0 scrollTop=(e.name == "after" ? 450 : 0)
+  text e.name testId="page"
+  column height=1250
+  text "Marker" id="marker"
+  column height=1700`,
+    fixed: `button "Mark" press=mark position="fixed" top=0 left=0 testId="mark"
+button "Replace" press=renew position="fixed" top=0 right=0 testId="replace"`,
+  });
+  await drive(source, { engines: ['chromium'], scripts: [HOLD] }, async ({ page, engine, settled, scrolled, press }) => {
+    await scrolled(300);
+    await press('mark');
+    await page.waitForFunction(() => location.hash === '#marker', null, { timeout: 5000 });
+    await settled();
+    await press('replace');
+    await page.waitForURL('**/after');
+    await settled();
+    await page.evaluate(() => { globalThis.holdUpdate = true; history.back(); });
+    await page.waitForFunction(() => typeof globalThis.releaseUpdate === 'function', null, { timeout: 5000 });
+    // Every place the page takes from the held update on, up to where it settles
+    const places = await page.evaluate(async () => {
+      const seen = [], to = window.scrollTo;
+      window.scrollTo = function (...args) { seen.push(typeof args[0] === 'object' ? args[0].top : args[1]); return to.apply(this, args); };
+      globalThis.releaseUpdate();
+      for (let i = 0; i < 10; i++) await new Promise(requestAnimationFrame);
+      window.scrollTo = to;
+      return seen.filter(y => y !== 300);
+    });
+    expect([engine, places, await settled()]).toEqual([engine, [], ['/', 300]]);
+  });
+}, 120000);
+
+// A route the window shows alone offers its scroller as the page's only once the projection after the tree update
+// has measured it (page-scroll.js): a replace at another path that lets the route offer it (here by dropping the bar
+// below it) starts it over too, not at the place it last had as an inner scroller.
+chromeTest('a replace at another path that lets the route offer its scroller starts it over', () => withHeldData(async (files, data) => {
+  const source = app({
+    routes: under('after'),
+    members: `resource note = note(top(nav).name) as shape string else empty()
+action renew
+  nav = replace(nav, path("after"))`,
+    content: `scroll flex=1 min-height=0 testId="scroller"
+  text note testId="note"
+  column height=3000
+if e.name == "home"
+  row height=44 testId="footer"
+    button "Replace" press=renew testId="replace"`,
+  });
+  await drive(source, { files, ready: () => globalThis.exact?.ready === true && document.querySelector('[data-testid="note"]')?.textContent === 'home' }, async ({ page, engine, settled, press }) => {
+    await page.evaluate(async () => {
+      document.querySelector('[data-testid="scroller"]').scrollTo(0, 700);
+      for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+    });
+    data.hold('after');
+    await press('replace');
+    await page.waitForURL('**/after');
+    const held = await settled(() => [location.pathname, scrollY, !!document.querySelector('[data-exact-page-scroller]')]);
+    data.release();
+    expect([engine, held]).toEqual([engine, ['/after', 0, true]]);
+  });
+}), 120000);
+
+// The app's own `back` keeps its entry's place for the page it returns to until the history's echo settles; a replace
+// at another path made before then is a new page and starts over, not that entry's place.
+chromeTest('a replace made while the app\'s own back still settles starts the page over', () => withHeldData(async (files, data) => {
+  const source = app({
+    routes: under('detail', 'after'),
+    stack: 'stack(nav)',
+    members: `resource note = note(top(nav).name) as shape string else empty()
+action open
+  nav = push(nav, path("detail"))
+action close
+  nav = back(nav)
+action renew
+  nav = replace(nav, path("after"))`,
+    content: `scroll document flex=1 min-height=0 scrollTop=(e.name == "after" ? 450 : 0)
+  text note testId=\`note-\${e.name}\`
+  column height=3000`,
+    fixed: `button "Open" press=open position="fixed" top=0 right=0 testId="open"
+button "Close and replace" press=close position="fixed" top=0 left=0 testId="close"
+button "Replace" press=renew position="fixed" top=0 left=120 testId="replace"`,
+  });
+  await drive(source, { files, ready: () => globalThis.exact?.ready === true && document.querySelector('[data-testid="note-home"]')?.textContent === 'home' }, async ({ page, engine, settled, scrolled, press }) => {
+    await scrolled(900);
+    await press('open');
+    await page.waitForURL('**/detail');
+    await settled();
+    data.hold('after');
+    // Both in one task: the replace commits while the back's echo is still to come
+    await page.evaluate(() => { document.querySelector('[data-testid="close"]').click(); document.querySelector('[data-testid="replace"]').click(); });
+    await page.waitForFunction(() => location.pathname === '/after', null, { timeout: 5000 });
+    const held = await settled();
+    data.release();
+    expect([engine, held]).toEqual([engine, ['/after', 450]]);
+  });
+}), 120000);
 
 // Replacing a page with another path and pushing over it in one action discards the old page's place and starts the
 // replacement at its own scrollTop (or reveals its fragment) on first display across rebuilt and retained stacks,
