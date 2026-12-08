@@ -183,3 +183,9 @@ On the web, an `exact-map` with `position="static"` places its surface against t
 | [`@exact/convex`](recipes/convex.md) | Convex from data code: live queries, mutations, and actions over one socket. |
 | [`@exact/model-viewer`](recipes/model-viewer.md) | A glTF model on a canvas, with camera controls, preset views, and labels. |
 | [`@exact/shader`](recipes/gpu-shader.md) | A canvas that a WGSL fragment shader draws. |
+
+## Expo Observe
+
+Expo Observe is built into Exact. It is not a package, so `bun exact.mjs add`
+does not install it. An app turns it on in `app.json`, as
+[Measure an app with Expo Observe](recipes/observe.md) shows.

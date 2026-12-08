@@ -121,6 +121,7 @@ routes nav
   recipeNumberField "/recipes/number-field" render=build activate=idle
   recipeNumericReadout "/recipes/numeric-readout" render=build activate=idle
   recipeOauth "/recipes/oauth" render=build activate=idle
+  recipeObserve "/recipes/observe" render=build activate=idle
   recipeOverTheAirUpdates "/recipes/over-the-air-updates" render=build activate=idle
   recipePerformance "/recipes/performance" render=build activate=idle
   recipePermissions "/recipes/permissions" render=build activate=idle

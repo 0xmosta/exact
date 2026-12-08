@@ -211,6 +211,7 @@ export const sections: NavSection[] = [
       'number-field': 'Keypads per inputmode and number type, parsing the field\'s raw text with parseNumber, committing on Enter or blur, saying why a value is bad, and negative ranges on iOS.',
       'numeric-readout': 'A big live number: tabular-nums, rem sizes that follow Dynamic Type, -exact-fit shrink to stay on one line, color limits, rolling digits and a VoiceOver label.',
       oauth: '@exact/oauth signs a person in and keeps them signed in: PKCE in the system browser, refresh, requests with the token, sign-out.',
+      observe: 'Send Expo Observe the startup and navigation metrics an Expo app sends, and your own events, errors and user feedback.',
       'over-the-air-updates': 'Signing keys, the deploy block in app.json (store, channels, keys, activation), the genesis release build, push and deploy, and an Update banner from exactDelivery.',
       performance: 'Measure a slow screen, a slow transition or a hitch on a release build, then fix the part that is yours, report Exact\'s and leave the platform\'s.',
       permissions: 'Using @exact/geolocation: a grant line with its purpose string, the four permission states, asking from a press, a denied screen, and answering prompts under the agent.',
