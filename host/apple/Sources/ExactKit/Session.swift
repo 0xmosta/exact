@@ -1329,7 +1329,7 @@ public final class ExactSession {
                     continue
                 }
                 if name == "scrollToFragment" { deliverCommand { [weak self] in self?.presenter.scrollToFragment(args) }; continue }
-                if ["fastSeek", "load", "requestFullscreen", "requestPictureInPicture", "exitPictureInPicture"].contains(name) {
+                if ["fastSeek", "load", "requestFullscreen", "requestPictureInPicture", "exitPictureInPicture"].contains(name), name != "requestFullscreen" || !args.isEmpty { // bare `requestFullscreen()` is the window's: the delegate's (LLP 1069.010)
                     deliverCommand { [weak self] in self?.presenter.mediaCommand(name, args) }
                     continue
                 }
@@ -1351,7 +1351,13 @@ public final class ExactSession {
                 }
                 if ["playSound", "playSounds", "stopSounds", "setSounds", "sendMIDI", "requestMIDIAccess", "setRootFontSize", "startViewTransition"].contains(name) { continue } // the runner's own: its voice table's `sound` op plays them (LLP 1096 D8), its MIDI queue's `midi` op sends (LLP 1125 D7); the root font size is laid out already (LLP 1069.000 D3); the view transition played as its batch landed (`crossFade`)
                 if app.handleCommand(name) { continue }
-                deliverCommand { [weak self] in guard let self else { return }; delegate?.exactSession(self, command: name, args: args) }
+                deliverCommand { [weak self] in
+                    guard let self else { return }
+                    if let delegate { delegate.exactSession(self, command: name, args: args); return }
+                    #if !os(macOS)
+                    if name == "requestFullscreen" && args.isEmpty { log("requestFullscreen refused: this host has no window") }
+                    #endif
+                }
             }
             #if canImport(UIKit)
             if AppBackground.now, !drainingForQuit, !flushingBackground, !batch.ops.isEmpty { flushForBackgroundSnapshot(refreshScene: true) }

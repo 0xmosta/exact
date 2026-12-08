@@ -54,6 +54,10 @@ public final class ExactView: NSView {
     /// Between the window owner's `holdFullScreenTransition` calls the extent waits, and so does a
     /// replacement (`ReplacementQueue`).
     private(set) var transitionHeld = false
+    /// Recorded direction of an active full-screen transition (`true` entering, `false` exiting, `nil`
+    /// none/unspecified): AppKit can leave `.fullScreen` clear inside `windowWillEnterFullScreen`, so
+    /// `ExactWindowCommands` checks this before `styleMask`.
+    private(set) var fullScreenTransitionEntering: Bool? = nil
     /// Advances at each full-screen transition edge so a held selected-plan reload knows whether a
     /// transition crossed its wait (`Replacement.swift`).
     private(set) var fullScreenTransitionEpoch: UInt64 = 0
@@ -72,9 +76,10 @@ public final class ExactView: NSView {
     /// The window's delegate holds from `windowWillEnter/ExitFullScreen` to `windowDidEnter/Exit…` or
     /// `windowDidFailTo…`, so the extent reaches the runtime with the display mode and `fullscreen`.
     /// Only a delegate hears a failure: a window whose delegate does not call this holds nothing.
-    package func holdFullScreenTransition(_ held: Bool) {
+    package func holdFullScreenTransition(_ held: Bool, entering: Bool? = nil) {
         if held != transitionHeld { fullScreenTransitionEpoch &+= 1 }
         transitionHeld = held
+        fullScreenTransitionEntering = held ? entering : nil
         guard !held else { return }
         if windowReportHoldDepth == 0 {
             readingChanged(sampleWindow: true)

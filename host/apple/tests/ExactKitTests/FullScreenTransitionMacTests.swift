@@ -4,19 +4,20 @@ import XCTest
 @testable import ExactKit
 
 /// A real full-screen transition (`toggleFullScreen`, what ⌃⌘F, the green
-/// button and the View menu send): `env(titlebar-area-*)` is zero in full
-/// screen and AppKit's again after it, and `displayMode` and `fullscreen`
-/// flip with the extent in one commit (LLP 1039 D7, D8). `TitleBarAreaMacTests`
-/// and `DisplayModeMacTests` supply the window's state and notification instead.
+/// button, the View menu and the app's `requestFullscreen()` send):
+/// `env(titlebar-area-*)` is zero in full screen and AppKit's again after it,
+/// and `displayMode` and `fullscreen` flip with the extent in one commit
+/// (LLP 1039 D7, D8; LLP 1069.010). `TitleBarAreaMacTests` and
+/// `DisplayModeMacTests` supply the window's state and notification instead.
 final class FullScreenTransitionMacTests: XCTestCase {
     /// Holds the view through the transition, as `DocumentWindow` does.
     private final class Owner: NSObject, NSWindowDelegate {
         let view: ExactView
         init(_ view: ExactView) { self.view = view }
-        func windowWillEnterFullScreen(_ notification: Notification) { view.holdFullScreenTransition(true) }
+        func windowWillEnterFullScreen(_ notification: Notification) { view.holdFullScreenTransition(true, entering: true) }
         func windowDidEnterFullScreen(_ notification: Notification) { view.holdFullScreenTransition(false) }
         func windowDidFailToEnterFullScreen(_ window: NSWindow) { view.holdFullScreenTransition(false) }
-        func windowWillExitFullScreen(_ notification: Notification) { view.holdFullScreenTransition(true) }
+        func windowWillExitFullScreen(_ notification: Notification) { view.holdFullScreenTransition(true, entering: false) }
         func windowDidExitFullScreen(_ notification: Notification) { view.holdFullScreenTransition(false) }
         func windowDidFailToExitFullScreen(_ window: NSWindow) { view.holdFullScreenTransition(false) }
     }
@@ -124,10 +125,12 @@ final class FullScreenTransitionMacTests: XCTestCase {
         try settle("the windowed area and mode reach the runtime") { try seen(session) == before }
         commits.removeAll()
 
+        // The app's bare `requestFullscreen()`; asked again in full screen, the window stays.
         let enter = expectation(forNotification: NSWindow.didEnterFullScreenNotification, object: window)
-        window.toggleFullScreen(nil)
+        XCTAssertTrue(ExactWindowCommands.perform("requestFullscreen", [], on: window) { XCTFail($0) })
         wait(for: [enter], timeout: 10)
         XCTAssertTrue(window.styleMask.contains(.fullScreen))
+        XCTAssertTrue(ExactWindowCommands.perform("requestFullscreen", [], on: window) { XCTFail($0) })
         XCTAssertEqual(session.presenter.titlebarArea, [0, 0, 0, 0])
         try settle("full screen reaches the runtime") {
             try seen(session) == Seen(mode: "fullscreen", resource: "fullscreen", fullscreen: true, resourceFullscreen: true, bar: [0, 0, 0])

@@ -147,7 +147,7 @@ text `${now}`
 state units = "C" persist
 ```
 ### colour
-Leave the accent unsaid (a brand is an app.forma) and controls unpainted; elsewhere a role (follows the scheme): text `label`, `secondary-label`; a card `secondary-background`; a fill `secondary-fill`; a hue `system-red`… No hex.
+Leave the accent unsaid (brand: app.forma) and controls unpainted; elsewhere a role (follows the scheme): text `label`, `secondary-label`; a card `secondary-background`; a fill `secondary-fill`; a hue `system-red`… No hex.
 ```contract
 main
   text "Total" color="-exact-secondary-label"

@@ -30,19 +30,34 @@ private final class ClockTicks: @unchecked Sendable {
 }
 
 final class SessionClockTimerTests: XCTestCase {
-    func testBareRequestFullscreenNamesTheHostRefusal() throws {
-        let session = ExactApp.shared.makeSession()
+    /// LLP 1069.010: bare `requestFullscreen()` is the window's, so its owner performs or refuses it
+    /// (the Mac app's `ExactWindowCommands`, the iOS app's refusal), as `exitFullscreen()`; with an id it
+    /// stays the video's (LLP 1042 §3).
+    func testBareRequestFullscreenIsTheWindowOwners() throws {
+        final class Owner: ExactSessionDelegate {
+            var commands: [String] = []
+            func exactSession(_ session: ExactSession, command name: String, args: [Any]) { commands.append("\(name) \(args.count)") }
+        }
+        let owner = Owner()
+        let session = ExactApp.shared.makeSession(delegate: owner)
         defer { session.destroy() }
         XCTAssertNil(session.boot(size: CGSize(width: 390, height: 844)).error)
-        session.apply(wireBatch([["op": "command", "name": "requestFullscreen", "args": []]]))
-        #if os(macOS)
-        let reason = "not built on this host yet"
-        #else
-        let reason = "this host has no window"
-        #endif
-        waitFor("window full-screen refusal") {
-            session.agent(#"{"op":"logs","since":0}"#).contains("requestFullscreen refused: \(reason)")
+        session.apply(wireBatch([["op": "command", "name": "requestFullscreen", "args": []],
+                                 ["op": "command", "name": "requestFullscreen", "args": ["clip"]]]))
+        let owned = { owner.commands.filter { $0.hasPrefix("requestFullscreen") } }
+        waitFor("both commands delivered", facts: { "\(owner.commands)" }) {
+            !owned().isEmpty && session.agent(#"{"op":"logs","since":0}"#).contains(#"requestFullscreen \"clip\" refused: no live node with that id"#) // JSON-escaped
         }
+        XCTAssertEqual(owned(), ["requestFullscreen 0"])
+        #if !os(macOS)
+        let embedded = ExactApp.shared.makeSession()
+        defer { embedded.destroy() }
+        XCTAssertNil(embedded.boot(size: CGSize(width: 390, height: 844)).error)
+        embedded.apply(wireBatch([["op": "command", "name": "requestFullscreen", "args": []]]))
+        waitFor("delegate-less bare requestFullscreen refusal") {
+            embedded.agent(#"{"op":"logs","since":0}"#).contains("requestFullscreen refused: this host has no window")
+        }
+        #endif
     }
 
     func testAgentLaunchPlaceDefaultsAndOverrides() {

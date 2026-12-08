@@ -128,9 +128,9 @@ final class Adapter: ExactSessionDelegate {
         // `window.close()` (studio diary R17): the window this session
         // shows, without asking its `beforeunload` again.
         case "close": windows.first { $0.session === session }?.close()
-        // A quit the app holds (LLP 1069.010): its window leaves full screen
-        // and fades before the quit, `ExactWindowCommands`.
-        case "exitFullscreen", "setWindowOpacity", "setBounds", "setWindowAlwaysOnTop", "setWindowIgnoreMouseEvents", "setAspectRatio":
+        // The window's own commands (LLP 1069.010): its full screen, opacity,
+        // frame and level, `ExactWindowCommands`.
+        case "requestFullscreen", "exitFullscreen", "setWindowOpacity", "setBounds", "setWindowAlwaysOnTop", "setWindowIgnoreMouseEvents", "setAspectRatio":
             guard let window = windows.first(where: { $0.session === session })?.window else { return session.log("\(name) refused: no session window") }
             if agentMode { session.log(([name] + args.map { String(describing: $0) }).joined(separator: " ")) }
             _ = ExactWindowCommands.perform(name, args, on: window, log: session.log)
@@ -390,12 +390,19 @@ final class DocumentWindow: NSObject, NSWindowDelegate, NSWindowRestoration {
     private var toolbarAttached = false
     private var enteringFullScreen = false
     // The view holds its extent through the transition, to tell it with the display mode it ends in
-    func windowWillEnterFullScreen(_ notification: Notification) { view.holdFullScreenTransition(true); enteringFullScreen = true; coverChrome() }
+    func windowWillEnterFullScreen(_ notification: Notification) { view.holdFullScreenTransition(true, entering: true); enteringFullScreen = true; coverChrome() }
     func windowDidEnterFullScreen(_ notification: Notification) { enteringFullScreen = false; view.holdFullScreenTransition(false) }
-    func windowDidFailToEnterFullScreen(_ window: NSWindow) { enteringFullScreen = false; coverChrome(); view.holdFullScreenTransition(false) }
-    func windowWillExitFullScreen(_ notification: Notification) { view.holdFullScreenTransition(true) }
+    // Only the delegate hears AppKit fail (a locked session's window server makes no space), so it journals it.
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+        enteringFullScreen = false; coverChrome(); view.holdFullScreenTransition(false)
+        session.log("full screen failed: AppKit could not take the window into its full-screen space")
+    }
+    func windowWillExitFullScreen(_ notification: Notification) { view.holdFullScreenTransition(true, entering: false) }
     func windowDidExitFullScreen(_ notification: Notification) { coverChrome(); view.holdFullScreenTransition(false) }
-    func windowDidFailToExitFullScreen(_ window: NSWindow) { view.holdFullScreenTransition(false) }
+    func windowDidFailToExitFullScreen(_ window: NSWindow) {
+        view.holdFullScreenTransition(false)
+        session.log("full screen failed: AppKit could not take the window out of its full-screen space")
+    }
     /// Off while the session's toolbar is attached, which takes the window
     /// only while it has no toolbar.
     private func attachToolbar() {
