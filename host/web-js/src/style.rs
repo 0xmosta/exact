@@ -1463,20 +1463,19 @@ pub(super) fn transition_map(entries: &str, press: bool, shift: bool) -> String 
 }
 
 /// The live offset and its CSS axes; `none` removes the composition selector.
-pub(crate) fn press_translation_writes() -> Vec<(String, String, Option<String>)> {
-    let valid = r#"v=>{const t=String(v??'').trim();return /^(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:px|%)|[+-]?(?:0+(?:\.0+)?|\.0+)(?:e[+-]?\d+)?)(?:\s+(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:px|%)|[+-]?(?:0+(?:\.0+)?|\.0+)(?:e[+-]?\d+)?))?$/i.test(t)&&(typeof CSS==='undefined'||!CSS.supports||CSS.supports('translate',t))?t:null}"#;
+pub(crate) fn press_translation_writes(parts: &str) -> Vec<(String, String, Option<String>)> {
     let mut writes = vec![(
         "--exact-press-translate".into(),
         String::new(),
-        Some(valid.into()),
+        Some(format!(
+            "v=>{{const p={parts}(v);return p?p.join(' '):null}}"
+        )),
     )];
     for (i, axis) in ["x", "y"].iter().enumerate() {
         writes.push((
             format!("--exact-press-{axis}"),
             String::new(),
-            Some(format!(
-                "v=>{{const t=({valid})(v);return t?.split(/\\s+/)[{i}]??'0px'}}"
-            )),
+            Some(format!("v=>{parts}(v)?.[{i}]??'0px'")),
         ));
     }
     writes

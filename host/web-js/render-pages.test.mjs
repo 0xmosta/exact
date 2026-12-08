@@ -569,7 +569,27 @@ component App
   state sqrtZoom = "sqrt(4)"
   state badZoom = "2 3 4 5"
   state offset = "4px 6px"
+  state remOffset = "calc(1rem - 4px) 25%"
+  state zeroRemOffset = "0 1rem"
+  state minRemOffset = "calc(min(1rem, 2rem) - 4px) 0px"
+  state clampNoneRemOffset = "clamp(none, 1rem, 2rem) 0px"
+  state eofRemOffset = "calc(1rem - 4px"
+  state escRemOffset = "calc(1r\\\\65m - 4px) 0px"
+  state lhRemPos = "calc(1rem + 1lh) 0px"
+  state infPos = "calc(1px / 0) 0px"
+  state unclosedAxisPos = "calc(1rem - 4px)/*x 10px"
+  state unclosedTailPos = "calc(1rem - 4px)/*unclosed"
+  state boxW = 40
   state badOffset = "none 2px"
+  state bad3dOffset = "1rem 0px 8px"
+  state badEmOffset = "2em 0px"
+  state badVwOffset = "10vw 0px"
+  state badInheritOffset = "inherit"
+  state badCommentNoneOffset = "/* a */ none"
+  state badMixedMinOffset = "min(1rem, 20px) 0px"
+  state badInheritPos = "inherit"
+  state badCommentNonePos = "/* a */ none"
+  state badInheritZoom = "inherit"
   state filtered = true
   action noop
     let x = 1
@@ -630,6 +650,53 @@ component App
         :active
           translate = offset
           -exact-press-scale = 0.96
+      view press=noop testId="rem-moved" translate="calc(1rem - 4px) 0px"
+        :active
+          translate = remOffset
+      view press=noop testId="zero-rem-press" translate="0px 0px"
+        :active
+          translate = zeroRemOffset
+      view press=noop testId="min-rem-press" translate="0px 0px"
+        :active
+          translate = minRemOffset
+      view press=noop testId="clamp-none-rem-press" translate="0px 0px"
+        :active
+          translate = clampNoneRemOffset
+      view press=noop testId="eof-rem-press" translate="0px 0px"
+        :active
+          translate = eofRemOffset
+      view press=noop testId="esc-rem-press" translate="0px 0px"
+        :active
+          translate = escRemOffset
+      view testId="lh-rem-bound" translate=lhRemPos
+      view testId="inf-bound" translate=infPos
+      view testId="unclosed-axis-bound" translate=unclosedAxisPos width=boxW height=40
+      view testId="unclosed-tail-bound" translate=unclosedTailPos width=boxW height=40
+      view press=noop testId="unclosed-axis-press" translate="0px 0px" width=boxW height=40
+        :active
+          translate = unclosedAxisPos
+      view press=noop testId="unclosed-tail-press" translate="0px 0px" width=boxW height=40
+        :active
+          translate = unclosedTailPos
+      view press=noop testId="invalid-3d-press" translate="0px 0px"
+        :active
+          translate = bad3dOffset
+      view press=noop testId="invalid-em-press" translate="0px 0px"
+        :active
+          translate = badEmOffset
+      view press=noop testId="invalid-vw-press" translate="0px 0px"
+        :active
+          translate = badVwOffset
+      view press=noop testId="invalid-inherit-press" translate=badInheritPos scale=badInheritZoom
+        :active
+          translate = badInheritOffset
+          -exact-press-scale = 0.96
+      view press=noop testId="invalid-comment-none-press" translate=badCommentNonePos
+        :active
+          translate = badCommentNoneOffset
+      view press=noop testId="invalid-mixed-min-press" translate="0px 0px"
+        :active
+          translate = badMixedMinOffset
       view press=noop testId="invalid" translate=badPos scale=badZoom
         :active
           translate = badOffset
@@ -671,6 +738,44 @@ component App
     expect(styleOf('moved')).toContain('--exact-scale:1.25');
     expect(styleOf('moved')).toContain('--exact-scale-y:0.5');
     expect(styleOf('moved')).toContain('--exact-press-translate:4px 6px');
+    expect(styleOf('rem-moved')).toContain('--exact-press-translate:calc(1rem - 4px) 25%');
+    expect(styleOf('rem-moved')).toContain('--exact-press-x:calc(1rem - 4px)');
+    expect(styleOf('rem-moved')).toContain('--exact-press-y:25%');
+    expect(styleOf('zero-rem-press')).toContain('--exact-press-translate:0px 1rem');
+    expect(styleOf('zero-rem-press')).toContain('--exact-press-x:0px');
+    expect(styleOf('zero-rem-press')).toContain('--exact-press-y:1rem');
+    expect(styleOf('min-rem-press')).toContain('--exact-press-translate:calc(min(1rem, 2rem) - 4px) 0px');
+    expect(styleOf('clamp-none-rem-press')).toContain('--exact-press-translate:1rem 0px');
+    expect(styleOf('eof-rem-press')).toContain('--exact-press-translate:calc(1rem + -4px)');
+    expect(styleOf('esc-rem-press')).toContain('--exact-press-translate:calc(1rem + -4px) 0px');
+    expect(styleOf('lh-rem-bound')).toContain('translate:calc(1rem + 16px) 0px');
+    expect(styleOf('inf-bound')).toContain('translate:33554432px 0px');
+    expect(styleOf('unclosed-axis-bound')).toContain('translate:calc(1rem + -4px) 10px');
+    expect(styleOf('unclosed-axis-bound')).not.toContain('/*');
+    expect(styleOf('unclosed-axis-bound')).toContain('width:40px');
+    expect(styleOf('unclosed-tail-bound')).toContain('translate:calc(1rem + -4px)');
+    expect(styleOf('unclosed-tail-bound')).not.toContain('/*');
+    expect(styleOf('unclosed-tail-bound')).toContain('width:40px');
+    expect(styleOf('unclosed-axis-press')).toContain('--exact-press-translate:calc(1rem + -4px) 10px');
+    expect(styleOf('unclosed-axis-press')).toContain('--exact-press-x:calc(1rem + -4px)');
+    expect(styleOf('unclosed-axis-press')).toContain('--exact-press-y:10px');
+    expect(styleOf('unclosed-axis-press')).not.toContain('/*');
+    expect(styleOf('unclosed-tail-press')).toContain('--exact-press-translate:calc(1rem + -4px)');
+    expect(styleOf('unclosed-tail-press')).toContain('--exact-press-x:calc(1rem + -4px)');
+    expect(styleOf('unclosed-tail-press')).not.toContain('/*');
+    for (const id of [
+      'invalid-3d-press',
+      'invalid-em-press',
+      'invalid-vw-press',
+      'invalid-inherit-press',
+      'invalid-comment-none-press',
+      'invalid-mixed-min-press',
+    ]) {
+      expect(styleOf(id), id).not.toContain('--exact-press-translate:');
+    }
+    expect(styleOf('invalid-inherit-press')).not.toContain('--exact-base-translated:1');
+    expect(styleOf('invalid-inherit-press')).toContain('--exact-scale:1');
+    expect(styleOf('invalid-comment-none-press')).not.toContain('--exact-base-translated:1');
     expect(styleOf('math-moved')).toContain('--exact-translate-x:calc(10px + 20px)');
     expect(styleOf('math-moved')).toContain('--exact-translate-y:5px');
     expect(styleOf('math-moved')).toContain('--exact-base-translated:1');

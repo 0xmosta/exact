@@ -9828,13 +9828,15 @@ author's `--name` property. Length calculations require a unit where a length is
 including `0px` for zero, and reject `em`. Multipliers and divisors can be unitless.
 Calculations are limited to 32 values and 32 levels (LLP 1001 §2, "Comparisons").
 
-`translate` takes one or two lengths, each in px, a percentage of the box's own
-border box, or a `calc()` of the two, as CSS's does: `left="50%" top="50%"
-translate="-50% -50%"` on an absolute box centres it, a percentage follows the box's
-size, and `translate="calc(50% - 12px) 0"` adds a px offset to it. Transitions and
-keyframes interpolate the px and the percentage separately, as CSS interpolates a
-`calc()`, so any two values interpolate. A `rem`, viewport or `env()` length, or a
-`min()`/`max()` that does not simplify to px plus a percentage, is refused.
+`translate` takes one or two lengths, each in px, `rem`, a percentage of the box's own
+border box, or a `calc()` of them, plus an optional z length in px, `rem`, or a `calc()` of
+the two, as CSS's does: `left="50%" top="50%" translate="-50% -50%"` on an absolute box
+centres it, a percentage follows the box's size, `rem` resolves against the root font size
+and updates when it changes, and `translate="calc(1rem - 4px) 0px"` or
+`translate="calc(50% - 12px) 0"` mixes them. Transitions interpolate the length and the
+percentage separately, as CSS interpolates a `calc()`, so any two values interpolate
+(`@keyframes` takes px and percentages only). Viewport, `em` and `env()` lengths, or a
+`min()`/`max()`/`clamp()` that does not simplify to px, `rem` and a percentage, are refused.
 
 A box also takes CSS `transform` as a 2D function list (at most 32 of `matrix`,
 `translate`, `translateX/Y`, `scale`, `scaleX/Y`, `rotate`, `skew`, `skewX/Y`, or
@@ -10065,8 +10067,8 @@ Apple hosts ease authored press paint over 120 ms both ways. A build warning
 
 The `translate` of `:active`
 is an offset added to the node’s own translation: `translate="4px 4px"` moves a button onto an offset shadow
-plate. It takes x and optional y, in pixel lengths or percentages of the
-current border box by default. A third value is refused: a press is
+plate. It takes x and optional y, in px, `rem`, percentages of the current border box, or
+a `calc()` of them (`rem` follows the root font size). A third value is refused: a press is
 a 2D offset; use transitions for 3D motion. Layout stays unchanged. On the web the hit area moves with the paint, as CSS
 does, and the browser’s click rules apply. Native hosts keep the unpressed
 hit area and use their press timing. Release or cancellation removes the offset.

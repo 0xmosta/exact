@@ -488,7 +488,8 @@ impl Em<'_> {
             StyleId::PressTranslate => {
                 let press = self.uses.rt("pressFeedback");
                 let _ = write!(self.out, "{press}();");
-                style::press_translation_writes()
+                let pp = self.uses.rt("pressTranslateParts");
+                style::press_translation_writes(&pp)
             }
             // @ref LLP 1077 D8 — rotation keeps its axis beside the angle, each as css.rs writes it: `none` is the
             // zero angle the kernel holds for it, and the z axis, CSS's own, is left unsaid. Each translation's
@@ -682,6 +683,7 @@ impl Em<'_> {
             // Animate the authored transform bases under the press factors
             StyleId::Translate if shift => {
                 let tp = self.uses.rt("translateParts");
+                let tv = self.uses.rt("translateValue");
                 ["x", "y", "z"]
                     .iter()
                     .enumerate()
@@ -692,12 +694,16 @@ impl Em<'_> {
                             Some(format!("v=>{tp}(v)?.[{i}]??'0px'")),
                         )
                     })
-                    .chain(one("translate", None))
+                    .chain(one("translate", Some(format!("v=>{tv}(v)"))))
                     .chain(one(
                         "--exact-base-translated",
                         Some(format!("v=>{tp}(v)?'1':null")),
                     ))
                     .collect()
+            }
+            StyleId::Translate => {
+                let tv = self.uses.rt("translateValue");
+                one("translate", Some(format!("v=>{tv}(v)")))
             }
             StyleId::Scale if press => {
                 let sa = self.uses.rt("scaleAxis");

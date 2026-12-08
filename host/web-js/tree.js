@@ -452,19 +452,223 @@ function splitCssValues(text) {
   }
   return depth === 0 ? parts : null;
 }
+function splitAsciiValues(text) {
+  const parts = [];
+  let depth = 0, start = -1;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '(') { if (start < 0) start = i; depth++; }
+    else if (c === ')') { if (start < 0) start = i; if (depth > 0) depth--; }
+    else if (/[\t\n\f\r ]/.test(c) && depth === 0) {
+      if (start >= 0) { parts.push(text.slice(start, i)); start = -1; }
+    } else if (start < 0) start = i;
+  }
+  if (start >= 0) parts.push(text.slice(start));
+  return parts;
+}
 function cssSupports(prop, text) {
   return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' ? CSS.supports(prop, text) : false;
 }
+const CSS_WIDE_OR_NONE = /^(?:none|unset|initial|inherit|revert|revert-layer)$/i;
+const stripCssComments = s => s.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ').trim();
+const TR_PX_SCALE = { px: 1, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, pt: 96 / 72, pc: 16, ch: 8, lh: 16 };
+const TR_CONST = { e: Math.E, pi: Math.PI, infinity: Infinity, '-infinity': -Infinity, nan: NaN };
+const TR_NUM = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i;
+const TR_ZERO = /^[+-]?(?:0+(?:\.0+)?|\.0+)(?:e[+-]?\d+)?$/i;
+const LARGEST_CALC_PX = 33554432;
+const clampCalcNum = v => Math.max(-Number.MAX_VALUE, Math.min(Number.MAX_VALUE, v)) + 0;
+const pickNum = (a, b, max) => Number.isNaN(a) || Number.isNaN(b) ? NaN
+  : a === b ? (Object.is(a, -0) !== max ? a : b) : ((a < b) !== max ? a : b);
+const comparableTerm = x => x.t === 'n' ? ['n', x.v]
+  : x.hp && !x.hr && !x.hc ? ['px', x.px]
+  : x.hr && !x.hp && !x.hc ? ['rem', x.rem] : null;
+const fromComparableTerm = (u, v) => u === 'n' ? { t: 'n', v }
+  : u === 'px' ? { t: 'l', px: v, rem: 0, pct: 0, hp: true, hr: false, hc: false }
+  : { t: 'l', px: 0, rem: v, pct: 0, hp: false, hr: true, hc: false };
+function formatTranslateAxis(px, rem, pct) {
+  const parts = [];
+  if (rem) parts.push(`${rem}rem`);
+  if (px) parts.push(`${px}px`);
+  if (pct) parts.push(`${pct}%`);
+  return !parts.length ? '0px' : parts.length === 1 ? parts[0] : `calc(${parts.join(' + ')})`;
+}
+function parseTranslateMath(raw, allowPct, preserveClampNone) {
+  const toks = lhTokens(raw, true);
+  if (!toks || !toks.length || toks[0].k !== 'f' || !LH_FN.test(toks[0].v)) return null;
+  let i = 0, values = 0, rewrite = raw.includes('\\') || Boolean(toks.unclosed);
+  const scaleLen = (x, k, div) => ({
+    t: 'l',
+    px: x.hp ? (div ? x.px / k : x.px * k) : 0,
+    rem: x.hr ? (div ? x.rem / k : x.rem * k) : 0,
+    pct: x.hc ? (div ? x.pct / k : x.pct * k) : 0,
+    hp: x.hp, hr: x.hr, hc: x.hc,
+  });
+  const sum = d => {
+    let left = prod(d);
+    if (!left) return null;
+    while (i < toks.length && (toks[i].k === '+' || toks[i].k === '-')) {
+      const op = toks[i];
+      if (!op.ws || i + 1 >= toks.length || !toks[i + 1].ws) return null;
+      i++;
+      const right = prod(d);
+      if (!right || right.t !== left.t) return null;
+      const s = op.k === '-' ? -1 : 1;
+      left = left.t === 'n'
+        ? { t: 'n', v: left.v + s * right.v }
+        : { t: 'l', px: left.px + s * right.px, rem: left.rem + s * right.rem, pct: left.pct + s * right.pct, hp: left.hp || right.hp, hr: left.hr || right.hr, hc: left.hc || right.hc };
+    }
+    return left;
+  };
+  const prod = d => {
+    let left = atom(d);
+    if (!left) return null;
+    while (i < toks.length && (toks[i].k === '*' || toks[i].k === '/')) {
+      const op = toks[i++].k;
+      const right = atom(d);
+      if (!right || (op === '/' ? right.t !== 'n' : left.t === 'l' && right.t === 'l')) return null;
+      if (left.t === 'n' && right.t === 'n') left = { t: 'n', v: op === '/' ? left.v / right.v : left.v * right.v };
+      else if (left.t === 'l') left = scaleLen(left, right.v, op === '/');
+      else left = scaleLen(right, left.v, false);
+    }
+    return left;
+  };
+  const atom = d => {
+    const t = toks[i++];
+    if (!t) return null;
+    if (t.k === 'n') return ++values <= 32 ? { t: 'n', v: clampCalcNum(Number(t.v)) } : null;
+    if (t.k === 'i') return Object.hasOwn(TR_CONST, t.v) && ++values <= 32 ? { t: 'n', v: TR_CONST[t.v] } : null;
+    if (t.k === 'd') {
+      if (++values > 32) return null;
+      const v = clampCalcNum(Number(t.v));
+      if (t.u === '%') return { t: 'l', px: 0, rem: 0, pct: v, hp: false, hr: false, hc: true };
+      if (t.u === 'rem') return { t: 'l', px: 0, rem: v, pct: 0, hp: false, hr: true, hc: false };
+      if (!Object.hasOwn(TR_PX_SCALE, t.u)) return null;
+      if (t.u === 'ch' || t.u === 'lh') rewrite = true;
+      return { t: 'l', px: v * TR_PX_SCALE[t.u], rem: 0, pct: 0, hp: true, hr: false, hc: false };
+    }
+    if (t.k === '(') {
+      if (d >= 32) return null;
+      const v = sum(d + 1);
+      const close = toks[i++];
+      if (!v || (close && close.k !== ')')) return null;
+      if (!close) rewrite = true;
+      return v;
+    }
+    if (t.k === 'f' && LH_FN.test(t.v)) {
+      if (d >= 32) return null;
+      if (t.v === 'calc') {
+        const v = sum(d + 1);
+        const close = toks[i++];
+        if (!v || (close && close.k !== ')')) return null;
+        if (!close) rewrite = true;
+        return v;
+      }
+      const args = [];
+      let ty = null;
+      for (;;) {
+        if (args.length > 32) return null;
+        const none = t.v === 'clamp' && args.length !== 1 && toks[i]?.k === 'i' && toks[i].v === 'none'
+          && (!toks[i + 1] || toks[i + 1].k === ',' || toks[i + 1].k === ')');
+        if (none) { i++; if (!preserveClampNone) rewrite = true; args.push(null); }
+        else {
+          const a = sum(d + 1);
+          if (!a || (ty && ty !== a.t)) return null;
+          ty = a.t;
+          args.push(a);
+        }
+        const sep = toks[i++];
+        if (sep?.k === ',') continue;
+        if (!sep) { rewrite = true; break; }
+        if (sep.k === ')') break;
+        return null;
+      }
+      if (!ty || (t.v === 'clamp' ? args.length !== 3 : args.length === 0)) return null;
+      if (t.v !== 'clamp' && args.length === 1) return args[0];
+      const comps = args.map(a => a ? comparableTerm(a) : null);
+      if (args.some((a, idx) => a && !comps[idx])) return null;
+      const unit = comps.find(Boolean)?.[0];
+      if (!unit || comps.some(c => c && c[0] !== unit)) return null;
+      if (t.v === 'clamp') {
+        let v = comps[1][1];
+        if (comps[2]) v = pickNum(v, comps[2][1], false);
+        if (comps[0]) v = pickNum(comps[0][1], v, true);
+        return fromComparableTerm(unit, v);
+      }
+      const isMax = t.v === 'max';
+      let v = comps[0][1];
+      for (let k = 1; k < comps.length; k++) v = pickNum(v, comps[k][1], isMax);
+      return fromComparableTerm(unit, v);
+    }
+    return null;
+  };
+  const res = atom(0);
+  if (!res || res.t !== 'l' || i < toks.length) return null;
+  if (res.hp && !res.hr && !res.hc) {
+    const px = Number.isNaN(res.px) ? 0 : Math.fround(Math.max(-LARGEST_CALC_PX, Math.min(LARGEST_CALC_PX, res.px))) + 0;
+    if (!Number.isFinite(res.px) || Math.abs(res.px) > LARGEST_CALC_PX) rewrite = true;
+    return !rewrite && (typeof CSS === 'undefined' || !CSS.supports || CSS.supports('translate', raw))
+      ? raw : `${px}px`;
+  }
+  if (!allowPct && res.hc) return null;
+  if (!Number.isFinite(res.px) || !Number.isFinite(res.rem) || !Number.isFinite(res.pct)) return null;
+  if (!Number.isFinite(Math.fround(res.pct)) || !Number.isFinite(Math.fround(res.px + res.rem * 16))) return null;
+  return !rewrite && (typeof CSS === 'undefined' || !CSS.supports || CSS.supports('translate', raw))
+    ? raw : formatTranslateAxis(res.px + 0, res.rem + 0, res.pct + 0);
+}
+function parseTranslateAxis(tok, allowPct, preserveClampNone) {
+  if (!tok) return null;
+  if (tok.includes('(')) return parseTranslateMath(tok, allowPct, preserveClampNone);
+  if (TR_ZERO.test(tok)) return '0px';
+  const lower = tok.toLowerCase();
+  if (allowPct && lower.endsWith('%')) {
+    const s = tok.slice(0, -1);
+    return TR_NUM.test(s) && Number.isFinite(Math.fround(Number(s))) ? tok : null;
+  }
+  if (lower.endsWith('px')) {
+    const s = tok.slice(0, -2);
+    return TR_NUM.test(s) && Number.isFinite(Math.fround(Number(s))) ? tok : null;
+  }
+  if (lower.endsWith('rem')) {
+    const s = tok.slice(0, -3);
+    return TR_NUM.test(s) && Number.isFinite(Math.fround(Number(s) * 16)) ? tok : null;
+  }
+  return null;
+}
+function parseTranslateParts(v, allowZ, preserveClampNone) {
+  if (v == null) return null;
+  const text = String(v).replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
+  if (!text) return null;
+  const parts = splitAsciiValues(text);
+  const max = allowZ ? 3 : 2;
+  if (!parts || parts.length < 1 || parts.length > max) return null;
+  const out = [];
+  for (let k = 0; k < parts.length; k++) {
+    const axis = parseTranslateAxis(parts[k], k < 2, preserveClampNone);
+    if (!axis) return null;
+    out.push(axis);
+  }
+  return out;
+}
+export function translateValue(v) {
+  if (typeof v !== 'string') return v;
+  const parts = parseTranslateParts(v, true, true);
+  return parts ? parts.join(' ') : v;
+}
 export function translateParts(v) {
-  const text = String(v ?? '').trim();
-  if (!text || /^(?:none|unset|initial|revert|revert-layer)$/i.test(text) || !cssSupports('translate', text)) return null;
-  const parts = splitCssValues(text.replace(/\/\*[\s\S]*?\*\//g, ' ').trim());
+  const exact = parseTranslateParts(v, true, true);
+  if (exact) return exact;
+  const text = String(v ?? '').trim(), clean = stripCssComments(text);
+  if (!clean || CSS_WIDE_OR_NONE.test(clean) || !cssSupports('translate', text)) return null;
+  const parts = splitCssValues(clean);
   return parts && parts.length >= 1 && parts.length <= 3 ? parts : null;
 }
+export function pressTranslateParts(v) {
+  return parseTranslateParts(v, false, false);
+}
 export function scaleAxis(v, axis) {
-  const text = String(v ?? '').trim();
-  if (!text || /^(?:none|unset|initial|revert|revert-layer)$/i.test(text) || !cssSupports('scale', text)) return '1';
-  const parts = splitCssValues(text.replace(/\/\*[\s\S]*?\*\//g, ' ').trim());
+  const text = String(v ?? '').trim(), clean = stripCssComments(text);
+  if (!clean || CSS_WIDE_OR_NONE.test(clean) || !cssSupports('scale', text)) return '1';
+  const parts = splitCssValues(clean);
   if (!parts || parts.length < 1 || parts.length > 3) return '1';
   const n = parts[axis] ?? parts[0];
   return n.endsWith('%') ? parseFloat(n) / 100 : n;
@@ -472,7 +676,7 @@ export function scaleAxis(v, axis) {
 const LH_UNIT = /^(?:px|in|cm|mm|q|pt|pc|ch|lh|rem|[sld]?v[wh]|vmin|vmax|cq[whib]|cqmin|cqmax)$/i;
 const LH_CONST = /^(?:e|pi|-?infinity|nan)$/i;
 const LH_FN = /^(?:calc|min|max|clamp)$/i;
-function lhTokens(raw) {
+function lhTokens(raw, allowPct = false) {
   const out = [];
   let i = 0, ws = false, n = raw.length;
   const esc = () => {
@@ -485,7 +689,9 @@ function lhTokens(raw) {
       const cp = parseInt(hex[0], 16);
       return cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? '\uFFFD' : String.fromCodePoint(cp);
     }
-    return raw[i++];
+    const cp = raw.codePointAt(i);
+    i += cp > 0xffff ? 2 : 1;
+    return String.fromCodePoint(cp);
   };
   const ident = () => {
     let s = '';
@@ -499,7 +705,7 @@ function lhTokens(raw) {
   while (i < n) {
     const c = raw[i];
     if (/[\t\n\f\r ]/.test(c)) { ws = true; i++; continue; }
-    if (c === '/' && raw[i + 1] === '*') { const end = raw.indexOf('*/', i + 2); i = end < 0 ? n : end + 2; continue; }
+    if (c === '/' && raw[i + 1] === '*') { const end = raw.indexOf('*/', i + 2); if (end < 0) out.unclosed = true; i = end < 0 ? n : end + 2; continue; }
     if ('(),*/'.includes(c)) { out.push({ k: c, ws }); ws = false; i++; continue; }
     if ((c === '+' || c === '-') && (i + 1 >= n || (!/[\d.]/.test(raw[i + 1]) && !(c === '-' && (raw[i + 1] === '\\' || /[a-z_\u0080-\uffff-]/i.test(raw[i + 1])))))) {
       out.push({ k: c, ws }); ws = false; i++; continue;
@@ -507,7 +713,13 @@ function lhTokens(raw) {
     const num = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?/i.exec(raw.slice(i));
     if (num) {
       i += num[0].length;
-      if (raw[i] === '%') return null;
+      if (raw[i] === '%') {
+        if (!allowPct) return null;
+        i++;
+        out.push({ k: 'd', v: num[0], u: '%', ws });
+        ws = false;
+        continue;
+      }
       const unit = raw[i] === '\\' || /[a-z_\u0080-\uffff-]/i.test(raw[i] ?? '') ? ident() : '';
       if (unit === null) return null;
       out.push({ k: unit ? 'd' : 'n', v: num[0], u: unit.toLowerCase(), ws });
@@ -585,6 +797,7 @@ function parseLineHeightMath(raw) {
       const args = [];
       let ty = null;
       for (;;) {
+        if (args.length > 32) return null;
         const none = t.v === 'clamp' && args.length !== 1 && toks[i]?.k === 'i' && toks[i].v === 'none'
           && (!toks[i + 1] || toks[i + 1].k === ',' || toks[i + 1].k === ')');
         if (none) { i++; args.push('none'); }

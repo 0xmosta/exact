@@ -477,7 +477,12 @@ export const pageFacts = pageReporter(agentMode), pageChanged = () => {
     }
     applyBatch(JSON.parse(readOut(host.wasm.exact_set_page(pageFacts.bits()))));
     if (host.wasm.exact_set_root_font_size) {
-      applyBatch(JSON.parse(readOut(host.wasm.exact_set_root_font_size(pageFacts.rootFontSize()))));
+      const nextRoot = pageFacts.rootFontSize();
+      if (!pageFacts.agent && host.wasm.exact_advance && host.toldRoot !== undefined && host.toldRoot !== nextRoot) {
+        applyBatch(JSON.parse(readOut(host.wasm.exact_advance(now(), 0))));
+      }
+      host.toldRoot = nextRoot;
+      applyBatch(JSON.parse(readOut(host.wasm.exact_set_root_font_size(nextRoot))));
     }
     if (host.wasm.exact_set_display_scale) {
       applyBatch(JSON.parse(readOut(host.wasm.exact_set_display_scale(pageFacts.displayScale()))));

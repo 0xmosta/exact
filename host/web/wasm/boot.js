@@ -516,7 +516,8 @@ async function bootNow(bytes, assets = host.devAssets, current = () => true, mod
   }
   appRootFontSize("medium");
   if (host.wasm.exact_set_root_font_size) {
-    applyBatch(JSON.parse(readOut(host.wasm.exact_set_root_font_size(pageFacts.rootFontSize()))));
+    host.toldRoot = pageFacts.rootFontSize();
+    applyBatch(JSON.parse(readOut(host.wasm.exact_set_root_font_size(host.toldRoot))));
   }
   if (host.wasm.exact_set_display_scale) {
     applyBatch(JSON.parse(readOut(host.wasm.exact_set_display_scale(pageFacts.displayScale()))));

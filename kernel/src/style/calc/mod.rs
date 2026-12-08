@@ -1267,6 +1267,34 @@ impl Comparison {
         })
         .unwrap_or(false)
     }
+
+    /// Extract `(px, rem, percent)` from a simplified calculation tree that is a
+    /// linear combination of those three units alone. Keeps `px` and `rem` at
+    /// `f64` precision so cancellation resolves accurately before narrowing once.
+    pub(crate) fn linear_px_rem_percent(&self) -> Option<(f64, f64, f32)> {
+        let mut px = 0.0f64;
+        let mut rem = 0.0f64;
+        let mut pct = 0.0f64;
+        let add = |n: &Node, px: &mut f64, rem: &mut f64, pct: &mut f64| -> bool {
+            match *n {
+                Node::Value(v, Unit::Px) if v.is_finite() => *px += v,
+                Node::Value(v, Unit::Rem) if v.is_finite() => *rem += v,
+                Node::Value(v, Unit::Percent) if v.is_finite() => *pct += v,
+                _ => return false,
+            }
+            true
+        };
+        let ok = self.tree(|root| match root {
+            Node::Value(..) => add(root, &mut px, &mut rem, &mut pct),
+            Node::Sum(terms) => terms.iter().all(|t| add(t, &mut px, &mut rem, &mut pct)),
+            _ => false,
+        })?;
+        if !ok {
+            return None;
+        }
+        let pct = pct as f32;
+        (px.is_finite() && rem.is_finite() && pct.is_finite()).then_some((px, rem, pct))
+    }
 }
 
 impl std::fmt::Debug for Comparison {

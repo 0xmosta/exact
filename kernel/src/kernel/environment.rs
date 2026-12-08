@@ -228,7 +228,13 @@ impl Kernel {
                 style
                     .relative
                     .get_spec(StyleId::PressTranslate)
-                    .is_some()
+                    .is_some_and(|spec| {
+                        matches!(
+                            spec,
+                            crate::style::relative::LengthSpec::Translate(axes)
+                                if axes.iter().any(|a| a.reads_viewport())
+                        )
+                    })
                     .then(|| (self.arena.local_id(slot), style.press_translate))
             })
             .collect()
@@ -374,9 +380,13 @@ impl Kernel {
                         .relative
                         .iter_specs()
                         .any(|(_, spec)| match spec {
-                            crate::style::relative::LengthSpec::Translate(_) => {
-                                debug_assert!(self.arena.relative.translates.contains(slot));
-                                spec.reads_viewport_change(&old_tr, &new_tr)
+                            crate::style::relative::LengthSpec::Translate(axes) => {
+                                if axes.iter().any(|a| a.reads_viewport()) {
+                                    debug_assert!(self.arena.relative.translates.contains(slot));
+                                    spec.reads_viewport_change(&old_tr, &new_tr)
+                                } else {
+                                    false
+                                }
                             }
                             _ => spec.reads_viewport_change(self.arena.env(), &env),
                         })
@@ -596,6 +606,9 @@ impl Kernel {
             );
             for (id, spec) in s.relative.iter_specs() {
                 if let Some(expected) = spec.vec2(env) {
+                    if !expected.x.is_finite() || !expected.y.is_finite() {
+                        continue;
+                    }
                     let actual = match id {
                         StyleId::Translate => s.translate,
                         StyleId::PressTranslate => s.press_translate,

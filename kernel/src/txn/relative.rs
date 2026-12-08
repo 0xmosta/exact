@@ -34,7 +34,12 @@ pub(crate) struct Slots {
 
 /// Whether `relative` retains a viewport-relative `Translate` or `PressTranslate`.
 pub(crate) fn retains_viewport_translate(relative: &Relative) -> bool {
-    (relative.iter_specs()).any(|(_, spec)| matches!(spec, LengthSpec::Translate(_)))
+    relative.iter_specs().any(|(_, spec)| {
+        matches!(
+            spec,
+            LengthSpec::Translate(axes) if axes.iter().any(|a| a.reads_viewport())
+        )
+    })
 }
 
 impl Slots {
@@ -398,8 +403,14 @@ fn queued(
             let row_changed = match spec {
                 LengthSpec::Translate(_) => {
                     let tenv = tr_env.get_or_insert_with(|| arena.translate_env());
+                    debug_assert_eq!(tenv.root_font_size, root);
                     let v = spec.vec2(tenv).expect("Translate resolves to Vec2");
                     next.set_resolved_vec2(id, v)
+                }
+                LengthSpec::TranslateZ(z) => {
+                    let tenv = tr_env.get_or_insert_with(|| arena.translate_env());
+                    debug_assert_eq!(tenv.root_font_size, root);
+                    next.set_resolved_translate_z(z.px(tenv))
                 }
                 _ => {
                     let px = spec.px(id, root, font, device, &env);

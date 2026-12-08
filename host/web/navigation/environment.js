@@ -1,4 +1,4 @@
-import { beneathApp } from "./type.js";
+import { beneathApp, onAppRootFontSize, readRootFontSize } from "./type.js";
 import { agentParameters, editQuery } from "../agent-parameters.js";
 const AGENT_ADMITTED = true; // false in a release, as the release gate writes it (agent-gate.mjs, LLP 1069.007 D2)
 // Read safe-area insets from probe padding and keyboard height from the visual viewport
@@ -583,6 +583,7 @@ function snapshotRootFont(root) {
       if (hasHost) set("--exact-host-font-size", host || " ", hostPrio);
       else del("--exact-host-font-size");
     });
+    step(() => { doc?.defaultView?.exact?.onRootFontSize?.(); });
     if (failed.length) throw failed.length === 1 ? failed[0] : new Error(failed.map((e) => e?.message ?? String(e)).join("; "));
   };
 }
@@ -595,6 +596,48 @@ export function preparePrefer(req, readBefore, root, checkFoldSize = true) {
   const page = read ? Object.fromEntries(Object.keys(req.page).filter((k) => k !== "display-scale" && Object.hasOwn(read, k)).map((k) => [k, read[k]])) : undefined;
   const before = { page, font: req.page?.["root-font-size"] !== undefined && root ? snapshotRootFont(root) : null, fold: req.fold ? (globalThis.exact?.foldSubstitute ? { ...globalThis.exact.foldSubstitute } : null) : undefined, display: display != null ? ("__exactDisplayMode" in globalThis ? globalThis.__exactDisplayMode : null) : undefined };
   return { display, foldReq, nextFold, before };
+}
+/** Observe changes to `:root`'s computed `font-size` — from browser settings, stylesheets, or direct DOM writes —
+ * including sub-pixel changes (10000rem amplifies 1 ULP of f32 at 16px past Blink's 1/64 px LayoutUnit quantum,
+ * while 1rem height still tracks sizes past 3355px). The measuring element stays inside a zero-size clipped wrapper
+ * so a transformed `body` (fixed containing block) never gains scrollable overflow. Returns a cleanup callback. */
+export function watchRootFontSize(changed, platform = globalThis) {
+  const doc = platform.document, root = doc?.documentElement;
+  if (!doc || !root || (typeof root.computedStyleMap !== "function" && typeof platform.getComputedStyle !== "function")) return () => {};
+  let wrap = null, probe = null, resize = null, mutate = null, waiting = false, stopped = false;
+  const check = () => { if (!stopped) changed(); };
+  const attachProbe = () => {
+    waiting = false;
+    if (stopped || resize || !doc.body || typeof platform.ResizeObserver !== "function") return;
+    wrap = doc.createElement("div");
+    wrap.setAttribute("aria-hidden", "true");
+    wrap.style.cssText = "all:initial;display:block;position:fixed;top:0;left:0;width:0;height:0;overflow:hidden;visibility:hidden;pointer-events:none;contain:strict";
+    probe = doc.createElement("div");
+    probe.style.cssText = "all:initial;display:block;width:10000rem;height:1rem";
+    wrap.append(probe);
+    doc.body.append(wrap);
+    resize = new platform.ResizeObserver(check);
+    resize.observe(probe);
+  };
+  if (typeof platform.ResizeObserver === "function") {
+    if (doc.body) attachProbe();
+    else if (typeof doc.addEventListener === "function") {
+      waiting = true;
+      doc.addEventListener("DOMContentLoaded", attachProbe, { once: true });
+    }
+  }
+  if (typeof platform.MutationObserver === "function") {
+    mutate = new platform.MutationObserver(check);
+    mutate.observe(root, { attributes: true, attributeFilter: ["style", "class"] });
+  }
+  return () => {
+    stopped = true;
+    if (waiting) doc.removeEventListener?.("DOMContentLoaded", attachProbe);
+    resize?.disconnect();
+    mutate?.disconnect();
+    wrap?.remove();
+    resize = mutate = probe = wrap = null;
+  };
 }
 // LLP 1069.000 D2/D6: pack page facts; agent preferences replace browser readings except display scale.
 // Picture sharing is agent-only; persisted pageshow events count back/forward cache restores.
@@ -631,7 +674,7 @@ export function pageReporter(agent, platform = globalThis) {
     }
   })();
   // LLP 1069.000 D3: read the browser root font beneath the app override; the agent supplies its preference.
-  const rootFontSize = () => agent ? facts["root-font-size"] : beneathApp(platform, () => parseFloat(platform.getComputedStyle(platform.document.documentElement).fontSize) || 16), displayScale = () => platform.devicePixelRatio > 0 ? platform.devicePixelRatio : 1;
+  const rootFontSize = () => agent ? facts["root-font-size"] : beneathApp(platform, () => readRootFontSize(platform)), displayScale = () => platform.devicePixelRatio > 0 ? platform.devicePixelRatio : 1;
   // @ref LLP 1115.000 D10.3 — the display's scale is the page's own `devicePixelRatio`, read under the agent too: the drive sets it through the browser's emulation (`prefer display-scale`), never by a substitute, and a zoom fires `resize`, which tells it again
   const loaded = agent ? "" : platform.performance?.getEntriesByType?.("navigation")?.[0]?.type;
   let told;
@@ -682,6 +725,7 @@ export function pageReporter(agent, platform = globalThis) {
         style.fontSize = px;
       }
       style.setProperty("--exact-host-font-size", px);
+      platform.exact?.onRootFontSize?.();
     }
     // the size an app's percentage is of
   };
@@ -714,6 +758,28 @@ export function pageReporter(agent, platform = globalThis) {
           cache.restores = cache.restores + 1 & 65535;
         }
         changed();
+      });
+    }
+    const rootEl = platform.document?.documentElement;
+    const canReadRoot = Boolean(rootEl && (typeof rootEl.computedStyleMap === "function" || typeof platform.getComputedStyle === "function"));
+    let lastRoot = canReadRoot ? rootFontSize() : null;
+    const checkRoot = () => {
+      const next = rootFontSize();
+      if (next !== lastRoot) {
+        lastRoot = next;
+        changed();
+      }
+    };
+    watchRootFontSize(checkRoot, platform);
+    if (canReadRoot) {
+      let queued = false;
+      onAppRootFontSize(platform.document, () => {
+        if (queued) return;
+        queued = true;
+        queueMicrotask(() => {
+          queued = false;
+          checkRoot();
+        });
       });
     }
   };

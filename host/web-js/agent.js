@@ -405,7 +405,9 @@ export function install(exact, { passive = false } = {}) {
     exact.clockRuns = anim.runs;
     // motion.js owns post-commit reconciliation. The agent registers a
     // commit's new animations here, and reconciles only when its clock moves.
-    exact.After.push(() => seek(false));
+    const registerAtNow = () => seek(false);
+    exact.After.push(registerAtNow);
+    exact.onMotionUpdate = registerAtNow;
     // What the page held before this module came (main.js's `holdEarly`) is this clock's from here.
     const i = exact.After.indexOf(exact.holdEarly); if (i >= 0) { exact.After.splice(i, 1); seek(false); }
   }
