@@ -218,7 +218,7 @@ pub use stage::SHEET_HANDLE;
 pub(crate) use stage::{sheet_detent, sheet_full_size, sheet_handle, sheet_span};
 pub use window::{Chrome, Window};
 
-use addressed_tap::PaintHit;
+pub(crate) use addressed_tap::PaintHit;
 
 /// The presenter: one host, its painter, and the host state.
 pub struct Presenter<D: DataSource> {
@@ -1315,37 +1315,7 @@ impl<D: DataSource> Presenter<D> {
 
     /// Hit-test a slice of the latest paint, in front-to-back order.
     fn painted_hit(&self, boxes: &[PaintedBox], x: f32, y: f32, mode: PaintHit) -> Option<ViewId> {
-        self.box_hit(boxes, x, y, mode).map(|(id, _)| id)
-    }
-
-    fn box_hit(&self, boxes: &[PaintedBox], x: f32, y: f32, mode: PaintHit) -> Option<Hit> {
-        boxes
-            .iter()
-            .rev()
-            .filter(|b| {
-                (mode == PaintHit::PublishedAll || self.alert_allows(b.id))
-                    && !self.host.flying(b.id)
-                    && (b.contains(x, y)
-                        && crate::paint::hits(self.host.kernel(), b, x, y)
-                        && (mode != PaintHit::ScrollbarCover
-                            || b.for_hit().inside_rounded_border(x, y))
-                        || crate::paint::slop_hits(self.host.kernel(), b, x, y))
-                    && !self.host.route_visibility(b.id).1
-                    && self.display.allows(self.host.kernel(), b.id)
-            })
-            .find_map(|b| {
-                if mode == PaintHit::Current && !self.brush.region_blocks_action(b.id) {
-                    let mut hit = b.for_hit();
-                    let node = self.host.kernel().node(b.id)?;
-                    hit.pointer_hit = node
-                        .computed_row(exact_kernel::StyleId::PointerEvents, |s| s.pointer_events)
-                        != exact_kernel::PointerEvents::None
-                        && crate::paint::paints(self.host.kernel(), b.id, None);
-                    self.svg_hit(&hit, x, y)
-                } else {
-                    self.svg_hit(b, x, y)
-                }
-            })
+        self.painted_hit_with_region(boxes, x, y, mode, false)
     }
 
     /// The agent's wheel: over the node's center.

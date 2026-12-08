@@ -5,7 +5,7 @@
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum PaintHit {
+pub(crate) enum PaintHit {
     Published,
     /// Front-to-back painted hit test including the page behind an open modal
     /// box, for validating an addressed outside tap over a painted select list.
@@ -575,7 +575,7 @@ impl<D: DataSource> Presenter<D> {
             .kernel()
             .node(hit)
             .is_some_and(|n| n.node_type == NodeType::Text);
-        if text && self.run_link(hit, x, y).is_some() {
+        if text && self.run_link_with(hit, x, y, mode).is_some() {
             return Some(Reach::Link(hit));
         }
         let mut at = Some(hit);

@@ -1182,7 +1182,7 @@ impl Painter {
                 if let Some(clip) = &clip {
                     self.backend.push_clip(clip, ts);
                 }
-                let clips = (clip.as_ref().map(|c| c.rect), clip_rect);
+                let clips = (clip.as_ref(), clip_rect);
                 let placement = fragments::TextPlacement {
                     rect,
                     origin: walk.boxes[owner].text_origin.unwrap(),

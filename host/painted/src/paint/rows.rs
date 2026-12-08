@@ -140,7 +140,7 @@ struct Row {
     sticky: Vec<RowSticky>,
     /// A fresh geometry walk can translate these hits without consulting descendants.
     can_translate_hits: bool,
-    /// Whether a box in it may have hit slop.
+    /// Whether a box or inline run in it may have hit slop.
     may_have_hit_slop: bool,
     /// Kept through a clipped fractional move. Re-record its glyphs before drawing.
     paint_stale: bool,
@@ -182,12 +182,11 @@ impl Row {
         // its hit slop.
         let (x, y, w, h) = self.bounds;
         let drawn = (x + self.origin.0, y + self.origin.1, w, h);
-        let (x, y, w, h) = self
-            .boxes
-            .iter()
-            .filter(|_| self.may_have_hit_slop)
-            .filter_map(|b| super::fragments::slop_bounds(kernel, b))
-            .fold(drawn, |u, r| union(Some(u), r));
+        let (x, y, w, h) = if self.may_have_hit_slop {
+            super::fragments::row_slop_bounds(kernel, &self.boxes, &self.inline, drawn)
+        } else {
+            drawn
+        };
         // Recorded far from the viewport, each edge rounded by up to an
         // `f32` step there: allow two.
         let far = [x, y, x + w, y + h]
@@ -909,6 +908,7 @@ impl Painter {
 
     pub(super) fn row_inline(&mut self, id: ViewId, p: &Rc<inline_frame::PaintedInline>) {
         if let Some(c) = &mut self.rows.recording {
+            c.may_have_hit_slop |= c.split_sections && p.may_have_slop();
             c.inline.push((id, p.clone()));
         }
     }

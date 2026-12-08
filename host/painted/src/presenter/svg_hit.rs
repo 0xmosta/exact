@@ -11,8 +11,7 @@ impl<D: DataSource> Presenter<D> {
             return None;
         }
         self.boxes();
-        self.box_hit(&self.boxes, x, y, mode)
-            .map(|(id, c)| (self.inline_hit(id, x, y).unwrap_or(id), c))
+        self.box_hit_with_region(&self.boxes, x, y, mode, false)
             .filter(|&(id, _)| !shape_open || self.hint_holds(id))
     }
 
@@ -36,6 +35,127 @@ impl<D: DataSource> Presenter<D> {
             cur = kernel.node(p).and_then(|n| n.parent);
         }
         false
+    }
+
+    /// Hit-test a slice of the latest paint in front-to-back order, resolving
+    /// SVG shapes and inline text runs (including inline `-exact-hit-slop`
+    /// reaching past a paragraph's own box under its clips).
+    pub(super) fn painted_hit_with_region(
+        &self,
+        boxes: &[PaintedBox],
+        x: f32,
+        y: f32,
+        mode: PaintHit,
+        window_drag: bool,
+    ) -> Option<ViewId> {
+        self.box_hit_with_region(boxes, x, y, mode, window_drag)
+            .map(|(id, _)| id)
+    }
+
+    pub(super) fn box_hit_with_region(
+        &self,
+        boxes: &[PaintedBox],
+        x: f32,
+        y: f32,
+        mode: PaintHit,
+        window_drag: bool,
+    ) -> Option<Hit> {
+        let kernel = self.host.kernel();
+        for b in boxes.iter().rev() {
+            if !((mode == PaintHit::PublishedAll || self.alert_allows(b.id))
+                && !self.host.flying(b.id))
+            {
+                continue;
+            }
+            let own = (b.contains(x, y)
+                && crate::paint::hits(kernel, b, x, y)
+                && (mode != PaintHit::ScrollbarCover || b.for_hit().inside_rounded_border(x, y)))
+                || crate::paint::slop_hits(kernel, b, x, y);
+            let retained = self.brush.region_blocks_action(b.id);
+            let live = mode == PaintHit::Current && !retained;
+            let inline_outer = !own
+                && !b.projected()
+                && b.text_origin.is_some()
+                && b.clips_allow(x, y)
+                && self.brush.inline_text.get(&b.id).is_some_and(|inline| {
+                    let slop_read = inline.slop_read(kernel, live, retained);
+                    inline.slop_may_hit_for(kernel, b, x, y, slop_read)
+                });
+            // Both walk to the root, so they run only for boxes under the point.
+            if (!own && !inline_outer)
+                || self.host.route_visibility(b.id).1
+                || !self.display.allows(kernel, b.id)
+            {
+                continue;
+            }
+            let current = live.then(|| {
+                let node = kernel.node(b.id)?;
+                let mut hit = b.for_hit();
+                hit.pointer_hit = node
+                    .computed_row(exact_kernel::StyleId::PointerEvents, |s| s.pointer_events)
+                    != exact_kernel::PointerEvents::None
+                    && crate::paint::paints(kernel, b.id, None);
+                Some(hit)
+            });
+            let b = match current {
+                Some(Some(ref hit)) => hit,
+                Some(None) => continue,
+                None => b,
+            };
+            if inline_outer {
+                match self.inline_hit_for(
+                    b,
+                    x,
+                    y,
+                    links::InlineHitMode {
+                        fallback_owner: b.pointer_hit,
+                        window_drag,
+                        live,
+                        retained,
+                        outer: true,
+                    },
+                ) {
+                    links::InlineHit::Hit(hit) => return Some((hit, None)),
+                    links::InlineHit::Cancelled => return None,
+                    links::InlineHit::Miss => continue,
+                }
+            }
+            if let Some((id, cursor)) = self.svg_hit(b, x, y) {
+                return match self.inline_hit_for(
+                    b,
+                    x,
+                    y,
+                    links::InlineHitMode {
+                        fallback_owner: true,
+                        window_drag,
+                        live,
+                        retained,
+                        outer: false,
+                    },
+                ) {
+                    links::InlineHit::Hit(hit) => Some((hit, cursor)),
+                    links::InlineHit::Cancelled => None,
+                    links::InlineHit::Miss => Some((id, cursor)),
+                };
+            }
+            match self.inline_hit_for(
+                b,
+                x,
+                y,
+                links::InlineHitMode {
+                    fallback_owner: false,
+                    window_drag,
+                    live,
+                    retained,
+                    outer: false,
+                },
+            ) {
+                links::InlineHit::Hit(hit) => return Some((hit, None)),
+                links::InlineHit::Cancelled => return None,
+                links::InlineHit::Miss => continue,
+            }
+        }
+        None
     }
 
     /// What a point in box `b` hits: inside an `svg`, the element and computed

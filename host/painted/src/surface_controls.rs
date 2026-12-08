@@ -21,6 +21,18 @@ pub(crate) fn disabled_control(n: &exact_kernel::NodeRef<'_>) -> bool {
         }
 }
 
+/// What chose a press's target, which decides the link the press follows
+/// (`Presenter::target_link`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum PressTarget {
+    /// What is under the release point.
+    Hit,
+    /// What a finger or pen first touched.
+    Touched,
+    /// What a mouse click's down and up share.
+    Clicked,
+}
+
 /// Where the pads' states go: the canvas that has them, and each connected
 /// pad's last reading, so moving the pads releases them on the old canvas
 /// and gives the new one each pad as it is.
@@ -883,7 +895,7 @@ impl<D: DataSource> Presenter<D> {
             return self.menu_press(choice);
         }
         let hit = self.hit(x, y)?;
-        self.press_hit_after_down(hit, (x, y), now_ms, focus_before_down, false)
+        self.press_hit_after_down(hit, (x, y), now_ms, focus_before_down, PressTarget::Hit)
     }
 
     pub(crate) fn press_hit_after_down(
@@ -892,8 +904,9 @@ impl<D: DataSource> Presenter<D> {
         (x, y): (f32, f32),
         now_ms: f64,
         focus_before_down: Option<Option<ViewId>>,
-        mouse_click: bool,
+        chosen: PressTarget,
     ) -> Option<ViewId> {
+        let mouse_click = chosen == PressTarget::Clicked;
         self.note_press_from(hit, focus_before_down.unwrap_or(self.focus));
         let focus = focus_before_down.is_none() && !self.pointerdown_prevents_focus(hit);
         let click = mouse_click.then(|| self.mouse_press_target(hit)).flatten();
@@ -901,7 +914,7 @@ impl<D: DataSource> Presenter<D> {
             return self.retained_press(picture, now_ms);
         }
         let click = click.filter(|&target| {
-            let link = self.link_at(hit, Some((x, y)));
+            let link = self.target_link(hit, (x, y));
             self.link_listener(hit, target, link.as_ref())
         });
         // A popover's invoker, or a dialog's button: the top layer's, where
@@ -945,10 +958,10 @@ impl<D: DataSource> Presenter<D> {
         if self.press_control_at(hit, (x, y), now_ms, click, mouse_click) {
             return Some(hit);
         }
-        let (target, link) = if mouse_click {
-            (click, self.link_at(hit, Some((x, y))))
-        } else {
-            self.press_targets(hit, Some((x, y)))
+        let (target, link) = match chosen {
+            PressTarget::Hit => self.press_targets(hit, Some((x, y))),
+            PressTarget::Touched => self.press_targets_for(hit, self.target_link(hit, (x, y))),
+            PressTarget::Clicked => (click, self.target_link(hit, (x, y))),
         };
         if let Some(target) = target {
             self.press_then_follow(target, now_ms, true);

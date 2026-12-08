@@ -27,6 +27,7 @@ pub(crate) struct ActionNode {
     pub parent: Option<NodeKey>,
     pub blocked: bool,
     pub press: ActionSlot,
+    pub href: Option<Rc<str>>,
     pub swipe: ActionSlot,
     /// `swipeleft`'s, the mirror of `swipe` (Charlie, 2026-11-10).
     pub swipe_left: ActionSlot,
@@ -76,6 +77,8 @@ impl ActionNode {
         let press = slot(EventKind::Press)?;
         let swipe = slot(EventKind::Swiperight)?;
         let swipe_left = slot(EventKind::Swipeleft)?;
+        let href = node.props.link().map(Rc::<str>::from);
+        budget.hold_href(href.as_ref())?;
         let swipe_policy = ([&swipe, &swipe_left]
             .iter()
             .any(|s| matches!(s, ActionSlot::Bound(_)))
@@ -110,6 +113,7 @@ impl ActionNode {
                 .map(|n| n.key),
             blocked: !(actions.eligible)(node.key),
             press,
+            href,
             swipe,
             swipe_left,
             swipe_policy,
@@ -139,10 +143,24 @@ impl ActionBudget {
         }
         Ok(())
     }
+    fn hold_href(&mut self, href: Option<&Rc<str>>) -> Result<(), String> {
+        let Some(href) = href else {
+            return Ok(());
+        };
+        self.utf8 = self
+            .utf8
+            .checked_add(href.len())
+            .ok_or("content retained action UTF-8 limit")?;
+        if self.utf8 > 65536 {
+            return Err("content retained action UTF-8 limit".into());
+        }
+        Ok(())
+    }
     fn keep(&mut self, action: &ActionNode) -> Result<(), String> {
         [&action.press, &action.swipe, &action.swipe_left]
             .into_iter()
-            .try_for_each(|slot| self.hold(slot))
+            .try_for_each(|slot| self.hold(slot))?;
+        self.hold_href(action.href.as_ref())
     }
 }
 const COMMANDS: usize = exact_kernel::region::REGION_NODES * 12;
@@ -346,6 +364,7 @@ pub(super) struct Picture {
     owner: ViewId,
     action_identity: Rc<()>,
     by_id: BTreeMap<ViewId, usize>,
+    inline_actions: BTreeMap<ViewId, ActionNode>,
     /// The painter's `region_motion` when it was taken.
     motion: u64,
 }
@@ -440,6 +459,7 @@ impl Picture {
         let mut command_cost = 0usize;
         let mut budget = ActionBudget::default();
         let mut by_id = BTreeMap::new();
+        let mut inline_actions = BTreeMap::new();
         while let Some(visit) = stack.pop() {
             let id = match visit {
                 Visit::Leave(i) => {
@@ -638,6 +658,36 @@ impl Picture {
                 }
                 None => ActionNode::capture(&node, scene, actions, &mut budget, box_transform)?,
             };
+            if let Payload::Text(_, Some(inline), _) = &payload {
+                let mut views: Vec<ViewId> = inline.views().collect();
+                views.sort_unstable();
+                for view in views {
+                    debug_assert!(!by_id.contains_key(&view));
+                    let Some(inline_node) =
+                        scene.kernel.node(view).filter(|node| node.is_inline_run())
+                    else {
+                        continue;
+                    };
+                    let kept_inline = kept
+                        .as_ref()
+                        .and_then(|p| p.inline_actions.get(&view))
+                        .filter(|a| a.key == inline_node.key);
+                    let inline_action = match kept_inline {
+                        Some(action) => {
+                            budget.keep(action)?;
+                            action.clone()
+                        }
+                        None => ActionNode::capture(
+                            &inline_node,
+                            scene,
+                            actions,
+                            &mut budget,
+                            box_transform,
+                        )?,
+                    };
+                    inline_actions.insert(view, inline_action);
+                }
+            }
             by_id.insert(id, i);
             nodes.push(NodePaint {
                 ordinal,
@@ -680,6 +730,7 @@ impl Picture {
             action_identity: kept.map_or_else(|| Rc::new(()), |p| p.action_identity.clone()),
             motion: painter.region_motion,
             by_id,
+            inline_actions,
         }))
     }
 }
@@ -703,7 +754,12 @@ impl Painter {
             .region_picture
             .as_ref()
             .filter(|p| p.belongs_to(region))?;
-        Some((&p.action_identity, &p.nodes[*p.by_id.get(&id)?].action))
+        if let Some(&i) = p.by_id.get(&id) {
+            return Some((&p.action_identity, &p.nodes[i].action));
+        }
+        p.inline_actions
+            .get(&id)
+            .map(|action| (&p.action_identity, action))
     }
     pub(crate) fn region_scroll_bounds(
         &self,
@@ -804,9 +860,9 @@ impl Painter {
     /// the separate captured Press/Swiperight route may qualify those IDs.
     /// Failed frames keep the old boundary; scroll routing remains separate.
     pub(crate) fn region_blocks_action(&self, view: ViewId) -> bool {
-        self.region_picture
-            .as_ref()
-            .is_some_and(|p| p.owner == view || p.by_id.contains_key(&view))
+        self.region_picture.as_ref().is_some_and(|p| {
+            p.owner == view || p.by_id.contains_key(&view) || p.inline_actions.contains_key(&view)
+        })
     }
 }
 fn finite_rect(rect: Rect4) -> bool {
@@ -1096,8 +1152,9 @@ impl<'a> Replay<'a> {
                     // The overflow clip holds a text's own lines, as the
                     // live walk clips them (CSS Overflow 3 §3), and the
                     // children; the leave pops it.
-                    if let Some(shape) = field::overflow_clip(&g.outer, n.paint.widths, n.axes) {
-                        painter.backend.push_clip(&shape, parent);
+                    let overflow = field::overflow_clip(&g.outer, n.paint.widths, n.axes);
+                    if let Some(shape) = &overflow {
+                        painter.backend.push_clip(shape, parent);
                         clips.push(clip);
                         let own = bbox(parent, shape.rect);
                         clip = Some(clip.map_or(own, |c| intersect(c, own)));
@@ -1156,7 +1213,16 @@ impl<'a> Replay<'a> {
                             }
                             if let Some(inline) = inline {
                                 let box_origin = (g.outer.rect.0, g.outer.rect.1);
-                                let placed = inline.place(box_origin, g.inset, &[], parent);
+                                let placed = inline.place(
+                                    box_origin,
+                                    g.outer.rect,
+                                    g.inset,
+                                    &[],
+                                    overflow
+                                        .as_ref()
+                                        .map(inline_frame::OverflowClip::from_shape),
+                                    parent,
+                                );
                                 painter.highlight_reader(&placed);
                                 walk.inline.insert(n.id, placed);
                             }

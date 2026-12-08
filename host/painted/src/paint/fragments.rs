@@ -31,7 +31,7 @@ impl Painter {
             origin,
             transform: ts,
         }: TextPlacement,
-        (own, ancestors): (Option<Rect4>, Option<Rect4>),
+        (own, ancestors): (Option<&Shape>, Option<Rect4>),
     ) -> Option<(f32, f32)> {
         // Two texts on one baseline keep it when their boxes snap.
         let mut content = geometry.content;
@@ -223,7 +223,7 @@ impl Painter {
             // the clips around its lines let it. The box's own is cut before
             // it is transformed: it reaches a million points on a visible
             // axis, which a rotation would turn onto both.
-            let kept = own.map_or(column.rect, |o| super::intersect(column.rect, o));
+            let kept = own.map_or(column.rect, |o| super::intersect(column.rect, o.rect));
             let drawn = super::bbox(ts, kept);
             let drawn = ancestors.map_or(drawn, |c| super::intersect(drawn, c));
             if kept.2 > 0. && kept.3 > 0. && drawn.2 > 0. && drawn.3 > 0. {
@@ -243,7 +243,14 @@ impl Painter {
                         0.
                     },
             );
-            let inline = inline.place(origin, local_origin, frags, ts);
+            let inline = inline.place(
+                origin,
+                rect,
+                local_origin,
+                frags,
+                own.map(inline_frame::OverflowClip::from_shape),
+                ts,
+            );
             self.highlight_reader(&inline);
             self.row_inline(node.id, &inline);
             walk.inline.insert(node.id, inline);
@@ -318,6 +325,26 @@ pub(crate) fn slop_hits(kernel: &Kernel, b: &PaintedBox, x: f32, y: f32) -> bool
 /// Where `b`'s hit slop takes hits, before its clips; none without slop.
 pub(crate) fn slop_bounds(kernel: &Kernel, b: &PaintedBox) -> Option<Rect4> {
     slopped(kernel, b).map(|b| b.rect)
+}
+
+/// Union `drawn` with every box and inline hit-slop reach in a kept row.
+pub(super) fn row_slop_bounds(
+    kernel: &Kernel,
+    boxes: &[PaintedBox],
+    inline: &[(ViewId, Rc<inline_frame::PaintedInline>)],
+    mut drawn: Rect4,
+) -> Rect4 {
+    for b in boxes {
+        if let Some(r) = slop_bounds(kernel, b) {
+            drawn = rows::union(Some(drawn), r);
+        }
+    }
+    for (_, p) in inline {
+        if let Some(r) = p.slop_viewport_bounds(kernel) {
+            drawn = rows::union(Some(drawn), r);
+        }
+    }
+    drawn
 }
 
 /// `b` grown by its hit slop, for a hit test.

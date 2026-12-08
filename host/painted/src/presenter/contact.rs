@@ -10,11 +10,13 @@ pub(super) mod crossing;
 #[path = "contact/crossing_tests.rs"]
 mod crossing_tests;
 mod hold;
+mod lift;
 mod mouse;
 mod pinch;
 pub(super) mod policy;
 mod time;
 use crate::host::press::Edge;
+use crate::surfaces::controls::PressTarget;
 pub(super) use candidate::Candidate;
 use crossing::{Crossing, Slop};
 use exact_kernel::{NodeKey, TransformDragBinding};
@@ -289,25 +291,61 @@ impl<D: DataSource> Presenter<D> {
         self.feedback_contains(key, c.position.0, c.position.1)
             .then_some(key)
     }
+    /// Whether a contact pressing `key` is inside it at (`x`, `y`): in its
+    /// own hit area, or in the hit slop of an inline run inside it, which
+    /// reaches past its box, wherever the contact began.
     fn feedback_contains(&self, key: NodeKey, x: f32, y: f32) -> bool {
+        self.node_feedback_contains(key, x, y) || self.inline_slop_inside(key, x, y)
+    }
+    /// Whether `id`, which a touch went down on, may still take the press
+    /// of a lift inside it that does not hit it: shown in the acknowledged
+    /// picture, rendered, out of flight and taking the pointer, as hitting
+    /// it again would require.
+    fn holds_release(&self, id: ViewId) -> bool {
+        let kernel = self.host.kernel();
+        kernel.node(id).is_some_and(|node| {
+            self.display.allows(kernel, id)
+                && self.focus_refusal(id).is_none()
+                && node.computed_row(exact_kernel::StyleId::PointerEvents, |s| s.pointer_events)
+                    != exact_kernel::PointerEvents::None
+        })
+    }
+    /// Whether an inline run of a paragraph inside `key` takes (`x`, `y`)
+    /// with its hit slop.
+    fn inline_slop_inside(&self, key: NodeKey, x: f32, y: f32) -> bool {
+        let Some(owner) = self.host.kernel().node_by_key(key).map(|n| n.id) else {
+            return false;
+        };
+        self.boxes.iter().any(|b| {
+            b.id != owner
+                && self
+                    .brush
+                    .inline_text
+                    .get(&b.id)
+                    .is_some_and(|inline| inline.may_have_slop())
+                && self.paragraph_inline_slop_contains(&b.for_hit(), x, y)
+                && self.is_inside(b.id, owner)
+        })
+    }
+    fn node_feedback_contains(&self, key: NodeKey, x: f32, y: f32) -> bool {
         let Some(node) = self.host.kernel().node_by_key(key) else {
             return false;
         };
-        self.boxes
-            .iter()
-            .find(|b| b.id == node.id)
-            .cloned()
-            .or_else(|| self.inline_box(node.id))
-            .is_some_and(|b| {
+        let kernel = self.host.kernel();
+        match self.boxes.iter().find(|b| b.id == node.id).cloned() {
+            Some(b) => {
                 let clipped = self
                     .host
                     .presented_clip(node.id)
                     .as_ref()
                     .map_or(node.style.rare.clip_path.has_path(), |c| c.has_path());
                 let b = b.for_hit().unpressed(clipped);
-                (b.contains(x, y) && crate::paint::hits(self.host.kernel(), &b, x, y))
-                    || crate::paint::slop_hits(self.host.kernel(), &b, x, y)
-            })
+                (b.contains(x, y) && crate::paint::hits(kernel, &b, x, y))
+                    || crate::paint::slop_hits(kernel, &b, x, y)
+                    || self.paragraph_inline_slop_contains(&b, x, y)
+            }
+            None => self.inline_feedback_contains(node.id, x, y),
+        }
     }
     /// Where the held contact is, if one is held.
     pub fn contact_position(&self) -> Option<(f32, f32)> {
@@ -1360,7 +1398,7 @@ impl<D: DataSource> Presenter<D> {
                     .or_else(|| (Some(key) != contact.hit).then_some(self.focus));
                 let s = Some(((x, y), contact.press.1));
                 self.with_press(s, |p| {
-                    p.press_hit_after_down(id, (x, y), now_ms, focus, true)
+                    p.press_hit_after_down(id, (x, y), now_ms, focus, PressTarget::Clicked)
                 });
             }
             Ok(false)
@@ -1385,106 +1423,6 @@ impl<D: DataSource> Presenter<D> {
             self.dirty = true;
         }
         result
-    }
-    /// A touch's or a pen's press at its lift at (`x`, `y`): the control its
-    /// feedback showed, the activation chosen at its down, or what it hit.
-    pub(super) fn press_lifted(
-        &mut self,
-        contact: Contact,
-        x: f32,
-        y: f32,
-        now_ms: f64,
-    ) -> Result<bool, String> {
-        let sample = Some(((x, y), contact.press.1));
-        if let Some(key) = contact.feedback.filter(|_| contact.press_activates) {
-            let hit = contact
-                .hit
-                .and_then(|hit| self.host.kernel().node_by_key(hit).map(|n| n.id));
-            let visible = |id| {
-                self.host.kernel().node(id).is_some_and(|n| {
-                    n.computed_row(exact_kernel::StyleId::Visibility, |s| s.visibility)
-                        == exact_kernel::Visibility::Visible
-                })
-            };
-            let expanded = contact.activation.is_some_and(|target| {
-                self.depth(target, key).is_some()
-                    && self.touch_activation_contains(target, None, x, y)
-            });
-            if (self.feedback_contains(key, x, y) || expanded) && self.input_live(key) {
-                if let Some(id) = self
-                    .host
-                    .kernel()
-                    .node_by_key(key)
-                    .filter(|n| {
-                        // A hidden ancestor still hears a visible descendant's click.
-                        self.focus_refusal(n.id).is_none()
-                            && (visible(n.id)
-                                || hit.is_some_and(|hit| {
-                                    visible(hit)
-                                        && self.focus_refusal(hit).is_none()
-                                        && self.is_inside(hit, n.id)
-                                }))
-                    })
-                    .map(|n| n.id)
-                {
-                    // Focus is decided from what the finger touched, as
-                    // `press_at` decides it: a `retainFocus` child counts.
-                    let hit = hit.unwrap_or(id);
-                    self.note_press_from(hit, contact.focus_before_down.unwrap_or(self.focus));
-                    if contact.focus_before_down.is_none()
-                        && !contact.focus_blocked
-                        && !self.pointerdown_prevents_focus(hit)
-                    {
-                        self.focus_for_press(hit, (x, y), now_ms, self.contact_is_direct());
-                    }
-                    let link = self.link_at(hit, Some((x, y)));
-                    if self.link_listener(hit, id, link.as_ref())
-                        || link.as_ref().is_some_and(|link| link.owner == id)
-                            && self.top_invoker(id) == Some(id)
-                    {
-                        self.with_press(sample, |p| {
-                            if !p.press_control_at(id, (x, y), now_ms, None, false) {
-                                p.activate(id, now_ms);
-                            }
-                        });
-                    }
-                    if let Some(link) = link {
-                        self.follow_press_link(hit, link, now_ms);
-                    }
-                }
-            }
-            Ok(false)
-        } else if let Some(key) = contact.activation {
-            if self.menu.is_none() {
-                let at = self
-                    .hit(x, y)
-                    .and_then(|id| self.host.kernel().node(id).map(|n| n.key));
-                if self.touch_activation_contains(key, at, x, y) {
-                    if let Some(id) = self.host.kernel().node_by_key(key).map(|n| n.id) {
-                        let f = contact.focus_before_down;
-                        self.with_press(sample, |p| {
-                            p.press_hit_after_down(id, (x, y), now_ms, f, false)
-                        });
-                    }
-                }
-            }
-            Ok(false)
-        } else {
-            let at = self
-                .hit(x, y)
-                .and_then(|id| self.host.kernel().node(id).map(|n| n.key));
-            if contact.hit.is_some() && at == contact.hit {
-                if let Some(retained) = &contact.retained {
-                    if let Some(target) = &retained.press {
-                        self.with_press(sample, |p| p.retained_press_target(target, now_ms));
-                    }
-                } else if self.menu.is_none() {
-                    let f = contact.focus_before_down;
-                    self.with_press(sample, |p| p.press_at_after_down(x, y, now_ms, f));
-                }
-            }
-            Ok(false)
-        }
     }
 }
 

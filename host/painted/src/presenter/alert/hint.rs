@@ -130,8 +130,7 @@ impl<D: DataSource> Presenter<D> {
             return None;
         }
         self.boxes();
-        let hit = self.painted_hit(&self.boxes, x, y, PaintHit::Published)?;
-        Some(self.inline_hit(hit, x, y).unwrap_or(hit))
+        self.painted_hit(&self.boxes, x, y, PaintHit::Published)
     }
     /// Whether a press in a hint dismisses the open surface: one the press
     /// is outside of, unless it owns the hint stack or is in it (a select
