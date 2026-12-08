@@ -1179,7 +1179,10 @@ and the native hosts decode it to the font it compresses. The build refuses a
 file that is not one font a browser would draw: a font collection, which holds
 several, bytes that are not a font or do not decode, and a font without one of
 the tables a browser requires (`cmap`, `head`, `hhea`, `hmtx`, `maxp`, `name`,
-`OS/2`, `post`, and its glyphs).
+`OS/2`, `post`, and its glyphs). A native binary built before WOFF2 faces
+would draw a WOFF2 family in a fallback face, so the first WOFF2 face a native
+app declares moves its compatibility id and ships in a new binary, not as an
+update. The web's id does not move.
 A face is an `@font-face` rule: one weight, or for a variable file a range
 (`100 1000`), which draws every `font-weight` in it on the file's `wght` axis.
 The one-line form takes the file's own ranges, so a variable file declared
