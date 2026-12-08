@@ -69,7 +69,7 @@ image "…": alt decoding; on load
 button: disabled buttonStyle destructive; on press
 link: href; on press
 input textarea: value placeholder maxlength inputmode enterkeyhint autocomplete autocapitalize autocorrect spellcheck writingsuggestions autofocus disabled readonly emojiPicker; on input change select selectionchange beforeinput compositionstart compositionend
-input: type min max step checked name accept multiple; on submit
+input: type min max step checked name accept multiple keyboardDoneButton; on submit
 textarea: rows markup
 select: value disabled; on change
 option "…": value
@@ -215,7 +215,7 @@ component App
       input type="checkbox" checked=on change=setOn aria-label="On"
 ```
 - `select value=v change=set` holds `option "Label" value="x"`. Tabs: a `row role="tablist"` of `button role="tab" aria-controls="panel-x" aria-selected=… press=…`, each panel a `column role="tabpanel" id="panel-x"`; `routes nav`, `tab`, `select(nav, name)`.
-- `min`, `max`, `step` are numbers; with `inputmode="decimal"` a negative `min` gives the pad its ± key.
+- `min`, `max`, `step` are numbers; with `inputmode="decimal"` a negative `min` gives the pad a ± key.
 - Screen readers announce changes to mounted `text role="status"` or `"alert"` (`vocab live`).
 - Not in Contract: abs pow sqrt sort reduce find some every contains padStart parseInt.
 idioms with code: viewport-and-container-units bluetooth scroll loading plural choice select screen notfound modal confirm date persist forget swipe task mutation resource transient source match switch for if let fn shape props derive action stepper gradients menu search menubar ::placeholder ::backdrop view-transition glass bar-buttons haptics symbol-effect status-bar live toast titlebar share showFile use members svg env edges safe-area var media css cache rtl :active

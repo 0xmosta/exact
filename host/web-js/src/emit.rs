@@ -1121,7 +1121,8 @@ impl Em<'_> {
             if b.kind == BindingKind::Prop && b.id == PropId::FocusGuide as u16 {
                 continue;
             }
-            // Nor have the system bars (LLP 1105 D7), UIKit's glass and menu props or a tip (LLP 1035.006.000 D4).
+            // Nor have the system bars (LLP 1105 D7), UIKit's glass and menu props, a tip (LLP 1035.006.000 D4)
+            // or the iOS pad's Done button (LLP 1116.003 D7).
             // A zoomable scroller's zoom is zoom.js's; no other scroller has one.
             if b.kind == BindingKind::Prop && b.id == PropId::ScrollZoom as u16 {
                 if zoomable {

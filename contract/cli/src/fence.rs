@@ -342,6 +342,7 @@ fn attr_moves(name: &str) -> Option<&'static str> {
         "popover",
         "tip",
         "emojiPicker",
+        "keyboardDoneButton",
         "entersFullScreenWhenPlaybackBegins",
     ];
     const SCROLLS: &[&str] = &[

@@ -56,7 +56,7 @@ image | alt decoding | load
 button | disabled buttonStyle destructive | press
 link | href | press
 input textarea | value placeholder maxlength inputmode enterkeyhint autocomplete autocapitalize autocorrect spellcheck writingsuggestions autofocus disabled readonly emojiPicker | input change select selectionchange beforeinput compositionstart compositionend
-input | type min max step checked name accept multiple | submit
+input | type min max step checked name accept multiple keyboardDoneButton | submit
 textarea | rows markup
 select | value disabled | change
 option | value
@@ -83,7 +83,7 @@ component App
       input type="checkbox" checked=on change=setOn aria-label="On"
 ```
 - `select value=v change=set` holds `option "Label" value="x"`. Tabs: a `row role="tablist"` of `button role="tab" aria-controls="panel-x" aria-selected=… press=…`, each panel a `column role="tabpanel" id="panel-x"`; `routes nav`, `tab`, `select(nav, name)`.
-- `min`, `max`, `step` are numbers; with `inputmode="decimal"` a negative `min` gives the pad its ± key.
+- `min`, `max`, `step` are numbers; with `inputmode="decimal"` a negative `min` gives the pad a ± key.
 - Screen readers announce changes to mounted `text role="status"` or `"alert"` (`vocab live`).
 - Not in Contract: abs pow sqrt sort reduce find some every contains padStart parseInt.
 

@@ -3,6 +3,7 @@
 
 pub(super) fn note(name: &str) -> Option<&'static str> {
     Some(match name {
+        "keyboardDoneButton" => "on an input, false hides the generated Done button above the iOS phone and number pads. A negative range keeps its ± key",
         "aria-keyshortcuts" => "a space-separated list of chords. Mod means Meta on Apple platforms and Control elsewhere. Write `Mod+Shift+O` for the primary shortcut on every host. Draw its cap with `text formatShortcut(\"Mod+Shift+O\")`",
         "heightDragFor" => "names a strict ancestor by `id`; the target needs `box-sizing=\"border-box\"` and a finite nonnegative numeric point `height`. The handle and its ancestors must be displayed, enabled and non-inert. The compiler warns with `lower-height-drag-ineligible` when it can prove a requirement fails; computed values remain runtime checks",
         "src" => "an `image`'s source is its argument: `image url` (HTML's `img src`)",

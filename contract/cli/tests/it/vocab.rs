@@ -850,7 +850,7 @@ fn no_name_prints_the_card_and_all_prints_every_table() {
         "tap up (testId, exact text or label)",
         "tap <target>",
         "persist",
-        "negative `min` gives the pad its ± key",
+        "negative `min` gives the pad a ± key",
         "symbol roles (\"symbol:<role>\"; * has a <role>-fill",
         "): back close",
         "bookmark* document",

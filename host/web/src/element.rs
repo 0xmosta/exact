@@ -937,6 +937,7 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
             PropId::SwipeTrailing => "swipeTrailing",
             PropId::Destructive => "data-destructive",
             PropId::EmojiPicker => "emojiPicker",
+            PropId::KeyboardDoneButton => continue,
             PropId::BackgroundMaterial => "backgroundMaterial",
             // LLP 1053.000.000 D1: written, read by no rule, drawn nowhere.
             PropId::GlassGroup => "glassGroup",

@@ -108,6 +108,18 @@ fn the_page_ignores_literal_and_bound_apple_frame_options() {
     }
 }
 
+/// LLP 1116.003 D7: a page has no pad bar, so `keyboardDoneButton` is left
+/// off the page whether it is written or bound.
+#[test]
+fn keyboard_done_button_is_left_off_the_page() {
+    let plan = contract::compile(
+        "component App\n  state own = true\n  action flip\n    own = !own\n  view\n    column\n      input type=\"tel\" keyboardDoneButton=false aria-label=\"Phone\"\n      input type=\"tel\" keyboardDoneButton=own aria-label=\"Code\"\n      button \"Flip\" press=flip\n",
+    )
+    .unwrap();
+    let js = crate::emit::emit(&plan, false, false).unwrap().js;
+    assert!(!js.contains("keyboardDoneButton"), "{js}");
+}
+
 #[test]
 fn a_literal_data_frame_is_shown_by_its_sandbox() {
     // A literal opaque sandbox decides here; a bound one, in rt.js `P`,

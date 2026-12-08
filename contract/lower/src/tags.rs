@@ -676,7 +676,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "contextPopover" | "contextPreview" => AttrTarget::Prop(p(name)),
         // @ref LLP 1035.006.000 D1, D2 — a tip over the element, and whether its lesson is done.
         "tip" | "tipMessage" | "tipImage" | "tipDone" => AttrTarget::Prop(p(name)),
-        "emojiPicker" => AttrTarget::Prop(p("emojiPicker")),
+        "emojiPicker" | "keyboardDoneButton" => AttrTarget::Prop(p(name)),
         "backgroundMaterial" => AttrTarget::Prop(p("backgroundMaterial")),
         "glassGroup" => AttrTarget::Prop(p("glassGroup")),
         "glassInteractive" => AttrTarget::Prop(p("glassInteractive")),
