@@ -83,7 +83,7 @@ extension Presenter {
             cancelPendingFocus(); focusAsked = nil; autofocusedThisTurn = nil; pressHandoff = nil
             defaultPrevented = false; propagationStopped = false; pressHeld = ""; pressPoint = nil; pressInput = nil
             scrollPump.reset(); textIndex.reset(); textClips = nil
-            textViews.removeAll(); owedText.removeAll(); movingText.removeAll(); presentedText.removeAll(); changedText.removeAll()
+            textViews.removeAll(); owedText.removeAll(); textNamespace = nil; movingText.removeAll(); presentedText.removeAll(); changedText.removeAll()
             drags.reset(); nativeGeometry.reset()
             videoVisibility?.reset()
             fixedGradients.removeAllObjects()
@@ -162,6 +162,7 @@ extension Presenter {
             waiting = []
             for (id, f, dropped) in q { if id.map({ textHost($0) != nil }) ?? true { f() } else { dropped() } }
         }
+        reconcileTextNamespace()
         if spatial || !owedText.isEmpty { scrollPump.batchApplied(moved: spatial) }
         #if os(iOS)
         if spatial { textSelection.batchEnded() }

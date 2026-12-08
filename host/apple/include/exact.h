@@ -32,7 +32,7 @@
 #include <stdint.h>
 
 /* The ABI's version: part of the compatibility id (LLP 1030 D3a). */
-#define EXACT_ABI_VERSION 25
+#define EXACT_ABI_VERSION 26
 
 #ifdef __cplusplus
 extern "C" {
@@ -350,6 +350,7 @@ typedef struct ExactMeasureRequest {
                               exact_text_paragraph_bases's, `direction` its fallback and alignment's */
     uint8_t has_markup_line_height_ratio; /* 1 if display pieces resolve the source's unitless line height */
     double markup_line_height_ratio;
+    uint8_t renewed; /* 1: this view was just rebound to another list item (LLP 1078) */
 } ExactMeasureRequest;
 
 /* LLP 1045 D3/D4. Markdown source into display pieces, the same for measure and paint. */

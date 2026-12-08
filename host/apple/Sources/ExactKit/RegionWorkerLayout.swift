@@ -138,10 +138,11 @@ package final class RegionWorkerLayout {
         var lineCount = 0
         let limit = width.isFinite ? Double(width) : Double.greatestFiniteMagnitude
         var plan = width.isFinite ? preparation.breakPlan : LineBreakPlan()
+        let insets = source.insets
         let text = attributed.string as NSString
         func next(_ plan: inout LineBreakPlan, _ start: Int, _ room: Double) -> Int {
             plan.next(typesetter, source: attributed, text: text, start: start, room: room, offerWidth: width,
-                      breakWord: source.overflowWrap != 0, length: length, insets: source.insets)
+                      breakWord: source.overflowWrap != 0, length: length, insets: insets)
         }
         func removed(_ line: CTLine, _ room: CGFloat) -> CGFloat {
             TextEngine.uncountedTrailingWidth(line, whiteSpace: source.whiteSpace, source: attributed, room: room)
@@ -152,13 +153,13 @@ package final class RegionWorkerLayout {
         }
         let balanced = source.balance && spec.lineClamp == 0 && width.isFinite && width > 0
             ? plan.balance(limit, length: length, fontSize: source.strut.map { CTFontGetSize($0.value) } ?? 0, justified: spec.align == 3,
-                           insets: source.insets, line: made, removed: removed,
+                           insets: insets, line: made, removed: removed,
                            next: next, typesetter: typesetter, source: attributed) : nil
         while start < length {
             if lineCount % 128 == 0 { try beforeMetadata() }
             if spec.lineClamp > 0 && lineCount == spec.lineClamp { break }
             var count: Int
-            let inset = source.insets.at(start)
+            let inset = insets.at(start)
             if source.whiteSpace == 2 {
                 count = length - start
             } else if source.whiteSpace == 4 {

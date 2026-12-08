@@ -88,6 +88,7 @@ extension NodeView {
                          excludingChildren: Set<UInt32> = []) -> Bool {
         let wasCoveredPastOwn = hasCoverPastOwn
         let oldOwn = wasCoveredPastOwn ? ownBox : .zero
+        let shift = parentLaidOutOrigin
         let framed = r?.frame ?? unreachedFrameInParent(at: place)
         let origin = r?.origin ?? .zero
         let savedTransform = layer.transform
@@ -98,6 +99,7 @@ extension NodeView {
         if frameChanged { frame = framed }
         if bounds.origin != .zero { bounds.origin = .zero }
         if originChanged, origin != .zero || extras != nil { more.laidOutOrigin = origin }
+        if shift != appliedParentOrigin, shift != .zero || extras != nil { more.appliedParentOrigin = shift }
         if hadTransform { layer.transform = savedTransform }
         if hadTransform || frameChanged || originChanged { applyTransform() }
         if frameChanged || originChanged {
@@ -328,14 +330,13 @@ extension NodeView {
 
     /// Keeps the arriving parent's cover and this child's shifted frame in sync after it joins a superview.
     func coverDidMoveToSuperview() {
-        if let place = grid {
-            let expected = reached(place)?.frame ?? unreachedFrameInParent(at: place)
-            if frame != expected {
-                if presenter?.applying == true {
-                    presenter?.owners.noteCoverDirty(id)
-                } else {
-                    applyCoverFrame()
-                }
+        // Only reconcile when the enclosing cover shift actually changed; otherwise
+        // leave externally positioned or transformed views untouched.
+        if grid != nil, parentLaidOutOrigin != appliedParentOrigin {
+            if presenter?.applying == true {
+                presenter?.owners.noteCoverDirty(id)
+            } else {
+                applyCoverFrame()
             }
         }
         guard hasFrameOutset, let parent = parentNode else { return }

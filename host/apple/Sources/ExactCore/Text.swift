@@ -826,7 +826,7 @@ package final class TextEngine {
         // Each hundred's named instance is kept under its own key, so a
         // weight between two (a transition's frame) makes one font.
         var f = weight % 100 == 0 && (100...900).contains(weight)
-            ? namedSystemFace(size: size, weight: TextEngine.namedWeight(weight), family: family, italic: italic)
+            ? TextEngine.namedSystemFace(size: size, weight: TextEngine.namedWeight(weight), family: family, italic: italic)
             : TextEngine.cssWeight(weight, size: size) { self.font(size: size, weight: $0, family: family, italic: italic) }
         f = TextEngine.cssAxes(f, stretch: stretch, variations: variations, size: size)
         return cacheFont(f, for: key)
@@ -841,41 +841,22 @@ package final class TextEngine {
     }
 
     package func clearFonts() { fonts.removeAll(keepingCapacity: true) }
-    /// Invalidate cached fonts, residency, and measured breaks on system text preference changes (LLP 1156.008.001 A1).
+    /// The system faces' weights (`systemStops`) this engine's fonts and
+    /// measurements were made at.
+    var fontStops = TextEngine.systemStops
+
+    /// Invalidate cached fonts, residency, and measured breaks when a system
+    /// text preference moved the system faces (LLP 1156.008.001 A1): Bold
+    /// Text, on iOS and tvOS. A notice that moved none (a screen, a window,
+    /// an appearance, the app's activation) keeps what was made and the
+    /// namespace that names it, so no paragraph is laid out or drawn again
+    /// for it (`Presenter.reconcileTextNamespace`).
     package func invalidatePreferences() {
+        let stops = TextEngine.systemStops
+        guard stops != fontStops else { return }
+        fontStops = stops
         clearFonts(); residency = TextResidency(softTargetBytes: residency.softTargetBytes)
         residency.keepsAnswers = !publishes; dropMeasuredBreaks()
-    }
-
-    /// A platform generic at a named weight, as UIKit (AppKit) makes it.
-    private func namedSystemFace(size: CGFloat, weight w: PlatformFont.Weight, family: Int, italic: Bool) -> PlatformFont {
-        var f = (family == 5 || family == 6)
-            ? PlatformFont.monospacedSystemFont(ofSize: size, weight: w)
-            : PlatformFont.systemFont(ofSize: size, weight: w)
-        if family == 3 || family == 4 || family == 7 {
-            #if canImport(UIKit)
-            let design: UIFontDescriptor.SystemDesign = family == 7 ? .rounded : .serif
-            if let d = f.fontDescriptor.withDesign(design) { f = UIFont(descriptor: d, size: size) }
-            #else
-            let design: NSFontDescriptor.SystemDesign = family == 7 ? .rounded : .serif
-            if let d = f.fontDescriptor.withDesign(design), let designed = NSFont(descriptor: d, size: size) { f = designed }
-            #endif
-        }
-        // A declared stack is drawn from its real descriptors (`font` above).
-        // This trait resolver is only for a platform generic, never a shear
-        // applied to custom bytes (LLP 1019 §5).
-        if italic {
-            #if canImport(UIKit)
-            // Its bold trait kept: semibold and heavier would be regular italic.
-            if let d = f.fontDescriptor.withSymbolicTraits(f.fontDescriptor.symbolicTraits.union(.traitItalic)) { f = UIFont(descriptor: d, size: size) }
-            #else
-            // AppKit's font manager is main's (LLP 1072 §8.1): a variant first
-            // met while the owner thread measures is resolved there.
-            let upright = f
-            f = Owner.shared.callMain { NSFontManager.shared.convert(upright, toHaveTrait: .italicFontMask) }
-            #endif
-        }
-        return f
     }
 
     /// A color from the style dictionary's `[r,g,b,a]` bytes (sRGB), or
@@ -951,14 +932,14 @@ package final class TextEngine {
     private var measuredBreakOrder: [MeasuredBreakKey] = []
     private static let measuredBreakLimit = 512
 
-    /// Counts identity namespaces: pixels kept by paint (`TextRasterizer`)
-    /// under an older one may name another face by the same family index.
-    private(set) package var namespace = 0
+    /// This engine's identity namespace (`TextNamespace`): pixels kept by paint
+    /// (`TextRasterizer`) under another may name another face by the same family index.
+    private(set) package var namespace = TextNamespace.next()
 
     /// A new identity namespace (a font catalog, a restored checkpoint) keys nothing here.
     private func dropMeasuredBreaks(keepingAnswers: Bool = false) {
         if !keepingAnswers { answers?.clear() }
-        namespace += 1
+        namespace = TextNamespace.next()
         measuredBreakCache.removeAll(keepingCapacity: true)
         measuredBreakOrder.removeAll(keepingCapacity: true)
     }

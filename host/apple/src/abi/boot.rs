@@ -283,7 +283,7 @@ impl<D: DataSource> Bridge<D> {
         if let Some(compat) = self.compat {
             exact_runner::delivery::refuse_analysis(compat).map_err(str::to_string)?;
         }
-        let measurer = self.measurer(&hooks);
+        let (measurer, renewed_measures) = self.measurer(&hooks);
         // The app's bindings, once (LLP 1016 D6; LLP 1018 D6): the secrets it
         // kept are read into a snapshot before the runner boots, so the first
         // frame is a returning user's; the executor thread takes the same
@@ -353,6 +353,7 @@ impl<D: DataSource> Bridge<D> {
             )
         }) {
             Ok((mut host, batch)) => {
+                host.renewed_measures = Some(renewed_measures);
                 host.launch_store = launch_store;
                 if let Some(why) = unbound {
                     host.log(&format!("{why}; every request is refused"));

@@ -774,7 +774,7 @@ impl<D: DataSource> Bridge<D> {
         // Build the candidate beside the live host. A decode, app-identity,
         // or runner refusal must not turn a reload into an empty window.
         let carried = carried.or_else(|| self.host.as_ref().map(Host::carry));
-        let measurer = self.measurer(&hooks);
+        let (measurer, renewed_measures) = self.measurer(&hooks);
         // A reload carries the running store (`Carried::store`). A fresh
         // session takes the granted platform snapshot before its first query,
         // just like boot_fresh; neither path releases effects until commit.
@@ -845,6 +845,7 @@ impl<D: DataSource> Bridge<D> {
             )
         }) {
             Ok((mut host, batch)) => {
+                host.renewed_measures = Some(renewed_measures);
                 host.launch_store = launch_store;
                 if let Some(why) = unbound {
                     host.log(&format!("{why}; every request is refused"));

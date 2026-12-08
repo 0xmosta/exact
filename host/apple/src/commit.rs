@@ -94,9 +94,11 @@ impl<D: DataSource> Host<D> {
         // layout and paint order walk.
         let inert = self.inert_entry && receipts.iter().all(|t| unchanged(&t.receipt));
         let layout_error = if height_target_error.is_some() {
+            self.clear_renewed_measures();
             self.layout_owed = true;
             height_target_error
         } else if inert {
+            self.clear_renewed_measures();
             self.inert_layout(&mut batch, !receipts.is_empty()).err()
         } else {
             // The flag ends with this layout, even when a panic unwinds
@@ -105,6 +107,7 @@ impl<D: DataSource> Host<D> {
             let laid =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.layout(&mut batch)));
             self.presence.committed = false;
+            self.clear_renewed_measures();
             laid.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
                 .err()
         };

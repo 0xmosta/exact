@@ -215,6 +215,10 @@ extension Presenter {
             let nextOrigin = reached?.origin ?? .zero
             let originChanged = v.laidOutOrigin != nextOrigin
             if originChanged, nextOrigin != .zero || v.extras != nil { v.more.laidOutOrigin = nextOrigin }
+            let nextParentOrigin = v.parentLaidOutOrigin
+            if nextParentOrigin != v.appliedParentOrigin, nextParentOrigin != .zero || v.extras != nil {
+                v.more.appliedParentOrigin = nextParentOrigin
+            }
             if originChanged { v.repositionChildrenForOriginChange() }
             if let parent = v.parentNode, v.hasFrameOutset || parent.cover != .zero {
                 if applying { owners.noteCoverDirty(parent.id) } else { v.syncAncestorsCover() }
@@ -362,7 +366,7 @@ extension Presenter {
         let origin = gridOrigin(above: view)
         guard let old = view.grid else { return }
         let placed = PixelGrid.place(old.layout, in: origin, scale: gridScale(under: origin))
-        if placed != old || view.parentLaidOutOrigin != .zero { applyFrame(view, old.layout) }
+        if placed != old || view.parentLaidOutOrigin != view.appliedParentOrigin { applyFrame(view, old.layout) }
     }
 }
 #endif

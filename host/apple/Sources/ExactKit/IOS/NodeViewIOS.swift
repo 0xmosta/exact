@@ -88,6 +88,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         get { specs?.rasterKey }
         set {
             if newValue != nil || specs != nil { textMore.rasterKey = newValue }
+            if newValue == nil { specs?.rasterNamespace = nil }
             textRasterWhole = newValue.map { $0.clip == nil } ?? false
             presenter?.noteOwedText(self)
         }

@@ -1130,6 +1130,21 @@ impl StyleTexts {
     }
 }
 
+/// @ref LLP 1116.001 D1.4 — Swift's run-size multiplier for a fitted paragraph; none at full size.
+pub(super) fn fit_scale(node: &NodeRef<'_>) -> Option<String> {
+    let scale = node.fit_scale();
+    (node.node_type == NodeType::Text && scale != 1.0).then(|| style::num(scale))
+}
+
+pub(super) fn handler_name(e: EventKind) -> Option<&'static str> {
+    match e {
+        // The runner raises these itself, after collection feedback and
+        // after layout: nothing for the presenter to listen for.
+        EventKind::Reachstart | EventKind::Reachend | EventKind::Resize => None,
+        _ => Some(e.name()),
+    }
+}
+
 #[cfg(test)]
 #[path = "popover_surface_tests.rs"]
 mod popover_surface_tests;

@@ -170,6 +170,8 @@ pub struct CRequest {
     pub has_markup_line_height_ratio: u8,
     /// That ratio, resolved at each piece's font size rather than the source's.
     pub markup_line_height_ratio: f64,
+    /// 1 when this view was rebound to another list item in this commit (LLP 1078).
+    pub renewed: u8,
 }
 
 /// What the callback returns.
@@ -346,6 +348,7 @@ pub struct CallbackMeasurer {
     button_measure: Option<crate::control_text::ButtonMeasureFn>,
     segmented_measure: Option<crate::control_text::SegmentedMeasureFn>,
     measure_revision: Option<std::rc::Rc<std::cell::Cell<u64>>>,
+    renewed: Option<std::rc::Rc<std::cell::RefCell<exact_kernel::id::IdSet<exact_kernel::ViewId>>>>,
     lines: Option<LinesFn>,
     /// Each inline box's origin (LLP 1011.002 D2), with `ctx`.
     inline_boxes: Option<LinesFn>,
@@ -372,6 +375,7 @@ impl CallbackMeasurer {
             button_measure: None,
             segmented_measure: None,
             measure_revision: None,
+            renewed: None,
             lines,
             inline_boxes: None,
             symbol: None,
@@ -530,13 +534,28 @@ impl CallbackMeasurer {
         self
     }
 
+    /// Views rebound to another list item in the current commit (LLP 1078):
+    /// their first foreign measurement carries `CRequest::renewed == 1`.
+    pub(crate) fn with_renewed(
+        mut self,
+        renewed: std::rc::Rc<std::cell::RefCell<exact_kernel::id::IdSet<exact_kernel::ViewId>>>,
+    ) -> Self {
+        self.renewed = Some(renewed);
+        self
+    }
+
     fn foreign_measure(
         &mut self,
         request: &TextMeasureRequest<'_>,
         stamp: Option<&ParagraphStamp>,
     ) -> CMetrics {
+        let renewed = stamp.map(ParagraphStamp::view).is_some_and(|view| {
+            self.renewed
+                .as_ref()
+                .is_some_and(|set| set.borrow_mut().remove(&view))
+        });
         let f = self.f;
-        self.foreign(request, stamp, |ctx, c| f(ctx, c))
+        self.foreign(request, stamp, renewed, |ctx, c| f(ctx, c))
     }
 
     // The request as the C seam carries it, alive for `call`.
@@ -544,6 +563,7 @@ impl CallbackMeasurer {
         &self,
         request: &TextMeasureRequest<'_>,
         stamp: Option<&ParagraphStamp>,
+        renewed: bool,
         call: impl FnOnce(*mut c_void, &CRequest) -> R,
     ) -> R {
         // CSS collapsing before CoreText, as the browser does (LLP 1053 G5);
@@ -622,6 +642,7 @@ impl CallbackMeasurer {
             natural: u8::from(request.paragraph.natural),
             has_markup_line_height_ratio: u8::from(ratio.is_some()),
             markup_line_height_ratio: ratio.unwrap_or_default(),
+            renewed: u8::from(renewed),
         };
         // The one foreign call: the app's function, with the structs above
         // alive for its duration and read-only.
@@ -664,7 +685,7 @@ impl TextMeasurer for CallbackMeasurer {
             return None;
         }
         let f = self.f;
-        Some(sanitize(self.foreign(request, None, |ctx, c| {
+        Some(sanitize(self.foreign(request, None, false, |ctx, c| {
             let editor = CRequest {
                 markup: MARKUP_EDITOR,
                 ..*c
@@ -772,7 +793,7 @@ impl TextMeasurer for CallbackMeasurer {
             return;
         };
         let mut out = vec![0.0f32; 2 * request.runs.len()];
-        let count = self.foreign(request, Some(stamp), |ctx, c| {
+        let count = self.foreign(request, Some(stamp), false, |ctx, c| {
             boxes(ctx, c, out.as_mut_ptr(), out.len())
         });
         out.truncate(count.min(out.len()));
@@ -791,7 +812,7 @@ impl TextMeasurer for CallbackMeasurer {
             return;
         };
         let mut out = vec![0.0f32; 64];
-        let count = self.foreign(request, Some(stamp), |ctx, c| {
+        let count = self.foreign(request, Some(stamp), false, |ctx, c| {
             let count = lines(ctx, c, out.as_mut_ptr(), out.len());
             if count > out.len() {
                 out.resize(count, 0.0);

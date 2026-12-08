@@ -110,8 +110,9 @@ extension ExactSession {
     }
 
     /// @ref LLP 1061 D5, LLP 1156.008.001 A1 — told after every boot, as the date is, and on each
-    /// change: invalidate both text engines before `setPreferences` triggers re-layout so neither
-    /// paints nor measures with stale fonts or line breaks.
+    /// change. Before `setPreferences` triggers re-layout, both text engines clear their fonts and
+    /// line breaks if the system faces moved (Bold Text), so neither paints nor measures with stale
+    /// ones; a notice that moved none keeps them (`TextEngine.invalidatePreferences`).
     func tellPreferences() {
         guard booted, state != .destroyed else { return }
         // A callback main serves for the owner can tell the owner nothing (LLP 1072 T5): the preferences wait for the

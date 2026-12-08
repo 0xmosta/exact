@@ -634,6 +634,8 @@ package final class Presenter {
     var textViews: [UInt32: NodeView] = [:] { didSet { NodeView.textGeometry &+= 1 } }
     /// Attached paragraphs that use a raster and lack it whole. Direct drawing owes no raster work.
     var owedText: Set<UInt32> = []
+    /// The text namespace the paragraphs were last drawn in (`reconcileTextNamespace`).
+    var textNamespace: Int?
     var movingText: Set<UInt32> = []
     #if DEBUG
     var textSurfaceBuilds = 0, scrollSignpostIntervals = 0
@@ -644,11 +646,6 @@ package final class Presenter {
     /// Clip geometry memoized for one text refresh (`TextClips`), else nil.
     var textClips: TextClips?
     package func listVelocity(_ id: UInt32) -> Double { scrollPump.velocity(id) }
-    func settlePump() {
-        leaves?.settle()
-        scrollPump.settle()
-        textRasters.settleVisible(textViews.values.filter { textIsVisible($0) })
-    }
     package func requestTextPublication() { scrollPump.requestText() }
     var onSubmit: ((UInt32) -> Void)?
     var onLoad: ((UInt32) -> Void)?
@@ -809,10 +806,11 @@ package final class Presenter {
     /// a row owed, heights it measured) changes no view. While a list fills,
     /// that is one batch in two or three; the collection takes the snapshot
     /// and makes its correction without the presenter's whole finalization
-    /// pass, unless work waits on a batch (a focus, a callback, a scroll).
+    /// pass, unless work waits on a batch (a focus, a callback, a scroll, a
+    /// new text namespace's redraw: `reconcileTextNamespace`).
     private func applySnapshots(_ batch: Batch) -> Bool {
         guard !applying, !pageGeometryOwed, batch.error == nil, !batch.controls, batch.rootTabs == nil, batch.segmentGroups == nil, !batch.splitChanged, !batch.ops.isEmpty, batch.ops.allSatisfy({ $0.op == .collections }),
-              waiting.isEmpty, pendingScrolls.isEmpty, pendingFocus == nil else { return false }
+              waiting.isEmpty, pendingScrolls.isEmpty, pendingFocus == nil, textNamespace == session?.text.namespace else { return false }
         collections.beginBatch(batch)
         collections.endBatch(); settleOwedSnaps()
         return true
@@ -890,6 +888,7 @@ package final class Presenter {
         if outermost { carryFocus(batch) }
         #endif
         applying = true; if languageChanged { invalidateHyphenatedParagraphsForLanguage() }
+        reconcileTextNamespace()
         // Hatched nodes this batch destroys end first, so a reusable hatch has
         // undone its additions before the pool looks at their rows; inside
         // the batch, so what a hatch clicks waits for it (`afterBatch`).

@@ -711,12 +711,13 @@ extension NodeView {
         drewFallbackText = false
         // Nor an extension, reach, or ancestor cover: the next node's is set for it (`setExtension`, `setReach`)
         if boxExtension != nil || extras?.extensionAsked != .zero { setExtension(.zero) }
-        if let extras, extras.reach != .zero || extras.reachGiven || extras.cover != .zero || extras.laidOutOrigin != .zero {
-            let hadOutset = extras.reach != .zero || extras.cover != .zero || extras.laidOutOrigin != .zero
+        if let extras, extras.reach != .zero || extras.reachGiven || extras.cover != .zero || extras.laidOutOrigin != .zero || extras.appliedParentOrigin != .zero {
+            let hadOutset = extras.reach != .zero || extras.cover != .zero || extras.laidOutOrigin != .zero || extras.appliedParentOrigin != .zero
             extras.reach = .zero
             extras.reachGiven = false
             extras.cover = .zero
             extras.laidOutOrigin = .zero
+            extras.appliedParentOrigin = .zero
             if hadOutset, let place = grid { frame = place.drawn }
         }
         if bounds.origin != .zero { bounds.origin = .zero }

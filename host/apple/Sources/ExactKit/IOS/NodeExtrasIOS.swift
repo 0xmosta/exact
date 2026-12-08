@@ -37,6 +37,8 @@ struct AimedGradient {
 /// bytes, a 2.5 KB block); the raster's fields fit in the same block.
 final class TextSpecs {
     var rasterKey: TextRasterKey?
+    /// The `TextEngine.namespace` that `rasterKey` was requested or painted in.
+    var rasterNamespace: Int?
     var rasterSpec: Spec?
     var cached: Spec? { didSet { headroom = nil; cachedHash = nil; if cached == nil { cachedKey = nil; needsTint = nil } } }
     var cachedHash: Int?
@@ -62,6 +64,8 @@ final class TextSpecs {
     var rasterCovered = CGRect.null, rasterBand = false, rasterInk = (ink: CGRect.null, shadows: CGRect.null), rasterRoom = CGRect.null
     /// The size the displayed pixels were painted for, while `rasterKey` can name a pending paint.
     var paintedSize = CGSize.zero
+    /// The `TextEngine.namespace` the displayed pixels were painted in (`textRasterCovers`).
+    var paintedNamespace: Int?
     /// The kept bitmap encloses the rasterizer's ink and baked shadows, rounded
     /// out to whole pixels. A Core Animation shadow can extend past that bitmap.
     var rasterReach: CGRect {
@@ -74,7 +78,7 @@ final class TextSpecs {
     var rasterFrame = CGRect.zero
     var rasterScale: CGFloat = 1
     var flowShapes: [TextFlowShape] = []
-    var layout: (width: CGFloat, paragraph: Paragraph)?
+    var layout: (width: CGFloat, namespace: Int, paragraph: Paragraph)?
     /// Which way a tall paragraph's port travels, for its band ahead (`TextRasterizer.key`).
     var bandTravel = PortTravel()
 }
@@ -292,6 +296,8 @@ final class NodeExtras {
     /// Origin of `laidOutBox` inside `bounds` while reach or ancestor cover extends `frame` past
     /// the laid-out box, keeping `bounds.origin` at `.zero` for native UIKit safe-area propagation.
     var laidOutOrigin = CGPoint.zero
+    /// The `parentLaidOutOrigin` last applied to `frame` (`BoxReachIOS.swift`).
+    var appliedParentOrigin = CGPoint.zero
     /// Whether the kernel has given its reach (`setReach`), zero included.
     var reachGiven = false
     /// The kernel's terms for its scroller, which D14's writer writes it from (`NodeView.writeTerms`).
@@ -331,6 +337,7 @@ extension NodeView {
         let made = TextSpecs(); specs = made
         return made
     }
+    var textRasterNamespace: Int? { get { specs?.rasterNamespace } set { if newValue != nil || specs != nil { textMore.rasterNamespace = newValue } } }
     /// The words and style `textRaster` paints, which the paragraph's may
     /// have left behind since (`invalidateText` keeps the old pixels up).
     var textRasterSpec: Spec? { get { specs?.rasterSpec } set { if newValue != nil || specs != nil { textMore.rasterSpec = newValue } } }
@@ -381,7 +388,7 @@ extension NodeView {
     var textRasterFrame: CGRect { get { specs?.rasterFrame ?? .zero } set { if newValue != .zero || specs != nil { textMore.rasterFrame = newValue } } }
     var textRasterScale: CGFloat { get { specs?.rasterScale ?? 1 } set { if newValue != 1 || specs != nil { textMore.rasterScale = newValue } } }
     var flowShapes: [TextFlowShape] { get { specs?.flowShapes ?? [] } set { if !newValue.isEmpty || specs != nil { textMore.flowShapes = newValue } } }
-    var cachedTextLayout: (width: CGFloat, paragraph: Paragraph)? { get { specs?.layout } set { if newValue != nil || specs != nil { textMore.layout = newValue } } }
+    var cachedTextLayout: (width: CGFloat, namespace: Int, paragraph: Paragraph)? { get { specs?.layout } set { if newValue != nil || specs != nil { textMore.layout = newValue } } }
 
     var asideMade: NodeAside {
         if let aside { return aside }
@@ -685,6 +692,8 @@ extension NodeView {
     package var cover: UIEdgeInsets { extras?.cover ?? .zero }
     /// Origin of `laidOutBox` in `bounds` while `bounds.origin` stays `.zero` (`NodeExtras.laidOutOrigin`).
     package var laidOutOrigin: CGPoint { extras?.laidOutOrigin ?? .zero }
+    /// The `parentLaidOutOrigin` last applied to `frame` (`NodeExtras.appliedParentOrigin`).
+    var appliedParentOrigin: CGPoint { extras?.appliedParentOrigin ?? .zero }
     /// Whether its native frame is outset past its laid-out box by its own reach or ancestor cover.
     package var hasFrameOutset: Bool { reach != .zero || cover != .zero }
     /// Its extension (`setExtension`), nil while its picture is not mirrored.

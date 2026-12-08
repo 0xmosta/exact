@@ -64,6 +64,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     var textRasterFrame: CGRect = .zero
     var textRasterOverflowLayer: CALayer?
     var textRasterKey: TextRasterKey?
+    var textRasterNamespace: Int?
     var textRasterReady = false
     var textRasterFailed = false
     var textRasterPending = false
@@ -77,7 +78,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     var flowShapes: [TextFlowShape] = []
     var columnRecord: ColumnRecord?  // LLP 1093 D7: fragments or columns
     var columnRulesLayer: CALayer?
-    var cachedTextLayout: (width: CGFloat, paragraph: Paragraph)?
+    var cachedTextLayout: (width: CGFloat, namespace: Int, paragraph: Paragraph)?
     var liveText: String?
     package var props: [String: String] = [:] { didSet { presenter?.propsChanged(self); presenter?.mouseChain.bubbledPress?.validate() } }
     var nativeActiveRefusals: [String: String] = [:]
@@ -1295,7 +1296,12 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
 
     package override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        if textRaster != nil || isParagraph { invalidateText(); needsDisplay = true } // raster and line boxes: the display's pixels
+        if textRaster != nil || isParagraph {
+            invalidateText()
+            needsDisplay = true
+            presenter?.requestTextPublication()
+            if presenter?.applying != true { readerParagraph?.update(self) }
+        } // raster and line boxes: the display's pixels
         // A border's device pixels follow the scale (`BoxLayerMac.swift`).
         if layerBoxEligible && hasBoxPaint { layerPaintCache = nil; needsDisplay = true }
     }

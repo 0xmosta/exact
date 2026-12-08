@@ -944,7 +944,7 @@ package final class TextSelection {
     }
 
     private func length(_ node: NodeView) -> Int {
-        if let source = node.readerParagraph?.accepted?.metadata.source { return source.utf16Count }
+        if let source = node.readerParagraph?.settled?.metadata.source { return source.utf16Count }
         return node.paragraphSpec().runs.reduce(0) { $0 + ($1.text as NSString).length }
     }
 

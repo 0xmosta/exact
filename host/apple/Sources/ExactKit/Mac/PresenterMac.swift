@@ -127,6 +127,8 @@ package final class Presenter {
     lazy package var reorders: any ReorderHosting = ReorderLink.make?(self) ?? NoReorders()
     private var scrollObserver: NSObjectProtocol?
     var visibleText: [UInt32: NSRect] = [:]
+    /// The text namespace the paragraphs were last drawn in (`reconcileTextNamespace`).
+    var textNamespace: Int?
     var textViewportIndex: TextViewportIndex?
     /// The native menu arm (LLP 1021 D3).
     package lazy var menus = MenuHost(presenter: self)
@@ -296,6 +298,7 @@ package final class Presenter {
         // Bounds notifications can arrive while a batch is still changing the
         // hierarchy. Query its final geometry once the outermost batch ends.
         guard !applying else { return false }
+        reconcileTextNamespace()
         if textViewportIndex == nil { textViewportIndex = TextViewportIndex(selection.shownParagraphs) }
         var next: [UInt32: NSRect] = [:]
         var waiting: [(CGFloat, NodeView)] = []
@@ -1119,6 +1122,7 @@ package final class Presenter {
         svg?.seek(clock: session?.clock); boxAnimations.seek(clock: session?.clock)
         let outermost = !applying
         applying = true
+        reconcileTextNamespace()
         // Hatched nodes this batch destroys end first, while their views are
         // still in the window (a row's root is destroyed before its children).
         elements.begin(batch)
