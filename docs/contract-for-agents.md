@@ -6104,6 +6104,24 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   other hosts keep it where it is written. A header field on a list is that list's
   filter; a search tab searches the app. `contract vocab search` has the details;
   Expo's `role="search"` trigger and SwiftUI's `Tab(role: .search)` are `rel="search"`.
+- **Tab sidebar controls on iOS and iPadOS** (LLP 1123 D15): on the navigation root's
+  `role="tablist"`, `navigationSidebarHidden` (`"true" | "false"`; unset lets UIKit and
+  the person decide), `navigationSidebarPlacement` (`"automatic" | "sidebar" | "tab-bar"`,
+  iOS 27), and `navigationSidebarLayout` (`"automatic" | "overlap" | "tile"`, iOS 18+)
+  map to `UITabBarController.sidebar`'s `isHidden`, `preferredPlacement`, and
+  `preferredLayout`. Exact owns each property only while set and restores the platform
+  default when it is removed.
+- **Split view controls on iOS and iPadOS** (LLP 1123 D15): on a route that projects a
+  split view, `navigationPrimaryColumnWidth`, `navigationSupplementaryColumnWidth`, and
+  `navigationInspectorWidth` (`<length> | <percentage> | "auto"`; setting a length resets
+  the fraction and setting a percentage resets the absolute width, using
+  `UISplitViewController.automaticDimension`), their `*MinWidth` / `*MaxWidth` twins
+  (`<length> | "auto"`), `navigationSplitDisplayMode` (`"automatic" | "secondary-only" |
+  "one-beside-secondary" | "one-over-secondary" | "two-beside-secondary" |
+  "two-over-secondary" | "two-displace-secondary"`), and `navigationSplitBehavior`
+  (`"automatic" | "tile" | "overlay" | "displace"`) map directly to `UISplitViewController`
+  properties and restore UIKit defaults when removed. Inspector width properties require
+  iOS 26+.
 - **A mini player above the tab bar** (docs/recipes/mini-player.md):
   `navigationTabAccessory="now-playing"` on the root tablist names an element, written
   after every tab panel the tablist links (usually just before the tablist), that iOS 26

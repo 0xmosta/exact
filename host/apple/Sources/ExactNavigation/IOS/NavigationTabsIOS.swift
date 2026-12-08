@@ -177,6 +177,7 @@ extension NavigationHost {
         }() }
         tabOwner = holder
         ApplyProfile.time("nav.tabs.mount") { mount(holder, in: parent, at: p.root) }
+        syncSidebarControls(tabs.tablist)
         tint(tabs.tablist)
         // Kept under the agent too, where the authored tablist shows in the
         // bar's place: a real touch refuses it (LLP 1080.000 D7).
@@ -270,6 +271,9 @@ extension NavigationHost {
         container.willMove(toParent: nil)
         container.view.removeFromSuperview()
         container.removeFromParent()
+        #if os(iOS)
+        sidebarControls = SidebarControlsState()
+        #endif
         tabController = nil
         tabOwner = owned
         siblings.rowStacksHeld = false
@@ -460,6 +464,7 @@ extension NavigationHost {
             }
         }
         followSidebar(p)
+        syncSidebarControls(tabs.tablist)
         let navs = tabs.panels.compactMap { tabStacks[$0.id] }
         guard navs.count == tabs.panels.count else { return }
         // Write each other tab's routes where UIKit holds them: in More's
@@ -1066,6 +1071,9 @@ extension NavigationHost {
         }
         tabController = nil
         tabOwner = nil
+        #if os(iOS)
+        sidebarControls = SidebarControlsState()
+        #endif
         siblings.rowStacksHeld = false
         #if os(iOS)
         tabAccessoryHandingOff = false

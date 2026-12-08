@@ -240,6 +240,8 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
     /// moves its location, and is a new detail all the same (`show`).
     var rule: StackSplit?
     var topLocation: String?
+    /// D15 properties Exact currently owns on `controller` (`SplitControlsIOS.swift`).
+    var controls = SplitControlsState()
     /// The latest requested stack, root first, reapplied when the move settles.
     private var stack: [RouteController] = []
     /// What `changed` last reported.

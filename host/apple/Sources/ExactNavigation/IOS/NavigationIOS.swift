@@ -125,6 +125,8 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     var adoptedTablist: UInt32?
     weak var hiddenSidebarFooter: NodeView?
     #if os(iOS)
+    /// D15 sidebar properties Exact currently owns on `tabController?.sidebar` (`SplitControlsIOS.swift`).
+    var sidebarControls = SidebarControlsState()
     var sidebarFooterPane: MeasuredPaneView?
     weak var sidebarFooterHome: NodeView?
     /// The tab bar's accessory content while it holds the element the root
