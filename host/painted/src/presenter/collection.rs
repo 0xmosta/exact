@@ -786,7 +786,13 @@ impl<D: DataSource> Presenter<D> {
                 // A retained-region replay may clamp to older pixels. It cannot
                 // acknowledge a future target that this picture did not paint.
                 let offset = b.scroll?;
-                (offset.1 == pending.top && pending.left.is_none_or(|left| offset.0 == left))
+                // A claimed scroller's box holds its claim's displacement of the CSS offset, where its picture placed
+                // the content (LLP 1123 D14). The position is displaced by the claim the box was painted at, so the two
+                // compare exactly; converting the box's offset back could round.
+                let claim = b.claim.as_deref().copied().unwrap_or_default();
+                let (left, top) =
+                    claim.displacement((pending.left.unwrap_or_default(), pending.top));
+                (offset.1 == top && pending.left.is_none_or(|_| offset.0 == left))
                     .then_some((b.id, pending))
             })
             .collect();

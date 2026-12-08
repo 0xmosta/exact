@@ -345,6 +345,9 @@ struct NodePaint {
     axes: (Overflow, Overflow),
     css_clip: exact_kernel::clip::ClipPath,
     scroll: Option<(f32, f32)>,
+    /// A scroller's claim when captured (LLP 1123 D14), which its range in `Picture::scroll` includes. Replay paints at
+    /// it while a later layout's claim waits for its own picture.
+    claim: Option<crate::safe_area::ScrollClaim>,
     action: ActionNode,
 }
 impl NodePaint {
@@ -381,6 +384,7 @@ impl Picture {
     pub(super) fn capture(
         painter: &mut Painter,
         scene: &Scene<'_>,
+        offsets: &BTreeMap<ViewId, (f32, f32)>,
         region: &crate::content_region::ContentRegionState,
         publication: &Rc<RegionPublication>,
         collection_limits: &BTreeMap<ViewId, f32>,
@@ -494,9 +498,11 @@ impl Picture {
             let geometry = paint.geometry(paint_rect(frame, (0., 0.)));
             let axes = effective_overflow(&node);
             let clips = axes.0 != Overflow::Visible || axes.1 != Overflow::Visible;
-            let scroll_offset = scroll
-                .contains_key(&node.key)
-                .then(|| scene.scroll.get(&id).copied().unwrap_or_default());
+            let claim = (scene.presented)(id).scroll;
+            let scroll_offset = scroll.get(&node.key).map(|bounds| {
+                let offset = bounds.clamp(offsets.get(&id).copied().unwrap_or_default());
+                claim.unwrap_or_default().displacement(offset)
+            });
             let opacity = (scene.presented)(id).opacity.clamp(0., 1.);
             if !opacity.is_finite() {
                 return Err("nonfinite content opacity".into());
@@ -713,6 +719,7 @@ impl Picture {
                 axes,
                 css_clip,
                 scroll: scroll_offset,
+                claim,
                 action,
             });
             commands.push(Command::Enter(i));
@@ -898,9 +905,11 @@ pub(super) struct Replay<'a> {
     nodes: Vec<Resolved>,
 }
 impl<'a> Replay<'a> {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare(
         picture: &'a Picture,
         scene: &Scene<'_>,
+        offsets: &BTreeMap<ViewId, (f32, f32)>,
         origin: exact_kernel::Frame,
         content: NodeKey,
         viewport: (f32, f32),
@@ -1034,14 +1043,17 @@ impl<'a> Replay<'a> {
                     if !finite {
                         return Err("nonfinite content paint geometry".into());
                     }
-                    let scroll = n.scroll.map(|old| {
-                        let current = scene
-                            .kernel
-                            .node_by_key(n.key)
-                            .map(|node| scene.scroll.get(&node.id).copied().unwrap_or_default())
-                            .unwrap_or(old);
-                        picture.scroll[&n.key].clamp(current)
-                    });
+                    let scroll = n
+                        .scroll
+                        .map(|captured| match scene.kernel.node_by_key(n.key) {
+                            Some(node) => {
+                                let offset = offsets.get(&node.id).copied().unwrap_or_default();
+                                let offset = picture.scroll[&n.key].clamp(offset);
+                                n.claim.unwrap_or_default().displacement(offset)
+                            }
+                            // A removed scroller keeps the offset its capture clamped.
+                            None => captured,
+                        });
                     if scroll.is_some_and(|s| !s.0.is_finite() || !s.1.is_finite()) {
                         return Err("nonfinite content scroll".into());
                     }
@@ -1138,7 +1150,7 @@ impl<'a> Replay<'a> {
                             rect: bbox(parent, g.outer.rect),
                             clip,
                             scroll: r.scroll,
-                            claim: None,
+                            claim: n.claim.map(Box::new),
                         });
                     }
                     if n.opacity <= 0. {

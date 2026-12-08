@@ -277,6 +277,10 @@ impl<D: DataSource> Presenter<D> {
             Vec::new()
         };
         let paint_scroll = override_scroll.unwrap_or(&self.scroll);
+        // The CSS offsets `paint_scroll` displaces by the live claims. Replay
+        // clamps them to a retained picture's range and displaces them by
+        // that picture's claims.
+        let css_scroll = model_scroll.as_ref().unwrap_or(&self.scroll);
         let host = &self.host;
         let presented = |id: ViewId| host.presented(id);
         let memo = std::cell::RefCell::new(crate::navigation::HiddenMemo::default());
@@ -329,6 +333,7 @@ impl<D: DataSource> Presenter<D> {
             Some(region) => brush
                 .paint_region(
                     &scene,
+                    css_scroll,
                     self.viewport,
                     region,
                     &collection_limits,
@@ -420,23 +425,41 @@ impl<D: DataSource> Presenter<D> {
         if self.last_frame_succeeded {
             self.host.flow_damage.clear();
         }
-        if self.last_frame_succeeded && !deferred {
+        // A reveal probe paints the live tree: nothing in it was clamped by replay.
+        if self.last_frame_succeeded && !deferred && !reveal_probe {
             let mut published = Vec::new();
             if let Some(region) = self.host.content_region() {
                 // Replay clamps against the selected picture BEFORE drawing.
                 // Publish precisely those offsets only after backend success;
                 // failed B must not shrink A's still-visible scroll state.
-                for b in &self.boxes {
-                    if let Some(offset) = b.scroll {
-                        if self.host.kernel().node(b.id).is_some_and(|n| {
-                            self.brush.region_scroll_bounds(region, n.key).is_some()
-                        }) && (offset != (0., 0.) || self.scroll.contains_key(&b.id))
-                        {
-                            let before = self.scroll.insert(b.id, offset).unwrap_or_default();
-                            if before != offset {
-                                published.push(b.id);
-                            }
-                        }
+                // A box holds a claimed scroller's displacement of its offset
+                // (LLP 1123 D14), so the CSS offset is clamped here as replay
+                // clamped it rather than read back from the box.
+                for b in self.boxes.iter().filter(|b| b.scroll.is_some()) {
+                    let Some(key) = self.host.kernel().node(b.id).map(|n| n.key) else {
+                        continue;
+                    };
+                    let (Some(bounds), Some(&before)) = (
+                        self.brush.region_scroll_bounds(region, key),
+                        self.scroll.get(&b.id),
+                    ) else {
+                        continue;
+                    };
+                    let offset = bounds.clamp(before);
+                    debug_assert_eq!(
+                        b.scroll,
+                        Some(
+                            b.claim
+                                .as_deref()
+                                .copied()
+                                .unwrap_or_default()
+                                .displacement(offset)
+                        ),
+                        "replay paints the offset it publishes"
+                    );
+                    if offset != before {
+                        self.scroll.insert(b.id, offset);
+                        published.push(b.id);
                     }
                 }
             }

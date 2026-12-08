@@ -202,7 +202,7 @@ fn id(p: &Presenter<Nothing>, name: &str) -> ViewId {
     kernel.node_by_key(found[0]).unwrap().id
 }
 
-fn text(p: &Presenter<Nothing>, name: &str) -> String {
+pub(in crate::presenter) fn text(p: &Presenter<Nothing>, name: &str) -> String {
     let node = p.host().kernel().node(id(p, name)).unwrap();
     node.text_runs().iter().map(|r| &*r.text).collect()
 }

@@ -242,7 +242,8 @@ pub struct PaintedBox {
     pub(crate) editing_fit: Option<Box<grid::EditingFitX>>,
     /// The clip, `None` when unclipped.
     pub clip: Option<Rect4>,
-    /// The scroll offset for a scroll container.
+    /// For a scroll container, the offset its content is painted at: a claimed scroller's claim's displacement of
+    /// its CSS offset (`ScrollClaim::displacement`), else that offset.
     pub scroll: Option<(f32, f32)>,
     /// A claimed scroller's claim as this picture painted it (LLP 1123 D14).
     pub(crate) claim: Option<Box<crate::safe_area::ScrollClaim>>,
@@ -592,9 +593,13 @@ impl Painter {
 
     /// Paint exactly the registered selected branch. An accepted publication
     /// requires its native snapshot; live candidate text is never a fallback.
+    /// `offsets` are the scrollers' CSS offsets; `scene.scroll` holds each
+    /// claimed one displaced by its live claim (LLP 1123 D14), and a retained
+    /// picture paints at the claim it was captured with.
     pub(crate) fn paint_region(
         &mut self,
         scene: &Scene<'_>,
+        offsets: &BTreeMap<ViewId, (f32, f32)>,
         viewport: (f32, f32),
         region: &crate::content_region::ContentRegionState,
         collection_limits: &BTreeMap<ViewId, f32>,
@@ -630,6 +635,7 @@ impl Painter {
                     region::Picture::capture(
                         self,
                         scene,
+                        offsets,
                         region,
                         publication,
                         collection_limits,
@@ -647,6 +653,7 @@ impl Painter {
                 let replay = region::Replay::prepare(
                     &picture,
                     scene,
+                    offsets,
                     receipt.origin,
                     region.binding().content,
                     viewport,
