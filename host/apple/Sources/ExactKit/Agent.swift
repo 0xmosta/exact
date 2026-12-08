@@ -1077,6 +1077,8 @@ public final class Agent {
         }
         if req["data"] as? Bool == true { return landData(at: from) }
         let settle = req["settle"] as? Bool == true
+        let step = !settle && req["step"] as? Bool == true
+        let waitImages = settle || req["images"] as? Bool != false
         // A request in flight (LLP 1016) is waited for first: its reply
         // commits — and may start motion or ask for more — before the fixed
         // point is measured. The wake lands on the main queue, which the
@@ -1091,7 +1093,9 @@ public final class Agent {
         if settle { waitForReplies(until: deadline, orAfter: true) }
         // Settle ends motion: every leaf held mid-fling is made (LLP 1068 §5.1).
         if settle { presenter.leaves?.settle() }
-        waitForImages()
+        // Wait for images at `from` unless the caller opted out (`images: false`
+        // for `+N real` and held-touch advances).
+        if waitImages { waitForImages() } else { ImageLink.animated?.evaluate() }
         var target = req["to"] as? Double
         if settle { target = max(from, self.settle() ?? from, pendingCount() > 0 ? hatches.hatchNextAfter ?? from : from) }
         guard var to = target, to.isFinite else { return ["malformed": true, "error": "clock needs \"to\" (ms) or \"settle\": true"] }
@@ -1158,7 +1162,7 @@ public final class Agent {
                 // 1.5 s, once: after its last step (`step` marks the others);
                 // still running then, the reply says so.
                 var runsOn = false
-                if req["step"] as? Bool != true {
+                if !step {
                     let jump = req["jump"] as? Double ?? landed - from
                     runsOn = !awaitWallMotion(until: Date(timeIntervalSinceNow: min(1.5, max(0, jump) / 1000)))
                 }
@@ -1359,11 +1363,11 @@ public final class Agent {
         }
     }
 
-    /// Images on screen land before the clock moves or a screenshot is
-    /// taken, for up to 3 s: an animated one starts on the clock it lands at
-    /// (LLP 1011.000), and a decode is host I/O no clock waits for otherwise.
-    /// How many were still loading at the bound (`screenshot`'s `imagesPending`,
-    /// as on the web, LLP 1054.000 R9).
+    /// Images on screen land before a screenshot or clock advance unless
+    /// `images: false` (`+N real`, held touches), for up to 3 s: an animated
+    /// one starts on the clock it lands at (LLP 1011.000), and a decode is
+    /// host I/O no clock waits for otherwise. How many were still loading at
+    /// the bound (`screenshot`'s `imagesPending`, as on the web, LLP 1054.000 R9).
     @discardableResult
     func waitForImages(until end: Date = Date(timeIntervalSinceNow: 3)) -> Int {
         var loading = session.rasters?.loadingOnScreen ?? 0

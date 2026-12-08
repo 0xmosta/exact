@@ -714,8 +714,8 @@ export async function open({
           // Met: the clock moves by the real time gone, as a `+M real` with M that time would.
           const met = until !== null && signalled();
           const to = Math.max(s.now, Math.min(end, from + (performance.now() - t0))),
-            // real time passes here: the host waits on no native motion
-            r = await s.op({ op: 'clock', to, step: true });
+            // real time passes here: the host waits on no native motion or image loads
+            r = await s.op({ op: 'clock', to, step: true, images: false });
           s.now = r.clock;
           if (met || to >= end)
             return {
@@ -730,16 +730,20 @@ export async function open({
       // of world time, at most 4x a step and CLOCK_SPAN_MS), so a cheap hour is a few presents, not 3,600; the final
       // reply is the seek's.
       let span = CLOCK_STEP_MS;
+      // While a real touch is held (`heldTick` catch-up, or a `during` clock under the touch runner), mark `step` and
+      // `images: false` so the host skips wall-time native-motion and image waits; a recognized drag has no touch runner
+      // and keeps them.
+      const held = !req.settle && (down != null || (s.held != null && Boolean(carrier.touches)));
       // the host lets native motion run once, after the last step, for up to all of it
       const jump = req.settle ? 0 : req.to - s.now;
       for (let t0; !req.settle && req.to - s.now > span; span = clockSpan(span, performance.now() - t0)) {
         if (down && !(await down())) return { clock: s.now, cancelled: true };
         t0 = performance.now();
-        s.now = (await s.op({ op: 'clock', to: s.now + span, step: true })).clock;
+        s.now = (await s.op({ op: 'clock', to: s.now + span, step: true, ...(held ? { images: false } : {}) })).clock;
       }
       if (down && !(await down())) return { clock: s.now, cancelled: true };
       // an intermediate step's pending state is stale by now; a failed step threw
-      const r = await s.op(req.to - s.now < jump ? { ...req, jump } : req);
+      const r = await s.op(held ? { ...req, step: true, images: false } : req.to - s.now < jump ? { ...req, jump } : req);
       s.now = r.clock;
       // A store's or the network's reply comes on real time, which a jump does not wait for unless a timer fires first
       // (calendar F10).
