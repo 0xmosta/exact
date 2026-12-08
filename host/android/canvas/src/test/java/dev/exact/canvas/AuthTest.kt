@@ -20,6 +20,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -94,6 +95,8 @@ class AuthTest {
     @Before fun setup() {
         Host.urls.clear(); Host.answers.clear(); Host.opened.clear(); Host.calls.clear(); Host.pending.set(null); Environment.values.clear()
         Exact.owner = null; Exact.reader = null; Exact.live = true
+        // These browsers' Custom Tabs services refuse a session, so a tab opens at once ([AuthTabsTest] binds one).
+        shadowOf(RuntimeEnvironment.getApplication()).declareActionUnbindable(SystemBrowser.SERVICE)
         callbacks("[\"app.test:/cb\"]")
         controller.create().start().resume()
     }
