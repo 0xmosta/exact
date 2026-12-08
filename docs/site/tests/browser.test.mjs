@@ -13,6 +13,7 @@ import { markdownHeadings } from '../tools/markdown-headings.ts';
 import { registerFragmentLinkTests } from './fragment-links.mjs';
 import { registerAgentPillTests } from './agent-pill.mjs';
 import { registerBottomDividerTests } from './bottom-dividers.mjs';
+import { registerSidebarShadowTests } from './sidebar-shadow.mjs';
 
 const dist = resolve(import.meta.dir, '../dist');
 let browser, server, origin;
@@ -416,6 +417,7 @@ test('the sidebar divider sits centered between the section tabs and the navigat
 });
 
 registerBottomDividerTests({ visit, withPage });
+registerSidebarShadowTests({ visit, withPage });
 
 // The sidebar shows from `WIDE` and "On this page" beside the article from `ROOMY` (components/widths.contract)
 const widths = readFileSync(resolve(import.meta.dir, '../components/widths.contract'), 'utf8');
