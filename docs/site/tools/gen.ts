@@ -7,7 +7,7 @@ import { dirname, join, normalize, relative, resolve } from 'node:path';
 import { agentRows, headTitles, searchSuggestions, sections, tabs, type NavPage } from '../constants/navigation.ts';
 import { redirects } from '../constants/redirects.ts';
 import { site } from '../constants/site.ts';
-import { decode, descriptionOf, plain, sectionDescriptionProblems } from './descriptions.ts';
+import { decode, descriptionOf, plain, repeatedDescriptionProblems, sectionDescriptionProblems } from './descriptions.ts';
 import { markdownHeadings, pageMarkdown } from './markdown-headings.ts';
 import { promptOf } from './prompts.ts';
 
@@ -383,6 +383,11 @@ const pages: SitePage[] = docs.filter(doc => !(publishing && doc.nav.hidden)).fl
     })),
   ];
 });
+const repeatedDescriptions = repeatedDescriptionProblems(pages.filter(p => !p.landing));
+if (repeatedDescriptions.length) {
+  console.error(repeatedDescriptions.join('\n'));
+  process.exit(1);
+}
 
 rmSync(OUT, { recursive: true, force: true });
 rmSync(MARKDOWN, { recursive: true, force: true });

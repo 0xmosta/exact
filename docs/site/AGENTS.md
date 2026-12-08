@@ -205,7 +205,10 @@ section of a split guide. A page with none takes its first sentence of 40 charac
 section with no such sentence takes the first sentence of each item of its list, as many as fit in
 180 characters. A sentence over 180 characters ends at its last full stop that fits, or is cut.
 `bun run build` stops when two pages share a description, or when one is under 40 characters or
-ends with a colon. It names each page whose description is cut and carries on.
+ends with a colon. It also stops when the text under a page's title repeats its description: every
+sentence of it is in the page's first paragraph or list, or in what follows up to the next heading. A
+description taken from that text always repeats it, so such a page needs a written one. The build
+names each page whose description is cut and carries on.
 
 ## Titles
 
