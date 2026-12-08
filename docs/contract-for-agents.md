@@ -8847,8 +8847,12 @@ points are refused. Mouse clicks also require held contacts to be released.
 Windows' headless agent refuses a field's native editing menu before changing
 its focus or selection; authored menus and handler cancellation still work.
 The CLI forms are `tap world mouse [at <x> <y>]` and `tap world contextmenu
-[at <x> <y>]`. `tap <target> auxclick` is the middle button and `clicks 3` a triple
-click (each press counting 1, 2, 3); every click form and a wheel take `at <x> <y>` and
+[at <x> <y>]`. `tap <target> hover [at <x> <y>]` moves the pointer with no
+button down. On an `svg`, `tap <target> hover at <x> <y>` and, except under
+iOS `--touch platform`, `tap <target> at <x> <y>` may name a point outside its
+box to reach a shape that `overflow="visible"` draws past it.
+`tap <target> auxclick` is the middle button and `clicks 3` a triple click (each
+press counting 1, 2, 3); every click form and a wheel take `at <x> <y>` and
 `modifiers Shift+Meta`, and `down … modifiers Shift` or `drag … modifiers Shift` holds
 them to the lift. Chrome and macOS deliver these as a hand's (on macOS through the
 application, so its local event monitors see them). Other carriers answer
