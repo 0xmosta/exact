@@ -193,7 +193,7 @@ package struct OwnerUpdateIOS: Equatable {
             minimum: UIEdgeInsets(top: minimum.top, left: rtl ? minimum.trailing : minimum.leading,
                                   bottom: minimum.bottom, right: rtl ? minimum.leading : minimum.trailing),
             readableWidth: ReadableWidthIOS.of(in: session.flatMap { $0.window === window ? $0 : nil } ?? view),
-            corners: WindowCornersIOS.corners(of: window))
+            corners: WindowCornersIOS.corners(for: controller, in: window))
         // The regions are in the view's bounds; the segments and the keyboard are reported from its origin
         let origin = view.bounds.origin
         update.bounds = view.bounds.size
