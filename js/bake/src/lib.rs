@@ -1281,14 +1281,8 @@ fn bake_in(
             contract::snapshot::bake_app_with_warnings(
                 &entries,
                 plan,
-                Seeded {
-                    module,
-                    seed: seed.clone(),
-                },
-                Seeded {
-                    module: refresh_module,
-                    seed,
-                },
+                Seeded::new(module, seed.clone()),
+                Seeded::new(refresh_module, seed),
             )
         }
         (None, None) => {

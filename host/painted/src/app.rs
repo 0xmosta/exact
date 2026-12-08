@@ -853,7 +853,8 @@ pub(crate) fn boot_presenter_with_roster<D: DataSource + Default>(
         }),
         place: Some(place.clone()),
         external_launch: config.launch_external && cold_share.is_none(),
-        module_target,
+        module_target: Some(module_target),
+        boot_roster: true,
         bound_extensions,
         agent_extensions,
         ..cold_share.map_or(exact_runner::time::Launch::NONE, |(_, launch)| launch)

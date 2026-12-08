@@ -106,9 +106,15 @@ impl<D: DataSource> Runner<D> {
         self.seams.modules.declines_compiled(self, source)
     }
 
-    /// Whether boot installed a host extension roster (`Launch`).
+    /// Whether boot installed a host extension roster (`Launch`), even an empty one.
     pub fn has_boot_roster(&self) -> bool {
         self.seams.modules.has_boot_roster(self)
+    }
+
+    /// Whether boot's roster routes at least one extension to the host, which then
+    /// handles module calls from boot on (LLP 1133 D7).
+    pub fn has_boot_bindings(&self) -> bool {
+        self.seams.modules.has_boot_bindings(self)
     }
 
     /// Admission without counting a draw: hosts recheck refused pictures

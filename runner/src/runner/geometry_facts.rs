@@ -589,11 +589,16 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// Whether the runner answers `source` however ready the data source is: a source it owns,
-    /// or under the budget a geometry fact, whose every answer after the boot reaches logic
-    /// through the counted delivery and never from the bake.
+    /// under the budget a geometry fact (whose every answer after the boot reaches logic through
+    /// the counted delivery and never from the bake), or on a boot-roster host a module source
+    /// routed to its substitute (whose answer needs no app data source and paints frame 1 without
+    /// waiting for activation).
     pub(super) fn answers_unready(&self, source: &str) -> bool {
         exact_plan::runner_owned_source(source)
             || self.geometry.marked && facts::is_geometry(source)
+            || (self.has_boot_roster()
+                && self.plan.module_named(source).is_some()
+                && !self.declines_compiled(source))
     }
 
     /// The answer row `i` shows as `state`, with the arguments it answers, which a checkpoint

@@ -98,7 +98,7 @@ pub fn is_package_handler(source: &str) -> bool {
 }
 
 pub mod runner;
-pub use runner::{names_app, QueuedSendReplacer};
+pub use runner::{names_app, plan_tainted_for_bake, QueuedSendReplacer};
 pub mod sandbox;
 pub mod save_file;
 /// The picker's helpers a host shares (LLP 1069.002): types by name,

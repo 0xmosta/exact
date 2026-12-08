@@ -33,6 +33,19 @@ impl<T: DataSource + ?Sized> DataSourceWrapper for Box<T> {
     ) -> Result<Answer, DataError> {
         (**self).answer_for(target, store, source, args)
     }
+    fn answer_for_site(
+        &mut self,
+        target: Target,
+        site: Option<usize>,
+        store: &mut Store,
+        source: &str,
+        args: &[Value],
+    ) -> Result<Answer, DataError> {
+        (**self).answer_for_site(target, site, store, source, args)
+    }
+    fn check_bake(&mut self, tainted: &[bool]) -> Result<(), (String, DataError)> {
+        (**self).check_bake(tainted)
+    }
     fn overlay(
         &mut self,
         source: &str,

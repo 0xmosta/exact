@@ -96,8 +96,13 @@ pub trait Modules<D: DataSource> {
         false
     }
 
-    /// Whether boot installed a host extension roster.
+    /// Whether boot installed a host extension roster, even an empty one.
     fn has_boot_roster(&self, r: &Runner<D>) -> bool {
+        false
+    }
+
+    /// Whether boot's roster routes at least one extension to the host.
+    fn has_boot_bindings(&self, r: &Runner<D>) -> bool {
         false
     }
 

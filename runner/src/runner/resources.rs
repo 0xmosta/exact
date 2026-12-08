@@ -227,11 +227,13 @@ impl<D: DataSource> Runner<D> {
         self.next_call = call.checked_add(1).expect("call id counter exhausted");
         let site = match target {
             Target::Resource(i) => Some(self.resource_site(i)),
-            _ => None,
+            Target::Mutation(_) | Target::Sent(_, _) => None,
         };
         let mut answer = self.with_source_store(Some(call), |r| {
             r.store.set_resource_site(site);
-            let out = r.data.answer_for(target, &mut r.store, source, args);
+            let out = r
+                .data
+                .answer_for_site(target, site, &mut r.store, source, args);
             r.store.set_resource_site(None);
             out
         })?;
@@ -250,14 +252,39 @@ impl<D: DataSource> Runner<D> {
 
     /// Effective `(clock, entropy)` taint for resource `i`, combining its own
     /// runtime flags with its owning module's sticky ambient taint (LLP 1195.000 D2.5).
+    /// A source the runner answers never reaches a module, so no module's taint is its.
     pub(super) fn resource_ambient_taint(&self, i: usize) -> (bool, bool) {
         let row = &self.resources[i];
         let source = self.plan.str(self.resource_row(i).source);
+        if exact_plan::runner_owned_source(source) || crate::native_geometry::is_geometry(source) {
+            return (row.clock_reader, row.entropy_reader);
+        }
         let (mod_clock, mod_entropy) = self.data.ambient_taint(source);
         (
             row.clock_reader || mod_clock,
             row.entropy_reader || mod_entropy,
         )
+    }
+
+    /// Per-declared-site `(clock, entropy)` taint, aggregating every runtime
+    /// instance (`each` members and `owned` rows) onto its declared site.
+    pub(super) fn site_ambient_taint(&self) -> Vec<(bool, bool)> {
+        let mut sites = vec![(false, false); self.plan.resources.len()];
+        for i in 0..self.resources.len() {
+            let (clock, entropy) = self.resource_ambient_taint(i);
+            if let Some(slot) = sites.get_mut(self.resource_site(i)) {
+                slot.0 |= clock;
+                slot.1 |= entropy;
+            }
+        }
+        sites
+    }
+
+    /// Validate bake-time decisions against the final per-site taint mask.
+    pub fn check_bake(&mut self, tainted: &[bool]) -> Result<(), RunnerError> {
+        self.data
+            .check_bake(tainted)
+            .map_err(|(resource, error)| RunnerError::Data { resource, error })
     }
 
     /// What an ask of resource `i` read, from the store's counts before it:

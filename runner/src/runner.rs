@@ -108,6 +108,7 @@ pub use device_links::{AuthLinks, DeviceLinks, PickerLinks, ShareLinks};
 pub mod picker;
 pub use picker::{Picked, PickerRequest, PICKED};
 mod dated;
+pub use dated::plan_tainted_for_bake;
 mod each;
 mod facts;
 mod fragments;

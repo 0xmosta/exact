@@ -103,11 +103,10 @@ impl<D: DataSource> Runner<D> {
     /// before the first settle: the two sets only, none of `bind_extensions`'s
     /// other effects (LLP 1133 D7).
     pub(super) fn launch_roster_linked(&mut self) {
-        let (real, agent) = crate::time::launch_extensions();
-        if real.is_empty() && agent.is_empty() {
+        let Some((real, agent)) = crate::time::launch_extensions() else {
             debug_assert!(!self.extensions.boot_roster && !self.extensions.boot_routed);
             return;
-        }
+        };
         self.extensions.bound = real.into_iter().collect();
         self.extensions.agent = agent
             .into_iter()

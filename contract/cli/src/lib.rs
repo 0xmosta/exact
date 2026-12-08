@@ -1167,9 +1167,9 @@ pub fn bake_with_warnings<D: DataSource>(mut plan: Plan, data: D) -> Baked {
         "/",
         exact_runner::Delivery::default(),
     )?;
+    let dated = runner.resources_tainted_for_bake();
     let mut b = PlanBuilder::from_plan(plan);
     let pending: Vec<String> = runner.pending().into_iter().map(|(n, _)| n).collect();
-    let dated = runner.resources_tainted_for_bake();
     // A resource over a list compiles nothing: its elements are the
     // launch's to ask (LLP 1017.000 P4c), and they follow the plan's rows.
     for i in 0..runner.declared_resources().len() {
@@ -1238,6 +1238,9 @@ pub(crate) fn boot_for_bake<D: DataSource>(
         .flatten()
         .filter(|base| base == data.app_id())
         .map(|base| std::mem::replace(&mut plan.app_id, base));
+    if (plan.resources.iter()).any(|r| r.initial.len > 0 || r.initial_args.len > 0) {
+        *plan = plan.without_compiled_values();
+    }
     let runner = first_frame(plan, data, answered, location, delivery);
     if let Some(id) = variant {
         plan.app_id = id;
@@ -1346,6 +1349,10 @@ fn first_frame<D: DataSource>(
     );
     exact_runner::page::set_awaits_present(was);
     let mut runner = runner?;
+    if answered {
+        let dated = runner.resources_tainted_for_bake();
+        runner.check_bake(&dated)?;
+    }
     // A binding that traps on the baked answers fails the build, where the
     // runner would unset its row and go on (LLP 1017.003 D3).
     if let Some(line) = runner.journal().find(|l| l.contains(" trapped Trap(")) {

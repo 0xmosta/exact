@@ -78,6 +78,11 @@ impl<D: DataSource> Modules<D> for LinkedModules {
         r.extensions.boot_roster
     }
 
+    fn has_boot_bindings(&self, r: &Runner<D>) -> bool {
+        r.extensions.boot_roster
+            && !(r.extensions.bound.is_empty() && r.extensions.agent.is_empty())
+    }
+
     fn abort_held_of(&self, r: &mut Runner<D>, id: u64, message: &str) {
         r.abort_held_of_linked(id, message)
     }

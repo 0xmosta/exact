@@ -1242,6 +1242,30 @@ data_source! {
             None
         }
 
+        /// [`answer_for`] with the plan's declared resource site (`None` for mutations).
+        /// A wrapper that indexes per-resource bake state overrides this; the default
+        /// delegates to [`answer_for`].
+        ///
+        /// [`answer_for`]: DataSource::answer_for
+        fn answer_for_site(
+            &mut self,
+            target: Target,
+            site: Option<usize>,
+            store: &mut Store,
+            source: &str,
+            args: &[Value]
+        ) -> Result<Answer, DataError> {
+            let _ = site;
+            self.answer_for(target, store, source, args)
+        }
+
+        /// Validate bake-time decisions against the final per-site taint mask
+        /// after the first settlement has collected all runtime observations.
+        fn check_bake(&mut self, tainted: &[bool]) -> Result<(), (String, DataError)> {
+            let _ = tainted;
+            Ok(())
+        }
+
         /// Requests made by the last `Later` answer for `target`, after its
         /// first request, in order. Taken once per turn (LLP 1162 D2).
         /// A source forwarding request sets forwards this too.
