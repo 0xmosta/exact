@@ -56,7 +56,9 @@ package struct CollectionFacts: Equatable {
     /// The ports past what shows a deep window keeps its rows at rest (the
     /// runner's `far_viewports`); none for a window that is not deep.
     static var reach: Double? { deep ? 3 : nil }
-    func encode(view: UInt32, revision: UInt64, sequence: UInt64, velocity: Double = 0, limit: UInt32? = nil, ancestorMoving: Bool = false, createOnly: Bool = false, noBuild: Bool = false, glimpse: Bool = false, reading: Reading = Reading()) -> Data {
+    /// Flag bit 10, a person's act (the runner's `CollectionFill::act`, LLP 1123 D6):
+    /// edges reached by a person's scroll carry their act lineage.
+    func encode(view: UInt32, revision: UInt64, sequence: UInt64, velocity: Double = 0, limit: UInt32? = nil, ancestorMoving: Bool = false, createOnly: Bool = false, noBuild: Bool = false, glimpse: Bool = false, reading: Reading = Reading(), act: Bool = false) -> Data {
         #if DEBUG
         Self.encodedReports += 1
         #endif
@@ -76,7 +78,7 @@ package struct CollectionFacts: Equatable {
             integer((velocity.isFinite ? velocity : 0).bitPattern); integer(limit.map { Swift.min($0, UInt32.max - 1) } ?? UInt32.max)
             integer(UInt32(ancestorMoving ? 1 : 0) | UInt32(createOnly ? 2 : 0) | UInt32(noBuild ? 4 : 0) | UInt32(glimpse ? 16 : 0)
                 | UInt32(reading.scrolling ? 32 : 0) | UInt32(reading.gesture ? 64 : 0) | UInt32(reading.animating ? 128 : 0)
-                | UInt32(Self.deep ? 512 : 0))
+                | UInt32(Self.deep ? 512 : 0) | UInt32(act ? 1024 : 0))
             integer(UInt32(measurements.count))
             for row in measurements { integer(row.view); integer(row.epoch); integer(row.size.bitPattern) }
         }
@@ -167,6 +169,8 @@ final class CollectionHost: ListHosting {
         /// doesn't acknowledge: they're owed again, whether or not the port moves (`update`).
         var owed = false
         var travelled = false
+        /// Offset from which a person's scroll moved this list (LLP 1123 D6); kept outside sent-state deduplication.
+        var actOrigin: Double?
         var port: [Double]?
         /// The offset when the batch began: where the reader is. Rows that
         /// leave above a deep offset shrink the document first, and the
@@ -829,6 +833,22 @@ final class CollectionHost: ListHosting {
         guard let entry = entries[view], !correcting, batchDepth == 0, !animating.contains(view) else { return }
         entry.cursor.advance()
     }
+    /// Whether a user scroll on `id` is part of a person's act (LLP 1123 D6): inside a marked session act,
+    /// or driven by a live native scroll gesture / deceleration.
+    private func isPersonScrollAct(_ id: UInt32) -> Bool {
+        if NavigationMarks.shared.actingForProgram { return false }
+        if presenter?.session?.marksAct == true { return true }
+        #if os(iOS) || os(tvOS)
+        if let scroll = presenter?.views[id]?.scroll {
+            return scroll.isTracking || scroll.isDragging || scroll.isDecelerating
+        }
+        return false
+        #else
+        guard let scroll = presenter?.views[id]?.scroll else { return false }
+        return scroll.scrollsItself || KnobDrag.of(scroll)?.live == true
+        #endif
+    }
+
     func changed(_ view: UInt32, user: Bool = false, sequenceAdvanced: Bool = false) {
         guard let entry = entries[view], !correcting else { return }
         // The host's own animation, not the reader: reported as where it
@@ -858,6 +878,9 @@ final class CollectionHost: ListHosting {
         #endif
         if user && batchDepth == 0 {
             entry.travelled = true
+            if entry.actOrigin == nil && isPersonScrollAct(view) {
+                entry.actOrigin = entry.lastFacts?.offset ?? 0
+            }
             if let facts = geometry(view) {
                 presenter?.session?.runtime.noteCollectionScroll(view, revision: entry.snapshot.revision,
                     sequence: entry.cursor.sequence, offset: facts.offset)
@@ -1319,9 +1342,12 @@ final class CollectionHost: ListHosting {
                     }
                     if activeGlimpse != nil { glimpseBudgets[id]?.passes += 1 }
                     if glimpse { glimpses.insert(id) } else { glimpses.remove(id) }
+                    // Consume `actOrigin` only on the main-thread report that runs edge actions, never inside sent-state deduplication
+                    let act = entry.actOrigin.map { $0 != facts.offset } ?? false
+                    entry.actOrigin = nil
                     onFeedback(report.encode(view: id, revision: entry.snapshot.revision, sequence: entry.cursor.sequence,
                         velocity: velocity ?? 0, limit: limit, ancestorMoving: ancestorMoving, noBuild: retireLimit != nil, glimpse: glimpse,
-                        reading: reading))
+                        reading: reading, act: act))
                 }
             }
             free -= reported ? 0 : 1

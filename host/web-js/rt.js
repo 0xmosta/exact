@@ -1025,9 +1025,38 @@ export function recommit(f, what, reader) {
 }
 /** What runs after each commit's tree update (a loaded piece's publication), before it (the text flow piece puts
  * flowed paragraphs back), and as the clock moves: before each timer or `then` fires, and where an advance lands. */
-/** Whether an element's resize report is being delivered (`observers.js`), which a geometry fact's chain reads
- * (`facts.js`). */
-export const Reporting = { now: null, watched: new Set(), own: new Set() };
+/** Whether an element's geometry/scroll/visibility report is being delivered (`observers.js`, `events.js`), which a
+ * geometry fact's chain reads (`facts.js`). `own` holds elements whose box/scroll moved during a geometry correction;
+ * `ownScroll` holds scroll event targets whose offset or range a geometry correction moved. */
+const reportWatches = new WeakMap();
+export const Reporting = {
+  now: null,
+  watched: new Set(),
+  own: new Set(),
+  ownScroll: new Set(),
+  trackingScroll: false,
+  watch(e) {
+    if (!e) return;
+    const n = (reportWatches.get(e) ?? 0) + 1;
+    reportWatches.set(e, n);
+    if (n === 1) this.watched.add(e);
+  },
+  unwatch(e) {
+    if (!e) return;
+    const n = (reportWatches.get(e) ?? 0) - 1;
+    if (n <= 0) { reportWatches.delete(e); this.watched.delete(e); }
+    else reportWatches.set(e, n);
+  },
+};
+function markOwnScroll(e) {
+  if (!Reporting.trackingScroll || !e) return;
+  Reporting.ownScroll.add(e);
+  if (Reporting.watched.has(e)) Reporting.own.add(e);
+  if (e === globalThis.document?.scrollingElement) {
+    Reporting.ownScroll.add(globalThis);
+    Reporting.ownScroll.add(globalThis.document);
+  }
+}
 export const After = [],
   Before = [],
   Clocked = [],
@@ -1075,6 +1104,7 @@ function drain() {
         if (clock.agent && e.style.scrollBehavior === 'smooth')
           e.scrollTo({ [name === 'scrollTop' ? 'top' : 'left']: at, behavior: 'instant' });
         else e[name] = at;
+        markOwnScroll(e);
       }
     }
   // Options compare as nodes and values: a branch that replaces them with equal values still resets the pick.
@@ -1153,14 +1183,26 @@ export const Hosts = {
   scrollIntoView: (id, block, inline, behavior, ...row) => {
     if (row.length === 3) return revealRow(Link.revealRows, poison, id, block, inline, behavior, ...row);
     const e = liveById(id);
-    if (e) e.scrollIntoView({ block: block ?? 'start', inline: inline ?? 'nearest', behavior: behavior ?? 'auto' });
+    if (e) {
+      if (Reporting.trackingScroll) {
+        for (let p = e; p; p = p.parentElement) markOwnScroll(p);
+        markOwnScroll(globalThis.document?.scrollingElement);
+      }
+      e.scrollIntoView({ block: block ?? 'start', inline: inline ?? 'nearest', behavior: behavior ?? 'auto' });
+    }
     else say(`scrollIntoView "${id}" refused: no live node with that id`);
   },
   // LLP 1101.004 R3, LLP 1010: document viewport (x, y) or named scroll container (id, x, y).
   scrollBy: (id, x, y) => {
-    if (y === undefined) return globalThis.scrollBy?.(id, x);
+    if (y === undefined) {
+      if (Reporting.trackingScroll) markOwnScroll(globalThis.document?.scrollingElement ?? globalThis);
+      return globalThis.scrollBy?.(id, x);
+    }
     const e = liveById(id);
-    if (e) e.scrollBy(x, y);
+    if (e) {
+      markOwnScroll(e);
+      e.scrollBy(x, y);
+    }
     else say(`scrollBy "${id}" refused: no live node with that id`);
   },
 };

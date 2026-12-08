@@ -256,6 +256,7 @@ export function geometry(readers) {
       held.clear();
       said.clear();
       rt.Reporting?.own?.clear();
+      rt.Reporting?.ownScroll?.clear();
     } else if (cause === "scroll" || cause === "report") {
       chain = 0;
       looping.clear();
@@ -281,14 +282,51 @@ export function geometry(readers) {
     for (const name of moved) looping.add(name);
     generation++;
     ours = true;
+    // Snapshot watched elements (resize, intersection, scroll) and scroll ancestors of moved geometry targets
+    // before the correction commit so reports or deferred browser scrolls caused by this correction continue its chain (LLP 1123 D6, D17)
+    const snap = (e) => {
+      const r = e.getBoundingClientRect();
+      return `${r.left},${r.top},${r.width},${r.height},${e.scrollLeft ?? 0},${e.scrollTop ?? 0},${e.scrollWidth ?? 0},${e.scrollHeight ?? 0}`;
+    };
+    const scrollSnap = (e) => `${e.scrollLeft ?? 0},${e.scrollTop ?? 0},${e.scrollWidth ?? 0},${e.scrollHeight ?? 0}`;
+    const watchedBefore = [...rt.Reporting?.watched ?? []].map((e) => [e, snap(e), scrollSnap(e)]);
+    const scrollTargets = new Set();
+    for (const t of told.values()) {
+      if (!moved.includes(t.name) || typeof t.args?.[0] !== "string") continue;
+      for (let el = globalThis.document?.getElementById?.(t.args[0]); el; el = el.parentElement) scrollTargets.add(el);
+    }
+    const rootScroller = globalThis.document?.scrollingElement;
+    if (rootScroller) scrollTargets.add(rootScroller);
+    const scrollsBefore = [...scrollTargets].map((e) => [e, scrollSnap(e)]);
+    const winBefore = `${globalThis.scrollX ?? 0},${globalThis.scrollY ?? 0}`;
     // A refreshed name's snapshots go, and those its readers still read come back with the reads: an instance that
     // has gone reads nothing and leaves none
     for (const [k, t] of told) if (moved.includes(t.name)) told.delete(k);
-    // An observed element this correction resizes will report it: that report is the correction's own
-    const size = (e) => { const r = e.getBoundingClientRect(); return r.width + "," + r.height; };
-    const before = [...rt.Reporting?.watched ?? []].map((e) => [e, size(e)]);
-    asShown(pageShown(), () => commit(() => { for (const r of Resources) if (r.source === "exactGeometry" && moved.includes(r.name)) R(r); }, "geometry"));
-    for (const [e, s] of before) if (e.isConnected && size(e) !== s) rt.Reporting.own.add(e);
+    if (rt.Reporting) rt.Reporting.trackingScroll = true;
+    try {
+      asShown(pageShown(), () => commit(() => { for (const r of Resources) if (r.source === "exactGeometry" && moved.includes(r.name)) R(r); }, "geometry"));
+    } finally {
+      if (rt.Reporting) rt.Reporting.trackingScroll = false;
+    }
+    for (const [e, s, ss] of watchedBefore) {
+      if (!e.isConnected) continue;
+      if (snap(e) !== s) rt.Reporting.own?.add(e);
+      if (scrollSnap(e) !== ss) rt.Reporting.ownScroll?.add(e);
+    }
+    for (const [e, ss] of scrollsBefore) {
+      if (e.isConnected && scrollSnap(e) !== ss) {
+        rt.Reporting?.ownScroll?.add(e);
+        if (e === rootScroller) {
+          rt.Reporting?.ownScroll?.add(globalThis);
+          if (globalThis.document) rt.Reporting?.ownScroll?.add(globalThis.document);
+        }
+      }
+    }
+    if (`${globalThis.scrollX ?? 0},${globalThis.scrollY ?? 0}` !== winBefore) {
+      rt.Reporting?.ownScroll?.add(globalThis);
+      if (globalThis.document) rt.Reporting?.ownScroll?.add(globalThis.document);
+      if (rootScroller) rt.Reporting?.ownScroll?.add(rootScroller);
+    }
   };
   rt.After?.push(() => {
     const reporting = rt.Reporting?.now;
@@ -299,13 +337,25 @@ export function geometry(readers) {
   });
   if (typeof addEventListener !== "function") return;
   addEventListener("resize", () => check("resize"));
-  // A scroll moves the boxes it holds without a commit: compare them once a frame after one, while anything is read
-  let scrolled = 0;
-  addEventListener("scroll", () => {
-    if (!scrolled && told.size) scrolled = requestAnimationFrame(() => { scrolled = 0; check("scroll"); });
+  // A scroll moves the boxes it holds without a commit: compare them once a frame after one, while anything is read.
+  // A scroll whose target moved during our own geometry correction continues that correction's chain rather than resetting it.
+  let scrolled = 0, scrollCause = "scroll";
+  addEventListener("scroll", (ev) => {
+    const target = ev?.target;
+    const isOwn = target != null
+      ? !!rt.Reporting?.ownScroll?.delete(target)
+      : !!rt.Reporting?.ownScroll?.delete(globalThis);
+    if (isOwn && !scrolled) scrollCause = "continue";
+    else if (!isOwn) scrollCause = "scroll";
+    if (!scrolled && told.size) scrolled = requestAnimationFrame(() => {
+      const cause = scrollCause;
+      scrolled = 0;
+      scrollCause = "scroll";
+      check(cause);
+    });
   }, { capture: true, passive: true });
   // The person's input lays the page out anew, so what follows it is no correction's
-  for (const type of ["pointerdown", "wheel", "keydown", "touchstart"]) addEventListener(type, () => { chain = 0; looping.clear(); held.clear(); said.clear(); }, { capture: true, passive: true });
+  for (const type of ["pointerdown", "wheel", "keydown", "touchstart"]) addEventListener(type, () => { chain = 0; looping.clear(); held.clear(); said.clear(); rt.Reporting?.own?.clear(); rt.Reporting?.ownScroll?.clear(); }, { capture: true, passive: true });
 }
 /** The web has no native chain, and no settle loop that leaves a box unsettled until D17: each answered unavailable. */
 export function nativeChain(readers) {

@@ -30,7 +30,7 @@ export function collectionBytes(facts, fill = {}) {
   [facts.offset, facts.port_main, facts.port_cross, facts.cross, facts.padding[0], facts.padding[1]].forEach((n, i) => d.setFloat64(24 + i * 8, n, true));
   d.setUint32(72, facts.focus_view ?? 0, true); d.setUint32(76, facts.interaction_view ?? 0, true);
   d.setFloat64(80, velocity, true); d.setUint32(88, limit, true);
-  d.setUint32(92, (fill.ancestorMoving ? 1 : 0) | (fill.scrolling ? 32 : 0) | (fill.gesture ? 64 : 0) | (fill.animating ? 128 : 0) | (viewOffset == null ? 0 : 256), true); d.setUint32(96, rows.length, true);
+  d.setUint32(92, (fill.ancestorMoving ? 1 : 0) | (fill.scrolling ? 32 : 0) | (fill.gesture ? 64 : 0) | (fill.animating ? 128 : 0) | (viewOffset == null ? 0 : 256) | (fill.act ? 1024 : 0), true); d.setUint32(96, rows.length, true);
   rows.forEach((row, i) => {
     d.setUint32(100 + i * 20, row.view, true); d.setBigUint64(104 + i * 20, u64(row.epoch), true);
     d.setFloat64(112 + i * 20, row.size, true);
@@ -59,7 +59,7 @@ export function applyCollectionFeedback(batch, applyBatch) {
 
 // `report(bytes, facts, fill)`: the wire bytes for the wasm runner, the
 // same facts as values for the JS target's (host/web-js/list.js).
-export function collectionController({ root, views, report, settled=()=>{}, agent = false,
+export function collectionController({ root, views, report, settled=()=>{}, agent = false, markActs = false,
   requestFrame = fn => requestAnimationFrame(fn), cancelFrame = id => cancelAnimationFrame(id), now = () => performance.now(),
   setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = id => clearTimeout(id) }) {
   const states = new Map(), dirty = new Set(), waiting = new Set(), rowOwners = new WeakMap(), doc = root.ownerDocument;
@@ -161,8 +161,12 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
     a.moving = true;
     clearTimer(a.quiet); a.quiet = setTimer(() => ended(a), QUIET);
     // A request that has moved the port is the reader's once the reader moves it, whatever the input: its
-    // corrections no longer land whatever the port did, and the next report ends it (LLP 1070.000 §2.5)
-    for (const s of a.lists) if (authored(s)) s.input = true;
+    // corrections no longer land whatever the port did, and the next report ends it (LLP 1070.000 §2.5).
+    // Record the pre-scroll offset outside sent-state deduplication so reached edges carry `CollectionFill::act` (LLP 1123 D6).
+    for (const s of a.lists) {
+      if (authored(s)) s.input = true;
+      if (markActs && s.actOrigin == null) s.actOrigin = s.lastFacts ? s.lastFacts.offset : 0;
+    }
   }
   // Motion over: the next reports say it ended.
   function ended(a) {
@@ -463,6 +467,7 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
       // The jump's target, clamped as the browser will: reported before it
       // is assigned, so its rows exist before any frame shows it.
       if (jump != null) {
+        s.actOrigin = null;
         g = { ...g, raw: g.raw + Math.max(0, Math.min(jump, s.port[A.scrollSize] - s.port[A.client])) - s.port[A.offset] };
         s.sequence++; s.jumpedAt = s.sequence;
       }
@@ -487,7 +492,8 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
       const outer = s.snapshot.parent == null ? null : states.get(s.snapshot.parent);
       // The agent's settle ends motion and builds all a report owes at once,
       // as the native pumps do.
-      const fill = { viewOffset, velocity: v, scrolling: reader, gesture, animating: s.animating != null, ancestorMoving: !settling && !agent && !!outer && velocity(outer) !== 0, limit: settling || agent ? null : measureOnly ? 0 : jump != null ? 2
+      const act = markActs && s.actOrigin != null && facts.offset !== s.actOrigin;
+      const fill = { viewOffset, velocity: v, scrolling: reader, gesture, animating: s.animating != null, ancestorMoving: !settling && !agent && !!outer && velocity(outer) !== 0, act, limit: settling || agent ? null : measureOnly ? 0 : jump != null ? 2
         : Math.max(1, fits(s, deadline - now()), rowsToCover(s, rects, g, v * interval * 2 / 1000)) };
       let bytes;
       try { bytes = collectionBytes(facts, fill); } catch { continue; }
@@ -506,6 +512,7 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
       // An anchor correction in the reply already moved the port there.
       if (jump != null) { s.jump = null; if (s.offset === at) move(s, jump); }
       if (accepted) {
+        s.actOrigin = null;
         s.viewOffset = viewOffset;
         s.reportedMoving = reader;
         s.signature = signature; s.lastFacts = facts;
@@ -520,6 +527,7 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
   function move(s, at) {
     const name = AXES[s.axis].offset, was = s.port[name];
     clearRelative(s.activity);
+    s.actOrigin = null;
     s.port[name] = at; s.offset = s.port[name]; s.travel = null; s.exact = null;
     if (s.offset !== was) s.owesScroll = s.positionEventPending = s.activity.ownEnd = true;
     echo(s);
@@ -699,7 +707,7 @@ export function collectionController({ root, views, report, settled=()=>{}, agen
           // (CSSOM View, "run the scroll steps")
           s = { el, port, eventTarget: port === doc.scrollingElement ? doc : port, axis, snapshot, rows: [], valid: false, observed: new Map(), written: new Set(), mutations: new MutationObserver(() => {}), budget: 2, travel: null, perRow: null, lastRows: 1, jump: null,
             sequence: BigInt(snapshot.scrollSequence), offset: scrollOffset(port, axis),
-            dimensions: null, signature: null, lastFacts: null, corrected: null, anchor: el.style.overflowAnchor, requestAt: -Infinity };
+            dimensions: null, signature: null, lastFacts: null, actOrigin: null, corrected: null, anchor: el.style.overflowAnchor, requestAt: -Infinity };
           // A smooth correction's ticks are never sampled as travel.
           s.activity = activity(s);
           s.scrolled = () => { const own = hostMoves(s), changed = readScroll(s, true); if (!own) sample(s); if (changed || s.animating != null) enqueue(s, true); };

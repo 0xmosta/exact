@@ -25,7 +25,7 @@ import {
   onKeyboard,
   moveDialogExitLast,
 } from './navigation.js';
-import { Owner, onEnd, onMount, Origin, Media, inflight, Sounds, Flushing, Publishing, FocusQueue, Mut, commit, Writes, Finishes, deferForReplacement, DEVELOPMENT_STORE, Poisoned, say, withTraversal } from './rt.js';
+import { Owner, onEnd, onMount, Origin, Media, inflight, Sounds, Flushing, Publishing, FocusQueue, Mut, commit, Writes, Finishes, deferForReplacement, DEVELOPMENT_STORE, Poisoned, Reporting, say, withTraversal } from './rt.js';
 import { clock, advanceBeforeInput, advancing, FIRE_LIMIT, useAdvanceFocus } from './clock.js';
 import { Mutations } from './resources.js';
 import { start, adoptDropTarget, adopting } from './mount.js';
@@ -622,12 +622,16 @@ export const onScroll = (e, kind, f, l) => {
     e.$bootScrollEnd = false;
     const values = scrollValues(scrollPort(e));
     values.push(...(e.$list?.scrollAnchor() ?? [null, 0]), e.$zoom ?? 1);
-    f(values[0], values[1], values);
+    const previous = Reporting.now;
+    Reporting.now = e;
+    try { f(values[0], values[1], values); }
+    finally { Reporting.now = previous; }
   };
   const slot = kind === 'scrollend' ? '$docScrollEnd' : '$docScroll';
   const doc = () => withEvent(null, null, fire);
   (e[slot] ??= new Set()).add(doc);
-  onEnd(() => e[slot]?.delete(doc));
+  Reporting.watch?.(e);
+  onEnd(() => { e[slot]?.delete(doc); Reporting.unwatch?.(e); });
   return l(kind, ev => {
     if (!pageScroller(e) || ev?.$zoom) fire();
     else if (kind === 'scrollend') e.$bootScrollEnd = false;
@@ -642,11 +646,15 @@ export const onScrollend = (e, kind, f, l) => {
       e.$bootScrollEnd = false;
       return;
     }
-    f();
+    const previous = Reporting.now;
+    Reporting.now = e;
+    try { f(); }
+    finally { Reporting.now = previous; }
   };
   const doc = () => withEvent(null, null, fire);
   (e.$docScrollEnd ??= new Set()).add(doc);
-  onEnd(() => e.$docScrollEnd?.delete(doc));
+  Reporting.watch?.(e);
+  onEnd(() => { e.$docScrollEnd?.delete(doc); Reporting.unwatch?.(e); });
   return l(kind, ev => {
     if (!pageScroller(e) || ev?.$zoom) fire();
     else e.$bootScrollEnd = false;
