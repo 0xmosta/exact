@@ -619,5 +619,102 @@ final class ScrollPumpIOSTests: XCTestCase {
         XCTAssertGreaterThan(completions, 0)
         XCTAssertFalse(completionRequestedFrames, "a worker completion starts the next text job without waking the display link")
     }
+
+    /// `ScrollPump` adopts the mounted screen's maximum refresh interval on `dragBegan` / `pump`
+    /// while `FrameClock` is off during scrolling, and `recordFillCost` scales async fill cost estimates.
+    func testPumpAdoptsScreenRefreshIntervalAndRecordsAsyncFillCost() throws {
+        let session = ExactApp.shared.makeSession(label: "pump-refresh-and-cost")
+        defer { session.destroy() }
+        let p = session.presenter
+        mount(p)
+        let scroll = UIScrollView(frame: window.bounds)
+        window.addSubview(scroll)
+        defer { scroll.removeFromSuperview() }
+        let expected = 1.0 / Double(max(1, window.screen.maximumFramesPerSecond))
+        p.scrollPump.refreshInterval = 1.0 / 30.0
+        p.scrollPump.dragBegan(scroll)
+        XCTAssertEqual(p.scrollPump.refreshInterval, expected, accuracy: 0.0001,
+                       "dragBegan syncs refreshInterval to the mounted screen's maximum refresh rate")
+        XCTAssertEqual(p.scrollPump.sliceBudget, min(0.004, max(0.001, expected * 0.24)), accuracy: 0.0001)
+        // Recording an async fill's main-thread apply cost updates the per-list row cost cleanly.
+        p.scrollPump.recordFillCost(42, seconds: 0.0004, rows: 4)
+        XCTAssertEqual(p.scrollPump.refreshInterval, expected, accuracy: 0.0001)
+    }
+
+    /// When an off-main `createOnly` fill lands during active travel (`travelled == true`) inside the
+    /// retirement hysteresis band, unacknowledged row measurements alone must not force a synchronous
+    /// `retireOwed` round-trip on the next slice; coming to rest still flushes them.
+    func testOffMainFillLandingDuringTravelSkipsSynchronousRetireForUnacknowledgedMeasurements() throws {
+        let session = ExactApp.shared.makeSession(label: "pump-travel-landed")
+        defer { session.destroy() }
+        let p = session.presenter
+        mount(p)
+        let host = try XCTUnwrap(p.collections as? CollectionHost)
+        var offMainCalls = 0
+        var syncFeedbackCalls = 0
+        host.motion = { _ in 500.0 }
+        host.onFill = { _, _ in offMainCalls += 1 }
+        host.onFeedback = { _ in syncFeedbackCalls += 1 }
+        let window: [String: Any] = [
+            "built": [0.0, 900.0], "retire": [0.0, 900.0], "reveal": [0.0, 900.0],
+            "edges": [0.0, 4000.0], "margin": [0.0, 0.0], "mask": 0, "leadSeconds": 0.25, "maxLead": 1000.0,
+        ]
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "list", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 10, "kind": "view"],
+            ["op": "create", "id": 11, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [10, 11]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 400.0, "h": 300.0],
+            ["op": "frame", "id": 11, "x": 0.0, "y": 300.0, "w": 400.0, "h": 300.0],
+            ["op": "content", "id": 1, "w": 400.0, "h": 4000.0],
+            ["op": "collections", "items": [[
+                "view": 1, "revision": 1, "scrollSequence": 1, "count": 20, "totalExtent": 4000.0, "pending": false,
+                "window": window,
+                "rows": [
+                    ["view": 10, "root": 10, "epoch": 1, "index": 0, "measured": false],
+                    ["view": 11, "root": 11, "epoch": 1, "index": 1, "measured": false],
+                ],
+            ]]],
+        ]))
+        XCTAssertTrue(host.owns(1))
+
+        // Seed `lastFacts` via an initial report so `same == true` enables `onFill` on the next slice.
+        host.fillSlice(1, limit: 2)
+        XCTAssertEqual(syncFeedbackCalls, 1, "first report without lastFacts runs synchronously")
+        syncFeedbackCalls = 0
+
+        // Scroll while travelling so `travelled == true` and the next `fillSlice` dispatches off-main `createOnly`.
+        let sv = try XCTUnwrap(p.views[1]?.scroll)
+        sv.contentOffset.y = 100
+        host.changed(1, user: true)
+        host.fillSlice(1, limit: 2)
+        XCTAssertEqual(offMainCalls, 1, "fillSlice dispatches off-main build while travelling")
+        p.apply(wireBatch([
+            ["op": "create", "id": 12, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [10, 11, 12]],
+            ["op": "frame", "id": 12, "x": 0.0, "y": 600.0, "w": 400.0, "h": 300.0],
+            ["op": "collections", "items": [[
+                "view": 1, "revision": 2, "scrollSequence": 1, "count": 20, "totalExtent": 4000.0, "pending": false,
+                "window": window,
+                "rows": [
+                    ["view": 10, "root": 10, "epoch": 1, "index": 0, "size": 300.0, "measured": true],
+                    ["view": 11, "root": 11, "epoch": 1, "index": 1, "size": 300.0, "measured": true],
+                    ["view": 12, "root": 12, "epoch": 1, "index": 2, "measured": false],
+                ],
+            ]]],
+        ]))
+        let added = host.landed(1, at: ProcessInfo.processInfo.systemUptime)
+        XCTAssertEqual(added, 1, "landed reports newly added rows for async fill cost tracking")
+        XCTAssertFalse(host.hasRetireOwed, "unacknowledged measurements alone must not force synchronous retireOwed during travel")
+        XCTAssertEqual(syncFeedbackCalls, 0)
+
+        // Coming to rest still flushes unacknowledged measurements.
+        host.motion = { _ in nil }
+        host.rested(1)
+        host.fillSlice(1, limit: 2)
+        XCTAssertEqual(offMainCalls + syncFeedbackCalls, 2, "coming to rest reports remaining unacknowledged measurements")
+    }
 }
 #endif

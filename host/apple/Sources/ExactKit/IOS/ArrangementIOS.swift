@@ -14,10 +14,16 @@ final class ArrangementPaneController: UIViewController {
         view = MeasuredPaneView(node: node, room: room)
         view.clipsToBounds = true
     }
-    func contentChanged() {
-        guard let pane = viewIfLoaded as? MeasuredPaneView, pane.refresh() else { return }
+    @discardableResult
+    func contentChanged() -> Bool {
+        guard let pane = viewIfLoaded as? MeasuredPaneView, pane.refresh() else { return false }
         pane.invalidateIntrinsicContentSize()
         parent?.view.setNeedsLayout()
+        return true
+    }
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        _ = contentChanged()
     }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
@@ -308,7 +314,9 @@ package final class ArrangementHost {
         readAuthored()
         let wanted = authored.mapValues(\.controller).merging(requests) { _, given in given }
         guard !wanted.isEmpty || !entries.isEmpty else { return }
+        var structureChanged = false
         for (id, entry) in entries where wanted[id] !== entry.controller || presenter.views[id] !== entry.node || entry.panes.contains(where: { presenter.views[$0.id] !== $0 }) || (children[id] != nil && children[id] != entry.panes.map(\.id)) {
+            structureChanged = true
             retire(entry); entries[id] = nil
             if presenter.views[id] === entry.node {
                 if entry.node.scrollView == nil { presenter.owners.applyBoxReach(id) }
@@ -320,6 +328,7 @@ package final class ArrangementHost {
         for (id, controller) in wanted where entries[id] == nil {
             guard let node = presenter.views[id], let owner = ViewPresentation.controllers(for: node, layout: true).first,
                   let ids = paneIDs(of: node) else { continue }
+            structureChanged = true
             let panes = ids.compactMap { presenter.views[$0] }
             let entry = Entry(node: node, controller: controller, panes: panes) { [weak self] in self?.layoutChanged() }
             entries[id] = entry
@@ -339,18 +348,27 @@ package final class ArrangementHost {
             }
             if node.scrollView == nil { presenter.owners.applyBoxReach(id) }
         }
-        syncInsets()
-        refreshContentSizes()
-        presenter.owners.publish()
+        let insetsChanged = syncInsets()
+        let sizesChanged = refreshContentSizes()
+        if structureChanged || insetsChanged || sizesChanged {
+            presenter.owners.publish()
+        }
     }
 
-    private func refreshContentSizes() {
+    @discardableResult
+    private func refreshContentSizes() -> Bool {
+        let hosted = presenter.viewport.window != nil
+        var changed = false
         for entry in entries.values {
+            if hosted && entry.controller.view.window == nil { continue }
             for holder in entry.holders {
+                let respected = holder.viewRespectsSystemMinimumLayoutMargins
                 holder.followMinimumMargins(of: holder.node)
-                holder.contentChanged()
+                if holder.viewRespectsSystemMinimumLayoutMargins != respected { changed = true }
+                if holder.contentChanged() { changed = true }
             }
         }
+        return changed
     }
 
     /// The box's authored children, which an arrangement's panes are while UIKit holds them.
@@ -461,15 +479,15 @@ package final class ArrangementHost {
         }
     }
 
-    private func syncInsets() {
-        NodeView.scrollLayoutEpoch &+= 1
-        guard !syncingInsets else { syncOwed = true; return }
+    @discardableResult
+    private func syncInsets() -> Bool {
+        guard !syncingInsets else { syncOwed = true; return false }
         syncingInsets = true
         defer {
             syncingInsets = false
             if syncOwed { syncOwed = false; layoutChanged() }
         }
-        adoptOwners()
+        var changed = adoptOwners()
         // Each pane is an owner: its edges follow the scrollers the kernel registers on them
         // (LLP 1123, the insets model's rule 4), UIKit hands it its band where its box reaches (D13),
         // and the writer holds its scrollers' insets and policy.
@@ -478,23 +496,32 @@ package final class ArrangementHost {
                 let edges = presenter.owners.edgeScrollers[holder.node.id]
                 for (edge, id) in [(NSDirectionalRectEdge.top, edges?.top), (.bottom, edges?.bottom)] {
                     let scroll = id.flatMap { presenter.views[$0]?.scrollView }
-                    if holder.contentScrollView(for: edge) !== scroll { holder.setContentScrollView(scroll, for: edge) }
+                    if holder.contentScrollView(for: edge) !== scroll {
+                        holder.setContentScrollView(scroll, for: edge)
+                        changed = true
+                    }
                 }
             }
         }
+        if changed { NodeView.scrollLayoutEpoch &+= 1 }
+        return changed
     }
 
     /// Move each arrangement under the controller that holds its node now. A route adopts its
     /// content after the arrangement is made, and UIKit gives a child controller's view the safe
     /// area of its parent's, so an arrangement left under the root misses the route's bars.
-    private func adoptOwners() {
+    @discardableResult
+    private func adoptOwners() -> Bool {
+        var moved = false
         for entry in entries.values {
             guard let owner = ViewPresentation.controllers(for: entry.node, layout: true).first, entry.controller.parent !== owner else { continue }
             entry.controller.willMove(toParent: nil)
             entry.controller.removeFromParent()
             owner.addChild(entry.controller)
             entry.controller.didMove(toParent: owner)
+            moved = true
         }
+        return moved
     }
 
     /// Native-hidden panes take no room in the authored edge chain.

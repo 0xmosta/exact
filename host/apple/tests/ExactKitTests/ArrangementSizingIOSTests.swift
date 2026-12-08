@@ -666,5 +666,24 @@ final class ArrangementSizingIOSTests: XCTestCase {
         primaryOwner.view.layoutIfNeeded()
         XCTAssertEqual(spy.count, 1, "primaryOwner lays out cleanly afterward once beginViewChange() has ended")
     }
+
+    /// An unchanged `arrangements.sync()` must neither bump `scrollLayoutEpoch` nor trigger a redundant
+    /// `owners.publish()`, and off-window arrangement entries are skipped during `refreshContentSizes()`.
+    func testUnchangedArrangementSyncDoesNotBumpScrollEpochOrPublishOwners() throws {
+        guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
+        let (session, controller, _) = try fixture(CGSize(width: 1000, height: 600))
+        let arrangements = session.presenter.arrangements
+        window?.layoutIfNeeded(); controller.view.layoutIfNeeded()
+        waitForActivation(session)
+        waitFor("arrangement settles") { !session.ownerInFlight && !session.hasPublished() }
+
+        let epochBefore = NodeView.scrollLayoutEpoch
+        let batchesBefore = session.appliedBatches
+        arrangements.sync()
+        XCTAssertEqual(NodeView.scrollLayoutEpoch, epochBefore,
+                       "unchanged arrangement sync must not bump scrollLayoutEpoch")
+        XCTAssertEqual(session.appliedBatches, batchesBefore,
+                       "unchanged arrangement sync must not trigger redundant owner publish batches")
+    }
 }
 #endif

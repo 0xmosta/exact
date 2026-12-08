@@ -712,7 +712,7 @@ public final class ExactSession {
                 retryActivation(generation: completion.lease.generation)
             }
             if canvasOwed { askCanvasDraw() }
-            if case .fill(let view) = next.kind { landedFill(view) } else if case .covers = next.kind { landedCovers() }
+            if case .fill(let view) = next.kind { landedFill(view, elapsed: CACurrentMediaTime() - began) } else if case .covers = next.kind { landedCovers() }
         }
         takeEventResults(&batch)
         guard let presentation = presentation(for: batch, published: next.kind) else { logSkipped(batch); return landed() }
@@ -721,9 +721,12 @@ public final class ExactSession {
         wait(entry)
     }
 
-    private func landedFill(_ view: UInt32, stale: Bool = false) {
+    private func landedFill(_ view: UInt32, stale: Bool = false, elapsed: TimeInterval = 0) {
         fillLanding = false
-        if state != .destroyed { presenter.collections.landed(view, at: ProcessInfo.processInfo.systemUptime) }
+        let added = state != .destroyed ? presenter.collections.landed(view, at: ProcessInfo.processInfo.systemUptime) : 0
+        #if os(iOS) || os(tvOS)
+        if !stale, added > 0, elapsed > 0 { presenter.scrollPump.recordFillCost(view, seconds: elapsed, rows: added) }
+        #endif
         guard stale else { return runWaitingWork() }
         scheduleWaitingWork()
     }

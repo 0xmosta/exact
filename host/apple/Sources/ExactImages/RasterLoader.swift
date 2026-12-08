@@ -186,6 +186,9 @@ final class RasterLoader: ImageLoader {
         }
     }
     private var scrollWatches: [ObjectIdentifier: ScrollWatch] = [:]
+    #if DEBUG
+    package var scrollWatchCount: Int { scrollWatches.count }
+    #endif
     #endif
     var paused = false
     var destroyed = false
@@ -390,7 +393,7 @@ final class RasterLoader: ImageLoader {
                 interest.watching = true; watch(view.id, view)
             }
             interests[view.id] = interest; reveal.affectedViews.insert(view.id)
-            ensureScrollWatch(for: view)
+            if !inBatch { ensureScrollWatch(for: view) }
             timings.asked(view.id); timings.admitted(view.id)
         case .busy:
             // The caps free as inspections land and views go; each wakes a
@@ -399,7 +402,7 @@ final class RasterLoader: ImageLoader {
             deferred[view.id] = DeferredInterest(view: view, resolver: resolver, source: source,
                                                  announced: announced, sizeReported: sizeReported, shown: shown, parked: parked)
             reveal.affectedViews.insert(view.id); backend.setHasDeferred(true)
-            ensureScrollWatch(for: view)
+            if !inBatch { ensureScrollWatch(for: view) }
             timings.asked(view.id)
             view.presenter?.session?.log("image queued: raster metadata/source admission")
         case .refused:
@@ -418,8 +421,9 @@ final class RasterLoader: ImageLoader {
             if let presenter = view.presenter, presenter.applying {
                 if mounting.isEmpty { presenter.afterBatch { [weak self] in self?.mountPass() } }
                 mounting.insert(view.id)
+            } else {
+                backend.wake()
             }
-            backend.wake()
         }
         return true
     }
@@ -821,6 +825,17 @@ final class RasterLoader: ImageLoader {
             // A decode landing wakes one, but the last may already have
             // landed, so a pass that made room wakes one itself.
             if progress && interests.values.contains(where: \.admissionDeferred) { backend.wake() }
+            if pass == .mount {
+                var needsWake = false
+                for viewID in batch {
+                    if let item = interests[viewID], let view = item.view, item.activeDecode, !item.noDestination {
+                        ensureScrollWatch(for: view); needsWake = true
+                    } else if let def = deferred[viewID], let view = def.view {
+                        ensureScrollWatch(for: view); needsWake = true
+                    }
+                }
+                if needsWake { backend.wake() }
+            }
             syncScrollWatch()
         }
         // Each source's first outcome, its `load` or its `error`.
@@ -878,7 +893,7 @@ final class RasterLoader: ImageLoader {
                 if !item.delivered { orderByView[viewID] = order }
                 ranked.append((viewID, order))
                 if item.activeDecode && !item.noDestination {
-                    ensureScrollWatch(for: view)
+                    if pass != .mount { ensureScrollWatch(for: view) }
                     if let existing = bySource[item.source.id] {
                         if order < existing.1 { bySource[item.source.id] = (item.source, order) }
                     } else {

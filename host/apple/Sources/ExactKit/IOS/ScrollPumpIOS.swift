@@ -29,7 +29,7 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
     private var scrolledWhileApplying = false
     private var refreshingText = false
     private var textQueued = false
-    private var refreshInterval = 1.0 / 60
+    package internal(set) var refreshInterval = 1.0 / 60
     private var lastScroll = -Double.infinity
     private var lastSlice = -Double.infinity
     /// Scrollers a finger dragged, which UIKit then moves until they rest (`dragBegan`)
@@ -402,6 +402,7 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
     /// callback of the gesture: a clock the pump holds is let go, and what it was asked for waits for the rest.
     package func dragBegan(_ scrollView: UIScrollView) {
         moving.add(scrollView)
+        syncScreenRefreshInterval()
         if FrameClock.shared.wants(self) { stop(); heldForRest = true }
     }
     private var scrollerMoves: Bool {
@@ -489,8 +490,18 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
         guard clock() - lastScroll >= refreshInterval * 1.5 else { return }
         pump()
     }
+    /// Records main-thread apply cost of an off-main fill slice so `FillCost` scales on async fills too.
+    func recordFillCost(_ id: UInt32, seconds: TimeInterval, rows: Int) {
+        costs[id, default: FillCost()].record(seconds, rows: rows)
+    }
+    private func syncScreenRefreshInterval() {
+        guard !FrameClock.shared.wants(self),
+              let fps = presenter?.viewport.window?.screen.maximumFramesPerSecond, fps > 0 else { return }
+        refreshInterval = 1.0 / Double(fps)
+    }
     func pump() {
         guard let p = presenter, !p.applying else { return }
+        if scrollerMoves { syncScreenRefreshInterval() }
         let now = clock()
         guard now - lastSlice >= refreshInterval * 0.8 else { return }
         lastSlice = now

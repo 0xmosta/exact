@@ -803,6 +803,7 @@ impl Kernel {
             engine(&mut self.layout).present_heights(&self.arena, presented);
             // The root, then each subtree a host gave a block (LLP 1115.002 D8.2) or aspect-fit guide (LLP 1123 D16)
             let offer = self.root_offer(slot, offer);
+            self.seed_new_observers(slot);
             let first = self.lay_out_roots(slot, offer);
             // Measure every observation again after a pass that failed, whose frames no receipt names
             if first.is_err() {
@@ -840,6 +841,73 @@ impl Kernel {
         self.arena.observations.takings.adopted.clear();
         self.arena.observations.starts.clear();
         out
+    }
+
+    /// Pre-seed newly mounted non-hidden observers from an already-settled sibling in the same
+    /// container or list (matching `components`) before the first `lay_out_roots` pass, so virtualized
+    /// list fills settle in round 0 without forcing a second full `lay_out_roots` pass.
+    fn seed_new_observers(&mut self, root: u32) {
+        if self.arena.readers.observers.is_empty() || self.arena.observations.inputs.is_empty() {
+            return;
+        }
+        let scope = |arena: &NodeArena, s: u32| -> Option<u32> {
+            let parent = arena.parent(s)?;
+            if area::scroll_view(arena, parent) {
+                return Some(parent);
+            }
+            if let Some(grand) = arena.parent(parent) {
+                if area::scroll_view(arena, grand) {
+                    return Some(grand);
+                }
+            }
+            Some(parent)
+        };
+        let mut unseeded: Vec<(u32, u32, crate::style::calc::Components)> = Vec::new();
+        for s in self.arena.readers.observers.iter() {
+            if self.arena.observations.inputs.contains_key(&s)
+                || self.arena.observations.has_readout(s)
+                || !self.arena.is_live(s)
+                || self.arena.flags(s).has(NodeFlags::HIDDEN)
+                || !observe::within(&self.arena, s, root)
+            {
+                continue;
+            }
+            if let (Some(container), Some(&components)) =
+                (scope(&self.arena, s), self.arena.readers.observed.get(&s))
+            {
+                unseeded.push((s, container, components));
+            }
+        }
+        if unseeded.is_empty() {
+            return;
+        }
+        let mut seeds: crate::id::IdMap<(u32, crate::style::calc::Components), observe::Observed> =
+            crate::id::IdMap::default();
+        for (&s, &input) in &self.arena.observations.inputs {
+            if !self.arena.is_live(s) || self.arena.flags(s).has(NodeFlags::HIDDEN) {
+                continue;
+            }
+            if let (Some(container), Some(&components)) =
+                (scope(&self.arena, s), self.arena.readers.observed.get(&s))
+            {
+                seeds.entry((container, components)).or_insert(input);
+            }
+        }
+        if seeds.is_empty() {
+            return;
+        }
+        let mut seeded = Vec::new();
+        for (s, container, components) in unseeded {
+            if let Some(&input) = seeds.get(&(container, components)) {
+                self.arena.observations.inputs.insert(s, input);
+                seeded.push(s);
+            }
+        }
+        if !seeded.is_empty() {
+            let captured = readers::Readers::captured(&mut self.arena, &seeded);
+            self.restyle_readers(&seeded);
+            self.restyle_readers(&captured);
+        }
     }
 
     fn layout_root_slot(&self, root: ViewId, offer: Offer) -> Result<u32, KernelError> {

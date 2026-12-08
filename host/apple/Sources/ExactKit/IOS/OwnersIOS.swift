@@ -449,8 +449,8 @@ package final class OwnerBlocks {
         if writeOrdinaryBand { view.ordinaryBand = paired.flatMap { _ in update.band } }
         var scrollFacts: [OwnerUpdateWire.ScrollFact] = []
         var consumedBands: [OwnerUpdateWire.ConsumedBand] = []
-        for (id, node) in presenter.views {
-            guard let sv = node.scrollView, sv.window != nil, sv.isDescendant(of: view),
+        for id in presenter.scrollers {
+            guard let node = presenter.views[id], let sv = node.scrollView, sv.window != nil, sv.isDescendant(of: view),
                   ViewPresentation.controller(for: node, layout: true) === controller else { continue }
             scrollFacts.append(.init(view: id, geometry: OwnerUpdateIOS.scrollGeometry(of: sv)))
             if let consumer = sv as? BandConsumer {

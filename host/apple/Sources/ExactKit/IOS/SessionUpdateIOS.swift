@@ -57,8 +57,8 @@ extension Presenter {
     /// Native insets and guides of mounted box scrollers belonging to `view`'s session space (outside hosted owner blocks).
     private func sessionScrollFacts(in view: UIView, controller: UIViewController?) -> [OwnerUpdateWire.ScrollFact] {
         var facts: [OwnerUpdateWire.ScrollFact] = []
-        for (id, node) in views {
-            guard let sv = node.scrollView, sv.window === view.window, sv.isDescendant(of: view) else { continue }
+        for id in scrollers {
+            guard let node = views[id], let sv = node.scrollView, sv.window === view.window, sv.isDescendant(of: view) else { continue }
             if let owner = ViewPresentation.controller(for: node, layout: true), owner !== controller { continue }
             facts.append(.init(view: id, geometry: OwnerUpdateIOS.scrollGeometry(of: sv)))
         }

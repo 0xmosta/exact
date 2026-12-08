@@ -1245,7 +1245,7 @@ package final class Presenter {
         ApplyProfile.time("pass.nav") { navigation.batchApplied(batch, rowsOnly: rowsOnly) }
         #if os(iOS)
         ApplyProfile.time("pass.dragIn") { dragIn?.sync() }
-        if #available(iOS 27.1, *) { arrangements.sync() }
+        if #available(iOS 27.1, *), !rowFill { arrangements.sync() }
         #endif
         owners.writeScrollers(); flushScrollFits(); flats.flush() // and what the batch's later passes asked for
         let visibilityChanged = ariaVisibilityChanged || reparentedExisting || (batch.controls && batch.controlReads == nil)

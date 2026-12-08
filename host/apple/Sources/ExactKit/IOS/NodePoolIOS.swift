@@ -696,6 +696,10 @@ extension NodeView {
         // image, and `finishReuse` reports its size under the new id.
         buttonRasterView = nil
         if raster != nil { raster = nil }
+        if let il = imageLayer {
+            il.contents = nil
+            il.sublayers?.forEach { $0.contents = nil }
+        }
         imageSource = nil; hasPresenterFrame = false
         if symbolView == nil { image = nil }
         // Its effect is the last row's: the next row's starts afresh (LLP 1077 D12).

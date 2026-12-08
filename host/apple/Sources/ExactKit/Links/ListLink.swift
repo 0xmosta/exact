@@ -55,7 +55,7 @@ package protocol ListHosting: AnyObject {
     func changed(_ view: UInt32, user: Bool, sequenceAdvanced: Bool)
     func animationEnded(_ view: UInt32, dragging: Bool, atTarget: Bool?)
     func stopAnimation(_ view: UInt32)
-    func landed(_ view: UInt32, at now: Double)
+    @discardableResult func landed(_ view: UInt32, at now: Double) -> Int
     func advanceScrollSequence(_ view: UInt32)
     func ancestorMoving(_ view: UInt32) -> Bool
     /// List `id`'s scroll ended: a travelled window returns to the ordinary one.
@@ -146,7 +146,7 @@ final class NoLists: ListHosting {
     func changed(_ view: UInt32, user: Bool, sequenceAdvanced: Bool) {}
     func animationEnded(_ view: UInt32, dragging: Bool, atTarget: Bool?) {}
     func stopAnimation(_ view: UInt32) {}
-    func landed(_ view: UInt32, at now: Double) {}
+    @discardableResult func landed(_ view: UInt32, at now: Double) -> Int { 0 }
     func advanceScrollSequence(_ view: UInt32) {}
     func ancestorMoving(_ view: UInt32) -> Bool { false }
     func rested(_ id: UInt32) {}

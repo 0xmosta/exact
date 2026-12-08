@@ -41,10 +41,11 @@ extension NodeView {
             if kind == "image", imageSource != nil {
                 loadGeneration += 1; presenter?.session?.rasters?.cancel(id)
                 raster = nil; imageSource = nil; clearSymbol(); image = nil; presenter?.intrinsic(id, nil)
+                if imageLayer != nil { applyImageLayer() }
             }
             if kind == "iframe" || kind == "native" { updateEmbedded() }
             video?.update()
-            if !boxLayerDisplayed || drawsPaint || kind == "image" || firstDraw != nil { setNeedsDisplay() }
+            if !boxLayerDisplayed || drawsPaint || layer.contents != nil || firstDraw != nil { setNeedsDisplay() }
             return
         }
         var popoverTouched = false, fixedHiddenTouched = false, fixedHostTouched = false
@@ -198,13 +199,14 @@ extension NodeView {
         if kind == "image", storedProps["imageSource"] == nil, imageSource != nil {
             loadGeneration += 1; presenter?.session?.rasters?.cancel(id)
             raster = nil; imageSource = nil; clearSymbol(); image = nil; presenter?.intrinsic(id, nil)
+            if imageLayer != nil { applyImageLayer() }
         }
         if kind == "iframe" || kind == "native" || web != nil { updateEmbedded() }
         video?.update()
         let boxPropTouched = boxExtCleared || listMarkerTouched || groupedSepTouched || materialTouched
             || set["boxExtension"] != nil
             || (kind == "control" && (storedProps["type"] == "progress" || set["type"] != nil || set["value"] != nil || clear.contains("value")))
-        if !boxLayerDisplayed || drawsPaint || kind == "image" || boxPropTouched || hasContentTransition || firstDraw != nil {
+        if !boxLayerDisplayed || drawsPaint || boxPropTouched || hasContentTransition || firstDraw != nil {
             let wordsOnly = isParagraph && set.keys.allSatisfy { $0 == "text" } && clear.allSatisfy { $0 == "text" }
             if !wordsOnly || !canRasterText { setNeedsDisplay() }
         }

@@ -81,7 +81,7 @@ pub(crate) struct Observations {
     /// (D13, "The session's margins"), in the document's space.
     pub(crate) session_margins: [f32; 4],
     /// Each reader's input, what its lengths resolve against.
-    inputs: IdMap<u32, Observed>,
+    pub(super) inputs: IdMap<u32, Observed>,
     /// Each reader's last measurement: its readout.
     readouts: IdMap<u32, Readout>,
     /// The readers, boxes that ignore and parents of bars the last solve left
@@ -186,6 +186,10 @@ impl Observations {
     }
 
     /// `inputs` taken as the readers' own, as a trial solved them.
+    pub(super) fn has_readout(&self, slot: u32) -> bool {
+        self.readouts.contains_key(&slot)
+    }
+
     pub(crate) fn carry(&mut self, inputs: Vec<(u32, Observed)>) {
         self.inputs.extend(inputs);
     }
