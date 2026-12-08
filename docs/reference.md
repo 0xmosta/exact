@@ -7170,6 +7170,7 @@ written (LLP 1133.019 D14, D15):
 
 ```ts
 export const grants = 'fs.read app:/tmp\nfs.write app:/tmp';
+await storage.fs.mkdir('app:/tmp/edits');
 // the editor's angle, and the crop in the turned photo's pixels
 const saved = await storage.fs.transformImage(photo, `app:/tmp/edits/${n}`,
   { rotate: edit.angle, crop: edit.crop });
@@ -7177,7 +7178,9 @@ const saved = await storage.fs.transformImage(photo, `app:/tmp/edits/${n}`,
 ```
 
 Its grants, queue, atomic write and refusals are `compressImage`'s, with
-`outside` for a crop that misses and no `unfit`. macOS and iOS encode JPEG, PNG
+`outside` for a crop that misses and no `unfit`. As for `compressImage`, create
+`to`'s parent directory first with `storage.fs.mkdir`, which succeeds when it
+already exists, or the write fails with `ENOENT`. macOS and iOS encode JPEG, PNG
 and HEIC; the web encodes PNG, and JPEG and WebP where the browser does, and a
 canvas keeps no metadata, colour space but sRGB or gain map, so there the
 record says `colorSpace: 'srgb'`, `hdr: false` and `metadata: 'none'` whatever
