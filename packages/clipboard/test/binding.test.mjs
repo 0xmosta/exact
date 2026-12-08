@@ -247,7 +247,7 @@ test('a bake serving several hosts fails closed where it cannot ask the host, or
       expect([why, promised.startsWith(`${PROMISED} (a development build serving several hosts could not ask this one: `)]).toEqual([why, true]);
       const png = await said(write([new ClipboardItem({ 'image/png': 'app:/x.png' })]));
       expect([why, png.startsWith(`${PNG} (a development build`)]).toEqual([why, true]);
-      // Text given at the call is admitted by every declared answer.
+      // Resolved text is admitted by every answer of the source's implementation targets (Android's).
       expect([why, await said(write([new ClipboardItem({ 'text/plain': 'now' })]))]).toEqual([why, 'ok']);
     });
   }
