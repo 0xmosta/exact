@@ -190,7 +190,7 @@ struct Em<'a> {
     /// Per-node and per-arm `sharedElement` arrival summaries (`motion.rs`).
     shared: motion::SharedPlan,
     baked: Option<&'a contract::web_bake::BakedAnswers>,
-    set_positions: Vec<(PropId, Option<String>)>,
+    aria_numbers: Vec<(PropId, Option<String>)>,
 }
 
 #[cfg(test)]
@@ -294,7 +294,7 @@ pub fn emit_with_answers(
         routes: navigation::deferred_route_sites(plan),
         path_arms: sites::instance_paths(plan),
         baked,
-        set_positions: said::plan_set_positions(plan),
+        aria_numbers: said::plan_aria_numbers(plan),
     };
     em.heights = em.drag_targets(PropId::HeightDragFor);
     em.transforms = em.drag_targets(PropId::TransformDragFor);

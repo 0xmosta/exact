@@ -9,8 +9,14 @@ use crate::generated::{PropId, PropKind};
 use crate::NodeType;
 use smol_str::SmolStr;
 
-/// Refusal detail shared by every non-web target for authored set positions.
-pub const ARIA_SET_NATIVE_REFUSAL: &str = "native reporting of a written position is not built yet (expo/exact#2779); until then, put the position in the label text";
+/// Why a native, terminal or watchOS build refuses a written position or
+/// count (LLP 1166.001 D3).
+const ARIA_NUMBER_NATIVE_REFUSAL: &str = "native reporting of a written position or count is not built yet (expo/exact#2779); until then, put it in the label text";
+
+/// Why every build but the web refuses a row number on a grid built from
+/// boxes, which stays refused once native hosts report the rest (LLP
+/// 1166.001 D3).
+const ARIA_GRID_NATIVE_REFUSAL: &str = "a native host presents only a real `table` as a table, so a grid built from boxes has no row numbers there (LLP 1166.001 D3); remove it and put the row's place, or the row count, in the label text";
 
 impl PropId {
     /// Whether this ARIA prop admits `option<bool>`: `none` clears or omits the
@@ -74,13 +80,62 @@ impl PropId {
         }
     }
 
-    /// The author-facing name and minimum for a set position attribute.
-    pub fn aria_set_number(self) -> Option<(&'static str, i32)> {
+    /// The author-facing name and minimum of a whole-number ARIA position or
+    /// count, whose maximum is `i32::MAX` (LLP 1166.001 D3).
+    pub fn aria_number(self) -> Option<(&'static str, i32)> {
         match self {
             Self::AccessibilityPosInSet => Some(("aria-posinset", 1)),
             Self::AccessibilitySetSize => Some(("aria-setsize", -1)),
+            Self::AccessibilityRowCount => Some(("aria-rowcount", 0)),
+            Self::AccessibilityRowIndex => Some(("aria-rowindex", 1)),
             _ => None,
         }
+    }
+
+    /// Why every build but the web refuses this written position or count
+    /// on an element whose HTML tag is `tag` (LLP 1166.001 D3): a row number
+    /// on anything but a `table` or a `tr` is a grid built from boxes. `None`
+    /// for any other prop.
+    pub fn aria_number_refusal(self, tag: Option<&str>) -> Option<&'static str> {
+        let table = match self {
+            Self::AccessibilityRowCount => "table",
+            Self::AccessibilityRowIndex => "tr",
+            _ => return self.aria_number().map(|_| ARIA_NUMBER_NATIVE_REFUSAL),
+        };
+        Some(if tag == Some(table) {
+            ARIA_NUMBER_NATIVE_REFUSAL
+        } else {
+            ARIA_GRID_NATIVE_REFUSAL
+        })
+    }
+}
+
+/// Whether a view whose HTML tag is `semantic_tag` (`None` for a `div`) is a
+/// plain box, which can receive content a `portal` moves (LLP 1013.002 D3).
+/// The runner places by it and the compiler proves by it;
+/// host/web-js/portal.js `PLAIN` holds the same tags.
+pub fn plain_box(semantic_tag: Option<&str>) -> bool {
+    matches!(
+        semantic_tag,
+        None | Some("main" | "section" | "article" | "aside" | "nav" | "footer")
+    )
+}
+
+/// The roles of the items a virtualized list whose role is `owner` numbers
+/// (a list with no role is a `list`): the web writes a row's position on
+/// the row's root, or on the element its `swipeContent` names, whichever
+/// has one of these (host/web/navigation/lists.js, `itemRoles`, holds the
+/// same table).
+pub fn list_item_roles(owner: &str) -> &'static [&'static str] {
+    match owner {
+        "list" | "directory" => &["listitem"],
+        "listbox" => &["option"],
+        "menu" | "menubar" => &["menuitem", "menuitemcheckbox", "menuitemradio"],
+        "grid" => &["row"],
+        "tablist" => &["tab"],
+        "radiogroup" => &["radio"],
+        "feed" => &["article"],
+        _ => &[],
     }
 }
 

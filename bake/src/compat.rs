@@ -304,11 +304,11 @@ pub(crate) fn compatibility_id_inner(
     let other = crate::icon_rules::shipped(app_dir, plan, out.as_deref())?;
     let ships = other.as_ref().or(plan);
     let shipped = || ships.into_iter().chain(entries.values().map(|e| &e.plan));
-    let has_set = match (
-        check_web_only(app_dir, Some(requested_platform), target, shipped()),
+    let has_numbers = match (
+        crate::web_only::check(app_dir, Some(requested_platform), target, shipped()),
         refuse_unrun_commands(shipped(), requested_platform),
     ) {
-        (Ok(has_set), Ok(())) => has_set,
+        (Ok(has_numbers), Ok(())) => has_numbers,
         (Err(a), Err(b)) => return Err(format!("{a}\n{b}")),
         (Err(e), Ok(())) | (Ok(_), Err(e)) => return Err(e),
     };
@@ -394,7 +394,7 @@ pub(crate) fn compatibility_id_inner(
         routes::apply(&mut compat, plan);
         crate::controls::derive(&mut compat, plan, manifest, platform, target)?;
     }
-    if has_set && requested_platform == "web" && platform != "web" {
+    if has_numbers && requested_platform == "web" && platform != "web" {
         compat.inputs["platform"] = serde_json::Value::String("web".into());
         compat.id = compatibility_digest(&compat.inputs);
     }
@@ -416,55 +416,6 @@ pub(crate) fn compatibility_id_inner(
         )?;
     }
     Ok(compat)
-}
-
-pub(crate) fn check_web_only<'a>(
-    app: &Path,
-    platform: Option<&str>,
-    target: &str,
-    plans: impl IntoIterator<Item = &'a exact_plan::Plan>,
-) -> Result<bool, String> {
-    use exact_kernel::PropId;
-    use exact_plan::{BindingKind::Prop, EventKind::*};
-    use std::collections::BTreeSet;
-    let comp_p = platform.map(|p| [p, "android"][usize::from(target.contains("android"))]);
-    let (do_comp, do_set) = (
-        comp_p.is_some_and(|p| !matches!(p, "web" | "linux" | "windows" | "android")),
-        platform != Some("web"),
-    );
-    let (mut comp, mut set) = (BTreeSet::new(), BTreeSet::new());
-    for p in plans {
-        let hs = p.handlers.iter().filter(|_| do_comp);
-        let c = hs.filter(|h| matches!(h.event, Compositionend | Compositionstart));
-        comp.extend(c.map(|h| h.event.name()));
-        let bs = p.bindings.iter().filter(|b| b.kind == Prop);
-        set.extend(bs.filter_map(|b| Some(PropId::from_wire(b.id)?.aria_set_number()?.0)));
-    }
-    let has_set = !set.is_empty();
-    let join = |s: BTreeSet<&str>| s.into_iter().collect::<Vec<_>>().join(", ");
-    let (app, mut errs) = (app.display(), Vec::new());
-    if let (false, Some(p)) = (comp.is_empty(), comp_p) {
-        errs.push(format!("{app}: {p} does not support {}", join(comp)));
-    }
-    if do_set && has_set {
-        let hosts = [
-            "tvos", "watchos", "android", "ios", "macos", "darwin", "windows", "linux",
-        ];
-        let known = || hosts.into_iter().find(|p| target.contains(p));
-        let who = (target.matches('-').count() >= 2)
-            .then(known)
-            .flatten()
-            .or(platform.filter(|p| !p.is_empty()))
-            .or_else(known)
-            .map(|p| if p == "darwin" { "macos" } else { p })
-            .or_else(|| (!target.is_empty()).then_some(target))
-            .unwrap_or("non-web target");
-        let (list, why) = (join(set), exact_kernel::props::ARIA_SET_NATIVE_REFUSAL);
-        errs.push(format!("{app}: {who} does not support {list}: {why}"));
-    }
-    errs.is_empty()
-        .then_some(has_set)
-        .ok_or_else(|| errs.join("\n"))
 }
 
 /// The faced tools compiled into this binary's doors (LLP 1133.023 D8, LLP 1111.000 D1).

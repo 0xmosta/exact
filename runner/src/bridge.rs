@@ -319,7 +319,7 @@ pub fn prop_value(
                     && n.fract() == 0.0
                     && *n >= i64::MIN as f64
                     && *n < -(i64::MIN as f64)
-                    && prop.aria_set_number().is_none_or(|(_, min)| {
+                    && prop.aria_number().is_none_or(|(_, min)| {
                         (f64::from(min)..=f64::from(i32::MAX)).contains(n)
                     }) =>
             {

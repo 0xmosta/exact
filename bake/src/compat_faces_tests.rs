@@ -127,6 +127,30 @@ fn unsupported_bakes_refuse_composition_handlers_and_supported_ones_admit_them()
     }
 }
 
+/// A real table's row numbers are owed natively, as set positions are; a
+/// grid built from boxes is told it will never be a native table.
+#[test]
+fn native_bakes_refuse_row_numbers_with_the_reason_for_their_element() {
+    let dir = app("row-numbers");
+    let src = "component Repro\n  view\n    column\n      table aria-rowcount=100\n        tr aria-rowindex=40\n          td\n            text \"A\"\n      column role=\"grid\" aria-rowcount=250\n        row role=\"row\" aria-rowindex=12\n          text \"B\" role=\"gridcell\"\n      row role=\"tablist\"\n        button \"Slide 2\" role=\"tab\" aria-posinset=2 aria-setsize=6\n";
+    std::fs::write(dir.join("app.contract"), src).unwrap();
+    let mut manifest = Manifest::read(&dir).unwrap();
+    manifest.json["deploy"]["store"] = serde_json::json!({ "windows": "0" });
+    let id = |p, t| super::compatibility_id(&dir, p, t, &manifest, Some(""), false);
+    for (p, t) in TARGETS {
+        let named = if t.contains("tvos") { "tvos" } else { p };
+        match id(p, t) {
+            Ok(compat) => assert_eq!((p, &compat.inputs["platform"]), ("web", &"web".into())),
+            Err(e) => assert!(
+                p != "web"
+                    && e.contains(&format!("{named} does not support aria-posinset, aria-rowcount, aria-rowindex, aria-setsize: native reporting of a written position or count is not built yet (expo/exact#2779)"))
+                    && e.contains(&format!("{named} does not support aria-rowcount, aria-rowindex: a native host presents only a real `table` as a table, so a grid built from boxes has no row numbers there (LLP 1166.001 D3); remove it and put the row's place, or the row count, in the label text")),
+                "{p}/{t}: {e}"
+            ),
+        }
+    }
+}
+
 #[test]
 fn native_bakes_refuse_set_positions_by_name_and_web_admits_them() {
     let dir = app("set-position");

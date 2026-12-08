@@ -26,7 +26,7 @@ use super::element::{
     svg_props_of, tag_of,
 };
 use super::fonts::font_names_for_runner;
-use super::roles::{list_item_role, menu_for_children, virtual_row, RowProjection};
+use super::roles::{list_item_role, menu_for_children, menu_item, virtual_row, RowProjection};
 use super::{layers, Host};
 
 #[path = "document_assets.rs"]
@@ -969,6 +969,11 @@ impl<S: Source> Walk<'_, '_, S> {
             row
         };
         let row = row.and_then(|projection| projection.apply(id, &mut attrs));
+        if menu_item(&node, tag, in_menu) {
+            debug_assert!(!attrs.iter().any(|(name, _)| name == "role"));
+            attrs.push(("role".into(), Some("menuitem".into())));
+            attrs.push(("data-exact-menuitem".into(), None));
+        }
         // `navigation.project`: routes other than the selected one (and the
         // one under a selected modal) are hidden; every route but the
         // selected one is inert.

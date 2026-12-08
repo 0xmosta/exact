@@ -23,6 +23,7 @@ mod preload;
 mod reach;
 mod receipt;
 mod sandbox;
+mod web_only;
 mod widgets;
 mod windows_resources;
 

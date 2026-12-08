@@ -303,7 +303,7 @@ pub(crate) struct Lowerer<'a> {
     /// The element whose attributes are lowered has element children, which
     /// inherit its text rows (stage 6 C: no type token that varies there).
     pub(crate) element_children: bool,
-    pub(crate) set_numbers: std::cell::OnceCell<roles::AuthoredSetNumbers>,
+    pub(crate) aria_numbers: std::cell::OnceCell<roles::AuthoredNumbers>,
     /// How many element levels below the node being lowered a list's rows
     /// are: 1 says it is one (LLP 1121 D8, `ElementStep::rows`).
     pub(crate) row_depth: u8,
@@ -533,7 +533,7 @@ fn lower_with_sites(
         svg_depth: 0,
         in_dl_group: false,
         element_children: false,
-        set_numbers: Default::default(),
+        aria_numbers: Default::default(),
         row_depth: 0,
         parent_positioned: true,
         site_parent: None,
@@ -1422,7 +1422,6 @@ impl<'a> Lowerer<'a> {
                 bindings.push(prop_row(prop, code, a.written));
             }
             tags::AttrTarget::Prop(prop) => {
-                roles::check_set_number(self, prop, a)?;
                 let glass;
                 values::check_numeric_prop(a, prop, scope, &self.types.shapes)?;
                 let aria_bool = values::aria_bool_literal(&a.name, prop, &a.value);

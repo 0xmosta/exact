@@ -870,6 +870,9 @@ impl Lowerer<'_> {
             }
             if let Some(e) = crate::handlers::unheard_toggle(tag, expanded, a)
                 .or_else(|| crate::handlers::swipe::refusal(tag, expanded, a))
+                .or_else(|| {
+                    crate::roles::number_refusal(self, tag, expanded, (*span, *instance), a)
+                })
             {
                 // Once for a component used more than once, whose uses share the written span
                 if !self.errors.iter().any(|x| x.id == e.id && x.span == e.span) {
@@ -1188,25 +1191,14 @@ impl Lowerer<'_> {
                     }
                 }
             }
-            let mut at = 0;
-            out.retain(|_| {
-                let keep = alive[at];
-                at += 1;
-                keep
-            });
-            let mut at = 0;
-            out_cs.retain(|_| {
-                let keep = alive[at];
-                at += 1;
-                keep
-            });
+            fn keep<T>(v: &mut Vec<T>, alive: &[bool]) {
+                let mut i = alive.iter();
+                v.retain(|_| *i.next().unwrap());
+            }
+            keep(&mut out, &alive);
+            keep(&mut out_cs, &alive);
             if let Some(o) = &mut out_origins {
-                let mut at = 0;
-                o.retain(|_| {
-                    let keep = alive[at];
-                    at += 1;
-                    keep
-                });
+                keep(o, &alive);
             }
             bindings = out;
             origins = out_origins;

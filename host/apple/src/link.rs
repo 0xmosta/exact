@@ -717,6 +717,33 @@ impl<D: DataSource> Links<D> {
     }
 }
 
+/// Refuses, each by name, what no Apple host runs or presents: the document
+/// form `scrollBy(x, y)` (LLP 1010 §6.5), written ARIA positions and row
+/// numbers (LLP 1166.001 D3), and `-exact-control-size` on `input type="file"`
+/// or `input type="color"` (LLP 1069.011.001 D8), which a development loop's
+/// generation brings without the bake that refuses them.
+pub(crate) fn check_supported(plan: &exact_plan::Plan) -> Result<(), crate::HostError> {
+    let scroll = exact_runner::uses::runs_document_scroll_by(plan)
+        .then(|| "`scrollBy(x, y)` is unavailable on Apple hosts".to_string());
+    let numbers = exact_runner::uses::refuse_aria_numbers(plan, "Apple hosts").err();
+    let file_size = exact_runner::uses::file_input_uses_control_size(plan).then(|| {
+        "`-exact-control-size` is unavailable on `input type=\"file\"` on Apple hosts".to_string()
+    });
+    let color_size = exact_runner::uses::color_input_uses_control_size(plan).then(|| {
+        "`-exact-control-size` is unavailable on `input type=\"color\"` on Apple hosts".to_string()
+    });
+    let refused: Vec<String> = scroll
+        .into_iter()
+        .chain(numbers)
+        .chain(file_size)
+        .chain(color_size)
+        .collect();
+    match refused.is_empty() {
+        true => Ok(()),
+        false => Err(crate::HostError::Unsupported(refused.join("; "))),
+    }
+}
+
 /// The capabilities `plan` uses that `linked` lacks, by name; `None` when
 /// it links them all. A `data:` image that is an SVG uses SVG, as the bake
 /// counts it, so a plan applied after the bake is held to the same rule; a
@@ -742,26 +769,6 @@ pub fn missing(plan: &exact_plan::Plan, linked: Uses) -> Option<String> {
     }
     let missing = uses.beyond(linked);
     (!missing.is_empty()).then(|| missing.to_string())
-}
-
-/// Refuse plan features Apple hosts do not honour (LLP 1010 §6.5, LLP 1069.011.001 D8).
-pub(crate) fn check_supported(plan: &exact_plan::Plan) -> Result<(), crate::HostError> {
-    if exact_runner::uses::runs_document_scroll_by(plan) {
-        return Err(crate::HostError::Unsupported(
-            "`scrollBy(x, y)` is unavailable on Apple hosts",
-        ));
-    }
-    if exact_runner::uses::file_input_uses_control_size(plan) {
-        return Err(crate::HostError::Unsupported(
-            "`-exact-control-size` is unavailable on `input type=\"file\"` on Apple hosts",
-        ));
-    }
-    if exact_runner::uses::color_input_uses_control_size(plan) {
-        return Err(crate::HostError::Unsupported(
-            "`-exact-control-size` is unavailable on `input type=\"color\"` on Apple hosts",
-        ));
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1085,6 +1092,30 @@ mod tests {
             200.,
         )
         .is_ok());
+    }
+
+    /// A development loop's generation reaches the host without a bake, so
+    /// boot refuses a written ARIA number by name, as the bake would, beside
+    /// any other refusal.
+    #[test]
+    fn a_written_aria_number_is_refused_at_apple_boot() {
+        let grid = contract::compile(
+            "component A\n  action down\n    scrollBy(0, 200)\n  view\n    column role=\"grid\" aria-rowcount=100\n      button \"Down\" press=down\n",
+        )
+        .unwrap()
+        .encode();
+        let refused = crate::Host::boot(
+            &grid,
+            (),
+            Box::new(exact_kernel::MonospaceMeasurer::default()),
+            300.,
+            200.,
+        )
+        .map(|_| ());
+        assert!(
+            matches!(&refused, Err(crate::HostError::Unsupported(why)) if why.starts_with("`scrollBy(x, y)` is unavailable on Apple hosts; `aria-rowcount` is unavailable on Apple hosts: a native host presents only a real `table`")),
+            "{refused:?}"
+        );
     }
 
     #[test]

@@ -758,7 +758,7 @@ pub fn plan_graph_entry(
     if let Some(c) = check_platform {
         crate::compat::check_control_size(app, c, [&plan])?;
     }
-    crate::compat::check_web_only(app, p, target, [&plan])?;
+    crate::web_only::check(app, p, target, [&plan])?;
     let mut inputs = inputs.clone();
     if !target.contains("watchos") {
         crate::icon_rules::raster_inputs(app, &mut inputs, [&plan])?;

@@ -143,9 +143,8 @@ fn attrs<'a>(tag: &str, attrs: impl IntoIterator<Item = &'a Attr>, errors: &mut 
                 "the watch lifts nothing to drag; remove `dataTransfer` from the watch entry",
             )),
             Some(AttrTarget::Prop(p) | AttrTarget::InvertedBoolProp(p)) if !admits_prop(p) => {
-                let why = p.aria_set_number().map_or(
+                let why = p.aria_number_refusal(Some(tag)).unwrap_or(
                     "the watch driver does not draw this prop; remove it from the watch entry",
-                    |_| exact_kernel::props::ARIA_SET_NATIVE_REFUSAL,
                 );
                 errors.push(fail("watch-prop", why));
             }
@@ -521,15 +520,27 @@ mod tests {
     }
 
     #[test]
-    fn set_positions_are_refused_by_name() {
-        let src = "component Root\n  view\n    column role=\"listbox\" aria-label=\"Fruits\"\n      text \"Apple\" role=\"option\" aria-posinset=5 aria-setsize=100\n";
+    fn positions_and_counts_are_refused_with_the_reason_for_their_element() {
+        let src = "component Root\n  view\n    column role=\"listbox\" aria-label=\"Fruits\"\n      text \"Apple\" role=\"option\" aria-posinset=5 aria-setsize=100\n    column role=\"grid\" aria-rowcount=10\n      row role=\"row\" aria-rowindex=2\n        text \"A\" role=\"gridcell\"\n    table aria-rowcount=10\n      tr aria-rowindex=2\n        td\n          text \"A\"\n";
         let errs = check(&contract_syntax::parse(src).unwrap()).unwrap_err();
-        assert_eq!(errs.len(), 2);
-        for (e, n) in errs.iter().zip(["aria-posinset", "aria-setsize"]) {
+        let props: Vec<_> = errs.iter().filter(|e| e.id == "watch-prop").collect();
+        let (owed, boxes) = (
+            "expo/exact#2779",
+            "a grid built from boxes has no row numbers",
+        );
+        let expected = [
+            ("aria-posinset", owed),
+            ("aria-setsize", owed),
+            ("aria-rowcount", boxes),
+            ("aria-rowindex", boxes),
+            ("aria-rowcount", owed),
+            ("aria-rowindex", owed),
+        ];
+        assert_eq!(props.len(), expected.len(), "{errs:?}");
+        for (e, (name, why)) in props.iter().zip(expected) {
             assert!(
-                e.id == "watch-prop"
-                    && e.message.contains(n)
-                    && e.message.contains("expo/exact#2779")
+                e.message.contains(name)
+                    && e.message.contains(why)
                     && e.message.contains("label text"),
                 "{e}"
             );

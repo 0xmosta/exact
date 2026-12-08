@@ -15,6 +15,7 @@ mod answer_source;
 mod app_action_snapshots;
 mod app_icon;
 mod aria;
+mod aria_numbers;
 mod aria_option_bool;
 mod arrangement;
 mod aspect_fit;

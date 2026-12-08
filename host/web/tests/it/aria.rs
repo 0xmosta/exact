@@ -388,6 +388,89 @@ fn rust_document_and_checkpoint_omit_empty_attributes_with_no_side_record() {
     exact_web::document::read_checkpoint(&checkpoint).unwrap();
 }
 
+#[test]
+fn set_positions_on_other_roles_and_row_numbers_are_written_as_authored() {
+    let plan = contract::compile(
+        r#"component App
+  state many = true
+  state selectRole = "combobox"
+  state url = "/paste"
+  state linkRole = "link"
+  view
+    column
+      row role="tablist" aria-label="Slides"
+        button "Slide 2" role="tab" aria-posinset=2 aria-setsize=6
+      ul
+        li aria-posinset=5 aria-setsize=12
+          text "Item"
+      table aria-rowcount=100
+        tr aria-rowindex=40
+          td
+            text "Cell"
+      column role="grid" aria-label="Data" aria-rowcount=250
+        row role="row" aria-rowindex=12
+          text "Cell" role="gridcell"
+      column role="menu" aria-label="Edit"
+        button "Cut" aria-posinset=3 aria-setsize=5
+        link href=url role=linkRole testId="menu-link"
+          text "Paste"
+      select multiple=many role=selectRole testId="multi-select"
+        option value="a"
+          text "A"
+"#,
+    )
+    .unwrap();
+    let (host, create) = Host::boot(
+        &plan.encode(),
+        caltrain_data::Caltrain,
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let doc = host.document().unwrap().root;
+    // A menu's plain button is served as the `menuitem` its position counts
+    // in, as menu-rows.js makes it once it loads.
+    let cut = doc
+        .split('<')
+        .find(|tag| tag.starts_with("button") && tag.contains("aria-posinset=\"3\""))
+        .unwrap_or_else(|| panic!("{doc}"));
+    assert!(
+        cut.contains(" role=\"menuitem\"") && cut.contains(" data-exact-menuitem"),
+        "{cut}"
+    );
+    let menu_link = doc
+        .split('<')
+        .find(|tag| tag.starts_with("a ") && tag.contains("data-testid=\"menu-link\""))
+        .unwrap_or_else(|| panic!("{doc}"));
+    assert!(
+        menu_link.contains(" role=\"menuitem\"") && menu_link.contains(" data-exact-menuitem"),
+        "{menu_link}"
+    );
+    let multi_select = doc
+        .split('<')
+        .find(|tag| tag.starts_with("select ") && tag.contains("data-testid=\"multi-select\""))
+        .unwrap_or_else(|| panic!("{doc}"));
+    assert!(
+        multi_select.contains(" multiple") && multi_select.contains(" role=\"combobox\""),
+        "{multi_select}"
+    );
+    for (name, value) in [
+        ("aria-posinset", "2"),
+        ("aria-setsize", "6"),
+        ("aria-posinset", "5"),
+        ("aria-setsize", "12"),
+        ("aria-rowcount", "100"),
+        ("aria-rowindex", "40"),
+        ("aria-rowcount", "250"),
+        ("aria-rowindex", "12"),
+    ] {
+        let batch = format!("\"{name}\":\"{value}\"");
+        let served = format!("{name}=\"{value}\"");
+        assert!(create.contains(&batch), "{batch}: {create}");
+        assert!(doc.contains(&served), "{served}: {doc}");
+    }
+}
+
 /// Issue #2780 (part 2): `option<bool>` on bool ARIA and bool-accepting word
 /// ARIA omits the attribute on `none` in wasm batches and served HTML, writes
 /// `"false"` / `"true"` on `some(false)` / `some(true)`, and clears it when

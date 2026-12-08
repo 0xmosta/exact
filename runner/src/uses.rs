@@ -12,6 +12,7 @@
 
 use exact_kernel::{NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Plan, Stdlib, StrId};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 mod apple;
@@ -993,6 +994,49 @@ pub fn runs_document_scroll_by(plan: &Plan) -> bool {
     runs_command(plan, |name, argc| name == "scrollBy" && argc == 2)
 }
 
+/// The written ARIA positions and row numbers the plan binds (LLP 1166.001
+/// D3), each name under why a host other than the web refuses it on the
+/// node's tag ([`PropId::aria_number_refusal`]).
+pub fn aria_numbers(plan: &Plan) -> BTreeMap<&'static str, BTreeSet<&'static str>> {
+    let mut numbers = BTreeMap::<_, BTreeSet<_>>::new();
+    // Only a node carries prop rows; a state part or media rule carries styles.
+    for node in plan.nodes.iter() {
+        let rows = || {
+            (node.bindings.iter())
+                .map(|b| plan.binding(b))
+                .filter(|b| b.kind == BindingKind::Prop)
+        };
+        let tag = rows().find(|b| b.id == PropId::SemanticTag as u16);
+        let tag = tag.and_then(|b| constant_str(plan, plan.code(b.expr)));
+        for prop in rows().filter_map(|b| PropId::from_wire(b.id)) {
+            if let (Some((name, _)), Some(why)) =
+                (prop.aria_number(), prop.aria_number_refusal(tag))
+            {
+                numbers.entry(why).or_default().insert(name);
+            }
+        }
+    }
+    numbers
+}
+
+/// Refuses on `host`, which is not the web, a plan that binds a written ARIA
+/// position or row number (LLP 1166.001 D3). A native bake refuses such a
+/// plan; this refuses one that reaches the host without a bake, as a
+/// development loop's generation does.
+pub fn refuse_aria_numbers(plan: &Plan, host: &str) -> Result<(), String> {
+    let refusals: Vec<String> = (aria_numbers(plan).iter())
+        .map(|(why, names)| {
+            let names: Vec<_> = names.iter().map(|n| format!("`{n}`")).collect();
+            let verb = ["are", "is"][usize::from(names.len() == 1)];
+            format!("{} {verb} unavailable on {host}: {why}", names.join(", "))
+        })
+        .collect();
+    match refusals.is_empty() {
+        true => Ok(()),
+        false => Err(refusals.join("; ")),
+    }
+}
+
 fn writes_control_size(plan: &Plan, id: NodesId, bindings: exact_plan::BindingsRange) -> bool {
     let sized = |range: exact_plan::BindingsRange| {
         range.iter().map(|b| plan.binding(b)).any(|b| {
@@ -1337,6 +1381,38 @@ mod window_tests {
         assert!(!super::runs_document_scroll_by(&plan(
             "scrollBy(\"port\", 0, 200)"
         )));
+    }
+
+    /// A host other than the web names each written ARIA number with the
+    /// reason for its element; a list's own numbering is no binding.
+    #[test]
+    fn a_written_aria_number_is_refused_by_name_with_its_reason() {
+        let plan = |view: &str| {
+            let source = format!("component A\n  state items = [\"a\"]\n  view\n{view}");
+            contract::compile(&source).unwrap_or_else(|e| panic!("{source}: {e:?}"))
+        };
+        let refused = super::refuse_aria_numbers(
+            &plan("    column\n      table aria-rowcount=9\n      column role=\"grid\" aria-rowcount=9\n        row role=\"row\" aria-rowindex=2\n      text \"A\" role=\"option\" aria-posinset=1\n"),
+            "Apple hosts",
+        )
+        .unwrap_err();
+        let native = exact_kernel::PropId::AccessibilityPosInSet.aria_number_refusal(None);
+        let grid = exact_kernel::PropId::AccessibilityRowCount.aria_number_refusal(None);
+        assert_eq!(
+            refused,
+            format!(
+                "`aria-rowcount`, `aria-rowindex` are unavailable on Apple hosts: {}; `aria-posinset`, `aria-rowcount` are unavailable on Apple hosts: {}",
+                grid.unwrap(),
+                native.unwrap()
+            )
+        );
+        assert_eq!(
+            super::refuse_aria_numbers(
+                &plan("    list virtualized=true role=\"listbox\" height=100\n      for item in items key=item\n        text item role=\"option\"\n"),
+                "Apple hosts",
+            ),
+            Ok(())
+        );
     }
 
     #[test]

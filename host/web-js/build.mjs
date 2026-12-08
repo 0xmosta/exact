@@ -854,7 +854,7 @@ writeFileSync(resolve(gen, 'main-server.js'), [
   ...(existsSync(resolve(gen, 'markdown.flag')) ? ["import { compileReaders } from './markdown.js';", 'globalThis.__markdown = () => compileReaders(markdownPaths, planResources.map(g => g.r));'] : []),
   "import { viewportFacts } from './facts.js';",
   "import { answers } from './checkpoint.js';",
-  "import { markBars, routeTitle } from './navigation.js';",
+  `import { markBars, ${dialogs ? 'markMenuItems, ' : ''}routeTitle } from './navigation.js';`,
   "import { markRoutes } from './document.js';",
   ...(ts ? ["import './ts-link.js';", "import { unfinishedIO } from './ts-fetch.js';"] : []),
   ...(rustHost.clock ? ["import './rust-link.js';"] : []),
@@ -923,6 +923,8 @@ writeFileSync(resolve(gen, 'main-server.js'), [
   '  await waitForSettle(() => !outstanding(), end, true);',
   '  markBars(document.getElementById("exact-root")); // the bars the glue marks, so their symbols are the size they will be',
   '  markRoutes(document.getElementById("exact-root")); Hooks.documentScroll?.mark(); // a hidden route\'s page scroller is off the page',
+  // The page carries the roles menu-rows.js gives where the page loads it.
+  ...(dialogs ? ['  markMenuItems(document.getElementById("exact-root"));'] : []),
   '  const hero = document.heroPreload(); // before the root is written: it marks the hero <img>',
   '  const root = document.getElementById("exact-root");',
   '  return { root: document.rootHTML(resolvedLanguage()?.[1]), hero, title: Head.headTitle ?? routeTitle(root), description: Head.headDescription, image: Head.headImage, canonical: Head.headCanonical, robots: Head.headRobots, themeColor: Head.headThemeColor,',

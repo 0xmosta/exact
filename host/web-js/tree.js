@@ -1,7 +1,7 @@
 // The element tree: elements built or adopted from a rendered page, their props and styles, and view ids.
 import { markdownText } from './markdown.js';
 import { oneActivation, suppressedInvocation, releaseAsset as rel, assetUrl } from './elements.js';
-import { listRow, listOwner, fieldText, renderMarkup, adoptVirtualRowPosition, linkHref, htmlAnchor, writeLinkHref, refreshLinkHrefs } from './navigation.js';
+import { listRow, listOwner, fieldText, renderMarkup, adoptVirtualRowPosition, authorRole, projectedRole, linkHref, htmlAnchor, writeLinkHref, refreshLinkHrefs } from './navigation.js';
 import { Refusal } from './shape.js';
 import { declare } from './declarations.js';
 import { backdropValue as backdropCss } from './backdrop.js';
@@ -119,6 +119,8 @@ function adopt(p, tag, cls, attrs) {
     e.style.removeProperty('isolation');
   if (cls !== 0 && e.getAttribute('class') !== 'c' + cls) e.setAttribute('class', 'c' + cls);
   if (attrs) {
+    // The served page marks a role the menu projection wrote; this branch's own replaces it.
+    if ('role' in attrs) authorRole(e);
     // A served link's `rel` and `target` are links.js's to write, once its bound props have their first values: after
     // this construction, which is synchronous.
     const link = Links && tag === 'a';
@@ -303,10 +305,33 @@ export function Pm(e, rules, baseZi) {
   onEnd(() => { for (const [m] of queries) m.removeEventListener?.('change', onChange); });
 }
 /** Clear stale DOM attributes for literal `""` props stripped by `omits_empty`
- * or omitted set-position props when adoption reuses a served element from
+ * or omitted ARIA positions and counts when adoption reuses a served element from
  * another branch, keeping positions owned by virtualized lists. */
 export function Po(e, names) {
   if (Adopt) for (const name of names) if (e.hasAttribute(name) && !(e.$listRoleOwner && (name === 'aria-posinset' || name === 'aria-setsize'))) e.removeAttribute(name);
+}
+// The role an element has natively, read from its live attributes (host/web/src/roles.rs `implicit_role`).
+const nativeRole = e => {
+  const tag = e.localName;
+  if (tag === 'button') return 'button';
+  if (tag === 'input') { const t = e.getAttribute('type'); return t === 'checkbox' || t === 'radio' ? t : null; }
+  if (LINK_HREFS && htmlAnchor(e)) return e.hasAttribute('href') ? 'link' : null;
+  if (tag === 'progress') return 'progressbar';
+  if (tag === 'select') return e.hasAttribute('multiple') ? null : 'combobox';
+  return null;
+};
+// A bound `role`, kept as `$role`. One that restates the native role is none, as the Rust renderer's `props_of` has
+// it, and none leaves a role the menu projection gave. `P` writes it again when `href` or `multiple` changes the
+// native role.
+function writeRole(e, authored) {
+  const v = authored != null && authored === nativeRole(e) ? null : authored;
+  if (v == null) {
+    if (e.hasAttribute('role') && !projectedRole(e)) e.removeAttribute('role');
+  } else {
+    if (e.getAttribute('role') !== v) e.setAttribute('role', v);
+    authorRole(e);
+  }
+  Hooks.listRoles?.(e);
 }
 /** A dynamic prop, by the DOM name the live host uses (`applyProps`).
  * `fallback` is a fallback string for `tabindex`/`decoding`, or `1` (`element_semantic.rs`
@@ -350,8 +375,11 @@ export function P(e, name, f, fallback) {
     // links.js writes a link's `href`, and its `rel` and `target` with what the three need. `fallback` is the `role`
     // its author wrote, which links.js writes while the link has no `href`.
     if (LINK_HREFS && name === 'href' && htmlAnchor(e)) {
-      if (Links) return Links.prop(e, name, v, fallback, v == null ? null : authored);
-      return writeLinkHref(e, v == null ? null : authored, v);
+      if (Links) Links.prop(e, name, v, fallback, v == null ? null : authored);
+      else writeLinkHref(e, v == null ? null : authored, v);
+      if ('$role' in e) writeRole(e, e.$role);
+      Hooks.virtualRowChanged?.(e, name);
+      return;
     }
     if (Links && htmlAnchor(e) && /^(rel|target)$/.test(name)) return Links.prop(e, name, v, fallback);
     if (NOT_DOM.test(name)) return void (e['$' + name] = v);
@@ -391,6 +419,9 @@ export function P(e, name, f, fallback) {
       if (name === 'disabled' && v === 'true' && document.activeElement === e && e.matches(':disabled')) e.blur();
       if (name === 'checked') e.checked = e.$checked = v === 'true';
       if (name === 'muted') e.muted = v === 'true';
+      if (name === 'multiple' && e.localName === 'select' && '$role' in e) writeRole(e, e.$role);
+    } else if (name === 'role') {
+      writeRole(e, (e.$role = v));
     } else if (v == null) {
       if ((e.hasAttribute(name) || suppressedInvocation(e, name)) && !(name === 'aria-labelledby' && prevLabel == null && e.getAttribute('data-exact-dialog') === 'named')) {
         e.removeAttribute(name);
@@ -400,8 +431,7 @@ export function P(e, name, f, fallback) {
       e.setAttribute(name, v);
       if (name.startsWith('data-exact-')) Paint?.facts(e);
     }
-    if (name === 'role') Hooks.listRoles?.(e);
-    else if (name === 'popover' && e.parentElement?.hasAttribute('data-exact-list-item')) Hooks.listItem(e);
+    if (name === 'popover' && e.parentElement?.hasAttribute('data-exact-list-item')) Hooks.listItem(e);
     Hooks.virtualRowChanged?.(e, name);
   });
   if (name === 'data-shared-element') fx.$sharedProp = [e, f];

@@ -890,6 +890,8 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
             PropId::AccessibilityHeadingLevel => "aria-level",
             PropId::AccessibilityPosInSet => "aria-posinset",
             PropId::AccessibilitySetSize => "aria-setsize",
+            PropId::AccessibilityRowCount => "aria-rowcount",
+            PropId::AccessibilityRowIndex => "aria-rowindex",
             // @ref LLP 1116 D8 — a range role's value, ARIA's own attributes.
             PropId::AccessibilityValueNow => "aria-valuenow",
             PropId::AccessibilityValueMin => "aria-valuemin",

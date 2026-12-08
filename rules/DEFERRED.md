@@ -174,16 +174,29 @@ tvOS, the terminal and watchOS refuse them by name pending their slices. The
 admission excludes `compositionupdate`, the Markdown editor,
 `KeyboardEvent.keyCode` and changes to bound-value write-back.
 
-**Authored set position and size (`aria-posinset`, `aria-setsize`, Charlie,
-2026-12-05; #2779):** an element with a literal `role="option"` outside a
-`list virtualized=true` takes `aria-posinset` (a whole number from 1 through
-2147483647) and `aria-setsize` (a whole number from 0 through 2147483647, or
-`-1` for an unknown size); a computed value outside that range is unset and
-journaled. The web targets write both; native builds, the terminal and watchOS
-refuse them by name pending their slices. Reporting written values on Linux,
-Windows and Android is owed, not ruled out, and the other set-item roles (`tab`,
-`radio`, `menuitem`, `row`, `treeitem`, `listitem`, `article`) follow in later
-slices.
+**Authored set positions and row numbers (`aria-posinset`, `aria-setsize`,
+`aria-rowcount`, `aria-rowindex`, Charlie, 2026-12-05; #2779; LLP 1166.001
+D3):** `aria-posinset` (a whole number from 1 through 2147483647) and
+`aria-setsize` (from 0 through 2147483647, or `-1` for an unknown size) go on an
+element whose role takes them: a literal `role` of `article`, `comment`,
+`listitem`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `option`, `radio`,
+`row`, `tab` or `treeitem`; an `li`, `article`, `option`, `tr` or
+`input type="radio"` that writes none; or a `button` without an `href` that
+writes none in a literal `role="menu"`. They are refused on a row a
+`list virtualized=true` numbers itself (its root, or the element its
+`swipeContent` may name when the list's role numbers that element's role and
+not the root's).
+`aria-rowcount` (from 0 through 2147483647) goes on a `table` or a literal
+`role` of `table`, `grid` or `treegrid`, and `aria-rowindex` (from 1 through
+2147483647) on a `tr` or a literal `role="row"`. A computed value outside its
+range is unset and journaled. The web targets write all four; native builds, the
+terminal and watchOS refuse them by name, and an installed native app refuses a
+development loop's plan that writes one. Reporting them natively for set items
+and a real `table` is owed, not ruled out; a row number on a grid built from
+boxes stays web only, since a native host presents only a real `table` as a
+table. `aria-owns` and `aria-autocomplete` (2026-12-03), and the column numbers
+and index texts (`aria-colcount`, `aria-colindex`, `aria-colindextext`,
+`aria-rowindextext`; LLP 1166.001 D3), stay out, each refused with its reason.
 
 **Taken off (Charlie, 2026-09-23: "Take off Messages as the Snapback4
 consumer. We don't need that on the list"):** the trade for web rendering

@@ -1241,8 +1241,8 @@ impl Em<'_> {
         props: &exact_kernel::SortedMap<String, String>,
     ) {
         // Clear stale attributes for literal `""` values stripped by `omits_empty`
-        // or omitted set-position props when adoption reuses a served element from another branch.
-        let mut omitted = self.set_positions.clone();
+        // or omitted ARIA positions and counts when adoption reuses a served element from another branch.
+        let mut omitted = self.aria_numbers.clone();
         for b in self
             .plan
             .node(NodesId(i))

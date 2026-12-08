@@ -461,7 +461,7 @@ component App
       Child()
 
 component Child
-  derive place = 0
+  state place = 0
   view
     text "Plum" role="option" aria-posinset=place aria-setsize=50
 "#,
@@ -524,4 +524,44 @@ fn omitted_set_numbers_emit_po_only_in_plans_that_use_them() {
         .1;
     let served_end = served_arm.find("},").unwrap_or(served_arm.len());
     assert!(!served_arm[..served_end].contains("Po("), "{js}");
+}
+
+#[test]
+fn row_numbers_emit_guards_and_adoption_clears_them_where_omitted() {
+    let plan = contract::compile(
+        r#"fn bad(): number = -1
+
+component App
+  state mode = "a" persist
+  state index = 40
+  view
+    column
+      if mode == "a"
+        table aria-rowcount=100
+          tr aria-rowindex=index
+            td
+              text "A"
+      else
+        table
+          tr
+            td
+              text "A"
+      column role="grid" aria-rowcount=bad()
+"#,
+    )
+    .unwrap();
+    let js = crate::emit::emit(&plan, false, false).unwrap().js;
+    assert!(js.contains("\"aria-rowcount\":\"100\""), "{js}");
+    assert!(!js.contains("\"aria-rowcount\":\"-1\""), "{js}");
+    assert!(
+        js.contains("invalid aria-rowcount value") && js.contains("invalid aria-rowindex value"),
+        "{js}"
+    );
+    // A node clears the numbers it omits: the plain arm's both, the
+    // numbered `tr` the count it never binds.
+    assert!(
+        js.contains(",[\"aria-rowcount\",\"aria-rowindex\"])")
+            && js.contains(",[\"aria-rowcount\"])"),
+        "{js}"
+    );
 }

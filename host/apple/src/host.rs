@@ -194,8 +194,9 @@ pub enum HostError {
     /// The plan uses capabilities this archive doesn't link, by name
     /// (LLP 1047.001 D5): `Unlinked("grouped_lists")`.
     Unlinked(String),
-    /// The plan runs a command this host does not support (LLP 1010 §6.5).
-    Unsupported(&'static str),
+    /// The plan runs a command or binds a prop no Apple host supports (LLP
+    /// 1010 §6.5; LLP 1166.001 D3).
+    Unsupported(String),
     RuntimeIdExhausted,
 }
 
@@ -584,7 +585,7 @@ impl<D: DataSource> Host<D> {
             None => None,
         };
         let carried = entry_props.as_ref().or(carried);
-        // Before anything is built from it (LLP 1047.001 D5; LLP 1010 §6.5; LLP 1069.011.001 D8).
+        // Before anything is built from it (LLP 1047.001 D5; LLP 1010 §6.5; LLP 1069.011.001 D8; LLP 1166.001 D3).
         crate::link::check_supported(&plan)?;
         if let Some(names) = crate::link::missing(&plan, crate::link::linked()) {
             return Err(HostError::Unlinked(names));

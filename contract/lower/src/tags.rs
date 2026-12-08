@@ -12,6 +12,7 @@
 //! with a stable id — there is no fallback attribute, and an old spelling
 //! (`size`, `fontSize`, `radius`, `label`) is refused with the CSS name it
 //! became.
+mod link_color;
 pub(crate) mod portal;
 
 /// The refusals of attributes that name another element by its `id`, which
@@ -805,6 +806,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "aria-selected" => AttrTarget::Prop(p("accessibilitySelected")),
         "aria-posinset" => AttrTarget::Prop(PropId::AccessibilityPosInSet),
         "aria-setsize" => AttrTarget::Prop(PropId::AccessibilitySetSize),
+        "aria-rowcount" => AttrTarget::Prop(PropId::AccessibilityRowCount),
+        "aria-rowindex" => AttrTarget::Prop(PropId::AccessibilityRowIndex),
         "aria-expanded" => AttrTarget::Prop(p("accessibilityExpanded")),
         "aria-pressed" => AttrTarget::Prop(p("accessibilityPressed")),
         "aria-disabled" => AttrTarget::Prop(p("accessibilityDisabled")),
@@ -1405,5 +1408,3 @@ pub(crate) fn multicol_on_flex(
     }
     Ok(())
 }
-
-mod link_color;

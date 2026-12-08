@@ -1101,8 +1101,8 @@ component App
 ```
 
 - The destination is the first element with that `id` in declaration order in
-  the app root. It must be a plain box (`box`, `view`, `column`, `row`, `main`,
-  `section`, `article`, `aside`, `nav` or `footer` with no `role`,
+  the app root. It must be a plain box (`box`, `view`, `column`, `row`, `spacer`,
+  `main`, `section`, `article`, `aside`, `nav` or `footer` with no `role`,
   `navigationKey` or `popover`) that its parent lays out. A list's row, a
   table's part, a route's header item, a button's face, a dialog or a route
   can't receive content or move; the compiler refuses what it can prove.

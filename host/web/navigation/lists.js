@@ -53,6 +53,7 @@ export function listItem(el, owner) {
   return w;
 }
 
+// kernel/src/props.rs `list_item_roles` holds the same table for the compiler and the prerender.
 const itemRoles = new Map([
   ["list", ["listitem"]], ["directory", ["listitem"]], ["listbox", ["option"]],
   ["menu", ["menuitem", "menuitemcheckbox", "menuitemradio"]],
@@ -89,6 +90,12 @@ function writeMenuItemRole(el, wrapper, owner) {
   el.toggleAttribute(menuItemMark, item);
 }
 
+// An author's `role` is never the projection's, even where it is the same word: writing one takes the element from
+// writeMenuItemRole, which would otherwise take it off where the element leaves its menu.
+export const authorRole = el => el.removeAttribute(menuItemMark);
+// Whether the element's role is the menu projection's, which a role bound to none leaves in place.
+export const projectedRole = el => el.hasAttribute(menuItemMark);
+
 export function syncMenuItem(el) {
   const wrapper = virtualRowFor(el);
   const row = wrapper && listRow(wrapper);
@@ -97,6 +104,12 @@ export function syncMenuItem(el) {
   } else {
     writeMenuItemRole(el);
   }
+}
+
+// A page rendered at build carries the roles menu-rows.js gives on the live page, so a position written on a menu's
+// plain button means what it says before that loads (the Rust renderer's host/web/src/roles.rs `menu_item`).
+export function markMenuItems(root) {
+  for (const el of root.getElementsByTagName("*")) if (el.localName === "button" || el.localName === "a") syncMenuItem(el);
 }
 
 export const virtualRowRoleAttr = name =>
