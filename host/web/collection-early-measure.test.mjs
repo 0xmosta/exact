@@ -156,3 +156,86 @@ test('scroll-start=end fling toward older mixed-height rows paints zero unmeasur
   expect(result.unmeasuredAbove).toEqual([]);
   expect(result.jumps).toEqual([]);
 });
+
+test('a correction or jump clamped by newly mounted short rows keeps the unclamped target for the next report', async () => {
+  const result = await evaluate(`(() => {
+    const setup = (domHeight, totalExtent, pad = '0px') => {
+      const root = document.createElement('div');
+      root.innerHTML = '<div data-view="1" style="height:320px;width:300px;overflow:auto;padding:' + pad + ';box-sizing:border-box"><div data-view="2" style="height:28px"></div><div style="height:' + (domHeight - 28) + 'px"></div></div>';
+      document.getElementById('exact-root').append(root);
+      const views = new Map([...root.querySelectorAll('[data-view]')].map(el => [+el.dataset.view, el]));
+      const list = views.get(1), tail = list.lastElementChild, frames = [], seen = [];
+      let onReport = null;
+      const controller = glue.collectionController({
+        root, views,
+        requestFrame(fn) { frames.push(fn); return frames.length; },
+        cancelFrame() {},
+        report(_bytes, facts) {
+          seen.push({ offset: facts.offset, sequence: String(facts.scroll_sequence), shown: list.scrollTop });
+          return onReport?.(seen.at(-1));
+        },
+      });
+      const snap = (rev, extra = {}) => ({
+        view: 1, revision: String(rev), scrollSequence: '0', totalExtent, count: 1000,
+        rows: [{ view: 2, root: 2, index: 999, start: totalExtent - 28, size: 28, epoch: '1' }],
+        correction: null, ...extra,
+      });
+      const flush = () => frames.splice(0).forEach(fn => fn());
+      const cleanup = () => { controller.dispose(); root.remove(); };
+      return { controller, list, tail, seen, snap, flush, cleanup, setOnReport(fn) { onReport = fn; } };
+    };
+
+    // 1. Relative anchor correction clamped by newly mounted unmeasured short rows (-60 px).
+    const rel = setup(39712, 39712);
+    rel.controller.commit([rel.snap(1)]); rel.flush();
+    rel.list.scrollTop = 39392; rel.list.dispatchEvent(new Event('scroll')); rel.flush();
+    const seq1 = rel.seen.at(-1).sequence;
+    rel.tail.style.height = (39460 - 28) + 'px';
+    rel.controller.commit([rel.snap(2, {
+      scrollSequence: seq1, totalExtent: 39520, pending: true,
+      correction: { scrollSequence: seq1, offset: 39200, from: 39392 },
+    })]);
+    rel.flush();
+    const relativeClamped = rel.seen.at(-1);
+    rel.cleanup();
+
+    // 2. Relative correction past max with zero DOM shortfall does not invent a clamp.
+    const exact = setup(1000, 1000);
+    exact.controller.commit([exact.snap(1)]); exact.flush();
+    exact.list.scrollTop = 680; exact.list.dispatchEvent(new Event('scroll')); exact.flush();
+    const seq2 = exact.seen.at(-1).sequence;
+    exact.controller.commit([exact.snap(2, {
+      scrollSequence: seq2, totalExtent: 1000, pending: true,
+      correction: { scrollSequence: seq2, offset: 750, from: 680 },
+    })]);
+    exact.flush();
+    const noShortfall = exact.seen.at(-1);
+    exact.cleanup();
+
+    // 3. Absolute correction (and scroll-start="end" extent overshoot) clamped by short rows caps at max + shortfall.
+    const abs = setup(39460, 39520);
+    abs.controller.commit([abs.snap(1, { totalExtent: 39520, pending: true, correction: { scrollSequence: '0', offset: 39520 } })]);
+    abs.flush();
+    const absoluteCapped = abs.seen.at(-1);
+    abs.cleanup();
+
+    // 4. Authored jump clamped when the reply mounts unmeasured short rows (-204 px).
+    const jmp = setup(39724, 39724);
+    jmp.controller.commit([jmp.snap(1)]); jmp.flush();
+    jmp.setOnReport(() => {
+      jmp.setOnReport(null);
+      jmp.tail.style.height = (39520 - 28) + 'px';
+      jmp.controller.commit([jmp.snap(2, { totalExtent: 39724, pending: true })]);
+    });
+    jmp.controller.jump(1, 99999);
+    jmp.flush();
+    const jumpClamped = jmp.seen.at(-1);
+    jmp.cleanup();
+
+    return { relativeClamped, noShortfall, absoluteCapped, jumpClamped };
+  })()`);
+  expect(result.relativeClamped).toEqual({ offset: 39200, sequence: '1', shown: 39140 });
+  expect(result.noShortfall).toEqual({ offset: 680, sequence: '1', shown: 680 });
+  expect(result.absoluteCapped).toEqual({ offset: 39200, sequence: '0', shown: 39140 });
+  expect(result.jumpClamped).toEqual({ offset: 39404, sequence: '1', shown: 39200 });
+});

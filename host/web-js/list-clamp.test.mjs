@@ -282,3 +282,87 @@ test('a throwing tree update releases held spacers before returning', async () =
   expect(result.ok).toBe(false);
   expect(result.anchored).toBe(false);
 }, 60_000);
+
+// Focusing a kept last row with rows shorter than estimated-item-height (#2785): newly mounted overscan rows shrink
+// the DOM past the relative correction's target, and keeping that clamp prevents double-subtracting the shrink.
+test('focusing a kept last row reaches the end when rows lay out shorter than estimated-item-height', async () => {
+  const result = await evaluate(`(async () => {
+    const commands = await import('/commands.js');
+    const focusCmd = commands.focus(() => {}, () => true);
+    const items = Array.from({ length: 1000 }, (_, i) => i);
+    const run = async opts => {
+      const prevAgent = rt.clock.agent;
+      rt.clock.agent = opts.agent;
+      const kept = rt.sig('');
+      const el = port(opts.css ?? 'width:300px;height:320px;overflow:auto;display:flex;flex-direction:column');
+      el.id = 'rows';
+      const own = rt.scope(() => list.vl(el, () => items, n => 'row-' + (n() + 1), (w, n) => {
+        const row = document.createElement('div');
+        row.id = 'row-' + (n() + 1);
+        row.tabIndex = -1;
+        row.style.cssText = opts.x
+          ? 'width:' + opts.rowSize + 'px;height:60px;flex:0 0 auto;box-sizing:border-box;overflow:hidden'
+          : 'height:' + opts.rowSize + 'px;padding:4px;box-sizing:border-box;overflow:hidden';
+        row.textContent = 'Row ' + (n() + 1);
+        w.append(row);
+      }, {
+        x: !!opts.x, est: opts.est, ...(opts.gap ? { gap: opts.gap } : {}),
+        pw: opts.x ? [320] : [300], ph: opts.x ? [80] : [320],
+        keep: () => kept() ? [kept()] : [],
+      }));
+      const waitQuiet = async () => {
+        rt.settled();
+        await exact.lists.pending();
+        if (opts.agent) {
+          await exact.lists.settle();
+          await exact.lists.fireOwedScrolls();
+        } else {
+          const c = el.$list;
+          for (let f = 0; f < 80; f++) {
+            await new Promise(r => requestAnimationFrame(r));
+            if (f >= 4 && !c.pending && !c.correction && c.mounted.every(m => c.index.measured(m.key))) break;
+          }
+        }
+      };
+      await waitQuiet();
+      const target = opts.target ?? 'row-1000';
+      rt.commit(() => rt.W(kept, target));
+      focusCmd(target, !!opts.preventScroll);
+      await waitQuiet();
+      await waitQuiet();
+      if (opts.scrollUp) {
+        el.scrollTop = el.scrollTop - opts.scrollUp;
+        el.dispatchEvent(new Event('scroll'));
+        await waitQuiet();
+      }
+      const row = document.getElementById(target);
+      const pr = el.getBoundingClientRect(), rr = row.getBoundingClientRect();
+      const off = opts.x ? el.scrollLeft : el.scrollTop;
+      const max = opts.x ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight;
+      const endDelta = Math.round(((opts.x ? rr.right - pr.right : rr.bottom - pr.bottom)) * 10) / 10;
+      const inside = opts.x ? rr.left >= pr.left - 0.5 && rr.right <= pr.right + 0.5 : rr.top >= pr.top - 0.5 && rr.bottom <= pr.bottom + 0.5;
+      const active = document.activeElement?.id ?? null;
+      rt.end(own); el.remove(); rt.settled();
+      rt.clock.agent = prevAgent;
+      return { atEnd: Math.abs(off - max) <= 0.5, off: Math.round(off), fromEnd: Math.round(max - off), endDelta, inside, active };
+    };
+    return {
+      shortAgent: await run({ agent: true, est: 40, rowSize: 28 }),
+      shortReal: await run({ agent: false, est: 40, rowSize: 28 }),
+      paddedBorder: await run({ agent: true, est: 40, rowSize: 28, css: 'width:300px;height:320px;overflow:auto;display:flex;flex-direction:column;padding:12px 0 16px 0;border:4px solid black;box-sizing:border-box' }),
+      horizGap: await run({ agent: true, x: true, est: 80, rowSize: 40, gap: 14, css: 'width:320px;height:80px;overflow:auto;display:flex;flex-direction:row;column-gap:14px;padding:0 16px 0 12px;border:4px solid black;box-sizing:border-box' }),
+      tallAgent: await run({ agent: true, est: 20, rowSize: 48 }),
+      midShort: await run({ agent: true, est: 40, rowSize: 28, target: 'row-500' }),
+      preventScroll: await run({ agent: true, est: 40, rowSize: 28, preventScroll: true }),
+      scrollUpAfter: await run({ agent: true, est: 40, rowSize: 28, scrollUp: 500 }),
+    };
+  })()`);
+  expect(result.shortAgent).toMatchObject({ atEnd: true, endDelta: 0, inside: true, active: 'row-1000' });
+  expect(result.shortReal).toMatchObject({ atEnd: true, endDelta: 0, inside: true, active: 'row-1000' });
+  expect(result.paddedBorder).toMatchObject({ atEnd: true, endDelta: -20, inside: true, active: 'row-1000' });
+  expect(result.horizGap).toMatchObject({ atEnd: true, endDelta: -20, inside: true, active: 'row-1000' });
+  expect(result.tallAgent).toMatchObject({ atEnd: true, endDelta: 0, inside: true, active: 'row-1000' });
+  expect(result.midShort).toMatchObject({ inside: true, active: 'row-500' });
+  expect(result.preventScroll).toMatchObject({ off: 0, inside: false, active: 'row-1000' });
+  expect(result.scrollUpAfter).toMatchObject({ fromEnd: 500, endDelta: 500, atEnd: false, active: 'row-1000' });
+}, 60_000);
