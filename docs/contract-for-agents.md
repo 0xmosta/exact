@@ -2044,7 +2044,12 @@ assigns it (or writes under a condition on the date), gets no first-frame value,
 its placeholder until the module answers with the launch's date, so a task waiting
 on `lib.loaded` never adopts an answer stamped at 1970. Don't pass the clock into a
 source whose answer doesn't depend on it, or its first frame waits for the module:
-format times in Contract (`formatTime(at, time.utcOffset, "short")`). A `send` an action makes before the module loads (a
+format times in Contract (`formatTime(at, time.utcOffset, "short")`). A package
+source (one an `exact.json` declares, such as `getBattery()`) answers for the
+device, so the bake compiles no first-frame value for it, for a resource whose
+argument, `when` gate or `for` list is made from it, or for a resource under an
+`if`, `match` or `for` it decides: each shows its placeholder until it answers on
+the device. A `send` an action makes before the module loads (a
 document opened at launch) waits for it, `pending` meanwhile (`logs`: `send <name>:
 waits until the data source is ready`). Live requests run after that under host scheduling. Do not assume a secret store, disk database,
 or authenticated network session is available while baking. See
