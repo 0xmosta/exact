@@ -182,6 +182,7 @@ impl<D: DataSource> Host<D> {
         self.promote_drag_layers(&sync, pan);
         let applied = sync.apply(&mut self.engine);
         debug_assert!(applied.is_ok(), "kernel rows are always valid engine input");
+        self.relook(r);
         self.retire_svg_geometry(&sync.retired);
         self.lower_eligibility(&sync);
     }

@@ -557,7 +557,7 @@ impl Painter {
             .map(|limit| format!("{limit}; drawing nothing"))
             .or_else(|| scene.refused.map(str::to_string));
         if let Some(note) = note {
-            if self.svg_warned.insert(node.key) {
+            if self.warned.insert(node.key) {
                 self.notes.push(format!("svg #{}: {note}", node.id));
             }
         }

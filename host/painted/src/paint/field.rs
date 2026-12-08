@@ -691,7 +691,15 @@ impl Painter {
         let native = node.style.appearance != exact_kernel::Appearance::None;
         let disabled = node.props.bool(PropId::Disabled) == Some(true);
         let focused = walk.scene.focus == Some(node.id);
-        let field_shape = native.then(|| self.text_field_chrome(node, surface, focused, ts));
+        // The neutral look's field is its box, painted (`neutral::field_sheet`).
+        let field_shape = native.then(|| match look::neutral() {
+            true => Shape {
+                rect: surface,
+                ..*outer
+            },
+            false => self.filled_field(node, surface, focused, false, ts),
+        });
+        let edge = field_shape.as_ref().unwrap_or(outer);
         // Material's field shows its focus by its indicator, not a ring, and
         // an `appearance: none` one by its caret alone, as Compose's
         // `BasicTextField`, however the focus came.
@@ -719,8 +727,7 @@ impl Painter {
                     .native(node.id, field, &Shape::rect(editing), ts, "", false);
             }
             if ringed {
-                let accent = control::ring(node, self.dark);
-                self.field_ring(field_shape.as_ref().unwrap_or(outer), accent, ts);
+                self.look_ring(node, edge, ts);
             }
             return;
         }
@@ -924,8 +931,7 @@ impl Painter {
             if drawn {
                 self.backend.pop_clip();
                 if ringed {
-                    let accent = control::ring(node, self.dark);
-                    self.field_ring(field_shape.as_ref().unwrap_or(outer), accent, ts);
+                    self.look_ring(node, edge, ts);
                 }
                 field.windows_hosted = true;
                 walk.fields.insert(node.id, Rc::new(field));
@@ -1069,8 +1075,7 @@ impl Painter {
         }
         self.backend.pop_clip();
         if ringed {
-            let accent = control::ring(node, self.dark);
-            self.field_ring(field_shape.as_ref().unwrap_or(outer), accent, ts);
+            self.look_ring(node, edge, ts);
         }
         walk.fields.insert(node.id, Rc::new(field));
     }

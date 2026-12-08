@@ -57,7 +57,7 @@ extension Presenter {
         let next = path.filter {
             // In the page, or in a sheet's or a popover's own window (`trackPointer`).
             views[$0.id] === $0 && $0.window != nil && !$0.inert && !$0.isHiddenOrHasHiddenAncestor
-                && NodeView.look("hover", in: $0.style) != nil
+                && !$0.dropsNativeSelectLooks() && NodeView.look("hover", in: $0.style) != nil
         }
         for held in lookHovered {
             if let view = held.view, !next.contains(where: { $0 === view }) { view.lookState(hovered: false) }

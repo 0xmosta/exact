@@ -493,7 +493,8 @@ pub(super) fn present(
 ) {
     use exact_kernel::{StyleId, LOOK_FOCUS_VISIBLE, LOOK_HOVER};
     let disabled = node.props.bool(exact_kernel::PropId::Disabled) == Some(true);
-    shown.looks = looks.map(|on| on && !disabled);
+    let drop_looks = disabled || crate::paint::material::drops_select_looks(node);
+    shown.looks = looks.map(|on| on && !drop_looks);
     for (state, on) in [
         (LOOK_HOVER, shown.looks[0]),
         (LOOK_FOCUS_VISIBLE, shown.looks[1]),
@@ -546,17 +547,39 @@ pub(crate) fn scale(to: f32, progress: f32) -> f32 {
 
 impl<D: DataSource> Host<D> {
     pub(crate) fn look_motion(&mut self, view: ViewId) {
+        self.observe_look(view);
+        self.present();
+    }
+
+    /// Observe the scale of the looks `view` shows: none on a Material
+    /// select, which keeps its platform look.
+    fn observe_look(&mut self, view: ViewId) {
         let Some(node) = self.runner.kernel().node(view) else {
             return;
         };
         let [hover, focus] = self.looks_shown.on(view);
-        let states = u8::from(hover) | (u8::from(focus) << 1);
+        let states = if crate::paint::material::drops_select_looks(&node) {
+            0
+        } else {
+            u8::from(hover) | (u8::from(focus) << 1)
+        };
         let result = self
             .looks_shown
             .motion
             .observe(&node, states, &mut self.engine);
         debug_assert!(result.is_ok());
-        self.present();
+    }
+
+    /// Observe again each node with a look on that `receipt` touched: a
+    /// commit can change what its look scales to, or whether the look shows
+    /// (`disabled`, a Material select's `appearance`), with no new base scale.
+    pub(crate) fn relook(&mut self, receipt: &exact_kernel::CommitReceipt) {
+        for (view, _) in self.looks_shown.marks() {
+            let key = self.runner.kernel().node(view).map(|n| n.key);
+            if key.is_some_and(|k| receipt.touched.contains(&k)) {
+                self.observe_look(view);
+            }
+        }
     }
 
     /// The value a sample replaces, before hover, focus and press feedback.

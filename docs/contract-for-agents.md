@@ -9999,7 +9999,23 @@ confirmation action accepts only properties its native API can express. The
 host rejects an unsupported combination in the journal and keeps the native
 component. A UIKit title-only bar item supports active `color`; image bar items
 and per-item segments do not. Remove the unsupported properties.
-Other native controls refuse state parts.
+A `select` that is not a list's row accepts `:hover` and `:focus-visible`, so a
+form's text inputs and selects can share one field style. Hosts that draw the
+field box (the web, and the neutral painted look on Linux and Windows) paint
+those looks on it. That box is the web sheet's (a `1px solid` line, the
+control's corners, the field's ground) under what you write, longhand by
+longhand: a border width, style or colour, a corner radius or a background
+you write replaces the sheet's, and `none` or `0` removes the line. Hosts that
+present a platform select (AppKit `NSPopUpButton`, UIKit's pop-up `UIButton`,
+Material's select) keep it untouched, drop the looks, and journal that once per
+node. Where one of a field's looks colours its border, Linux and Windows draw
+its focus ring outside the border, where the web draws its outline;
+`outline="none"` removes it. A control whose `appearance` is a literal `"none"`
+at every width (its own, or that of the `@media` block that wins there) is an
+author-styled box and accepts all state parts. Other native controls refuse
+state parts (`lower-state-target`). A list's row keeps its non-press states for
+its cell whatever it is: make a box the row and put the styled element inside
+it.
 A node's own part whose state it never writes (`:disabled` with no
 `disabled`) is warned of (`lower-state-dead`). A component's state part is
 warned of only when no use of the component can enter that state.

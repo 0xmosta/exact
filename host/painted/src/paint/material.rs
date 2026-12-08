@@ -250,6 +250,14 @@ impl Labels {
     }
 }
 
+/// Native Material `select` (not `appearance="none"`): Material owns its container and state layers.
+pub(crate) fn drops_select_looks(node: &NodeRef<'_>) -> bool {
+    !look::neutral()
+        && node.node_type == exact_kernel::NodeType::Control
+        && node.props.str(PropId::Type) == Some("select")
+        && node.style.appearance != exact_kernel::Appearance::None
+}
+
 /// Which of a field's [`FieldTexts`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Part {
@@ -413,6 +421,21 @@ impl super::Painter {
         text: &str,
         icon: Icon,
     ) -> Shape {
+        // The looks it drops (`drops_select_looks`) are noted once a node,
+        // as an SVG's limit is (`Painter::warned`).
+        if icon == Icon::Menu && !node.looks().is_empty() && self.warned.insert(node.key) {
+            let states: Vec<&str> = (node.looks().iter())
+                .map(|(state, _)| match *state {
+                    exact_kernel::LOOK_HOVER => ":hover",
+                    _ => ":focus-visible",
+                })
+                .collect();
+            self.notes.push(format!(
+                "node #{}: {} looks cannot be represented by Material select. Dropping authored look overrides; set appearance=\"none\" for a custom box. Keeping Material select.",
+                node.id,
+                states.join(", ")
+            ));
+        }
         let dark = self.dark;
         let off = disabled(node);
         let shape = self.filled_field(node, rect, focused, true, ts);

@@ -249,11 +249,17 @@ with `none`; hover and focus targets are literals (`lower-state-literal`; a
 token's name is one), and a hover or focus row that differs across the arms of
 a conditional `class=` is refused (`lower-state-class`: give every arm the same
 look, or choose between two elements with `if`/`else`). Another row is `lower-state-row`;
-native buttons and list rows accept `:active` and keep their other native states.
+native buttons and list rows accept `:active` and keep their other native states,
+and a `select` that is not a list's row accepts `:hover` and `:focus-visible`
+(painted where the host draws the box; dropped and journaled once on a platform
+select). A control whose `appearance` is a literal `"none"` at every width (its
+own, or that of the `@media` block that wins there) is an author-styled box and
+accepts all state parts.
 A host rejects properties its projected native component cannot express, names
 them in the journal and keeps the native component.
-A part on another native control, or (for `:active`, `:hover` and
-`:focus-visible`) a run inside a paragraph is `lower-state-target`. An `:active`
+A disallowed part on a native control, a non-press part on a list's row
+(whatever the row is), or (for `:active`, `:hover` and `:focus-visible`) a run
+inside a paragraph is `lower-state-target`. An `:active`
 row beside the same paint's `-exact-press-` row is `lower-state-press-paint`.
 The node's block wins over its class's, row by row.
 

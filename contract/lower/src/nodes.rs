@@ -621,39 +621,13 @@ impl Lowerer<'_> {
         }
         crate::aspect_fit::check(first, expanded, *span)?;
         crate::overscan::check(first, expanded)?;
-        // @ref LLP 1121 D8 — the state parts, folded or recorded.
-        let target = if native_button {
-            Some(crate::states::StateTarget::NativeButton)
-        } else if control.is_some() || t.node_type == NodeType::Control {
-            Some(crate::states::StateTarget::NativeControl)
-        } else if self.row_depth == 1 {
-            Some(crate::states::StateTarget::ListRow)
-        } else {
-            None
-        };
-        let class = attrs.iter().find(|a| a.name == "class").map(|a| &a.value);
-        let target = target.map(|kind| (kind, tag.as_str(), *span, class));
-        // A run inside a paragraph has no box of its own on every host: its
-        // hover, focus and press are its paragraph's (theme2's 08:13 ruling;
-        // D7's press rows paint no run on Apple or Linux either).
-        // (A run is a text node under a text node, as the kernel has it: under
-        // `text`, `time` or `option` alike.)
-        if parent_tag
+        // A run is a text node under a text node (`text`, `time`, `option`): its
+        // hover, focus and press are its paragraph's on every host.
+        let text_run = parent_tag
             .and_then(tags::tag)
             .is_some_and(|p| p.node_type == NodeType::Text)
-            && t.node_type == NodeType::Text
-        {
-            let host = |a: &&Attr| {
-                contract_syntax::state::state_of(&a.name)
-                    .is_some_and(|(s, _)| matches!(s, "active" | "hover" | "focus-visible"))
-            };
-            if let Some(a) = expanded.iter().find(host) {
-                return err(
-                    "lower-state-target",
-                    "a state part on a run inside a paragraph: a run's press, hover and focus are its paragraph's; put the part on the paragraph or make the run a box (LLP 1121 D8)",
-                    a.span,
-                );
-            }
+            && t.node_type == NodeType::Text;
+        if text_run {
             if let Some(a) = expanded
                 .iter()
                 .find(|a| a.name == "swipe")
@@ -677,12 +651,40 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
+        // @ref LLP 1121 D8 — the state parts, folded or recorded.
+        debug_assert!(control.is_none() || t.node_type == NodeType::Control);
+        use crate::states::StateTarget::*;
+        let target = if native_button {
+            Some(NativeButton)
+        } else if t.node_type == NodeType::Control && !crate::states::bare_appearance(expanded) {
+            Some(if tag == "select" {
+                NativeSelect
+            } else {
+                NativeControl
+            })
+        } else if self.row_depth == 1 {
+            Some(ListRow)
+        } else if text_run {
+            Some(TextRun)
+        } else {
+            None
+        };
+        let class = attrs.iter().find(|a| a.name == "class").map(|a| &a.value);
+        let target = target.map(|kind| (kind, tag.as_str(), *span, class));
         let (non_media, media_blocks, class_len) =
             crate::media_rules::extract(expanded, class_len, &class_spans)?;
         let expanded = non_media.as_slice();
         let branches = controls::ClassBranches::new(attrs, &class_spans, &self.styles);
         crate::media_rules::check(tag, expanded, &media_blocks, native_button, &branches)?;
-        let states = self.fold_states(expanded, target, &class_meta, class_len, scope, locals)?;
+        let states = self.fold_states(
+            expanded,
+            target,
+            &class_meta,
+            class_len,
+            &class_spans,
+            scope,
+            locals,
+        )?;
         let expanded = states.as_ref().map_or(expanded, |s| s.attrs.as_slice());
         let mut bindings: Vec<BindingsRow> = Vec::new();
         let mut handlers: Vec<(EventKind, exact_plan::ActionsId, Vec<Code>)> = Vec::new();

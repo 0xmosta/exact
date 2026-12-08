@@ -225,19 +225,28 @@ pub(crate) fn ringless(node: &NodeRef<'_>) -> bool {
     node.style.mask.has(exact_kernel::StyleId::OutlineStyle)
 }
 
+/// A control that shows its value in a field: a select, a date or a time
+/// (LLP 1069.001 D7).
+pub(crate) fn value_field(node: &NodeRef<'_>) -> bool {
+    node.node_type == NodeType::Control
+        && matches!(
+            node.props.str(PropId::Type),
+            Some("select" | "date" | "time" | "datetime-local")
+        )
+}
+
+/// A native field the neutral look draws as the web's sheet does
+/// (`neutral::field_sheet`): a text field, a select, a date or a time.
+pub(crate) fn neutral_field(node: &NodeRef<'_>) -> bool {
+    look::neutral()
+        && node.style.appearance != Appearance::None
+        && (node.node_type == NodeType::TextInput || value_field(node))
+}
+
 /// A focused node's accent ([`accents`]), except native neutral fields
 /// marked invalid, whose ring matches their system-red border.
 pub(crate) fn ring(node: &NodeRef<'_>, dark: bool) -> [u8; 4] {
-    if look::neutral()
-        && (node.node_type == NodeType::TextInput
-            || (node.node_type == NodeType::Control
-                && matches!(
-                    node.props.str(PropId::Type),
-                    Some("select" | "date" | "time" | "datetime-local")
-                )))
-        && node.style.appearance != Appearance::None
-        && node.props.str(PropId::AccessibilityInvalid) == Some("true")
-    {
+    if neutral_field(node) && node.props.str(PropId::AccessibilityInvalid) == Some("true") {
         return look::role("-exact-system-red", dark);
     }
     accents(accent(node, dark), dark).color
@@ -299,20 +308,6 @@ impl super::Painter {
         self.field_ring(outer, ring(node, self.dark), ts);
     }
 
-    /// Native text field chrome; text uses the kernel's published content rect.
-    pub(super) fn text_field_chrome(
-        &mut self,
-        node: &NodeRef<'_>,
-        rect: Rect4,
-        focused: bool,
-        ts: Transform,
-    ) -> Shape {
-        if look::neutral() {
-            return neutral::field(self.backend.as_mut(), node, rect, ts, self.dark);
-        }
-        self.filled_field(node, rect, focused, false, ts)
-    }
-
     /// A closed select, or a field that shows a value (LLP 1069.001 D7):
     /// the neutral look's field with the text, and a caret when it opens a
     /// menu; else Material's filled field with its trailing icon.
@@ -335,11 +330,6 @@ impl super::Painter {
             // Focus changes without a tree commit, so a row cannot keep this ring.
             self.row_refuse();
             // No appearance keeps the value and authored ink, without the field's inset or caret.
-            let shape = if bare {
-                *outer
-            } else {
-                neutral::field(self.backend.as_mut(), node, content, ts, dark)
-            };
             let style = node.computed_style(StyleMask::INHERITED);
             let placeholder = bare && text.is_empty();
             let shown = if placeholder {
@@ -401,9 +391,9 @@ impl super::Painter {
             };
             let shows = focused && !unringed && !look::material();
             if shows && node.props.bool(PropId::Disabled) != Some(true) {
-                self.field_ring(&shape, ring(node, dark), ts);
+                self.look_ring(node, outer, ts);
             }
-            return (!bare && !node.style.written.has(StyleId::BackgroundColor)).then_some(shape);
+            return (!bare && !node.style.written.has(StyleId::BackgroundColor)).then_some(*outer);
         }
         let icon = match node.props.str(PropId::Type) {
             Some("select") => Icon::Menu,

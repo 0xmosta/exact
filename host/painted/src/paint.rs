@@ -343,7 +343,7 @@ pub struct Painter {
     /// `backgroundMaterial` names the schema lacks.
     materials: std::collections::BTreeSet<String>,
     notes: Vec<String>,
-    svg_warned: std::collections::BTreeSet<exact_kernel::NodeKey>,
+    warned: std::collections::BTreeSet<exact_kernel::NodeKey>,
     decoration_warning: bool,
     /// The root of the 3D island being painted flat (LLP 1077 D8).
     flatten: Option<ViewId>,
@@ -507,7 +507,7 @@ impl Painter {
             damage: Default::default(),
             materials: Default::default(),
             notes: Vec::new(),
-            svg_warned: Default::default(),
+            warned: Default::default(),
             decoration_warning: false,
             placements: BTreeMap::new(),
             composites: Default::default(),
@@ -710,7 +710,7 @@ impl Painter {
         self.damage.next.clear();
         self.damage.unsupported = false;
         if self.paint_epoch != Some(scene.kernel.epoch()) {
-            self.svg_warned
+            self.warned
                 .retain(|key| scene.kernel.node_by_key(*key).is_some());
             self.markers.clear();
             self.refresh_ranks(scene.kernel);
@@ -1094,6 +1094,7 @@ impl Painter {
         );
         // States follow motion (LLP 1061 D7, LLP 1121 D8).
         let mut paint = BoxPaint::capture(node, walk.scene.kernel, self.dark)
+            .field_sheet(node, self.dark)
             .presented(&shown.colors)
             .states(node, shown, self.dark)
             .grouped(walk, node.id, self.dark);
@@ -1126,7 +1127,7 @@ impl Painter {
                 false => [0.0; 4],
             };
             self.row_box_reach(&paint.shadows, surface.outer.rect, geometry.outer.rect, ts);
-            paint.paint(self.backend.as_mut(), &surface, ts);
+            paint.paint_field(node, self.backend.as_mut(), &surface, ts);
             let kernel = walk.scene.kernel;
             self.extension_strip(
                 kernel,
@@ -1284,8 +1285,9 @@ impl Painter {
                     control::select_label(walk.scene.kernel, node, walk.scene.chosen.get(&node.id));
                 let focused = walk.scene.focus == Some(node.id);
                 let label = label.as_deref().unwrap_or("");
+                let field = &surface.outer;
                 cover = self
-                    .field_control(walk, node, content, &outer, focused, ts, label, true)
+                    .field_control(walk, node, content, field, focused, ts, label, true)
                     .unwrap_or(cover);
             }
             // @ref LLP 1069.001 D7 — a date control is a field showing its
@@ -1299,8 +1301,9 @@ impl Painter {
                 let chosen = walk.scene.chosen.get(&node.id);
                 let shown = control::date_text(node, chosen, self.dates.as_ref());
                 let focused = walk.scene.focus == Some(node.id);
+                let field = &surface.outer;
                 cover = self
-                    .field_control(walk, node, content, &outer, focused, ts, &shown, false)
+                    .field_control(walk, node, content, field, focused, ts, &shown, false)
                     .unwrap_or(cover);
             }
             NodeType::Control if node.props.str(PropId::Type) == Some("range") => {

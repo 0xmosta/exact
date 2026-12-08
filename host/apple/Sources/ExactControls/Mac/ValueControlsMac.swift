@@ -23,6 +23,7 @@ extension ControlHost {
         if let picker = control as? NSDatePicker { configureDate(picker, owner); return }
         guard let popup = control as? NSPopUpButton else { return }
         (popup as? SelectField)?.owner = owner
+        owner.rejectNativeSelectLooks(on: "NSPopUpButton")
         popup.bezelStyle = owner.inGroupedForm ? .inline : .push
         let menu = selectMenu(owner.id)
         let written = writtenValues.remove(owner.id) != nil

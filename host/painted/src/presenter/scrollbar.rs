@@ -325,9 +325,13 @@ mod tests {
             r##"      select pointerdown=click position="absolute" left=210 top=50 width=120 height=40 z-index=10 border-radius="50%"
         option "One" value="one""##,
         );
+        // Material's face is its filled field whatever the radius, so it
+        // covers the corner the radius leaves open; the neutral look's face
+        // is the box on the author's corners, as the web's select is.
+        let y = if neutral { 70 } else { 53 };
         let pixels = p.frame();
-        let face = pixels.pixel(215, 53).unwrap();
-        assert_eq!(Some(face), pixels.pixel(250, 53));
+        let face = pixels.pixel(215, y).unwrap();
+        assert_eq!(Some(face), pixels.pixel(280, y));
         assert_ne!(Some(face), pixels.pixel(215, 21));
         let kernel = p.host.kernel();
         let editor = kernel
@@ -335,9 +339,10 @@ mod tests {
             .unwrap()
             .id;
 
-        p.pointer_down(215., 53., 0.).unwrap();
-        p.pointer_move(215., 73., 1.).unwrap();
-        p.pointer_up(215., 73., 2.).unwrap();
+        let y = y as f32;
+        p.pointer_down(215., y, 0.).unwrap();
+        p.pointer_move(215., y + 20., 1.).unwrap();
+        p.pointer_up(215., y + 20., 2.).unwrap();
         assert_eq!(
             (p.host.runner().slot("count"), p.scroll_of(editor).1),
             (Some(&exact_runner::Value::Number(1.)), 0.)

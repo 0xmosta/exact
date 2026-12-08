@@ -113,6 +113,7 @@ extension ControlHost {
         #if os(iOS)
         (button as? SelectButtonIOS)?.owner = owner
         #endif
+        owner.rejectNativeSelectLooks(on: "UIButton(pop-up)")
         assign(button, \.tintColor, accent)
         #if os(iOS)
         if let select = button as? SelectButtonIOS {
