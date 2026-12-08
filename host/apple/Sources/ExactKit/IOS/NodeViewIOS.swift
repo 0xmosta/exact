@@ -678,6 +678,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         ControlBars.left(self)
         holdGone() // out of the map: a hold on it is let go (HeldState.swift)
         cancelPressContact()
+        releasePointerPresses()
         if let previousTransform = transformHold { transformHold = nil; DispatchQueue.main.async { previousTransform.cancel() } }
         detachTransformGestures()
         if let previousHeight = heightHold { heightHold = nil; DispatchQueue.main.async { previousHeight.cancel() } }
@@ -697,6 +698,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         }
         loadGeneration += 1
         presenter?.session?.rasters?.cancel(id)
+        clearEditorReveal()
         buttonRasterView = nil
         raster = nil
         imageSource = nil
@@ -784,7 +786,10 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         presenter?.noteOwedText(self)
         presenter?.menus.kept.syncOwed = true
         super.didMoveToWindow()
-        if window == nil { pressEpoch &+= 1 }
+        if window == nil {
+            pressEpoch &+= 1
+            releasePointerPresses()
+        }
         ControlBars.moved(self)
         // Focused by its autofocus and moved out of the window in the same
         // turn, which resigned it: a sheet's route going into the controller

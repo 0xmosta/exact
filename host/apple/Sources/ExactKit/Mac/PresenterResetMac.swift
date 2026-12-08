@@ -35,7 +35,7 @@ extension Presenter {
             pressClick = nil; nativeClick = nil; pressWindowPoint = nil; pressGivenInput = nil; pressHeld = ""
             defaultPrevented = false; propagationStopped = false
             mouseChain.bubbledPress?.cancel()
-            mouseChain.early = nil; mouseChain.reported = []; mouseChain.heldUp = nil; mouseChain.releaseAfterBubbling = false
+            mouseChain.early = nil; mouseChain.earlyArea = nil; mouseChain.reported = []; mouseChain.heldUp = nil; mouseChain.releaseAfterBubbling = false
 
             elements.reset()
             flightHost.reset()

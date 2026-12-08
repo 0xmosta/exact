@@ -135,6 +135,8 @@ impl<D: DataSource> Host<D> {
             .kernel_mut()
             .invalidate_text_metrics(key, revision)
         {
+            self.presence.unauthored = true;
+            self.height_targets_dirty = true;
             self.layout(&mut batch).err()
         } else {
             None

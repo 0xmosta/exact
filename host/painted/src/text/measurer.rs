@@ -39,6 +39,7 @@ impl TextMeasurer for Measurer {
     fn field_text(
         &mut self,
         kind: exact_kernel::FieldKind,
+        _stamp: Option<&ParagraphStamp>,
         request: &TextMeasureRequest<'_>,
     ) -> Option<TextMetrics> {
         crate::fields::measure(&mut self.0.borrow_mut(), kind, request)

@@ -364,7 +364,12 @@ crate's editing rules and pressed as `atompress`; the value stays the
 source. Unblocks T3 Code's composer chips and transcript citations without a
 References row or app editing rules. Take: the Apple hosts' adoption of the
 crate's other hidden syntax (`QUEUE.md`, "Markdown editor") waits behind
-atoms. Still out: a second control inside a pill, atoms in the Linux,
+atoms. **Lifted (Charlie, 2026-12-05, expo/exact#3480):** the Apple hosts hide
+the crate's other hidden syntax outside the blocks the selection touches, as the
+styler marks it; the blocks the selection touches show their marks, dimmed, and
+a field without focus shows none. Still out on Apple: a fenced block's fence
+lines, a bullet drawn as a glyph, a divider's line, a quote's bar and a drawn
+number. Still out: a second control inside a pill, atoms in the Linux,
 Windows and Android editors (they show the source), and inline math (a child
 RFC's). **Expanded (Daehyeon Mun, 2026-11-02, waived; LLP 1045.000 §10
 Q14):** an atom's own style, written as CSS on its declaration: its inline
@@ -387,7 +392,12 @@ out: the Linux, Windows and Android editors (they show the source) and the
 reader. **Refined (Charlie, 2026-09-21:
 "move forward with your plan"):** Native editing stays on TextKit 2;
 dependable source editing precedes further marker hiding, with Interview as
-the first consumer. **Refined again (Charlie, 2026-09-22: "let's remove
+the first consumer. **Clarified (Charlie, 2026-12-05, expo/exact#3480):** On
+Apple, further marker hiding keeps editing on the source: the block that holds
+the caret always shows its marks, so no edit is typed beside a hidden mark other
+than a link's destination. A native range that reaches past the selection's
+blocks keeps the hidden marks it crosses, as the editor crate's `remove` does.
+**Refined again (Charlie, 2026-09-22: "let's remove
 codemirror"):** the web editor is dependency-free `contentEditable`, and the
 editing rules are one crate for every host (`markdown/editor/`), shipped on
 the web as its own wasm fetched only when a Markdown textarea mounts: an app

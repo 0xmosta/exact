@@ -23,7 +23,8 @@ package final class RegionPreparedSource {
     package lazy var breakPlan: LineBreakPlan = {
         var plan = LineBreakPlan()
         plan.boundaries = lineBreakBoundaries
-        plan.prepare(attributed.string as NSString, length: attributed.length, emergency: emergencyBreaks)
+        plan.prepare(attributed.string as NSString, length: attributed.length, emergency: emergencyBreaks,
+                     keepsZeroWidth: TextEngine.keepsZeroWidth(source: attributed, insets: source.insets))
         return plan
     }()
 
@@ -144,8 +145,10 @@ package final class RegionWorkerLayout {
             plan.next(typesetter, source: attributed, text: text, start: start, room: room, offerWidth: width,
                       breakWord: source.overflowWrap != 0, length: length, insets: insets)
         }
+        let keepsZeroWidth = TextEngine.keepsZeroWidth(source: attributed, insets: source.insets)
         func removed(_ line: CTLine, _ room: CGFloat) -> CGFloat {
-            TextEngine.uncountedTrailingWidth(line, whiteSpace: source.whiteSpace, source: attributed, room: room)
+            TextEngine.uncountedTrailingWidth(line, whiteSpace: source.whiteSpace, source: attributed, room: room,
+                                              keepsZeroWidth: keepsZeroWidth)
         }
         // The line `TextEngine.layout` measures and `line(at:)` draws, its rooms placed.
         func made(_ range: CFRange) -> CTLine {
@@ -339,7 +342,8 @@ package final class RegionWorkerLayout {
         var words: [Piece: CGFloat] = [:]
         var bytes = 0
         var indent = source.textIndent
-        for piece in TextEngine.pieceRanges(text, boundaries: boundaries) {
+        for piece in TextEngine.pieceRanges(text, boundaries: boundaries,
+                                            keepsZeroWidth: TextEngine.keepsZeroWidth(source: attributed, insets: cloneInsets)) {
             let key = Piece(text: attributed.attributedSubstring(from: piece.range), hyphenated: piece.hyphenated)
             let value: CGFloat
             if let cached = words[key] { value = cached }

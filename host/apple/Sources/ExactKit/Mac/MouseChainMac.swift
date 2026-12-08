@@ -233,6 +233,14 @@ final class MouseChain {
     /// takes it, is the monitor's. Held until one of them takes it, as
     /// AppKit may let the event go first.
     var early: NSEvent?
+    /// The Markdown text area whose reveal `pressEditorFirst` froze ahead of
+    /// `pointerdown`, held until `tracksPointer` hands the press to `mouseDown`
+    /// or `releaseEarlyPress` / cancellation ends it.
+    weak var earlyArea: TextArea?
+    /// Markdown text areas whose blur restyle/reflow is deferred while a click
+    /// or drag in their window is in progress, so collapsing a content-sized
+    /// upper field cannot shift a clicked lower view before AppKit hit-tests it.
+    let deferredBlurs = NSHashTable<TextArea>.weakObjects()
     /// The press whose `pointerdown` an action prevented (`preventDefault()`):
     /// it keeps the focus where it is, places no caret and starts no
     /// selection; its press still fires (LLP 1005 §3, as Chrome).
@@ -449,10 +457,14 @@ extension NodeView {
         defer { chain.tracked = outer }
         // Released already, its up gone: AppKit's tracking would wait for another, so none runs.
         if let index = chain.reported.firstIndex(where: { $0 === event }) { chain.reported.remove(at: index); return }
-        if chain.early === event { chain.early = nil } else { pointerPressed(event) }
+        if chain.early === event { chain.early = nil; chain.earlyArea = nil } else { pointerPressed(event) }
         track()
         holdPresenter?.mouseLayoutPan.trackingEnded(event)
         pointerReleased(nil)
+        // A Markdown editor flushes deferred blurs in `pressEnded` after
+        // recording its single-click origin; plain editors flush here.
+        let markdownTracking = (textArea as? TextArea).map { $0.markup != nil && $0.inMouseDown } ?? false
+        if !markdownTracking { holdPresenter?.flushDeferredBlurs() }
     }
     /// A press an editor does not track (disabled, or not selectable) goes
     /// the node's way, as a disabled box's does: its `mouseUp` reaches the
@@ -632,7 +644,14 @@ extension Presenter {
         guard event.type == .leftMouseDown else { return false }
         // A new press: an early one whose up nothing saw (a loop took it) is over; one still
         // bubbling is not (this press is a click in its handler's loop, and goes its way).
-        if mouseChain.early != nil, !mouseChain.earlyBubbling { releaseEarlyPress(nil) }
+        if !mouseChain.earlyBubbling {
+            if mouseChain.early != nil { releaseEarlyPress(nil) }
+            else if let area = mouseChain.earlyArea {
+                mouseChain.earlyArea = nil
+                area.earlyPressEnded()
+            }
+            if mouseChain.deferredBlurs.count > 0 { flushDeferredBlurs() }
+        }
         guard !event.modifierFlags.contains(.control), mouseChain.tracked == nil, !pointerHolds,
               let window = event.window, let frame = window.contentView?.superview ?? window.contentView,
               let hit = TableRowCell.whatIsThere({ frame.hitTest(frame.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow) }),
@@ -641,6 +660,10 @@ extension Presenter {
               window.attachedSheet == nil, NSApp.modalWindow.map({ $0 === window }) ?? true,
               (NSApp.isActive && window.isKeyWindow) || hit.acceptsFirstMouse(for: event) else { return false }
         mouseChain.early = event
+        if let area = hit as? TextArea, area.markup != nil {
+            mouseChain.earlyArea = area
+            area.earlyPressBegan()
+        }
         mouseChain.earlyBubbling = true
         node.pointerPressed(event)
         mouseChain.earlyBubbling = false
@@ -676,8 +699,12 @@ extension Presenter {
             return true
         }
         mouseChain.early = nil
+        let area = mouseChain.earlyArea
+        mouseChain.earlyArea = nil
         mouseChain.reported = Array((mouseChain.reported + [early]).suffix(4))
         pointerSource?.pointerReleased(event)
+        area?.earlyPressEnded()
+        flushDeferredBlurs()
         return false
     }
     /// A node still holds the button that went down: the held one, or an
@@ -871,17 +898,48 @@ extension Presenter {
         // A button held as the window resigns has its up delivered to no
         // view of it: the press and what it shows end here (LLP 1061 D7).
         for view in views.values where view.pressed { view.pressed = false }
+        if !mouseChain.earlyBubbling, let area = mouseChain.earlyArea {
+            mouseChain.earlyArea = nil
+            area.earlyPressEnded()
+        }
+        if !mouseChain.earlyBubbling { flushDeferredBlurs(in: viewport.window) }
     }
 
     /// The presses in `window` end, and the mouse's release fires nothing.
     func endPresses(in window: NSWindow?) {
         if mouseChain.bubbledPress?.source?.window === window { mouseChain.bubbledPress?.cancel() }
+        if !mouseChain.earlyBubbling, let area = mouseChain.earlyArea, area.window === window {
+            mouseChain.earlyArea = nil
+            area.earlyPressEnded()
+        }
+        if !mouseChain.earlyBubbling { flushDeferredBlurs(in: window) }
         selection.endPress(in: window)
         for view in views.values where view.window === window {
             if view.pressed { view.pressed = false }
             view.svgPressed = nil
             view.inlinePressed = nil
         }
+    }
+
+    /// Thaw Markdown editors whose blur restyle waited for a press to end.
+    func flushDeferredBlurs(in window: NSWindow? = nil) {
+        let areas = mouseChain.deferredBlurs.allObjects
+        guard !areas.isEmpty else { return }
+        for area in areas where window == nil || area.window === window {
+            area.flushDeferredBlur()
+        }
+    }
+
+    /// Whether a press in `window` is still active and holding deferred blurs:
+    /// one the chain or an editor tracks, or any other whose button AppKit
+    /// has not yet seen come up (its down or a drag is the current event).
+    func hasActivePress(in window: NSWindow?, excluding area: TextArea? = nil) -> Bool {
+        if mouseChain.early != nil || mouseChain.earlyArea != nil || mouseChain.tracked != nil || pointerHolds { return true }
+        if let event = NSApp.currentEvent, event.type == .leftMouseDown || event.type == .leftMouseDragged,
+           window != nil, event.window === window { return true }
+        if let first = window?.firstResponder as? TextArea, first !== area,
+           first.inMouseDown || first.markup?.pressing == true { return true }
+        return false
     }
 
 }

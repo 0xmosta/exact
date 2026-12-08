@@ -667,25 +667,28 @@ fn sanitize(m: CMetrics) -> TextMetrics {
     }
 }
 
-/// [`CRequest::markup`] for a Markdown text area's value: its editor keeps
-/// the syntax at full advance and draws each atom as a pill (LLP 1045 D5,
-/// LLP 1045.000 §4), so its text is not the reader's paragraph.
+/// [`CRequest::markup`] for a Markdown text area's value: its editor hides
+/// inactive syntax outside the blocks the selection touches (and all syntax
+/// when unfocused), hides link destinations, and draws each atom as a pill
+/// (LLP 1045 D5, LLP 1045.000 §4), so its text is not the reader's paragraph.
 pub const MARKUP_EDITOR: u8 = 2;
 
 impl TextMeasurer for CallbackMeasurer {
     /// A Markdown text area's text as its editor lays it out
     /// ([`MARKUP_EDITOR`]), which `field-sizing: content` sizes the field
-    /// by; any other field's is the paragraph engine's.
+    /// by; any other field's is the paragraph engine's. The field's `stamp`
+    /// reaches Swift so it measures with that field's live reveal range.
     fn field_text(
         &mut self,
         _kind: exact_kernel::FieldKind,
+        stamp: Option<&ParagraphStamp>,
         request: &TextMeasureRequest<'_>,
     ) -> Option<TextMetrics> {
         if request.paragraph.markup != exact_kernel::Markup::Markdown {
             return None;
         }
         let f = self.f;
-        Some(sanitize(self.foreign(request, None, false, |ctx, c| {
+        Some(sanitize(self.foreign(request, stamp, false, |ctx, c| {
             let editor = CRequest {
                 markup: MARKUP_EDITOR,
                 ..*c
@@ -891,20 +894,34 @@ mod tests {
     #[allow(unsafe_code)] // Borrowed synchronous C callback.
     extern "C" fn by_markup(_: *mut c_void, request: *const CRequest) -> CMetrics {
         // SAFETY: the request is alive for this synchronous call.
-        let markup = unsafe { (*request).markup };
+        let r = unsafe { &*request };
         CMetrics {
-            width: 10.0,
-            height: 20.0 * f32::from(markup + 1),
-            baseline: 15.0,
+            width: r.view as f32,
+            height: 20.0 * f32::from(r.markup + 1),
+            baseline: r.revision as f32,
         }
     }
 
     /// A Markdown text area's text is measured as its editor lays it out
-    /// (`MARKUP_EDITOR`), where its pills and syntax take their room; any
-    /// other field's is the paragraph engine's, as before.
+    /// (`MARKUP_EDITOR`), with its stamp so Swift knows its live reveal range;
+    /// any other field's is the paragraph engine's, as before.
     #[test]
     fn a_markdown_text_areas_text_is_its_editors() {
         let mut m = CallbackMeasurer::new(by_markup, std::ptr::null_mut(), None);
+        let mut k = exact_kernel::Kernel::new(Box::new(exact_kernel::MonospaceMeasurer::default()));
+        k.apply(
+            0,
+            0,
+            &[
+                exact_kernel::Op::CreateView {
+                    id: 7,
+                    node_type: exact_kernel::NodeType::TextInput,
+                },
+                exact_kernel::Op::AttachRoot { id: 7 },
+            ],
+        )
+        .unwrap();
+        let stamp = k.node(7).unwrap().paragraph_stamp().unwrap();
         let runs = [exact_kernel::TextRun::new(
             "Fix [a.ts](src/a.ts)",
             exact_kernel::TextStyle::from_style(&exact_kernel::StyleProps::default()),
@@ -920,12 +937,22 @@ mod tests {
             height: AxisOffer::MaxContent,
         };
         let textarea = exact_kernel::FieldKind::Textarea;
-        assert_eq!(m.field_text(textarea, &request), None, "plain");
+        assert_eq!(
+            m.field_text(textarea, Some(&stamp), &request),
+            None,
+            "plain"
+        );
         request.paragraph.markup = exact_kernel::Markup::Markdown;
         let editor = m
-            .field_text(textarea, &request)
+            .field_text(textarea, Some(&stamp), &request)
             .expect("a Markdown field's own");
         assert_eq!(editor.height, 20.0 * f32::from(MARKUP_EDITOR + 1));
+        assert_eq!(editor.width, 7.0, "the field's view id crosses in CRequest");
+        assert_eq!(
+            editor.first_baseline,
+            Some(stamp.metric_revision() as f32),
+            "the field's metric revision crosses in CRequest"
+        );
         assert_eq!(
             m.measure(&request).height,
             40.0,
@@ -939,6 +966,84 @@ mod tests {
     fn the_callback_measurer_is_height_free() {
         let m = CallbackMeasurer::new(fixed, std::ptr::null_mut(), None);
         assert!(m.height_free());
+    }
+
+    /// A 64 KiB placeholder on an empty content-sized Markdown textarea arrives
+    /// at the C callback with `view == 0` and `markup == 0`, so macOS's region
+    /// reader never intercepts it.
+    #[test]
+    fn a_large_markdown_placeholder_measures_unstamped_as_plain_text() {
+        #[allow(unsafe_code)] // Test callback reading borrowed CRequest header.
+        extern "C" fn record(ctx: *mut c_void, request: *const CRequest) -> CMetrics {
+            // SAFETY: `ctx` points to `seen` for the duration of `compute_layout`.
+            let seen = unsafe { &mut *(ctx as *mut Vec<(u32, u8, usize)>) };
+            let r = unsafe { &*request };
+            let bytes = if r.count > 0 && !r.runs.is_null() {
+                unsafe { std::slice::from_raw_parts(r.runs, r.count) }
+                    .iter()
+                    .map(|run| run.len)
+                    .sum()
+            } else {
+                0
+            };
+            seen.push((r.view, r.markup, bytes));
+            CMetrics {
+                width: 200.0,
+                height: 600_000.0,
+                baseline: 15.0,
+            }
+        }
+        let mut seen: Vec<(u32, u8, usize)> = Vec::new();
+        let m = CallbackMeasurer::new(record, (&mut seen as *mut Vec<_>).cast(), None);
+        let mut k = exact_kernel::Kernel::new(Box::new(m));
+        let big = "i\n".repeat(32_768);
+        let prop = |id, prop, value: &str| exact_kernel::Op::SetProp {
+            id,
+            prop,
+            value: exact_kernel::PropValue::Str(value.into()),
+        };
+        k.apply(
+            0,
+            0,
+            &[
+                exact_kernel::Op::CreateView {
+                    id: 1,
+                    node_type: exact_kernel::NodeType::View,
+                },
+                exact_kernel::Op::CreateView {
+                    id: 2,
+                    node_type: exact_kernel::NodeType::TextInput,
+                },
+                prop(2, exact_kernel::PropId::SemanticTag, "textarea"),
+                prop(2, exact_kernel::PropId::Markup, "markdown"),
+                prop(2, exact_kernel::PropId::Placeholder, &big),
+                exact_kernel::Op::SetStyle {
+                    id: 2,
+                    patch: Box::new({
+                        let mut s = exact_kernel::StyleProps::default();
+                        s.mask.set(exact_kernel::StyleId::FieldSizing);
+                        s.mask.set(exact_kernel::StyleId::Width);
+                        s.field_sizing = exact_kernel::FieldSizing::Content;
+                        s.width = exact_kernel::Dimension::Points(200.0);
+                        s
+                    }),
+                },
+                exact_kernel::Op::SetChildren {
+                    id: 1,
+                    children: vec![2],
+                },
+                exact_kernel::Op::AttachRoot { id: 1 },
+            ],
+        )
+        .unwrap();
+        k.compute_layout(1, exact_kernel::Offer::definite(600.0, 500.0))
+            .unwrap();
+        assert!(!seen.is_empty());
+        assert!(
+            seen.iter()
+                .all(|&(view, markup, bytes)| view == 0 && markup == 0 && bytes >= big.len()),
+            "64 KiB Markdown placeholder must arrive unstamped as plain text: {seen:?}"
+        );
     }
 }
 

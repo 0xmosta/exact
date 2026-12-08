@@ -2596,8 +2596,14 @@ makes no network requests.
   items, with CRLF line ends or white space on it, keeps the list's gaps.
 - `textarea id="editor" value=draft input=edit markup="markdown"` is the editor:
   on the web, Markdown shown as it reads, with the syntax hidden away from the
-  caret; on macOS and iOS, the platform's text view with the syntax dimmed and
-  each link's `](destination)` hidden, as the web hides it. On macOS and iOS each task
+  caret; on macOS and iOS, the platform's text view keeping each link's
+  `](destination)` out of layout always and hiding the syntax the shared styler
+  marks hidden outside the blocks the selection touches (touched blocks show
+  their marks dimmed; an unfocused field shows none; fence lines, bullets,
+  dividers and ordered numbers stay as source, and no quote bar is drawn).
+  Every host shows the syntax of a link whose `](…)` holds a line or paragraph
+  break (LF, CR, U+2028 or U+2029, as a title can): hidden, the break would
+  draw an empty line. On macOS and iOS each task
   item's `- [ ] ` or `- [x] ` prefix is a checkbox, wherever the caret is: a
   click or tap toggles it as `toggleTask` does (one undo step), reports an
   `input`, and leaves focus and the selection where they were. A disabled,
@@ -2664,8 +2670,9 @@ redo give back the words of the lines they restore, and a line an edit adds
 takes the word above it. A line without a word takes the field's `direction`;
 `auto` is the line's first strong letter outside its syntax and atoms. The
 web, macOS and iOS draw it, a right-to-left line's list marker and quote on
-its right (the web's quote bar; on Apple the quote's indent and its dimmed
-`>`); Linux, Windows and Android, which show the source, ignore it
+its right (the web's quote bar; on Apple the quote's indent, with its `>`
+dimmed while the selection touches it and hidden otherwise); Linux, Windows
+and Android, which show the source, ignore it
 (LLP 1045 D11).
 
 ### Inline atoms: `atom`, `atoms`, `atomFaces`, `atompress`

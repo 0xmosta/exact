@@ -599,6 +599,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         presenter?.forgetParagraph(self)
         if let p = presenter, !p.oneAxisClips.isEmpty { p.oneAxisClips.remove(ObjectIdentifier(self)) }
         cancelSurfaceControls()
+        clearEditorReveal()
         if kind != "canvas", presenter?.session?.canvases.isEmpty == false,
            let responder = window?.firstResponder as? NSView, responder.isDescendant(of: self),
            let owner = NodeView.canvasFocusOwner(for: responder, in: presenter) {

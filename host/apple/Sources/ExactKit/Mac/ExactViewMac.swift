@@ -398,6 +398,17 @@ public final class ExactView: NSView {
                 // An early press in an editor no tracking took is released at its up, wherever it goes;
                 // its up while its down still bubbles waits for the down (LLP 1005).
                 if event.type == .leftMouseUp, self.session.presenter.releaseEarlyPress(event) { return nil }
+                // A non-editor click that blurred a Markdown field flushes after
+                // AppKit delivers `mouseUp` so a button under the pointer stays put.
+                if event.type == .leftMouseUp, !self.session.presenter.mouseChain.earlyBubbling,
+                   self.session.presenter.mouseChain.tracked == nil,
+                   self.session.presenter.mouseChain.deferredBlurs.count > 0 {
+                    let presenter = self.session.presenter, win = event.window
+                    DispatchQueue.main.async { [weak presenter, weak win] in
+                        guard let presenter, !presenter.hasActivePress(in: win) else { return }
+                        presenter.flushDeferredBlurs(in: win)
+                    }
+                }
                 // AppKit can route an up to no view after the pressed subtree leaves its window
                 // (an early press still bubbling is released when it has bubbled).
                 if [.leftMouseUp, .rightMouseUp, .otherMouseUp].contains(event.type), self.session.presenter.mouseChain.early == nil,
