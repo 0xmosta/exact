@@ -96,6 +96,10 @@ private class HtmlReader(private val s: String, private val check: () -> Unit) {
     private var space = false
     /** Where the document is: 0 before anything, 1 in an explicit `head`, 2 after it, 3 in the body, 4 after the body. */
     private var phase = 0
+    /** Whether `<html>` (explicit or implied by a head element) has opened. */
+    private var hasHtml = false
+    /** Whether `<head>` (explicit or implied by a head element) has opened. */
+    private var hasHead = false
     private var skipNewline = false
 
     private fun refuse(why: String): Nothing = throw HtmlRefusal(why)
@@ -124,7 +128,7 @@ private class HtmlReader(private val s: String, private val check: () -> Unit) {
         when {
             s.startsWith("<!--", at) -> comment()
             next == '!' && asciiAt(at + 2, "doctype") -> {
-                if (phase != 0) refuse("a doctype after the document starts")
+                if (phase != 0 || hasHtml || hasHead) refuse("a doctype after the document starts")
                 // A doctype ends at its first `>`, even inside a quoted identifier.
                 at = s.indexOf('>', at).takeIf { it >= 0 }?.plus(1) ?: refuse("an unterminated doctype")
             }
@@ -186,17 +190,33 @@ private class HtmlReader(private val s: String, private val check: () -> Unit) {
         val name = tag.name
         if (name in REFUSED) refuse("<$name>")
         when (name) {
-            "html" -> { if (phase != 0) refuse("<html> after the document starts"); open(tag); return }
-            "head" -> { if (phase != 0 || stack.any { it.name != "html" }) refuse("<head> after the document starts"); phase = 1; open(tag); return }
+            "html" -> {
+                if (phase != 0 || hasHtml || hasHead) refuse("<html> after the document starts")
+                hasHtml = true
+                open(tag)
+                return
+            }
+            "head" -> {
+                if (phase != 0 || hasHead || stack.any { it.name != "html" }) refuse("<head> after the document starts")
+                hasHtml = true
+                hasHead = true
+                phase = 1
+                open(tag)
+                return
+            }
             "body" -> {
                 if (phase > 2 || stack.any { it.name != "html" }) refuse("<body> after the body starts")
-                phase = 3; open(tag); return
+                hasHtml = true
+                phase = 3
+                open(tag)
+                return
             }
         }
         val raw = name in RAW
         if (phase == 1) {
             if (name !in HEAD) refuse("<$name> in <head>")
         } else if (name !in HEAD) body()
+        else if (phase == 0) { hasHtml = true; hasHead = true }
         if (phase == 4) refuse("<$name> after the body")
         tableContext(name)
         // Without a doctype a browser parses in quirks mode, where a table opens inside the paragraph.

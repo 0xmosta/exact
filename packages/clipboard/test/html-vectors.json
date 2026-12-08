@@ -1845,5 +1845,59 @@
   },
   "web": "<a href=\"http://a\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301.example/\">x</a>",
   "apple": "<a href=\"http://a\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301.example/\">x</a>"
+ },
+ {
+  "name": "duplicate html",
+  "input": "<html><html><b>x</b>",
+  "android": {
+   "refused": "<html> after the document starts"
+  },
+  "web": "<b>x</b>",
+  "apple": "<b>x</b>"
+ },
+ {
+  "name": "duplicate hidden html",
+  "input": "<html><html hidden><b>x</b>",
+  "android": {
+   "refused": "<html> after the document starts"
+  },
+  "web": "",
+  "apple": "<b>x</b>"
+ },
+ {
+  "name": "html after head element",
+  "input": "<meta charset=\"utf-8\"><html><b>x</b>",
+  "android": {
+   "refused": "<html> after the document starts"
+  },
+  "web": "<b>x</b>",
+  "apple": "<b>x</b>"
+ },
+ {
+  "name": "doctype after html",
+  "input": "<html><!DOCTYPE html><p>x</p>",
+  "android": {
+   "refused": "a doctype after the document starts"
+  },
+  "web": "<p>x</p>",
+  "apple": "<p>x</p>"
+ },
+ {
+  "name": "duplicate head",
+  "input": "<html><head></head><head></head><b>x</b>",
+  "android": {
+   "refused": "<head> after the document starts"
+  },
+  "web": "<b>x</b>",
+  "apple": "<b>x</b>"
+ },
+ {
+  "name": "head after head element",
+  "input": "<meta charset=\"utf-8\"><head></head><b>x</b>",
+  "android": {
+   "refused": "<head> after the document starts"
+  },
+  "web": "<b>x</b>",
+  "apple": "<b>x</b>"
  }
 ]
