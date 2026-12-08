@@ -15,7 +15,7 @@ import { registerAgentPillTests } from './agent-pill.mjs';
 import { registerArticleLayoutTests } from './article-layout.mjs';
 import { registerBottomDividerTests } from './bottom-dividers.mjs';
 import { registerSidebarShadowTests } from './sidebar-shadow.mjs';
-import { registerSidebarWidthTests } from './sidebar-width.mjs';
+import { registerScrollbarLayoutTests } from './scrollbar-layout.mjs';
 
 const dist = resolve(import.meta.dir, '../dist');
 let browser, server, origin;
@@ -132,7 +132,7 @@ test('the main container keeps equal top, right and bottom margins in the wide l
     const frame = document.querySelector('[data-testid="page-frame"]').getBoundingClientRect();
     const heading = document.querySelector('[data-testid="h-the-markup"]').getBoundingClientRect();
     return {
-      margins: [Math.round(frame.top), Math.round(innerWidth - frame.right), Math.round(innerHeight - frame.bottom)],
+      margins: [Math.round(frame.top), Math.round(document.documentElement.getBoundingClientRect().right - frame.right), Math.round(innerHeight - frame.bottom)],
       headingClear: Math.round(heading.top - (frame.top + 1)) >= 0,
       scrollPaddingTop: getComputedStyle(document.documentElement).scrollPaddingTop,
     };
@@ -265,7 +265,7 @@ test('toggling the sidebar keeps the page frame pinned when scrolled, avoids nar
           standPosition: stand ? getComputedStyle(stand).position : null,
           standZIndex: stand ? getComputedStyle(stand).zIndex : null,
           top: Math.round(shown.top),
-          right: Math.round(shown.right),
+          right: Math.round(shown.right), edge: Math.round(document.documentElement.getBoundingClientRect().right),
           bottom: Math.round(shown.bottom),
           mainRight: Math.round(main.right),
           tocLeft: toc ? Math.round(toc.left) : null,
@@ -303,7 +303,7 @@ test('toggling the sidebar keeps the page frame pinned when scrolled, avoids nar
       for (const [direction, samples] of [['close', close], ['open', open]]) {
         for (const s of samples) {
           if (s.standPosition) expect([label, direction, s.standPosition, s.standZIndex !== '-1']).toEqual([label, direction, 'fixed', true]);
-          expect([label, direction, s.top, s.right, s.bottom]).toEqual([label, direction, 16, viewport.width - 16, viewport.height - 16]);
+          expect([label, direction, s.top, s.right, s.bottom]).toEqual([label, direction, 16, s.edge - 16, viewport.height - 16]);
           expect([label, direction, s.mainRight <= s.right]).toEqual([label, direction, true]);
           if (s.tocLeft !== null) expect([label, direction, s.mainRight <= s.tocLeft]).toEqual([label, direction, true]);
         }
@@ -420,7 +420,7 @@ test('the sidebar divider sits centered between the section tabs and the navigat
 
 registerBottomDividerTests({ visit, withPage });
 registerSidebarShadowTests({ visit, withPage });
-registerSidebarWidthTests({ visit });
+registerScrollbarLayoutTests({ visit });
 
 // The sidebar shows from `WIDE` and "On this page" beside the article from `ROOMY` (components/widths.contract)
 const widths = readFileSync(resolve(import.meta.dir, '../components/widths.contract'), 'utf8');

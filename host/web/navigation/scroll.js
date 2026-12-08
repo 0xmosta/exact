@@ -363,7 +363,9 @@ export function syncDocumentScrollLock(live, { restore = true } = {}) {
   const scrolls = typeof globalThis.scrollTo === "function" && typeof globalThis.scrollY === "number";
   if (shouldLock) {
     lockedScroll = scrolls ? [globalThis.scrollX || 0, globalThis.scrollY || 0] : null;
-    const gutter = typeof globalThis.innerWidth === "number" && typeof docEl.clientWidth === "number"
+    const keepsGutter = typeof globalThis.getComputedStyle === "function"
+      && globalThis.getComputedStyle(docEl).scrollbarGutter?.startsWith("stable");
+    const gutter = !keepsGutter && typeof globalThis.innerWidth === "number" && typeof docEl.clientWidth === "number"
       ? Math.max(0, globalThis.innerWidth - docEl.clientWidth)
       : 0;
     docEl.setAttribute("data-exact-scroll-locked", "");

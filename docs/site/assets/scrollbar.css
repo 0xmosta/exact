@@ -1,3 +1,7 @@
+:root {
+  scrollbar-gutter: stable;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 5px;

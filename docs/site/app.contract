@@ -269,11 +269,12 @@ component App
   // Which chrome a reader can reach: the CSS clamp() layout draws it, and these keep what it hides
   // out of the tab order and the accessibility tree.
   resource viewport = exactViewport() as shape Viewport
-  derive wide = viewport.width >= wideFrom()
+  state layoutProbe = -1
+  derive wide = layoutProbe < 0 ? viewport.width >= wideFrom() : layoutProbe >= 0.5
   derive still = viewport.prefersReducedMotion
   // The tab that holds the page; a route no tab holds (the not-found page) is shown under Home.
   derive tab = site.tabs.filter(t => t.routes.includes(top(nav).name)).map(t => t.id).concat(["home"]).slice(0, 1).join("")
-  derive roomy = viewport.width >= roomyFrom()
+  derive roomy = layoutProbe < 0 ? viewport.width >= roomyFrom() : layoutProbe >= 1.5
   derive hasRail = roomy and not shownMissing and not shownFailed and shownReady and not shownHome
   derive steady = viewport.width >= (shownHome ? steadyHomeFrom() : (hasRail ? steadyRoomyFrom() : steadyArticleFrom()))
   resource moved = resolveMoved(top(nav).name == "notfound" ? top(nav).url : "") as shape Moved else empty()
@@ -336,6 +337,8 @@ component App
     returns navigationError != "" ? navigationError : failed(page) ? `The page at ${top(nav).url} did not load.` : `Opened ${top(nav).url}.`
     fails when navigationError != "" or failed(page)
     available when not searchOpen
+  action measureLayout(width: number, height: number)
+    layoutProbe = width
   action askTool(tool: string, path: string, text: string, count: number)
     askedTool = tool
     askedPath = path
@@ -552,6 +555,7 @@ component App
             scroll-padding-top=`max(17px, ${below(wideFrom(), "58px")})`
             margin=`${atLeast(wideFrom(), "16px")} ${atLeast(wideFrom(), "16px")} ${atLeast(wideFrom(), "16px")} 0`
             Article(page=slot.page, nav=site, missing=slot.missing, failed=slot.failed, ready=slot.ready, home=slot.home, retry=retryPage, url=top(nav).url, moved=moved.to, suggestions=moved.suggestions, from=from, opened=opened, toggle=toggle, pick=pick, seen=seen, active=active, copyMarkdown=copyMarkdown, copied=copied, copyLink=copyLink, linked=linked, copiedId=copiedId, copyBlock=copyBlock, voted=voted, vote=vote, roomy=roomy, sidebar=sidebar, sliding=sliding, steady=steady, still=still, year=site.year, theme=theme, chooseTheme=chooseTheme)
+      view aria-hidden=true pointer-events="none" position="fixed" top=0 left=0 height=0 width=`calc(${atLeast(wideFrom(), "1px")} + ${atLeast(roomyFrom(), "1px")})` resize=measureLayout testId="layout-probe"
       // The article's border and corners, and the screen's background outside them, fixed over the page. The page's
       // background is the article's, so scrolling past either end moves only the article's text. In the narrow layout
       // the box is larger than the window, so its edges, and what lies outside them, are off-screen.
