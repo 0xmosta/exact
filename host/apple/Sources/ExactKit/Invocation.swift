@@ -243,6 +243,16 @@ extension ExactSession {
                 applyInput(runtime.fieldEvent(id, 53, edit.payload(value, selection), now: now()), at: id, unlessEmpty: true)
             }
         }
+        presenter.fieldSelections.onCompositionStart = { [unowned self] id, value in admit(id) {
+            withRevealSource(.textInput) {
+                applyInput(runtime.fieldEvent(id, 74, value, now: now()), at: id)
+            }
+        } }
+        presenter.fieldSelections.onCompositionEnd = { [unowned self] id, value in admit(id) {
+            withRevealSource(.textInput) {
+                applyInput(runtime.fieldEvent(id, 75, value, now: now()), at: id)
+            }
+        } }
         presenter.onKey = { [unowned self] id, press in
             withRevealSource(.key) {
                 applyInput(runtime.key(id, press.payload, up: press.up, capture: press.capture, now: now()), at: id, unlessEmpty: !press.up)

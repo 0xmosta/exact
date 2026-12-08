@@ -24,6 +24,7 @@ final class TextField: UITextField {
     // that came while it was marked applies here (LLP 1001 §1).
     override func unmarkText() {
         super.unmarkText()
+        if markedTextRange == nil { owner?.finishCompositionIfEnded(text: text ?? "") }
         owner?.applyFieldDirection()
         owner?.applyFieldDecoration()
     }
@@ -125,9 +126,18 @@ final class TextField: UITextField {
     override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
         owner?.presenter?.supersedePress() // composed text, as typed text
         owner?.presenter?.heldKey(at: owner) // a key on a held node lets its hold go (HeldState.swift)
+        let marked = markedText ?? ""
+        if markedTextRange == nil, marked.isEmpty, selectedTextRange?.isEmpty != false {
+            owner?.finishCompositionIfEnded(text: text ?? "")
+            return
+        }
+        if markedTextRange == nil, !marked.isEmpty {
+            guard owner?.presenter?.fieldSelections.beginComposition(owner) ?? true else { return }
+        }
         if let selections = owner?.presenter?.fieldSelections {
-            selections.nativeEdit(owner, replacement: markedText ?? "", marked: true) { super.setMarkedText(markedText, selectedRange: selectedRange) }
+            selections.nativeEdit(owner, replacement: marked, marked: markedTextRange != nil || !marked.isEmpty) { super.setMarkedText(markedText, selectedRange: selectedRange) }
         } else { super.setMarkedText(markedText, selectedRange: selectedRange) }
+        if markedTextRange == nil { owner?.finishCompositionIfEnded(text: text ?? "") }
     }
     override func insertText(_ text: String) {
         owner?.presenter?.supersedePress() // typed text, as a key (PressHandoffIOS)
@@ -135,6 +145,7 @@ final class TextField: UITextField {
         if let selections = owner?.presenter?.fieldSelections {
             selections.nativeEdit(owner, replacement: text, marked: markedTextRange != nil) { super.insertText(text) }
         } else { super.insertText(text) }
+        if markedTextRange == nil { owner?.finishCompositionIfEnded(text: self.text ?? "") }
     }
     override func deleteBackward() {
         owner?.presenter?.supersedePress()
@@ -143,6 +154,7 @@ final class TextField: UITextField {
         if let selections = owner?.presenter?.fieldSelections {
             selections.nativeEdit(owner, replacement: "", marked: markedTextRange != nil) { super.deleteBackward() }
         } else { super.deleteBackward() }
+        if markedTextRange == nil { owner?.finishCompositionIfEnded(text: text ?? "") }
     }
     // DOM's clipboard events, before the field's own (Clipboard.swift).
     override func copy(_ sender: Any?) { NodeView.fieldEdit(owner, #selector(NodeView.copy(_:))) { super.copy(sender) } }
@@ -255,6 +267,7 @@ extension NodeView {
             publishMarkupSelection()
             return
         }
+        if textView.markedTextRange == nil { finishSilentUnmark(text: textView.text ?? "") }
         presenter?.fieldSelections.changed(self) // a plain textarea's `select` (x2apps codeedit #2)
     }
     package func textViewDidBeginEditing(_ textView: UITextView) {
@@ -269,6 +282,7 @@ extension NodeView {
     }
     package func textViewDidEndEditing(_ textView: UITextView) { presenter?.collections.pinsChanged();
         if presenter?.editing === self { presenter?.editing = nil }
+        presenter?.fieldSelections.endCompositionBeforeBlur(self, value: textView.text ?? "")
         presenter?.commitEdit(id, textView.text ?? "", change: handlers.contains("change"), endingEditing: true)
         presenter?.blur(id)
         lookState(focus: false)

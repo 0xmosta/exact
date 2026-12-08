@@ -4001,8 +4001,8 @@ with the same value. A field that loses the focus while it composes keeps the
 composed text, committed within its `maxlength`. A field that runs a query
 from both `input` and `compositionend` should deduplicate by value.
 
-The web JS, web wasm, Linux, Windows and Android targets deliver both events;
-macOS, iOS, tvOS, the terminal and watchOS refuse both attributes by name at
+The web JS, web wasm, macOS, iOS, tvOS, Linux, Windows and Android targets
+deliver both events; the terminal and watchOS refuse both attributes by name at
 build time. Known differences: a field removed while it composes hears no
 `compositionend`, as it hears no `blur`; a rewrite the app's `value` held while
 composing is not in the end's text and shows once the composition ends, which on

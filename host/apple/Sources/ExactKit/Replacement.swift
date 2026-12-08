@@ -84,8 +84,10 @@ extension NodeView {
         #else
         if let textArea {
             textArea.unmarkText()
+            if textArea.markedTextRange == nil { finishCompositionIfEnded(text: textArea.text ?? "") }
         } else if let field = selectionField {
             field.unmarkText()
+            if field.markedTextRange == nil { finishCompositionIfEnded(text: field.text ?? "") }
             fieldChanged() // UIKit sends no editing change for a commit that changes no text
         }
         #endif

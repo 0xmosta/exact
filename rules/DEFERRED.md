@@ -169,8 +169,8 @@ keyboard fact or Tab stop is admitted.
 `compositionend=`, each handing its action the field's full value when an
 input method's session opens and when it ends (by commit or cancellation),
 with `compositionend` delivered after any `input` that commit causes. The web
-JS, web wasm, Linux, Windows and Android targets deliver both; macOS, iOS,
-tvOS, the terminal and watchOS refuse them by name pending their slices. The
+JS, web wasm, macOS, iOS, tvOS, Linux, Windows and Android targets deliver
+both; the terminal and watchOS refuse them by name. The
 admission excludes `compositionupdate`, the Markdown editor,
 `KeyboardEvent.keyCode` and changes to bound-value write-back.
 

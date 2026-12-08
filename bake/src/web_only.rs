@@ -1,21 +1,32 @@
-//! Plan features only the web honours, refused by name on every other
-//! target.
+//! Plan features refused by name on targets that cannot honour them.
 use exact_plan::EventKind::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Refuses by name, on a target that cannot honour them, composition
-/// handlers and written ARIA positions and counts (LLP 1166.001 D3); returns
-/// whether the plans bind a position or count.
+/// handlers (refused on watchOS and non-GUI targets) and written ARIA
+/// positions and counts (LLP 1166.001 D3); returns whether the plans bind
+/// a position or count.
 pub(crate) fn check<'a>(
     app: &Path,
     platform: Option<&str>,
     target: &str,
     plans: impl IntoIterator<Item = &'a exact_plan::Plan>,
 ) -> Result<bool, String> {
-    let comp_p = platform.map(|p| [p, "android"][usize::from(target.contains("android"))]);
+    let comp_p = if target.contains("watchos") && platform != Some("web") {
+        Some("watchos")
+    } else if target.contains("android") && platform != Some("web") {
+        Some("android")
+    } else {
+        platform
+    };
     let (do_comp, do_numbers) = (
-        comp_p.is_some_and(|p| !matches!(p, "web" | "linux" | "windows" | "android")),
+        comp_p.is_some_and(|p| {
+            !matches!(
+                p,
+                "web" | "linux" | "windows" | "android" | "macos" | "ios" | "tvos" | "apple"
+            )
+        }),
         platform != Some("web"),
     );
     let (mut comp, mut numbers) = (BTreeSet::new(), BTreeMap::<_, BTreeSet<_>>::new());

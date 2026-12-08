@@ -718,13 +718,33 @@ impl<D: DataSource> Links<D> {
 }
 
 /// Refuses, each by name, what this Apple host does not run or present: the
-/// document form `scrollBy(x, y)` on watchOS (LLP 1010 §6.5), written ARIA
-/// positions and row numbers (LLP 1166.001 D3), and `-exact-control-size` on
-/// `input type="file"` or `input type="color"` (LLP 1069.011.001 D8), which a
-/// development loop's generation brings without the bake that refuses them.
+/// document form `scrollBy(x, y)` and `compositionstart`/`compositionend` on
+/// watchOS (LLP 1010 §6.5, #2787), written ARIA positions and row numbers
+/// (LLP 1166.001 D3), and `-exact-control-size` on `input type="file"` or
+/// `input type="color"` (LLP 1069.011.001 D8), which a development loop's
+/// generation brings without the bake that refuses them.
 pub(crate) fn check_supported(plan: &exact_plan::Plan) -> Result<(), crate::HostError> {
     let scroll = (cfg!(target_os = "watchos") && exact_runner::uses::runs_document_scroll_by(plan))
         .then(|| "`scrollBy(x, y)` is unavailable on watchOS".to_string());
+    let composition = cfg!(target_os = "watchos")
+        .then(|| {
+            let mut names: Vec<&str> = plan
+                .handlers
+                .iter()
+                .filter(|h| {
+                    matches!(
+                        h.event,
+                        exact_plan::EventKind::Compositionstart
+                            | exact_plan::EventKind::Compositionend
+                    )
+                })
+                .map(|h| h.event.name())
+                .collect();
+            names.sort_unstable();
+            names.dedup();
+            (!names.is_empty()).then(|| format!("watchos does not support {}", names.join(", ")))
+        })
+        .flatten();
     let numbers = exact_runner::uses::refuse_aria_numbers(plan, "Apple hosts").err();
     let file_size = exact_runner::uses::file_input_uses_control_size(plan).then(|| {
         "`-exact-control-size` is unavailable on `input type=\"file\"` on Apple hosts".to_string()
@@ -734,6 +754,7 @@ pub(crate) fn check_supported(plan: &exact_plan::Plan) -> Result<(), crate::Host
     });
     let refused: Vec<String> = scroll
         .into_iter()
+        .chain(composition)
         .chain(numbers)
         .chain(file_size)
         .chain(color_size)
@@ -1187,5 +1208,59 @@ mod tests {
                 "{kind}: {refused:?}"
             );
         }
+    }
+
+    #[test]
+    fn composition_events_boot_and_dispatch_through_apple_abi() {
+        let bytes = contract::compile(
+            r#"component A
+  state log = ""
+  action note(tag: string, v: string)
+    log = `${log}[${tag}:${v}]`
+  view
+    column
+      input testId="field" value="" compositionstart=note("s") compositionend=note("e")
+      textarea testId="area" value="" compositionstart=note("ts") compositionend=note("te")
+      text log testId="log"
+"#,
+        )
+        .unwrap()
+        .encode();
+        let mut bridge = crate::abi::Bridge::new();
+        bridge.boot(&bytes, (), crate::abi::Hooks::none(), 300., 200.);
+        let view = |tid: &str| {
+            let k = bridge.host.as_ref().unwrap().runner().kernel();
+            k.node_by_key(k.find_by_test_id(tid)[0]).unwrap().id
+        };
+        let (field, area) = (view("field"), view("area"));
+        for (id, kind, payload) in [
+            (field, 74, "seed"),
+            (field, 75, "seed日"),
+            (area, 74, "a\nb"),
+            (area, 75, "a\nb漢"),
+        ] {
+            let len = bridge.input_write(payload.as_bytes());
+            let n = bridge.dispatch(id, kind, len, 0.);
+            let out = std::str::from_utf8(bridge.output_bytes(n as usize)).unwrap();
+            assert!(out.contains("\"error\":null"), "{kind}: {out}");
+        }
+        let log_key = bridge
+            .host
+            .as_ref()
+            .unwrap()
+            .runner()
+            .kernel()
+            .find_by_test_id("log")[0];
+        let log = bridge
+            .host
+            .as_ref()
+            .unwrap()
+            .runner()
+            .kernel()
+            .node_by_key(log_key)
+            .unwrap()
+            .props
+            .str(exact_kernel::PropId::Text);
+        assert_eq!(log, Some("[s:seed][e:seed日][ts:a\nb][te:a\nb漢]"));
     }
 }

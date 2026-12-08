@@ -134,6 +134,9 @@ extension NodeView {
             }
         }
         if kbDismissTouched { presenter?.keyboardDismissalCommitted(self) }
+        if presenter?.fieldSelections.isComposing(self) == true, !compositionAllowedByProps {
+            endCompositionForStateChange(incomingValue: value != nil)
+        }
         syncMaterial(always: materialTouched)
         if kind == "textarea" || textArea != nil { applyTextArea(value: value) }
         if let f = field {

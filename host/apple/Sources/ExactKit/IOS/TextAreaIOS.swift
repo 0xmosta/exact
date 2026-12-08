@@ -248,6 +248,14 @@ package final class TextArea: UITextView {
     package override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
         owner?.presenter?.supersedePress() // composed text, as typed text
         owner?.presenter?.heldKey(at: owner) // a key on a held node lets its hold go (HeldState.swift)
+        let marked = markedText ?? ""
+        if markedTextRange == nil, marked.isEmpty, self.selectedRange.length == 0 {
+            owner?.finishCompositionIfEnded(text: text ?? "")
+            return
+        }
+        if markedTextRange == nil, !marked.isEmpty {
+            guard owner?.presenter?.fieldSelections.beginComposition(owner) ?? true else { return }
+        }
         // A composition that starts over a selection holding hidden source
         // first deletes what the selection shows, as the editor deletes it,
         // and then composes at the resulting caret; over kept source alone
@@ -359,13 +367,15 @@ package final class TextArea: UITextView {
         markingText = true
         defer { markingText = false }
         if let selections = owner?.presenter?.fieldSelections {
-            selections.nativeEdit(owner, replacement: markedText ?? "", marked: true) { super.setMarkedText(markedText, selectedRange: selectedRange) }
+            selections.nativeEdit(owner, replacement: marked, marked: markedTextRange != nil || !marked.isEmpty) { super.setMarkedText(markedText, selectedRange: selectedRange) }
         } else { super.setMarkedText(markedText, selectedRange: selectedRange) }
+        if markedTextRange == nil { owner?.finishCompositionIfEnded(text: text ?? "") }
     }
     // A commit that changes no text posts no change: paint held back while
     // it was marked catches up here, and a `direction` that came meanwhile.
     package override func unmarkText() {
         super.unmarkText()
+        if markedTextRange == nil { owner?.finishCompositionIfEnded(text: text ?? "") }
         owner?.restyleDecorations()
         owner?.applyBaseDirection(to: self)
         owner?.applyTextAreaDecoration()
@@ -399,6 +409,7 @@ package final class TextArea: UITextView {
         if let selections = owner?.presenter?.fieldSelections {
             selections.nativeEdit(owner, replacement: text, marked: markedTextRange != nil) { super.insertText(text) }
         } else { super.insertText(text) }
+        if markedTextRange == nil { owner?.finishCompositionIfEnded(text: self.text ?? "") }
     }
 
     package override func deleteBackward() {
@@ -410,6 +421,7 @@ package final class TextArea: UITextView {
         if let selections = owner?.presenter?.fieldSelections {
             selections.nativeEdit(owner, replacement: "", marked: markedTextRange != nil) { super.deleteBackward() }
         } else { super.deleteBackward() }
+        if markedTextRange == nil { owner?.finishCompositionIfEnded(text: text ?? "") }
     }
     /// Directional deletion intent for a UIKit delegate replacement.
     func deleteIntent(for range: NSRange, replacement text: String) -> MarkupEditIntent {
@@ -1233,6 +1245,7 @@ extension NodeView {
         f.isEditable = !disabled && props["editable"] != "false"
         #endif
         f.isSelectable = !disabled
+        if disabled, f.isFirstResponder { f.resignFirstResponder() }
         let content = Autofill.contentType(props["autocomplete"], fallback: nil)
         // Unsaid, a textarea's Return inserts a line break under UIKit's default label.
         let returnKey = NodeView.returnKey(props["enterKeyHint"], unsaid: .default)
@@ -1338,7 +1351,7 @@ extension NodeView {
     func writeValue(_ value: String, into f: UITextView, heldFilter: Bool? = nil) {
         let filtered = heldFilter ?? (presenter?.fieldSelections.inputSource == id && fieldIsTextEntry)
         if (f.text ?? "").utf16.elementsEqual(value.utf16) { pendingValue = nil; return }
-        if f.markedTextRange != nil { pendingFiltered = filtered; pendingValue = value; return }
+        if f.markedTextRange != nil || presenter?.fieldSelections.holdsCompositionValue(self) == true { pendingFiltered = filtered; pendingValue = value; return }
         let direction = filtered ? presenter?.fieldSelections.current(self).direction : nil
         pendingValue = nil
         toldText = nil
@@ -1461,8 +1474,16 @@ extension NodeView {
         if let f = textView as? TextArea, let editor = f.markup, !editor.pressing {
             setEditorReveal(f.isFirstResponder ? f.selectedRange : nil)
         }
+        if hearsComposition, textView.markedTextRange != nil, presenter?.fieldSelections.isComposing(self) != true {
+            guard presenter?.fieldSelections.beginComposition(self, value: toldText ?? props["value"] ?? "") ?? true else {
+                textView.unmarkText(); return
+            }
+        }
         if !disabled { typedText(textView.text ?? "") }
-        if textView.markedTextRange == nil, let held = pendingValue { writeValue(held, into: textView, heldFilter: pendingFiltered) }
+        if textView.markedTextRange == nil { presenter?.fieldSelections.finishComposition(self, value: textView.text ?? "") }
+        if textView.markedTextRange == nil, presenter?.fieldSelections.holdsCompositionValue(self) != true, let held = pendingValue {
+            writeValue(held, into: textView, heldFilter: pendingFiltered)
+        }
         configureMarkup()
         restyleMarkup()
         applyBaseDirection(to: textView) // an undo brings back the attributes of the text it restores

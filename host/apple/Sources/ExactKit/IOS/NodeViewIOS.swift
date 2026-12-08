@@ -605,6 +605,10 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     package func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         presenter?.focusAsked = nil
         guard !disabled, !inert else { return false }
+        if presenter?.fieldSelections.isComposing(self) == true {
+            if textField.markedTextRange != nil { textField.unmarkText() }
+            finishCompositionIfEnded(text: textField.text ?? "")
+        }
         // The software keyboard's Return is a key the handlers hear first (a
         // hardware one's they heard in `pressesBegan`); prevented, it neither
         // commits nor submits.
@@ -660,6 +664,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
 
     /// The view is gone: no load in flight may report for it.
     package func forget() {
+        presenter?.fieldSelections.retireComposition(self)
         afterScrollAnimation = nil
         authoredScrollAnimating = false
         resetScrollSnap()

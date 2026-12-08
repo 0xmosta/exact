@@ -71,6 +71,12 @@ package final class FieldSelections {
     unowned let presenter: Presenter
     var onChange: ((UInt32, String, FieldSelection) -> Void)?
     var onBeforeInput: ((UInt32, String, FieldSelection, FieldInput) -> Void)?
+    package var onCompositionStart: ((UInt32, String) -> Void)?
+    package var onCompositionEnd: ((UInt32, String) -> Void)?
+    var compositionSessions: [UInt32: CompositionSession] = [:]
+    #if os(iOS) || os(tvOS)
+    var compositionObserver: CFRunLoopObserver?
+    #endif
     private(set) var inputSource: UInt32?
     func input(_ id: UInt32, _ value: String) {
         let outer = inputSource
@@ -84,7 +90,7 @@ package final class FieldSelections {
     var editActs: [UInt32: PersonAct] = [:]
     var editIntent: [UInt32: String] = [:]
     var composing: Set<UInt32> = []
-    var editing: Set<UInt32> = []
+    package var editing: Set<UInt32> = []
     private var changedTasks: [UInt32: ObjectIdentifier] = [:]
     /// A text field's `select` (`Bridge.fieldSelect`), where it has a handler.
     var onSelect: ((UInt32, String, FieldSelection) -> Void)?
@@ -130,6 +136,8 @@ package final class FieldSelections {
     deinit {
         #if os(macOS)
         if let observer { NotificationCenter.default.removeObserver(observer) }
+        #else
+        if let compositionObserver { CFRunLoopObserverInvalidate(compositionObserver) }
         #endif
     }
 
@@ -494,6 +502,10 @@ package final class FieldSelections {
         editActs.removeAll()
         editIntent.removeAll()
         composing.removeAll()
+        compositionSessions.removeAll()
+        #if os(iOS) || os(tvOS)
+        syncCompositionObserver()
+        #endif
         editing.removeAll()
         replacing.removeAll()
         last.removeAll()

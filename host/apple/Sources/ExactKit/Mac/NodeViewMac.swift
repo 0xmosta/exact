@@ -608,6 +608,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
 
     /// The view is gone: no load in flight may report for it.
     func forget() {
+        presenter?.fieldSelections.retireComposition(self)
         if let editor = field?.currentEditor() as? NSTextView, !(editor is FieldEditor) { editor.showEditorLines(of: nil) }
         springLoadingHighlight = .none
         if let sv = scroll { detachScroll(sv) }
@@ -876,6 +877,9 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         if set["groupedSeparator"] != nil || clear.contains("groupedSeparator") { applyGroupedSeparator() }
         if set["symbolEffectValue"] != nil || clear.contains("symbolEffectValue") || set["symbolColorWritten"] != nil || clear.contains("symbolColorWritten")
             || set["symbolFillRule"] != nil || clear.contains("symbolFillRule") { updateSymbol() }
+        if presenter?.fieldSelections.isComposing(self) == true, !compositionAllowedByProps {
+            endCompositionForStateChange(incomingValue: value != nil)
+        }
         applyTextArea(value: value)
         remakeFieldIfNeeded()
         if let f = field {

@@ -167,6 +167,7 @@ extension NodeView {
         // the web's keyboard stays its own.
         f.returnKeyType = NodeView.returnKey(props["enterKeyHint"], unsaid: type == "search" ? .search : .done)
         f.isEnabled = !disabled
+        if disabled, f.isFirstResponder { f.resignFirstResponder() }
         if headerField != nil { presenter?.menus.promptInputChanged(self, value: value) }
         if isNativeTextControl { styleNativeField() }
         updateNumberStepper() // the platform's stepping control for `type="number"` (LLP 1116.007 D4)

@@ -41,7 +41,7 @@ extension NodeView {
     func writeValue(_ value: String, into f: UITextField, heldFilter: Bool? = nil) {
         let filtered = heldFilter ?? (presenter?.fieldSelections.inputSource == id && fieldIsTextEntry)
         if (f.text ?? "").utf16.elementsEqual(value.utf16) { pendingValue = nil; return }
-        if f.markedTextRange != nil { pendingFiltered = filtered; pendingValue = value; return }
+        if f.markedTextRange != nil || presenter?.fieldSelections.holdsCompositionValue(self) == true { pendingFiltered = filtered; pendingValue = value; return }
         let direction = filtered ? presenter?.fieldSelections.current(self).direction : nil
         pendingValue = nil
         toldText = nil
@@ -71,9 +71,18 @@ extension NodeView {
         // then does a value held while it composed apply
         // (`FieldComposition.swift`). Writing it first told the app its own
         // held value in place of the committed text.
+        if let f = field, hearsComposition, f.markedTextRange != nil, presenter?.fieldSelections.isComposing(self) != true {
+            guard presenter?.fieldSelections.beginComposition(self, value: toldText ?? props["value"] ?? "") ?? true else {
+                f.unmarkText()
+                return
+            }
+        }
         if !disabled { typedText(field?.text ?? "") }
         if stepper != nil { updateNumberStepper() } // the stepper shows what the field holds (LLP 1116.007 D4)
-        if let f = field, f.markedTextRange == nil, let held = pendingValue { writeValue(held, into: f, heldFilter: pendingFiltered) }
+        if let f = field, f.markedTextRange == nil { presenter?.fieldSelections.finishComposition(self, value: f.text ?? "") }
+        if let f = field, f.markedTextRange == nil, presenter?.fieldSelections.holdsCompositionValue(self) != true, let held = pendingValue {
+            writeValue(held, into: f, heldFilter: pendingFiltered)
+        }
         applyFieldDirection() // a `direction` that came while it composed
         applyFieldDecoration()
         // The edit's `input` ran: the field and what follows it are shown
@@ -105,12 +114,14 @@ extension NodeView {
     /// The selection moved: a person's non-collapsed one is a `select`
     /// (x2apps codeedit #2, `FieldSelections`).
     @objc package func textFieldDidChangeSelection(_ textField: UITextField) {
+        if textField.markedTextRange == nil { finishSilentUnmark(text: textField.text ?? "") }
         presenter?.fieldSelections.changed(self)
         (textField as? TextField)?.showFieldLines() // the editor may have scrolled its text
     }
     @objc package func textFieldDidEndEditing(_ textField: UITextField) {
         presenter?.collections.pinsChanged()
         if presenter?.editing === self { presenter?.editing = nil }
+        presenter?.fieldSelections.endCompositionBeforeBlur(self, value: textField.text ?? "")
         presenter?.commitEdit(id, textField.text ?? "", change: handlers.contains("change"), endingEditing: true)
         presenter?.blur(id)
         lookState(focus: false)

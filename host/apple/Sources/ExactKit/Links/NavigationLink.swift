@@ -47,6 +47,8 @@ package protocol BarSearch: AnyObject {
     func valueWritten()
     /// A script's replacement drops the value the bar owed, with or without a native undo step.
     func dropHeldValue()
+    /// Flushes a value held while the bar's search field composed, once marked text has cleared.
+    func flushHeldValue()
 }
 #endif
 

@@ -507,6 +507,15 @@ package final class TextArea: NSTextView {
     /// AppKit posts no change while text is marked: the owner hears each one
     /// here, and a commit's steps as one (`settlingComposition`).
     package override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        let markedText = (string as? NSAttributedString)?.string ?? string as? String ?? ""
+        if !hasMarkedText(), markedText.isEmpty, self.selectedRange().length == 0,
+           replacementRange.location == NSNotFound || replacementRange.length == 0 {
+            if let owner { owner.finishCompositionIfEnded(text: self.string) }
+            return
+        }
+        if !hasMarkedText(), !markedText.isEmpty {
+            guard owner?.presenter?.fieldSelections.beginComposition(owner) ?? true else { return }
+        }
         // A composition that starts over a range holding hidden source first
         // deletes what that range shows, as the editor deletes it, and then
         // composes at the resulting caret. The deletion's `input` callback may
@@ -655,6 +664,17 @@ package final class TextArea: NSTextView {
         owner.restyleDecorations()
         owner.applyBaseDirection(to: self)
         owner.applyTextAreaDecoration()
+    }
+    package override func insertText(_ string: Any, replacementRange: NSRange) {
+        // AppKit clears `markedRange` before asking `shouldChangeText` for the
+        // committing candidate; keep the composing flag active through `super`
+        // so `beforeinput`/`input` stay `insertCompositionText` and precede `compositionend`.
+        if hasMarkedText(), let selections = owner?.presenter?.fieldSelections {
+            selections.withComposition(owner) { super.insertText(string, replacementRange: replacementRange) }
+        } else {
+            super.insertText(string, replacementRange: replacementRange)
+        }
+        if !hasMarkedText(), let owner { owner.finishCompositionIfEnded(text: self.string) }
     }
 
     /// Tab and Shift-Tab move the focus, the Markdown editor's too, as the
@@ -911,7 +931,7 @@ extension NodeView {
     func writeValue(_ value: String, into f: NSTextView, heldFilter: Bool? = nil) {
         let filtered = heldFilter ?? (presenter?.fieldSelections.inputSource == id && fieldIsTextEntry)
         if f.string.utf16.elementsEqual(value.utf16) { pendingValue = nil; return }
-        if f.hasMarkedText() { pendingFiltered = filtered; pendingValue = value; return }
+        if f.hasMarkedText() || presenter?.fieldSelections.holdsCompositionValue(self) == true { pendingFiltered = filtered; pendingValue = value; return }
         let direction = filtered ? presenter?.fieldSelections.current(self).direction : nil
         pendingValue = nil
         writingValue = true
@@ -1079,6 +1099,7 @@ extension NodeView {
         // What AppKit says of the app's own value going in, or of a
         // composition's commit in its steps, is not typing.
         if !disabled, !writingValue { typedText(f.string) }
+        if !writingValue, !f.hasMarkedText() { presenter?.fieldSelections.finishComposition(self, value: f.string) }
         if !writingValue { applyHeldValue(to: f) }
         configureMarkup()
         restyleMarkup()
@@ -1121,6 +1142,7 @@ extension NodeView {
         leavingFocus {
             showFieldFocus(false)
             textAreaScroll?.noteFocusRingMaskChanged()
+            presenter?.fieldSelections.endCompositionBeforeBlur(self, value: textArea?.string ?? "")
             presenter?.commitEdit(id, textArea?.string ?? "", change: handlers.contains("change"))
             presenter?.blur(id)
         }
@@ -1284,14 +1306,23 @@ final class FieldEditor: NSTextView {
         return true
     }
     override func insertText(_ string: Any, replacementRange: NSRange) {
+        let wasMarked = hasMarkedText()
+        defer { if !hasMarkedText(), let owner { owner.finishCompositionIfEnded(text: self.string) } }
+        let commit: (Any) -> Void = { text in
+            if wasMarked, let selections = self.owner?.presenter?.fieldSelections {
+                selections.withComposition(self.owner) { super.insertText(text, replacementRange: replacementRange) }
+            } else {
+                super.insertText(text, replacementRange: replacementRange)
+            }
+        }
         guard owner?.props["type"]?.lowercased() == "number",
               let text = (string as? NSAttributedString)?.string ?? string as? String else {
-            super.insertText(string, replacementRange: replacementRange); return
+            commit(string); return
         }
-        let range = replacementRange.location == NSNotFound ? (hasMarkedText() ? markedRange() : selectedRange()) : replacementRange
+        let range = replacementRange.location == NSNotFound ? (wasMarked ? markedRange() : selectedRange()) : replacementRange
         let filtered = NumberStepping.insertion(text, in: self.string, range: range)
-        if !text.isEmpty, filtered.isEmpty, !hasMarkedText() { return }
-        super.insertText(filtered, replacementRange: replacementRange)
+        if !text.isEmpty, filtered.isEmpty, !wasMarked { return }
+        commit(filtered)
     }
     override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
         guard super.shouldChangeText(in: affectedCharRange, replacementString: replacementString) else { return false }
@@ -1299,6 +1330,15 @@ final class FieldEditor: NSTextView {
         return owner.presenter?.fieldSelections.shouldEdit(owner, range: affectedCharRange, replacement: replacementString ?? "", marked: hasMarkedText()) ?? true
     }
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        let markedText = (string as? NSAttributedString)?.string ?? string as? String ?? ""
+        if !hasMarkedText(), markedText.isEmpty, self.selectedRange().length == 0,
+           replacementRange.location == NSNotFound || replacementRange.length == 0 {
+            if let owner { owner.finishCompositionIfEnded(text: self.string) }
+            return
+        }
+        if !hasMarkedText(), !markedText.isEmpty {
+            guard owner?.presenter?.fieldSelections.beginComposition(owner) ?? true else { return }
+        }
         if let selections = owner?.presenter?.fieldSelections {
             selections.withComposition(owner) { super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange) }
         } else { super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange) }

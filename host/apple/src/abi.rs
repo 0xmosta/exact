@@ -974,8 +974,9 @@ impl<D: DataSource> Bridge<D> {
             // the history swipe the Mac tracks (60), swipeleft (61), a scroll
             // drag's start (62) and release (63), pointercancel (65), swipe (66),
             // pinch (67) and pinchrelease (68), a drag source's start (69)
-            // and end (70), a drag's `dragover` (71), and `keyboardgeometrychange` (73) (`Event::of_host_kind`).
-            6 | 10 | 13 | 19 | 20 | 21 | 28..=38 | 40..=44 | 46..=48 | 50..=63 | 65..=71 | 73 => {
+            // and end (70), a drag's `dragover` (71), `keyboardgeometrychange` (73),
+            // and plain text field `compositionstart` (74) and `compositionend` (75) (`Event::of_host_kind`).
+            6 | 10 | 13 | 19..=21 | 28..=38 | 40..=44 | 46..=48 | 50..=63 | 65..=71 | 73..=75 => {
                 match crate::documents::decode_host_event(
                     kind,
                     &payload,

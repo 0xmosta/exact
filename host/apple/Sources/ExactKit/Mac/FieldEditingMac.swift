@@ -22,6 +22,10 @@ extension NodeView {
         guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
         // A prompt's field (AlertsMac.swift): its alert's Return rule.
         if presenter?.alerts.fieldReturned(self) == true { return true }
+        if presenter?.fieldSelections.isComposing(self) == true {
+            if textView.hasMarkedText() { commitComposition(in: textView) }
+            else { finishCompositionIfEnded(text: textView.string) }
+        }
         presenter?.commitEdit(id, textView.string, change: handlers.contains("change"))
         if handlers.contains("submit") { presenter?.submit(id) }
         if presenter?.views[id] === self, let field, field.currentEditor() === textView, window?.firstResponder === textView {
@@ -40,14 +44,24 @@ extension NodeView {
     }
     /// The end of a field's editing: its `change` commits and it blurs.
     private func editingEnded() {
-        if let editor = field?.currentEditor() as? NSTextView, !(editor is FieldEditor) {
-            editor.showEditorLines(of: nil)
+        if let editor = field?.currentEditor() as? NSTextView {
+            if !(editor is FieldEditor) { editor.showEditorLines(of: nil) }
+            if editor.hasMarkedText(), presenter?.fieldSelections.isComposing(self) == true {
+                presenter?.fieldSelections.setCompositionSuppressingAutoEnd(self)
+                let writing = writingValue
+                writingValue = true
+                editor.inputContext?.discardMarkedText()
+                if editor.hasMarkedText() { editor.unmarkText() }
+                writingValue = writing
+                if let field, field.stringValue != editor.string { field.stringValue = editor.string }
+            }
         }
         presenter?.collections.pinsChanged()
         // Its editor still holds it here; a turn later it is the field's alone.
         RunLoop.main.perform(inModes: [.common]) { [weak self] in self?.syncFieldSide() }
         leavingFocus {
             showFieldFocus(false)
+            presenter?.fieldSelections.endCompositionBeforeBlur(self, value: field?.stringValue ?? "")
             presenter?.commitEdit(id, field?.stringValue ?? "", change: handlers.contains("change"))
             presenter?.blur(id)
         }
@@ -66,7 +80,7 @@ extension NodeView {
         body()
     }
     nonisolated(unsafe) private static var leaving: Set<ObjectIdentifier> = []
-    private var isLeavingFocus: Bool { Self.leaving.contains(ObjectIdentifier(self)) }
+    var isLeavingFocus: Bool { Self.leaving.contains(ObjectIdentifier(self)) }
     /// The editor editing this node's field: none once its editing is ending (`leavingFocus`).
     var editingEditor: NSTextView? { isLeavingFocus ? nil : field?.currentEditor() as? NSTextView }
     /// A placeholder write or a change of field class can end AppKit's
@@ -96,6 +110,7 @@ extension NodeView {
         }
         if !disabled { typedText(field?.stringValue ?? "") }
         if let editor = field?.currentEditor() as? NSTextView {
+            if !editor.hasMarkedText() { presenter?.fieldSelections.finishComposition(self, value: editor.string) }
             applyHeldValue(to: editor)
             applyBaseDirection(to: editor) // an undo brings back the attributes of the text it restores
             applyFieldEditorDecoration(to: editor)
@@ -106,7 +121,9 @@ extension NodeView {
     /// the app wrote while it lasted and is still held lands now
     /// (`pendingValue`). Nothing while text is still marked.
     func applyHeldValue(to editor: NSTextView) {
-        if !editor.hasMarkedText(), let held = pendingValue { writeValue(held, into: editor, heldFilter: pendingFiltered) }
+        if !editor.hasMarkedText(), presenter?.fieldSelections.holdsCompositionValue(self) != true, let held = pendingValue {
+            writeValue(held, into: editor, heldFilter: pendingFiltered)
+        }
     }
     /// What an input method has marked in `editor` becomes text, now: a ⌘
     /// chord's keydown ends the composition.
@@ -131,6 +148,7 @@ extension NodeView {
         body()
         writingValue = writing
         if !writing, !disabled { typedText(editor.string) }
+        if !writing, !editor.hasMarkedText() { presenter?.fieldSelections.finishComposition(self, value: editor.string) }
         if !writing { applyHeldValue(to: editor) }
     }
     /// The text an input method is composing in this node's editor changed
@@ -142,6 +160,7 @@ extension NodeView {
         guard !writingValue, !disabled, props["emojiPicker"] != "true" else { return }
         if editor === textArea { editor.needsDisplay = true }
         typedText(editor.string)
+        if !editor.hasMarkedText() { presenter?.fieldSelections.finishComposition(self, value: editor.string) }
         // Cancelled: AppKit posts no change for it, so the held value lands
         // here, and faces that came while it was marked are drawn.
         applyHeldValue(to: editor)
