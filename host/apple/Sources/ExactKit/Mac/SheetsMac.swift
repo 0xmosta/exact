@@ -389,6 +389,7 @@ extension DialogHost {
     }
 
     func end(_ sheet: DialogSheet) {
+        presenter?.clearHover(in: sheet.window)
         sheet.rootEdits.leave(sheet.window)
         sheet.paintDim(nil, shown: false)
         if let over = sheet.over, over.sheets.contains(sheet.window) {

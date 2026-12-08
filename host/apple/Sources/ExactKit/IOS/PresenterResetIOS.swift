@@ -79,7 +79,9 @@ extension Presenter {
             geometryApplied.removeAll(); placedAnew.removeAll(); gridMoved.removeAll(); awaitingFrame.removeAll()
             announcedModal = nil; modalViews.removeAllObjects()
             fieldsWaiting.removeAll(); regionsUntold.removeAll(); regionMeasures = PositionArea.MeasureCache()
-            hoveredInline = nil; hovered = nil; editing = nil; inputStarted = nil
+            hoverTransition &+= 1; inlineHoverTransition &+= 1
+            clearHoverTracking()
+            hoveredInline = nil; hovered = nil; hoveredNodes = []; hoveredSvg = []; hoveredSvgOwner = nil; hoverTrack = HoverTrack(); editing = nil; inputStarted = nil
             cancelPendingFocus(); focusAsked = nil; autofocusedThisTurn = nil; pressHandoff = nil
             defaultPrevented = false; propagationStopped = false; pressHeld = ""; pressPoint = nil; pressInput = nil
             scrollPump.reset(); textIndex.reset(); textClips = nil
@@ -169,6 +171,7 @@ extension Presenter {
         #if os(iOS)
         if spatial { textSelection.batchEnded() }
         #endif
+        if spatial { scheduleHoverReconcile() }
         return true
     }
 

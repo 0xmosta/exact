@@ -271,6 +271,23 @@ impl super::PaintedBox {
             })
     }
 
+    /// Whether a point (viewport points) survives every clip on this box
+    /// (ancestor overflow clips, own/ancestor `clip-path`, and projective clips).
+    pub(crate) fn within_clips(&self, x: f32, y: f32) -> bool {
+        if self.hit.is_some() {
+            return self.for_hit().within_clips(x, y);
+        }
+        self.clips_allow(x, y)
+            && self
+                .projective
+                .as_deref()
+                .is_none_or(|&(inv, _, clip, planes)| {
+                    let (x, y) = crate::placement::map(&inv, x, y);
+                    let inside = |r: Rect4| x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3;
+                    clip.is_none_or(inside) && crate::placement::accepts(&planes, x, y)
+                })
+    }
+
     /// Whether a point (viewport points) is inside the box and its clip.
     pub fn contains(&self, x: f32, y: f32) -> bool {
         if self.hit.is_some() {

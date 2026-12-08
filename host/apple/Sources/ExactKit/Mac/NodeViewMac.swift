@@ -457,22 +457,22 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     package override func resetCursorRects() {
         super.resetCursorRects()
         guard !held, !cursorInert else { return }
+        // Per-shape SVG cursors update dynamically on move and `cursorUpdate` (LLP 1055.000 D17).
+        if hasSvgShapeCursor { return }
         if let cursor = boxCursor { addCursorRect(ownBox, cursor: cursor); return }
         // An inline link has a pointing hand over its own fragments (LLP 1115 §3).
         for run in inlineText where run.isLink && !run.hidden {
             for rect in inlineRects(run) { addCursorRect(rect, cursor: .pointingHand) }
         }
     }
-    func syncHoverTracking() {
-        let wants = handlers.contains("hover") || handlers.contains("pointermove") || inlineText.contains(where: { $0.handlers.contains("hover") })
-        if wants, tracking == nil {
-            let t = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
-            addTrackingArea(t)
-            tracking = t
-        } else if !wants, let t = tracking {
-            removeTrackingArea(t)
-            tracking = nil
+    package override func cursorUpdate(with event: NSEvent) {
+        guard hasSvgShapeCursor, !held, !cursorInert, let presenter, let window,
+              presenter.pointerHeld == nil, presenter.pointerSource == nil,
+              Presenter.node(at: event.locationInWindow, in: window) === self else {
+            return
         }
+        let hit = presenter.svg?.pointerHit(id, at: local(event.locationInWindow))
+        presenter.pointerCursor(over: self, at: event.locationInWindow, svgCursor: hit?.cursor, window: window)
     }
     package override func mouseEntered(with event: NSEvent) { presenter?.trackPointer(event) }
     package override func mouseMoved(with event: NSEvent) {
@@ -721,7 +721,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         // A plain leaf or clipped box cannot hit beyond its frame. Visible
         // overflow and transformed or placed children still need the full walk.
         if overlay == nil, !frame.contains(point), (clipsToBounds || subviews.isEmpty),
-           plane == nil, glassGeometry == nil, slopHit(point) == nil { return nil }
+           plane == nil, glassGeometry == nil, slopHit(point) == nil,
+           !(kind == "svg" && hasSvgScene && !clipsToBounds) { return nil }
         NodeView.hitDepth += 1
         if NodeView.hitDepth == 1 { NodeView.hitInert = [:] }
         defer { NodeView.hitDepth -= 1; if NodeView.hitDepth == 0 { NodeView.hitInert = nil } }
@@ -742,7 +743,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             return nil
         }
         func ordinary() -> NSView? {
-            let found = raisedHit(super.hitTest(point), point) ?? overflowHit(point) ?? scrollReachHit(point) ?? slopHit(point)
+            let found = raisedHit(super.hitTest(point), point) ?? overflowHit(point) ?? scrollReachHit(point) ?? slopHit(point) ?? svgOverflowHit(local)
             // Empty scroll chrome keeps the scroll view's wheel route. Its
             // mouse contact forwards to this node; children and native
             // scrollers keep their own hits.
@@ -1050,6 +1051,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         defer { video?.update(); layoutContent(); applyCssVisibility(); if columnRecord?.columns.isEmpty == false { layoutColumnRules() } }
         layerPaintCache = nil
         let origin = style["transform_origin"]
+        let hadSvgCursor = kind == "svg" && hasSvgShapeCursor
         let old = style
         style = s
         if kind == "image", old["image_rendering"] != s["image_rendering"] { presenter?.session?.rasters?.resized(self) }
@@ -1063,6 +1065,12 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         if old["outline_style"] != s["outline_style"], focusVisible { noteFocusRingMaskChanged() } // LLP 1104 D6
         if s["transform_origin"] != origin { applyTransform() }
         applySpace(changedFrom: old)
+        if kind == "svg",
+           old["cursor"] != s["cursor"] || old["overflow_x"] != s["overflow_x"]
+            || old["overflow_y"] != s["overflow_y"] || hasSvgShapeCursor != hadSvgCursor {
+            presenter?.noteCursorRects(self)
+            syncHoverTracking()
+        }
         decorationChanged(from: old)
         syncDynamicRange(from: old)
         let uniformBorder = number("border_width")
@@ -1440,23 +1448,6 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     package override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool {
         guard let chain = presenter?.mouseChain else { return false }
         return chain.decideFirstMouseDrag(event, at: self, firstMouseDrags(event))
-    }
-    /// Whether `event` is a first click a drag takes alone (LLP 1094.000 D5,
-    /// "From an inactive window"): a left press in a window that is not key,
-    /// or of an app that is not active, which would not reach the node
-    /// already (a control or a list row clicks through), on a node a press
-    /// would arm a drag from. A Control-click is a contextual click.
-    func firstMouseDrags(_ event: NSEvent?) -> Bool {
-        guard let window, !(NSApp.isActive && window.isKeyWindow) else { return false }
-        return firstMouseDragsHere(event)
-    }
-    /// The rest of `firstMouseDrags`, which the down AppKit gives the view
-    /// after it has made the window key reads again: the view's own answer
-    /// and the drag's eligibility, as they are now.
-    func firstMouseDragsHere(_ event: NSEvent?) -> Bool {
-        guard let event, event.type == .leftMouseDown, !event.modifierFlags.contains(.control), let presenter,
-              !Self.countsFirstMouse(event), !clicksThrough else { return false }
-        return DragOutLink.installed?.arms(self, in: presenter) ?? false
     }
 
     // Press: down and up inside the bounds. A click on a button or a

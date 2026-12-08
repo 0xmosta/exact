@@ -7483,14 +7483,11 @@ one (`lower-svg-use-foreign-object`). Native hosts refuse `foreignObject` at run
 time; for content on every host, position an ordinary box over the `svg`.
 An SVG element that renders (all except definitions, filter primitives and
 `tspan`) takes `press` and `hover` on the painted shape by `pointer-events`, and
-any SVG element may set inherited `cursor` (LLP 1055.000 D17). Shape `hover` and
-`cursor` work on the web, Linux, Windows and Android (`hover` under a mouse, a
-touchpad or a pen above the screen; `cursor` as described under `cursor`), except
-that Linux, Windows and Android do not hit SVG `text` yet; apps shipping
-macOS or iOS refuse inner `hover` (`lower-svg-pointer-host`), and macOS also
-refuses inner `cursor`. On the outer `svg`, both compile everywhere (`hover` runs
-on web, macOS, iOS, Linux, Windows and Android; `cursor` applies on web, macOS,
-Linux, Windows and Android). `focus`, `blur`, `tabindex`, `role`, `aria-*`, other
+any SVG element may set inherited `cursor` (LLP 1055.000 D17). Shape `hover`
+works on every pointer host (web, macOS, iOS, Linux, Windows and Android — on
+Android under a mouse, a touchpad or a pen above the screen), and shape `cursor`
+applies on the web, macOS, Linux, Windows and Android (as described under
+`cursor`; iOS, tvOS and the Linux console ignore `cursor` per LLP 1001). `focus`, `blur`, `tabindex`, `role`, `aria-*`, other
 handlers and state blocks (`:hover`, `:active`, `:focus-visible`) are refused on
 SVG elements: put other `svg`-accepted handlers or a label on `svg`, use a
 companion box (such as a legend row) for focus and accessibility, and drive

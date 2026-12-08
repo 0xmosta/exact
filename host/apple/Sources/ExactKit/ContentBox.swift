@@ -117,7 +117,18 @@ extension NodeView {
         if props["listMarker"] != nil { layoutProseMarker() }
         guard kind == "svg" || kind == "canvas2d", let presenter else { return }
         let box = contentBox()
-        if kind == "svg" { presenter.svg?.place(id, in: box); return }
+        if kind == "svg" {
+            #if os(macOS)
+            let hadCursor = hasSvgShapeCursor
+            presenter.svg?.place(id, in: box)
+            let hasCursor = hasSvgShapeCursor
+            if hasCursor != hadCursor { presenter.noteCursorRects(self) }
+            if tracking != nil || hasCursor { syncHoverTracking() }
+            #else
+            presenter.svg?.place(id, in: box)
+            #endif
+            return
+        }
         let outer = laidOutBox
         let radii = BorderPaint.contentRadii(cornerSizes(in: outer), outer: outer, inner: box)
         presenter.canvas2d.place(id, in: box, radii: radii) { [weak self] natural in

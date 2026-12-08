@@ -26,6 +26,9 @@ use exact_motion::{Easing, StepPosition};
 use exact_motion::{PlayedCurve, PlayedTransition, Property, Value};
 use exact_runner::DataSource;
 
+#[path = "lower_hit.rs"]
+mod hit;
+
 #[cfg(test)]
 #[path = "lower_tests.rs"]
 mod tests;

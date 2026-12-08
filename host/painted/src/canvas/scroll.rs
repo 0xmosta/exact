@@ -130,7 +130,10 @@ impl Painted {
         scale: f32,
         reader_only: bool,
     ) -> Option<Vec<u32>> {
-        if p.reader_selection_active() || (reader_only && !p.reader_moves_stand()) {
+        if p.reader_selection_active()
+            || (p.hover_point().is_some() && !p.held_down())
+            || (reader_only && !p.reader_moves_stand())
+        {
             return None;
         }
         p.scroll_timelines();

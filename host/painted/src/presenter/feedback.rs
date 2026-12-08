@@ -74,7 +74,7 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// Read both again, after anything that moved the pointer or a contact.
-    pub(super) fn refresh_feedback(&mut self) {
+    pub(crate) fn refresh_feedback(&mut self) {
         // A finger hovers nothing; a held contact is not also a hover (but
         // for a `:hover` look, as CSS's is).
         let hit = match self.hover_point {

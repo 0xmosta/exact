@@ -89,10 +89,14 @@ extension Presenter {
         }
         lookHovered.removeAll { $0.view === view || $0.view == nil }
         if let run = hoveredInline, inlineOwners[run]?.owner == id { hoveredInline = nil }
+        if hoveredSvgOwner == id { hoveredSvg = []; hoveredSvgOwner = nil }
         selection.renewed(view)
         elements.destroyed(id)
         elements.created(view)
+        let hadSvgCursor = view.hasSvgShapeCursor
         svg?.forget(id); boxAnimations.forget(id)
+        if hadSvgCursor { noteCursorRects(view) }
+        view.syncHoverTracking()
         flightHost.land(id)
         // The old item's image left the document: its floating window closes, as at a destroy.
         MediaLink.pictureGone?(view)

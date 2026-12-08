@@ -594,6 +594,7 @@ export async function open({
       if (node)
         return {
           id: node.id,
+          ...(node.type ? { type: node.type } : {}),
           ...(withHandlers ? { handlers: node.handlers } : {}),
           ...(canvas && node.world ? { world: true } : {}),
         };
@@ -601,7 +602,7 @@ export async function open({
       const owner = colon < 0 ? null : await s.find(text.slice(0, colon), false, false, nodes);
       return owner
         ? { id: owner.id, entity: text.slice(colon + 1) }
-        : (({ id, world }) => ({ id, ...(canvas && world ? { world: true } : {}) }))(
+        : (({ id, type, world }) => ({ id, ...(type ? { type } : {}), ...(canvas && world ? { world: true } : {}) }))(
             await s.find(target, true, true, nodes),
           );
     },

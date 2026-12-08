@@ -195,16 +195,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             #if !os(tvOS)
             updateDiscreteSwipe()
             updateReportingPinch()
-            if handlers.contains("hover"), hoverRecognizer == nil {
-                let g = UIHoverGestureRecognizer(target: self, action: #selector(hovering(_:)))
-                // Hover observes pointer movement; it must never hold or cancel
-                // finger events while a node is removed by a URL replacement.
-                g.delaysTouchesBegan = false
-                g.delaysTouchesEnded = false
-                g.cancelsTouchesInView = false
-                addGestureRecognizer(g)
-                hoverRecognizer = g
-            }
+            syncHoverRecognizer()
             #endif
             video?.update() // the media events the player reports
         }
@@ -963,10 +954,16 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// (children the surface left in place) is tested in UIKit's order
     /// without them, and then the canvas itself is the hit. (`point` is in
     /// this view's own coordinates — UIKit's convention, not AppKit's.)
+    package override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        if super.point(inside: point, with: event) { return true }
+        return svgOverflowHits(point)
+    }
+
     package override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        // A true leaf cannot hit beyond its bounds; flat children can overflow.
+        // A true leaf cannot hit beyond its bounds; flat children and unclipped SVG scenes can overflow.
         if !bounds.contains(point), heldSubviews.isEmpty,
-           presenter?.flats.holdsLeaves(id) != true, layoutHits == nil, !hitBounds.contains(point) { return nil }
+           presenter?.flats.holdsLeaves(id) != true, layoutHits == nil, !hitBounds.contains(point),
+           !(kind == "svg" && hasSvgScene) { return nil }
         // UIKit's conversion already carries a box in space through its
         // plane (LLP 1077 D8); a hidden back face is the host's to refuse.
         if placedAncestor?.placementHidden == true || hidesBack() || presenter?.navigation.searchCovers(self) == true { return nil }
@@ -998,7 +995,9 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             if (outsideX || outsideY), let hit = hitRegionBars(at: point, with: event) { return hit }
             if outsideX && (style["overflow_x"]?.string ?? "visible") != "visible" { return nil }
             if outsideY && (style["overflow_y"]?.string ?? "visible") != "visible" { return nil }
-            let passesThrough = style["pointer_events"]?.string == "none" || cssVisibilityHidden && !inlineRunShows(at: point)
+            let svgHits = kind == "svg" && presenter?.svg?.hits(id, at: point) == true
+            let passesThrough = (style["pointer_events"]?.string == "none" && !svgHits)
+                || (cssVisibilityHidden && !inlineRunShows(at: point) && !svgHits)
             if reachesChildren(at: point), let hit = NodeView.hitChildren(in: self, at: point, with: event, visit: { child in
                 if child === (self.glassSlot ?? self.materialView), Materials.glass(self.materialKind) || self.blurHostsChildren, let contentView = self.materialView?.contentView {
                     // The effect's UIKit bounds check must not hide authored
@@ -1027,7 +1026,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             // over a list must not stop the list scrolling. A descendant
             // that sets `auto` again is still a target.
             if passesThrough || passesHit { return nil }
-            guard hitBounds.contains(point) else { return nil }
+            guard hitBounds.contains(point) || svgHits else { return nil }
             if kind == "native", presenter?.session?.natives.declined(self, at: point, with: event) == true { return nil }
             if event?.type == .touches, isParagraph {
                 touchedText()

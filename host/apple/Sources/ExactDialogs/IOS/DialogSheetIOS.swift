@@ -341,6 +341,7 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         #if os(iOS)
         dialog?.presenter?.textSelection.scrolled(scrollView)
+        dialog?.presenter?.scheduleHoverReconcileAfterScroll()
         #endif
         host?.geometryChanged()
         host?.contentMoved()

@@ -104,13 +104,24 @@ impl<D: DataSource> Presenter<D> {
                 }
             }
         }
+        let svg_overflow = self
+            .host
+            .kernel()
+            .node(id)
+            .is_some_and(|n| super::svg_hit::svg_overflows(&n));
         if live_menu.is_none() {
             // An open surface of the top layer takes the tap: its own row is
             // chosen, and the page under it is inert. A point names one in
             // the row's box there.
-            let named = (self.surface_row_box(id)).or_else(|| self.box_of(id).map(|b| b.rect));
+            let row = self.surface_row_box(id);
+            let named = row.or_else(|| self.box_of(id).map(|b| b.rect));
             let aim = match (at, named) {
-                (Some(at), Some(rect)) => Some(tap_point_in_box(id, at, rect)?),
+                (Some(at), Some(rect)) => Some(tap_point_in_box(
+                    id,
+                    at,
+                    rect,
+                    row.is_none() && svg_overflow,
+                )?),
                 _ => None,
             };
             if let Some(result) = self.surface_tap(id, aim, ptr) {
@@ -157,7 +168,7 @@ impl<D: DataSource> Presenter<D> {
             Vec::new()
         };
         let (mut x, mut y) = match at {
-            Some(at) => tap_point_in_box(id, at, b.rect)?,
+            Some(at) => tap_point_in_box(id, at, b.rect, svg_overflow)?,
             None => self.default_target_point(id, &b, &inline_frags, mode, menu_cover),
         };
         if !self.lands_in(id, x, y, mode, menu_cover) {
@@ -690,8 +701,12 @@ fn tap_point_in_box(
     id: ViewId,
     (x, y): (f32, f32),
     (left, top, width, height): (f32, f32, f32, f32),
+    allow_overflow: bool,
 ) -> Result<(f32, f32), String> {
-    if x.is_finite() && y.is_finite() && x >= 0. && y >= 0. && x < width && y < height {
+    if x.is_finite()
+        && y.is_finite()
+        && (allow_overflow || (x >= 0. && y >= 0. && x < width && y < height))
+    {
         return Ok((left + x, top + y));
     }
     Err(format!(

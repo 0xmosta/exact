@@ -86,6 +86,13 @@ impl<D: DataSource> Presenter<D> {
             self.host.log(error);
         }
         self.dirty |= paint || animating || (display && self.host.canvas_wants_frame());
+        if !self.dirty
+            && self
+                .lowered_svg_hover_due_ms()
+                .is_some_and(|due| due <= self.live_time().unwrap_or_else(|| self.host.now()))
+        {
+            self.follow_pointer();
+        }
     }
 
     /// Android's painted loop: defer an ordinary timer behind a waiting paint,

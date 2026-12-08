@@ -84,6 +84,10 @@ public final class Agent {
         #endif
     }
 
+    static func requestID(_ req: [String: Any]) -> UInt32? {
+        (req["id"] as? UInt32) ?? (req["id"] as? Int).flatMap { UInt32(exactly: $0) }
+    }
+
     /// Inline IDs name shaped fragments, not their paragraph owner's box.
     /// Pick a visible fragment's midpoint; a wrapped link can have an earlier
     /// fragment offscreen while a later one is reachable. `box` carries canvas
@@ -92,7 +96,7 @@ public final class Agent {
     func tapPoint(_ request: [String: Any], node: NodeView, drawn: CGRect? = nil) -> CGPoint? {
         let bounds: CGRect
         if let drawn { bounds = drawn }
-        else if let id = request["id"] as? UInt32, let run = presenter.inlineText(id) {
+        else if let id = Agent.requestID(request), let run = presenter.inlineText(id) {
             let fragments = node.inlineRects(run).filter { !$0.isEmpty }.map { box(node, region: $0) }
             #if os(iOS) || os(tvOS)
             let reach = presenter.reach(of: node)

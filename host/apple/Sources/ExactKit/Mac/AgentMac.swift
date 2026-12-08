@@ -430,8 +430,8 @@ extension Agent {
     }
 
     package func view(_ req: [String: Any]) -> NodeView? {
-        guard let id = req["id"] as? Int else { return nil }
-        return presenter.textHost(UInt32(id))
+        guard let id = Agent.requestID(req) else { return nil }
+        return presenter.textHost(id)
     }
 
     /// The agent's `reveal` (ledger F7, shop F11): before a tap or a type, a
@@ -573,7 +573,7 @@ extension Agent {
             guard button == nil || Agent.privateEvents else { return Agent.developmentOnly("tap down on a native button") }
             contactClock = ProcessInfo.processInfo.systemUptime
             // The button is down: the pointer no longer rests where it hovered.
-            presenter.agentPointer = nil
+            presenter.setAgentPointer(nil)
             contactFlags = named
             contactButton = button
             contactButton?.beginHeldContact()
@@ -705,7 +705,7 @@ extension Agent {
         let secondary = req["contextmenu"] as? Bool == true || Agent.heldModifiers(req)?.contains(.control) == true
         if req["phase"] == nil, req["wheel"] == nil, req["x"] == nil, req["y"] == nil, req["at"] == nil, req["mouse"] == nil, req["auxclick"] == nil, req["clicks"] == nil,
            ["drop", "dragenter", "dragleave"].allSatisfy({ req[$0] == nil }),
-           let id = req["id"] as? UInt32, let run = presenter.inlineText(id), let node = presenter.textHost(id) {
+           let id = Agent.requestID(req), let run = presenter.inlineText(id), let node = presenter.textHost(id) {
             guard node.window != nil, !node.inert, !(secondary ? node.formDisabled : node.disabled), !run.hidden else { return ["error": "inline node #\(id) is unavailable"] }
             if !attached, req["hover"] as? Bool != true, !secondary {
                 let point = tapPoint(req, node: node).map { p -> CGPoint in
@@ -767,22 +767,21 @@ extension Agent {
         // painted fragment of a run (the web's driver clicks the span's), not
         // its paragraph's middle, then let the normal hit test decide who
         // receives it.
-        let inlinePoint = (req["id"] as? UInt32).flatMap(presenter.inlineText) != nil ? tapPoint(req, node: v) : nil
+        let inlinePoint = Agent.requestID(req).flatMap(presenter.inlineText) != nil ? tapPoint(req, node: v) : nil
         let center = inlinePoint ?? CGPoint(x: b.midX, y: b.midY)
         // The middle of the box as seen — through a surface's placement when
         // there is one (LLP 1014 D5) — as a point in the window. `at` is a
         // point in the view (a mouse click, a context menu), the same
         // conversion a pinch uses; the reply names that point, not the middle.
         let clip = presenter.viewport.contentView
-        let localAt: CGPoint? = {
-            guard let raw = req["at"] as? [Double], raw.count == 2, raw.allSatisfy(\.isFinite) else { return nil }
-            return CGPoint(x: raw[0], y: raw[1])
-        }()
+        let localAt = Agent.pointAt(req)
         if req["at"] != nil, localAt == nil { return ["malformed": true, "error": "at needs two finite numbers"] }
         // An inline run's `at` is from its first visible fragment's top left, as
         // `tapPoint` reads it (the run has no view; its paragraph's origin is another run's).
-        let inlineAt = localAt != nil && (req["id"] as? Int).map({ presenter.inlineText(UInt32($0)) != nil }) == true ? tapPoint(req, node: v) : nil
-        var p = inlineAt.map { pointerPoint($0, in: win) } ?? localAt.map { v.convert($0, to: nil) }
+        let inlineAt = localAt != nil && Agent.requestID(req).map({ presenter.inlineText($0) != nil }) == true ? tapPoint(req, node: v) : nil
+        let whole = box(v)
+        let viewportAt = localAt.map { CGPoint(x: whole.minX + $0.x, y: whole.minY + $0.y) }
+        var p = (inlineAt ?? viewportAt).map { pointerPoint($0, in: win) }
             ?? pointerPoint(CGPoint(x: req["x"] as? Double ?? center.x, y: req["y"] as? Double ?? center.y), in: win)
         var at = localAt.map { [Agent.r2($0.x), Agent.r2($0.y)] } ?? [Agent.r2(req["x"] as? Double ?? center.x), Agent.r2(req["y"] as? Double ?? center.y)]
         // A node in a window of its own (a dialog's sheet, AppKit's popover;
@@ -791,14 +790,16 @@ extension Agent {
         let page = clip.window, apart = page != nil && win !== page
         // An authored subtree mounted beside the page is reachable within its own pane.
         let port: NSView = presenter.blocks.pagePane(holding: v) ?? clip
-        if req["wheel"] == nil, !apart,
-           !port.bounds.contains(port.convert(p, from: nil)) {
+        if req["wheel"] == nil, !apart, !port.bounds.contains(port.convert(p, from: nil)) {
             return ["error": "tap #\(v.id): its middle is outside the \(port === clip ? "viewport" : "pane"); scroll it into view first"]
+        }
+        if let localAt, let viewportAt, inlineAt == nil, !v.acceptsAgentPoint(p, in: win, whole: whole, viewportAt: viewportAt) {
+            return ["error": "tap #\(v.id) at: (\(Agent.r2(localAt.x)), \(Agent.r2(localAt.y))) is outside its \(Agent.r2(whole.width))×\(Agent.r2(whole.height)) box"]
         }
         if req["hover"] as? Bool == true {
             // The pointer rests here until the next hover: a layout that moves
             // other content under it is hit-tested again (`followPointer`).
-            presenter.agentPointer = p
+            presenter.setAgentPointer(p, in: win)
             if let event = NSEvent.mouseEvent(with: .mouseMoved, location: p, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: win.windowNumber,
                 context: nil, eventNumber: 0, clickCount: 0, pressure: 0) {
@@ -808,7 +809,7 @@ extension Agent {
             if (win.contentView?.hitTest(p) as? NodeView)?.canvasInput != nil {
                 return ["tapped": Int(v.id), "hover": true, "at": at, "delivery": "platform"]
             }
-            return ["tapped": req["id"] as? Int ?? Int(v.id), "hover": true, "at": at]
+            return ["tapped": Agent.requestID(req).map(Int.init) ?? Int(v.id), "hover": true, "at": at]
         }
         if let wheel = req["wheel"] as? [Double], wheel.count == 2 {
             // The web's sign (a positive dy scrolls down), pixel units. The
@@ -850,7 +851,7 @@ extension Agent {
             guard let flags = Agent.heldModifiers(req) else { return ["malformed": true, "error": "tap: modifiers are Shift, Control, Alt and Meta, joined by +"] }
             // A wheel is the mouse's, where it then rests (CDP's `mouseWheel` moves it there too):
             // the target's middle, or `at` in it.
-            presenter.agentPointer = p
+            presenter.setAgentPointer(p, in: win)
             if req["paced"] as? Bool == true {
                 // A fling played in the app, a frame at a time (`PacedWheel`).
                 let plan = (req["plan"] as? [[Any]])?.map { $0.compactMap { ($0 as? NSNumber)?.doubleValue } }

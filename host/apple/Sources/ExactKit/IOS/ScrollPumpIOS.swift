@@ -226,9 +226,10 @@ package final class ScrollPump: NSObject, UIScrollViewDelegate {
     /// A scroller moved: sample a collection's travel and schedule its text.
     package func scrolled(_ node: NodeView?) {
         guard let p = presenter else { return }
-        if p.applying { scrolledWhileApplying = true; return }
+        if p.applying { scrolledWhileApplying = true; p.scheduleHoverReconcile(); return }
         // Re-entry while this scroll pass already paints visible text and schedules the pump loses nothing.
         guard !inScroll else { return }
+        p.scheduleHoverReconcileAfterScroll()
         ImageLink.pixelated?.refresh(in: p)
         inScroll = true
         defer { inScroll = false }

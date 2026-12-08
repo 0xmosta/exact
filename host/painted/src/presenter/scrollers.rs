@@ -963,10 +963,12 @@ impl<D: DataSource> Presenter<D> {
         let hit = self.hit(x / scale, y / scale);
         self.reader.scoped_hit = Some(hit);
         let previous = self.pointer_kind;
+        let previous_pen = self.pointers.pen_above;
         self.set_pointer_kind(kind);
         let mut words = self.reader_under(x, y, scale);
         words.extend(self.reader_module(x, y, scale));
         self.set_pointer_kind(previous);
+        self.pointers.pen_above = previous_pen;
         self.reader.scoped_hit = None;
         words
     }

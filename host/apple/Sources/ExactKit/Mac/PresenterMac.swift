@@ -242,6 +242,7 @@ package final class Presenter {
         pumpLink?.invalidate()
         hoverLink?.invalidate()
         followLink?.invalidate()
+        followWake.cancel()
     }
 
     /// How far past its visible part a paragraph's text is painted, and how
@@ -773,9 +774,18 @@ package final class Presenter {
     let followTarget = PumpTarget()
     /// A scroll's hit-test, waiting for the scroll to rest (`followPointerAfterScroll`).
     var scrollRestFollow: DispatchWorkItem?
+    /// One-shot timer waiting for a delayed hit-geometry SVG animation to start.
+    /// Reusable one-shot timer waiting for a delayed SVG hit animation to begin.
+    let followWake = WakeTimer()
     /// Where the agent's pointer rests, in window points (its last `tap …
     /// hover`); under the agent it stands for the system cursor.
-    var agentPointer: NSPoint?
+    var agentPointer: NSPoint? {
+        didSet { if agentPointer == nil { agentPointerWindow = nil } }
+    }
+    /// The hosted window `agentPointer` belongs to (nil defaults to `viewport.window`).
+    weak var agentPointerWindow: NSWindow?
+    /// The last hosted window that received a real pointer move/enter.
+    weak var pointerWindow: NSWindow?
     var onSwiperight: ((UInt32) -> Void)?
     /// Pull-to-refresh is UIKit's; AppKit has no such control, so this never fires.
     var onRefresh: ((UInt32) -> Void)?
@@ -816,7 +826,10 @@ package final class Presenter {
         mouseDrags.transform.retire(id)
         reorders.mouse.retire(id)
         session?.canvases.destroy(view: id)
-        if forget { svg?.forget(id) }
+        if forget {
+            if hoveredSvgOwner == id { hoveredSvg = []; hoveredSvgOwner = nil }
+            svg?.forget(id)
+        }
         boxAnimations.forget(id)
         canvas2d.forget(id)
         if forget { views[id]?.forget() }
@@ -850,14 +863,19 @@ package final class Presenter {
     weak var trackedPointerEvent: NSEvent?
     /// The canvas input the tracked move reached through the hit's ancestors.
     weak var trackedCanvas: AnyObject?
-    /// Whether the pointer was last over text that shows the I-beam, and
-    /// whether this presenter set that cursor (`pointerCursor`).
-    var pointerOverText = false, textCursorSet = false
+    /// Whether the pointer was last over text that shows the I-beam, the
+    /// computed cursor of a hit SVG shape (when any), and the cursor this
+    /// presenter last set (`pointerCursor`).
+    var pointerOverText = false
+    var svgCursorName: String?
+    var dynamicCursor: NSCursor?
     /// The node whose key down the system's key bindings are naming, and
     /// whether the command they named was taken (`NodeView.keyCommand`).
     var keyCommand: (source: NodeView, taken: Bool)?
-    private var hoverTransition: UInt64 = 0
+    var hoverTransition: UInt64 = 0
     var hoveredInline: UInt32?
+    var hoveredSvg: [UInt32] = [] // innermost first, live hoverable SVG elements
+    var hoveredSvgOwner: UInt32?
     var inlineHoverTransition: UInt64 = 0
     /// The modifiers held for the press being sent (its `MouseEvent`'s; gallery F20).
     var pressHeld = ""
@@ -986,48 +1004,9 @@ package final class Presenter {
     /// Work for after the batch being applied, or now: a hatch's act on an
     /// element never lands inside a batch (LLP 1075.003 §3.4).
     package func afterBatch(_ work: @escaping () -> Void) { if let preparing { preparing.afterReveal.append(work) } else if applying { afterBatchWork.append(work) } else { work() } }
-    private func send(_ id: UInt32, _ f: @escaping () -> Void) {
+    func send(_ id: UInt32, _ f: @escaping () -> Void) {
         guard !resetting, textHost(id) != nil else { return }
         if applying { waiting.append((id, f, {})) } else { f() }
-    }
-    /// Pointerenter/leave cover a node's subtree, including visible overflow.
-    /// Only the hit's ancestors enter; overlapping tracking rectangles do not
-    /// give their occluded owners a separate hover.
-    func setHoverPath(_ nodes: [NodeView], inline: UInt32? = nil) {
-        if applying { afterBatch { [weak self] in self?.setHoverPath(nodes, inline: inline) }; return }
-        hoverTransition &+= 1
-        inlineHoverTransition &+= 1 // cancel an inline enter awaiting its leave callback
-        let generation = hoverTransition
-        defer { if hoverTransition == generation { hoverLooks(nodes) } } // LLP 1121 D8 (HoverMac.swift)
-        func eligible(_ node: NodeView) -> Bool {
-            views[node.id] === node && (node.isDescendant(of: viewport) || blocks.pagePane(holding: node) != nil)
-                && !node.inert && !node.isHiddenOrHasHiddenAncestor && node.handlers.contains("hover")
-        }
-        let next = nodes.filter(eligible)
-        if hoveredInline != inline {
-            hoverInline(nil)
-            guard hoverTransition == generation else { return }
-        }
-        for node in hoveredNodes where !next.contains(where: { $0 === node }) {
-            hoveredNodes.removeAll { $0 === node }; hovered = hoveredNodes.first
-            send(node.id) { [self] in
-                guard hoverTransition == generation else { return }
-                onHover?(node.id, false)
-            }
-            guard hoverTransition == generation else { return }
-        }
-        for node in next.reversed() where !hoveredNodes.contains(where: { $0 === node }) {
-            guard eligible(node) else { continue }
-            hoveredNodes.insert(node, at: 0); hovered = hoveredNodes.first
-            send(node.id) { [self] in
-                guard hoverTransition == generation, eligible(node) else { return }
-                onHover?(node.id, true)
-            }
-            guard hoverTransition == generation else { return }
-        }
-        hoveredNodes.removeAll { !eligible($0) }; hovered = hoveredNodes.first
-        guard hoverTransition == generation else { return }
-        if let inline, inlineEnabled(inline) { hoverInline(inline) }
     }
     package func key(_ id: UInt32, _ press: KeyPress) { send(id) { [self] in fieldSelections.flush(); onKey?(id, press) } }
     func clipboard(_ id: UInt32, _ kind: UInt32, _ text: String) { send(id) { [self] in onClipboard?(id, kind, text) } }
@@ -1129,7 +1108,7 @@ package final class Presenter {
         // Create, frame or content ops: rows may have come or moved (`HeavyLeaves.batchApplied`).
         let moved = revealing != nil || batch.ops.contains { [.create, .frame, .content].contains($0.op) }
         // What may now lie under a resting pointer: boxes made, moved, gone or transformed.
-        let relaid = (bulkRetired?.isEmpty == false) || batch.ops.contains { [.create, .renew, .frame, .children, .roots, .destroy, .present, .style, .props, .rank, .sticky, .fragments, .exit].contains($0.op) }
+        let relaid = (bulkRetired?.isEmpty == false) || batch.ops.contains { [.create, .renew, .frame, .children, .roots, .destroy, .present, .style, .props, .rank, .sticky, .fragments, .exit, .svg, .animations].contains($0.op) }
         defer {
             collections.endBatch(); settleOwedSnaps(outermost)
             collections.observeKnobDrags()
@@ -1212,7 +1191,14 @@ package final class Presenter {
             case .surface:
                 if let v = views[id] { subsystemTracked.insert(id); session?.canvases.surface(view: v, name: op.payload["name"] as? String ?? "", values: op.payload["values"] as? Data ?? Data("[]".utf8)) }
             case .canvas2d: if session?.drainingForQuit != true, let v = views[id] { subsystemTracked.insert(id); canvas2d.apply(id, op.payload, layer: v.layer) }
-            case .svg: if let v = views[id] { v.hasSvgScene = true; subsystemTracked.insert(id); svg?.scene(id, op.payload, layer: v.layer, dark: v.drawsDark, clock: session?.clock, limit: v.style["dynamic_range_limit"]?.string, tint: v.viewTint) }
+            case .svg:
+                if let v = views[id] {
+                    let hadCursor = v.hasSvgShapeCursor
+                    v.hasSvgScene = true; subsystemTracked.insert(id)
+                    svg?.scene(id, op.payload, layer: v.layer, dark: v.drawsDark, clock: session?.clock, limit: v.style["dynamic_range_limit"]?.string, tint: v.viewTint)
+                    if v.hasSvgShapeCursor != hadCursor { noteCursorRects(v) }
+                    v.syncHoverTracking()
+                }
             case .animations:
                 subsystemTracked.insert(id)
                 boxAnimations.animations(id, op.payload, layer: views[id]?.layer, clock: session?.clock)

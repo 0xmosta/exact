@@ -1133,3 +1133,68 @@ fn encode_pointer_icon_keeps_zero_for_unchanged_and_encodes_hidden_cursor() {
     assert_eq!(super::encode_pointer_icon(Some(Some(0))), super::ICON_HIDE);
     assert_eq!(super::encode_pointer_icon(Some(Some(1002))), 1002);
 }
+
+#[test]
+fn hover_follows_a_grouped_scroll_of_svg_slices() {
+    let source = r##"component App
+  state over = "none"
+  action setTop(h: bool)
+    over = h ? "top" : (over == "top" ? "none" : over)
+  action setBottom(h: bool)
+    over = h ? "bottom" : (over == "bottom" ? "none" : over)
+  view
+    scroll testId="list" width=200 height=120
+      svg width=200 height=180 viewBox="0 0 200 180" flex-shrink=0
+        rect x=0 y=0 width=200 height=60 fill="#e00" hover=setTop cursor="pointer"
+        rect x=0 y=60 width=200 height=60 fill="#0e0" hover=setBottom cursor="crosshair"
+      box height=200 flex-shrink=0
+"##;
+    let (mut p, error) = Presenter::boot_with(
+        &crate::test_plan(source),
+        (),
+        (200., 120.),
+        1.,
+        Default::default(),
+        PainterChoice::Canvas,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    let paint = |p: &mut Presenter<()>| {
+        let frame = p.display_frame().unwrap();
+        assert!(p.display_complete(&frame));
+    };
+    paint(&mut p);
+    let list = view_id(&p, "list");
+    let mut painted = super::super::scroll::Painted::capture(&p).unwrap();
+    assert!(painted.groups.iter().any(|(id, _)| *id == list));
+    p.reader_under(30., 30., 1.);
+
+    let mut hovering = Hovering::default();
+    hovering
+        .hover(&mut p, 1., false, Some((30., 30.)), 1., 1_000_000)
+        .unwrap();
+    assert_eq!(slot_str(&p, "over"), "top");
+    assert_eq!(hovering.icon(&mut p), Some(Some(1002)));
+
+    assert_eq!(p.reader_scrolled(list, (0., 60.), 0), Some((0., 60.)));
+    assert!(
+        painted.shift(&mut p, None, 1., false).is_none(),
+        "scroll-only shift must not bypass hover tracking while a pointer rests in the viewport"
+    );
+    paint(&mut p);
+    hovering.follow(&mut p, 1.);
+    assert_eq!(slot_str(&p, "over"), "bottom");
+    assert_eq!(hovering.icon(&mut p), Some(Some(1007)));
+
+    hovering
+        .hover(&mut p, 1., false, None, 2., 2_000_000)
+        .unwrap();
+    assert_eq!(slot_str(&p, "over"), "none");
+    paint(&mut p);
+    let mut painted = super::super::scroll::Painted::capture(&p).unwrap();
+    assert_eq!(p.reader_scrolled(list, (0., 20.), 0), Some((0., 20.)));
+    assert!(
+        painted.shift(&mut p, None, 1., false).is_some(),
+        "scroll-only shift must resume after hover exit clears hover_point"
+    );
+}

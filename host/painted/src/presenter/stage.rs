@@ -295,7 +295,7 @@ pub(super) struct State {
     closing: Vec<Closing>,
     shift: Option<Shift>,
     preview: Option<touch::Preview>,
-    gesture: Option<touch::Gesture>,
+    pub(super) gesture: Option<touch::Gesture>,
     /// The first root's stack as last seen, by key.
     seen: Vec<NodeKey>,
     /// Its top route as last seen.

@@ -1025,6 +1025,7 @@ impl<D: DataSource> Presenter<D> {
     pub(crate) fn hover_at(&mut self, at: Option<(f32, f32)>, now_ms: f64) -> Option<String> {
         self.advance_overdue(now_ms);
         self.hover_point = at;
+        self.lowered_svg_hover_at = at.map(|_| self.svg_hit_time_s());
         let mut under = Vec::new();
         let hit = at.and_then(|(x, y)| self.hit(x, y));
         self.refresh_scrollbar_hover();
@@ -1106,7 +1107,7 @@ impl<D: DataSource> Presenter<D> {
     /// before routing, which makes no contact (`stage_down`); and a touch
     /// the shell says is down on its view, whoever it gave the touch to (a
     /// scroll, a field, a hosted view; [`Presenter::set_touching`]).
-    fn held_down(&self) -> bool {
+    pub(crate) fn held_down(&self) -> bool {
         self.contact.is_some()
             || self.pointer_held.is_some()
             || self.pointer_buttons != 0
@@ -1168,9 +1169,14 @@ impl<D: DataSource> Presenter<D> {
     /// The agent's hover (`tap … hover`, LLP 1012): the pointer to the node's
     /// projected center, as a mouse moved there — never a press.
     pub fn hover(&mut self, id: ViewId) -> Result<String, String> {
-        let (x, y) = self.pointer_target(id, None)?;
-        self.set_pointer_kind(PointerKind::Mouse);
+        self.hover_target(id, None)
+    }
+
+    /// The agent's hover at an optional point in the target's local coordinates.
+    pub fn hover_target(&mut self, id: ViewId, at: Option<(f32, f32)>) -> Result<String, String> {
+        let (x, y) = self.pointer_target(id, at)?;
         self.set_pointer(Some((x, y)));
+        self.set_pointer_kind(PointerKind::Mouse);
         if let Some(error) = self.hover_at(Some((x, y)), self.host.now()) {
             return Err(error);
         }
@@ -1319,14 +1325,16 @@ impl<D: DataSource> Presenter<D> {
         let b = self
             .box_of(id)
             .ok_or_else(|| format!("no view {id} on screen"))?;
+        let svg_overflow = self
+            .host
+            .kernel()
+            .node(id)
+            .is_some_and(|n| super::svg_hit::svg_overflows(&n));
         let (x, y) = match at {
             Some((x, y))
                 if x.is_finite()
                     && y.is_finite()
-                    && x >= 0.
-                    && y >= 0.
-                    && x < b.rect.2
-                    && y < b.rect.3 =>
+                    && (svg_overflow || (x >= 0. && y >= 0. && x < b.rect.2 && y < b.rect.3)) =>
             {
                 (b.rect.0 + x, b.rect.1 + y)
             }

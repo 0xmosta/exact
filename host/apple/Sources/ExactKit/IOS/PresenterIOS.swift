@@ -641,6 +641,11 @@ package final class Presenter {
     /// The node the pointer is over, of those with a hover handler: it hears
     /// the leave when the pointer moves onto another (the agent's `hover`).
     weak var hovered: NodeView?
+    var hoveredNodes: [NodeView] = [] // innermost first, for SVG ancestor chains
+    var hoveredSvg: [UInt32] = [] // innermost first, live hoverable SVG elements
+    var hoveredSvgOwner: UInt32?
+    var hoverTrack = HoverTrack()
+    var hoverTransition: UInt64 = 0
     var hoveredInline: UInt32?
     var inlineHoverTransition: UInt64 = 0
     /// The modifiers held for the press being sent (its `MouseEvent`'s; gallery F20).
@@ -713,18 +718,6 @@ package final class Presenter {
         // The person's act it is sent in, which it lands as part of, or which its dropping releases
         let act = session?.carryAct()
         waiting.append((id, { [weak self] in self?.session?.resumeAct(act, f) ?? f() }, { [weak self] in self?.session?.releaseAct(act) }))
-    }
-    package func hover(_ view: NodeView, _ over: Bool) {
-        if over { hoverInline(nil) }
-        guard views[view.id] === view else { return }
-        if over {
-            if let h = hovered, h !== view { send(h.id) { [self] in onHover?(h.id, false) } }
-            hovered = view
-            send(view.id) { [self] in onHover?(view.id, true) }
-        } else {
-            if hovered === view { hovered = nil }
-            send(view.id) { [self] in onHover?(view.id, false) }
-        }
     }
     package func key(_ id: UInt32, _ press: KeyPress) { send(id) { [self] in fieldSelections.flush(); onKey?(id, press) } }
     /// An event of `kind` with its line at node `id`: a clipboard's, a popover's toggle, a drag's (LLP 1094.001 D1).
@@ -886,6 +879,7 @@ package final class Presenter {
         // the batch, so what a hatch clicks waits for it (`afterBatch`).
         elements.begin(batch)
         let snapKinds = snapKindsBefore(batch)
+        scheduleHoverReconcile(for: batch)
         var moved = false // create, frame or content ops: rows may have come or moved (`HeavyLeaves.batchApplied`)
         defer {
             collections.endBatch()
@@ -1265,6 +1259,13 @@ package final class Presenter {
         focusEvents.removed(id)
         if session?.canvases.isEmpty == false { session?.canvases.destroy(view: id) }
         let view = views[id]
+        if hoveredSvgOwner == id { hoveredSvg = []; hoveredSvgOwner = nil }
+        if let view {
+            hoveredNodes.removeAll { $0 === view }
+            if hovered === view { hovered = hoveredNodes.first }
+            if hoverTrack.target === view { hoverTrack.target = hoveredNodes.first }
+        }
+        if hoverTrack.point != nil { scheduleHoverReconcile() }
         if !exiting, view?.kind == "svg" {
             if recycling, let view { view.paintMore.parkedSvgScene = svg?.park(id) } else { svg?.forget(id) }
         }
@@ -1381,6 +1382,7 @@ package final class Presenter {
         switch op.op {
         case .frame:
             applyFrame(v, CGRect(x: op.x, y: op.y, width: op.w, height: op.h))
+            if hoverTrack.point != nil { scheduleHoverReconcile() }
         case .content:
             v.content = CGSize(width: op.w, height: op.h)
             v.contentOrigin = CGPoint(x: op.x, y: op.y)
@@ -1389,7 +1391,11 @@ package final class Presenter {
             if v.props["navigationDetent"] != nil || v.props["navigationSizing"] == "fitted" { modals.contentChanged(v) }
         case .fieldContent: applyContentGeometry(v, op)
         // A scene is laid out in its content box (its `viewBox` scaled to it)
-        case .svg: v.hasSvgScene = true; svg?.scene(id, op.payload, layer: v.layer, dark: v.drawsDark, clock: session?.clock, limit: v.style["dynamic_range_limit"]?.string, tint: v.viewTint)
+        case .svg:
+            v.hasSvgScene = true
+            svg?.scene(id, op.payload, layer: v.layer, dark: v.drawsDark, clock: session?.clock, limit: v.style["dynamic_range_limit"]?.string, tint: v.viewTint)
+            v.syncHoverRecognizer()
+            if hoverTrack.point != nil { scheduleHoverReconcile() }
         default: break
         }
     }

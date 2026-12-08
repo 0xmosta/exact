@@ -91,7 +91,7 @@ mod svg;
 pub(crate) mod tape;
 #[cfg(test)]
 pub(crate) use svg::fitted;
-pub(crate) use svg::paint_symbol;
+pub(crate) use svg::{paint_symbol, svg_text_cell_bounds, svg_text_hit};
 mod motion;
 pub(crate) mod symbol_effect;
 mod text_clip;

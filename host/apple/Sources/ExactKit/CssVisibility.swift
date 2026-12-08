@@ -162,6 +162,7 @@ extension NodeView {
         var owner: NSView? = hit
         while let view = owner, !(view is NodeView) { owner = view.superview }
         guard owner === self else { return false }
+        if !outsideOwn, kind == "svg", presenter?.svg?.hits(id, at: local) == true { return false }
         return events || outsideOwn || !inlineRunShows(at: local)
     }
     #endif

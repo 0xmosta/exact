@@ -46,6 +46,7 @@ impl<D: DataSource> Presenter<D> {
             controls,
             chosen,
             hovered,
+            lowered_svg_hover_at,
             pointer_held,
             pointer_path,
             pointers,
@@ -226,6 +227,7 @@ impl<D: DataSource> Presenter<D> {
         controls.clear();
         chosen.clear();
         hovered.clear();
+        *lowered_svg_hover_at = None;
         *pointer_held = None;
         pointer_path.clear();
         pointers.fingers.clear();

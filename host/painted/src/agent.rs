@@ -442,24 +442,26 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
                     p.hold_modifier(code, true);
                 }
             }
+            let at = request.get("at").map(|at| {
+                at.as_array()
+                    .filter(|v| v.len() == 2)
+                    .and_then(|v| Some((v[0].as_f64()? as f32, v[1].as_f64()? as f32)))
+                    .filter(|&(x, y)| x.is_finite() && y.is_finite())
+                    .ok_or_else(|| "tap at needs two finite numbers".to_string())
+            });
             let r = match wheel {
                 Some((dx, dy)) if field_bool(line, "gesture") && p.tracks_scroll_end(id) => {
                     p.reader_wheel(id, dx, dy)
                 }
                 Some((dx, dy)) => p.wheel(id, dx, dy),
-                None if field_bool(line, "hover") => p.hover(id),
+                None if field_bool(line, "hover") => {
+                    at.transpose().and_then(|pt| p.hover_target(id, pt))
+                }
                 // `at`: a point in the target, whatever a press there reaches (LLP 1012 §1).
-                None => match request.get("at") {
-                    Some(at) => match at
-                        .as_array()
-                        .filter(|v| v.len() == 2)
-                        .and_then(|v| Some((v[0].as_f64()? as f32, v[1].as_f64()? as f32)))
-                    {
-                        Some(point) => p.tap_at(id, Some(point)),
-                        None => Err("tap at needs two finite numbers".into()),
-                    },
+                None => at.transpose().and_then(|pt| match pt {
+                    Some(point) => p.tap_at(id, Some(point)),
                     None => p.tap(id),
-                },
+                }),
             };
             // The named modifiers come up in reverse, each without its own bit (#140).
             for name in named.split('+').filter(|n| !n.is_empty()).rev() {

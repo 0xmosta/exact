@@ -10,7 +10,7 @@
 //   tap <target> [at <x> <y> (a press at a point; plain, it presses what it names) | wheel <dx> <dy> [gesture | fling |
 //     paced [plan <dx>,<dy>,<ms>;…] | hold] [at <x> <y>] [modifiers <Control…>] | wheel 0 0 release | drop [<path…>] [--item <type>=<value>] [--text "…"] [--url "…"] |
 //     dragenter [<path…>] [--item <type>=<value>] [--text "…"] [--url "…"] | dragleave |
-//     into <key> [block <v>] [inline <v>] | hover | hold-state active|hover|focus-visible|none | history <n> |
+//     into <key> [block <v>] [inline <v>] | hover [at <x> <y>] | hold-state active|hover|focus-visible|none | history <n> |
 //     {"history":n} | mouse | dblclick [touch] | contextmenu | auxclick | clicks <1-3> (each [at <x> <y>] [modifiers
 //     <Shift+Meta…>]) | modifiers <Shift+Meta…> | fingers <2-5> [at <x> <y>] |
 //     pinch <scale> [at <x> <y>] | mediasession <action> [seconds] | pictureinpicture minimize|back|close|hover
@@ -345,7 +345,7 @@ export async function main(argv, injected = {}) {
             'drop [<path…>] [--file <path>] [--item <type>=<value>] [--text "…"] [--url "…"] (files, folders, custom items, text and a link, at least one)',
             'dragenter [<path…>] [--file <path>] [--item <type>=<value>] [--text "…"] [--url "…"] (that drag held over it)',
             'dragleave (it leaves undropped)',
-            'hover',
+            'hover [at <x> <y>]',
             'hold-state active|hover|focus-visible|none (held by the host as the real state, until real input on it or none)',
             'history <n>',
             '{"history":n}',

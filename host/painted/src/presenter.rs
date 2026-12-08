@@ -363,6 +363,9 @@ pub struct Presenter<D: DataSource> {
     /// Where the pointer last moved for hover (`hover_at`): a frame that
     /// moves content under it hovers again there (`follow_pointer`).
     hover_point: Option<(f32, f32)>,
+    /// Engine time (seconds) of the last resting-pointer hover check for
+    /// reader-lowered SVG geometry animations (ensures one final settled check).
+    lowered_svg_hover_at: Option<f64>,
     /// The node holding the pointer's `pointerdown` until it lifts.
     pointer_held: Option<exact_kernel::NodeKey>,
     /// The last pointer press: viewport point, click count and device (LLP 1021 D2).
@@ -743,6 +746,7 @@ impl<D: DataSource> Presenter<D> {
             pointer: None,
             hovered: Vec::new(),
             hover_point: None,
+            lowered_svg_hover_at: None,
             pointer_held: None,
             press_point: None,
             pointer_path: Vec::new(),

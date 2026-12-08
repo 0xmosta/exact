@@ -510,7 +510,11 @@ impl<D: DataSource> Host<D> {
             self.keys.insert(key, id);
             self.viewless_hatch(id, "an SVG element is its scene's, not a view");
             // @ref LLP 1055.000 D17 — the presenter hits it by `pointer-events`.
-            self.svg.handlers(id, events.contains(&EventKind::Press));
+            self.svg.handlers(
+                id,
+                events.contains(&EventKind::Press),
+                events.contains(&EventKind::Hover),
+            );
             return;
         }
         if let Some(owner) = self.option_owner(id) {

@@ -19,7 +19,7 @@
   },
   "counts": {
     "nodeViewCasts": {
-      "ceiling": 568,
+      "ceiling": 567,
       "sites": [
         "host/apple/Sources/ExactAnimations/CssAnimationPlay.swift: (layer.delegate as? NodeView",
         "host/apple/Sources/ExactCollections/Collection.swift: current as? NodeView",
@@ -150,6 +150,7 @@
         "host/apple/Sources/ExactKit/IntoView.swift: (sv.superview as? NodeView",
         "host/apple/Sources/ExactKit/Invocation.swift: view as? NodeView",
         "host/apple/Sources/ExactKit/Invocation.swift: view as? NodeView",
+        "host/apple/Sources/ExactKit/IOS/AffordancesIOS.swift: v as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentCheckIOS.swift: (cur as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentCheckIOS.swift: (s as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentCheckIOS.swift: (s as? NodeView",
@@ -173,7 +174,6 @@
         "host/apple/Sources/ExactKit/IOS/AgentFlatIOS.swift: (s as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentFlatIOS.swift: (view: UIView) -> String in (view as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentFlatIOS.swift: s as? NodeView",
-        "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: !((cur as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: (box as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: (sv as? ScrollView)?.scrollingNode ?? (sv.superview as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: (up as? NodeView",
@@ -186,7 +186,6 @@
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: hit as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: hit as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: if (v as? NodeView",
-        "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: n as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: node as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: return [\"tapped\": Int((hit as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: return [\"tapped\": Int((hit as? NodeView",
@@ -731,6 +730,7 @@
         "host/apple/Sources/ExactKit/IntoView.swift: let visible = (clip.superview as? NSScrollView)?.visibleScrollport ?? clip.bounds",
         "host/apple/Sources/ExactKit/Invocation.swift: at = listenerParent(of: view) ?? view.superview",
         "host/apple/Sources/ExactKit/Invocation.swift: crossed = crossed || view !== child.superview",
+        "host/apple/Sources/ExactKit/IOS/AffordancesIOS.swift: cur = parent ?? v.superview",
         "host/apple/Sources/ExactKit/IOS/AgentAimIOS.swift: pending.append(contentsOf: v.subviews)",
         "host/apple/Sources/ExactKit/IOS/AgentCheckIOS.swift: above = cur.superview",
         "host/apple/Sources/ExactKit/IOS/AgentCheckIOS.swift: at = cur.superview",
@@ -767,7 +767,6 @@
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: if let owner = (sv as? ScrollView)?.scrollingNode ?? (sv.superview as? NodeView),",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: v = cur.superview",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: var up = hit.superview",
-        "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: while let cur = n, !((cur as? NodeView)?.handlers.contains(\"hover\") ?? false) { n = cur.superview }",
         "host/apple/Sources/ExactKit/IOS/AgentIOS.swift: while let u = up, !(u is NodeView) { up = u.superview }",
         "host/apple/Sources/ExactKit/IOS/AgentMotionIOS.swift: at = v.superview",
         "host/apple/Sources/ExactKit/IOS/AgentMotionIOS.swift: pending.append(contentsOf: v.subviews)",

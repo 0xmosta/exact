@@ -323,6 +323,7 @@ extension MenuHost {
     /// `immediately`: with no animation, so its subtree is home when this returns.
     func dismiss(_ native: NativePopover, immediately: Bool = false) {
         guard !native.finished else { return }
+        presenter?.clearHover(in: native.content.window)
         if !leaving.contains(where: { $0 === native }) { leaving.append(native) }
         if immediately { native.popover.animates = false }
         if native.popover.isShown { native.popover.close() }
