@@ -114,7 +114,7 @@ for (const host of hosts.length ? hosts : ['web']) {
       check(host, `${kind}: leaves the clipboard as it was`, own.writes === writes, JSON.stringify(own));
     }
     // The sanitized PNG of the red file and of its bytes are the same; the APNG's frame 0 (green) differs from both.
-    if (!ON_ANDROID.png || host !== 'android') {
+    if (host !== 'android') {
       check(host, 'a path and bytes of one PNG write the same sanitized image', sha.png && sha.png === sha['png-bytes'] && sha.png === sha.both, JSON.stringify(sha));
       check(host, 'the APNG writes frame 0, not its default image', sha.apng && sha.apng !== sha.png, JSON.stringify(sha));
     }
@@ -127,8 +127,8 @@ for (const host of hosts.length ? hosts : ['web']) {
     const remaining = (await texts(s)).wrote;
     check(host, 'an elapsed deadline expires an iOS copy', remaining === (host === 'ios' ? '' : 'ephemeral note'), remaining);
     const logs = (await s.logs?.()) ?? '';
-    const wrote = host === 'android' && ON_ANDROID.png ? /clipboard: wrote text\/plain/ : /clipboard: wrote image\/png 8×8/;
-    const refusedLine = host === 'android' && ON_ANDROID.png ? /clipboard: write refused: NotAllowedError/ : /clipboard: write refused: DataError/;
+    const wrote = host === 'android' ? /clipboard: wrote text\/plain/ : /clipboard: wrote image\/png 8×8/;
+    const refusedLine = host === 'android' ? /clipboard: write refused: NotAllowedError/ : /clipboard: write refused: DataError/;
     if (logs) check(host, 'the journal names each write and refusal', wrote.test(JSON.stringify(logs)) && refusedLine.test(JSON.stringify(logs)), String(JSON.stringify(logs)).slice(-600));
   } finally {
     await s.close();

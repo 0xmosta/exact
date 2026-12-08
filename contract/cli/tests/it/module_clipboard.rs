@@ -454,7 +454,7 @@ fn write_support_is_asked_natively_only_on_a_bound_android_host() {
     assert_eq!(asked(&r), json!({ "native": true }));
     let (_d, r) = sync_runner("ws-ios", "ios", true, false, Some(native_answer()));
     assert_eq!(asked(&r), everything);
-    let (_e, r) = sync_runner("ws-windows", "windows", false, false, Some(native_answer()));
+    let (_e, r) = sync_runner("ws-windows", "windows", true, false, Some(native_answer()));
     assert_eq!(
         asked(&r),
         json!({ "types": ["text/plain", "image/png"], "promised": true })
