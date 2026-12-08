@@ -1499,7 +1499,8 @@ opens event streams and WebSockets. It reads byte streams as buffered replies.
 restore an app data source (resource queries, mutations, and direct package
 calls) at the runner and web-js source boundary with `code: "error"` and the
 given message (default `"source failed (driver fault)"`), before invoking
-the source owner. Like `fail fetch`, `fail source` may lead a test or file
+the source owner. Its message counts toward the fault table's 64 KiB (below).
+Like `fail fetch`, `fail source` may lead a test or file
 (before the first load) or run mid-test, survives `reload`, fails at its line if
 a counted `times N` fault matched no call, and is counted as an arranged failure
 by `expect no failures`. Unknown sources, runner-owned sources (`exactPage`,

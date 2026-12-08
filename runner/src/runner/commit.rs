@@ -72,6 +72,7 @@ impl<D: DataSource> Runner<D> {
 
     /// [`Self::checkpoint`] of a commit already started.
     fn started_checkpoint(&mut self) -> Checkpoint {
+        debug_assert!(self.kept_settled.is_empty() && self.source_fault_ask.is_none());
         // Nothing applied or asked before this commit is its own.
         self.begin_geometry();
         self.begin_asks();
@@ -140,6 +141,7 @@ impl<D: DataSource> Runner<D> {
         was_poisoned: bool,
     ) {
         let refused = result.is_err();
+        self.source_fault_ask = None;
         self.conclude_router(refused);
         self.conclude_geometry(!refused);
         self.conclude_asks(!refused);
@@ -157,11 +159,13 @@ impl<D: DataSource> Runner<D> {
                 self.samples_stood();
                 self.invocations_let_go();
                 self.dispose_let_go_handles();
+                self.kept_settled_stood();
                 self.prune_superseded();
             }
             Err(e) if self.poisoned && !was_poisoned => {
                 self.send_undo.truncate(c.send_undo);
                 self.samples_refused();
+                self.kept_settled.clear();
                 self.restore_store_refused(c.store);
                 self.persist_rest = c.persist_rest;
                 self.refuse_batches(c.sockets, &crate::failure::Failure::of(e).message);
@@ -170,6 +174,7 @@ impl<D: DataSource> Runner<D> {
             }
             Err(e) => {
                 self.samples_refused();
+                self.kept_settled.clear();
                 self.refuse_batches(c.sockets, &crate::failure::Failure::of(e).message);
                 // What the refused commit asked is let go with it.
                 self.forgot = true;
@@ -1243,23 +1248,17 @@ impl<D: DataSource> Runner<D> {
         self.note_handles(ticket, &source, &request.body);
         self.note_send(ticket, &request.body);
         self.presence_noted(ticket, &request);
+        let module = request
+            .module
+            .clone()
+            .or_else(|| self.data.module_identity(&source).map(|m| m.instance()));
         self.pending.push(PendingReq {
-            completion: None,
-            module: request
-                .module
-                .clone()
-                .or_else(|| self.data.module_identity(&source).map(|m| m.instance())),
+            module,
             inspection_generation: match target {
                 Target::Resource(i) => self.inspected_request(i),
                 Target::Mutation(_) | Target::Sent(..) => 0,
             },
             refusal: refusal.map(|why| (why.into(), false)),
-            refused: false,
-            ticket,
-            target,
-            source,
-            args,
-            asked_args: None,
             continuation: request.continuation,
             fetch: request.fetch,
             call: request.call.0,
@@ -1267,7 +1266,6 @@ impl<D: DataSource> Runner<D> {
             stream: sockets::stream_count(&request),
             stream_url: super::faults::stream_url(&request),
             upload: request.stream && request.upload_progress,
-            sent: false,
             grant: request
                 .stream
                 .then(|| {
@@ -1279,19 +1277,14 @@ impl<D: DataSource> Runner<D> {
                 })
                 .flatten()
                 .map(str::to_string),
-            ask_again: Default::default(),
-            module_again: None,
             effects: request.has_effects(),
             replay_unsafe: request.has_effects(),
-            origin: self.writes.tick(),
             write: match target {
                 Target::Mutation(_) | Target::Sent(..) => self.asked_write(target),
                 Target::Resource(_) => None,
             },
             held: request.is_held(),
             long_poll: request.stream && request.long_poll.is_some(),
-            replied: false,
-            fixture_opened: false,
             stream_meta: (request.stream
                 && !request.upload_progress
                 && request.long_poll.is_none()
@@ -1312,11 +1305,7 @@ impl<D: DataSource> Runner<D> {
                     fixture: false,
                 })
             }),
-            reask_at: None,
-            kept: None,
-            launch,
-            reasks: 0,
-            stand_in: false,
+            ..PendingReq::new(ticket, target, source, args, self.writes.tick(), launch)
         });
         self.note_child(ticket, &request);
         if request.stream && request.upload_progress {

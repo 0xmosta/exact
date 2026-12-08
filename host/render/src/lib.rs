@@ -432,6 +432,12 @@ pub(crate) fn with_kernel<D: DataSource + 'static, F: Fn() -> D>(
     )
 }
 
+fn isolate_boot<T>(defer: bool, faults: String, boot: impl FnOnce() -> T) -> T {
+    exact_runner::time::with_launch_faults(Some(faults), || {
+        exact_runner::page::defer_covered_routes(defer, boot)
+    })
+}
+
 /// A settled page's [`Rendered`]: its document is `settled_tree` (with its
 /// handlers), the settled runner's own projection, or else the checkpoint's.
 #[allow(clippy::too_many_arguments)]
@@ -448,6 +454,7 @@ fn written<D: DataSource + 'static, F: Fn() -> D>(
     tables: Option<&exact_web::document::NodeTables>,
 ) -> Result<Rendered, String> {
     let (checkpoint, settled, clocked) = (page.checkpoint.clone(), page.settled, page.clocked);
+    debug_assert!(!page.runner.faults().has_source_hold());
     let mut drew = ambient_tainted(&mut page.runner);
     retire(page, data);
     // @ref LLP 1048.000 D6 — the document is the checkpoint's projection,
@@ -458,8 +465,8 @@ fn written<D: DataSource + 'static, F: Fn() -> D>(
     // an open stream again (`ask_at_launch`), which a ready source answers,
     // so a view that reads `pending` of it shows its placeholder. A document
     // whose ids nobody keeps is the settled tree's projection where that is
-    // the same ([`Ids::Any`]); where it is booted, its boot asks no stream
-    // again, and it shows the answer the render waited for.
+    // the same ([`Ids::Any`]); where it is booted, its boot asks nothing
+    // again, a fault row's ask included, while keeping its pending state.
     let state = read_checkpoint(&checkpoint).map_err(|e| format!("the checkpoint: {e}"))?;
     let (document, handlers) = match settled_tree {
         Some(settled) => settled,
@@ -469,12 +476,13 @@ fn written<D: DataSource + 'static, F: Fn() -> D>(
             let mut seed = state.clone();
             if ids == Ids::Any {
                 seed.open.clear();
+                seed.projecting = true;
             }
             let mut booted = exact_runner::page::Platform::Web
                 .boot(|| {
                     exact_runner::page::defer_media(defer_media, || {
-                        exact_runner::page::defer_covered_routes(defer, || {
-                            Runner::boot_checkpoint(
+                        isolate_boot(defer, String::new(), || {
+                            let mut booted = Runner::boot_checkpoint(
                                 plan.clone(),
                                 Anonymous::new(data()),
                                 Kernel::with_monospace_on_demand(),
@@ -483,13 +491,12 @@ fn written<D: DataSource + 'static, F: Fn() -> D>(
                                 delivery.clone(),
                                 viewport,
                                 location,
-                            )
+                            )?;
+                            booted.build_every_tab()?;
+                            Ok::<_, exact_runner::RunnerError>(booted)
                         })
                     })
                 })
-                .map_err(|e| format!("boot from the checkpoint: {e:?}"))?;
-            booted
-                .build_every_tab()
                 .map_err(|e| format!("boot from the checkpoint: {e:?}"))?;
             // An open stream asked again at boot may draw or read the ambient clock
             drew |= ambient_tainted(&mut booted);
@@ -552,6 +559,9 @@ pub(crate) fn settle_at<D: DataSource + 'static, F: Fn() -> D>(
     ids: Ids,
 ) -> Result<Settling<D>, String> {
     // Both complete documents and streamed JS pages settle through this entry.
+    if faults.is_some_and(exact_runner::runner::faults::Faults::has_source_hold) {
+        return Err("hold source is unavailable in a render".into());
+    }
     exact_kernel::style::roles::set_column(exact_kernel::style::roles::Column::Neutral);
     // A renderer runs any plan it is handed: every capability is linked
     // (LLP 1047 D7), so a projection never meets one it can't write.
@@ -611,9 +621,10 @@ pub(crate) fn settle_at<D: DataSource + 'static, F: Fn() -> D>(
     };
     let defer = defers_routes(plan, location, ids);
     let boot = |source| {
+        let spec = faults.map_or_else(String::new, exact_runner::runner::faults::Faults::spec);
         exact_runner::page::Platform::Web.boot(|| {
             exact_runner::page::defer_media(defer_media, || {
-                exact_runner::page::defer_covered_routes(defer, || {
+                isolate_boot(defer, spec, || {
                     Runner::boot_at(
                         plan.clone(),
                         source,
@@ -640,8 +651,6 @@ pub(crate) fn settle_at<D: DataSource + 'static, F: Fn() -> D>(
         ),
         Err(e) => return Err(format!("boot: {e:?}")),
     };
-    // A render takes its table from this request, never the process environment.
-    runner.share_faults(&faults.cloned().unwrap_or_default());
     // The page is the web's: its packages answer as there, not as on this machine.
     runner.set_module_target("web");
     // A rendered page holds every tab panel, which the JS target adopts at

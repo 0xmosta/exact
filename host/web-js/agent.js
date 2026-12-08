@@ -147,6 +147,7 @@ export function install(exact, { passive = false } = {}) {
   let page;
   const ownPage = () => page ??= (f => ({ prefer: p => { f.prefer(p); return f.read(); }, read: () => f.read() }))(pageReporter(!passive));
   if (!passive) {
+    globalThis.__exactSourceTypes = sourceTypes;
     setFaultLog(line => journal.push(`t=${exact.clock.now} ${line}`)); // the runner's journal line for an injected failure (LLP 1103 D2)
     exact.streamGate = gate;
     globalThis.__exact_gate_decode = (...args) => gate.decode(...args);
@@ -810,7 +811,6 @@ export function install(exact, { passive = false } = {}) {
           const refused = faultOperationError(faults, true);
           if (refused) return refused;
           if ('dropStream' in faults) return dropStreams(faults.dropStream);
-          globalThis.__exactSourceTypes = sourceTypes;
           const out = faultOp(faults);
           if (faults.answerSource !== undefined && !out.error) exact.commit(() => {
             for (const r of exact.resources) if (r.source === faults.answerSource) sourceChanged(r, 'answer source');

@@ -8,7 +8,7 @@
 //! it reads its members' answers as `S[]` in the list's order, pending or
 //! failed when any member is.
 
-use super::{DataSource, Runner, RunnerError, Target};
+use super::{DataSource, FaultRow, Runner, RunnerError, Target};
 use crate::held::Held;
 use crate::vm::{self, Env, Trap};
 use exact_plan::Value;
@@ -20,7 +20,7 @@ pub(super) struct Member {
     pub(super) row: exact_plan::ResourcesRow,
     /// The resource over the list.
     pub(super) family: usize,
-    /// The element's key, as [`crate::instance::key_text`] writes it.
+    /// The element's canonical key (strings, ECMA-262 numbers with `-0` as `0`, bools), shared with JS `each.js`.
     pub(super) key: String,
     /// The element, the one parameter its arguments read.
     pub(super) item: Value,
@@ -29,26 +29,11 @@ pub(super) struct Member {
     pub(super) gone: bool,
 }
 
-/// A rendered page's answer for one element of a list, or for one instance's
-/// request (LLP 1035.005.004 D8).
-#[derive(Clone)]
-pub(super) struct PageAnswer {
-    /// The instance's path; an element has none.
-    pub(super) path: Option<String>,
-    pub(super) args: Vec<Value>,
-    pub(super) value: Value,
-    /// It is asked again: its stream was open, or it read the store and the
-    /// device's store holds the app's own entries.
-    pub(super) again: bool,
-    /// It read the store, and the render never had the device's store.
-    pub(super) reads: bool,
-}
-
 /// A rendered page's answers for one list's elements, or for the instances
 /// that own one resource.
 #[derive(Clone)]
 pub(super) struct PageAnswers {
-    answers: Vec<PageAnswer>,
+    answers: Vec<FaultRow>,
     by_path: HashMap<String, Vec<usize>>,
     /// The answer after the last one taken.
     next: usize,
@@ -61,7 +46,7 @@ pub(super) struct PageAnswers {
 }
 
 impl PageAnswers {
-    pub(super) fn new(answers: Vec<PageAnswer>, store_revision: u64) -> PageAnswers {
+    pub(super) fn new(answers: Vec<FaultRow>, store_revision: u64) -> PageAnswers {
         let mut by_path = HashMap::<_, Vec<_>>::new();
         for (at, answer) in answers.iter().enumerate() {
             if let Some(path) = &answer.path {
@@ -90,22 +75,42 @@ impl PageAnswers {
     /// order of their rows, which is the list's unless the list changed
     /// during the render. An element the list moved is found by a scan; one
     /// the render did not answer costs a scan that finds nothing.
-    fn take(&mut self, row: usize, path: Option<&str>, args: &[Value]) -> Option<&PageAnswer> {
-        let at = if let Some(path) = path {
+    fn take(
+        &mut self,
+        row: usize,
+        path: Option<&str>,
+        fallback: bool,
+        args: &[Value],
+    ) -> Option<&FaultRow> {
+        let keyed = path.and_then(|path| {
             let candidates = self.by_path.get(path)?;
             let next = candidates.partition_point(|&at| at < self.next);
             candidates[next..]
                 .iter()
                 .chain(&candidates[..next])
                 .copied()
-                .find(|&at| self.answers[at].args == args)
-        } else {
-            let count = self.answers.len();
-            (0..count)
-                .map(|step| (self.next + step) % count)
-                .find(|&at| self.answers[at].path.is_none() && self.answers[at].args == args)
-        }?;
-        self.next = at + 1;
+                // A row the render left asleep, or one a source rule settled, is
+                // its path's at any arguments, as a declared resource's is;
+                // settlement then decides from the arguments whether its failure
+                // stands and whether to ask (`seed_page_row`).
+                .find(|&at| {
+                    let a = &self.answers[at];
+                    a.asleep || a.is_fault() || a.match_args() == args
+                })
+        });
+        let at = keyed.or_else(|| {
+            (path.is_none() || fallback).then(|| {
+                let count = self.answers.len();
+                (0..count)
+                    .map(|step| (self.next + step) % count)
+                    .find(|&at| {
+                        self.answers[at].path.is_none() && self.answers[at].match_args() == args
+                    })
+            })?
+        })?;
+        if keyed.is_none() || !fallback {
+            self.next = at + 1;
+        }
         self.taken.push((row, at));
         Some(&self.answers[at])
     }
@@ -155,7 +160,7 @@ impl<D: DataSource> Runner<D> {
         &mut self,
         i: usize,
         args: &[Value],
-        force: &mut Vec<usize>,
+        force: Option<&mut Vec<usize>>,
     ) -> Option<super::ResourceState> {
         // A launch instance's request takes its page's answer as an element
         // does (LLP 1035.005.004 D8).
@@ -164,32 +169,18 @@ impl<D: DataSource> Runner<D> {
             None => self.member(i)?.family,
         };
         self.resources[family].page_answers.as_ref()?;
-        let path = self.owned_row(i).map(|o| o.path.clone());
+        let (path, fallback) = match self.owned_row(i) {
+            Some(o) => (Some(o.path.clone()), false),
+            None => (self.member(i).map(|m| m.key.clone()), true),
+        };
         let page = self.resources[family].page_answers.as_mut()?;
         let store_revision = page.store_revision;
-        let answer = page.take(i, path.as_deref(), args)?;
-        let (value, again, reads) = (answer.value.clone(), answer.again, answer.reads);
-        self.seed_reads(i, reads);
-        if again && self.source_ready(self.plan.str(self.resource_row(i).source)) {
-            self.launch.push(i);
-            force.push(i);
-        } else if again {
-            self.resources[i].stale = true;
-            self.note_boot_ask(i);
-        }
-        Some(super::ResourceState {
-            inspection_generation: 0,
-            args: args.to_vec(),
-            value: Held::new(value),
-            store_revision,
-            placeholder: false,
-            kept_seed: false,
-            from_page: true,
-            answered_for: None,
-            asleep: false,
-            slept: false,
-            origin: 0,
-        })
+        let answer = page.take(i, path.as_deref(), fallback, args)?.clone();
+        let closed = force.is_none();
+        Some(
+            self.seed_page_row(i, answer, store_revision, force, closed)
+                .0,
+        )
     }
 
     /// What row `i`'s arguments read as parameters: a member's element.
@@ -244,7 +235,7 @@ impl<D: DataSource> Runner<D> {
                     })
                 })?
                 .value;
-            let Some(key) = crate::instance::key_text(&key) else {
+            let Some(key) = member_key(&key) else {
                 let resource = self.plan.str(self.resource_row(i).name).to_string();
                 return Err(RunnerError::ResourceKey { resource });
             };
@@ -428,6 +419,21 @@ impl<D: DataSource> Runner<D> {
             }
         }
     }
+}
+
+/// Canonical family member key, matching JS `each.js` (`keyText`): strings,
+/// finite numbers formatted by ECMA-262 `Number::toString` (`-0` is `0`), bools.
+fn member_key(v: &Value) -> Option<String> {
+    Some(match v {
+        v @ exact_plan::str_value!() => format!("s:{}", v.text()),
+        Value::Number(n) if n.is_finite() => {
+            let mut s = String::from("n:");
+            exact_num::push_js(*n, &mut s);
+            s
+        }
+        Value::Bool(b) => format!("b:{b}"),
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

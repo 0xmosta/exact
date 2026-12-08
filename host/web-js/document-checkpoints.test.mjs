@@ -264,7 +264,7 @@ test('checkpoint replay credits each captured press once', async () => {
     '/navigation.js': 'export const clickFromInput = (target, input) => credits.push(input), authoredHref = el => el.getAttribute("href");',
     '/clock.js': 'export const clock = {}, agentMode = () => false;',
     '/route-pattern.js': 'export const canonical = s => s, documentPath = s => s;',
-    '/rt.js': 'export const say = () => {};',
+    '/rt.js': 'export const say = () => {}, equal = Object.is;',
   };
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
     const path = new URL(request.url).pathname;
@@ -290,6 +290,76 @@ test('checkpoint replay credits each captured press once', async () => {
     expect(await page.evaluate(() => { replay(); return credits; })).toEqual([true, false, true, false]);
   } finally { await browser.close(); server.stop(true); }
 });
+
+test('a driven JS page opened without failFetch loads source schemas before checkpoint answers run', async () => {
+  const { renderer } = await import('./render.mjs');
+  const dir = mkdtempSync(resolve(root, 'target/checkpoint-schema-'));
+  let server, browser;
+  try {
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Schema', app: { id: 'test.schema', name: 'Schema' }, host: { web: {} }, rust: false }));
+    writeFileSync(resolve(dir, 'app.contract'), `routes nav
+  home "/" render=request
+shape Row
+  label: string
+component App
+  state q = "a"
+  resource row = feed(q) as shape Row else empty(label="WAIT")
+  resource extra = feed("boot") as shape Row else empty(label="WAIT")
+  action next
+    q = "b"
+  view
+    main
+      text (failed(row) ? "FAILED" : row.label) testId="label"
+      text (failed(extra) ? "FAILED" : extra.label) testId="extra"
+      button "Next" press=next testId="next"
+`);
+    writeFileSync(resolve(dir, 'app.ts'), 'export const grants = "";\nexport function answer() { return { label: "LIVE" }; }\n');
+    const dist = resolve(dir, 'dist');
+    const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'schema', '--out', dist, '--render', 'js'], {
+      cwd: root, env: { ...process.env, EXACT_APP_DIR: dir }, stdout: 'pipe', stderr: 'pipe',
+    });
+    const [status, stdout, stderr] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);
+    expect(status, stdout + stderr).toBe(0);
+    const render = renderer(dist); render.ahead = false;
+    const rendered = await render('/');
+    // Inject a checkpoint carrying a record `answer source` rule and its settled `row`, as a Rust render writes it,
+    // leaving `extra` to ask `feed("boot")` at boot and `row` to ask `feed("b")` when `q` changes.
+    const carried = JSON.stringify({
+      location: '/', time: 0, logic: null, answers: [], urls: [], pending: [],
+      faults: 'feed\t-\t-\t1\t1\t{"source":true,"answer":{"label":"OK"}}\t0\n',
+      faultRows: [[['row', 'feed', ['a'], { r: ['OK'] }], null, false, false, false, false, null, false, true]],
+    }).replace(/</g, '\\u003c');
+    const html = rendered.html.replace(
+      /(<script type="application\/vnd\.exact\.checkpoint"[^>]*>)[^<]*(<\/script>)/,
+      `$1${carried}$2`,
+    );
+    const types = { js: 'text/javascript', css: 'text/css', json: 'application/json', html: 'text/html; charset=utf-8' };
+    server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (path === '/') return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      const file = resolve(dist, path.slice(1)), ext = path.split('.').pop();
+      return new Response(Bun.file(file), { headers: { 'content-type': types[ext] ?? 'application/octet-stream' } });
+    } });
+    browser = await suiteBrowser();
+    const tab = await browser.newPage();
+    await tab.goto(new URL('/?agent=1', server.url).href);
+    await tab.waitForFunction(() => typeof globalThis.exact?.agentSettled === 'function');
+    const before = await tab.evaluate(async () => ({
+      label: document.querySelector('[data-testid="label"]')?.textContent,
+      extra: document.querySelector('[data-testid="extra"]')?.textContent,
+      state: await globalThis.exact.agentSettled({ op: 'state' }),
+    }));
+    expect([before.label, before.extra, before.state.failed]).toEqual(['OK', 'OK', undefined]);
+    await tab.click('[data-testid="next"]');
+    await tab.waitForFunction(() => globalThis.exact.journal.filter(l => l.includes('source answered (driver fixture): feed')).length >= 2);
+    const after = await tab.evaluate(async () => ({
+      label: document.querySelector('[data-testid="label"]')?.textContent,
+      state: await globalThis.exact.agentSettled({ op: 'state' }),
+    }));
+    expect([after.label, after.state.failed]).toEqual(['OK', undefined]);
+    await tab.close();
+  } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, 180_000);
 
 const REBUILT_ROW = `routes nav
   home "/" render=build activate=idle

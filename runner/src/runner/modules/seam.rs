@@ -439,6 +439,10 @@ impl<D: DataSource> Modules<D> for LinkedModules {
         r.samples_stood_linked()
     }
 
+    fn sample_cursor(&self, r: &mut Runner<D>, i: usize, stage: Option<f64>) -> Option<f64> {
+        r.sample_cursor_linked(i, stage)
+    }
+
     fn samples_visibility(&self, r: &mut Runner<D>, hidden: bool) {
         r.samples_visibility_linked(hidden)
     }

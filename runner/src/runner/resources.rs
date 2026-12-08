@@ -1,5 +1,7 @@
 //! Runtime resource rows; the compiled plan contains declarations only.
 use super::*;
+use crate::failure::Failure;
+use crate::held::Held;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct AskAgain {
@@ -101,6 +103,12 @@ pub(crate) struct ResourceRow {
     pub(super) inspection: crate::perf::ResourceWork,
     /// HTTP inputs recorded only by a document renderer, for selective test revalidation.
     pub(super) render_urls: Vec<String>,
+    /// Standing value or standing failure came from a `FaultFamily::Source` rule.
+    pub(super) source_fault_value: bool,
+    pub(super) source_fault_failure: bool,
+    /// Its state was a rendered page's fault row (LLP 1103 §7): while it stands, it
+    /// shows, pending, at other arguments until its source answers, failed or not.
+    pub(super) fault_row: bool,
 }
 
 impl<D: DataSource> Runner<D> {
@@ -457,4 +465,72 @@ impl<D: DataSource> Runner<D> {
             error: crate::failure::Failure::of(&refusal).into(),
         })
     }
+
+    pub(super) fn seed_fault(
+        &mut self,
+        i: usize,
+        fail: Option<(Vec<Value>, Failure)>,
+        value_fault: bool,
+    ) {
+        let r = &mut self.resources[i];
+        (r.source_fault_value, r.fault_row) = (value_fault, true);
+        if let Some((fa, why)) = fail {
+            (r.failed_args, r.failed_why, r.source_fault_failure) = (Some(fa), Some(why), true);
+        }
+    }
+
+    pub(super) fn clear_failed(&mut self, i: usize) {
+        self.resources[i].failed_args = None;
+        self.resources[i].source_fault_failure = false;
+    }
+
+    pub(super) fn record_failure(&mut self, i: usize, args: Vec<Value>, failure: Failure) {
+        self.count_failure(i);
+        self.source_alert(
+            super::lines::failed_now(self.plan.str(self.resource_row(i).name), &failure.message),
+            failure.is_overrun(),
+        );
+        self.resources[i].failed_args = Some(args);
+        self.resources[i].failed_why = Some(failure);
+    }
+
+    pub(super) fn finish_settled_fault(&mut self, i: usize, clear: bool) {
+        self.source_fault_ask = None;
+        if clear {
+            self.resources[i].source_fault_value = false;
+        }
+    }
+
+    /// What resource `i` shows while pending, failed, unready or projecting.
+    pub(super) fn stand_in(
+        &self,
+        i: usize,
+        args: &[Value],
+        states: &[Option<ResourceState>],
+        resources: &[Option<Held>],
+        keep_state: bool,
+        compiled: bool,
+    ) -> Option<StandIn> {
+        if let Some(s) = states[i].as_ref().filter(|_| keep_state) {
+            return Some((
+                s.value.clone(),
+                s.placeholder,
+                s.args.clone(),
+                s.answered_for.clone(),
+            ));
+        }
+        let row = self.resource_row(i);
+        let b = |r| Value::from_bytes(self.plan.bytes(r)).ok();
+        let eq = compiled
+            && !self.declines_compiled(self.plan.str(row.source))
+            && row.initial.len > 0
+            && b(row.initial_args) == Some(Value::list(args.to_vec()));
+        let (value, placeholder) = match eq.then(|| b(row.initial)).flatten() {
+            Some(v) => (Held::compiled(v, row.initial), false),
+            None => (Held::new(self.placeholder(i, row, resources)?), true),
+        };
+        Some((value, placeholder, args.to_vec(), None))
+    }
 }
+
+pub(super) type StandIn = (Held, bool, Vec<Value>, Option<Vec<Value>>);

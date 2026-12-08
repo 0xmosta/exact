@@ -24,7 +24,41 @@ function read() {
     say('document: named answers did not come; rendering fresh');
     return { kept: null, afresh: true };
   }
-  const cp = JSON.parse(el.textContent);
+  // A drive starts at zero even when its document was rendered on a wall clock.
+  const driven = agentMode() && !globalThis.__exactRender;
+  // A row, value or rule the runner's reader refuses makes the whole checkpoint unreadable there (`read_checkpoint`,
+  // host/web/src/page.rs), and so here: all of it is read before anything is restored or any rule it carried spent.
+  let cp, answers, faultRows, open, readers, paths;
+  try {
+    cp = JSON.parse(el.textContent);
+    if (!cp || typeof cp !== 'object' || Array.isArray(cp)) bad('invalid checkpoint');
+    if (driven) checkpointFaults(cp);
+    for (const key of Object.keys(cp)) if (!FIELDS.has(key)) bad(`unknown field \`${key}\``);
+    if (!str(cp.location)) bad('location: expected a string');
+    if (cp.time !== undefined && !(typeof cp.time === 'number' && Number.isFinite(cp.time))) bad('time: expected a number');
+    if (cp.logic !== undefined && cp.logic !== null && !str(cp.logic)) bad('logic: expected a string or null');
+    if (cp.urls !== undefined && !(Array.isArray(cp.urls) && cp.urls.every(u => Array.isArray(u) && u.every(str)))) bad('urls: invalid list');
+    if (cp.pending !== undefined && !(Array.isArray(cp.pending) && cp.pending.every(str))) bad('pending: invalid list');
+    if (cp.faults !== undefined && !str(cp.faults)) bad('faults: expected a string');
+    if (cp.revalidate !== undefined && !bool(cp.revalidate)) bad('revalidate: expected a boolean');
+    if (!Array.isArray(cp.answers) || !cp.answers.every(answerRow)) bad('answers: invalid row');
+    answers = cp.answers.map(([name, source, args, value]) => [name, source, value_(args), value_(value)]);
+    open = new Set(indexList(cp.open, answers.length));
+    readers = new Set(indexList(cp.readers, answers.length));
+    paths = new Map([...indexedStrings(cp.instances, answers.length), ...indexedStrings(cp.memberKeys, answers.length)]);
+    if (cp.faultRows !== undefined && !(Array.isArray(cp.faultRows) && cp.faultRows.every(faultRow)))
+      bad('faultRows: invalid row');
+    // A row a source rule settled (`FaultRow`), which `answers` omits; `fail` is the failure's arguments, code,
+    // message, reason and overrun flag.
+    faultRows = (cp.faultRows ?? []).map(([[name, source, args, value], path, placeholder, again, asleep, slept, fail, reads]) => {
+      const asked = Array.isArray(again) ? value_(again) : null, failed = fail && [value_(fail[0]), ...fail.slice(1)];
+      return [name, source, [value_(args), value_(value), !!again, reads, path ?? undefined, { placeholder, asleep, slept, asked, fail: failed }]];
+    });
+  } catch (error) {
+    if (error?.launchFault) throw error;
+    say(`document: the checkpoint doesn't read (${error.message}); rendering fresh`);
+    return { kept: null, afresh: true };
+  }
   // Render fresh, seeding nothing, where the browser's path is not the page's once both are canonical, the query aside
   // (D6): a page a static host serves at another path, its `404.html` or its fallback to `/`, is another location's
   // document, and its answers are another location's. The capture script starts the runtime for such a page at once,
@@ -39,39 +73,64 @@ function read() {
   }
   // Boot at the rendered path. The first router commit tries to put it in the address bar.
   const alias = location.pathname === at ? null : { from: location.pathname, to: at };
-  const open = new Set(cp.open),
-    readers = new Set(cp.readers),
-    paths = new Map(cp.instances),
-    kept = new Map();
-  // A drive starts at zero even when its document was rendered on a wall clock.
-  const driven = agentMode() && !globalThis.__exactRender;
-  if (driven) for (const k of checkpointFaults(cp)) open.add(k);
-  cp.answers.forEach(([name, source, args, value], k) => {
+  const kept = new Map();
+  // A drive takes what a faulted render left (LLP 1103): what remains of the source rules it carried and the rows
+  // those rules settled, shown as the render left them.
+  if (driven) for (const k of checkpointFaults(cp, true)) open.add(k);
+  const add = (name, source, row) => {
     if (!kept.has(name)) kept.set(name, { source, answers: [], next: 0 });
-    const row = kept.get(name), path = paths.get(k);
+    const entry = kept.get(name), path = row[4];
     if (path !== undefined) {
-      row.byPath ??= new Map();
-      if (!row.byPath.has(path)) row.byPath.set(path, []);
-      row.byPath.get(path).push(row.answers.length);
+      entry.byPath ??= new Map();
+      if (!entry.byPath.has(path)) entry.byPath.set(path, []);
+      entry.byPath.get(path).push(entry.answers.length);
     }
-    row.answers.push([value_(args), value_(value), open.has(k), readers.has(k), path]);
-  });
+    entry.answers.push(row);
+  };
+  answers.forEach(([name, source, args, value], k) =>
+    add(name, source, [args, value, open.has(k), readers.has(k), paths.get(k)]));
+  for (const [name, source, row] of driven ? faultRows : []) {
+    if ((kept.get(name)?.source ?? source) === source) add(name, source, row);
+  }
   return { kept, alias, revalidate: !!cp.revalidate, time: (clock.now = driven ? 0 : cp.time || 0) };
 }
+// A fault row as the runner reads one (`read_fault_row`, host/web/src/page.rs) and holds it (`FaultRow::valid`,
+// runner/src/runner/checkpoint.rs): `again` is a bool or the arguments asked, `fail` null or arguments, code (one of
+// `FailureCode::ALL`, runner/src/failure.rs), message, reason and overrun flag.
+const FIELDS = new Set(['location', 'time', 'logic', 'answers', 'urls', 'pending', 'open', 'readers', 'instances', 'memberKeys', 'faults', 'faultRows', 'revalidate']),
+  CODES = ['offline', 'timeout', 'refused', 'shape', 'storage', 'error'],
+  bool = x => typeof x === 'boolean',
+  str = x => typeof x === 'string',
+  bad = msg => { throw new Error(msg); },
+  idx = (k, n) => Number.isInteger(k) && k >= 0 && k < n,
+  answerRow = row => Array.isArray(row) && row.length === 4 && str(row[0]) && str(row[1]) && Array.isArray(row[2]),
+  indexList = (xs, n) => xs === undefined ? [] : Array.isArray(xs) && xs.every(k => idx(k, n)) ? xs : bad('an index past the answers'),
+  indexedStrings = (xs, n) => xs === undefined ? [] : Array.isArray(xs) && xs.every(p => Array.isArray(p) && p.length === 2 && idx(p[0], n) && str(p[1])) ? xs : bad('an index past the answers');
+function faultRow(row) {
+  if (!Array.isArray(row) || row.length !== 9) return false;
+  const [answer, path, placeholder, again, asleep, slept, fail, reads, valueFault] = row, failed = fail !== null;
+  return answerRow(answer) &&
+    (path === null || str(path)) && [placeholder, asleep, slept, reads, valueFault].every(bool) &&
+    (bool(again) || Array.isArray(again)) &&
+    (!failed || (Array.isArray(fail) && fail.length === 5 && Array.isArray(fail[0]) && CODES.includes(fail[1]) &&
+      str(fail[2]) && str(fail[3]) && bool(fail[4]) && (!fail[4] || (fail[1] === 'error' && fail[3] === 'overrun')))) &&
+    (valueFault || failed) && !(placeholder && valueFault) && (!asleep || (slept && again === false && !failed)) &&
+    !(failed && again !== false);
+}
 /** A checkpoint value (`push_value`, host/web/src/page.rs) as a runtime value: lists and records are arrays, unit and
- * `none` null, `some(v)` v. */
-const value_ = v =>
-  v === null || typeof v !== 'object'
-    ? v
-    : Array.isArray(v)
-      ? v.map(value_)
-      : 'r' in v
-        ? v.r.map(value_)
-        : 's' in v
-          ? value_(v.s)
-          : 'n' in v
-            ? Number(v.n)
-            : null;
+ * `none` null, `some(v)` v. A value `read_value` refuses throws. */
+const value_ = v => {
+  if (v === null || typeof v !== 'object') return v;
+  if (Array.isArray(v)) return v.map(value_);
+  const [key, more] = Object.keys(v);
+  if (key === undefined) return null;
+  if (more === undefined) {
+    if (key === 'r' && Array.isArray(v.r)) return v.r.map(value_);
+    if (key === 's') return value_(v.s);
+    if (key === 'n' && ['NaN', 'Infinity', '-Infinity'].includes(v.n)) return Number(v.n);
+  }
+  throw new Error(`not a value: \`${key}\``);
+};
 // The queue also carries edits across streamed documents. Only a browser event on this
 // control conveys a press. A copied record, a retargeted click or a boolean carries none.
 const eventTarget = Object.getOwnPropertyDescriptor(Event.prototype, 'target').get;

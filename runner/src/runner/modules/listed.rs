@@ -480,6 +480,7 @@ impl<D: DataSource> Runner<D> {
         }
         let fault = self.faults.take_source(source, false)?;
         if let Target::Resource(i) = target {
+            self.source_fault_ask = Some(i);
             let res = self.plan.str(self.resource_row(i).name).to_owned();
             self.log(super::super::lines::query(&res, source));
             self.count_ask(i);

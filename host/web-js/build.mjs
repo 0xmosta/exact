@@ -662,9 +662,9 @@ writeFileSync(resolve(gen, 'main.js'), [
   `const named = typeof document === 'object' && document.querySelector('script[type=\"application/vnd.exact.checkpoint\"]${languages ? '' : '[data-src]'}');`,
   languages ? "const answers = named && renderedAnswers(named);" : "const answers = named && (globalThis.exact?.answers ?? fetch(named.dataset.src).then(r => r.ok ? r.text() : null).catch(() => null)).then(t => { if (t) named.textContent = t; });"] : ['const sheet = null, answers = null;']),
   // Agent random streams initialize synchronously in ts-seed.js before app.ts evaluates (LLP 1195.000 D2.5). The source
-  // types decode a launch `answer source` (faults.js `takeSourceAnswer`), so the first render waits for them past the
-  // language deadline; outside the agent `seeded` is null and adds no wait.
-  `const seeded = ${production ? 'null' : "agentMode() && new URL(location.href).searchParams.has('failFetch') ? import('./agent-names.js').then(m => { globalThis.__exactSourceTypes = m.sourceTypes; }) : null"};`,
+  // types decode a launch or checkpoint `answer source` (faults.js `takeSourceAnswer`), so the first render waits for
+  // them past the language deadline; outside the agent `seeded` is null and adds no wait.
+  `const seeded = ${production ? 'null' : `agentMode() && (new URL(location.href).searchParams.has('failFetch')${documents ? " || typeof document === 'object' && !!document.querySelector('script[type=\"application/vnd.exact.checkpoint\"]')" : ''}) ? import('./agent-names.js').then(m => { globalThis.__exactSourceTypes = m.sourceTypes; }) : null`};`,
   // The language deadline bounds the waits, not the one-time work, which then has its own task with the sheets there are.
   `const aheadOf = ${once.length || pictures ? `waits => ahead([${once}], waits)` : '() => null'}, prepared = ${languages ? 'null' : 'aheadOf([fonts, sheet, answers, seeded])'};`,
   `if ((sheet || answers || seeded || prepared${languages ? " || inLanguage" : ""}) && !fonts) { (globalThis.exact ??= {}).ready = new Promise((r, j) => { booted = r; bootFailed = j; });${production ? '' : ' clock.agent = agentMode();'} }`,

@@ -741,7 +741,7 @@ export function mount(f, after, defer) {
   // checkpoint, so this rule does not apply to them, as in the runner's carried boot.
   if (Store.map.size && checkpoint().kept) {
     for (const r of Resources) {
-      if (r.store && r.stand === 'page') {
+      if (r.store && r.stand === 'page' && !r.fault) {
         r.baked = true;
       }
     }
@@ -890,6 +890,6 @@ export const checkpoint = () => (Checkpoint ??= Documents?.read() ?? { kept: nul
  * `keptMember`). */
 export function keptAnswer(name, source, type) {
   const kept = checkpoint().kept?.get(name),
-    answer = kept?.source === source ? kept.answers[0] : undefined;
+    answer = kept?.source === source ? kept.answers.find(a => a[4] === undefined) : undefined;
   return answer && (!type || conforms(answer[1], type)) ? answer : undefined;
 }

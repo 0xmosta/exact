@@ -725,6 +725,11 @@ pub trait Modules<D: DataSource> {
     /// The commit stood: the cursors of the answers it delivered hold.
     fn samples_stood(&self, r: &mut Runner<D>) {}
 
+    /// Takes (`None`) or re-stages (`Some`) resource `i`'s landing cursor.
+    fn sample_cursor(&self, r: &mut Runner<D>, i: usize, stage: Option<f64>) -> Option<f64> {
+        None
+    }
+
     /// The page was hidden or shown at the session clock's now.
     fn samples_visibility(&self, r: &mut Runner<D>, hidden: bool) {}
 

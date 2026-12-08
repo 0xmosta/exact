@@ -71,8 +71,41 @@ impl<D: DataSource> Runner<D> {
     /// Take over the live table of the session this runner replaces in the
     /// same process. The old executor's long polls take from that table until
     /// they are let go, so a fault one takes after the reload carried the
-    /// table stays spent here.
+    /// table stays spent here; what this runner's own table counted since it
+    /// was parsed (results its boot kept, faults it took) is added to the live
+    /// table: its failures to the rule's count across armings, its hits and
+    /// spent uses only to a rule still under the arming it counted them against.
     pub fn share_faults(&mut self, live: &Faults) {
+        self.take_fault_logs();
+        if !Arc::ptr_eq(&self.faults.entries, &live.entries) {
+            let (mine, mut table) = (self.faults.table(), live.table());
+            for now in mine.iter() {
+                let Some(was) =
+                    (self.faults.parsed.iter()).find(|f| f.same(now) && f.arm == now.arm)
+                else {
+                    continue;
+                };
+                debug_assert!(now.hits >= was.hits && now.failure_hits >= was.failure_hits);
+                let dhits = now.hits.saturating_sub(was.hits);
+                let dfail = now.failure_hits.saturating_sub(was.failure_hits);
+                let spent = was
+                    .left
+                    .zip(now.left)
+                    .map_or(0, |(b, c)| b.saturating_sub(c));
+                if dhits == 0 && dfail == 0 && spent == 0 {
+                    continue;
+                }
+                if let Some(f) = table.iter_mut().find(|l| l.arm == was.arm) {
+                    f.hits = f.hits.saturating_add(dhits);
+                    f.failure_hits = f.failure_hits.saturating_add(dfail);
+                    f.left = f.left.map(|n| n.saturating_sub(spent));
+                } else if dfail > 0 {
+                    if let Some(f) = table.iter_mut().find(|l| l.same(now)) {
+                        f.failure_hits = f.failure_hits.saturating_add(dfail);
+                    }
+                }
+            }
+        }
         self.faults = live.share_table();
     }
 
@@ -84,6 +117,9 @@ impl<D: DataSource> Runner<D> {
     pub fn share_faults_spent(&mut self, live: &Faults, booted_on: &FaultSnapshot) {
         self.take_fault_logs();
         let copy = std::mem::replace(&mut self.faults, live.share_table());
+        if Arc::ptr_eq(&copy.entries, &live.entries) {
+            return;
+        }
         let base = Faults::parse(booted_on.spec()).expect("a table's own spec parses");
         let (base, copy, mut table) = (base.table(), copy.table(), live.table());
         assert!(base.len() == copy.len());
@@ -106,10 +142,7 @@ impl<D: DataSource> Runner<D> {
                 l.failure_hits = l.failure_hits.saturating_add(dfail);
                 l.left = l.left.map(|n| n.saturating_sub(spent));
             } else if dfail > 0 {
-                if let Some(l) = table
-                    .iter_mut()
-                    .find(|l| l.family == b.family && l.prefix == b.prefix && l.method == b.method)
-                {
+                if let Some(l) = table.iter_mut().find(|l| l.same(b)) {
                     l.failure_hits = l.failure_hits.saturating_add(dfail);
                 }
             }

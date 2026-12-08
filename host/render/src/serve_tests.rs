@@ -743,3 +743,6 @@ component App
         wasm_rendered.document.root
     );
 }
+
+#[path = "serve_faults_tests.rs"]
+mod faults_tests;

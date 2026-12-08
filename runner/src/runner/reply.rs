@@ -614,7 +614,11 @@ impl<D: DataSource> Runner<D> {
         // publishes the rest of its turn (LLP 1103 D5a).
         if self.should_keep(&p) {
             debug_assert!(!message && !turn, "a stream is never held");
-            let kept = super::advance::kept::Kept::Value(crate::held::Held::new(value));
+            let cursor = match p.target {
+                Target::Resource(i) => self.sample_cursor(i, None),
+                _ => None,
+            };
+            let kept = super::advance::kept::Kept::Value(crate::held::Held::new(value), cursor);
             self.kept_landing = Some(self.keep_end(p, kept));
             return self.settle_landed();
         }

@@ -773,7 +773,9 @@ export function install(data, rustSources = null, modules = null) {
       if (!types || data.rustSources?.has(sourceName)) {
         continue;
       }
-      for (const [args, value] of answers) {
+      // A row a fault rule settled (page-checkpoint.js) holds the rule's answer or a stand-in, never the module's.
+      for (const [args, value, , , , fault] of answers) {
+        if (fault) continue;
         try { source.kept(sourceName, args.map((a, i) => named(a, types[0][i])), named(value, types[1])); } catch {}
       }
     }

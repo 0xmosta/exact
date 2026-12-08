@@ -5,6 +5,54 @@
 use super::*;
 
 impl PendingReq {
+    /// A pending request with all transport, stream and retry fields cleared.
+    pub(super) fn new(
+        ticket: u64,
+        target: Target,
+        source: String,
+        args: Vec<Value>,
+        origin: u64,
+        launch: bool,
+    ) -> Self {
+        PendingReq {
+            completion: None,
+            module: None,
+            inspection_generation: 0,
+            refusal: None,
+            refused: false,
+            ticket,
+            target,
+            source,
+            args,
+            asked_args: None,
+            continuation: None,
+            fetch: None,
+            call: None,
+            keepable: None,
+            stream: None,
+            stream_url: None,
+            upload: false,
+            sent: false,
+            grant: None,
+            ask_again: Default::default(),
+            module_again: None,
+            effects: false,
+            replay_unsafe: false,
+            origin,
+            write: None,
+            held: false,
+            long_poll: false,
+            replied: false,
+            fixture_opened: false,
+            stream_meta: None,
+            reask_at: None,
+            kept: None,
+            launch,
+            reasks: 0,
+            stand_in: false,
+        }
+    }
+
     /// The arguments its source was last asked at, which it answers at.
     pub(super) fn source_args(&self) -> &[Value] {
         self.asked_args.as_deref().unwrap_or(&self.args)

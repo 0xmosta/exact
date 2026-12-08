@@ -294,6 +294,64 @@ pub fn quote(s: &str, out: &mut String) {
     out.push('"');
 }
 
+/// Parses JSON with correctly rounded IEEE-754 decimal numbers and preserved
+/// signed zero (unlike `serde_json::from_str` without `float_roundtrip`).
+pub(crate) fn parse_value(raw: &str) -> Result<serde_json::Value, String> {
+    exact_js_value::json::parse(raw.as_bytes())
+        .map(serde_json::Value::from)
+        .map_err(|e| e.to_string())
+}
+
+/// UTF-8 byte length of `v` as JavaScript's `JSON.stringify` writes it
+/// (ECMA-262 `Number::toString` via [`exact_num::push_js`] and `QuoteJSONString`
+/// escapes), so Rust bounds the browser carrier's reload encoding separately from
+/// its own reload wire.
+pub(crate) fn js_json_len(v: &serde_json::Value) -> usize {
+    fn str_len(s: &str) -> usize {
+        let extra: usize = s
+            .bytes()
+            .map(|b| match b {
+                b'"' | b'\\' | b'\x08' | b'\x0c' | b'\n' | b'\r' | b'\t' => 1,
+                0..=0x1f => 5,
+                _ => 0,
+            })
+            .sum();
+        2 + s.len() + extra
+    }
+    fn walk(v: &serde_json::Value, buf: &mut String) -> usize {
+        match v {
+            serde_json::Value::Null => 4,
+            serde_json::Value::Bool(true) => 4,
+            serde_json::Value::Bool(false) => 5,
+            serde_json::Value::Number(n) => {
+                let f = n.as_f64();
+                debug_assert!(f.is_some_and(f64::is_finite));
+                match f.filter(|f| f.is_finite()) {
+                    Some(f) => {
+                        buf.clear();
+                        exact_num::push_js(f, buf);
+                        buf.len()
+                    }
+                    None => 4,
+                }
+            }
+            serde_json::Value::String(s) => str_len(s),
+            serde_json::Value::Array(items) => {
+                2 + items.len().saturating_sub(1)
+                    + items.iter().map(|item| walk(item, buf)).sum::<usize>()
+            }
+            serde_json::Value::Object(map) => {
+                2 + map.len().saturating_sub(1)
+                    + map
+                        .iter()
+                        .map(|(key, value)| str_len(key) + 1 + walk(value, buf))
+                        .sum::<usize>()
+            }
+        }
+    }
+    walk(v, &mut String::with_capacity(32))
+}
+
 /// The string value of a top-level `"key":"…"` field in a JSON object, with
 /// JSON's escapes decoded (surrogate pairs included). `None` when the key is
 /// absent at the top level, the value is not a string, or the string never

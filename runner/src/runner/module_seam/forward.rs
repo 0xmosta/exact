@@ -616,6 +616,12 @@ impl<D: DataSource> Runner<D> {
         m.samples_stood(self)
     }
 
+    /// Takes (`None`) or re-stages (`Some`) resource `i`'s landing cursor.
+    pub(in crate::runner) fn sample_cursor(&mut self, i: usize, stage: Option<f64>) -> Option<f64> {
+        let m = self.seams.modules;
+        m.sample_cursor(self, i, stage)
+    }
+
     /// The page was hidden or shown at the session clock's now.
     pub(in crate::runner) fn samples_visibility(&mut self, hidden: bool) {
         let m = self.seams.modules;

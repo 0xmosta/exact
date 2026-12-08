@@ -116,6 +116,7 @@ impl<D: DataSource> Runner<D> {
     }
 
     pub(super) fn query(&mut self, i: usize, args: &[Value]) -> Result<Answer, RunnerError> {
+        self.source_fault_ask = None;
         self.resources[i].render_urls.clear();
         let row = self.resource_row(i);
         let source = self.plan.str(row.source).to_string();
@@ -141,6 +142,7 @@ impl<D: DataSource> Runner<D> {
             .then(|| self.faults.take_source(&source, true))
             .flatten()
         {
+            self.source_fault_ask = Some(i);
             self.log(lines::query(&resource, &source));
             self.count_ask(i);
             self.take_fault_logs();
@@ -238,6 +240,7 @@ impl<D: DataSource> Runner<D> {
             .then(|| self.faults.take_source(&source, false))
             .flatten()
         {
+            self.source_fault_ask = Some(i);
             self.log(lines::query(&resource, &source));
             self.count_ask(i);
             self.take_fault_logs();

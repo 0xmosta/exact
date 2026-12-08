@@ -45,9 +45,9 @@ pub(super) fn faults<D: DataSource>(runner: &Runner<D>, request: &str) -> String
             return error(&e);
         }
     } else if let Some(source) = field_str(request, "answerSource") {
-        let value: serde_json::Value = match serde_json::from_str(full_request) {
+        let value = match crate::json::parse_value(full_request) {
             Ok(v) => v,
-            Err(e) => return error(&e.to_string()),
+            Err(e) => return error(&e),
         };
         let Some(answer) = value["faults"].get("value") else {
             return error("answer source needs a JSON value");

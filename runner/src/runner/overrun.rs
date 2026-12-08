@@ -102,42 +102,20 @@ impl<D: DataSource> Runner<D> {
         let ticket = self.next_ticket;
         self.next_ticket += 1;
         self.note_asked(target, ticket);
+        let module = self.data.module_identity(&source).map(|m| m.instance());
         self.pending.push(PendingReq {
-            completion: None,
-            module: self.data.module_identity(&source).map(|m| m.instance()),
+            module,
             inspection_generation: self.inspected_request(i),
-            refusal: None,
-            refused: false,
-            ticket,
-            target,
-            source,
-            args,
-            asked_args: None,
-            continuation: None,
-            fetch: None,
-            call: None,
-            keepable: None,
-            stream: None,
-            stream_url: None,
-            upload: false,
-            sent: false,
-            grant: None,
-            ask_again: Default::default(),
-            origin: self.writes.tick(),
-            write: None,
-            held: false,
-            long_poll: false,
-            replied: false,
-            fixture_opened: false,
-            stream_meta: None,
             reask_at: Some(at),
-            kept: None,
-            launch: self.launch.contains(&i),
             reasks,
-            module_again: None,
-            effects: false,
-            replay_unsafe: false,
-            stand_in: false,
+            ..PendingReq::new(
+                ticket,
+                target,
+                source,
+                args,
+                self.writes.tick(),
+                self.launch.contains(&i),
+            )
         });
         self.said_reask(i, why, after, reasks);
         self.finish_activation_wait(i);

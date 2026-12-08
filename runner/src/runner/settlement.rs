@@ -1,6 +1,7 @@
 //! Resource and derive settlement, split from the runner's commit shell.
 
 use super::{
+    advance::kept::Kept,
     resources::{zero, Enqueue},
     DataError, DataSource, ResourceState, Runner, RunnerError, Target,
 };
@@ -55,13 +56,58 @@ enum RequestEffect {
         forced: bool,
         why: String,
     },
+    /// Answered at once with a value while its source is held (`advance/kept.rs`).
+    Keep {
+        args: Vec<Value>,
+        value: Kept,
+        order: usize,
+    },
 }
 
 impl<D: DataSource> Runner<D> {
+    fn keep_now(
+        &mut self,
+        i: usize,
+        args: &[Value],
+        value: Kept,
+        keep_order: &mut usize,
+    ) -> Result<RequestEffect, RunnerError> {
+        if self.is_placeholder_row(i) {
+            self.refuse_held_at_once(i)?;
+            unreachable!()
+        }
+        let order = *keep_order;
+        *keep_order += 1;
+        Ok(RequestEffect::Keep {
+            args: args.to_vec(),
+            value,
+            order,
+        })
+    }
+
+    fn settle_failure(
+        &mut self,
+        i: usize,
+        args: &[Value],
+        failure: crate::failure::Failure,
+        hold: bool,
+        keep_order: &mut usize,
+    ) -> Result<(RequestEffect, bool), RunnerError> {
+        if hold {
+            self.source_fault_ask = None;
+            return Ok((
+                self.keep_now(i, args, Kept::Failure(failure), keep_order)?,
+                true,
+            ));
+        }
+        self.record_failure(i, args.to_vec(), failure);
+        Ok((RequestEffect::Answered, false))
+    }
+
     /// What a resource shows while its source hasn't answered and nothing
     /// is kept (LLP 1048.003 D6): its declared placeholder row's value this
     /// pass, or a list's or an option's empty value.
-    fn placeholder(
+    pub(super) fn placeholder(
         &self,
         i: usize,
         row: &ResourcesRow,
@@ -276,6 +322,7 @@ impl<D: DataSource> Runner<D> {
         let mut invalidated = vec![false; states.len()];
         let mut retired = super::writes::Retired::new();
         let mut passes = 0;
+        let mut keep_order = 0usize;
         let mut limit = None;
         let slot_unchanged = vec![std::cell::Cell::new(0u8); self.slots.len()];
         let mut scratch = vm::Scratch::default();
@@ -304,7 +351,9 @@ impl<D: DataSource> Runner<D> {
                     }
                     // Asked in an earlier pass: no longer a stand-in
                     // waiting for its source, as that pass recorded.
-                    RequestEffect::Later { .. } | RequestEffect::Wait { .. } => {
+                    RequestEffect::Later { .. }
+                    | RequestEffect::Wait { .. }
+                    | RequestEffect::Keep { .. } => {
                         pending_res[i] = true;
                         awaiting[i] = false;
                     }
@@ -606,7 +655,6 @@ impl<D: DataSource> Runner<D> {
                         };
                         self.replace_effect(&mut effects[i], idle);
                         pending_res[i] = upload;
-                        self.resources[i].failed_args = None;
                         awaiting[i] = false;
                         if let Some(waiting) = &mut self.resources[i].waiting {
                             waiting.slept = true;
@@ -619,7 +667,8 @@ impl<D: DataSource> Runner<D> {
                         // sleeps on its held state.
                         let paged = (want.as_ref())
                             .filter(|_| states[i].is_none())
-                            .and_then(|w| self.seed_member(i, &w.args, &mut Vec::new()));
+                            .and_then(|w| self.seed_member(i, &w.args, None));
+                        self.clear_failed(i);
                         self.forget_deferred(i);
                         let kept = states[i].take().or(paged).or_else(|| self.held_state(i));
                         let state = match kept {
@@ -743,8 +792,12 @@ impl<D: DataSource> Runner<D> {
                     // adds, as to a declared resource's; and one a host's held
                     // geometry brings back its held state (`measured.rs`).
                     if states[i].is_none() {
-                        let seeded = self.seed_member(i, &args, &mut force);
+                        let seeded = self.seed_member(i, &args, Some(&mut force));
                         states[i] = seeded.or_else(|| self.held_state(i));
+                        if self.resources[i].awaiting {
+                            awaiting[i] = true;
+                            pending_res[i] = true;
+                        }
                     }
                     // Store provenance follows the values used to form a
                     // resource query, including through derives. Such a
@@ -782,7 +835,7 @@ impl<D: DataSource> Runner<D> {
                             .as_ref()
                             .is_some_and(|f| !failed_for(f))
                     {
-                        self.resources[i].failed_args = None;
+                        self.clear_failed(i);
                     }
                     let failed = self.resources[i]
                         .failed_args
@@ -805,9 +858,9 @@ impl<D: DataSource> Runner<D> {
                     // request is in flight. Reuse follows the current ask;
                     // the standing value keeps its own provenance.
                     let asked_args = match &effects[i] {
-                        RequestEffect::Later { args, .. } | RequestEffect::Wait { args, .. } => {
-                            Some(args)
-                        }
+                        RequestEffect::Later { args, .. }
+                        | RequestEffect::Wait { args, .. }
+                        | RequestEffect::Keep { args, .. } => Some(args),
                         RequestEffect::Answered => None,
                         RequestEffect::None => self
                             .pending
@@ -829,7 +882,9 @@ impl<D: DataSource> Runner<D> {
                             kept_seed
                                 || failed
                                 || (asked_args.unwrap_or(&s.args) == &args
-                                && !exact_plan::runner_owned_source(self.plan.str(row.source))
+                                && (!exact_plan::runner_owned_source(self.plan.str(row.source))
+                                    || ((self.origins.booting || self.projecting_tabs)
+                                        && s.from_page))
                                 && (upload
                                     || !forced
                                         && (!self.store_stale(i, s.store_revision)
@@ -886,6 +941,9 @@ impl<D: DataSource> Runner<D> {
                     let reused = reuse.is_some();
                     let mut checked = false;
                     let compiled = std::mem::replace(&mut adopted[i], false);
+                    let mut fault_page = !hold
+                        && self.resources[i].fault_row
+                        && states[i].as_ref().is_some_and(|s| s.from_page);
                     let value = match reuse {
                         Some(v) => {
                             self.reconciling.retain(|r| *r != i);
@@ -894,6 +952,7 @@ impl<D: DataSource> Runner<D> {
                         None if valid_args
                             && (launch || !ready && self.owned_row(i).is_none())
                             && !(hold && ready && states[i].is_some())
+                            && !fault_page
                             && !self.answers_unready(self.plan.str(row.source))
                             && !self.declines_compiled(self.plan.str(row.source))
                             && row.initial.len > 0
@@ -949,19 +1008,22 @@ impl<D: DataSource> Runner<D> {
                         // 1027 D4): the placeholder shows, pending;
                         // `data_ready` asks.
                         None if valid_args
-                            && !ready
-                            && !self.answers_unready(self.plan.str(row.source))
-                            && self.placeholder(i, &row, &resources).is_some() =>
+                            && ((!ready && !self.answers_unready(self.plan.str(row.source)))
+                                || (self.projecting && awaiting[i]))
+                            && (fault_page || self.placeholder(i, &row, &resources).is_some()) =>
                         {
                             self.reconciling.retain(|r| *r != i);
+                            let (kept, ph, va, af) = self
+                                .stand_in(i, &args, &states, &resources, fault_page, false)
+                                .expect("checked");
                             self.resources[i].stale = true;
                             self.note_deferred(i, &args);
                             pending_res[i] = true;
                             awaiting[i] = true;
-                            placeholder = true;
+                            (placeholder, value_args, answered_for) = (ph, va, af);
                             origin = 0;
                             generation = 0;
-                            Held::new(self.placeholder(i, &row, &resources).expect("checked"))
+                            kept
                         }
                         None => {
                             if forced || hold {
@@ -983,6 +1045,8 @@ impl<D: DataSource> Runner<D> {
                             self.inspect_request(i);
                             // An upload's arguments answer as it ended (D10).
                             let ledger = self.ledger_answer(i, mark.as_ref());
+                            let held = ledger.is_none()
+                                && self.faults.source_held(self.plan.str(row.source));
                             self.note_activation_ask(i, &args);
                             let asked = match ledger.unwrap_or_else(|| self.query_caused(i, &args))
                             {
@@ -1018,25 +1082,23 @@ impl<D: DataSource> Runner<D> {
                                         )
                                         && states[i].is_some() =>
                                 {
-                                    self.refuse_held_at_once(i)?;
-                                    let failure = crate::failure::Failure::of(&e);
-                                    self.count_failure(i);
-                                    self.source_alert(
-                                        super::lines::failed_now(
-                                            self.plan.str(row.name),
-                                            &failure.message,
-                                        ),
-                                        failure.is_overrun(),
-                                    );
-                                    self.resources[i].failed_args = Some(args.clone());
-                                    self.resources[i].failed_why = Some(failure);
+                                    let (eff, pend) = self.settle_failure(
+                                        i,
+                                        &args,
+                                        crate::failure::Failure::of(&e),
+                                        held && valid_args,
+                                        &mut keep_order,
+                                    )?;
                                     force.retain(|forced| *forced != i);
-                                    // Its newest ask is answered, by a failure: no
-                                    // answer is on the way (LLP 1054.000.002 D4)
-                                    effects[i] = RequestEffect::Answered;
+                                    effects[i] = eff;
                                     awaiting[i] = false;
-                                    pending_res[i] = false;
-                                    let state = states[i].clone().expect("checked");
+                                    pending_res[i] = pend;
+                                    // The failed ask woke it and read this store, as an
+                                    // answer's state records below.
+                                    let state = states[i].as_mut().expect("checked");
+                                    (state.store_revision, state.asleep) =
+                                        (self.store.revision(), false);
+                                    let state = state.clone();
                                     let shown = self.shown(
                                         i,
                                         state.answered_args(),
@@ -1096,6 +1158,7 @@ impl<D: DataSource> Runner<D> {
                                     };
                                     self.resources[i].stale = true;
                                     self.note_deferred(i, &args);
+                                    fault_page = false;
                                     pending_res[i] = true;
                                     awaiting[i] = true;
                                     placeholder = true;
@@ -1109,29 +1172,24 @@ impl<D: DataSource> Runner<D> {
                                     resource,
                                     error: DataError::Failed(code, why, reason),
                                 }) => {
-                                    let kept = if let Some(state) = &states[i] {
-                                        placeholder = state.placeholder;
-                                        value_args = state.args.clone();
-                                        answered_for = state.answered_for.clone();
-                                        Some(state.value.clone())
-                                    } else {
-                                        placeholder = true;
-                                        self.placeholder(i, &row, &resources).map(Held::new)
-                                    };
-                                    let Some(kept) = kept else {
+                                    let Some((kept, ph, va, af)) =
+                                        self.stand_in(i, &args, &states, &resources, true, false)
+                                    else {
                                         return Err(RunnerError::Data {
                                             resource,
                                             error: DataError::Failed(code, why, reason),
                                         });
                                     };
-                                    self.refuse_held_at_once(i)?;
-                                    effects[i] = RequestEffect::Answered;
-                                    pending_res[i] = false;
-                                    self.count_failure(i);
-                                    self.alert(super::lines::failed_now(&resource, &why));
-                                    self.resources[i].failed_args = Some(args.clone());
-                                    self.resources[i].failed_why =
-                                        Some(crate::failure::Failure::source(code, why, reason));
+                                    (placeholder, value_args, answered_for) = (ph, va, af);
+                                    let failure =
+                                        crate::failure::Failure::source(code, why, reason);
+                                    (effects[i], pending_res[i]) = self.settle_failure(
+                                        i,
+                                        &args,
+                                        failure,
+                                        held,
+                                        &mut keep_order,
+                                    )?;
                                     kept
                                 }
                                 // A turn over its budget (`overrun.rs`): the
@@ -1146,17 +1204,10 @@ impl<D: DataSource> Runner<D> {
                                             || self.placeholder(i, &row, &resources).is_some()) =>
                                 {
                                     let why = crate::failure::Failure::of(&e);
-                                    let kept = if let Some(state) = &states[i] {
-                                        placeholder = state.placeholder;
-                                        value_args = state.args.clone();
-                                        answered_for = state.answered_for.clone();
-                                        state.value.clone()
-                                    } else {
-                                        placeholder = true;
-                                        Held::new(
-                                            self.placeholder(i, &row, &resources).expect("checked"),
-                                        )
-                                    };
+                                    let (kept, ph, va, af) = self
+                                        .stand_in(i, &args, &states, &resources, true, false)
+                                        .expect("checked");
+                                    (placeholder, value_args, answered_for) = (ph, va, af);
                                     let reasks =
                                         self.overrun_reasks(Target::Resource(i), &args, refreshed);
                                     if super::overrun::reask_after(reasks).is_some() {
@@ -1168,25 +1219,38 @@ impl<D: DataSource> Runner<D> {
                                         };
                                         pending_res[i] = true;
                                     } else {
-                                        self.refuse_held_at_once(i)?;
-                                        effects[i] = RequestEffect::Answered;
-                                        pending_res[i] = false;
-                                        self.count_failure(i);
-                                        self.source_alert(
-                                            super::lines::failed_now(
-                                                self.plan.str(row.name),
-                                                &why.message,
-                                            ),
-                                            why.is_overrun(),
-                                        );
-                                        self.resources[i].failed_args = Some(args.clone());
-                                        self.resources[i].failed_why = Some(why);
+                                        (effects[i], pending_res[i]) = self.settle_failure(
+                                            i,
+                                            &args,
+                                            why,
+                                            held,
+                                            &mut keep_order,
+                                        )?;
                                     }
                                     kept
                                 }
                                 Err(error) => return Err(error),
+                                // An upload's ended answer asks no source: not held (LLP 1103 D5a).
+                                Ok(Answer::Now(v)) if held => {
+                                    let Some((kept, ph, va, af)) =
+                                        self.stand_in(i, &args, &states, &resources, true, true)
+                                    else {
+                                        self.refuse_held_at_once(i)?;
+                                        unreachable!()
+                                    };
+                                    let cursor = self.sample_cursor(i, None);
+                                    effects[i] = self.keep_now(
+                                        i,
+                                        &args,
+                                        Kept::Value(Held::new(v), cursor),
+                                        &mut keep_order,
+                                    )?;
+                                    (placeholder, value_args, answered_for) = (ph, va, af);
+                                    checked = false;
+                                    pending_res[i] = true;
+                                    kept
+                                }
                                 Ok(Answer::Now(v)) => {
-                                    self.refuse_held_at_once(i)?;
                                     generation = self.inspected_request(i);
                                     if pending_res[i] || self.streaming(i) {
                                         // Newer arguments answered now: the older
@@ -1208,39 +1272,10 @@ impl<D: DataSource> Runner<D> {
                                             resource: self.target_name(Target::Resource(i)),
                                             error,
                                         })?;
-                                    // The host will run it. Meanwhile the resource
-                                    // keeps the value it had — its last answer, or
-                                    // its compiled boot value (LLP 1016 D3).
-                                    placeholder = states[i].as_ref().is_some_and(|s| s.placeholder);
-                                    if let Some(state) = &states[i] {
-                                        value_args = state.args.clone();
-                                        answered_for = state.answered_for.clone();
-                                    }
-                                    let kept =
-                                        states[i].as_ref().map(|s| s.value.clone()).or_else(|| {
-                                            (!self.declines_compiled(self.plan.str(row.source))
-                                                && row.initial.len > 0
-                                                && Value::from_bytes(
-                                                    self.plan.bytes(row.initial_args),
-                                                )
-                                                .ok()
-                                                    == Some(Value::list(args.clone())))
-                                            .then(|| {
-                                                Value::from_bytes(self.plan.bytes(row.initial))
-                                                    .ok()
-                                                    .map(|v| Held::compiled(v, row.initial))
-                                            })
-                                            .flatten()
-                                        });
-                                    // @ref LLP 1048.003 D6 — nothing kept for these
-                                    // arguments: the placeholder shows, pending.
-                                    let kept = kept.or_else(|| {
-                                        placeholder = true;
-                                        self.placeholder(i, &row, &resources).map(Held::new)
-                                    });
-                                    let Some(kept) = kept else {
-                                        return Err(self.unanswerable(i));
-                                    };
+                                    let (kept, ph, va, af) = self
+                                        .stand_in(i, &args, &states, &resources, true, true)
+                                        .ok_or_else(|| self.unanswerable(i))?;
+                                    (placeholder, value_args, answered_for) = (ph, va, af);
                                     let mode = if !refreshed {
                                         Enqueue::Ordinary
                                     } else if !forced
@@ -1311,12 +1346,16 @@ impl<D: DataSource> Runner<D> {
                         .as_ref()
                         .map_or((kept_slept, 0), |s| (s.slept, s.origin));
                     let slept = was.0 && was.1 == origin && !placeholder;
-                    // The page's answer stands while its origin does, as no stand-in
-                    let from_page = states[i]
-                        .as_ref()
-                        .is_some_and(|s| s.from_page && s.origin == origin)
-                        && !placeholder
-                        && !value.is_compiled();
+                    // The page's answer (or a fault row's placeholder) stands while
+                    // its origin does, as no fresh stand-in.
+                    let from_page = states[i].as_ref().is_some_and(|s| {
+                        s.from_page
+                            && s.origin == origin
+                            && (!placeholder || (s.placeholder && fault_page))
+                    }) && !value.is_compiled();
+                    let fallback =
+                        !reused && (adopted[i] || states[i].is_none() && value.is_compiled());
+                    self.finish_settled_fault(i, placeholder || fallback);
                     states[i] = Some(ResourceState {
                         inspection_generation: generation,
                         args: value_args,
@@ -1407,6 +1446,7 @@ impl<D: DataSource> Runner<D> {
                     self.forget(Target::Resource(i));
                 }
             }
+            let mut kept = Vec::new();
             for (i, effect) in std::mem::take(effects).into_iter().enumerate() {
                 let source = self.plan.str(self.resource_row(i).source).to_string();
                 match effect {
@@ -1421,9 +1461,14 @@ impl<D: DataSource> Runner<D> {
                         forced,
                         why,
                     } => self.hold_reask(i, source, args, reasks, forced, &why),
+                    RequestEffect::Keep { args, value, order } => {
+                        kept.push((order, i, args, value))
+                    }
                     RequestEffect::None | RequestEffect::Answered => {}
                 }
             }
+            self.keep_settled_asks(kept);
+            // The flags follow the tickets and what awaits its source.
             self.sync_pending_flags();
             self.refresh_next = force;
             debug_assert!(self.reconciling.is_empty(), "{:?}", self.reconciling);

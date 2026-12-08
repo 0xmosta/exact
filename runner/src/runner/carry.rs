@@ -102,7 +102,8 @@ pub struct Carried {
     /// (`Runner::share_faults`).
     pub faults: Option<String>,
     /// Live arming ids parallel to `faults` when captured by [`Runner::carry`],
-    /// so [`Runner::share_faults_spent`] never charges a rule re-armed before commit.
+    /// so [`Runner::share_faults`] and [`Runner::share_faults_spent`] never
+    /// charge a rule re-armed before commit.
     pub fault_arms: Vec<u64>,
     /// The window's app modes, (axis, value) (LLP 1121 D5): an app's
     /// `setMode` or the agent's `prefer mode` outlives a reload.

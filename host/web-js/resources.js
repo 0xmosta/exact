@@ -49,7 +49,7 @@ const again = t => {
         Origin.as(followCause, () => recommit(() => {
           if (refresh) R(r);
           else {
-            r.failed = r.code = r.reason = r.error = undefined;
+            r.failed = r.code = r.reason = r.error = r.overrun = undefined;
             r.revise();
           }
         }, `follow-up ${r.name}`, r));
@@ -307,9 +307,10 @@ export function res(
   carried = false,
   kept = keptAnswer(name, source, type),
 ) {
-  const ver = sig(0),
+  const fault = kept?.[5],
+    ver = sig(0),
     pend = sig(false),
-    fail = sig(null),
+    fail = sig(fault?.fail ?? null),
     // `current(x)` (LLP 1161.001), its own signal: an answer equal to the placeholder changes no value
     cur = sig(false);
   if (kept) [initialArgs, initial] = kept;
@@ -323,7 +324,7 @@ export function res(
     settled: initialArgs,
     pending: pend,
     baked: kept
-      ? READER.has(source) || checkpoint().revalidate || kept[2] || (kept[3] && Store.map.size > 0)
+      ? (fault ? kept[2] : READER.has(source) || checkpoint().revalidate || kept[2] || (kept[3] && Store.map.size > 0))
       : !carried && (initialArgs !== undefined || initial !== undefined),
     // What it shows until it takes an answer: the page's (LLP 1048.000 D6), a build-time one whatever arguments the bake
     // names (a store reader's names none), or neither (a placeholder, a carried value); `stale`: asked again at launch,
@@ -340,6 +341,8 @@ export function res(
     origin: 0,
     marks: [],
     context: args.context ?? 0,
+    ...(fault && { fault: true, placeholder: fault.placeholder, asleep: fault.asleep, slept: fault.slept }),
+    ...(fault?.fail && { failed: fault.fail[0], code: fault.fail[1], error: fault.fail[2], reason: fault.fail[3], overrun: !!fault.fail[4] }),
   };
   Inspections.track(r, !kept && !carried, () => pend.n.v);
   let givingUpAlerted = false;
@@ -363,6 +366,7 @@ export function res(
       r.error = error;
       r.code = code;
       r.reason = reason;
+      r.overrun = false;
       flag(fail, failure());
       release();
       if (!globalThis.__exactProduction && DEVELOPMENT_STORE && !givingUpAlerted) alertResource(r, `resource ${name} failed: ${error}`, args);
@@ -371,7 +375,7 @@ export function res(
       return r.value;
     },
     // `fail` holds the message too: a `failure(x)` reader is asked again when only it changes
-    failure = () => (r.failed ? [r.failed, r.code ?? 'error', r.error ?? 'it failed', r.reason ?? ''] : null);
+    failure = () => (r.failed ? [r.failed, r.code ?? 'error', r.error ?? 'it failed', r.reason ?? '', !!r.overrun] : null);
   const hold = () => {
     if (r.value === undefined) {
       // a placeholder until an answer lands: what time-to-interactive waits for (marks.js)
@@ -405,7 +409,7 @@ export function res(
       if (!r.ticket?.upload) release();
       if (r.failed) {
         r.failed = null;
-        r.error = r.code = r.reason = undefined;
+        r.error = r.code = r.reason = r.overrun = undefined;
       }
       flag(fail, failure());
       hold();
@@ -493,7 +497,7 @@ export function res(
           take(p.v, a, t.origin, ask ? ask.generation : t.generation, ask?.call ?? t.madeBy);
           if (stood) revalidated(name, ...stood);
           r.failed = null;
-          r.error = r.code = r.reason = undefined;
+          r.error = r.code = r.reason = r.overrun = undefined;
           if (!o.more) {
             r.lastCall = c;
             r.ticket = null;
@@ -515,6 +519,7 @@ export function res(
           r.error = error;
           r.code = code;
           r.reason = reason;
+          r.overrun = false;
           write(pend.n, false);
           write(fail.n, failure());
           Inspections.fail(r);
@@ -560,7 +565,7 @@ export function res(
         // but not an upload's. `fail` follows.
         if (r.failed && ((forced && !mk?.failed) || !unchangedArguments(a, r.failed))) {
           r.failed = null;
-          r.error = r.code = r.reason = undefined;
+          r.error = r.code = r.reason = r.overrun = undefined;
         }
         flag(fail, failure());
         if (r.failed) {
@@ -751,14 +756,11 @@ export function res(
         const shown = (baked || (root && r.stand === 'build')) && eq(a, r.settled);
         r.launch = !forced && waited !== false;
         if (!shown) {
-          try {
-            hold();
-          } catch (e) {
-            if (booting() && data.deferBoot && e instanceof Failed) e.deferBoot = true;
-            throw e;
-          }
+          try { hold(); }
+          catch (e) { if (booting() && data.deferBoot && e instanceof Failed) e.deferBoot = true; throw e; }
         }
-        flag(pend, !shown);
+        // a source rule's row whose ask its render left outstanding stays pending, as rendered (`seed_page_row`)
+        flag(pend, !shown || (baked && !!r.fault));
         // a build-time answer stands in for any arguments until the source answers, as the runner's `stale`
         if (r.stand === 'build') r.stale = true;
         stands();
@@ -835,6 +837,7 @@ export function res(
       r.storeReads instanceof Set ? new Set(r.storeReads) : r.storeReads,
       r.storeRev,
       r.lastCall,
+      r.overrun,
     ],
     restore: x => {
       [r.value, r.settled, r.ticket] = x;
@@ -874,6 +877,7 @@ export function res(
       r.asked = x[28];
       r.landing = x[29];
       r.deferred = x[30];
+      r.overrun = x[37];
       write(pend.n, x[19]);
       // and what it shows is read again, from what was put back
       write(ver.n, ver.n.v + 1);
@@ -919,7 +923,7 @@ export function res(
   m.e = () => {
     m();
     const f = fail();
-    return f ? [f[3] || f[1], f[2], f[3]] : null;
+    return f ? [f[4] ? f[1] : f[3] || f[1], f[2], f[3]] : null;
   };
   m.n.resource = r;
   r.node = m.n;

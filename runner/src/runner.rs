@@ -199,7 +199,7 @@ use crate::request::{Answer, Dispatch, Outcome, Request, RequestClass, RequestOu
 use crate::store::{Store, StoreWrite};
 use crate::vm::{self, Frame, RowSlots};
 pub use carry::Carried;
-pub use checkpoint::Checkpoint;
+pub use checkpoint::{Checkpoint, FaultRow};
 use exact_kernel::{CommitReceipt, Kernel, ViewId};
 use exact_plan::{ActionsId, EventKind, MutationMode, MutationsId, NodesId, Plan, Value};
 pub use router::{launch_matches, routing, InputCommit, RouterChange, Routing};
@@ -513,6 +513,8 @@ pub struct Runner<D: DataSource> {
     /// The kept ask the reply being landed made: its hold counts it, and it
     /// takes the reply's handles, only once the commit stands (`advance/kept.rs`).
     kept_landing: Option<u64>,
+    /// Sources whose kept asks settlement created in this commit (`advance/kept.rs`).
+    kept_settled: Vec<String>,
     /// The handles a reply carried whose result is kept, by kept ticket, until
     /// it is published or let go: at most one per resource row.
     kept_handles: Vec<(u64, (String, Vec<String>))>,
@@ -573,6 +575,12 @@ pub struct Runner<D: DataSource> {
     late_ready: bool,
     /// The boot render's instances are making their requests (D8).
     owned_launch: bool,
+    /// `build_every_tab` is projecting waiting tab panels after boot.
+    projecting_tabs: bool,
+    /// `Ids::Any` projection boot: keep fault-row pending state without dispatching asks.
+    projecting: bool,
+    /// Resource whose current `query` hit a `FaultFamily::Source` rule.
+    source_fault_ask: Option<usize>,
     /// Resources whose ask in the commit being made is the launch's own,
     /// replacing a stand-in: nobody asked for fresh data, so the request is
     /// not sent as a refresh, and a reply fetched for this launch may answer
@@ -928,6 +936,17 @@ impl<D: DataSource> Runner<D> {
             lists: links.lists.filter(|_| seams.lists.linked()),
             ..links
         };
+        let faults = match seed {
+            Seed::Carried(c) => faults::Faults::for_carried(c),
+            // A development checkpoint's source rules, when its logic answers
+            // this boot, as its answers must (`seed_checkpoint`).
+            Seed::Checkpoint(cp, _) if !delivery.production => faults::Faults::for_checkpoint(
+                (cp.faults.as_deref()).filter(|_| cp.logic.as_deref() == data.revision()),
+                cp.page_fault_bytes,
+            ),
+            _ => faults::Faults::for_boot(None),
+        }
+        .map_err(RunnerError::InvalidFaults)?;
         let auth = crate::auth::Sessions::declared(data.grants());
         let mut runner = Runner {
             sites,
@@ -1025,6 +1044,7 @@ impl<D: DataSource> Runner<D> {
             uploads: Default::default(),
             overrun: Default::default(),
             kept_landing: None,
+            kept_settled: Vec::new(),
             kept_handles: Vec::new(),
             deferred_edges: Vec::new(),
             held_edges: Vec::new(),
@@ -1037,6 +1057,9 @@ impl<D: DataSource> Runner<D> {
             refresh_next: Vec::new(),
             late_ready: false,
             owned_launch: false,
+            projecting_tabs: false,
+            projecting: matches!(seed, Seed::Checkpoint(cp, _) if cp.projecting),
+            source_fault_ask: None,
             launch: Vec::new(),
             writes: writes::Writes::default(),
             reconciling: Vec::new(),
@@ -1099,8 +1122,7 @@ impl<D: DataSource> Runner<D> {
             replacement_pending: None,
             journal: std::collections::VecDeque::new(),
             console: Default::default(),
-            faults: faults::Faults::for_boot(carried.and_then(|c| c.faults.as_deref()))
-                .map_err(RunnerError::InvalidFaults)?,
+            faults,
             device_holds: Vec::new(),
             held_replies: Vec::new(),
             auth,
@@ -1195,6 +1217,7 @@ impl<D: DataSource> Runner<D> {
         // The instances the first frame made ask for what they own.
         runner.boot_owned(&mut receipt)?;
         runner.samples_stood();
+        runner.kept_settled_stood();
         runner.publish_surfaces(surfaces);
         runner.pin_canvas_captures();
         let line = lines::boot(carried.is_some(), runner.kernel.live_count(), receipt.epoch);

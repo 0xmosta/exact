@@ -314,10 +314,13 @@ function fixtureMethod(method, verb = 'answer fetch') {
   return method.toUpperCase();
 }
 
-function tableFits(entries, options) {
+const tableBytes = (entries, options) => {
   // Keep room for hit counts to grow without making a later reload fail.
   const growth = entries.reduce((n, f) => n + 20 - String(f.hits).length - String(f.failureHits ?? 0).length, 0);
-  if (entries.some(f => f.response || f.stream || f.hasAnswer || f.family === 'hold' || f.family === 'holdSource' || escapesPrefix(f)) && new TextEncoder().encode(faultSpecOf(entries, options)).length + growth + 1 > 65536) throw new Error('answer fetch: launch fixtures exceed 64 KiB');
+  return entries.length ? new TextEncoder().encode(faultSpecOf(entries, options)).length + growth + 1 : 0;
+};
+function tableFits(entries, options) {
+  if (entries.some(f => f.response || f.stream || f.family === 'source' || f.family === 'hold' || f.family === 'holdSource' || escapesPrefix(f)) && tableBytes(entries, options) > 65536) throw new Error('answer fetch: launch fixtures exceed 64 KiB');
 }
 
 /** Launch lines are a prefix and optional count; reload also carries left, hits, armed, response/stream/hold and cumulative failureHits. */
@@ -390,11 +393,11 @@ function launchTable() {
   if (!(AGENT_ADMITTED && ['', '1'].includes(params.get('agent')))) return [];
   if (!params.has('failFetch')) return [];
   const spec = globalThis.__exactLaunchFaults;
-  if (typeof spec !== 'string' || !spec) throw new Error('fetch fixtures are missing from the browser carrier');
+  if (typeof spec !== 'string' || !spec) throw Object.assign(new Error('fetch fixtures are missing from the browser carrier'), { launchFault: true });
   try { return parseFaults(spec); }
   catch (error) {
     if (error.faultEntryKind) error.message += ' on the web';
-    throw error;
+    throw Object.assign(error, { launchFault: true });
   }
 }
 
@@ -873,12 +876,29 @@ export const faultsJson = () => {
     : { ...f });
 };
 
-/** Rendered answers affected by this test, including a prefix disarmed before reload. */
-export function checkpointFaults(checkpoint) {
+/** Rendered answers affected by this test, including a prefix disarmed before reload. A source rule the render carried
+ * (`faults`, source rules only) settled its own rows there, which are not asked again; `restore` puts what remains of
+ * each in this page's table, for the JS target's asks. The wasm runner takes the carried rules itself, and only when
+ * the checkpoint is its logic's and location's, so its merge keeps the bound there. */
+export function checkpointFaults(checkpoint, restore = false) {
   if (!AGENT_ADMITTED) return [];
   const entries = state().entries;
-  const fromUrls = (checkpoint.urls ?? []).flatMap((urls, k) => urls.some(url => entries.some(f => f.family !== 'source' && prefixMatchLen(url, f.prefix, true) >= 0)) ? [k] : []);
-  const sources = new Set(entries.filter(f => f.family === 'source').map(f => f.prefix));
+  if (checkpoint.faults !== undefined && typeof checkpoint.faults !== 'string')
+    throw new Error('faults: expected a string');
+  const carried = checkpoint.faults === undefined ? [] : parseFaults(checkpoint.faults);
+  if (checkpoint.faults !== undefined && (!carried.length || carried.some(f => f.family !== 'source')))
+    throw new Error('faults: only source rules are allowed in a checkpoint');
+  if (checkpoint.urls !== undefined && !(Array.isArray(checkpoint.urls) && checkpoint.urls.every(u => Array.isArray(u) && u.every(s => typeof s === 'string'))))
+    throw new Error('urls: invalid list');
+  if (restore && carried.length) {
+    // Merged by source name as `Faults::for_checkpoint` (runner/src/runner/faults.rs) merges, within the table's bound.
+    const next = [...entries.filter(f => f.family !== 'source' || !carried.some(c => c.prefix === f.prefix)), ...carried];
+    tableFits(next);
+    entries.splice(0, entries.length, ...next);
+  }
+  const count = Array.isArray(checkpoint.answers) ? checkpoint.answers.length : Infinity;
+  const fromUrls = (checkpoint.urls ?? []).flatMap((urls, k) => k < count && urls.some(url => entries.some(f => f.family !== 'source' && prefixMatchLen(url, f.prefix, true) >= 0)) ? [k] : []);
+  const sources = new Set(entries.filter(f => f.family === 'source' && !carried.some(c => c.prefix === f.prefix)).map(f => f.prefix));
   if (!sources.size || !Array.isArray(checkpoint.answers)) return fromUrls;
   const fromSources = checkpoint.answers.flatMap((row, k) => Array.isArray(row) && sources.has(row[1]) ? [k] : []);
   return [...new Set([...fromUrls, ...fromSources])];
@@ -886,9 +906,19 @@ export function checkpointFaults(checkpoint) {
 
 /** The wasm checkpoint's digest carries driver boot facts separately from the rendered bytes. */
 export function drivenCheckpoint(text) {
+  const entries = AGENT_ADMITTED ? state().entries : [];
   const split = text.indexOf('\n');
-  const affected = checkpointFaults(JSON.parse(text.slice(split + 1)));
-  return `${text.slice(0, split)} driven:${affected.join(',')}${text.slice(split)}`;
+  if (split < 0) return text;
+  let affected = [], other = 0;
+  try {
+    const cp = JSON.parse(text.slice(split + 1));
+    affected = checkpointFaults(cp);
+    if (cp?.faults !== undefined) other = tableBytes(entries.filter(f => f.family !== 'source'));
+  } catch {
+    // Leave unreadable checkpoints to `read_checkpoint` (host/web/src/page.rs), which logs and boots fresh.
+  }
+  const suffix = other ? `;${other}` : '';
+  return `${text.slice(0, split)} driven:${affected.join(',')}${suffix}${text.slice(split)}`;
 }
 
 /** Apply a fault operation or read the current table with `{}`. */

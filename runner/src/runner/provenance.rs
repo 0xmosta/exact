@@ -626,7 +626,7 @@ pub(in crate::runner) struct Origins {
     /// raised, arrived, on the session's clock ([`Runner::user_activation`]).
     activated: Option<f64>,
     /// The boot is being made.
-    booting: bool,
+    pub(in crate::runner) booting: bool,
     /// The resources whose stand-in the boot showed, leaving their ask to the
     /// data source's activation without recording one: until one records an
     /// ask, that activation asks it with the boot's lineage
@@ -1258,6 +1258,15 @@ impl<D: DataSource> Runner<D> {
             o.asked.insert(i, cause.unowned());
             self.asked_now(i);
         }
+    }
+
+    /// Kept ask `ticket` for an at-once answer keeps the ask's unowned cause (LLP 1103 D5a).
+    pub(in crate::runner) fn note_kept_asked(&mut self, i: usize, ticket: u64) {
+        let cause = self.cause_for(Target::Resource(i)).unowned();
+        self.origins.tickets.insert(ticket, cause);
+        self.origins.deferred.remove(&i);
+        self.origins.asked.insert(i, cause);
+        self.asked_now(i);
     }
 
     /// A data-code call's cause, since such a call cannot be traced to the

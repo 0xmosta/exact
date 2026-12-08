@@ -37,7 +37,10 @@ impl<D: DataSource> Bridge<D> {
             (Some(before), Some(now)) => same_carried(before, now),
             (None, None) => true,
             _ => false,
-        };
+        } && self.host.as_ref().is_none_or(|live| {
+            let faults = candidate.host.runner().faults();
+            faults.same_holds(live.runner().faults())
+        });
         if !matches || candidate.geometry != self.launch_layout.geometry {
             self.discard_plan();
             return Some(self.emit("{\"ops\":[],\"pending\":true}".into()));
@@ -108,7 +111,8 @@ fn same_carried(a: &exact_runner::Carried, b: &exact_runner::Carried) -> bool {
         peer_refused,
         forgot_waiting,
         // The commit shares the live fault table (`Runner::share_faults`), so
-        // a fault a long poll takes meanwhile does not hold the commit back.
+        // a fault a long poll takes meanwhile does not hold the commit back;
+        // `preparation_refusal` compares its holds (`Faults::same_holds`).
         faults: _,
         fault_arms: _,
         modes,

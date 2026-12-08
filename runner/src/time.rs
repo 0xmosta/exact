@@ -293,10 +293,18 @@ pub fn without_launch_time<T>(boot: impl FnOnce() -> T) -> T {
         Launch {
             platform: launch_platform(),
             place: launch_place(),
+            faults: launch_faults(),
             ..Launch::NONE
         },
         boot,
     )
+}
+
+/// Runs `boot` under the active launch with only `faults` replaced.
+pub fn with_launch_faults<T>(faults: Option<String>, boot: impl FnOnce() -> T) -> T {
+    let mut launch = LAUNCH.with(|l| l.borrow().clone());
+    launch.faults = faults;
+    launching_with(launch, boot)
 }
 
 /// The date a boot under [`launching`] reads first.

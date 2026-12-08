@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex};
 
 #[path = "kept_diff_tests.rs"]
 mod diff;
+#[path = "kept_now_tests.rs"]
+mod now_tests;
 
 /// Each source answers later with a GET of `/<source>/<args>` and parses a body
 /// as a string, or as an option (`NONE`, `SOME:<s>`), `BAD_SHAPE` as a number,
@@ -317,14 +319,15 @@ fn a_reply_brings_a_kept_result_on_either_entry_and_no_clock_waits_on_it() {
     assert!(!r.invocation_owns(7) && r.kept_requests().len() == 1);
     r.release_source("feed").unwrap();
 
-    // This runner keeps no result given at once: such an ask is refused by name.
+    // A failure given at once is kept pending until release, like a failed reply.
     r.faults().hold_source("feed").unwrap();
-    for (now, fail_now) in [(true, false), (false, true)] {
-        (r.data().now, r.data().fail_now) = (now, fail_now);
-        let refused = format!("{:?}", r.act("redo", vec![]).unwrap_err());
-        let why = "hold source feed: a was answered at once, which this runner does not keep yet";
-        assert!(refused.contains(why), "{refused}");
-    }
+    r.data().fail_now = true;
+    r.act("redo", vec![]).unwrap();
+    assert!(
+        r.resources[0].pending && r.failed_resources().is_empty() && r.kept_requests().len() == 1
+    );
+    assert!(r.release_source("feed").unwrap().error.is_none());
+    assert!(!r.resources[0].pending && r.failed_resources() == [("a", "down")]);
 }
 
 #[test]
@@ -1256,4 +1259,57 @@ fn clocks_race_timers_baked_standins_and_reload_without_the_source() {
         Err(other) => panic!("expected Data::Unavailable naming `s`, got {other:?}"),
         Ok(_) => panic!("expected boot refusal for later-answering placeholder"),
     }
+}
+
+#[test]
+fn an_uploads_ended_answer_is_not_held() {
+    let source = r#"component App
+  state id = "a"
+  resource up = upload(id) as shape string
+  action pick(next: string)
+    id = next
+  view
+    column
+      text up
+      text (pending(up) ? "pending" : "ready")
+"#;
+    let mut r = boot(contract::compile(source).unwrap(), Fixture::default());
+    r.faults().hold_source("upload").unwrap();
+    for (id, body) in [("a", "A"), ("b", "B")] {
+        if id != "a" {
+            r.act("pick", vec![Value::str(id)]).unwrap();
+        }
+        let sent = r.take_requests();
+        assert!(r
+            .fulfill(ticket(&sent, "up"), reply(body))
+            .unwrap()
+            .is_some());
+    }
+    assert_eq!(tree_texts(&r), ["B", "ready"]);
+    // `a` answers from the uploads' ledger, asking no source: shown at once.
+    r.act("pick", vec![Value::str("a")]).unwrap();
+    assert!(r.take_requests().is_empty() && r.kept_requests().is_empty());
+    assert_eq!(tree_texts(&r), ["A", "ready"]);
+    assert_eq!(hold_hits(&r, "upload"), 0);
+    // An upload's ended failure replayed from its ledger is also published, not held.
+    r.act("pick", vec![Value::str("c")]).unwrap();
+    let sent = r.take_requests();
+    let t = ticket(&sent, "up");
+    r.fulfill(t, Outcome::Message(crate::Message::upload_start()))
+        .unwrap();
+    r.fulfill(
+        t,
+        Outcome::Failed {
+            kind: FailureKind::Network,
+            message: "down".into(),
+        },
+    )
+    .unwrap();
+    assert!(r.failed_resources().len() == 1 && !r.resources[0].pending);
+    r.act("pick", vec![Value::str("a")]).unwrap();
+    assert!(r.failed_resources().is_empty());
+    r.act("pick", vec![Value::str("c")]).unwrap();
+    assert!(r.take_requests().is_empty() && r.kept_requests().is_empty());
+    assert!(r.failed_resources().len() == 1 && !r.resources[0].pending);
+    assert_eq!(hold_hits(&r, "upload"), 0);
 }
