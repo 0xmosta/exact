@@ -6,6 +6,14 @@ import XCTest
 
 /// Minimized-bar clear edits and big-X close races for paired header search (LLP 1127.000 D2–D4).
 extension SearchLevelsIOSTests {
+    private final class TransitionSpy: NSObject, UINavigationControllerDelegate {
+        var shows: [(controller: String, animated: Bool)] = []
+
+        func navigationController(_ nav: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
+            shows.append((String(describing: type(of: viewController)), animated))
+        }
+    }
+
     /// Replays UIKit's measured clear-button sequence on a closed bar whose previous close kept its text:
     /// `textFieldShouldClear` -> `updateSearchResults` -> `textDidChange("")` (while `isActive == false`) ->
     /// `updateSearchResults` -> `textDidBeginEditing` -> `willPresent` -> `didPresent`.
@@ -291,6 +299,45 @@ extension SearchLevelsIOSTests {
         XCTAssertFalse(results.visible, fixture.searchFacts)
         XCTAssertTrue(fixture.split.detail.topViewController === book, fixture.searchFacts)
         XCTAssertEqual(bar.text, "Fuji")
+    }
+
+    func testClosingOrClearingResultsOverAMultiRouteDetailSwapsWithoutAnimatingPush() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true)
+        try fixture.navigate("/book/a")
+        try fixture.navigate("/push-b")
+        XCTAssertEqual(fixture.split.detailRoutes.count, 2, fixture.splitFacts)
+        let topDetail = try XCTUnwrap(fixture.split.detailRoutes.last)
+        let results = try XCTUnwrap(fixture.search.results)
+        try fixture.openQuery("Fuji")
+        XCTAssertTrue(fixture.split.detail.topViewController === results, fixture.searchFacts)
+
+        let spy = TransitionSpy()
+        fixture.host.setAppDelegate(fixture.split.detail, spy)
+        defer { fixture.host.setAppDelegate(fixture.split.detail, nil) }
+
+        // Clearing the query over a two-route detail restores `[book-a, book-b]` without a push animation
+        let bar = fixture.search.controller.searchBar
+        bar.text = ""
+        fixture.search.searchBar(bar, textDidChange: "")
+        fixture.settle("clearing query restores the two-route detail")
+
+        XCTAssertTrue(fixture.split.detail.topViewController === topDetail, fixture.searchFacts)
+        XCTAssertEqual(fixture.split.detailRoutes.count, 2, fixture.searchFacts)
+        XCTAssertFalse(results.visible, fixture.searchFacts)
+        let restoreShow = try XCTUnwrap(spy.shows.last, "detail showed the restored route")
+        XCTAssertFalse(restoreShow.animated, "hiding results over a multi-route detail must not animate as choosing a result: \(spy.shows)")
+
+        // Choosing a result over the same two-route detail still animates a push above `HeaderSearchResults`
+        try fixture.openQuery("Fuji")
+        XCTAssertTrue(fixture.split.detail.topViewController === results, fixture.searchFacts)
+        spy.shows.removeAll()
+        try fixture.tap("result-a")
+        fixture.settle("choosing a result pushes above results")
+        XCTAssertTrue(fixture.split.detail.viewControllers.first === results, fixture.searchFacts)
+        XCTAssertEqual(fixture.split.detail.viewControllers.count, 2, fixture.searchFacts)
+        let chooseShow = try XCTUnwrap(spy.shows.last, "detail pushed the chosen result")
+        XCTAssertTrue(chooseShow.animated, "choosing a result above HeaderSearchResults must still animate: \(spy.shows)")
     }
 }
 #endif

@@ -733,7 +733,7 @@ final class SplitIOS: NSObject, UISplitViewControllerDelegate {
             let within = !current.isEmpty && !projected.isEmpty
                 && NavigationRules.isPushOrPop(from: current.map(ObjectIdentifier.init), to: projected.map(ObjectIdentifier.init))
             #if os(iOS)
-            let choosingResult = detail.topViewController is HeaderSearchResults && next.count > 1
+            let choosingResult = detail.topViewController is HeaderSearchResults && next.first is HeaderSearchResults && next.count > 1
             #else
             let choosingResult = false
             #endif
