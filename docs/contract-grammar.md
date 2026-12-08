@@ -325,7 +325,8 @@ header where a UIKit screen's would be. On the painted hosts (Linux, Windows,
 Android) each is the box's safe-area observation; on the web each is unavailable,
 so give a fallback: `var(--exact-layout-margins-inset-left, 16px)`.
 Corner variants adapt where the box's frame at scroll offset 0 meets the window's
-rounded corners. Capture a corner inset on the route to share a gutter across list rows.
+rounded corners, or a presented sheet or popover card's. Capture a corner inset
+on the route to share a gutter across list rows.
 
 The title-bar area is
 [Window Controls Overlay](https://wicg.github.io/window-controls-overlay/)'s: the part

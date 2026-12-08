@@ -7713,9 +7713,12 @@ layout the answer reads, 0 before the first. `observations` has an inset set (`t
 `margins` has the `layoutMargins`, `readableContent` and `readableContentGuide`
 rectangles (`x`, `y`, `width`, `height`). `cornerInsets` (an inset set) and `cornerRadii`
 (`topLeft`, `topRight`, `bottomRight`, `bottomLeft`) are the box's corner adaptation
-insets and concentric corner radii in its owner's units. They are `none` where the host
-reports no window corners (only iOS, iPadOS and tvOS 26 and later report them) or where
-the owner's map into the window is unknown or not axis-aligned. `scroll` has a scroller's
+insets and concentric corner radii in window points, keyed to the window's edges and
+corners even when the owner is scaled, rotated or mirrored in the window. A box in a
+presented sheet or popover is measured against that card's corners, any other
+against the window's. They are `none` where the host reports no window corners (only
+iOS, iPadOS and tvOS 26 and later report them) or where the owner's map into the
+window is unknown or cannot be inverted. `scroll` has a scroller's
 `adjustedContentInset` (an inset set: UIKit's `adjustedContentInset`, AppKit's
 `contentInsets`) and its `frameLayoutGuide` and `contentLayoutGuide` rectangles, all in
 its own coordinates; iOS, iPadOS, tvOS and macOS report it, and it is `none` on other
