@@ -114,6 +114,51 @@ export function onKeyboard(changed, platform = globalThis, read = readHostKeyboa
   });
 }
 /** The root's height under `interactive-widget=resizes-content` (`resizes`), which Safari before iOS 27.3 ignores: its keys shrink only the visual viewport. The root then takes the visual viewport's height while the page is at its own scale, does not scroll itself and has no VirtualKeyboard overlaying it (the page's policy is then `overlays-content`, `keyboardPolicy`), so what ends at the root's bottom stays above the keys. While the visual viewport is so a pixel or more shorter than the layout viewport's client box, keys cover what the root gave up and the root is marked `data-exact-above-keys`: its tab bar along the bottom is hidden, as the keys cover UIKit's (tab-bar.js). A pan of the visual viewport returns none of that height, so the mark stays through one. Chromium's keys resize the layout viewport as well and leave nothing below the root, so no mark. A marked root that this call made shorter can have left the editor that has the focus below its bottom, where Safari does not bring it back. In the next frame's callbacks, so after the commit that answers the keys has laid the page out and before that frame is painted, what has the focus inside the root and can be typed in (`:read-write`: a text field, a textarea or an editable region), unless it is whole in view, is scrolled to the middle of its scroller, where WebKit's `scrollIntoViewIfNeeded` puts one: flush against the keys, a field's focus ring is cut off. A root that grows, or whose height changes with nothing over the page, as a window's does and as Chromium's keys make it, moves no scroller: the reader may have scrolled the field away. Each target calls it as the visual viewport resizes (`onVisualViewport`). */
+function focusedEditor(root) {
+  const active = document.activeElement;
+  if (!active || !root.contains(active)) return null;
+  let editor = active, target = active;
+  while (editor?.shadowRoot?.activeElement) {
+    editor = editor.shadowRoot.activeElement;
+    target = editor;
+  }
+  if (editor?.tagName === "IFRAME") {
+    try {
+      let inner = editor.contentDocument?.activeElement;
+      while (inner?.shadowRoot?.activeElement) inner = inner.shadowRoot.activeElement;
+      if (inner?.matches?.(":read-write")) return { editor: inner, target: editor };
+    } catch {}
+    return null;
+  }
+  return editor?.matches?.(":read-write") ? { editor, target } : null;
+}
+function revealCaret(editor, rootBox) {
+  if (editor.tagName === "INPUT" || editor.tagName === "TEXTAREA") return false;
+  const s = editor.getRootNode?.()?.getSelection?.() ?? editor.ownerDocument?.getSelection?.();
+  if (!s?.rangeCount || !editor.contains(s.focusNode)) return false;
+  const range = s.getRangeAt(0);
+  let caret = range.getBoundingClientRect();
+  if (!caret?.height) {
+    const focus = s.focusNode?.nodeType === 3 ? s.focusNode.parentElement : s.focusNode;
+    caret = focus?.getBoundingClientRect?.();
+  }
+  if (!caret || (!caret.height && !caret.top && !caret.bottom)) return false;
+  if (caret.top >= rootBox.top && caret.bottom <= rootBox.bottom) return true;
+  let remaining = (caret.top + caret.bottom) / 2 - (rootBox.top + rootBox.bottom) / 2;
+  let scrolled = false;
+  for (let p = editor; p && p !== document.documentElement; p = p.parentElement ?? p.getRootNode?.()?.host) {
+    const ov = getComputedStyle(p).overflowY;
+    if ((ov === "auto" || ov === "scroll" || ov === "overlay") && p.scrollHeight > p.clientHeight) {
+      const before = p.scrollTop;
+      p.scrollTop += remaining;
+      const moved = p.scrollTop - before;
+      if (moved !== 0) scrolled = true;
+      remaining -= moved;
+      if (Math.abs(remaining) < 1) return true;
+    }
+  }
+  return scrolled;
+}
 export function fitVisualViewport(root, resizes) {
   const vv = globalThis.visualViewport;
   const fit = !!resizes && vv?.scale === 1 && !document.documentElement.hasAttribute("data-scrolldocument") && globalThis.navigator?.virtualKeyboard?.overlaysContent !== true;
@@ -125,18 +170,20 @@ export function fitVisualViewport(root, resizes) {
   // A root that was not fitted has no height to compare (`NaN`), and is taken as made shorter
   if (above && !(parseFloat(root.style.height) >= was)) {
     requestAnimationFrame(() => {
-      const editor = document.activeElement;
-      if (!root.contains(editor) || !editor.matches(":read-write")) return;
-      const box = editor.getBoundingClientRect(), rootBox = root.getBoundingClientRect();
+      const found = focusedEditor(root);
+      if (!found) return;
+      const box = found.target.getBoundingClientRect(), rootBox = root.getBoundingClientRect();
+      if (found.target === found.editor && box.height > rootBox.height && revealCaret(found.editor, rootBox)) return;
       if (box.top >= rootBox.top && box.bottom <= rootBox.bottom) return;
-      editor.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+      found.target.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
     });
   }
 }
-/** Calls `fit` as the visual viewport resizes and as the window does. Each target calls this before it adds a listener of either event that commits or projects, so a commit that answers the resize, and its projection, measure the root at its new height. The capture phase would not put `fit` first: Chromium runs a window's and a visual viewport's listeners in the order they were added, whatever their phase. */
+/** Calls `fit` as the visual viewport resizes, as the window does, and as VirtualKeyboard geometry changes. Each target calls this before it adds a listener of either event that commits or projects, so a commit that answers the resize, and its projection, measure the root at its new height. The capture phase would not put `fit` first: Chromium runs a window's and a visual viewport's listeners in the order they were added, whatever their phase. */
 export function onVisualViewport(fit) {
   globalThis.visualViewport?.addEventListener("resize", fit);
   addEventListener("resize", fit);
+  globalThis.navigator?.virtualKeyboard?.addEventListener?.("geometrychange", fit);
 }
 // Read CSS when the JS fold interfaces are absent (LLP 1078 D6). Share agent substitutes with agent-navigation.js; they change facts, not CSS env() resolution (D7).
 // Where the browser reports segments to script, that report alone is read: as the device opens, Safari on the iPhone Duo
