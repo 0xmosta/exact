@@ -259,6 +259,7 @@ const traversing = t => (r, location) => {
   const dest = answers(r, t, location);
   return traverse_(r, t, dest) ?? (dest ? go_(r, location) : follow_(r, location));
 };
+const opening = t => (r, location) => traverse_(r, t, answers(r, t, location)) ?? open_(r, location);
 const stack_ = r => r[1].find(t => t[0] === r[0])?.[1] ?? [];
 const top_ = r => stack_(r).at(-1) ?? [0, "", "", "", empty(), ""];
 const depth_ = r => stack_(r).length;
@@ -504,7 +505,7 @@ function routerValid() {
 function check(r) {
   if (!isValid(r)) throw new Refusal("a router verb or read of an invalid router");
 }
-export function x_open(r, location) { check(r); return navigating(open_, r, location); }
+export function x_open(r, location) { check(r); return navigating(opening(Answering), r, location); }
 export function x_push(r, location) { check(r); return navigating(push_, r, location); }
 export function x_replace(r, location) { check(r); return navigating(replace_, r, location); }
 export function x_go(r, location) { check(r); return navigating(traversing(Answering), r, location); }

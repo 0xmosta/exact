@@ -393,3 +393,115 @@ component App
     native.act("follow", vec![Value::str("/t/1")]).unwrap();
     assert_eq!(urls(&native), ["/", "/t/1"]);
 }
+
+#[test]
+fn navigate_calling_open_answers_back_and_forward_traversals_and_rebinds_dropped_visits() {
+    const OPEN_NAV: &str = r#"routes nav
+  sections "/"
+    demo "/demo/:section"
+      safe "/demo/:section/:scenario"
+
+component App
+  state redirectTo = ""
+  action setRedirect(url: string)
+    redirectTo = url
+  action follow(url: string)
+    nav = redirectTo != "" ? open(nav, redirectTo) : open(nav, url)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow testId="navigation"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}`
+          text e.url
+"#;
+    let plan = contract::compile(OPEN_NAV).unwrap();
+    let mut r = exact_runner::page::Platform::Web.boot(|| {
+        Runner::boot(
+            plan,
+            Data,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/demo/safe-areas/toolbar",
+        )
+        .unwrap()
+    });
+    assert_eq!(ids(&r), [0, 1, 2]);
+    let nav = view(&r, "navigation");
+    // Sidebar link click (non-traversal) replaces /demo/safe-areas/toolbar with /demo/typography.
+    r.dispatch_at(nav, Event::Navigate("/demo/typography".into()), 0.0);
+    assert_eq!(ids(&r), [0, 3]);
+    assert_eq!(r.take_router_change().unwrap().traversed, None);
+
+    // Browser Back to the dropped /demo/safe-areas/toolbar entry rebinds [1, 2] -> [4, 5].
+    let back = Traversal {
+        delivery: 10,
+        source: 3,
+        visit: Some(2),
+        tab: "sections".into(),
+        location: "/demo/safe-areas/toolbar".into(),
+        beneath: vec![(0, Some("/".into())), (1, Some("/demo/safe-areas".into()))],
+    };
+    traverse(
+        &mut r,
+        nav,
+        Event::Navigate("/demo/safe-areas/toolbar".into()),
+        back,
+    );
+    assert_eq!(ids(&r), [0, 4, 5]);
+    let change = r.take_router_change().unwrap();
+    assert_eq!(change.delivery, Some(10));
+    assert_eq!(
+        change.traversed,
+        Some(Traversed {
+            delivery: 10,
+            top: 5,
+            rebound: vec![(1, 4), (2, 5)],
+        })
+    );
+
+    // Browser Forward back to the dropped /demo/typography entry rebinds [3] -> [6].
+    let forward = Traversal {
+        delivery: 11,
+        source: 5,
+        visit: Some(3),
+        tab: "sections".into(),
+        location: "/demo/typography".into(),
+        beneath: vec![(0, Some("/".into()))],
+    };
+    traverse(
+        &mut r,
+        nav,
+        Event::Navigate("/demo/typography".into()),
+        forward,
+    );
+    assert_eq!(ids(&r), [0, 6]);
+    let change = r.take_router_change().unwrap();
+    assert_eq!(change.delivery, Some(11));
+    assert_eq!(
+        change.traversed,
+        Some(Traversed {
+            delivery: 11,
+            top: 6,
+            rebound: vec![(3, 6)],
+        })
+    );
+
+    // Redirecting to a different URL during a traversal still uses ordinary `open` with no receipt.
+    r.act("setRedirect", vec![Value::str("/demo/hdr")]).unwrap();
+    let redirected = Traversal {
+        delivery: 12,
+        source: 6,
+        visit: Some(5),
+        tab: "sections".into(),
+        location: "/demo/safe-areas/toolbar".into(),
+        beneath: vec![(0, Some("/".into())), (4, Some("/demo/safe-areas".into()))],
+    };
+    traverse(
+        &mut r,
+        nav,
+        Event::Navigate("/demo/safe-areas/toolbar".into()),
+        redirected,
+    );
+    let change = r.take_router_change().unwrap();
+    assert_eq!(change.url, "/demo/hdr");
+    assert_eq!(change.traversed, None);
+}

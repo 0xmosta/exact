@@ -489,10 +489,13 @@ impl RouterContext {
             _ => None,
         };
         // @ref LLP 1038 §3, a traversal's `go` — the Back or Forward the
-        // action answers returns to its entry's visit by id
-        let traversed = traversal.filter(|_| f == Stdlib::Go).and_then(|t| {
-            exact_route::traverse(&self.table, &reads.router, t, sanitized.as_deref()?)
-        });
+        // action answers returns to its entry's visit by id (`open` too, when
+        // a `navigate` handler opens declared chains on links and deep links)
+        let traversed = traversal
+            .filter(|_| matches!(f, Stdlib::Go | Stdlib::Open))
+            .and_then(|t| {
+                exact_route::traverse(&self.table, &reads.router, t, sanitized.as_deref()?)
+            });
         let answers_traversal = f == Stdlib::Go
             && traversal.is_some_and(|t| {
                 sanitized
