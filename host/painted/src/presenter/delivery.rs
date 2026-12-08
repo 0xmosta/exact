@@ -609,7 +609,10 @@ impl<D: DataSource> Presenter<D> {
             let faults = self.host.runner().faults().clone();
             host.install_presence();
             self.host = host;
-            self.host.runner_mut().share_faults(&faults);
+            match carried.fault_snapshot() {
+                Some(snap) => self.host.runner_mut().share_faults_spent(&faults, &snap),
+                None => self.host.runner_mut().share_faults(&faults),
+            }
             // The old executor lets go of everything, then says which uploads had
             // begun to go out; the rest never left (LLP 1016.000 D10).
             self.executor.forget(|_| false);

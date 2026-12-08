@@ -90,6 +90,9 @@ type Reading = std::sync::Arc<std::sync::Mutex<Option<(f64, std::time::Instant)>
 #[derive(Default)]
 pub(crate) struct AnnouncedQueue {
     queue: std::sync::Arc<std::sync::Mutex<AnnouncementBatch>>,
+    sources: std::sync::atomic::AtomicBool,
+    superseded: std::sync::Mutex<Vec<u64>>,
+    superseded_any: std::sync::atomic::AtomicBool,
     reading: Reading,
     listener: Option<std::sync::Arc<ListenerState>>,
 }
@@ -125,11 +128,66 @@ impl AnnouncedQueue {
     }
 
     pub(crate) fn push_source(&self, source: &str) {
-        self.queue
+        let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        queue.items.push(Announced::Source(source.to_owned()));
+        self.sources
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    pub(crate) fn has_source(&self) -> bool {
+        self.sources.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn has_source_named(&self, source: &str) -> bool {
+        self.has_source()
+            && self
+                .queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .items
+                .iter()
+                .any(|item| matches!(item, Announced::Source(s) if s == source))
+    }
+
+    pub(crate) fn supersede(&self, tickets: impl IntoIterator<Item = u64>) {
+        let mut iter = tickets.into_iter().peekable();
+        if iter.peek().is_none() {
+            return;
+        }
+        let mut superseded = self.superseded.lock().unwrap_or_else(|e| e.into_inner());
+        for ticket in iter {
+            if !superseded.contains(&ticket) {
+                superseded.push(ticket);
+            }
+        }
+        self.superseded_any
+            .store(!superseded.is_empty(), std::sync::atomic::Ordering::Release);
+    }
+
+    pub(crate) fn is_superseded(&self, ticket: u64) -> bool {
+        if !self
+            .superseded_any
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return false;
+        }
+        self.superseded
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .items
-            .push(Announced::Source(source.to_owned()));
+            .contains(&ticket)
+    }
+
+    pub(crate) fn retain_superseded(&self, mut keep: impl FnMut(u64) -> bool) {
+        if !self
+            .superseded_any
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return;
+        }
+        let mut superseded = self.superseded.lock().unwrap_or_else(|e| e.into_inner());
+        superseded.retain(|&ticket| keep(ticket));
+        self.superseded_any
+            .store(!superseded.is_empty(), std::sync::atomic::Ordering::Release);
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -141,7 +199,10 @@ impl AnnouncedQueue {
     }
 
     fn take(&self) -> AnnouncementBatch {
-        std::mem::take(&mut *self.queue.lock().unwrap_or_else(|e| e.into_inner()))
+        let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        self.sources
+            .store(false, std::sync::atomic::Ordering::Release);
+        std::mem::take(&mut *queue)
     }
 
     /// Leave what a refused turn did not do for the next one, and wake the
@@ -166,6 +227,10 @@ impl AnnouncedQueue {
             if !(queue.items.iter()).any(|item| matches!(item, Announced::Owed)) {
                 queue.items.push(Announced::Owed);
             }
+            self.sources.store(
+                (queue.items.iter()).any(|item| matches!(item, Announced::Source(_))),
+                std::sync::atomic::Ordering::Release,
+            );
         }
         if let Some(listener) = &self.listener {
             (listener.wake)();
@@ -177,10 +242,15 @@ impl AnnouncedQueue {
     pub(crate) fn take_source(&self) -> Option<String> {
         let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
         let at = (queue.items.iter()).position(|item| matches!(item, Announced::Source(_)))?;
-        match queue.items.remove(at) {
+        let taken = match queue.items.remove(at) {
             Announced::Source(source) => Some(source),
             _ => None,
-        }
+        };
+        self.sources.store(
+            (queue.items.iter()).any(|item| matches!(item, Announced::Source(_))),
+            std::sync::atomic::Ordering::Release,
+        );
+        taken
     }
 }
 
@@ -625,23 +695,128 @@ impl<D: DataSource> Runner<D> {
         self.announced.push_source(source);
     }
 
+    /// Mark every pending ask of a resource reading `source` (that
+    /// [`Self::changed`] will replace) as superseded so an intervening reply
+    /// cannot publish before the queued `answer source` refresh settles.
+    pub(crate) fn supersede_source(&self, source: &str) {
+        let settled = self.settled.as_ref().map(|s| &s.resource_args);
+        self.announced.supersede(
+            self.pending
+                .iter()
+                .filter(|p| {
+                    matches!(
+                        p.target,
+                        Target::Resource(i)
+                            if self.plan.str(self.resource_row(i).source) == source
+                                && !self.upload_stands(i)
+                                && !self.will_keep_resource(
+                                    i,
+                                    settled
+                                        .and_then(|a| a.get(i))
+                                        .map_or(p.args.as_slice(), Vec::as_slice),
+                                )
+                    )
+                })
+                .map(|p| p.ticket),
+        );
+    }
+
+    /// Release supersession on any real pending ticket for `source` that
+    /// settlement retained (for example via `keeps_resource`), and drop any
+    /// synthetic `stand_in` left behind, once no further refresh for `source`
+    /// is queued.
+    fn finish_source_refresh(&mut self, source: &str, more_queued: bool) {
+        if more_queued || self.announced.has_source_named(source) {
+            return;
+        }
+        let mut dropped_stand_in = false;
+        let mut retained = Vec::new();
+        let mut i = 0;
+        while i < self.pending.len() {
+            let reads = matches!(
+                self.pending[i].target,
+                Target::Resource(r) if self.plan.str(self.resource_row(r).source) == source
+            );
+            let ticket = self.pending[i].ticket;
+            if !reads || !self.announced.is_superseded(ticket) {
+                i += 1;
+                continue;
+            }
+            if self.pending[i].stand_in {
+                self.pending.remove(i);
+                dropped_stand_in = true;
+            } else {
+                retained.push(ticket);
+                i += 1;
+            }
+        }
+        if !retained.is_empty() {
+            self.announced.retain_superseded(|t| !retained.contains(&t));
+        }
+        if dropped_stand_in {
+            self.prune_superseded();
+            self.sync_pending_flags();
+        }
+        debug_assert!(!self.pending.iter().any(|p| {
+            matches!(
+                p.target,
+                Target::Resource(r) if self.plan.str(self.resource_row(r).source) == source
+            ) && self.announced.is_superseded(p.ticket)
+        }));
+    }
+
+    /// Whether `ticket` is marked superseded by a queued source refresh while
+    /// settlement decides its disposition: transport ownership via [`Self::holds`]
+    /// stays true for requests with effects, while clock waits exclude it.
+    pub fn is_superseded(&self, ticket: u64) -> bool {
+        self.announced.is_superseded(ticket)
+    }
+
+    pub(in crate::runner) fn prune_superseded(&self) {
+        let pending = &self.pending;
+        self.announced
+            .retain_superseded(|ticket| pending.iter().any(|p| p.ticket == ticket));
+    }
+
     /// Drain only driver-queued source refreshes so `land_then` applies
     /// mid-test `answer source` updates without disturbing unrelated module topics.
     /// Each is taken as its turn comes, so a refusal leaves the later ones
     /// where they wait.
+    #[cfg(test)]
     pub(crate) fn apply_announced_sources(&mut self) -> (Vec<CommitReceipt>, Option<RunnerError>) {
+        let (receipts, error, _) = self.apply_announced_sources_within(false);
+        (receipts, error)
+    }
+
+    /// Drain driver-queued source refreshes, stopping after a refresh that
+    /// issues a new request when `until_request` is set so the host can land
+    /// its reply before later queued answers supersede it.
+    pub(crate) fn apply_announced_sources_within(
+        &mut self,
+        until_request: bool,
+    ) -> (Vec<CommitReceipt>, Option<RunnerError>, bool) {
         let mut receipts = Vec::new();
         let mark = self.focus_yield_mark();
         while let Some(source) = self.announced.take_source() {
-            match self.changed(ResourceChange::Source(&source)) {
-                Ok(receipt) => receipts.extend(receipt),
-                Err(error) => return (receipts, Some(error)),
+            let ticket = self.next_ticket;
+            let res = self.changed(ResourceChange::Source(&source));
+            if !self.poisoned {
+                self.finish_source_refresh(&source, false);
+            }
+            match res {
+                Ok(receipt) => {
+                    receipts.extend(receipt);
+                    if until_request && self.next_ticket != ticket {
+                        return (receipts, None, true);
+                    }
+                }
+                Err(error) => return (receipts, Some(error), false),
             }
             if self.focus_yield(mark) {
                 break;
             }
         }
-        (receipts, None)
+        (receipts, None, false)
     }
 
     /// Ask again every resource watching a topic announced since the last
@@ -727,7 +902,14 @@ impl<D: DataSource> Runner<D> {
                     }
                 }
                 Announced::Source(source) => {
-                    receipts.extend(self.changed(ResourceChange::Source(&source))?);
+                    let more = items
+                        .iter()
+                        .any(|it| matches!(it, Announced::Source(s) if s == &source));
+                    let res = self.changed(ResourceChange::Source(&source));
+                    if !self.poisoned {
+                        self.finish_source_refresh(&source, more);
+                    }
+                    receipts.extend(res?);
                 }
                 Announced::Word(word, at) => self.apply_announced_word(&word, at, receipts)?,
             }
@@ -807,6 +989,10 @@ impl<D: DataSource> Runner<D> {
         change: impl Into<ResourceChange<'a>>,
     ) -> Result<Option<CommitReceipt>, RunnerError> {
         let change = change.into();
+        let answered = matches!(
+            change,
+            ResourceChange::Source(source) if self.faults.has_source_answer(source)
+        );
         let mut which = Vec::new();
         let mut waiting = Vec::new();
         for i in 0..self.resources.len() {
@@ -827,22 +1013,28 @@ impl<D: DataSource> Runner<D> {
             if !reads || self.upload_stands(i) {
                 continue;
             }
-            // A stream keeps no reply to wait for, and a refused request
-            // never ran: those are asked now, as before.
+            // A stream keeps no reply to wait for, a refused request never ran,
+            // a superseded ask will be dropped, and a scripted source answer
+            // supersedes any pending ask now. A kept result waits for release
+            // so a watched topic re-asks it after publication rather than
+            // discarding the kept reply.
             let mut in_flight = false;
             let mut log = None;
-            for p in self.pending.iter_mut().filter(|p| {
-                p.target == Target::Resource(i)
-                    && p.stream.is_none()
-                    && !p.refused
-                    && p.refusal.is_none()
-            }) {
-                debug_assert!(!p.upload);
-                in_flight = true;
-                p.ask_again.untraced = true;
-                if !p.ask_again.refresh {
-                    p.ask_again.refresh = true;
-                    log.get_or_insert(p.ticket);
+            if !answered {
+                for p in self.pending.iter_mut().filter(|p| {
+                    p.target == Target::Resource(i)
+                        && p.stream.is_none()
+                        && !p.refused
+                        && p.refusal.is_none()
+                        && !self.announced.is_superseded(p.ticket)
+                }) {
+                    debug_assert!(!p.upload);
+                    in_flight = true;
+                    p.ask_again.untraced = true;
+                    if !p.ask_again.refresh {
+                        p.ask_again.refresh = true;
+                        log.get_or_insert(p.ticket);
+                    }
                 }
             }
             if let Some(ticket) = log {
@@ -862,6 +1054,29 @@ impl<D: DataSource> Runner<D> {
         }
         if which.is_empty() {
             return Ok(None);
+        }
+        // A refusal of a scripted answer's commit fails its readers and lets
+        // go the asks it superseded (`Runner::commit_asks`): no reply can end
+        // them, so they would otherwise stay pending.
+        if answered {
+            let settled = self.settled.as_ref().map(|s| &s.resource_args);
+            let owed: Vec<usize> = which
+                .iter()
+                .copied()
+                .filter(|&i| {
+                    !self.is_family(i)
+                        && !self.settles_to_nothing(i)
+                        && !self.member(i).is_some_and(|m| m.gone)
+                        && !self.resources[i].state.as_ref().is_some_and(|s| s.asleep)
+                        && !self.will_keep_resource(
+                            i,
+                            settled
+                                .and_then(|a| a.get(i))
+                                .map_or(&[][..], Vec::as_slice),
+                        )
+                })
+                .collect();
+            self.owe(&owed);
         }
         // Each reader asks again under its own last ask's origin (LLP 1133.002 D12).
         self.reasking(|r| r.commit_asks(which, "changed", None, &waiting).map(Some))

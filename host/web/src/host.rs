@@ -542,6 +542,9 @@ impl<D: DataSource> Host<D> {
     /// and a resource's re-ask.
     /// CSS transitions are the browser's; the glue folds their end times in.
     pub fn agent(&self, request: &str) -> String {
+        if let Some(m) = exact_runner::agent::source_hold_refusal(request) {
+            return exact_runner::agent::tagged(&self.runner, exact_runner::json::error(m));
+        }
         if exact_runner::json::field_str(request, "op").as_deref() == Some("settle") {
             // A re-ask after a turn over its budget: no I/O to wait on, so the
             // clock goes to it (exact-runner's `overrun.rs`).
@@ -594,7 +597,12 @@ impl<D: DataSource> Host<D> {
         // LLP 1056 D5: a canvas that asked for a frame draws at the landed time.
         self.runner.canvas_frame();
         let error = a.error.map(|e| format!("{e:?}"));
-        self.batch_for(&a.receipts, error.as_deref())
+        let mut out = self.batch_for(&a.receipts, error.as_deref());
+        if a.needs_apply {
+            out.pop();
+            out.push_str(",\"needsApply\":true}");
+        }
+        out
     }
 
     /// Layout viewport changes re-answer the app in the same returned batch.
@@ -1453,13 +1461,8 @@ impl<D: DataSource> Host<D> {
             m.children = children;
         }
     }
-}
 
-impl<D: DataSource> Host<D> {
-    /// @ref LLP 1013.002 D6 — each `portal` mover whose shown parent changed
-    /// waits in the page's connected holder before this batch's destroys and
-    /// child lists can disconnect it, and the list that shows it takes it from
-    /// there; one shown nowhere stays. Its element, media and state go on.
+    /// @ref LLP 1013.002 D6 — keep moved `portal` nodes connected across batch swaps.
     fn emit_hold(&mut self, batch: &mut Batch) {
         let kernel = self.runner.kernel();
         let parent = |m: ViewId| kernel.node(m).and_then(|n| n.parent);
@@ -1467,7 +1470,6 @@ impl<D: DataSource> Host<D> {
             .map(|(m, declared)| (m, (parent(m), declared)))
             .collect();
         let told = std::mem::replace(&mut self.movers, now);
-        // A mover that came home is in `told` alone.
         let home = (told.keys())
             .filter(|m| !self.movers.contains_key(m) && kernel.node(**m).is_some())
             .map(|&m| (m, parent(m), None));
@@ -1487,13 +1489,12 @@ impl<D: DataSource> Host<D> {
         roots
     }
     fn emit_head(&mut self, batch: &mut Batch) {
-        if !std::mem::take(&mut self.head_dirty) {
-            return;
-        }
-        let head = self.runner.head();
-        if head != self.head {
-            batch.head(&head);
-            self.head = head;
+        if std::mem::take(&mut self.head_dirty) {
+            let head = self.runner.head();
+            if head != self.head {
+                batch.head(&head);
+                self.head = head;
+            }
         }
     }
 }

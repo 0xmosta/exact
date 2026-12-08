@@ -109,7 +109,7 @@ pub fn serve<D: DataSource + Default>(
         if line.trim().is_empty() {
             return true;
         }
-        if field_str(line, "op").as_deref() == Some("quit") {
+        if stdio::carrier_op(line).as_deref() == Some("quit") {
             return false;
         }
         let _ = writeln!(out, "{}", handle(p, line));
@@ -121,7 +121,7 @@ pub fn serve<D: DataSource + Default>(
     0
 }
 
-pub use stdio::{handle, handle_for_window, handle_for_window_at_native_scale};
+pub use stdio::{carrier_op, handle, handle_for_window, handle_for_window_at_native_scale};
 
 /// Add the session identity after the host's operation (LLP 1029.000.002 D10).
 fn tagged<D: DataSource>(p: &Presenter<D>, _line: &str, reply: String) -> String {
@@ -138,6 +138,9 @@ pub(crate) fn answer<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String 
     reply
 }
 fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
+    if exact_runner::agent::source_hold_refusal(line).is_some() {
+        return held::faults(p, line);
+    }
     let id = || field_num(line, "id").map(|n| n as u32);
     let op = field_str(line, "op");
     let q: serde_json::Value = match serde_json::from_str(line) {
@@ -929,7 +932,7 @@ fn clock_within<D: DataSource>(
             .filter(|w| w["quiescent"] == false)
             .filter_map(|w| w["settleAt"].as_f64())
             .fold(landed.max(settle(p).unwrap_or(landed)), f64::max);
-        if next <= landed && p.scroll_end_due().is_none() {
+        if next <= landed && p.scroll_end_due().is_none() && !p.host().timer_due_by(landed) {
             // A held device request never settles on its own and is never
             // waited on: the fixed point is reached, and the agent is told
             // what still waits for it (LLP 1069.007 D3).

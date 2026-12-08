@@ -461,25 +461,7 @@ impl<D: DataSource> Runner<D> {
     /// a wall-clock host runs them at once by itself (`timer_due_ms`).
     /// trivia F3, kanban F19.
     pub fn land_then(&mut self) -> Advanced {
-        let mark = self.focus_yield_mark();
-        let (applied, error) = self.apply_announced_sources();
-        let at_ms = self.now_ms;
-        let mut receipts: Vec<Timed> = applied
-            .into_iter()
-            .map(|receipt| Timed { at_ms, receipt })
-            .collect();
-        if let Some(error) = error {
-            return Advanced::stopped(receipts, self.now_ms, Some(error));
-        }
-        if self.focus_yield(mark) {
-            return Advanced::yielded(receipts, self.now_ms, false);
-        }
-        let mut a = self.advance_within(self.now_ms, false, false);
-        if !receipts.is_empty() {
-            receipts.append(&mut a.receipts);
-            a.receipts = receipts;
-        }
-        a
+        self.advance_within(self.now_ms, false, false)
     }
 
     /// Run due work selected by `mode` with the clock unmoved.
@@ -652,26 +634,59 @@ impl<D: DataSource> Runner<D> {
     /// timer fires while a wake runs unseen.
     fn advance_within(&mut self, now_ms: f64, until_request: bool, timers: bool) -> Advanced {
         self.clock.contextmenu_prevented.set(None);
-        if self.clock.held.is_empty() {
-            return self.advance_due(now_ms, until_request, timers, true);
+        let mut sources = Vec::new();
+        if !self.poisoned
+            && self.announced.has_source()
+            && now_ms.is_finite()
+            && (now_ms >= self.now_ms || self.clock.sample.is_some())
+            && now_ms <= MAX_CLOCK_MS
+        {
+            let mark = self.focus_yield_mark();
+            let (applied, error, stopped_on_request) =
+                self.apply_announced_sources_within(until_request);
+            let at_ms = self.now_ms;
+            sources = applied
+                .into_iter()
+                .map(|receipt| Timed { at_ms, receipt })
+                .collect();
+            let needs_apply = error.is_none()
+                && ((!sources.is_empty() && self.change_due_by(now_ms)) || self.focus_yield(mark));
+            if error.is_some() || stopped_on_request || needs_apply {
+                return Advanced {
+                    receipts: sources,
+                    now_ms: self.now_ms,
+                    error,
+                    stopped_on_request,
+                    needs_apply,
+                };
+            }
         }
-        let mark = self.focus_yield_mark();
-        let mut a = self.run_held(now_ms, until_request, timers, None);
-        if a.error.is_some() || a.stopped_on_request || a.needs_apply {
-            return a;
+        let mut a = if self.clock.held.is_empty() {
+            self.advance_due(now_ms, until_request, timers, true)
+        } else {
+            let mark = self.focus_yield_mark();
+            let mut a = self.run_held(now_ms, until_request, timers, None);
+            if a.error.is_none() && !a.stopped_on_request && !a.needs_apply {
+                // An input's receipt is applied before a change action it made due
+                // or when it removed watched focus or issued a focus command.
+                if (!a.receipts.is_empty() && self.change_due_by(now_ms)) || self.focus_yield(mark)
+                {
+                    a.needs_apply = true;
+                } else {
+                    let rest = self.advance_due(now_ms, until_request, timers, true);
+                    a.receipts.extend(rest.receipts);
+                    a.now_ms = rest.now_ms;
+                    a.error = rest.error;
+                    a.stopped_on_request = rest.stopped_on_request;
+                    a.needs_apply = rest.needs_apply;
+                }
+            }
+            a
+        };
+        if !sources.is_empty() {
+            sources.append(&mut a.receipts);
+            a.receipts = sources;
         }
-        // An input's receipt is applied before a change action it made due
-        // or when it removed watched focus or issued a focus command.
-        if (!a.receipts.is_empty() && self.change_due_by(now_ms)) || self.focus_yield(mark) {
-            a.needs_apply = true;
-            return a;
-        }
-        let rest = self.advance_due(now_ms, until_request, timers, true);
-        a.receipts.extend(rest.receipts);
-        a.now_ms = rest.now_ms;
-        a.error = rest.error;
-        a.stopped_on_request = rest.stopped_on_request;
-        a.needs_apply = rest.needs_apply;
         a
     }
 

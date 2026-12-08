@@ -395,6 +395,7 @@ impl<D: DataSource> Runner<D> {
                     // @ref LLP 1035.005.004 D2 — what an instance owns
                     // settles in its own row (`owned.rs`).
                     if self.settles_to_nothing(i) {
+                        self.reconciling.retain(|r| *r != i);
                         if self.owned_row(i).is_some() || self.plan.resources[i].owner.is_some() {
                             states[i] = None;
                             self.resources[i].store_reader = false;
@@ -418,6 +419,7 @@ impl<D: DataSource> Runner<D> {
                             Some((order, rows)) => super::each::has_member(order, rows, i),
                         };
                         if !listed {
+                            self.reconciling.retain(|r| *r != i);
                             // One let go earlier holds nothing, whatever a reply to
                             // its child's ticket brought. One only unlisted keeps its
                             // answer and request: a later pass may list it.
@@ -477,6 +479,7 @@ impl<D: DataSource> Runner<D> {
                                 asleep: false,
                                 slept: false,
                             });
+                            self.reconciling.retain(|r| *r != i);
                             settled_res[i] = true;
                             // A family is current when every listed member is (LLP 1161.001).
                             let all = order.iter().all(|&m| current_res[m]);
@@ -884,7 +887,10 @@ impl<D: DataSource> Runner<D> {
                     let mut checked = false;
                     let compiled = std::mem::replace(&mut adopted[i], false);
                     let value = match reuse {
-                        Some(v) => v,
+                        Some(v) => {
+                            self.reconciling.retain(|r| *r != i);
+                            v
+                        }
                         None if valid_args
                             && (launch || !ready && self.owned_row(i).is_none())
                             && !(hold && ready && states[i].is_some())
@@ -900,6 +906,7 @@ impl<D: DataSource> Runner<D> {
                                     && (!self.resources[i].store_reader
                                         || self.resources[i].stale))) =>
                         {
+                            self.reconciling.retain(|r| *r != i);
                             // Keep deferred placeholders until activation, even
                             // when timers or a deep launch change arguments after
                             // boot (LLP 1038 D5, LLP 1027 D4). The bake's answer
@@ -946,6 +953,7 @@ impl<D: DataSource> Runner<D> {
                             && !self.answers_unready(self.plan.str(row.source))
                             && self.placeholder(i, &row, &resources).is_some() =>
                         {
+                            self.reconciling.retain(|r| *r != i);
                             self.resources[i].stale = true;
                             self.note_deferred(i, &args);
                             pending_res[i] = true;
@@ -1416,12 +1424,9 @@ impl<D: DataSource> Runner<D> {
                     RequestEffect::None | RequestEffect::Answered => {}
                 }
             }
-            // The flags follow the tickets and what awaits its source.
             self.sync_pending_flags();
-            // A forced resource not asked in this settlement (an argument
-            // still pending, a source not ready) is forced at the next one
-            // that can ask it (LLP 1054.000.000 D2).
             self.refresh_next = force;
+            debug_assert!(self.reconciling.is_empty(), "{:?}", self.reconciling);
             return Ok(());
         }
     }

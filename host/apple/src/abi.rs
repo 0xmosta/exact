@@ -775,6 +775,9 @@ impl<D: DataSource> Bridge<D> {
         // Build the candidate beside the live host. A decode, app-identity,
         // or runner refusal must not turn a reload into an empty window.
         let carried = carried.or_else(|| self.host.as_ref().map(Host::carry));
+        let booted_faults = carried
+            .as_ref()
+            .and_then(exact_runner::Carried::fault_snapshot);
         let (measurer, renewed_measures) = self.measurer(&hooks);
         // A reload carries the running store (`Carried::store`). A fresh
         // session takes the granted platform snapshot before its first query,
@@ -866,6 +869,7 @@ impl<D: DataSource> Bridge<D> {
                     module: false,
                     let_go: false,
                     carried_from: self.host.as_ref().map(Host::carry),
+                    booted_faults,
                     geometry: self.launch_layout.geometry.clone(),
                 });
                 self.output.len() as u32
@@ -1384,6 +1388,9 @@ impl<D: DataSource> Bridge<D> {
         // `tap @t` / `type @t` answer a held device request (LLP 1069.007
         // D4) before any view is looked up.
         let out = match self.host.as_mut() {
+            Some(h) if exact_runner::agent::source_hold_refusal(&request).is_some() => {
+                exact_runner::agent::handle(h.runner(), &request)
+            }
             Some(h)
                 if exact_runner::json::field_str(&request, "op").as_deref() == Some("actions")
                     && exact_runner::json::field_bool(&request, "drain") =>

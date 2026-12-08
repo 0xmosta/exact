@@ -235,8 +235,7 @@ impl<D: DataSource> Bridge<D> {
     /// Requests in flight refuse it unless `let_go` (the dev loop's, LLP 1007 §6):
     /// then it boots carrying state as [`Self::boot_plan`] does.
     pub fn boot_module(&mut self, lengths: [usize; 3], admitted: D, let_go: bool) -> u32 {
-        let busy = self.host.as_ref().is_some_and(|h| h.runner().has_pending());
-        if !let_go && busy {
+        if !let_go && self.requests_pending() != 0 {
             return self.refuse(
                 "module replacement waits for in-flight requests to settle; retry the update",
             );
@@ -933,6 +932,9 @@ impl<D: DataSource> Bridge<D> {
         // `tap @t` / `type @t` answer a held device request (LLP 1069.007
         // D4) before any view is looked up.
         let out = match self.host.as_mut() {
+            Some(h) if exact_runner::agent::source_hold_refusal(&request).is_some() => {
+                h.agent(&request)
+            }
             Some(h) => match exact_runner::agent::drop_stream(h.runner_mut(), &request) {
                 Some(Ok(drop)) => h.advanced(drop),
                 Some(Err(e)) => exact_runner::json::error(&e),

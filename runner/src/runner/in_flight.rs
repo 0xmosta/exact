@@ -27,6 +27,49 @@ impl PendingReq {
     fn admitted_upload(&self) -> bool {
         self.upload && self.refusal.is_none() && !self.refused
     }
+
+    /// Stripped stand-in kept across early POST delivery while settlement
+    /// still owes a scripted source refresh for `self.target`.
+    pub(super) fn superseded_stand_in(&self, ticket: u64) -> Self {
+        debug_assert!(self.stream.is_none() && !self.upload);
+        Self {
+            completion: None,
+            module: None,
+            inspection_generation: self.inspection_generation,
+            refusal: None,
+            refused: false,
+            ticket,
+            target: self.target,
+            source: self.source.clone(),
+            args: self.args.clone(),
+            asked_args: None,
+            continuation: None,
+            fetch: None,
+            call: None,
+            keepable: None,
+            stream: None,
+            stream_url: None,
+            upload: false,
+            sent: false,
+            grant: None,
+            ask_again: Default::default(),
+            module_again: None,
+            effects: false,
+            replay_unsafe: false,
+            origin: self.origin,
+            write: None,
+            held: false,
+            long_poll: false,
+            replied: false,
+            fixture_opened: false,
+            stream_meta: None,
+            reask_at: None,
+            kept: None,
+            launch: false,
+            reasks: 0,
+            stand_in: true,
+        }
+    }
 }
 
 impl<D: DataSource> Runner<D> {
@@ -169,7 +212,10 @@ impl<D: DataSource> Runner<D> {
         let mut out: Vec<(String, u64)> = self
             .pending
             .iter()
-            .filter(|p| !self.device_holds.iter().any(|h| h.ticket == p.ticket))
+            .filter(|p| {
+                !self.is_superseded(p.ticket)
+                    && !self.device_holds.iter().any(|h| h.ticket == p.ticket)
+            })
             .map(|p| (self.target_name(p.target), p.ticket))
             .collect();
         out.extend(
@@ -216,32 +262,52 @@ impl<D: DataSource> Runner<D> {
         self.background_ticket().is_some()
             || (self.tool_tickets().iter())
                 .any(|(_, t)| !self.data_timer_held(*t) && !self.is_held_fetch(*t))
-            || (self.module_work_tickets().iter()).any(|(_, t)| !self.is_held_fetch(*t))
+            || (self.module_work_tickets().iter())
+                .any(|(_, t)| !self.data_timer_held(*t) && !self.is_held_fetch(*t))
             || !self.mapper_turn_tickets().is_empty()
             // A child's outcomes its work owes on the agent's clock (LLP 1133.007 §7).
             || self.work_owed()
             || self.pending.iter().any(|p| {
                 p.waited()
+                    && !self.is_superseded(p.ticket)
                     && !self.held_for_agent(p)
                     && !self.data_timer_held(p.ticket)
                     && !self.is_held_fetch(p.ticket)
             })
     }
 
+    /// Whether a superseded request with effects still keeps transport
+    /// ownership until settlement decides whether its source keeps it as
+    /// module work (`Self::holds` stays true while `Self::has_pending` excludes it).
+    fn has_superseded_effects(&self) -> bool {
+        !self.poisoned
+            && self
+                .pending
+                .iter()
+                .any(|p| self.is_superseded(p.ticket) && p.admitted_effects())
+    }
+
+    /// Whether in-flight requests hold a module replacement back:
+    /// [`Self::has_pending`], plus any superseded request with effects whose
+    /// transport is still owned while settlement decides its disposition.
+    pub fn has_replacement_pending(&self) -> bool {
+        self.has_pending() || self.has_superseded_effects()
+    }
+
     /// Whether a module replacement waits: for a request in flight
-    /// ([`Self::has_pending`]), a send made before its source or its module
-    /// could answer, a `queue` mutation's send waiting for its turn with no
-    /// request of that queue in flight, or a statement waiting for its
+    /// ([`Self::has_replacement_pending`]), a send made before its source or
+    /// its module could answer, a `queue` mutation's send waiting for its turn
+    /// with no request of that queue in flight, or a statement waiting for its
     /// module ([`Self::hold_modules`]). They hold the replacement back and
     /// are not carried across it: a waiting send is the runner's that
     /// accepted it (its mutation row, its optimistic write, its cause), and
     /// the wait ends at activation, soon after first pixel. `let_go` drops
     /// them as it drops requests in flight, and the new runner says what was
     /// let go (`Carried::forgot_waiting`). A host whose activation failed
-    /// asks [`Self::has_pending`] instead: its waiting sends would hold for
-    /// the rest of the session.
+    /// asks [`Self::has_replacement_pending`] instead: its waiting sends would
+    /// hold for the rest of the session.
     pub fn holds_replacement(&self) -> bool {
-        self.has_pending()
+        self.has_replacement_pending()
             || !self.unsent.is_empty()
             || self.has_waiting_queue_heads()
             || !self.waiting_statements().is_empty()
@@ -273,7 +339,11 @@ impl<D: DataSource> Runner<D> {
     pub fn held_requests(&self) -> Vec<(String, u64)> {
         self.pending
             .iter()
-            .filter(|p| (p.in_flight() && p.held || p.replied) && !self.held_for_agent(p))
+            .filter(|p| {
+                (p.in_flight() && p.held || p.replied)
+                    && !self.is_superseded(p.ticket)
+                    && !self.held_for_agent(p)
+            })
             .map(|p| (self.target_name(p.target), p.ticket))
             .collect()
     }
@@ -283,7 +353,7 @@ impl<D: DataSource> Runner<D> {
     pub(crate) fn kept_requests(&self) -> Vec<(String, u64)> {
         self.pending
             .iter()
-            .filter(|p| p.kept.is_some())
+            .filter(|p| p.kept.is_some() && !self.is_superseded(p.ticket))
             .map(|p| (self.target_name(p.target), p.ticket))
             .collect()
     }
@@ -305,6 +375,7 @@ impl<D: DataSource> Runner<D> {
             .iter()
             .filter(|p| {
                 p.waited()
+                    && !self.is_superseded(p.ticket)
                     && !self.held_for_agent(p)
                     && !self.data_timer_held(p.ticket)
                     && !self.is_held_fetch(p.ticket)
@@ -327,7 +398,7 @@ impl<D: DataSource> Runner<D> {
         out.extend(
             self.module_work_tickets()
                 .into_iter()
-                .filter(|(_, t)| !self.is_held_fetch(*t)),
+                .filter(|(_, t)| !self.data_timer_held(*t) && !self.is_held_fetch(*t)),
         );
         out.extend(self.mapper_turn_tickets());
         out
@@ -337,7 +408,8 @@ impl<D: DataSource> Runner<D> {
     /// longer in flight (LLP 1016.000 D5). An upload is in flight until its
     /// reply (D10).
     pub fn is_open_stream(&self, ticket: u64) -> bool {
-        (self.pending.iter()).any(|p| p.ticket == ticket && !p.in_flight())
+        (self.pending.iter())
+            .any(|p| p.ticket == ticket && !p.in_flight() && !self.is_superseded(p.ticket))
     }
 
     /// Every open stream: its resource, ticket, and counts (the agent's
@@ -345,6 +417,7 @@ impl<D: DataSource> Runner<D> {
     pub fn streams(&self) -> Vec<(String, u64, StreamCount)> {
         self.pending
             .iter()
+            .filter(|p| !self.is_superseded(p.ticket))
             .filter_map(|p| Some((self.target_name(p.target), p.ticket, p.stream?)))
             .collect()
     }
@@ -352,7 +425,10 @@ impl<D: DataSource> Runner<D> {
     /// The grant line that admitted stream `ticket`, when one of the app's
     /// does (`state.streams`).
     pub fn stream_grant(&self, ticket: u64) -> Option<&str> {
-        let p = self.pending.iter().find(|p| p.ticket == ticket)?;
+        let p = self
+            .pending
+            .iter()
+            .find(|p| p.ticket == ticket && !self.is_superseded(p.ticket))?;
         p.grant.as_deref()
     }
 }

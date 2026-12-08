@@ -97,10 +97,13 @@ pub struct Carried {
     /// said once the new runner boots (LLP 1092 D4).
     pub forgot_waiting: Vec<(String, usize)>,
     /// The driver's fetch faults as they are (LLP 1103 D3, `Faults::spec`),
-    /// so a replacement neither revives a spent fault nor loses an armed one.
+    /// including an empty table so a reload never revives its launch table.
     /// A native host's replacement then shares the live table at its commit
     /// (`Runner::share_faults`).
     pub faults: Option<String>,
+    /// Live arming ids parallel to `faults` when captured by [`Runner::carry`],
+    /// so [`Runner::share_faults_spent`] never charges a rule re-armed before commit.
+    pub fault_arms: Vec<u64>,
     /// The window's app modes, (axis, value) (LLP 1121 D5): an app's
     /// `setMode` or the agent's `prefer mode` outlives a reload.
     pub modes: Vec<(String, String)>,
@@ -111,6 +114,15 @@ pub struct Carried {
 }
 
 impl Carried {
+    /// Snapshot of the carried fault table and its live arming ids, if carried.
+    pub fn fault_snapshot(&self) -> Option<super::FaultSnapshot> {
+        let spec = self.faults.clone()?;
+        Some(super::FaultSnapshot::from_parts(
+            spec,
+            self.fault_arms.clone(),
+        ))
+    }
+
     /// Take a disposable validation runner's answers, keeping the live session's
     /// sequence, state and router for the committed replacement.
     pub fn with_validated_answers(mut self, validated: Self) -> Self {
@@ -191,6 +203,7 @@ impl<D: super::DataSource> super::Runner<D> {
 
     /// Everything a reload keeps.
     pub fn carry(&self) -> Carried {
+        let (fault_spec, fault_arms) = self.faults.snapshot().into_parts();
         Carried {
             generation: self.generation,
             last_view_id: self.ids.last_issued(),
@@ -312,7 +325,8 @@ impl<D: super::DataSource> super::Runner<D> {
             persist_rest: self.carried_persisted(|i| self.persist_rest.get(&i)),
             peer_refused: self.peer_refused.clone(),
             forgot_waiting: self.forgot_waiting(),
-            faults: (!self.faults.is_empty()).then(|| self.faults.spec()),
+            faults: Some(fault_spec),
+            fault_arms,
             modes: self.modes(),
             uploads: self.carried_uploads(),
         }

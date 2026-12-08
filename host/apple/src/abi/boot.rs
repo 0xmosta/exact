@@ -21,6 +21,7 @@ pub(super) struct PreparedHost<D: DataSource> {
     pub(super) module: bool,
     pub(super) let_go: bool,
     pub(super) carried_from: Option<exact_runner::Carried>,
+    pub(super) booted_faults: Option<exact_runner::FaultSnapshot>,
     pub(super) geometry: crate::host::LaunchGeometry,
 }
 
@@ -167,10 +168,16 @@ impl<D: DataSource> Bridge<D> {
         );
         self.commit_candidate_boot(&mut candidate);
         if let Some(live) = &self.host {
-            candidate
-                .host
-                .runner_mut()
-                .share_faults(live.runner().faults());
+            match candidate.booted_faults.as_ref() {
+                Some(snap) => candidate
+                    .host
+                    .runner_mut()
+                    .share_faults_spent(live.runner().faults(), snap),
+                None => candidate
+                    .host
+                    .runner_mut()
+                    .share_faults(live.runner().faults()),
+            }
         }
         // The old executor lets go of everything, then says which uploads had
         // begun to go out; the rest never left (LLP 1016.000 D10).
@@ -310,7 +317,13 @@ impl<D: DataSource> Bridge<D> {
         let wall = self.live_clock;
         let ctx = hooks.ctx;
         let mut launch = self.launch();
+        // A reboot spends a copy of the live fault table; only its commit spends the live one.
+        let booted_on = self
+            .host
+            .as_ref()
+            .map(|live| live.runner().faults().snapshot());
         if self.host.is_some() {
+            launch.faults = booted_on.as_ref().map(|s| s.spec().to_string());
             // A fresh reboot of an already-booted host starts without any prior
             // launch's unlanded cold share tokens or claims.
             launch.shared.clear();
@@ -354,6 +367,10 @@ impl<D: DataSource> Bridge<D> {
             )
         }) {
             Ok((mut host, batch)) => {
+                if let (Some(live), Some(snap)) = (&self.host, &booted_on) {
+                    host.runner_mut()
+                        .share_faults_spent(live.runner().faults(), snap);
+                }
                 host.renewed_measures = Some(renewed_measures);
                 host.launch_store = launch_store;
                 if let Some(why) = unbound {

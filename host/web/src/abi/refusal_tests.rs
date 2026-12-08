@@ -32,6 +32,8 @@ fn running() -> Bridge<Data> {
         .unwrap()
         .encode();
     let mut bridge = Bridge::new();
+    bridge.set_links(crate::HostLinks::ALL);
+    bridge.launch_facts.faults = Some(String::new());
     let len = bridge.boot(&plan, Data, 400., 400., "/");
     assert_eq!(output(&bridge, len)["error"], Json::Null);
     bridge
@@ -321,6 +323,158 @@ fn the_hosts_check_refuses_a_marked_typed_event_before_the_clock_moves() {
     let batch = host.dispatch_at(0, exact_runner::Event::Act(Box::new(release)), 5000.);
     assert!(batch.contains("invalid height release"), "{batch}");
     assert_eq!(bridge.host.as_ref().unwrap().runner().now_ms(), before);
+}
+
+#[test]
+fn wasm_agent_refuses_source_holds_before_changing_state() {
+    let mut b = running();
+    let table = |b: &Bridge<Data>| b.host.as_ref().unwrap().runner().faults().json();
+    for (v, k) in [("hold", r"hold\u0053ource"), ("release", "releaseSource")] {
+        let req = format!(
+            r#"{{"\u006fp":"prefer","op":"settle","faults":{{"{k}":"feed","dropStream":""}}}}"#
+        );
+        let (was, n) = (table(&b), b.input_write(req.as_bytes()));
+        let out = b.agent(n);
+        let r = output(&b, out);
+        assert!(r["error"] == format!("{v} source is unavailable on this host"));
+        assert!(r["ops"].is_null() && r["generation"].is_number() && table(&b) == was);
+    }
+}
+
+#[test]
+fn wasm_advance_reports_needs_apply_for_buffered_answer_source_with_change_task() {
+    crate::link::link_for_tests();
+    let src = "component App\n  state applied = 0\n  resource n = feed(\"n\") as shape number\n  action apply\n    applied = n\n  task react key=n\n    change(apply)\n  view\n    text `${n}:${applied}`\n";
+    let plan = contract::compile(src).unwrap().encode();
+    let mut b = Bridge::new();
+    b.set_links(crate::HostLinks::ALL);
+    b.launch_facts.faults = Some(String::new());
+    let len = b.boot(&plan, Data, 400., 400., "/");
+    assert_eq!(output(&b, len)["error"], Json::Null);
+    let _ = b.advance(0., 2);
+
+    let q = r#"{"op":"prefer","faults":{"answerSource":"feed","value":5}}"#;
+    let n = b.input_write(q.as_bytes());
+    let out = b.agent(n);
+    assert!(output(&b, out)["error"].is_null());
+
+    let n1 = b.advance(0., 2);
+    let b1 = output(&b, n1);
+    assert_eq!(b1["needsApply"], true, "{b1}");
+    assert_eq!(b1["timer_due_ms"], 0.0, "{b1}");
+    assert_eq!(
+        b.host.as_ref().unwrap().runner().slot("applied"),
+        Some(&Value::Number(0.0))
+    );
+    let n2 = b.advance(0., 2);
+    let b2 = output(&b, n2);
+    assert_eq!(b2["needsApply"], true, "{b2}");
+    assert_eq!(
+        b.host.as_ref().unwrap().runner().slot("applied"),
+        Some(&Value::Number(5.0))
+    );
+    let n3 = b.advance(0., 2);
+    let b3 = output(&b, n3);
+    assert!(b3["needsApply"].is_null(), "{b3}");
+}
+
+#[test]
+fn wasm_request_active_excludes_superseded_post_from_clock_waits_until_settlement() {
+    struct PostData {
+        keeps_post: bool,
+    }
+    impl DataSource for PostData {
+        fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
+            Err(DataError::UnknownSource(name.into()))
+        }
+        fn answer(&mut self, _: &mut Store, _: &str, _: &[Value]) -> Result<Answer, DataError> {
+            let mut request = Request::post_json("https://example.test/post", "{}");
+            request.fetch = Some(1);
+            Ok(Answer::Later(request))
+        }
+        fn keep_sent(
+            &mut self,
+            _: &Store,
+            let_go: &[exact_runner::InFlight<'_>],
+            _: bool,
+        ) -> Vec<Option<u64>> {
+            let_go
+                .iter()
+                .map(|_| self.keeps_post.then_some(77))
+                .collect()
+        }
+        fn replacement(&self, _: &[u8], _: &str, _: Vec<u8>) -> Result<Self, DataError> {
+            Ok(Self {
+                keeps_post: self.keeps_post,
+            })
+        }
+    }
+
+    crate::link::link_for_tests();
+    let src =
+        "component App\n  resource n = feed(\"n\") as shape number\n  view\n    text `${n}`\n";
+    let plan = contract::compile(src).unwrap().encode();
+    let mut swap_input = plan.clone();
+    swap_input.extend_from_slice(b"module");
+    for keeps_post in [false, true] {
+        let mut b = Bridge::new();
+        b.set_links(crate::HostLinks::ALL);
+        b.launch_facts.faults = Some(String::new());
+        let len = b.boot(&plan, PostData { keeps_post }, 400., 400., "/");
+        assert_eq!(output(&b, len)["error"], Json::Null);
+        let ticket = b.host.as_ref().unwrap().runner().in_flight()[0].1;
+        assert_eq!(b.request_active(ticket as f64), 1);
+        assert_eq!(b.requests_pending(), 1);
+
+        let q = r#"{"op":"prefer","faults":{"answerSource":"feed","value":5}}"#;
+        let n = b.input_write(q.as_bytes());
+        let out = b.agent(n);
+        assert!(output(&b, out)["error"].is_null());
+
+        // Before settlement: transport stays held (`holds == true`), `request_active`
+        // reports transport-only (`2`), `requests_pending` reports replacement-only (`2`)
+        // so clocks apply `answerSource` first while non-forced module swaps still wait.
+        assert!(b.host.as_ref().unwrap().runner().holds(ticket));
+        assert_eq!(
+            b.request_active(ticket as f64),
+            2,
+            "keeps_post={keeps_post}"
+        );
+        assert_eq!(b.requests_pending(), 2, "keeps_post={keeps_post}");
+        b.input_write(&swap_input);
+        let refused = b.boot_module([plan.len(), 0, 6], PostData { keeps_post }, false);
+        assert!(
+            output(&b, refused)["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("in-flight requests"),
+            "keeps_post={keeps_post}: non-forced swap must wait until settlement decides POST ownership"
+        );
+        assert_eq!(b.request_active(ticket as f64), 2);
+
+        let settled = b.advance(0., 2);
+        assert_eq!(output(&b, settled)["error"], Json::Null);
+        assert_eq!(
+            b.host.as_ref().unwrap().runner().resource("n"),
+            Some(&Value::Number(5.0))
+        );
+        if keeps_post {
+            assert_eq!(b.request_active(ticket as f64), 1);
+            assert_eq!(b.requests_pending(), 1);
+            b.input_write(&swap_input);
+            let still_refused = b.boot_module([plan.len(), 0, 6], PostData { keeps_post }, false);
+            assert!(output(&b, still_refused)["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("in-flight requests"));
+        } else {
+            assert_eq!(b.request_active(ticket as f64), 0);
+            assert_eq!(b.requests_pending(), 0);
+            b.input_write(&swap_input);
+            let swapped = b.boot_module([plan.len(), 0, 6], PostData { keeps_post }, false);
+            assert_eq!(output(&b, swapped)["error"], Json::Null);
+        }
+    }
 }
 
 #[test]

@@ -177,6 +177,18 @@ impl<D: DataSource> Runner<D> {
         self.processes.refused = saved;
     }
 
+    /// Read-only check matching [`Self::keeps_resource`]: whether a refresh
+    /// for resource `i` at `args` will keep its standing state and ticket.
+    pub(in crate::runner) fn will_keep_resource(&self, i: usize, args: &[Value]) -> bool {
+        if self.resources[i].state.is_none() {
+            return false;
+        }
+        let target = Target::Resource(i);
+        self.args_refused(target, args)
+            || (self.child_of(target).is_some()
+                && self.cause_for(target).origin() != CallOrigin::App)
+    }
+
     /// Whether resource `i`, which settlement would ask again at `args`
     /// (`forced` for a refresh), keeps what it has instead (LLP 1133.007
     /// D13). A tool's, a wake's or the device's ask would let go of the

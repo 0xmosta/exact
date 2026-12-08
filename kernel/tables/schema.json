@@ -6986,6 +6986,10 @@
           "member": "waitContinue",
           "codec": "bool"
         },
+        "needsApply": {
+          "member": "needsApply",
+          "codec": "bool"
+        },
         "frames": {
           "member": "frames",
           "codec": "bool"

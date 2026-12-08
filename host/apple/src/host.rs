@@ -1179,7 +1179,11 @@ impl<D: DataSource> Host<D> {
         // At the event's time: an action's `performanceNow()` is the host's (LLP 1096 D3).
         let a = self.runner.dispatch_at(view, event, self.now_ms);
         let error = a.error.map(|e| format!("{e:?}"));
-        self.in_inert_entry(|host| host.commit(&a.receipts, error))
+        let mut out = self.in_inert_entry(|host| host.commit(&a.receipts, error));
+        if a.needs_apply {
+            crate::batch::mark_needs_apply(&mut out);
+        }
+        out
     }
 
     /// The platform's own Back from visit `id` (LLP 1115 D5), at `now_ms`.
@@ -1274,7 +1278,11 @@ impl<D: DataSource> Host<D> {
             (canvas.frame)(self);
         }
         let error = a.error.map(|e| format!("{e:?}"));
-        self.in_inert_entry(|host| host.commit(&a.receipts, error))
+        let mut out = self.in_inert_entry(|host| host.commit(&a.receipts, error));
+        if a.needs_apply {
+            crate::batch::mark_needs_apply(&mut out);
+        }
+        out
     }
 
     /// The viewport changed: lay out again; the batch carries the frames

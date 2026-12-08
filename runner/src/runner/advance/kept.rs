@@ -74,6 +74,7 @@ impl<D: DataSource> Runner<D> {
             long_poll: false,
             replied: false,
             fixture_opened: false,
+            stand_in: false,
             ..p
         });
         self.sync_pending_flags();
@@ -140,18 +141,15 @@ impl<D: DataSource> Runner<D> {
     /// ask's cause. A refused publication fails its resource, as a refused
     /// reply does, and the rest are still published; one that poisons the
     /// runner ends the release, and the rest go with every pending ask.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the agent wire calls it (#3073)")
-    )]
     pub(crate) fn release_source(&mut self, source: &str) -> Result<Advanced, String> {
+        self.take_fault_logs();
         if !self.faults.release_source_hold(source) {
             return Err(format!(
                 "release source {source}: no hold is armed for {source}"
             ));
         }
         let mut cohort: Vec<u64> = (self.pending.iter())
-            .filter(|p| p.kept.is_some() && p.source == source)
+            .filter(|p| p.kept.is_some() && p.source == source && !self.is_superseded(p.ticket))
             .map(|p| p.ticket)
             .collect();
         cohort.sort_unstable();
@@ -225,3 +223,7 @@ impl<D: DataSource> Drop for Runner<D> {
 #[cfg(test)]
 #[path = "kept_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "kept_wire_tests.rs"]
+mod wire_tests;

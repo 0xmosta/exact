@@ -292,3 +292,71 @@ test('the newest wasm candidate wins whichever call brought it', async () => {
   expect(await generation).toBe(true);
   expect(f.incarnation).toBe(2);
 });
+
+test('a wasm module replacement waits for a superseded POST until settlement decides ownership', async () => {
+  const { f } = running();
+  await f.boot(null);
+  let active = 2; // 2 = transport-only (superseded with effects, awaiting settlement)
+  f.wasm.exact_request_active = t => (t === 1 ? active : 0);
+  f.wasm.exact_boot_module = () => '{"ops":[]}';
+  vm.runInContext(
+    `${declaration('holds')}${declaration('clockWaits')}${declaration('waiting')}${declaration('replacementWaiting')}\nObject.assign(globalThis, { holds, clockWaits, waiting, replacementWaiting });`,
+    f,
+  );
+
+  // Case 1: browser-tracked superseded POST (`active === 2`) holds non-forced replacement
+  // even though `waiting()` excludes it for clocks, and releases once settlement drops it.
+  const post = Object.assign(new Promise(() => {}), { ticket: 1, owner: f.incarnation, write: 'POST https://api.test/submit' });
+  f.inflight.add(post);
+  f.requestsPending = 2;
+  expect(f.waiting()).toEqual([]);
+  expect(f.replacementWaiting()).toEqual([post]);
+
+  let ended;
+  const candidate = { realm: { id: 1, dispose() {} }, receipt: new Uint8Array([1]), letGo: false };
+  const swap = f.boot(new Uint8Array([1]), null, () => true, candidate).then(out => { ended = out; });
+  await turn();
+  expect(ended).toBeUndefined();
+  expect(f.replacements.pending).toBe('requests');
+  expect(f.incarnation).toBe(1);
+
+  active = 0;
+  f.requestsPending = 0;
+  f.replacements.changed();
+  await swap;
+  expect(ended).not.toBeNull();
+  expect(f.incarnation).toBe(2);
+  expect(f.replacements.pending).toBeNull();
+
+  // Case 2: runner-side replacement-only pending (`requestsPending === 2`) alone also holds replacement.
+  f.inflight.clear();
+  f.requestsPending = 2;
+  let endedRunnerOnly;
+  const swap2 = f.boot(new Uint8Array([2]), null, () => true, { realm: { id: 2, dispose() {} }, receipt: new Uint8Array([2]), letGo: false })
+    .then(out => { endedRunnerOnly = out; });
+  await turn();
+  expect(endedRunnerOnly).toBeUndefined();
+  expect(f.replacements.pending).toBe('requests');
+  f.requestsPending = 0;
+  f.replacements.changed();
+  await swap2;
+  expect(endedRunnerOnly).not.toBeNull();
+  expect(f.incarnation).toBe(3);
+
+  // Case 3: forced dev replacement logs the superseded POST write when letting it go.
+  const lines = [], timers = [];
+  f.log = line => lines.push(line);
+  f.setTimeout = (fn, ms) => timers.push([fn, ms]);
+  active = 2;
+  f.requestsPending = 2;
+  const post2 = Object.assign(new Promise(() => {}), { ticket: 1, owner: f.incarnation, write: 'POST https://api.test/save' });
+  f.inflight.add(post2);
+  const devSwap = f.boot(new Uint8Array([3]), null, () => true, { realm: { id: 3, dispose() {} }, receipt: new Uint8Array([3]), letGo: true });
+  await turn();
+  expect(f.replacements.pending).toBe('requests');
+  timers[0][0]();
+  await devSwap;
+  expect(lines.filter(line => line.startsWith('module replacement'))).toEqual([
+    'module replacement let go of 1 request still in flight after 1000 ms; aborted writes the server may or may not have seen: POST https://api.test/save',
+  ]);
+});

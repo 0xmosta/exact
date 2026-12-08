@@ -10,6 +10,8 @@
 
 #[path = "fault_prefix.rs"]
 mod fault_prefix;
+#[path = "fault_share.rs"]
+mod fault_share;
 #[path = "fetch_log.rs"]
 mod fetch_log;
 use super::stream_fixture_spec::{
@@ -24,6 +26,8 @@ use crate::{
 use exact_grants::same_fault_prefix;
 use fault_prefix::url_prefix_match_len;
 pub(in crate::runner) use fault_prefix::url_starts_with_prefix;
+use fault_share::next_arm;
+pub use fault_share::FaultSnapshot;
 use fetch_log::{FetchLog, RecordedRequest};
 use std::sync::{Arc, Mutex};
 
@@ -50,7 +54,8 @@ impl<D: DataSource> Runner<D> {
             .pending
             .iter()
             .filter(|p| {
-                p.completion.is_some()
+                !self.is_superseded(p.ticket)
+                    && p.completion.is_some()
                     && p.refusal.is_none()
                     && !p.refused
                     && p.stream_url
@@ -144,6 +149,8 @@ pub struct Fault {
     pub message: Option<String>,
     /// Scripted JSON answer (`family == Source`, `answer source`, #2322).
     pub source_value: Option<serde_json::Value>,
+    /// Unique per-arming identifier so candidate-boot merges never charge a re-armed rule.
+    pub(super) arm: u64,
 }
 
 /// Outcome of a live source-boundary fault or answer fixture (`family == Source`).
@@ -183,8 +190,8 @@ pub(super) fn check_hold_method(method: &str) -> Result<String, String> {
 }
 
 fn check_hold_source(source: &str) -> Result<(), String> {
-    if source.is_empty() || source.contains(['\t', '\r', '\n']) {
-        return Err("hold source needs a source name without tabs or newlines".into());
+    if source.is_empty() || source.contains(['\0', '\t', '\r', '\n']) {
+        return Err("hold source needs a source name without NUL, tabs or newlines".into());
     }
     let fact = if exact_plan::runner_owned_source(source) {
         "a runner-owned source"
@@ -596,6 +603,7 @@ impl Faults {
                 stream,
                 message,
                 source_value,
+                arm: next_arm(),
             });
         }
         table_fits(&faults)?;
@@ -656,6 +664,7 @@ impl Faults {
             stream: None,
             message: None,
             source_value: None,
+            arm: next_arm(),
         });
         table_fits(&next)?;
         *table = next;
@@ -703,6 +712,7 @@ impl Faults {
             stream: None,
             message: None,
             source_value: None,
+            arm: next_arm(),
         });
         table_fits(&next)?;
         *table = next;
@@ -754,6 +764,7 @@ impl Faults {
             stream: Some(Arc::new(parsed)),
             message: None,
             source_value: None,
+            arm: next_arm(),
         });
         table_fits(&next)?;
         *table = next;
@@ -791,6 +802,7 @@ impl Faults {
             stream: None,
             message: None,
             source_value: None,
+            arm: next_arm(),
         });
         table_fits(&next)?;
         *table = next;
@@ -930,6 +942,7 @@ impl Faults {
             stream: None,
             message: message.map(str::to_string),
             source_value: None,
+            arm: next_arm(),
         });
         table_fits(&next)?;
         *table = next;
@@ -947,7 +960,10 @@ impl Faults {
         }
         let mut table = self.table();
         let mut next = table.clone();
-        next.retain(|f| f.family != FaultFamily::Source || f.prefix != source);
+        next.retain(|f| {
+            !(matches!(f.family, FaultFamily::Source | FaultFamily::HoldSource)
+                && f.prefix == source)
+        });
         next.push(Fault {
             family: FaultFamily::Source,
             prefix: source.to_string(),
@@ -965,6 +981,7 @@ impl Faults {
             stream: None,
             message: None,
             source_value: Some(value),
+            arm: next_arm(),
         });
         table_fits(&next)?;
         *table = next;
@@ -973,10 +990,6 @@ impl Faults {
 
     /// Arms `hold source <source>` (LLP 1103 D5a). Arming an armed hold
     /// changes nothing.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the agent wire arms it (#3073)")
-    )]
     pub(crate) fn hold_source(&self, source: &str) -> Result<(), String> {
         check_hold_source(source)?;
         let mut table = self.table();
@@ -989,6 +1002,7 @@ impl Faults {
             family: FaultFamily::HoldSource,
             prefix: source.into(),
             armed: true,
+            arm: next_arm(),
             ..Default::default()
         });
         table_fits(&next)?;
@@ -999,6 +1013,16 @@ impl Faults {
     /// Whether `source` is held (LLP 1103 D5a).
     pub(super) fn source_held(&self, source: &str) -> bool {
         self.table().iter().any(|f| f.is_source_hold(source))
+    }
+
+    /// Whether `source` has an armed scripted answer (`answer source`).
+    pub(super) fn has_source_answer(&self, source: &str) -> bool {
+        self.table().iter().any(|f| {
+            f.family == FaultFamily::Source
+                && f.live()
+                && f.prefix == source
+                && f.source_value.is_some()
+        })
     }
 
     /// Whether the table holds a source: a render, which cannot keep a
@@ -1304,41 +1328,6 @@ impl<D: DataSource> Runner<D> {
             }
         }
         true
-    }
-
-    /// Share the live fault table with the executor's long-poll attempts.
-    /// Their journal lines join the runner's at its next pump.
-    pub fn fetch_fault(&self) -> FetchFault {
-        let faults = self.faults.clone();
-        Arc::new(move |url| {
-            if !faults.take(url) {
-                return None;
-            }
-            let message = format!("fetch failed (driver fault): {url}");
-            let mut lines = faults.lines.lock().unwrap_or_else(|e| e.into_inner());
-            lines.push_back(message.clone());
-            if lines.len() > super::JOURNAL_RING {
-                lines.pop_front();
-            }
-            Some(message)
-        })
-    }
-
-    /// Take over the live table of the session this runner replaces in the
-    /// same process. The old executor's long polls take from that table until
-    /// they are let go, so a fault one takes after the reload carried the
-    /// table stays spent here.
-    pub fn share_faults(&mut self, live: &Faults) {
-        self.faults = live.share_table();
-    }
-
-    /// Drain executor fault messages before a pump or an agent inspection.
-    pub fn take_fault_logs(&mut self) {
-        let lines =
-            std::mem::take(&mut *self.faults.lines.lock().unwrap_or_else(|e| e.into_inner()));
-        for line in lines {
-            self.log(line);
-        }
     }
 
     /// What a host runs for a plain request instead of its transport, when

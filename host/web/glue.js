@@ -703,10 +703,16 @@ export function track(p, ticket) {
   // Its end may be what a replacement waits for (wasm/boot.js).
   p.finally(() => { inflight.delete(p); replacements.changed(); });
 }
-export const holds = (ticket, owner = host.incarnation) => owner === host.incarnation && host.wasm?.exact_request_active(ticket) === 1;
-export const waiting = () => [...inflight].filter((p) => p.ticket == null || holds(p.ticket, p.owner));
+export const holds = (ticket, owner = host.incarnation) => owner === host.incarnation && (host.wasm?.exact_request_active(ticket) ?? 0) > 0;
+// A superseded request with effects returns `2` (transport-only) until settlement
+// decides whether its source keeps it; the browser clock waits only on `1`.
+export const clockWaits = (ticket, owner = host.incarnation) => owner === host.incarnation && host.wasm?.exact_request_active(ticket) === 1;
+export const waiting = () => [...inflight].filter((p) => p.ticket == null || clockWaits(p.ticket, p.owner));
+// Module replacement waits on every request whose transport the runner still owns,
+// including superseded requests with effects (`2`) until settlement decides their fate.
+export const replacementWaiting = () => [...inflight].filter((p) => p.ticket == null || holds(p.ticket, p.owner));
 export const heldNamed = (r) => {
-  const h = [...heldAsks].filter(([ticket, e]) => holds(ticket, e.owner));
+  const h = [...heldAsks].filter(([ticket, e]) => clockWaits(ticket, e.owner));
   return h.length && r && !r.error ? {
     ...r,
     held: h.length,

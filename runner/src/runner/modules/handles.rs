@@ -181,7 +181,12 @@ impl<D: DataSource> Runner<D> {
     /// their handles disposed of. Requests let go before they were sent are
     /// forgotten.
     pub(super) fn dispose_dropped_linked(&mut self) {
-        let pending: Vec<u64> = self.pending.iter().map(|p| p.ticket).collect();
+        let pending: Vec<u64> = self
+            .pending
+            .iter()
+            .filter(|p| !self.is_superseded(p.ticket))
+            .map(|p| p.ticket)
+            .collect();
         let dropped: Vec<(u64, String, Vec<String>)> = {
             let mut arrived = (self.extensions.arrived.lock()).unwrap_or_else(|e| e.into_inner());
             let (gone, kept) = std::mem::take(&mut *arrived)

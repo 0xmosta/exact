@@ -9,7 +9,7 @@ impl<D: DataSource> Bridge<D> {
         self.host.as_ref().is_some_and(|host| {
             let runner = host.runner();
             if host.activation_failed {
-                runner.has_pending()
+                runner.has_replacement_pending()
             } else {
                 runner.holds_replacement()
             }
@@ -110,6 +110,7 @@ fn same_carried(a: &exact_runner::Carried, b: &exact_runner::Carried) -> bool {
         // The commit shares the live fault table (`Runner::share_faults`), so
         // a fault a long poll takes meanwhile does not hold the commit back.
         faults: _,
+        fault_arms: _,
         modes,
         uploads,
     } = a;

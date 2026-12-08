@@ -70,10 +70,6 @@ impl<D: DataSource> Runner<D> {
                 }
                 let owed = std::mem::take(&mut self.reconciling);
                 self.give_up(&owed, &e);
-                if let Some((i, _)) = kept {
-                    self.resources[i].failed_args =
-                        self.settled.as_ref().map(|s| s.resource_args[i].clone());
-                }
                 self.commit_again(Vec::new(), "the reads a refused commit owed")
             }
             result => result,
@@ -85,8 +81,19 @@ impl<D: DataSource> Runner<D> {
     pub(super) fn give_up(&mut self, owed: &[usize], why: &RunnerError) {
         for &i in owed {
             self.inspect_request(i);
-            self.resources[i].failed_args =
-                self.resources[i].state.as_ref().map(|s| s.args.clone());
+            self.resources[i].failed_args = self
+                .settled
+                .as_ref()
+                .and_then(|s| s.resource_args.get(i))
+                .map(|args| {
+                    if self.resources[i].stale {
+                        let n = self.identity_len(i).min(args.len());
+                        args[..n].to_vec()
+                    } else {
+                        args.clone()
+                    }
+                })
+                .or_else(|| self.resources[i].state.as_ref().map(|s| s.args.clone()));
             let failure = Failure::error(format!(
                 "the commit that asked it again was refused: {why:?}"
             ));

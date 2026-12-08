@@ -24,7 +24,7 @@ export { unopenedHint } from './agent-compare.mjs';
 import { perfDelta, readBox } from './agent-inspect.mjs';
 import { compareWithFreshBuild } from './agent-rebuild.mjs';
 import { backendClock, backendClockNote, backendHead } from './agent-backend-clock.mjs';
-import { driveStore, faultSpecOf, launchFacts, unsupportedPlatformView } from './agent-launch.mjs';
+import { DRIVEN_NATIVE_HOSTS, driveStore, faultSpecOf, launchFacts, unsupportedPlatformView } from './agent-launch.mjs';
 import { faultPrefixKey } from '../host/web/faults.js';
 import { NO_FAILURES, failureMark, unarranged, churnLines, leadingFaultStep, runFaultStep, evaluateFetchExpectation, listedEntry } from './agent-launch-facts.mjs';
 export { NO_FAILURES, failureMark, unarranged, churnLines, fetchExpectation, listedEntry } from './agent-launch-facts.mjs';
@@ -902,7 +902,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       // The fault table as it is now, not as it was at launch (LLP 1103 D3): a cleared or spent fault stays so.
       // A page whose table no fetch or fault request made yet still has its launch's; an unreadable state is an error.
       const now = await s.state().catch((e) => { throw new Error(`reload: could not read the fault table to carry: ${e.message}`); });
-      const failFetch = now.faults ? faultSpecOf(now.faults) : undefined;
+      const failFetch = now.faults ? faultSpecOf(now.faults, { allowHoldSource: DRIVEN_NATIVE_HOSTS.has(host) }) : undefined;
       facts.epoch = await reached();
       if (s.host === 'web') { await s.carrier.reset({ keep: true, failFetch, substitutes, epoch: facts.epoch }); s.now = 0; s.contact = null; resetLogs(s); }
       else {

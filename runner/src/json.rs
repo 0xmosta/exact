@@ -362,9 +362,20 @@ pub fn field_bool(json: &str, key: &str) -> bool {
 /// inside a string value or a nested object never matches. The whole
 /// parser: requests are flat.
 pub(crate) fn after_key<'a>(json: &'a str, key: &str) -> Option<&'a str> {
+    scan(json, key, false)
+}
+
+/// [`after_key`] within the object `json` opens, as Swift's `JSONSerialization` reads it (a
+/// name compares decoded; a repeated name's first wins): every carrier reads a source hold alike.
+pub(crate) fn after_member<'a>(json: &'a str, key: &str) -> Option<&'a str> {
+    scan(json, key, true)
+}
+
+fn scan<'a>(json: &'a str, key: &str, decode: bool) -> Option<&'a str> {
+    let json = json.trim_start().strip_prefix('{')?;
     let b = json.as_bytes();
     let mut i = 0;
-    let mut depth = 0i32;
+    let mut depth = 1i32;
     while i < b.len() {
         match b[i] {
             b'"' => {
@@ -382,7 +393,9 @@ pub(crate) fn after_key<'a>(json: &'a str, key: &str) -> Option<&'a str> {
                 }
                 let token = &json[start..j.min(b.len())];
                 i = j + 1;
-                if depth == 1 && token == key {
+                let raw = &json[start - 1..i];
+                let esc = || serde_json::from_str::<String>(raw).is_ok_and(|v| v == key);
+                if depth == 1 && (token == key || decode && token.contains('\\') && esc()) {
                     let rest = json.get(i..)?.trim_start();
                     if let Some(rest) = rest.strip_prefix(':') {
                         return Some(rest.trim_start());
@@ -393,6 +406,7 @@ pub(crate) fn after_key<'a>(json: &'a str, key: &str) -> Option<&'a str> {
                 depth += 1;
                 i += 1;
             }
+            b'}' | b']' if depth == 1 => return None,
             b'}' | b']' => {
                 depth -= 1;
                 i += 1;

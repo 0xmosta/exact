@@ -157,6 +157,7 @@ impl<D: DataSource> Runner<D> {
                 self.samples_stood();
                 self.invocations_let_go();
                 self.dispose_let_go_handles();
+                self.prune_superseded();
             }
             Err(e) if self.poisoned && !was_poisoned => {
                 self.send_undo.truncate(c.send_undo);
@@ -165,6 +166,7 @@ impl<D: DataSource> Runner<D> {
                 self.persist_rest = c.persist_rest;
                 self.refuse_batches(c.sockets, &crate::failure::Failure::of(e).message);
                 self.apply_failed_sockets();
+                self.prune_superseded();
             }
             Err(e) => {
                 self.samples_refused();
@@ -1130,6 +1132,7 @@ impl<D: DataSource> Runner<D> {
                 p.target == target
                     && !p.refused
                     && p.refusal.is_none()
+                    && !self.announced.is_superseded(p.ticket)
                     && (p.args != args || mode == Enqueue::Waiting)
                     // Prefetch is a plain fetch (LLP 1162.000 D5); who asked
                     // is stamped as it goes out (LLP 1133.036 D6).
@@ -1313,6 +1316,7 @@ impl<D: DataSource> Runner<D> {
             kept: None,
             launch,
             reasks: 0,
+            stand_in: false,
         });
         self.note_child(ticket, &request);
         if request.stream && request.upload_progress {

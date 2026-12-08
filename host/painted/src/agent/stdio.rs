@@ -32,7 +32,7 @@ pub fn handle_for_window_at_native_scale<D: DataSource + Default>(
     native_scale: f32,
 ) -> String {
     debug_assert!(native_scale.is_finite() && native_scale > 0.0);
-    let op = field_str(line, "op");
+    let op = carrier_op(line);
     if op.as_deref() == Some("prefer") {
         let request: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
         let value = &request["page"]["display-scale"];
@@ -107,7 +107,11 @@ fn handle_request<D: DataSource + Default>(
     }
     let reply = answer(p, line);
     p.sync_surfaces();
-    let reply = p.merge_surfaces(line, reply);
+    let reply = if exact_runner::agent::source_hold_refusal(line).is_some() {
+        reply
+    } else {
+        p.merge_surfaces(line, reply)
+    };
     p.sync_surfaces();
     let reply = match p.surfaces.error.take() {
         Some(e) => with_surface_error(reply, &e),
@@ -130,6 +134,12 @@ fn handle_request<D: DataSource + Default>(
     }
     p.first_pixel();
     tagged(p, line, reply)
+}
+
+/// The `op` this carrier reads before answering, which is none for a source
+/// hold or release: those are answered as every carrier reads them.
+pub fn carrier_op(line: &str) -> Option<String> {
+    field_str(line, "op").filter(|_| exact_runner::agent::source_hold_refusal(line).is_none())
 }
 
 /// Hand each request line to `serve` until stdin closes or `serve` says to

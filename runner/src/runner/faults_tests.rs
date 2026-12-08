@@ -1201,9 +1201,11 @@ fn hold_source_refuses_runner_and_geometry_facts_and_round_trips() {
         "feed\t-\t-\t0\t1\t{\"holdSource\":true}\t0\tGET",
         "feed\t-\t-\t0\t1\t{\"holdSource\":false}\t0",
         "feed\t-\t-\t0\t1\t{\"hold\":true,\"holdSource\":true}\t0",
+        "feed\0x\t-\t-\t0\t1\t{\"holdSource\":true}\t0",
     ] {
         assert!(Faults::parse(bad).is_err(), "{bad}");
     }
+    assert!(f.hold_source("feed\0x").is_err());
     f.hold_source("feedWindow").unwrap();
     assert!(f.source_held("feedWindow") && f.has_source_hold());
     f.count_hold_source_hit("feedWindow");

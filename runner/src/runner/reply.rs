@@ -23,8 +23,17 @@ impl<D: DataSource> Runner<D> {
 
     /// Whether request `ticket` is still wanted. A host asks after each
     /// commit and lets go of the work for any it holds that isn't (LLP 1016
-    /// D5): a superseded or forgotten reply would only be dropped here.
+    /// D5): a superseded or forgotten reply would only be dropped here, except
+    /// a superseded request with effects, which keeps its transport until
+    /// settlement asks its source whether to keep it as module work.
     pub fn holds(&self, ticket: u64) -> bool {
+        if self.is_superseded(ticket) {
+            return !self.poisoned
+                && self
+                    .pending
+                    .iter()
+                    .any(|p| p.ticket == ticket && p.admitted_effects());
+        }
         self.is_background(ticket)
             || self.is_tool(ticket)
             || self.is_module_work(ticket)
@@ -98,6 +107,51 @@ impl<D: DataSource> Runner<D> {
     ) -> Result<Option<CommitReceipt>, RunnerError> {
         self.hear_aborted();
         self.remove_held_fetch(ticket);
+        if self.is_superseded(ticket) {
+            let failed = self.failed_tickets.remove(&ticket).is_some();
+            self.cancel_stream_fixture(ticket);
+            let handles = self.landed_handles(ticket);
+            self.landed_send(ticket);
+            // Settlement would let a superseded request with effects go and its
+            // source keep it as module work, waiting on this reply. It is let
+            // go now instead, so a source that keeps it is handed this reply.
+            // A stripped superseded stand-in keeps `target`'s pending state and
+            // asked arguments stable across `module_commit` until settlement
+            // applies the scripted source answer.
+            if let Some(pos) = self.pending.iter().position(|p| p.ticket == ticket) {
+                if failed {
+                    self.pending[pos].effects = false;
+                } else if !self.poisoned && self.pending[pos].admitted_effects() {
+                    let target = self.pending[pos].target;
+                    let stand_in = self.pending[pos].superseded_stand_in(self.next_ticket);
+                    if self.forget_ticket(target) {
+                        self.next_ticket += 1;
+                        self.hear_forgotten();
+                        self.keep_sent(false);
+                        self.hear_aborted();
+                        self.announced.supersede([stand_in.ticket]);
+                        self.pending.push(stand_in);
+                        self.prune_superseded();
+                        self.prune_fixture_replies();
+                        if self.is_module_work(ticket) {
+                            if let Some(handles) = handles {
+                                self.dispose(handles, "its reply was dropped");
+                            }
+                            return self.module_work_landed(ticket, outcome);
+                        }
+                    }
+                }
+            }
+            self.prune_fixture_replies();
+            if let Some(handles) = handles {
+                self.dispose(handles, "its reply was dropped");
+            }
+            let summary = reply_summary(&outcome, timing);
+            self.log(super::lines::dropped(ticket, &summary));
+            self.data.dropped_reply(&mut self.store, &outcome);
+            self.dispose_dropped();
+            return Ok(None);
+        }
         if let Some(message) = self.failed_tickets.remove(&ticket) {
             let result = self.executor_failed(ticket, message);
             self.data.dropped_reply(&mut self.store, &outcome);
@@ -122,20 +176,7 @@ impl<D: DataSource> Runner<D> {
             std::ops::ControlFlow::Continue(outcome) => outcome,
             std::ops::ControlFlow::Break(done) => return done,
         };
-        let mut summary = outcome.summary();
-        if let Some(timing) = timing {
-            if timing.cached {
-                summary.push_str("; HTTP cache");
-            }
-            exact_num::push_text!(&mut summary, "; wall {} ms", timing.elapsed_ms);
-            if timing.delivery_wait_ms > 0 {
-                exact_num::push_text!(
-                    &mut summary,
-                    "; delivery wait {} ms",
-                    timing.delivery_wait_ms
-                );
-            }
-        }
+        let summary = reply_summary(&outcome, timing);
         // A kept ask was never sent (`advance/kept.rs`): no reply is its.
         let Some(pos) = (self.pending.iter()).position(|p| p.ticket == ticket && p.kept.is_none())
         else {
@@ -715,6 +756,24 @@ impl<D: DataSource> Runner<D> {
             next.replay_unsafe |= previous.replay_unsafe;
         }
     }
+}
+
+fn reply_summary(outcome: &Outcome, timing: Option<crate::CompletionTiming>) -> String {
+    let mut summary = outcome.summary();
+    if let Some(timing) = timing {
+        if timing.cached {
+            summary.push_str("; HTTP cache");
+        }
+        exact_num::push_text!(&mut summary, "; wall {} ms", timing.elapsed_ms);
+        if timing.delivery_wait_ms > 0 {
+            exact_num::push_text!(
+                &mut summary,
+                "; delivery wait {} ms",
+                timing.delivery_wait_ms
+            );
+        }
+    }
+    summary
 }
 
 /// A held data-code call's two halves, whichever comes first: the host's

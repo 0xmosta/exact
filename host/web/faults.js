@@ -242,7 +242,7 @@ export function fixtureStream(stream, options) {
 }
 
 const isFailureResponse = response => !response || response.status >= 400;
-const isFailureEntry = f => f.family === 'hold' ? false : f.family === 'source' ? !f.hasAnswer : f.stream ? f.stream.body !== undefined && f.stream.status >= 400 : isFailureResponse(f.response);
+const isFailureEntry = f => f.family === 'hold' || f.family === 'holdSource' ? false : f.family === 'source' ? !f.hasAnswer : f.stream ? f.stream.body !== undefined && f.stream.status >= 400 : isFailureResponse(f.response);
 
 const families = ['fetch', 'hold', 'source', 'stream'];
 const rowKeys = ['family', 'prefix', 'times', 'left', 'hits', 'armed', 'failureHits', 'method',
@@ -252,44 +252,61 @@ const badKind = key => Object.assign(new Error(`fault entry kind \`${key}\` is u
 
 const escapesPrefix = f => (f.family ?? 'fetch') === 'fetch' && !f.response && !f.stream && typeof f.prefix === 'string' && /[\t\n]/.test(f.prefix);
 
-export function faultPrefixPayload(prefix, payload) {
+export function faultPrefixPayload(prefix, payload, options) {
   if (prefix || !payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
-  const unknown = Object.keys(payload).find(key => key !== 'prefix' && !payloadKeys.has(key));
+  const allowHoldSource = options?.allowHoldSource === true;
+  const unknown = Object.keys(payload).find(key => key !== 'prefix' && !payloadKeys.has(key) && !(allowHoldSource && key === 'holdSource'));
   if (unknown !== undefined) throw badKind(unknown);
   return Object.keys(payload).length === 1 && typeof payload.prefix === 'string' && /[\t\n]/.test(payload.prefix) ? payload.prefix : null;
 }
 
-export function faultPayloadKind(payload) {
+export function faultPayloadKind(payload, options) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return 'fetch';
-  const unknown = Object.keys(payload).find(key => !payloadKeys.has(key));
+  const allowHoldSource = options?.allowHoldSource === true;
+  const unknown = Object.keys(payload).find(key => !payloadKeys.has(key) && !(allowHoldSource && key === 'holdSource'));
   if (unknown !== undefined) throw badKind(unknown);
+  if (allowHoldSource && Object.hasOwn(payload, 'holdSource')) {
+    if (payload.holdSource !== true || Object.keys(payload).length !== 1) throw new Error('hold source: invalid launch fixture');
+    return 'holdSource';
+  }
   return payload.hold === true ? 'hold' : payload.source === true ? 'source'
     : payload.stream !== undefined && payload.status === undefined ? 'stream' : 'fetch';
 }
 
 /** Launch lines carry the current table through a reload. */
-export const faultSpecOf = faults => (faults ?? []).map(f => {
-  if (f.family !== undefined && !families.includes(f.family)) throw badKind(f.family);
-  const unknown = Object.keys(f).find(key => !rowKeys.includes(key));
-  if (unknown !== undefined) throw badKind(unknown);
-  const escapePrefix = escapesPrefix(f);
-  return [
-    escapePrefix ? '' : f.prefix,
-    f.times ?? '-',
-    f.left ?? '-',
-    f.hits,
-    f.armed ? 1 : 0,
-    escapePrefix
-      ? JSON.stringify({ prefix: f.prefix })
-      : f.family === 'hold'
-        ? JSON.stringify({ hold: true })
-        : f.family === 'source'
-          ? JSON.stringify({ source: true, ...(f.hasAnswer ? { answer: f.answer } : f.message !== undefined ? { message: f.message } : {}) })
-          : f.stream ? JSON.stringify({ stream: f.stream }) : f.response ? JSON.stringify(f.response) : '',
-    f.failureHits ?? (isFailureEntry(f) ? f.hits : 0),
-    ...(f.method === undefined ? [] : [f.method]),
-  ].join('\t');
-}).join('\n');
+export const faultSpecOf = (faults, options) => {
+  const allowHoldSource = options?.allowHoldSource === true;
+  return (faults ?? []).map(f => {
+    if (f.family !== undefined && !families.includes(f.family) && !(allowHoldSource && f.family === 'holdSource')) throw badKind(f.family);
+    const unknown = Object.keys(f).find(key => !rowKeys.includes(key));
+    if (unknown !== undefined) throw badKind(unknown);
+    if (f.family === 'holdSource') {
+      if (typeof f.prefix !== 'string' || !f.prefix || /[\0\t\r\n]/.test(f.prefix)) throw new Error('hold source needs a source name without NUL, tabs or newlines');
+      if (f.times != null || f.left != null) throw new Error('hold source does not take a count');
+      if (f.method !== undefined) throw new Error('answer fetch: invalid method in launch fixture');
+      if (f.response !== undefined || f.stream !== undefined || f.hasAnswer || f.answer !== undefined || f.message !== undefined) throw new Error('hold source: invalid launch fixture');
+    }
+    const escapePrefix = escapesPrefix(f);
+    return [
+      escapePrefix ? '' : f.prefix,
+      f.times ?? '-',
+      f.left ?? '-',
+      f.hits,
+      f.armed ? 1 : 0,
+      escapePrefix
+        ? JSON.stringify({ prefix: f.prefix })
+        : f.family === 'hold'
+          ? JSON.stringify({ hold: true })
+          : f.family === 'holdSource'
+            ? JSON.stringify({ holdSource: true })
+            : f.family === 'source'
+              ? JSON.stringify({ source: true, ...(f.hasAnswer ? { answer: f.answer } : f.message !== undefined ? { message: f.message } : {}) })
+              : f.stream ? JSON.stringify({ stream: f.stream }) : f.response ? JSON.stringify(f.response) : '',
+      f.failureHits ?? (isFailureEntry(f) ? f.hits : 0),
+      ...(f.method === undefined ? [] : [f.method]),
+    ].join('\t');
+  }).join('\n');
+};
 
 function fixtureMethod(method, verb = 'answer fetch') {
   if (method === undefined) return undefined;
@@ -297,10 +314,10 @@ function fixtureMethod(method, verb = 'answer fetch') {
   return method.toUpperCase();
 }
 
-function tableFits(entries) {
+function tableFits(entries, options) {
   // Keep room for hit counts to grow without making a later reload fail.
   const growth = entries.reduce((n, f) => n + 20 - String(f.hits).length - String(f.failureHits ?? 0).length, 0);
-  if (entries.some(f => f.response || f.stream || f.hasAnswer || f.family === 'hold' || escapesPrefix(f)) && new TextEncoder().encode(faultSpecOf(entries)).length + growth + 1 > 65536) throw new Error('answer fetch: launch fixtures exceed 64 KiB');
+  if (entries.some(f => f.response || f.stream || f.hasAnswer || f.family === 'hold' || f.family === 'holdSource' || escapesPrefix(f)) && new TextEncoder().encode(faultSpecOf(entries, options)).length + growth + 1 > 65536) throw new Error('answer fetch: launch fixtures exceed 64 KiB');
 }
 
 /** Launch lines are a prefix and optional count; reload also carries left, hits, armed, response/stream/hold and cumulative failureHits. */
@@ -315,7 +332,7 @@ export function parseFaults(spec, options) {
     if (!line.trim()) continue;
     let [prefix, times, left, hits, armed, payload, failures, method, ...extra] = line.split('\t');
     if (!prefix && payload) {
-      const encodedPrefix = faultPrefixPayload(prefix, JSON.parse(payload));
+      const encodedPrefix = faultPrefixPayload(prefix, JSON.parse(payload), options);
       if (encodedPrefix !== null) { prefix = encodedPrefix; payload = ''; }
     }
     if (!prefix) throw new Error('fail fetch: each line names a non-empty prefix');
@@ -326,12 +343,16 @@ export function parseFaults(spec, options) {
       try { obj = JSON.parse(payload); } catch (e) { jsonError = e; }
     }
     // Check payload kind before method validation so unknown entry kinds on CRLF-terminated rows name the kind.
-    const family = obj !== null ? faultPayloadKind(obj) : 'fetch';
+    const family = obj !== null ? faultPayloadKind(obj, options) : 'fetch';
     const normMethod = fixtureMethod(method);
     if (extra.length || normMethod !== undefined && !payload) throw new Error('answer fetch: invalid method in launch fixture');
     if (jsonError) throw jsonError;
     let response, stream, sourceMessage, hasAnswer = false;
-    if (family === 'source') {
+    if (family === 'holdSource') {
+      if (normMethod !== undefined) throw new Error('answer fetch: invalid method in launch fixture');
+      if (n !== null || (left !== undefined && count(left) !== null)) throw new Error('hold source does not take a count');
+      if (/[\0\r]/.test(prefix)) throw new Error('hold source needs a source name without NUL, tabs or newlines');
+    } else if (family === 'source') {
       if (normMethod !== undefined) throw new Error('answer fetch: invalid method in launch fixture');
       hasAnswer = Object.hasOwn(obj, 'answer');
       if (!hasAnswer && obj.message != null) {
@@ -360,7 +381,7 @@ export function parseFaults(spec, options) {
       ...(stream ? { stream } : {}),
     });
   }
-  tableFits(entries);
+  tableFits(entries, options);
   return entries;
 }
 

@@ -30,6 +30,7 @@ mod shared_plan_tests;
 pub use errors::RunnerError;
 mod event;
 pub mod faults;
+pub use faults::FaultSnapshot;
 mod fetches;
 mod field;
 mod fonts;
@@ -344,6 +345,9 @@ struct PendingReq {
     launch: bool,
     /// The re-asks after a turn over its budget this ask's streak has made.
     reasks: usize,
+    /// Synthetic placeholder kept across early superseded POST delivery until
+    /// settlement runs the queued source refresh.
+    stand_in: bool,
 }
 
 /// An open stream's committed messages, and those the host coalesced away

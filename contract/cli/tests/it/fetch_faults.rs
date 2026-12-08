@@ -257,7 +257,7 @@ fn a_replacement_runner_carries_the_table_as_it_is() {
         !next.faults().take("https://api.test/users/2"),
         "the passed prefix stays passed"
     );
-    assert!(boot().carry().faults.is_none(), "no table, nothing carried");
+    assert_eq!(boot().carry().faults.as_deref(), Some(""));
 }
 
 /// Answers a record wider than its shape, as a backend row with one more field.

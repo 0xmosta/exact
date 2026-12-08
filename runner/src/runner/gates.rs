@@ -32,7 +32,7 @@ struct DeadlineInputs {
     waits: WaitKinds,
     takeover: Option<f64>,
     stopped: bool,
-    other: [Option<f64>; 18],
+    other: [Option<f64>; 19],
 }
 
 impl<D: DataSource> Runner<D> {
@@ -168,7 +168,7 @@ impl<D: DataSource> Runner<D> {
         due
     }
 
-    fn timer_deadline(&self, stopped: bool, other: [Option<f64>; 18]) -> Option<f64> {
+    fn timer_deadline(&self, stopped: bool, other: [Option<f64>; 19]) -> Option<f64> {
         self.timers
             .iter()
             .enumerate()
@@ -220,11 +220,13 @@ impl<D: DataSource> Runner<D> {
             .reduce(f64::min)
     }
 
-    fn other_timer_inputs(&self) -> [Option<f64>; 18] {
+    fn other_timer_inputs(&self) -> [Option<f64>; 19] {
         [
             self.wake_due(),
             // An input held behind a change action's receipt (`inputs.rs`).
             self.held_input_due(),
+            // A scripted source refresh buffered by `answerSource` (`time.rs`).
+            self.announced.has_source().then_some(self.now_ms),
             self.call_due(),
             self.presence_due_ms(),
             // A resource a turn over its budget refused, asked again (`overrun.rs`).

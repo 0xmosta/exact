@@ -137,6 +137,7 @@ impl<D: DataSource> Runner<D> {
             module_again: None,
             effects: false,
             replay_unsafe: false,
+            stand_in: false,
         });
         self.said_reask(i, why, after, reasks);
         self.finish_activation_wait(i);
@@ -230,6 +231,7 @@ impl<D: DataSource> Runner<D> {
     /// The earliest re-ask due by `by`: its wait's ticket and time.
     pub(super) fn reask_due(&self, by: f64) -> Option<(u64, f64)> {
         (self.pending.iter())
+            .filter(|p| !self.is_superseded(p.ticket))
             .filter_map(|p| Some((p.ticket, p.reask_at?)))
             .filter(|(_, at)| *at <= by)
             .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
@@ -240,6 +242,7 @@ impl<D: DataSource> Runner<D> {
     /// being no I/O to wait on ([`Runner::has_pending`] leaves it out).
     pub fn reask_due_ms(&self) -> Option<f64> {
         (self.pending.iter())
+            .filter(|p| !self.is_superseded(p.ticket))
             .filter_map(|p| p.reask_at)
             .filter(|at| at.is_finite())
             .reduce(f64::min)

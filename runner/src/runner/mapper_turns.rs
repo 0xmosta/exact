@@ -128,7 +128,7 @@ impl<D: DataSource> Runner<D> {
         let (stream, _) = (self.mapper_turns.by_stream.iter())
             .find(|(_, b)| b.out.is_some_and(|(t, _)| t == ticket))?;
         (self.pending.iter())
-            .any(|p| p.ticket == *stream)
+            .any(|p| p.ticket == *stream && !self.is_superseded(p.ticket))
             .then_some(*stream)
     }
 
@@ -142,7 +142,10 @@ impl<D: DataSource> Runner<D> {
     pub(super) fn mapper_turn_tickets(&self) -> Vec<(String, u64)> {
         (self.mapper_turns.by_stream.iter())
             .filter_map(|(stream, b)| {
-                let p = self.pending.iter().find(|p| p.ticket == *stream)?;
+                let p = self
+                    .pending
+                    .iter()
+                    .find(|p| p.ticket == *stream && !self.is_superseded(p.ticket))?;
                 Some((self.target_name(p.target), b.out?.0))
             })
             .collect()
@@ -200,7 +203,11 @@ impl<D: DataSource> Runner<D> {
         // landing is dropped as any let-go request's reply is.
         if !self.mapper_turns.by_stream.is_empty() {
             let pending = &self.pending;
-            (self.mapper_turns.by_stream).retain(|s, _| pending.iter().any(|p| p.ticket == *s));
+            (self.mapper_turns.by_stream).retain(|s, _| {
+                pending
+                    .iter()
+                    .any(|p| p.ticket == *s && !self.announced.is_superseded(p.ticket))
+            });
         }
         if let Some(stream) = self.turn_stream(ticket) {
             return Break(self.turn_landed(stream, outcome));

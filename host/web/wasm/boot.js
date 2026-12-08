@@ -1,4 +1,4 @@
-import { host, loadAfterPaint, localAssetURL, agentMode, launchURL, now, collections, followOffset, readOut, root, log, pageNative, loadPageNative, pieces, mutate, REPLACE_SETTLE_MS, waiting, encoder, writeIn, loadStage, focus, ask, presence, arrange, motion, views, retiredViews, followedScrolls, followScroll, pendingScrolls, lists, messageFrames, messageViews, controllers, forgettable, inflight, heldAsks, pageFacts, pageGeometry, loadGpuIfNeeded, moduleCall, rustImports, dataImports, t0, agentKeepsStore, pendingStore, decoder, assetNamespace, documentsGlue, AGENT_ADMITTED, httpHelpers, track } from "../glue.js";
+import { host, loadAfterPaint, localAssetURL, agentMode, launchURL, now, collections, followOffset, readOut, root, log, pageNative, loadPageNative, pieces, mutate, REPLACE_SETTLE_MS, replacementWaiting, encoder, writeIn, loadStage, focus, ask, presence, arrange, motion, views, retiredViews, followedScrolls, followScroll, pendingScrolls, lists, messageFrames, messageViews, controllers, forgettable, inflight, heldAsks, pageFacts, pageGeometry, loadGpuIfNeeded, moduleCall, rustImports, dataImports, t0, agentKeepsStore, pendingStore, decoder, assetNamespace, documentsGlue, AGENT_ADMITTED, httpHelpers, track } from "../glue.js";
 import { send, applyBatch, settleGeometry } from "./commit.js";
 import { navigation, shortcutKeyboard, launchLocation, launchVisits, reportTime, reportPlace, preferences, updateCode, orientationCode, anyInputCode, foldBits, appRootFontSize, releaseAssets, afterPaint, grantOrigins, modalLayers, inertAncestor, editMenu } from "../navigation.js";
 import { setInputReady } from "./input.js";
@@ -286,7 +286,7 @@ async function bootNow(bytes, assets = host.devAssets, current = () => true, mod
   // asks again for what it has not settled (LLP 1029.000.002 D9, LLP 1007 §6).
   let left = [], timed = false, letGo = false;
   const requests = module && (() => {
-    if (letGo || !waiting().length && !host.wasm.exact_requests_pending()) return null;
+    if (letGo || !replacementWaiting().length && !host.wasm.exact_requests_pending()) return null;
     if (module.letGo && !timed) {
       timed = true;
       setTimeout(() => { letGo = true; replacements.changed(); }, REPLACE_SETTLE_MS);
@@ -335,7 +335,7 @@ async function bootNow(bytes, assets = host.devAssets, current = () => true, mod
     ptr = host.wasm.exact_in(payload.length);
     new Uint8Array(host.memory.buffer, ptr, payload.length).set(payload);
     if (module.letGo) {
-      left = waiting();
+      left = replacementWaiting();
     }
     // what this swap lets go, read at the swap: the stage load above yields
     len = host.wasm.exact_boot_module(plan.length, module.receipt.length, id.length, module.letGo ? 1 : 0);

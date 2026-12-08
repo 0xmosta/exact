@@ -391,11 +391,21 @@ impl<D: DataSource> Presenter<D> {
 
     /// Move the clock: timers fire, motion is seeked to where the clock landed.
     pub fn clock(&mut self, to_ms: f64) -> (f64, Option<String>) {
-        self.clock_steps(false, |p| {
-            let a = p.host.runner_mut().advance_timed(to_ms);
-            let needs_apply = a.needs_apply;
-            (p.host.advanced(a).0, false, needs_apply)
-        })
+        for _ in 0..=4096 {
+            let mut needs_apply = false;
+            let (landed, err) = self.clock_steps(false, |p| {
+                let a = p.host.runner_mut().advance_timed(to_ms);
+                needs_apply = a.needs_apply;
+                (p.host.advanced(a).0, false, needs_apply)
+            });
+            if err.is_some() || !needs_apply {
+                return (landed, err);
+            }
+        }
+        (
+            self.host.now(),
+            Some("clock advance exceeded 4096 apply yields".into()),
+        )
     }
 
     /// [`Presenter::clock`], stopping after a timer that sends as well.
@@ -405,11 +415,21 @@ impl<D: DataSource> Presenter<D> {
 
     /// The `then`s an agent's input settled, the clock unmoved (LLP 1012 §2).
     pub fn land_then(&mut self) -> (f64, Option<String>) {
-        self.clock_steps(false, |p| {
-            let a = p.host.runner_mut().land_then();
-            let needs_apply = a.needs_apply;
-            (p.host.advanced(a).0, false, needs_apply)
-        })
+        for _ in 0..=64 {
+            let mut needs_apply = false;
+            let (landed, err) = self.clock_steps(false, |p| {
+                let a = p.host.runner_mut().land_then();
+                needs_apply = a.needs_apply;
+                (p.host.advanced(a).0, false, needs_apply)
+            });
+            if err.is_some() || !needs_apply {
+                return (landed, err);
+            }
+        }
+        (
+            self.host.now(),
+            Some("clock land exceeded 64 apply yields".into()),
+        )
     }
 
     /// The display's clock owns time (`Some`), or a driver's seekable one

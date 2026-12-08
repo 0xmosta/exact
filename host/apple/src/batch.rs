@@ -11,8 +11,8 @@ mod bin;
 mod ops;
 pub use bin::bind_binary_wire;
 pub(crate) use bin::{
-    bind_wire_mode_only, is_binary_wire, mark_wait_continue, peek_binary_wire, put_binary_wire,
-    take_binary_wire, write_timer_schedule_json, BinaryWireGuard, BIN_MARKER,
+    bind_wire_mode_only, is_binary_wire, mark_needs_apply, mark_wait_continue, peek_binary_wire,
+    put_binary_wire, take_binary_wire, write_timer_schedule_json, BinaryWireGuard, BIN_MARKER,
 };
 use ops::OpsBuf;
 
@@ -91,6 +91,9 @@ pub struct Batch {
     /// A timer's continuation an advance released is still out
     /// (`Runner::data_timer_landing`): the agent's jump waits for its reply.
     pub landing: bool,
+    /// The runner yielded this batch so the host applies it before running a
+    /// change action that became due (`Advanced::needs_apply`).
+    pub needs_apply: bool,
     /// A shared write landed. Other sessions refresh (LLP 1030.004 D2).
     pub stored: bool,
     /// The window's restorable slots as JSON, at boot and whenever they change.

@@ -506,7 +506,7 @@ function apply(batch) {
             if (!exact.gpu) {
               throw Object.assign(new Error(`surface ${op.name}: expected one live surface, found 0`), { kind: 2 });
             }
-            if (requestIncarnation !== host.incarnation || host.wasm.exact_request_active(op.ticket) !== 1) {
+            if (!holds(op.ticket, requestIncarnation)) {
               throw Object.assign(new Error("surface request retired"), { kind: 4 });
             }
             let bytes;
@@ -516,7 +516,7 @@ function apply(batch) {
               }
               bytes = Uint8Array.from(atob(op.body ?? ""), (c) => c.charCodeAt(0));
             }
-            return exact.gpu.surfaceWork(op.name, op.mode, bytes, () => requestIncarnation === host.incarnation && host.wasm.exact_request_active(op.ticket) === 1);
+            return exact.gpu.surfaceWork(op.name, op.mode, bytes, () => holds(op.ticket, requestIncarnation));
           }).then((bytes) => safelyFulfill(requestIncarnation, op.ticket, op.mode === "capture" ? 6 : 7, 0, "", bytes ?? new Uint8Array())).catch((error) => safelyFulfill(requestIncarnation, op.ticket, error.kind ?? 3, 0, "", encoder.encode(String(error.message ?? error))));
           track(p, op.ticket);
           break;

@@ -942,8 +942,7 @@ uint32_t exact_activities(ExactRuntime rt, size_t len);
  * arm's {"ports":…} or {"messages":…}, or the agent's `prefer midi` and
  * `tap midi`. Returns the batch length. */
 uint32_t exact_midi(ExactRuntime rt, size_t len);
-/* @ref LLP 1124 D7: the agent's `prefer extension`, JSON in the input buffer:
- * a native module source's preferred value. Returns the batch length. */
+/* @ref LLP 1124 D7, LLP 1103 D5a: `prefer extension` or `release source`. */
 uint32_t exact_extension(ExactRuntime rt, size_t len);
 /* A module event the platform reported (LLP 1133.004 D6): {"extension",
  * "event", "args", "activation"} in the input buffer; the batch's length. */
