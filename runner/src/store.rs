@@ -14,9 +14,11 @@
 use crate::runner::DataError;
 
 mod facts;
+mod observations;
 mod presence;
 mod socket;
 pub use facts::CallFacts;
+pub use observations::StoreReadSet;
 pub use socket::{Socket, SocketCall};
 
 /// Durable client state as the runner holds it (LLP 1018 D1): the host's
@@ -72,6 +74,20 @@ pub struct Store {
     /// Calls of native code from data code (`native.call`), which may answer
     /// from a store the platform protects (LLP 1069.008.000 D7).
     native_calls: std::cell::Cell<usize>,
+    /// Secret keys read through `read`, `try_has`, or `locked` since the last
+    /// [`Store::take_read_keys`] (used by web-bake per-key taint propagation).
+    read_keys: std::cell::RefCell<Vec<String>>,
+    /// Set when a secret read occurred without exact per-key attribution (for
+    /// example, when per-call tracked keys overflowed the bound).
+    unkeyed_secret_read: std::cell::Cell<bool>,
+    /// Secret keys written or forgotten through granted `set`/`forget` calls
+    /// since the last [`Store::take_written_keys`], including equal-value writes.
+    written_keys: Vec<String>,
+    /// Set when per-call tracked written keys overflowed the bound.
+    unkeyed_secret_write: bool,
+    /// Declaring plan resource index for the targeted resource call in flight,
+    /// mapping dynamic `each` members and child-owned instances to their site.
+    resource_site: std::cell::Cell<Option<usize>>,
     /// Device topics the answer being made watches (`native.watch`, LLP
     /// 1016.002): taken by the runner after each answer.
     topics: std::cell::RefCell<Vec<String>>,
@@ -235,63 +251,6 @@ pub(crate) struct StoreCheckpoint {
     pub(crate) writes: usize,
 }
 
-/// Which granted secret names an ask (or resource) observed.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum StoreReadSet {
-    /// No secret name read (pure, or only entropy/file/db/native/topic/device-fact reads).
-    #[default]
-    None,
-    /// Specific granted secret names, sorted and deduplicated, bounded by `granted.len()`.
-    Names(Vec<String>),
-    /// Wildcard: unknown reader before this run's first ask, or a nameless seam (`logic/abi`).
-    All,
-}
-
-impl StoreReadSet {
-    pub(crate) fn record(&mut self, name: &str) {
-        match self {
-            Self::All => {}
-            Self::None => *self = Self::Names(vec![name.to_owned()]),
-            Self::Names(names) => {
-                if let Err(at) = names.binary_search_by(|n| n.as_str().cmp(name)) {
-                    names.insert(at, name.to_owned());
-                }
-                debug_assert!(names.windows(2).all(|w| w[0] < w[1]));
-            }
-        }
-    }
-
-    pub(crate) fn merge(&mut self, other: &Self) {
-        match other {
-            Self::None => {}
-            Self::All => *self = Self::All,
-            Self::Names(src) => src.iter().for_each(|name| self.record(name)),
-        }
-    }
-
-    pub(crate) fn intersects(&self, names: &[String]) -> bool {
-        match self {
-            Self::None => false,
-            Self::All => !names.is_empty(),
-            Self::Names(read) => names.iter().any(|n| read.binary_search(n).is_ok()),
-        }
-    }
-
-    pub(crate) fn retain_granted(self, granted: &[String]) -> Self {
-        let Self::Names(mut names) = self else {
-            return self;
-        };
-        names.retain(|n| granted.iter().any(|g| g == n));
-        names.sort();
-        names.dedup();
-        if names.is_empty() {
-            Self::None
-        } else {
-            Self::Names(names)
-        }
-    }
-}
-
 /// What a host's store snapshot changed (LLP 1126.001 WP12): anything at all,
 /// and whether a name a resource reads did. Only the second re-asks readers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -302,6 +261,10 @@ pub struct StoreChange {
     pub read: bool,
 }
 impl Store {
+    /// Maximum per-call secret read or write keys carried across the ABI or
+    /// tracked in-process before spilling to an unkeyed observation flag.
+    pub const MAX_OBSERVED_KEYS: usize = 4096;
+
     /// Names whose durable owner is another host. Reads remain granted.
     pub fn read_only(&mut self, names: Vec<String>) {
         self.writes.retain(|w| !names.contains(&w.name));
@@ -428,6 +391,11 @@ impl Store {
             entropy: std::cell::Cell::new(0),
             clock_reads: std::cell::Cell::new(0),
             native_calls: std::cell::Cell::new(0),
+            read_keys: Default::default(),
+            unkeyed_secret_read: std::cell::Cell::new(false),
+            written_keys: Vec::new(),
+            unkeyed_secret_write: false,
+            resource_site: std::cell::Cell::new(None),
             topics: Default::default(),
             web_callback: None,
             announced: Default::default(),
@@ -473,12 +441,18 @@ impl Store {
             granted: Vec<String>,
             presence: Vec<(String, exact_grants::Presence)>,
             restricted: bool,
+            unkeyed_read: bool,
+            unkeyed_write: bool,
         }
         impl Drop for Scope<'_> {
             fn drop(&mut self) {
                 self.store.granted = std::mem::take(&mut self.granted);
                 self.store.presence = std::mem::take(&mut self.presence);
                 self.store.restricted = self.restricted;
+                if self.unkeyed_read {
+                    self.store.unkeyed_secret_read.set(true);
+                }
+                self.store.unkeyed_secret_write |= self.unkeyed_write;
             }
         }
         let admitted = self.scope_reader.read(grants);
@@ -495,11 +469,15 @@ impl Store {
             .collect();
         let presence = std::mem::replace(&mut self.presence, narrowed_presence);
         let restricted = std::mem::replace(&mut self.restricted, true);
+        let unkeyed_read = self.unkeyed_secret_read.replace(false);
+        let unkeyed_write = std::mem::take(&mut self.unkeyed_secret_write);
         let scope = Scope {
             store: self,
             granted,
             presence,
             restricted,
+            unkeyed_read,
+            unkeyed_write,
         };
         call(scope.store)
     }
@@ -661,6 +639,7 @@ impl Store {
         if !self.is_granted(name) {
             return Ok(None);
         }
+        self.record_read_key(name);
         self.record_secret_read(name);
         if self.occupancy(name).is_some_and(|o| o.locked()) {
             return Err(StoreError::Locked(name.to_owned()));
@@ -693,6 +672,7 @@ impl Store {
         if self.writes_locked(name) {
             return self.set_locked(name, value);
         }
+        self.record_written_key(name);
         let unavailable = format!("{}{name}", Store::UNAVAILABLE);
         if !self.values.contains_key(&unavailable)
             && self.values.get(name).map(Vec::as_slice) == Some(value.as_bytes())
@@ -726,6 +706,7 @@ impl Store {
         if !self.is_granted(name) {
             return Err(self.refused(name));
         }
+        self.record_written_key(name);
         let unavailable = format!("{}{name}", Store::UNAVAILABLE);
         let was_unavailable = self.values.contains_key(&unavailable);
         if self.values.contains_key(name)
@@ -927,61 +908,6 @@ impl Store {
     /// name to its invalidation set.
     pub fn observe_external_read(&self) {
         self.reads.set(self.reads.get() + 1);
-    }
-
-    /// Record a secret read by name (for example from a worker turn envelope).
-    pub fn observe_secret_read(&self, name: &str) {
-        if Store::is_kept(name) {
-            return;
-        }
-        self.reads.set(self.reads.get() + 1);
-        if self.is_granted(name) {
-            self.record_secret_read(name);
-        }
-    }
-
-    /// Record a read through a nameless seam (`logic/abi`) as reading every granted secret.
-    pub fn observe_any_secret_read(&self) {
-        self.reads.set(self.reads.get() + 1);
-        *self.secret_reads.borrow_mut() = StoreReadSet::All;
-    }
-
-    /// Granted secret names read since the last take.
-    pub fn take_secret_reads(&self) -> StoreReadSet {
-        std::mem::take(&mut *self.secret_reads.borrow_mut())
-    }
-
-    pub(super) fn record_secret_read(&self, name: &str) {
-        debug_assert!(self.is_granted(name));
-        self.secret_reads.borrow_mut().record(name);
-    }
-
-    fn secret_name(name: &str) -> Option<&str> {
-        name.strip_prefix(Store::PRESENCE)
-            .or_else(|| name.strip_prefix(Store::UNAVAILABLE))
-            .filter(|s| !s.is_empty() && !Self::runner_owned(s))
-            .or_else(|| (!Self::runner_owned(name)).then_some(name))
-    }
-
-    pub(super) fn mark_changed(&mut self, name: &str, rev: u64) {
-        debug_assert!(!Self::runner_owned(name));
-        let prev = self.changed_at.insert(name.to_owned(), rev);
-        self.undo_changed.push((name.to_owned(), prev));
-    }
-
-    /// Whether any secret name in `reads` changed after `since_rev`.
-    pub(crate) fn stale(&self, reads: &StoreReadSet, since_rev: u64) -> bool {
-        debug_assert!(since_rev <= self.revision);
-        if self.revision <= since_rev {
-            return false;
-        }
-        match reads {
-            StoreReadSet::None => false,
-            StoreReadSet::All => true,
-            StoreReadSet::Names(names) => names
-                .iter()
-                .any(|name| self.changed_at.get(name).copied().unwrap_or(0) > since_rev),
-        }
     }
 
     /// The answer being made drew secure randomness (LLP 1069.005 D2): a

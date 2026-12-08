@@ -818,7 +818,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
       if (!globalThis.__exactProduction && DEVELOPMENT_STORE) refused = e;
       if (globalThis.__exactCommitTraps !== false && e instanceof EvaluationTrap) {
         refusalAlerted = refuseTrap(what, attempt.actions, e, quiet);
-      } else say(`refused ${what}: ${e.message}`);
+      } else if (!e?.deferBoot) say(`refused ${what}: ${e.message}`);
       // `String`: a TypeError's name too
       Why = why(step, e instanceof Refusal ? e.message : String(e));
       if (!(e instanceof Refusal)) console.error(e);

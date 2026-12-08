@@ -739,36 +739,79 @@ impl Module {
     /// its identity/grants. Hosts must use `new`/`loaded` with admitted metadata
     /// instead; discovering a grant does not authorize it on a device.
     pub fn inspect(bytecode: Vec<u8>) -> Result<Module, String> {
+        Self::inspect_inner(bytecode, None)
+    }
+
+    /// [`Module::inspect`] bounded by an interruptible execution deadline
+    /// covering module initialization (expo/exact#3608).
+    pub fn inspect_with_deadline(
+        bytecode: Vec<u8>,
+        deadline: std::time::Duration,
+    ) -> Result<Module, String> {
+        Self::inspect_inner(bytecode, Some(deadline))
+    }
+
+    /// Run `work` on this module under an interruptible execution deadline,
+    /// returning `(output, timed_out)`.
+    pub fn with_deadline<T>(
+        &mut self,
+        deadline: std::time::Duration,
+        work: impl FnOnce(&mut Self) -> T,
+    ) -> (T, bool) {
+        let watch = self.watch.clone();
+        watch::run_with_deadline(watch, deadline, || work(self))
+    }
+
+    fn inspect_inner(
+        bytecode: Vec<u8>,
+        deadline: Option<std::time::Duration>,
+    ) -> Result<Module, String> {
         // The bake's module never draws the agent's stream (LLP 1069.005 D2b).
         let mut module = Self::new(bytecode, "", "").with_agent_seed(None);
         module.host.baking = true;
         module.host.epoch_at_zero = 0.0;
-        let engine = module.load_engine()?;
-        module.app_id = engine.string("appId")?;
-        module.grants = engine.string("grants")?;
-        // The Canvas 2D roster (LLP 1056 D1): `{name: arity}`, read at build.
-        let roster = engine.string("surfacesJson")?;
-        if !roster.is_empty() {
-            let json: Json = serde_json::from_str(&roster)
-                .map_err(|e| format!("exact-js: app.ts `surfaces`: {e}"))?;
-            let object = json
-                .as_object()
-                .ok_or("exact-js: app.ts `surfaces` must map names to arities")?;
-            for (name, arity) in object {
-                let arity = arity
-                    .as_u64()
-                    .ok_or_else(|| format!("exact-js: surface `{name}`'s arity is not a count"))?;
-                module.canvas_surfaces.push((name.clone(), arity as usize));
+        let init = |module: &mut Module| -> Result<(), String> {
+            let engine = module.load_engine()?;
+            module.app_id = engine.string("appId")?;
+            module.grants = engine.string("grants")?;
+            // The Canvas 2D roster (LLP 1056 D1): `{name: arity}`, read at build.
+            let roster = engine.string("surfacesJson")?;
+            if !roster.is_empty() {
+                let json: Json = serde_json::from_str(&roster)
+                    .map_err(|e| format!("exact-js: app.ts `surfaces`: {e}"))?;
+                let object = json
+                    .as_object()
+                    .ok_or("exact-js: app.ts `surfaces` must map names to arities")?;
+                for (name, arity) in object {
+                    let arity = arity.as_u64().ok_or_else(|| {
+                        format!("exact-js: surface `{name}`'s arity is not a count")
+                    })?;
+                    module.canvas_surfaces.push((name.clone(), arity as usize));
+                }
             }
+            if module.app_id.is_empty() {
+                return Err("exact-js: the module exports no appId".into());
+            }
+            // A grant a device would refuse refuses the build instead: a native
+            // host that cannot parse the grants holds none of them.
+            ibex2::grant::GrantSet::parse(&exact_runner::io_grants(&module.grants))
+                .map_err(|e| format!("exact-js: app.ts `grants`: {e}"))?;
+            module.install(engine)?;
+            Ok(())
+        };
+        if let Some(limit) = deadline {
+            let watch = module.watch.clone();
+            let (res, timed_out) = watch::run_with_deadline(watch, limit, || init(&mut module));
+            if timed_out || module.watch.take() {
+                return Err(format!(
+                    "app.ts module initialization exceeded the {} ms web-bake deadline",
+                    limit.as_millis()
+                ));
+            }
+            res?;
+        } else {
+            init(&mut module)?;
         }
-        if module.app_id.is_empty() {
-            return Err("exact-js: the module exports no appId".into());
-        }
-        // A grant a device would refuse refuses the build instead: a native
-        // host that cannot parse the grants holds none of them.
-        ibex2::grant::GrantSet::parse(&exact_runner::io_grants(&module.grants))
-            .map_err(|e| format!("exact-js: app.ts `grants`: {e}"))?;
-        module.install(engine)?;
         Ok(module)
     }
 

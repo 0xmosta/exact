@@ -55,9 +55,14 @@ impl Fixture {
         });
         let answer = encode(2, &|w| {
             w.u8(0);
-            for _ in 0..4 {
+            for _ in 0..3 {
                 w.u32(0);
             }
+            w.u8(0);
+            w.u32(0);
+            w.u8(0);
+            w.u32(0);
+            w.u32(0);
             w.u8(0);
             w.string("");
             w.u8(0);

@@ -169,6 +169,11 @@ export function webSourceRoots(app, js, render = 'rust') {
   closure(recorded ?? webMetadata(SDK_ROOT), WEB_CRATES);
   const names = [];
   const data = rustDataOf(app.manifest);
+  // The JS build of an app with a Rust module bakes through exact-logic-bake (web-js/module.mjs `bakeRustPlan`),
+  // which no set holds.
+  const hasRust = Boolean(data || app.manifest.rust?.module);
+  const baker = js && !missing && hasRust ? ['exact-logic-bake'] : [];
+  if (baker.length) closure(webMetadata(SDK_ROOT), baker);
   if (data) names.push(data.krate);
   if (app.crate) {
     if (!js || authoredWebBake(resolve(app.dir, 'web'))) names.push(app.crate('web'));
@@ -229,7 +234,7 @@ export function webSourceRoots(app, js, render = 'rust') {
     if (kinds.some(k => builtKind.has(k))) return true;
     if (!kinds.includes('bin') || target['required-features']?.length) return false;
     if (renderBin && target.name === renderBin) return true;
-    return rootNames.has(pkg.name) && WEB_CRATES.includes(pkg.name);
+    return rootNames.has(pkg.name) && (WEB_CRATES.includes(pkg.name) || baker.includes(pkg.name));
   };
   const targetsOf = [];
   for (const { packages, rootNames } of workspaces) {

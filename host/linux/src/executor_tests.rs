@@ -189,6 +189,10 @@ fn replaced_rust_module_deadlines_time_out_on_native_executor() {
         w.u32(0); // topics
         w.u32(0); // entropy
         w.u32(0); // writes
+        w.u8(0); // unkeyed_read
+        w.u32(0); // read_keys
+        w.u8(0); // unkeyed_write
+        w.u32(0); // written_keys
         w.u32(0); // socket ops
         w.u8(0); // overload
         w.string("");
@@ -572,12 +576,16 @@ fn replaced_rust_module_keepalive_enforces_contract_on_native_executor() {
         to_c(w.into_vec())
     };
     let write_call_prefix = |w: &mut Writer| {
-        w.u8(0);
-        w.u32(0);
-        w.u32(0);
-        w.u32(0);
-        w.u32(0);
-        w.u8(0);
+        w.u8(0); // observed
+        w.u32(0); // topics
+        w.u32(0); // entropy
+        w.u32(0); // writes
+        w.u8(0); // unkeyed_read
+        w.u32(0); // read_keys
+        w.u8(0); // unkeyed_write
+        w.u32(0); // written_keys
+        w.u32(0); // socket ops
+        w.u8(0); // overload
         w.string("");
     };
     let metadata = encode(0, &|w| {

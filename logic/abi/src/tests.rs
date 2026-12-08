@@ -549,6 +549,10 @@ fn reserved_store_writes_are_refused_before_any_other_write_is_applied() {
         encoded.u8(1);
         encoded.string(value);
     }
+    encoded.u8(0); // unkeyed_read
+    encoded.u32(0); // read_keys
+    encoded.u8(0); // unkeyed_write
+    encoded.u32(0); // written_keys
     encode_result(&mut encoded, Ok(Answer::Now(Value::Unit)));
     let mut store = Store::new("secret.keep token\nsecret.keep exact.kept.hidden", []);
     assert!(call_reply(&encoded.into_vec(), &mut store).is_err());
@@ -824,6 +828,10 @@ fn invalid_held_results_are_refused_before_effects() {
         w.string("token");
         w.u8(1);
         w.string("private");
+        w.u8(0); // unkeyed_read
+        w.u32(0); // read_keys
+        w.u8(0); // unkeyed_write
+        w.u32(0); // written_keys
         w.u32(0); // socket operations
         w.u8(0);
         w.string("");
@@ -1041,7 +1049,7 @@ fn a_locked_name_crosses_the_seam_as_occupancy_alone() {
 
 #[test]
 fn cache_modes_cross_the_rust_module_seam() {
-    assert_eq!(ABI, 17);
+    assert_eq!(ABI, 18);
     let mut old = header(0).into_vec();
     old[..4].copy_from_slice(&(ABI - 1).to_le_bytes());
     assert!(matches!(reader(&old), Err(e) if e == "logic ABI version differs"));

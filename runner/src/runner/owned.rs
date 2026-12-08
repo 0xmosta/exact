@@ -24,6 +24,16 @@ use super::*;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
+/// Outcome of a live owned resource instance after a launch boot.
+#[derive(Clone, Debug, PartialEq)]
+pub enum OwnedLaunch {
+    /// Settled to a concrete value for its evaluated arguments.
+    Settled(Vec<Value>, Value),
+    /// Asked during launch but left pending, failed, showing a placeholder,
+    /// reading the store, or tainted for its evaluated arguments.
+    Unsettled(Vec<Value>),
+}
+
 /// The runner's row for one instance's request.
 #[derive(Clone)]
 #[cfg_attr(test, derive(Debug))]
@@ -392,6 +402,41 @@ impl<D: DataSource> Runner<D> {
             b.set_resource_initial(id, state.value.get(&self.plan));
             b.set_resource_initial_args(id, &state.args);
         }
+    }
+
+    /// Every live owned instance's launch outcome on this boot: `(plan_row,
+    /// Option<OwnedLaunch>)`. `None` when the instance was asleep;
+    /// `Unsettled(args)` when it was pending, failed, showed a placeholder,
+    /// read the store, or was tainted; `Settled(args, value)` when it
+    /// settled cleanly.
+    pub fn launch_owned_answers(&self, dated: &[bool]) -> Vec<(usize, Option<OwnedLaunch>)> {
+        let mut out = Vec::new();
+        for r in 0..self.resources.len() {
+            let Some(o) = self.owned_row(r).filter(|o| !o.gone) else {
+                continue;
+            };
+            let row = &self.resources[r];
+            let (clock, entropy) = self.resource_ambient_taint(r);
+            let skip = row.pending
+                || entropy
+                || clock
+                || row.store_reader
+                || dated.get(o.site) == Some(&true);
+            let outcome = if !o.want.open {
+                None
+            } else if skip || row.failed_args.is_some() {
+                Some(OwnedLaunch::Unsettled(o.want.args.clone()))
+            } else if let Some(state) = row.state.as_ref().filter(|s| !s.placeholder) {
+                Some(OwnedLaunch::Settled(
+                    state.args.clone(),
+                    state.value.get(&self.plan).clone(),
+                ))
+            } else {
+                Some(OwnedLaunch::Unsettled(o.want.args.clone()))
+            };
+            out.push((o.site, outcome));
+        }
+        out
     }
 
     /// Each live instance request, for the agent's `state` (D8): its

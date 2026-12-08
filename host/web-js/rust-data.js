@@ -3,7 +3,7 @@ import { rustGrantSet } from './admission-data.js';
 import { boundedHttpBody, longPollRefusal, streamed } from './http-body.js';
 import { rt } from './rt-link.js'; // (rt.js's own, as a lazy chunk takes them)
 import { heldReply } from './held.js';
-// A Rust data module on the JS runtime (LLP 1029.000's seam, ABI 17,
+// A Rust data module on the JS runtime (LLP 1029.000's seam, ABI 18,
 // `logic/abi/src/lib.rs`): the app's module wasm (importing at most the closed
 // deterministic host table, which rust-host.js supplies where the module
 // imports from it; LLP 1069.005 D5) and its plan's source
@@ -11,7 +11,7 @@ import { heldReply } from './held.js';
 // activated, every answer is a synchronous call, as the runner's
 // `DataSource::answer` is. Until then the runtime shows its compiled value or
 // placeholder and asks again at `ready`.
-const ABI = 17, MAX_MESSAGE = 16 << 20, utf8 = new TextEncoder(), text = new TextDecoder(), CALL = Symbol('call'), TARGET = Symbol('target'), CALL_ID = Symbol.for('exact.call-id');
+const ABI = 18, MAX_MESSAGE = 16 << 20, MAX_OBSERVED_KEYS = 4096, utf8 = new TextEncoder(), text = new TextDecoder(), CALL = Symbol('call'), TARGET = Symbol('target'), CALL_ID = Symbol.for('exact.call-id');
 // `Request::refused_stand_in_at`'s stand-ins, by index: each refused in one rule's words (`timeoutRefusal`, then
 // `keepaliveRefusal`), as the runner's are.
 const REFUSED = 'https://refused.invalid/', REFUSED_STAND_INS = [
@@ -419,6 +419,17 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
       const v = tag & 1 ? r.str() : null;
       if (!admitsSecret(rustGrantSet, k)) throw new Error(`secret ${k} is not granted`);
       writes.push([k, v]);
+    }
+    if (r.u8() > 1) throw new Error('invalid read-keys flag');
+    const readKeyCount = r.u32();
+    if (readKeyCount > MAX_OBSERVED_KEYS) throw new Error(`read-keys count ${readKeyCount} exceeds ${MAX_OBSERVED_KEYS}`);
+    for (let n = readKeyCount; n--;) r.str();
+    if (r.u8() > 1) throw new Error('invalid written-keys flag');
+    const writtenKeyCount = r.u32();
+    if (writtenKeyCount > MAX_OBSERVED_KEYS) throw new Error(`written-keys count ${writtenKeyCount} exceeds ${MAX_OBSERVED_KEYS}`);
+    for (let n = writtenKeyCount; n--;) {
+      const k = r.str();
+      if (!admitsSecret(rustGrantSet, k)) throw new Error(`secret ${k} is not granted`);
     }
     const { ops, invalid } = socketOps(r);
     let out;

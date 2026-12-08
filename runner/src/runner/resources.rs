@@ -104,6 +104,14 @@ pub(crate) struct ResourceRow {
 }
 
 impl<D: DataSource> Runner<D> {
+    /// Whether declared resource `name` is currently asleep behind a closed `when` gate.
+    pub fn resource_is_asleep(&self, name: &str) -> bool {
+        self.resource_rows()
+            .position(|r| self.plan.str(r.name) == name)
+            .and_then(|i| self.resources[i].state.as_ref())
+            .is_some_and(|r| r.asleep)
+    }
+
     /// The plan row declaring a resource, shared by its runtime members and instances.
     pub(super) fn resource_site(&self, i: usize) -> usize {
         match self.owned_row(i) {
@@ -217,8 +225,15 @@ impl<D: DataSource> Runner<D> {
     ) -> Result<Answer, DataError> {
         let call = self.next_call;
         self.next_call = call.checked_add(1).expect("call id counter exhausted");
+        let site = match target {
+            Target::Resource(i) => Some(self.resource_site(i)),
+            _ => None,
+        };
         let mut answer = self.with_source_store(Some(call), |r| {
-            r.data.answer_for(target, &mut r.store, source, args)
+            r.store.set_resource_site(site);
+            let out = r.data.answer_for(target, &mut r.store, source, args);
+            r.store.set_resource_site(None);
+            out
         })?;
         if let Answer::Later(request) = &mut answer {
             request.call = crate::CallId(Some(call));

@@ -33,6 +33,9 @@ import {
   Hooks,
   presentArm,
   presentRows,
+  data,
+  Refused,
+  Restoring,
   Why,
   startLate,
   Origin,
@@ -49,7 +52,7 @@ export let Booting = false,
   start = null,
   // Whether the boot adopted the rendered page, so its document is the one the server sent (marks.js)
   Adopted = false;
-export const booting = () => Booting;
+export const booting = () => Booting && !Restoring;
 export let Adopt = false,
   // The parents whose rows a keyed list adopted: one holding rows past the list's (a page built ahead, opened at a
   // query it was not built at) is no projection of this plan either (`mount`).
@@ -718,7 +721,7 @@ export const ahead = (work, waits) =>
         post(next);
       }));
 /** Build the view into `#exact-root` and start the clock. */
-export function mount(f) {
+export function mount(f, after, defer) {
   const root = document.getElementById('exact-root');
   // A press on a `retainFocus` node keeps the focus where it is (an
   // editor's), as the web host's glue does: the browser's focus move on
@@ -743,7 +746,6 @@ export function mount(f) {
       }
     }
   }
-  let built = false;
   if (EARLY_FOCUS) checkpoint();
   // The reader's acts are taken before the boot changes the document: emptying it blurs its focused field, which is no
   // act of the reader's.
@@ -752,12 +754,6 @@ export function mount(f) {
   // rendered at another location or without its named answers.
   if (checkpoint().afresh || (!Documents && document.querySelector('script[type="application/vnd.exact.checkpoint"]')))
     root.textContent = '';
-  Adopt = !!(checkpoint().kept && root.firstChild);
-  // Elapsed time continues from where a render's clock stopped.
-  start = clock.start = performance.now() - clock.now;
-  const adopting = Adopt;
-  AdoptBy = performance.now() + ADOPT_MS;
-  Booting = true;
   const bootCause = Origin.current ?? Origin.cause();
   // End the view if its commit is refused after `scope` returns (the list check below, settlement, or its tree
   // update), before rollback settles and flushes; a throw inside `f` ends its scope in `scope`.
@@ -765,84 +761,119 @@ export function mount(f) {
     const view = scope(() => f(root));
     stood(Object.assign(() => {}, { refused: () => { if (!view.gone) end(view); } }));
   };
-  const endStage = !globalThis.__exactProduction && adopting ? stageConsole?.() : null;
-  if (!globalThis.__exactProduction) setQuiet?.(2);
-  let booted = Origin.as(bootCause, () =>
-    commit(
-      () => {
-        startLate();
-        buildView();
-        for (const p of AdoptedLists) {
-          let n = at(p);
-          while (n && n.nodeType !== 1) n = n.nextSibling;
-          if (n) throw new Mismatch("adoption: a list's document holds more rows than its items");
-        }
-        built = true;
-      },
-      adopting ? 'adopt' : 'boot',
-    ),
-  );
-  if (!globalThis.__exactProduction) setQuiet?.(0);
-  AdoptedLists.clear();
-  Adopt = false;
-  AdoptBy = Infinity;
-  if (!built || booted === false) {
-    Lazy.length = LazyAt = 0;
-    LazyRows.clear();
-    if (BOOT_AUTOFOCUS) LazyLists.clear();
-  }
-  Adopted = adopting && built && booted !== false;
-  if (!Adopted) Hooks.adopted?.(false);
-  if (!globalThis.__exactProduction) endStage?.(Adopted);
-  if (!built && adopting) {
-    // The document isn't this plan's projection: build afresh (and say so).
-    say(`adoption abandoned ${Why}`);
-    root.textContent = '';
+  const attempt = fresh => {
+    let built = false;
+    Adopt = !fresh && !!(checkpoint().kept && root.firstChild);
+    // Elapsed time continues from where a render's clock stopped.
+    start = clock.start = performance.now() - clock.now;
+    const adopting = Adopt;
+    AdoptBy = performance.now() + ADOPT_MS;
+    Booting = true;
+    const endStage = !globalThis.__exactProduction && adopting ? stageConsole?.() : null;
     if (!globalThis.__exactProduction) setQuiet?.(2);
-    booted = Origin.as(bootCause, () =>
-      commit(() => {
-        startLate();
-        buildView();
-        built = true;
-      }, 'boot'),
+    let booted = Origin.as(bootCause, () =>
+      commit(
+        () => {
+          startLate();
+          buildView();
+          for (const p of AdoptedLists) {
+            let n = at(p);
+            while (n && n.nodeType !== 1) n = n.nextSibling;
+            if (n) throw new Mismatch("adoption: a list's document holds more rows than its items");
+          }
+          built = true;
+        },
+        adopting ? 'adopt' : 'boot',
+      ),
     );
     if (!globalThis.__exactProduction) setQuiet?.(0);
-  }
-  // A boot whose settlement refused (a derive outside its type) is refused whole, as `Runner::boot` fails: nothing
-  // shows.
-  Booting = false;
-  if (!built || booted === false) {
-    if (EARLY_FOCUS) replay?.(null);
+    AdoptedLists.clear();
+    Adopt = false;
+    AdoptBy = Infinity;
+    if (!built || booted === false) {
+      Lazy.length = LazyAt = 0;
+      LazyRows.clear();
+      if (BOOT_AUTOFOCUS) LazyLists.clear();
+    }
+    Adopted = adopting && built && booted !== false;
+    if (!Adopted) Hooks.adopted?.(false);
+    if (!globalThis.__exactProduction) endStage?.(Adopted);
+    if (!built && adopting && !Refused?.deferBoot) {
+      // The document isn't this plan's projection: build afresh (and say so).
+      say(`adoption abandoned ${Why}`);
+      root.textContent = '';
+      if (!globalThis.__exactProduction) setQuiet?.(2);
+      booted = Origin.as(bootCause, () =>
+        commit(() => {
+          startLate();
+          buildView();
+          built = true;
+        }, 'boot'),
+      );
+      if (!globalThis.__exactProduction) setQuiet?.(0);
+    }
+    Booting = false;
+    return built && booted !== false;
+  };
+  const finishMount = () => {
+    // the runner's journal line (LLP 1012 logs)
+    say(`boot: ${root.getElementsByTagName('*').length} nodes, epoch ${clock.epoch}`);
+    if (Adopted) say('adopted the document');
+    // Rows waiting are in flight, for the agent's `clock settle`.
+    if (Lazy.length) {
+      inflight.n++;
+      Documents?.hear(root, Waiting);
+      LazyTask = post(slice);
+    }
+    root.dataset.bootMs = String(Math.round(performance.now()));
+    // The document's autofocus (LLP 1035.000 D9), then each commit's mounts (`commit`, focus.js). A rendered page offers
+    // it once the rows the reader reached are adopted and before the reader's early acts replay (page-checkpoint.js).
+    // Replay pre-activation input before reconciling resting hover, including lazy rows adopted during replay,
+    // so a later pointer move cannot run a hover handler that removes an earlier click's target.
+    let replayed = false;
+    Replaying = true;
+    try {
+      if (BOOT_AUTOFOCUS && replay) replay(bootAutofocus, Adopted);
+      else {
+        autofocus(root);
+        replay?.();
+      }
+      replayed = true;
+    } finally {
+      Replaying = false;
+      if (Adopted) Hooks.adopted?.(replayed);
+    }
+    return after?.();
+  };
+  const qBefore = data.q.length;
+  if (!attempt(false)) {
     root.textContent = '';
+    if (defer && Refused?.deferBoot) {
+      data.q.length = qBefore;
+      for (const r of Resources) r.waiting = false;
+      defer(() => {
+        data.skipBaked = true;
+        let ok;
+        try {
+          ok = attempt(true);
+        } finally {
+          data.skipBaked = false;
+        }
+        if (!ok) {
+          if (EARLY_FOCUS) replay?.(null);
+          root.textContent = '';
+          throw new Error(`boot refused ${Why}`);
+        }
+        return finishMount();
+      });
+      return null;
+    }
+    if (EARLY_FOCUS) replay?.(null);
+    // A boot whose settlement refused (a derive outside its type) is refused whole, as `Runner::boot` fails: nothing
+    // shows.
     throw new Error(`boot refused ${Why}`);
   }
-  // the runner's journal line (LLP 1012 logs)
-  say(`boot: ${root.getElementsByTagName('*').length} nodes, epoch ${clock.epoch}`);
-  if (Adopted) say('adopted the document');
-  // Rows waiting are in flight, for the agent's `clock settle`.
-  if (Lazy.length) {
-    inflight.n++;
-    Documents?.hear(root, Waiting);
-    LazyTask = post(slice);
-  }
-  root.dataset.bootMs = String(Math.round(performance.now()));
-  // The document's autofocus (LLP 1035.000 D9), then each commit's mounts (`commit`, focus.js). A rendered page offers
-  // it once the rows the reader reached are adopted and before the reader's early acts replay (page-checkpoint.js).
-  // Replay pre-activation input before reconciling resting hover, including lazy rows adopted during replay,
-  // so a later pointer move cannot run a hover handler that removes an earlier click's target.
-  let replayed = false;
-  Replaying = true;
-  try {
-    if (BOOT_AUTOFOCUS && replay) replay(bootAutofocus, Adopted);
-    else {
-      autofocus(root);
-      replay?.();
-    }
-    replayed = true;
-  } finally {
-    Replaying = false;
-    if (Adopted) Hooks.adopted?.(replayed);
-  }
+  return finishMount();
 }
 /** The page's checkpoint (LLP 1048.000 D6; page-checkpoint.js `read`), read once: none on a page whose plan renders no
  * document, which links no reader. */

@@ -18,7 +18,7 @@ import { rustCards } from '../../scripts/rust.mjs';
 import { webEnvelope } from '../web/serve.mjs';
 
 const ROOT = resolve(import.meta.dir, '../..');
-const ABI = 17;
+const ABI = 18;
 const chromeTest = need('chrome', chromium().unavailable);
 
 // Minimal Wasm binary encoder for focused import-table tests (no external wat binary required).
@@ -47,10 +47,10 @@ function encodeUnit() {
   return [...buf];
 }
 function encodeNumberReply(val = 0) {
-  // op 2 reply: abi(4) + kind=2(1) + obs=0(1) + topics=0(4) + draws=0(4) + writes=0(4) + ops=0(4) + over=0(1) + why=""(4) + tag=0(1) + numTag=0(1) + f64(8)
-  const buf = new Uint8Array(37), d = new DataView(buf.buffer);
-  d.setUint32(0, ABI, true); buf[4] = 2; buf[27] = 0; buf[28] = 0;
-  d.setFloat64(29, val, true);
+  // op 2 reply: abi(4) + kind=2(1) + obs=0(1) + topics=0(4) + draws=0(4) + writes=0(4) + readKeys=(1+4) + writtenKeys=(1+4) + ops=0(4) + over=0(1) + why=""(4) + tag=0(1) + numTag=0(1) + f64(8)
+  const buf = new Uint8Array(47), d = new DataView(buf.buffer);
+  d.setUint32(0, ABI, true); buf[4] = 2; buf[37] = 0; buf[38] = 0;
+  d.setFloat64(39, val, true);
   return [...buf];
 }
 
@@ -467,9 +467,9 @@ test('host/web/rust-glue.js wires closed 4-import table and refuses overlay ambi
   };
   const callReq = req(3, 'valid');
   const replyLen = runtime.call(id, 0, write(callReq));
-  expect(replyLen).toBe(37);
+  expect(replyLen).toBe(47);
   expect(runtime.read(id, 1024, replyLen)).toBe(0);
-  expect(new DataView(mem.buffer, 1024, replyLen).getFloat64(29, true)).toBe(1250);
+  expect(new DataView(mem.buffer, 1024, replyLen).getFloat64(39, true)).toBe(1250);
 
   // Overlay op 5 calling exact_clock.now fails (returns 0xffffffff).
   const overlayReq = req(5, 'valid');

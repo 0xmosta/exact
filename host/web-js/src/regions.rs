@@ -314,6 +314,7 @@ impl Em<'_> {
                 name,
                 &path,
                 scope,
+                self.baked,
                 &mut self.uses,
             )?);
         }

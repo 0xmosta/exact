@@ -373,13 +373,17 @@ export function res(
     // `fail` holds the message too: a `failure(x)` reader is asked again when only it changes
     failure = () => (r.failed ? [r.failed, r.code ?? 'error', r.error ?? 'it failed', r.reason ?? ''] : null);
   const hold = () => {
-    if (r.value !== undefined) return;
-    // a placeholder until an answer lands: what time-to-interactive waits for (marks.js)
-    r.placeholder = true;
-    const v = typeof ph === 'function' ? ph() : ph;
-    if (v === undefined) throw new Failed(`${name} answers later and has nothing to show; give it an \`else\``);
-    r.value = v;
-    Inspections.placeholder(r);
+    if (r.value === undefined) {
+      // a placeholder until an answer lands: what time-to-interactive waits for (marks.js)
+      r.placeholder = true;
+      const v = typeof ph === 'function' ? ph() : ph;
+      if (v === undefined) throw new Failed(`${name} answers later and has nothing to show; give it an \`else\``);
+      r.value = v;
+      Inspections.placeholder(r);
+    } else if (r.placeholder && r.stand !== 'build' && typeof ph === 'function') {
+      const v = ph();
+      if (v !== undefined) r.value = v;
+    }
   };
   // `id`: the call arguments, `with` aside (`current`, LLP 1161.001); `asleep`: a closed `when`, the value kept (but a
   // build-time one never shown, D4) and no answer, a request let go but an upload's (LLP 1161.002 D2)
@@ -533,7 +537,7 @@ export function res(
         const a = (r.asked = args());
         // A refused commit's settle asks nothing, and the next commit reads this again; one waiting for its source is
         // asked as the source becomes ready (`data.ready`).
-        if (Restoring && !r.waiting) unasked(m.n);
+        if (Restoring && (!r.waiting || Refused?.deferBoot)) unasked(m.n);
         // Hold the landed value during its own reply commit and outside commits
         // (while the tree flushes); a later commit must still evaluate new arguments
         // so refusals roll back immediately.
@@ -559,7 +563,10 @@ export function res(
           r.error = r.code = r.reason = undefined;
         }
         flag(fail, failure());
-        if (r.failed) return r.value;
+        if (r.failed) {
+          if (r.placeholder) hold();
+          return r.value;
+        }
         try {
           checkArguments(name, a);
         } catch (e) {
@@ -590,7 +597,10 @@ export function res(
             if (root && r.stand === 'build') flag(pend, false);
             return r.value;
           }
-          if (r.ticket && equal(a, r.ticket.args)) return r.value;
+          if (r.ticket && equal(a, r.ticket.args)) {
+            if (r.placeholder) hold();
+            return r.value;
+          }
         }
         // A later commit that asks the resource again supersedes any deferred
         // follow-up while preserving an owed forced refresh policy and cause.
@@ -627,9 +637,10 @@ export function res(
           if (data.threwClock?.()) r.clock = true;
           for (const t of data.threwWatches?.() ?? []) (r.watches ??= new Set()).add(t);
           if (e instanceof Refusal && !(reconciling && e instanceof Failed)) throw e;
-          if (e.refuse && !reconciling) throw new Failed(`resource ${name}: ${e.message}`);
-          if (globalThis.__exactRender || e?.sourceFault) hold();
+          if (e.refuse && !reconciling && !r.deferred) throw new Failed(`resource ${name}: ${e.message}`);
+          if (globalThis.__exactRender || e?.sourceFault || r.placeholder) hold();
           // its newest ask failed: an older one in flight is let go
+          r.deferred = null;
           return Origin.as(cause, () => fails(a, String(e?.message ?? e), failureCode(e), failureReason(e)));
         }
         // a fresh answer's topics replace the last's (LLP 1016.002 D2), a later turn's joining them
@@ -688,6 +699,7 @@ export function res(
           r.ticket.args = a;
           if (ans.req && r.ticket.req && CALL_ID in ans.req) r.ticket.req[CALL_ID] = ans.req[CALL_ID];
           r.ticket.generation = r.inspection?.request;
+          if (r.placeholder) hold();
           return data.uploads.kept(r, a, ans);
         }
         if (ans && (ans.req || ans.promise || ans.stream)) {
@@ -738,7 +750,14 @@ export function res(
         }
         const shown = (baked || (root && r.stand === 'build')) && eq(a, r.settled);
         r.launch = !forced && waited !== false;
-        if (!shown) hold();
+        if (!shown) {
+          try {
+            hold();
+          } catch (e) {
+            if (booting() && data.deferBoot && e instanceof Failed) e.deferBoot = true;
+            throw e;
+          }
+        }
         flag(pend, !shown);
         // a build-time answer stands in for any arguments until the source answers, as the runner's `stale`
         if (r.stand === 'build') r.stale = true;
@@ -750,6 +769,7 @@ export function res(
           data.ready(() => {
             r.waiting = false;
             if (globalThis.__exactRender) notifySettle();
+            if (!r.deferred) return;
             const readyCause = r.deferred?.[0] ?? r.askCause ?? Origin.person();
             r.forced = r.reconciling = true;
             r.baked ||= shown;

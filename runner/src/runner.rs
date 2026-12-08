@@ -132,6 +132,7 @@ mod media_session;
 pub mod outstanding;
 mod overrun;
 mod owned;
+pub use owned::OwnedLaunch;
 mod owned_sends;
 mod owned_tasks;
 mod page;

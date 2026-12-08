@@ -249,6 +249,8 @@ mod page_transition;
 mod pan;
 mod pan_release;
 mod parallel;
+mod partial_bake;
+mod partial_bake_launch;
 mod passkeys;
 mod payments;
 mod pedometer;

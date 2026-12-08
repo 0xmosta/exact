@@ -54,8 +54,10 @@ pub const GPU_MODULE_ABI: u32 = 1;
 /// protocol names (LLP 1016.000), preload-name tag 13 (LLP 1162.000 D1),
 /// prefetch tag 14 (D5), held-mark tag 15 (LLP 1016.000 D9), request and
 /// stream idle deadline tags 19 and 20 (LLP 1016 D4, LLP 1016.000 D11), the
-/// host's call id on operations 3 and 4 (LLP 1029.000 §3, #3534), and the
-/// app's moved web callback after it (`Store::web_callback`).
+/// host's call id on operations 3 and 4 (LLP 1029.000 §3, #3534), keepalive
+/// tags 21 and 22 (LLP 1016 D4, #3606), the app's moved web callback
+/// (`Store::web_callback`), and per-key secret read/write observations on call
+/// replies (#3608).
 pub(crate) const RUST_ABI: u32 = exact_logic_abi::ABI;
 /// The domain separator over the canonical inputs.
 const DOMAIN: &str = "exact2 compatibility id v1\n";

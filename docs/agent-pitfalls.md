@@ -2486,6 +2486,18 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
   instead, and registers its tools once the page has loaded and is idle. (Exact Bistro, a WebMCP
   demo site, 2026-11-12.)
 
+- **A Rust `else source()` row that cannot answer deterministically at build fails the web build.** The
+  page loads a Rust module after its first frame, so the web build asks a fresh module session for `/`,
+  each static client route, any client-rendered `notfound` route, and each supported locale table, keeping
+  pure launch answers for each baked route's first frame while leaving `out/app.plan` and the JS server
+  bundle unbaked for `render=build` and `render=request` (running all fallbacks live when any `else` row
+  writes the store or depends on device inputs, and deferring boot if a browser-evaluated argument misses
+  the baked table; beside `app.ts`, Rust-owned `else` rows validate through both providers and run live
+  once the module loads). A Rust `else` source that answers `Answer::Later`, fails, reads the ambient clock,
+  or draws randomness (directly, through module state, through a tainted argument, or by reading a tainted
+  `secret.keep` key) on any route or locale fails the build by name. Answer it with `Answer::Now` from
+  compiled data, or write `else empty(…)`. (expo/exact#3608, 2026-12-06.)
+
 ## Working on Exact itself
 
 - **SwiftPM imports need more than Swift module paths.** An App Intents

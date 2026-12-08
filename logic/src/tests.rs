@@ -247,6 +247,11 @@ pub(crate) fn wasm_with_contract(call: &str, stateless: bool) -> Vec<u8> {
         w.string("token");
         w.u8(1);
         w.string("new");
+        // No per-key read/write observations beyond the write above.
+        w.u8(0);
+        w.u32(0);
+        w.u8(0);
+        w.u32(0);
         // No socket operation, no overload (LLP 1016.003 D5).
         w.u32(0);
         w.u8(0);
@@ -596,6 +601,10 @@ fn wasm_closed_host_imports_work_and_enforce_bounds_overlay_and_taint() {
         w.u32(0); // no topics
         w.u32(0); // no abi draws (host-side taint must still catch ambient calls)
         w.u32(0); // no writes
+        w.u8(0); // unkeyed_read
+        w.u32(0); // no read_keys
+        w.u8(0); // unkeyed_write
+        w.u32(0); // no written_keys
         w.u32(0); // no socket ops
         w.u8(0); // no overload
         w.string("");

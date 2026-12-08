@@ -2352,6 +2352,7 @@ name = "exact-logic-bake"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-data",
  "exact-logic",
  "exact-runner",
  "libc",

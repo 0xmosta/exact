@@ -130,6 +130,10 @@ fn invalid_deadline_results_and_unknown_tags_are_refused_before_effects() {
         w.string("token");
         w.u8(1);
         w.string("private");
+        w.u8(0);
+        w.u32(0);
+        w.u8(0);
+        w.u32(0);
         w.u32(0);
         w.u8(0);
         w.string("");
@@ -261,10 +265,10 @@ fn requests_without_deadlines_keep_origin_main_bytes() {
 #[test]
 fn keepalive_crosses_the_rust_module_seam_and_rejects_invalid_frames() {
     use exact_runner::MAX_KEEPALIVE_BYTES;
-    assert_eq!(ABI, 17);
-    let mut abi16 = header(0).into_vec();
-    abi16[..4].copy_from_slice(&16u32.to_le_bytes());
-    assert!(matches!(reader(&abi16), Err(e) if e == "logic ABI version differs"));
+    assert_eq!(ABI, 18);
+    let mut abi17 = header(0).into_vec();
+    abi17[..4].copy_from_slice(&17u32.to_le_bytes());
+    assert!(matches!(reader(&abi17), Err(e) if e == "logic ABI version differs"));
 
     let round_trip = |answer: Answer, expected_tag: u8| {
         let mut encoded = Writer::default();
