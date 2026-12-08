@@ -14,6 +14,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -259,5 +261,52 @@ class AndroidWriteTest {
         release.countDown()
         assertEquals("AbortError: a later write superseded it", refusal(settle { answers[8] }))
         assertEquals("copied later", clipText())
+    }
+
+    @Test @Config(shadows = [Host::class, Board::class, AndroidProbeTest.AgentNative::class, AndroidProbeTest.AgentEnv::class])
+    fun underTheAgentAWriteMovesTheChangeTokenAndACopyClearsItsHtml() {
+        assertTrue(AgentClipboard.active)
+        // A probe needs a resumed, focused, unlocked foreground, as AndroidProbeTest sets it up.
+        Extensions.started()
+        Extensions.resumed()
+        Extensions.windowFocusChanged(true)
+        shadowOf(activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
+        val probes = ClipboardModule(ExtensionContext(activity.applicationContext, "clipboard"))
+        fun probe(name: String, args: JSONObject): JSONObject {
+            var result: JSONObject? = null
+            probes.later(name, args) { result = it }
+            return settle { result }
+        }
+        fun token() = probe("changeCount", JSONObject()).getString("exact:answer")
+        fun has(type: String) = probe("has", JSONObject().put("type", type)).getBoolean("exact:answer")
+        try {
+        val before = token()
+        assertEquals("{}", write(JSONObject().put("text/html", "<b>bold</b>")).toString())
+        val written = token()
+        assertNotEquals(before, written)
+        assertEquals("<b>bold</b>", AgentClipboard.html)
+        // D6a: `has` answers only the types `read()` returns; the clip's plain text is one, its HTML is not.
+        assertTrue(has("text/plain"))
+        assertFalse(has("text/html"))
+        // A refused write leaves the token as it was.
+        assertEquals("NotAllowedError", write(JSONObject().put("image/png", "app:/red.png")).getString("error"))
+        assertEquals(written, token())
+        // A write superseded by a later copy lands nothing: only the copy moves the token, and it clears the HTML.
+        val answers = mutableMapOf<Int, JSONObject>()
+        val release = holdWorker()
+        send(9, JSONObject().put("text/html", "<b>earlier</b>"), answers)
+        AgentClipboard.copy(activity, label, "copied")
+        val copied = token()
+        assertNotEquals(written, copied)
+        assertNull(AgentClipboard.html)
+        release.countDown()
+        assertEquals("AbortError: a later write superseded it", refusal(settle { answers[9] }))
+        assertEquals(copied, token())
+        assertEquals("copied", AgentClipboard.text)
+        } finally {
+            probes.destroy {}
+            Extensions.paused()
+            Extensions.stopped(false)
+        }
     }
 }
