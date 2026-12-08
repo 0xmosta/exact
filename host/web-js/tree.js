@@ -1,7 +1,7 @@
 // The element tree: elements built or adopted from a rendered page, their props and styles, and view ids.
 import { markdownText } from './markdown.js';
 import { oneActivation, suppressedInvocation, releaseAsset as rel, assetUrl } from './elements.js';
-import { listRow, listOwner, fieldText, renderMarkup, adoptVirtualRowPosition, authorRole, projectedRole, linkHref, htmlAnchor, writeLinkHref, refreshLinkHrefs } from './navigation.js';
+import { listRow, listOwner, fieldText, renderMarkup, adoptVirtualRowPosition, authorRole, projectedRole, linkHref, htmlAnchor, writeLinkHref } from './navigation.js';
 import { Refusal } from './shape.js';
 import { declare } from './declarations.js';
 import { backdropValue as backdropCss } from './backdrop.js';
@@ -456,7 +456,7 @@ export function controlValue(e, f) {
 }
 /** A reader uses built pieces; new text loads the parser on demand. */
 export function md(e, f, prepared) {
-  markdownText(e, f, prepared, { effect, inflight, adopting, renderMarkup, refreshLinkHrefs });
+  markdownText(e, f, prepared, { effect, inflight, adopting, renderMarkup });
 }
 /** Views by id, one id space for the agent and the GPU module (the web
  * host's `exact.views`): an element gets an id when either first asks. */

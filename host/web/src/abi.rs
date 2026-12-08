@@ -52,6 +52,8 @@ pub struct Bridge<D: DataSource> {
     pan: crate::pan_velocity::PanVelocity,
     /// The page's clock while it owns time, kept for every boot (`clock.rs`)
     live_clock: Option<fn() -> f64>,
+    /// The page's scheme (`"http:"` or `"https:"`), set before boot for slashless links.
+    page_protocol: Option<&'static str>,
     input: Vec<u8>,
     output: Vec<u8>,
 }
@@ -86,6 +88,7 @@ impl<D: DataSource> Bridge<D> {
             links: crate::HostLinks::CORE,
             pan: crate::pan_velocity::PanVelocity::new(),
             live_clock: None,
+            page_protocol: None,
             input: Vec::new(),
             output: Vec::new(),
         }
@@ -118,6 +121,15 @@ impl<D: DataSource> Bridge<D> {
     /// Screen orientation for the next boot or resize.
     pub fn set_orientation(&mut self, code: u32) {
         self.preferences.orientation = exact_runner::ScreenOrientation::from_code(code);
+    }
+
+    /// The page's URL protocol for the next boot: 1 `http:`, 2 `https:`, 0 unknown.
+    pub fn set_page_protocol(&mut self, code: u32) {
+        self.page_protocol = match code {
+            1 => Some("http:"),
+            2 => Some("https:"),
+            _ => None,
+        };
     }
 
     /// The page's `update` media feature for the next boot or resize (0 = fast, 1 = slow, 2 = none).
@@ -298,29 +310,31 @@ impl<D: DataSource> Bridge<D> {
             .host
             .as_ref()
             .map(|host| host.runner().reboot_sequence());
-        let booted = exact_runner::time::launching_with(launch_facts, || match checkpoint {
-            Some((digest, page)) => Host::boot_checkpoint_linked(
-                self.links,
-                plan,
-                data,
-                &page,
-                &digest,
-                sequence.as_ref(),
-                snapshot,
-                self.compat,
-                viewport,
-                launch,
-            ),
-            None => Host::boot_linked(
-                self.links,
-                plan,
-                data,
-                sequence.as_ref(),
-                snapshot,
-                self.compat,
-                viewport,
-                launch,
-            ),
+        let booted = crate::host::with_page_protocol(self.page_protocol, || {
+            exact_runner::time::launching_with(launch_facts, || match checkpoint {
+                Some((digest, page)) => Host::boot_checkpoint_linked(
+                    self.links,
+                    plan,
+                    data,
+                    &page,
+                    &digest,
+                    sequence.as_ref(),
+                    snapshot,
+                    self.compat,
+                    viewport,
+                    launch,
+                ),
+                None => Host::boot_linked(
+                    self.links,
+                    plan,
+                    data,
+                    sequence.as_ref(),
+                    snapshot,
+                    self.compat,
+                    viewport,
+                    launch,
+                ),
+            })
         });
         match booted {
             Ok((host, batch)) => {
@@ -355,17 +369,19 @@ impl<D: DataSource> Bridge<D> {
                 .rsplit('\n')
                 .next()
                 .is_some_and(|l| !l.is_empty() && l != "/");
-        let booted = exact_runner::time::launching_with(launch_facts, || {
-            Host::boot_linked(
-                self.links,
-                &plan,
-                data,
-                carried.as_ref(),
-                snapshot,
-                self.compat,
-                viewport,
-                launch,
-            )
+        let booted = crate::host::with_page_protocol(self.page_protocol, || {
+            exact_runner::time::launching_with(launch_facts, || {
+                Host::boot_linked(
+                    self.links,
+                    &plan,
+                    data,
+                    carried.as_ref(),
+                    snapshot,
+                    self.compat,
+                    viewport,
+                    launch,
+                )
+            })
         });
         match booted {
             Ok((host, batch)) => {
@@ -1263,6 +1279,12 @@ macro_rules! host {
         #[no_mangle]
         pub extern "C" fn exact_set_page(bits: u32) -> u32 {
             EXACT_BRIDGE.with(|b| b.borrow_mut().set_page(bits))
+        }
+
+        /// The page's URL protocol for the next boot: 1 `http:`, 2 `https:`, 0 unknown.
+        #[no_mangle]
+        pub extern "C" fn exact_set_page_protocol(code: u32) {
+            EXACT_BRIDGE.with(|b| b.borrow_mut().set_page_protocol(code));
         }
 
         /// The root font size in CSS pixels (LLP 1069.000 D3); returns the

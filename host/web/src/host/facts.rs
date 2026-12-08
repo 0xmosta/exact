@@ -24,4 +24,26 @@ impl<D: DataSource> Host<D> {
         };
         Some(self.batch_for(&receipts, error.as_deref()))
     }
+
+    pub(super) fn image_hints(
+        &self,
+        id: ViewId,
+        node_type: NodeType,
+        props: &mut exact_kernel::SortedMap<String, String>,
+    ) {
+        if node_type != NodeType::Image {
+            return;
+        }
+        let decoding = element::image_decoding(props.get("decoding").map(String::as_str));
+        let repeated = self
+            .runner
+            .plan_site_of(id)
+            .is_some_and(|site| exact_runner::rows::repeated(self.runner.plan(), site));
+        if decoding != "sync" && repeated {
+            props.insert("loading".into(), "lazy".into());
+        } else {
+            props.remove("loading");
+        }
+        props.insert("decoding".into(), decoding.into());
+    }
 }

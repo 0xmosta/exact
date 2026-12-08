@@ -90,6 +90,78 @@ pub(super) fn parsed(href: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Whether `href` leaves the app on a page served under `protocol` (`"http:"`
+/// or `"https:"`, or `None` when unknown): a network-path or `http(s)://` URL,
+/// or a slashless `http(s):` URL whose scheme differs from `protocol`
+/// (`urls.js` `leavesApp`).
+pub fn leaves_app_for(href: &str, protocol: Option<&str>) -> bool {
+    let url = parsed(href);
+    let (scheme, rest) = if url
+        .get(..5)
+        .is_some_and(|s| s.eq_ignore_ascii_case("http:"))
+    {
+        (Some("http:"), &url[5..])
+    } else if url
+        .get(..6)
+        .is_some_and(|s| s.eq_ignore_ascii_case("https:"))
+    {
+        (Some("https:"), &url[6..])
+    } else {
+        (None, url.as_ref())
+    };
+    let two_slashes = rest
+        .as_bytes()
+        .get(..2)
+        .is_some_and(|b| matches!(b[0], b'/' | b'\\') && matches!(b[1], b'/' | b'\\'));
+    if two_slashes {
+        return true;
+    }
+    let Some((scheme, protocol)) = scheme.zip(protocol) else {
+        return false;
+    };
+    if scheme.eq_ignore_ascii_case(protocol) {
+        return false;
+    }
+    let after = rest.trim_start_matches(['/', '\\']);
+    !after.is_empty() && !after.starts_with(['?', '#'])
+}
+
+/// Whether `href`'s [`leaves_app_for`] result differs between `http:` and `https:`.
+pub fn scheme_dependent_href(href: &str) -> bool {
+    leaves_app_for(href, Some("http:")) != leaves_app_for(href, Some("https:"))
+}
+
+/// The normalized HTTP(S) protocol of an origin URL or protocol string (`"http:"` or `"https:"`).
+pub(crate) fn origin_protocol(origin: Option<&str>) -> Option<&'static str> {
+    let url = parsed(origin?);
+    let scheme = &url[..scheme_end(&url)?];
+    if scheme.eq_ignore_ascii_case("https") {
+        Some("https:")
+    } else if scheme.eq_ignore_ascii_case("http") {
+        Some("http:")
+    } else {
+        None
+    }
+}
+
+/// Mount an app-relative path against `/`, matching `urls.js` `mountedHref(value, "/")`.
+pub(crate) fn mounted_href(value: &str) -> std::borrow::Cow<'_, str> {
+    let href = parsed(value);
+    if href.is_empty() || href.starts_with(['?', '#', '/', '\\']) || scheme_end(&href).is_some() {
+        return value.into();
+    }
+    let mut path = exact_route::canonical(&href);
+    if path.starts_with("//") {
+        path.insert_str(0, "/.");
+    }
+    let fragment = exact_route::fragment_of(&href);
+    if !fragment.is_empty() {
+        path.push('#');
+        path.push_str(&fragment);
+    }
+    path.into()
+}
+
 /// LLP 1007 §4: an HTML anchor's page-relative reference and its authored value.
 pub(super) fn anchor_href(
     attrs: &mut Vec<(String, Option<String>)>,
@@ -98,7 +170,7 @@ pub(super) fn anchor_href(
 ) {
     let href = parsed(authored);
     if !href.starts_with(['#', '?']) {
-        attrs.push(("href".into(), Some(authored.into())));
+        attrs.push(("href".into(), Some(mounted_href(authored).into_owned())));
         return;
     }
     let mut resolved = exact_route::web_reference(location, &href);
@@ -237,4 +309,72 @@ fn percent_decoded(host: &str) -> String {
         }
     }
     String::from_utf8(out).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mounted_href_matches_urls_js() {
+        for (input, expected) in [
+            ("about", "/about"),
+            ("guide/7", "/guide/7"),
+            ("./about", "/about"),
+            ("../x", "/x"),
+            ("./about?tab=b#help", "/about?tab=b#help"),
+            ("a/..//other.invalid", "/.//other.invalid"),
+            ("\u{00a0}#help", "/%C2%A0#help"),
+            ("\u{00a0}//guide/7", "/%C2%A0//guide/7"),
+            (" /./about ", " /./about "),
+            (" #help ", " #help "),
+            (" ?tab=b ", " ?tab=b "),
+            (" ht\ttps://example.invalid ", " ht\ttps://example.invalid "),
+            ("/\\docs.example/guide", "/\\docs.example/guide"),
+            ("\\\\example.invalid\\guide", "\\\\example.invalid\\guide"),
+            ("https:#help", "https:#help"),
+            ("http:docs.example/help", "http:docs.example/help"),
+        ] {
+            assert_eq!(mounted_href(input).as_ref(), expected, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn leaves_app_matches_urls_js() {
+        assert!(!leaves_app_for("\u{00a0}//guide/7", None));
+        assert!(!leaves_app_for(
+            "\u{00a0}https://example.invalid/guide",
+            None
+        ));
+        assert!(leaves_app_for(" //example.invalid/guide", None));
+        assert!(leaves_app_for("ht\ttps://example.invalid/guide", None));
+        assert!(leaves_app_for("\\\\example.invalid\\guide", None));
+        for href in [
+            "https:#help",
+            "HTTPS:#help",
+            "https:/about",
+            "https:guide/7",
+            "https:?tab=b",
+        ] {
+            assert!(!leaves_app_for(href, Some("https:")), "{href}");
+        }
+        assert!(leaves_app_for("HTTP:docs.example/help", Some("https:")));
+        assert!(!leaves_app_for("HTTP:docs.example/help", Some("http:")));
+        assert!(leaves_app_for("https:/docs.example/help", Some("http:")));
+        assert!(!leaves_app_for("https:/docs.example/help", Some("https:")));
+        assert!(!leaves_app_for("https:#help", Some("http:")));
+        assert!(scheme_dependent_href("http:docs.example/help"));
+        assert!(scheme_dependent_href("https:/docs.example/help"));
+        assert!(!scheme_dependent_href("https:#help"));
+        assert!(!scheme_dependent_href("https://example.invalid/"));
+        assert_eq!(
+            origin_protocol(Some("https://site.invalid")),
+            Some("https:")
+        );
+        assert_eq!(
+            origin_protocol(Some("HTTP://127.0.0.1:8080")),
+            Some("http:")
+        );
+        assert_eq!(origin_protocol(None), None);
+    }
 }

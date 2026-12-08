@@ -22,8 +22,8 @@
 
 use super::element::symbol::{document_symbol, SymbolStyle};
 use super::element::{
-    blocks, contents, css_style_of, folds, host_css_with_assets, props_of, restricts_touch,
-    svg_props_of, tag_of,
+    blocks, contents, css_style_of, folds, host_css_with_assets, props_of, props_of_with_protocol,
+    restricts_touch, svg_props_of, tag_of,
 };
 use super::fonts::font_names_for_runner;
 use super::roles::{list_item_role, menu_for_children, menu_item, virtual_row, RowProjection};
@@ -37,7 +37,9 @@ pub use assets::{rewrite_media_asset, NodeTables};
 #[path = "document_url.rs"]
 mod document_url;
 use document_url::anchor_href;
-pub use document_url::{frame_app_source, frame_navigable, navigable};
+pub use document_url::{
+    frame_app_source, frame_navigable, leaves_app_for, navigable, scheme_dependent_href,
+};
 
 #[path = "document_bars.rs"]
 mod bars;
@@ -116,7 +118,13 @@ impl std::error::Error for DocumentError {}
 impl<D: DataSource> Host<D> {
     /// This page's document: [`project`] over the host's runner.
     pub fn document(&self) -> Result<Document, DocumentError> {
-        project(&self.runner, self.location())
+        project_at_origin(
+            &self.runner,
+            self.location(),
+            self.page_protocol,
+            false,
+            None,
+        )
     }
 }
 
@@ -153,16 +161,36 @@ pub fn project_at<D: DataSource>(
     js_target: bool,
     tables: Option<&NodeTables>,
 ) -> Result<Document, DocumentError> {
+    project_at_origin(runner, location, None, js_target, tables)
+}
+
+/// [`project_at`], with the page's origin URL (or protocol) for scheme-dependent links.
+pub fn project_at_origin<D: DataSource>(
+    runner: &Runner<D>,
+    location: &str,
+    origin: Option<&str>,
+    js_target: bool,
+    tables: Option<&NodeTables>,
+) -> Result<Document, DocumentError> {
     let tables = tables.filter(|_| js_target);
-    walk(runner, None, !js_target, tables, location).map(|(document, _)| document)
+    walk(runner, None, !js_target, tables, location, origin).map(|(document, _)| document)
 }
 
 /// [`project`], and what it computed for each view, for the first batch.
 pub(crate) fn project_keeping<D: DataSource>(
     runner: &Runner<D>,
     location: &str,
+    protocol: Option<&str>,
 ) -> Result<(Document, Computed), DocumentError> {
-    walk(runner, Some(Computed::new()), true, None, location).map(|(document, computed)| {
+    walk(
+        runner,
+        Some(Computed::new()),
+        true,
+        None,
+        location,
+        protocol,
+    )
+    .map(|(document, computed)| {
         let mut computed = computed.unwrap_or_default();
         computed.reverse();
         (document, computed)
@@ -276,6 +304,8 @@ impl Source for DocTree {
 pub struct Writing<'w> {
     /// The rendered page's path and query.
     pub location: &'w str,
+    /// The page's origin URL (or protocol), whose scheme decides slashless `http:`/`https:` links.
+    pub origin: Option<&'w str>,
     /// Use the JS runtime's served row keys.
     pub js_target: bool,
     /// The runtime's form (`host/render` `page::for_runtime`): only a link
@@ -300,6 +330,7 @@ impl<'w> Writing<'w> {
     pub fn at(location: &'w str) -> Self {
         Self {
             location,
+            origin: None,
             js_target: false,
             style: None,
             sink: None,
@@ -416,6 +447,7 @@ fn walk<D: DataSource>(
     bare: bool,
     tables: Option<&NodeTables>,
     location: &str,
+    origin: Option<&str>,
 ) -> Result<(Document, Option<Computed>), DocumentError> {
     let _roles = runner.bind_roles(); // Its own (LLP 1121 stage 5).
     let src = KernelSource {
@@ -441,6 +473,7 @@ fn walk<D: DataSource>(
         SymbolStyle::new(runner.direction()),
         computed,
         Writing {
+            origin,
             js_target: !bare,
             prioritize_image: !bare,
             tables,
@@ -536,6 +569,7 @@ fn write<S: Source>(
         sent: 0,
         controls: Vec::new(),
         location: exact_route::web_path_query(writing.location),
+        protocol: document_url::origin_protocol(writing.origin),
     };
     for root in roots {
         walk.element(*root, None, symbol_style, false, None, false)?;
@@ -699,6 +733,7 @@ struct Walk<'r, 'w, S: Source> {
     /// [`Document::controls`].
     controls: Vec<ViewId>,
     location: String,
+    protocol: Option<&'static str>,
 }
 
 impl<S: Source> Walk<'_, '_, S> {
@@ -740,7 +775,7 @@ impl<S: Source> Walk<'_, '_, S> {
             Some(to) if own(to) => src.resolve_among(from, target, &|v| !own(v)).map(named),
             to => to.map(named),
         };
-        let mut props = props_of(&node);
+        let mut props = props_of_with_protocol(&node, self.protocol);
         let symbol_style = symbol_style.at(&node, tag, &props);
         // A decoration's and an atom kind's paint rows as CSS text by name (LLP 1114.007, 1045.000 D3).
         for name in ["data-decoration-styles", "data-atom-styles"] {
@@ -1274,7 +1309,7 @@ impl<S: Source> Walk<'_, '_, S> {
             if link {
                 anchor_href(&mut attrs, &piece.href, &self.location);
                 // It leaves the app, as natively: renderMarkup's rule (navigation.js).
-                if super::element::leaves_app(&piece.href) {
+                if document_url::leaves_app_for(&piece.href, self.protocol) {
                     attrs.push(("target".to_owned(), Some("_blank".to_owned())));
                     attrs.push(("rel".to_owned(), Some("external noopener".to_owned())));
                 }

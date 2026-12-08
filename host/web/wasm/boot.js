@@ -325,6 +325,7 @@ async function bootNow(bytes, assets = host.devAssets, current = () => true, mod
   reportColors();
   let len, bootedFullscreen;
   host.wasm.exact_live_clock?.(agentMode ? 0 : 1);
+  host.wasm.exact_set_page_protocol?.(globalThis.location?.protocol === "https:" ? 2 : globalThis.location?.protocol === "http:" ? 1 : 0);
   // The page's clock owns time, the agent's when it drives (the timers RFC, D1); kept for every boot.
   if (module) {
     const id = module.rust ?? new TextEncoder().encode(JSON.stringify(module.realm.id));

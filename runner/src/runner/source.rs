@@ -210,7 +210,10 @@ impl Native {
     /// Record whether this runner's page is backgrounded or frozen so its data
     /// turns exclude OS-suspended wall intervals from their wall backstop (#2654).
     pub fn set_background(&self, in_background: bool) {
-        self.set_background_at(in_background, std::time::Instant::now());
+        // wasm32-unknown-unknown panics on `Instant::now()` and runs no OS-thread wall backstops.
+        if !cfg!(target_arch = "wasm32") {
+            self.set_background_at(in_background, std::time::Instant::now());
+        }
     }
 
     fn set_background_at(&self, in_background: bool, now: std::time::Instant) {

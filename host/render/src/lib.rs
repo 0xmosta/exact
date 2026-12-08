@@ -55,7 +55,8 @@ use exact_kernel::Kernel;
 use exact_plan::{Plan, RenderPolicy};
 use exact_runner::{DataSource, Interrupt, Runner};
 use exact_web::document::{
-    build_locations, checkpoint, digest, project_at, read_checkpoint, route_at, Document, Site,
+    build_locations, checkpoint, digest, project_at_origin, read_checkpoint, route_at, Document,
+    Site,
 };
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -341,6 +342,7 @@ pub(crate) fn render_with_faults_at<D: DataSource + 'static, F: Fn() -> D>(
                     &tree,
                     &page.runner,
                     exact_web::document::Writing {
+                        origin: site.origin,
                         js_target: ids == Ids::Any,
                         prioritize_image: true,
                         tables,
@@ -363,7 +365,7 @@ pub(crate) fn render_with_faults_at<D: DataSource + 'static, F: Fn() -> D>(
         }
     } else if ids == Ids::Any && projects_as_booted(plan) {
         Some((
-            project_at(&page.runner, location, ids == Ids::Any, tables)
+            project_at_origin(&page.runner, location, site.origin, ids == Ids::Any, tables)
                 .map_err(|e| e.to_string())?,
             page.runner.handlers(),
         ))
@@ -509,7 +511,7 @@ fn written<D: DataSource + 'static, F: Fn() -> D>(
             // An open stream asked again at boot may draw or read the ambient clock
             drew |= ambient_tainted(&mut booted);
             (
-                project_at(&booted, location, ids == Ids::Any, tables)
+                project_at_origin(&booted, location, site.origin, ids == Ids::Any, tables)
                     .map_err(|e| e.to_string())?,
                 booted.handlers(),
             )

@@ -439,30 +439,7 @@ pub(super) fn in_button(kernel: &Kernel, node: &NodeRef<'_>) -> bool {
     false
 }
 
-/// A link's `rel`: the author's tokens, then each of `need` it lacks,
-/// compared ASCII case-insensitively as HTML's link types are (links.js
-/// `written` writes the same as a bound `href`, `target` or `rel` changes).
-pub(super) fn link_rel(authored: Option<&str>, need: &[&str]) -> String {
-    let mut tokens: Vec<&str> = authored
-        .unwrap_or_default()
-        .split_ascii_whitespace()
-        .collect();
-    for want in need {
-        if !tokens.iter().any(|t| t.eq_ignore_ascii_case(want)) {
-            tokens.push(want);
-        }
-    }
-    tokens.join(" ")
-}
-
 /// The element for a node wherever it is: its type, refined by `semanticTag`.
-/// A URL that leaves the app: an absolute `http(s)` one, or scheme-relative.
-/// A path, or a relative URL, stays in it (the native hosts' rule).
-pub fn leaves_app(href: &str) -> bool {
-    let h = href.trim_start().to_ascii_lowercase();
-    h.starts_with("http:") || h.starts_with("https:") || h.starts_with("//")
-}
-
 fn element(node: &NodeFacts<'_>) -> &'static str {
     if node.node_type == NodeType::TextInput
         && node.props.str(PropId::SemanticTag) == Some("textarea")
@@ -752,8 +729,8 @@ fn dom_id(view: exact_kernel::ViewId) -> String {
     format!("x{view}")
 }
 
-pub(super) fn props_for(node: &NodeRef<'_>) -> SortedMap<String, String> {
-    props_of(&node.facts())
+pub(super) fn props_for(node: &NodeRef<'_>, protocol: Option<&str>) -> SortedMap<String, String> {
+    props_of_with_protocol(&node.facts(), protocol)
 }
 
 pub(super) fn router_press(props: &mut SortedMap<String, String>, writes: Option<bool>) {
@@ -766,6 +743,13 @@ pub(super) fn router_press(props: &mut SortedMap<String, String>, writes: Option
 
 /// [`props_for`], from a node's facts.
 pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
+    props_of_with_protocol(node, None)
+}
+
+pub(crate) fn props_of_with_protocol(
+    node: &NodeFacts<'_>,
+    protocol: Option<&str>,
+) -> SortedMap<String, String> {
     let mut out = SortedMap::new();
     // A live `time` the runner formatted shows that text; its children are
     // the fallback for a host that cannot (docs/reference.md, Live time):
@@ -1365,14 +1349,17 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
         let need: &[&str] = match out.get("target").map(String::as_str) {
             Some(t) if t.eq_ignore_ascii_case("_blank") => &["noopener"],
             Some(_) => &[],
-            None if out.get("href").is_some_and(|h| leaves_app(h)) => {
+            None if out
+                .get("href")
+                .is_some_and(|h| super::document::leaves_app_for(h, protocol)) =>
+            {
                 out.insert("target".into(), "_blank".into());
                 &["external", "noopener"]
             }
             None => &[],
         };
         if !need.is_empty() {
-            let rel = link_rel(out.get("rel").map(String::as_str), need);
+            let rel = semantic::link_rel(out.get("rel").map(String::as_str), need);
             out.insert("rel".into(), rel);
         }
     }

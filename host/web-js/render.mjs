@@ -317,7 +317,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
     // The bake's page facts (runner/src/page.rs): visible, online, focused, no share sheet or pickers. The
     // base is the shell's mount, against which the runtime checks that a link navigates (rt.js `navigable`).
     Object.assign(document, { visibilityState: 'visible', hasFocus: () => true, baseURI: `http://render.invalid${base}` });
-    const location = { pathname: '/', search: '', href: 'http://render.invalid/', origin: 'http://render.invalid' };
+    const location = { pathname: '/', search: '', href: 'http://render.invalid/', origin: 'http://render.invalid', protocol: undefined };
     // What the render read that another render may not read alike: how long its answers stay fresh for any reader
     // (http-cache.mjs `FRESH`), whether a source drew randomness (`random`/`moduleRandom`), and whether a source read
     // the ambient clock (`clock`/`moduleClock`, LLP 1195.000 D2.4) — so how long its page may be given again (`keep`),
@@ -560,7 +560,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
       // one starting with two slashes, contributes only its path and query.
       document.URL = trusted ? trusted + page.pathname + page.search : undefined;
       const url = new URL(document.URL ?? 'http://render.invalid' + page.pathname + page.search);
-      Object.assign(location, { pathname: page.pathname, search: page.search, href: url.origin + webPathQuery(page), origin: url.origin });
+      Object.assign(location, { pathname: page.pathname, search: page.search, href: url.origin + webPathQuery(page), origin: url.origin, protocol: trusted ? url.protocol : undefined });
       const resolved = shellBase !== undefined && URL.canParse(shellBase, url) ? new URL(shellBase, url) : url;
       document.baseURI = /^https?:$/.test(resolved.protocol) ? resolved.href : url.href;
       return page;

@@ -66,7 +66,7 @@ pub fn parts_with(
 ) -> Option<Parts> {
     let node = kernel.node(id)?;
     let tag = tag_for(&node, in_button(kernel, &node));
-    let mut props = props_for(&node);
+    let mut props = props_for(&node, None);
     // A decoration's and an atom kind's paint rows as CSS text by name (LLP 1114.007, 1045.000 D3).
     for name in ["data-decoration-styles", "data-atom-styles"] {
         if let Some(raw) = props.get(name) {

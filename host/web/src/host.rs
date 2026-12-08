@@ -22,6 +22,7 @@ use mode::mirror::Mirror;
 #[path = "auth.rs"]
 mod auth;
 mod boot;
+pub(crate) use boot::{current_page_protocol, with_page_protocol};
 #[path = "canvas2d.rs"]
 mod canvas2d;
 mod complete;
@@ -274,6 +275,7 @@ pub struct Host<D: DataSource> {
     /// `exact-auth:` requests handed to the page, until it asks (`auth.rs`).
     auth_out: Vec<RequestOut>,
     location: String,
+    page_protocol: Option<&'static str>,
     /// The Back and Forward deliveries whose input has run since the last
     /// batch (`own.rs`), for the page's history to settle
     traversed: std::sync::Arc<std::sync::Mutex<Vec<u64>>>,
@@ -352,6 +354,7 @@ impl<D: DataSource> Host<D> {
             parked: SortedMap::new(),
             auth_out: Vec::new(),
             location: launch.into(),
+            page_protocol: current_page_protocol(),
             traversed: Default::default(),
             changes: Vec::new(),
             collections: String::new(),
@@ -1318,7 +1321,7 @@ impl<D: DataSource> Host<D> {
             _ => {
                 let kernel = self.runner.kernel();
                 let (css, _skipped) = css::css_text(&css_style(kernel, &node), &self.font_names);
-                let mut props = props_for(&node);
+                let mut props = props_for(&node, self.page_protocol);
                 // A decoration's and an atom kind's paint rows as CSS text by name (LLP 1114.007, 1045.000 D3).
                 for name in ["data-decoration-styles", "data-atom-styles"] {
                     if let Some(raw) = props.get(name) {
@@ -1388,7 +1391,7 @@ impl<D: DataSource> Host<D> {
             .str(PropId::BackgroundMaterial)
             .zip(crate::link::linked().materials)
             .and_then(|(name, material)| (material.1)(name));
-        let mut props = props_for(&node);
+        let mut props = props_for(&node, self.page_protocol);
         self.image_hints(id, node.node_type, &mut props);
         // A decoration's and an atom kind's paint rows as CSS text by name (LLP 1114.007, 1045.000 D3).
         for name in ["data-decoration-styles", "data-atom-styles"] {
@@ -1397,7 +1400,6 @@ impl<D: DataSource> Host<D> {
                 props.insert(name.into(), css);
             }
         }
-        self.image_hints(id, node.node_type, &mut props);
         element::router_press(&mut props, self.runner.press_writes_router(id));
         svg_props(self.runner.kernel(), &node, &mut props);
         let css = self.view_css(&node);
@@ -1425,28 +1427,6 @@ impl<D: DataSource> Host<D> {
         if let Some(note) = note {
             self.runner.log(note);
         }
-    }
-
-    fn image_hints(
-        &self,
-        id: ViewId,
-        node_type: NodeType,
-        props: &mut exact_kernel::SortedMap<String, String>,
-    ) {
-        if node_type != NodeType::Image {
-            return;
-        }
-        let decoding = element::image_decoding(props.get("decoding").map(String::as_str));
-        let repeated = self
-            .runner
-            .plan_site_of(id)
-            .is_some_and(|site| exact_runner::rows::repeated(self.runner.plan(), site));
-        if decoding != "sync" && repeated {
-            props.insert("loading".into(), "lazy".into());
-        } else {
-            props.remove("loading");
-        }
-        props.insert("decoding".into(), decoding.into());
     }
 
     fn emit_children(&mut self, id: ViewId, batch: &mut Batch) {
