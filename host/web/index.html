@@ -306,8 +306,8 @@
      shell's place. The bar's neutral paint is in neutral.css. A header drawn as written is no app bar, here or there
      (LLP 1153 D8): a site's, which navigation.js marks `data-exact-site` when it holds a `nav` or more than one link,
      and one whose author wrote `appearance: none`. */
-  :where(#exact-root :is([navigationkey], [navigationkey] > :where([data-exact-list-item])) > header:where(:not([data-exact-site], [data-exact-said~="appearance"]))) { position: sticky; top: 0; min-height: 32px; padding: calc(6px + var(--exact-safe-area-inset-top)) 16px 6px; }
-  :where(#exact-root :is([data-navigationbar="none"], [data-navigationbar="none"] > :where([data-exact-list-item])) > header:where(:not([data-exact-site], [data-exact-said~="appearance"]))) { padding-top: 6px; }
+  :where(#exact-root :is([navigationkey], [navigationkey] > :where([data-exact-list-item])) > header:where(:not([data-exact-site], [data-exact-said~="appearance"]))) { position: sticky; top: 0; min-height: 32px; padding: calc(6px + var(--exact-safe-area-inset-top)) max(16px, var(--exact-safe-area-inset-right)) 6px max(16px, var(--exact-safe-area-inset-left)); }
+  :where(#exact-root :is([data-navigationbar="none"], [data-navigationbar="none"] > :where([data-exact-list-item]), [data-exact-under-bar], [data-exact-under-bar] > :where([data-exact-list-item])) > header:where(:not([data-exact-site], [data-exact-said~="appearance"]))) { padding-top: 6px; }
   :where(#exact-root :is([data-exact-route-popover]:popover-open, [data-exact-route-popover]:popover-open > :where([data-exact-list-item])) > header:where(:not([data-exact-site], [data-exact-said~="appearance"]))) { padding-top: 6px; }
   /* LLP 1116.000 D4: the Back control a pushed route's header holds is pressed through the Back its bar draws
      (navigation.js), which stands for it, so it is not shown. A tap the agent aims at it lands on that Back

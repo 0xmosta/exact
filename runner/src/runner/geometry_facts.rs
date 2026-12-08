@@ -295,6 +295,36 @@ impl<D: DataSource> Runner<D> {
         self.geometry.owed = !self.owed_deliveries().is_empty();
     }
 
+    /// Adjust the unmarked geometry chain before a page-layout refresh (Wasm web host, LLP 1123 D17):
+    /// `1` continues the current chain across a correction's own resize report, `2` resets the chain
+    /// for a fresh external cause, and `3` resets unless the chain is already held at [`BOUND`].
+    pub fn continue_geometry(&mut self, mode: u32) {
+        let g = &mut self.geometry;
+        if g.marked {
+            return;
+        }
+        match mode {
+            1 => g.committed = true,
+            2 => {
+                g.committed = false;
+                g.chain = 0;
+                g.said = false;
+                g.history.clear();
+            }
+            3 => {
+                if g.chain >= BOUND {
+                    g.committed = true;
+                } else {
+                    g.committed = false;
+                    g.chain = 0;
+                    g.said = false;
+                    g.history.clear();
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// An identified independent input: a person's act ended, or a named action ran. The
     /// budget is full again, and a comparison a refusal left is owed. Only a delivery reads the
     /// budget, after the input's own layout, so the renewal covers that layout.
@@ -701,6 +731,7 @@ impl<D: DataSource> Runner<D> {
         }
         let snapshot = self.snapshot_answers(&changed);
         if self.geometry.chain >= BOUND {
+            self.geometry.committed = true;
             if self.live.admitted && !std::mem::replace(&mut self.geometry.said, true) {
                 self.alert(self.geometry_feedback(&changed, &snapshot));
             }

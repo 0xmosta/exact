@@ -220,8 +220,10 @@ const geometryAbsent = { available: false, generation: 0, size: null, frame: nul
  * any scroll or resize report, so a box whose resize handler answers its own growth stops at the bound while a
  * scroll, an animation or an outside resize after a settled correction is followed. */
 export function geometry(readers) {
-  // `held`: the chain reached the bound, which the development alert says once
-  let generation = 0, chain = 0, ours = false, held = false;
+  // Track the active chain's participating readers so a feedback loop stops at eight total commits
+  // and holds only its own readers while unrelated readers keep following scrolls and reports (LLP 1123 D6, D17)
+  let generation = 0, chain = 0, ours = false;
+  const looping = new Set(), held = new Set(), said = new Set();
   // What each reader was told, by its name and arguments, so instances of one declaration reading other elements keep
   // their own; compared with the generation left out, which a refresh moves for every reader
   const told = new Map();
@@ -241,24 +243,42 @@ export function geometry(readers) {
     told.set(key(name, args), { name, args, json: JSON.stringify(shapedAnswer(name, args, 0)) });
     return shapedAnswer(name, args);
   };
-  // An answer the layout moved since it was read, answered again; at the bound, held. A correction's own commit
-  // counts toward the bound, a report of its layout (`"continue"`) neither counts nor restarts it, and anything else
-  // restarts it
+  // An answer the layout moved since it was read, answered again; at the bound, only the looping readers hold.
+  // A correction's own commit counts toward the bound, a report of its layout (`"continue"`) neither counts nor
+  // restarts it, a scroll or external resize report starts a fresh chain for non-held readers while keeping held
+  // loops stopped, and an independent commit or window resize restarts every reader
   const check = (cause) => {
-    chain = cause === "geometry" ? chain + 1 : cause === "continue" ? chain : 0;
-    const was = held;
-    held = false;
-    if (cause !== "geometry" && cause !== "continue") rt.Reporting?.own?.clear();
+    if (cause === "geometry") {
+      chain += 1;
+    } else if (cause === "commit" || cause === "resize") {
+      chain = 0;
+      looping.clear();
+      held.clear();
+      said.clear();
+      rt.Reporting?.own?.clear();
+    } else if (cause === "scroll" || cause === "report") {
+      chain = 0;
+      looping.clear();
+      if (cause === "scroll") rt.Reporting?.own?.clear();
+    }
     // Only what a live instance reads now is kept: arguments a reader has left, and a reader gone, leave nothing
     const live = new Set(Resources.filter((r) => r.source === "exactGeometry" && !r.gone).map((r) => key(r.name, r.asked)));
     for (const k of told.keys()) if (!live.has(k)) told.delete(k);
-    const moved = [...new Set([...told.values()].filter((t) => JSON.stringify(shapedAnswer(t.name, t.args, 0)) !== t.json).map((t) => t.name))];
+    const liveNames = new Set([...told.values()].map((t) => t.name));
+    for (const set of [looping, held, said]) for (const name of [...set]) if (!liveNames.has(name)) set.delete(name);
+    const moved = [...new Set([...told.values()].filter((t) => JSON.stringify(shapedAnswer(t.name, t.args, 0)) !== t.json).map((t) => t.name))]
+      .filter((name) => !held.has(name));
     if (!moved.length) return;
     if (chain >= 8) {
-      if (!was) say("geometry-feedback: a geometry fact moved its own layout eight times in a row; its answers hold until another cause lays the page out (LLP 1123 D6)");
-      held = true;
+      const newly = [];
+      for (const name of new Set([...looping, ...moved])) {
+        held.add(name);
+        if (!said.has(name)) { said.add(name); newly.push(name); }
+      }
+      if (newly.length) say(`geometry-feedback: ${newly.map((n) => `\`${n}\``).join(", ")} moved its own layout eight times in a row; its answers hold until another cause lays the page out (LLP 1123 D6)`);
       return;
     }
+    for (const name of moved) looping.add(name);
     generation++;
     ours = true;
     // A refreshed name's snapshots go, and those its readers still read come back with the reads: an instance that
@@ -271,7 +291,9 @@ export function geometry(readers) {
     for (const [e, s] of before) if (e.isConnected && size(e) !== s) rt.Reporting.own.add(e);
   };
   rt.After?.push(() => {
-    const cause = ours ? "geometry" : rt.Reporting?.now && (held || rt.Reporting.own?.delete(rt.Reporting.now)) ? "continue" : "commit";
+    const reporting = rt.Reporting?.now;
+    const own = reporting && rt.Reporting.own?.delete(reporting);
+    const cause = ours ? "geometry" : reporting ? (own || (!rt.Reporting.own && held.size > 0) ? "continue" : "report") : "commit";
     ours = false;
     check(cause);
   });
@@ -280,10 +302,10 @@ export function geometry(readers) {
   // A scroll moves the boxes it holds without a commit: compare them once a frame after one, while anything is read
   let scrolled = 0;
   addEventListener("scroll", () => {
-    if (!scrolled && told.size) scrolled = requestAnimationFrame(() => { scrolled = 0; check(held ? "continue" : "scroll"); });
+    if (!scrolled && told.size) scrolled = requestAnimationFrame(() => { scrolled = 0; check("scroll"); });
   }, { capture: true, passive: true });
   // The person's input lays the page out anew, so what follows it is no correction's
-  for (const type of ["pointerdown", "wheel", "keydown", "touchstart"]) addEventListener(type, () => { held = false; }, { capture: true, passive: true });
+  for (const type of ["pointerdown", "wheel", "keydown", "touchstart"]) addEventListener(type, () => { chain = 0; looping.clear(); held.clear(); said.clear(); }, { capture: true, passive: true });
 }
 /** The web has no native chain, and no settle loop that leaves a box unsettled until D17: each answered unavailable. */
 export function nativeChain(readers) {

@@ -1336,6 +1336,9 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
         };
         out.insert("data-exact-said".into(), words);
     }
+    if node.style.position_type == exact_kernel::PositionType::Fixed {
+        out.insert("data-exact-fixed".into(), String::new());
+    }
     // A `<button>` submits a form unless it says otherwise; a `button` never does.
     if element(node) == "button" {
         out.get_or_insert_with("type".into(), || "button".into());

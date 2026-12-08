@@ -1133,7 +1133,8 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
   // a role or a label the author wrote is left as written, and the agent's tree leaves the marks out (agent.js).
   const ownLabel = new WeakMap();
   const dialog = route => {
-    const mark = route.getAttribute("data-exact-dialog"), modal = /^(modal|fullscreen|popover)$/.test(route.getAttribute("navigationPresentation") ?? "") && (mark != null || !route.hasAttribute("role"));
+    const inspector = route.getAttribute("data-exact-split") === "inspector";
+    const mark = route.getAttribute("data-exact-dialog"), modal = !inspector && /^(modal|fullscreen|popover)$/.test(route.getAttribute("navigationPresentation") ?? "") && (mark != null || !route.hasAttribute("role"));
     const authored = route.exactAuthoredLabelledBy != null;
     const own = ownLabel.get(route), hasOwn = !authored && !!mark && own !== undefined && route.getAttribute("aria-labelledby") === own;
     if (!modal) { if (mark != null) { for (const name of ["data-exact-dialog", "role", "aria-modal", ...(hasOwn ? ["aria-labelledby"] : [])]) route.removeAttribute(name); ownLabel.delete(route); } return; }
@@ -1145,13 +1146,17 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     const nonmodal = route.hasAttribute("data-exact-route-popover");
     if (route.hasAttribute("aria-modal") === nonmodal) nonmodal ? route.removeAttribute("aria-modal") : route.setAttribute("aria-modal", "true");
   };
+  const syncDialogs = () => {
+    for (const route of root.querySelectorAll(":is([navigationPresentation], [data-exact-dialog]):not([data-exiting])")) {
+      if (route.parentElement.closest("[navigationBack]")) dialog(route);
+    }
+  };
+  if (NAV_ROOTS) navigation.afterProject?.(projected => { if (projected === root && root.isConnected) syncDialogs(); });
   const arrive = () => {
     if (!NAV_ROOTS) return;
     const navs = root.querySelectorAll("[navigationBack]");
     if (navs.length === 0) return;
-    for (const route of root.querySelectorAll(":is([navigationPresentation], [data-exact-dialog]):not([data-exiting])")) {
-      if (route.parentElement.closest("[navigationBack]")) dialog(route);
-    }
+    syncDialogs();
     const active = document.activeElement, by = recentPress();
     let arrival;
     for (const nav of navs) {

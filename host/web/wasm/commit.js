@@ -1377,20 +1377,52 @@ export function applyBatch(batch) {
       globalThis.exact.replacementChanged?.();
       // A commit may mount or update reactive drop/springload nodes during a stationary drag (LLP 1094.002 D2).
       globalThis.exact.documents?.refreshDrag?.();
-      settleGeometry();
+      const mode = host.reportingResize
+        ? (host.ownResizes?.delete(host.reportingResize) ? 1 : host.geometryRenew ? 2 : 3)
+        : 2;
+      if (mode === 2) host.geometryRenew = false;
+      settleGeometry(mode);
     }
     host.frameSampler?.batch(batch.seq, outer ? performance.now() - began : 0);
   }
 }
-// @ref LLP 1123 D6 — the page laid out a commit's batch: the runner answers again each geometry fact whose box it moved,
-// in a commit of its own, until a layout moves none or D6's bound holds them. Skip while a settle runs: its loop asks
-// again after each batch it applies, so a batch applied inside it loses nothing.
-let settling = false;
-export function settleGeometry() {
+// @ref LLP 1123 D6, D17 — the page laid out a commit's batch: the runner answers again each geometry fact whose box it
+// moved, in a commit of its own, until a layout moves none or D6's bound holds them. Record watched elements resized by
+// each correction so their asynchronous ResizeObserver reports continue the chain rather than resetting it, and follow
+// scrolls once a frame while geometry facts are active.
+let settling = false, scrollFollowFrame = 0, scrollFollowListening = false;
+function ensureGeometryFollow() {
+  if (scrollFollowListening || typeof addEventListener !== "function") return;
+  scrollFollowListening = true;
+  addEventListener("scroll", () => {
+    if (!scrollFollowFrame && host.geometry && host.wasm?.exact_geometry_settled) {
+      scrollFollowFrame = requestAnimationFrame(() => {
+        scrollFollowFrame = 0;
+        const mode = host.geometryRenew ? 2 : 3;
+        host.geometryRenew = false;
+        settleGeometry(mode);
+      });
+    }
+  }, { capture: true, passive: true });
+  for (const type of ["pointerdown", "wheel", "keydown", "touchstart"]) {
+    addEventListener(type, () => { host.geometryRenew = true; }, { capture: true, passive: true });
+  }
+}
+export function settleGeometry(mode = 0) {
   if (settling || !host.wasm?.exact_geometry_settled || !host.geometry) return;
+  ensureGeometryFollow();
+  if (mode === 2) host.ownResizes?.clear();
   settling = true;
+  const boxSize = (e) => { const r = e.getBoundingClientRect(); return `${r.width},${r.height}`; };
   try {
-    for (let len; (len = host.wasm.exact_geometry_settled());) applyBatch(JSON.parse(readOut(len)));
+    for (let next = mode, len; (len = host.wasm.exact_geometry_settled(next)); next = 0) {
+      const before = host.watchedResizes?.size ? [...host.watchedResizes].map((e) => [e, boxSize(e)]) : [];
+      applyBatch(JSON.parse(readOut(len)));
+      if (before.length) {
+        const own = (host.ownResizes ??= new Set());
+        for (const [e, s] of before) if (e.isConnected && boxSize(e) !== s) own.add(e);
+      }
+    }
   } finally {
     settling = false;
   }

@@ -175,6 +175,7 @@ pub fn attributes_by_data(node_type: NodeType) -> Vec<&'static str> {
     let mut names = vec![
         "allow",
         "data-exact-anchor-inset",
+        "data-exact-fixed",
         "data-exact-inset",
         "data-exact-list",
         "data-exact-said",

@@ -42,9 +42,9 @@ export function placeTabBar(root, list, wide, moved = false) {
   // Read authored placement without our own CSS. An unrelated commit must not restyle the page. A leaving view keeps
   // its marks, and its layout, until it is removed.
   for (const [el, mark] of [[root, "data-exact-sidebar"], [last?.list, "data-exact-sidebar-tabs"], [last?.list, "data-exact-tab-bar"], [last?.above, "data-exact-above-tab-bar"], [last?.wrapper, "data-exact-tab-navigation"], [last?.wrapper ?? last?.list, "data-exact-under-keys"]]) if (el && live(el)) el.removeAttribute(mark);
-  // A commit's placement leaves `edges` to be recorded on its first post-layout ResizeObserver delivery
-  // so it avoids a synchronous layout read here and skips a redundant strip-and-reapply cycle
-  const entry = { placement, list, wrapper, siblings, wide, watch: last?.watch, awaitingInitialEdges: !moved };
+  // A commit's placement keeps no edges: read after its marks they would lay the page out again, so the next delivery
+  // places once more
+  const entry = { placement, list, wrapper, siblings, wide, watch: last?.watch };
   placed.set(root, entry);
   if (list) follow(root, entry, last);
   else entry.watch?.disconnect();
@@ -79,7 +79,7 @@ function place(root, list, wrapper, footer, parent, orientation, siblings, wide,
 function edges(root, { wrapper, list, siblings }) {
   // The server renderer's DOM lays nothing out
   const fitted = fittedRoot(root), bar = (wrapper ?? list)?.getBoundingClientRect?.();
-  return [Number(!!fitted), bottomOf(fitted), bar?.top, bar?.bottom, ...siblings.map(el => el.getBoundingClientRect?.().bottom)].map(v => Math.round(v ?? 0)).join(",");
+  return [Number(!!fitted), bottomOf(fitted), bar?.top, bar?.bottom, ...siblings.map(el => el.getBoundingClientRect?.().bottom)].map(v => Math.round((v ?? 0) * 100) / 100).join(",");
 }
 
 /** Places the bar again where the root or one of its children changes size and the edges its marks read move, as a box
@@ -103,14 +103,7 @@ function follow(root, entry, last) {
       if (now) now.watched = now.placement = null;
       return;
     }
-    if (!now?.list) return;
-    const currentEdges = edges(root, now);
-    if (now.awaitingInitialEdges) {
-      now.awaitingInitialEdges = false;
-      now.edges = currentEdges;
-      return;
-    }
-    if (currentEdges === now.edges) return;
+    if (!now?.list || edges(root, now) === now.edges) return;
     const replace = () => {
       if (placed.get(root) !== now) return;
       if (root.isConnected) placeTabBar(root, now.list, now.wide, true);

@@ -643,7 +643,9 @@ export function markScrollDocument() {
     addEventListener("scroll", dispatchDocScroll("exactDocScroll", false), { passive: true });
     addEventListener("scrollend", dispatchDocScroll("exactDocScrollEnd", true), { passive: true });
   }
+  const hadScrollDoc = document.documentElement.hasAttribute("data-scrolldocument");
   document.documentElement.toggleAttribute("data-scrolldocument", live.length > 0);
+  if (hadScrollDoc !== (live.length > 0)) syncViewportFit();
   for (let a = live.length === 1 ? live[0].parentElement : null; a && a.id !== "exact-root"; a = a.parentElement) {
     path.push(a);
   }

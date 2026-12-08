@@ -194,6 +194,7 @@ const WIDE_WIDTH = 840, WIDE = `(min-width: ${WIDE_WIDTH}px)`, wide = () => {
 };
 // Base wide navigation on the space within each horizontal segment
 let splitLists = new WeakMap(), rowOf = new WeakMap(), actionRows = new WeakMap(), visits = new Map(), shownPlaceholders = new WeakMap();
+const afterProject = new Set();
 const activationRequired = new WeakSet(), activated = new WeakSet();
 // @ref LLP 1123 D7 — a popover route is a presentation, the web's sheet until it presents popovers of its own
 const shownAs = (route) => route?.getAttribute("navigationPresentation") === "popover" ? "modal" : route?.getAttribute("navigationPresentation");
@@ -695,6 +696,7 @@ function clearBar(route) {
     measureBars();
   });
 }
+const barHeightOf = header => header.getBoundingClientRect?.().height ?? header.offsetHeight;
 function measureBars() {
   const routes = [...pendingBars].filter(route => route.isConnected);
   pendingBars.clear();
@@ -703,7 +705,7 @@ function measureBars() {
     if (!clearBars.has(header)) return null;
     const scroller = contentScroller(route) ?? document.scrollingElement;
     clearBarScrollers.set(route, scroller);
-    return { route, header, height: header.offsetHeight, scrolled: scroller?.scrollTop > 0 };
+    return { route, header, height: barHeightOf(header), scrolled: scroller?.scrollTop > 0 };
   });
   for (const fact of facts) {
     if (!fact) continue;
@@ -738,7 +740,7 @@ function watchClearBars() {
     // writing one restyles its whole route.
     for (const { target } of entries) {
       const route = clearBars.get(target);
-      if (route?.isConnected && barHeights.get(route) !== target.offsetHeight) {
+      if (route?.isConnected && barHeights.get(route) !== barHeightOf(target)) {
         pendingBars.add(route);
       }
     }
@@ -1229,11 +1231,14 @@ export const navigation = {
           route.style.setProperty("--exact-split-inspector", inspector >= 0 && (column === "detail" || column === "inspector") ? "320px" : "");
           sheetFrame(routes, index, shownIn, inUse, selected);
           appBarBack(nav, routes, index, active || covered, headers[index], bars.get(route));
+          const outer = !sheet(route) && shownIn[index] < 0 ? nav.parentElement?.closest("[navigationKey]:not([navigationBack])") : null;
+          const outerBar = outer ? headerOf(outer) : null;
+          route.toggleAttribute("data-exact-under-bar", !!outerBar && !asWritten(outerBar) && !["none", "transparent"].includes(outer.getAttribute("data-navigationbar") ?? ""));
           clearBar(route);
         }
         // The route the window shows alone, the top or the one a sheet covers, or a split's detail beside its list
         const alone = routes.findLast((r, i) => i <= selected && !sheet(r) && sheetAt(routes, i) < 0) ?? null;
-        stack === at && offerPage(nav, split && alone === routes[0] ? null : alone, split ? found.detail : 0, CLEAR_BARS && !!alone && clearBars.has(headerOf(alone)), barHeights.get(alone));
+        stack === at && offerPage(nav, split && (alone === routes[0] || inspector >= 0) ? null : alone, split ? found.detail : 0, CLEAR_BARS && !!alone && clearBars.has(headerOf(alone)), barHeights.get(alone));
         if (!SPLITS) {
           continue;
         }
@@ -1279,7 +1284,12 @@ export const navigation = {
     globalThis.exact?.wakeLockGlue?.projected(root);
     globalThis.exact?.orientationLockGlue?.projected(root);
     projected();
+    for (const fn of afterProject) fn(root);
     pageTitle();
+  },
+  afterProject(fn) {
+    afterProject.add(fn);
+    return () => afterProject.delete(fn);
   },
   // The agent's methods, which a production bake leaves out with the agent (LLP 1069.007 D2, LLP 1047.002 D4.1).
   ...(AGENT_ADMITTED && {

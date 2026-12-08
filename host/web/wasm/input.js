@@ -315,16 +315,22 @@ export function attach(el, id, handlers) {
           landed();
           return;
         }
+        const watched = (host.watchedResizes ??= new Set());
+        watched.add(el);
         const stop = observe(el, (r) => {
+          host.reportingResize = el;
           try {
             if (views.get(id) === el && !retiredViews.has(el)) {
               send(host.wasm.exact_dispatch(id, 39, writeIn(`${r.x},${r.y},${r.width},${r.height}`), now()));
             }
           } finally {
+            host.reportingResize = null;
             landed();
           }
         }, log, trackResize);
         el.exactResize = () => {
+          watched.delete(el);
+          host.ownResizes?.delete(el);
           stop();
           landed();
         };
