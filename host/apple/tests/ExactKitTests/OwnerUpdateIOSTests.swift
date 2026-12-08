@@ -1290,6 +1290,30 @@ final class OwnerUpdateIOSTests: XCTestCase {
         }
     }
 
+    /// `endViewChange()` publishes only when a `publish()` call was held while `viewChanges > 0`.
+    func testEndViewChangePublishesOnlyWhenPublishWasHeld() throws {
+        let session = try fixture()
+        let (route, _) = try firstRoute(session)
+        let owners = session.presenter.owners
+        until("initial owner sample settled") {
+            owners.told[route.node.id] != nil && !Agent(session: session).nativeInFlight()
+        }
+
+        let before = owners.testTakeCount
+        owners.beginViewChange()
+        owners.endViewChange()
+        XCTAssertEqual(owners.testTakeCount, before, "endViewChange without a held publish must not run OwnerBlocks.take")
+
+        owners.beginViewChange()
+        owners.beginViewChange()
+        owners.publish()
+        XCTAssertEqual(owners.testTakeCount, before, "publish while viewChanges > 0 is held")
+        owners.endViewChange()
+        XCTAssertEqual(owners.testTakeCount, before, "inner endViewChange keeps publish held until outermost ends")
+        owners.endViewChange()
+        XCTAssertEqual(owners.testTakeCount, before + 1, "outermost endViewChange flushes a held publish once")
+    }
+
     /// The native fixture booted in a window of the test host's scene, 402 by 874.
     private func fixture(sends: Bool = true) throws -> ExactSession {
         let env = ProcessInfo.processInfo.environment

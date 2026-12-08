@@ -785,8 +785,10 @@ extension Presenter {
             for id in ids {
                 guard let node = views[id] else { continue }
                 // Navigation can resize a native port after its row projection.
-                // Settle that layout before restoring or authoring an offset.
-                if node.groupedOwner { node.scrollView?.layoutIfNeeded() }
+                // Settle that layout only when this grouped list has a restore or authored scroll to apply.
+                let needsLayout = node.props["scrollFollowEnd"] == "true" || !node.readingAnchors.isEmpty
+                    || node.pendingScrollTop != nil || node.pendingScrollLeft != nil || node.hiddenScroll != nil
+                if node.groupedOwner, needsLayout { node.scrollView?.layoutIfNeeded() }
                 if !collections.owns(node.id) { node.restoreScrollPosition(authored: authored.contains { $0.isDescendant(of: node) }) }
             }
         }
@@ -904,8 +906,11 @@ extension NodeView {
 
     func captureScrollPosition(focused: NodeView?) {
         // UIKit may have pending row geometry and its own offset adjustment.
-        // Snapshot both from the same layout before preserving the reader.
-        if groupedOwner { scrollView?.layoutIfNeeded() }
+        // Snapshot both from the same layout only when anchors or follow-end state will be captured.
+        if groupedOwner, let sv = scrollView,
+           props["scrollFollowEnd"] == "true" || sv.contentOffset.y + sv.adjustedContentInset.top > 0.5 {
+            sv.layoutIfNeeded()
+        }
         beforeLayoutScroll = scrollView.map { ($0.contentOffset, scrollTopInset($0), scrollLeftInset($0), extras?.nativeScrollContentInsets.top ?? 0) }
         followedScroll = nil
         readingAnchors.removeAll(keepingCapacity: true)

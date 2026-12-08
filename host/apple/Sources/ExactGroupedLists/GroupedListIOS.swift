@@ -221,6 +221,11 @@ final class GroupedListHost: GroupedLists {
     var covered: [UInt32: HostCover] = [:]
     /// A cell came on screen since the kernel was told (`tellSoon`).
     var tellOwed = false
+    #if DEBUG
+    var testRestoreCalls = 0
+    var testSendHomeCalls = 0
+    var testMountCalls = 0
+    #endif
     /// A list's model: the kernel's, through the runtime; a test's own.
     lazy var model: (UInt32) -> GroupedListModel? = { [unowned self] id in read(id) }
     /// Each list's model as last read, by the JSON it was read from: a batch
@@ -284,9 +289,12 @@ final class GroupedListHost: GroupedLists {
                     || list.resized
                     || list.collection.superview !== owner
                     || ancestorReshaped
+                    || list.needsQuietMount
                 if needsMount {
                     list.mount(looks: false)
                     anySynced = true
+                } else {
+                    list.refreshSwitches()
                 }
                 continue
             }
@@ -302,7 +310,8 @@ final class GroupedListHost: GroupedLists {
             reads[id] = nil
             anySynced = true
         }
-        if anySynced { tell() }
+        let removedTold = told.keys.contains { lists[$0] == nil }
+        if anySynced || tellOwed || removedTold { tell() }
     }
 
     func reset() {
@@ -596,7 +605,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     /// back its geometry (LLP 1116.002 D2). UIKit never shows a cell with no
     /// height, so never configures it again to learn the row's later size:
     /// once the row has one, `remeasure` has UIKit measure it anew.
-    private var unsized: Set<UInt32> = []
+    var unsized: Set<UInt32> = []
     /// Each custom row's marked leading symbol and line start (`GroupedCustomRowsIOS.swift`).
     var customLooks: [UInt32: CustomLook] = [:]
 
@@ -877,7 +886,17 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     /// authored layout and custom rows are carried into their cells.
     /// `looks`: whether a batch changed what is in the list, so that a
     /// custom row's look is read again (`refreshLooks`).
+    func refreshSwitches() {
+        #if !os(tvOS)
+        guard !switches.isEmpty else { return }
+        for (id, toggle) in switches { refresh(id, toggle) }
+        #endif
+    }
+
     func mount(looks: Bool = true) {
+        #if DEBUG
+        host.testMountCalls &+= 1
+        #endif
         mounting = true
         defer { mounting = false }
         restoredInPrepare = false
@@ -1355,6 +1374,9 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
 
     /// Every carried row back in its authored place.
     func restore() {
+        #if DEBUG
+        host.testRestoreCalls &+= 1
+        #endif
         if !carried.isEmpty || !hiddenRoots.isEmpty { restoredInPrepare = true }
         for id in Array(carried.keys) {
             if let row = host.presenter.views[id], carried[id] != nil { sendHome(row) }

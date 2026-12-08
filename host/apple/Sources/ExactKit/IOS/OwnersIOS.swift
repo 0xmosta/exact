@@ -271,6 +271,7 @@ package final class OwnerBlocks {
     /// The native changes whose sample the next telling brings (`ExactSession.nativeChange`).
     var awaiting: [PersonAct] = []
     var viewChanges = 0
+    private var publishHeld = false
     /// Each block's rectangle in its root's coordinates (`BatchOp.blockRect`),
     /// as the last layout sent it: what an open popover is reported by.
     package private(set) var blockRects: [UInt32: CGRect] = [:]
@@ -910,7 +911,10 @@ package final class OwnerBlocks {
     package func beginViewChange() { viewChanges += 1 }
     package func endViewChange() {
         viewChanges -= 1
-        if viewChanges == 0 { publish() }
+        if viewChanges == 0, publishHeld {
+            publishHeld = false
+            publish()
+        }
     }
 
     /// Gives each route a window shows its block, and an ordinary one its
@@ -920,7 +924,8 @@ package final class OwnerBlocks {
     /// samples what to tell when it tells it, so a report that waited tells
     /// what is current, and the ones behind it what changed since: none.
     package func publish() {
-        guard viewChanges == 0, !resetting, !presenter.resetting else { return } // (a sheet a reset dismisses is the old tree's: never told the runtime replacing it)
+        guard !resetting, !presenter.resetting else { return } // (a sheet a reset dismisses is the old tree's: never told the runtime replacing it)
+        if viewChanges > 0 { publishHeld = true; return }
         presenter.nativeGeometry.changed()
         if presenter.applying {
             presenter.afterBatch { [weak self] in self?.publish() }
@@ -1348,6 +1353,7 @@ package final class OwnerBlocks {
         coverDirty.removeAll()
         #endif
         revealOwed = false
+        publishHeld = false
         keyboardTransitioning = false
     }
 }

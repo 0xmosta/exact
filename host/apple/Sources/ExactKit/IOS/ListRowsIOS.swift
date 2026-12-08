@@ -497,6 +497,17 @@ extension Presenter {
             && batch.rides.isEmpty && batch.rootTabs == nil && batch.routeInspectors == nil && controlsOK
         guard batch.changesNodes else { return (nav, false) }
         guard nav || menu else { return (false, false) }
+        func isPerNodeTermsOp(_ name: String?) -> Bool {
+            switch name {
+            case "scrollTerms", "reach", "holderReach", "ownerCleared", "ownerWrites", "nativeTerms": true
+            default: false
+            }
+        }
+        if batch.controlReads?.isEmpty ?? true, batch.ops.allSatisfy({ op in
+            op.op == .unknown && isPerNodeTermsOp(op.payload["op"] as? String)
+        }) {
+            return (nav, menu)
+        }
         let dependencies = listRowDependencies ?? ListRowDependencies(self, scrolls: Set(
             navigation.routeSurfaces.values.compactMap { $0.node.props["navigationScroll"] }.filter { !$0.isEmpty }))
         listRowDependencies = dependencies
@@ -692,12 +703,17 @@ extension Presenter {
                 if nav { nav = plain(id, rejectPrefix: rejectPrefix) }
                 if menu { menu = plain(id, menu: true, rejectPrefix: rejectPrefix) }
             case .unknown:
-                // Of the owner ops (`OwnerBlocks.applied`), only a scroller's terms can be the rows' own: the kernel
-                // sends them for each scroller it builds, and the projection reads only its own scrollers', which no
-                // rows hold. Every batch writes them with its other scrollers (`writeScrollers`).
-                let scrollTerms = op.payload["op"] as? String == "scrollTerms"
-                if nav { nav = scrollTerms && plain(id) }
-                if menu { menu = scrollTerms && plain(id, menu: true) }
+                // Navigation and segments read `edgeScrollers`, `block`, `rootOffset`, `scrollportBars`,
+                // and `barEdgeEffects`, never per-node reach or inset terms; menus read none of the
+                // per-node owner/reach/terms ops (`OwnerBlocks.applied`).
+                let name = op.payload["op"] as? String
+                if isPerNodeTermsOp(name) {
+                    break
+                } else if name == "block" || name == "rootOffset" || name == "edgeScrollers" {
+                    nav = false
+                } else {
+                    nav = false; menu = false
+                }
             // Each op kind is named so a new one does not compile until placed.
             case .roots, .renew, .roles, .surface, .surfaceWork, .command, .hold, .region, .router, .title, .language,
                  .activity, .auth, .presence, .shareAck, .canvas2d, .heightDrag, .transformDrag, .retireMotion,
