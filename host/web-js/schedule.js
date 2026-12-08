@@ -3,15 +3,16 @@
 // (emit.rs, `queues($state)`) or a gated task (timers.rs, `gated(…)`), so no other app carries it.
 // A queue mutation keeps one ticket in flight; a later send waits in `m.wait` with its send-time arguments and the
 // cause of the commit that sent it, and is asked under it in a `next` commit of its own once the
-// mutation is free: no ticket, no `then` or `next` armed, not stalled.
+// mutation is free. A running `then` keeps the queue occupied through its host commands.
 // A gated task is in `clock.timers` only while its gate holds; a new key re-arms it from the commit's time.
-import { Mutations, Tasks, commit, recommit, M, journal, clock, drive, paint, order, write, eq, untracked, useSchedule, refused, Refusal, armedAt, Origin, onEnd, taskRegions, owner, taskScopeLive, PrepareTasks, setQuiet } from "./rt.js";
+import { Mutations, Tasks, commit, recommit, M, journal, clock, drive, paint, order, write, eq, untracked, useSchedule, refused, Refusal, armedAt, Origin, onEnd, taskRegions, owner, taskScopeLive, PrepareTasks, setQuiet, Poisoned } from "./rt.js";
+import { Sh } from './pieces.js';
 import { timerOrder } from './beat.js';
 const say = line => journal.push(`t=${clock.now} ${line}`);
 const BOUND = 64; // runner QUEUE_BOUND: the 65th waiter refuses its action
 let Asked = new Set(), State = [];
 const Gates = []; // gated tasks, in plan order
-const idle = m => !m.ticket && !m.unsent.length && !(m.due < Infinity) && !(m.next < Infinity) && !m.stall;
+const idle = m => !m.ticket && !m.unsent.length && !(m.due < Infinity) && !(m.next < Infinity) && !m.stall && !m.finishing && !m.arming;
 // What a stalled `next` saw: every root slot, derive and resource (the runner's `Basis`); a standing commit that
 // changes any of them lets it try again, one that changes none leaves it waiting (D3).
 const basis = () => State.map(list => list.map(g => g()));
@@ -65,12 +66,18 @@ const Q = {
       if (m.wait.length && idle(m)) { m.next = armedAt(); if (!clock.agent) drive(); }
     }
   },
+  continued(m, at) {
+    m.finishing = false;
+    if (!Poisoned && !m.gone && m.wait.length && idle(m)) m.next = at;
+    if (!clock.agent) drive();
+  },
   /** Poison or a reload: the waiting sends were never asked, so nothing is told; one line each (D4). */
   forget() {
     for (const m of Mutations) if (m.wait) {
-      const n = m.wait.length; m.wait = []; m.next = Infinity; m.stall = null;
+      const n = m.wait.length; m.wait = []; m.next = Infinity; m.stall = null; m.arming = m.running = null; m.finishing = false;
       if (n) say(`forgot ${n} waiting send${n === 1 ? "" : "s"} (${m.name})`);
     }
+    Sh?.forgetInputs();
   },
   /** A `next` commit (D3): the head popped and asked as an action's send is. Its own ask's refusal drops it for
    * good (the successor is due); any other refusal puts it back and stalls `m` until a commit changes the state. */

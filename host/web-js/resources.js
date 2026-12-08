@@ -4,51 +4,12 @@ import { notifySettle } from './held.js';
 import { sendRequest } from './request-send.js';
 import { rt as Link } from './rt-link.js';
 import { takeSourceFault, takeSourceAnswer } from '../web/faults.js';
-import {
-  conforms,
-  eq,
-  equal,
-  unchangedArguments,
-  failureCode,
-  failureReason,
-  loneSurrogate,
-  Refusal,
-  Failed,
-  checkArguments,
-  finiteArguments,
-} from './shape.js';
+import { conforms, eq, equal, unchangedArguments, failureCode, failureReason, loneSurrogate, Refusal, Failed, checkArguments, finiteArguments } from './shape.js';
 import * as Ov from './overlay.js';
-import {
-  sig,
-  memo,
-  write,
-  onEnd,
-  commit,
-  recommit,
-  deferForReplacement,
-  say,
-  alert,
-  alertResource,
-  CommitAlerted,
-  W,
-  R,
-  data,
-  Store,
-  inflight,
-  Inspections,
-  DEVELOPMENT_STORE,
-  Out,
-  Landed,
-  Sends,
-  Writes,
-  Refused,
-  Restoring,
-  unasked,
-  stood,
-  Sched,
-} from './rt.js';
-import { clock } from './clock.js';
+import { sig, memo, write, onEnd, commit, recommit, deferForReplacement, say, journal, alert, alertResource, CommitAlerted, W, R, data, Store, inflight, Inspections, DEVELOPMENT_STORE, Out, Landed, Sends, Writes, Refused, Restoring, Poisoned, unasked, stood, Sched } from './rt.js';
+import { clock, armedAt, drive, timerExecution, useMutations } from './clock.js';
 import { booting, checkpoint, READER, keptAnswer } from './mount.js';
+import { Sh } from './pieces.js';
 /** Resource instances, including list members; list aggregates have no entry. */
 export const Resources = [];
 const CALL_ID = Symbol.for('exact.call-id');
@@ -951,7 +912,8 @@ export function res(
 export const Mutations = [];
 // The runner's QUEUE_BOUND: a parallel mutation's 65th send in flight refuses its action.
 const BOUND = 64;
-export function mut(name, slot, refreshes, type, mode) {
+export function mut(name, slot, refreshes, type, mode, thenReply) {
+  useMutations(MutOps);
   const pend = sig(false),
     fail = sig(null);
   const m = {
@@ -960,6 +922,7 @@ export function mut(name, slot, refreshes, type, mode) {
     requests: 0,
     ticket: null,
     then: null,
+    thenReply: !!thenReply,
     due: Infinity,
     next: Infinity,
     queue: mode === 1,
@@ -1006,7 +969,7 @@ export function mut(name, slot, refreshes, type, mode) {
         slot.n.landing = 0;
       }
     }
-    Landed.push(m);
+    if (m.then) Landed.push([m, m.thenReply ? v : undefined]);
   };
   // A reply the source cannot take ends it unsent: its slot as it was, its `then` unarmed (`reply`).
   const land = t =>
@@ -1045,7 +1008,7 @@ export function mut(name, slot, refreshes, type, mode) {
           slot.n.landing = 1;
           W(slot, p.v);
         }
-        Landed.push(m);
+        if (m.then) Landed.push([m, m.thenReply ? p.v : undefined]);
         for (const r of refreshes) R(r.r);
         queueMicrotask(() => {
           slot.n.landing = 0;
@@ -1252,6 +1215,96 @@ export function mut(name, slot, refreshes, type, mode) {
 export function M(m, source, args, own) {
   Sends.push([m, source, args, own]);
 }
+/** Arm only a live handler. The admission commit owns its reply and cause. */
+function armThen(m, reply, seq, at, cause) {
+  if (m.gone || !m.then || seq < (m.armedSeq ?? 0)) return;
+  m.armedSeq = seq;
+  m.due = at;
+  m.thenCause = cause;
+  if (m.thenReply) m.reply = reply;
+}
+
+const isHeld = m => m && (m.running != null || m.arming?.length);
+
+function heldDeadline(m) {
+  if (!isHeld(m)) return;
+  const at = Math.min(m.due, m.running ?? Infinity);
+  return m.arming?.reduce((at, pending) => Math.min(at, pending), at) ?? at;
+}
+
+// Installed by `mut()` so plans without mutations omit continuation scheduling (LLP 1047.002 D1).
+const MutOps = {
+  isHeld,
+  heldDeadline,
+  mutationHeld: to => Mutations.some(m => heldDeadline(m) <= to),
+  refuseHeld() {
+    say('refused advance: a mutation awaits a deferred tree update');
+    return journal.at(-1);
+  },
+  timerBeforeHeld(heldAt, wallNow) {
+    return (timer, wake) => (heldAt > wallNow && wake < heldAt) || timerExecution(timer, true) < heldAt;
+  },
+  // Real `mut()` entries only (skip midi/transport pseudo-mutations); an instance's come and go with it (`ownMut`).
+  save: () =>
+    Mutations.filter(m => m.pend).map(m => [
+      m, m.ticket, m.tickets, m.unsent, m.concluded, m.sends, m.due, m.thenCause, m.reply,
+    ]),
+  restore(held) {
+    for (const [m, ...h] of held) [m.ticket, m.tickets, m.unsent, m.concluded, m.sends, m.due, m.thenCause, m.reply] = h;
+  },
+  holdLanded(landed) {
+    if (!landed.length) return;
+    landed.at = armedAt();
+    for (const entry of landed) {
+      const [m] = entry;
+      entry[2] = m.landSeq = (m.landSeq ?? 0) + 1;
+      // Publication can synchronously dispatch an input before the new reply supersedes the old one.
+      (m.arming ??= []).push(landed.at);
+    }
+  },
+  settleLanded(landed, arm, cause) {
+    if (!landed.length) return;
+    for (const [m, reply, seq] of landed) {
+      if (m.arming) {
+        const index = m.arming.indexOf(landed.at);
+        if (index >= 0) m.arming.splice(index, 1);
+        if (!m.arming.length) m.arming = null;
+      }
+      if (arm) armThen(m, reply, seq, landed.at, cause);
+    }
+    landed.length = 0;
+    Sh?.wakeInputs?.();
+    if (!clock.agent) drive();
+  },
+  fireThen(then, wall, at, run) {
+    const reply = then.reply, cause = then.thenCause;
+    const due = wall ? at : clock.now;
+    const finish = (then.queue || Sh) && ((applied, afterCommands) => {
+      then.running = null;
+      if (then.queue) {
+        // The published tree can receive focus while the next send still waits for the commands.
+        const release = () => Sched.continued(then, due);
+        if (applied) afterCommands(release); else release();
+      }
+      Sh?.wakeInputs?.();
+      if (!clock.agent) drive();
+    });
+    then.reply = undefined;
+    if (finish) then.running = due;
+    if (then.queue) then.finishing = true;
+    try {
+      return run(() => Origin.as(cause ?? Origin.none(), () => commit(
+        then.thenReply ? () => then.then(reply) : then.then,
+        `${then.name} then`,
+        finish,
+      )));
+    } catch (e) {
+      then.running = null;
+      then.finishing = false;
+      throw e;
+    }
+  },
+};
 // Provenance on the JS target (LLP 1133.002 D12, LLP 1133.023 D7a, LLP 1133.035 D16; runner/src/runner/provenance.rs):
 // a single immutable cause value carrying folded origin, invocation/owner, full cause bitset, D4a call flag,
 // background-action flag, data-code flag and user-input flag, restored by one helper (`Origin.as`).
@@ -1353,7 +1406,8 @@ export const Origin = {
       Origin.input = prevInput;
     }
   },
-  asShown: (shown, f) => Origin.as(shown ? PERSON : (Origin.current ?? NO_CAUSE), f),
+  shownCause: shown => shown ? PERSON : (Origin.current ?? NO_CAUSE),
+  asShown: (shown, f) => Origin.as(Origin.shownCause(shown), f),
   asNone: f => Origin.as(NO_CAUSE, f),
   run(origin, f, input = false) {
     const base = Origin.from(origin);

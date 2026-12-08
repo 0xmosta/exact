@@ -3,7 +3,8 @@
 // row is: an element that joins makes one, which asks, unless the boot makes it from a page that answered it
 // (`keptMember`); one that leaves lets only its own ticket go, once the commit that dropped it stands; the others go
 // on. `r` reads their values as `S[]` in the list's order, pending or failed when any element's is.
-import { res, memo, scope, end, untracked, sig, write, eq, say, stood, restoring, unasked, owner, onEnd, Resources, Mutations, Invocation, Refusal, checkpoint, booting, equal, conforms } from "./rt.js";
+import { res, memo, scope, end, untracked, sig, write, eq, say, stood, restoring, unasked, owner, onEnd, Resources, Mutations, clock, drive, Invocation, Refusal, checkpoint, booting, equal, conforms } from "./rt.js";
+import { Sh } from './pieces.js';
 import { join, forget, drop } from "./overlay.js";
 
 /** The page's answer for an element of list `name` at its arguments `args()`, while the runtime boots (LLP 1048.000
@@ -177,12 +178,14 @@ export function ownMut(g, make, then) {
     }
     const n = m.wait?.length ?? 0;
     if (n) say(`forgot ${n} waiting send${n === 1 ? "" : "s"} (${m.name})`);
-    Object.assign(m, { gone: true, ticket: null, tickets: [], unsent: [], wait: m.queue ? [] : m.wait, stall: null, then: null, due: Infinity, next: Infinity });
+    Object.assign(m, { gone: true, ticket: null, tickets: [], unsent: [], wait: m.queue ? [] : m.wait, stall: null, then: null, reply: undefined, arming: null, running: null, due: Infinity, next: Infinity });
     drop(m);
     const k = Mutations.indexOf(m);
     if (k >= 0) Mutations.splice(k, 1);
     // the agent's `mutationRequests` counts every send made, as the runner's does
     Mutations.retired = (Mutations.retired ?? 0) + m.requests;
+    Sh?.wakeInputs();
+    if (!clock.agent) drive();
   });
   return m;
 }

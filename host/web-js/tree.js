@@ -421,6 +421,9 @@ export function viewId(e) {
   watchViews();
   return i;
 }
+// The launch and agent ledger uses the same view ids as the tree.
+export const busy = () =>
+  [...document.querySelectorAll('[aria-busy="true"]')].map(el => el.getAttribute('data-testid') ?? String(viewId(el)));
 function watchViews() {
   if (ViewObserver || typeof MutationObserver !== 'function') return;
   ViewObserver = new MutationObserver(records => {

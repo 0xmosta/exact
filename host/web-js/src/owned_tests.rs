@@ -264,6 +264,65 @@ fn a_use_outside_every_region_sends_as_the_root() {
     assert!(js.contains("m_0.then=a_2.t(()=>[\"9\"]);"), "{js}");
 }
 
+/// Reply-taking `then` marks `mut(...,1)` for root, queue, child-in-region and
+/// child-outside-region mutations while reusing `a_i` / `a_i.t(...)` unchanged.
+#[test]
+fn reply_taking_then_marks_mut_for_root_queue_and_owned_mutations() {
+    let shared = r#"shape Ack
+  ok: bool
+  error: string
+
+component App
+  state err = ""
+  mutation decided as shape Ack then capture
+  mutation queued as shape Ack queue then capture
+  action capture(r: Ack)
+    if r.error != ""
+      err = r.error
+  action go
+    send decided = doDecide()
+    send queued = doQueue()
+  view
+    button press=go
+      text err
+"#;
+    let js = crate::emit::emit(&contract::compile(shared).unwrap(), false, false)
+        .unwrap()
+        .js;
+    assert!(
+        js.contains(r#"const m_0=mut("decided",s_1,[],"{bs}",0,1);"#),
+        "{js}"
+    );
+    assert!(
+        js.contains(r#"const m_1=mut("queued",s_2,[],"{bs}",1,1);"#),
+        "{js}"
+    );
+    assert!(js.contains("m_0.then=a_0;m_1.then=a_0;"), "{js}");
+
+    let owned_reply = BOOKS.replace(
+        "  action got\n    match detected\n      case some(d)\n        show(d.lines)\n      case none\n        show([])",
+        "  action got(r: Lines)\n    show(r.lines)",
+    );
+    let owned_js = crate::emit::emit(&contract::compile(&owned_reply).unwrap(), false, false)
+        .unwrap()
+        .js;
+    let (before, _) = owned_js.split_once(".m0=ownMut(").unwrap();
+    let owner = before.rsplit_once(';').unwrap().1;
+    assert!(
+        owned_js.contains(&format!(
+            ".m0=ownMut(m_0,n=>mut(n,{owner}[2],[],\"{{[s}}\",0,1),a_2.t(()=>["
+        )),
+        "{owned_js}"
+    );
+    // Queue without reply keeps the 5-argument form.
+    assert!(
+        owned_js.contains(&format!(
+            "{owner}.m1=ownMut(m_1,n=>mut(n,{owner}[3],[{owner}.r0],\"{{[s}}\",1),0)"
+        )),
+        "{owned_js}"
+    );
+}
+
 /// A virtualized list inside a child component reads its enclosing instance's
 /// owned resources and mutations in `inputs`, never the throwing root stubs.
 #[test]

@@ -689,7 +689,7 @@ names: send, mutate, post, put, patch, request
 `send name = source(args)` asks the data module. `pending(name)` reports a
 request in flight. `refreshes res` asks `res` again when the reply lands.
 `then act` can pass the last admitted reply of type `T` before the action runs,
-even if the slot changed. Web JS uses a parameterless action that can read the slot.
+even if the slot changed. A parameterless action can read the slot.
 A send replaces the one in flight. `queue` sends in order. `parallel` allows
 overlap and takes no `then`.
 

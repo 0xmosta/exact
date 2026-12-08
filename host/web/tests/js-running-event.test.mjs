@@ -5,7 +5,7 @@
 // event and cancel nothing, and a dev reload holds a `contextmenu` commit no longer than the event's arrival. Over the
 // runtime's own modules (js-runtime-harness.mjs) and the dev page's boundary in Bun.
 import { expect, test } from 'bun:test';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { runtimeHarness } from './js-runtime-harness.mjs';
 
@@ -123,8 +123,7 @@ test('a contextmenu action whose synchronous tree update fails discards preventD
   globalThis.requestAnimationFrame = f => setTimeout(f, 0);
   globalThis.document = { getElementById: () => ({}) };
   try {
-    const rt2 = await freshRuntime('vt-abort-fail');
-    writeFileSync(resolve(root, 'web-js-vt-abort-fail', 'shared.js'), 'export const commit = (tail) => { tail(); return true; };');
+    const rt2 = await freshRuntime('vt-abort-fail', '(tail) => { tail(); return true; }');
     const cmds = await import(resolve(root, 'web-js-vt-abort-fail', 'commands.js'));
     rt2.useCommands({ preventDefault: cmds.preventDefault, stopPropagation: cmds.stopPropagation });
     rt2.clock.agent = true;
@@ -172,8 +171,7 @@ test('a contextmenu action whose own render succeeds keeps preventDefault() and 
   globalThis.requestAnimationFrame = f => setTimeout(f, 0);
   globalThis.document = { getElementById: () => ({}) };
   try {
-    const rt2 = await freshRuntime('vt-focus-fail');
-    writeFileSync(resolve(root, 'web-js-vt-focus-fail', 'shared.js'), 'export const commit = (tail) => { tail(); return true; };');
+    const rt2 = await freshRuntime('vt-focus-fail', '(tail) => { tail(); return true; }');
     const cmds = await import(resolve(root, 'web-js-vt-focus-fail', 'commands.js'));
     rt2.useCommands({ preventDefault: cmds.preventDefault, stopPropagation: cmds.stopPropagation });
     rt2.clock.agent = true;
@@ -258,4 +256,74 @@ test('a contextmenu releases a dev reload\'s held commits before its handler run
   capturing.contextmenu({ type: 'contextmenu' });
   ran.push('handler');
   expect(ran).toEqual(['commit', 'handler']);
+});
+
+test('a queued then finishes its commands before focus can advance the next send', async () => {
+  const rt = await freshRuntime('queue-focus');
+  rt.clock.agent = true;
+  const log = [];
+  let dispatchFocus;
+  const field = { isConnected: true, addEventListener(_type, f) { dispatchFocus = f; } };
+  rt.useCommands({
+    focus: () => () => dispatchFocus({ type: 'focus', target: field }),
+    mark: () => value => log.push(value),
+  });
+  rt.on(field, 'focus', rt.act(() => { log.push('focus'); }), rt.onFocus);
+  const slot = rt.sig(null, '?n'), reply = rt.mut('reply', slot, [], 'n', 1, 1);
+  rt.data.answer = (_source, [n]) => { log.push(`send:${n}`); return { v: n }; };
+  rt.queues([[slot]]);
+  reply.then = rt.act(n => {
+    if (n === 1) rt.C('focus', []);
+    rt.C('mark', [`then:${n}`]);
+  }, ['n']);
+  rt.commit(() => { rt.M(reply, 'reply', [1]); rt.M(reply, 'reply', [2]); });
+  rt.advance(0, false);
+  expect(log).toEqual(['send:1', 'focus', 'then:1', 'send:2', 'then:2']);
+});
+
+test('nested focus runs between commands and refuses a focus loop at the queue bound', async () => {
+  const rt = await freshRuntime('focus-commands');
+  rt.clock.agent = true;
+  const fields = new Map(), heard = [];
+  let blocked = false, loop = false;
+  for (const id of ['a', 'b', 'c']) {
+    const field = { isConnected: true, addEventListener(_type, f) { fields.set(id, () => f({ type: 'focus', target: field })); } };
+    rt.on(field, 'focus', rt.act(() => {
+      heard.push(id);
+      if (loop) rt.C('focus', [id === 'a' ? 'b' : 'a']);
+      else if (id === 'a') { rt.C('focus', ['b']); rt.C('focus', ['c']); }
+      else if (id === 'b') blocked = true;
+    }), rt.onFocus);
+  }
+  rt.useCommands({ focus: () => id => { if (id !== 'c' || !blocked) fields.get(id)(); } });
+  const start = () => {
+    rt.every(0, rt.act(() => rt.C('focus', ['a'])), true, 'focus');
+    return rt.advance(0, false);
+  };
+  expect(start()).toBe(false);
+  expect(heard).toEqual(['a', 'b']);
+  heard.length = 0;
+  loop = true;
+  expect(start()).toBe(false);
+  expect(heard).toHaveLength(4096);
+  expect(rt.journal.filter(line => line.includes('held focus queue is full (4096)'))).toHaveLength(1);
+});
+
+test('selection skips a binding retired by a due then during immediate delivery', async () => {
+  globalThis.requestAnimationFrame = f => queueMicrotask(f);
+  globalThis.document = { getElementById: () => ({}) };
+  try {
+    const rt = await freshRuntime('selection-binding', 'tail => tail()');
+    rt.clock.agent = true;
+    rt.useShared(); rt.pr({}); await rt.pieces();
+    const field = { isConnected: true, addEventListener() {} };
+    let selected = false;
+    rt.onSelect(field, rt.act(() => { selected = true; }));
+    const reply = rt.mut('reply', rt.sig(null, '?n'), [], 'n', 0, 1);
+    rt.data.answer = () => ({ v: 1 });
+    reply.then = rt.act(() => { field.isConnected = false; }, ['n']);
+    rt.commit(() => rt.M(reply, 'reply', []));
+    field.$select();
+    expect([field.isConnected, selected]).toEqual([false, false]);
+  } finally { delete globalThis.document; delete globalThis.requestAnimationFrame; }
 });

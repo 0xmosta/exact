@@ -25,12 +25,12 @@ import {
   onKeyboard,
   moveDialogExitLast,
 } from './navigation.js';
-import { Owner, onEnd, onMount, Origin, Media, inflight, Sounds, Flushing, FocusQueue, commit, Writes, Finishes, deferForReplacement, DEVELOPMENT_STORE, Poisoned, withTraversal } from './rt.js';
-import { clock, advanceBeforeInput } from './clock.js';
+import { Owner, onEnd, onMount, Origin, Media, inflight, Sounds, Flushing, Publishing, FocusQueue, Mut, commit, Writes, Finishes, deferForReplacement, DEVELOPMENT_STORE, Poisoned, say, withTraversal } from './rt.js';
+import { clock, advanceBeforeInput, advancing, FIRE_LIMIT, useAdvanceFocus } from './clock.js';
 import { Mutations } from './resources.js';
 import { start, adoptDropTarget, adopting } from './mount.js';
 import { Ids, Hooks } from './tree.js';
-import { input } from './pieces.js';
+import { input, Sh } from './pieces.js';
 import { guardFileDrops } from '../web/drag-input.js';
 // `Propagating`: the pointer's down or up a handler is running for, which its `stopPropagation()` reaches, and a down
 // its `preventDefault()` (commands.js); `KeyEvent`: the key, focus, wheel, contextmenu, dialog cancel, beforeunload or
@@ -63,6 +63,7 @@ export function deliverEvents(cmds, run) {
     } else i++;
   }
 }
+export const withoutEvent = f => withEvent(null, null, f);
 // Host observations rather than the person's act (LLP 1133.023 D7a, runner/src/runner/event.rs `observed`):
 // run as `app` while the page shows (`asShown`), keeping no cause of their own while hidden.
 const OBSERVED = new Set([
@@ -73,13 +74,67 @@ const OBSERVED = new Set([
 ]);
 /** A loaded piece's own handling of an event (files.js's file input): true when handled. */
 export const OnHooks = {};
-// Everything due by an event's arrival, continuing past change receipt boundaries and recoverable refusals
-// (Runner::run_held).
-function drainDue() {
-  const wall = !clock.agent,
-    to = wall && start !== null ? Math.max(clock.now, performance.now() - start) : clock.now;
+export const DEFERRED = {};
+let DeferPost = null;
+const arrivalCutoff = wall => Sh?.replayCutoff ?? (wall && start !== null ? Math.max(clock.now, performance.now() - start) : clock.now);
+const advanceToInput = (to, wall) => {
   if (clock.timers.some(t => t.due <= to && !(wall && t.frame)) || Mutations.some(m => m.due <= to || m.next <= to))
     advanceBeforeInput(to, wall);
+};
+const liveBinding = (e, own) => !own?.gone && (e.isConnected || e._exactEditor?.isConnected);
+
+/** Piece events run under no DOM event, keep their caller's cause, and join the same queue as DOM listeners. */
+export function orderedPiece(e, f, synchronous = false) {
+  const own = Owner;
+  return (...args) => withoutEvent(() => {
+    const shared = Mut && Sh?.dispatchInput && Sh;
+    if (!shared) return f(...args);
+    const wall = !clock.agent, to = arrivalCutoff(wall), cause = Origin.cause();
+    return shared.dispatchInput(to, synchronous, () => advanceToInput(to, wall), () =>
+      liveBinding(e, own) ? Origin.as(cause, () => f(...args)) : false);
+  });
+}
+
+export function drainPublishedFocus() {
+  if (Flushing || Publishing) return !Poisoned;
+  while (FocusQueue.length && !Poisoned) FocusQueue.shift()();
+  return !Poisoned;
+}
+let pendingFocus = null, nextFocus = 0, suspendedCommands = null;
+function deferFocus(run) {
+  if (!advancing()) return false;
+  pendingFocus ??= [];
+  if (pendingFocus.length < FIRE_LIMIT) pendingFocus.push(run);
+  else say(`refused input: held focus queue is full (${FIRE_LIMIT})`);
+  return true;
+}
+function drainFocus(reset = false) {
+  if (reset) { pendingFocus = null; return; }
+  if (suspendedCommands || !pendingFocus) return;
+  suspendedCommands = [];
+  try {
+    while (!Poisoned && (nextFocus < pendingFocus.length || suspendedCommands.length)) {
+      if (nextFocus < pendingFocus.length) withoutEvent(pendingFocus[nextFocus++]);
+      else withoutEvent(suspendedCommands.pop()[0]);
+    }
+  } finally {
+    pendingFocus = null;
+    nextFocus = 0;
+    const abandoned = suspendedCommands;
+    suspendedCommands = null;
+    for (const [, finish] of abandoned) finish(false);
+  }
+}
+function suspendCommands(resume, finish) {
+  if (!suspendedCommands || nextFocus === pendingFocus.length) return false;
+  // The pending input runs before the rest of this batch, without nesting commit tails.
+  suspendedCommands.push([resume, finish]);
+  return true;
+}
+function queueFocus(f) {
+  f.deferFocus = deferFocus;
+  // Focus raised by a host command must run before the commit starts its next command.
+  useAdvanceFocus(drainFocus, suspendCommands);
 }
 export function on(e, kind, f, bind, recordPrefix) {
   // Server renders emit static `data-exact-on` and dispatch no browser events.
@@ -89,39 +144,61 @@ export function on(e, kind, f, bind, recordPrefix) {
   let received;
   const ends = kind === 'close' || kind === 'scrollend' || (kind === 'cancel' && e.localName === 'dialog'),
     pointer = kind === 'pointerdown' || kind === 'pointerup' || kind === 'pointercancel',
-    alive = ends || pointer || kind === 'pointermove' || kind === 'contextmenu' || kind === 'scroll' || kind === 'scrolldragstart' || kind === 'scrolldragend',
+    alive = ends || pointer || kind === 'press' || kind === 'beforeinput' || kind === 'pointermove'
+      || kind === 'contextmenu' || kind === 'scroll' || kind === 'scrolldragstart' || kind === 'scrolldragend',
     go = f,
-    own = alive ? Owner : null,
-    // another event's handler run inside a pointer handler (a focus it moved) is not that pointer event's: its
-    // `stopPropagation()` does not stop it
+    wall = !clock.agent,
+    own = Owner,
     run = (...a) => {
       if (recordPrefix && Array.isArray(a[0])) a[0] = a[0].slice(0, recordPrefix);
-      if (pointer) return go(...a);
-      const outer = Propagating;
-      Propagating = null;
-      try {
-        return go(...a);
-      } finally {
-        Propagating = outer;
-      }
+      return go(...a);
     };
   f = (...a) => {
-    // Work due before the event is not its handler: its `preventDefault()` and `stopPropagation()` act on nothing.
-    withEvent(null, null, drainDue);
-    if (alive && (!e.isConnected || own?.gone)) return;
+    const post = DeferPost;
+    DeferPost = null;
     const isObserved =
       OBSERVED.has(kind) ||
       (kind === 'error' && !!e.$media) ||
       (kind === 'message' && !!e.exactNative) ||
       (kind === 'close' && e.localName === 'iframe');
-    if (isObserved) return Origin.asShown(Origin.pageShown(), () => run(...a));
-    const event = received ?? KeyEvent ?? Propagating;
+    const key = KeyEvent;
+    const propagation = pointer ? Propagating : null;
+    const event = received ?? key ?? propagation;
+    const traversal = received?.exactTraversal;
     const activates = ['press', 'contextmenu', 'dblclick'].includes(kind)
       || (kind === 'key' || kind === 'keycapture') && event?.key !== 'Escape'
       || kind === 'pointerdown' && event?.pointerType === 'mouse'
       || kind === 'pointerup' && event?.pointerType !== 'mouse';
-    const inputAct = activates && (event?.isTrusted || isInputClick(event)) || kind === 'submit' && KeyEvent?.isTrusted === true;
-    return Origin.as(Origin.person(inputAct), () => run(...a));
+    const inputAct = activates && (event?.isTrusted || isInputClick(event)) || kind === 'submit' && key?.isTrusted === true;
+    const cause = isObserved ? Origin.shownCause(Origin.pageShown()) : Origin.person(inputAct);
+    const shared = Mut && Sh?.dispatchInput && Sh;
+    const to = arrivalCutoff(wall);
+    // Click's binder has already handled navigation and propagation. A key, edit or pointer handler can still
+    // affect this dispatch, so it must run before the browser takes its default.
+    const synchronous = event?.eventPhase && event.cancelable && (key || propagation);
+    // A queued change can start delivery after its field has been removed.
+    const recheck = synchronous && (e.isConnected || e._exactEditor?.isConnected);
+    const advance = () => advanceToInput(to, wall);
+    const deliver = replayed => {
+      try {
+        if (replayed && event?.$stopped ||
+            (alive || replayed || recheck) && !liveBinding(e, own)) return;
+        const invoke = () => withEvent(key, propagation, () => Origin.as(cause, () => run(...a)));
+        return traversal ? withTraversal(traversal, invoke) : invoke();
+      } finally {
+        if (replayed && traversal?.held) traversal.ran?.();
+      }
+    };
+    const dispatch = replayed => {
+      if (shared) return shared.dispatchInput(to, synchronous, advance, replayed ? () => deliver(true) : deliver, post);
+      advance();
+      return deliver(replayed);
+    };
+    if (!synchronous && f.deferFocus?.(() => dispatch(true))) return DEFERRED;
+    // Work due before the event is not its handler: its `preventDefault()` and `stopPropagation()` act on nothing.
+    const result = withoutEvent(() => (traversal ? withTraversal(null, dispatch) : dispatch()));
+    if (result === DEFERRED && traversal) traversal.held = true;
+    return result;
   };
   // A dialog's close or cancel (or a scroll's end a due task's removal outlived) can outlive its arm, even while an
   // exit animation keeps the element connected.
@@ -200,18 +277,34 @@ export const onPress = (e, kind, f, l) => {
 // action taking one more parameter hears the `InputEvent` (x2apps codeedit #2, survey #2).
 export const onValue = (e, kind, f, l) => {
   // A direct echo needs a finish callback only while an external rewrite is held.
+  let echoCheck = null;
   if (kind === 'input' && e.$echo) {
-    const action = f;
-    e.$echo = check => { f = check ? (...args) => { if (action(...args)) check(); } : action; };
+    e.$echo = check => { echoCheck = check ?? null; };
   }
+  const run = (value, record, box, radio) => {
+    const after = ok => {
+      if (ok && echoCheck) echoCheck();
+      if (box && e.$checked !== undefined && e.checked !== e.$checked) e.checked = e.$checked;
+      if (radio) settleRadios(e, r => r.$checked);
+    };
+    const prev = DeferPost;
+    DeferPost = after;
+    let res;
+    try {
+      res = f(value, record);
+    } finally {
+      DeferPost = prev;
+    }
+    if (res !== DEFERRED) after(res);
+  };
   return l(kind, ev => {
     if (ev instanceof CustomEvent) return f(ev.detail);
     const box = e.type === 'checkbox',
       radio = e.type === 'radio',
-      v = box ? e.checked : e.type === 'range' ? Number(e.value) : e.value;
-    f(v, inputRecord(e, box || radio ? e.value : String(v), box ? e.checked : radio, ev));
-    if (box && e.$checked !== undefined && e.checked !== e.$checked) e.checked = e.$checked;
-    if (radio) settleRadios(e, r => r.$checked);
+      v = box ? e.checked : e.type === 'range' ? Number(e.value) : e.value,
+      rec = inputRecord(e, box || radio ? e.value : String(v), box ? e.checked : radio, ev);
+    if ((Flushing || Publishing) && kind === 'change') FocusQueue.push(() => run(v, rec, box, radio));
+    else run(v, rec, box, radio);
   });
 };
 // Check the reads before settlement can switch a conditional to another arm. `control` says the node is a control
@@ -256,7 +349,7 @@ export const onComposition = (e, kind, f) => {
     const active = () => e.ownerDocument?.activeElement === e;
     const deliver = (k, value) => {
       const h = s[k], run = () => e.isConnected && !h[1]?.gone && withEvent(null, null, () => h[0](value));
-      if (h) Flushing ? FocusQueue.push(run) : run();
+      if (h) (Flushing || Publishing) ? FocusQueue.push(run) : run();
     };
     const afterInput = ev => { if (s.pending && compInput(ev)) { s.text = e.value; if (!/^delete/i.test(ev.inputType)) flush(); } };
     const clear = () => { s.pending = false; clearTimeout(s.timer); e.removeEventListener('input', afterInput); };
@@ -326,7 +419,7 @@ const flushAdoptedHover = ok => {
     if (!canReconcileHover()) return;
     for (const [e, own, set] of pending) if (e.isConnected && !own?.gone && e.matches?.(':hover')) set(true);
   };
-  if (Flushing) FocusQueue.push(run);
+  if (Flushing || Publishing) FocusQueue.push(run);
   else run();
 };
 export const onHover = (e, kind, f, l) => {
@@ -353,16 +446,18 @@ export const onHover = (e, kind, f, l) => {
   }
   return out;
 };
-export const onFocusWithin = (e, kind, f, l) =>
-  l(kind, ev => {
+export const onFocusWithin = (e, kind, f, l) => {
+  queueFocus(f);
+  return l(kind, ev => {
     const value = [ev.target?.exactExitId ?? ev.target?.id ?? '', ev.relatedTarget?.exactExitId ?? ev.relatedTarget?.id ?? null];
     const run = () => {
       if (!ev.$stopped) withEvent(ev, null, () => f(value));
     };
     // Removing the focused subtree fires inside reconciliation. Its replacement must be attached before an
     // ancestor's focus action commits and publishes the tree, as for ordinary focus and blur below.
-    if (Flushing) FocusQueue.push(run); else run();
+    if (Flushing || Publishing) FocusQueue.push(run); else run();
   });
+};
 // `keycapture` hears keydown outermost first, then `key` bubbles; `keyup` bubbles too (#140). An action taking one more
 // parameter hears the KeyboardEvent record (contract/types selection.rs's order: code, repeat and isComposing last; a
 // keyCode-229 keydown, one an input method processed, is composing, as web code takes it: WebKit's Enter that commits a
@@ -632,7 +727,7 @@ export const onContextmenu = (e, kind, f, l) => {
       },
     };
     const result = withEvent(pending, null, () => f(record(e, ev)));
-    if (!finalized && result && !Poisoned) apply(true);
+    if (!finalized && result && result !== DEFERRED && !Poisoned) apply(true);
   });
 };
 // DOM's own, bubbling to every ancestor's handler; one that calls `preventDefault()` keeps the scroll (a pinch is a
@@ -684,9 +779,10 @@ export const onDragSource = (e, kind, f, l) => {
 // Normal blur commits before focusout chooses its DOM path. Flush callbacks run before post-flush focus commands or
 // autofocus; retired owners never dispatch teardown blur.
 export const onFocus = (e, kind, f, l) => {
+  queueFocus(f);
   const own = Owner,
     run = () => (e.isConnected || !!e._exactEditor?.isConnected) && !own?.gone && withEvent(null, null, f);
-  return l(kind, () => (Flushing ? FocusQueue.push(run) : run()));
+  return l(kind, () => (Flushing || Publishing ? FocusQueue.push(run) : run()));
 };
 // the nearest handler hears the ClipboardEvent record, a paste's files minted `doc:` handles (files.js); the default (a
 // field's own paste) proceeds unless it calls preventDefault() (#125)
@@ -755,9 +851,10 @@ export const onSelectionChange = (e, kind, f, l) => {
 /** `select`: the editor's selection facts (runner Event::Select); a field's `InputEvent` (x2apps codeedit #2). */
 export function onSelect(e, f) {
   if (globalThis.__exactRender) return;
-  e.$select = clearEvent(f);
+  f = orderedPiece(e, f);
+  e.$select = f;
   e.addEventListener('select', () => {
-    if (textField(e)) withEvent(null, null, () => f(inputRecord(e, e.value, false)));
+    if (textField(e)) f(inputRecord(e, e.value, false));
   });
 }
 /** The `InputEvent` record (contract/types selection.rs's order); a type

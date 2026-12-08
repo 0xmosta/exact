@@ -619,9 +619,8 @@ guide](contract-for-agents.md#optimistic-writes-the-overlay) has the pattern).
 advance. The agent driver runs it at the end of the input that settled the
 answer. The action may take one parameter of the mutation's answer type. It
 receives the last reply admitted before it runs, even if the slot has changed.
-A parameterless action can read the slot and is the form the web JS target
-supports. A failure without an answer runs no `then`. The action cannot send
-its own mutation.
+A parameterless action reads the slot. A failure without an answer runs no
+`then`. The action cannot send its own mutation.
 
 `pending(resourceOrMutation)` asks whether a request is in flight.
 `failed(resourceOrMutation)` asks whether its latest admitted request failed

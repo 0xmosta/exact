@@ -1648,9 +1648,9 @@ A handler with one parameter receives the last admitted reply before it runs,
 even if the slot has since changed. The mutation's answer type supplies the
 parameter's type if you omit its annotation. With `queue`, each reply reaches
 its own handler run in send order.
-A parameterless handler can read the slot and is the form the web JS target
-supports. A failure without an answer runs no `then`. A `then` cannot send its
-own mutation. To repeat while a condition holds, use a task.
+A parameterless handler reads the slot. A failure without an answer runs no
+`then`. A `then` cannot send its own mutation. To repeat while a condition
+holds, use a task.
 
 A long poll (`/changes?since=…&wait=…`) is a stream too: add
 `exactLongPoll: { cursor: 'since', from: 'seq' }` beside `exactStream`, and the
