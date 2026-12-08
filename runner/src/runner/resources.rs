@@ -63,6 +63,8 @@ pub(crate) struct ResourceRow {
     pub(super) landing_read: bool,
     pub(super) pending: bool,
     pub(super) current: bool,
+    /// Runtime row (`>= plan.resources.len()`) recorded in `Runner::dirty_members`.
+    pub(super) dirty: bool,
     pub(super) overlay: Option<writes::OverlayCache>,
     /// Store dependence determines what the bake may keep.
     pub(super) store_reader: bool,
@@ -109,6 +111,202 @@ pub(crate) struct ResourceRow {
     /// Its state was a rendered page's fault row (LLP 1103 §7): while it stands, it
     /// shows, pending, at other arguments until its source answers, failed or not.
     pub(super) fault_row: bool,
+}
+
+/// Checkpoint handle for [`ResourceTable`].
+pub(in crate::runner) struct ResourceCheckpoint {
+    undo_len: usize,
+    len: usize,
+    prev_checkpoint_len: usize,
+    prev_gen: u64,
+}
+
+/// Undo-logged resource row storage: every mutable access inside a commit
+/// transaction records at most one pre-image per touched row so commits and
+/// rollbacks stay O(touched) instead of cloning all N rows.
+#[derive(Default)]
+pub(crate) struct ResourceTable {
+    rows: Vec<ResourceRow>,
+    row_gen: Vec<u64>,
+    undo: Vec<(usize, ResourceRow)>,
+    checkpoint_depth: usize,
+    checkpoint_len: usize,
+    gen: u64,
+    next_gen: u64,
+}
+
+impl ResourceTable {
+    pub(in crate::runner) fn new(rows: Vec<ResourceRow>) -> Self {
+        let len = rows.len();
+        Self {
+            rows,
+            row_gen: vec![0; len],
+            undo: Vec::new(),
+            checkpoint_depth: 0,
+            checkpoint_len: 0,
+            gen: 0,
+            next_gen: 1,
+        }
+    }
+
+    #[inline]
+    fn record_before_mut(&mut self, i: usize) {
+        if self.checkpoint_depth > 0 && i < self.checkpoint_len && self.row_gen[i] != self.gen {
+            self.row_gen[i] = self.gen;
+            #[cfg(test)]
+            super::each::count_checkpoint_copy();
+            self.undo.push((i, self.rows[i].clone()));
+        }
+    }
+
+    pub(in crate::runner) fn open_checkpoint(&mut self) -> ResourceCheckpoint {
+        let prev_gen = self.gen;
+        let prev_checkpoint_len = self.checkpoint_len;
+        let len = self.rows.len();
+        let undo_len = self.undo.len();
+        self.checkpoint_depth += 1;
+        self.checkpoint_len = len;
+        self.gen = self.next_gen;
+        self.next_gen = self
+            .next_gen
+            .checked_add(1)
+            .expect("resource checkpoint generation overflow");
+        ResourceCheckpoint {
+            undo_len,
+            len,
+            prev_checkpoint_len,
+            prev_gen,
+        }
+    }
+
+    pub(in crate::runner) fn commit_checkpoint(&mut self, c: ResourceCheckpoint) {
+        debug_assert!(self.checkpoint_depth > 0);
+        self.checkpoint_depth -= 1;
+        self.checkpoint_len = c.prev_checkpoint_len;
+        self.gen = c.prev_gen;
+        if self.checkpoint_depth == 0 {
+            debug_assert_eq!(c.undo_len, 0);
+            debug_assert_eq!(self.gen, 0);
+            self.undo.clear();
+        }
+    }
+
+    /// Restore rows mutated since `c`, preserving `entropy_reader`,
+    /// `clock_reader`, and `native_caller` observed during the refused attempt.
+    pub(in crate::runner) fn rollback_checkpoint(&mut self, c: ResourceCheckpoint) {
+        debug_assert!(self.checkpoint_depth > 0);
+        self.rows.truncate(c.len);
+        self.row_gen.truncate(c.len);
+        while self.undo.len() > c.undo_len {
+            let (i, mut old) = self.undo.pop().expect("checked");
+            if i < self.rows.len() {
+                let attempted = &self.rows[i];
+                old.entropy_reader |= attempted.entropy_reader;
+                old.clock_reader |= attempted.clock_reader;
+                old.native_caller |= attempted.native_caller;
+                self.rows[i] = old;
+                self.row_gen[i] = 0;
+            }
+        }
+        self.checkpoint_depth -= 1;
+        self.checkpoint_len = c.prev_checkpoint_len;
+        self.gen = c.prev_gen;
+        if self.checkpoint_depth == 0 {
+            debug_assert!(self.undo.is_empty());
+            debug_assert_eq!(self.gen, 0);
+        }
+    }
+
+    pub(in crate::runner) fn clear_overlays_after_rollback(&mut self) {
+        for i in 0..self.rows.len() {
+            if self.rows[i].overlay.is_some() {
+                self.record_before_mut(i);
+                self.rows[i].overlay = None;
+            }
+        }
+    }
+
+    #[inline]
+    pub(in crate::runner) fn push(&mut self, row: ResourceRow) {
+        self.rows.push(row);
+        self.row_gen.push(0);
+    }
+
+    #[inline]
+    pub(in crate::runner) fn get_mut(&mut self, i: usize) -> Option<&mut ResourceRow> {
+        if i < self.rows.len() {
+            self.record_before_mut(i);
+            self.rows.get_mut(i)
+        } else {
+            None
+        }
+    }
+
+    pub(in crate::runner) fn iter_mut(&mut self) -> std::slice::IterMut<'_, ResourceRow> {
+        if self.checkpoint_depth > 0 {
+            for i in 0..self.checkpoint_len {
+                self.record_before_mut(i);
+            }
+        }
+        self.rows.iter_mut()
+    }
+}
+
+impl std::ops::Deref for ResourceTable {
+    type Target = [ResourceRow];
+
+    #[inline]
+    fn deref(&self) -> &[ResourceRow] {
+        &self.rows
+    }
+}
+
+impl<I: std::slice::SliceIndex<[ResourceRow]>> std::ops::Index<I> for ResourceTable {
+    type Output = I::Output;
+
+    #[inline]
+    fn index(&self, index: I) -> &Self::Output {
+        &self.rows[index]
+    }
+}
+
+impl std::ops::IndexMut<usize> for ResourceTable {
+    #[inline]
+    fn index_mut(&mut self, index: usize) -> &mut ResourceRow {
+        self.record_before_mut(index);
+        &mut self.rows[index]
+    }
+}
+
+impl<'a> IntoIterator for &'a ResourceTable {
+    type Item = &'a ResourceRow;
+    type IntoIter = std::slice::Iter<'a, ResourceRow>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.rows.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut ResourceTable {
+    type Item = &'a mut ResourceRow;
+    type IntoIter = std::slice::IterMut<'a, ResourceRow>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
+    }
+}
+
+impl ResourceRow {
+    /// Secret names whose changes ask this row again (LLP 1146 / 1069.005).
+    /// A plan-marked or page-checkpoint reader whose names this run has not
+    /// recorded yet counts as reading every name (`StoreReadSet::All`).
+    pub(super) fn effective_secret_reads(&self) -> &crate::StoreReadSet {
+        if self.store_reader && !self.reads_known {
+            &crate::StoreReadSet::All
+        } else {
+            &self.secret_reads
+        }
+    }
 }
 
 impl<D: DataSource> Runner<D> {
@@ -163,15 +361,22 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// Secret names whose changes ask resource `i` again (LLP 1146 / 1069.005).
-    /// A plan-marked or page-checkpoint reader whose names this run has not
-    /// recorded yet counts as reading every name (`StoreReadSet::All`).
     pub(super) fn effective_secret_reads(&self, i: usize) -> &crate::StoreReadSet {
-        let row = &self.resources[i];
-        if row.store_reader && !row.reads_known {
-            &crate::StoreReadSet::All
-        } else {
-            &row.secret_reads
+        self.resources[i].effective_secret_reads()
+    }
+
+    /// Effective committed store revision for resource `i`: a live, non-asleep
+    /// keyed-family member skipped by an earlier sparse settlement was verified
+    /// fresh at `settled.store_revision`.
+    pub(super) fn effective_state_store_revision(&self, i: usize, state: &ResourceState) -> u64 {
+        if !state.asleep && self.member(i).is_some_and(|m| !m.gone) {
+            if let Some(base) = self.settled.as_ref() {
+                if base.store_revision > state.store_revision && !self.asks_again_after_reply(i) {
+                    return base.store_revision;
+                }
+            }
         }
+        state.store_revision
     }
 
     /// Whether any secret resource `i` reads changed after `since_rev`.
@@ -196,7 +401,8 @@ impl<D: DataSource> Runner<D> {
     ) -> bool {
         exact_plan::runner_owned_source(self.plan.str(row.source))
             || self.resources[i].state.as_ref().is_none_or(|s| {
-                (self.store_stale(i, s.store_revision) && !self.asks_again_after_reply(i))
+                let rev = self.effective_state_store_revision(i, s);
+                (self.store_stale(i, rev) && !self.asks_again_after_reply(i))
                     || (s.value.is_compiled() && secrets_unseen)
             })
     }
@@ -407,45 +613,68 @@ impl<D: DataSource> Runner<D> {
     /// The plan's bytes stay; a later read decodes them again. After an
     /// update, when what the tree shows is what it last saw.
     pub(super) fn release_compiled(&mut self) {
-        for i in 0..self.resources.len() {
-            let row = &mut self.resources[i];
-            let (Some(state), Some(read)) = (row.state.as_mut(), row.value.as_mut()) else {
-                continue;
+        let declared = self.plan.resources.len();
+        let release_one = |runner: &mut Self, i: usize| {
+            // Check read-only first so untouched rows do not record undo snapshots.
+            let released = {
+                let row = &runner.resources[i];
+                let (Some(state), Some(read)) = (row.state.as_ref(), row.value.as_ref()) else {
+                    return;
+                };
+                if !crate::held::Held::same(read, &state.value) {
+                    return;
+                }
+                match state.value.released() {
+                    Some(released) => released,
+                    None => return,
+                }
             };
-            let Some(released) = state.value.released() else {
-                continue;
-            };
+            let row = &mut runner.resources[i];
             // Every copy must go, or the value stays: the settled state and
             // what expressions read share one cell (settle_pass).
-            if !crate::held::Held::same(read, &state.value) {
-                continue;
-            }
-            state.value = released.clone();
-            *read = released.clone();
-            if let Some(tree) = self.tree.as_mut() {
+            row.state.as_mut().expect("checked").value = released.clone();
+            row.value = Some(released.clone());
+            if let Some(tree) = runner.tree.as_mut() {
                 tree.release_resource(i, &released);
+            }
+        };
+        for i in 0..declared {
+            release_one(self, i);
+        }
+        // Only child-owned runtime rows can carry compiled `row.initial` values;
+        // keyed-family members never have compiled initial bytes.
+        if let Some(settled) = self.settled.as_ref() {
+            if !settled.live_owned.is_empty() {
+                let live_owned = settled.live_owned.clone();
+                for i in live_owned {
+                    release_one(self, i);
+                }
+            }
+        } else {
+            for i in declared..self.resources.len() {
+                if self.resources[i].owned.is_some() {
+                    release_one(self, i);
+                }
             }
         }
     }
 
-    /// Hand each source the compiled value its resource just took, with the
+    /// Hand resource `i`'s source the compiled value it just took, with the
     /// arguments the bake answered it for (LLP 1027 D11): the one decoded
     /// copy, shared.
-    pub(super) fn adopt(&mut self, adopted: &[bool]) {
-        for (i, _) in adopted.iter().enumerate().filter(|(_, a)| **a) {
-            let row = self.resource_row(i);
-            let (Ok(Value::List(args)), Some(state)) = (
-                Value::from_bytes(self.plan.bytes(row.initial_args)),
-                self.resources[i].state.as_ref(),
-            ) else {
-                continue;
-            };
-            self.data.adopt(
-                self.plan.str(row.source),
-                &args,
-                state.value.get(&self.plan),
-            );
-        }
+    pub(super) fn adopt_one(&mut self, i: usize) {
+        let row = self.resource_row(i);
+        let (Ok(Value::List(args)), Some(state)) = (
+            Value::from_bytes(self.plan.bytes(row.initial_args)),
+            self.resources[i].state.as_ref(),
+        ) else {
+            return;
+        };
+        self.data.adopt(
+            self.plan.str(row.source),
+            &args,
+            state.value.get(&self.plan),
+        );
     }
 
     /// Resource `i`'s answer now. Outside its shape it fails the resource
@@ -501,17 +730,89 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
+    /// What a resource shows while its source hasn't answered and nothing
+    /// is kept (LLP 1048.003 D6): its declared placeholder row's value this
+    /// pass, or a list's or an option's empty value.
+    pub(super) fn placeholder(
+        &self,
+        i: usize,
+        row: &exact_plan::ResourcesRow,
+        resources: &[Option<Held>],
+    ) -> Option<Value> {
+        match row.placeholder {
+            Some(p) => resources[p.0 as usize]
+                .as_ref()
+                .map(|h| h.get(&self.plan).clone()),
+            // @ref LLP 1054.000.002 D1/D3 — a declared `else empty(…)`, or
+            // the type's zero.
+            None if row.placeholder_value.len > 0 => {
+                Value::from_bytes(self.plan.bytes(row.placeholder_value)).ok()
+            }
+            // A declared `else source()` row must answer now: no zero hides
+            // one that answers later (its owner is refused, by name).
+            None if self.is_placeholder_row(i) => None,
+            None => zero(&self.plan, row.ty),
+        }
+    }
+
+    /// A store reader whose build-time answer, the bake's empty store's,
+    /// is passed over for its declared placeholder: before its source is
+    /// ready, at a launch whose store held granted secrets the bake never
+    /// saw (LLP 1027 D4, approved 2026-10-10). Without an `else` it stands.
+    pub(super) fn secrets_unseen(
+        &self,
+        i: usize,
+        row: &exact_plan::ResourcesRow,
+        resources: &[Option<Held>],
+    ) -> bool {
+        !self.source_ready(self.plan.str(row.source))
+            && self.resources[i].store_reader
+            && row.placeholder.map_or(row.placeholder_value.len > 0, |p| {
+                resources[p.0 as usize].is_some()
+            })
+            && self.store.opened_with_secrets()
+    }
+
+    /// Whether resource `i` is another's `else` row (LLP 1048.003 D6).
+    pub(super) fn is_placeholder_row(&self, i: usize) -> bool {
+        self.resource_rows()
+            .any(|r| r.placeholder.is_some_and(|p| p.0 as usize == i))
+    }
+
+    /// A resource whose source answers later with nothing to show: no
+    /// answer kept for its arguments and no placeholder (LLP 1048.003 D6).
+    pub(super) fn unanswerable(&self, i: usize) -> RunnerError {
+        let name = self.plan.str(self.resource_row(i).name);
+        let owner = self
+            .resource_rows()
+            .find(|r| r.placeholder.is_some_and(|p| p.0 as usize == i));
+        let (resource, message) = match owner {
+            Some(owner) => (
+                self.plan.str(owner.name),
+                "its placeholder answers later; a placeholder answers now".to_string(),
+            ),
+            None => (
+                name,
+                format!("answers later, with nothing kept for these arguments: declare a placeholder, `resource {name} = … else source()`"),
+            ),
+        };
+        RunnerError::Data {
+            resource: resource.to_string(),
+            error: DataError::Unavailable(message),
+        }
+    }
+
     /// What resource `i` shows while pending, failed, unready or projecting.
     pub(super) fn stand_in(
         &self,
         i: usize,
         args: &[Value],
-        states: &[Option<ResourceState>],
+        state: Option<&ResourceState>,
         resources: &[Option<Held>],
         keep_state: bool,
         compiled: bool,
     ) -> Option<StandIn> {
-        if let Some(s) = states[i].as_ref().filter(|_| keep_state) {
+        if let Some(s) = state.filter(|_| keep_state) {
             return Some((
                 s.value.clone(),
                 s.placeholder,

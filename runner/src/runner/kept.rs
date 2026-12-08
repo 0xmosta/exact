@@ -286,7 +286,10 @@ impl<D: DataSource> Runner<D> {
             i,
             |_| true,
             |input| match input {
-                Input::Resource(r) | Input::PendingResource(r) | Input::FailedResource(r) => hit(r),
+                Input::Resource(r)
+                | Input::PendingResource(r)
+                | Input::CurrentResource(r)
+                | Input::FailedResource(r) => hit(r),
                 _ => false,
             },
         )
@@ -745,7 +748,10 @@ impl<D: DataSource> Runner<D> {
         while let Some(reads) = work.pop() {
             for input in deps.inputs(&reads) {
                 match input {
-                    Input::Resource(r) | Input::PendingResource(r) | Input::FailedResource(r)
+                    Input::Resource(r)
+                    | Input::PendingResource(r)
+                    | Input::CurrentResource(r)
+                    | Input::FailedResource(r)
                         if self.plan.str(self.resource_row(r).source) == crate::time::SOURCE =>
                     {
                         return true;
@@ -897,7 +903,7 @@ impl<D: DataSource> Runner<D> {
                     self.resources[i]
                         .state
                         .as_ref()
-                        .map_or(0, |s| s.store_revision)
+                        .map_or(0, |s| self.effective_state_store_revision(i, s))
                 });
                 !exact_plan::runner_owned_source(self.plan.str(self.resource_row(i).source))
                     && self.store_stale(i, rev)
@@ -1032,7 +1038,9 @@ impl<D: DataSource> Runner<D> {
             // under its own (LLP 1133.002 D12).
             match self
                 .router_change()
-                .and_then(|_| self.reasking(|r| r.settle(false)))
+                .and_then(|_| {
+                    self.reasking(|r| r.settle_with_mutations_unsynced(false, !later.is_empty()))
+                })
                 .and_then(|_| self.gate_step())
             {
                 Ok(()) => {

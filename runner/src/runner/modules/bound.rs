@@ -489,9 +489,7 @@ impl<D: DataSource> Runner<D> {
         // A call whose final handler runs is held until it answers (LLP
         // 1133.034 D16 item 1): its cancel goes once that ends.
         let gone: Vec<u64> = (self.extensions.sent.iter())
-            .filter(|(t, (_, n))| {
-                !self.pending.iter().any(|p| p.ticket == **t) && !self.final_running(*n)
-            })
+            .filter(|(t, (_, n))| !self.pending.contains_ticket(**t) && !self.final_running(*n))
             .map(|(t, _)| *t)
             .collect();
         let handler = self.native_slot().extension_handler();

@@ -263,10 +263,11 @@ impl<D: DataSource> Runner<D> {
                     let failure = (resource.failed_args.clone()).zip(resource.failed_why.clone());
                     let again = failure.is_none() && !s.asleep && reask;
                     let pending_args = || {
-                        (self.pending.iter().rev())
-                            .find(|p| p.target == Target::Resource(i))
-                            .map(|p| &p.args)
-                            .or_else(|| self.settled.as_ref()?.resource_args.get(i))
+                        self.pending
+                            .for_target(Target::Resource(i))
+                            .last()
+                            .map(|p| p.args.as_slice())
+                            .or_else(|| self.settled.as_ref()?.resource_args(i))
                     };
                     // A build-time answer standing in at other arguments answers
                     // none of this session's asks, so a boot asks even at the
@@ -293,8 +294,8 @@ impl<D: DataSource> Runner<D> {
                         asked: again
                             .then(pending_args)
                             .flatten()
-                            .filter(|a| a.as_slice() != answered)
-                            .cloned(),
+                            .filter(|&a| a != answered)
+                            .map(<[Value]>::to_vec),
                         asleep: s.asleep,
                         slept: s.slept,
                         failure,

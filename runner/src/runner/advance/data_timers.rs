@@ -97,7 +97,7 @@ impl<D: DataSource> Runner<D> {
 
     /// Whether request `ticket` is still its target's, awaited by its answer.
     fn racing(&self, ticket: u64) -> bool {
-        !self.is_superseded(ticket) && self.pending.iter().any(|p| p.ticket == ticket)
+        !self.is_superseded(ticket) && self.pending.contains_ticket(ticket)
     }
 
     /// Whether request `ticket` waits for an answer's timer not yet due: no
@@ -227,23 +227,25 @@ impl<D: DataSource> Runner<D> {
                 && !p.refused
                 && !p.unsent()
         };
-        let Some(pos) = (self.pending.iter()).position(|p| p.ticket == ticket && plain(&p)) else {
+        let Some(p) = self.pending.get(ticket).filter(plain) else {
             return false;
         };
-        let p = &self.pending[pos];
         let Some((token, mut request)) =
             self.data
                 .timer_before_reply(&self.store, p.source_flight(), p.fetch)
         else {
             return false;
         };
-        self.keep_running(ticket, token, self.pending[pos].fetch);
+        let fetch = p.fetch;
+        self.keep_running(ticket, token, fetch);
         let next = self.next_ticket;
         self.next_ticket += 1;
         request.mutation_ticket = None;
         request.reach = self.reach_of(self.ticket_cause(ticket));
-        let p = &mut self.pending[pos];
-        p.ticket = next;
+        let p = self
+            .pending
+            .rekey_ticket(ticket, next)
+            .expect("checked pending ticket");
         p.completion = None;
         p.continuation = request.continuation;
         p.fetch = None;

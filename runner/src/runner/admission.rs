@@ -80,17 +80,18 @@ impl<D: DataSource> Runner<D> {
     /// reason: it keeps what it shows and is not asked again until `refresh`.
     pub(super) fn give_up(&mut self, owed: &[usize], why: &RunnerError) {
         for &i in owed {
+            self.mark_member_dirty(i);
             self.inspect_request(i);
             self.resources[i].failed_args = self
                 .settled
                 .as_ref()
-                .and_then(|s| s.resource_args.get(i))
+                .and_then(|s| s.resource_args(i))
                 .map(|args| {
                     if self.resources[i].stale {
                         let n = self.identity_len(i).min(args.len());
                         args[..n].to_vec()
                     } else {
-                        args.clone()
+                        args.to_vec()
                     }
                 })
                 .or_else(|| self.resources[i].state.as_ref().map(|s| s.args.clone()));
@@ -115,8 +116,11 @@ impl<D: DataSource> Runner<D> {
     /// Record a host admission refusal on a still-current ticket. Repeating
     /// refusals cannot grow a queue: each request already has its ticket.
     pub fn refuse_request(&mut self, ticket: u64, reason: impl Into<String>, ordered: bool) {
-        if let Some(pending) = self.pending.iter_mut().find(|p| p.ticket == ticket) {
+        if let Some(pending) = self.pending.get_mut(ticket) {
             pending.refusal = Some((reason.into(), ordered));
+            if let Target::Resource(i) = pending.target {
+                self.mark_member_dirty(i);
+            }
         } else if self.is_background(ticket) {
             // The module's background round: settled through its own
             // completion, so its ticket is let go and, if ordered, the host's
@@ -310,14 +314,18 @@ impl<D: DataSource> Runner<D> {
                 },
             ));
         }
-        let at = self.pending.iter().position(|p| {
-            p.refusal
-                .as_ref()
-                .is_some_and(|(_, ordered)| !*ordered || allow_ordered)
-        });
+        let pending_ticket = self
+            .pending
+            .iter()
+            .find(|p| {
+                p.refusal
+                    .as_ref()
+                    .is_some_and(|(_, ordered)| !*ordered || allow_ordered)
+            })
+            .map(|p| p.ticket);
         // The background round's refusal, in its turn among the others.
         if let Some(ticket) = self.background_refusal(allow_ordered) {
-            if at.is_none_or(|at| ticket < self.pending[at].ticket) {
+            if pending_ticket.is_none_or(|pt| ticket < pt) {
                 let (_, reason, _) = self.background.refusal.take().unwrap();
                 return Some((
                     ticket,
@@ -328,7 +336,7 @@ impl<D: DataSource> Runner<D> {
                 ));
             }
         }
-        let pending = &mut self.pending[at?];
+        let pending = self.pending.get_mut(pending_ticket?)?;
         let (reason, ordered) = pending.refusal.take().unwrap();
         pending.refused = ordered;
         Some((
@@ -369,8 +377,10 @@ impl<D: DataSource> Runner<D> {
         target: Target,
         why: Failure,
     ) -> Result<Option<CommitReceipt>, RunnerError> {
-        let ended = (self.pending.iter().position(|p| p.ticket == ticket))
-            .map(|pos| self.pending.remove(pos));
+        let ended = self.pending.remove_ticket(ticket);
+        if let Target::Resource(i) = target {
+            self.mark_member_dirty(i);
+        }
         self.forget_ticket(target);
         self.forgot = true;
         let failed = match ended {
@@ -390,7 +400,7 @@ impl<D: DataSource> Runner<D> {
             }
             None => Default::default(),
         };
-        self.sync_pending_flags();
+        self.sync_pending_after_remove(target);
         self.fail_target(ticket, target, why, failed)
     }
 
@@ -415,6 +425,7 @@ impl<D: DataSource> Runner<D> {
         let mut again = Vec::new();
         let next = match target {
             Target::Resource(i) => {
+                self.mark_member_dirty(i);
                 // Keep the standing answer's arguments. Failure suppresses
                 // another ask independently of that answer's store revision.
                 // An upload's failure is never asked again at its arguments,

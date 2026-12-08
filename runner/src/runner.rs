@@ -424,7 +424,7 @@ pub struct Runner<D: DataSource> {
     replacement_pending: Option<&'static str>,
     slots: Vec<Value>,
     derives: Vec<Option<Value>>,
-    resources: Vec<resources::ResourceRow>,
+    resources: resources::ResourceTable,
     tree: Option<Tree>,
     reorder_owner: Option<exact_kernel::NodeKey>,
     reorder_target: Option<exact_kernel::NodeKey>,
@@ -482,8 +482,8 @@ pub struct Runner<D: DataSource> {
         crate::Request,
         std::sync::Weak<std::sync::Mutex<crate::canvas_capture::CaptureState>>,
     )>,
-    /// Requests in flight (LLP 1016): at most one per resource or mutation.
-    pending: Vec<PendingReq>,
+    /// Requests in flight (LLP 1016): indexed by ticket, target, and open sockets.
+    pending: in_flight::PendingTable,
     /// This commit let a request go: `conclude` tells the source what is still in flight.
     forgot: bool,
     /// The fetches the app aborted ([`DataSource::take_aborted`]) that name no
@@ -570,6 +570,9 @@ pub struct Runner<D: DataSource> {
     sent_log: queue::SentLog,
     /// Resources an action asked to re-request (LLP 1054.000.000 D2).
     refresh_next: Vec<usize>,
+    /// Runtime member rows (`>= plan.resources.len()`) mutated since the last
+    /// settlement, so sparse settlement activates only affected members.
+    dirty_members: Vec<usize>,
     /// The `late` slots are initialized: a `late` resource settles from now
     /// on (LLP 1035.005.004 D2).
     late_ready: bool,
@@ -655,6 +658,8 @@ pub struct Runner<D: DataSource> {
     copied_at_checkpoint: usize,
     /// The inputs the published derives were computed against.
     settled: Option<settlement::Settled>,
+    /// Transactional checkpoint history for `self.settled`.
+    settled_history: settlement::SettledHistory,
     /// Per derive: its value depends on the durable store (bake provenance).
     derive_store_dependent: Vec<bool>,
     activities: activities::Activities,
@@ -970,16 +975,18 @@ impl<D: DataSource> Runner<D> {
             kernel,
             slots: Vec::new(),
             derives: Vec::new(),
-            resources: store_readers
-                .into_iter()
-                .zip(read_contents)
-                .map(|(store_reader, reads)| resources::ResourceRow {
-                    store_reader,
-                    reads_known: reads.is_some(),
-                    secret_reads: reads.unwrap_or_default(),
-                    ..Default::default()
-                })
-                .collect(),
+            resources: resources::ResourceTable::new(
+                store_readers
+                    .into_iter()
+                    .zip(read_contents)
+                    .map(|(store_reader, reads)| resources::ResourceRow {
+                        store_reader,
+                        reads_known: reads.is_some(),
+                        secret_reads: reads.unwrap_or_default(),
+                        ..Default::default()
+                    })
+                    .collect(),
+            ),
             tree: None,
             bake_warnings: Vec::new(),
             reorder_owner: None,
@@ -1018,7 +1025,7 @@ impl<D: DataSource> Runner<D> {
             canvases: links.canvas.map(|engine| engine()),
             canvas_owner: std::sync::Arc::new(()),
             canvas_captures: Vec::new(),
-            pending: Vec::new(),
+            pending: in_flight::PendingTable::default(),
             pending_mut: Vec::new(),
             announced: Default::default(),
             native: Native::default(),
@@ -1055,6 +1062,7 @@ impl<D: DataSource> Runner<D> {
             retry_reader: None,
             sent_log: Default::default(),
             refresh_next: Vec::new(),
+            dirty_members: Vec::new(),
             late_ready: false,
             owned_launch: false,
             projecting_tabs: false,
@@ -1112,6 +1120,7 @@ impl<D: DataSource> Runner<D> {
             derives_evaluated: 0,
             copied_at_checkpoint: 0,
             settled: None,
+            settled_history: Default::default(),
             derive_store_dependent: Vec::new(),
             generation: sequence.map_or(1, |c| {
                 c.generation

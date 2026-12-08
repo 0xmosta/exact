@@ -63,8 +63,10 @@ impl<D: DataSource> Runner<D> {
             // (the re-ask's own arguments: new ones start anew, forced)
             (Target::Resource(i), Some((r, reasks, asked))) if i == *r && asked == args => *reasks,
             _ if forced => 0,
-            _ => (self.pending.iter())
-                .find(|p| p.target == target && p.args == args)
+            _ => self
+                .pending
+                .for_target(target)
+                .find(|p| p.args == args)
                 .map_or(0, |p| p.reasks),
         }
     }
@@ -85,9 +87,10 @@ impl<D: DataSource> Runner<D> {
         why: &str,
     ) {
         let target = Target::Resource(i);
-        let standing = (self.pending.iter()).find(|p| {
-            p.target == target && p.reask_at.is_some() && p.args == args && p.reasks == reasks
-        });
+        let standing = self
+            .pending
+            .for_target(target)
+            .find(|p| p.reask_at.is_some() && p.args == args && p.reasks == reasks);
         if let Some(ticket) = standing.map(|p| p.ticket).filter(|_| !forced) {
             // It reads what this commit changed too (LLP 1133.023 D7a).
             self.note_kept(target, ticket);
@@ -134,7 +137,9 @@ impl<D: DataSource> Runner<D> {
     /// host's to run: a render completes past it, and its checkpoint lists the
     /// resource as pending for the client to ask.
     pub fn is_reask_wait(&self, ticket: u64) -> bool {
-        (self.pending.iter()).any(|p| p.ticket == ticket && p.reask_at.is_some())
+        self.pending
+            .get(ticket)
+            .is_some_and(|p| p.reask_at.is_some())
     }
 
     fn said_reask(&mut self, i: usize, why: &str, after: f64, reasks: usize) {
@@ -167,24 +172,22 @@ impl<D: DataSource> Runner<D> {
         if !own || !named || self.streaming(i) {
             return false;
         }
-        let Some(pos) =
-            (self.pending.iter()).position(|p| p.ticket == ticket && p.stream.is_none())
-        else {
+        let Some(p) = self.pending.get(ticket).filter(|p| p.stream.is_none()) else {
             return false;
         };
-        if self.pending[pos].replay_unsafe
-            || self.pending.iter().filter(|p| p.target == target).count() > 1
-        {
+        if p.replay_unsafe || self.pending.target_count(target) > 1 {
             return false;
         }
-        let reasks = self.pending[pos].reasks;
+        let reasks = p.reasks;
         let Some(after) = reask_after(reasks) else {
             return false;
         };
         let (wait, at) = (self.next_ticket, self.refused_at() + after);
         self.next_ticket += 1;
-        let p = &mut self.pending[pos];
-        p.ticket = wait;
+        let p = self
+            .pending
+            .rekey_ticket(ticket, wait)
+            .expect("checked pending ticket");
         p.reask_at = Some(at);
         p.continuation = None;
         p.call = None;
@@ -196,6 +199,7 @@ impl<D: DataSource> Runner<D> {
         p.refusal = None;
         p.refused = false;
         self.restamp(ticket, wait);
+        self.mark_member_dirty(i);
         // The source's turn is over: it hears so now, with no commit to come,
         // and what it set aside is kept or let go, as at a commit's end.
         self.forgot = true;
@@ -233,9 +237,7 @@ impl<D: DataSource> Runner<D> {
     /// the resource fails as on a third turn over its budget, and that commit
     /// is the receipt.
     pub(super) fn reask(&mut self, ticket: u64) -> Result<CommitReceipt, RunnerError> {
-        let p = (self.pending.iter())
-            .find(|p| p.ticket == ticket)
-            .expect("a wait due");
+        let p = self.pending.get(ticket).expect("a wait due");
         let (Target::Resource(i), reasks) = (p.target, p.reasks) else {
             unreachable!("only a resource waits to be asked again")
         };
@@ -256,7 +258,7 @@ impl<D: DataSource> Runner<D> {
             // Stood without asking it (a source not ready): its forced ask
             // replaces the wait at the first settlement that can.
             Ok(_) if self.refresh_next.contains(&i) => {
-                if let Some(p) = self.pending.iter_mut().find(|p| p.ticket == ticket) {
+                if let Some(p) = self.pending.get_mut(ticket) {
                     p.reask_at = Some(f64::INFINITY);
                 }
                 None
@@ -264,16 +266,17 @@ impl<D: DataSource> Runner<D> {
             // Stood after a refusal that failed what it owed.
             Ok(_) => Some("its commit was refused".to_string()),
         };
-        let Some(why) = refused.filter(|_| self.pending.iter().any(|p| p.ticket == ticket)) else {
+        let Some(why) = refused.filter(|_| self.pending.contains_ticket(ticket)) else {
             return result;
         };
         match reask_after(reasks + 1) {
             Some(after) => {
                 let at = self.refused_at() + after;
-                if let Some(p) = self.pending.iter_mut().find(|p| p.ticket == ticket) {
+                if let Some(p) = self.pending.get_mut(ticket) {
                     p.reasks = reasks + 1;
                     p.reask_at = Some(at);
                 }
+                self.mark_member_dirty(i);
                 let why = format!("asked again, its commit was refused: {why}");
                 self.said_reask(i, &why, after, reasks + 1);
             }
@@ -302,10 +305,7 @@ impl<D: DataSource> Runner<D> {
         outcome: Outcome,
         summary: &str,
     ) -> Result<Option<CommitReceipt>, RunnerError> {
-        let target = (self.pending.iter())
-            .find(|p| p.ticket == ticket)
-            .expect("a wait")
-            .target;
+        let target = self.pending.get(ticket).expect("a wait").target;
         let cause = self.ticket_cause(ticket);
         match outcome {
             Outcome::Failed { message, .. } => self.as_cause(cause, |r| {

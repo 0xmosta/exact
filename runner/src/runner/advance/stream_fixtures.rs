@@ -167,8 +167,7 @@ impl<D: DataSource> Runner<D> {
     ) -> Result<Vec<Timed>, RunnerError> {
         let Some(meta) = self
             .pending
-            .iter()
-            .find(|p| p.ticket == ticket)
+            .get(ticket)
             .and_then(|p| p.stream_meta.as_deref().cloned())
         else {
             if !self.holds(ticket) {
@@ -298,7 +297,7 @@ impl<D: DataSource> Runner<D> {
             return Ok(Vec::new());
         }
         let buffered_mode = *mode == StreamMode::Bytes && !meta.bytes;
-        if let Some(pending) = self.pending.iter_mut().find(|p| p.ticket == ticket) {
+        if let Some(pending) = self.pending.get_mut(ticket) {
             if let Some(m) = pending.stream_meta.as_deref_mut() {
                 m.fixture = true;
             }
@@ -874,7 +873,7 @@ impl<D: DataSource> Runner<D> {
             }
         }
 
-        if let Some(pending) = self.pending.iter_mut().find(|p| p.ticket == r.ticket) {
+        if let Some(pending) = self.pending.get_mut(r.ticket) {
             if let Some(m) = pending.stream_meta.as_deref_mut() {
                 m.fixture = true;
             }

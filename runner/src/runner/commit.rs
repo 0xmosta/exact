@@ -20,15 +20,17 @@ pub(super) struct Checkpoint {
     /// How many let-go requests with effects were collected before it.
     letting: usize,
     slots: Vec<Value>,
-    resources: Vec<super::resources::ResourceRow>,
+    resources: super::resources::ResourceCheckpoint,
     module_readers: super::module_seam::Readers,
     uploads: super::uploads::Uploads,
     failed_mut: Vec<Option<crate::failure::Failure>>,
+    pending_mut: Vec<bool>,
     refresh_next: Vec<usize>,
+    dirty_members: Vec<usize>,
     writes: super::writes::Writes,
     unsent: Vec<Unsent>,
     reconciling: Vec<usize>,
-    pending: Vec<PendingReq>,
+    pending: super::in_flight::PendingCheckpoint,
     retired_fetches: Vec<(u64, u64)>,
     queues: super::queue::Saved,
     timers: Vec<super::Timer>,
@@ -36,7 +38,7 @@ pub(super) struct Checkpoint {
     then_due: Vec<Option<super::owned_sends::ArmedThen>>,
     landed: Vec<super::owned_sends::LandedSend>,
     render: Option<super::owned_tasks::RenderCheckpoint>,
-    published: Option<Box<Published>>,
+    pub(super) published: Option<Box<Published>>,
     commands: usize,
     /// Socket batches of earlier commits, not yet taken (LLP 1016.000 D7):
     /// a refusal takes back the batches staged after them.
@@ -47,8 +49,8 @@ pub(super) struct Checkpoint {
     refused: usize,
     /// Who each request and `then` is from (LLP 1133.023 D7).
     origins: super::provenance::OriginsSaved,
-    /// The arguments refused a child's resource (LLP 1133.007 D13).
-    refused_args: super::processes::Refused,
+    /// The arguments refused a child's resource and live child tickets (LLP 1133.007 D13).
+    refused_args: super::processes::Saved,
     /// What sends had written into instances before it (LLP 1035.005.004 D6).
     send_undo: usize,
 }
@@ -57,7 +59,7 @@ pub(super) struct Checkpoint {
 /// (LLP 1092 D8) — or owned reconciliation must put back. These steps can
 /// refuse after settlement has published its values and queued requests.
 pub(super) struct Published {
-    settled: Option<super::settlement::Settled>,
+    settled: super::settlement::SettledCheckpoint,
     derives: Vec<Option<Value>>,
     derive_store_dependent: Vec<bool>,
     requests: usize,
@@ -83,19 +85,35 @@ impl<D: DataSource> Runner<D> {
         // this one (LLP 1133.010 D5); a refused commit puts it back.
         self.adopt_presence();
         debug_assert!(self.pending_forgets.is_empty());
+        let resources = self.resources.open_checkpoint();
+        let pending = self.pending.open_checkpoint();
+        let origins = self.origins_saved();
+        let published = (self.transactional_render()
+            || self.plan.timers.iter().any(|t| t.gated || t.keyed)
+            || !self.plan.sequences.is_empty())
+        .then(|| {
+            Box::new(Published {
+                settled: self.settled_checkpoint(),
+                derives: self.derives.clone(),
+                derive_store_dependent: self.derive_store_dependent.clone(),
+                requests: self.requests.len(),
+            })
+        });
         let checkpoint = Checkpoint {
             store,
             persist_rest: self.persist_rest.clone(),
             slots: self.slots.clone(),
-            resources: self.resources.clone(),
+            resources,
             module_readers: self.readers_saved(),
             uploads: self.uploads.clone(),
             failed_mut: self.failed_mut.clone(),
+            pending_mut: self.pending_mut.clone(),
             refresh_next: self.refresh_next.clone(),
+            dirty_members: self.dirty_members.clone(),
             writes: self.writes.clone(),
             unsent: self.unsent.clone(),
             reconciling: self.reconciling.clone(),
-            pending: self.pending.clone(),
+            pending,
             retired_fetches: self.retired_fetches.clone(),
             queues: self.queues.save(),
             timers: self.timers.clone(),
@@ -103,17 +121,7 @@ impl<D: DataSource> Runner<D> {
             then_due: self.then_due.clone(),
             landed: self.landed.clone(),
             render: self.checkpoint_render(),
-            published: (self.transactional_render()
-                || self.plan.timers.iter().any(|t| t.gated || t.keyed)
-                || !self.plan.sequences.is_empty())
-            .then(|| {
-                Box::new(Published {
-                    settled: self.settled.clone(),
-                    derives: self.derives.clone(),
-                    derive_store_dependent: self.derive_store_dependent.clone(),
-                    requests: self.requests.len(),
-                })
-            }),
+            published,
             commands: self.commands.len(),
             sockets: self.sockets.len(),
             root_font: (
@@ -122,7 +130,7 @@ impl<D: DataSource> Runner<D> {
                 self.ids.theme.window,
             ),
             refused: self.keeping.refused.len(),
-            origins: self.origins_saved(),
+            origins,
             refused_args: self.refused_saved(),
             letting: self.letting_len(),
             send_undo: self.send_undo.len(),
@@ -148,6 +156,12 @@ impl<D: DataSource> Runner<D> {
         let forgotten = std::mem::take(&mut self.pending_forgets);
         match result {
             Ok(_) => {
+                self.resources.commit_checkpoint(c.resources);
+                self.pending.commit_checkpoint(c.pending);
+                self.origins_commit(c.origins);
+                if let Some(p) = c.published {
+                    self.settled_commit(p.settled);
+                }
                 self.send_undo.truncate(c.send_undo);
                 self.module_work.standing = None;
                 self.module_work.reply_reader = None;
@@ -163,6 +177,12 @@ impl<D: DataSource> Runner<D> {
                 self.prune_superseded();
             }
             Err(e) if self.poisoned && !was_poisoned => {
+                self.resources.commit_checkpoint(c.resources);
+                self.pending.commit_checkpoint(c.pending);
+                self.origins_commit(c.origins);
+                if let Some(p) = c.published {
+                    self.settled_commit(p.settled);
+                }
                 self.send_undo.truncate(c.send_undo);
                 self.samples_refused();
                 self.kept_settled.clear();
@@ -182,23 +202,17 @@ impl<D: DataSource> Runner<D> {
                 let kept = self.restore_store_refused(c.store);
                 self.persist_rest = c.persist_rest;
                 self.slots = c.slots;
-                let mut resources = c.resources;
-                // A refused call still drew randomness, read the clock or called native code;
-                // its answer must not be kept.
-                for (old, attempted) in resources.iter_mut().zip(&self.resources) {
-                    old.entropy_reader |= attempted.entropy_reader;
-                    old.clock_reader |= attempted.clock_reader;
-                    old.native_caller |= attempted.native_caller;
-                }
-                self.resources = resources;
+                self.resources.rollback_checkpoint(c.resources);
                 self.readers_restore(c.module_readers);
                 self.release_sampled();
                 // A spent reply's turn read the store: its failure stands, and so does the read,
                 // which a draw of randomness alone doesn't make a contents read (LLP 1069.005 D2).
-                if let Some((i, secrets)) = self.module_work.reply_reader.take() {
+                self.dirty_members = c.dirty_members;
+                let reply_reader = self.module_work.reply_reader.take().map(|(i, secrets)| {
                     self.resources[i].store_reader = true;
                     self.resources[i].secret_reads.merge(&secrets);
-                }
+                    i
+                });
                 self.uploads = c.uploads;
                 self.failed_mut = c.failed_mut;
                 self.undo_sends(c.send_undo);
@@ -216,14 +230,13 @@ impl<D: DataSource> Runner<D> {
                 let seq = self.writes.seq;
                 self.writes = c.writes;
                 self.writes.seq = seq;
-                self.resources
-                    .iter_mut()
-                    .map(|row| &mut row.overlay)
-                    .for_each(|o| *o = None);
+                self.resources.clear_overlays_after_rollback();
                 self.unsent = c.unsent;
                 self.reconciling = c.reconciling;
                 // A send its source refused when it was sent stays ended.
-                for (target, id) in std::mem::take(&mut self.refused_unsent) {
+                let refused_unsent = std::mem::take(&mut self.refused_unsent);
+                let had_refused_unsent = !refused_unsent.is_empty();
+                for (target, id) in refused_unsent {
                     self.unsent.retain(|u| u.0 != target);
                     self.writes.records.retain(|r| Some(r.id) != id);
                     // And what it showed in is still read again.
@@ -231,7 +244,8 @@ impl<D: DataSource> Runner<D> {
                         self.reconcile_after(m);
                     }
                 }
-                self.pending = c.pending;
+                self.pending.rollback_checkpoint(c.pending);
+                self.pending_mut = c.pending_mut;
                 self.apply_failed_sockets();
                 self.retired_fetches = c.retired_fetches;
                 self.letting_restored(c.letting);
@@ -241,7 +255,7 @@ impl<D: DataSource> Runner<D> {
                 self.pad_mutation_rows();
                 self.timers = c.timers;
                 if let Some(p) = c.published {
-                    self.settled = p.settled;
+                    self.settled_rollback(p.settled);
                     self.derives = p.derives;
                     self.derive_store_dependent = p.derive_store_dependent;
                     // A resource request the settlement handed out goes
@@ -256,7 +270,15 @@ impl<D: DataSource> Runner<D> {
                         self.discard_request(&r.request);
                     }
                 }
-                self.sync_pending_flags();
+                if let Some(i) = reply_reader {
+                    self.note_reply_reader_dirty(i);
+                }
+                if had_refused_unsent {
+                    self.sync_pending_flags();
+                } else {
+                    #[cfg(debug_assertions)]
+                    debug_assert!(self.pending_mut_in_sync() && self.pending_resources_in_sync());
+                }
                 self.commands.truncate(c.commands);
                 // A refusal the restore undid is not said.
                 self.keeping.refused.truncate(c.refused);
@@ -846,8 +868,7 @@ impl<D: DataSource> Runner<D> {
             .collect();
         let mut let_go = Vec::new();
         for m in replacing {
-            if let Some(pos) = (self.pending.iter()).position(|p| p.target == Target::Mutation(m)) {
-                let p = self.pending.remove(pos);
+            if let Some(p) = self.pending.remove_first_for_target(Target::Mutation(m)) {
                 let_go.push((p.ticket, m));
                 self.note_retired(&p);
                 self.let_go_request(p);
@@ -857,9 +878,16 @@ impl<D: DataSource> Runner<D> {
         // row slots live in the tree, so they are undone here. The gate
         // step joins this path (LLP 1092 D8): before `enqueue` and
         // `into_view`, which a refusal there must not leave applied.
+        let mutations_unsynced = !asked.is_empty()
+            || !assigned.is_empty()
+            || !landed_now.is_empty()
+            || !failed_now.is_empty()
+            || !later.is_empty()
+            || !unsent.is_empty()
+            || !let_go.is_empty();
         if let Err(e) = self
             .router_change()
-            .and_then(|_| self.settle(false))
+            .and_then(|_| self.settle_with_mutations_unsynced(false, mutations_unsynced))
             .and_then(|_| {
                 // Settlement's flags follow the tickets, and this commit's
                 // requests are handed out after the step: a gate reads them
@@ -897,17 +925,24 @@ impl<D: DataSource> Runner<D> {
                 self.failed_mut[*m] = None;
             }
         }
+        let mut sync_flags = !later.is_empty();
         for m in &assigned {
-            self.forget(Target::Mutation(*m));
+            let target = Target::Mutation(*m);
+            sync_flags |= self.forget_ticket_removed(target).1;
+            let before = self.unsent.len();
+            self.unsent.retain(|u| u.0 != target);
+            sync_flags |= self.unsent.len() != before;
         }
         // A send answered at once, or waiting for the source, replaces one
         // still in flight (newest wins): the older reply is not wanted.
         for m in landed_now.into_iter().chain(replaced).chain(failed_now) {
             if self.newest_wins(m) {
-                self.forget_ticket(Target::Mutation(m));
+                sync_flags |= self.forget_ticket_removed(Target::Mutation(m)).1;
             }
         }
-        self.sync_pending_flags();
+        if sync_flags {
+            self.sync_pending_flags();
+        }
         for (target, source, args, request) in later {
             self.enqueue(target, source, args, request, false);
             if assigned.contains(&of(target)) {
@@ -1075,9 +1110,7 @@ impl<D: DataSource> Runner<D> {
         // could have answered, never an old answer (LLP 1162.000 D1).
         self.launch.clear();
         self.overrun.launch = false;
-        for p in &mut self.pending {
-            p.launch = false;
-        }
+        self.pending.for_each_mut(|p| p.launch = false);
         if !self.refresh_next.contains(&r) {
             self.refresh_next.push(r);
         }
@@ -1125,17 +1158,15 @@ impl<D: DataSource> Runner<D> {
         requests: Vec<Request>,
         mode: Enqueue,
     ) {
-        let single =
-            requests.len() == 1 && self.pending.iter().filter(|p| p.target == target).count() == 1;
+        let single = requests.len() == 1 && self.pending.target_count(target) == 1;
         let request = &requests[0];
         if let (Target::Resource(i), true) = (
             target,
             single && Self::keepable(target, request) && mode != Enqueue::Forced,
         ) {
             let identity_len = self.identity_len(i);
-            if let Some(p) = self.pending.iter_mut().find(|p| {
-                p.target == target
-                    && !p.refused
+            let can_keep = self.pending.first_for_target(target).is_some_and(|p| {
+                !p.refused
                     && p.refusal.is_none()
                     && !self.announced.is_superseded(p.ticket)
                     && (p.args != args || mode == Enqueue::Waiting)
@@ -1149,7 +1180,9 @@ impl<D: DataSource> Runner<D> {
                                 ..k.clone()
                             }
                     })
-            }) {
+            });
+            if can_keep {
+                let p = self.pending.first_for_target_mut(target).expect("checked");
                 let same_args = p.args == args;
                 debug_assert!(mode != Enqueue::Waiting || p.ask_again.refresh);
                 // An upload's status read still belongs to the upload.
@@ -1179,6 +1212,7 @@ impl<D: DataSource> Runner<D> {
                 // A source that parks calls hears the kept ticket's newer
                 // arguments and drops the call parked under the old ones.
                 self.forgot = true;
+                self.mark_member_dirty(i);
                 self.log(super::lines::kept(ticket, &self.target_name(target)));
                 return;
             }
@@ -1192,11 +1226,11 @@ impl<D: DataSource> Runner<D> {
         let forced = mode != Enqueue::Ordinary;
         let reasks = self.overrun_reasks(target, &args, forced);
         self.forget_ticket(target);
-        let first = self.pending.len();
         let launch = matches!(target, Target::Resource(i) if self.launch.contains(&i));
         let refresh = forced && !launch;
+        let mut origin = None;
         for request in requests {
-            self.append_request(
+            let ticket = self.append_request(
                 target,
                 source.clone(),
                 args.clone(),
@@ -1204,10 +1238,9 @@ impl<D: DataSource> Runner<D> {
                 refresh,
                 launch,
             );
-        }
-        let origin = self.pending[first].origin;
-        for p in &mut self.pending[first..] {
-            p.origin = origin;
+            let p = self.pending.get_mut(ticket).expect("just appended");
+            let shared_origin = *origin.get_or_insert(p.origin);
+            p.origin = shared_origin;
             p.reasks = reasks;
         }
         if let Target::Resource(i) = target {
@@ -1226,7 +1259,7 @@ impl<D: DataSource> Runner<D> {
         request: Request,
         refresh: bool,
         launch: bool,
-    ) {
+    ) -> u64 {
         let keepable = Self::keepable(target, &request);
         let ticket = self.next_ticket;
         self.next_ticket += 1;
@@ -1307,11 +1340,11 @@ impl<D: DataSource> Runner<D> {
             }),
             ..PendingReq::new(ticket, target, source, args, self.writes.tick(), launch)
         });
-        self.note_child(ticket, &request);
+        self.note_child(ticket, target, &request);
         if request.stream && request.upload_progress {
             let args = self
                 .pending
-                .last()
+                .get(ticket)
                 .map(|p| p.args.clone())
                 .unwrap_or_default();
             self.upload_sent(target, &args, ticket);
@@ -1335,7 +1368,8 @@ impl<D: DataSource> Runner<D> {
         // An abort heard before this request was enqueued (in the same
         // commit, or a worker's turn that landed late) names it now.
         self.match_aborts();
-        self.sync_pending_flags();
+        self.sync_pending_after_append(target);
+        ticket
     }
 
     pub(super) fn requests_for(
@@ -1385,84 +1419,5 @@ impl<D: DataSource> Runner<D> {
                 .map(|mut requests| Answer::Later(requests.remove(0))),
             answer => Ok(answer),
         }
-    }
-
-    /// The requests the host is to run since the last take (LLP 1016 D2).
-    /// The module's background round goes out here when it has one (LLP
-    /// 1097 D5), and its journal lines come in.
-    pub fn take_requests(&mut self) -> Vec<RequestOut> {
-        self.take_fault_logs();
-        self.take_data_logs();
-        self.arm_background();
-        let mut requests = std::mem::take(&mut self.requests);
-        // A request the app aborted before it was handed out is never sent:
-        // the next pump answers it aborted.
-        requests.retain(|r| !self.module_aborts.contains(&r.ticket));
-        // Only a live mutation's own native call may carry `mutation_ticket` (`append_request`).
-        self.clear_unowned_mutation_tickets(&mut requests);
-        let mut requests = self.hold_data_timers(requests);
-        self.issue_completions(&mut requests);
-        requests
-    }
-
-    /// The work behind continuation `token` (LLP 1027.002 D3): a host asks
-    /// on this thread, after the commit that handed the request out, so a
-    /// worker's snapshot is the store as committed then.
-    pub fn dispatch_work(&mut self, token: u64) -> Dispatch {
-        self.hear_aborted();
-        // A module request the runner holds for the agent (LLP 1133.002 §6).
-        if let Some(dispatch) = self.module_dispatch(token).or(Self::held_dispatch(token)) {
-            return dispatch;
-        }
-        self.with_source_store(None, |r| r.data.dispatch(token, &r.store))
-    }
-
-    /// Where this app's long native calls go: the source's own slot, or,
-    /// for a source with none (a Rust source), the runner's. The host
-    /// installs the app module in it (LLP 1067.000 Q6, Q9).
-    pub fn native_slot(&self) -> crate::Native {
-        self.data.native().unwrap_or_else(|| self.native.clone())
-    }
-
-    /// The work behind a long native call ([`Request::is_native`]): hand its
-    /// body to the source's native handler with the reply, on the host's
-    /// worker, which returns at once — the module's own thread answers.
-    pub fn native_work(&mut self, request: &Request) -> Dispatch {
-        // A module request whose reply carries handles: watched as it leaves
-        // the implementation (LLP 1133.009 D6).
-        if let Some(dispatch) = self.handled_work(&request.body) {
-            return dispatch;
-        }
-        // A store's presence call: the host's backend, on the store's own
-        // path, never a module's (LLP 1133.010 D13).
-        if let Some(dispatch) = self.presence_call(&request.body, request.grants.as_deref()) {
-            return dispatch;
-        }
-        // A module's name called from data code: the runner's admission, then
-        // the module (LLP 1133.002 D14).
-        if let Some(dispatch) = self.module_call(request) {
-            return dispatch;
-        }
-        let handler = self.native_slot().handler();
-        let body = request.body.clone();
-        Dispatch::Run(crate::Work::Later(Box::new(move |reply| match handler {
-            Some(handler) => handler(body, reply),
-            None => reply.send(crate::Outcome::Failed {
-                kind: crate::FailureKind::Unsupported,
-                message: "no native module here takes long calls".into(),
-            }),
-        })))
-    }
-
-    /// Work the source held at dispatch and the last commit releases, in
-    /// order, then the waits an answer's timer released (`data_timers.rs`);
-    /// a host asks after every commit and advance.
-    pub fn release_work(&mut self) -> Vec<(u64, Dispatch)> {
-        self.hear_aborted();
-        let mut out = self.data.release(&self.store);
-        out.extend(self.module_release());
-        // A wait whose answer's timer came due (`data_timers.rs`).
-        out.extend(self.take_woken());
-        out
     }
 }

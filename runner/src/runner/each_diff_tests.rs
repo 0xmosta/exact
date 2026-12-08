@@ -1192,8 +1192,8 @@ fn mixed_in_flight_source_changes_keep_waiting_tickets_and_mount_new_members() {
                                     .member(i)
                                     .is_some_and(|m| !m.gone && member_key_name(m) == key);
                                 let survived_unchanged = live_same_key
-                                    && r.settled.as_ref().and_then(|s| s.resource_args.get(i))
-                                        == Some(&pending_args);
+                                    && r.settled.as_ref().and_then(|s| s.resource_args(i))
+                                        == Some(pending_args.as_slice());
                                 if survived_unchanged {
                                     assert_eq!(
                                         reasked.len(),

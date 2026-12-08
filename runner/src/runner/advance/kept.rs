@@ -36,9 +36,13 @@ impl<D: DataSource> Runner<D> {
             "{label}: its {what} is kept while {} is held (ticket {})",
             req.source, req.ticket
         ));
+        let target = req.target;
         req.module_again = Some(self.store.revision());
         req.kept = Some(end);
         self.pending.push(req);
+        if let Target::Resource(i) = target {
+            self.mark_member_dirty(i);
+        }
     }
 
     /// Keeps `end`, the end of ask `p`, which has left `pending` with its
@@ -96,7 +100,7 @@ impl<D: DataSource> Runner<D> {
         let pending = &self.pending;
         let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.kept_handles)
             .into_iter()
-            .partition(|(t, _)| !pending.iter().any(|p| p.ticket == *t));
+            .partition(|(t, _)| !pending.contains_ticket(*t));
         self.kept_handles = kept;
         for (_, handles) in gone {
             self.dispose(handles, "its kept result was let go");
@@ -215,27 +219,29 @@ impl<D: DataSource> Runner<D> {
     /// through `release_failed`.
     fn publish_kept(&mut self, ticket: u64) -> Result<Option<CommitReceipt>, RunnerError> {
         // An earlier publication retired it (new arguments, an unmount).
-        let Some(pos) = self.pending.iter().position(|p| p.ticket == ticket) else {
+        let Some(p) = self.pending.get(ticket) else {
             return Ok(None);
         };
-        let target = self.pending[pos].target;
-        let kept = self.pending[pos].kept.clone().expect("a kept ask");
+        let target = p.target;
+        let kept = p.kept.clone().expect("a kept ask");
         let handles = (self.kept_handles.iter().position(|(t, _)| *t == ticket))
             .map(|at| self.kept_handles.remove(at).1);
         debug_assert!(handles.is_none() || matches!(kept, Kept::Value(..)));
         let answering = std::mem::replace(&mut self.churn.answering, true);
         let out = self.arrived(|r| match kept {
             Kept::Failure(why) => r.release_failed_as_asked(ticket, target, why),
-            Kept::Value(value, cursor) => r.land_reply(pos, "its kept answer", handles, |r, p| {
-                let Target::Resource(i) = target else {
-                    unreachable!("only a resource's result is kept")
-                };
-                if let Some(seq) = cursor {
-                    r.sample_cursor(i, Some(seq));
-                }
-                let named = (r.target_name(target), r.resource_row(i).ty);
-                r.land_answer(p, value.read(&r.plan), named, false, false, 1)
-            }),
+            Kept::Value(value, cursor) => {
+                r.land_reply(ticket, "its kept answer", handles, |r, p| {
+                    let Target::Resource(i) = target else {
+                        unreachable!("only a resource's result is kept")
+                    };
+                    if let Some(seq) = cursor {
+                        r.sample_cursor(i, Some(seq));
+                    }
+                    let named = (r.target_name(target), r.resource_row(i).ty);
+                    r.land_answer(p, value.read(&r.plan), named, false, false, 1)
+                })
+            }
         });
         self.churn.answering = answering;
         out

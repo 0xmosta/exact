@@ -23,9 +23,10 @@ impl Dated {
             let row = match i {
                 Input::Slot(s) => self.slots.get(s),
                 Input::Derive(d) => self.derives.get(d),
-                Input::Resource(r) | Input::PendingResource(r) | Input::FailedResource(r) => {
-                    self.resources.get(r)
-                }
+                Input::Resource(r)
+                | Input::PendingResource(r)
+                | Input::CurrentResource(r)
+                | Input::FailedResource(r) => self.resources.get(r),
                 Input::PendingMutation(m) => self.mutations.get(m),
                 _ => None,
             };

@@ -699,7 +699,7 @@ impl<D: DataSource> Runner<D> {
     /// [`Self::changed`] will replace) as superseded so an intervening reply
     /// cannot publish before the queued `answer source` refresh settles.
     pub(crate) fn supersede_source(&self, source: &str) {
-        let settled = self.settled.as_ref().map(|s| &s.resource_args);
+        let settled = self.settled.as_ref();
         self.announced.supersede(
             self.pending
                 .iter()
@@ -712,8 +712,8 @@ impl<D: DataSource> Runner<D> {
                                 && !self.will_keep_resource(
                                     i,
                                     settled
-                                        .and_then(|a| a.get(i))
-                                        .map_or(p.args.as_slice(), Vec::as_slice),
+                                        .and_then(|s| s.resource_args(i))
+                                        .unwrap_or(p.args.as_slice()),
                                 )
                     )
                 })
@@ -729,26 +729,26 @@ impl<D: DataSource> Runner<D> {
         if more_queued || self.announced.has_source_named(source) {
             return;
         }
-        let mut dropped_stand_in = false;
+        let mut stand_ins = Vec::new();
         let mut retained = Vec::new();
-        let mut i = 0;
-        while i < self.pending.len() {
+        for p in self.pending.iter() {
             let reads = matches!(
-                self.pending[i].target,
+                p.target,
                 Target::Resource(r) if self.plan.str(self.resource_row(r).source) == source
             );
-            let ticket = self.pending[i].ticket;
-            if !reads || !self.announced.is_superseded(ticket) {
-                i += 1;
+            if !reads || !self.announced.is_superseded(p.ticket) {
                 continue;
             }
-            if self.pending[i].stand_in {
-                self.pending.remove(i);
-                dropped_stand_in = true;
+            if p.stand_in {
+                stand_ins.push(p.ticket);
             } else {
-                retained.push(ticket);
-                i += 1;
+                retained.push(p.ticket);
             }
+        }
+        let dropped_stand_in = !stand_ins.is_empty();
+        for ticket in stand_ins {
+            let removed = self.pending.remove_ticket(ticket);
+            debug_assert!(removed.is_some());
         }
         if !retained.is_empty() {
             self.announced.retain_superseded(|t| !retained.contains(&t));
@@ -775,7 +775,7 @@ impl<D: DataSource> Runner<D> {
     pub(in crate::runner) fn prune_superseded(&self) {
         let pending = &self.pending;
         self.announced
-            .retain_superseded(|ticket| pending.iter().any(|p| p.ticket == ticket));
+            .retain_superseded(|ticket| pending.contains_ticket(ticket));
     }
 
     /// Drain only driver-queued source refreshes so `land_then` applies
@@ -1021,26 +1021,30 @@ impl<D: DataSource> Runner<D> {
             let mut in_flight = false;
             let mut log = None;
             if !answered {
-                for p in self.pending.iter_mut().filter(|p| {
-                    p.target == Target::Resource(i)
-                        && p.stream.is_none()
+                let announced = &self.announced;
+                self.pending.for_target_mut(Target::Resource(i), |p| {
+                    if p.stream.is_none()
                         && !p.refused
                         && p.refusal.is_none()
-                        && !self.announced.is_superseded(p.ticket)
-                }) {
-                    debug_assert!(!p.upload);
-                    in_flight = true;
-                    p.ask_again.untraced = true;
-                    if !p.ask_again.refresh {
-                        p.ask_again.refresh = true;
-                        log.get_or_insert(p.ticket);
+                        && !announced.is_superseded(p.ticket)
+                    {
+                        debug_assert!(!p.upload);
+                        in_flight = true;
+                        p.ask_again.untraced = true;
+                        if !p.ask_again.refresh {
+                            p.ask_again.refresh = true;
+                            log.get_or_insert(p.ticket);
+                        }
                     }
-                }
+                });
             }
             if let Some(ticket) = log {
                 let name = name.to_owned();
                 let resource = self.target_name(Target::Resource(i));
                 self.log(super::lines::waits_for(&name, ticket, &resource));
+            }
+            if in_flight {
+                self.mark_member_dirty(i);
             }
             if !in_flight {
                 which.push(i);
@@ -1059,7 +1063,7 @@ impl<D: DataSource> Runner<D> {
         // go the asks it superseded (`Runner::commit_asks`): no reply can end
         // them, so they would otherwise stay pending.
         if answered {
-            let settled = self.settled.as_ref().map(|s| &s.resource_args);
+            let settled = self.settled.as_ref();
             let owed: Vec<usize> = which
                 .iter()
                 .copied()
@@ -1070,9 +1074,7 @@ impl<D: DataSource> Runner<D> {
                         && !self.resources[i].state.as_ref().is_some_and(|s| s.asleep)
                         && !self.will_keep_resource(
                             i,
-                            settled
-                                .and_then(|a| a.get(i))
-                                .map_or(&[][..], Vec::as_slice),
+                            settled.and_then(|s| s.resource_args(i)).unwrap_or(&[]),
                         )
                 })
                 .collect();
