@@ -104,6 +104,20 @@ fn a_package_shell_reports_no_app_module_and_its_refusal_rejects() {
     }
 }
 
+/// The native prelude defines neither `document` nor `WorkerGlobalScope`: a development bake serving several hosts
+/// reads either as a browser, where a clipboard write's precondition refuses nothing (expo/exact#1588 part 1).
+#[test]
+fn the_native_prelude_defines_no_browser_globals() {
+    let root = Root::new();
+    let mut m = root.module();
+    m.activate().unwrap();
+    let mut store = Store::new(GRANTS, []);
+    assert_eq!(
+        super::storage::call(&mut m, &mut store, "browser-globals", ""),
+        "undefined|undefined"
+    );
+}
+
 /// A module that takes no long calls answers `native.later` through `call`.
 #[test]
 fn native_later_without_a_handler_answers_now() {

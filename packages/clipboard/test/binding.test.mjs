@@ -307,3 +307,12 @@ test('a target whose write is unsupported gets no precondition: tvOS sends HTML 
     expect(asked).toEqual([]);
   });
 });
+
+test("each writing target's declared answer lists the record keys whose targets admit it", () => {
+  const record = declaration.shapes.ClipboardItem.record;
+  const source = declaration.names.find((n) => n.source === 'writeSupport');
+  for (const target of ['web', 'macos', 'ios', 'windows', 'android']) {
+    const derived = Object.keys(record).filter((k) => !record[k].targets || record[k].targets.includes(target));
+    expect([target, (source.substitute.targets?.[target] ?? source.substitute.default).types]).toEqual([target, derived]);
+  }
+});
