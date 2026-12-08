@@ -38,7 +38,7 @@ const sources: Sources = {
     return { text: answers.map((r, i) => r.status === 'rejected' ? r.reason.name : i === 2 ? typeof r.value : String(r.value)).join(' | ') };
   },
   supports: async () => ({ text: ['image/png', 'text/plain', 'text/html', 'image/svg+xml'].map(t => `${t}=${ClipboardItem.supports(t)}`).join(' ') }),
-  copy: async ([kind], _store, storage) => {
+  copy: async ([kind], _store, storage, native) => {
     const file = async (name: string, b64: string) => { const path = `app:/tmp/copy/${name}`; await storage.fs.mkdir('app:/tmp/copy').catch(() => {}); await storage.fs.writeFile(path, bytes(b64)); return path; };
     try {
       switch (kind) {
@@ -47,6 +47,12 @@ const sources: Sources = {
           return { text: [await items[0].getType('text/plain'), text].join(' | ') };
         }
         case 'readText': return { text: await readText() };
+        // The device's own clip, read by the fixture's Kotlin module (android-device.mjs): its HTML, which `read()` does not return.
+        case 'android-html': {
+          if (!native?.available) throw new Error('the Android clipboard receiver is unavailable');
+          return await native.later({ representation: 'text/html' }) as { text: string };
+        }
+        case 'token': return { text: await changeCount() };
         case 'read': {
           const items = await read();
           const parts = [];
@@ -110,7 +116,9 @@ const sources: Sources = {
           if (word !== 'fill') return { text: `no kind ${kind}` };
           const target = BOUND - Number(label);
           if (unit === 'html') {
-            const text = fill('a', Math.floor(target / 2), false), html = fill('é', target - weight(text), over === 'over');
+            // The text differs over the bound, so a paste after the refused write shows that nothing of it landed.
+            const text = fill(over === 'over' ? 'b' : 'a', Math.floor(target / 2), false);
+            const html = fill('é', target - weight(text), over === 'over');
             await write([new ClipboardItem({ 'text/plain': text, 'text/html': html })]);
             return { text: `ok ${kind} ${weight(text) + weight(html)}` };
           }
@@ -126,4 +134,4 @@ const sources: Sources = {
   },
 };
 
-export const answer: Answer = (source, args, store, storage) => sources[source](args, store, storage);
+export const answer: Answer = (source, args, store, storage, native) => sources[source](args, store, storage, native);

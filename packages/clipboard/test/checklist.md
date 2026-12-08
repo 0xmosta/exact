@@ -263,8 +263,10 @@ Boot an emulator (API 29 needs `host.android.minimumOS` `"10"` in the fixture's
    agent, on the session's clipboard.
 2. `bun packages/clipboard/test/android-device.mjs`: bound to the device's clipboard,
    plain text, CJK, emoji and text with HTML each at the 256 KiB bound land and
-   read back, one step past it is refused, and a write made while the app is at
-   Home lands.
+   paste back exactly (the HTML read by the fixture's Kotlin module), one step
+   past it is refused and the at-bound write's text and HTML stay, a promised
+   write is refused at the call, `changeCount()` moves after a write, and a
+   write made while the app is at Home lands.
 3. Paste into another app: open a page with a `contenteditable` in Chrome and
    paste. The text a write left must appear, and after **html** its formatting.
 4. On API 33 and later the system's copy preview shows the written text.

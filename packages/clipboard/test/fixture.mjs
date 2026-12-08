@@ -1,7 +1,7 @@
 // The conformance fixture (LLP 1133.001 D7, LLP 1133.006 §9 stage 1 item 7):
 // an app `exact new` made outside the repo, its files replaced by
 // `fixture/`'s, depending on this package by `file:` and installed.
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -17,14 +17,43 @@ export const run = (cmd, args, cwd, env = process.env) => {
 /** A fixture `EXACT_CLIPBOARD_FIXTURE` names is refreshed and kept, so its native build is paid once while iterating. */
 const kept = process.env.EXACT_CLIPBOARD_FIXTURE;
 
+// The device drive reads the platform's own clip with this module, to see the HTML the package's `read()` does not return.
+const clipboardReceiver = `package exact.app
+
+import android.content.ClipboardManager
+import dev.exact.canvas.ExactModule
+import dev.exact.canvas.ExactReply
+import org.json.JSONObject
+
+class Module : ExactModule() {
+    override fun later(request: JSONObject, reply: ExactReply) {
+        val activity = checkNotNull(context.activity)
+        check(activity.hasWindowFocus()) { "the clipboard receiver needs window focus" }
+        val item = checkNotNull(activity.getSystemService(ClipboardManager::class.java).primaryClip).getItemAt(0)
+        check(request.getString("representation") == "text/html") { "unknown clipboard representation" }
+        reply.send(JSONObject().put("text", checkNotNull(item.htmlText) { "the item has no HTML" }))
+    }
+}
+`;
+
 /** The fixture app's directory and its bundle id. */
 export function makeFixture({ android = false } = {}) {
   const reuse = kept && existsSync(join(kept, 'app.json'));
   const app = reuse ? resolve(kept) : kept ? resolve(kept) : join(mkdtempSync(join(tmpdir(), 'exact-clipboard-')), 'clipfixture');
   if (!reuse) run('bun', [resolve(root, 'scripts/exact.mjs'), 'new', app, '--with', android ? 'ios,mac,android' : 'ios,mac'], root);
   for (const f of ['app.contract', 'app.ts', 'strings']) cpSync(join(here, 'fixture', f), join(app, f), { recursive: true });
+  if (android) {
+    mkdirSync(join(app, 'modules/android'), { recursive: true });
+    writeFileSync(join(app, 'modules/android/Module.kt'), clipboardReceiver);
+  }
   rmSync(join(app, 'app.test.contract'), { force: true });
-  const id = JSON.parse(readFileSync(join(app, 'app.json'), 'utf8')).app.id;
+  const appManifest = JSON.parse(readFileSync(join(app, 'app.json'), 'utf8'));
+  // The Android drives run on API 29 as well as 34 and 37; `exact new`'s default minimum is Android 12 (API 31).
+  if (android && appManifest.host?.android?.minimumOS !== '10') {
+    appManifest.host = { ...appManifest.host, android: { ...appManifest.host?.android, minimumOS: '10' } };
+    writeFileSync(join(app, 'app.json'), `${JSON.stringify(appManifest, null, 2)}\n`);
+  }
+  const id = appManifest.app.id;
   writeFileSync(join(app, 'app.ts'), readFileSync(join(app, 'app.ts'), 'utf8').replace('__APP_ID__', id));
   const manifest = JSON.parse(readFileSync(join(app, 'package.json'), 'utf8'));
   manifest.dependencies = { ...manifest.dependencies, '@exact/clipboard': `file:${pkg}` };
