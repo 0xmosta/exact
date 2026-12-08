@@ -7693,38 +7693,52 @@ was refused; both clear once a subsequent check succeeds or activates.
 just committed (LLP 1123 D6). `space` is `"owner"` (the default, the document's outside
 every content owner), `"window"`, or `"node"` with the `id` of the node whose border box
 is the space; `regions` is `"inactive"` to read the inactive reserved regions too, as
-UIKit's `includeInactive` does, or empty. Its declared shape chooses what it reads: `available`, `generation`, `size`,
-`frame`, `observations` and `margins`. `generation` is the number of the layout the
-answer reads, 0 before the first. `observations` has an inset set (`top`, `right`,
+UIKit's `includeInactive` does, or empty. Its declared shape chooses what it reads:
+`available`, `generation`, `size`, `frame`, `observations`, `cornerInsets`, `cornerRadii`,
+`margins`, `regions`, `scroll`, `keyboard` and `chrome`. `generation` is the number of the
+layout the answer reads, 0 before the first. `observations` has an inset set (`top`, `right`,
 `bottom`, `left`) per family: `safeArea`, `keyboard`, `keyboardUndocked`,
 `safeAreaCorners`, `layoutMargins`, `layoutMarginsCorners`, `readableContent`,
 `readableContentCorners`, `readableContentGuide`, `systemMinimumLayoutMargins` and `bar`.
 `margins` has the `layoutMargins`, `readableContent` and `readableContentGuide`
-rectangles (`x`, `y`, `width`, `height`). `chrome` is the owner's: `verticalBarEdge`
-(`unspecified`, `leading` or `trailing`, UIKit's preferred edge for the iPhone Duo's
-vertical bar, shown or not), `sidebarAvailable` (whether the tab controller's sidebar is
-available, not whether it shows), `overscan` and the Mac's `auxiliaryTopLeftArea` and
-`auxiliaryTopRightArea`; it is `none` outside every owner. `regions` lists the reserved
-regions of the node's owner, or of the document: each has an `id`, a `kind` (`division`, the band
-along a hinge, or `occlusion`), a `frame` in the space read that includes its `margins`, the
-margins, and whether it is `active`; it is `[]` where the host reserves none and `none`
-where it has none to report, as before iOS 27.1. `keyboard` has the box's
-`guide` (the keyboard's rectangle while one shows, docked or undocked, and while it is
-dismissed a rectangle of no height along the box's bottom), the owner's `occupancy` (the
-docked keyboard's overlap with the owner, along its bottom), `docked`, and `near` and `away`,
-`none` until hosts track them; it is `none` where the host has reported nothing of the
-keyboard. Declare every field but `available` and
-`generation` an `option`, and each family and rectangle in them too: each is `none`
-before the node is laid out and wherever the host does not have it, and the bake refuses
-a shape that does not say so. `frame` is the border box as laid out, before the scroll
-offsets and transforms above it. In `"window"` it is placed by the map its host reports of
-the node's owner, or of the document, into the window, a rectangle under a scaled sheet
-scaled with it, and is `none` where the host reports none, as every host does until LLP
-1123's activation; it is `none` in a `"node"` space in another owner. Until hosts report an owner's band,
-keyboard and margins and the session view's band (LLP 1123 stage 3), a node inside an
-owner reads `none` for its safe area and margins and 0 for the keyboard, and one outside
-every owner reads 0 for each; on the web every quantity is `none`, and the terminal host
-does not deliver the facts. A later layout that changes what it reads answers it again in
+rectangles (`x`, `y`, `width`, `height`). `cornerInsets` (an inset set) and `cornerRadii`
+(`topLeft`, `topRight`, `bottomRight`, `bottomLeft`) are the box's corner adaptation
+insets and concentric corner radii in its owner's units. They are `none` where the host
+reports no window corners (only iOS, iPadOS and tvOS 26 and later report them) or where
+the owner's map into the window is unknown or not axis-aligned. `scroll` has a scroller's
+`adjustedContentInset` (an inset set: UIKit's `adjustedContentInset`, AppKit's
+`contentInsets`) and its `frameLayoutGuide` and `contentLayoutGuide` rectangles, all in
+its own coordinates; iOS, iPadOS, tvOS and macOS report it, and it is `none` on other
+hosts and for a box that is not a scroller. `chrome` has `verticalBarEdge` (`unspecified`,
+`leading` or `trailing`, UIKit's preferred edge for the iPhone Duo's vertical bar, shown
+or not), `sidebarAvailable` (whether the tab controller's sidebar is available, not
+whether it shows), `overscan` and the Mac's `auxiliaryTopLeftArea` and
+`auxiliaryTopRightArea`; it is `none` where the host reports none, including outside every
+owner on hosts other than macOS. `regions` lists the reserved regions of the node's owner,
+or of the document: each has an `id`, a `kind` (`division`, the band along a hinge, or
+`occlusion`), a `frame` in the space read that includes its `margins`, the margins, and
+whether it is `active`; it is `[]` where the host reserves none and `none` where it has
+none to report, as before iOS 27.1. `keyboard` has the box's `guide` (the keyboard's
+rectangle while one shows, docked or undocked, and while it is dismissed a rectangle of no
+height along the box's bottom), the owner's `occupancy` (the docked keyboard's overlap
+with the owner, along its bottom), `docked`, and `near` and `away`, the window edges
+(`top`, `right`, `bottom`, `left`, each a `bool`) that the keyboard's
+`UITrackingLayoutGuide` is near or away from, which only iOS and iPadOS report and which
+are `none` elsewhere; it is `none` where the host has reported nothing of the keyboard.
+Declare every field but `available` and `generation` an `option`, along with each family
+in `observations`, each rectangle in `margins`, each region's `frame`, and every field of
+`keyboard` and `chrome`: each is `none` before the node is laid out and wherever the host
+does not have it, and the bake refuses a shape that does not say so. `frame` is the border
+box as laid out, before the scroll offsets and transforms above it. In `"window"` it is
+placed by the map its host reports of the node's owner, or of the document, into the
+window, a rectangle under a scaled sheet scaled with it, and is `none` where the host
+reports none (such as outside every owner on iOS, iPadOS and tvOS, or on the terminal); it
+is `none` in a `"node"` space in another owner. On the web, `exactGeometry` answers
+`available`, `generation`, `size` and `frame` from the browser's drawn border box
+(`"owner"` in document coordinates, `"window"` in viewport coordinates, and `"node"`
+`none` if that node or an ancestor is transformed) and `none` for every other field. On
+the terminal, it answers from the terminal's layout with no owners, `0` safe-area bands
+and no native targets. A later layout that changes what it reads answers it again in
 a commit of its own, so a branch on it lays out after the layout it read; a chain of such
 commits stops after eight, holding the last answer until a layout with another cause, and
 a development build alerts `geometry-feedback`. The bake refuses a path from a geometry
@@ -9592,7 +9606,10 @@ Raw reads are independent of the reading box's frame, so they work inside a rout
 `-exact-safe-area-ignore` and avoid `lower-value-moves-reader`. The current inset can be 0 in a
 centered iPad form sheet. In paired search results, UIKit's raw bottom inset can include the
 keyboard and toolbar search field while Exact adjusts the ordinary layout band. Lowering
-refuses raw reads in `-exact-additional-safe-area` and `-exact-safe-area-padding` (LLP 1123 D5).
+refuses raw reads in `-exact-additional-safe-area` and `-exact-safe-area-padding`, and in the
+sizes (`width`, `height` and their `min-`/`max-` forms), padding, margins and border widths
+declared in the same element or style that sets `-exact-safe-area-bar` to an edge
+(`lower-reservation-reads-raw`, LLP 1123 D5).
 
 Android, Linux, Windows, web and terminal use the supplied fallback for these reads (LLP 1123
 D17). With a web target, omitting the fallback warns `lower-web-unavailable-read`. A fallback
