@@ -503,8 +503,7 @@ private fun whatwgHost(authority: String): Boolean {
     // Also in its decomposition: UTS 46 composes `<` or `>` with U+0338 into U+226E or U+226F, which the web refuses.
     // A run of more than 30 combining marks (general category M, as spelled; the number is UAX #15's stream-safe
     // bound) is refused before any normalization, whose canonical reordering is quadratic in a run.
-    if (decoded.length > MOST_HOST || decoded.any(::forbiddenInDomain) || markRun(decoded) > MOST_MARKS ||
-        java.text.Normalizer.normalize(decoded, java.text.Normalizer.Form.NFD).any(::forbiddenInDomain)) return false
+    if (decoded.length > MOST_HOST || decoded.any(::forbiddenInDomain) || markRun(decoded) > MOST_MARKS) return false
     val ascii = asciiDomain(decoded) ?: return false
     return ascii.length <= MOST_HOST && domain(ascii)
 }
@@ -531,7 +530,9 @@ private fun markRun(s: String): Int {
 /** The longest host kept: DNS's 253 characters, checked before and after UTS 46. */
 private const val MOST_HOST = 253
 
-private fun forbiddenInDomain(c: Char) = c < ' ' || c == '\u007f' || c in FORBIDDEN_DOMAIN
+/** WHATWG's forbidden domain code points, plus U+226E (`≮`) and U+226F (`≯`), the only Unicode code points whose NFD
+ * decomposition contains one (`<` or `>` with U+0338, which UTS 46 composes back). */
+private fun forbiddenInDomain(c: Char) = c < ' ' || c == '\u007f' || c in FORBIDDEN_DOMAIN || c == '\u226e' || c == '\u226f'
 
 /** WHATWG's forbidden host code points, which an opaque host may not hold. */
 private const val FORBIDDEN_HOST = "\u0000\t\n\r #/:<>?@[\\]^|"

@@ -177,6 +177,29 @@ class AndroidHtmlTest {
         assertEquals("a\rb", preCr.text)
     }
 
+    @Test fun onlyNotLessThanAndNotGreaterThanDecomposeToAForbiddenDomainCodePoint() {
+        // The host check refuses U+226E and U+226F by name in place of normalizing the host to NFD. This holds that
+        // they are the only code points whose decomposition holds a forbidden domain code point they do not hold
+        // themselves, for the JVM's Unicode under Robolectric (a device's may be newer).
+        fun forbidden(c: Char) = c < ' ' || c == '\u007f' || c in " #%/:<>?@[\\]^|"
+        val found = (0..0x10FFFF).filter { cp ->
+            if (cp in 0xD800..0xDFFF) return@filter false
+            val s = String(Character.toChars(cp))
+            !s.any(::forbidden) && java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).any(::forbidden)
+        }
+        assertEquals(listOf(0x226E, 0x226F), found)
+        for (href in listOf("http://a\u226eb/", "http://\u226f/", "http://a%E2%89%AEb/")) {
+            assertEquals(href, "<a>x</a>", sanitizeHtml("<a href=\"$href\">x</a>").html)
+        }
+    }
+
+    @Test fun percentInHttpHostIsDropped() {
+        for (href in listOf("http://exam%ple.com", "http://exam%25ple.com", "http://100%25.example/", "http://exam\uff05ple.com")) {
+            assertEquals(href, "<a>x</a>", sanitizeHtml("<a href=\"$href\">x</a>").html)
+        }
+        assertEquals("<a href=\"mailto://exam%25ple.com\">x</a>", sanitizeHtml("<a href=\"mailto://exam%25ple.com\">x</a>").html)
+    }
+
     @Test fun whatItWritesReadsBackUnchangedWithOnlyTheAllowlist() {
         for (i in 0 until vectors.length()) {
             val v = vectors.getJSONObject(i)
