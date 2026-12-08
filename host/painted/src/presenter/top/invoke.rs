@@ -169,7 +169,14 @@ impl<D: DataSource> Presenter<D> {
 
     /// `id` activated by a pointer or by a key (Enter, Space, a shortcut):
     /// an invoker's `press` and then what it invokes, else its `press`.
-    pub(in crate::presenter) fn activate_with(&mut self, id: ViewId, now_ms: f64, pointer: bool) {
+    /// A surface that a key opens on a desktop's overlay is entered
+    /// ([`Self::surface_enter`]); whether that was at its first row.
+    pub(in crate::presenter) fn activate_with(
+        &mut self,
+        id: ViewId,
+        now_ms: f64,
+        pointer: bool,
+    ) -> bool {
         self.overlay_input(!pointer);
         let serial = self.top.last;
         if (self.has_windows() || self.neutral_alerts()) && self.top_invoker(id) == Some(id) {
@@ -177,16 +184,66 @@ impl<D: DataSource> Presenter<D> {
         } else {
             self.press_then_follow(id, now_ms, pointer);
         }
-        if !pointer
+        !pointer
             && self.top.overlay.enabled
             && self
                 .top
                 .open
                 .as_ref()
                 .is_some_and(|open| open.serial != serial && open.focused.is_none())
-        {
-            self.surface_edge(false);
+            && self.surface_enter()
+    }
+
+    /// ArrowDown or ArrowUp at `id`, a focused button that opens a closed
+    /// menu (`Kernel::role_menu_button`), where a desktop's overlay paints
+    /// it: the button is pressed as Enter presses it, which opens the menu at
+    /// its `autofocus` row or its first eligible row, and ArrowUp then moves
+    /// on from the first to the last, as End would (LLP 1166.000 D4). Its
+    /// `key` handlers have heard the key and not prevented it. As on the web,
+    /// a modifier or an auto-repeat leaves the key to the page. Whether the
+    /// key was taken.
+    pub(in crate::presenter) fn menu_button_key(
+        &mut self,
+        id: ViewId,
+        name: &str,
+        repeat: bool,
+        now_ms: f64,
+    ) -> bool {
+        let held = self.modifiers();
+        if !self.desktop_overlays() || repeat || held.shift || held.ctrl || held.alt || held.meta {
+            return false;
         }
+        if self.host.kernel().role_menu_button(id, name).is_none() {
+            return false;
+        }
+        // The web runs a handler's commands before the key's default: a
+        // `focus(…)` the handlers asked for moves the focus first, and then
+        // the button no longer has it.
+        if !self.commands.is_empty() {
+            self.run_commands_now();
+            if self.focus != Some(id) {
+                return true;
+            }
+        }
+        let Some((menu, last)) = self.host.kernel().role_menu_button(id, name) else {
+            return false;
+        };
+        if self.open_mode(menu).is_some() {
+            return false;
+        }
+        self.note_press(id);
+        let at_first = self.activate_with(id, now_ms, false);
+        let kernel = self.host.kernel();
+        // Only a menu entered at its first row moves on to its last: an
+        // `autofocus` row keeps the focus, and a popover that the press
+        // opened in the menu's place is entered as Enter enters it.
+        let at_menu = (self.top.open.as_ref())
+            .and_then(|open| kernel.node(open.node))
+            .is_some_and(|node| node.props.str(PropId::AccessibilityRole) == Some("menu"));
+        if last && at_first && at_menu {
+            self.surface_edge(true);
+        }
+        true
     }
 
     /// `id`'s `press`, then what it invokes if it is a button its handler

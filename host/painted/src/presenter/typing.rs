@@ -926,7 +926,7 @@ impl<D: DataSource> Presenter<D> {
         {
             return;
         }
-        if self.tab_key(id, name, now_ms) {
+        if self.tab_key(id, name, now_ms) || self.menu_button_key(id, name, repeat, now_ms) {
             return;
         }
         if self.desktop_scroll_key(name) {

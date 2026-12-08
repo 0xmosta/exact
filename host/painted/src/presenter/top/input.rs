@@ -114,23 +114,58 @@ impl<D: DataSource> Presenter<D> {
             _ => {}
         }
     }
-    /// Move focus to the first or last enabled row of an open menu surface.
+    /// Enter a menu surface that a key opened, as HTML's popover focusing
+    /// steps do: at its `autofocus` row where a key can land on one, else at
+    /// its first row ([`Self::surface_edge`]). A select's list is entered at
+    /// its first enabled option. Whether it went to the first.
+    pub(super) fn surface_enter(&mut self) -> bool {
+        let kernel = self.host.kernel();
+        let autofocus = (self.top.open.as_ref())
+            .filter(|open| open.kind == SurfaceKind::Menu && self.select_surface().is_none())
+            .and_then(|open| {
+                (open.layout.targets.iter()).find(|row| {
+                    key_lands(kernel, row, false)
+                        && kernel
+                            .node(row.node)
+                            .and_then(|n| n.props.bool(PropId::Autofocus))
+                            == Some(true)
+                })
+            })
+            .map(|row| row.node);
+        if let Some(row) = autofocus {
+            self.surface_focus(row);
+            return false;
+        }
+        self.surface_edge(false);
+        true
+    }
+
+    /// Move focus to the first or last row of an open menu surface that a
+    /// key can land on ([`key_lands`]).
     pub(super) fn surface_edge(&mut self, last: bool) {
-        let Some(open) = self.top.open.as_mut() else {
+        let kernel = self.host.kernel();
+        let select = self.select_surface().is_some();
+        let Some(open) = self
+            .top
+            .open
+            .as_ref()
+            .filter(|o| o.kind == SurfaceKind::Menu)
+        else {
             return;
         };
-        if open.kind != SurfaceKind::Menu {
+        let targets = &open.layout.targets;
+        let eligible = |row: &Target| key_lands(kernel, row, select);
+        let next = if last {
+            targets.iter().rposition(eligible)
+        } else {
+            targets.iter().position(eligible)
+        };
+        if let Some(row) = next.map(|i| targets[i].node) {
+            self.surface_focus(row);
             return;
         }
-        let targets = &open.layout.targets;
-        let next = if last {
-            targets.iter().rposition(|row| row.enabled)
-        } else {
-            targets.iter().position(|row| row.enabled)
-        };
-        let revealed = next.is_some_and(|i| open.layout.reveal_menu_target(i));
-        if next != open.focused || revealed {
-            open.focused = next;
+        if let Some(open) = self.top.open.as_mut().filter(|o| o.focused.is_some()) {
+            open.focused = None;
             open.revision += 1;
             self.executor.notify();
         }
@@ -468,6 +503,17 @@ impl<D: DataSource> Presenter<D> {
             )),
         })
     }
+}
+
+/// Whether a key can land on `row` of a menu surface, on entry or by Home
+/// and End: it takes a press and, outside a select's list, no `aria-disabled`
+/// holds at it (`Kernel::role_menu_disabled`, LLP 1166.000 D4). A select's
+/// list reads only `disabled`, as a native select does. Where the page would
+/// lay the row out is not read, since the surface shows the row itself: a
+/// select's options and a tray menu declared in a `display: none` box are
+/// laid out nowhere in the page.
+fn key_lands(kernel: &exact_kernel::Kernel, row: &Target, select: bool) -> bool {
+    row.enabled && (select || !kernel.role_menu_disabled(row.node))
 }
 
 #[cfg(test)]

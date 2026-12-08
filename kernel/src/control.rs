@@ -899,6 +899,68 @@ impl Kernel {
         self.role_eligible_in(view, &[])
     }
 
+    /// The first answer `found` gives at `view` or, walking up, its nearest
+    /// ancestor.
+    fn closest<T>(&self, view: ViewId, found: impl Fn(&NodeRef<'_>) -> Option<T>) -> Option<T> {
+        let mut at = self.node(view);
+        for _ in 0..=self.live_count() {
+            let node = at?;
+            if let Some(answer) = found(&node) {
+                return Some(answer);
+            }
+            at = node.parent.and_then(|id| self.node(id));
+        }
+        debug_assert!(
+            at.is_none(),
+            "a parent chain longer than the live node count"
+        );
+        None
+    }
+
+    /// Whether `aria-disabled` keeps `view` from a menu's keys (LLP 1166.000
+    /// D4): the nearest of `view` and its ancestors that sets it says `true`.
+    /// ARIA gives the state to an element's focusable descendants, and the
+    /// web's menu code reads it so; D1's eligibility reads only the member's
+    /// own. A view the tree does not hold, such as a tray menu's own Exit
+    /// row, has none.
+    pub fn role_menu_disabled(&self, view: ViewId) -> bool {
+        self.closest(view, |node| node.props.bool(PropId::AccessibilityDisabled)) == Some(true)
+    }
+
+    /// The `role="menu"` popover that ArrowDown or ArrowUp at `invoker`, a
+    /// focused button, opens, and whether the menu takes the focus at its
+    /// last eligible member (ArrowUp) rather than its first (LLP 1166.000 D4,
+    /// the WAI-ARIA APG's Menu Button pattern). `None` for any other key, for
+    /// an invoker that is no button element (a `button` with an `href` is the
+    /// web's link), that D1 makes ineligible or [`Self::role_menu_disabled`]
+    /// holds, for one inside a tablist or a menu, whose arrows the web leaves
+    /// to that group, and for a button that shows or toggles no menu by
+    /// HTML's rule (`Invocation::of`). The host knows whether the menu is
+    /// already open and which modifiers are held.
+    pub fn role_menu_button(&self, invoker: ViewId, key: &str) -> Option<(crate::NodeKey, bool)> {
+        let last = match key {
+            "ArrowDown" => false,
+            "ArrowUp" => true,
+            _ => return None,
+        };
+        let button = self.node(invoker).filter(NodeRef::is_button_element)?;
+        let grouped = |node: &NodeRef<'_>| {
+            let role = node.props.str(PropId::AccessibilityRole);
+            matches!(role, Some("tablist" | "menu")).then_some(())
+        };
+        if !self.role_eligible(invoker)
+            || self.role_menu_disabled(invoker)
+            || self.closest(invoker, grouped).is_some()
+        {
+            return None;
+        }
+        let invocation =
+            crate::Invocation::of(self, &button).filter(crate::Invocation::opens_popover)?;
+        let menu = self.node_by_key(invocation.target)?;
+        (menu.props.str(PropId::AccessibilityRole) == Some("menu"))
+            .then_some((invocation.target, last))
+    }
+
     /// A painted group's key destination and whether to press it (LLP 1166.000 D2).
     /// `axis` overrides orientation for a host's sidebar. Direction is the group's
     /// computed CSS direction. `None` means the view or key is not the group's;

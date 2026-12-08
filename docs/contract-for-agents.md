@@ -3494,6 +3494,12 @@ when it has none, and returns focus to its invoker on dismissal or removal (to t
 focused before, when a context menu's source cannot take focus); focus that an authored handler
 or `autofocus` set, or that a light dismissal moved, stays where it is.
 
+On Linux and Windows, ArrowDown and ArrowUp at a menu's focused button open the menu on its
+first and last row that is neither `disabled` nor `aria-disabled` (its own or the nearest
+ancestor's that sets it), unless a `key` or `keycapture` handler prevents the key or moves the
+focus; Enter and Space open it on that first row, and an `autofocus` row keeps the focus it took.
+A menu that the Mac, iOS or Android shows keeps that platform's keys.
+
 On the web, a `button` or `a[href]` row of a `role="menu"` with no role of its own
 takes the role `menuitem`, as the rows of NSMenu and UIMenu are menu items. A role
 you write on the row replaces it, and the agent's tree does not show the host's role.
