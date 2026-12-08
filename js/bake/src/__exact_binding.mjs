@@ -352,7 +352,9 @@ function binding(name, declaration, implementations, dom=()=>[], members={}, tar
     const body=`{ extension: ${JSON.stringify(extension)}, ${imported}${verb}: ${JSON.stringify(fn)}, args: ${args} }`;
     const takesKeyed=Object.values(entry.options ?? {}).some(t=>keyed(pathless(t)));
     // A target the send does not support keeps the host's NotSupportedError: its record keys say nothing of it.
-    const pre=entry.precondition===undefined || entry.substitute?.unsupported?.includes(target) ? '' : `, ${precondition(entry, declaration, extension, imported, keyed, target)}`;
+    // The precondition is checked on every target, as the Contract check is (`precondition` throws).
+    const checked=entry.precondition===undefined ? '' : `, ${precondition(entry, declaration, extension, imported, keyed, target)}`;
+    const pre=entry.substitute?.unsupported?.includes(target) ? '' : checked;
     const made=takesKeyed || entry.sequence ? `ordered(${JSON.stringify(entry.sequence ?? null)}, ${body}${pre && wired ? decoded || ', false' : decoded}${pre})` : `call(${body}${decoded})`;
     const result = keyedList ? `.then((items: ${itemShape}Result[]) => items.map(item => new ${itemShape}<${itemShape}Result>(Object.fromEntries(Object.entries(item).filter(([, v]) => v != null)))))` : entry.answers === null ? '.then(() => undefined)' : '';
     lines.push(`export function ${fn}(${signature}): Promise<${promised}> {`,

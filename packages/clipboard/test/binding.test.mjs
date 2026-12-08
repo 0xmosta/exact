@@ -352,3 +352,12 @@ test("the closed answer lays each implementation target's entry over the default
   });
 });
 
+test('a precondition is checked on every target, also one whose write is unsupported', () => {
+  const misspelt = structuredClone(declaration);
+  misspelt.names.find((n) => n.send === 'write').precondition = 'writeSuport';
+  const emptySequence = structuredClone(declaration);
+  emptySequence.names.find((n) => n.send === 'write').sequence = '';
+  for (const target of ['tvos', 'linux'])
+    for (const [why, broken] of [['a misspelt source', misspelt], ['an empty sequence', emptySequence]])
+      expect(() => moduleBinding('@exact/clipboard', broken, implementations, () => [], {}, target), `${target}: ${why}`).toThrow(/precondition/);
+});
