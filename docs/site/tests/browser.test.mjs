@@ -12,7 +12,7 @@ import { site } from '../constants/site.ts';
 import { markdownHeadings } from '../tools/markdown-headings.ts';
 import { registerFragmentLinkTests } from './fragment-links.mjs';
 import { registerAgentPillTests } from './agent-pill.mjs';
-import { registerHeaderSpacingTests } from './header-spacing.mjs';
+import { registerArticleLayoutTests } from './article-layout.mjs';
 import { registerBottomDividerTests } from './bottom-dividers.mjs';
 import { registerSidebarShadowTests } from './sidebar-shadow.mjs';
 import { registerSidebarWidthTests } from './sidebar-width.mjs';
@@ -545,7 +545,7 @@ test('small labels have at least 4.5:1 contrast in light and dark (WCAG 1.4.3)',
       const leaf = (scope, text) => [...document.querySelectorAll(`${scope} *`)].find(node => !node.childElementCount && node.textContent.trim() === text);
       return labels.map(([scope, text]) => [text, leaf(scope, text) ? contrast(leaf(scope, text)) : 'missing']);
     }, labels);
-    const onPage = await ratios([['body', 'Previous'], ['body', 'Next'], ['body', 'Is this helpful'], ['body', 'On this page'], ['[data-testid="search-open"]', '⌘K'], ['[data-testid="sidebar-shown"]', 'Get started']]);
+    const onPage = await ratios([['body', 'Previous'], ['body', 'Next'], ['body', 'Is this helpful?'], ['body', 'On this page'], ['[data-testid="search-open"]', '⌘K'], ['[data-testid="sidebar-shown"]', 'Get started']]);
     await page.getByTestId('search-open').click();
     await page.getByTestId('search-section-Get started').waitFor();
     const inDialog = await ratios(['Home › Get started', 'to select', 'to navigate', 'to close', 'Search by'].map(text => ['dialog', text]));
@@ -695,7 +695,7 @@ test('the home page copies the instruction to read the repository guide, and the
 }));
 
 registerAgentPillTests({ visit, withPage });
-registerHeaderSpacingTests({ visit, withPage });
+registerArticleLayoutTests({ visit, withPage });
 
 test('without JavaScript the setup prompt links to the home page\'s Markdown, which holds all of it', () => withPage({ javaScriptEnabled: false }, async page => {
   await visit(page, '/', false);
