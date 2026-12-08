@@ -626,11 +626,11 @@ component App
         p.tap(toggle).unwrap();
         let mut ops = paint(&mut p);
         assert!(!layer::ALIVE.with(|a| a.borrow().is_empty()));
-        tracks.send(&p, 0, &mut ops);
+        tracks.send(&p, 0, &[], &mut ops);
         p.tap(toggle).unwrap();
         let mut ops = paint(&mut p);
         assert!(layer::ALIVE.with(|a| a.borrow().is_empty()));
-        tracks.send(&p, 0, &mut ops);
+        tracks.send(&p, 0, &[], &mut ops);
         let epoch = p.host().lowered_epoch();
         assert!(epoch > 0);
 
@@ -639,7 +639,7 @@ component App
         paint(&mut p);
         assert!(layer::ALIVE.with(|a| a.borrow().is_empty()));
         let mut tracks = Vec::new();
-        adopted.send(&p, 0, &mut tracks);
+        adopted.send(&p, 0, &[], &mut tracks);
         assert!(tracks.is_empty());
         assert_eq!(adopted.epoch, epoch);
     }

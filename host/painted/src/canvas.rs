@@ -1300,13 +1300,14 @@ impl<D: DataSource + Default> CanvasHost<D> {
         }
 
         if let Some(mut shift) = self.shift(now, false) {
+            let groups = self.shifted_groups();
             // A play that changed since the last stream (a row that came
             // into view starts its animations): its layer's tracks go with
             // the move, where the reader takes them there.
             if self.move_tracks && self.p.host().lowered_epoch() != self.tracks.epoch {
-                self.tracks.send(&self.p, self.origin_ns, &mut shift);
+                self.tracks
+                    .send(&self.p, self.origin_ns, &groups, &mut shift);
             }
-            let groups = self.shifted_groups();
             let visit = self.p.host().router_op().map_or("", |op| op.url.as_str());
             return Some(stream::Stream {
                 ops: shift,
@@ -1346,7 +1347,8 @@ impl<D: DataSource + Default> CanvasHost<D> {
         self.force = false;
         self.quiet = None;
         let mut stream = stream::take_finished()?;
-        self.tracks.send(&self.p, self.origin_ns, &mut stream.ops);
+        self.tracks
+            .send(&self.p, self.origin_ns, &stream.groups, &mut stream.ops);
         Some(stream)
     }
 

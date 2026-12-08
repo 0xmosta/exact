@@ -240,9 +240,10 @@ impl<D: DataSource> Host<D> {
             let (x, y) = self.runner.scroll_offset((!s.page).then_some(s.view));
             self.engine.set_scroll_offset(s.node, x, y);
         }
-        for (node, binding) in placed {
+        for &(node, binding) in &placed {
             self.engine.set_animation_timeline(node, binding);
         }
+        self.relower(placed.iter().map(|(node, _)| *node));
         Ok(changed)
     }
 

@@ -146,6 +146,15 @@ pub struct Host<D: DataSource> {
     /// Reader-owned [`lower::LOWERED`] animations and their change count.
     pub(crate) lowering: bool,
     lowered: std::collections::HashMap<u64, u8>,
+    /// Nodes whose plays the reader could play but for their tree or their
+    /// timeline, and what it would play: sampled until it can (`lower_timeline.rs`).
+    held: std::collections::HashMap<u64, u8>,
+    /// The transitions, by box and property, that keep a held node from a
+    /// reader layer while they run; `present` looks again when one ends
+    /// (`lower_playable.rs`).
+    awaited: Vec<(u64, exact_motion::Property)>,
+    /// `EXACT_ROWS=0`: no scroller has rows, so no stream says where one is.
+    rows_off: bool,
     /// Set by `dispatch_at_with_receipt` when `Event::Pan` commits or `Event::PanRelease` finishes.
     pub(super) pan_state: std::sync::Arc<std::sync::atomic::AtomicU8>,
     /// Count of queued `Event::PanRelease` dispatches awaiting their `InputCommit` callback.
@@ -428,6 +437,9 @@ impl<D: DataSource> Host<D> {
             sound: crate::sound::Pending::default(),
             lowering: false,
             lowered: Default::default(),
+            held: Default::default(),
+            awaited: Vec::new(),
+            rows_off: false,
             pan_state: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0)),
             pending_pan_releases: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             pan_dispatch: false,
@@ -504,7 +516,6 @@ impl<D: DataSource> Host<D> {
             );
         }
         let mut error = crate::traced(c"boot first layout", || host.layout()).err();
-        host.reclaim_timeline_bound();
         host.observe_layout();
         #[cfg(any(windows, target_os = "macos"))]
         crate::app::boot_phase(c"layout-ready");
@@ -1381,7 +1392,6 @@ impl<D: DataSource> Host<D> {
             }
         }
         self.observe_layout();
-        paint |= self.reclaim_timeline_bound();
         paint |= layout.as_ref().copied().unwrap_or(true);
         // Consume the final sample even when the seek has made motion quiescent.
         paint |= self.present();

@@ -482,7 +482,7 @@ fn viewport_translate_restates_lowered_android_animation_base() {
     assert_eq!(h.dispatch_at(go, exact_runner::Event::Press, 0.), None);
     assert_ne!(h.lowered_mask(key), 0);
     let epoch_before = h.lowered_epoch();
-    let tracks_before = h.layer_tracks(key, &h.presented(id), (40., 40.));
+    let tracks_before = h.layer_tracks(key, &h.presented(id), (40., 40.), &[]);
     assert!(tracks_before.contains(&100.0f32.to_bits()));
 
     assert_eq!(h.resize(400., 600.), None);
@@ -490,7 +490,7 @@ fn viewport_translate_restates_lowered_android_animation_base() {
     assert!(h.lowered_epoch() > epoch_before);
     assert!(h.lowered_changed_after(key, epoch_before));
     assert_eq!(h.presented(id).translate, (0., 300.));
-    let tracks_after = h.layer_tracks(key, &h.presented(id), (40., 40.));
+    let tracks_after = h.layer_tracks(key, &h.presented(id), (40., 40.), &[]);
     assert_ne!(tracks_after, tracks_before);
     assert!(tracks_after.contains(&300.0f32.to_bits()));
 }

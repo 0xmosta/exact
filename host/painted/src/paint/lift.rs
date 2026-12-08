@@ -187,16 +187,8 @@ impl Painter {
             return false;
         }
         !self.pixel_grid
-            || !self
-                .rows
-                .sticky_scrollers
-                .get_or_insert_with(|| {
-                    kernel
-                        .sticky_nodes()
-                        .into_iter()
-                        .filter_map(|key| kernel.sticky_constraint(key).map(|c| c.scroller))
-                        .collect()
-                })
+            || !(self.rows.sticky_scrollers)
+                .get_or_insert_with(|| super::rows::sticky_scrollers(kernel))
                 .contains(&id)
     }
 

@@ -231,7 +231,7 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
                         {
                             return None;
                         }
-                        let shown = p.host().presented(b.id);
+                        let shown = p.host().shown(b.id);
                         let (x, y, w, h) = b.surface(shown)?;
                         Some(
                             serde_json::json!({"id": b.id, "x": x, "y": y, "w": w, "h": h,

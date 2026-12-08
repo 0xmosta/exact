@@ -651,6 +651,12 @@ impl Painter {
         self.rows.open_groups.push(at);
     }
 
+    /// Rows on, whatever `EXACT_ROWS` the test runs under.
+    #[cfg(test)]
+    pub(crate) fn pin_rows(&mut self) {
+        self.rows.off = Some(false);
+    }
+
     pub(super) fn group_end(&mut self, walk: &Walk<'_, '_>) {
         if self.rows.refer.is_some() || self.backend.geometry_rows() {
             return;
@@ -1466,6 +1472,14 @@ fn same_picture(now: Option<&Arc<Bitmap>>, kept: &Option<std::sync::Weak<Bitmap>
             .and_then(std::sync::Weak::upgrade)
             .is_some_and(|t| Arc::ptr_eq(&t, n))
     })
+}
+
+/// The scrollers a sticky box sticks in. On a pixel grid (the Canvas
+/// recorder's) none of them has a row group ([`Painter::group_can_move`]).
+pub(crate) fn sticky_scrollers(kernel: &Kernel) -> IdSet<ViewId> {
+    (kernel.sticky_nodes().into_iter())
+        .filter_map(|key| kernel.sticky_constraint(key).map(|c| c.scroller))
+        .collect()
 }
 
 /// Whether an overflow scrolls: `scroll`, or `auto` (a scroller's default

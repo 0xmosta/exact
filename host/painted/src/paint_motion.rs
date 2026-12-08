@@ -358,6 +358,11 @@ impl<D: DataSource> Host<D> {
         self.restated_motion = false;
         // Holds and commits both reconcile reader tracks before publishing.
         let epoch = self.lowered_epoch;
+        // A transition that kept held nodes from a reader layer has ended:
+        // before the frame, so that it presents the nodes that move.
+        if (self.awaited.iter()).any(|&(node, p)| !self.engine.is_active(node, p)) {
+            self.relower(std::iter::empty());
+        }
         self.play_transitions();
         let mut presented_changed = false;
         for p in self.engine.frame() {
